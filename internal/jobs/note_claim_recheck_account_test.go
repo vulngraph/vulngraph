@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -24,7 +25,11 @@ func (f *fakeClaimAccounts) AccountAttribution(_ context.Context, account string
 	if f.err != nil {
 		return asset.AccountAttribution{}, f.err
 	}
-	return f.att[account], nil
+	att, ok := f.att[account]
+	if !ok {
+		return asset.AccountAttribution{}, fmt.Errorf("AccountAttribution: %w", asset.ErrNoRollup)
+	}
+	return att, nil
 }
 
 func accountClaimOn(id, account, relation, value string) note.Note {
@@ -80,6 +85,12 @@ func TestNoteClaimRecheck_AccountClaimNeverFreshOnUnreadEvidence(t *testing.T) {
 	}{
 		{"read error", func(a *fakeClaimAccounts) { a.err = errors.New("clickhouse down") }, nil, "could not be read"},
 		{"no attributed resources", func(a *fakeClaimAccounts) { a.att["111"] = accountAttribution() }, nil, "no IaC-attributed"},
+		{"no current rollup", func(*fakeClaimAccounts) {}, nil, "no current IaC rollup"},
+		{"rollup truncated", func(a *fakeClaimAccounts) {
+			att := accountAttribution(asset.AttributionGroup{Repo: "acme/infra", Resources: 10})
+			att.Truncated = true
+			a.att["111"] = att
+		}, nil, "too many repos"},
 		{"connector not swept recently", func(a *fakeClaimAccounts) {
 			att := accountAttribution(asset.AttributionGroup{Repo: "acme/infra", Resources: 10})
 			att.NewestSeen = recheckNow.Add(-72 * time.Hour)
@@ -98,6 +109,53 @@ func TestNoteClaimRecheck_AccountClaimNeverFreshOnUnreadEvidence(t *testing.T) {
 			require.NoError(t, recheck(t, w))
 			require.Equal(t, note.CheckUnknown, store.checks["c1"].State)
 			require.Contains(t, store.checks["c1"].Reason, tc.want)
+		})
+	}
+}
+
+// The thresholds are the product's: the recheck must turn at exactly the shares the docs
+// state, so a change to a constant fails here, not in a customer's claims.
+func TestNoteClaimRecheck_AccountThresholds(t *testing.T) {
+	require.InDelta(t, 0.5, note.AccountFreshShare, 0)
+	require.InDelta(t, 0.8, note.AccountSuggestShare, 0)
+	require.Equal(t, 20, note.AccountSuggestMinResources)
+
+	repoClaim := accountClaimOn("c1", "111", note.RelationDeploysFrom, `{"repo":"acme/infra"}`)
+	teamClaim := accountClaimOn("c1", "111", note.RelationAccountableTeam, `{"team":"payments"}`)
+	repos := func(declared, other int) asset.AccountAttribution {
+		return accountAttribution(asset.AttributionGroup{Repo: "acme/infra", Resources: declared}, asset.AttributionGroup{Repo: "acme/other", Resources: other})
+	}
+	teams := func(declared, data, net, unread int) asset.AccountAttribution {
+		return accountAttribution(
+			asset.AttributionGroup{Repo: "a/x", Team: "payments", Resources: declared},
+			asset.AttributionGroup{Repo: "a/y", Team: "data", Resources: data},
+			asset.AttributionGroup{Repo: "a/w", Team: "net", Resources: net},
+			asset.AttributionGroup{Repo: "a/z", Resources: unread},
+		)
+	}
+	cases := []struct {
+		name  string
+		claim note.Note
+		att   asset.AccountAttribution
+		want  string
+	}{
+		{"repo at exactly half and leading", repoClaim, accountAttribution(asset.AttributionGroup{Repo: "acme/infra", Resources: 50}, asset.AttributionGroup{Repo: "acme/a", Resources: 30}, asset.AttributionGroup{Repo: "acme/b", Resources: 20}), note.CheckFresh},
+		{"repo one resource under half", repoClaim, accountAttribution(asset.AttributionGroup{Repo: "acme/infra", Resources: 49}, asset.AttributionGroup{Repo: "acme/a", Resources: 30}, asset.AttributionGroup{Repo: "acme/b", Resources: 21}), note.CheckContradicted},
+		{"repo at half but tied with another", repoClaim, repos(50, 50), note.CheckContradicted},
+		{"repo at 99%", repoClaim, repos(99, 1), note.CheckFresh},
+		{"team at exactly half of the readable and leading", teamClaim, teams(50, 30, 20, 0), note.CheckFresh},
+		{"team one resource under half of the readable", teamClaim, teams(49, 30, 21, 0), note.CheckContradicted},
+		{"team at half but tied with another", teamClaim, teams(50, 50, 0, 0), note.CheckContradicted},
+		{"teams readable for exactly half the account", teamClaim, teams(40, 10, 0, 50), note.CheckFresh},
+		{"teams readable for just under half the account", teamClaim, teams(40, 9, 0, 51), note.CheckUnknown},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w, store, accounts := newAccountFixture()
+			store.claims = []note.Note{tc.claim}
+			accounts.att["111"] = tc.att
+			require.NoError(t, recheck(t, w))
+			require.Equal(t, tc.want, store.checks["c1"].State, store.checks["c1"].Reason)
 		})
 	}
 }

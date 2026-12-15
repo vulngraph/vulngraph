@@ -96,6 +96,7 @@ func rescueRegistrations() map[string]rescueRegistration {
 		rescueEntry[SuppressionExpiryArgs](&SuppressionExpiryWorker{}),
 		rescueEntry[NotePurgeArgs](&NotePurgeWorker{}),
 		rescueEntry[NoteClaimRecheckArgs](&NoteClaimRecheckWorker{}),
+		rescueEntry[AccountIaCRollupArgs](&AccountIaCRollupWorker{}),
 		rescueEntry[RuntimeAlertArgs](&RuntimeAlertWorker{}),
 		rescueEntry[RuntimeAlertSweepArgs](&RuntimeAlertSweepWorker{}),
 		rescueEntry[DiscoverAWSOrgsArgs](&DiscoverAWSOrgsWorker{}),

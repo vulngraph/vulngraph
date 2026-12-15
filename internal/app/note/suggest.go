@@ -27,7 +27,9 @@ var ErrSuggestionsUnavailable = errors.New("note: suggestions are not available"
 // repos and teams. *asset.Service implements it.
 type AttributionSource interface {
 	AttributedAccounts(ctx context.Context, after string, minResources, limit int) ([]string, error)
-	AccountAttribution(ctx context.Context, account string) (asset.AccountAttribution, error)
+	// AccountAttributions reads the current rollup of each account; an account with
+	// none is absent from the result.
+	AccountAttributions(ctx context.Context, accounts []string) (map[string]asset.AccountAttribution, error)
 }
 
 // WithAttribution sets the source Suggestions reads.
@@ -105,9 +107,13 @@ func (s *Service) Suggestions(ctx context.Context, after string, limit int) (Sug
 		return SuggestionPage{}, fmt.Errorf("Suggestions: claims: %w", err)
 	}
 	now := s.now()
+	attributions, err := s.attribution.AccountAttributions(ctx, accounts)
+	if err != nil {
+		return SuggestionPage{}, fmt.Errorf("Suggestions: %w", err)
+	}
 	for _, account := range accounts {
-		att, err := s.attribution.AccountAttribution(ctx, account)
-		if err != nil {
+		att, ok := attributions[account]
+		if !ok {
 			page.Unread = append(page.Unread, account)
 			continue
 		}
@@ -123,7 +129,8 @@ func (s *Service) Suggestions(ctx context.Context, after string, limit int) (Sug
 // claim on the account already declares.
 func suggest(account string, att asset.AccountAttribution, claims []Note) []Suggestion {
 	var out []Suggestion
-	if top, total, ok := dominant(repoTally(att.Groups)); ok {
+	attributed := repoTally(att.Groups).total
+	if top, total, ok := dominant(repoTally(att.Groups), attributed); ok {
 		name := strings.TrimSuffix(strings.TrimPrefix(top.value, "github.com/"), ".git")
 		declared := hasClaim(claims, account, RelationDeploysFrom, func(n Note) bool {
 			repo, _, ok := n.DeclaredRepo()
@@ -134,7 +141,7 @@ func suggest(account string, att asset.AccountAttribution, claims []Note) []Sugg
 			out = append(out, Suggestion{Account: account, Relation: RelationDeploysFrom, Value: value, Matching: top.n, Total: total, Exceptions: exceptions})
 		}
 	}
-	if top, total, ok := dominant(teamTally(att.Groups)); ok {
+	if top, total, ok := dominant(teamTally(att.Groups), attributed); ok {
 		declared := hasClaim(claims, account, RelationAccountableTeam, func(n Note) bool {
 			teams := n.DeclaredTeams()
 			return len(teams) == 1 && asset.NormalizeOwner(teams[0]) == top.value
@@ -147,14 +154,16 @@ func suggest(account string, att asset.AccountAttribution, claims []Note) []Sugg
 	return out
 }
 
-// dominant is the leading entry of a tally when the tally is large enough to
-// show a pattern and the entry holds at least AccountSuggestShare of it.
-func dominant(t *tally) (top share, total int, ok bool) {
+// dominant is the leading entry of a tally when the account has enough attributed
+// resources to show a pattern and the entry holds at least AccountSuggestShare of
+// all of them, whether or not the tally could place every one (a team can be read
+// for fewer resources than a repo can).
+func dominant(t *tally, attributed int) (top share, total int, ok bool) {
 	ranked := t.ranked()
-	if len(ranked) == 0 || t.total < AccountSuggestMinResources {
+	if len(ranked) == 0 || attributed < AccountSuggestMinResources {
 		return share{}, 0, false
 	}
-	return ranked[0], t.total, float64(ranked[0].n)/float64(t.total) >= AccountSuggestShare
+	return ranked[0], attributed, float64(ranked[0].n)/float64(attributed) >= AccountSuggestShare
 }
 
 // suggestedValue is the canonical form of a value, or an error when the claim

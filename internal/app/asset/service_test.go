@@ -271,13 +271,11 @@ func (f *fakeRepo) ImageBases(_ context.Context) ([]ImageBase, error) {
 	return f.imageBases, nil
 }
 
-func (f *fakeRepo) AccountIaCGroups(context.Context, string, int) ([]IaCGroup, error) {
-	return nil, nil
-}
+func (f *fakeRepo) EstateIaCGroups(context.Context, int) ([]RollupRow, error) { return nil, nil }
 
-func (f *fakeRepo) AccountNewestSeen(context.Context, string) (time.Time, error) {
-	return time.Time{}, nil
-}
+func (f *fakeRepo) WriteAccountIaCRollup(context.Context, []RollupRow) error { return nil }
+
+func (f *fakeRepo) AccountIaCRollup(context.Context, []string) ([]RollupRow, error) { return nil, nil }
 
 func (f *fakeRepo) AttributedAccounts(context.Context, string, int, int) ([]string, error) {
 	return nil, nil

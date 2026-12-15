@@ -267,6 +267,15 @@ func buildPeriodicJobs(cfg PeriodicConfig) []*river.PeriodicJob {
 			},
 			&river.PeriodicJobOpts{RunOnStart: true},
 		),
+		// RunOnStart: true for the same reason: the recheck reads this rollup, and no
+		// rollup reads as unknown. Scheduled before the recheck so the first run sees it.
+		river.NewPeriodicJob(
+			river.PeriodicInterval(accountIaCRollupInterval),
+			func() (river.JobArgs, *river.InsertOpts) {
+				return AccountIaCRollupArgs{}, scheduledOn(AccountIaCRollupArgs{}, 10*time.Minute)
+			},
+			&river.PeriodicJobOpts{RunOnStart: true},
+		),
 		// RunOnStart: true — a restart should not leave claims unchecked for up to
 		// an hour, and an unchecked claim reads "verify first". The recheck is
 		// idempotent; the singleton opts keep restarts from stacking copies.

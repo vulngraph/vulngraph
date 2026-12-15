@@ -373,6 +373,9 @@ For clients that read MCP resources, the endpoint also serves (`resources/list`,
 - `vulngraph://graph/examples`: the worked examples, as JSON.
 - `vulngraph://knowledge/ground-rules`: the ground rules, runbooks, trackers and escalations declared for the
   estate and for accounts the caller may see (see [Declared knowledge](#declared-knowledge)). It is listed
+  and readable only to a credential that may call `search_knowledge`: a tool limit or an account limit that
+  closes the tool closes the resource, which then reads as an unknown resource. The schema and examples
+  resources hold no estate data and stay open to every credential except an inventory-only key. It is listed
   only when declared knowledge is configured, and its text is fenced like a tool result because it is text a
   person wrote.
 

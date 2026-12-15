@@ -22,6 +22,8 @@ type fakeAttribution struct {
 	att      map[string]asset.AccountAttribution
 	errs     map[string]error
 	listErr  error
+	readErr  error
+	reads    int
 	after    []string
 	limits   []int
 }
@@ -41,11 +43,20 @@ func (f *fakeAttribution) AttributedAccounts(_ context.Context, after string, mi
 	return out, nil
 }
 
-func (f *fakeAttribution) AccountAttribution(_ context.Context, account string) (asset.AccountAttribution, error) {
-	if err := f.errs[account]; err != nil {
-		return asset.AccountAttribution{}, err
+// AccountAttributions answers like the rollup read: an account with an error in errs
+// has no current rollup, and is left out.
+func (f *fakeAttribution) AccountAttributions(_ context.Context, accounts []string) (map[string]asset.AccountAttribution, error) {
+	f.reads++
+	if f.readErr != nil {
+		return nil, f.readErr
 	}
-	return f.att[account], nil
+	out := map[string]asset.AccountAttribution{}
+	for _, a := range accounts {
+		if f.errs[a] == nil {
+			out[a] = f.att[a]
+		}
+	}
+	return out, nil
 }
 
 func samples(prefix string, n int) []string {
@@ -91,7 +102,7 @@ func TestSuggestions_DominantRepoAndTeam(t *testing.T) {
 
 	require.Equal(t, RelationAccountableTeam, team.Relation)
 	require.JSONEq(t, `{"team":"payments"}`, string(team.Value))
-	require.Equal(t, "80 of 95 resources", team.Coverage(), "resources whose team is unread are not in the denominator")
+	require.Equal(t, "80 of 100 resources", team.Coverage(), "coverage is against every attributed resource, not only those whose team was read")
 	require.Equal(t, "legacy-0", team.Exceptions[0].AssetID)
 	for _, e := range team.Exceptions {
 		require.NotEqual(t, "misc", e.Repo, "a resource with no readable team is not an exception to a team")
@@ -128,6 +139,19 @@ func TestSuggestions_ThresholdsAndBounds(t *testing.T) {
 			require.Len(t, page.Items, tc.want)
 		})
 	}
+}
+
+func TestSuggestions_ATeamNeedsItsShareOfEveryAttributedResource(t *testing.T) {
+	att := bigAccount(
+		asset.AttributionGroup{Repo: "acme/infra", Team: "payments", Resources: 100, Samples: samples("a", 1)},
+		asset.AttributionGroup{Repo: "acme/infra", Team: "", Resources: 900, Samples: samples("b", 1)},
+	)
+	svc, _ := suggestService(&fakeAttribution{accounts: []string{"111"}, att: map[string]asset.AccountAttribution{"111": att}})
+	page, err := svc.Suggestions(context.Background(), "", 20)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1, "the repo is suggested; payments is the only readable team but covers 100 of 1000")
+	require.Equal(t, RelationDeploysFrom, page.Items[0].Relation)
+	require.Equal(t, "1000 of 1000 resources", page.Items[0].Coverage())
 }
 
 func TestSuggestions_SkipsValuesAlreadyDeclared(t *testing.T) {
@@ -171,6 +195,7 @@ func TestSuggestions_PagesAccountsAndReportsUnread(t *testing.T) {
 	require.Len(t, first.Items, 1)
 	require.Equal(t, "111", first.Items[0].Account)
 	require.Equal(t, []int{3}, src.limits, "one extra account is read to know whether there is another page")
+	require.Equal(t, 1, src.reads, "one rollup read covers the page")
 
 	second, err := svc.Suggestions(context.Background(), first.Next, 2)
 	require.NoError(t, err)
@@ -192,6 +217,9 @@ func TestSuggestions_Errors(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidCursor)
 
 	boom := errors.New("boom")
+	svc, _ = suggestService(&fakeAttribution{accounts: []string{"111"}, readErr: boom})
+	_, err = svc.Suggestions(context.Background(), "", 20)
+	require.ErrorIs(t, err, boom)
 	svc, _ = suggestService(&fakeAttribution{listErr: boom})
 	_, err = svc.Suggestions(context.Background(), "", 20)
 	require.ErrorIs(t, err, boom)

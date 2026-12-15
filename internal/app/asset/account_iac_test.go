@@ -13,85 +13,182 @@ import (
 
 type iacRepo struct {
 	*fakeRepo
-	groups   []IaCGroup
-	seen     time.Time
+	groups   []RollupRow
+	rollup   []RollupRow
 	groupErr error
-	seenErr  error
+	readErr  error
+	writeErr error
+	written  []RollupRow
 	limits   []int
 }
 
-func (r *iacRepo) AccountIaCGroups(_ context.Context, _ string, limit int) ([]IaCGroup, error) {
+func (r *iacRepo) EstateIaCGroups(_ context.Context, limit int) ([]RollupRow, error) {
 	r.limits = append(r.limits, limit)
 	return r.groups, r.groupErr
 }
 
-func (r *iacRepo) AccountNewestSeen(context.Context, string) (time.Time, error) {
-	return r.seen, r.seenErr
+func (r *iacRepo) WriteAccountIaCRollup(_ context.Context, rows []RollupRow) error {
+	r.written = append(r.written, rows...)
+	return r.writeErr
 }
 
-func TestAccountAttribution_ResolvesTeamsPerGroup(t *testing.T) {
+func (r *iacRepo) AccountIaCRollup(context.Context, []string) ([]RollupRow, error) {
+	return r.rollup, r.readErr
+}
+
+var rollupNow = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+
+func newIaCService(repo *iacRepo) *Service {
+	svc := NewService(repo)
+	svc.now = func() time.Time { return rollupNow }
+	return svc
+}
+
+func row(account, repo, path string, n int, at time.Time) RollupRow {
+	return RollupRow{Account: account, Repo: repo, Path: path, Resources: n, NewestSeen: rollupNow.Add(-time.Hour), ComputedAt: at}
+}
+
+func TestFoldRollup_KeepsTheLargestPathsAndFoldsTheRestIntoTheRepo(t *testing.T) {
+	var groups []RollupRow
+	for i := range MaxRollupPaths + 5 {
+		g := row("111", "acme/mono", fmt.Sprintf("stacks/s%02d/main.tf", i), 10-min(i, 9), rollupNow)
+		g.Samples = []string{fmt.Sprintf("r%02d", i)}
+		groups = append(groups, g)
+	}
+	none := row("111", "acme/mono", "", 7, rollupNow)
+	none.Samples = []string{"tf-1"}
+	groups = append(groups, none)
+	total := 0
+	for _, g := range groups {
+		total += g.Resources
+	}
+
+	rows := foldRollup(groups, rollupNow)
+	paths, sum := 0, 0
+	var rest RollupRow
+	for _, r := range rows {
+		require.Equal(t, rollupNow, r.ComputedAt)
+		sum += r.Resources
+		if r.Path == "" {
+			rest = r
+		} else {
+			paths++
+		}
+	}
+	require.Equal(t, MaxRollupPaths, paths, "a monorepo with more files does not grow the rollup")
+	require.Equal(t, total, sum, "the rows of a repo add up to its resources")
+	require.Equal(t, 7+5, rest.Resources, "the empty-path row holds the no-path resources and the five folded paths")
+	require.LessOrEqual(t, len(rest.Samples), rollupSamples)
+}
+
+func TestFoldRollup_AnAccountKeepsItsLargestReposAndSaysWhenItDroppedSome(t *testing.T) {
+	var groups []RollupRow
+	for i := range MaxRollupRepos + 3 {
+		groups = append(groups, row("111", fmt.Sprintf("acme/r%03d", i), "", 1+i, rollupNow))
+	}
+	groups = append(groups, row("222", "acme/only", "", 4, rollupNow))
+	rows := foldRollup(groups, rollupNow)
+
+	var repos, dropped int
+	for _, r := range rows {
+		switch {
+		case r.Account == "111" && r.Repo == "":
+			dropped = r.Resources
+		case r.Account == "111":
+			repos++
+		}
+	}
+	require.Equal(t, MaxRollupRepos, repos)
+	require.Equal(t, 1+2+3, dropped, "the three smallest repos are summarised, not silently lost")
+	for _, r := range rows {
+		if r.Account == "111" && r.Repo != "" {
+			require.Greater(t, r.Resources, 3, "the smallest were the ones dropped")
+		}
+	}
+}
+
+func TestRefreshAccountIaCRollup(t *testing.T) {
+	repo := &iacRepo{fakeRepo: newFakeRepo(), groups: []RollupRow{row("111", "acme/infra", "", 3, time.Time{}), row("222", "acme/x", "", 1, time.Time{})}}
+	stats, err := newIaCService(repo).RefreshAccountIaCRollup(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, RollupStats{Accounts: 2, Rows: 2}, stats)
+	require.Equal(t, []int{rollupMaxGroups + 1}, repo.limits)
+	for _, r := range repo.written {
+		require.Equal(t, rollupNow, r.ComputedAt, "one run, one computed_at")
+	}
+
+	boom := errors.New("clickhouse down")
+	for name, r := range map[string]*iacRepo{
+		"aggregation": {fakeRepo: newFakeRepo(), groupErr: boom},
+		"write":       {fakeRepo: newFakeRepo(), groups: repo.groups, writeErr: boom},
+	} {
+		_, err := newIaCService(r).RefreshAccountIaCRollup(context.Background())
+		require.ErrorIs(t, err, boom, name)
+	}
+	huge := &iacRepo{fakeRepo: newFakeRepo(), groups: make([]RollupRow, rollupMaxGroups+1)}
+	_, err = newIaCService(huge).RefreshAccountIaCRollup(context.Background())
+	require.Error(t, err, "an estate that outgrew the rollup fails the run, so the old rows go stale")
+	require.Empty(t, huge.written)
+}
+
+func TestAccountAttributions(t *testing.T) {
 	base := newFakeRepo()
 	base.assets["acme/infra"] = Asset{ID: "acme/infra", Type: "github_repo", Metadata: map[string]string{
 		MetaCodeowners: "* @acme/platform\n/stacks/db/ @acme/data\n",
 	}}
-	base.assets["acme/bare"] = Asset{ID: "acme/bare", Type: "github_repo", Metadata: map[string]string{MetaCodeownersFile: "absent"}}
-	seen := time.Now()
-	repo := &iacRepo{fakeRepo: base, seen: seen, groups: []IaCGroup{
-		{Repo: "acme/infra", Path: "stacks/db/main.tf", Resources: 30, Samples: []string{"b", "a"}},
-		{Repo: "acme/infra", Path: "stacks/net/main.tf", Resources: 10},
-		{Repo: "acme/bare", Resources: 5},
-		{Repo: "acme/missing", Resources: 2},
+	fresh := rollupNow.Add(-time.Hour)
+	stale := rollupNow.Add(-RollupMaxAge - time.Minute)
+	older := fresh.Add(-time.Hour)
+	repo := &iacRepo{fakeRepo: base, rollup: []RollupRow{
+		row("111", "acme/infra", "stacks/db/main.tf", 30, fresh),
+		row("111", "acme/infra", "", 10, fresh),
+		row("111", "acme/gone", "", 99, older), // an earlier run's repo that has since vanished
+		row("222", "acme/infra", "", 5, stale),
+		row("333", "acme/infra", "", 5, fresh),
+		row("333", "", "", 7, fresh),
 	}}
-	got, err := NewService(repo).AccountAttribution(context.Background(), "111")
+	got, err := newIaCService(repo).AccountAttributions(context.Background(), []string{"111", "222", "333", "444"})
 	require.NoError(t, err)
 
-	require.False(t, got.Truncated)
-	require.Equal(t, seen, got.NewestSeen)
-	var teams []string
-	for _, g := range got.Groups {
-		teams = append(teams, g.Team)
-	}
-	require.Equal(t, []string{"data", "platform", "", ""}, teams)
-	require.Equal(t, []string{"a", "b"}, got.Groups[0].Samples, "samples are sorted so the answer does not depend on read order")
-}
+	require.NotContains(t, got, "222", "a rollup older than the maximum age is no rollup")
+	require.NotContains(t, got, "444")
+	a := got["111"]
+	require.False(t, a.Truncated)
+	require.Len(t, a.Groups, 2, "only the account's latest run is read")
+	require.Equal(t, "data", a.Groups[0].Team, "the CODEOWNERS rule for the path")
+	require.Equal(t, "platform", a.Groups[1].Team, "the catch-all rule for resources with no path")
+	require.True(t, got["333"].Truncated, "an account with more repos than the rollup keeps is truncated")
 
-func TestAccountAttribution_TruncatedWhenMoreGroupsThanTheBound(t *testing.T) {
-	var groups []IaCGroup
-	for i := range MaxAttributionGroups + 1 {
-		groups = append(groups, IaCGroup{Repo: fmt.Sprintf("acme/r%d", i), Resources: 1})
-	}
-	repo := &iacRepo{fakeRepo: newFakeRepo(), groups: groups}
-	got, err := NewService(repo).AccountAttribution(context.Background(), "111")
+	_, err = newIaCService(repo).AccountAttribution(context.Background(), "222")
+	require.ErrorIs(t, err, ErrNoRollup)
+	one, err := newIaCService(repo).AccountAttribution(context.Background(), "111")
 	require.NoError(t, err)
-	require.True(t, got.Truncated)
-	require.Len(t, got.Groups, MaxAttributionGroups)
-	require.Equal(t, []int{MaxAttributionGroups + 1}, repo.limits, "the read asks for one more than the bound to see the overflow")
-}
+	require.Len(t, one.Groups, 2)
 
-func TestAccountAttribution_FailedReadsAreErrors(t *testing.T) {
-	boom := errors.New("boom")
-	for name, repo := range map[string]*iacRepo{
-		"groups": {fakeRepo: newFakeRepo(), groupErr: boom},
-		"seen":   {fakeRepo: newFakeRepo(), seenErr: boom},
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := NewService(repo).AccountAttribution(context.Background(), "111")
-			require.ErrorIs(t, err, boom)
-		})
-	}
-	_, err := NewService(&iacRepo{fakeRepo: newFakeRepo()}).AccountAttribution(context.Background(), "")
+	repo.readErr = errors.New("boom")
+	_, err = newIaCService(repo).AccountAttributions(context.Background(), []string{"111"})
+	require.ErrorIs(t, err, repo.readErr)
+	_, err = newIaCService(repo).AccountAttribution(context.Background(), "")
 	require.Error(t, err)
 }
 
 func TestAccountIaCQueriesAreBounded(t *testing.T) {
-	for name, q := range map[string]string{"groups": accountIaCGroups, "accounts": attributedAccounts} {
-		require.NotContains(t, q, "FINAL", name)
-		require.Contains(t, q, "argMax(properties, synced_at)", name)
-		require.Contains(t, q, "uniqExact(id)", name)
-		require.Contains(t, q, "LIMIT ?", name)
-		for _, rule := range IaCAttributionRules {
-			require.Contains(t, q, "'"+rule+"'", name)
-		}
-		require.Equal(t, 1, strings.Count(q, "edge_type = 'defined_in'"), name)
+	q := estateIaCGroups
+	require.NotContains(t, q, "FINAL")
+	require.Contains(t, q, "argMax(JSONExtractString(properties, 'rule'), synced_at)", "the state is the rule, not the properties JSON")
+	require.NotContains(t, q, "argMax(properties", "no whole properties JSON in the aggregation state")
+	require.Contains(t, q, "conf != 'low'")
+	require.Contains(t, q, "LIMIT ?")
+	require.Equal(t, 2, strings.Count(q, "edge_type = 'defined_in'"))
+	for _, rule := range IaCAttributionRules {
+		require.Contains(t, q, "'"+rule+"'")
 	}
+	for name, read := range map[string]string{"read": accountIaCRollupRead, "accounts": attributedAccounts} {
+		require.Contains(t, read, "account_iac_rollup", name)
+		require.Contains(t, read, "argMax(resources, computed_at)", name)
+		require.NotContains(t, read, "FINAL", name)
+		require.NotContains(t, read, "graph_edges", name)
+	}
+	require.Contains(t, accountIaCRollupRead, "account_id IN (%s)")
+	require.Contains(t, attributedAccounts, fmt.Sprintf("INTERVAL %d SECOND", int(RollupMaxAge.Seconds())), "the account list uses the same maximum age as the reads")
 }

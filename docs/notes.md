@@ -98,20 +98,32 @@ and then the least recently checked, so every claim is reached.
 
 **Account claims.** The account's fingerprint is how its live resources split across the repos whose
 infrastructure code declares them: each resource is counted once, under its strongest `defined_in`
-edge drawn by the Terraform-state or Kubernetes-manifest correlator (tags and the image or
-identity-text rules play no part). A team is the CODEOWNERS team of that repo for the declaring
-path; a resource whose team cannot be read is left out of the team shares rather than counted
-against the declared team.
+edge drawn by the Terraform-state or Kubernetes-manifest correlator (tags, the image and
+identity-text rules, and low-confidence edges play no part). A team is the CODEOWNERS team of that
+repo for the declaring path; a resource whose team cannot be read is left out of the team shares.
+
+The fingerprint is not read from the graph on each check. The hourly worker job `account_iac_rollup`
+(on the `claims` lane, ahead of the recheck) runs one aggregation over the estate and writes one row per
+account, repo and declaring path to the ClickHouse table `account_iac_rollup` (7-day TTL). It keeps up to
+200 repos per account and the 20 largest paths per repo; the rest are folded into the repo's no-path row,
+or, for repos, summarised so the account reads as truncated. Account checks and suggestions read only
+this table, and treat an account whose newest rollup row is older than 3 hours (`RollupMaxAge`) as having
+none: `unknown`, never `fresh`, so a failing job turns checks to `unknown` rather than leaving old rows
+looking current. An account with nothing attributed has no rows and reads the same way.
 
 | Share held by the declared value | Check |
 |---|---|
 | leads and holds at least 50% (`AccountFreshShare`) | `fresh` |
-| another repo or team leads with at least 50% | `contradicted`, naming it |
-| below 50% and not leading, including under 20% (`AccountContradictedShare`) | `contradicted`, "the declared repo deploys only N% of this account" |
-| no attributed resources, no readable team, more than 2000 repo and path groups, a failed read, or the account not seen in 48 hours | `unknown` |
+| anything else readable: another repo or team holds at least 50%, or the declared value holds less | `contradicted`, with the reason ("the declared repo deploys only N% of this account") |
+| no rollup, nothing attributed, more than 200 repos, a failed read, or the account not seen in 48 hours | `unknown` |
+| teams: a CODEOWNERS team could be read for fewer than 50% of the attributed resources | `unknown` |
 
-For `reviewers` the shares of the declared teams are added together. `use` for an account claim
-follows the same rule as for an asset claim, except that an `unknown` check is `verify_first`, not
+A team's share is taken over the resources whose team could be read, but only when those are at least
+half of the account's attributed resources; otherwise the check is `unknown`. For `reviewers` the shares
+of the declared teams are added together. Terraform state edges carry no file path, so a path-qualified
+`deploys_from` or `module_source` claim on an account whose resources are declared only by Terraform
+state reads `unknown` ("observed but not its path"); only manifest edges name a file. `use` for an account
+claim follows the same rule as for an asset claim, except that an `unknown` check is `verify_first`, not
 `withheld`: an account the graph cannot compare is not a claim gone bad.
 
 **Suggested declarations.** `GET /api/notes/suggestions` (admin, not for a credential limited to some
@@ -119,8 +131,9 @@ accounts) proposes account claims the account's own IaC already supports, with n
 each account with at least 20 IaC-attributed resources (`AccountSuggestMinResources`) it proposes a
 `deploys_from` claim when one repo holds at least 80% of them, and an `accountable_team` claim when
 one CODEOWNERS team does (`AccountSuggestShare`, shares taken as for the recheck above). Each
-suggestion carries the account, relation, value, its coverage ("412 of 470 resources") and up to 5
-resources that disagree. A value the account already declares with that relation is left out. A call
+suggestion carries the account, relation, value, its coverage against all of the account's attributed
+resources ("412 of 470 resources", also for a team) and up to 5 resources that disagree; a team is
+suggested only when it holds 80% of all of them. A value the account already declares with that relation is left out. A call
 reads at most `limit` accounts (1 to 50, default 20, in account order) and returns `next_cursor` for the
 following page; accounts whose evidence could not be read come back in `unread_accounts`, never as
 "nothing to suggest". In Settings → Agent knowledge, an admin presses "Find suggestions" (nothing is

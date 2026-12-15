@@ -487,6 +487,11 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 	if deps.Assets != nil {
 		claimAssets, claimAccounts = deps.Assets, deps.Assets
 	}
+	var rollup IaCRollupRefresher
+	if deps.Assets != nil {
+		rollup = deps.Assets
+	}
+	river.AddWorker(workers, &AccountIaCRollupWorker{rollup: rollup})
 	river.AddWorker(workers, NewNoteClaimRecheckWorker(deps.Claims, claimAssets, claimAccounts, deps.ClaimTagKeys, deps.ClaimRecheckMax))
 	// Always registered: the sweep periodic is unconditional.
 	river.AddWorker(workers, &RuntimeAlertWorker{alerts: deps.RuntimeAlerts})

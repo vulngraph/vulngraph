@@ -60,8 +60,9 @@ type Repo interface {
 	PackageRiskByRunner(ctx context.Context) (map[string]uint8, error)
 	UpsertImageBases(ctx context.Context, bases []ImageBase) error
 	ImageBases(ctx context.Context) ([]ImageBase, error)
-	AccountIaCGroups(ctx context.Context, account string, limit int) ([]IaCGroup, error)
-	AccountNewestSeen(ctx context.Context, account string) (time.Time, error)
+	EstateIaCGroups(ctx context.Context, limit int) ([]RollupRow, error)
+	WriteAccountIaCRollup(ctx context.Context, rows []RollupRow) error
+	AccountIaCRollup(ctx context.Context, accounts []string) ([]RollupRow, error)
 	AttributedAccounts(ctx context.Context, after string, minResources, limit int) ([]string, error)
 }
 
@@ -72,6 +73,7 @@ const (
 )
 
 type Service struct {
+	now            func() time.Time
 	repo           Repo
 	deletionProofs DeletionProofs
 	loadSet        LoadSetMarker // nil = load-set writes are not recorded
@@ -86,7 +88,7 @@ func (s *Service) WithDeletionProofs(proofs DeletionProofs) *Service {
 	return s
 }
 
-func NewService(repo Repo) *Service { return &Service{repo: repo} }
+func NewService(repo Repo) *Service { return &Service{repo: repo, now: time.Now} }
 
 // WriteChangeLog records per-field asset changes (drift timeline source).
 func (s *Service) WriteChangeLog(ctx context.Context, connectorID string, changes []FieldChange) error {

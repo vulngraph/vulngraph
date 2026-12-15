@@ -13,10 +13,10 @@ import (
 	"github.com/vulngraph/vulngraph/internal/db"
 )
 
-// TestCHRepo_AccountIaCAttribution pins what the account fingerprint counts:
-// live resources of the account, each once under its strongest IaC defined_in
-// edge; never an edge another rule drew, never a resource of another account or
-// an IaC declaration row.
+// TestCHRepo_AccountIaCAttribution pins what the rollup counts: live resources
+// of an account, each once under its strongest IaC defined_in edge of at least
+// medium confidence; never an edge another rule drew, never a resource of another
+// account or an IaC declaration row.
 //
 // Requires `docker compose up` and applied migrations (graph migrate).
 func TestCHRepo_AccountIaCAttribution(t *testing.T) {
@@ -55,17 +55,20 @@ func TestCHRepo_AccountIaCAttribution(t *testing.T) {
 	}
 	require.NoError(t, svc.Ingest(ctx, assets, edges))
 
-	groups, err := repo.AccountIaCGroups(ctx, account, 10)
+	stats, err := svc.RefreshAccountIaCRollup(ctx)
 	require.NoError(t, err)
-	require.Equal(t, []IaCGroup{{Repo: infra, Path: "", Resources: 3, Samples: groups[0].Samples}}, groups)
-	require.ElementsMatch(t, []string{p + "a", p + "b", p + "c"}, groups[0].Samples)
+	require.Positive(t, stats.Rows)
 
-	seen, err := repo.AccountNewestSeen(ctx, account)
+	all, err := svc.AccountAttributions(ctx, []string{account, other})
 	require.NoError(t, err)
-	require.WithinDuration(t, now, seen, 2*time.Second)
-	none, err := repo.AccountNewestSeen(ctx, p+"nobody")
-	require.NoError(t, err)
-	require.True(t, none.IsZero())
+	got := all[account]
+	require.False(t, got.Truncated)
+	require.Len(t, got.Groups, 1, "c's weak low-confidence claim by apps, d's image-rule edge, the other account and the declaration row are all out")
+	require.Equal(t, infra, got.Groups[0].Repo)
+	require.Equal(t, 3, got.Groups[0].Resources)
+	require.ElementsMatch(t, []string{p + "a", p + "b", p + "c"}, got.Groups[0].Samples)
+	require.WithinDuration(t, now, got.NewestSeen, 2*time.Second)
+	require.Equal(t, 1, all[other].Groups[0].Resources)
 
 	accounts, err := repo.AttributedAccounts(ctx, p, 3, 1000)
 	require.NoError(t, err)
@@ -76,4 +79,11 @@ func TestCHRepo_AccountIaCAttribution(t *testing.T) {
 		}
 	}
 	require.Equal(t, []string{account}, mine, "the other account has one attributed resource, under the minimum")
+
+	// A second run replaces the rows by key; the account stays readable.
+	_, err = svc.RefreshAccountIaCRollup(ctx)
+	require.NoError(t, err)
+	again, err := svc.AccountAttribution(ctx, account)
+	require.NoError(t, err)
+	require.Equal(t, 3, again.Groups[0].Resources)
 }

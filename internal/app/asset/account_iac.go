@@ -2,17 +2,22 @@ package asset
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"time"
 )
 
-// MaxAttributionGroups bounds the (repo, path) groups one account's attribution
-// reads. An account with more is Truncated: its distribution is not known.
-const MaxAttributionGroups = 2000
+// ErrNoRollup: an account has no current IaC rollup, because nothing is attributed
+// to it or because the rollup job has not run within RollupMaxAge. The two are
+// not told apart, and neither is read as an answer.
+var ErrNoRollup = errors.New("asset: no current IaC rollup for the account")
 
 // AttributionGroup is the live resources of an account that one repo declares at
-// one path, and the CODEOWNERS team that repo names for that path.
+// one path, and the CODEOWNERS team that repo names for that path. Path is empty
+// for resources whose edge names no file, and for paths the rollup did not keep
+// apart.
 type AttributionGroup struct {
 	Repo string
 	Path string
@@ -26,68 +31,227 @@ type AttributionGroup struct {
 // AccountAttribution is how an account's live resources split across the repos
 // whose IaC declares them (defined_in edges drawn by the Terraform and
 // Kubernetes-manifest correlators), each resource counted once under its
-// strongest edge. Tags play no part.
+// strongest edge. Tags play no part. It is read from the hourly rollup.
 type AccountAttribution struct {
 	Account string
-	// NewestSeen is the newest observation of any live resource in the account;
-	// zero when it has none.
+	// NewestSeen is the newest observation of any attributed resource.
 	NewestSeen time.Time
 	Groups     []AttributionGroup
-	// Truncated: the account has more than MaxAttributionGroups groups, so
-	// Groups is a prefix and any share computed from it is not the account's.
+	// Truncated: the account has more repos than the rollup keeps, so Groups does
+	// not add up to the account's resources and no share of it is the account's.
 	Truncated bool
 }
 
-// AccountAttribution reads the IaC attribution of one account. A failed read is
-// an error, never an empty distribution.
-func (s *Service) AccountAttribution(ctx context.Context, account string) (AccountAttribution, error) {
-	out := AccountAttribution{Account: account}
-	if account == "" {
-		return out, fmt.Errorf("AccountAttribution: account is required")
-	}
-	seen, err := s.repo.AccountNewestSeen(ctx, account)
+// RollupStats is what one run of the rollup wrote.
+type RollupStats struct {
+	Accounts int
+	Rows     int
+}
+
+// RefreshAccountIaCRollup recomputes the rollup of every account from the
+// graph in one aggregation and stores it under one computed_at. A failure leaves
+// the previous rows in place; readers stop trusting them after RollupMaxAge.
+func (s *Service) RefreshAccountIaCRollup(ctx context.Context) (RollupStats, error) {
+	groups, err := s.repo.EstateIaCGroups(ctx, rollupMaxGroups+1)
 	if err != nil {
-		return out, fmt.Errorf("AccountAttribution: %w", err)
+		return RollupStats{}, fmt.Errorf("RefreshAccountIaCRollup: %w", err)
 	}
-	out.NewestSeen = seen
-	groups, err := s.repo.AccountIaCGroups(ctx, account, MaxAttributionGroups+1)
-	if err != nil {
-		return out, fmt.Errorf("AccountAttribution: %w", err)
+	if len(groups) > rollupMaxGroups {
+		return RollupStats{}, fmt.Errorf("RefreshAccountIaCRollup: more than %d account, repo and path groups", rollupMaxGroups)
 	}
-	if len(groups) > MaxAttributionGroups {
-		out.Truncated = true
-		groups = groups[:MaxAttributionGroups]
+	rows := foldRollup(groups, s.now())
+	if len(rows) > 0 {
+		if err := s.repo.WriteAccountIaCRollup(ctx, rows); err != nil {
+			return RollupStats{}, fmt.Errorf("RefreshAccountIaCRollup: %w", err)
+		}
 	}
-	repoIDs := make([]string, 0, len(groups))
+	accounts := map[string]bool{}
+	for _, r := range rows {
+		accounts[r.Account] = true
+	}
+	return RollupStats{Accounts: len(accounts), Rows: len(rows)}, nil
+}
+
+// foldRollup bounds the groups per account: a repo keeps its MaxRollupPaths
+// largest paths apart and folds the rest into its empty-path row, and an account
+// keeps its MaxRollupRepos largest repos, summarising the others in a row with an
+// empty repo. The rows of one repo always add up to its resources.
+func foldRollup(groups []RollupRow, at time.Time) []RollupRow {
+	type key struct{ account, repo string }
+	byRepo := map[key][]RollupRow{}
+	var order []key
 	for _, g := range groups {
-		if !slices.Contains(repoIDs, g.Repo) {
-			repoIDs = append(repoIDs, g.Repo)
+		k := key{g.Account, g.Repo}
+		if _, ok := byRepo[k]; !ok {
+			order = append(order, k)
+		}
+		byRepo[k] = append(byRepo[k], g)
+	}
+	type repoRows struct {
+		total int
+		rows  []RollupRow
+	}
+	perAccount := map[string][]repoRows{}
+	for _, k := range order {
+		in := byRepo[k]
+		sort.SliceStable(in, func(i, j int) bool { return in[i].Resources > in[j].Resources })
+		var kept []RollupRow
+		rest := RollupRow{Account: k.account, Repo: k.repo}
+		total := 0
+		for _, g := range in {
+			total += g.Resources
+			if g.Path != "" && len(kept) < MaxRollupPaths {
+				kept = append(kept, g)
+				continue
+			}
+			rest.Resources += g.Resources
+			rest.Samples = append(rest.Samples, g.Samples...)
+			if g.NewestSeen.After(rest.NewestSeen) {
+				rest.NewestSeen = g.NewestSeen
+			}
+		}
+		if rest.Resources > 0 {
+			rest.Samples = capSamples(rest.Samples)
+			kept = append(kept, rest)
+		}
+		perAccount[k.account] = append(perAccount[k.account], repoRows{total, kept})
+	}
+	accounts := make([]string, 0, len(perAccount))
+	for a := range perAccount {
+		accounts = append(accounts, a)
+	}
+	slices.Sort(accounts)
+	var out []RollupRow
+	for _, account := range accounts {
+		repos := perAccount[account]
+		sort.SliceStable(repos, func(i, j int) bool {
+			if repos[i].total != repos[j].total {
+				return repos[i].total > repos[j].total
+			}
+			return repos[i].rows[0].Repo < repos[j].rows[0].Repo
+		})
+		var seen time.Time
+		for i, r := range repos {
+			for _, row := range r.rows {
+				if row.NewestSeen.After(seen) {
+					seen = row.NewestSeen
+				}
+				if i < MaxRollupRepos {
+					row.ComputedAt = at
+					out = append(out, row)
+				}
+			}
+		}
+		if len(repos) > MaxRollupRepos {
+			dropped := 0
+			for _, r := range repos[MaxRollupRepos:] {
+				dropped += r.total
+			}
+			out = append(out, RollupRow{Account: account, Resources: dropped, NewestSeen: seen, ComputedAt: at})
+		}
+	}
+	return out
+}
+
+func capSamples(ids []string) []string {
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	if len(ids) > rollupSamples {
+		ids = ids[:rollupSamples]
+	}
+	return ids
+}
+
+// AccountAttributions reads the current rollup of each account, with the
+// CODEOWNERS team of every repo and path. An account with no current rollup is
+// absent from the result.
+func (s *Service) AccountAttributions(ctx context.Context, accounts []string) (map[string]AccountAttribution, error) {
+	rows, err := s.repo.AccountIaCRollup(ctx, accounts)
+	if err != nil {
+		return nil, fmt.Errorf("AccountAttributions: %w", err)
+	}
+	// Only the rows of an account's latest run count, and only a run that is recent.
+	latest := map[string]time.Time{}
+	for _, r := range rows {
+		if r.ComputedAt.After(latest[r.Account]) {
+			latest[r.Account] = r.ComputedAt
+		}
+	}
+	now := s.now()
+	var current []RollupRow
+	var repoIDs []string
+	for _, r := range rows {
+		if !r.ComputedAt.Equal(latest[r.Account]) || now.Sub(r.ComputedAt) > RollupMaxAge {
+			continue
+		}
+		current = append(current, r)
+		if r.Repo != "" && !slices.Contains(repoIDs, r.Repo) {
+			repoIDs = append(repoIDs, r.Repo)
 		}
 	}
 	repos := map[string]Asset{}
 	if len(repoIDs) > 0 {
 		found, err := s.repo.ByIDs(ctx, repoIDs)
 		if err != nil {
-			return out, fmt.Errorf("AccountAttribution: repos: %w", err)
+			return nil, fmt.Errorf("AccountAttributions: repos: %w", err)
 		}
-		for _, r := range found {
-			repos[r.ID] = r
+		for _, a := range found {
+			repos[a.ID] = a
 		}
 	}
-	for _, g := range groups {
-		ag := AttributionGroup{Repo: g.Repo, Path: g.Path, Resources: g.Resources, Samples: slices.Sorted(slices.Values(g.Samples))}
-		if repo, ok := repos[g.Repo]; ok {
-			if state, team, _ := codeownersFor(repo, g.Path); state == CodeownersMatched {
-				ag.Team = team
+	out := map[string]AccountAttribution{}
+	for _, r := range current {
+		att := out[r.Account]
+		att.Account = r.Account
+		if r.NewestSeen.After(att.NewestSeen) {
+			att.NewestSeen = r.NewestSeen
+		}
+		if r.Repo == "" {
+			att.Truncated = true
+			out[r.Account] = att
+			continue
+		}
+		g := AttributionGroup{Repo: r.Repo, Path: r.Path, Resources: r.Resources, Samples: slices.Sorted(slices.Values(r.Samples))}
+		if repo, ok := repos[r.Repo]; ok {
+			if state, team, _ := codeownersFor(repo, r.Path); state == CodeownersMatched {
+				g.Team = team
 			}
 		}
-		out.Groups = append(out.Groups, ag)
+		att.Groups = append(att.Groups, g)
+		out[r.Account] = att
+	}
+	for account, att := range out {
+		sort.SliceStable(att.Groups, func(i, j int) bool {
+			a, b := att.Groups[i], att.Groups[j]
+			if a.Resources != b.Resources {
+				return a.Resources > b.Resources
+			}
+			return a.Repo+"\x00"+a.Path < b.Repo+"\x00"+b.Path
+		})
+		out[account] = att
 	}
 	return out, nil
 }
 
+// AccountAttribution reads one account's rollup; ErrNoRollup when it has no
+// current one.
+func (s *Service) AccountAttribution(ctx context.Context, account string) (AccountAttribution, error) {
+	if account == "" {
+		return AccountAttribution{}, fmt.Errorf("AccountAttribution: account is required")
+	}
+	all, err := s.AccountAttributions(ctx, []string{account})
+	if err != nil {
+		return AccountAttribution{}, fmt.Errorf("AccountAttribution: %w", err)
+	}
+	att, ok := all[account]
+	if !ok {
+		return AccountAttribution{Account: account}, fmt.Errorf("AccountAttribution: %w", ErrNoRollup)
+	}
+	return att, nil
+}
+
 // AttributedAccounts returns up to limit account ids after the cursor (empty for
-// the first page), in order, with at least minResources IaC-attributed resources.
+// the first page), in order, whose current rollup holds at least minResources.
 func (s *Service) AttributedAccounts(ctx context.Context, after string, minResources, limit int) ([]string, error) {
 	out, err := s.repo.AttributedAccounts(ctx, after, minResources, limit)
 	if err != nil {

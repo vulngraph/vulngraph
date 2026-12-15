@@ -63,9 +63,13 @@ func TestSearchKnowledge_ScopedAssetClaimsNeedTheirAccount(t *testing.T) {
 func TestSearchKnowledge_AccountLookupDoesNotDependOnTheClaims(t *testing.T) {
 	boom := errors.New("ch down")
 	for name, setup := range map[string]func(*Service){
-		"no claims":            func(*Service) {},
-		"only out of audience": func(svc *Service) { declare(t, svc, RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"acme/x"}`, "999") },
-		"an admitted asset":    func(svc *Service) { declare(t, svc, RelationDeploysFrom, SubjectAsset, "a-2", `{"repo":"acme/y"}`, "111") },
+		"no claims": func(*Service) {},
+		"only out of audience": func(svc *Service) {
+			declare(t, svc, RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"acme/x"}`, "999")
+		},
+		"an admitted asset": func(svc *Service) {
+			declare(t, svc, RelationDeploysFrom, SubjectAsset, "a-2", `{"repo":"acme/y"}`, "111")
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			accounts := &fakeAccounts{err: boom}

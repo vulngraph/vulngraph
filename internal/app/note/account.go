@@ -13,15 +13,14 @@ import (
 
 // Thresholds that turn an account's IaC attribution into a verdict on an
 // account-level claim, and into a suggested declaration. A share is the part of
-// the account's IaC-attributed resources that one repo (or team) holds.
+// the account's IaC-attributed resources that one repo (or team) holds. Anything
+// readable that is not fresh is contradicted, with the share in the reason.
 const (
 	// AccountFreshShare: a declared repo or team that leads and holds at least
-	// this share is confirmed by the evidence.
+	// this share is confirmed by the evidence. A team is judged only when the
+	// resources whose CODEOWNERS team could be read are themselves at least this
+	// share of the account's attributed resources.
 	AccountFreshShare = 0.5
-	// AccountContradictedShare: below this share the declared value is clearly
-	// not what the account's IaC says; between this and AccountFreshShare it is
-	// still contradicted, with the share said in the reason.
-	AccountContradictedShare = 0.2
 	// AccountSuggestShare: a repo or team holding at least this share is
 	// proposed as a declaration.
 	AccountSuggestShare = 0.8
@@ -159,6 +158,9 @@ func checkAccountTeams(c Note, groups []asset.AttributionGroup) Observation {
 	all := teamTally(groups)
 	if all.total == 0 {
 		return Observation{State: CheckUnknown, Reason: "no CODEOWNERS team could be read for this account's IaC-attributed resources"}
+	}
+	if attributed := repoTally(groups).total; float64(all.total)/float64(attributed) < AccountFreshShare {
+		return Observation{State: CheckUnknown, Reason: fmt.Sprintf("a CODEOWNERS team could be read for only %d%% of this account's IaC-attributed resources", percent(all.total, attributed))}
 	}
 	declaredSet := map[string]bool{}
 	for _, t := range c.DeclaredTeams() {

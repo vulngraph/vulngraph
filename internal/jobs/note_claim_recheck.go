@@ -65,7 +65,8 @@ type ClaimAssets interface {
 }
 
 // ClaimAccounts reads how an account's IaC-attributed resources split across
-// repos and teams. *asset.Service implements it.
+// repos and teams, from the hourly rollup (asset.ErrNoRollup when the account has
+// no current one). *asset.Service implements it.
 type ClaimAccounts interface {
 	AccountAttribution(ctx context.Context, account string) (asset.AccountAttribution, error)
 }
@@ -212,6 +213,9 @@ func (w *NoteClaimRecheckWorker) readAccount(ctx context.Context, account string
 	ctx, cancel := context.WithTimeout(ctx, accountReadTimeout)
 	defer cancel()
 	att, err := w.accounts.AccountAttribution(ctx, account)
+	if errors.Is(err, asset.ErrNoRollup) {
+		return unusable(note.CheckUnknown, "no current IaC rollup for the account: nothing is attributed to it, or the rollup has not run for 3 hours")
+	}
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Str("account", account).Msg("note_claim_recheck: account attribution unavailable")
 		return unusable(note.CheckUnknown, "the account's IaC attribution could not be read")

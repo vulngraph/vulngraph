@@ -22,6 +22,7 @@ export const defaultHandlers = [
   http.get("/api/notes", () => HttpResponse.json([])),
   http.get("/api/notes/gaps", () => HttpResponse.json({ window_days: 7, min_credentials: 2, gaps: [], suggestions_known: true })),
   http.get("/api/agent/proposals", () => HttpResponse.json([])),
+  http.get("/api/findings/:id/code-fix", () => HttpResponse.json({ links: [] })),
   http.get("/api/agent/work-items", () => HttpResponse.json([])),
   http.get("/api/drift/analyses", () => HttpResponse.json({ enabled: false, analyses: [] })),
   http.get("/api/assets/:id/disk-scan", ({ params }) =>

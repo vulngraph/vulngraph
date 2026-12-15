@@ -38,6 +38,7 @@ import {
   type CreateUserPayload,
   type DecisionPage,
   type DriftAnalysis,
+  type FindingCodeFix,
   type DriftAnalysisList,
   type FindingContext,
   type FindingCluster,
@@ -533,6 +534,15 @@ export function useDeleteSkill() {
 // Fixes agents propose for a person to decide, and the queue of work handed to
 // agents. Deciding and cancelling are admin-only on a signed-in session; any
 // signed-in user reads; analysts and admins queue work and reviews.
+
+// The pull requests agents opened for a finding, read back by Vulngraph (ADR 107).
+export function useFindingCodeFix(findingId: string) {
+  return useQuery({
+    queryKey: ["finding-code-fix", findingId],
+    queryFn: () => api.get<FindingCodeFix>(`/api/findings/${encodeURIComponent(findingId)}/code-fix`),
+    enabled: !!findingId,
+  });
+}
 
 export function useAgentProposals(status: string) {
   return useQuery({

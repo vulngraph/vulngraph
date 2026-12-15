@@ -167,3 +167,54 @@ test("a person hands an investigation to agents", async () => {
     expect(body).toEqual({ subject_kind: "finding", subject_id: "f-9", title: "Is this bucket really public?", instructions: "", assignee: "" }),
   );
 });
+
+const codeFix = {
+  ...pending,
+  id: "cf1",
+  kind: "code_fix",
+  connector_id: "",
+  action: "code_fix",
+  params: {
+    repo: "acme-corp/infra",
+    path: "modules/net/main.tf",
+    reviewers: "network",
+    summary: "Close port 22 on the bastion security group",
+    patch_summary: "Remove the 0.0.0.0/0 ingress rule.",
+  },
+  plan: "Open a pull request in acme-corp/infra to change modules/net/main.tf: Close port 22 on the bastion security group",
+  destructive: false,
+  agent_name: "triage-bot",
+  finding_title: "SSH open to the internet",
+  finding_severity: "high",
+  resource_name: "modules/net/main.tf",
+  display_known: true,
+  reviews: [],
+};
+
+test("a code fix reads as a pull request to open, with its path, reviewers and summary", async () => {
+  await openDecisions("admin", [codeFix]);
+  const heading = await screen.findByText(/^Open a PR in/);
+  expect(heading).toHaveTextContent("Open a PR in acme-corp/infra to fix SSH open to the internet");
+  expect(within(heading).getByText("acme-corp/infra").tagName).toBe("CODE");
+  expect(screen.getByText("modules/net/main.tf")).toBeInTheDocument();
+  expect(screen.getByText("network")).toBeInTheDocument();
+  expect(screen.getAllByText(/Close port 22 on the bastion security group/).length).toBeGreaterThan(0);
+  expect(screen.getByText(/Approving runs nothing in Vulngraph/)).toBeInTheDocument();
+  const meta = screen.getByText(/proposed by triage-bot/);
+  expect(meta.textContent).not.toMatch(/\bon /);
+  expect(meta.textContent).not.toMatch(/connector/);
+  expect(screen.queryByText(/Exact plan/)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+});
+
+test("an approved code fix says the agent may open the pull request", async () => {
+  await openDecisions("viewer", [{ ...codeFix, status: "approved", decided_by: "alice@example.com", approval_expires_at: "2099-01-01T00:00:00Z" }]);
+  expect(await screen.findByText(/the agent may open the pull request and link it until/)).toBeInTheDocument();
+});
+
+test("a code fix hides control characters in the agent's words and the repo's names", async () => {
+  await openDecisions("viewer", [{ ...codeFix, params: { ...codeFix.params, summary: "Close‮ 22", repo: "acme​-corp/infra" } }]);
+  expect(await screen.findByText(/Open a PR in/)).toBeInTheDocument();
+  expect(screen.getByText("acme-corp/infra")).toBeInTheDocument();
+  expect(screen.getAllByText(/Close 22/).length).toBeGreaterThan(0);
+});

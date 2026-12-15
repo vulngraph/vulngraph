@@ -31,7 +31,8 @@ export function AgentProposals() {
       </h2>
       {items.length === 0 && (
         <p className="text-[11px] text-text-3">
-          No agent proposals waiting. An agent proposes a fix over MCP with propose_fix; it waits here for a person.
+          No agent proposals waiting. An agent proposes a cloud fix over MCP with propose_fix, or a code fix with
+          propose_code_fix; it waits here for a person.
         </p>
       )}
       <div className="space-y-2">
@@ -79,6 +80,13 @@ const HEADLINES: Partial<Record<string, (name: ReactNode, params: Record<string,
 };
 
 function headline(p: AgentProposal): ReactNode {
+  if (p.kind === "code_fix") {
+    return (
+      <>
+        Open a PR in <Name value={p.params.repo ?? ""} /> to fix {p.finding_title ? <Name value={p.finding_title} /> : p.params.summary}
+      </>
+    );
+  }
   const make = HEADLINES[p.action];
   return make && p.resource_name ? make(<Name value={p.resource_name} />, p.params) : p.plan;
 }
@@ -86,11 +94,41 @@ function headline(p: AgentProposal): ReactNode {
 // metaLine is "on <connector> · account <account> · proposed by <agent> · <when>".
 // A name that could not be resolved is shown as its id, never left blank.
 function metaLine(p: AgentProposal): string {
-  const parts = [`on ${p.connector_name ?? `connector ${p.connector_id}`}`];
+  const parts = p.kind === "code_fix" ? [] : [`on ${p.connector_name ?? `connector ${p.connector_id}`}`];
   if (p.account_label) parts.push(`account ${p.account_label}`);
   parts.push(`proposed by ${p.display_known && p.agent_name ? p.agent_name : `${p.agent} (owned by ${p.proposed_by})`}`);
   parts.push(timeAgo(p.created_at));
   return parts.join(" · ");
+}
+
+// CodeFixBody is what a person reads before approving a code fix: where the
+// pull request goes, who reviews it, and what it will change. The repo, path and
+// reviewers are Vulngraph's plan; the summary is the agent's own words.
+function CodeFixBody({ proposal: p }: { proposal: AgentProposal }) {
+  const { path, reviewers, summary, patch_summary: patch } = p.params;
+  return (
+    <div className="mt-1 space-y-0.5 text-[12px] text-text-2">
+      <p>
+        <span className="text-text-3">Path: </span>
+        {path ? <Name value={path} /> : "the whole repo"}
+      </p>
+      <p>
+        <span className="text-text-3">Reviewers: </span>
+        {reviewers ? <Name value={reviewers} /> : "none named by CODEOWNERS"}
+      </p>
+      {summary && (
+        <p>
+          <span className="text-text-3">Summary: </span>
+          {summary.replace(HIDDEN, "")}
+        </p>
+      )}
+      {patch && <p className="whitespace-pre-wrap break-words text-[11px] text-text-3">{patch.replace(HIDDEN, "")}</p>}
+      <p className="text-[11px] text-text-3">
+        Approving runs nothing in Vulngraph. It lets the agent open this pull request with its own GitHub access; the
+        repository&apos;s own review still applies.
+      </p>
+    </div>
+  );
 }
 
 const RATIONALE_COLLAPSE_CHARS = 240;
@@ -126,6 +164,7 @@ function FindingChip({ proposal: p }: { proposal: AgentProposal }) {
 function Details({ proposal: p }: { proposal: AgentProposal }) {
   const rows: [string, string][] = [
     ["Proposal", p.id],
+    ["Kind", p.kind],
     ["Credential", p.agent],
     ["Owned by", p.proposed_by],
     ["Action", p.action],
@@ -171,11 +210,15 @@ function ProposalCard({ proposal: p, isAdmin }: { proposal: AgentProposal; isAdm
         {p.destructive && <span className="text-red">needs care: not restorable from the audit row</span>}
       </div>
       <p className="text-[13px] font-medium text-text">{title}</p>
-      {!plainHeadline && (
-        <p className="mt-0.5 text-[11px] text-text-3">
-          <span>Exact plan: </span>
-          <span className="text-text-2">{p.plan}</span>
-        </p>
+      {p.kind === "code_fix" ? (
+        <CodeFixBody proposal={p} />
+      ) : (
+        !plainHeadline && (
+          <p className="mt-0.5 text-[11px] text-text-3">
+            <span>Exact plan: </span>
+            <span className="text-text-2">{p.plan}</span>
+          </p>
+        )
       )}
       <p className="mt-1 text-[11px] text-text-3">{metaLine(p)}</p>
       {p.finding_id && <FindingChip proposal={p} />}
@@ -187,7 +230,9 @@ function ProposalCard({ proposal: p, isAdmin }: { proposal: AgentProposal; isAdm
       )}
       {p.status === "approved" && p.approval_expires_at && (
         <p className="mt-1 text-[11px] text-text-3">
-          Approved by {p.decided_by}; the agent may carry it out until {new Date(p.approval_expires_at).toLocaleString()}.
+          Approved by {p.decided_by}; the agent may{" "}
+          {p.kind === "code_fix" ? "open the pull request and link it" : "carry it out"} until{" "}
+          {new Date(p.approval_expires_at).toLocaleString()}.
         </p>
       )}
       <Details proposal={p} />

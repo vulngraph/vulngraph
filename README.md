@@ -88,7 +88,9 @@ docker compose exec serve /graph user create --email you@example.com --role admi
 Open http://localhost:8080, sign in with the password it prints, and add the bundled **demo** connector to
 explore a fictional AWS account in a few minutes. The [getting started guide](https://docs.vulngraph.ai/getting-started/) has
 every step, and covers your own cloud, an LLM and production. To check one account from the command line
-with no database, see [quick scan](https://docs.vulngraph.ai/quick-scan/).
+with no database, install the CLI with
+`curl -fsSL https://github.com/vulngraph/vulngraph/releases/latest/download/install.sh | sh`, then run
+`vulngraph scan demo` or `vulngraph scan aws --region eu-west-1` ([quick scan](https://docs.vulngraph.ai/quick-scan/)).
 
 ![`graph scan demo` runs from the Vulngraph image with networking disabled, against Acme, the fictional AWS account bundled as fixture data. The --severity high scan lists the three most serious findings in about half a second: an IAM user without MFA, an instance allowing IMDSv1, and a security group open to the internet on an admin port. A --format json | jq count then shows 36 assets, 21 findings and a complete, non-partial scan](docs/images/quick-scan-dark.gif)
 

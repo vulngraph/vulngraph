@@ -10,7 +10,6 @@ import (
 	"io"
 	"slices"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/correlate"
@@ -34,6 +33,8 @@ type scanOptions struct {
 	severity   string
 	checks     string
 	compliance string
+	wide       bool
+	width      int // table width limit; 0 means none
 }
 
 var severityOrder = []finding.Severity{
@@ -64,6 +65,7 @@ func parseScanArgs(args []string) (scanOptions, error) {
 	fs.StringVar(&o.severity, "severity", "", "show only findings at or above this severity (--fail-on ignores this filter)")
 	fs.StringVar(&o.checks, "check", "", "report only these comma-separated check IDs")
 	fs.StringVar(&o.compliance, "compliance", "", "report only checks mapped to this benchmark ID ("+benchmarkIDList(args[0])+")")
+	fs.BoolVar(&o.wide, "wide", false, "table: print full values instead of fitting the terminal width")
 	fs.StringVar(&o.failOn, "fail-on", "", "exit non-zero when a finding at or above this severity exists")
 	fs.Usage = func() {
 		fmt.Fprintf(&help, "usage: graph scan %s [flags]\ncredentials: %s\n\nflags:\n", args[0], p.credentials)
@@ -179,7 +181,7 @@ func runScan(ctx context.Context, c collect.Collector, o scanOptions, cfg map[st
 		})
 	}
 	result := scanResult{Assets: len(res.Assets), Partial: res.Partial, HiddenBySeverity: len(inScope) - len(shown), Findings: toScanFindings(shown)}
-	if err := render(out, o.format, result); err != nil {
+	if err := render(out, o.format, result, o.width); err != nil {
 		return err
 	}
 	if res.Partial && o.format != "table" {
@@ -318,7 +320,7 @@ func sortFindings(fs []finding.Finding) {
 	})
 }
 
-func render(w io.Writer, format string, r scanResult) error {
+func render(w io.Writer, format string, r scanResult, width int) error {
 	switch format {
 	case "sarif":
 		return renderSARIF(w, r)
@@ -330,17 +332,8 @@ func render(w io.Writer, format string, r scanResult) error {
 		}
 		return nil
 	}
-	var rows strings.Builder
-	rows.WriteString("SEVERITY\tCHECK\tRESOURCE\tREGION\tTITLE\n")
-	for _, f := range r.Findings {
-		fmt.Fprintf(&rows, "%s\t%s\t%s\t%s\t%s\n", f.Severity, f.CheckID, f.ResourceID, f.Region, f.Title)
-	}
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	if _, err := tw.Write([]byte(rows.String())); err != nil {
-		return fmt.Errorf("scan: write: %w", err)
-	}
-	if err := tw.Flush(); err != nil {
-		return fmt.Errorf("scan: write: %w", err)
+	if err := writeTable(w, r.Findings, width); err != nil {
+		return err
 	}
 	var tail strings.Builder
 	fmt.Fprintf(&tail, "\n%d finding(s) across %d asset(s)%s\n", len(r.Findings), r.Assets, severitySummary(r.Findings))
@@ -392,6 +385,9 @@ func scanCmd(ctx context.Context, args []string, getenv func(string) string, out
 	}
 	if _, err := scopeFilter(o); err != nil {
 		return err
+	}
+	if !o.wide && o.format == "table" {
+		o.width = terminalWidth(out, getenv)
 	}
 	p := scanProviders[o.provider]
 	cfg, err := p.config(o, getenv)

@@ -5277,6 +5277,7 @@
         "module:cmd/graph/scan.go",
         "module:cmd/graph/scan_providers.go",
         "module:cmd/graph/scan_sarif.go",
+        "module:cmd/graph/scan_table.go",
         "module:cmd/graph/scanner.go",
         "module:cmd/graph/serve_auth.go",
         "module:cmd/graph/serve_costcollect.go",

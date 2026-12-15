@@ -51,6 +51,6 @@ func notBuilt() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte("graph: frontend not built (run: cd frontend && bun run build)\n"))
+		_, _ = w.Write([]byte("frontend not built: the web UI is not in this binary. Run the server from the container image (ghcr.io/vulngraph/vulngraph), or build it from source (cd frontend && bun run build).\n"))
 	})
 }

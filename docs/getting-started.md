@@ -59,7 +59,8 @@ What you should see, and when:
 Then try the [examples](examples.md): ask the graph a question, open the "must fix" finding, trace a package
 to its repository. The [query cookbook](queries.md) lists every ready-made query.
 
-To see the checks without the stack at all: `docker compose exec serve /graph scan demo`.
+To see the checks without the stack at all: `docker compose exec serve /graph scan demo`, or install the CLI
+([quick scan](quick-scan.md#install)) and run `vulngraph scan demo`.
 
 ## 3. Connect your cloud
 
@@ -85,7 +86,7 @@ For AWS you can also grant Vulngraph read access to Terraform state so that live
 the repository that defines them ([`iam/README.md`](iam/README.md)). State files can hold secrets, so read
 that page first.
 
-If you would rather not run the stack yet, [`graph scan`](quick-scan.md) checks one AWS, GCP, Azure, Okta or
+If you would rather not run the stack yet, [`vulngraph scan`](quick-scan.md) checks one AWS, GCP, Azure, Okta or
 Google Workspace account from environment credentials and stores nothing.
 
 ## 4. Turn on the LLM (optional)

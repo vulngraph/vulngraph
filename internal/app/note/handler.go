@@ -77,6 +77,10 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	var rows []Evaluated
 	var err error
+	if q.Get("claims") == "" && (q.Has("limit") || q.Has("cursor")) {
+		errs.WriteHTTPError(w, errs.InvalidInput("limit and cursor apply to claims=all"))
+		return
+	}
 	switch {
 	case q.Get("claims") != "":
 		rows, err = h.listClaims(w, r)

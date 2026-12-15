@@ -314,18 +314,17 @@ WHERE relation <> 'note'
   AND expires_at > $1::timestamptz
   AND ($2::text = '' OR subject_kind = $2::text)
   AND ($3::text = '' OR subject_id = $3::text)
-  AND (NOT $4::boolean OR (created_at, id) < ($5::timestamptz, $6::uuid))
+  AND ($4::timestamptz IS NULL OR (created_at, id) < ($4::timestamptz, $5::uuid))
 ORDER BY created_at DESC, id DESC
-LIMIT $7::int
+LIMIT $6::int
 `
 
 type ListActiveClaimsPageParams struct {
 	Now         time.Time
 	SubjectKind string
 	SubjectID   string
-	HasCursor   bool
-	CursorTs    time.Time
-	CursorID    string
+	CursorTs    pgtype.Timestamptz
+	CursorID    pgtype.UUID
 	MaxRows     int32
 }
 
@@ -334,7 +333,6 @@ func (q *Queries) ListActiveClaimsPage(ctx context.Context, arg ListActiveClaims
 		arg.Now,
 		arg.SubjectKind,
 		arg.SubjectID,
-		arg.HasCursor,
 		arg.CursorTs,
 		arg.CursorID,
 		arg.MaxRows,

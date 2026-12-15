@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -255,6 +256,9 @@ func decodeRepo(raw json.RawMessage) (repoValue, error) {
 		if err := checkField("path", v.Path); err != nil {
 			return v, err
 		}
+		if path.Clean(v.Path) == "." {
+			return v, claimErr("path must name a file or directory in the repo; leave it out for the whole repo")
+		}
 		if strings.HasPrefix(v.Path, "/") || strings.Contains(v.Path, `\`) || slices.Contains(strings.Split(v.Path, "/"), "..") {
 			return v, claimErr("path must be relative to the repo and contain no ..")
 		}
@@ -488,7 +492,7 @@ func DecodeCursor(s string) (PageCursor, error) {
 	}
 	ts, id, ok := strings.Cut(string(raw), "|")
 	at, perr := time.Parse(time.RFC3339Nano, ts)
-	if !ok || perr != nil || !validID(id) {
+	if !ok || perr != nil || !validID(id) || at.Year() < 2000 || at.Year() > 2100 {
 		return PageCursor{}, ErrInvalidCursor
 	}
 	return PageCursor{CreatedAt: at, ID: id}, nil

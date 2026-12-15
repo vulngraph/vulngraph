@@ -54,7 +54,7 @@ WHERE relation <> 'note'
   AND expires_at > @now::timestamptz
   AND (@subject_kind::text = '' OR subject_kind = @subject_kind::text)
   AND (@subject_id::text = '' OR subject_id = @subject_id::text)
-  AND (NOT @has_cursor::boolean OR (created_at, id) < (@cursor_ts::timestamptz, @cursor_id::uuid))
+  AND (sqlc.narg('cursor_ts')::timestamptz IS NULL OR (created_at, id) < (sqlc.narg('cursor_ts')::timestamptz, sqlc.narg('cursor_id')::uuid))
 ORDER BY created_at DESC, id DESC
 LIMIT @max_rows::int;
 

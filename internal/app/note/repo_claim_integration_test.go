@@ -112,14 +112,41 @@ func TestPGRepo_ClaimLifecycle(t *testing.T) {
 		}
 	})
 
-	t.Run("claims page newest first with a cursor", func(t *testing.T) {
-		first, _, err := svc.ListClaims(ctx, SubjectEstate, EstateSubjectID, "", 1)
+	t.Run("claims page newest first through the returned cursor, with equal timestamps", func(t *testing.T) {
+		pageSubject := "it-page-" + suffix
+		t.Cleanup(func() {
+			_, err := pool.Exec(ctx, "DELETE FROM notes WHERE subject_id = $1", pageSubject)
+			require.NoError(t, err)
+		})
+		var want []string
+		for i := range 5 {
+			n := declare(RelationGroundRule, SubjectAsset, pageSubject, fmt.Sprintf(`{"text":"r%d"}`, i))
+			want = append(want, n.ID)
+		}
+		// Three rows share one created_at, so the cursor must break the tie on id.
+		_, err := pool.Exec(ctx, "UPDATE notes SET created_at = $2 WHERE id = ANY($1) ", want[:3], time.Now().Add(-time.Hour).UTC().Truncate(time.Second))
 		require.NoError(t, err)
-		require.Len(t, first, 1)
-		all, _, err := svc.ListClaims(ctx, SubjectAsset, assetID, "", 10)
-		require.NoError(t, err)
-		require.Len(t, all, 1)
-		require.Equal(t, deploys.ID, all[0].ID)
+
+		var got []string
+		cursor := ""
+		for pages := 0; ; pages++ {
+			require.Less(t, pages, 10)
+			rows, next, err := svc.ListClaims(ctx, SubjectAsset, pageSubject, cursor, 2)
+			require.NoError(t, err, "the first page, with no cursor, must not reach a uuid cast")
+			for _, r := range rows {
+				got = append(got, r.ID)
+			}
+			if next == "" {
+				break
+			}
+			cursor = next
+		}
+		require.ElementsMatch(t, want, got, "no gap")
+		seen := map[string]bool{}
+		for _, id := range got {
+			require.False(t, seen[id], "no duplicate")
+			seen[id] = true
+		}
 	})
 
 	t.Run("checks round trip and replace", func(t *testing.T) {

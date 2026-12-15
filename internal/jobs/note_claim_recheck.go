@@ -262,10 +262,11 @@ func compareRepo(c note.Note, fl asset.FixLocation) note.Observation {
 	switch {
 	case pathUnobserved:
 		return unknown("the declared repo is observed but not its path")
+	case fl.Truncated:
+		// The candidates left out of the list may be the declared repo at the declared path.
+		return unknown("more repos claim the asset than were listed, and none listed agrees with the claim")
 	case otherPath:
 		return contradicted("the evidence names the declared repo at a different path")
-	case fl.Truncated:
-		return unknown("more repos claim the asset than were listed, and none listed is the declared one")
 	}
 	return contradicted("the evidence names %s, not the declared repo", strings.Join(seen, ", "))
 }
@@ -294,7 +295,7 @@ func compareTeam(c note.Note, fl asset.FixLocation) note.Observation {
 			observed[asset.NormalizeOwner(r.Team)] = true
 		}
 	}
-	return compareTeams(c, observed)
+	return compareTeams(c, observed, fl.Truncated)
 }
 
 // compareReviewers checks the declared reviewer teams against every CODEOWNERS
@@ -306,10 +307,10 @@ func compareReviewers(c note.Note, fl asset.FixLocation) note.Observation {
 			observed[asset.NormalizeOwner(r.Team)] = true
 		}
 	}
-	return compareTeams(c, observed)
+	return compareTeams(c, observed, fl.Truncated)
 }
 
-func compareTeams(c note.Note, observed map[string]bool) note.Observation {
+func compareTeams(c note.Note, observed map[string]bool, truncated bool) note.Observation {
 	if len(observed) == 0 {
 		return unknown(noEvidence)
 	}
@@ -317,6 +318,9 @@ func compareTeams(c note.Note, observed map[string]bool) note.Observation {
 		if observed[asset.NormalizeOwner(t)] {
 			return fresh("the evidence names the declared team")
 		}
+	}
+	if truncated {
+		return unknown("more repos claim the asset than were listed, and none listed names the declared team")
 	}
 	names := make([]string, 0, len(observed))
 	for t := range observed {

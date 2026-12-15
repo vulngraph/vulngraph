@@ -145,7 +145,10 @@ func (r *PGRepo) ListClaims(ctx context.Context, subjects []Subject, now time.Ti
 func (r *PGRepo) ListClaimsPage(ctx context.Context, kind, subjectID string, now time.Time, after *PageCursor, limit int) ([]Note, error) {
 	p := sqlcgen.ListActiveClaimsPageParams{SubjectKind: kind, SubjectID: subjectID, Now: now, MaxRows: int32(limit)}
 	if after != nil {
-		p.HasCursor, p.CursorTs, p.CursorID = true, after.CreatedAt, after.ID
+		p.CursorTs = pgtype.Timestamptz{Time: after.CreatedAt, Valid: true}
+		if err := p.CursorID.Scan(after.ID); err != nil {
+			return nil, fmt.Errorf("ListClaimsPage: %w", ErrInvalidCursor)
+		}
 	}
 	rows, err := r.q.ListActiveClaimsPage(ctx, p)
 	if err != nil {

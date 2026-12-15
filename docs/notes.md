@@ -37,7 +37,7 @@ decision, and `accountable_team` does not feed ownership routing.
 
 | Relation | Value | May attach to |
 |---|---|---|
-| `deploys_from`, `module_source` | `{repo, path?, ref?}`: `repo` is `owner/name` (neither part `.` or `..`, case-insensitive), `path` is relative with no `..` | an asset or an account |
+| `deploys_from`, `module_source` | `{repo, path?, ref?}`: `repo` is `owner/name` (neither part `.` or `..`, case-insensitive), `path` is relative with no `..` and not `.` (leave it out for the whole repo) | an asset or an account |
 | `accountable_team` | `{team}` | an asset or an account |
 | `reviewers` | `{teams: [...]}`, 1 to 10 teams | an asset or an account |
 | `runbook` | `{url}`, https only, no credentials | anything |
@@ -94,7 +94,7 @@ is reached.
 **Listing.** `GET /api/notes?claims=all` lists every claim relation, newest first, with `use` and
 `check`; narrow with `subject_kind` and `subject_id`, page with `limit` (1 to 200, default 100) and
 `cursor` (the `X-Next-Cursor` response header of the previous page, absent on the last page). Do not
-combine it with `relation`. A plain subject listing (`subject_kind` and `subject_id` alone) is for
+combine it with `relation`; `limit` and `cursor` without `claims=all` are refused. A plain subject listing (`subject_kind` and `subject_id` alone) is for
 assets and findings and returns only plain notes.
 
 ## Notes never change a decision

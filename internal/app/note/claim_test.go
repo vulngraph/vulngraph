@@ -42,6 +42,8 @@ func TestAdd_ClaimValues(t *testing.T) {
 		{"module_source on account", RelationModuleSource, SubjectAccount, "123456789012", `{"repo":"acme/modules"}`, `{"repo":"acme/modules"}`, ""},
 		{"repo not owner/name", RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"infra"}`, "", "owner/name"},
 		{"repo with url", RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"https://github.com/acme/infra"}`, "", "owner/name"},
+		{"path dot", RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"a/b","path":"."}`, "", "whole repo"},
+		{"path dot slash", RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"a/b","path":"./"}`, "", "whole repo"},
 		{"path absolute", RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"a/b","path":"/etc"}`, "", "relative"},
 		{"path dotdot", RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"a/b","path":"x/../../y"}`, "", "relative"},
 		{"path backslash", RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"a/b","path":"x\\y"}`, "", "relative"},

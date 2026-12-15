@@ -149,7 +149,11 @@ func TestCursorRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, c.CreatedAt.Equal(got.CreatedAt))
 	require.Equal(t, c.ID, got.ID)
-	for _, bad := range []string{"", "!!", "bm9wZQ", PageCursor{CreatedAt: testNow, ID: "nope"}.Encode()} {
+	id := "00000000-0000-0000-0000-000000000007"
+	for _, bad := range []string{"", "!!", "bm9wZQ", PageCursor{CreatedAt: testNow, ID: "nope"}.Encode(),
+		PageCursor{CreatedAt: time.Date(1999, 12, 31, 0, 0, 0, 0, time.UTC), ID: id}.Encode(),
+		PageCursor{CreatedAt: time.Date(2101, 1, 1, 0, 0, 0, 0, time.UTC), ID: id}.Encode(),
+		PageCursor{CreatedAt: time.Time{}, ID: id}.Encode()} {
 		_, err := DecodeCursor(bad)
 		require.ErrorIs(t, err, ErrInvalidCursor, bad)
 	}
@@ -189,7 +193,7 @@ func TestListHandler_ClaimsAll(t *testing.T) {
 
 	require.JSONEq(t, `[]`, get("claims=all&subject_kind=account").Body.String(), "an empty page is [], not null")
 
-	for _, q := range []string{"claims=some", "claims=all&relation=runbook", "claims=all&limit=0", "claims=all&limit=201", "claims=all&limit=x", "claims=all&cursor=zzz", "claims=all&subject_kind=user"} {
+	for _, q := range []string{"limit=10&subject_kind=asset&subject_id=a", "cursor=abc&subject_kind=asset&subject_id=a", "relation=runbook&limit=5", "claims=some", "claims=all&relation=runbook", "claims=all&limit=0", "claims=all&limit=201", "claims=all&limit=x", "claims=all&cursor=zzz", "claims=all&cursor=" + PageCursor{CreatedAt: time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC), ID: "00000000-0000-0000-0000-000000000007"}.Encode(), "claims=all&subject_kind=user"} {
 		require.Equal(t, http.StatusBadRequest, get(q).Code, q)
 	}
 }

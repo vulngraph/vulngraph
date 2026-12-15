@@ -215,6 +215,11 @@ func TestCompareClaims(t *testing.T) {
 		{"one of several candidates is the declared repo", deploysClaim("c", "a", "acme/infra", ""), asset.FixLocation{Repos: []asset.FixRepo{repo("acme/legacy", "", "high", ""), repo("acme/infra", "", "low", "")}}, note.CheckFresh, ""},
 		{"repo differs", deploysClaim("c", "a", "acme/infra", ""), asset.FixLocation{Repos: []asset.FixRepo{repo("acme/legacy", "", "high", "")}}, note.CheckContradicted, "acme/legacy"},
 		{"no candidates", deploysClaim("c", "a", "acme/infra", ""), asset.FixLocation{}, note.CheckUnknown, noEvidence},
+		{"declared repo at another path among truncated candidates", deploysClaim("c", "a", "acme/infra", "stacks/db"), asset.FixLocation{Truncated: true, Repos: []asset.FixRepo{repo("acme/infra", "other/x.tf", "high", "")}}, note.CheckUnknown, "more repos"},
+		{"a match is still fresh when truncated", deploysClaim("c", "a", "acme/infra", ""), asset.FixLocation{Truncated: true, Repos: []asset.FixRepo{repo("acme/infra", "", "high", "")}}, note.CheckFresh, ""},
+		{"team not among truncated candidates", teamClaim("c", note.RelationAccountableTeam, `{"team":"net"}`), asset.FixLocation{Truncated: true, Winner: &asset.FixWinner{Team: "payments"}}, note.CheckUnknown, "more repos"},
+		{"reviewers not among truncated candidates", teamClaim("c", note.RelationReviewers, `{"teams":["a"]}`), asset.FixLocation{Truncated: true, Repos: []asset.FixRepo{repo("a/b", "", "high", "net")}}, note.CheckUnknown, "more repos"},
+		{"team matched despite truncation", teamClaim("c", note.RelationAccountableTeam, `{"team":"payments"}`), asset.FixLocation{Truncated: true, Winner: &asset.FixWinner{Team: "payments"}}, note.CheckFresh, ""},
 		{"declared repo not among truncated candidates", deploysClaim("c", "a", "acme/infra", ""), asset.FixLocation{Truncated: true, Repos: []asset.FixRepo{repo("acme/legacy", "", "high", "")}}, note.CheckUnknown, "more repos"},
 		{"path agrees exactly", deploysClaim("c", "a", "acme/infra", "stacks/db/main.tf"), asset.FixLocation{Repos: []asset.FixRepo{repo("acme/infra", "stacks/db/main.tf", "high", "")}}, note.CheckFresh, ""},
 		{"declared directory contains the file", deploysClaim("c", "a", "acme/infra", "stacks/db"), asset.FixLocation{Repos: []asset.FixRepo{repo("acme/infra", "stacks/db/main.tf", "high", "")}}, note.CheckFresh, ""},
@@ -328,6 +333,20 @@ func TestNoteClaimRecheck_StoreWriteFailureFailsTheJobAfterTheRest(t *testing.T)
 	require.Equal(t, note.CheckFresh, store.checks["c2"].State, "the other claim is still checked")
 	require.NotContains(t, store.checks, "c1")
 	require.Equal(t, 1, store.pages, "a claim that cannot be saved does not loop the run")
+}
+
+func TestNoteClaimRecheck_StopsPagingAfterAFailedSave(t *testing.T) {
+	w, store, assets := newRecheckFixture()
+	assets.assets["a-1"] = liveAsset("a-1")
+	assets.fixes["a-1"] = fixAt("acme/infra")
+	for i := range claimRecheckPageSize * 2 {
+		store.claims = append(store.claims, claimOn(fmt.Sprintf("c-%05d", i), "a-1"))
+	}
+	store.saveErr["c-00000"] = errors.New("pg down")
+
+	require.Error(t, recheck(t, w))
+	require.Equal(t, 1, store.pages, "the claim that could not be saved would head every later page, so paging stops")
+	require.Len(t, store.checks, claimRecheckPageSize-1, "the rest of the first page is still checked, and nothing after it")
 }
 
 func TestNoteClaimRecheck_ListAndCheckReadFailuresFailTheJob(t *testing.T) {

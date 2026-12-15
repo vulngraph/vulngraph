@@ -163,21 +163,12 @@ execute_proposal      <span class="code-ok">executed</span>, once</code></pre></
       </div>
       <p class="egress"><b>Outside the box:</b> api.osv.dev gets package ecosystem, name and version (default); crt.sh gets monitored domains (default); CISA KEV and EPSS are plain GETs with no data sent; an LLM provider gets finding, asset and graph context only if you configure one. No usage telemetry. <code>OFFLINE_MODE</code> turns off every call with a switch. <a href="https://docs.vulngraph.ai/configuration/#network-egress">Full egress list</a></p>
 
-      <h3 class="sub" id="performance">Measured performance and freshness</h3>
-      <p class="measured-lead">Measurements from the project&rsquo;s own benchmark pages. They use synthetic data and fixed resource limits, and they describe the database layer, not a whole estate. There is no validated whole-estate sizing guarantee yet.</p>
+      <h3 class="sub" id="performance">Performance and freshness</h3>
+      <p class="measured-lead">The project publishes its benchmarks with their fixtures, resource limits and raw results.</p>
       <div class="measured">
         <div class="panel">
           <h4>How fast</h4>
-          <p class="panel-sub">ClickHouse read latency on synthetic fixtures. Each row names its write load.</p>
-          <div class="table-wrap"><table>
-            <caption class="sr-only">Measured ClickHouse workloads</caption>
-            <thead><tr><th scope="col">Workload</th><th scope="col">ClickHouse limits</th><th scope="col">Result</th></tr></thead>
-            <tbody>
-              <tr><th scope="row">860k assets, 1m findings, 5m enrichment IDs, 20m package memberships</th><td data-label="ClickHouse limits">2 CPUs, 4&nbsp;GiB container, 3&nbsp;GiB server cap</td><td data-label="Result">Three catch-up runs: 90/90 reads, 18/18 update windows. Read p95 2.540&ndash;2.745&nbsp;s, which misses the 1.5&nbsp;s reference.</td></tr>
-              <tr><th scope="row">1m assets, 5m findings, 25m enrichment IDs, 100m package memberships, settled parts</th><td data-label="ClickHouse limits">8 CPUs, 16&nbsp;GiB container, 12&nbsp;GiB server cap</td><td data-label="Result">One diagnostic run: 30/30 reads, p95 1.579&nbsp;s. Catch-up under writes fails with these limits.</td></tr>
-              <tr><th scope="row">Same corpus during merge catch-up: 1 dashboard read/s and 200 observations/s for 30&nbsp;s</th><td data-label="ClickHouse limits">16 CPUs, 32&nbsp;GiB container, 24&nbsp;GiB server cap</td><td data-label="Result">Three runs: 90/90 reads, 18/18 update windows, 18/18 package reads, no errors. Read p95 3.814&ndash;4.222&nbsp;s. Verified write freshness p95 6.205&ndash;6.316&nbsp;s.</td></tr>
-            </tbody>
-          </table></div>
+          <p class="panel-sub">ClickHouse read latency and catch-up under write load, measured on synthetic fixtures from hundreds of thousands to a million assets, at stated CPU and memory limits.</p>
           <p class="panel-links"><a href="https://docs.vulngraph.ai/performance/query-measurements/">Query measurements</a><a href="https://docs.vulngraph.ai/performance/sizing/">Sizing guide</a><a href="https://docs.vulngraph.ai/performance/catchup-capacity/">Catch-up capacity</a></p>
         </div>
         <div class="panel">
@@ -188,7 +179,6 @@ execute_proposal      <span class="code-ok">executed</span>, once</code></pre></
             <div><dt>GitHub webhook</dt><dd>A verified event syncs that connector immediately. A burst of events coalesces into one sync.</dd></div>
             <div><dt>Cloud change events</dt><dd>Signed change notifications from your cloud queue an earlier sync, and an EC2 security-group rule change can refresh that one group.</dd></div>
             <div><dt>After a sync</dt><dd>The graph is re-correlated and rebuilt. Freshness depends on source coverage and job completion.</dd></div>
-            <div><dt>Not measured yet</dt><dd>Source-to-visible latency for a real cloud change. See the <a href="https://github.com/vulngraph/vulngraph/blob/main/ROADMAP.md">roadmap</a>.</dd></div>
           </dl>
           <p class="panel-links"><a href="https://docs.vulngraph.ai/getting-started/#5-keep-the-data-fresh">Keeping data fresh</a><a href="https://docs.vulngraph.ai/connector-change-events/">Change notifications</a></p>
         </div>

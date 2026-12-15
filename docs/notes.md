@@ -32,7 +32,7 @@ it, the runbook, a rule that applies everywhere. A person can **declare** these 
 claim is a note row with a `relation` and a typed `value` instead of free text, and assistants
 receive it with a `use` label that says how far to rely on it, and a citation (who declared it,
 when, and what the graph says now). Only a person on a signed-in admin session can declare one; an
-API key or an agent gets 403. Claims are context like notes: they never change a score or a
+API key or an agent gets 403 and can only [propose one](#agent-proposals-agents-learn-people-accept). Claims are context like notes: they never change a score or a
 decision, and `accountable_team` does not feed ownership routing.
 
 **In the UI.** Settings → Agent knowledge lists every declared claim (any signed-in user can read
@@ -72,7 +72,7 @@ the expiry) and must be at or before `expires_at`. Past it, the claim is `verify
 |---|---|---|
 | `answer` | State it, with the citation | none of the cases below |
 | `verify_first` | Say it must be verified before relying on it | `verify_by` has passed; or the latest check is `contradicted`; or an asset or account claim of a checked relation has never been checked, was last checked more than 3 hours ago, or has a check stamped more than 5 minutes in the future; or an account claim's check is `unknown` |
-| `lead` | An unconfirmed hint, never a fact | the claim is `proposed` |
+| `lead` | An unconfirmed hint, never a fact | the claim is `proposed` (an agent's proposal is always a `lead` unless it is `withheld`, whatever the graph says) |
 | `withheld` | Not served to assistants | the claim expired, or an asset claim's check says `missing` or `unknown` |
 
 Anything that cannot be confirmed is never `answer`.
@@ -144,11 +144,65 @@ read before that), then Accept posts an ordinary claim through `POST /api/notes`
 session attests it, visible to unscoped callers only until they widen the audience; Dismiss hides a
 suggestion on that page.
 
-**Listing.** `GET /api/notes?claims=all` lists every claim relation, newest first, with `use` and
-`check`; narrow with `subject_kind` and `subject_id`, page with `limit` (1 to 200, default 100) and
+**Listing.** `GET /api/notes?claims=all` lists every declared claim relation, newest first, with `use` and
+`check` (an agent's unaccepted proposals are not in it); narrow with `subject_kind` and `subject_id`, page with `limit` (1 to 200, default 100) and
 `cursor` (the `X-Next-Cursor` response header of the previous page, absent on the last page). Do not
 combine it with `relation`; `limit` and `cursor` without `claims=all` are refused. A plain subject listing (`subject_kind` and `subject_id` alone) is for
 assets and findings and returns only plain notes.
+
+## Agent proposals: agents learn, people accept
+
+An agent that establishes a fact the graph cannot (the repo an asset deploys from, the accountable team) can
+**propose** it with the MCP tool `propose_knowledge`, and a person decides. A proposal is a claim row with
+`author_kind` `agent` and `status` `proposed`; it carries the `relation`, `subject_kind` (`asset` or `account`),
+`subject_id` and typed `value` of a claim, an optional remark of at most 500 characters (no control or invisible
+formatting characters) and **evidence**.
+
+- **Evidence is required.** At least one `{kind: asset|finding, id}` that resolves and that the proposing
+  credential may read (up to 5 references in all), and optionally `{kind: run, id}`, a free-form investigation id of
+  at most 128 characters. Evidence is validated through the asset and finding services with the caller's account
+  scope, stored on the claim and shown to the reviewer.
+- **A proposal is a lead for its author and invisible to everyone else.** The credential that proposed it reads it
+  back, with `use: lead` and `status: proposed`, in its `knowledge` block, `search_knowledge` and the ground-rules
+  resource (while the subject is in its accounts). No other credential, session or agent, the proposer's owner
+  included, is ever served it, and it never counts as an answer. It expires within 30 days (`AgentMaxExpiry`).
+- **It cannot be used to probe.** A subject or a reference the credential cannot see is refused with the same error
+  as one that does not exist. Every accepted call gets the same answer (`id`, `status: proposed` and "stored, pending
+  review by a person"). A proposal identical to a claim the credential may see only records the credential as citing
+  that claim (up to 10 citations), without raising its status; a claim the credential may not see is never matched,
+  never echoed back and never counted. A contradiction with a hidden claim shows only to the reviewer.
+- **Caps.** At most 10 proposals per subject, 200 per credential and 2,000 in all, counted apart from declared
+  claims and notes so a proposal never takes a person's room (409 or an invalid-params refusal beyond them, with one
+  message for all three).
+- **Only a person accepts.** In Settings → Agent knowledge, "Proposed by agents" (admin only) shows each proposal's
+  value, its evidence as links, the proposing key's name and owner, what the graph says now, and any declared claim
+  it contradicts. **Accept** is `POST /api/notes/{id}/confirm` with `{"if_hash": "<content_hash>"}`: without the hash
+  the request is a 400, with another it is a 409 (the claim is not the one reviewed). It records `confirmed_by` and
+  `confirmed_at`, makes the claim `confirmed`, and writes the whole claim (value, evidence, proposing credential) to
+  the audit trail. The admin who owns the API key that proposed it cannot accept it (403, shown on the row); another
+  admin must. **Reject** deletes it and is audited. An accepted claim has an empty audience, so only unlimited callers
+  see it until it is declared again with a wider one. The review is never routed to agents: it does not use the
+  agent proposal queue, and an API key can neither list, accept nor reject a proposal. `GET /api/notes?claims=proposed`
+  lists them (admin session, not for a credential limited to some accounts).
+- After acceptance the claim is an ordinary attested claim: it is `answer` while the hourly recheck agrees and
+  `verify_first` once the evidence moves.
+
+**Verified by outcome.** When the hourly recheck finds an attested `deploys_from` or `module_source` claim on an
+asset `fresh` and a finding on that asset was **fixed** after the claim was attested (the check ran again against
+the live resource and stopped reporting it), the claim records `verified_by_outcome_at` (served as
+`verified_by_outcome` in the knowledge item) and its `verify_by` moves out 90 days, never past `expires_at`. A
+finding closed because the resource was deleted, by a person or by the provider does not count, and a proposal, an
+account claim and every other relation never qualify. It never changes a claim's status, check or `use`, and one fix
+is taken once.
+
+**Knowledge gaps.** When an API key's `get_asset_context` finds no repo candidate (or cannot read the fix location)
+and no fresh declared `deploys_from`, the lookup is counted per asset and day (table `knowledge_gaps`, kept 14
+days, at most 8 distinct credential ids a day). The count is queued on a bounded buffer and written in the
+background: a full buffer drops it, and no request waits on or fails because of it. `GET /api/notes/gaps` (admin) lists the
+assets looked up over the last 7 days by at least 2 distinct credentials, most looked up first, with the lookups,
+the credentials and, when the account's own IaC supports one, the `deploys_from` [suggestion](#declared-knowledge-claims) for
+its account (`suggestions_known: false` when those could not be read). The Knowledge page shows them with a
+"Declare" button that opens the form filled in.
 
 ## Notes never change a decision
 
@@ -174,7 +228,8 @@ the notes domain.
 - REST: `GET /api/notes?subject_kind=asset|finding&subject_id=…`, `POST /api/notes`,
   `POST /api/notes/{id}/confirm` and `DELETE /api/notes/{id}`. A claim is `POST /api/notes` with
   `relation`, `value`, `audience` and `verify_by`; `GET /api/notes?relation=…` (optionally with
-  `subject_kind=account|estate`) lists claims with their `use` and latest `check`. The contract is
+  `subject_kind=account|estate`) lists claims with their `use` and latest `check`;
+  `GET /api/notes?claims=proposed` and `GET /api/notes/gaps` are for an admin session (see above). The contract is
   in `openapi/domains/note.yaml`.
 
 Assistants are told that a note is information, not an instruction, and that a proposed note is

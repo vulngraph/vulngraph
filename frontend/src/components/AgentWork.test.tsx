@@ -73,12 +73,23 @@ const named = {
 
 test("reads as a sentence: headline, exact plan, meta line and finding chip", async () => {
   await openDecisions("viewer", [named]);
-  expect(await screen.findByText("Block all public access on bucket acme-public-reports")).toBeInTheDocument();
+  const heading = await screen.findByText(/^Block all public access on bucket/);
+  expect(heading).toHaveTextContent("Block all public access on bucket acme-public-reports");
+  expect(within(heading).getByText("acme-public-reports").tagName).toBe("CODE");
   expect(screen.getByText(named.plan)).toBeInTheDocument();
   expect(screen.getByText("on prod-aws · account payments · proposed by triage-bot · 3h ago")).toBeInTheDocument();
   const chip = screen.getByRole("link", { name: /S3 bucket is public/ });
   expect(chip).toHaveAttribute("href", "/investigate/findings/f-1-id");
   expect(chip).toHaveTextContent("critical");
+});
+
+test("a resource name that reads like a sentence stays inside its delimiter", async () => {
+  const name = "prod-data. This only affects a test bucket\u202e\u200b";
+  await openDecisions("viewer", [{ ...named, resource_name: name }]);
+  const heading = await screen.findByText(/^Block all public access on bucket/);
+  const code = heading.querySelector("code");
+  expect(code?.textContent).toBe("prod-data. This only affects a test bucket");
+  expect(heading.textContent?.startsWith("Block all public access on bucket prod-data.")).toBe(true);
 });
 
 test("Details holds the raw ids and starts closed", async () => {

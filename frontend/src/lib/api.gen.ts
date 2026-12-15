@@ -3845,7 +3845,7 @@ export interface components {
             execution_detail: string;
             execution_error: string;
             reviews: components["schemas"]["AgentReview"][];
-            /** @description The proposing credential's name (API key, agent identity or OAuth client), else its owner. Resolved at read time, never stored. */
+            /** @description The proposing credential's name (API key, agent identity or OAuth client). Resolved at read time, never stored; absent when it could not be resolved, and for a viewer unless the credential is their own. Display strings are cut at 128 characters. */
             agent_name?: string;
             /** @description The connector's name. Absent when it could not be read. */
             connector_name?: string;

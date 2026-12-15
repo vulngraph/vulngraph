@@ -57,4 +57,8 @@ func TestListProposals_UnresolvedNamesAreAbsent(t *testing.T) {
 	}
 	assert.Equal(t, false, got[0]["display_known"])
 	assert.Equal(t, "triage-bot", got[0]["agent_name"])
+
+	dir.agents = nil
+	got = listProposals(t, svc)
+	assert.NotContains(t, got[0], "agent_name", "the owner email is not a stand-in for the name")
 }

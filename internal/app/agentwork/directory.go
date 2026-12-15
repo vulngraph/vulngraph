@@ -114,15 +114,20 @@ func (d Sources) Findings(ctx context.Context, ids []string) (map[string]Finding
 func (d Sources) AgentNames(ctx context.Context, refs []AgentRef) (map[string]string, error) {
 	out := map[string]string{}
 	var errs []error
+	u, _ := auth.UserFromContext(ctx)
+	admin := u.Role == auth.RoleAdmin
 	keyOwners := map[string]bool{}
 	var wantIdentity, wantGrant bool
 	for _, r := range refs {
 		kind, _, _ := strings.Cut(r.Ref, ":")
 		switch kind {
 		case "key":
-			keyOwners[r.OwnerID] = true
+			// A key's name is its owner's to see; only an admin reads others'.
+			if admin || r.OwnerID == u.ID {
+				keyOwners[r.OwnerID] = true
+			}
 		case "identity":
-			wantIdentity = true
+			wantIdentity = admin
 		case "oauth":
 			wantGrant = true
 		}
@@ -149,8 +154,7 @@ func (d Sources) AgentNames(ctx context.Context, refs []AgentRef) (map[string]st
 		}
 	}
 	if wantGrant && d.GrantSvc != nil {
-		u, _ := auth.UserFromContext(ctx)
-		grants, err := d.GrantSvc.ListGrants(ctx, u.Role == auth.RoleAdmin)
+		grants, err := d.GrantSvc.ListGrants(ctx, admin)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("grants: %w", err))
 		}

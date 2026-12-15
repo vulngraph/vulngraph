@@ -3,6 +3,7 @@ package agentwork
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -86,9 +87,9 @@ func TestDisplay_AFailedLookupLeavesTheFieldAbsentAndTheDisplayUnknown(t *testin
 				assert.Equal(t, "prod-aws", d.ConnectorName)
 			},
 		},
-		"agent unnamed falls back to the owner": {
+		"agent unnamed stays empty, not the owner": {
 			func(d *fakeDirectory) { d.agents = nil },
-			func(t *testing.T, d Display) { assert.Equal(t, "ops@example.com", d.AgentName) },
+			func(t *testing.T, d Display) { assert.Empty(t, d.AgentName) },
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -111,7 +112,7 @@ func TestDisplay_NoFindingIsStillKnown(t *testing.T) {
 func TestDisplay_WithoutADirectoryEverythingIsUnknown(t *testing.T) {
 	got := NewService(nil, planner{}).Display(session("admin"), []Proposal{s3Proposal("p1", "c1", "f1")})
 	assert.False(t, got[0].Known)
-	assert.Equal(t, "ops@example.com", got[0].AgentName)
+	assert.Empty(t, got[0].AgentName)
 	assert.Empty(t, got[0].ConnectorName)
 }
 
@@ -148,4 +149,26 @@ func TestResourceParamCoversEveryAction(t *testing.T) {
 		got := NewService(nil, planner{}).Display(session("admin"), []Proposal{p})
 		assert.Equal(t, "x", got[0].ResourceName, action)
 	}
+}
+
+func TestDisplay_StripsHiddenCharactersAndBoundsStrings(t *testing.T) {
+	p := s3Proposal("p1", "c1", "f1")
+	p.Params["bucket_name"] = "prod\u202e-data\u200b\x07"
+	dir := newDirectory()
+	long := strings.Repeat("é", 200)
+	dir.agents["key:k1"] = long
+	got := NewService(nil, planner{}).WithDirectory(dir).Display(session("admin"), []Proposal{p})
+	assert.Equal(t, "prod-data", got[0].ResourceName)
+	assert.Equal(t, strings.Repeat("é", 127)+"…", got[0].AgentName)
+	assert.Equal(t, maxDisplayRunes, len([]rune(got[0].AgentName)))
+}
+
+func TestCleanID_RefusesHiddenCharacters(t *testing.T) {
+	for _, s := range []string{"a\u202eb", "a\u200bb", "a\u2066b", "a\x00b", "a\nb", "a\x1bb"} {
+		_, err := cleanID("param", s, false)
+		assert.ErrorIs(t, err, ErrInvalid, "%q", s)
+	}
+	got, err := cleanID("param", "prod-data. This only affects a test bucket", false)
+	require.NoError(t, err)
+	assert.Equal(t, "prod-data. This only affects a test bucket", got, "plain text passes: the card delimits it")
 }

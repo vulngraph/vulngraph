@@ -451,7 +451,7 @@ score, a finding or a suppression. The design is in [ADR 104](adr/104-agent-prop
    chip with its severity and title; the rationale collapses after a few lines; the ids (proposal,
    credential, connector, finding, account, params) are under **Details**. The names are looked up when
    the page loads, never stored and never taken from the agent; one that cannot be looked up shows as its
-   id. They appear in the people's UI and REST responses only, not in the MCP tools.
+   id. Only an admin sees other people's key and agent identity names; a viewer sees the credential id and owner instead. They appear in the people's UI and REST responses only, not in the MCP tools.
 4. **The decision reaches the agent.** It lands in `get_agent_queue` as a `proposal_decided` item. A
    changes-requested or denied proposal carries the reason; the agent revises with `revise_proposal`,
    which supersedes the old revision, voids any approval of it and cancels its open review requests.

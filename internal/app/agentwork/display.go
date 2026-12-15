@@ -2,6 +2,7 @@ package agentwork
 
 import (
 	"context"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/executor"
 	"github.com/vulngraph/vulngraph/internal/estatescope"
@@ -71,7 +72,7 @@ func (s *Service) Display(ctx context.Context, ps []Proposal) []Display {
 		return out
 	}
 	for i, p := range ps {
-		out[i] = Display{AgentName: p.ProposedBy, ResourceName: p.Params[resourceParam[p.Action]]}
+		out[i] = Display{ResourceName: p.Params[resourceParam[p.Action]]}
 	}
 	if s.dir == nil || len(ps) == 0 {
 		return out
@@ -105,7 +106,31 @@ func (s *Service) Display(ctx context.Context, ps []Proposal) []Display {
 		}
 		d.Known = haveConn && haveAgent && (p.FindingID == "" || haveFinding)
 	}
+	for i := range out {
+		d := &out[i]
+		for _, f := range []*string{&d.AgentName, &d.ConnectorName, &d.AccountID, &d.AccountLabel, &d.FindingTitle, &d.FindingSeverity, &d.ResourceName} {
+			*f = tidy(*f)
+		}
+	}
 	return out
+}
+
+// maxDisplayRunes bounds each display string on the way out.
+const maxDisplayRunes = 128
+
+// tidy drops control and invisible formatting characters and cuts s at
+// maxDisplayRunes with an ellipsis.
+func tidy(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if isHidden(r) {
+			return -1
+		}
+		return r
+	}, s)
+	if r := []rune(s); len(r) > maxDisplayRunes {
+		return string(r[:maxDisplayRunes-1]) + "…"
+	}
+	return s
 }
 
 func appendUnique(ids []string, id string) []string {

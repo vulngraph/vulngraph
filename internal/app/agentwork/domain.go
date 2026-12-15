@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -305,11 +306,19 @@ func cleanText(field, s string, required bool, maxRunes int) (string, error) {
 	return s, nil
 }
 
+// isHidden reports a control or format character (bidi overrides, zero-width
+// joiners and the like): never part of an id or a resource name, and able to
+// change how the text around it reads.
+func isHidden(r rune) bool { return unicode.Is(unicode.Cc, r) || unicode.Is(unicode.Cf, r) }
+
 // cleanID trims an id-like value and bounds it.
 func cleanID(field, s string, required bool) (string, error) {
 	s, err := cleanText(field, s, required, MaxIDBytes)
 	if err != nil {
 		return "", err
+	}
+	if strings.IndexFunc(s, isHidden) >= 0 {
+		return "", fmt.Errorf("%w: %s must not contain control or invisible formatting characters", ErrInvalid, field)
 	}
 	if len(s) > MaxIDBytes {
 		return "", fmt.Errorf("%w: %s is too long", ErrInvalid, field)

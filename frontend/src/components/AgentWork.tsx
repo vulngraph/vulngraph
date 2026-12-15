@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import type { AgentProposal, AgentWorkItem } from "../lib/api";
 import {
@@ -50,22 +50,37 @@ const STATUS_TEXT: Record<string, string> = {
   expired: "Approval expired",
 };
 
-// HEADLINES say in plain words what an action changes. The executor's plan
-// stays on the card too: that exact string is what a person approves.
-const HEADLINES: Partial<Record<string, (name: string, params: Record<string, string>) => string>> = {
-  s3_block_public: (n) => `Block all public access on bucket ${n}`,
-  sg_rule_remove: (n) => `Remove the open ingress rule from security group ${n}`,
-  iam_key_disable: (n, params) => `${params.delete_key === "true" ? "Delete" : "Disable"} the access key of IAM user ${n}`,
-  ec2_stop: (n) => `Stop EC2 instance ${n}`,
-  ec2_start: (n) => `Start EC2 instance ${n}`,
-  gcp_sa_key_disable: (n) => `Disable a key of service account ${n}`,
-  gcp_firewall_remove: (n) => `Remove firewall rule ${n}`,
-  azure_nsg_rule_remove: (n) => `Remove a rule from network security group ${n}`,
+// Control and invisible formatting characters (bidi overrides, zero-width
+// joiners) can reorder or hide the text around them.
+const HIDDEN = /[\p{Cc}\p{Cf}]/gu;
+
+// Name shows an agent-supplied resource name delimited, so it cannot read as
+// part of the sentence around it.
+function Name({ value }: { value: string }) {
+  return <code className="rounded bg-surface-2 px-1 font-mono">{value.replace(HIDDEN, "")}</code>;
+}
+
+// HEADLINES say in plain words what an action changes, claiming only what
+// the action and its params prove. The executor's plan stays on the card too:
+// that exact string is what a person approves.
+const HEADLINES: Partial<Record<string, (name: ReactNode, params: Record<string, string>) => ReactNode>> = {
+  s3_block_public: (n) => <>Block all public access on bucket {n}</>,
+  sg_rule_remove: (n) => <>Remove an ingress rule from security group {n}</>,
+  iam_key_disable: (n, params) => (
+    <>
+      {params.delete_key === "true" ? "Delete" : "Disable"} an access key of IAM user {n}
+    </>
+  ),
+  ec2_stop: (n) => <>Stop EC2 instance {n}</>,
+  ec2_start: (n) => <>Start EC2 instance {n}</>,
+  gcp_sa_key_disable: (n) => <>Disable a key of service account {n}</>,
+  gcp_firewall_remove: (n) => <>Remove firewall rule {n}</>,
+  azure_nsg_rule_remove: (n) => <>Remove a rule from network security group {n}</>,
 };
 
-function headline(p: AgentProposal): string {
+function headline(p: AgentProposal): ReactNode {
   const make = HEADLINES[p.action];
-  return make && p.resource_name ? make(p.resource_name, p.params) : p.plan;
+  return make && p.resource_name ? make(<Name value={p.resource_name} />, p.params) : p.plan;
 }
 
 // metaLine is "on <connector> · account <account> · proposed by <agent> · <when>".
@@ -144,6 +159,7 @@ function ProposalCard({ proposal: p, isAdmin }: { proposal: AgentProposal; isAdm
   const failed = decide.isError ? decide.error : review.isError ? review.error : null;
   const send = (decision: "approved" | "denied" | "changes_requested") => decide.mutate({ id: p.id, decision, reason });
   const title = headline(p);
+  const plainHeadline = typeof title === "string";
 
   return (
     <article className="rounded-lg border border-border-subtle bg-surface p-3">
@@ -155,7 +171,7 @@ function ProposalCard({ proposal: p, isAdmin }: { proposal: AgentProposal; isAdm
         {p.destructive && <span className="text-red">needs care: not restorable from the audit row</span>}
       </div>
       <p className="text-[13px] font-medium text-text">{title}</p>
-      {title !== p.plan && (
+      {!plainHeadline && (
         <p className="mt-0.5 text-[11px] text-text-3">
           <span>Exact plan: </span>
           <span className="text-text-2">{p.plan}</span>

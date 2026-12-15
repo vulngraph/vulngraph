@@ -124,6 +124,23 @@ func TestSources_AgentNamesByCredentialKind(t *testing.T) {
 	assert.True(t, grants.all, "an admin sees every grant")
 }
 
+// A key or identity name is not for every viewer: only an admin reads
+// others', and anyone reads their own keys.
+func TestSources_NonAdminSeesOnlyTheirOwnKeyNames(t *testing.T) {
+	keys := &fakeKeys{byOwner: map[string][]apikey.APIKey{
+		"u-v":   {{ID: "mine", Name: "my-key"}},
+		"u-oth": {{ID: "theirs", Name: "secret-name"}},
+	}}
+	d := Sources{KeySvc: keys, IdentitySvc: fakeIdentities{rows: []agentidentity.Identity{{ID: "i1", Name: "ci-agent"}}}}
+	ctx := auth.ContextWithUser(context.Background(), auth.User{ID: "u-v", Role: auth.RoleViewer})
+	got, err := d.AgentNames(ctx, []AgentRef{
+		{Ref: "key:mine", OwnerID: "u-v"}, {Ref: "key:theirs", OwnerID: "u-oth"}, {Ref: "identity:i1", OwnerID: "u-oth"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"key:mine": "my-key"}, got)
+	assert.Equal(t, []string{"u-v"}, keys.lists, "another owner's keys are not even read")
+}
+
 func TestSources_NonAdminReadsOnlyOwnGrants(t *testing.T) {
 	grants := &fakeGrants{}
 	ctx := auth.ContextWithUser(context.Background(), auth.User{ID: "u-v", Role: auth.RoleViewer})

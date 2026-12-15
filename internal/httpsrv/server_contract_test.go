@@ -278,27 +278,27 @@ func TestOpenAPIContract(t *testing.T) {
 			return "---\nname: contract-skill\ndescription: Contract test skill.\nversion: " + version +
 				"\napplies_to:\n  asset_types: [s3_bucket]\nrequires_tools: [get_asset_context]\n---\n" + body + "\n"
 		}
-		payload := func(text, ifDigest string, enabled bool) string {
-			b, err := json.Marshal(map[string]any{"content": text, "if_digest": ifDigest, "enabled": enabled})
+		payload := func(text, ifDigest, expected string, enabled bool) string {
+			b, err := json.Marshal(map[string]any{"content": text, "if_digest": ifDigest, "expected_digest": expected, "enabled": enabled})
 			require.NoError(t, err)
 			return string(b)
 		}
 		digestOf := func(text string) string { return skill.Digest(text) }
 		v1, v2 := content("1.0.0", "first"), content("1.1.0", "second")
 
-		rec := do(srv, http.MethodPost, "/api/skills/preview", admin, payload(v1, "", false))
+		rec := do(srv, http.MethodPost, "/api/skills/preview", admin, payload(v1, "", "", false))
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		conformsToSpec(t, router, http.MethodPost, "/api/skills/preview", rec)
 
-		rec = do(srv, http.MethodPost, "/api/skills", admin, payload(v1, digestOf(v1), true))
+		rec = do(srv, http.MethodPost, "/api/skills", admin, payload(v1, digestOf(v1), "", true))
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 		conformsToSpec(t, router, http.MethodPost, "/api/skills", rec)
-		require.Equal(t, http.StatusForbidden, do(srv, http.MethodPost, "/api/skills", viewer, payload(v1, digestOf(v1), true)).Code)
+		require.Equal(t, http.StatusForbidden, do(srv, http.MethodPost, "/api/skills", viewer, payload(v1, digestOf(v1), "", true)).Code)
 
-		rec = do(srv, http.MethodPost, "/api/skills", admin, payload(v2, digestOf(v1), true))
+		rec = do(srv, http.MethodPost, "/api/skills", admin, payload(v2, digestOf(v1), digestOf(v1), true))
 		require.Equal(t, http.StatusConflict, rec.Code, "an update confirmed with the wrong digest")
 		conformsToSpec(t, router, http.MethodPost, "/api/skills", rec)
-		rec = do(srv, http.MethodPost, "/api/skills", admin, payload(v2, digestOf(v2), true))
+		rec = do(srv, http.MethodPost, "/api/skills", admin, payload(v2, digestOf(v2), digestOf(v1), true))
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		conformsToSpec(t, router, http.MethodPost, "/api/skills", rec)
 
@@ -312,7 +312,13 @@ func TestOpenAPIContract(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code, "a built-in skill")
 		conformsToSpec(t, router, http.MethodGet, "/api/skills/find-fix-location", rec)
 
-		rec = do(srv, http.MethodPatch, "/api/skills/contract-skill", admin, `{"enabled":false,"required":true}`)
+		rec = do(srv, http.MethodPatch, "/api/skills/contract-skill", admin, `{"enabled":true,"required":true,"if_digest":"`+digestOf(v2)+`"}`)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		conformsToSpec(t, router, http.MethodPatch, "/api/skills/contract-skill", rec)
+		rec = do(srv, http.MethodPatch, "/api/skills/contract-skill", admin, `{"enabled":true}`)
+		require.Equal(t, http.StatusConflict, rec.Code, "turning on without the reviewed digest")
+		conformsToSpec(t, router, http.MethodPatch, "/api/skills/contract-skill", rec)
+		rec = do(srv, http.MethodPatch, "/api/skills/contract-skill", admin, `{"enabled":false}`)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		conformsToSpec(t, router, http.MethodPatch, "/api/skills/contract-skill", rec)
 		rec = do(srv, http.MethodPatch, "/api/skills/find-fix-location", admin, `{"enabled":false}`)

@@ -41,7 +41,7 @@ requires_tools:
 | body | Markdown after the frontmatter, at most 20 KB. |
 
 The whole file is UTF-8 with no control characters and no invisible formatting characters
-(zero-width spaces, bidi overrides, byte order marks), so a reviewer sees the same text an agent
+(zero-width spaces, bidi overrides, byte order marks), no line or paragraph separators (U+2028, U+2029) and no private-use characters, so a reviewer sees the same text an agent
 reads. Newlines and tabs are allowed. The frontmatter holds only the fields above; any other key
 is refused.
 
@@ -85,11 +85,18 @@ skill, an update or already installed. Nothing is stored yet. **Install** stores
   revisions stay for audit. The new revision keeps the old one's `enabled` and `required` flags, so
   the update takes effect at once for an enabled skill, and you must confirm it by typing the first
   8 characters of its digest. Over REST this is `if_digest`: it must equal the sha256 of the
-  content you send, and a missing or wrong one is `409`.
+  content you send, and a missing or wrong one is `409`. `expected_digest` (the `current_digest`
+  the preview returned, empty for a new skill) names the revision you reviewed it against. The
+  server re-reads the stored revision under a lock and answers `409` if it is not that one, so two
+  admins cannot overwrite each other, a "new" skill that now exists is refused, and the flags the
+  update keeps are those of the revision it actually replaces.
 - Installing the content already installed changes nothing.
 - At most 100 skills can be installed.
 
-**Enable** and **Disable** control whether agents are offered a skill. **Require** marks it as one an
+**Enable** and **Disable** control whether agents are offered a skill. Over REST, turning `enabled`
+or `required` on needs `if_digest`, the digest of the revision you reviewed; the server checks it in
+the statement that changes the flag and answers `409` if the skill was updated meanwhile. Install,
+flag changes and delete share one lock. **Require** marks it as one an
 administrator wants agents to load before investigating what it applies to: it is listed first in
 hints and flagged in the index. That is guidance; the server cannot tell whether an agent read it.
 **Delete** removes a skill from use; every revision stays in storage and the audit row keeps its
@@ -101,7 +108,11 @@ user), `POST /api/skills/preview`, `POST /api/skills`, `PATCH /api/skills/{name}
 
 Every change is written to the [audit trail](security-hardening.md#what-is-recorded):
 `skill.install`, `skill.update`, `skill.enable`, `skill.disable`, `skill.require`,
-`skill.unrequire` and `skill.delete`, each with the skill name, version and digest.
+`skill.unrequire` and `skill.delete`, each with the skill name, version and digest. As in the other
+domains, the audit trail lives in ClickHouse and Postgres cannot join its transaction: the row is
+written after the change commits, and a failed write is logged (`AUDIT WRITE FAILED`), not retried.
+A `get_skill` load is not audited (that would be a ClickHouse write per read); it is logged at debug
+level with the skill name, digest and principal, never the body.
 
 ## What agents see over MCP
 
@@ -127,5 +138,5 @@ agent](agent-access.md#limit-an-agent-to-some-tools-or-accounts)). Omit it and t
 every enabled skill; set it and the key sees and loads only those, and the others read as absent.
 A name need not be installed yet. Skills hold no estate data, so an account-limited key may use
 `list_skills` and `get_skill`, and gets only the skills in its list (or all, when it has no list).
-The limit is set when the key is created. It applies to API keys; agent identities and MCP OAuth
+A skill limit alone makes the key limited: it works only on `POST /api/mcp`. A skill limit alone makes the key limited: it works only on `POST /api/mcp`. The limit is set when the key is created. It applies to API keys; agent identities and MCP OAuth
 grants load every enabled skill.

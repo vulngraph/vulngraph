@@ -73,13 +73,17 @@ type previewResponse struct {
 type contentRequest struct {
 	Content  string `json:"content"`
 	IfDigest string `json:"if_digest"`
-	Enabled  bool   `json:"enabled"`
-	Required bool   `json:"required"`
+	// ExpectedDigest is the current_digest the preview returned; empty for a new skill.
+	ExpectedDigest string `json:"expected_digest"`
+	Enabled        bool   `json:"enabled"`
+	Required       bool   `json:"required"`
 }
 
 type flagsRequest struct {
-	Enabled  *bool `json:"enabled"`
-	Required *bool `json:"required"`
+	// IfDigest is the digest of the revision reviewed; needed to turn a flag on.
+	IfDigest string `json:"if_digest"`
+	Enabled  *bool  `json:"enabled"`
+	Required *bool  `json:"required"`
 }
 
 // List returns every skill without its body. Any signed-in user.
@@ -159,7 +163,7 @@ func (h *Handler) SetFlags(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.InvalidInput("request body must be JSON with enabled and/or required"))
 		return
 	}
-	e, err := h.svc.SetFlags(r.Context(), r.PathValue("name"), req.Enabled, req.Required)
+	e, err := h.svc.SetFlags(r.Context(), r.PathValue("name"), req.Enabled, req.Required, req.IfDigest)
 	if writeInputError(w, err) {
 		return
 	}
@@ -213,8 +217,10 @@ func writeInputError(w http.ResponseWriter, err error) bool {
 		out = errs.NotFound("skill not found")
 	case errors.Is(err, ErrBuiltin):
 		out = errs.Conflict("a built-in skill ships with the release: it cannot be replaced, changed or deleted")
+	case errors.Is(err, ErrStale):
+		out = errs.Conflict("the skill changed since you reviewed it (another install or a delete got there first); preview it again")
 	case errors.Is(err, ErrDigestMismatch):
-		out = errs.Conflict("if_digest must be the sha256 digest of the content being installed; preview it, read it, and send the digest it shows")
+		out = errs.Conflict("if_digest must be the sha256 digest of the content being installed, and turning on enabled or required needs the digest of the revision you reviewed; preview it, read it, and send the digest it shows")
 	case errors.Is(err, ErrTooManySkills):
 		out = errs.Conflict("the maximum number of installed skills is reached; delete one first")
 	case errors.Is(err, ErrUnknownTool):

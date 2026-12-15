@@ -31,11 +31,13 @@ INSERT INTO skills (name, revision, version, digest, content, installed_by, enab
 VALUES (@name::text, @revision::int, @version::text, @digest::text, @content::text, @installed_by::text, @enabled::boolean, @required::boolean)
 RETURNING *;
 
+-- expected is the digest the caller reviewed; NULL skips the check (turning a flag off).
 -- name: SetSkillFlags :one
 UPDATE skills
 SET enabled  = coalesce(sqlc.narg('enabled')::boolean, enabled),
     required = coalesce(sqlc.narg('required')::boolean, required)
 WHERE id = (SELECT s.id FROM skills s WHERE s.name = @name::text AND s.deleted_at IS NULL ORDER BY s.revision DESC LIMIT 1)
+  AND (sqlc.narg('expected')::text IS NULL OR digest = sqlc.narg('expected')::text)
 RETURNING *;
 
 -- name: DeleteSkill :execrows

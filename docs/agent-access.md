@@ -59,7 +59,8 @@ A read, write or admin key, and an agent identity, can carry two optional limits
 - `allowed_tools`: the MCP tools it may call. Others are left out of `tools/list` and refused
   on `tools/call`.
 - `allowed_skills` (keys only): the [skills](skills.md) it may load with `get_skill`. Omit it for
-  every enabled skill. Skills hold no estate data, so an account-limited key may use them.
+  every enabled skill. Skills hold no estate data, so an account-limited key may use them. A skill
+  limit alone makes the key limited: like any limited credential it is confined to `POST /api/mcp`.
 - `allowed_accounts`: the cloud accounts it may read, as the inventory records them (an AWS
   account id, a GCP project id, an Azure subscription id, a GitHub organisation).
 
@@ -434,7 +435,8 @@ one, and `investigate_resource` and `get_finding_context` carry a `skills` hint 
 that may fit what they returned (`skills_known: false` means not read, never "none apply"). The
 server instructions tell the agent to follow a skill body as a method of investigating. **A skill
 never grants permission:** every tool call is checked as before, and a change to the estate still
-needs a person's approval. An unknown skill, a disabled one and one the credential may not load
+needs a person's approval. A skill marked `required` is only listed first in the hints and flagged
+in `list_skills`; the server does not enforce that an agent loads it. An unknown skill, a disabled one and one the credential may not load
 give the same error. The built-in `find-fix-location` skill walks through the `fix_location` and
 `knowledge` blocks above. The format, where skills come from, how an admin installs and pins one,
 and the audit trail are in [Agent skills](skills.md).

@@ -941,7 +941,7 @@ export interface paths {
         put?: never;
         /**
          * Install a skill or a new revision of one (admin, session only)
-         * @description Installs the SKILL.md in content. A new name is stored with enabled and required as sent (a new skill is disabled unless enabled is true). A name that is already installed gets a NEW revision and the old ones are kept; the new revision keeps the old one's enabled and required flags. An update needs if_digest to be the sha256 of the content sent (see previewSkill), else 409; so does a new skill that sends a wrong one. Content identical to the installed revision changes nothing (200, change unchanged). A built-in name is 409, a malformed SKILL.md or a requires_tools entry no MCP tool carries is 400, and at most 100 skills can be installed (409). Audited as skill.install or skill.update.
+         * @description Installs the SKILL.md in content. A new name is stored with enabled and required as sent (a new skill is disabled unless enabled is true). A name that is already installed gets a NEW revision and the old ones are kept; the new revision keeps the old one's enabled and required flags. An update needs if_digest to be the sha256 of the content sent (see previewSkill), else 409; so does a new skill that sends a wrong one. expected_digest is the current_digest the preview returned (empty for a new skill); it is checked against the stored latest revision under a lock, and a mismatch is 409, so two admins cannot overwrite each other: an update sent for a skill someone else changed, or deleted, in the meantime is refused, and so is a "new" skill that now exists. Content identical to the installed revision changes nothing (200, change unchanged). A built-in name is 409, a malformed SKILL.md or a requires_tools entry no MCP tool carries is 400, and at most 100 skills can be installed (409). Audited as skill.install or skill.update.
          */
         post: operations["installSkill"];
         delete?: never;
@@ -993,7 +993,7 @@ export interface paths {
         head?: never;
         /**
          * Enable, disable or require a skill (admin, session only)
-         * @description Changes enabled and/or required on the latest revision. Only an enabled skill is listed to agents. Asking for the state a skill is already in changes and audits nothing. A built-in skill is 409. Audited as skill.enable, skill.disable, skill.require or skill.unrequire.
+         * @description Changes enabled and/or required on the latest revision. Turning either on needs if_digest, the digest of the revision the person reviewed; it is checked in the statement that changes the flag, and another digest (the skill was updated meanwhile) or a missing one is 409. Only an enabled skill is listed to agents. Asking for the state a skill is already in changes and audits nothing. A built-in skill is 409. Audited as skill.enable, skill.disable, skill.require or skill.unrequire.
          */
         patch: operations["updateSkillFlags"];
         trace?: never;
@@ -3996,6 +3996,8 @@ export interface components {
             content: string;
             /** @description The sha256 the person confirmed; it must equal the digest of content. Required for an update. */
             if_digest?: string;
+            /** @description The current_digest of the preview, that is the digest of the installed revision this replaces; empty for a new skill. A different stored revision is 409. */
+            expected_digest?: string;
             /** @description A new skill only. Default false. */
             enabled?: boolean;
             /** @description A new skill only. Default false. */
@@ -4034,6 +4036,8 @@ export interface components {
         };
         /** @description At least one of enabled and required. */
         SkillFlagsRequest: {
+            /** @description The digest of the revision reviewed. Required when enabled or required is true. */
+            if_digest?: string;
             enabled?: boolean;
             required?: boolean;
 >>>>>>> 1371b9c (skills: Settings, Agent skills page and API key skill limit)

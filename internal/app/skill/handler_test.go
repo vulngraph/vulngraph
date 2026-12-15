@@ -42,7 +42,13 @@ func viewerCtx() context.Context {
 
 func installBody(t *testing.T, content, ifDigest string, enabled bool) string {
 	t.Helper()
-	b, err := json.Marshal(map[string]any{"content": content, "if_digest": ifDigest, "enabled": enabled})
+	return installBodyOver(t, content, ifDigest, "", enabled)
+}
+
+// installBodyOver is an install that replaces the revision with digest expected.
+func installBodyOver(t *testing.T, content, ifDigest, expected string, enabled bool) string {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{"content": content, "if_digest": ifDigest, "expected_digest": expected, "enabled": enabled})
 	require.NoError(t, err)
 	return string(b)
 }
@@ -69,13 +75,13 @@ func TestInstallHandler_CreatedThenUpdatedThenUnchanged(t *testing.T) {
 	require.Equal(t, "admin@b.example", got["installed_by"])
 	require.Contains(t, got["body"], "old")
 
-	rec = do(t, mux, adminCtx(), http.MethodPost, "/api/skills", installBody(t, v2, Digest(v2), false))
+	rec = do(t, mux, adminCtx(), http.MethodPost, "/api/skills", installBodyOver(t, v2, Digest(v2), Digest(v1), false))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	require.Equal(t, "update", got["change"])
 	require.EqualValues(t, 2, got["revision"])
 
-	rec = do(t, mux, adminCtx(), http.MethodPost, "/api/skills", installBody(t, v2, Digest(v2), false))
+	rec = do(t, mux, adminCtx(), http.MethodPost, "/api/skills", installBodyOver(t, v2, Digest(v2), Digest(v2), false))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	require.Equal(t, "unchanged", got["change"])
@@ -88,9 +94,17 @@ func TestInstallHandler_WrongIfDigest_409(t *testing.T) {
 	require.Equal(t, http.StatusCreated, do(t, mux, adminCtx(), http.MethodPost, "/api/skills", installBody(t, v1, Digest(v1), true)).Code)
 
 	for name, digest := range map[string]string{"missing": "", "the old content's": Digest(v1), "made up": strings.Repeat("0", 64)} {
-		rec := do(t, mux, adminCtx(), http.MethodPost, "/api/skills", installBody(t, v2, digest, true))
+		rec := do(t, mux, adminCtx(), http.MethodPost, "/api/skills", installBodyOver(t, v2, digest, Digest(v1), true))
 		require.Equal(t, http.StatusConflict, rec.Code, name)
 		require.Contains(t, rec.Body.String(), "if_digest")
+	}
+	require.Len(t, repo.rows, 1)
+
+	// An admin who previewed an older revision, or saw the skill as new, is refused.
+	for name, expected := range map[string]string{"saw it as new": "", "saw another revision": strings.Repeat("c", 64)} {
+		rec := do(t, mux, adminCtx(), http.MethodPost, "/api/skills", installBodyOver(t, v2, Digest(v2), expected, true))
+		require.Equal(t, http.StatusConflict, rec.Code, name)
+		require.Contains(t, rec.Body.String(), "reviewed")
 	}
 	require.Len(t, repo.rows, 1)
 }
@@ -204,7 +218,7 @@ func TestSetFlagsAndDeleteHandlers(t *testing.T) {
 	c := skillText("a-skill", "1", "x")
 	do(t, mux, adminCtx(), http.MethodPost, "/api/skills", installBody(t, c, Digest(c), false))
 
-	rec := do(t, mux, adminCtx(), http.MethodPatch, "/api/skills/a-skill", `{"enabled":true,"required":true}`)
+	rec := do(t, mux, adminCtx(), http.MethodPatch, "/api/skills/a-skill", `{"enabled":true,"required":true,"if_digest":"`+Digest(c)+`"}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
@@ -212,7 +226,9 @@ func TestSetFlagsAndDeleteHandlers(t *testing.T) {
 	require.Equal(t, true, got["required"])
 
 	require.Equal(t, http.StatusBadRequest, do(t, mux, adminCtx(), http.MethodPatch, "/api/skills/a-skill", `{}`).Code)
-	require.Equal(t, http.StatusNotFound, do(t, mux, adminCtx(), http.MethodPatch, "/api/skills/nope", `{"enabled":true}`).Code)
+	require.Equal(t, http.StatusNotFound, do(t, mux, adminCtx(), http.MethodPatch, "/api/skills/nope", `{"enabled":true,"if_digest":"x"}`).Code)
+	require.Equal(t, http.StatusConflict, do(t, mux, adminCtx(), http.MethodPatch, "/api/skills/a-skill", `{"enabled":true}`).Code, "turning on needs the reviewed digest")
+	require.Equal(t, http.StatusConflict, do(t, mux, adminCtx(), http.MethodPatch, "/api/skills/a-skill", `{"required":false,"enabled":true,"if_digest":"`+strings.Repeat("d", 64)+`"}`).Code, "a digest that is not the latest revision")
 	require.Equal(t, http.StatusConflict, do(t, mux, adminCtx(), http.MethodPatch, "/api/skills/find-fix-location", `{"enabled":false}`).Code)
 
 	require.Equal(t, http.StatusNoContent, do(t, mux, adminCtx(), http.MethodDelete, "/api/skills/a-skill", "").Code)

@@ -64,7 +64,7 @@ test("a built-in skill has no controls, an installed one can be enabled", async 
   await openPage();
   expect(screen.getAllByRole("button", { name: "delete" })).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "Enable" }));
-  await waitFor(() => expect(patches).toEqual([{ enabled: true }]));
+  await waitFor(() => expect(patches).toEqual([{ if_digest: digestB, enabled: true }]));
 });
 
 test("the body is shown as text, never as HTML", async () => {
@@ -97,7 +97,7 @@ test("installing a new skill previews it, then sends the confirmed digest", asyn
   expect(await screen.findByText(`sha256 ${digestB}`)).toBeInTheDocument();
   fireEvent.click(screen.getByLabelText("Enable now"));
   fireEvent.click(screen.getByRole("button", { name: "Install" }));
-  await waitFor(() => expect(installs).toEqual([{ content: text, if_digest: digestB, enabled: true, required: false }]));
+  await waitFor(() => expect(installs).toEqual([{ content: text, if_digest: digestB, expected_digest: "", enabled: true, required: false }]));
   expect(await screen.findByText("Installed: new-skill v1.")).toBeInTheDocument();
 });
 
@@ -122,7 +122,7 @@ test("an update needs the digest prefix typed before it can be installed", async
   expect(button).toBeEnabled();
   fireEvent.click(button);
   await waitFor(() => expect(installs).toHaveLength(1));
-  expect(installs[0]).toMatchObject({ if_digest: digestB });
+  expect(installs[0]).toMatchObject({ if_digest: digestB, expected_digest: digestA });
 });
 
 test("a refused SKILL.md shows the reason", async () => {

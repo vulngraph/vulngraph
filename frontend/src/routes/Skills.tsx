@@ -99,14 +99,14 @@ function SkillRow({ skill: s, isAdmin }: { skill: Skill; isAdmin: boolean }) {
             <Button
               variant="ghost"
               disabled={flags.isPending}
-              onClick={() => flags.mutate({ name: s.name, enabled: !s.enabled })}
+              onClick={() => flags.mutate({ name: s.name, ifDigest: s.digest, enabled: !s.enabled })}
             >
               {s.enabled ? "Disable" : "Enable"}
             </Button>
             <Button
               variant="ghost"
               disabled={flags.isPending}
-              onClick={() => flags.mutate({ name: s.name, required: !s.required })}
+              onClick={() => flags.mutate({ name: s.name, ifDigest: s.digest, required: !s.required })}
             >
               {s.required ? "Not required" : "Require"}
             </Button>
@@ -184,7 +184,7 @@ function InstallSkill() {
   function doInstall() {
     if (!reviewed) return;
     install.mutate(
-      { content, ifDigest: reviewed.digest, enabled, required },
+      { content, ifDigest: reviewed.digest, expectedDigest: reviewed.current_digest, enabled, required },
       {
         onSuccess: (res) => {
           setDone(`${res.change === "unchanged" ? "Already installed" : "Installed"}: ${res.name} v${res.version}.`);

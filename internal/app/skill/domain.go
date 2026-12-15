@@ -85,6 +85,14 @@ type Record struct {
 	Required    bool
 }
 
+// InstallResult is what an install did. Previous is the revision it replaced,
+// nil for a new skill. Changed is false when the content was already installed.
+type InstallResult struct {
+	Record   Record
+	Previous *Record
+	Changed  bool
+}
+
 // Entry is a skill as the index and the REST API show it.
 type Entry struct {
 	Skill
@@ -127,8 +135,10 @@ var (
 	ErrBuiltin = errors.New("skill: a built-in skill cannot be changed, replaced or deleted")
 	// ErrDigestMismatch: if_digest is missing, or is not the digest of the content sent.
 	ErrDigestMismatch = errors.New("skill: if_digest does not match the digest of the content")
-	ErrTooManySkills  = errors.New("skill: too many installed skills")
-	ErrUnknownTool    = errors.New("skill: requires_tools names a tool this server does not serve")
+	// ErrStale: the skill is not what the caller reviewed (another install, or a delete, got there first).
+	ErrStale         = errors.New("skill: changed since it was reviewed")
+	ErrTooManySkills = errors.New("skill: too many installed skills")
+	ErrUnknownTool   = errors.New("skill: requires_tools names a tool this server does not serve")
 )
 
 // InvalidError is a SKILL.md the validator refused; Detail says what to fix.

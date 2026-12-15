@@ -180,6 +180,7 @@ UPDATE skills
 SET enabled  = coalesce($1::boolean, enabled),
     required = coalesce($2::boolean, required)
 WHERE id = (SELECT s.id FROM skills s WHERE s.name = $3::text AND s.deleted_at IS NULL ORDER BY s.revision DESC LIMIT 1)
+  AND ($4::text IS NULL OR digest = $4::text)
 RETURNING id, name, revision, version, digest, content, installed_by, installed_at, enabled, required, deleted_at
 `
 
@@ -187,10 +188,17 @@ type SetSkillFlagsParams struct {
 	Enabled  pgtype.Bool
 	Required pgtype.Bool
 	Name     string
+	Expected pgtype.Text
 }
 
+// expected is the digest the caller reviewed; NULL skips the check (turning a flag off).
 func (q *Queries) SetSkillFlags(ctx context.Context, arg SetSkillFlagsParams) (Skill, error) {
-	row := q.db.QueryRow(ctx, setSkillFlags, arg.Enabled, arg.Required, arg.Name)
+	row := q.db.QueryRow(ctx, setSkillFlags,
+		arg.Enabled,
+		arg.Required,
+		arg.Name,
+		arg.Expected,
+	)
 	var i Skill
 	err := row.Scan(
 		&i.ID,

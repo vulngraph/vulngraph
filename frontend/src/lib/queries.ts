@@ -500,10 +500,11 @@ function invalidateSkills(qc: ReturnType<typeof useQueryClient>) {
 export function useInstallSkill() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (d: { content: string; ifDigest: string; enabled: boolean; required: boolean }) =>
+    mutationFn: (d: { content: string; ifDigest: string; expectedDigest: string; enabled: boolean; required: boolean }) =>
       api.post<InstallSkillResponse>("/api/skills", {
         content: d.content,
         if_digest: d.ifDigest,
+        expected_digest: d.expectedDigest,
         enabled: d.enabled,
         required: d.required,
       }),
@@ -514,8 +515,8 @@ export function useInstallSkill() {
 export function useUpdateSkillFlags() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (d: { name: string; enabled?: boolean; required?: boolean }) =>
-      api.patch<Skill>(`/api/skills/${encodeURIComponent(d.name)}`, { enabled: d.enabled, required: d.required }),
+    mutationFn: (d: { name: string; ifDigest: string; enabled?: boolean; required?: boolean }) =>
+      api.patch<Skill>(`/api/skills/${encodeURIComponent(d.name)}`, { if_digest: d.ifDigest, enabled: d.enabled, required: d.required }),
     onSuccess: () => invalidateSkills(qc),
   });
 }

@@ -67,16 +67,28 @@ func (f *fakeRepo) Versions(_ context.Context, name string) ([]Record, error) {
 	return out, nil
 }
 
-func (f *fakeRepo) Insert(_ context.Context, rec Record) (Record, error) {
-	if _, ok := f.latest(rec.Name); !ok {
-		live := map[string]bool{}
+// Install mirrors PGRepo.Install: the decision is made on the latest row, at the moment of the call.
+func (f *fakeRepo) Install(_ context.Context, rec Record, expected string) (InstallResult, error) {
+	latest, live := f.latest(rec.Name)
+	var previous *Record
+	switch {
+	case live && latest.Digest != expected, !live && expected != "":
+		return InstallResult{}, ErrStale
+	case live:
+		if latest.Digest == rec.Digest {
+			return InstallResult{Record: latest}, nil
+		}
+		previous = &latest
+		rec.Enabled, rec.Required = latest.Enabled, latest.Required
+	default:
+		liveNames := map[string]bool{}
 		for _, r := range f.rows {
 			if !f.gone[r.Name] {
-				live[r.Name] = true
+				liveNames[r.Name] = true
 			}
 		}
-		if len(live) >= MaxEstateSkills {
-			return Record{}, ErrTooManySkills
+		if len(liveNames) >= MaxEstateSkills {
+			return InstallResult{}, ErrTooManySkills
 		}
 	}
 	rev := 1
@@ -89,12 +101,19 @@ func (f *fakeRepo) Insert(_ context.Context, rec Record) (Record, error) {
 	delete(f.gone, rec.Name)
 	rec.Revision, rec.ID, rec.InstalledAt = rev, fmt.Sprintf("id-%d", len(f.rows)), time.Unix(1700000000, 0)
 	f.rows = append(f.rows, rec)
-	return rec, nil
+	return InstallResult{Record: rec, Previous: previous, Changed: true}, nil
 }
 
-func (f *fakeRepo) SetFlags(_ context.Context, name string, enabled, required *bool) (Record, error) {
-	for i := len(f.rows) - 1; i >= 0; i-- {
-		if f.rows[i].Name == name && f.rows[i].Revision == f.mustLatest(name).Revision {
+func (f *fakeRepo) SetFlags(_ context.Context, name string, enabled, required *bool, expected string) (Record, error) {
+	cur, ok := f.latest(name)
+	if !ok {
+		return Record{}, ErrNotFound
+	}
+	if expected != "" && cur.Digest != expected {
+		return Record{}, ErrStale
+	}
+	for i := range f.rows {
+		if f.rows[i].Name == name && f.rows[i].Revision == cur.Revision {
 			if enabled != nil {
 				f.rows[i].Enabled = *enabled
 			}
@@ -106,8 +125,6 @@ func (f *fakeRepo) SetFlags(_ context.Context, name string, enabled, required *b
 	}
 	return Record{}, ErrNotFound
 }
-
-func (f *fakeRepo) mustLatest(name string) Record { r, _ := f.latest(name); return r }
 
 func (f *fakeRepo) Delete(_ context.Context, name string) error {
 	if _, ok := f.latest(name); !ok {
@@ -208,17 +225,17 @@ func TestInstall_UpdateNeedsTheNewDigestAndKeepsOldVersions(t *testing.T) {
 	v1 := skillText("a-skill", "1.0.0", "old procedure")
 	v2 := skillText("a-skill", "1.1.0", "new procedure")
 	e1 := install(t, svc, v1, true)
-	_, err := svc.SetFlags(adminCtx(), "a-skill", nil, ptr(true))
+	_, err := svc.SetFlags(adminCtx(), "a-skill", nil, ptr(true), Digest(v1))
 	require.NoError(t, err)
 	require.True(t, e1.Enabled)
 
 	for name, digest := range map[string]string{"missing": "", "digest of the old content": Digest(v1), "garbage": "abc"} {
-		_, _, err := svc.Install(adminCtx(), InstallInput{Content: v2, IfDigest: digest})
+		_, _, err := svc.Install(adminCtx(), InstallInput{Content: v2, IfDigest: digest, ExpectedDigest: Digest(v1)})
 		require.ErrorIs(t, err, ErrDigestMismatch, name)
 	}
 	require.Len(t, repo.rows, 1, "no wrong digest stored anything")
 
-	e2, change, err := svc.Install(adminCtx(), InstallInput{Content: v2, IfDigest: Digest(v2)})
+	e2, change, err := svc.Install(adminCtx(), InstallInput{Content: v2, IfDigest: Digest(v2), ExpectedDigest: Digest(v1)})
 	require.NoError(t, err)
 	require.Equal(t, ChangeUpdate, change)
 	require.Equal(t, 2, e2.Revision)
@@ -245,7 +262,7 @@ func TestInstall_SameContentChangesNothing(t *testing.T) {
 	install(t, svc, content, true)
 	n := len(audit.rows)
 
-	e, change, err := svc.Install(adminCtx(), InstallInput{Content: content, IfDigest: Digest(content)})
+	e, change, err := svc.Install(adminCtx(), InstallInput{Content: content, IfDigest: Digest(content), ExpectedDigest: Digest(content)})
 	require.NoError(t, err)
 	require.Equal(t, ChangeUnchanged, change)
 	require.Equal(t, 1, e.Revision)
@@ -280,7 +297,7 @@ func TestInstall_CapOnSkills(t *testing.T) {
 	_, _, err := svc.Install(adminCtx(), InstallInput{Content: extra})
 	require.ErrorIs(t, err, ErrTooManySkills)
 	update := skillText("s000", "2", "y")
-	_, _, err = svc.Install(adminCtx(), InstallInput{Content: update, IfDigest: Digest(update)})
+	_, _, err = svc.Install(adminCtx(), InstallInput{Content: update, IfDigest: Digest(update), ExpectedDigest: Digest(skillText("s000", "1", "x"))})
 	require.NoError(t, err, "an update is not a new skill")
 }
 
@@ -297,7 +314,7 @@ func TestWrites_RefusedOnAnAPIKey(t *testing.T) {
 	require.ErrorIs(t, err, ErrNeedsPerson)
 	_, err = svc.Preview(ctx, content)
 	require.ErrorIs(t, err, ErrNeedsPerson)
-	_, err = svc.SetFlags(ctx, "a-skill", ptr(false), nil)
+	_, err = svc.SetFlags(ctx, "a-skill", ptr(false), nil, "")
 	require.ErrorIs(t, err, ErrNeedsPerson)
 	require.ErrorIs(t, svc.Delete(ctx, "a-skill"), ErrNeedsPerson)
 
@@ -311,11 +328,11 @@ func TestSetFlagsAndDelete_AreAudited(t *testing.T) {
 	content := skillText("a-skill", "1.0.0", "x")
 	install(t, svc, content, false)
 
-	_, err := svc.SetFlags(adminCtx(), "a-skill", ptr(true), ptr(true))
+	_, err := svc.SetFlags(adminCtx(), "a-skill", ptr(true), ptr(true), Digest(content))
 	require.NoError(t, err)
-	_, err = svc.SetFlags(adminCtx(), "a-skill", ptr(true), ptr(true))
+	_, err = svc.SetFlags(adminCtx(), "a-skill", ptr(true), ptr(true), Digest(content))
 	require.NoError(t, err, "asking for the state it is in is not an error")
-	_, err = svc.SetFlags(adminCtx(), "a-skill", ptr(false), ptr(false))
+	_, err = svc.SetFlags(adminCtx(), "a-skill", ptr(false), ptr(false), "")
 	require.NoError(t, err)
 	require.NoError(t, svc.Delete(adminCtx(), "a-skill"))
 
@@ -332,7 +349,7 @@ func TestSetFlagsAndDelete_AreAudited(t *testing.T) {
 	_, err = svc.Get(adminCtx(), "a-skill")
 	require.ErrorIs(t, err, ErrNotFound)
 	require.ErrorIs(t, svc.Delete(adminCtx(), "a-skill"), ErrNotFound)
-	_, err = svc.SetFlags(adminCtx(), "a-skill", ptr(true), nil)
+	_, err = svc.SetFlags(adminCtx(), "a-skill", ptr(true), nil, Digest(content))
 	require.ErrorIs(t, err, ErrNotFound)
 
 	e, _, err := svc.Install(adminCtx(), InstallInput{Content: content, Enabled: true})
@@ -342,7 +359,7 @@ func TestSetFlagsAndDelete_AreAudited(t *testing.T) {
 
 func TestBuiltinsCannotBeChanged(t *testing.T) {
 	svc, _, audit := newTestService(t)
-	_, err := svc.SetFlags(adminCtx(), "find-fix-location", ptr(false), nil)
+	_, err := svc.SetFlags(adminCtx(), "find-fix-location", ptr(false), nil, "")
 	require.ErrorIs(t, err, ErrBuiltin)
 	require.ErrorIs(t, svc.Delete(adminCtx(), "find-fix-location"), ErrBuiltin)
 	require.Empty(t, audit.rows)
@@ -447,3 +464,98 @@ func TestHints_RespectTheAllowlist(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// Two admins preview the same installed revision and each installs an update:
+// the second must not overwrite the first.
+func TestInstall_ConcurrentUpdateIsRefused(t *testing.T) {
+	svc, repo, audit := newTestService(t)
+	v1 := skillText("a-skill", "1", "base")
+	install(t, svc, v1, true)
+	left, right := skillText("a-skill", "2", "left"), skillText("a-skill", "2", "right")
+
+	_, _, err := svc.Install(adminCtx(), InstallInput{Content: left, IfDigest: Digest(left), ExpectedDigest: Digest(v1)})
+	require.NoError(t, err)
+	_, _, err = svc.Install(adminCtx(), InstallInput{Content: right, IfDigest: Digest(right), ExpectedDigest: Digest(v1)})
+	require.ErrorIs(t, err, ErrStale)
+	require.Len(t, repo.rows, 2)
+	require.Equal(t, left, repo.rows[1].Content)
+	require.Len(t, audit.rows, 2, "install and one update; the refused one is not audited")
+}
+
+// Two admins both see a name as new: only the first install lands.
+func TestInstall_ConcurrentFirstInstallIsRefused(t *testing.T) {
+	svc, repo, _ := newTestService(t)
+	left, right := skillText("a-skill", "1", "left"), skillText("a-skill", "1", "right")
+
+	_, _, err := svc.Install(adminCtx(), InstallInput{Content: left})
+	require.NoError(t, err)
+	_, _, err = svc.Install(adminCtx(), InstallInput{Content: right})
+	require.ErrorIs(t, err, ErrStale, "a new skill that already exists is a conflict, not a silent update")
+	require.Len(t, repo.rows, 1)
+
+	require.NoError(t, svc.Delete(adminCtx(), "a-skill"))
+	_, _, err = svc.Install(adminCtx(), InstallInput{Content: right, IfDigest: Digest(right), ExpectedDigest: Digest(left)})
+	require.ErrorIs(t, err, ErrStale, "an update of a skill deleted since the preview is refused")
+}
+
+// An update takes the flags the stored revision has when the install runs,
+// not the ones it had when the person looked.
+func TestInstall_UpdateTakesTheFlagsOfTheRowReReadUnderTheLock(t *testing.T) {
+	svc, repo, _ := newTestService(t)
+	v1 := skillText("a-skill", "1", "base")
+	install(t, svc, v1, true)
+	_, err := svc.SetFlags(adminCtx(), "a-skill", ptr(false), nil, "")
+	require.NoError(t, err)
+
+	v2 := skillText("a-skill", "2", "next")
+	e, _, err := svc.Install(adminCtx(), InstallInput{Content: v2, IfDigest: Digest(v2), ExpectedDigest: Digest(v1), Enabled: true, Required: true})
+	require.NoError(t, err)
+	require.False(t, e.Enabled, "the admin who disabled it is not undone by an install that was sent as enabled")
+	require.False(t, e.Required)
+	require.False(t, repo.rows[1].Enabled)
+}
+
+func TestInstall_UnchangedIsDecidedOnTheStoredRevision(t *testing.T) {
+	svc, repo, audit := newTestService(t)
+	v1 := skillText("a-skill", "1", "base")
+	v2 := skillText("a-skill", "2", "next")
+	install(t, svc, v1, true)
+	_, _, err := svc.Install(adminCtx(), InstallInput{Content: v2, IfDigest: Digest(v2), ExpectedDigest: Digest(v1)})
+	require.NoError(t, err)
+	n := len(audit.rows)
+
+	// Someone reviewed v1 -> v2 while v2 was being installed: v2 is already there.
+	_, _, err = svc.Install(adminCtx(), InstallInput{Content: v2, IfDigest: Digest(v2), ExpectedDigest: Digest(v1)})
+	require.ErrorIs(t, err, ErrStale)
+	e, change, err := svc.Install(adminCtx(), InstallInput{Content: v2, IfDigest: Digest(v2), ExpectedDigest: Digest(v2)})
+	require.NoError(t, err)
+	require.Equal(t, ChangeUnchanged, change)
+	require.Equal(t, 2, e.Revision)
+	require.Len(t, repo.rows, 2)
+	require.Len(t, audit.rows, n)
+}
+
+func TestSetFlags_TurningOnNeedsTheReviewedDigest(t *testing.T) {
+	svc, repo, audit := newTestService(t)
+	v1 := skillText("a-skill", "1", "base")
+	v2 := skillText("a-skill", "2", "next")
+	install(t, svc, v1, false)
+
+	_, err := svc.SetFlags(adminCtx(), "a-skill", ptr(true), nil, "")
+	require.ErrorIs(t, err, ErrDigestMismatch, "no digest")
+	_, err = svc.SetFlags(adminCtx(), "a-skill", nil, ptr(true), "")
+	require.ErrorIs(t, err, ErrDigestMismatch, "no digest for required either")
+
+	// The skill was updated after the admin read v1.
+	_, _, err = svc.Install(adminCtx(), InstallInput{Content: v2, IfDigest: Digest(v2), ExpectedDigest: Digest(v1)})
+	require.NoError(t, err)
+	n := len(audit.rows)
+	_, err = svc.SetFlags(adminCtx(), "a-skill", ptr(true), nil, Digest(v1))
+	require.ErrorIs(t, err, ErrStale)
+	require.False(t, repo.rows[1].Enabled)
+	require.Len(t, audit.rows, n)
+
+	_, err = svc.SetFlags(adminCtx(), "a-skill", ptr(true), nil, Digest(v2))
+	require.NoError(t, err)
+	require.True(t, repo.rows[1].Enabled)
+}

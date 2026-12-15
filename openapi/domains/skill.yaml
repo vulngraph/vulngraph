@@ -36,6 +36,11 @@ components:
           kept; the new revision keeps the old one's enabled and required flags.
           An update needs if_digest to be the sha256 of the content sent (see
           previewSkill), else 409; so does a new skill that sends a wrong one.
+          expected_digest is the current_digest the preview returned (empty for
+          a new skill); it is checked against the stored latest revision under
+          a lock, and a mismatch is 409, so two admins cannot overwrite each
+          other: an update sent for a skill someone else changed, or deleted, in
+          the meantime is refused, and so is a "new" skill that now exists.
           Content identical to the installed revision changes nothing (200,
           change unchanged). A built-in name is 409, a malformed SKILL.md or a
           requires_tools entry no MCP tool carries is 400, and at most 100 skills
@@ -106,7 +111,10 @@ components:
         tags: [skills]
         summary: Enable, disable or require a skill (admin, session only)
         description: >
-          Changes enabled and/or required on the latest revision. Only an enabled
+          Changes enabled and/or required on the latest revision. Turning either
+          on needs if_digest, the digest of the revision the person reviewed; it
+          is checked in the statement that changes the flag, and another digest
+          (the skill was updated meanwhile) or a missing one is 409. Only an enabled
           skill is listed to agents. Asking for the state a skill is already in
           changes and audits nothing. A built-in skill is 409. Audited as
           skill.enable, skill.disable, skill.require or skill.unrequire.
@@ -249,6 +257,9 @@ components:
         if_digest:
           type: string
           description: The sha256 the person confirmed; it must equal the digest of content. Required for an update.
+        expected_digest:
+          type: string
+          description: The current_digest of the preview, that is the digest of the installed revision this replaces; empty for a new skill. A different stored revision is 409.
         enabled:
           type: boolean
           description: A new skill only. Default false.
@@ -266,5 +277,8 @@ components:
       type: object
       description: At least one of enabled and required.
       properties:
+        if_digest:
+          type: string
+          description: The digest of the revision reviewed. Required when enabled or required is true.
         enabled: { type: boolean }
         required: { type: boolean }

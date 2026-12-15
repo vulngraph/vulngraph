@@ -84,8 +84,8 @@ func Parse(raw string) (Skill, error) {
 	return s, nil
 }
 
-// checkText refuses invalid UTF-8 and control or format characters
-// (zero-width spaces, bidi overrides, escapes), which hide text from a reviewer
+// checkText refuses invalid UTF-8 and control, format, line-separator and
+// private-use characters (zero-width spaces, bidi overrides, escapes), which hide text from a reviewer
 // while an agent still reads it. Newlines and tabs are allowed.
 func checkText(s string) error {
 	if !utf8.ValidString(s) {
@@ -95,8 +95,8 @@ func checkText(s string) error {
 		if r == '\n' || r == '\t' {
 			continue
 		}
-		if unicode.In(r, unicode.Cc, unicode.Cf) {
-			return InvalidError{fmt.Sprintf("the file holds a control or invisible formatting character (U+%04X)", r)}
+		if r == '\u2028' || r == '\u2029' || unicode.In(r, unicode.Cc, unicode.Cf, unicode.Co) {
+			return InvalidError{fmt.Sprintf("the file holds a control, invisible formatting, line-separator or private-use character (U+%04X)", r)}
 		}
 	}
 	return nil

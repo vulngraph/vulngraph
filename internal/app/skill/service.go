@@ -19,11 +19,15 @@ type Repo interface {
 	Get(ctx context.Context, name string) (Record, error)
 	// Versions returns up to MaxVersionsShown revisions of one skill, newest first.
 	Versions(ctx context.Context, name string) ([]Record, error)
-	// Insert stores rec as the next revision of its name and clears the flags of
-	// the older ones (ErrTooManySkills past MaxEstateSkills).
-	Insert(ctx context.Context, rec Record) (Record, error)
+	// Install stores rec as the next revision of its name, deciding under a lock
+	// from the latest revision it re-reads: ErrStale when that revision's digest
+	// is not expected ("" for a skill the caller saw as new), nothing changed when
+	// the content is already installed, and an update takes that row's flags
+	// (ErrTooManySkills past MaxEstateSkills).
+	Install(ctx context.Context, rec Record, expected string) (InstallResult, error)
 	// SetFlags changes the flags of the latest revision; a nil flag stays as it is.
-	SetFlags(ctx context.Context, name string, enabled, required *bool) (Record, error)
+	// A non-empty expected that is not its digest is ErrStale.
+	SetFlags(ctx context.Context, name string, enabled, required *bool, expected string) (Record, error)
 	// Delete marks every revision deleted and keeps the text (ErrNotFound if none is live).
 	Delete(ctx context.Context, name string) error
 }
@@ -209,14 +213,18 @@ func (s *Service) Preview(ctx context.Context, content string) (Preview, error) 
 	if err := personOnly(ctx); err != nil {
 		return Preview{}, fmt.Errorf("Preview: %w", err)
 	}
-	sk, cur, err := s.check(ctx, content)
+	sk, err := s.check(content)
 	if err != nil {
 		return Preview{}, fmt.Errorf("Preview: %w", err)
 	}
 	p := Preview{Skill: sk, Change: ChangeNew}
-	if cur != nil {
-		p.CurrentDigest = cur.Digest
-		p.Change = ChangeUpdate
+	cur, err := s.repo.Get(ctx, sk.Name)
+	switch {
+	case errors.Is(err, ErrNotFound):
+	case err != nil:
+		return Preview{}, fmt.Errorf("Preview: %w", err)
+	default:
+		p.CurrentDigest, p.Change = cur.Digest, ChangeUpdate
 		if cur.Digest == sk.Digest {
 			p.Change = ChangeUnchanged
 		}
@@ -225,31 +233,23 @@ func (s *Service) Preview(ctx context.Context, content string) (Preview, error) 
 }
 
 // check parses content and refuses what cannot be installed: a built-in name,
-// a tool this server does not serve. It returns the stored latest revision of
-// the name, or nil.
-func (s *Service) check(ctx context.Context, content string) (Skill, *Record, error) {
+// a tool this server does not serve.
+func (s *Service) check(content string) (Skill, error) {
 	sk, err := Parse(content)
 	if err != nil {
-		return Skill{}, nil, err
+		return Skill{}, err
 	}
 	if _, ok := s.builtin(sk.Name); ok {
-		return Skill{}, nil, ErrBuiltin
+		return Skill{}, ErrBuiltin
 	}
 	if s.knownTool != nil {
 		for _, t := range sk.RequiresTools {
 			if !s.knownTool(t) {
-				return Skill{}, nil, fmt.Errorf("%w: %q", ErrUnknownTool, t)
+				return Skill{}, fmt.Errorf("%w: %q", ErrUnknownTool, t)
 			}
 		}
 	}
-	cur, err := s.repo.Get(ctx, sk.Name)
-	if errors.Is(err, ErrNotFound) {
-		return sk, nil, nil
-	}
-	if err != nil {
-		return Skill{}, nil, err
-	}
-	return sk, &cur, nil
+	return sk, nil
 }
 
 // InstallInput is a request to install or update a skill.
@@ -258,6 +258,10 @@ type InstallInput struct {
 	// IfDigest is the digest the person confirmed. It must equal the digest of
 	// Content, and an update needs it.
 	IfDigest string
+	// ExpectedDigest is the digest of the installed revision the person reviewed
+	// this against (Preview's CurrentDigest), "" for a skill that was new. The
+	// install is refused with ErrStale if the stored skill is not that.
+	ExpectedDigest string
 	// Enabled and Required apply to a new skill; an update keeps the flags of
 	// the revision it replaces.
 	Enabled  bool
@@ -265,41 +269,40 @@ type InstallInput struct {
 }
 
 // Install stores content as a new skill, or as a new revision of an installed
-// one when IfDigest confirms the new content. The old revisions stay. Installing
-// the content the skill already has changes nothing.
+// one when IfDigest confirms the new content and ExpectedDigest names the
+// revision it replaces. The old revisions stay. Installing the content the skill
+// already has changes nothing. The checks against the stored revision are made
+// by the repository under its lock, so two admins cannot overwrite each other.
 func (s *Service) Install(ctx context.Context, in InstallInput) (Entry, string, error) {
 	if err := personOnly(ctx); err != nil {
 		return Entry{}, "", fmt.Errorf("Install: %w", err)
 	}
-	sk, cur, err := s.check(ctx, in.Content)
+	sk, err := s.check(in.Content)
 	if err != nil {
 		return Entry{}, "", fmt.Errorf("Install: %w", err)
 	}
-	if (cur != nil || in.IfDigest != "") && in.IfDigest != sk.Digest {
+	if (in.ExpectedDigest != "" || in.IfDigest != "") && in.IfDigest != sk.Digest {
 		return Entry{}, "", fmt.Errorf("Install: %w", ErrDigestMismatch)
 	}
-	if cur != nil && cur.Digest == sk.Digest {
-		return s.entry(ctx, *cur), ChangeUnchanged, nil
-	}
-	rec := Record{
+	res, err := s.repo.Install(ctx, Record{
 		Name: sk.Name, Version: sk.Version, Digest: sk.Digest, Content: sk.Content, InstalledBy: actor(ctx),
 		Enabled: in.Enabled, Required: in.Required,
-	}
-	action, change := AuditActionInstall, ChangeNew
-	if cur != nil {
-		rec.Enabled, rec.Required = cur.Enabled, cur.Required
-		action, change = AuditActionUpdate, ChangeUpdate
-	}
-	saved, err := s.repo.Insert(ctx, rec)
+	}, in.ExpectedDigest)
 	if err != nil {
 		return Entry{}, "", fmt.Errorf("Install: %w", err)
 	}
+	if !res.Changed {
+		return s.entry(ctx, res.Record), ChangeUnchanged, nil
+	}
+	saved := res.Record
+	action, change := AuditActionInstall, ChangeNew
 	details := map[string]any{
 		"version": saved.Version, "digest": saved.Digest, "revision": saved.Revision,
 		"enabled": saved.Enabled, "required": saved.Required, "requires_tools": sk.RequiresTools,
 	}
-	if cur != nil {
-		details["previous_digest"], details["previous_version"] = cur.Digest, cur.Version
+	if res.Previous != nil {
+		action, change = AuditActionUpdate, ChangeUpdate
+		details["previous_digest"], details["previous_version"] = res.Previous.Digest, res.Previous.Version
 	}
 	s.record(ctx, action, saved.Name, details)
 	return s.entry(ctx, saved), change, nil
@@ -307,8 +310,11 @@ func (s *Service) Install(ctx context.Context, in InstallInput) (Entry, string, 
 
 // SetFlags enables, disables, requires or stops requiring the installed skill
 // (a nil flag is left as it is). Each flag that changes is audited; asking for
-// the state a skill is already in changes and audits nothing.
-func (s *Service) SetFlags(ctx context.Context, name string, enabled, required *bool) (Entry, error) {
+// the state a skill is already in changes and audits nothing. Turning a flag
+// on needs ifDigest, the digest of the revision the person reviewed; the
+// repository refuses another digest with ErrStale, in the statement that
+// changes the flag.
+func (s *Service) SetFlags(ctx context.Context, name string, enabled, required *bool, ifDigest string) (Entry, error) {
 	if err := personOnly(ctx); err != nil {
 		return Entry{}, fmt.Errorf("SetFlags: %w", err)
 	}
@@ -318,6 +324,9 @@ func (s *Service) SetFlags(ctx context.Context, name string, enabled, required *
 	if !ValidName(name) {
 		return Entry{}, fmt.Errorf("SetFlags: %w", ErrNotFound)
 	}
+	if ifDigest == "" && ((enabled != nil && *enabled) || (required != nil && *required)) {
+		return Entry{}, fmt.Errorf("SetFlags: %w", ErrDigestMismatch)
+	}
 	cur, err := s.repo.Get(ctx, name)
 	if err != nil {
 		return Entry{}, fmt.Errorf("SetFlags: %w", err)
@@ -325,7 +334,7 @@ func (s *Service) SetFlags(ctx context.Context, name string, enabled, required *
 	if (enabled == nil || *enabled == cur.Enabled) && (required == nil || *required == cur.Required) {
 		return s.entry(ctx, cur), nil
 	}
-	saved, err := s.repo.SetFlags(ctx, name, enabled, required)
+	saved, err := s.repo.SetFlags(ctx, name, enabled, required, ifDigest)
 	if err != nil {
 		return Entry{}, fmt.Errorf("SetFlags: %w", err)
 	}

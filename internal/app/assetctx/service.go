@@ -10,6 +10,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/runtimeevent"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -37,7 +38,12 @@ type (
 	// Knowledge reads the declared knowledge claims about an asset that the
 	// caller may see. note.Service implements it.
 	Knowledge interface {
-		KnowledgeFor(ctx context.Context, assetID, accountID string) (*note.Knowledge, error)
+		KnowledgeFor(ctx context.Context, assetID, accountID string, repos []note.RepoCandidate) (*note.Knowledge, error)
+	}
+	// FixLocations says where an asset would be fixed, which names the repos that
+	// declare it. asset.Service implements it.
+	FixLocations interface {
+		FixLocation(ctx context.Context, a asset.Asset, tagKeys []string) (asset.FixLocation, error)
 	}
 	// RuntimeEvents reads the sensor events reported for an asset over the last
 	// runtimeevent.Retention. runtimeevent.Reader implements it.
@@ -58,9 +64,11 @@ const maxBundleRuntimeRules = 20
 type Service struct {
 	assets       BlastReader
 	findings     FindingLister
-	suppressions Suppressions  // nil => suppression standing unknown
-	notes        Notes         // nil => notes unknown
-	knowledge    Knowledge     // nil => declared knowledge unknown
+	suppressions Suppressions // nil => suppression standing unknown
+	notes        Notes        // nil => notes unknown
+	knowledge    Knowledge    // nil => declared knowledge unknown
+	fixes        FixLocations // nil => the repos' own claims are not in the knowledge block
+	tagKeys      []string
 	events       RuntimeEvents // nil => runtime events unknown
 	workloads    *workloadReader
 	impact       ImpactAssets // nil => runtime impact unknown (runtime_impact.go)
@@ -88,6 +96,13 @@ func (s *Service) WithNotes(n Notes) *Service {
 // investigation reports knowledge known=false.
 func (s *Service) WithKnowledge(k Knowledge) *Service {
 	s.knowledge = k
+	return s
+}
+
+// WithFixLocations wires the read that names the repos declaring an asset, so
+// the knowledge block carries what each declares about itself.
+func (s *Service) WithFixLocations(f FixLocations, tagKeys []string) *Service {
+	s.fixes, s.tagKeys = f, tagKeys
 	return s
 }
 
@@ -217,7 +232,7 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 	}
 
 	s.addNotes(ctx, out, a.ID)
-	if k := note.BlockFor(ctx, s.knowledge, a.ID, a.AccountID); k != nil {
+	if k := s.knowledgeBlock(ctx, a); k != nil {
 		out["knowledge"] = k
 	}
 	eventsPart := s.addRuntimeEvents(ctx, out, a)
@@ -227,6 +242,24 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 	out["investigation_summary"] = fmt.Sprintf("%s %s (risk score %d/100) — %s, %s%s",
 		a.Type, a.Name, a.RiskScore, findingsPart, blastPart, eventsPart)
 	return out
+}
+
+// knowledgeBlock reads the declared knowledge about an asset, with what the repos
+// that declare it say about themselves. An account-limited caller gets none of those
+// repos, as it gets no fix_location; a fix location that cannot be read is said so.
+func (s *Service) knowledgeBlock(ctx context.Context, a asset.Asset) *note.Knowledge {
+	var repos []note.RepoCandidate
+	reposKnown := true
+	if _, scoped := estatescope.From(ctx); !scoped && s.fixes != nil {
+		fl, err := s.fixes.FixLocation(ctx, a, s.tagKeys)
+		reposKnown = err == nil && fl.Known
+		repos = repoCandidates(fl)
+	}
+	k := note.BlockFor(ctx, s.knowledge, a.ID, a.AccountID, repos)
+	if !reposKnown {
+		k = note.ReposUnread(k)
+	}
+	return k
 }
 
 // addNotes sets the asset's notes on the bundle. A failed or unwired read is
@@ -350,4 +383,13 @@ func setBlast(out map[string]any, reachable []asset.Asset, truncated bool, edges
 		atLeast = "at least "
 	}
 	return fmt.Sprintf("blast radius reaches %s%d assets", atLeast, len(reachable))
+}
+
+// repoCandidates names the repos a fix location lists, marking those in its top confidence tier.
+func repoCandidates(fl asset.FixLocation) []note.RepoCandidate {
+	out := make([]note.RepoCandidate, len(fl.Repos))
+	for i, r := range fl.Repos {
+		out[i] = note.RepoCandidate{Name: r.Repo, Strongest: r.Confidence == fl.Repos[0].Confidence}
+	}
+	return out
 }

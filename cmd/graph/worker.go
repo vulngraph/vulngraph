@@ -165,6 +165,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	}, connectorSvc.ConnectorByAccountID)
 	// A repo whose CODEOWNERS read fails this sweep keeps its stored rules:
 	// the asset row is rewritten whole, so an absent key would erase them.
+	ghCollector.SetContextFileParser(note.ParseContextFile)
 	ghCollector.SetPriorRepoMetadata(func(ctx context.Context, ids []string) (map[string]map[string]string, error) {
 		assets, err := assetSvc.ByIDs(ctx, ids)
 		if err != nil {
@@ -519,6 +520,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		Suppress:           suppressSvc,
 		Notes:              noteSvc,
 		Claims:             noteSvc,
+		ContextClaims:      noteSvc,
 		ClaimTagKeys:       ownerTagKeys(getenv),
 		ClaimRecheckMax:    claimRecheckMax(getenv),
 		Respond:            respondSvc,

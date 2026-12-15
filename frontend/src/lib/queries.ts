@@ -13,6 +13,8 @@ import {
   type AssetDiskScan,
   type AssetRuntimeEvents,
   type NoteGaps,
+  type NoteContextRepo,
+  type NoteImportResult,
   type NoteSuggestions,
   type RuntimeEventExpected,
   type AssetPage,
@@ -401,18 +403,55 @@ export function useClaimSuggestions(enabled: boolean) {
 // Agents' claim proposals for a person to review. An admin session reads them; a
 // proposal is accepted by the content_hash the admin reviewed, and never by the
 // owner of the credential that proposed it (the server answers 403, shown inline).
-export function useClaimProposals() {
+// origin "file" lists the leads read from repos' context files, kept apart from the
+// agents' and imports' proposals so a repo cannot push those out of the page.
+export function useClaimProposals(origin: "agent" | "file" = "agent") {
   return useQuery({
-    queryKey: ["notes", "proposals"],
-    queryFn: () => api.get<Note[]>("/api/notes?claims=proposed"),
+    queryKey: ["notes", "proposals", origin],
+    queryFn: () => api.get<Note[]>(`/api/notes?claims=proposed&origin=${origin}`),
   });
 }
 
+// The repos whose context file the sync reads, and the ones an admin told it to ignore.
+export function useContextRepos() {
+  return useQuery({
+    queryKey: ["notes", "context-repos"],
+    queryFn: () => api.get<NoteContextRepo[]>("/api/notes/context-repos"),
+  });
+}
+
+export function useSetContextRepo() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (r: NoteContextRepo) => api.put<NoteContextRepo>("/api/notes/context-repos", r),
+    onSuccess: () => invalidateNotes(qc),
+  });
+}
+
+// audience is who the accepted claim is shown to; leave it out to keep the claim's own.
 export function useAcceptProposal() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (p: { id: string; contentHash: string }) =>
-      api.post<Note>(`/api/notes/${encodeURIComponent(p.id)}/confirm`, { if_hash: p.contentHash }),
+    mutationFn: (p: { id: string; contentHash: string; audience?: string[] }) =>
+      api.post<Note>(`/api/notes/${encodeURIComponent(p.id)}/confirm`, {
+        if_hash: p.contentHash,
+        ...(p.audience ? { audience: p.audience } : {}),
+      }),
+    onSuccess: () => invalidateNotes(qc),
+  });
+}
+
+// Every declared claim as one YAML document, and a document's claims queued as
+// proposals: an import declares nothing, and the person who imports cannot accept
+// their own proposals.
+export function useExportClaims() {
+  return useMutation({ mutationFn: () => api.get<string>("/api/notes/export", { asText: true }) });
+}
+
+export function useImportClaims() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (yaml: string) => api.post<NoteImportResult>("/api/notes/import", yaml, { contentType: "application/yaml" }),
     onSuccess: () => invalidateNotes(qc),
   });
 }

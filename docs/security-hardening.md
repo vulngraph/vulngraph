@@ -438,6 +438,11 @@ key and the route:
 - `POST /api/notes/{id}/confirm`, `DELETE /api/notes/{id}` and `GET /api/notes/gaps`: a key cannot
   vouch for a note or remove one a person wrote, or read which credentials looked where. A note a key adds is stored
   as proposed ([Notes](notes.md)).
+- `GET /api/notes/context-repos` and `PUT /api/notes/context-repos`: a key cannot stop the sync reading a repo's
+  context file (which retires its claims), or turn it back on.
+- `GET /api/notes/export` and `POST /api/notes/import`: a key cannot read every declared claim as one
+  document, or queue a batch of claims for review. An import only proposes; each claim is accepted
+  one by one by another admin ([Notes](notes.md#export-and-import)).
 - `POST /api/agent/proposals/{id}/decision` and `POST /api/agent/work-items/{id}/cancel`: a key
   cannot approve, deny or send back an agent's proposal, or withdraw work handed to agents. Nobody
   decides a proposal their own key or agent identity made, and an approval is carried out only

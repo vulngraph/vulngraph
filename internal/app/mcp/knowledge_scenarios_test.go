@@ -49,7 +49,7 @@ func (r *claimRepo) Get(_ context.Context, id string) (note.Note, error) {
 	return n, nil
 }
 
-func (r *claimRepo) Confirm(_ context.Context, cur note.Note, by, ifHash string, now time.Time, _ note.Caps) (note.Note, error) {
+func (r *claimRepo) Confirm(_ context.Context, cur note.Note, by, ifHash string, now time.Time, _ note.Caps, _ []string, _ string) (note.Note, error) {
 	n, ok := r.rows[cur.ID]
 	if !ok || n.Status != note.StatusProposed || n.Expired(now) || n.ContentHash != ifHash {
 		return note.Note{}, note.ErrNotFound
@@ -59,15 +59,83 @@ func (r *claimRepo) Confirm(_ context.Context, cur note.Note, by, ifHash string,
 	return n, nil
 }
 
+func (r *claimRepo) ListDeclared(context.Context, time.Time, int) ([]note.Note, error) {
+	return nil, nil
+}
+
+func (r *claimRepo) ListSynced(_ context.Context, repo string) ([]note.Note, error) {
+	var out []note.Note
+	for _, n := range r.rows {
+		if n.Origin != "" && n.OriginRef == repo {
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}
+
+func (r *claimRepo) ListSyncedRepos(context.Context) ([]note.SyncedRepo, error) {
+	var out []note.SyncedRepo
+	for _, n := range r.rows {
+		if n.Origin != "" && !slices.ContainsFunc(out, func(s note.SyncedRepo) bool { return s.Ref == n.OriginRef }) {
+			out = append(out, note.SyncedRepo{Ref: n.OriginRef, Name: n.OriginName, ID: n.OriginRefID})
+		}
+	}
+	return out, nil
+}
+
+func (r *claimRepo) AddTombstone(context.Context, note.Tombstone) error { return nil }
+func (r *claimRepo) ListTombstones(context.Context, string) ([]note.Tombstone, error) {
+	return nil, nil
+}
+func (r *claimRepo) DeleteTombstones(context.Context, string, []string) error { return nil }
+func (r *claimRepo) SetIgnored(context.Context, string, string, bool) error   { return nil }
+func (r *claimRepo) ListIgnored(context.Context) ([]string, error)            { return nil, nil }
+
+func (r *claimRepo) InsertSynced(_ context.Context, n note.Note) (note.Note, error) {
+	n.ID = fmt.Sprintf("00000000-0000-0000-0000-%012d", len(r.rows)+1)
+	n.CreatedAt = time.Now()
+	r.rows[n.ID] = n
+	return n, nil
+}
+
+func (r *claimRepo) RenewSynced(_ context.Context, id, anchor string, expiresAt time.Time, follow bool, audience []string, hash string) error {
+	n := r.rows[id]
+	n.Anchor, n.ExpiresAt, n.VerifyBy, n.SourceUnreadAt = anchor, expiresAt, expiresAt, time.Time{}
+	if follow {
+		n.Audience, n.ContentHash = audience, hash
+	}
+	r.rows[id] = n
+	return nil
+}
+
+func (r *claimRepo) DeleteSynced(_ context.Context, ids []string) (int64, error) {
+	for _, id := range ids {
+		delete(r.rows, id)
+	}
+	return int64(len(ids)), nil
+}
+
+func (r *claimRepo) MarkSyncedUnread(_ context.Context, repo string, now time.Time) (int64, error) {
+	var count int64
+	for id, n := range r.rows {
+		if n.Origin != "" && n.OriginRef == repo {
+			n.SourceUnreadAt = now
+			r.rows[id] = n
+			count++
+		}
+	}
+	return count, nil
+}
+
 func (r *claimRepo) Delete(_ context.Context, id string) error {
 	delete(r.rows, id)
 	return nil
 }
 
-func (r *claimRepo) ListProposed(_ context.Context, now time.Time, _ int) ([]note.Note, error) {
+func (r *claimRepo) ListProposed(_ context.Context, now time.Time, _ int, fromFile bool) ([]note.Note, error) {
 	var out []note.Note
 	for _, n := range r.rows {
-		if n.IsClaim() && n.Status == note.StatusProposed && !n.Expired(now) {
+		if n.IsClaim() && n.Status == note.StatusProposed && !n.Expired(now) && (n.Origin != "") == fromFile {
 			out = append(out, n)
 		}
 	}
@@ -133,7 +201,7 @@ func (r *claimRepo) SearchClaims(_ context.Context, f note.ClaimFilter, now time
 
 // scopedAdmits is the Postgres predicate for a caller limited to some accounts.
 func scopedAdmits(f note.ClaimFilter, n note.Note) bool {
-	if n.Status != note.StatusProposed && !slices.ContainsFunc(n.Audience, func(a string) bool { return slices.Contains(f.AudienceAny, a) }) {
+	if (n.Status != note.StatusProposed || n.Origin != "") && !slices.ContainsFunc(n.Audience, func(a string) bool { return slices.Contains(f.AudienceAny, a) }) {
 		return false
 	}
 	return n.SubjectKind != note.SubjectAccount || slices.Contains(f.ScopeAccounts, n.SubjectID)
@@ -155,7 +223,7 @@ func (r *claimRepo) ListClaimsPage(context.Context, string, string, time.Time, *
 func (r *claimRepo) ListRecheckClaims(_ context.Context, runStarted, now time.Time, _ int) ([]note.Note, error) {
 	var out []note.Note
 	for _, n := range r.rows {
-		if c, ok := r.checks[n.ID]; note.NeedsCheck(n) && !n.Expired(now) && (!ok || c.CheckedAt.Before(runStarted)) {
+		if c, ok := r.checks[n.ID]; note.NeedsCheck(n) && (n.SubjectKind == note.SubjectAsset || n.SubjectKind == note.SubjectAccount) && !n.Expired(now) && (!ok || c.CheckedAt.Before(runStarted)) {
 			out = append(out, n)
 		}
 	}
@@ -358,7 +426,7 @@ func TestKnowledgeScenarios(t *testing.T) {
 			s.graph.gone = true
 			s.recheck()
 			// The handler itself fails on a missing asset; the knowledge reader is what is asserted.
-			k, err := s.svc.KnowledgeFor(context.Background(), "a-1", "111")
+			k, err := s.svc.KnowledgeFor(context.Background(), "a-1", "111", nil)
 			require.NoError(t, err)
 			require.Empty(t, k.Claims)
 			require.True(t, k.WithheldKnown)
@@ -514,7 +582,7 @@ func TestKnowledgeScenarios(t *testing.T) {
 
 type failingKnowledge struct{}
 
-func (failingKnowledge) KnowledgeFor(context.Context, string, string) (*note.Knowledge, error) {
+func (failingKnowledge) KnowledgeFor(context.Context, string, string, []note.RepoCandidate) (*note.Knowledge, error) {
 	return nil, fmt.Errorf("pg down")
 }
 

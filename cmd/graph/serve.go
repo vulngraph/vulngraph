@@ -313,7 +313,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	runtimeExpectRepo := runtimeevent.NewExpectationPGRepo(pool)
 	runtimeEventReader := runtimeevent.NewReader(runtimeEventRepo, assetSvc).WithExpectations(runtimeExpectRepo)
 	assetCtxSvc := assetctx.NewService(assetSvc, findingSvc).WithSuppressions(suppressSvc).WithNotes(noteSvc).WithKnowledge(noteSvc).
-		WithRuntimeEvents(runtimeEventReader).WithWorkloads(assetSvc, findingSvc).WithRuntimeImpact(assetSvc)
+		WithRuntimeEvents(runtimeEventReader).WithWorkloads(assetSvc, findingSvc).WithRuntimeImpact(assetSvc).
+		WithFixLocations(assetSvc, ownerTagKeys(getenv))
 	var riskTiers []explore.Repo
 	if engineRepo != nil {
 		riskTiers = append(riskTiers, engineRepo)

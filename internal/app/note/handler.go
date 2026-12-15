@@ -50,6 +50,9 @@ type noteResponse struct {
 	CitedByCount        int                 `json:"cited_by_count,omitempty"`
 	Conflicts           []noteResponse      `json:"conflicts,omitempty"`
 	VerifiedByOutcomeAt *time.Time          `json:"verified_by_outcome_at,omitempty"`
+	// A claim read from a repo's context file: where it came from and the blob SHA it was read at.
+	Origin string `json:"origin,omitempty"`
+	Anchor string `json:"anchor,omitempty"`
 }
 
 type proposedByResponse struct {
@@ -171,7 +174,9 @@ func (h *Handler) listClaims(w http.ResponseWriter, r *http.Request) ([]Evaluate
 	return rows, nil
 }
 
-// listProposals serves claims=proposed. The proposals name the credentials that
+// listProposals serves claims=proposed, by default the proposals of agents and
+// imports; origin=file lists the leads read from repo files instead, apart so that
+// they cannot push the others out of the page. The proposals name the credentials that
 // made them and every claim they contradict, so only an unlimited admin session
 // reads them: the service refuses an API key, and a credential limited to some
 // accounts would see claims outside them.
@@ -188,7 +193,12 @@ func (h *Handler) listProposals(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.InvalidInput("claims=proposed takes no limit, cursor or relation"))
 		return
 	}
-	views, err := h.svc.Proposals(r.Context())
+	origin := r.URL.Query().Get("origin")
+	if origin != "" && origin != "agent" && origin != "file" {
+		errs.WriteHTTPError(w, errs.InvalidInput("origin must be agent or file"))
+		return
+	}
+	views, err := h.svc.Proposals(r.Context(), origin == "file")
 	if writeInputError(w, err) {
 		return
 	}
@@ -245,11 +255,14 @@ func (h *Handler) evaluated(ctx context.Context, n Note) Evaluated {
 
 type confirmRequest struct {
 	IfHash string `json:"if_hash"`
+	// Audience is who the accepted claim is shown to; absent keeps the claim's own.
+	Audience *[]string `json:"audience"`
 }
 
 // Confirm marks a proposed note as vouched for by the signed-in admin, or
 // accepts a proposed claim: the body names the content_hash that was reviewed
-// (if_hash), and an admin cannot accept what their own credential proposed.
+// (if_hash) and may choose the audience it is shown to (audience), and an admin
+// cannot accept what their own credential proposed.
 // Session-only: the router refuses an API key (and audits it); the service
 // refuses one too.
 func (h *Handler) Confirm(w http.ResponseWriter, r *http.Request) {
@@ -258,7 +271,11 @@ func (h *Handler) Confirm(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.InvalidInput("request body must be JSON with if_hash, or empty for a plain note"))
 		return
 	}
-	n, err := h.svc.Confirm(r.Context(), r.PathValue("id"), actor(r), req.IfHash)
+	var audience []string
+	if req.Audience != nil {
+		audience = append([]string{}, *req.Audience...)
+	}
+	n, err := h.svc.Accept(r.Context(), r.PathValue("id"), actor(r), req.IfHash, audience)
 	if writeInputError(w, err) {
 		return
 	}
@@ -395,6 +412,7 @@ func toResponse(e Evaluated, detail bool) noteResponse {
 		resp.VerifyBy = &at
 	}
 	resp.ContentHash = n.ContentHash
+	resp.Origin, resp.Anchor = n.Origin, n.Anchor
 	if !n.VerifiedByOutcomeAt.IsZero() {
 		at := n.VerifiedByOutcomeAt
 		resp.VerifiedByOutcomeAt = &at

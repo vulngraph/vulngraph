@@ -170,13 +170,13 @@ func ownProposal(ctx context.Context, n Note) bool {
 	return id != "" && n.Proposer.CredentialID == id
 }
 
-// canRead reports whether the caller may be given the claim at all. A proposal
-// is read only by the credential that made it, and only while its subject is in
-// that credential's scope; any other claim follows Visible. account is the
-// account of an asset subject.
+// canRead reports whether the caller may be given the claim at all. An agent's
+// proposal is read only by the credential that made it, and only while its
+// subject is in that credential's scope; any other claim, a lead read from a
+// repo's file included, follows Visible. account is the account of an asset subject.
 func canRead(ctx context.Context, n Note, account string) bool {
 	scope, scoped := estatescope.From(ctx)
-	if n.Status == StatusProposed {
+	if n.Status == StatusProposed && n.Origin == "" {
 		return ownProposal(ctx, n) && (!scoped || subjectInScope(n, scope, account))
 	}
 	return Visible(n, scope, scoped, account)
@@ -380,11 +380,11 @@ type ProposalView struct {
 // each with the claims on the same subject and relation that say something else.
 // A session only: an API key can neither read nor decide proposals, and a
 // credential limited to some accounts is refused by the handler.
-func (s *Service) Proposals(ctx context.Context) ([]ProposalView, error) {
+func (s *Service) Proposals(ctx context.Context, fromFile bool) ([]ProposalView, error) {
 	if viaAPIKey(ctx) {
 		return nil, fmt.Errorf("Proposals: %w", ErrNeedsPerson)
 	}
-	rows, err := s.repo.ListProposed(ctx, s.now(), MaxProposalRows)
+	rows, err := s.repo.ListProposed(ctx, s.now(), MaxProposalRows, fromFile)
 	if err != nil {
 		return nil, fmt.Errorf("Proposals: %w", err)
 	}

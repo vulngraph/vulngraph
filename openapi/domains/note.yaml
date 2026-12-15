@@ -50,6 +50,13 @@ components:
             required: false
             description: all lists every claim relation (not plain notes), paged; proposed lists the agents' claim proposals awaiting review (admin session only).
             schema: { type: string, enum: [all, proposed] }
+          - name: origin
+            in: query
+            required: false
+            description: >
+              With claims=proposed, agent (the default) lists the proposals of agents and imports; file lists the
+              leads read from repos' context files, apart so they cannot push the others out of the page.
+            schema: { type: string, enum: [agent, file] }
           - name: limit
             in: query
             required: false
@@ -118,6 +125,97 @@ components:
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
           '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
+
+    contextRepos:
+      get:
+        operationId: listContextRepos
+        tags: [notes]
+        summary: Repos whose context file the sync reads or ignores (admin, signed-in session only)
+        description: >
+          The repos that have claims read from their .vulngraph/context.yaml, and the repos an admin
+          told the sync to ignore, by lower-case owner/name. Not available to an API key or to a
+          credential limited to some accounts (403).
+        responses:
+          '200':
+            description: The repos.
+            content:
+              application/json:
+                schema:
+                  type: array
+                  items: { $ref: '#/components/schemas/NoteContextRepo' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+      put:
+        operationId: setContextRepo
+        tags: [notes]
+        summary: Stop the sync reading a repo's context file, or read it again (admin, signed-in session only)
+        description: >
+          With ignored true the claims the repo's file declared are retired at once and none is derived
+          from it until ignored is set false again; a person's decision, kept across reads and restarts.
+          Not available to an API key or to a credential limited to some accounts (403).
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NoteContextRepo' }
+        responses:
+          '200':
+            description: The repo as it is now.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/NoteContextRepo' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+
+    exportNotes:
+      get:
+        operationId: exportNotes
+        tags: [notes]
+        summary: Export every declared claim as YAML (admin, signed-in session only)
+        description: >
+          Every unexpired claim a person declared or accepted, grouped by subject
+          (version, then subjects, each with kind, id and claims of relation,
+          value and audience). Plain notes, agents' proposals and claims read from
+          a repo's .vulngraph/context.yaml are not in it. Not available to an API
+          key (403) or to a credential limited to some accounts (403).
+        responses:
+          '200':
+            description: The claims as a YAML document.
+            content:
+              application/yaml:
+                schema: { type: string }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+
+    importNotes:
+      post:
+        operationId: importNotes
+        tags: [notes]
+        summary: Queue the claims of a YAML export as proposals for review (admin, signed-in session only)
+        description: >
+          The body is the YAML of an export (at most 2 MiB, one document, no
+          anchors or aliases, at most 500 claims read). Each claim is checked as
+          one declared by hand and queued as a proposal authored by the signed-in
+          admin, who cannot accept it themselves; another admin accepts each one
+          by its content_hash through POST /api/notes/{id}/confirm. Nothing is
+          declared by the import. A claim that does not validate, that is already
+          declared or already waiting, or that finds no room in the review queue
+          is listed under skipped. A document that is not an export is a 400.
+        requestBody:
+          required: true
+          content:
+            application/yaml:
+              schema: { type: string }
+        responses:
+          '200':
+            description: What the import queued and what it left out.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/NoteImportResult' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
 
     noteSuggestions:
       get:
@@ -235,8 +333,11 @@ components:
   schemas:
     NoteSubjectKind:
       type: string
-      description: A plain note attaches to an asset or a finding; a claim attaches to an asset, an account or the estate (subject_id estate), never a finding.
-      enum: [asset, finding, account, estate]
+      description: >
+        A plain note attaches to an asset or a finding; a claim attaches to an asset, an account, a repo
+        (subject_id owner/name, lower case) or the estate (subject_id estate), never a finding. A repo
+        takes only reviewers, runbook, tracker, escalation and ground_rule.
+      enum: [asset, finding, account, estate, repo]
     NoteRelation:
       type: string
       description: note is the free-text note; every other relation is a claim with a typed value.
@@ -288,7 +389,8 @@ components:
         author: { type: string }
         author_kind:
           type: string
-          enum: [person, agent]
+          enum: [person, agent, sync]
+          description: sync is a claim read from a repo's context file, which no person or agent wrote.
         status:
           type: string
           enum: [confirmed, proposed]
@@ -342,12 +444,46 @@ components:
           type: string
           format: date-time
           description: When a finding on the asset was last fixed after a person attested the claim while the graph still agreed with it.
+        origin:
+          type: string
+          enum: [sync:github]
+          description: Set on a claim read from a repo's .vulngraph/context.yaml; author names the repo.
+        anchor:
+          type: string
+          description: The blob SHA of the context file the claim was read from.
+    NoteContextRepo:
+      type: object
+      required: [repo, ignored]
+      properties:
+        repo: { type: string, description: Lower-case owner/name. }
+        ignored: { type: boolean, description: True when the sync does not read the repo's context file. }
+    NoteImportResult:
+      type: object
+      required: [created, skipped]
+      properties:
+        created: { type: integer, description: Proposals queued for review. }
+        skipped:
+          type: array
+          items:
+            type: object
+            required: [subject_kind, subject_id, relation, reason]
+            properties:
+              subject_kind: { type: string }
+              subject_id: { type: string }
+              relation: { type: string }
+              reason: { type: string }
     ConfirmNoteRequest:
       type: object
       properties:
         if_hash:
           type: string
           description: The content_hash of the claim that was reviewed. Required to accept a claim; a plain note takes none.
+        audience:
+          type: array
+          items: { type: string }
+          description: >
+            Who the accepted claim is shown to: account ids, or *, as when a claim is declared. Absent keeps
+            the claim's own audience; empty shows it to unlimited callers only. A claim only.
     NoteGap:
       type: object
       required: [subject_kind, subject_id, account, lookups, credentials, suggestion]

@@ -783,6 +783,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/notes/context-repos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Repos whose context file the sync reads or ignores (admin, signed-in session only)
+         * @description The repos that have claims read from their .vulngraph/context.yaml, and the repos an admin told the sync to ignore, by lower-case owner/name. Not available to an API key or to a credential limited to some accounts (403).
+         */
+        get: operations["listContextRepos"];
+        /**
+         * Stop the sync reading a repo's context file, or read it again (admin, signed-in session only)
+         * @description With ignored true the claims the repo's file declared are retired at once and none is derived from it until ignored is set false again; a person's decision, kept across reads and restarts. Not available to an API key or to a credential limited to some accounts (403).
+         */
+        put: operations["setContextRepo"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notes/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export every declared claim as YAML (admin, signed-in session only)
+         * @description Every unexpired claim a person declared or accepted, grouped by subject (version, then subjects, each with kind, id and claims of relation, value and audience). Plain notes, agents' proposals and claims read from a repo's .vulngraph/context.yaml are not in it. Not available to an API key (403) or to a credential limited to some accounts (403).
+         */
+        get: operations["exportNotes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notes/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queue the claims of a YAML export as proposals for review (admin, signed-in session only)
+         * @description The body is the YAML of an export (at most 2 MiB, one document, no anchors or aliases, at most 500 claims read). Each claim is checked as one declared by hand and queued as a proposal authored by the signed-in admin, who cannot accept it themselves; another admin accepts each one by its content_hash through POST /api/notes/{id}/confirm. Nothing is declared by the import. A claim that does not validate, that is already declared or already waiting, or that finds no room in the review queue is listed under skipped. A document that is not an export is a 400.
+         */
+        post: operations["importNotes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/notes/suggestions": {
         parameters: {
             query?: never;
@@ -3625,10 +3689,10 @@ export interface components {
             finding_ids: string[];
         };
         /**
-         * @description A plain note attaches to an asset or a finding; a claim attaches to an asset, an account or the estate (subject_id estate), never a finding.
+         * @description A plain note attaches to an asset or a finding; a claim attaches to an asset, an account, a repo (subject_id owner/name, lower case) or the estate (subject_id estate), never a finding. A repo takes only reviewers, runbook, tracker, escalation and ground_rule.
          * @enum {string}
          */
-        NoteSubjectKind: "asset" | "finding" | "account" | "estate";
+        NoteSubjectKind: "asset" | "finding" | "account" | "estate" | "repo";
         /**
          * @description note is the free-text note; every other relation is a claim with a typed value.
          * @enum {string}
@@ -3671,8 +3735,11 @@ export interface components {
             subject_id: string;
             body: string;
             author: string;
-            /** @enum {string} */
-            author_kind: "person" | "agent";
+            /**
+             * @description sync is a claim read from a repo's context file, which no person or agent wrote.
+             * @enum {string}
+             */
+            author_kind: "person" | "agent" | "sync";
             /**
              * @description A proposed note was written by an agent and no person has confirmed it yet.
              * @enum {string}
@@ -3718,6 +3785,13 @@ export interface components {
              * @description When a finding on the asset was last fixed after a person attested the claim while the graph still agreed with it.
              */
             verified_by_outcome_at?: string;
+            /**
+             * @description Set on a claim read from a repo's .vulngraph/context.yaml; author names the repo.
+             * @enum {string}
+             */
+            origin?: "sync:github";
+            /** @description The blob SHA of the context file the claim was read from. */
+            anchor?: string;
         };
         AddNoteRequest: {
             subject_kind: components["schemas"]["NoteSubjectKind"];
@@ -3741,6 +3815,22 @@ export interface components {
              * @description Required. Must be in the future and at most 365 days away (one day of slack for date pickers), or 30 days on an API key.
              */
             expires_at: string;
+        };
+        NoteContextRepo: {
+            /** @description Lower-case owner/name. */
+            repo: string;
+            /** @description True when the sync does not read the repo's context file. */
+            ignored: boolean;
+        };
+        NoteImportResult: {
+            /** @description Proposals queued for review. */
+            created: number;
+            skipped: {
+                subject_kind: string;
+                subject_id: string;
+                relation: string;
+                reason: string;
+            }[];
         };
         NoteSuggestionException: {
             asset_id: string;
@@ -3794,6 +3884,8 @@ export interface components {
         ConfirmNoteRequest: {
             /** @description The content_hash of the claim that was reviewed. Required to accept a claim; a plain note takes none. */
             if_hash?: string;
+            /** @description Who the accepted claim is shown to: account ids, or *, as when a claim is declared. Absent keeps the claim's own audience; empty shows it to unlimited callers only. A claim only. */
+            audience?: string[];
         };
         AgentReview: {
             /** @enum {string} */
@@ -6595,6 +6687,8 @@ export interface operations {
                 relation?: components["schemas"]["NoteRelation"];
                 /** @description all lists every claim relation (not plain notes), paged; proposed lists the agents' claim proposals awaiting review (admin session only). */
                 claims?: "all" | "proposed";
+                /** @description With claims=proposed, agent (the default) lists the proposals of agents and imports; file lists the leads read from repos' context files, apart so they cannot push the others out of the page. */
+                origin?: "agent" | "file";
                 /** @description Page size for claims=all, 1 to 200; default 100. */
                 limit?: number;
                 /** @description The X-Next-Cursor of the previous page of a claims=all listing. */
@@ -6648,6 +6742,104 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    listContextRepos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The repos. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteContextRepo"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    setContextRepo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteContextRepo"];
+            };
+        };
+        responses: {
+            /** @description The repo as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteContextRepo"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    exportNotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The claims as a YAML document. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/yaml": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    importNotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/yaml": string;
+            };
+        };
+        responses: {
+            /** @description What the import queued and what it left out. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteImportResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     listNoteSuggestions: {

@@ -229,7 +229,7 @@ func TestKnowledgeFor_InvisibleClaimNeverCausesWithheld(t *testing.T) {
 	seedClaim(t, repo, "c-out", RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"acme/infra"}`, "222")
 	for _, state := range []string{CheckMissing, CheckUnknown} {
 		repo.checks["c-out"] = AnchorCheck{NoteID: "c-out", State: state, CheckedAt: testNow}
-		got, err := svc.KnowledgeFor(scopedCtx(t, "111"), "a-1", "111")
+		got, err := svc.KnowledgeFor(scopedCtx(t, "111"), "a-1", "111", nil)
 		require.NoError(t, err)
 		require.Nil(t, got, "a claim the caller may not see, withheld or not, leaves no trace")
 	}

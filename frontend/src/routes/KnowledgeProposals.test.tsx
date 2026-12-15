@@ -45,13 +45,14 @@ const proposal = {
 
 function notesHandler(proposals: unknown[]) {
   return http.get("/api/notes", ({ request }) => {
-    const claims = new URL(request.url).searchParams.get("claims");
-    return HttpResponse.json(claims === "proposed" ? proposals : []);
+    const q = new URL(request.url).searchParams;
+    const fromFile = q.get("origin") === "file";
+    return HttpResponse.json(q.get("claims") === "proposed" ? (proposals as { origin?: string }[]).filter((p) => !!p.origin === fromFile) : []);
   });
 }
 
 async function openPage(proposals: unknown[] = [proposal]) {
-  server.use(meHandler("admin"), notesHandler(proposals));
+  server.use(meHandler("admin"), notesHandler(proposals), http.get("/api/notes/context-repos", () => HttpResponse.json([])));
   renderApp("/settings?sub=knowledge");
   await screen.findByText("Proposed by agents");
 }
@@ -227,4 +228,51 @@ test("gapPrefill", () => {
   expect(
     gapPrefill({ subject_id: "a-1", suggestion: { ...gap.suggestion, relation: "accountable_team" as const, value: { team: "x" } } }),
   ).toEqual({ relation: "deploys_from", subjectKind: "asset", subjectId: "a-1" });
+});
+
+const accountProposal = { ...proposal, id: "p2", subject_kind: "account", subject_id: "111122223333", conflicts: [], audience: ["111122223333"] };
+
+test("accepting an account claim sends the audience the reviewer chose", async () => {
+  let sent: Record<string, unknown> | null = null;
+  server.use(
+    http.post("/api/notes/:id/confirm", async ({ request }) => {
+      sent = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json({ ...accountProposal, status: "confirmed" });
+    }),
+  );
+  await openPage([accountProposal]);
+  await screen.findByText("stacks/db");
+  const input = screen.getByLabelText("Audience when accepted");
+  expect(input).toHaveValue("111122223333");
+  fireEvent.change(input, { target: { value: "111, 222" } });
+  fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+  await waitFor(() => expect(sent).not.toBeNull());
+  expect(sent).toEqual({ if_hash: "h".repeat(64), audience: ["111", "222"] });
+});
+
+test("an audience that is not account ids cannot be accepted", async () => {
+  await openPage([accountProposal]);
+  await screen.findByText("stacks/db");
+  fireEvent.change(screen.getByLabelText("Audience when accepted"), { target: { value: "not valid!" } });
+  expect(screen.getByText(/audience entries are account ids/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Accept" })).toBeDisabled();
+});
+
+test("an asset proposal has no audience to choose", async () => {
+  await openPage();
+  await screen.findByText("stacks/db");
+  expect(screen.queryByLabelText("Audience when accepted")).not.toBeInTheDocument();
+});
+
+test("a claim read from a repo's file says where it came from, not who proposed it", async () => {
+  const synced = {
+    ...accountProposal, id: "p3", author: "sync:github:acme/infra", author_kind: "sync", origin: "sync:github", anchor: "abcdef1234567",
+    proposed_by: undefined, evidence: undefined, cited_by_count: undefined,
+  };
+  await openPage([synced]);
+  expect(await screen.findByText(/context file at/)).toBeInTheDocument();
+  expect(screen.getByText("Leads from repo files")).toBeInTheDocument();
+  expect(screen.getByText("abcdef1")).toBeInTheDocument();
+  expect(screen.getAllByText("acme/infra")).toHaveLength(2); // the value, and the repo it was read from
+  expect(screen.queryByText(/proposed by/)).not.toBeInTheDocument();
 });

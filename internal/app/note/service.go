@@ -30,8 +30,9 @@ type Repo interface {
 	Get(ctx context.Context, id string) (Note, error)
 	// Confirm marks the unexpired proposed row cur confirmed if its content hash is
 	// ifHash, atomically (ErrNotFound if nothing matched), counting a claim against
-	// the claim caps (ErrTooManyClaims).
-	Confirm(ctx context.Context, cur Note, by, ifHash string, now time.Time, caps Caps) (Note, error)
+	// the claim caps (ErrTooManyClaims). A non-nil audience replaces the claim's, with
+	// newHash as its new hash; ifHash is the hash that was reviewed.
+	Confirm(ctx context.Context, cur Note, by, ifHash string, now time.Time, caps Caps, audience []string, newHash string) (Note, error)
 	Delete(ctx context.Context, id string) error
 	// ListByRelation lists unexpired rows of one relation, newest first, at most
 	// limit; an empty kind or subjectID matches any.
@@ -39,8 +40,9 @@ type Repo interface {
 	// ListClaims returns the unexpired claims (every relation but note) on the
 	// subjects. A proposal is returned only when viewer is the credential that made it.
 	ListClaims(ctx context.Context, subjects []Subject, now time.Time, viewer string) ([]Note, error)
-	// ListProposed returns up to limit unexpired proposals, newest first.
-	ListProposed(ctx context.Context, now time.Time, limit int) ([]Note, error)
+	// ListProposed returns up to limit unexpired proposals, newest first: the leads read
+	// from repo files when fromFile is set, every other proposal when not.
+	ListProposed(ctx context.Context, now time.Time, limit int, fromFile bool) ([]Note, error)
 	// AddCitation records that credential proposed claim id too, at most MaxCitations of them.
 	AddCitation(ctx context.Context, id, credential string) error
 	// SetOutcomeVerified stamps a confirmed claim as verified by the fix at
@@ -59,6 +61,34 @@ type Repo interface {
 	Checks(ctx context.Context, ids []string) (map[string]AnchorCheck, error)
 	// SaveCheck stores a claim's latest recheck, replacing the previous one.
 	SaveCheck(ctx context.Context, c AnchorCheck) error
+
+	// ListDeclared returns up to limit unexpired confirmed claims that a person declared or accepted, in
+	// subject order; claims read from a repo's file are not among them.
+	ListDeclared(ctx context.Context, now time.Time, limit int) ([]Note, error)
+	// ListSynced returns every claim, expired ones too, that a repo's context file declared.
+	ListSynced(ctx context.Context, repo string) ([]Note, error)
+	// ListSyncedRepos returns the repos that have claims read from their files.
+	ListSyncedRepos(ctx context.Context) ([]SyncedRepo, error)
+	// AddTombstone records that a person deleted a claim a repo's file declares.
+	AddTombstone(ctx context.Context, t Tombstone) error
+	// ListTombstones returns a repo's tombstones.
+	ListTombstones(ctx context.Context, repo string) ([]Tombstone, error)
+	// DeleteTombstones removes a repo's tombstones with these keys, or all of them when keys is nil.
+	DeleteTombstones(ctx context.Context, repo string, keys []string) error
+	// SetIgnored makes the sync stop reading a repo's file, or read it again.
+	SetIgnored(ctx context.Context, repo, by string, ignored bool) error
+	// ListIgnored returns the repos the sync does not read.
+	ListIgnored(ctx context.Context) ([]string, error)
+	// InsertSynced stores a claim read from a repo's file. Claims read from files are bounded
+	// per file, so they take no part in the caps InsertIfRoom enforces.
+	InsertSynced(ctx context.Context, n Note) (Note, error)
+	// RenewSynced re-anchors a claim the file still declares, extends its expiry and clears
+	// its unread mark. When followAudience is set it also takes audience and contentHash.
+	RenewSynced(ctx context.Context, id, anchor string, expiresAt time.Time, followAudience bool, audience []string, contentHash string) error
+	// DeleteSynced removes the claims with these ids that were read from a file.
+	DeleteSynced(ctx context.Context, ids []string) (int64, error)
+	// MarkSyncedUnread stamps every claim of a repo's file as not readable since now.
+	MarkSyncedUnread(ctx context.Context, repo string, now time.Time) (int64, error)
 }
 
 // MaxListRows bounds a listing by relation.
@@ -151,6 +181,9 @@ func claimAuditDetails(n Note) map[string]any {
 		"relation": n.Relation, "subject_kind": n.SubjectKind, "subject_id": n.SubjectID,
 		"value": n.Value, "audience": n.Audience, "content_hash": n.ContentHash,
 	}
+	if n.Origin != "" {
+		d["origin"], d["origin_ref"], d["anchor"] = n.Origin, n.OriginRef, n.Anchor
+	}
 	if !n.VerifyBy.IsZero() {
 		d["verify_by"] = n.VerifyBy.UTC().Format(time.RFC3339)
 	}
@@ -179,6 +212,14 @@ func claimAuditDetails(n Note) map[string]any {
 // credential that proposed it (ErrOwnProposal). ErrNotFound for an unknown or
 // expired note; ErrNeedsPerson on an API key.
 func (s *Service) Confirm(ctx context.Context, id, by, ifHash string) (Note, error) {
+	return s.Accept(ctx, id, by, ifHash, nil)
+}
+
+// Accept is Confirm with the audience the reviewer chose for a claim. A nil
+// audience keeps the claim's own; an empty one lets only unlimited callers see it.
+// Only a claim takes one, and the content hash it is accepted by is the one
+// reviewed, before the audience changed it.
+func (s *Service) Accept(ctx context.Context, id, by, ifHash string, audience []string) (Note, error) {
 	if viaAPIKey(ctx) {
 		return Note{}, fmt.Errorf("Confirm: %w", ErrNeedsPerson)
 	}
@@ -199,7 +240,18 @@ func (s *Service) Confirm(ctx context.Context, id, by, ifHash string) (Note, err
 	if err := checkAcceptance(ctx, cur, ifHash); err != nil {
 		return Note{}, fmt.Errorf("Confirm: %w", err)
 	}
-	n, err := s.repo.Confirm(ctx, cur, by, cur.ContentHash, now, DefaultCaps())
+	var hash string
+	if audience != nil {
+		if !cur.IsClaim() {
+			return Note{}, fmt.Errorf("Confirm: %w", claimErr("audience applies to a claim"))
+		}
+		var err error
+		if audience, err = normalizeAudience(audience); err != nil {
+			return Note{}, fmt.Errorf("Confirm: %w", err)
+		}
+		hash = ContentHash(cur.SubjectKind, cur.SubjectID, cur.Relation, cur.Value, audience)
+	}
+	n, err := s.repo.Confirm(ctx, cur, by, ifHash, now, DefaultCaps(), audience, hash)
 	if errors.Is(err, ErrNotFound) {
 		return s.confirmedMeanwhile(ctx, id, now)
 	}
@@ -217,7 +269,7 @@ func (s *Service) Confirm(ctx context.Context, id, by, ifHash string) (Note, err
 // stored fields, so it must name what the row declares now. Acceptance fails
 // closed: with no identified reviewer, a synthetic BYPASS_AUTH admin, or a
 // proposal that does not say whose credential made it, nobody can be shown not to
-// be the proposer. The proposer's owner is matched by user id and by the owner's
+// be the proposer. A claim read from a repo's file has no proposer to be. The proposer's owner is matched by user id and by the owner's
 // email kept on the proposal, so an account re-created under the same email
 // cannot accept its old proposals. A plain note needs none of this.
 func checkAcceptance(ctx context.Context, cur Note, ifHash string) error {
@@ -231,7 +283,7 @@ func checkAcceptance(ctx context.Context, cur Note, ifHash string) error {
 		return ErrHashMismatch
 	}
 	u, ok := auth.UserFromContext(ctx)
-	if !ok || u.ID == "" || auth.BypassFromContext(ctx) || cur.Proposer.UserID == "" {
+	if !ok || u.ID == "" || auth.BypassFromContext(ctx) || (cur.Proposer.UserID == "" && cur.Origin == "") {
 		return ErrReviewerUnidentified
 	}
 	owner := strings.TrimPrefix(cur.Author, "mcp:")
@@ -271,6 +323,13 @@ func (s *Service) Delete(ctx context.Context, id, by string) error {
 	n, err := s.repo.Get(ctx, id)
 	if err != nil {
 		return fmt.Errorf("Delete: %w", err)
+	}
+	if n.Origin != "" {
+		// The file still says it: remember that a person said no, or the next read puts it back.
+		t := Tombstone{OriginRef: n.OriginRef, OriginRefID: n.OriginRefID, SyncKey: syncKey(n), Anchor: n.Anchor}
+		if err := s.repo.AddTombstone(ctx, t); err != nil {
+			return fmt.Errorf("Delete: tombstone: %w", err)
+		}
 	}
 	if err := s.repo.Delete(ctx, id); err != nil {
 		return fmt.Errorf("Delete: %w", err)

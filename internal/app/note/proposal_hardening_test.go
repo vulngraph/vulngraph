@@ -35,13 +35,13 @@ func TestPrincipal_TokensOfOneIdentityAreOnePrincipal(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("a re-exchanged token reads its own lead back", func(t *testing.T) {
-		k, err := r.svc.KnowledgeFor(tokenCtx("t2", "id-1", "u1"), "a-1", "111")
+		k, err := r.svc.KnowledgeFor(tokenCtx("t2", "id-1", "u1"), "a-1", "111", nil)
 		require.NoError(t, err)
 		require.NotNil(t, k)
 		require.Equal(t, UseLead, k.Claims[0].Use)
 	})
 	t.Run("another identity does not", func(t *testing.T) {
-		k, err := r.svc.KnowledgeFor(tokenCtx("t3", "id-2", "u2"), "a-1", "111")
+		k, err := r.svc.KnowledgeFor(tokenCtx("t3", "id-2", "u2"), "a-1", "111", nil)
 		require.NoError(t, err)
 		require.Nil(t, k)
 	})
@@ -116,7 +116,7 @@ func TestConfirm_FailsClosedOnWhoIsAccepting(t *testing.T) {
 // failingConfirm answers the atomic update as Postgres does when no row matched.
 type failingConfirm struct{ *fakeRepo }
 
-func (failingConfirm) Confirm(context.Context, Note, string, string, time.Time, Caps) (Note, error) {
+func (failingConfirm) Confirm(context.Context, Note, string, string, time.Time, Caps, []string, string) (Note, error) {
 	return Note{}, ErrNotFound
 }
 
@@ -142,7 +142,7 @@ func TestConfirm_IsAtomicAndRechecksTheHash(t *testing.T) {
 		require.Equal(t, StatusProposed, r.repo.rows[p.ID].Status)
 	})
 	t.Run("the update itself matches on the hash", func(t *testing.T) {
-		_, err := r.repo.Confirm(context.Background(), p, "u2", strings.Repeat("0", 64), testNow, DefaultCaps())
+		_, err := r.repo.Confirm(context.Background(), p, "u2", strings.Repeat("0", 64), testNow, DefaultCaps(), nil, "")
 		require.ErrorIs(t, err, ErrNotFound)
 	})
 }
@@ -275,7 +275,7 @@ func TestPropose_ScopedAuthorStillWorksWithAPrincipal(t *testing.T) {
 	ctx := estatescope.With(tokenCtx("t1", "id-1", "u1"), sc)
 	_, err := r.svc.Propose(ctx, repoProposal("a-1", "acme/infra"))
 	require.NoError(t, err)
-	k, err := r.svc.KnowledgeFor(estatescope.With(tokenCtx("t2", "id-1", "u1"), sc), "a-1", "111")
+	k, err := r.svc.KnowledgeFor(estatescope.With(tokenCtx("t2", "id-1", "u1"), sc), "a-1", "111", nil)
 	require.NoError(t, err)
 	require.NotNil(t, k)
 }

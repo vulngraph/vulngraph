@@ -94,6 +94,9 @@ func isCheckedRelation(n Note) bool { return slices.Contains(checkedRelations, n
 // NeedsCheck reports whether a claim is only as good as its latest recheck:
 // an asset's or an account's declared repo or team.
 func NeedsCheck(n Note) bool {
+	if n.Origin != "" && n.SubjectKind == SubjectRepo {
+		return true // the check says the file was read again, by the sync
+	}
 	return (n.SubjectKind == SubjectAsset || n.SubjectKind == SubjectAccount) && isCheckedRelation(n)
 }
 
@@ -128,10 +131,18 @@ func (n Note) DeclaredTeams() []string {
 	return nil
 }
 
+// repoRelations are the relations a repo may carry: how to review, run, track
+// and escalate work in it, and its own rules. Where it is deployed is a claim
+// about an asset or an account, never about the repo.
+var repoRelations = []string{RelationReviewers, RelationRunbook, RelationTracker, RelationEscalation, RelationGroundRule}
+
 // relationAllowsSubject reports whether a relation may attach to a subject kind.
 func relationAllowsSubject(relation, kind string) bool {
 	if kind == SubjectFinding {
 		return false // never served, so a claim on one would be declared and never read
+	}
+	if kind == SubjectRepo {
+		return slices.Contains(repoRelations, relation)
 	}
 	switch relation {
 	case RelationDeploysFrom, RelationModuleSource, RelationAccountableTeam, RelationReviewers:
@@ -152,6 +163,11 @@ func normalizeClaim(in NewNote) (NewNote, error) {
 		return in, claimErr("an estate claim's subject_id is %q", EstateSubjectID)
 	case in.SubjectKind == SubjectAccount && !accountPattern.MatchString(in.SubjectID):
 		return in, claimErr("subject_id is not a valid account id")
+	case in.SubjectKind == SubjectRepo && !validRepoName(in.SubjectID):
+		return in, claimErr("subject_id is not a valid repo, owner/name")
+	}
+	if in.SubjectKind == SubjectRepo {
+		in.SubjectID = strings.ToLower(in.SubjectID)
 	}
 	value, err := canonicalValue(in.Relation, in.Value)
 	if err != nil {
@@ -252,7 +268,7 @@ func decodeRepo(raw json.RawMessage) (repoValue, error) {
 	if err := checkField("repo", v.Repo); err != nil {
 		return v, err
 	}
-	if !repoPattern.MatchString(v.Repo) || strings.HasSuffix(v.Repo, "/.") || strings.HasSuffix(v.Repo, "/..") {
+	if !validRepoName(v.Repo) {
 		return v, claimErr("repo must be owner/name")
 	}
 	if v.Path != "" {
@@ -275,6 +291,11 @@ func decodeRepo(raw json.RawMessage) (repoValue, error) {
 		}
 	}
 	return v, nil
+}
+
+// validRepoName reports whether s is owner/name in the form decodeRepo accepts.
+func validRepoName(s string) bool {
+	return repoPattern.MatchString(s) && !strings.HasSuffix(s, "/.") && !strings.HasSuffix(s, "/..")
 }
 
 func decodeTeam(raw json.RawMessage) (teamValue, error) {

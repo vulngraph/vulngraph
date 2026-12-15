@@ -252,7 +252,9 @@ type Deps struct {
 	// Claims and ClaimTagKeys feed the hourly recheck of declared repo and team
 	// claims; ClaimRecheckMax bounds a run (0 = defaultClaimRecheckMax). Nil
 	// Claims leaves the recheck a no-op.
-	Claims          ClaimStore
+	Claims ClaimStore
+	// ContextClaims applies what repos' context files say; nil leaves the sync a no-op.
+	ContextClaims   ContextClaims
 	ClaimTagKeys    []string
 	ClaimRecheckMax int
 	Respond         *respond.Service
@@ -496,6 +498,11 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		rollup = deps.Assets
 	}
 	river.AddWorker(workers, &AccountIaCRollupWorker{rollup: rollup})
+	var contextRepos ContextRepos // a nil *asset.Service must not become a non-nil interface
+	if deps.Assets != nil {
+		contextRepos = deps.Assets
+	}
+	river.AddWorker(workers, NewNoteContextSyncWorker(deps.ContextClaims, contextRepos))
 	river.AddWorker(workers, NewNoteClaimRecheckWorker(deps.Claims, claimAssets, claimAccounts, claimFindings, deps.ClaimTagKeys, deps.ClaimRecheckMax))
 	// Always registered: the sweep periodic is unconditional.
 	river.AddWorker(workers, &RuntimeAlertWorker{alerts: deps.RuntimeAlerts})

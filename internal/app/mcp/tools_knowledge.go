@@ -24,6 +24,10 @@ const knowledgeDescription = "knowledge holds facts a person declared that no sy
 	"(say it must be verified before relying on it), lead (an unconfirmed hint, never a fact). status proposed marks your own " +
 	"proposal that no person has accepted yet (always a lead, shown to nobody else); confirmed_by and confirmed_at are the person's " +
 	"attestation, and verified_by_outcome is when a finding on the asset was last fixed after the claim was attested. " +
+	"An item with origin sync:github was read from a repo's own .vulngraph/context.yaml (anchor is the file's blob SHA): a repo " +
+	"is trusted to say how to review, run and escalate work in itself, so those are answers while the file is current, but what " +
+	"it says about an account is a lead until a person accepts it or the graph agrees. repo_claims_unknown true means the repos " +
+	"that declare the asset could not be read, so what they say about themselves is NOT in the block. " +
 	"A claim that cannot be relied on is not listed; withheld_known true says one exists. knowledge known false means " +
 	"NOT READ, never 'nothing declared'; the key is absent when there is nothing to show."
 
@@ -48,7 +52,7 @@ func (h *Handler) WithKnowledge(r note.KnowledgeSource) *Handler {
 			"answer. A claim you may not see is neither listed nor counted. known false means NOT READ, never 'nothing declared'.",
 		InputSchema: objSchema(map[string]any{
 			"relation":     strProp("optional: deploys_from, module_source, accountable_team, reviewers, runbook, tracker, escalation or ground_rule"),
-			"subject_kind": strProp("optional: asset, account or estate"),
+			"subject_kind": strProp("optional: asset, account, repo or estate"),
 			"subject_id":   strProp("optional: the asset id or account id; estate for the estate"),
 			"text":         strProp("optional words to find in the claim's value, at most 200 characters"),
 		}),
@@ -112,8 +116,14 @@ func (h *Handler) groundRulesResource(ctx context.Context) (string, *rpcError) {
 // addKnowledge puts the knowledge block on a get_asset_context response. The
 // reader limits it to what an account-limited caller may see; when that is
 // nothing the key is left out, so the response matches an asset with no claims.
-func (h *Handler) addKnowledge(ctx context.Context, out map[string]any, a asset.Asset) {
-	if k := note.BlockFor(ctx, h.knowledge, a.ID, a.AccountID); k != nil {
+// repos are the repos that declare the asset: what each declares about itself
+// is in the block, and reposKnown false says they could not be read.
+func (h *Handler) addKnowledge(ctx context.Context, out map[string]any, a asset.Asset, repos []note.RepoCandidate, reposKnown bool) {
+	k := note.BlockFor(ctx, h.knowledge, a.ID, a.AccountID, repos)
+	if !reposKnown {
+		k = note.ReposUnread(k)
+	}
+	if k != nil {
 		out["knowledge"] = k
 	}
 }

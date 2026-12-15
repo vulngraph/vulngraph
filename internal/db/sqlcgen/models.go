@@ -580,6 +580,12 @@ type Note struct {
 	ProposerUserID         string
 	Citations              []string
 	VerifiedByOutcomeAt    pgtype.Timestamptz
+	Origin                 string
+	OriginRef              string
+	OriginRefID            string
+	OriginName             string
+	Anchor                 string
+	SourceUnreadAt         pgtype.Timestamptz
 }
 
 type NoteAnchorCheck struct {
@@ -588,6 +594,20 @@ type NoteAnchorCheck struct {
 	Reason    string
 	CheckedAt time.Time
 	ChangedAt pgtype.Timestamptz
+}
+
+type NoteSyncIgnored struct {
+	OriginRef string
+	SetBy     string
+	CreatedAt time.Time
+}
+
+type NoteSyncTombstone struct {
+	OriginRef   string
+	OriginRefID string
+	SyncKey     string
+	Anchor      string
+	CreatedAt   time.Time
 }
 
 type OauthAuthRequest struct {

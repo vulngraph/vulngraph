@@ -15,7 +15,7 @@ holds a worked answer.
 **Tags.** `plan_code_fix` gives an admin agent a tag where GitHub's review is the approval (and
 `propose_code_fix` gives one for the proposal, where a person approves): a suggested branch
 `vulngraph/fix-<check>-<first 10 characters of the token>` and a trailer line
-`Vulngraph-Fix: <token>` for the commit message and pull request body. The token is 160 random
+`Vulngraph-Fix: <token>` for the pull request body only (never a commit message: a pushed commit shows the token before the pull request exists, the one window a decoy could use). The token is 160 random
 bits, stored in `code_fix_tags` with the finding, repo and path of the plan, the proposal when there
 is one, the credential it was issued to and the admin behind it with their authority at the time.
 Asking again returns the same tag; a finding has at most five outstanding; a tag lives 14 days.
@@ -33,8 +33,8 @@ path, the staleness bound and the per-finding cap. On top of that, the plan must
 where the tag was issued for, and the admin the tag was issued to must still be an enabled admin
 with the authority they had. If two open pull requests carry one tag, neither is linked (the log says so); `link_pull_request`
 names the right one. A tag is issued only to a credential allowed `link_pull_request`, and at
-discovery that credential must still exist, be unexpired, unrevoked or enabled, be admin, and still be
-allowed the tool. An unknown token matches nothing; a refused match leaves the tag, to be
+discovery that credential must still exist, be unexpired, unrevoked or enabled, be admin, not be limited to some accounts since (as `plan_code_fix` refuses such a credential),
+and still be allowed the tool. An unknown token matches nothing; a refused match leaves the tag, to be
 looked at again after an hour. The link is recorded as `auto-discovery`.
 
 **Bounded reads.** Discovery runs in the tracking job, before the poll. It reads at most 200

@@ -136,10 +136,10 @@ ORDER BY n DESC, channel;
 SELECT finding_id, channel FROM code_fix_precedents WHERE finding_id = ANY(@ids::text[]);
 
 -- name: CodeFixKeyCredential :one
-SELECT scopes, expires_at, allowed_tools FROM api_keys WHERE id = @id::uuid;
+SELECT scopes, expires_at, allowed_tools, allowed_accounts FROM api_keys WHERE id = @id::uuid;
 
 -- name: CodeFixIdentityCredential :one
-SELECT scope, enabled, allowed_tools FROM agent_identities WHERE id = @id::uuid;
+SELECT scope, enabled, allowed_tools, allowed_accounts FROM agent_identities WHERE id = @id::uuid;
 
 -- name: CodeFixGrantCredential :one
-SELECT scope, revoked_at, allowed_tools FROM oauth_grants WHERE id = @id::uuid;
+SELECT scope, revoked_at, allowed_tools, allowed_accounts FROM oauth_grants WHERE id = @id::uuid;

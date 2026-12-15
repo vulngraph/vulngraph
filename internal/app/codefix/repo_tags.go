@@ -162,24 +162,25 @@ func (r *PGRepo) Credential(ctx context.Context, principal string) (CredentialSt
 		return CredentialState{}, fmt.Errorf("Credential: %w", ErrNotFound)
 	}
 	var (
-		scope string
-		tools []string
-		live  bool
-		err   error
+		scope    string
+		tools    []string
+		accounts []string
+		live     bool
+		err      error
 	)
 	switch kind {
 	case "key":
 		var row sqlcgen.CodeFixKeyCredentialRow
 		row, err = r.q.CodeFixKeyCredential(ctx, id)
-		scope, tools, live = row.Scopes, row.AllowedTools, !row.ExpiresAt.Valid || row.ExpiresAt.Time.After(time.Now())
+		scope, tools, accounts, live = row.Scopes, row.AllowedTools, row.AllowedAccounts, !row.ExpiresAt.Valid || row.ExpiresAt.Time.After(time.Now())
 	case "identity":
 		var row sqlcgen.CodeFixIdentityCredentialRow
 		row, err = r.q.CodeFixIdentityCredential(ctx, id)
-		scope, tools, live = row.Scope, row.AllowedTools, row.Enabled
+		scope, tools, accounts, live = row.Scope, row.AllowedTools, row.AllowedAccounts, row.Enabled
 	case "oauth":
 		var row sqlcgen.CodeFixGrantCredentialRow
 		row, err = r.q.CodeFixGrantCredential(ctx, id)
-		scope, tools, live = row.Scope, row.AllowedTools, !row.RevokedAt.Valid
+		scope, tools, accounts, live = row.Scope, row.AllowedTools, row.AllowedAccounts, !row.RevokedAt.Valid
 	default:
 		return CredentialState{}, fmt.Errorf("Credential: %w", ErrNotFound)
 	}
@@ -192,5 +193,5 @@ func (r *PGRepo) Credential(ctx context.Context, principal string) (CredentialSt
 	if !live {
 		return CredentialState{}, fmt.Errorf("Credential: %w", ErrNotFound)
 	}
-	return CredentialState{Admin: scope == "admin", AllowsLink: tools == nil || slices.Contains(tools, LinkTool)}, nil
+	return CredentialState{Admin: scope == "admin", AllowsLink: tools == nil || slices.Contains(tools, LinkTool), AccountScoped: accounts != nil}, nil
 }

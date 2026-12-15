@@ -62,53 +62,71 @@ func (q *Queries) ActiveCodeFixTag(ctx context.Context, arg ActiveCodeFixTagPara
 }
 
 const codeFixGrantCredential = `-- name: CodeFixGrantCredential :one
-SELECT scope, revoked_at, allowed_tools FROM oauth_grants WHERE id = $1::uuid
+SELECT scope, revoked_at, allowed_tools, allowed_accounts FROM oauth_grants WHERE id = $1::uuid
 `
 
 type CodeFixGrantCredentialRow struct {
-	Scope        string
-	RevokedAt    pgtype.Timestamptz
-	AllowedTools []string
+	Scope           string
+	RevokedAt       pgtype.Timestamptz
+	AllowedTools    []string
+	AllowedAccounts []string
 }
 
 func (q *Queries) CodeFixGrantCredential(ctx context.Context, id string) (CodeFixGrantCredentialRow, error) {
 	row := q.db.QueryRow(ctx, codeFixGrantCredential, id)
 	var i CodeFixGrantCredentialRow
-	err := row.Scan(&i.Scope, &i.RevokedAt, &i.AllowedTools)
+	err := row.Scan(
+		&i.Scope,
+		&i.RevokedAt,
+		&i.AllowedTools,
+		&i.AllowedAccounts,
+	)
 	return i, err
 }
 
 const codeFixIdentityCredential = `-- name: CodeFixIdentityCredential :one
-SELECT scope, enabled, allowed_tools FROM agent_identities WHERE id = $1::uuid
+SELECT scope, enabled, allowed_tools, allowed_accounts FROM agent_identities WHERE id = $1::uuid
 `
 
 type CodeFixIdentityCredentialRow struct {
-	Scope        string
-	Enabled      bool
-	AllowedTools []string
+	Scope           string
+	Enabled         bool
+	AllowedTools    []string
+	AllowedAccounts []string
 }
 
 func (q *Queries) CodeFixIdentityCredential(ctx context.Context, id string) (CodeFixIdentityCredentialRow, error) {
 	row := q.db.QueryRow(ctx, codeFixIdentityCredential, id)
 	var i CodeFixIdentityCredentialRow
-	err := row.Scan(&i.Scope, &i.Enabled, &i.AllowedTools)
+	err := row.Scan(
+		&i.Scope,
+		&i.Enabled,
+		&i.AllowedTools,
+		&i.AllowedAccounts,
+	)
 	return i, err
 }
 
 const codeFixKeyCredential = `-- name: CodeFixKeyCredential :one
-SELECT scopes, expires_at, allowed_tools FROM api_keys WHERE id = $1::uuid
+SELECT scopes, expires_at, allowed_tools, allowed_accounts FROM api_keys WHERE id = $1::uuid
 `
 
 type CodeFixKeyCredentialRow struct {
-	Scopes       string
-	ExpiresAt    pgtype.Timestamptz
-	AllowedTools []string
+	Scopes          string
+	ExpiresAt       pgtype.Timestamptz
+	AllowedTools    []string
+	AllowedAccounts []string
 }
 
 func (q *Queries) CodeFixKeyCredential(ctx context.Context, id string) (CodeFixKeyCredentialRow, error) {
 	row := q.db.QueryRow(ctx, codeFixKeyCredential, id)
 	var i CodeFixKeyCredentialRow
-	err := row.Scan(&i.Scopes, &i.ExpiresAt, &i.AllowedTools)
+	err := row.Scan(
+		&i.Scopes,
+		&i.ExpiresAt,
+		&i.AllowedTools,
+		&i.AllowedAccounts,
+	)
 	return i, err
 }
 

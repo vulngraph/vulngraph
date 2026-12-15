@@ -559,7 +559,7 @@ and tracks the pull request to done. The design is in [ADR 107](adr/107-code-fix
 
 5. **Tag.** `plan_code_fix` (where GitHub's review is the approval) and `propose_code_fix` (for the
    proposal) give an admin agent a tag: name the branch `vulngraph/fix-<check>-<token prefix>` or put
-   `Vulngraph-Fix: <token>` on a line of the pull request body, in the plan's repo (not a fork). Every
+   `Vulngraph-Fix: <token>` on a line of the pull request body only (never in a commit message), in the plan's repo (not a fork). Every
    ten minutes Vulngraph lists the open pull requests of repos that have an outstanding tag (three
    pages of 100 at most, Pull requests: read only) and links a match through the same checks as
    `link_pull_request`, as `auto-discovery`. The tag grants nothing: an unknown token is ignored, and a

@@ -51,7 +51,8 @@ type Tag struct {
 	ExpiresAt       time.Time
 }
 
-// Trailer is the line the agent puts in its commit message and pull request body.
+// Trailer is the line the agent puts in its pull request body, and nowhere else:
+// a pushed commit message would show the token before the pull request exists.
 func (t Tag) Trailer() string { return TrailerKey + " " + t.Token }
 
 var tokenEnc = base32.StdEncoding.WithPadding(base32.NoPadding)

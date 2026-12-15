@@ -48,6 +48,9 @@ type CredentialState struct {
 	Admin bool
 	// AllowsLink: its tool allowlist, if any, includes link_pull_request.
 	AllowsLink bool
+	// AccountScoped: it is limited to some accounts, which a code fix is not
+	// available to (a repo belongs to no account), whenever the limit was set.
+	AccountScoped bool
 }
 
 // OpenPullRequests is what the reader adds for discovery: the newest open pull
@@ -249,6 +252,8 @@ func (s *Service) checkAgent(ctx context.Context, t Tag) error {
 		return fmt.Errorf("credential %s: %w", t.Agent, ErrUnreadable)
 	case !c.Admin:
 		return refuse("the credential the tag was issued to is no longer an admin credential")
+	case c.AccountScoped:
+		return refuse("the credential the tag was issued to is now limited to some accounts, which a code fix is not available to")
 	case !c.AllowsLink:
 		return refuse("the credential the tag was issued to may no longer call %s", LinkTool)
 	}

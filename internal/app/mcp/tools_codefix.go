@@ -210,7 +210,7 @@ func linkView(l codefix.Link) map[string]any {
 func tagView(t codefix.Tag) map[string]any {
 	return map[string]any{
 		"branch": t.Branch, "trailer": t.Trailer(), "expires_at": t.ExpiresAt,
-		"use": "Name your branch exactly as branch, or put trailer on a line of its own in the pull request body (and commit message). " +
+		"use": "Name your branch exactly as branch, or put trailer on a line of its own in the pull request body only, never in a commit message (a pushed commit message shows the token before the pull request exists). " +
 			"Vulngraph then finds the pull request and links it through the same checks as link_pull_request, which still works. " +
 			"The tag names a pull request to look at; it grants nothing. Open the branch in the plan's repo, not a fork.",
 	}

@@ -225,7 +225,7 @@ func TestPlanCodeFix_GivesAnAdminAgentItsTag(t *testing.T) {
 	require.Nil(t, resp.Error)
 	text := resultText(t, resp)
 	assert.Equal(t, [2]string{"f1", ""}, cf.gotTagFor, "the tag is bound to the plan's finding, with no proposal")
-	for _, want := range []string{`"branch":"vulngraph/fix-sg-open-ssh-abcdefghij"`, `Vulngraph-Fix: abcdefghijklmnopqrstuvwxyz234567`, "grants nothing"} {
+	for _, want := range []string{`"branch":"vulngraph/fix-sg-open-ssh-abcdefghij"`, `Vulngraph-Fix: abcdefghijklmnopqrstuvwxyz234567`, "grants nothing", "body only, never in a commit message"} {
 		assert.Contains(t, text, want)
 	}
 }

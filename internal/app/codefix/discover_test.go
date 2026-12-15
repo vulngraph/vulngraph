@@ -134,9 +134,12 @@ func TestDiscover_AMatchedPullRequestStillHasToPassLink(t *testing.T) {
 			u.DisabledAt = &now
 			w.approvers.users["u-owner"] = u
 		},
-		"the admin is gone":           func(w *world, _ Tag) { delete(w.approvers.users, "u-owner") },
-		"the credential was revoked":  func(w *world, _ Tag) { delete(w.store.creds, "key:k1") },
-		"the credential was demoted":  func(w *world, _ Tag) { w.store.creds["key:k1"] = CredentialState{Admin: false, AllowsLink: true} },
+		"the admin is gone":          func(w *world, _ Tag) { delete(w.approvers.users, "u-owner") },
+		"the credential was revoked": func(w *world, _ Tag) { delete(w.store.creds, "key:k1") },
+		"the credential was demoted": func(w *world, _ Tag) { w.store.creds["key:k1"] = CredentialState{Admin: false, AllowsLink: true} },
+		"the credential was limited to some accounts": func(w *world, _ Tag) {
+			w.store.creds["key:k1"] = CredentialState{Admin: true, AllowsLink: true, AccountScoped: true}
+		},
 		"the credential was narrowed": func(w *world, _ Tag) { w.store.creds["key:k1"] = CredentialState{Admin: true, AllowsLink: false} },
 		"no issuer lookup":            func(w *world, _ Tag) { w.svc.WithApprovers(nil) },
 		"too many links already": func(w *world, _ Tag) {

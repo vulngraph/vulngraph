@@ -45,7 +45,7 @@ func TestPGRepo_Proposals(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, StatusProposed, mine.Status)
 	require.Equal(t, []Evidence{{EvidenceFinding, "f-1"}, {EvidenceRun, "run-1"}}, mine.Evidence)
-	require.Equal(t, Proposer{CredentialID: "key:k-a", CredentialName: "name-k-a", UserID: "u-k-a"}, mine.Proposer)
+	require.Equal(t, Proposer{CredentialID: "k-a", CredentialName: "name-k-a", UserID: "u-k-a"}, mine.Proposer, "the repo stores the principal it is given; the service forms it")
 	require.Empty(t, mine.Citations)
 
 	t.Run("only the proposing credential reads it back", func(t *testing.T) {

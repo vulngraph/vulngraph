@@ -137,6 +137,16 @@ export function audienceAccountsError(raw: string): string | null {
   return null;
 }
 
+// parseAcceptAudience reads the audience a reviewer types when accepting a claim:
+// blank is unscoped admins only, * is every credential, otherwise account ids.
+export function parseAcceptAudience(raw: string): { audience: string[]; error: string | null } {
+  const items = splitItems(raw);
+  if (items.includes(AUDIENCE_ALL)) return { audience: [AUDIENCE_ALL], error: null };
+  if (items.length > MAX_AUDIENCE) return { audience: [], error: `audience may hold at most ${MAX_AUDIENCE} entries` };
+  if (items.some((a) => !ACCOUNT.test(a))) return { audience: [], error: "audience entries are account ids, or *" };
+  return { audience: items, error: null };
+}
+
 export type ClaimErrors = Partial<Record<keyof ClaimForm, string>>;
 
 export function validateClaim(f: ClaimForm): ClaimErrors {

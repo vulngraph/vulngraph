@@ -1,10 +1,11 @@
 import { Link } from "@tanstack/react-router";
 import type { Note, NoteGap } from "../lib/api";
+import { useState } from "react";
 import { useAcceptProposal, useClaimProposals, useDeleteNote, useKnowledgeGaps } from "../lib/queries";
 import { Card, ErrorNote, Loading } from "../components/ui";
 import { ConfirmButton } from "../components/form";
 import { timeAgo } from "../lib/format";
-import { RELATION_LABEL, valueParts, type ClaimRelation } from "../lib/claims";
+import { RELATION_LABEL, audienceLabel, parseAcceptAudience, valueParts, type ClaimRelation } from "../lib/claims";
 
 function Value({ n }: { n: Pick<Note, "relation" | "value"> }) {
   return (
@@ -21,6 +22,8 @@ function Value({ n }: { n: Pick<Note, "relation" | "value"> }) {
 
 function Subject({ n }: { n: Pick<Note, "subject_kind" | "subject_id"> }) {
   if (n.subject_kind === "account") return <span>account {n.subject_id}</span>;
+  if (n.subject_kind === "estate") return <span>estate</span>;
+  if (n.subject_kind === "repo") return <span>repo {n.subject_id}</span>;
   return (
     <span>
       asset{" "}
@@ -58,6 +61,10 @@ function ProposalRow({ proposal: n }: { proposal: Note }) {
   const accept = useAcceptProposal();
   const reject = useDeleteNote();
   const by = n.proposed_by;
+  // Who an accepted account or estate claim is shown to is the reviewer's choice.
+  const widens = n.subject_kind === "account" || n.subject_kind === "estate";
+  const [audience, setAudience] = useState(n.audience.join(", "));
+  const parsed = parseAcceptAudience(audience);
   return (
     <div className="border-t border-border-subtle/40 py-3 text-xs first:border-0">
       <div className="flex flex-wrap items-center gap-2">
@@ -70,10 +77,18 @@ function ProposalRow({ proposal: n }: { proposal: Note }) {
         <Value n={n} />
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-text-3">
-        <span>
-          proposed by <span className="text-text-2">{by?.credential_name || "an unnamed key"}</span>
-          {by?.owner && <> (owner {by.owner})</>} {timeAgo(n.created_at, "compact")}
-        </span>
+        {n.origin ? (
+          <span>
+            read from <span className="text-text-2">{n.author.replace(/^sync:github:/, "")}</span>&rsquo;s context file at{" "}
+            <span className="font-mono">{n.anchor?.slice(0, 7)}</span>
+            {" "}&mdash; the repo says so itself; nobody has confirmed it
+          </span>
+        ) : (
+          <span>
+            proposed by <span className="text-text-2">{by?.credential_name || "an unnamed key"}</span>
+            {by?.owner && <> (owner {by.owner})</>} {timeAgo(n.created_at, "compact")}
+          </span>
+        )}
         {(n.cited_by_count ?? 0) > 0 && <span>· proposed again by {n.cited_by_count} other credential(s)</span>}
         <span>· graph evidence: {n.check ? n.check.state : "not checked yet"}</span>
         <span>· expires {new Date(n.expires_at).toLocaleDateString()}</span>
@@ -111,10 +126,24 @@ function ProposalRow({ proposal: n }: { proposal: Note }) {
       )}
       {accept.isError && <ErrorNote message={(accept.error as Error).message} />}
       {reject.isError && <ErrorNote message={(reject.error as Error).message} />}
+      {widens && (
+        <label className="mt-2 block text-[11px] text-text-3">
+          Visible to (account ids, or * for every credential; blank for unscoped admins only)
+          <input
+            value={audience}
+            onChange={(e) => setAudience(e.target.value)}
+            aria-label="Audience when accepted"
+            className="mt-0.5 block w-full max-w-sm rounded border border-border-subtle bg-transparent px-2 py-1 font-mono text-xs text-text"
+          />
+          <span className={parsed.error ? "text-amber" : ""}>{parsed.error ?? audienceLabel(parsed.audience)}</span>
+        </label>
+      )}
       <div className="mt-2 flex items-center gap-2">
         <button
-          onClick={() => accept.mutate({ id: n.id, contentHash: n.content_hash ?? "" })}
-          disabled={accept.isPending || reject.isPending}
+          onClick={() =>
+            accept.mutate({ id: n.id, contentHash: n.content_hash ?? "", audience: widens ? parsed.audience : undefined })
+          }
+          disabled={accept.isPending || reject.isPending || (widens && parsed.error !== null)}
           className="rounded border border-teal/50 px-2 py-1 text-teal hover:bg-teal/10 disabled:opacity-50"
         >
           Accept

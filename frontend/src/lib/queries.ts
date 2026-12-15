@@ -13,6 +13,7 @@ import {
   type AssetDiskScan,
   type AssetRuntimeEvents,
   type NoteGaps,
+  type NoteImportResult,
   type NoteSuggestions,
   type RuntimeEventExpected,
   type AssetPage,
@@ -408,11 +409,30 @@ export function useClaimProposals() {
   });
 }
 
+// audience is who the accepted claim is shown to; leave it out to keep the claim's own.
 export function useAcceptProposal() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (p: { id: string; contentHash: string }) =>
-      api.post<Note>(`/api/notes/${encodeURIComponent(p.id)}/confirm`, { if_hash: p.contentHash }),
+    mutationFn: (p: { id: string; contentHash: string; audience?: string[] }) =>
+      api.post<Note>(`/api/notes/${encodeURIComponent(p.id)}/confirm`, {
+        if_hash: p.contentHash,
+        ...(p.audience ? { audience: p.audience } : {}),
+      }),
+    onSuccess: () => invalidateNotes(qc),
+  });
+}
+
+// Every declared claim as one YAML document, and a document's claims queued as
+// proposals: an import declares nothing, and the person who imports cannot accept
+// their own proposals.
+export function useExportClaims() {
+  return useMutation({ mutationFn: () => api.get<string>("/api/notes/export", { asText: true }) });
+}
+
+export function useImportClaims() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (yaml: string) => api.post<NoteImportResult>("/api/notes/import", yaml, { contentType: "application/yaml" }),
     onSuccess: () => invalidateNotes(qc),
   });
 }

@@ -101,6 +101,10 @@ interface RequestOptions {
   emptyAccepted?: boolean;
   // Called with the response headers of a successful request.
   onHeaders?: (headers: Headers) => void;
+  // contentType sends a string body as it is, in that type, instead of as JSON.
+  contentType?: string;
+  // asText returns the response body as text, for a document that is not JSON.
+  asText?: boolean;
 }
 
 // streamPost POSTs a JSON body and returns the in-flight response body, for
@@ -134,8 +138,8 @@ async function request<T>(
   const res = await fetch(path, {
     method,
     credentials: "same-origin",
-    headers: body ? { "Content-Type": "application/json" } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
+    headers: body ? { "Content-Type": options?.contentType ?? "application/json" } : undefined,
+    body: body ? (options?.contentType && typeof body === "string" ? body : JSON.stringify(body)) : undefined,
     signal: options?.signal,
   });
   if (!res.ok) {
@@ -151,6 +155,7 @@ async function request<T>(
   }
   options?.onHeaders?.(res.headers);
   if (res.status === 204) return undefined as T;
+  if (options?.asText) return await res.text() as T;
   try {
     if (res.status === 202 && options?.emptyAccepted) {
       const text = await res.text();
@@ -199,6 +204,7 @@ export type LLMUsageSummary = Schemas["LLMUsageSummary"];
 export type BlastRadius = Schemas["BlastRadius"];
 export type Suppression = Schemas["Suppression"];
 export type Note = Schemas["Note"];
+export type NoteImportResult = Schemas["NoteImportResult"];
 export type AgentProposal = Schemas["AgentProposal"];
 export type AgentWorkItem = Schemas["AgentWorkItem"];
 export type OAuthConsent = Schemas["OAuthConsent"];

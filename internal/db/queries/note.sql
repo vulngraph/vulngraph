@@ -241,9 +241,9 @@ DELETE FROM note_sync_ignored WHERE origin_ref = @origin_ref::text;
 SELECT origin_ref::text FROM note_sync_ignored ORDER BY origin_ref;
 
 -- name: InsertSyncedClaim :one
-INSERT INTO notes (subject_kind, subject_id, author, author_kind, status, expires_at, relation, value, audience,
+INSERT INTO notes (subject_kind, subject_id, body, author, author_kind, status, expires_at, relation, value, audience,
                    verify_by, content_hash, origin, origin_ref, origin_ref_id, origin_name, anchor)
-VALUES (@subject_kind::text, @subject_id::text, @author::text, 'sync', @status::text, @expires_at::timestamptz,
+VALUES (@subject_kind::text, @subject_id::text, '', @author::text, 'sync', @status::text, @expires_at::timestamptz,
         @relation::text, @value::jsonb, @audience::text[], @expires_at::timestamptz, @content_hash::text,
         @origin::text, @origin_ref::text, @origin_ref_id::text, @origin_name::text, @anchor::text)
 RETURNING *;

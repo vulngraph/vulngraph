@@ -381,9 +381,9 @@ func (q *Queries) InsertNoteIfRoom(ctx context.Context, arg InsertNoteIfRoomPara
 }
 
 const insertSyncedClaim = `-- name: InsertSyncedClaim :one
-INSERT INTO notes (subject_kind, subject_id, author, author_kind, status, expires_at, relation, value, audience,
+INSERT INTO notes (subject_kind, subject_id, body, author, author_kind, status, expires_at, relation, value, audience,
                    verify_by, content_hash, origin, origin_ref, origin_ref_id, origin_name, anchor)
-VALUES ($1::text, $2::text, $3::text, 'sync', $4::text, $5::timestamptz,
+VALUES ($1::text, $2::text, '', $3::text, 'sync', $4::text, $5::timestamptz,
         $6::text, $7::jsonb, $8::text[], $5::timestamptz, $9::text,
         $10::text, $11::text, $12::text, $13::text, $14::text)
 RETURNING id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, origin_ref_id, origin_name, anchor, source_unread_at

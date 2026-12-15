@@ -27,7 +27,7 @@ func TestNativeDedupeMatchesKeepingEveryRow(t *testing.T) {
 	loadEngine(t, eng, assets, edges, sigs)
 	rows := func(q string) []string {
 		var out []string
-		err := eng.ReadCypher(context.Background(), 30*time.Second, func(gq GraphQuerier) error {
+		err := eng.ReadCypher(context.Background(), 30*time.Second*raceSlowdown, func(gq GraphQuerier) error {
 			res, err := gq.QueryUntrusted(q, cypherResultBudget)
 			if err != nil {
 				return err

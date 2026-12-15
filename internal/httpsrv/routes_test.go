@@ -254,6 +254,8 @@ var sessionOnlyRoutes = []string{
 	"POST /api/decisions/{id}/execution/run",
 	"POST /api/decisions/{id}/execution/mark-failed",
 	"POST /api/notes/{id}/confirm",
+	"GET /api/notes/export",
+	"POST /api/notes/import",
 	"POST /api/agent/proposals/{id}/decision",
 	"POST /api/agent/work-items/{id}/cancel",
 	"GET /api/oauth/requests/{id}",

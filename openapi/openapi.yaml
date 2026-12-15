@@ -142,6 +142,10 @@ paths:
 
   /api/notes:
     $ref: './domains/note.yaml#/components/pathItems/notes'
+  /api/notes/export:
+    $ref: './domains/note.yaml#/components/pathItems/exportNotes'
+  /api/notes/import:
+    $ref: './domains/note.yaml#/components/pathItems/importNotes'
   /api/notes/suggestions:
     $ref: './domains/note.yaml#/components/pathItems/noteSuggestions'
   /api/notes/gaps:

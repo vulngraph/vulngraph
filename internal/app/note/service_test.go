@@ -844,6 +844,23 @@ func TestAdd_AuditRowNamesTheMachineCredential(t *testing.T) {
 	require.NotContains(t, d, "api_key_id", "a session's row is unchanged")
 }
 
+func (f *fakeRepo) ListDeclared(_ context.Context, now time.Time, limit int) ([]Note, error) {
+	var out []Note
+	for _, r := range f.rows {
+		if r.IsClaim() && r.Status == StatusConfirmed && r.Origin == "" && !r.Expired(now) {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		return a.SubjectKind+"\x00"+a.SubjectID+"\x00"+a.Relation+"\x00"+a.ID < b.SubjectKind+"\x00"+b.SubjectID+"\x00"+b.Relation+"\x00"+b.ID
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 func (f *fakeRepo) ListSynced(_ context.Context, repo string) ([]Note, error) {
 	var out []Note
 	for _, r := range f.rows {

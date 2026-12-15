@@ -489,6 +489,15 @@ func (r *PGRepo) DeleteGapsBefore(ctx context.Context, before time.Time) (int64,
 	return n, nil
 }
 
+// ListDeclared returns up to limit unexpired confirmed claims that a person declared or accepted.
+func (r *PGRepo) ListDeclared(ctx context.Context, now time.Time, limit int) ([]Note, error) {
+	rows, err := r.q.ListDeclaredClaims(ctx, sqlcgen.ListDeclaredClaimsParams{Now: now, MaxRows: int32(limit)})
+	if err != nil {
+		return nil, fmt.Errorf("ListDeclared: %w", err)
+	}
+	return toNotes(rows), nil
+}
+
 // ListSynced returns every claim, expired ones too, that a repo's context file declared.
 func (r *PGRepo) ListSynced(ctx context.Context, repo string) ([]Note, error) {
 	rows, err := r.q.ListSyncedClaims(ctx, repo)

@@ -119,6 +119,55 @@ components:
           '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
           '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
 
+    exportNotes:
+      get:
+        operationId: exportNotes
+        tags: [notes]
+        summary: Export every declared claim as YAML (admin, signed-in session only)
+        description: >
+          Every unexpired claim a person declared or accepted, grouped by subject
+          (version, then subjects, each with kind, id and claims of relation,
+          value and audience). Plain notes, agents' proposals and claims read from
+          a repo's .vulngraph/context.yaml are not in it. Not available to an API
+          key (403) or to a credential limited to some accounts (403).
+        responses:
+          '200':
+            description: The claims as a YAML document.
+            content:
+              application/yaml:
+                schema: { type: string }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+
+    importNotes:
+      post:
+        operationId: importNotes
+        tags: [notes]
+        summary: Queue the claims of a YAML export as proposals for review (admin, signed-in session only)
+        description: >
+          The body is the YAML of an export (at most 2 MiB, one document, no
+          anchors or aliases, at most 500 claims read). Each claim is checked as
+          one declared by hand and queued as a proposal authored by the signed-in
+          admin, who cannot accept it themselves; another admin accepts each one
+          by its content_hash through POST /api/notes/{id}/confirm. Nothing is
+          declared by the import. A claim that does not validate, that is already
+          declared or already waiting, or that finds no room in the review queue
+          is listed under skipped. A document that is not an export is a 400.
+        requestBody:
+          required: true
+          content:
+            application/yaml:
+              schema: { type: string }
+        responses:
+          '200':
+            description: What the import queued and what it left out.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/NoteImportResult' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+
     noteSuggestions:
       get:
         operationId: listNoteSuggestions
@@ -353,6 +402,21 @@ components:
         anchor:
           type: string
           description: The blob SHA of the context file the claim was read from.
+    NoteImportResult:
+      type: object
+      required: [created, skipped]
+      properties:
+        created: { type: integer, description: Proposals queued for review. }
+        skipped:
+          type: array
+          items:
+            type: object
+            required: [subject_kind, subject_id, relation, reason]
+            properties:
+              subject_kind: { type: string }
+              subject_id: { type: string }
+              relation: { type: string }
+              reason: { type: string }
     ConfirmNoteRequest:
       type: object
       properties:

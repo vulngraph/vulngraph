@@ -799,6 +799,66 @@ func (q *Queries) ListClaimsForRecheck(ctx context.Context, arg ListClaimsForRec
 	return items, nil
 }
 
+const listDeclaredClaims = `-- name: ListDeclaredClaims :many
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, anchor, source_unread_at FROM notes
+WHERE relation <> 'note' AND status = 'confirmed' AND origin = '' AND expires_at > $1::timestamptz
+ORDER BY subject_kind, subject_id, relation, created_at, id
+LIMIT $2::int
+`
+
+type ListDeclaredClaimsParams struct {
+	Now     time.Time
+	MaxRows int32
+}
+
+// A person's confirmed claims, for the YAML export: what a repo's file declares is read from the repo, not exported.
+func (q *Queries) ListDeclaredClaims(ctx context.Context, arg ListDeclaredClaimsParams) ([]Note, error) {
+	rows, err := q.db.Query(ctx, listDeclaredClaims, arg.Now, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Note
+	for rows.Next() {
+		var i Note
+		if err := rows.Scan(
+			&i.ID,
+			&i.SubjectKind,
+			&i.SubjectID,
+			&i.Body,
+			&i.Author,
+			&i.AuthorKind,
+			&i.Status,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.ConfirmedBy,
+			&i.ConfirmedAt,
+			&i.Relation,
+			&i.Value,
+			&i.Audience,
+			&i.VerifyBy,
+			&i.ContentHash,
+			&i.Evidence,
+			&i.ProposerCredential,
+			&i.ProposerCredentialName,
+			&i.ProposerUserID,
+			&i.Citations,
+			&i.VerifiedByOutcomeAt,
+			&i.Origin,
+			&i.OriginRef,
+			&i.Anchor,
+			&i.SourceUnreadAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProposedClaims = `-- name: ListProposedClaims :many
 SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, anchor, source_unread_at FROM notes
 WHERE relation <> 'note' AND status = 'proposed' AND expires_at > $1::timestamptz

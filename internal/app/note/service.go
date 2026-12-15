@@ -61,6 +61,9 @@ type Repo interface {
 	// SaveCheck stores a claim's latest recheck, replacing the previous one.
 	SaveCheck(ctx context.Context, c AnchorCheck) error
 
+	// ListDeclared returns up to limit unexpired confirmed claims that a person declared or accepted, in
+	// subject order; claims read from a repo's file are not among them.
+	ListDeclared(ctx context.Context, now time.Time, limit int) ([]Note, error)
 	// ListSynced returns every claim, expired ones too, that a repo's context file declared.
 	ListSynced(ctx context.Context, repo string) ([]Note, error)
 	// ListSyncedRepos returns the repos that have claims read from their files.

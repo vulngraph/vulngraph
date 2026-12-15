@@ -126,24 +126,26 @@ func parseContextTree(text string) (*yaml.Node, string) {
 		return nil, "the file is not a YAML mapping"
 	}
 	nodes := 0
-	if reason := checkNode(&root, 0, &nodes); reason != "" {
+	if reason := checkTree(&root, 0, &nodes, maxContextNodes, maxContextDepth); reason != "" {
 		return nil, reason
 	}
 	return &root, ""
 }
 
-func checkNode(n *yaml.Node, depth int, nodes *int) string {
+// checkTree refuses a YAML tree with an anchor or alias, more than maxNodes
+// values or more than maxDepth levels.
+func checkTree(n *yaml.Node, depth int, nodes *int, maxNodes, maxDepth int) string {
 	*nodes++
 	switch {
 	case n.Kind == yaml.AliasNode || n.Anchor != "":
 		return "anchors and aliases are not allowed"
-	case *nodes > maxContextNodes:
+	case *nodes > maxNodes:
 		return "the file holds too many values"
-	case depth > maxContextDepth:
+	case depth > maxDepth:
 		return "the file is nested too deeply"
 	}
 	for _, c := range n.Content {
-		if reason := checkNode(c, depth+1, nodes); reason != "" {
+		if reason := checkTree(c, depth+1, nodes, maxNodes, maxDepth); reason != "" {
 			return reason
 		}
 	}

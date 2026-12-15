@@ -59,6 +59,10 @@ func (r *claimRepo) Confirm(_ context.Context, cur note.Note, by, ifHash string,
 	return n, nil
 }
 
+func (r *claimRepo) ListDeclared(context.Context, time.Time, int) ([]note.Note, error) {
+	return nil, nil
+}
+
 func (r *claimRepo) ListSynced(_ context.Context, repo string) ([]note.Note, error) {
 	var out []note.Note
 	for _, n := range r.rows {

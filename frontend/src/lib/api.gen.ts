@@ -783,6 +783,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/notes/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export every declared claim as YAML (admin, signed-in session only)
+         * @description Every unexpired claim a person declared or accepted, grouped by subject (version, then subjects, each with kind, id and claims of relation, value and audience). Plain notes, agents' proposals and claims read from a repo's .vulngraph/context.yaml are not in it. Not available to an API key (403) or to a credential limited to some accounts (403).
+         */
+        get: operations["exportNotes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notes/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queue the claims of a YAML export as proposals for review (admin, signed-in session only)
+         * @description The body is the YAML of an export (at most 2 MiB, one document, no anchors or aliases, at most 500 claims read). Each claim is checked as one declared by hand and queued as a proposal authored by the signed-in admin, who cannot accept it themselves; another admin accepts each one by its content_hash through POST /api/notes/{id}/confirm. Nothing is declared by the import. A claim that does not validate, that is already declared or already waiting, or that finds no room in the review queue is listed under skipped. A document that is not an export is a 400.
+         */
+        post: operations["importNotes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/notes/suggestions": {
         parameters: {
             query?: never;
@@ -3752,6 +3792,16 @@ export interface components {
              */
             expires_at: string;
         };
+        NoteImportResult: {
+            /** @description Proposals queued for review. */
+            created: number;
+            skipped: {
+                subject_kind: string;
+                subject_id: string;
+                relation: string;
+                reason: string;
+            }[];
+        };
         NoteSuggestionException: {
             asset_id: string;
             /** @description The repo whose IaC declares the resource instead. */
@@ -6660,6 +6710,55 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    exportNotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The claims as a YAML document. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/yaml": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    importNotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/yaml": string;
+            };
+        };
+        responses: {
+            /** @description What the import queued and what it left out. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteImportResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     listNoteSuggestions: {

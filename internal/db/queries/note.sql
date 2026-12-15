@@ -238,3 +238,10 @@ DELETE FROM notes WHERE origin <> '' AND id = ANY(@ids::uuid[]);
 -- name: MarkSyncedUnread :execrows
 UPDATE notes SET source_unread_at = @now::timestamptz
 WHERE origin <> '' AND origin_ref = @origin_ref::text AND source_unread_at IS NULL;
+
+-- A person's confirmed claims, for the YAML export: what a repo's file declares is read from the repo, not exported.
+-- name: ListDeclaredClaims :many
+SELECT * FROM notes
+WHERE relation <> 'note' AND status = 'confirmed' AND origin = '' AND expires_at > @now::timestamptz
+ORDER BY subject_kind, subject_id, relation, created_at, id
+LIMIT @max_rows::int;

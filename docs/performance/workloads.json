@@ -32,6 +32,7 @@
         "browser:Knowledge",
         "browser:KnowledgeProposals",
         "browser:KnowledgeSuggestions",
+        "browser:KnowledgeTransfer",
         "browser:LLMUsage",
         "browser:Mcp",
         "browser:OAuthConsent",

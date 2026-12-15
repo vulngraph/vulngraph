@@ -58,6 +58,15 @@ type Approvers interface {
 	GetUserByID(ctx context.Context, id string) (auth.User, error)
 }
 
+// RepoHosts says which GitHub connector a repo is collected through. A repo's
+// inventory id is its owner/name, so the same name on two hosts is one asset.
+type RepoHosts interface {
+	// SoleConnector returns nil when exactly one enabled GitHub connector
+	// collects repo, ErrAmbiguousRepo when several do, and another error when
+	// none does or it could not be found out.
+	SoleConnector(ctx context.Context, repo string) error
+}
+
 // ChangedFiles are the paths a pull request changes; Complete is false when
 // more were left unread.
 type ChangedFiles struct {
@@ -85,6 +94,7 @@ type Service struct {
 	proposals Proposals
 	prs       PullRequests
 	approvers Approvers
+	hosts     RepoHosts
 	tagKeys   []string
 	// maxRepoAge is how old a repo's inventory may be before nothing read from
 	// it (review rule, default branch, CODEOWNERS) is relied on.
@@ -95,8 +105,15 @@ type Service struct {
 func NewService(store Store, assets Assets, findings Findings, knowledge Knowledge, proposals Proposals, prs PullRequests, tagKeys []string) *Service {
 	return &Service{
 		store: store, assets: assets, findings: findings, knowledge: knowledge, proposals: proposals, prs: prs, tagKeys: tagKeys,
-		maxRepoAge: StaleSyncFactor * DefaultSyncInterval, now: time.Now,
+		maxRepoAge: MaxRepoAge(DefaultSyncInterval), now: time.Now,
 	}
+}
+
+// WithRepoHosts sets how a repo's connector is looked up. Without it, no repo
+// is planned: which host it is on is not known.
+func (s *Service) WithRepoHosts(h RepoHosts) *Service {
+	s.hosts = h
+	return s
 }
 
 // WithApprovers sets where an approver is looked up when a pull request is
@@ -106,11 +123,19 @@ func (s *Service) WithApprovers(a Approvers) *Service {
 	return s
 }
 
+// MaxRepoAge is how old a repo's last_seen may be while the repo is still being
+// synced. An unchanged sync leaves the write out for up to
+// asset.RestampWriteInterval, and the sweep that would write may be a full
+// backoff away, so a healthy stable repo is that old plus one sync interval.
+func MaxRepoAge(syncInterval time.Duration) time.Duration {
+	return asset.RestampWriteInterval + SyncBackoffCeiling + syncInterval
+}
+
 // WithSyncInterval sets the GitHub sync interval the staleness bound is
 // derived from; zero or less keeps DefaultSyncInterval.
 func (s *Service) WithSyncInterval(d time.Duration) *Service {
 	if d > 0 {
-		s.maxRepoAge = StaleSyncFactor * d
+		s.maxRepoAge = MaxRepoAge(d)
 	}
 	return s
 }
@@ -268,6 +293,10 @@ func (s *Service) choose(ctx context.Context, plan *Plan, fl asset.FixLocation, 
 	if err != nil {
 		return fmt.Errorf("Plan: repo: %w", err)
 	}
+	if err := s.soleHost(ctx, target.Repo); err != nil {
+		*plan = abstainPlan(*plan, err.Error())
+		return nil
+	}
 	plan.Target = target
 	if age := s.now().Sub(repoAsset.LastSeen); repoAsset.LastSeen.IsZero() || age > s.maxRepoAge {
 		// What the inventory says about the repo may no longer be so, whether a
@@ -283,6 +312,23 @@ func (s *Service) choose(ctx context.Context, plan *Plan, fl asset.FixLocation, 
 	plan.CodeownersState, plan.Reviewers, plan.CodeownersPattern = asset.CodeownersFor(repoAsset, target.Path)
 	plan.Gate = DecideGate(plan.Review, plan.CodeownersState)
 	return nil
+}
+
+// soleHost holds a plan to one GitHub host: what the inventory says about the
+// repo, and the pull requests that would be read, must come from the same one.
+func (s *Service) soleHost(ctx context.Context, repo string) error {
+	if s.hosts == nil {
+		return errors.New("which GitHub host the repo is on is not known, so its review rule is not relied on")
+	}
+	err := s.hosts.SoleConnector(ctx, repo)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, ErrAmbiguousRepo):
+		return errors.New("more than one enabled GitHub connector collects the repo (the same owner/name on two hosts), so which host's review rule applies is not known")
+	}
+	log.FromContext(ctx).Warn().Err(err).Str("repo", repo).Msg("codefix: repo's connector not established")
+	return errors.New("the GitHub connector that collects the repo could not be established, so its review rule is not relied on")
 }
 
 func abstainPlan(p Plan, reason string) Plan {

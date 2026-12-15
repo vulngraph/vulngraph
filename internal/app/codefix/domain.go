@@ -105,6 +105,10 @@ const (
 	OutcomeUnchanged = "merged_unchanged"
 )
 
+// MergeRefusedPrefix starts the poll_error of a merge that was not the linked
+// change, so a reader can tell it from a read that failed.
+const MergeRefusedPrefix = "merged but is not what was linked"
+
 // PollErrTrackingStopped is the poll_error of a link that stopped being
 // tracked: MaxLinkAge passed with no final result.
 const PollErrTrackingStopped = "tracking stopped: no final result within the tracking window"
@@ -124,9 +128,10 @@ const (
 	MaxLinkAge = 30 * 24 * time.Hour
 	// DefaultSyncInterval is the GitHub sync interval when none is configured.
 	DefaultSyncInterval = 2 * time.Hour
-	// StaleSyncFactor times the sync interval is how old a repo's inventory may
-	// be before nothing read from it is relied on.
-	StaleSyncFactor = 2
+	// SyncBackoffCeiling mirrors the longest an unchanged connector goes between
+	// syncs (jobs.backoffCeiling; TestRestampWriteIntervalFitsEveryStampReader
+	// pins the two together).
+	SyncBackoffCeiling = 12 * time.Hour
 	// SettleWindow is how long after a merge the resource may still be
 	// unchanged before the merge is flagged: deployments lag merges.
 	SettleWindow = 24 * time.Hour
@@ -200,6 +205,10 @@ var (
 	ErrTooMany = errors.New("codefix: limit reached")
 	// ErrPullRequestNotFound: GitHub has no such pull request in the repo.
 	ErrPullRequestNotFound = errors.New("codefix: pull request not found")
+	// ErrAmbiguousRepo: more than one enabled GitHub connector collects the repo
+	// (github.com and an enterprise server, say), so which host its review rule
+	// and pull requests belong to is not known.
+	ErrAmbiguousRepo = errors.New("codefix: more than one GitHub connector collects the repo")
 	// ErrProposalUsed: the approved proposal already carries another pull request.
 	ErrProposalUsed = errors.New("codefix: proposal already used")
 	// ErrUnreadable: the pull request could not be read (the App lacks Pull

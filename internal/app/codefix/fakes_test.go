@@ -114,6 +114,10 @@ func (f *fakePRs) ChangedFiles(_ context.Context, repo string, n int) (ChangedFi
 	return ChangedFiles{Names: pr.Files, Complete: pr.FilesComplete}, nil
 }
 
+type fakeHosts struct{ err error }
+
+func (f *fakeHosts) SoleConnector(context.Context, string) error { return f.err }
+
 type fakeApprovers struct {
 	users map[string]auth.User
 }
@@ -245,6 +249,7 @@ type world struct {
 	prs       *fakePRs
 	store     *fakeStore
 	approvers *fakeApprovers
+	hosts     *fakeHosts
 	svc       *Service
 }
 
@@ -283,14 +288,15 @@ func newWorld() *world {
 			},
 			fix: asset.FixLocation{Known: true, Repos: []asset.FixRepo{{Repo: repoName, Path: planPath, Confidence: "high", InInventory: true}}},
 		},
-		findings:  &fakeFindings{byID: map[string]finding.Finding{findingID: {ID: findingID, ResourceID: sgID, Title: "SSH open to the internet"}}},
+		findings:  &fakeFindings{byID: map[string]finding.Finding{findingID: {ID: findingID, ResourceID: sgID, Title: "SSH open to the internet", FirstDetectedAt: testNow.Add(-30 * 24 * time.Hour)}}},
 		knowledge: &fakeKnowledge{},
 		proposals: &fakeProposals{byID: map[string]agentwork.Proposal{}},
 		prs:       &fakePRs{prs: map[string]PullRequest{}},
 		store:     &fakeStore{},
+		hosts:     &fakeHosts{},
 		approvers: &fakeApprovers{users: map[string]auth.User{approverID: {ID: approverID, Role: auth.RoleAdmin, AuthorityVersion: approverAuthority}}},
 	}
-	w.svc = NewService(w.store, w.assets, w.findings, w.knowledge, w.proposals, w.prs, nil).WithApprovers(w.approvers)
+	w.svc = NewService(w.store, w.assets, w.findings, w.knowledge, w.proposals, w.prs, nil).WithApprovers(w.approvers).WithRepoHosts(w.hosts)
 	w.svc.now = func() time.Time { return testNow }
 	return w
 }

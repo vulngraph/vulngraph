@@ -192,3 +192,51 @@ func TestPullRequestReader_MissingPullRequestAndUnreadableCases(t *testing.T) {
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrPullRequestNotFound, "a missing permission is not an absent pull request")
 }
+
+// A mint that is slow for one repo must not hold up a read of another, and
+// concurrent reads of one repo share one mint.
+func TestPullRequestReader_AMintInFlightDoesNotBlockAnotherRepo(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan string, 8)
+	var mints atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/app/installations/67890/access_tokens", func(w http.ResponseWriter, r *http.Request) {
+		var scope tokenScope
+		_ = json.NewDecoder(r.Body).Decode(&scope)
+		mints.Add(1)
+		started <- scope.Repositories[0]
+		if scope.Repositories[0] == "slow" {
+			<-release
+		}
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"token": "t-" + scope.Repositories[0], "expires_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)})
+	})
+	for _, name := range []string{"slow", "fast"} {
+		mux.HandleFunc("/repos/acme-corp/"+name+"/pulls/1", func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"number": 1, "state": "open", "base": map[string]any{"ref": "main", "repo": map[string]any{"full_name": "acme-corp/" + name}}})
+		})
+	}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	r := readerFor(t, srv)
+
+	done := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() { _, err := r.PullRequest(context.Background(), "acme-corp/slow", 1); done <- err }()
+	}
+	require.Equal(t, "slow", <-started)
+
+	fastDone := make(chan error, 1)
+	go func() { _, err := r.PullRequest(context.Background(), "acme-corp/fast", 1); fastDone <- err }()
+	select {
+	case err := <-fastDone:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("a read of another repo waited on a slow token mint")
+	}
+
+	close(release)
+	require.NoError(t, <-done)
+	require.NoError(t, <-done)
+	require.EqualValues(t, 2, mints.Load(), "the two reads of the slow repo shared one mint, and the fast repo had its own")
+}

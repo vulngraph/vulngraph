@@ -158,7 +158,7 @@ func (s *Service) verifyMerge(ctx context.Context, l Link, pr PullRequest) error
 	}
 	pr.Files, pr.FilesComplete = files.Names, files.Complete
 	if _, _, err := verifyPR(pr, prWant{Number: l.Number, Repo: l.Repo, BaseRef: l.BaseRef, Path: l.Path, URL: l.URL}); err != nil {
-		return fmt.Errorf("pull request %s#%d merged but is not what was linked: %w", l.Repo, l.Number, err)
+		return fmt.Errorf("%s: %w", MergeRefusedPrefix, err)
 	}
 	return nil
 }
@@ -190,6 +190,9 @@ func (s *Service) judge(ctx context.Context, l Link, now time.Time) (string, err
 	seenAfterMerge := a.LastSeen.After(l.MergedAt)
 	switch {
 	case f == nil:
+		return OutcomeNone, nil
+	case f.FirstDetectedAt.IsZero() || !l.MergedAt.After(f.FirstDetectedAt):
+		// A change merged before the finding existed cannot have been made for it.
 		return OutcomeNone, nil
 	case f.Resolved() && f.ResolutionReason == finding.ReasonFixed && f.ResolvedAt.After(l.MergedAt) && !f.ResolvedAt.After(now) && seenAfterMerge:
 		return OutcomeFixed, nil

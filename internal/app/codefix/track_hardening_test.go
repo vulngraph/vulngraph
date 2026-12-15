@@ -142,3 +142,27 @@ func TestTrack_AnOpenLinkPastTheWindowSaysItIsNoLongerTracked(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, w2.store.at(id2).PollError, "a link inside the window is untouched")
 }
+
+func TestTrack_AMergeFromBeforeTheFindingExistedEarnsNothing(t *testing.T) {
+	for name, mutate := range map[string]func(f *finding.Finding){
+		"merged before the finding was first seen": func(f *finding.Finding) { f.FirstDetectedAt = mergedAt.Add(time.Hour) },
+		"first seen is not known":                  func(f *finding.Finding) { f.FirstDetectedAt = time.Time{} },
+	} {
+		for outcome, resolve := range map[string]bool{"fixed": true, "flagged": false} {
+			t.Run(name+" "+outcome, func(t *testing.T) {
+				w, id := linked(t)
+				w.merge(7)
+				w.seenAt(testNow)
+				w.setFinding(func(f *finding.Finding) {
+					mutate(f)
+					if resolve {
+						f.ResolvedAt, f.ResolutionReason = mergedAt.Add(2*time.Hour), finding.ReasonFixed
+					}
+				})
+				_, err := w.svc.Track(context.Background(), 0)
+				require.NoError(t, err)
+				assert.Equal(t, OutcomeNone, w.store.at(id).Outcome)
+			})
+		}
+	}
+}

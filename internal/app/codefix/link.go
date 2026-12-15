@@ -148,6 +148,9 @@ func (s *Service) Link(ctx context.Context, req LinkRequest) (Link, error) {
 	if err != nil {
 		return Link{}, err
 	}
+	if pr.Merged {
+		return Link{}, refuse("the pull request is already merged: link it before it merges, so the merge is seen by the tracker and not taken from an old change")
+	}
 	if plan.Gate.Kind == GateVulngraphApproval {
 		if err := checkOpenedAfterApproval(pr, prop); err != nil {
 			return Link{}, err
@@ -170,9 +173,6 @@ func (s *Service) Link(ctx context.Context, req LinkRequest) (Link, error) {
 	}
 	if prop != nil {
 		l.ProposalID = prop.ID
-	}
-	if pr.Merged {
-		l.State, l.MergeCommit, l.MergedAt = PRMerged, pr.MergeCommit, pr.MergedAt
 	}
 	saved, err := s.store.InsertLink(ctx, l, s.now())
 	if errors.Is(err, ErrProposalUsed) {
@@ -247,9 +247,8 @@ func (s *Service) checkApprover(ctx context.Context, prop agentwork.Proposal) er
 }
 
 // checkOpenedAfterApproval holds a pull request linked under an approval to
-// being the one the approval was for: opened after the person decided, and not
-// yet merged. Otherwise an approval could cover a pull request that already
-// existed, or one that merged unseen.
+// being the one the approval was for: opened after the person decided.
+// Otherwise an approval could cover a pull request that already existed.
 func checkOpenedAfterApproval(pr PullRequest, prop *agentwork.Proposal) error {
 	switch {
 	case prop == nil || prop.DecidedAt.IsZero():
@@ -258,8 +257,6 @@ func checkOpenedAfterApproval(pr PullRequest, prop *agentwork.Proposal) error {
 		return refuse("when the pull request was opened is not known")
 	case pr.CreatedAt.Before(prop.DecidedAt):
 		return refuse("the pull request was opened before the plan was approved: open it after the approval")
-	case pr.Merged:
-		return refuse("the pull request is already merged: under an approval it is linked before it merges")
 	}
 	return nil
 }

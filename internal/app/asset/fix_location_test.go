@@ -246,3 +246,17 @@ func TestResolveFixLocation_ClipsLongFields(t *testing.T) {
 		assert.LessOrEqual(t, utf8.RuneCountInString(v), maxFixFieldRunes+1)
 	}
 }
+
+func TestCodeownersFor_CarriedForwardRulesAreUnknown(t *testing.T) {
+	repo := Asset{ID: "acme/infra", Metadata: map[string]string{MetaCodeowners: "docs/ @acme/docs", MetaCodeownersFile: "present"}}
+	state, _, _ := CodeownersFor(repo, "modules/net/main.tf")
+	require.Equal(t, CodeownersNoMatch, state)
+
+	repo.Metadata[MetaCodeownersFile] = CodeownersFileCarried
+	for _, path := range []string{"modules/net/main.tf", "docs/a.md"} {
+		state, team, pattern := CodeownersFor(repo, path)
+		require.Equal(t, CodeownersUnknown, state, "last sweep's rules are not this sweep's: %s", path)
+		require.Empty(t, team)
+		require.Empty(t, pattern)
+	}
+}

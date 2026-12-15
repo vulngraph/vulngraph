@@ -51,6 +51,10 @@ type linkResponse struct {
 // carry GitHub's wording and the repo's, which a viewer was never given.
 const pollErrorShown = "the pull request could not be refreshed from GitHub on the last check"
 
+// mergeRefusedShown is what a viewer learns of a merge that was not the linked
+// change: not a failed read, so not "could not be refreshed".
+const mergeRefusedShown = "the pull request merged but is not the change that was linked (another branch or other files), so the merge earns no credit"
+
 // shownPollError maps a stored poll error to what a viewer may read.
 func shownPollError(stored string) string {
 	switch stored {
@@ -58,6 +62,9 @@ func shownPollError(stored string) string {
 		return ""
 	case PollErrTrackingStopped:
 		return stored
+	}
+	if strings.HasPrefix(stored, MergeRefusedPrefix) {
+		return mergeRefusedShown
 	}
 	return pollErrorShown
 }

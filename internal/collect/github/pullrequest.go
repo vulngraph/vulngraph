@@ -66,12 +66,15 @@ type PullRequestReader struct {
 	config AppConfigFunc
 	now    func() time.Time
 
-	mu     sync.Mutex
+	mu     sync.Mutex // guards tokens and mints; never held across a network call
 	tokens map[string]cachedToken
+	// mints serialises minting per key, so reads of one repo share a token and
+	// a slow mint for one repo does not hold up another.
+	mints map[string]*sync.Mutex
 }
 
 func NewPullRequestReader(config AppConfigFunc) *PullRequestReader {
-	return &PullRequestReader{c: New(), config: config, now: time.Now, tokens: map[string]cachedToken{}}
+	return &PullRequestReader{c: New(), config: config, now: time.Now, tokens: map[string]cachedToken{}, mints: map[string]*sync.Mutex{}}
 }
 
 type pullRequestJSON struct {
@@ -134,9 +137,17 @@ func (r *PullRequestReader) session(ctx context.Context, repo string, number int
 func (r *PullRequestReader) token(ctx context.Context, cfg map[string]string, baseURL, repoName string) (string, error) {
 	key := strings.Join([]string{baseURL, cfg["app_id"], cfg["installation_id"], repoName}, "\x00")
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if t, ok := r.tokens[key]; ok && r.now().Before(t.expires.Add(-tokenRefreshMargin)) {
-		return t.token, nil
+	mint := r.mints[key]
+	if mint == nil {
+		mint = &sync.Mutex{}
+		r.mints[key] = mint
+	}
+	r.mu.Unlock()
+
+	mint.Lock()
+	defer mint.Unlock()
+	if tok, ok := r.cached(key); ok {
+		return tok, nil
 	}
 	jwtToken, err := appJWT(cfg["app_id"], cfg["private_key_pem"])
 	if err != nil {
@@ -150,8 +161,20 @@ func (r *PullRequestReader) token(ctx context.Context, cfg map[string]string, ba
 	if cred.ExpiresAt.IsZero() {
 		return cred.Token, nil // no expiry reported: used for this read only, never cached
 	}
+	r.mu.Lock()
 	r.tokens[key] = cachedToken{token: cred.Token, expires: cred.ExpiresAt}
+	r.mu.Unlock()
 	return cred.Token, nil
+}
+
+func (r *PullRequestReader) cached(key string) (string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t, ok := r.tokens[key]
+	if !ok || !r.now().Before(t.expires.Add(-tokenRefreshMargin)) {
+		return "", false
+	}
+	return t.token, true
 }
 
 // PullRequest reads the state of pull request number in repo ("owner/name"),

@@ -118,7 +118,8 @@ func TestCollectCodeowners_UnreadKeepsStoredRules(t *testing.T) {
 		"org/fresh":  "* @org/new",
 		"org/secret": "* @org/old",
 	}, got, "unread keeps stored rules; a file read as absent is dropped")
-	require.Equal(t, map[string]string{"org/fresh": "present", "org/gone": "absent"}, fileState)
+	require.Equal(t, map[string]string{"org/fresh": "present", "org/gone": "absent", "org/secret": asset.CodeownersFileCarried}, fileState,
+		"rules carried forward from an earlier sweep say so")
 	require.Equal(t, []string{"org/secret"}, asked, "only unread repos are looked up")
 
 	// A whole rejected batch is unread too.

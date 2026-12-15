@@ -20,38 +20,56 @@ type githubConnectors interface {
 	Get(ctx context.Context, id string) (connector.Connector, error)
 }
 
-// githubAppConfig finds the decrypted config of the one enabled GitHub
-// connector that collects repo, the App a pull request of that repo is read with
-// (ADR 107). A repo no connector collects has no pull request Vulngraph can
-// read. A repo that two enabled GitHub connectors collect (the same owner/name
-// on github.com and on a GitHub Enterprise server, say) is ambiguous: which one
-// the review rule came from is not known, so the read fails rather than ask the
-// wrong host.
+// soleGitHubConnector finds the one enabled GitHub connector that collects
+// repo, the App a pull request of that repo is read with (ADR 107). A repo no
+// connector collects has no pull request Vulngraph can read. A repo that two
+// enabled GitHub connectors collect (the same owner/name on github.com and on a
+// GitHub Enterprise server, say) is ambiguous: which one the review rule came
+// from is not known, so it fails with codefix.ErrAmbiguousRepo rather than ask
+// the wrong host.
+func soleGitHubConnector(ctx context.Context, connectorSvc githubConnectors, repo string) (connector.Connector, error) {
+	ids, err := connectorSvc.ConnectorsCollecting(ctx, repo)
+	if err != nil {
+		return connector.Connector{}, fmt.Errorf("connectors collecting %s: %w", repo, err)
+	}
+	var found *connector.Connector
+	for _, id := range ids {
+		c, err := connectorSvc.Get(ctx, id)
+		if err != nil {
+			return connector.Connector{}, fmt.Errorf("connector %s: %w", id, err)
+		}
+		if c.Type != connector.TypeGitHub || !c.Enabled {
+			continue
+		}
+		if found != nil {
+			return connector.Connector{}, fmt.Errorf("%w: %s", codefix.ErrAmbiguousRepo, repo)
+		}
+		found = &c
+	}
+	if found == nil {
+		return connector.Connector{}, fmt.Errorf("no enabled GitHub connector collects %s", repo)
+	}
+	return *found, nil
+}
+
+// githubAppConfig is the pull request reader's connector lookup: the sole
+// connector's decrypted config.
 func githubAppConfig(connectorSvc githubConnectors) collectgithub.AppConfigFunc {
 	return func(ctx context.Context, repo string) (map[string]string, error) {
-		ids, err := connectorSvc.ConnectorsCollecting(ctx, repo)
+		c, err := soleGitHubConnector(ctx, connectorSvc, repo)
 		if err != nil {
-			return nil, fmt.Errorf("connectors collecting %s: %w", repo, err)
+			return nil, err
 		}
-		var found *connector.Connector
-		for _, id := range ids {
-			c, err := connectorSvc.Get(ctx, id)
-			if err != nil {
-				return nil, fmt.Errorf("connector %s: %w", id, err)
-			}
-			if c.Type != connector.TypeGitHub || !c.Enabled {
-				continue
-			}
-			if found != nil {
-				return nil, fmt.Errorf("more than one enabled GitHub connector collects %s, so which host it is on is not known", repo)
-			}
-			found = &c
-		}
-		if found == nil {
-			return nil, fmt.Errorf("no enabled GitHub connector collects %s", repo)
-		}
-		return found.Config, nil
+		return c.Config, nil
 	}
+}
+
+// repoHosts answers codefix's question of which connector a repo is on.
+type repoHosts struct{ svc githubConnectors }
+
+func (h repoHosts) SoleConnector(ctx context.Context, repo string) error {
+	_, err := soleGitHubConnector(ctx, h.svc, repo)
+	return err
 }
 
 // pullRequestReader adapts the GitHub reader to the code-fix domain's view.
@@ -91,5 +109,5 @@ func codeFixService(pool *pgxpool.Pool, assets codefix.Assets, findings codefix.
 	proposals codefix.Proposals, approvers codefix.Approvers, connectorSvc *connector.Service, syncInterval time.Duration, tagKeys []string) *codefix.Service {
 	reader := pullRequestReader{r: collectgithub.NewPullRequestReader(githubAppConfig(connectorSvc))}
 	return codefix.NewService(codefix.NewPGRepo(pool), assets, findings, knowledge, proposals, reader, tagKeys).
-		WithApprovers(approvers).WithSyncInterval(syncInterval)
+		WithApprovers(approvers).WithRepoHosts(repoHosts{svc: connectorSvc}).WithSyncInterval(syncInterval)
 }

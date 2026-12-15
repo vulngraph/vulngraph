@@ -537,7 +537,7 @@ and tracks the pull request to done. The design is in [ADR 107](adr/107-code-fix
    administrators, a push after an approval cannot ride on it (stale approvals are dismissed, or the last push
    needs approval), and no actor may bypass it. GitHub's review is the approval, so the agent opens the pull
    request at once. `vulngraph_approval`: anything else, including a branch with no protection, a rule or a
-   bypass list that could not be read, and a repo not synced within twice the sync interval (it fails closed). The agent files `propose_code_fix`, a
+   bypass list that could not be read, and a repo not seen within the restamp interval plus the sync backoff ceiling plus a sync interval (20h by default) (it fails closed). The agent files `propose_code_fix`, a
    person approves the plan in **Decisions → Agent proposals** ("Open a pull request in `acme-corp/infra` to
    fix ..."), and only then is the agent told it may open the pull request. Approving a code fix runs
    nothing: it never reaches the executor.
@@ -557,7 +557,7 @@ and tracks the pull request to done. The design is in [ADR 107](adr/107-code-fix
    its state and the outcome. A fixed finding corroborates an attested, fresh `deploys_from` claim through
    the claim recheck, as for any fix.
 
-The observed review rule is as old as the last GitHub sweep, and one older than twice the sync interval is not
+The observed review rule is as old as the last GitHub sweep, and one older than that is not
 relied on. A rule administrators are not bound by, or that anyone may bypass, never opens the `pr_review` gate.
 
 ## Choose where inference runs

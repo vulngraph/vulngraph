@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/codefix"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 )
 
@@ -54,7 +55,7 @@ func TestGitHubAppConfig_OneEnabledConnectorOnly(t *testing.T) {
 		"github.com and an enterprise server both collect the repo": {
 			f: fakeGitHubConnectors{collecting: []string{"a", "b"}, byID: map[string]connector.Connector{
 				"a": ghConn("a", "", true), "b": ghConn("b", "https://ghe.example.com/api/v3", true)}},
-			wantErr: "more than one enabled GitHub connector",
+			wantErr: "more than one GitHub connector",
 		},
 		"none collects it": {f: fakeGitHubConnectors{}, wantErr: "no enabled GitHub connector"},
 		"the lookup fails": {f: fakeGitHubConnectors{err: errors.New("db down")}, wantErr: "db down"},
@@ -70,4 +71,16 @@ func TestGitHubAppConfig_OneEnabledConnectorOnly(t *testing.T) {
 			require.Equal(t, tc.wantURL, cfg["base_url"])
 		})
 	}
+}
+
+func TestRepoHosts_AmbiguityIsTheSentinelThePlanAbstainsOn(t *testing.T) {
+	two := fakeGitHubConnectors{collecting: []string{"a", "b"}, byID: map[string]connector.Connector{
+		"a": ghConn("a", "", true), "b": ghConn("b", "https://ghe.example.com/api/v3", true)}}
+	require.ErrorIs(t, repoHosts{svc: two}.SoleConnector(context.Background(), "acme-corp/infra"), codefix.ErrAmbiguousRepo)
+
+	one := fakeGitHubConnectors{collecting: []string{"a"}, byID: map[string]connector.Connector{"a": ghConn("a", "", true)}}
+	require.NoError(t, repoHosts{svc: one}.SoleConnector(context.Background(), "acme-corp/infra"))
+	err := repoHosts{svc: fakeGitHubConnectors{}}.SoleConnector(context.Background(), "acme-corp/infra")
+	require.Error(t, err)
+	require.NotErrorIs(t, err, codefix.ErrAmbiguousRepo)
 }

@@ -25,6 +25,9 @@ func TestPathCovers(t *testing.T) {
 		{"modules/net", "modules/network/main.tf", false},
 		{"modules/net/main.tf", "modules/net/main.tf.bak", false},
 		{"", "anything.tf", false},
+		{"", "", false}, // an empty file name equals an empty plan only if the guard is gone
+		{"/", "/", false},
+		{"./", "", false},
 		{"/", "anything.tf", false},
 		{"./", "anything.tf", false},
 		{".", "anything.tf", false},
@@ -71,13 +74,14 @@ func TestPlan_StaleRepoInventoryIsNotRelied(t *testing.T) {
 		interval time.Duration
 		stale    bool
 	}{
-		"synced a moment ago":              {testNow.Add(-time.Minute), 0, false},
-		"exactly twice the default":        {testNow.Add(-StaleSyncFactor * DefaultSyncInterval), 0, false},
-		"older than twice the default":     {testNow.Add(-StaleSyncFactor*DefaultSyncInterval - time.Minute), 0, true},
-		"never seen":                       {time.Time{}, 0, true},
-		"a configured interval sets bound": {testNow.Add(-2*time.Hour - time.Minute), 30 * time.Minute, true},
-		"within a longer configured bound": {testNow.Add(-5 * time.Hour), 3 * time.Hour, false},
-		"beyond a longer configured bound": {testNow.Add(-6*time.Hour - time.Minute), 3 * time.Hour, true},
+		"synced a moment ago":                    {testNow.Add(-time.Minute), 0, false},
+		"a stable repo whose write was left out": {testNow.Add(-asset.RestampWriteInterval - SyncBackoffCeiling), 0, false},
+		"exactly the bound":                      {testNow.Add(-MaxRepoAge(DefaultSyncInterval)), 0, false},
+		"older than the bound":                   {testNow.Add(-MaxRepoAge(DefaultSyncInterval) - time.Minute), 0, true},
+		"never seen":                             {time.Time{}, 0, true},
+		"a configured interval moves the bound":  {testNow.Add(-MaxRepoAge(30*time.Minute) - time.Minute), 30 * time.Minute, true},
+		"within a longer configured bound":       {testNow.Add(-MaxRepoAge(3*time.Hour) + time.Minute), 3 * time.Hour, false},
+		"beyond a longer configured bound":       {testNow.Add(-MaxRepoAge(3*time.Hour) - time.Minute), 3 * time.Hour, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld()
@@ -242,4 +246,48 @@ func TestLink_OutsideFilesSayWhenTheCountIsALowerBound(t *testing.T) {
 	l, err = w2.svc.Link(adminAgent(), linkReq())
 	require.NoError(t, err)
 	assert.False(t, l.OutsideIncomplete)
+}
+
+func TestPlan_CarriedForwardCodeownersCannotOpenTheGate(t *testing.T) {
+	w := newWorld()
+	w.setRepoMeta(map[string]string{asset.MetaCodeowners: "docs/ @acme/docs", asset.MetaCodeownersFile: "present"})
+	p, err := w.svc.Plan(context.Background(), Subject{FindingID: findingID})
+	require.NoError(t, err)
+	require.Equal(t, asset.CodeownersNoMatch, p.CodeownersState)
+	require.Equal(t, GatePRReview, p.Gate.Kind, "rules read this sweep that do not cover the path")
+
+	w.setRepoMeta(map[string]string{asset.MetaCodeowners: "docs/ @acme/docs", asset.MetaCodeownersFile: asset.CodeownersFileCarried})
+	p, err = w.svc.Plan(context.Background(), Subject{FindingID: findingID})
+	require.NoError(t, err)
+	assert.Equal(t, asset.CodeownersUnknown, p.CodeownersState)
+	assert.Equal(t, GateVulngraphApproval, p.Gate.Kind, "a stale no_match must not stand in for a file that may have changed")
+}
+
+func TestPlan_ARepoOnTwoGitHubHostsAbstains(t *testing.T) {
+	for name, err := range map[string]error{
+		"two connectors collect the repo": ErrAmbiguousRepo,
+		"no connector could be found":     errBoom,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld()
+			w.hosts.err = err
+			p, perr := w.svc.Plan(context.Background(), Subject{FindingID: findingID})
+			require.NoError(t, perr)
+			assert.True(t, p.Abstain, "the review rule of the wrong host must not open the gate")
+			assert.Empty(t, p.Target.Repo)
+			assert.NotEqual(t, GatePRReview, p.Gate.Kind)
+			assert.NotContains(t, p.Reason, "boom", "the cause stays in the log")
+
+			w.addPR(openPR(7, planPath))
+			_, lerr := w.svc.Link(adminAgent(), linkReq())
+			require.ErrorIs(t, lerr, ErrRefused, "and nothing is linked")
+		})
+	}
+	t.Run("no host lookup configured", func(t *testing.T) {
+		w := newWorld()
+		w.svc.WithRepoHosts(nil)
+		p, err := w.svc.Plan(context.Background(), Subject{FindingID: findingID})
+		require.NoError(t, err)
+		assert.True(t, p.Abstain)
+	})
 }

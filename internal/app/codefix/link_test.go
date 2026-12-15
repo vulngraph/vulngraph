@@ -76,16 +76,24 @@ func TestLink_PRReviewGateLinksWithoutAProposal(t *testing.T) {
 	assert.Len(t, w.store.links, 1)
 }
 
-func TestLink_AMergedPullRequestIsLinkedAsMerged(t *testing.T) {
+func TestLink_AnAlreadyMergedPullRequestIsRefusedUnderEitherGate(t *testing.T) {
+	merged := func() PullRequest {
+		pr := openPR(7, planPath)
+		pr.State, pr.Merged, pr.MergeCommit, pr.MergedAt = "closed", true, "abc123", testNow.Add(-time.Hour)
+		return pr
+	}
 	w := newWorld()
-	pr := openPR(7, planPath)
-	pr.State, pr.Merged, pr.MergeCommit, pr.MergedAt = "closed", true, "abc123", testNow.Add(-time.Hour)
-	w.addPR(pr)
-	l, err := w.svc.Link(adminAgent(), linkReq())
-	require.NoError(t, err)
-	assert.Equal(t, PRMerged, l.State)
-	assert.Equal(t, "abc123", l.MergeCommit)
-	assert.False(t, l.MergedAt.IsZero())
+	w.addPR(merged())
+	_, err := w.svc.Link(adminAgent(), linkReq())
+	require.ErrorIs(t, err, ErrRefused, "GitHub's review as the approval: an old merged change is not a fix made for this finding")
+	assert.Contains(t, err.Error(), "already merged")
+	assert.Empty(t, w.store.links)
+
+	w, req := approvalWorld(nil)
+	w.addPR(merged())
+	_, err = w.svc.Link(adminAgent(), req)
+	require.ErrorIs(t, err, ErrRefused)
+	assert.Contains(t, err.Error(), "already merged")
 }
 
 func TestLink_Refusals(t *testing.T) {

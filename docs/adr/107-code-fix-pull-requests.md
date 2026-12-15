@@ -45,8 +45,8 @@ is never carried forward from an earlier sweep: a stale `true` is the one unsafe
 - `vulngraph_approval`: anything else. An unprotected branch, a review count of zero, a missing or
   unreadable protection or ruleset, a repo outside inventory, code-owner review not required where
   CODEOWNERS covers the path, administrators not bound, nothing dismissing a stale approval, a bypass
-  list that was not read or is not empty, and a repo whose inventory was last synced more than twice
-  the sync interval ago (its review rule, default branch and CODEOWNERS are then not relied on, and
+  list that was not read or is not empty, and a repo whose inventory was last seen more than the restamp
+  interval plus the sync backoff ceiling plus a sync interval ago (its review rule, default branch and CODEOWNERS are then not relied on, and
   nothing is linked until a sync). The gate fails closed: a person approves the plan on the Decisions page
   first, the same gate as a cloud proposal, and only then is the agent told it may open the pull
   request.

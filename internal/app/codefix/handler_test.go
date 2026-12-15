@@ -89,3 +89,22 @@ func TestFindingLinks_ShowNoEmailAndNoRawPollError(t *testing.T) {
 	assert.Equal(t, "an admin", none.Links[0]["linked_by"])
 	assert.NotContains(t, none.Links[0], "poll_error")
 }
+
+func TestFindingLinks_ARefusedMergeIsNotAFailedRefresh(t *testing.T) {
+	w, id := linked(t)
+	w.merge(7)
+	pr := w.prs.prs[repoName+"#7"]
+	pr.BaseRef = "release/1.0"
+	w.prs.prs[repoName+"#7"] = pr
+	_, err := w.svc.Track(context.Background(), 0)
+	require.NoError(t, err)
+	require.Contains(t, w.store.at(id).PollError, MergeRefusedPrefix)
+
+	var out struct {
+		Links []map[string]any `json:"links"`
+	}
+	require.NoError(t, json.Unmarshal(get(t, w.svc, context.Background()).Body.Bytes(), &out))
+	assert.Equal(t, mergeRefusedShown, out.Links[0]["poll_error"])
+	assert.NotContains(t, out.Links[0]["poll_error"], "release/1.0", "the detail stays out of the response")
+	assert.NotEqual(t, pollErrorShown, out.Links[0]["poll_error"])
+}

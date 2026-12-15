@@ -189,6 +189,10 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	// resource declared in this repo to the team owning the declaring file.
 	codeowners, codeownersFile := c.collectCodeowners(ctx, baseURL, instToken, repos)
 
+	// .vulngraph/context.yaml: what each repo says about itself, read from its
+	// default branch and turned into claims by the note domain.
+	contextFiles := c.collectContextFiles(ctx, baseURL, instToken, repos)
+
 	// CI workflow IaC: parse every non-archived repo's .github/workflows/ for
 	// declared cloud-identity intents (role-to-assume / service_account) into
 	// declared_ci_access assets; the ci_access correlate rule later joins these
@@ -258,6 +262,9 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		}
 		if state, ok := codeownersFile[r.FullName]; ok {
 			meta[asset.MetaCodeownersFile] = state
+		}
+		for k, v := range contextFiles[r.FullName] {
+			meta[k] = v
 		}
 		assets = append(assets, asset.Asset{
 			ID:           r.FullName,

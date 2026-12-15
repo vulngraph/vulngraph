@@ -16,7 +16,7 @@ The first published release. 0.1.0 was tagged but never published: its release v
 - The GitHub collector observes the default branch's review requirement (classic branch protection and the active rulesets that apply to it) and stamps `review_required` (`true`, `false` or `unknown`), `review_count`, `codeowner_review`, `review_source`, `review_admin_enforced` and `review_dismisses_stale` on each repo asset. A rule that could not be read is `unknown`, never `false`, and is not carried forward from an earlier sweep.
 
 ### Changed
-- The GitHub App needs one more read-only permission to link pull requests: Pull requests: read. Without it `link_pull_request` refuses with the reason and the rest of the flow, the plan and the review observation, is unaffected. See [identity and code connectors](docs/iam/identity-and-code-connectors.md).
+- Linking pull requests uses one more read-only GitHub App permission, Pull requests: read; grant it when you create the App. Without it `link_pull_request` refuses with the reason and the rest of the flow, the plan and the review observation, is unaffected. See [identity and code connectors](docs/iam/identity-and-code-connectors.md).
 
 ### Fixed
 - Claims read from a repo's `.vulngraph/context.yaml` are stored. The insert left out the `NOT NULL` `body` column, so every synced claim failed and `note_context_sync` returned an error.

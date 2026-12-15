@@ -175,6 +175,23 @@ repository's Website workflow (`gh workflow run pages.yaml --repo vulngraph/vuln
 "Website published" workflow, a daily check, fails if the live site still lags a `website/` change made
 more than six hours earlier.
 
+### Cutting a release
+
+Merging to `main` never releases anything. A release is its own step, taken when `main` is in a
+state worth shipping:
+
+1. Open a pull request that moves `## [Unreleased]` in `CHANGELOG.md` under `## [X.Y.Z] - <date>`
+   and sets `version` and `appVersion` in `deploy/helm-chart/graph/Chart.yaml` to `X.Y.Z` (the
+   release refuses a tag that does not match `appVersion`). Merge it.
+2. Wait for the CI run on `main` for that merge to go green.
+3. Push a signed tag on that commit: `git tag -s vX.Y.Z -m "Vulngraph X.Y.Z" && git push origin vX.Y.Z`.
+
+The "Release image" workflow does not re-run CI: it checks that the tagged commit is on `main` and
+has a successful CI run there, then builds, smoke-tests and publishes the image, the CLI binaries
+and the GitHub Release. If CI on that commit was superseded by a later merge, tag a commit whose
+CI did pass. The same workflow builds the rolling `edge` image nightly, and on demand from
+`main` through "Run workflow".
+
 ## Performance evidence
 
 For changed workload behavior, identify the affected stable IDs in

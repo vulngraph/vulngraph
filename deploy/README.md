@@ -118,8 +118,8 @@ helm upgrade --install graph deploy/helm-chart/graph -n graph --create-namespace
 ```
 
 For a remote cluster, push the build to a registry it can pull from instead of
-`kind load`, and drop `pullPolicy=Never`. The workflow also pushes `edge`, the
-rolling build of `main` (Linux AMD64 and ARM64), when image inputs change: it is
+`kind load`, and drop `pullPolicy=Never`. The workflow also pushes `edge`, a
+nightly build of `main` (Linux AMD64 and ARM64) once main's CI has passed on it: it is
 unversioned and has no upgrade guarantees from one build to the next. With the default
 `pullPolicy: IfNotPresent` pods on different nodes can run different builds of
 it, so pin it with `image.digest` if you run it at all.

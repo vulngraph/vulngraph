@@ -37,28 +37,31 @@ def explicit_permissions(source, indent):
     return permissions
 
 
-def release_permission_errors(release, ci):
-    caller = workflow_jobs(release)["verified"]
-    if "    uses: $/.github/workflows/ci.yaml\n" not in caller:
-        raise ValueError("release verification must call the local CI workflow")
-    allowed = explicit_permissions(caller, "    ")
-    if allowed is None:
-        allowed = explicit_permissions(release, "")
-    if allowed is None:
-        raise ValueError("release permissions must be explicit")
-    defaults = explicit_permissions(ci, "")
-    if defaults is None:
-        raise ValueError("CI permissions must be explicit")
-    levels = {"none": 0, "read": 1, "write": 2}
+GREEN_MAIN_QUERY = "actions/workflows/ci.yaml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&status=success"
+ON_MAIN_QUERY = "compare/$GITHUB_SHA...$main"
+
+
+def release_verification_errors(release):
+    """A release reuses main's CI verdict instead of re-running the suite."""
     errors = []
-    for job, body in workflow_jobs(ci).items():
-        requested = explicit_permissions(body, "    ")
-        if requested is None:
-            requested = defaults
-        for scope, level in requested.items():
-            ceiling = allowed.get(scope, "none")
-            if levels[level] > levels[ceiling]:
-                errors.append(f"{job} requests {scope}: {level}; release allows {ceiling}")
+    triggers = release.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+    if re.search(r"^    branches:", triggers, re.M):
+        errors.append("merging to main must not start a release")
+    jobs = workflow_jobs(release)
+    caller = jobs.get("verified", "")
+    if re.search(r"^    uses: .*ci\.yaml", caller, re.M):
+        errors.append("release must not re-run CI")
+    if GREEN_MAIN_QUERY not in caller:
+        errors.append("release must require a green main CI run on its commit")
+    if ON_MAIN_QUERY not in caller:
+        errors.append("release must require its commit to be on main")
+    if explicit_permissions(caller, "    ") != {"contents": "read", "actions": "read"}:
+        errors.append("verification must read only contents and actions")
+    if not re.search(r"^    needs: verified\n", jobs.get("prepare", ""), re.M):
+        errors.append("prepare must wait for verification")
+    for job, body in jobs.items():
+        if job != "verified" and not re.search(r"^    needs: ", body, re.M):
+            errors.append(f"{job} starts before verification")
     return errors
 
 
@@ -124,31 +127,22 @@ class CIPolicyTest(unittest.TestCase):
 
     skippable = {"race", "govulncheck", "frontend", "integration", "release-stack", "helm", "docker-build", "pipeline-throughput"}
 
-    def test_release_caller_covers_nested_ci_permissions(self):
-        self.assertEqual([], release_permission_errors(self.release, self.ci))
-
-    def test_release_verification_grants_only_required_read_permissions(self):
+    def test_release_reuses_main_ci_instead_of_rerunning_it(self):
+        self.assertEqual([], release_verification_errors(self.release))
         self.assertEqual({"contents": "read"}, explicit_permissions(self.release, ""))
-        self.assertEqual(
-            {"contents": "read", "pull-requests": "read"},
-            explicit_permissions(workflow_jobs(self.release)["verified"], "    "),
-        )
 
-    def test_release_permission_check_rejects_original_missing_grant(self):
-        old = self.release.replace("      pull-requests: read\n", "")
-        self.assertNotEqual(self.release, old)
-        self.assertEqual(
-            ["changes requests pull-requests: read; release allows none"],
-            release_permission_errors(old, self.ci),
-        )
-
-    def test_release_permission_check_rejects_nested_write_escalation(self):
-        changed = self.ci.replace("      pull-requests: read\n", "      pull-requests: write\n")
-        self.assertNotEqual(self.ci, changed)
-        self.assertEqual(
-            ["changes requests pull-requests: write; release allows read"],
-            release_permission_errors(self.release, changed),
-        )
+    def test_release_verification_rejects_regressions(self):
+        cases = {
+            "merging to main must not start a release": lambda r: r.replace("  push:\n    tags:", "  push:\n    branches: [main]\n    tags:"),
+            "release must require a green main CI run on its commit": lambda r: r.replace("&status=success", ""),
+            "release must require its commit to be on main": lambda r: r.replace(ON_MAIN_QUERY, "compare/x"),
+            "verification must read only contents and actions": lambda r: r.replace("      actions: read\n", "      actions: write\n"),
+            "prepare must wait for verification": lambda r: r.replace("    needs: verified\n", ""),
+        }
+        for want, mutate in cases.items():
+            changed = mutate(self.release)
+            self.assertNotEqual(self.release, changed, want)
+            self.assertIn(want, release_verification_errors(changed))
 
     def gate(self, event, change=None, program=None, skip_heavy=False):
         results = {job: {"result": "skipped" if event != "pull_request" and job in self.pr_only else "success"} for job in self.jobs}

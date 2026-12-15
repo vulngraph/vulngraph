@@ -102,14 +102,17 @@ func (s *Service) pollState(ctx context.Context, l Link, now time.Time, res *Tra
 	if err != nil {
 		return l, fmt.Errorf("pull request %s#%d: %w", l.Repo, l.Number, err)
 	}
+	var merged *ChangedFiles
 	state := PROpen
 	switch {
 	case pr.Merged:
 		state = PRMerged
 		// The files are read only now: nothing else needs them.
-		if err := s.verifyMerge(ctx, l, pr); err != nil {
+		files, err := s.verifyMerge(ctx, l, pr)
+		if err != nil {
 			return l, err
 		}
+		merged = &files
 	case pr.State == "closed":
 		state = PRClosed
 	}
@@ -117,31 +120,42 @@ func (s *Service) pollState(ctx context.Context, l Link, now time.Time, res *Tra
 		return l, fmt.Errorf("record poll: %w", err)
 	}
 	l.State = state
-	if state == PRMerged {
+	if merged != nil {
 		res.Merged++
 		l.MergedAt = pr.MergedAt
+		l.Files, l.FilesComplete = clipFiles(merged.Names), merged.Complete
+		// A precedent's file list is a courtesy: losing it must not undo the merge.
+		if err := s.store.RecordFiles(ctx, l.ID, l.Files, l.FilesComplete); err != nil {
+			log.FromContext(ctx).Warn().Err(err).Str("link_id", l.ID).Msg("codefix: merged files not recorded")
+		}
 	}
 	return l, nil
 }
 
-// judgeOne records what a merged link did, once the resource shows it.
+// judgeOne records what a merged link did, once the resource shows it. A link
+// that is not merged is only checked for a finding fixed some other way.
 func (s *Service) judgeOne(ctx context.Context, l Link, now time.Time, res *TrackResult) error {
 	if l.State != PRMerged {
-		return nil
+		return s.recordOutOfBand(ctx, l, now)
 	}
 	if l.MergedAt.IsZero() {
 		return fmt.Errorf("pull request %s#%d is merged with no merge time", l.Repo, l.Number)
 	}
-	outcome, err := s.judge(ctx, l, now)
-	if err != nil || outcome == OutcomeNone {
+	v, err := s.judge(ctx, l, now)
+	if err != nil || v.outcome == OutcomeNone {
 		return err
 	}
-	changed, err := s.store.RecordOutcome(ctx, l.ID, outcome, now)
+	if v.outcome == OutcomeFixed {
+		if err := s.recordPR(ctx, l, v.finding, v.asset, now); err != nil {
+			return err
+		}
+	}
+	changed, err := s.store.RecordOutcome(ctx, l.ID, v.outcome, now)
 	if err != nil {
 		return fmt.Errorf("record outcome: %w", err)
 	}
 	if changed {
-		switch outcome {
+		switch v.outcome {
 		case OutcomeFixed:
 			res.Fixed++
 		case OutcomeUnchanged:
@@ -151,35 +165,46 @@ func (s *Service) judgeOne(ctx context.Context, l Link, now time.Time, res *Trac
 	return nil
 }
 
-func (s *Service) verifyMerge(ctx context.Context, l Link, pr PullRequest) error {
+// verifyMerge reads what merged and holds it to what was linked, and returns the
+// files it changed. The pull request may have been retargeted or rewritten since:
+// a merge that is no longer that change earns no credit.
+func (s *Service) verifyMerge(ctx context.Context, l Link, pr PullRequest) (ChangedFiles, error) {
 	files, err := s.prs.ChangedFiles(ctx, l.Repo, l.Number)
 	if err != nil {
-		return fmt.Errorf("pull request %s#%d files: %w", l.Repo, l.Number, err)
+		return ChangedFiles{}, fmt.Errorf("pull request %s#%d files: %w", l.Repo, l.Number, err)
 	}
 	pr.Files, pr.FilesComplete = files.Names, files.Complete
 	if _, _, err := verifyPR(pr, prWant{Number: l.Number, Repo: l.Repo, BaseRef: l.BaseRef, Path: l.Path, URL: l.URL}); err != nil {
-		return fmt.Errorf("%s: %w", MergeRefusedPrefix, err)
+		return ChangedFiles{}, fmt.Errorf("%s: %w", MergeRefusedPrefix, err)
 	}
-	return nil
+	return files, nil
+}
+
+// verdict is what a merged link did, with the finding and resource it was
+// judged from.
+type verdict struct {
+	outcome string
+	finding finding.Finding
+	asset   asset.Asset
 }
 
 // judge decides what a merged pull request did, from the finding and a later
 // sync of its resource. None means not yet, or not this pull request's to claim.
-func (s *Service) judge(ctx context.Context, l Link, now time.Time) (string, error) {
+func (s *Service) judge(ctx context.Context, l Link, now time.Time) (verdict, error) {
 	later, err := s.mergedLater(ctx, l)
 	if err != nil || later {
-		return OutcomeNone, err
+		return verdict{}, err
 	}
 	a, err := s.assets.GetInventory(ctx, l.AssetID)
 	if errors.Is(err, asset.ErrNotFound) {
-		return OutcomeNone, nil // a resource that is gone was not fixed by this
+		return verdict{}, nil // a resource that is gone was not fixed by this
 	}
 	if err != nil {
-		return OutcomeNone, fmt.Errorf("asset %s: %w", l.AssetID, err)
+		return verdict{}, fmt.Errorf("asset %s: %w", l.AssetID, err)
 	}
 	fs, err := s.findings.ByIDs(ctx, []string{l.FindingID})
 	if err != nil {
-		return OutcomeNone, fmt.Errorf("finding %s: %w", l.FindingID, err)
+		return verdict{}, fmt.Errorf("finding %s: %w", l.FindingID, err)
 	}
 	var f *finding.Finding
 	for i := range fs {
@@ -190,18 +215,18 @@ func (s *Service) judge(ctx context.Context, l Link, now time.Time) (string, err
 	seenAfterMerge := a.LastSeen.After(l.MergedAt)
 	switch {
 	case f == nil:
-		return OutcomeNone, nil
+		return verdict{}, nil
 	case f.FirstDetectedAt.IsZero() || !l.MergedAt.After(f.FirstDetectedAt):
 		// A change merged before the finding existed cannot have been made for it.
-		return OutcomeNone, nil
+		return verdict{}, nil
 	case f.Resolved() && f.ResolutionReason == finding.ReasonFixed && f.ResolvedAt.After(l.MergedAt) && !f.ResolvedAt.After(now) && seenAfterMerge:
-		return OutcomeFixed, nil
+		return verdict{outcome: OutcomeFixed, finding: *f, asset: a}, nil
 	case f.Resolved():
-		return OutcomeNone, nil // resolved before the merge, for another reason, or not yet seen after it: not shown to be this pull request's doing
+		return verdict{}, nil // resolved before the merge, for another reason, or not yet seen after it: not shown to be this pull request's doing
 	case a.LastSeen.After(l.MergedAt.Add(SettleWindow)):
-		return OutcomeUnchanged, nil
+		return verdict{outcome: OutcomeUnchanged, finding: *f, asset: a}, nil
 	}
-	return OutcomeNone, nil
+	return verdict{}, nil
 }
 
 // mergedLater reports whether another pull request linked to the same finding

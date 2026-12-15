@@ -2,8 +2,11 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,6 +24,24 @@ type fakeCodeFix struct {
 	linkErr error
 	gotSub  codefix.Subject
 	gotReq  codefix.LinkRequest
+
+	tag        codefix.Tag
+	tagErr     error
+	gotTagFor  [2]string
+	tagCalls   int
+	precedents codefix.PrecedentSet
+	gotCheck   [3]string
+}
+
+func (f *fakeCodeFix) Tag(_ context.Context, findingID, proposalID string) (codefix.Tag, error) {
+	f.tagCalls++
+	f.gotTagFor = [2]string{findingID, proposalID}
+	return f.tag, f.tagErr
+}
+
+func (f *fakeCodeFix) PrecedentsFor(_ context.Context, checkID, repo, path string) codefix.PrecedentSet {
+	f.gotCheck = [3]string{checkID, repo, path}
+	return f.precedents
 }
 
 func (f *fakeCodeFix) Plan(_ context.Context, sub codefix.Subject) (codefix.Plan, error) {
@@ -194,4 +215,103 @@ func TestServerInstructionsDescribeTheCodeFixFlow(t *testing.T) {
 		assert.Contains(t, serverInstructions, want)
 	}
 	_ = auth.RoleAdmin
+}
+
+var someTag = codefix.Tag{Token: "abcdefghijklmnopqrstuvwxyz234567", Branch: "vulngraph/fix-sg-open-ssh-abcdefghij", ExpiresAt: time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)}
+
+func TestPlanCodeFix_GivesAnAdminAgentItsTag(t *testing.T) {
+	cf := &fakeCodeFix{plan: goodPlan(codefix.GatePRReview), tag: someTag}
+	resp := rpcCtx(t, adminCtx(), codeFixHandler(cf, &fakeProposer{}), agentToolCall("plan_code_fix", `{"finding_id":"f1"}`))
+	require.Nil(t, resp.Error)
+	text := resultText(t, resp)
+	assert.Equal(t, [2]string{"f1", ""}, cf.gotTagFor, "the tag is bound to the plan's finding, with no proposal")
+	for _, want := range []string{`"branch":"vulngraph/fix-sg-open-ssh-abcdefghij"`, `Vulngraph-Fix: abcdefghijklmnopqrstuvwxyz234567`, "grants nothing"} {
+		assert.Contains(t, text, want)
+	}
+}
+
+func TestPlanCodeFix_NoTagWhereItCannotBeUsed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cf   *fakeCodeFix
+		ctx  context.Context
+		note bool
+	}{
+		"a plan that needs a person's approval": {&fakeCodeFix{plan: goodPlan(codefix.GateVulngraphApproval), tag: someTag}, adminCtx(), false},
+		"an abstention":                         {&fakeCodeFix{plan: codefix.Plan{Abstain: true, Reason: "none", FindingID: "f1"}, tag: someTag}, adminCtx(), false},
+		"a caller who may not link":             {&fakeCodeFix{plan: goodPlan(codefix.GatePRReview), tagErr: fmt.Errorf("x: %w", codefix.ErrForbidden)}, viewerCtx(), true},
+		"a tag that could not be issued":        {&fakeCodeFix{plan: goodPlan(codefix.GatePRReview), tagErr: errors.New("db down")}, adminCtx(), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resp := rpcCtx(t, tc.ctx, codeFixHandler(tc.cf, &fakeProposer{}), agentToolCall("plan_code_fix", `{"finding_id":"f1"}`))
+			require.Nil(t, resp.Error)
+			text := resultText(t, resp)
+			assert.NotContains(t, text, `"tag":`)
+			assert.NotContains(t, text, "abcdefghijklmnopqrstuvwxyz234567")
+			assert.Equal(t, tc.note, strings.Contains(text, "tag_note"))
+			assert.NotContains(t, text, "db down", "the cause stays in the log")
+		})
+	}
+}
+
+func TestProposeCodeFix_TheTagIsBoundToTheProposal(t *testing.T) {
+	cf := &fakeCodeFix{plan: goodPlan(codefix.GateVulngraphApproval), tag: someTag}
+	resp := rpcCtx(t, adminCtx(), codeFixHandler(cf, &fakeProposer{}),
+		agentToolCall("propose_code_fix", `{"finding_id":"f1","summary":"close ssh","rationale":"open to the world"}`))
+	require.Nil(t, resp.Error)
+	assert.Equal(t, [2]string{"f1", "p1"}, cf.gotTagFor)
+	assert.Contains(t, resultText(t, resp), "vulngraph/fix-sg-open-ssh-abcdefghij")
+
+	cf = &fakeCodeFix{plan: goodPlan(codefix.GateVulngraphApproval), tagErr: errors.New("db down")}
+	resp = rpcCtx(t, adminCtx(), codeFixHandler(cf, &fakeProposer{}),
+		agentToolCall("propose_code_fix", `{"finding_id":"f1","summary":"close ssh","rationale":"open to the world"}`))
+	require.Nil(t, resp.Error, "the proposal stands when the tag could not be issued")
+	assert.Contains(t, resultText(t, resp), "tag_note")
+}
+
+func TestPlanCodeFix_PrecedentsAreLeads(t *testing.T) {
+	when := time.Date(2026, 11, 3, 10, 0, 0, 0, time.UTC)
+	cf := &fakeCodeFix{plan: goodPlan(codefix.GatePRReview), tagErr: codefix.ErrForbidden, precedents: codefix.PrecedentSet{
+		Known: true,
+		Items: []codefix.Precedent{
+			{Channel: codefix.ChannelPR, Repo: "acme-corp/infra", Path: "modules/net", PRURL: "https://github.com/acme-corp/infra/pull/3", Files: []string{"modules/net/main.tf"}, FixedAt: when, SameRepo: true},
+			{Channel: codefix.ChannelExecutor, Action: "aws.revoke_sg_ingress", FixedAt: when},
+			{Channel: codefix.ChannelOutOfBand, FixedAt: when},
+		},
+		Channels: []codefix.ChannelCount{{Channel: codefix.ChannelPR, N: 4}, {Channel: codefix.ChannelExecutor, N: 1}},
+	}}
+	cf.plan.CheckID = "sg-open-ssh"
+	resp := rpcCtx(t, viewerCtx(), codeFixHandler(cf, &fakeProposer{}), agentToolCall("plan_code_fix", `{"finding_id":"f1"}`))
+	require.Nil(t, resp.Error)
+	assert.Equal(t, [3]string{"sg-open-ssh", "acme-corp/infra", "modules/net/main.tf"}, cf.gotCheck, "looked up by check, repo and path")
+	text := resultText(t, resp)
+	for _, want := range []string{`"use":"lead"`, "previously fixed like this", "never an answer", "https://github.com/acme-corp/infra/pull/3",
+		"modules/net/main.tf", "aws.revoke_sg_ingress", `"channel":"pr"`, `"channel":"executor"`, `"channel":"out_of_band"`, `"count":4`} {
+		assert.Contains(t, text, want)
+	}
+}
+
+func TestPlanCodeFix_UnreadPrecedentsAreUnknownNotNone(t *testing.T) {
+	cf := &fakeCodeFix{plan: goodPlan(codefix.GatePRReview), tagErr: codefix.ErrForbidden, precedents: codefix.PrecedentSet{Reason: "precedents could not be read"}}
+	resp := rpcCtx(t, viewerCtx(), codeFixHandler(cf, &fakeProposer{}), agentToolCall("plan_code_fix", `{"finding_id":"f1"}`))
+	require.Nil(t, resp.Error)
+	text := resultText(t, resp)
+	assert.Contains(t, text, `"known":false`)
+	assert.Contains(t, text, "precedents could not be read")
+	assert.NotContains(t, text, `"items"`)
+}
+
+func TestPrecedentView_ScopeLimitedIsSaid(t *testing.T) {
+	v := precedentView(codefix.PrecedentSet{Known: true, ScopeLimited: true})
+	assert.Equal(t, true, v["scope_limited"])
+	assert.Empty(t, v["items"])
+}
+
+func TestPrecedentView_EveryItemIsALead(t *testing.T) {
+	v := precedentView(codefix.PrecedentSet{Known: true, Items: []codefix.Precedent{
+		{Channel: codefix.ChannelPR}, {Channel: codefix.ChannelExecutor}, {Channel: codefix.ChannelOutOfBand},
+	}})
+	assert.Equal(t, "lead", v["use"])
+	for _, it := range v["items"].([]map[string]any) {
+		assert.Equal(t, "lead", it["use"], "never an answer")
+	}
 }

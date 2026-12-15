@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/vulngraph/vulngraph/internal/app/agentwork"
 	"github.com/vulngraph/vulngraph/internal/app/codefix"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 	collectgithub "github.com/vulngraph/vulngraph/internal/collect/github"
@@ -102,12 +103,67 @@ func (p pullRequestReader) ChangedFiles(ctx context.Context, repo string, number
 	return codefix.ChangedFiles{Names: files.Names, Complete: files.Complete}, nil
 }
 
-// codeFixService builds the code-fix service. knowledge, proposals and
-// approvers may be nil where only tracking runs (the worker): planning and
-// linking are served by the serve pod. syncInterval is the GitHub sync interval.
-func codeFixService(pool *pgxpool.Pool, assets codefix.Assets, findings codefix.Findings, knowledge codefix.Knowledge,
-	proposals codefix.Proposals, approvers codefix.Approvers, connectorSvc *connector.Service, syncInterval time.Duration, tagKeys []string) *codefix.Service {
-	reader := pullRequestReader{r: collectgithub.NewPullRequestReader(githubAppConfig(connectorSvc))}
-	return codefix.NewService(codefix.NewPGRepo(pool), assets, findings, knowledge, proposals, reader, tagKeys).
-		WithApprovers(approvers).WithRepoHosts(repoHosts{svc: connectorSvc}).WithSyncInterval(syncInterval)
+func (p pullRequestReader) OpenPullRequests(ctx context.Context, repo string) (codefix.OpenPullRequests, error) {
+	cands, complete, err := p.r.OpenPullRequests(ctx, repo)
+	if err != nil {
+		return codefix.OpenPullRequests{}, fmt.Errorf("%w: %w", codefix.ErrUnreadable, err)
+	}
+	out := codefix.OpenPullRequests{List: make([]codefix.Candidate, len(cands)), Complete: complete}
+	for i, c := range cands {
+		out.List[i] = codefix.Candidate{Number: c.Number, HTMLURL: c.HTMLURL, BaseRepo: c.BaseRepo, HeadRepo: c.HeadRepo, HeadRef: c.HeadRef, Body: c.Body}
+	}
+	return out, nil
+}
+
+// workerProposals reads proposals straight from their table, with no caller:
+// tracking runs in a worker, where no one is signed in. It is a reader of
+// agentwork's rows and changes none.
+type workerProposals struct{ repo *agentwork.PGRepo }
+
+func (w workerProposals) Get(ctx context.Context, id string) (agentwork.Proposal, error) {
+	p, err := w.repo.GetProposal(ctx, id)
+	if err != nil {
+		return agentwork.Proposal{}, fmt.Errorf("proposal %s: %w", id, err)
+	}
+	return p, nil
+}
+
+// ExecutedSince lists the proposals executed since a time, newest first.
+func (w workerProposals) ExecutedSince(ctx context.Context, since time.Time, limit int) ([]agentwork.Proposal, error) {
+	all, err := w.repo.ListProposals(ctx, agentwork.ProposalFilter{Statuses: []string{agentwork.StatusExecuted}, Limit: limit})
+	if err != nil {
+		return nil, fmt.Errorf("executed proposals: %w", err)
+	}
+	out := all[:0:0]
+	for _, p := range all {
+		if p.ExecutedAt.After(since) {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// codeFixDeps is what the code-fix service is built from. Knowledge, Proposals,
+// Executions and Approvers may be nil where the pod does not need them: the
+// serve pod plans and links, the worker tracks and discovers.
+type codeFixDeps struct {
+	Pool         *pgxpool.Pool
+	Assets       codefix.Assets
+	Findings     codefix.Findings
+	Knowledge    codefix.Knowledge
+	Proposals    codefix.Proposals
+	Executions   codefix.Executions
+	Approvers    codefix.Approvers
+	Connectors   githubConnectors
+	SyncInterval time.Duration
+	TagKeys      []string
+}
+
+// codeFixService builds the code-fix service. Every seam it gates on is wired
+// here, and TestCodeFixService_WiresTheSeamsItGatesOn holds each to it: a seam
+// left out would not fail a build, it would quietly turn a check off.
+func codeFixService(d codeFixDeps) *codefix.Service {
+	reader := pullRequestReader{r: collectgithub.NewPullRequestReader(githubAppConfig(d.Connectors))}
+	return codefix.NewService(codefix.NewPGRepo(d.Pool), d.Assets, d.Findings, d.Knowledge, d.Proposals, reader, d.TagKeys).
+		WithApprovers(d.Approvers).WithRepoHosts(repoHosts{svc: d.Connectors}).WithExecutions(d.Executions).WithSyncInterval(d.SyncInterval)
 }

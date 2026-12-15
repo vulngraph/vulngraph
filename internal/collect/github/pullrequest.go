@@ -103,15 +103,18 @@ type prFileJSON struct {
 
 // prSession is where and with what one repo's pull requests are read.
 type prSession struct {
-	baseURL, token, prPath string
+	baseURL, token, repoPath string
 }
+
+// pullPath is the address of pull request number.
+func (s prSession) pullPath(number int) string { return fmt.Sprintf("%s/pulls/%d", s.repoPath, number) }
 
 // session resolves the connector for repo and a token limited to reading its
 // pull requests.
-func (r *PullRequestReader) session(ctx context.Context, repo string, number int) (prSession, error) {
+func (r *PullRequestReader) session(ctx context.Context, repo string) (prSession, error) {
 	owner, name, ok := strings.Cut(repo, "/")
-	if !ok || owner == "" || name == "" || number < 1 {
-		return prSession{}, fmt.Errorf("session: %q #%d is not a pull request", repo, number)
+	if !ok || owner == "" || name == "" {
+		return prSession{}, fmt.Errorf("session: %q is not a repo", repo)
 	}
 	cfg, err := r.config(ctx, repo)
 	if err != nil {
@@ -130,7 +133,7 @@ func (r *PullRequestReader) session(ctx context.Context, repo string, number int
 	}
 	return prSession{
 		baseURL: baseURL, token: token,
-		prPath: fmt.Sprintf("%s/repos/%s/%s/pulls/%d", strings.TrimSuffix(baseURL, "/"), url.PathEscape(owner), url.PathEscape(name), number),
+		repoPath: fmt.Sprintf("%s/repos/%s/%s", strings.TrimSuffix(baseURL, "/"), url.PathEscape(owner), url.PathEscape(name)),
 	}, nil
 }
 
@@ -180,12 +183,15 @@ func (r *PullRequestReader) cached(key string) (string, bool) {
 // PullRequest reads the state of pull request number in repo ("owner/name"),
 // without its files.
 func (r *PullRequestReader) PullRequest(ctx context.Context, repo string, number int) (PullRequestInfo, error) {
-	s, err := r.session(ctx, repo, number)
+	if number < 1 {
+		return PullRequestInfo{}, fmt.Errorf("PullRequest: %q #%d is not a pull request", repo, number)
+	}
+	s, err := r.session(ctx, repo)
 	if err != nil {
 		return PullRequestInfo{}, fmt.Errorf("PullRequest: %w", err)
 	}
 	var pr pullRequestJSON
-	if err := r.get(ctx, s.prPath, s.token, &pr); err != nil {
+	if err := r.get(ctx, s.pullPath(number), s.token, &pr); err != nil {
 		return PullRequestInfo{}, fmt.Errorf("PullRequest: %w", err)
 	}
 	return PullRequestInfo{
@@ -197,14 +203,17 @@ func (r *PullRequestReader) PullRequest(ctx context.Context, repo string, number
 // ChangedFiles reads the files pull request number changes, at most
 // prFilePages pages of them.
 func (r *PullRequestReader) ChangedFiles(ctx context.Context, repo string, number int) (ChangedFiles, error) {
-	s, err := r.session(ctx, repo, number)
+	if number < 1 {
+		return ChangedFiles{}, fmt.Errorf("ChangedFiles: %q #%d is not a pull request", repo, number)
+	}
+	s, err := r.session(ctx, repo)
 	if err != nil {
 		return ChangedFiles{}, fmt.Errorf("ChangedFiles: %w", err)
 	}
 	var out ChangedFiles
 	for page := 1; page <= prFilePages; page++ {
 		var files []prFileJSON
-		if err := r.get(ctx, s.prPath+"/files?per_page="+strconv.Itoa(prFilesPerPage)+"&page="+strconv.Itoa(page), s.token, &files); err != nil {
+		if err := r.get(ctx, s.pullPath(number)+"/files?per_page="+strconv.Itoa(prFilesPerPage)+"&page="+strconv.Itoa(page), s.token, &files); err != nil {
 			return ChangedFiles{}, fmt.Errorf("ChangedFiles: %w", err)
 		}
 		for _, f := range files {
@@ -219,6 +228,76 @@ func (r *PullRequestReader) ChangedFiles(ctx context.Context, repo string, numbe
 		}
 	}
 	return out, nil
+}
+
+// Open pull request listing bounds.
+const (
+	listPages   = 3
+	listPerPage = 100
+	maxBodyRead = 16 * 1024
+)
+
+// OpenCandidate is an open pull request as a listing shows it.
+type OpenCandidate struct {
+	Number   int
+	HTMLURL  string
+	BaseRepo string
+	HeadRepo string
+	HeadRef  string
+	Body     string
+}
+
+type openPullJSON struct {
+	Number  int    `json:"number"`
+	HTMLURL string `json:"html_url"`
+	Body    string `json:"body"`
+	Head    struct {
+		Ref  string `json:"ref"`
+		Repo *struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"`
+	} `json:"head"`
+	Base struct {
+		Repo struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"`
+	} `json:"base"`
+}
+
+// OpenPullRequests lists the newest open pull requests of repo, at most
+// listPages pages of listPerPage, with the head branch and body that carry a
+// tag. Complete is false when more were left unread. It is GET
+// /repos/{repo}/pulls, which needs only Pull requests: read, the permission the
+// reader already has; the search API is not used.
+func (r *PullRequestReader) OpenPullRequests(ctx context.Context, repo string) ([]OpenCandidate, bool, error) {
+	s, err := r.session(ctx, repo)
+	if err != nil {
+		return nil, false, fmt.Errorf("OpenPullRequests: %w", err)
+	}
+	var out []OpenCandidate
+	for page := 1; page <= listPages; page++ {
+		var pulls []openPullJSON
+		u := fmt.Sprintf("%s/pulls?state=open&sort=created&direction=desc&per_page=%d&page=%d", s.repoPath, listPerPage, page)
+		if err := r.get(ctx, u, s.token, &pulls); err != nil {
+			return nil, false, fmt.Errorf("OpenPullRequests: %w", err)
+		}
+		for _, p := range pulls {
+			c := OpenCandidate{
+				Number: p.Number, HTMLURL: p.HTMLURL, BaseRepo: p.Base.Repo.FullName, HeadRef: p.Head.Ref, Body: p.Body,
+			}
+			if p.Head.Repo != nil {
+				c.HeadRepo = p.Head.Repo.FullName
+			}
+			if len(c.Body) > maxBodyRead {
+				c.Body = c.Body[:maxBodyRead]
+			}
+			out = append(out, c)
+		}
+		if len(pulls) < listPerPage {
+			return out, true, nil
+		}
+	}
+	return out, false, nil
 }
 
 func (r *PullRequestReader) get(ctx context.Context, rawURL, token string, out any) error {

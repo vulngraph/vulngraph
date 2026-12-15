@@ -27,6 +27,28 @@ type Store interface {
 	StopTracking(ctx context.Context, since, now time.Time) error
 	RecordPollMark(ctx context.Context, id, pollError string, now time.Time) error
 	RecordOutcome(ctx context.Context, id, outcome string, now time.Time) (bool, error)
+	RecordFiles(ctx context.Context, id string, files []string, complete bool) error
+
+	InsertTag(ctx context.Context, t Tag) (Tag, error)
+	ActiveTag(ctx context.Context, findingID, repo, path, agent, proposalID string, now time.Time) (Tag, bool, error)
+	CountActiveTags(ctx context.Context, findingID string, now time.Time) (int, error)
+	OutstandingTags(ctx context.Context, now, refusedBefore time.Time, limit int) ([]Tag, error)
+	ConsumeTag(ctx context.Context, id string, now time.Time) error
+	RefuseTag(ctx context.Context, id string, now time.Time) error
+	ScanTags(ctx context.Context, ids []string, now time.Time) error
+
+	RecordPrecedent(ctx context.Context, p Precedent, now time.Time) error
+	Precedents(ctx context.Context, checkID string, since time.Time, limit int) ([]Precedent, error)
+	PrecedentChannels(ctx context.Context, checkID string, since time.Time) ([]ChannelCount, error)
+	// PrecedentChannelsOf maps each of these findings that has a precedent to
+	// its channel.
+	PrecedentChannelsOf(ctx context.Context, findingIDs []string) (map[string]string, error)
+}
+
+// Executions lists the proposals that were executed. The worker's reader of
+// agentwork implements it.
+type Executions interface {
+	ExecutedSince(ctx context.Context, since time.Time, limit int) ([]agentwork.Proposal, error)
 }
 
 // Assets reads inventory and where a team would fix an asset. *asset.Service
@@ -82,20 +104,24 @@ type ChangedFiles struct {
 type PullRequests interface {
 	PullRequest(ctx context.Context, repo string, number int) (PullRequest, error)
 	ChangedFiles(ctx context.Context, repo string, number int) (ChangedFiles, error)
+	// OpenPullRequests lists the newest open pull requests of repo, a bounded
+	// number of them, for finding the ones that carry a tag.
+	OpenPullRequests(ctx context.Context, repo string) (OpenPullRequests, error)
 }
 
 // Service plans code fixes, links the pull requests agents open for them, and
 // tracks those to done. It writes nothing but links.
 type Service struct {
-	store     Store
-	assets    Assets
-	findings  Findings
-	knowledge Knowledge
-	proposals Proposals
-	prs       PullRequests
-	approvers Approvers
-	hosts     RepoHosts
-	tagKeys   []string
+	store      Store
+	assets     Assets
+	findings   Findings
+	knowledge  Knowledge
+	proposals  Proposals
+	prs        PullRequests
+	approvers  Approvers
+	hosts      RepoHosts
+	executions Executions
+	tagKeys    []string
 	// maxRepoAge is how old a repo's inventory may be before nothing read from
 	// it (review rule, default branch, CODEOWNERS) is relied on.
 	maxRepoAge time.Duration
@@ -113,6 +139,13 @@ func NewService(store Store, assets Assets, findings Findings, knowledge Knowled
 // is planned: which host it is on is not known.
 func (s *Service) WithRepoHosts(h RepoHosts) *Service {
 	s.hosts = h
+	return s
+}
+
+// WithExecutions sets where executed proposals are read for the executor
+// channel of precedents. Without it that channel is not recorded.
+func (s *Service) WithExecutions(e Executions) *Service {
+	s.executions = e
 	return s
 }
 
@@ -172,7 +205,7 @@ func (s *Service) Plan(ctx context.Context, sub Subject) (Plan, error) {
 		if f.Resolved() {
 			return abstain(plan, "the finding is already resolved"), nil
 		}
-		plan.AssetID = f.ResourceID
+		plan.AssetID, plan.CheckID = f.ResourceID, f.CheckID
 	}
 	if plan.AssetID == "" {
 		return Plan{}, fmt.Errorf("Plan: %w: a finding_id or an asset_id is required", ErrInvalid)

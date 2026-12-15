@@ -547,14 +547,17 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	}
 	runtimeExpectSvc := runtimeevent.NewExpectService(runtimeExpectRepo, assetSvc, runtimeEventRepo, adminAudit)
 	diskScanSvc := serveDiskScan(pool)
-	codeFixSvc := codeFixService(pool, assetSvc, findingSvc, noteSvc, agentWorkSvc, authRepo, connectorSvc, parseDuration(getenv("SYNC_INTERVAL")), ownerTagKeys(getenv))
+	codeFixSvc := codeFixService(codeFixDeps{
+		Pool: pool, Assets: assetSvc, Findings: findingSvc, Knowledge: noteSvc, Proposals: agentWorkSvc, Approvers: authRepo,
+		Connectors: connectorSvc, SyncInterval: parseDuration(getenv("SYNC_INTERVAL")), TagKeys: ownerTagKeys(getenv),
+	})
 	mcpHandler := mcp.NewHandler(assetSvc, findingSvc, findingCtxSvc, complianceSvc, exploreSvc, cypherRunner, graphStats, suppressSvc, liveAWS, connectorSvc, executorSvc).
 		WithOwnerTagKeys(ownerTagKeys(getenv)).WithLiveRole(liveRole).WithAudit(liveAudit).WithAlertContext(alertCtxSvc).
 		WithResourceResolver(alertCtxSvc, assetCtxSvc).WithFindingAnnotator(assetCtxSvc).WithNotes(noteSvc).WithKnowledge(noteSvc).WithProposals(noteSvc).WithGaps(knowledgeGaps).WithRuntimeExpected(runtimeExpectSvc).
 		WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).WithEstateOverview(overviewSvc).
 		WithResourceRefresh(enqueuer, assetSvc, connectorSvc, auth.NewKeyedLimiter(1, 2)).
 		WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}).WithGraphExamples(graphstore.AgentExamples()).
-		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithSkills(skillSvc)
+		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithPrecedents(codeFixSvc).WithSkills(skillSvc)
 	// A credential's tool limit may name only the tools MCP serves, and a skill may need only those.
 	skillSvc.WithKnownTools(mcpHandler.IsTool)
 	apiKeySvc.WithKnownTools(mcpHandler.IsTool)

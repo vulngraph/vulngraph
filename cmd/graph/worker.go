@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/app/agentwork"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/belief"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/correlate"
@@ -523,8 +525,12 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		ContextClaims:      noteSvc,
 		ClaimTagKeys:       ownerTagKeys(getenv),
 		ClaimRecheckMax:    claimRecheckMax(getenv),
-		CodeFix:            codeFixService(pool, assetSvc, findingSvc, noteSvc, nil, nil, connectorSvc, parseDuration(getenv("SYNC_INTERVAL")), ownerTagKeys(getenv)),
-		Respond:            respondSvc,
+		CodeFix: codeFixService(codeFixDeps{
+			Pool: pool, Assets: assetSvc, Findings: findingSvc, Knowledge: noteSvc, Proposals: workerProposals{agentwork.NewPGRepo(pool)},
+			Executions: workerProposals{agentwork.NewPGRepo(pool)}, Approvers: auth.NewPGRepo(pool, cipher),
+			Connectors: connectorSvc, SyncInterval: parseDuration(getenv("SYNC_INTERVAL")), TagKeys: ownerTagKeys(getenv),
+		}),
+		Respond: respondSvc,
 		// The outbound intel feeds: each is nil when switched off (worker_feeds.go).
 		KEVFetcher:   kevFetcher(feeds),
 		KEVAdditions: kevwatch.NewService(kevwatch.NewPGRepo(pool)),

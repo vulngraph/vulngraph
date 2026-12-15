@@ -23,7 +23,11 @@ func itRepo(t *testing.T) (*PGRepo, string, context.Context) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	finding := "it-" + uuid.NewString()
-	t.Cleanup(func() { _, _ = pool.Exec(ctx, "DELETE FROM code_fix_links WHERE finding_id = $1", finding) })
+	t.Cleanup(func() {
+		for _, table := range []string{"code_fix_links", "code_fix_tags", "code_fix_precedents"} {
+			_, _ = pool.Exec(ctx, "DELETE FROM "+table+" WHERE finding_id = $1", finding)
+		}
+	})
 	return NewPGRepo(pool), finding, ctx
 }
 
@@ -133,4 +137,81 @@ func ids(ls []Link) []string {
 		out[i] = l.ID
 	}
 	return out
+}
+
+func TestCodeFixTags_IssueFindScanAndConsume(t *testing.T) {
+	r, finding, ctx := itRepo(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	tag := Tag{
+		Token: "it" + uuid.NewString(), Branch: "vulngraph/fix-x-abc", FindingID: finding, Repo: "acme-corp/infra", Path: "main.tf",
+		Agent: "key:it", IssuedBy: "u1", IssuerAuthority: 4, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}
+	saved, err := r.InsertTag(ctx, tag)
+	require.NoError(t, err)
+	require.NotEmpty(t, saved.ID)
+
+	got, ok, err := r.ActiveTag(ctx, finding, tag.Repo, tag.Path, tag.Agent, "", now)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, saved.ID, got.ID)
+	n, err := r.CountActiveTags(ctx, finding, now)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+
+	out, err := r.OutstandingTags(ctx, now, now.Add(-time.Hour), 1000)
+	require.NoError(t, err)
+	require.Contains(t, tagIDs(out), saved.ID)
+	require.NoError(t, r.RefuseTag(ctx, saved.ID, now))
+	out, err = r.OutstandingTags(ctx, now, now.Add(-time.Hour), 1000)
+	require.NoError(t, err)
+	require.Contains(t, tagIDs(out), saved.ID, "a refusal an hour ago is not recent enough to hide it")
+	out, err = r.OutstandingTags(ctx, now, now.Add(time.Minute), 1000)
+	require.NoError(t, err)
+	require.NotContains(t, tagIDs(out), saved.ID, "a recent refusal hides it")
+
+	require.NoError(t, r.ScanTags(ctx, []string{saved.ID}, now))
+	require.NoError(t, r.ConsumeTag(ctx, saved.ID, now))
+	_, ok, err = r.ActiveTag(ctx, finding, tag.Repo, tag.Path, tag.Agent, "", now)
+	require.NoError(t, err)
+	require.False(t, ok, "a used tag is no longer active")
+}
+
+func tagIDs(ts []Tag) []string {
+	out := make([]string, len(ts))
+	for i, t := range ts {
+		out[i] = t.ID
+	}
+	return out
+}
+
+func TestCodeFixPrecedents_AStrongerChannelReplacesAWeakerOne(t *testing.T) {
+	r, finding, ctx := itRepo(t)
+	check := "it-check-" + uuid.NewString()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	rec := func(channel string) {
+		require.NoError(t, r.RecordPrecedent(ctx, Precedent{
+			FindingID: finding, CheckID: check, Channel: channel, AssetID: "a", AccountID: "111", Repo: "acme-corp/infra", Path: "main.tf",
+			PRURL: "https://github.com/acme-corp/infra/pull/1", Files: []string{"main.tf"}, FixedAt: now,
+		}, now))
+	}
+	rec(ChannelExecutor)
+	rec(ChannelOutOfBand)
+	got, err := r.PrecedentChannelsOf(ctx, []string{finding})
+	require.NoError(t, err)
+	require.Equal(t, ChannelExecutor, got[finding], "a weaker channel changes nothing")
+	rec(ChannelPR)
+	got, err = r.PrecedentChannelsOf(ctx, []string{finding})
+	require.NoError(t, err)
+	require.Equal(t, ChannelPR, got[finding])
+
+	ps, err := r.Precedents(ctx, check, now.Add(-time.Hour), 10)
+	require.NoError(t, err)
+	require.Len(t, ps, 1)
+	require.Equal(t, []string{"main.tf"}, ps[0].Files)
+	cs, err := r.PrecedentChannels(ctx, check, now.Add(-time.Hour))
+	require.NoError(t, err)
+	require.Equal(t, []ChannelCount{{ChannelPR, 1}}, cs)
+	old, err := r.Precedents(ctx, check, now.Add(time.Hour), 10)
+	require.NoError(t, err)
+	require.Empty(t, old)
 }

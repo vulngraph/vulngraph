@@ -131,7 +131,7 @@ func toLink(row sqlcgen.CodeFixLink) Link {
 	return Link{
 		ID: row.ID, FindingID: row.FindingID, AssetID: row.AssetID, Repo: row.Repo, Path: row.Path, Number: int(row.PrNumber),
 		URL: row.PrUrl, Gate: row.Gate, ProposalID: uuidString(row.ProposalID), Agent: row.Agent, LinkedBy: row.LinkedBy,
-		OutsideFiles: int(row.OutsideFiles), OutsideIncomplete: row.OutsideIncomplete, BaseRef: row.BaseRef,
+		OutsideFiles: int(row.OutsideFiles), OutsideIncomplete: row.OutsideIncomplete, BaseRef: row.BaseRef, Files: row.Files, FilesComplete: row.FilesComplete,
 		PRCreatedAt: row.PrCreatedAt.Time, PRAuthor: row.PrAuthor, State: row.PrState, MergeCommit: row.MergeCommit, MergedAt: row.MergedAt.Time,
 		Outcome: row.Outcome, OutcomeAt: row.OutcomeAt.Time, LastPolled: row.LastPolledAt.Time, PollError: row.PollError,
 		CreatedAt: row.CreatedAt,

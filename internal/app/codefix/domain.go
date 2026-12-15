@@ -69,9 +69,12 @@ type Plan struct {
 	Reason  string
 
 	FindingID string
-	AssetID   string
-	Target    Target
-	Sources   []Source
+	// CheckID is the finding's check, for the tag's branch name and for
+	// precedents.
+	CheckID string
+	AssetID string
+	Target  Target
+	Sources []Source
 
 	// Reviewers are the CODEOWNERS team for the path.
 	Reviewers         string
@@ -156,6 +159,10 @@ type Link struct {
 	OutsideIncomplete bool
 	// BaseRef is the branch the pull request targeted when it was linked.
 	BaseRef string
+	// Files are the files the pull request changed, read when it merged (at most
+	// a bounded number are kept); FilesComplete is false when more were left unread.
+	Files         []string
+	FilesComplete bool
 	// PRCreatedAt and PRAuthor are what GitHub reported at link time.
 	PRCreatedAt time.Time
 	PRAuthor    string

@@ -557,6 +557,20 @@ and tracks the pull request to done. The design is in [ADR 107](adr/107-code-fix
    its state and the outcome. A fixed finding corroborates an attested, fresh `deploys_from` claim through
    the claim recheck, as for any fix.
 
+5. **Tag.** `plan_code_fix` (where GitHub's review is the approval) and `propose_code_fix` (for the
+   proposal) give an admin agent a tag: name the branch `vulngraph/fix-<check>-<token prefix>` or put
+   `Vulngraph-Fix: <token>` on a line of the pull request body, in the plan's repo (not a fork). Every
+   ten minutes Vulngraph lists the open pull requests of repos that have an outstanding tag (three
+   pages of 100 at most, Pull requests: read only) and links a match through the same checks as
+   `link_pull_request`, as `auto-discovery`. The tag grants nothing: an unknown token is ignored, and a
+   pull request that fails a check stays unlinked. `link_pull_request` still works, and is the way
+   after a proposal is revised. See [ADR 108](adr/108-code-fix-tags-and-precedents.md).
+6. **Precedents.** `plan_code_fix` and `get_asset_context` (`code_fix_precedents`) show up to three
+   recent fixes of the same check, the closest repo and path first, with how that check has been fixed
+   (`pr`, `executor` or `out_of_band`). They are leads, "previously fixed like this", never answers.
+   `known: false` means they could not be read, never "none". A credential limited to some accounts
+   sees none that name a repo and none in other accounts.
+
 The observed review rule is as old as the last GitHub sweep, and one older than that is not
 relied on. A rule administrators are not bound by, or that anyone may bypass, never opens the `pr_review` gate.
 

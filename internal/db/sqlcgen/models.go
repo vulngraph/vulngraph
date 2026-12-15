@@ -209,6 +209,42 @@ type CodeFixLink struct {
 	PrCreatedAt       pgtype.Timestamptz
 	PrAuthor          string
 	OutsideIncomplete bool
+	Files             []string
+	FilesComplete     bool
+}
+
+type CodeFixPrecedent struct {
+	ID         string
+	FindingID  string
+	CheckID    string
+	Channel    string
+	AssetID    string
+	AccountID  string
+	Repo       string
+	Path       string
+	PrUrl      string
+	Files      []string
+	Action     string
+	FixedAt    time.Time
+	RecordedAt time.Time
+}
+
+type CodeFixTag struct {
+	ID              string
+	Token           string
+	Branch          string
+	FindingID       string
+	Repo            string
+	Path            string
+	ProposalID      pgtype.UUID
+	Agent           string
+	IssuedByUserID  string
+	IssuerAuthority int64
+	CreatedAt       time.Time
+	ExpiresAt       time.Time
+	ConsumedAt      pgtype.Timestamptz
+	LastScannedAt   pgtype.Timestamptz
+	LastRefusedAt   pgtype.Timestamptz
 }
 
 type Connector struct {

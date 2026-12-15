@@ -142,6 +142,7 @@ type ApiKey struct {
 	LookupID        string
 	AllowedTools    []string
 	AllowedAccounts []string
+	AllowedSkills   []string
 }
 
 type ApprovalLinkNonce struct {
@@ -816,6 +817,20 @@ type Session struct {
 	UserID    string
 	ExpiresAt time.Time
 	CreatedAt time.Time
+}
+
+type Skill struct {
+	ID          string
+	Name        string
+	Revision    int32
+	Version     string
+	Digest      string
+	Content     string
+	InstalledBy string
+	InstalledAt time.Time
+	Enabled     bool
+	Required    bool
+	DeletedAt   pgtype.Timestamptz
 }
 
 type User struct {

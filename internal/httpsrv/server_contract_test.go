@@ -21,6 +21,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/runtimeevent"
+	"github.com/vulngraph/vulngraph/internal/app/skill"
 	"github.com/vulngraph/vulngraph/internal/db"
 )
 
@@ -64,6 +65,7 @@ func TestOpenAPIContract(t *testing.T) {
 		_, _ = pool.Exec(context.Background(), "DELETE FROM alert_channels WHERE name = $1", channelName)
 		_, _ = pool.Exec(context.Background(), "DELETE FROM runtime_event_expectations WHERE asset_id = $1", routedAsset)
 		_, _ = pool.Exec(context.Background(), "DELETE FROM notes WHERE subject_id IN ('contract-note-subject', $1)", routedFinding)
+		_, _ = pool.Exec(context.Background(), "DELETE FROM skills WHERE name = 'contract-skill'")
 	})
 	suppressBody := `{"reason":"contract","expires_at":"` + time.Now().Add(30*24*time.Hour).UTC().Format(time.RFC3339) + `"}`
 	noteBody := `{"subject_kind":"asset","subject_id":"contract-note-subject","body":"public on purpose","expires_at":"` + time.Now().Add(30*24*time.Hour).UTC().Format(time.RFC3339) + `"}`
@@ -267,6 +269,59 @@ func TestOpenAPIContract(t *testing.T) {
 		conformsToSpec(t, router, http.MethodPost, expectedPath+"/confirm", confirmed)
 		rec := do(srv, http.MethodDelete, expectedPath+"?source=falco&rule=Contract+rule&revision="+revisionOf(confirmed), admin, "")
 		require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	})
+
+	// A skill through its whole lifecycle, so every response shape (preview,
+	// install, update, flags, list, get) is validated against the spec.
+	t.Run("skill lifecycle", func(t *testing.T) {
+		content := func(version, body string) string {
+			return "---\nname: contract-skill\ndescription: Contract test skill.\nversion: " + version +
+				"\napplies_to:\n  asset_types: [s3_bucket]\nrequires_tools: [get_asset_context]\n---\n" + body + "\n"
+		}
+		payload := func(text, ifDigest string, enabled bool) string {
+			b, err := json.Marshal(map[string]any{"content": text, "if_digest": ifDigest, "enabled": enabled})
+			require.NoError(t, err)
+			return string(b)
+		}
+		digestOf := func(text string) string { return skill.Digest(text) }
+		v1, v2 := content("1.0.0", "first"), content("1.1.0", "second")
+
+		rec := do(srv, http.MethodPost, "/api/skills/preview", admin, payload(v1, "", false))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		conformsToSpec(t, router, http.MethodPost, "/api/skills/preview", rec)
+
+		rec = do(srv, http.MethodPost, "/api/skills", admin, payload(v1, digestOf(v1), true))
+		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+		conformsToSpec(t, router, http.MethodPost, "/api/skills", rec)
+		require.Equal(t, http.StatusForbidden, do(srv, http.MethodPost, "/api/skills", viewer, payload(v1, digestOf(v1), true)).Code)
+
+		rec = do(srv, http.MethodPost, "/api/skills", admin, payload(v2, digestOf(v1), true))
+		require.Equal(t, http.StatusConflict, rec.Code, "an update confirmed with the wrong digest")
+		conformsToSpec(t, router, http.MethodPost, "/api/skills", rec)
+		rec = do(srv, http.MethodPost, "/api/skills", admin, payload(v2, digestOf(v2), true))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		conformsToSpec(t, router, http.MethodPost, "/api/skills", rec)
+
+		rec = do(srv, http.MethodGet, "/api/skills", viewer, "")
+		require.Equal(t, http.StatusOK, rec.Code)
+		conformsToSpec(t, router, http.MethodGet, "/api/skills", rec)
+		rec = do(srv, http.MethodGet, "/api/skills/contract-skill", viewer, "")
+		require.Equal(t, http.StatusOK, rec.Code)
+		conformsToSpec(t, router, http.MethodGet, "/api/skills/contract-skill", rec)
+		rec = do(srv, http.MethodGet, "/api/skills/find-fix-location", viewer, "")
+		require.Equal(t, http.StatusOK, rec.Code, "a built-in skill")
+		conformsToSpec(t, router, http.MethodGet, "/api/skills/find-fix-location", rec)
+
+		rec = do(srv, http.MethodPatch, "/api/skills/contract-skill", admin, `{"enabled":false,"required":true}`)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		conformsToSpec(t, router, http.MethodPatch, "/api/skills/contract-skill", rec)
+		rec = do(srv, http.MethodPatch, "/api/skills/find-fix-location", admin, `{"enabled":false}`)
+		require.Equal(t, http.StatusConflict, rec.Code)
+
+		rec = do(srv, http.MethodDelete, "/api/skills/contract-skill", admin, "")
+		require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+		conformsToSpec(t, router, http.MethodDelete, "/api/skills/contract-skill", rec)
+		require.Equal(t, http.StatusNotFound, do(srv, http.MethodGet, "/api/skills/contract-skill", viewer, "").Code)
 	})
 
 	// The note created above, so confirm and delete validate their populated

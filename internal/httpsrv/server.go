@@ -42,6 +42,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/internal/app/runtimeevent"
 	"github.com/vulngraph/vulngraph/internal/app/savedquery"
+	"github.com/vulngraph/vulngraph/internal/app/skill"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 	"github.com/vulngraph/vulngraph/internal/app/webhook"
 	"github.com/vulngraph/vulngraph/internal/obs"
@@ -62,6 +63,7 @@ type Handlers struct {
 	Belief        *belief.Handler
 	Suppress      *suppress.Handler
 	Note          *note.Handler
+	Skill         *skill.Handler
 	AgentWork     *agentwork.Handler // nil skips registration
 	Respond       *respond.Handler
 	Refine        *respond.RefineHandler
@@ -306,6 +308,12 @@ func newMux(h Handlers) *http.ServeMux {
 	mux.HandleFunc("POST /api/notes", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Note.Add)))
 	mux.HandleFunc("POST /api/notes/{id}/confirm", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Note.Confirm))))
 	mux.HandleFunc("DELETE /api/notes/{id}", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Note.Delete))))
+	mux.HandleFunc("GET /api/skills", authH.RequireAuth(h.Skill.List))
+	mux.HandleFunc("GET /api/skills/{name}", authH.RequireAuth(h.Skill.Get))
+	mux.HandleFunc("POST /api/skills/preview", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Skill.Preview))))
+	mux.HandleFunc("POST /api/skills", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Skill.Install))))
+	mux.HandleFunc("PATCH /api/skills/{name}", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Skill.SetFlags))))
+	mux.HandleFunc("DELETE /api/skills/{name}", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Skill.Delete))))
 	if h.AgentWork != nil {
 		mux.HandleFunc("GET /api/agent/proposals", authH.RequireAuth(h.AgentWork.ListProposals))
 		mux.HandleFunc("GET /api/agent/proposals/{id}", authH.RequireAuth(h.AgentWork.GetProposal))

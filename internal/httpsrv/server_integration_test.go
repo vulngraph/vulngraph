@@ -46,6 +46,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/internal/app/runtimeevent"
 	"github.com/vulngraph/vulngraph/internal/app/savedquery"
+	"github.com/vulngraph/vulngraph/internal/app/skill"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 	"github.com/vulngraph/vulngraph/internal/app/webhook"
 	"github.com/vulngraph/vulngraph/internal/checks"
@@ -88,6 +89,8 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 	noteSvc := note.NewService(note.NewPGRepo(pool)).WithAudit(note.NewCHAuditRepo(ch))
 	complianceCatalog, err := compliance.LoadCatalog("")
 	require.NoError(t, err)
+	builtinSkills, err := skill.Builtins()
+	require.NoError(t, err)
 
 	suffix := time.Now().Format("150405.000000")
 	emails := map[string]auth.Role{
@@ -128,6 +131,7 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 		FindingCtx:    findingctx.NewHandler(findingctx.NewService(findingSvc, respond.NewReadService(assetSvc, findingSvc, assetSvc), reasoncache.NewService(reasoncache.NewPGRepo(pool)), enrich.NewSignalCHRepo(ch)).WithSuppressions(suppressSvc).WithNotes(noteSvc)),
 		Suppress:      suppress.NewHandler(suppressSvc),
 		Note:          note.NewHandler(noteSvc),
+		Skill:         skill.NewHandler(skill.NewService(skill.NewPGRepo(pool), builtinSkills).WithAudit(audit.NewService(audit.NewCHRepo(ch)))),
 		Respond:       respond.NewHandler(respond.NewCHRepo(ch), findingSvc),
 		Refine:        respond.NewRefineHandler(respond.NewCHRepo(ch), findingSvc, nil),
 		Compliance:    compliance.NewHandler(compliance.NewService(findingSvc, compliance.NewCHInventory(ch), checks.Default(), connSvc).WithRequirements(complianceCatalog, findingSvc)),

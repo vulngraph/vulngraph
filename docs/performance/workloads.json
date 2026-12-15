@@ -39,6 +39,7 @@
         "browser:OAuthConsent",
         "browser:RemediationPolicy",
         "browser:Settings",
+        "browser:Skills",
         "browser:Suppressions",
         "browser:Users"
       ],
@@ -4734,16 +4735,24 @@
       "entries": [
         "http:DELETE /api/findings/{id}/suppress",
         "http:DELETE /api/notes/{id}",
+        "http:DELETE /api/skills/{name}",
         "http:GET /api/findings",
         "http:GET /api/findings/clusters",
         "http:GET /api/findings/cost-at-risk",
         "http:GET /api/findings/summary",
         "http:GET /api/findings/{id}",
         "http:GET /api/notes",
+<<<<<<< HEAD
         "http:GET /api/notes/context-repos",
         "http:GET /api/notes/export",
         "http:GET /api/notes/gaps",
         "http:GET /api/notes/suggestions",
+||||||| parent of c7d81c0 (skills: docs, threat model, audit trail, workload inventory, changelog)
+=======
+        "http:GET /api/skills",
+        "http:GET /api/skills/{name}",
+        "http:PATCH /api/skills/{name}",
+>>>>>>> c7d81c0 (skills: docs, threat model, audit trail, workload inventory, changelog)
         "http:POST /api/findings/{id}/resolve",
         "http:POST /api/findings/{id}/suppress",
         "http:POST /api/findings/{id}/suppress/review",
@@ -4751,6 +4760,8 @@
         "http:POST /api/notes/import",
         "http:PUT /api/notes/context-repos",
         "http:POST /api/notes/{id}/confirm",
+        "http:POST /api/skills",
+        "http:POST /api/skills/preview",
         "openapi:/api/findings",
         "openapi:/api/findings/clusters",
         "openapi:/api/findings/cost-at-risk",
@@ -4766,7 +4777,10 @@
         "openapi:/api/notes/import",
         "openapi:/api/notes/suggestions",
         "openapi:/api/notes/{id}",
-        "openapi:/api/notes/{id}/confirm"
+        "openapi:/api/notes/{id}/confirm",
+        "openapi:/api/skills",
+        "openapi:/api/skills/preview",
+        "openapi:/api/skills/{name}"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -5429,10 +5443,12 @@
         "mcp:get_drift_analysis",
         "mcp:get_estate_overview",
         "mcp:get_finding_context",
+        "mcp:get_skill",
         "mcp:investigate_resource",
         "mcp:list_connectors",
         "mcp:list_drift_analyses",
         "mcp:list_findings",
+        "mcp:list_skills",
         "mcp:mark_runtime_event_expected",
         "mcp:propose_knowledge",
         "mcp:search_assets",
@@ -6145,6 +6161,7 @@
         "module:internal/app/mcp/tools_resource_refresh.go",
         "module:internal/app/mcp/tools_runtime_expected.go",
         "module:internal/app/mcp/tools_schema.go",
+        "module:internal/app/mcp/tools_skill.go",
         "module:internal/app/mcp/tools_suppress.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -6198,7 +6215,14 @@
         "module:internal/app/note/knowledge_search.go",
         "module:internal/app/note/repo.go",
         "module:internal/app/note/service.go",
-        "module:internal/app/note/view.go"
+        "module:internal/app/note/view.go",
+        "module:internal/app/skill/builtin.go",
+        "module:internal/app/skill/domain.go",
+        "module:internal/app/skill/handler.go",
+        "module:internal/app/skill/match.go",
+        "module:internal/app/skill/parse.go",
+        "module:internal/app/skill/repo.go",
+        "module:internal/app/skill/service.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -6384,6 +6408,7 @@
         "module:internal/db/sqlcgen/reasoncache.sql.go",
         "module:internal/db/sqlcgen/runtime_alert_delivery.sql.go",
         "module:internal/db/sqlcgen/runtime_event_expectation.sql.go",
+        "module:internal/db/sqlcgen/skill.sql.go",
         "module:internal/db/sqlcgen/suppress.sql.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -6443,8 +6468,13 @@
         "migration:migrations/postgres/00030_disk_scan_contents.sql",
         "migration:migrations/postgres/00031_disk_scan_images.sql",
         "migration:migrations/postgres/00032_note_claims.sql",
+<<<<<<< HEAD
         "migration:migrations/postgres/00033_note_claim_evidence.sql",
         "migration:migrations/postgres/00034_note_repo_sync.sql",
+||||||| parent of c7d81c0 (skills: docs, threat model, audit trail, workload inventory, changelog)
+=======
+        "migration:migrations/postgres/00035_skills.sql",
+>>>>>>> c7d81c0 (skills: docs, threat model, audit trail, workload inventory, changelog)
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

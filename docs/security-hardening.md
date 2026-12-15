@@ -438,11 +438,18 @@ key and the route:
 - `POST /api/notes/{id}/confirm`, `DELETE /api/notes/{id}` and `GET /api/notes/gaps`: a key cannot
   vouch for a note or remove one a person wrote, or read which credentials looked where. A note a key adds is stored
   as proposed ([Notes](notes.md)).
+<<<<<<< HEAD
 - `GET /api/notes/context-repos` and `PUT /api/notes/context-repos`: a key cannot stop the sync reading a repo's
   context file (which retires its claims), or turn it back on.
 - `GET /api/notes/export` and `POST /api/notes/import`: a key cannot read every declared claim as one
   document, or queue a batch of claims for review. An import only proposes; each claim is accepted
   one by one by another admin ([Notes](notes.md#export-and-import)).
+||||||| parent of c7d81c0 (skills: docs, threat model, audit trail, workload inventory, changelog)
+=======
+- `POST /api/skills/preview`, `POST /api/skills`, `PATCH /api/skills/{name}` and
+  `DELETE /api/skills/{name}`: a key cannot install, update, enable or delete an investigation
+  skill that agents then follow ([Agent skills](skills.md)).
+>>>>>>> c7d81c0 (skills: docs, threat model, audit trail, workload inventory, changelog)
 - `POST /api/agent/proposals/{id}/decision` and `POST /api/agent/work-items/{id}/cancel`: a key
   cannot approve, deny or send back an agent's proposal, or withdraw work handed to agents. Nobody
   decides a proposal their own key or agent identity made, and an approval is carried out only
@@ -1013,6 +1020,9 @@ Remediation and review, written by their own domains:
 | `suppress.suppress` / `suppress.unsuppress` / `suppress.review` / `suppress.carry` | a finding is suppressed, unsuppressed, reviewed, or its suppression carried to a superseding finding |
 | `suppress.refused` | an API key asked to suppress or renew a finding only a person may (details: `reason`, `operation`) |
 | `note.add` / `note.confirm` / `note.delete` | a note is added, confirmed or deleted (target: the asset or finding it is on; details: `note_id`, and for an add its `status`, `author_kind` and `expires_at`; a delete also records the note's `author`, `status` and full `body`, so a deleted note's text stays in the audit trail for the audit retention period) |
+| `skill.install` / `skill.update` | a skill is installed, or a new revision of one (target type `skill`, target: the skill name; details: `version`, `digest`, `revision`, `enabled`, `required`, `requires_tools`, and for an update `previous_digest` and `previous_version`) |
+| `skill.enable` / `skill.disable` / `skill.require` / `skill.unrequire` | a skill is switched on or off for agents, or marked required or not (target: the skill name; details: `digest`, `version`, `revision`). A request for the state it is already in writes no row |
+| `skill.delete` | an installed skill is deleted (target: the skill name; details: `digest`, `version`, `revision`, `enabled`, `required`; every revision stays in storage) |
 | `runtime_events.expected_set` / `runtime_events.expected_confirm` / `runtime_events.expected_clear` | a rule's expected mark is set, confirmed or cleared (target: the asset; details: `source`, `rule`; a set also records `status`, `author_kind`, `reason`, `expires_at` and the new `revision`, and, when it replaced a mark, that mark's `replaced_status`, `replaced_author_kind` and `replaced_set_by`; a confirm the `set_by`, `author_kind`, `reason`, `expires_at` and the `confirmed_revision`; and a clear, taken from the row actually deleted, its `status`, `author_kind`, `set_by`, `reason` and `revision`) |
 | `runtime_events.refused` | the runtime-events service refused a delivery (target: the cluster named in the path, or `unknown` for an invalid name; details: `reason`, one of `forbidden`, `rate_limited`, `cluster_not_found`, `invalid`, `too_large` or `error`, the `events` in the request, and `runtime_events_key_id` when a key was presented). At most three rows, then one a minute, are written per caller and reason; a refusal over that budget is a warning log line with its reason and caller, not a row. Accepted deliveries are not audited; each is one log line with its counts. Refusals before the service are not recorded by it: a key of another restricted scope is refused by `RequireAuth` with a `SECURITY: restricted-scope API key refused outside its routes` warning log and no audit row (`auth.api_key_refused` belongs to the session-only routes), a role below viewer is a plain 403 from `RequireRole` with no row, and a body whose declared length is over 1 MiB is a 413 from the body-limit middleware with no row |
 | `runtime_events.promoted` | with `RUNTIME_EVENT_FINDINGS=critical`, a critical runtime sensor event raised an alert-only finding (target: the finding; details: `runtime_events_key_id`, `asset_id`, `sensor`). At most 30 rows at once, then one a minute, per key: the promotion budget ([ADR 103](adr/103-runtime-events-as-alerts.md)) |

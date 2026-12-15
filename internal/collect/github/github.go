@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -196,6 +197,9 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 
 	// Branch protection: check whether each repo's default branch is protected.
 	branchProtection := c.collectBranchProtection(ctx, baseURL, instToken, repos)
+	// Review requirement: whether that branch needs an approving review by people
+	// (ADR 107). Unknown, never false, for a repo whose rule was not read.
+	reviews := c.collectReviewRequirements(ctx, baseURL, instToken, repos, branchProtection)
 
 	// CODEOWNERS: stamped on each repo asset so owner resolution can route a
 	// resource declared in this repo to the team owning the declaring file.
@@ -268,6 +272,9 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		// "disabled" there would turn a missing App permission into a flood of false findings.
 		if bp, ok := branchProtection[r.FullName]; ok {
 			meta["branch_protection"] = bp
+		}
+		if rr, ok := reviews[r.FullName]; ok {
+			maps.Copy(meta, rr.Metadata())
 		}
 		if co, ok := codeowners[r.FullName]; ok {
 			meta[asset.MetaCodeowners] = co

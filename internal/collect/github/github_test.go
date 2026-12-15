@@ -354,5 +354,10 @@ func TestCollect_UnknownBranchProtection_OmitsKey(t *testing.T) {
 	for _, a := range res.Assets {
 		require.NotContains(t, a.Metadata, "branch_protection",
 			"the fake server has no graphql route — nothing was observed, so no key")
+		if a.Type == "github_repo" {
+			require.Equal(t, "unknown", a.Metadata["review_required"],
+				"an unread review rule is written as unknown, never false and never left to read as absent")
+			require.NotContains(t, a.Metadata, "review_count")
+		}
 	}
 }

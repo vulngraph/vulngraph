@@ -51,8 +51,9 @@ state of the latest recheck.
 | `escalation` | `{channel}` | anything |
 | `ground_rule` | `{text}`, at most 500 characters | anything |
 
-Subjects are an asset, an account (the account id) or the whole estate (subject id `estate`); a
-claim never attaches to a finding. Every string is at most 256 characters (a ground rule's text,
+Subjects are an asset, an account (the account id), a repo (`owner/name`, stored lower case; only
+`reviewers`, `runbook`, `tracker`, `escalation` and `ground_rule` attach to one) or the whole estate (subject
+id `estate`); a claim never attaches to a finding. Every string is at most 256 characters (a ground rule's text,
 500) and holds no control characters and no invisible formatting characters (zero-width spaces, bidi
 overrides); a ground rule's text may hold newlines. A claim expires like a note (up to 365 days).
 Claims are counted apart from notes: at most 50 unexpired claims on one subject and 2000 in all.
@@ -61,7 +62,8 @@ Claims are counted apart from notes: at most 50 unexpired claims on one subject 
 sees a claim only if its `audience` lists one of the credential's accounts, or `*`, **and** the
 claim's subject is in the credential's accounts (for an asset, the asset's account). An empty
 audience means only unlimited callers see it. A repo name never reaches a limited agent unless an
-admin chose that audience.
+admin chose that audience. A repo or estate claim is in every credential's scope, so its audience alone
+decides: a limited credential sees it only when the audience is `*` or one of its accounts.
 
 **`verify_by`.** When a person should look at the claim again. It defaults to 90 days (never past
 the expiry) and must be at or before `expires_at`. Past it, the claim is `verify_first`.
@@ -72,8 +74,8 @@ the expiry) and must be at or before `expires_at`. Past it, the claim is `verify
 |---|---|---|
 | `answer` | State it, with the citation | none of the cases below |
 | `verify_first` | Say it must be verified before relying on it | `verify_by` has passed; or the latest check is `contradicted`; or an asset or account claim of a checked relation has never been checked, was last checked more than 3 hours ago, or has a check stamped more than 5 minutes in the future; or an account claim's check is `unknown` |
-| `lead` | An unconfirmed hint, never a fact | the claim is `proposed` (an agent's proposal is always a `lead` unless it is `withheld`, whatever the graph says) |
-| `withheld` | Not served to assistants | the claim expired, or an asset claim's check says `missing` or `unknown` |
+| `lead` | An unconfirmed hint, never a fact | the claim is `proposed` (an agent's proposal is always a `lead` unless it is `withheld`, whatever the graph says; an account claim read from a repo's file is a `lead` until a person accepts it or the account rollup agrees, see [Repo files](#repo-files-vulngraphcontextyaml)) |
+| `withheld` | Not served to assistants | the claim expired, or an asset claim's check says `missing` or `unknown`, or the repo file a claim was read from could not be read |
 
 Anything that cannot be confirmed is never `answer`.
 
@@ -192,8 +194,11 @@ formatting characters) and **evidence**.
   an accepted claim counts against the claim caps (409 on a full subject or estate). The hash does not cover the
   evidence or the remark: a proposal row is never edited (only its citations and, after acceptance, its outcome
   stamp), so the id and hash already name exactly what the reviewer saw. Only an admin session sees `proposed_by`,
-  `evidence` and `cited_by_count`; viewers and keys get the claim without them. **Reject** deletes it and is audited. An accepted claim has an empty audience, so only unlimited callers
-  see it until it is declared again with a wider one. The review is never routed to agents: it does not use the
+  `evidence` and `cited_by_count`; viewers and keys get the claim without them. **Reject** deletes it and is audited. An accepted claim keeps the audience it was proposed with (an
+  agent's proposal has none, so only unlimited callers see it) unless the reviewer chooses one: `audience` in the
+  accept body (`["111", "222"]`, `["*"]`, or `[]` for unlimited callers only), which the review page offers on an
+  account or estate claim, and which replaces the audience in the claim's hash and in the audit row (the atomic accept
+  still matches the hash that was reviewed). The review is never routed to agents: it does not use the
   agent proposal queue, and an API key can neither list, accept nor reject a proposal. `GET /api/notes?claims=proposed`
   lists them (admin session, not for a credential limited to some accounts).
 - After acceptance the claim is an ordinary attested claim: it is `answer` while the hourly recheck agrees and
@@ -218,6 +223,103 @@ the credentials and, when the account's own IaC supports one, the `deploys_from`
 its account (`suggestions_known: false` when those could not be read). The Knowledge page shows them with a
 "Declare" button that opens the form filled in.
 
+## Repo files: `.vulngraph/context.yaml`
+
+A repo can say how work in it is done and which accounts it deploys, in `.vulngraph/context.yaml` on its
+**default branch**. The GitHub collector reads it the way it reads CODEOWNERS (HEAD of each non-archived repo, 50 repos
+to a GraphQL query, one blob each), never from a pull request or any other branch, and stamps the repo asset with what it
+found. The hourly worker job `note_context_sync` (on the `claims` lane, ahead of the recheck) turns that into claims whose
+`author_kind` is `sync`, `origin` is `sync:github`, and `anchor` is the file's blob SHA. Reading the file needs nothing
+beyond the repository contents permission the collector already uses for CODEOWNERS.
+
+```yaml
+version: 1
+audience: []            # optional: ["*"] or account ids; empty shows the claims to unlimited callers only
+reviewers: [team-a]
+runbook: https://wiki.example.com/net
+tracker: {system: linear, key: NET}
+escalation: "#net-oncall"
+rules:
+  - "Never fix in the console; open a PR against this repo"
+deploys:                # leads unless attested or observed
+  - account: "111122223333"
+    path: envs/prod
+```
+
+`version` must be `1`. Unknown keys are ignored and counted. Each entry is checked by the same validators as a claim
+declared by hand (control and invisible characters, https URLs without credentials, the tracker systems, at most 10
+reviewer teams, 500-character rules, an account id, a relative path with no `..`); one that does not validate is skipped
+and counted, and the rest of the file is kept. Quote an account id, so YAML does not read it as a number.
+
+| Key | Becomes | Served as |
+|---|---|---|
+| `reviewers`, `runbook`, `tracker`, `escalation` | the claim of that relation on the repo (`repo` subject) | `answer` while the blob SHA is unchanged and the file is read |
+| `rules` | one `ground_rule` per entry, scoped to the repo (subject kind `repo`, id `owner/name`) | `answer`, as above |
+| `deploys` | a `deploys_from` claim on the account, with `repo` set to this repo and the entry's `path` | `lead` |
+
+**What a file may say.** Only about its own repo. A file cannot name another repo, declare an estate rule, or say that
+another repo deploys an account; those entries have no place in the schema, and the sync stores nothing else even if the
+stored metadata held it (`TestSyncedClaim_RefusesWhatAFileMayNotDeclare`). Anything about an account is a `lead`: a
+low-trust repo must never declare itself the owner of production. A `deploys` lead becomes an `answer` only when a person
+accepts it in the review queue (Settings → Agent knowledge → Proposed by agents; the reviewer chooses its audience), or when
+the graph agrees: the hourly recheck compares it with the account's IaC rollup, and a repo that leads the account with at least
+50% of its attributed resources reads `fresh` ([account claims](#declared-knowledge-claims)). A rollup that disagrees or cannot
+say leaves it a lead, and an agent's proposal is never lifted that way.
+
+**When the file changes.** The claims are derived again from the new blob. A value the file still declares keeps its row,
+its identity and any acceptance, and is re-anchored to the new SHA; a value that changed is retired and added as a new
+claim (so a changed `deploys` entry loses its acceptance); a value the file dropped is retired. A claim nobody has accepted
+follows the file's `audience`; an accepted one keeps the audience its reviewer chose. When the file is deleted (the repo was
+read and has none), or the repo leaves the inventory, every claim it declared is retired. A person who rejects a `deploys` lead
+deletes it, and it comes back at the next read while the file still says so: remove the entry from the file.
+
+**An unreadable file is not a deleted one.** When the sweep cannot read the file (an API error, a rejected batch, a
+repo it did not ask about, a row not seen for 48 hours, stored claims that do not decode) the state is `unread`: nothing
+is retired, the claims are marked unread and their check is `unknown`, so they are `withheld` until the file is read
+again. Only a read that finds no file retires claims (`TestApplyRepoContext_UnreadableIsNotDeleted`,
+`TestNoteContextSync_UnreadIsNeverRetired`). A claim lasts 30 days from the last read, so a repo that is never read
+again lapses by itself; archived repos are not read.
+
+**Bounds.** At most 64 KiB per file (a larger one is dropped whole, not cut, and counted), at most 50 claims per file (the
+rest are skipped and counted), a single YAML document with no anchors or aliases, at most 4,000 values nested at most 6
+deep. The repo asset carries `context_file` (`present`, `absent` or `unread`), `context_sha`, `context_skipped` (entries
+skipped, a file dropped whole counting as one, with `context_reason`) and `context_ignored` (unknown keys), beside its
+CODEOWNERS state. Claims read from files do not count against the 50-per-subject and 2,000-claim caps or the proposal
+caps, which are for people and agents.
+
+**Who sees them.** The claims on a repo are visible to unlimited callers, and to a credential limited to some accounts
+only when the file sets `audience` to `*` or one of its accounts (an account `deploys` lead also needs the account in its scope).
+They appear in the `knowledge` block of an asset whose `fix_location` names the repo as a candidate (`get_asset_context`
+and `investigate_resource`; a credential limited to some accounts gets no `fix_location` and so none of its repos'
+claims in an asset's block, and `repo_claims_unknown: true` says the repos that declare the asset could not be read), in
+`search_knowledge` (`subject_kind: repo`), and in `GET /api/notes?claims=all`. The Knowledge page shows where each came
+from. Repo claims are context like every claim and never feed ownership routing or a score.
+
+## Export and import
+
+Settings → Agent knowledge has Export and Import buttons (admin, signed-in session only; not for a credential limited to
+some accounts). `GET /api/notes/export` returns every claim a person declared or accepted, as YAML grouped by subject;
+plain notes, agents' proposals and claims read from repo files (their source is the file) are not in it.
+`POST /api/notes/import` takes that YAML (at most 2 MiB, one document, no anchors or aliases, 500 claims read) and
+creates **each entry as a proposal** in the review queue, authored by the importer as a person. Each entry is checked as a
+claim declared by hand and skipped, with its reason in the response, when it does not validate, when the same claim is
+already declared or already waiting, or when the review queue is full (10 per subject, 2,000 in all; imports share a
+200-proposal allowance per person). An import declares nothing, never bulk-attests, and its proposals are served to no
+assistant until accepted. Another admin accepts them one by one with each claim's `content_hash`; the importer cannot accept
+their own import (the rule that stops the owner of an agent's key accepting its proposals, keyed on the user id). An
+imported claim expires and needs its `verify_by` after 90 days.
+
+```yaml
+version: 1
+subjects:
+  - kind: account
+    id: "111122223333"
+    claims:
+      - relation: deploys_from
+        value: {repo: acme/net, path: envs/prod}
+        audience: ["111122223333"]
+```
+
 ## Notes never change a decision
 
 A note is context for people and assistants. It does not change a risk score or a decision, and
@@ -239,7 +341,8 @@ the notes domain.
 - `get_asset_context` and `investigate_resource` over MCP return a `knowledge` block of the claims on
   the asset, its account and the estate that the caller may see; see
   [Agent access](agent-access.md#declared-knowledge).
-- REST: `GET /api/notes?subject_kind=asset|finding&subject_id=…`, `POST /api/notes`,
+- REST: `GET /api/notes/export` and `POST /api/notes/import` (see [Export and import](#export-and-import)),
+  `GET /api/notes?subject_kind=asset|finding&subject_id=…`, `POST /api/notes`,
   `POST /api/notes/{id}/confirm` and `DELETE /api/notes/{id}`. A claim is `POST /api/notes` with
   `relation`, `value`, `audience` and `verify_by`; `GET /api/notes?relation=…` (optionally with
   `subject_kind=account|estate`) lists claims with their `use` and latest `check`;

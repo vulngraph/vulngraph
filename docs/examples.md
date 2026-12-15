@@ -1,6 +1,6 @@
 # Examples
 
-Every image on this page is Vulngraph running against the bundled demo account, Acme. Its data
+Every image on this page, except the two agent recordings, which say otherwise, is Vulngraph running against the bundled demo account, Acme. Its data
 is fictional. Load it yourself with the **demo** connector ([`demo.md`](demo.md)). Where a step uses an
 LLM, the page says so, and the domain-monitor verdicts are fixed sample text.
 
@@ -50,6 +50,70 @@ LLM, the page says so, and the domain-monitor verdicts are fixed sample text.
 
 4. **Fix it in that repository,** upgrade to a release that names the fix, then re-sync. The finding
    resolves when the package is gone from the next sync.
+
+## Where would we fix this? Your team's knowledge
+
+The graph shows which repository declares a resource. It cannot know the runbook, the team that
+answers for it, or a rule such as "never fix in the console". A person declares those once, and an
+agent gets them with the evidence. The two recordings in this section and the next ran against a
+LocalStack AWS account, not Acme, with a ground rule declared for the recording.
+
+1. **Declare it.** An admin opens **Settings → Agent knowledge** and declares a `runbook` for the S3
+   buckets and a `ground_rule`: "fix click-ops resources through a Vulngraph proposal that a second
+   admin approves, then import them into Terraform". A repo can say the same in
+   `.vulngraph/context.yaml` on its default branch, for example `rules:` and `runbook:`, and an
+   admin accepts what the file says about an account ([repo files](notes.md#repo-files-vulngraphcontextyaml)).
+
+2. **Ask in plain language.** The agent calls `get_asset_context` on the bucket and reads
+   `fix_location` (which repo, path and team the graph points at) and `knowledge` (what people
+   declared). It answers with what applies and says where each part comes from. Each claim carries a
+   `use` label: `answer` is stated with its citation, `verify_first` is stated as unchecked, and a
+   `lead` is never stated as fact. In the recording no repo declares the bucket, so the answer is the
+   ground rule and the S3 runbook, not a repository.
+
+   ![Claude Code, connected to Vulngraph over MCP, is asked in plain language where to fix the public acme-public-reports bucket, in an AWS account emulated by LocalStack. It looks the bucket up in Vulngraph and answers in four lines: no repo declares the bucket, the estate rule (fix by PR) does not apply, so a ground rule declared for this demo does (fix click-ops resources through a Vulngraph proposal that a second admin approves, then import them into Terraform), and it names the S3 runbook. The asset page in Vulngraph then shows the critical finding, S3 bucket is publicly readable. Sped up; the model's thinking time is cut](images/mcp-where-to-fix-dark.gif)
+
+3. **When the evidence changes.** An hourly check compares each repo, path and team claim with the
+   graph. If the graph now names another repo or team, the claim is `contradicted` and the agent is
+   told `verify_first`. A claim that nobody has looked at again by its `verify_by` date reads the
+   same way. If the asset is gone, or the claim's audience or the agent's accounts no longer include
+   it, the claim is not served at all; the agent's next read does not show it.
+
+4. **When the agent learns something.** An agent that works out the deploy repo can
+   `propose_knowledge` with the assets or findings that show it. The proposal is a `lead` that only
+   that agent reads. A person accepts or rejects it in **Settings → Agent knowledge**, and the admin
+   who owns the agent's key cannot accept it.
+
+Teams can also install investigation skills, which agents load with `list_skills` and `get_skill`.
+A skill says how to investigate; it never grants a permission. See [Notes](notes.md),
+[Agent skills](skills.md) and [Agent access](agent-access.md#finding-where-to-fix-an-asset).
+
+## Quick scan from the CLI
+
+To see findings without running the stack, install the CLI and scan the bundled Acme account. It
+needs no database and no credentials, and it stores nothing
+([quick scan](quick-scan.md)).
+
+```sh
+curl -fsSL https://github.com/vulngraph/vulngraph/releases/latest/download/install.sh | sh
+vulngraph scan demo --severity high
+```
+
+```text
+SEVERITY  CHECK                                     RESOURCE                              REGION     TITLE
+critical  aws-iam-user-no-mfa                       arn:aws:iam::demo-acme:user/dana.ops  global     IAM user with console access has MFA disabled
+high      aws-ec2-imdsv2-not-required               i-0acme00000000web1                   us-east-1  EC2 instance allows IMDSv1 (SSRF token theft risk)
+high      aws-security-group-world-open-admin-port  sg-0a1b2c3d4e5f60001                  us-east-1  Security group exposes an admin port to the internet
+
+3 finding(s) across 36 asset(s) (1 critical, 2 high)
+18 lower-severity finding(s) hidden by --severity
+```
+
+On a terminal the table is fitted to the width: REGION is dropped first, then RESOURCE and TITLE are
+cut with `…`. `--wide` prints it in full, and piped output and `--format json` always carry full values.
+The installer needs a published release.
+
+![graph scan demo runs from the Vulngraph image with networking disabled, against Acme, the fictional AWS account bundled as fixture data. The --severity high scan lists the three most serious findings in about half a second: an IAM user without MFA, an instance allowing IMDSv1, and a security group open to the internet on an admin port. A --format json | jq count then shows 36 assets, 21 findings and a complete, non-partial scan](images/quick-scan-dark.gif)
 
 ## More queries
 
@@ -261,9 +325,12 @@ this with a connector set up for remediation; the demo connector cannot run chan
    `pending`.
 3. It asks for a second opinion: `request_second_opinion`. Another connected agent sees the request in
    `get_agent_queue`, claims it and answers with `submit_review` (agree, disagree or needs changes).
-4. A person decides on the Decisions page, where the proposal shows the plan, the agent's reasoning and
-   the review. The person who connected the agent cannot approve it; another admin can approve, deny or
-   request changes with instructions.
+4. A person decides on the Decisions page. The card leads with a plain sentence (in the recording,
+   "Block all public access on bucket acme-public-reports"), then the executor's exact plan, which is
+   what the person approves, and one line naming the connector, account and agent. The finding shows as
+   a chip, the agent's reasoning and the review sit below, and the ids are under **Details**. The person
+   who connected the agent cannot approve it; another admin can approve, deny or request changes with
+   instructions.
 5. The decision reaches the agent in `get_agent_queue`. On "changes requested" it calls `revise_proposal`.
    On approval it calls `execute_proposal`: Vulngraph checks the approval again, then runs the change once
    with an AWS session that can only revoke ingress rules on that group, for 15 minutes, and the proposal
@@ -271,6 +338,12 @@ this with a connector set up for remediation; the demo connector cannot run chan
 
 Each step is in the audit trail as an `agent.*` event
 ([proposals and the agent queue](agent-access.md#proposals-and-the-agent-queue)).
+
+The recording shows the same flow on a public bucket in a LocalStack AWS account. Vulngraph does not
+open pull requests; if the fix is a code change, the agent makes it with its own access.
+LocalStack does not enforce IAM policies, so the recording shows the call path, not the scoping.
+
+![Claude Code proposes a fix through Vulngraph, and nothing changes yet. On the Decisions page the proposal reads Block all public access on bucket acme-public-reports, with its exact plan, the connector and the proposing agent, and Sam, a second admin, clicks Approve. The agent runs the approved proposal, which assumes a dedicated execution role with a per-action session policy in an AWS account emulated by LocalStack (LocalStack does not enforce IAM policies, so this shows the call path, not the scoping). The AWS CLI shows all four Block Public Access settings on, and after a sync from the Connectors page the critical finding is gone from the asset page. The ground rule that sends click-ops fixes through a second admin was declared for this demo. Sped up; the model's thinking time is cut](images/mcp-approve-and-fix-dark.gif)
 
 ## Decisions
 

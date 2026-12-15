@@ -72,4 +72,8 @@ The vulnerability findings come from OSV and the CISA KEV feed, so the worker ne
 runs those jobs about 16 minutes after it starts. The numbers (how many advisories, which are
 known-exploited) change as the feeds change.
 
+To try the team-knowledge flow, an admin declares a `ground_rule` under Settings → Agent knowledge,
+for example "never fix in the console", and an MCP client asks where to fix a finding on an Acme
+asset. The answer cites the rule with its `use` label ([examples](examples.md#where-would-we-fix-this-your-teams-knowledge)).
+
 Delete the connector to remove the Acme assets again.

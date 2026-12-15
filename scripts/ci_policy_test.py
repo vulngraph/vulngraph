@@ -62,6 +62,12 @@ def release_verification_errors(release):
     for job, body in jobs.items():
         if job != "verified" and not re.search(r"^    needs: ", body, re.M):
             errors.append(f"{job} starts before verification")
+    # Releases are immutable once published: publish only after every asset is attached.
+    if "gh release create" in release and "--draft " not in jobs.get("publish", ""):
+        errors.append("the release must be created as a draft")
+    attach = jobs.get("release-binaries", "")
+    if attach.find("--draft=false") < attach.rfind("gh release upload"):
+        errors.append("the release must be published after its assets are attached")
     return errors
 
 
@@ -138,6 +144,8 @@ class CIPolicyTest(unittest.TestCase):
             "release must require its commit to be on main": lambda r: r.replace(ON_MAIN_QUERY, "compare/x"),
             "verification must read only contents and actions": lambda r: r.replace("      actions: read\n", "      actions: write\n"),
             "prepare must wait for verification": lambda r: r.replace("    needs: verified\n", ""),
+            "the release must be created as a draft": lambda r: r.replace(" --draft --verify-tag", " --verify-tag"),
+            "the release must be published after its assets are attached": lambda r: r.replace(" --draft=false --latest", " --latest"),
         }
         for want, mutate in cases.items():
             changed = mutate(self.release)

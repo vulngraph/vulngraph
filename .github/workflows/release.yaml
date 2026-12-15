@@ -334,12 +334,15 @@ jobs:
       # notes (from merged PRs since the last tag) — the image push alone is
       # invisible from the repo's front page, and that page is what a
       # first-time visitor checks to see whether the project is alive.
-      - name: Create GitHub Release
+      # The repository has immutable releases, so a published release takes no
+      # further assets: it is created as a draft here and published by the
+      # release-binaries job once the CLI binaries are attached.
+      - name: Create draft GitHub Release
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         working-directory: ${{ runner.temp }}/release-image
-        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes graph-linux-amd64.spdx.json graph-linux-arm64.spdx.json SHA256SUMS
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes graph-linux-amd64.spdx.json graph-linux-arm64.spdx.json SHA256SUMS
 
   binaries:
     needs: prepare
@@ -436,3 +439,4 @@ jobs:
           if [[ -f checksums.txt.bundle ]]; then
             gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber checksums.txt.bundle
           fi
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest

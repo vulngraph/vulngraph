@@ -3845,6 +3845,22 @@ export interface components {
             execution_detail: string;
             execution_error: string;
             reviews: components["schemas"]["AgentReview"][];
+            /** @description The proposing credential's name (API key, agent identity or OAuth client), else its owner. Resolved at read time, never stored. */
+            agent_name?: string;
+            /** @description The connector's name. Absent when it could not be read. */
+            connector_name?: string;
+            /** @description The account id the change runs in. Absent when unknown. */
+            account_id?: string;
+            /** @description The account the change runs in, by its organisation name when one is known, else its id. Absent when unknown. */
+            account_label?: string;
+            /** @description Absent when the finding is not set or could not be read. */
+            finding_title?: string;
+            /** @description Absent with finding_title. */
+            finding_severity?: string;
+            /** @description What the change targets, from the params the executor acts on. Absent when the action names none. */
+            resource_name?: string;
+            /** @description False when a name this proposal needs could not be resolved; show the ids instead of the missing names. */
+            display_known?: boolean;
         };
         AgentWorkItem: {
             id: string;

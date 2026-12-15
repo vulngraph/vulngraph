@@ -53,6 +53,16 @@ type proposalResponse struct {
 	ExecutionDetail   string            `json:"execution_detail"`
 	ExecutionError    string            `json:"execution_error"`
 	Reviews           []reviewResponse  `json:"reviews"`
+	// The display fields are resolved at read time. A name that could not be
+	// resolved is left out, never sent empty, and display_known is false.
+	AgentName       string `json:"agent_name,omitempty"`
+	ConnectorName   string `json:"connector_name,omitempty"`
+	AccountID       string `json:"account_id,omitempty"`
+	AccountLabel    string `json:"account_label,omitempty"`
+	FindingTitle    string `json:"finding_title,omitempty"`
+	FindingSeverity string `json:"finding_severity,omitempty"`
+	ResourceName    string `json:"resource_name,omitempty"`
+	DisplayKnown    bool   `json:"display_known"`
 }
 
 type workItemResponse struct {
@@ -80,7 +90,7 @@ func optTime(t time.Time) *time.Time {
 	return &t
 }
 
-func toProposalResponse(p Proposal, now time.Time) proposalResponse {
+func toProposalResponse(p Proposal, d Display, now time.Time) proposalResponse {
 	reviews := make([]reviewResponse, len(p.Reviews))
 	for i, r := range p.Reviews {
 		reviews[i] = reviewResponse{Verdict: r.Verdict, Notes: r.Notes, Reviewer: r.Reviewer, ReviewerKind: r.ReviewerKind, CreatedAt: r.CreatedAt}
@@ -96,6 +106,8 @@ func toProposalResponse(p Proposal, now time.Time) proposalResponse {
 		CreatedAt: p.CreatedAt, DecidedBy: p.DecidedBy, DecidedAt: optTime(p.DecidedAt), DecisionReason: p.DecisionReason,
 		ApprovalExpiresAt: optTime(p.ApprovalExpiresAt), ExecutedAt: optTime(p.ExecutedAt),
 		ExecutionDetail: p.ExecutionDetail, ExecutionError: p.ExecutionError, Reviews: reviews,
+		AgentName: d.AgentName, ConnectorName: d.ConnectorName, AccountID: d.AccountID, AccountLabel: d.AccountLabel, FindingTitle: d.FindingTitle,
+		FindingSeverity: d.FindingSeverity, ResourceName: d.ResourceName, DisplayKnown: d.Known,
 	}
 }
 
@@ -134,9 +146,10 @@ func (h *Handler) ListProposals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
+	display := h.svc.Display(r.Context(), ps)
 	out := make([]proposalResponse, len(ps))
 	for i, p := range ps {
-		out[i] = toProposalResponse(p, now)
+		out[i] = toProposalResponse(p, display[i], now)
 	}
 	writeJSON(r.Context(), w, http.StatusOK, out)
 }
@@ -147,7 +160,11 @@ func (h *Handler) GetProposal(w http.ResponseWriter, r *http.Request) {
 	if h.writeError(w, r, err, "get agent proposal") {
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, toProposalResponse(p, time.Now()))
+	writeJSON(r.Context(), w, http.StatusOK, h.proposalResponse(r.Context(), p))
+}
+
+func (h *Handler) proposalResponse(ctx context.Context, p Proposal) proposalResponse {
+	return toProposalResponse(p, h.svc.Display(ctx, []Proposal{p})[0], time.Now())
 }
 
 type decisionRequest struct {
@@ -167,7 +184,7 @@ func (h *Handler) Decide(w http.ResponseWriter, r *http.Request) {
 	if h.writeError(w, r, err, "decide agent proposal") {
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, toProposalResponse(p, time.Now()))
+	writeJSON(r.Context(), w, http.StatusOK, h.proposalResponse(r.Context(), p))
 }
 
 type reviewRequest struct {

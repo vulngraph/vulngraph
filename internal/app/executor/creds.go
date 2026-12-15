@@ -195,6 +195,9 @@ func missingExecutionPrincipal(c connector.Connector) string {
 	return ""
 }
 
+// ExecutionAccount is executionAccount for readers outside the executor.
+func ExecutionAccount(c connector.Connector) string { return executionAccount(c) }
+
 // executionAccount is the account a connector's executor changes run in: the
 // AWS account named in the execution role's ARN, the GCP project or the
 // Azure subscription (resolve refuses a change aimed at another). Empty when

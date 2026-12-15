@@ -508,6 +508,15 @@ type KevCatalog struct {
 	FirstSeenAt time.Time
 }
 
+type KnowledgeGap struct {
+	Day         pgtype.Date
+	SubjectKind string
+	SubjectID   string
+	Account     string
+	Lookups     int32
+	Credentials []string
+}
+
 type KubernetesInventoryScope struct {
 	Scope            string
 	ConnectorID      pgtype.UUID
@@ -549,22 +558,28 @@ type LoadSetWrite struct {
 }
 
 type Note struct {
-	ID          string
-	SubjectKind string
-	SubjectID   string
-	Body        string
-	Author      string
-	AuthorKind  string
-	Status      string
-	CreatedAt   time.Time
-	ExpiresAt   time.Time
-	ConfirmedBy string
-	ConfirmedAt pgtype.Timestamptz
-	Relation    string
-	Value       []byte
-	Audience    []string
-	VerifyBy    pgtype.Timestamptz
-	ContentHash string
+	ID                     string
+	SubjectKind            string
+	SubjectID              string
+	Body                   string
+	Author                 string
+	AuthorKind             string
+	Status                 string
+	CreatedAt              time.Time
+	ExpiresAt              time.Time
+	ConfirmedBy            string
+	ConfirmedAt            pgtype.Timestamptz
+	Relation               string
+	Value                  []byte
+	Audience               []string
+	VerifyBy               pgtype.Timestamptz
+	ContentHash            string
+	Evidence               []byte
+	ProposerCredential     string
+	ProposerCredentialName string
+	ProposerUserID         string
+	Citations              []string
+	VerifiedByOutcomeAt    pgtype.Timestamptz
 }
 
 type NoteAnchorCheck struct {

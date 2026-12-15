@@ -21,9 +21,11 @@ const (
 const knowledgeDescription = "knowledge holds facts a person declared that no sync can observe (the repo an asset deploys from, " +
 	"the accountable team, a runbook, a ground rule): each item has a relation, a typed value, its subject, who declared it and " +
 	"when, verify_by, the latest recheck against the graph, and use: answer (state it with its citation), verify_first " +
-	"(say it must be verified before relying on it), lead (an unconfirmed hint, never a fact). A claim that cannot be relied on " +
-	"is not listed; withheld_known true says one exists. knowledge known false means NOT READ, never 'nothing declared'; " +
-	"the key is absent when there is nothing to show."
+	"(say it must be verified before relying on it), lead (an unconfirmed hint, never a fact). status proposed marks your own " +
+	"proposal that no person has accepted yet (always a lead, shown to nobody else); confirmed_by and confirmed_at are the person's " +
+	"attestation, and verified_by_outcome is when a finding on the asset was last fixed after the claim was attested. " +
+	"A claim that cannot be relied on is not listed; withheld_known true says one exists. knowledge known false means " +
+	"NOT READ, never 'nothing declared'; the key is absent when there is nothing to show."
 
 // knowledgeInstructions is the server-instructions procedure for knowledge items.
 const knowledgeInstructions = "Before answering who owns something, who to escalate to or which rules apply, read the " +

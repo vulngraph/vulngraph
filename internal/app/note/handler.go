@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -38,6 +41,22 @@ type noteResponse struct {
 	VerifyBy *time.Time      `json:"verify_by"`
 	Use      string          `json:"use,omitempty"`
 	Check    *checkResponse  `json:"check,omitempty"`
+	// ContentHash is what a person reviewed and sends back as if_hash to accept a claim.
+	ContentHash string `json:"content_hash,omitempty"`
+	// An agent's proposal: what it cited, who proposed it, how many credentials
+	// proposed it again, and the declared claims it contradicts.
+	Evidence            []Evidence          `json:"evidence,omitempty"`
+	ProposedBy          *proposedByResponse `json:"proposed_by,omitempty"`
+	CitedByCount        int                 `json:"cited_by_count,omitempty"`
+	Conflicts           []noteResponse      `json:"conflicts,omitempty"`
+	VerifiedByOutcomeAt *time.Time          `json:"verified_by_outcome_at,omitempty"`
+}
+
+type proposedByResponse struct {
+	CredentialID   string `json:"credential_id"`
+	CredentialName string `json:"credential_name"`
+	// Owner is the person the credential belongs to.
+	Owner string `json:"owner"`
 }
 
 type checkResponse struct {
@@ -66,17 +85,24 @@ const defaultListLimit = 100
 // NextCursorHeader carries the cursor of the next page of a claims listing; it is absent on the last page.
 const NextCursorHeader = "X-Next-Cursor"
 
-// List returns unexpired rows, newest first. Any signed-in user. Three forms:
+// List returns unexpired rows, newest first. Any signed-in user, except
+// claims=proposed, which is an admin's session only. Four forms:
 //   - subject_kind and subject_id (asset or finding): that subject's plain notes;
 //   - relation=<relation>: that relation's rows across subjects, optionally
 //     narrowed by subject_kind and subject_id;
 //   - claims=all: every claim relation, optionally narrowed by subject_kind
 //     and subject_id, paged by limit (1 to 200, default 100) and cursor; the
-//     next page's cursor is in the X-Next-Cursor header.
+//     next page's cursor is in the X-Next-Cursor header;
+//   - claims=proposed: the agents' claim proposals awaiting review, each with the
+//     declared claims it contradicts.
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	var rows []Evaluated
 	var err error
+	if q.Get("claims") == "proposed" {
+		h.listProposals(w, r)
+		return
+	}
 	if q.Get("claims") == "" && (q.Has("limit") || q.Has("cursor")) {
 		errs.WriteHTTPError(w, errs.InvalidInput("limit and cursor apply to claims=all"))
 		return
@@ -144,6 +170,42 @@ func (h *Handler) listClaims(w http.ResponseWriter, r *http.Request) ([]Evaluate
 	return rows, nil
 }
 
+// listProposals serves claims=proposed. The proposals name the credentials that
+// made them and every claim they contradict, so only an unlimited admin session
+// reads them: the service refuses an API key, and a credential limited to some
+// accounts would see claims outside them.
+func (h *Handler) listProposals(w http.ResponseWriter, r *http.Request) {
+	if u, ok := auth.UserFromContext(r.Context()); !ok || u.Role != auth.RoleAdmin {
+		errs.WriteHTTPError(w, errs.Forbidden("reviewing proposals needs the admin role"))
+		return
+	}
+	if _, scoped := estatescope.From(r.Context()); scoped {
+		errs.WriteHTTPError(w, errs.Forbidden("proposals cover every account, so a credential limited to some accounts cannot read them"))
+		return
+	}
+	if r.URL.Query().Has("limit") || r.URL.Query().Has("cursor") || r.URL.Query().Has("relation") {
+		errs.WriteHTTPError(w, errs.InvalidInput("claims=proposed takes no limit, cursor or relation"))
+		return
+	}
+	views, err := h.svc.Proposals(r.Context())
+	if writeInputError(w, err) {
+		return
+	}
+	if err != nil {
+		log.FromContext(r.Context()).Error().Err(err).Msg("list proposals failed")
+		errs.WriteHTTPError(w, errs.Internal("failed to list proposals"))
+		return
+	}
+	out := make([]noteResponse, len(views))
+	for i, v := range views {
+		out[i] = toResponse(v.Evaluated)
+		for _, c := range v.Conflicts {
+			out[i].Conflicts = append(out[i].Conflicts, toResponse(Evaluated{Note: c}))
+		}
+	}
+	writeJSON(r.Context(), w, http.StatusOK, out)
+}
+
 // Add attaches a note to an asset or a finding. Admin-only (gated by the
 // router). The author is taken from the session, never the request body. On an
 // API key the note is stored proposed and may last at most 30 days.
@@ -180,11 +242,22 @@ func (h *Handler) evaluated(ctx context.Context, n Note) Evaluated {
 	return e
 }
 
-// Confirm marks a proposed note as vouched for by the signed-in admin.
+type confirmRequest struct {
+	IfHash string `json:"if_hash"`
+}
+
+// Confirm marks a proposed note as vouched for by the signed-in admin, or
+// accepts a proposed claim: the body names the content_hash that was reviewed
+// (if_hash), and an admin cannot accept what their own credential proposed.
 // Session-only: the router refuses an API key (and audits it); the service
 // refuses one too.
 func (h *Handler) Confirm(w http.ResponseWriter, r *http.Request) {
-	n, err := h.svc.Confirm(r.Context(), r.PathValue("id"), actor(r))
+	var req confirmRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		errs.WriteHTTPError(w, errs.InvalidInput("request body must be JSON with if_hash, or empty for a plain note"))
+		return
+	}
+	n, err := h.svc.Confirm(r.Context(), r.PathValue("id"), actor(r), req.IfHash)
 	if writeInputError(w, err) {
 		return
 	}
@@ -193,7 +266,7 @@ func (h *Handler) Confirm(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to confirm note"))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, toResponse(Evaluated{Note: n}))
+	writeJSON(r.Context(), w, http.StatusOK, toResponse(h.evaluated(r.Context(), n)))
 }
 
 // Delete removes a note. Admin-only and session-only: the router refuses an API
@@ -233,6 +306,12 @@ func writeInputError(w http.ResponseWriter, err error) bool {
 		out = errs.Forbidden("a claim can only be declared from a signed-in session, not an API key")
 	case errors.Is(err, ErrNotFound):
 		out = errs.NotFound("note not found")
+	case errors.Is(err, ErrOwnProposal):
+		out = errs.Forbidden("you own the credential that proposed this claim, so you cannot accept it; ask another admin to review it, or reject it")
+	case errors.Is(err, ErrIfHashRequired):
+		out = errs.InvalidInput("if_hash is required to accept a claim: send the content_hash you reviewed")
+	case errors.Is(err, ErrHashMismatch):
+		out = errs.Conflict("the claim is not the one you reviewed; reload it and review it again")
 	case errors.Is(err, ErrNeedsPerson):
 		out = errs.Forbidden("a note can only be confirmed or deleted from a signed-in session, not an API key")
 	case errors.Is(err, ErrTooManyNotes):
@@ -301,6 +380,17 @@ func toResponse(e Evaluated) noteResponse {
 	if !n.VerifyBy.IsZero() {
 		at := n.VerifyBy
 		resp.VerifyBy = &at
+	}
+	resp.ContentHash, resp.Evidence, resp.CitedByCount = n.ContentHash, n.Evidence, len(n.Citations)
+	if !n.VerifiedByOutcomeAt.IsZero() {
+		at := n.VerifiedByOutcomeAt
+		resp.VerifiedByOutcomeAt = &at
+	}
+	if n.Proposer.CredentialID != "" {
+		resp.ProposedBy = &proposedByResponse{
+			CredentialID: n.Proposer.CredentialID, CredentialName: n.Proposer.CredentialName,
+			Owner: strings.TrimPrefix(n.Author, "mcp:"),
+		}
 	}
 	if c := e.Check; c != nil {
 		resp.Check = &checkResponse{State: c.State, Reason: c.Reason, CheckedAt: c.CheckedAt}

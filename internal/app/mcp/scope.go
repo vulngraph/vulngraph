@@ -27,6 +27,10 @@ var accountScopedTools = map[string]bool{
 	// Every claim it returns passed note.Visible for the caller; one outside the
 	// accounts is neither listed nor counted nor hinted at.
 	toolSearchKnowledge: true,
+	// A subject, an asset or a finding the credential cannot see is refused like
+	// one that does not exist; a proposal is read back only by its author, and
+	// the answer says nothing of other claims.
+	toolProposeKnowledge: true,
 	// The agent's own proposals, reviews and queue; a change is proposed and
 	// carried out only in one of its accounts (agentwork.planInScope).
 	"propose_fix":            true,

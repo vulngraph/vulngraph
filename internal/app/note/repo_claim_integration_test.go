@@ -62,7 +62,7 @@ func TestPGRepo_ClaimLifecycle(t *testing.T) {
 	require.Len(t, notes, 1, "claims are not plain notes")
 	require.Equal(t, plain.ID, notes[0].ID)
 
-	claims, err := repo.ListClaims(ctx, []Subject{{SubjectAsset, assetID}, {SubjectAccount, account}, {SubjectEstate, EstateSubjectID}}, time.Now())
+	claims, err := repo.ListClaims(ctx, []Subject{{SubjectAsset, assetID}, {SubjectAccount, account}, {SubjectEstate, EstateSubjectID}}, time.Now(), "")
 	require.NoError(t, err)
 	ids := map[string]bool{}
 	for _, c := range claims {

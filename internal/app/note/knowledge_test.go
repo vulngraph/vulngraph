@@ -90,12 +90,12 @@ func TestKnowledgeFor(t *testing.T) {
 		s, _ := clockedService(r)
 		seedClaim(t, r, "c-1", RelationRunbook, SubjectEstate, EstateSubjectID, `{"url":"https://a.example.com"}`, "*")
 		lead := seedClaim(t, r, "c-2", RelationRunbook, SubjectAsset, "a-1", `{"url":"https://b.example.com"}`, "*")
-		lead.Status = StatusProposed
+		lead.Status, lead.Proposer = StatusProposed, Proposer{CredentialID: "k1"}
 		r.rows["c-2"] = lead
 		overdue := seedClaim(t, r, "c-3", RelationRunbook, SubjectAsset, "a-1", `{"url":"https://c.example.com"}`, "*")
 		overdue.VerifyBy = testNow.Add(-time.Hour)
 		r.rows["c-3"] = overdue
-		got, err := s.KnowledgeFor(context.Background(), "a-1", "")
+		got, err := s.KnowledgeFor(keyCtx(), "a-1", "")
 		require.NoError(t, err)
 		var order []string
 		for _, c := range got.Claims {
@@ -176,7 +176,8 @@ func TestKnowledgeItemShape(t *testing.T) {
 	    "declared_at": "2026-09-30T12:00:00Z",
 	    "verify_by": "2026-10-31T12:00:00Z",
 	    "check": {"state":"fresh","checked_at":"2026-10-01T11:59:00Z"},
-	    "claim_id": "c-asset"
+	    "claim_id": "c-asset",
+	    "status": "confirmed"
 	  }]
 	}`, string(b))
 }

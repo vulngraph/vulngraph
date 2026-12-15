@@ -263,6 +263,7 @@ Every tool the endpoint registers:
 | `live_aws_describe` | Admin only by default. Reads an AWS resource live through a connector's credentials. Audited. The minimum role is set with [`LIVE_CLOUD_TOOLS_ROLE`](configuration.md). |
 | `get_cloudtrail_events` | Admin only by default. Recent CloudTrail events for a resource or principal. Audited. The minimum role is set with `LIVE_CLOUD_TOOLS_ROLE`. |
 | `search_knowledge` | Searches the claims a person declared (see [Declared knowledge](#declared-knowledge)) by `relation`, `subject_kind`, `subject_id` and `text`, at most 20, each with `use`. |
+| `propose_knowledge` | Admin only. Proposes a claim with evidence for a person to review (see [Proposing knowledge](#proposing-knowledge)). Only the proposing credential reads it back, as a lead. |
 | `add_note` | Admin only. Leaves a [note](notes.md) on an asset or a finding. |
 | `mark_runtime_event_expected` | Admin only. Suggests that one [runtime event](runtime-events.md#marking-a-signal-as-expected) rule on a workload is expected. It is stored as proposed and a person must confirm it. |
 | `suppress_finding` | Admin only. Suppresses a low-urgency finding with a reason and an expiry. |

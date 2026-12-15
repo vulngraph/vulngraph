@@ -62,7 +62,7 @@ func TestPGRepo_NoteLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, other, "kind is part of the subject")
 
-	confirmed, err := svc.Confirm(ctx, proposed.ID, "boss@b.example")
+	confirmed, err := svc.Confirm(ctx, proposed.ID, "boss@b.example", "")
 	require.NoError(t, err)
 	require.Equal(t, StatusConfirmed, confirmed.Status)
 	require.Equal(t, "boss@b.example", confirmed.ConfirmedBy)
@@ -77,7 +77,7 @@ func TestPGRepo_NoteLifecycle(t *testing.T) {
 	list, err = svc.ForSubject(ctx, SubjectFinding, subject)
 	require.NoError(t, err)
 	require.Len(t, list, 2)
-	_, err = svc.Confirm(ctx, expiredID, "boss@b.example")
+	_, err = svc.Confirm(ctx, expiredID, "boss@b.example", "")
 	require.ErrorIs(t, err, ErrNotFound)
 
 	// The cap counts unexpired notes only, and holds under the repo's per-subject lock.
@@ -167,7 +167,7 @@ func TestPGRepo_ConcurrentConfirmsHaveOneWinner(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			got[i], errs[i] = svc.Confirm(ctx, proposed.ID, fmt.Sprintf("person-%02d@b.example", i))
+			got[i], errs[i] = svc.Confirm(ctx, proposed.ID, fmt.Sprintf("person-%02d@b.example", i), "")
 		}()
 	}
 	wg.Wait()

@@ -358,8 +358,8 @@ func TestUse(t *testing.T) {
 		{"asset claim, expired", expires(asset, now.Add(-time.Second)), check(CheckFresh, time.Hour), UseWithheld},
 		{"asset claim, expires now", expires(asset, now), check(CheckFresh, time.Hour), UseWithheld},
 		{"asset claim, proposed and fresh", withStatus(asset, StatusProposed), check(CheckFresh, time.Hour), UseLead},
-		{"asset claim, proposed and unchecked", withStatus(asset, StatusProposed), nil, UseVerifyFirst},
-		{"asset claim, proposed and contradicted", withStatus(asset, StatusProposed), check(CheckContradicted, time.Hour), UseVerifyFirst},
+		{"asset claim, proposed and unchecked", withStatus(asset, StatusProposed), nil, UseLead},
+		{"asset claim, proposed and contradicted", withStatus(asset, StatusProposed), check(CheckContradicted, time.Hour), UseLead},
 		{"asset claim, proposed and missing", withStatus(asset, StatusProposed), check(CheckMissing, time.Hour), UseWithheld},
 		{"module_source needs a check", claim(RelationModuleSource, SubjectAsset), nil, UseVerifyFirst},
 		{"accountable_team needs a check", claim(RelationAccountableTeam, SubjectAsset), nil, UseVerifyFirst},
@@ -388,7 +388,7 @@ func TestUse(t *testing.T) {
 		{"account tracker, proposed", withStatus(claim(RelationTracker, SubjectAccount), StatusProposed), nil, UseLead},
 		{"estate ground rule", claim(RelationGroundRule, SubjectEstate), nil, UseAnswer},
 		{"estate ground rule, verify_by passed", verifyBy(claim(RelationGroundRule, SubjectEstate), now.Add(-day)), nil, UseVerifyFirst},
-		{"estate ground rule, proposed and overdue", withStatus(verifyBy(claim(RelationGroundRule, SubjectEstate), now.Add(-day)), StatusProposed), nil, UseVerifyFirst},
+		{"estate ground rule, proposed and overdue", withStatus(verifyBy(claim(RelationGroundRule, SubjectEstate), now.Add(-day)), StatusProposed), nil, UseLead},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

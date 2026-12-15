@@ -62,8 +62,14 @@ const (
 	// timezone, as for suppressions.
 	maxExpiryGrace = 24 * time.Hour
 	// AgentMaxExpiry caps a note written by a caller that may be an agent: the
-	// MCP add_note tool, and REST on an API key.
+	// MCP add_note tool, REST on an API key, and an agent's proposal.
 	AgentMaxExpiry = 30 * 24 * time.Hour
+	// MaxActiveProposalsPerSubject, MaxActiveProposalsPerCredential and
+	// MaxActiveProposals cap an agent's unexpired claim proposals, counted apart
+	// from declared claims so proposals can never fill a person's room.
+	MaxActiveProposalsPerSubject    = 10
+	MaxActiveProposalsPerCredential = 200
+	MaxActiveProposals              = 2000
 )
 
 // Caps are the limits InsertIfRoom enforces: per subject, and in total.
@@ -71,12 +77,21 @@ type Caps struct {
 	PerSubject       int // unexpired plain notes on one subject
 	PerSubjectClaims int // unexpired claims on one subject
 	AgentNotes       int // unexpired agent-authored notes across every subject
-	Claims           int // unexpired claims across every subject
+	Claims           int // unexpired declared claims across every subject
+
+	PerSubjectProposals int // unexpired proposals on one subject
+	CredentialProposals int // unexpired proposals by one credential
+	Proposals           int // unexpired proposals across every subject
 }
 
 // DefaultCaps are the limits a service applies.
 func DefaultCaps() Caps {
-	return Caps{MaxActivePerSubject, MaxActiveClaimsPerSubject, MaxActiveAgentNotes, MaxActiveClaims}
+	return Caps{
+		PerSubject: MaxActivePerSubject, PerSubjectClaims: MaxActiveClaimsPerSubject,
+		AgentNotes: MaxActiveAgentNotes, Claims: MaxActiveClaims,
+		PerSubjectProposals: MaxActiveProposalsPerSubject, CredentialProposals: MaxActiveProposalsPerCredential,
+		Proposals: MaxActiveProposals,
+	}
 }
 
 // Note is one piece of context about an asset or a finding. Every note
@@ -106,6 +121,15 @@ type Note struct {
 	Audience    []string
 	VerifyBy    time.Time
 	ContentHash string
+
+	// An agent's proposal (proposal.go) also carries the evidence it cited, the
+	// credential that proposed it and the credentials that later proposed the same
+	// claim. VerifiedByOutcomeAt is when a finding on the asset was last seen fixed
+	// after the claim was attested while its evidence agreed; zero is never.
+	Evidence            []Evidence
+	Proposer            Proposer
+	Citations           []string
+	VerifiedByOutcomeAt time.Time
 }
 
 // IsClaim reports whether the row is a declared knowledge claim.
@@ -149,6 +173,7 @@ const (
 	AuditActionAdd     = "note.add"
 	AuditActionConfirm = "note.confirm"
 	AuditActionDelete  = "note.delete"
+	AuditActionPropose = "note.propose"
 	// AuditActorUnknown is recorded when the caller supplied no actor.
 	AuditActorUnknown = "unknown"
 )

@@ -38,6 +38,9 @@ type ClaimFilter struct {
 	Scoped        bool
 	AudienceAny   []string
 	ScopeAccounts []string
+	// Viewer is the credential whose own proposals may be returned with the
+	// declared claims; empty returns no proposal.
+	Viewer string
 }
 
 // Search is what search_knowledge asks for. An empty field matches any.
@@ -126,6 +129,7 @@ func (s *Service) knowledgeList(ctx context.Context, f ClaimFilter, maxClaims in
 		f.Scoped, f.ScopeAccounts = true, scope.Accounts()
 		f.AudienceAny = append([]string{AudienceAll}, scope.Accounts()...)
 	}
+	f.Viewer = viewerCredential(ctx)
 	limit := s.candidateCap()
 	found, err := s.repo.SearchClaims(ctx, f, s.now(), limit+1)
 	if err != nil {
@@ -158,7 +162,8 @@ func (s *Service) candidateCap() int {
 	return MaxActiveClaims
 }
 
-// visibleClaims keeps the claims the caller's estatescope may see. An asset
+// visibleClaims keeps the claims the caller may read: those its estatescope may
+// see, and its own proposals. An asset
 // claim is placed in its asset's account by one lookup that a scoped caller
 // always makes, with whatever audience-admitted asset ids there are (a sentinel
 // when there are none), so neither its cost nor a failure of it depends on which
@@ -166,11 +171,17 @@ func (s *Service) candidateCap() int {
 func (s *Service) visibleClaims(ctx context.Context, claims []Note) ([]Note, error) {
 	scope, scoped := estatescope.From(ctx)
 	if !scoped {
-		return claims, nil
+		out := make([]Note, 0, len(claims))
+		for _, n := range claims {
+			if canRead(ctx, n, "") {
+				out = append(out, n)
+			}
+		}
+		return out, nil
 	}
 	var assetIDs []string
 	for _, n := range claims {
-		if n.SubjectKind == SubjectAsset && audienceAdmits(n, scope) {
+		if n.SubjectKind == SubjectAsset && (audienceAdmits(n, scope) || n.Status == StatusProposed) {
 			assetIDs = append(assetIDs, n.SubjectID)
 		}
 	}
@@ -186,7 +197,7 @@ func (s *Service) visibleClaims(ctx context.Context, claims []Note) ([]Note, err
 	}
 	out := make([]Note, 0, len(claims))
 	for _, n := range claims {
-		if Visible(n, scope, true, accounts[n.SubjectID]) {
+		if canRead(ctx, n, accounts[n.SubjectID]) {
 			out = append(out, n)
 		}
 	}

@@ -12,11 +12,32 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addNoteCitation = `-- name: AddNoteCitation :execrows
+UPDATE notes
+SET citations = array_append(citations, $1::text)
+WHERE id = $2::uuid AND proposer_credential <> $1::text
+  AND NOT ($1::text = ANY(citations)) AND cardinality(citations) < 10
+`
+
+type AddNoteCitationParams struct {
+	Credential string
+	ID         string
+}
+
+// A later proposal of the same claim by another credential is recorded as a citation, at most 10.
+func (q *Queries) AddNoteCitation(ctx context.Context, arg AddNoteCitationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, addNoteCitation, arg.Credential, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const confirmNote = `-- name: ConfirmNote :one
 UPDATE notes
 SET status = 'confirmed', confirmed_by = $1::text, confirmed_at = $2::timestamptz
 WHERE id = $3::uuid AND status = 'proposed' AND expires_at > $2::timestamptz
-RETURNING id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash
+RETURNING id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at
 `
 
 type ConfirmNoteParams struct {
@@ -45,12 +66,18 @@ func (q *Queries) ConfirmNote(ctx context.Context, arg ConfirmNoteParams) (Note,
 		&i.Audience,
 		&i.VerifyBy,
 		&i.ContentHash,
+		&i.Evidence,
+		&i.ProposerCredential,
+		&i.ProposerCredentialName,
+		&i.ProposerUserID,
+		&i.Citations,
+		&i.VerifiedByOutcomeAt,
 	)
 	return i, err
 }
 
 const countActiveAgentNotes = `-- name: CountActiveAgentNotes :one
-SELECT count(*) FROM notes WHERE author_kind = 'agent' AND expires_at > $1::timestamptz
+SELECT count(*) FROM notes WHERE author_kind = 'agent' AND relation = 'note' AND expires_at > $1::timestamptz
 `
 
 func (q *Queries) CountActiveAgentNotes(ctx context.Context, now time.Time) (int64, error) {
@@ -61,11 +88,40 @@ func (q *Queries) CountActiveAgentNotes(ctx context.Context, now time.Time) (int
 }
 
 const countActiveClaims = `-- name: CountActiveClaims :one
-SELECT count(*) FROM notes WHERE relation <> 'note' AND expires_at > $1::timestamptz
+SELECT count(*) FROM notes WHERE relation <> 'note' AND status = 'confirmed' AND expires_at > $1::timestamptz
 `
 
+// Declared claims only: an agent's proposals are counted apart, so they can never fill a person's room.
 func (q *Queries) CountActiveClaims(ctx context.Context, now time.Time) (int64, error) {
 	row := q.db.QueryRow(ctx, countActiveClaims, now)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countActiveProposals = `-- name: CountActiveProposals :one
+SELECT count(*) FROM notes WHERE relation <> 'note' AND status = 'proposed' AND expires_at > $1::timestamptz
+`
+
+func (q *Queries) CountActiveProposals(ctx context.Context, now time.Time) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveProposals, now)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countActiveProposalsByCredential = `-- name: CountActiveProposalsByCredential :one
+SELECT count(*) FROM notes
+WHERE relation <> 'note' AND status = 'proposed' AND proposer_credential = $1::text AND expires_at > $2::timestamptz
+`
+
+type CountActiveProposalsByCredentialParams struct {
+	Credential string
+	Now        time.Time
+}
+
+func (q *Queries) CountActiveProposalsByCredential(ctx context.Context, arg CountActiveProposalsByCredentialParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveProposalsByCredential, arg.Credential, arg.Now)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -77,6 +133,18 @@ DELETE FROM notes WHERE expires_at <= $1::timestamptz
 
 func (q *Queries) DeleteExpiredNotes(ctx context.Context, now time.Time) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteExpiredNotes, now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteKnowledgeGapsBefore = `-- name: DeleteKnowledgeGapsBefore :execrows
+DELETE FROM knowledge_gaps WHERE day < $1::date
+`
+
+func (q *Queries) DeleteKnowledgeGapsBefore(ctx context.Context, before pgtype.Date) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteKnowledgeGapsBefore, before)
 	if err != nil {
 		return 0, err
 	}
@@ -96,7 +164,7 @@ func (q *Queries) DeleteNote(ctx context.Context, id string) (int64, error) {
 }
 
 const getNote = `-- name: GetNote :one
-SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash FROM notes WHERE id = $1
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at FROM notes WHERE id = $1
 `
 
 func (q *Queries) GetNote(ctx context.Context, id string) (Note, error) {
@@ -119,42 +187,59 @@ func (q *Queries) GetNote(ctx context.Context, id string) (Note, error) {
 		&i.Audience,
 		&i.VerifyBy,
 		&i.ContentHash,
+		&i.Evidence,
+		&i.ProposerCredential,
+		&i.ProposerCredentialName,
+		&i.ProposerUserID,
+		&i.Citations,
+		&i.VerifiedByOutcomeAt,
 	)
 	return i, err
 }
 
 const insertNoteIfRoom = `-- name: InsertNoteIfRoom :one
 INSERT INTO notes (subject_kind, subject_id, body, author, author_kind, status, expires_at,
-                   relation, value, audience, verify_by, content_hash)
+                   relation, value, audience, verify_by, content_hash,
+                   evidence, proposer_credential, proposer_credential_name, proposer_user_id)
 SELECT $1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::timestamptz,
-       $8::text, $9::jsonb, $10::text[], $11::timestamptz, $12::text
+       $8::text, $9::jsonb, $10::text[], $11::timestamptz, $12::text,
+       $13::jsonb, $14::text, $15::text, $16::text
 WHERE (
   SELECT count(*) FROM notes
-  WHERE subject_kind = $1::text AND subject_id = $2::text AND expires_at > $13::timestamptz
-    AND (relation <> 'note') = $14::boolean
-) < $15::bigint
-RETURNING id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash
+  WHERE subject_kind = $1::text AND subject_id = $2::text AND expires_at > $17::timestamptz
+    AND CASE $18::text
+          WHEN 'note' THEN relation = 'note'
+          WHEN 'claim' THEN relation <> 'note' AND status = 'confirmed'
+          ELSE relation <> 'note' AND status = 'proposed'
+        END
+) < $19::bigint
+RETURNING id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at
 `
 
 type InsertNoteIfRoomParams struct {
-	SubjectKind string
-	SubjectID   string
-	Body        string
-	Author      string
-	AuthorKind  string
-	Status      string
-	ExpiresAt   time.Time
-	Relation    string
-	Value       []byte
-	Audience    []string
-	VerifyBy    pgtype.Timestamptz
-	ContentHash string
-	Now         time.Time
-	IsClaim     bool
-	MaxActive   int64
+	SubjectKind            string
+	SubjectID              string
+	Body                   string
+	Author                 string
+	AuthorKind             string
+	Status                 string
+	ExpiresAt              time.Time
+	Relation               string
+	Value                  []byte
+	Audience               []string
+	VerifyBy               pgtype.Timestamptz
+	ContentHash            string
+	Evidence               []byte
+	ProposerCredential     string
+	ProposerCredentialName string
+	ProposerUserID         string
+	Now                    time.Time
+	CapKind                string
+	MaxActive              int64
 }
 
-// A subject's plain notes and its claims are counted apart: @is_claim picks which.
+// A subject's plain notes, its declared claims and its proposals are counted apart: @cap_kind
+// (note, claim or proposal) picks which.
 func (q *Queries) InsertNoteIfRoom(ctx context.Context, arg InsertNoteIfRoomParams) (Note, error) {
 	row := q.db.QueryRow(ctx, insertNoteIfRoom,
 		arg.SubjectKind,
@@ -169,8 +254,12 @@ func (q *Queries) InsertNoteIfRoom(ctx context.Context, arg InsertNoteIfRoomPara
 		arg.Audience,
 		arg.VerifyBy,
 		arg.ContentHash,
+		arg.Evidence,
+		arg.ProposerCredential,
+		arg.ProposerCredentialName,
+		arg.ProposerUserID,
 		arg.Now,
-		arg.IsClaim,
+		arg.CapKind,
 		arg.MaxActive,
 	)
 	var i Note
@@ -191,16 +280,23 @@ func (q *Queries) InsertNoteIfRoom(ctx context.Context, arg InsertNoteIfRoomPara
 		&i.Audience,
 		&i.VerifyBy,
 		&i.ContentHash,
+		&i.Evidence,
+		&i.ProposerCredential,
+		&i.ProposerCredentialName,
+		&i.ProposerUserID,
+		&i.Citations,
+		&i.VerifiedByOutcomeAt,
 	)
 	return i, err
 }
 
 const listActiveByRelation = `-- name: ListActiveByRelation :many
-SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash FROM notes
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at FROM notes
 WHERE relation = $1::text
   AND ($2::text = '' OR subject_kind = $2::text)
   AND ($3::text = '' OR subject_id = $3::text)
   AND expires_at > $4::timestamptz
+  AND (relation = 'note' OR status = 'confirmed')
 ORDER BY created_at DESC, id
 LIMIT $5::int
 `
@@ -245,6 +341,12 @@ func (q *Queries) ListActiveByRelation(ctx context.Context, arg ListActiveByRela
 			&i.Audience,
 			&i.VerifyBy,
 			&i.ContentHash,
+			&i.Evidence,
+			&i.ProposerCredential,
+			&i.ProposerCredentialName,
+			&i.ProposerUserID,
+			&i.Citations,
+			&i.VerifiedByOutcomeAt,
 		); err != nil {
 			return nil, err
 		}
@@ -257,22 +359,30 @@ func (q *Queries) ListActiveByRelation(ctx context.Context, arg ListActiveByRela
 }
 
 const listActiveClaimsForSubjects = `-- name: ListActiveClaimsForSubjects :many
-SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash FROM notes
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at FROM notes
 WHERE relation <> 'note'
-  AND expires_at > $1::timestamptz
-  AND subject_kind = ANY($2::text[])
-  AND subject_id = ANY($3::text[])
+  AND (status = 'confirmed' OR ($1::text <> '' AND proposer_credential = $1::text))
+  AND expires_at > $2::timestamptz
+  AND subject_kind = ANY($3::text[])
+  AND subject_id = ANY($4::text[])
 ORDER BY created_at DESC, id
 `
 
 type ListActiveClaimsForSubjectsParams struct {
-	Now   time.Time
-	Kinds []string
-	Ids   []string
+	Viewer string
+	Now    time.Time
+	Kinds  []string
+	Ids    []string
 }
 
+// A proposal is returned only to the credential that made it (@viewer; ” is nobody).
 func (q *Queries) ListActiveClaimsForSubjects(ctx context.Context, arg ListActiveClaimsForSubjectsParams) ([]Note, error) {
-	rows, err := q.db.Query(ctx, listActiveClaimsForSubjects, arg.Now, arg.Kinds, arg.Ids)
+	rows, err := q.db.Query(ctx, listActiveClaimsForSubjects,
+		arg.Viewer,
+		arg.Now,
+		arg.Kinds,
+		arg.Ids,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -297,6 +407,12 @@ func (q *Queries) ListActiveClaimsForSubjects(ctx context.Context, arg ListActiv
 			&i.Audience,
 			&i.VerifyBy,
 			&i.ContentHash,
+			&i.Evidence,
+			&i.ProposerCredential,
+			&i.ProposerCredentialName,
+			&i.ProposerUserID,
+			&i.Citations,
+			&i.VerifiedByOutcomeAt,
 		); err != nil {
 			return nil, err
 		}
@@ -309,8 +425,9 @@ func (q *Queries) ListActiveClaimsForSubjects(ctx context.Context, arg ListActiv
 }
 
 const listActiveClaimsPage = `-- name: ListActiveClaimsPage :many
-SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash FROM notes
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at FROM notes
 WHERE relation <> 'note'
+  AND status = 'confirmed'
   AND expires_at > $1::timestamptz
   AND ($2::text = '' OR subject_kind = $2::text)
   AND ($3::text = '' OR subject_id = $3::text)
@@ -361,6 +478,12 @@ func (q *Queries) ListActiveClaimsPage(ctx context.Context, arg ListActiveClaims
 			&i.Audience,
 			&i.VerifyBy,
 			&i.ContentHash,
+			&i.Evidence,
+			&i.ProposerCredential,
+			&i.ProposerCredentialName,
+			&i.ProposerUserID,
+			&i.Citations,
+			&i.VerifiedByOutcomeAt,
 		); err != nil {
 			return nil, err
 		}
@@ -373,7 +496,7 @@ func (q *Queries) ListActiveClaimsPage(ctx context.Context, arg ListActiveClaims
 }
 
 const listActiveNotes = `-- name: ListActiveNotes :many
-SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash FROM notes
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at FROM notes
 WHERE subject_kind = $1 AND subject_id = $2 AND expires_at > $3 AND relation = 'note'
 ORDER BY created_at DESC, id
 `
@@ -410,6 +533,12 @@ func (q *Queries) ListActiveNotes(ctx context.Context, arg ListActiveNotesParams
 			&i.Audience,
 			&i.VerifyBy,
 			&i.ContentHash,
+			&i.Evidence,
+			&i.ProposerCredential,
+			&i.ProposerCredentialName,
+			&i.ProposerUserID,
+			&i.Citations,
+			&i.VerifiedByOutcomeAt,
 		); err != nil {
 			return nil, err
 		}
@@ -452,7 +581,7 @@ func (q *Queries) ListAnchorChecks(ctx context.Context, ids []string) ([]NoteAnc
 }
 
 const listClaimsForRecheck = `-- name: ListClaimsForRecheck :many
-SELECT n.id, n.subject_kind, n.subject_id, n.body, n.author, n.author_kind, n.status, n.created_at, n.expires_at, n.confirmed_by, n.confirmed_at, n.relation, n.value, n.audience, n.verify_by, n.content_hash FROM notes n
+SELECT n.id, n.subject_kind, n.subject_id, n.body, n.author, n.author_kind, n.status, n.created_at, n.expires_at, n.confirmed_by, n.confirmed_at, n.relation, n.value, n.audience, n.verify_by, n.content_hash, n.evidence, n.proposer_credential, n.proposer_credential_name, n.proposer_user_id, n.citations, n.verified_by_outcome_at FROM notes n
 LEFT JOIN note_anchor_checks c ON c.note_id = n.id
 WHERE n.subject_kind IN ('asset', 'account')
   AND n.relation = ANY($1::text[])
@@ -502,6 +631,67 @@ func (q *Queries) ListClaimsForRecheck(ctx context.Context, arg ListClaimsForRec
 			&i.Audience,
 			&i.VerifyBy,
 			&i.ContentHash,
+			&i.Evidence,
+			&i.ProposerCredential,
+			&i.ProposerCredentialName,
+			&i.ProposerUserID,
+			&i.Citations,
+			&i.VerifiedByOutcomeAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProposedClaims = `-- name: ListProposedClaims :many
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at FROM notes
+WHERE relation <> 'note' AND status = 'proposed' AND expires_at > $1::timestamptz
+ORDER BY created_at DESC, id DESC
+LIMIT $2::int
+`
+
+type ListProposedClaimsParams struct {
+	Now     time.Time
+	MaxRows int32
+}
+
+func (q *Queries) ListProposedClaims(ctx context.Context, arg ListProposedClaimsParams) ([]Note, error) {
+	rows, err := q.db.Query(ctx, listProposedClaims, arg.Now, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Note
+	for rows.Next() {
+		var i Note
+		if err := rows.Scan(
+			&i.ID,
+			&i.SubjectKind,
+			&i.SubjectID,
+			&i.Body,
+			&i.Author,
+			&i.AuthorKind,
+			&i.Status,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.ConfirmedBy,
+			&i.ConfirmedAt,
+			&i.Relation,
+			&i.Value,
+			&i.Audience,
+			&i.VerifyBy,
+			&i.ContentHash,
+			&i.Evidence,
+			&i.ProposerCredential,
+			&i.ProposerCredentialName,
+			&i.ProposerUserID,
+			&i.Citations,
+			&i.VerifiedByOutcomeAt,
 		); err != nil {
 			return nil, err
 		}
@@ -545,23 +735,34 @@ func (q *Queries) LockNoteSubject(ctx context.Context, arg LockNoteSubjectParams
 	return err
 }
 
+const lockProposals = `-- name: LockProposals :exec
+SELECT pg_advisory_xact_lock(hashtextextended('notes:proposals', 0))
+`
+
+func (q *Queries) LockProposals(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockProposals)
+	return err
+}
+
 const searchActiveClaims = `-- name: SearchActiveClaims :many
-SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash FROM notes
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at FROM notes
 WHERE relation <> 'note'
-  AND expires_at > $1::timestamptz
-  AND (cardinality($2::text[]) = 0 OR relation = ANY($2::text[]))
-  AND (cardinality($3::text[]) = 0 OR subject_kind = ANY($3::text[]))
-  AND ($4::text = '' OR subject_id = $4::text)
-  AND (NOT $5::boolean OR (
-        audience && $6::text[]
-        AND (subject_kind IN ('estate', 'asset') OR (subject_kind = 'account' AND subject_id = ANY($7::text[])))))
-  AND ($8::text = '' OR to_tsvector('simple', regexp_replace(value::text, '[^[:alnum:]]+', ' ', 'g'))
-        @@ plainto_tsquery('simple', regexp_replace($8::text, '[^[:alnum:]]+', ' ', 'g')))
+  AND (status = 'confirmed' OR ($1::text <> '' AND proposer_credential = $1::text))
+  AND expires_at > $2::timestamptz
+  AND (cardinality($3::text[]) = 0 OR relation = ANY($3::text[]))
+  AND (cardinality($4::text[]) = 0 OR subject_kind = ANY($4::text[]))
+  AND ($5::text = '' OR subject_id = $5::text)
+  AND (NOT $6::boolean OR (
+        (audience && $7::text[] OR status = 'proposed')
+        AND (subject_kind IN ('estate', 'asset') OR (subject_kind = 'account' AND subject_id = ANY($8::text[])))))
+  AND ($9::text = '' OR to_tsvector('simple', regexp_replace(value::text, '[^[:alnum:]]+', ' ', 'g'))
+        @@ plainto_tsquery('simple', regexp_replace($9::text, '[^[:alnum:]]+', ' ', 'g')))
 ORDER BY created_at DESC, id DESC
-LIMIT $9::int
+LIMIT $10::int
 `
 
 type SearchActiveClaimsParams struct {
+	Viewer        string
 	Now           time.Time
 	Relations     []string
 	SubjectKinds  []string
@@ -578,8 +779,10 @@ type SearchActiveClaimsParams struct {
 // For a caller limited to some accounts (@scoped), only rows whose audience holds "*" or one of
 // its accounts (@audience_any) and whose account subject is one of them come back, so the row
 // limit is spent on rows the caller may be told about; an asset claim still needs its asset's account.
+// A proposal is returned only to the credential that made it (@viewer; ” is nobody).
 func (q *Queries) SearchActiveClaims(ctx context.Context, arg SearchActiveClaimsParams) ([]Note, error) {
 	rows, err := q.db.Query(ctx, searchActiveClaims,
+		arg.Viewer,
 		arg.Now,
 		arg.Relations,
 		arg.SubjectKinds,
@@ -614,6 +817,99 @@ func (q *Queries) SearchActiveClaims(ctx context.Context, arg SearchActiveClaims
 			&i.Audience,
 			&i.VerifyBy,
 			&i.ContentHash,
+			&i.Evidence,
+			&i.ProposerCredential,
+			&i.ProposerCredentialName,
+			&i.ProposerUserID,
+			&i.Citations,
+			&i.VerifiedByOutcomeAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setOutcomeVerified = `-- name: SetOutcomeVerified :execrows
+UPDATE notes SET verified_by_outcome_at = $1::timestamptz, verify_by = $2::timestamptz
+WHERE id = $3::uuid AND status = 'confirmed' AND expires_at > $4::timestamptz
+  AND (verified_by_outcome_at IS NULL OR verified_by_outcome_at < $1::timestamptz)
+`
+
+type SetOutcomeVerifiedParams struct {
+	FixedAt  time.Time
+	VerifyBy time.Time
+	ID       string
+	Now      time.Time
+}
+
+// A fix is recorded once: a claim that already records this fix or a later one is left alone.
+func (q *Queries) SetOutcomeVerified(ctx context.Context, arg SetOutcomeVerifiedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setOutcomeVerified,
+		arg.FixedAt,
+		arg.VerifyBy,
+		arg.ID,
+		arg.Now,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const topKnowledgeGaps = `-- name: TopKnowledgeGaps :many
+WITH creds AS (
+  SELECT subject_kind, subject_id, count(DISTINCT cred)::bigint AS n
+  FROM knowledge_gaps, unnest(credentials) AS cred
+  WHERE day >= $3::date
+  GROUP BY subject_kind, subject_id
+), looks AS (
+  SELECT subject_kind, subject_id, max(account)::text AS account, sum(lookups)::bigint AS lookups
+  FROM knowledge_gaps
+  WHERE day >= $3::date
+  GROUP BY subject_kind, subject_id
+)
+SELECT l.subject_kind, l.subject_id, l.account, l.lookups, c.n AS credentials
+FROM looks l JOIN creds c USING (subject_kind, subject_id)
+WHERE c.n >= $1::bigint
+ORDER BY l.lookups DESC, l.subject_id
+LIMIT $2::int
+`
+
+type TopKnowledgeGapsParams struct {
+	MinCredentials int64
+	MaxRows        int32
+	Since          pgtype.Date
+}
+
+type TopKnowledgeGapsRow struct {
+	SubjectKind string
+	SubjectID   string
+	Account     string
+	Lookups     int64
+	Credentials int64
+}
+
+// Subjects asked about since @since by at least @min_credentials distinct credentials, most looked-up first.
+func (q *Queries) TopKnowledgeGaps(ctx context.Context, arg TopKnowledgeGapsParams) ([]TopKnowledgeGapsRow, error) {
+	rows, err := q.db.Query(ctx, topKnowledgeGaps, arg.MinCredentials, arg.MaxRows, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TopKnowledgeGapsRow
+	for rows.Next() {
+		var i TopKnowledgeGapsRow
+		if err := rows.Scan(
+			&i.SubjectKind,
+			&i.SubjectID,
+			&i.Account,
+			&i.Lookups,
+			&i.Credentials,
 		); err != nil {
 			return nil, err
 		}
@@ -650,6 +946,40 @@ func (q *Queries) UpsertAnchorCheck(ctx context.Context, arg UpsertAnchorCheckPa
 		arg.Reason,
 		arg.CheckedAt,
 		arg.ChangedAt,
+	)
+	return err
+}
+
+const upsertKnowledgeGap = `-- name: UpsertKnowledgeGap :exec
+INSERT INTO knowledge_gaps (day, subject_kind, subject_id, account, lookups, credentials)
+VALUES ($1::date, $2::text, $3::text, $4::text, 1, ARRAY[$5::text])
+ON CONFLICT (day, subject_kind, subject_id) DO UPDATE SET
+  lookups = knowledge_gaps.lookups + 1,
+  account = EXCLUDED.account,
+  credentials = CASE
+    WHEN $5::text = ANY(knowledge_gaps.credentials) OR cardinality(knowledge_gaps.credentials) >= $6::int
+      THEN knowledge_gaps.credentials
+    ELSE array_append(knowledge_gaps.credentials, $5::text)
+  END
+`
+
+type UpsertKnowledgeGapParams struct {
+	Day            pgtype.Date
+	SubjectKind    string
+	SubjectID      string
+	Account        string
+	Credential     string
+	MaxCredentials int32
+}
+
+func (q *Queries) UpsertKnowledgeGap(ctx context.Context, arg UpsertKnowledgeGapParams) error {
+	_, err := q.db.Exec(ctx, upsertKnowledgeGap,
+		arg.Day,
+		arg.SubjectKind,
+		arg.SubjectID,
+		arg.Account,
+		arg.Credential,
+		arg.MaxCredentials,
 	)
 	return err
 }

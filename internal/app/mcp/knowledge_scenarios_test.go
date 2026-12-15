@@ -23,7 +23,8 @@ import (
 	"github.com/vulngraph/vulngraph/internal/jobs"
 )
 
-// claimRepo is an in-memory note.Repo for the scenarios.
+// claimRepo is an in-memory note.Repo for the scenarios. Like the note package's
+// fake it returns every proposal whoever asks, so the service's own filter is what the scenarios test.
 type claimRepo struct {
 	rows      map[string]note.Note
 	checks    map[string]note.AnchorCheck
@@ -40,18 +41,59 @@ func (r *claimRepo) DeleteExpired(context.Context, time.Time) (int64, error) { r
 func (r *claimRepo) ListActive(context.Context, string, string, time.Time) ([]note.Note, error) {
 	return nil, nil
 }
-func (r *claimRepo) Get(context.Context, string) (note.Note, error) {
-	return note.Note{}, note.ErrNotFound
+func (r *claimRepo) Get(_ context.Context, id string) (note.Note, error) {
+	n, ok := r.rows[id]
+	if !ok {
+		return note.Note{}, note.ErrNotFound
+	}
+	return n, nil
 }
-func (r *claimRepo) Confirm(context.Context, string, string, time.Time) (note.Note, error) {
-	return note.Note{}, note.ErrNotFound
+
+func (r *claimRepo) Confirm(_ context.Context, id, by string, now time.Time) (note.Note, error) {
+	n, ok := r.rows[id]
+	if !ok || n.Status != note.StatusProposed || n.Expired(now) {
+		return note.Note{}, note.ErrNotFound
+	}
+	n.Status, n.ConfirmedBy, n.ConfirmedAt = note.StatusConfirmed, by, now
+	r.rows[id] = n
+	return n, nil
 }
-func (r *claimRepo) Delete(context.Context, string) error { return nil }
+
+func (r *claimRepo) Delete(_ context.Context, id string) error {
+	delete(r.rows, id)
+	return nil
+}
+
+func (r *claimRepo) ListProposed(_ context.Context, now time.Time, _ int) ([]note.Note, error) {
+	var out []note.Note
+	for _, n := range r.rows {
+		if n.IsClaim() && n.Status == note.StatusProposed && !n.Expired(now) {
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}
+
+func (r *claimRepo) AddCitation(_ context.Context, id, credential string) error {
+	n := r.rows[id]
+	if n.Proposer.CredentialID != credential && !slices.Contains(n.Citations, credential) {
+		n.Citations = append(n.Citations, credential)
+		r.rows[id] = n
+	}
+	return nil
+}
+
+func (r *claimRepo) SetOutcomeVerified(_ context.Context, id string, fixedAt, verifyBy, _ time.Time) error {
+	n := r.rows[id]
+	n.VerifiedByOutcomeAt, n.VerifyBy = fixedAt, verifyBy
+	r.rows[id] = n
+	return nil
+}
 func (r *claimRepo) ListByRelation(context.Context, string, string, string, time.Time, int) ([]note.Note, error) {
 	return nil, nil
 }
 
-func (r *claimRepo) ListClaims(_ context.Context, subjects []note.Subject, now time.Time) ([]note.Note, error) {
+func (r *claimRepo) ListClaims(_ context.Context, subjects []note.Subject, now time.Time, _ string) ([]note.Note, error) {
 	var out []note.Note
 	for _, n := range r.rows {
 		for _, s := range subjects {
@@ -91,7 +133,7 @@ func (r *claimRepo) SearchClaims(_ context.Context, f note.ClaimFilter, now time
 
 // scopedAdmits is the Postgres predicate for a caller limited to some accounts.
 func scopedAdmits(f note.ClaimFilter, n note.Note) bool {
-	if !slices.ContainsFunc(n.Audience, func(a string) bool { return slices.Contains(f.AudienceAny, a) }) {
+	if n.Status != note.StatusProposed && !slices.ContainsFunc(n.Audience, func(a string) bool { return slices.Contains(f.AudienceAny, a) }) {
 		return false
 	}
 	return n.SubjectKind != note.SubjectAccount || slices.Contains(f.ScopeAccounts, n.SubjectID)
@@ -158,6 +200,16 @@ func (g *graphFake) AccountsByIDs(_ context.Context, ids []string) (map[string]s
 	return out, nil
 }
 
+// AssetAccount and FindingResource are what a proposal's evidence resolves
+// against: the one asset, and one finding on it.
+func (g *graphFake) AssetAccount(_ context.Context, id string) (string, bool, error) {
+	return g.a.AccountID, id == g.a.ID && !g.gone, nil
+}
+
+func (g *graphFake) FindingResource(_ context.Context, id string) (string, bool, error) {
+	return g.a.ID, id == "f-1", nil
+}
+
 func (g *graphFake) AccountAttribution(_ context.Context, account string) (asset.AccountAttribution, error) {
 	if g.accountErr != nil {
 		return asset.AccountAttribution{}, g.accountErr
@@ -200,7 +252,7 @@ type jobsWorker struct{ run func() }
 func newScenario(t *testing.T) *scenario {
 	repo := &claimRepo{rows: map[string]note.Note{}, checks: map[string]note.AnchorCheck{}}
 	graph := &graphFake{a: asset.Asset{ID: "a-1", Name: "db", Type: "rds_instance", AccountID: "111", LastSeen: time.Now().Truncate(time.Hour)}, repo: "acme/infra", accountTeams: map[string]int{"payments": 90, "data": 10}}
-	svc := note.NewService(repo).WithAssetAccounts(graph)
+	svc := note.NewService(repo).WithAssetAccounts(graph).WithEvidence(graph)
 	w := jobs.NewNoteClaimRecheckWorker(svc, graph, graph, nil, 0)
 	return &scenario{t: t, repo: repo, svc: svc, graph: graph, worker: &jobsWorker{run: func() {
 		require.NoError(t, w.Work(context.Background(), &river.Job[jobs.NoteClaimRecheckArgs]{}))
@@ -224,9 +276,7 @@ func (s *scenario) recheck() { s.worker.run() }
 // text and the decoded knowledge block (nil when the key is absent).
 func (s *scenario) context(ctx context.Context) (string, map[string]any) {
 	s.t.Helper()
-	h := NewHandler(s.graph, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
-		WithLimits(unlimited{}, unlimited{}).WithKnowledge(s.svc)
-	resp := rpcCtx(s.t, ctx, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_asset_context","arguments":{"asset_id":"a-1"}}}`)
+	resp := rpcCtx(s.t, ctx, s.handler(), `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_asset_context","arguments":{"asset_id":"a-1"}}}`)
 	require.Nil(s.t, resp.Error)
 	text := resultText(s.t, resp)
 	var out map[string]any
@@ -440,6 +490,7 @@ func TestKnowledgeScenarios(t *testing.T) {
 				require.Equal(t, "unknown", c.State)
 			}
 		}},
+		{"q: an agent proposes, a person accepts, the evidence moves, and nobody accepts their own credential's proposal", agentProposesAPersonAccepts},
 		{"an unreadable claims store is known false, never an empty list", func(t *testing.T, s *scenario) {
 			h := NewHandler(s.graph, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
 				WithLimits(unlimited{}, unlimited{}).WithKnowledge(failingKnowledge{})

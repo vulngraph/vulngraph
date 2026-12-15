@@ -7,22 +7,40 @@ SELECT pg_advisory_xact_lock(hashtextextended('notes:agent', 0));
 -- name: LockClaims :exec
 SELECT pg_advisory_xact_lock(hashtextextended('notes:claims', 0));
 
+-- name: LockProposals :exec
+SELECT pg_advisory_xact_lock(hashtextextended('notes:proposals', 0));
+
 -- name: CountActiveAgentNotes :one
-SELECT count(*) FROM notes WHERE author_kind = 'agent' AND expires_at > @now::timestamptz;
+SELECT count(*) FROM notes WHERE author_kind = 'agent' AND relation = 'note' AND expires_at > @now::timestamptz;
 
+-- Declared claims only: an agent's proposals are counted apart, so they can never fill a person's room.
 -- name: CountActiveClaims :one
-SELECT count(*) FROM notes WHERE relation <> 'note' AND expires_at > @now::timestamptz;
+SELECT count(*) FROM notes WHERE relation <> 'note' AND status = 'confirmed' AND expires_at > @now::timestamptz;
 
--- A subject's plain notes and its claims are counted apart: @is_claim picks which.
+-- name: CountActiveProposals :one
+SELECT count(*) FROM notes WHERE relation <> 'note' AND status = 'proposed' AND expires_at > @now::timestamptz;
+
+-- name: CountActiveProposalsByCredential :one
+SELECT count(*) FROM notes
+WHERE relation <> 'note' AND status = 'proposed' AND proposer_credential = @credential::text AND expires_at > @now::timestamptz;
+
+-- A subject's plain notes, its declared claims and its proposals are counted apart: @cap_kind
+-- (note, claim or proposal) picks which.
 -- name: InsertNoteIfRoom :one
 INSERT INTO notes (subject_kind, subject_id, body, author, author_kind, status, expires_at,
-                   relation, value, audience, verify_by, content_hash)
+                   relation, value, audience, verify_by, content_hash,
+                   evidence, proposer_credential, proposer_credential_name, proposer_user_id)
 SELECT @subject_kind::text, @subject_id::text, @body::text, @author::text, @author_kind::text, @status::text, @expires_at::timestamptz,
-       @relation::text, @value::jsonb, @audience::text[], sqlc.narg('verify_by')::timestamptz, @content_hash::text
+       @relation::text, @value::jsonb, @audience::text[], sqlc.narg('verify_by')::timestamptz, @content_hash::text,
+       @evidence::jsonb, @proposer_credential::text, @proposer_credential_name::text, @proposer_user_id::text
 WHERE (
   SELECT count(*) FROM notes
   WHERE subject_kind = @subject_kind::text AND subject_id = @subject_id::text AND expires_at > @now::timestamptz
-    AND (relation <> 'note') = @is_claim::boolean
+    AND CASE @cap_kind::text
+          WHEN 'note' THEN relation = 'note'
+          WHEN 'claim' THEN relation <> 'note' AND status = 'confirmed'
+          ELSE relation <> 'note' AND status = 'proposed'
+        END
 ) < @max_active::bigint
 RETURNING *;
 
@@ -37,12 +55,15 @@ WHERE relation = @relation::text
   AND (@subject_kind::text = '' OR subject_kind = @subject_kind::text)
   AND (@subject_id::text = '' OR subject_id = @subject_id::text)
   AND expires_at > @now::timestamptz
+  AND (relation = 'note' OR status = 'confirmed')
 ORDER BY created_at DESC, id
 LIMIT @max_rows::int;
 
+-- A proposal is returned only to the credential that made it (@viewer; '' is nobody).
 -- name: ListActiveClaimsForSubjects :many
 SELECT * FROM notes
 WHERE relation <> 'note'
+  AND (status = 'confirmed' OR (@viewer::text <> '' AND proposer_credential = @viewer::text))
   AND expires_at > @now::timestamptz
   AND subject_kind = ANY(@kinds::text[])
   AND subject_id = ANY(@ids::text[])
@@ -51,6 +72,7 @@ ORDER BY created_at DESC, id;
 -- name: ListActiveClaimsPage :many
 SELECT * FROM notes
 WHERE relation <> 'note'
+  AND status = 'confirmed'
   AND expires_at > @now::timestamptz
   AND (@subject_kind::text = '' OR subject_kind = @subject_kind::text)
   AND (@subject_id::text = '' OR subject_id = @subject_id::text)
@@ -63,15 +85,17 @@ LIMIT @max_rows::int;
 -- For a caller limited to some accounts (@scoped), only rows whose audience holds "*" or one of
 -- its accounts (@audience_any) and whose account subject is one of them come back, so the row
 -- limit is spent on rows the caller may be told about; an asset claim still needs its asset's account.
+-- A proposal is returned only to the credential that made it (@viewer; '' is nobody).
 -- name: SearchActiveClaims :many
 SELECT * FROM notes
 WHERE relation <> 'note'
+  AND (status = 'confirmed' OR (@viewer::text <> '' AND proposer_credential = @viewer::text))
   AND expires_at > @now::timestamptz
   AND (cardinality(@relations::text[]) = 0 OR relation = ANY(@relations::text[]))
   AND (cardinality(@subject_kinds::text[]) = 0 OR subject_kind = ANY(@subject_kinds::text[]))
   AND (@subject_id::text = '' OR subject_id = @subject_id::text)
   AND (NOT @scoped::boolean OR (
-        audience && @audience_any::text[]
+        (audience && @audience_any::text[] OR status = 'proposed')
         AND (subject_kind IN ('estate', 'asset') OR (subject_kind = 'account' AND subject_id = ANY(@scope_accounts::text[])))))
   AND (@search_text::text = '' OR to_tsvector('simple', regexp_replace(value::text, '[^[:alnum:]]+', ' ', 'g'))
         @@ plainto_tsquery('simple', regexp_replace(@search_text::text, '[^[:alnum:]]+', ' ', 'g')))
@@ -101,6 +125,59 @@ ON CONFLICT (note_id) DO UPDATE SET
   reason     = EXCLUDED.reason,
   checked_at = EXCLUDED.checked_at,
   changed_at = EXCLUDED.changed_at;
+
+-- name: ListProposedClaims :many
+SELECT * FROM notes
+WHERE relation <> 'note' AND status = 'proposed' AND expires_at > @now::timestamptz
+ORDER BY created_at DESC, id DESC
+LIMIT @max_rows::int;
+
+-- A later proposal of the same claim by another credential is recorded as a citation, at most 10.
+-- name: AddNoteCitation :execrows
+UPDATE notes
+SET citations = array_append(citations, @credential::text)
+WHERE id = @id::uuid AND proposer_credential <> @credential::text
+  AND NOT (@credential::text = ANY(citations)) AND cardinality(citations) < 10;
+
+-- A fix is recorded once: a claim that already records this fix or a later one is left alone.
+-- name: SetOutcomeVerified :execrows
+UPDATE notes SET verified_by_outcome_at = @fixed_at::timestamptz, verify_by = @verify_by::timestamptz
+WHERE id = @id::uuid AND status = 'confirmed' AND expires_at > @now::timestamptz
+  AND (verified_by_outcome_at IS NULL OR verified_by_outcome_at < @fixed_at::timestamptz);
+
+-- name: UpsertKnowledgeGap :exec
+INSERT INTO knowledge_gaps (day, subject_kind, subject_id, account, lookups, credentials)
+VALUES (@day::date, @subject_kind::text, @subject_id::text, @account::text, 1, ARRAY[@credential::text])
+ON CONFLICT (day, subject_kind, subject_id) DO UPDATE SET
+  lookups = knowledge_gaps.lookups + 1,
+  account = EXCLUDED.account,
+  credentials = CASE
+    WHEN @credential::text = ANY(knowledge_gaps.credentials) OR cardinality(knowledge_gaps.credentials) >= @max_credentials::int
+      THEN knowledge_gaps.credentials
+    ELSE array_append(knowledge_gaps.credentials, @credential::text)
+  END;
+
+-- Subjects asked about since @since by at least @min_credentials distinct credentials, most looked-up first.
+-- name: TopKnowledgeGaps :many
+WITH creds AS (
+  SELECT subject_kind, subject_id, count(DISTINCT cred)::bigint AS n
+  FROM knowledge_gaps, unnest(credentials) AS cred
+  WHERE day >= @since::date
+  GROUP BY subject_kind, subject_id
+), looks AS (
+  SELECT subject_kind, subject_id, max(account)::text AS account, sum(lookups)::bigint AS lookups
+  FROM knowledge_gaps
+  WHERE day >= @since::date
+  GROUP BY subject_kind, subject_id
+)
+SELECT l.subject_kind, l.subject_id, l.account, l.lookups, c.n AS credentials
+FROM looks l JOIN creds c USING (subject_kind, subject_id)
+WHERE c.n >= @min_credentials::bigint
+ORDER BY l.lookups DESC, l.subject_id
+LIMIT @max_rows::int;
+
+-- name: DeleteKnowledgeGapsBefore :execrows
+DELETE FROM knowledge_gaps WHERE day < @before::date;
 
 -- name: GetNote :one
 SELECT * FROM notes WHERE id = $1;

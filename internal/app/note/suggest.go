@@ -102,7 +102,7 @@ func (s *Service) Suggestions(ctx context.Context, after string, limit int) (Sug
 	for i, a := range accounts {
 		subjects[i] = Subject{SubjectAccount, a}
 	}
-	claims, err := s.repo.ListClaims(ctx, subjects, s.now())
+	claims, err := s.repo.ListClaims(ctx, subjects, s.now(), "")
 	if err != nil {
 		return SuggestionPage{}, fmt.Errorf("Suggestions: claims: %w", err)
 	}

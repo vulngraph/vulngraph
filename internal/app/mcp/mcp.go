@@ -159,15 +159,9 @@ type Handler struct {
 	annotate  FindingAnnotator      // nil => list_findings rows report suppression_known=false
 	examples  []graphschema.Example // nil => the graphschema catalogue (tools_schema.go)
 	ownerTags []string              // owner tag keys for fix_location; nil => asset.DefaultOwnerTagKeys
-<<<<<<< HEAD
 	knowledge note.KnowledgeSource  // declared knowledge; nil => knowledge known=false and no ground-rules resource or search_knowledge
 	gaps      note.GapSink          // where a fix-location lookup that found nothing is counted; nil => not counted
-||||||| parent of 86958ed (skills: list_skills and get_skill over MCP, skills hint on investigations)
-	knowledge note.KnowledgeReader  // declared knowledge for get_asset_context; nil => knowledge known=false
-=======
-	knowledge note.KnowledgeReader  // declared knowledge for get_asset_context; nil => knowledge known=false
 	skills    SkillSource           // investigation skills; nil => no skill tools and no skills hint
->>>>>>> 86958ed (skills: list_skills and get_skill over MCP, skills hint on investigations)
 }
 
 func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingContextReader, comp ComplianceComputer, graph GraphExplorer, cypher GraphCypher, stats GraphStats, suppress SuppressionWriter, liveAWS LiveAWSCaller, connectors ConnectorLister, exec ActionExecutor) *Handler {
@@ -636,14 +630,8 @@ const serverInstructions = "Every tool result is wrapped in " + promptfence.Open
 	"properties and relationship directions, then validate_cypher before run_cypher. " +
 	"execute_action needs an approval_token from a human admin for any real change; propose_fix instead puts the fix " +
 	"in front of a person, and execute_proposal carries it out once they approve. " +
-<<<<<<< HEAD
 	friendlyNamesInstruction +
-	fixLocationInstructions + knowledgeInstructions + proposeInstructions +
-||||||| parent of 86958ed (skills: list_skills and get_skill over MCP, skills hint on investigations)
-	fixLocationInstructions + knowledgeInstructions +
-=======
-	fixLocationInstructions + knowledgeInstructions + skillInstructions +
->>>>>>> 86958ed (skills: list_skills and get_skill over MCP, skills hint on investigations)
+	fixLocationInstructions + knowledgeInstructions + proposeInstructions + skillInstructions +
 	"Drift analysis fields (list_drift_analyses, get_drift_analysis) are LLM-derived and advisory: " +
 	"they never authorize a scan, and scan_recommendation unknown means not analysed, not that no scan is needed."
 

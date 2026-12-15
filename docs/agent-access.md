@@ -381,7 +381,6 @@ audience and the claim's subject is in their accounts (a repo's claims need only
 shows them to unlimited callers only, and a limited credential gets no `fix_location` and so none of its repos' claims in an asset's block). When they see none, the response is exactly what
 an asset with no claims returns: no key, no count, and no `withheld_known`.
 
-<<<<<<< HEAD
 **Ground rules and search.** Read the `vulngraph://knowledge/ground-rules` resource before answering who owns
 something, who to escalate to or which rules apply: it lists the `ground_rule`, `runbook`, `tracker` and
 `escalation` claims on the estate and on accounts you may see (at most 60, the estate's first), each with
@@ -425,8 +424,6 @@ proposals and 5 on one subject, and the estate 2,000.
 
 An API key's `get_asset_context` that finds no fix location and no fresh declared `deploys_from` is counted as a
 knowledge gap, which an admin sees at `GET /api/notes/gaps` once two distinct credentials have hit it.
-||||||| parent of 86958ed (skills: list_skills and get_skill over MCP, skills hint on investigations)
-=======
 ### Investigation skills
 
 A skill is an investigation procedure an administrator installed (or the release ships) that an agent
@@ -440,7 +437,6 @@ in `list_skills`; the server does not enforce that an agent loads it. An unknown
 give the same error. The built-in `find-fix-location` skill walks through the `fix_location` and
 `knowledge` blocks above. The format, where skills come from, how an admin installs and pins one,
 and the audit trail are in [Agent skills](skills.md).
->>>>>>> 86958ed (skills: list_skills and get_skill over MCP, skills hint on investigations)
 
 ### MCP resources
 

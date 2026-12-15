@@ -390,7 +390,6 @@ export function useAddClaim() {
   });
 }
 
-<<<<<<< HEAD
 // Account claims the accounts' own IaC supports. Each page reads a bounded number of
 // accounts, so nothing loads until an admin asks; a failed page is an error, and
 // unread_accounts names accounts whose evidence could not be read.
@@ -468,8 +467,9 @@ export function useKnowledgeGaps() {
   return useQuery({
     queryKey: ["notes", "gaps"],
     queryFn: () => api.get<NoteGaps>("/api/notes/gaps"),
-||||||| parent of 1371b9c (skills: Settings, Agent skills page and API key skill limit)
-=======
+  });
+}
+
 // ── Agent skills ────────────────────────────────────────────────────────────
 // Investigation procedures agents load over MCP. Any signed-in user reads; every
 // write is admin-only on a signed-in session. The body is text, never HTML.
@@ -526,7 +526,6 @@ export function useDeleteSkill() {
   return useMutation({
     mutationFn: (name: string) => api.del<void>(`/api/skills/${encodeURIComponent(name)}`),
     onSuccess: () => invalidateSkills(qc),
->>>>>>> 1371b9c (skills: Settings, Agent skills page and API key skill limit)
   });
 }
 

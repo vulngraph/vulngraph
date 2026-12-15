@@ -204,16 +204,12 @@ export type LLMUsageSummary = Schemas["LLMUsageSummary"];
 export type BlastRadius = Schemas["BlastRadius"];
 export type Suppression = Schemas["Suppression"];
 export type Note = Schemas["Note"];
-<<<<<<< HEAD
 export type NoteContextRepo = Schemas["NoteContextRepo"];
 export type NoteImportResult = Schemas["NoteImportResult"];
-||||||| parent of 1371b9c (skills: Settings, Agent skills page and API key skill limit)
-=======
 export type Skill = Schemas["Skill"];
 export type SkillDetail = Schemas["SkillDetail"];
 export type PreviewSkillResponse = Schemas["PreviewSkillResponse"];
 export type InstallSkillResponse = Schemas["InstallSkillResponse"];
->>>>>>> 1371b9c (skills: Settings, Agent skills page and API key skill limit)
 export type AgentProposal = Schemas["AgentProposal"];
 export type AgentWorkItem = Schemas["AgentWorkItem"];
 export type OAuthConsent = Schemas["OAuthConsent"];

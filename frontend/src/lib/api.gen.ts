@@ -3888,7 +3888,6 @@ export interface components {
              */
             expires_at: string;
         };
-<<<<<<< HEAD
         NoteContextRepo: {
             /** @description Lower-case owner/name. */
             repo: string;
@@ -3959,8 +3958,7 @@ export interface components {
             if_hash?: string;
             /** @description Who the accepted claim is shown to: account ids, or *, as when a claim is declared. Absent keeps the claim's own audience; empty shows it to unlimited callers only. A claim only. */
             audience?: string[];
-||||||| parent of 1371b9c (skills: Settings, Agent skills page and API key skill limit)
-=======
+        };
         /** @description What a skill is for. All three empty means a general skill that applies to any investigation; otherwise it applies when any list has a match. */
         SkillAppliesTo: {
             /** @description Finding check ids; an entry ending in * is a prefix. */
@@ -4040,7 +4038,6 @@ export interface components {
             if_digest?: string;
             enabled?: boolean;
             required?: boolean;
->>>>>>> 1371b9c (skills: Settings, Agent skills page and API key skill limit)
         };
         AgentReview: {
             /** @enum {string} */

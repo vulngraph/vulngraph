@@ -1687,9 +1687,16 @@ var mutations = []Mutation{
 	{
 		Guard: "TestReadAPIGatewayV2", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/apigatewayv2.go",
-		Old:  "return nil, 0, fmt.Errorf(\"unauthorizedRoutes: %w\", err)",
-		New:  "return nil, 0, nil",
+		Old:  "if err != nil {\n\t\t\treturn nil, 0, fmt.Errorf(\"unauthorizedRoutes: %w\", err)",
+		New:  "if err != nil {\n\t\t\treturn nil, 0, nil",
 		Why:  "a denied GetRoutes is recorded as 'no unauthenticated routes', closing the High finding as fixed on a missing permission",
+	},
+	{
+		Guard: "TestNoNilComparedPaginationToken", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/ssm_documents.go",
+		Old:  "if lastPage(page.NextToken) {",
+		New:  "if page.NextToken == nil {",
+		Why:  "a nil-only token check reads LocalStack's empty last-page token as 'more' and lists SSM documents forever",
 	},
 	{
 		Guard: "TestReadSSMDocuments", Pkg: "./internal/collect/aws",

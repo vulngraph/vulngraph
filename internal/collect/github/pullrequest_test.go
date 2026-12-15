@@ -265,7 +265,7 @@ func listServer(t *testing.T, total int) (*httptest.Server, *atomic.Int32, *atom
 				break
 			}
 			item := map[string]any{
-				"number": n + 1, "html_url": fmt.Sprintf("https://github.com/acme-corp/infra/pull/%d", n+1), "body": "Vulngraph-Fix: tok",
+				"number": n + 1, "html_url": fmt.Sprintf("https://github.com/acme-corp/infra/pull/%d", n+1), "body": "Vulngraph-Fix: tok", "created_at": "2026-12-10T08:30:00Z",
 				"head": map[string]any{"ref": "vulngraph/fix-x", "repo": map[string]any{"full_name": "acme-corp/infra"}},
 				"base": map[string]any{"repo": map[string]any{"full_name": "acme-corp/infra"}},
 			}
@@ -290,7 +290,7 @@ func TestPullRequestReader_ListsOpenPullRequestsWithTheirHeadAndBody(t *testing.
 	require.Len(t, got, 5)
 	require.Equal(t, OpenCandidate{
 		Number: 1, HTMLURL: "https://github.com/acme-corp/infra/pull/1", BaseRepo: "acme-corp/infra", HeadRepo: "acme-corp/infra",
-		HeadRef: "vulngraph/fix-x", Body: "Vulngraph-Fix: tok",
+		HeadRef: "vulngraph/fix-x", Body: "Vulngraph-Fix: tok", CreatedAt: time.Date(2026, 12, 10, 8, 30, 0, 0, time.UTC),
 	}, got[0])
 	require.Empty(t, got[1].HeadRepo, "a head repo that is gone is empty, so it never matches a tag")
 	require.Len(t, got[1].Body, maxBodyRead, "a body is read only as far as a trailer could be")

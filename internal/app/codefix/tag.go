@@ -18,6 +18,8 @@ const (
 	TagTTL = 14 * 24 * time.Hour
 	// MaxTagsPerFinding bounds the tags outstanding for one finding.
 	MaxTagsPerFinding = 5
+	// LinkTool is the MCP tool a credential must be allowed for its tags to link.
+	LinkTool = "link_pull_request"
 	// TrailerKey starts the trailer line a tagged pull request body carries.
 	TrailerKey = "Vulngraph-Fix:"
 
@@ -94,13 +96,13 @@ func slug(s string) string {
 
 // agentCaller is the caller of a tool that acts for an admin's agent credential,
 // or ErrForbidden.
-func agentCaller(ctx context.Context) (auth.User, string, error) {
+func agentCaller(ctx context.Context) (auth.User, auth.APIKeyRecord, error) {
 	u, ok := auth.UserFromContext(ctx)
 	key, isKey := auth.APIKeyFromContext(ctx)
 	if !ok || !isKey || u.ID == "" || u.Role != auth.RoleAdmin || auth.BypassFromContext(ctx) {
-		return auth.User{}, "", fmt.Errorf("%w: only an admin agent's credential is given a tag or links a pull request", ErrForbidden)
+		return auth.User{}, auth.APIKeyRecord{}, fmt.Errorf("%w: only an admin agent's credential is given a tag or links a pull request", ErrForbidden)
 	}
-	return u, key.Principal(), nil
+	return u, key, nil
 }
 
 // Tag issues, or returns again, the tag for a finding's plan. Where the plan
@@ -109,10 +111,15 @@ func agentCaller(ctx context.Context) (auth.User, string, error) {
 // nothing it was bound to: where the fix goes changing, the proposal being
 // withdrawn or the admin losing their rights each leave it unused.
 func (s *Service) Tag(ctx context.Context, findingID, proposalID string) (Tag, error) {
-	u, agent, err := agentCaller(ctx)
+	u, key, err := agentCaller(ctx)
 	if err != nil {
 		return Tag{}, fmt.Errorf("Tag: %w", err)
 	}
+	if !key.Limits.AllowsTool(LinkTool) {
+		// A tag is a way to link: a credential not allowed that tool is not given one.
+		return Tag{}, fmt.Errorf("Tag: %w: this credential may not call %s", ErrForbidden, LinkTool)
+	}
+	agent := key.Principal()
 	plan, err := s.Plan(ctx, Subject{FindingID: findingID})
 	if err != nil {
 		return Tag{}, fmt.Errorf("Tag: %w", err)

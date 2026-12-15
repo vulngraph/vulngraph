@@ -110,7 +110,7 @@ func (p pullRequestReader) OpenPullRequests(ctx context.Context, repo string) (c
 	}
 	out := codefix.OpenPullRequests{List: make([]codefix.Candidate, len(cands)), Complete: complete}
 	for i, c := range cands {
-		out.List[i] = codefix.Candidate{Number: c.Number, HTMLURL: c.HTMLURL, BaseRepo: c.BaseRepo, HeadRepo: c.HeadRepo, HeadRef: c.HeadRef, Body: c.Body}
+		out.List[i] = codefix.Candidate{Number: c.Number, HTMLURL: c.HTMLURL, BaseRepo: c.BaseRepo, HeadRepo: c.HeadRepo, HeadRef: c.HeadRef, Body: c.Body, CreatedAt: c.CreatedAt}
 	}
 	return out, nil
 }
@@ -128,17 +128,11 @@ func (w workerProposals) Get(ctx context.Context, id string) (agentwork.Proposal
 	return p, nil
 }
 
-// ExecutedSince lists the proposals executed since a time, newest first.
+// ExecutedSince lists the cloud actions executed since a time, newest first.
 func (w workerProposals) ExecutedSince(ctx context.Context, since time.Time, limit int) ([]agentwork.Proposal, error) {
-	all, err := w.repo.ListProposals(ctx, agentwork.ProposalFilter{Statuses: []string{agentwork.StatusExecuted}, Limit: limit})
+	out, err := w.repo.ExecutedSince(ctx, since, limit)
 	if err != nil {
 		return nil, fmt.Errorf("executed proposals: %w", err)
-	}
-	out := all[:0:0]
-	for _, p := range all {
-		if p.ExecutedAt.After(since) {
-			out = append(out, p)
-		}
 	}
 	return out, nil
 }

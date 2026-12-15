@@ -22,19 +22,23 @@ Asking again returns the same tag; a finding has at most five outstanding; a tag
 
 **A tag is a pointer, never authority.** It says which pull request to look at, nothing about
 whether to believe it. Discovery lists the open pull requests of repos that have an outstanding tag
-and matches a pull request whose head branch equals the suggested branch, or whose body has the
-trailer line, **only when its head is in the planned repo itself** (a fork's pull request is
+and matches a pull request whose head branch equals the suggested branch, or (for a tag issued without a
+proposal) whose body has the trailer line, opened no earlier than the tag, **only when its head is in
+the planned repo itself** (a fork's pull request is
 anyone's, and a token read from a public pull request is no secret). A match goes through the same
 code as `link_pull_request` (`linkPR`): the plan as it stands, the repo's host, the gate and, under
 `vulngraph_approval`, the approved proposal with its approver's authority, the pull request opened
 after the approval and not merged, one pull request per proposal, the default branch, the planned
 path, the staleness bound and the per-finding cap. On top of that, the plan must still send the fix
 where the tag was issued for, and the admin the tag was issued to must still be an enabled admin
-with the authority they had. An unknown token matches nothing; a refused match leaves the tag, to be
+with the authority they had. If two open pull requests carry one tag, neither is linked (the log says so); `link_pull_request`
+names the right one. A tag is issued only to a credential allowed `link_pull_request`, and at
+discovery that credential must still exist, be unexpired, unrevoked or enabled, be admin, and still be
+allowed the tool. An unknown token matches nothing; a refused match leaves the tag, to be
 looked at again after an hour. The link is recorded as `auto-discovery`.
 
 **Bounded reads.** Discovery runs in the tracking job, before the poll. It reads at most 200
-outstanding tags, lists at most 20 repos (the longest unscanned first), and per repo three pages of
+outstanding tags, lists at most 20 repos (the longest unscanned first, stamped before the listing is read so an unreadable repo cannot starve the rest), and per repo three pages of
 100 open pull requests, `GET /repos/{repo}/pulls?state=open`. That endpoint needs only
 **Pull requests: read** (GitHub's permissions table lists it at read, with no additional
 permission), the grant ADR 107 already added, and the same repo-scoped, cached installation token

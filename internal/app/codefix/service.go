@@ -38,8 +38,12 @@ type Store interface {
 	ScanTags(ctx context.Context, ids []string, now time.Time) error
 
 	RecordPrecedent(ctx context.Context, p Precedent, now time.Time) error
-	Precedents(ctx context.Context, checkID string, since time.Time, limit int) ([]Precedent, error)
-	PrecedentChannels(ctx context.Context, checkID string, since time.Time) ([]ChannelCount, error)
+	Precedents(ctx context.Context, checkID string, since time.Time, limit int, scope PrecedentScope) ([]Precedent, error)
+	PrecedentChannels(ctx context.Context, checkID string, since time.Time, scope PrecedentScope) ([]ChannelCount, error)
+	// Credential reads the standing of the credential behind a principal
+	// ("key:<id>", "identity:<id>" or "oauth:<id>"): ErrNotFound when it is gone,
+	// revoked, expired or disabled.
+	Credential(ctx context.Context, principal string) (CredentialState, error)
 	// PrecedentChannelsOf maps each of these findings that has a precedent to
 	// its channel.
 	PrecedentChannelsOf(ctx context.Context, findingIDs []string) (map[string]string, error)

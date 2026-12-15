@@ -117,17 +117,29 @@ WHERE (CASE EXCLUDED.channel WHEN 'pr' THEN 3 WHEN 'executor' THEN 2 ELSE 1 END)
     > (CASE code_fix_precedents.channel WHEN 'pr' THEN 3 WHEN 'executor' THEN 2 ELSE 1 END);
 
 -- name: ListCodeFixPrecedentsForCheck :many
+-- Scoped: only those in the accounts that name no repo (a repo belongs to no account).
 SELECT * FROM code_fix_precedents
 WHERE check_id = @check_id AND fixed_at > @since::timestamptz
+  AND (NOT @scoped::boolean OR (channel <> 'pr' AND account_id = ANY(@accounts::text[])))
 ORDER BY fixed_at DESC
 LIMIT @lim;
 
 -- name: CountCodeFixPrecedentChannels :many
 SELECT channel, count(*) AS n FROM code_fix_precedents
 WHERE check_id = @check_id AND fixed_at > @since::timestamptz
+  AND (NOT @scoped::boolean OR (channel <> 'pr' AND account_id = ANY(@accounts::text[])))
 GROUP BY channel
 ORDER BY n DESC, channel;
 
 -- name: ListCodeFixPrecedentChannels :many
 -- The strongest recorded channel of each of these findings.
 SELECT finding_id, channel FROM code_fix_precedents WHERE finding_id = ANY(@ids::text[]);
+
+-- name: CodeFixKeyCredential :one
+SELECT scopes, expires_at, allowed_tools FROM api_keys WHERE id = @id::uuid;
+
+-- name: CodeFixIdentityCredential :one
+SELECT scope, enabled, allowed_tools FROM agent_identities WHERE id = @id::uuid;
+
+-- name: CodeFixGrantCredential :one
+SELECT scope, revoked_at, allowed_tools FROM oauth_grants WHERE id = @id::uuid;

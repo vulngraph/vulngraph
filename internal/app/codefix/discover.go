@@ -38,6 +38,16 @@ type Candidate struct {
 	HeadRepo string
 	HeadRef  string
 	Body     string
+	// CreatedAt is when it was opened.
+	CreatedAt time.Time
+}
+
+// CredentialState is what a credential is now, for a tag issued to it.
+type CredentialState struct {
+	// Admin: its scope is admin.
+	Admin bool
+	// AllowsLink: its tool allowlist, if any, includes link_pull_request.
+	AllowsLink bool
 }
 
 // OpenPullRequests is what the reader adds for discovery: the newest open pull
@@ -50,17 +60,26 @@ type OpenPullRequests struct {
 
 // DiscoverResult counts what one discovery run did.
 type DiscoverResult struct {
-	Repos, Matched, Linked, Refused, Unread int
+	Repos, Matched, Linked, Refused, Ambiguous, Unread int
 }
 
 // carries reports whether a pull request is the one a tag was issued for: from
-// a branch of the same repo (a fork's pull request is anyone's), named as the
-// tag suggested or carrying its trailer. It is a match, not a vouching.
+// a branch of the same repo (a fork's pull request is anyone's), opened no
+// earlier than the tag (an older one edited to add the trailer is not it), and
+// named as the tag suggested. A tag for a proposal is matched by that exact
+// branch alone: a trailer is text anyone who can read the pull request can copy.
+// It is a match, not a vouching.
 func (t Tag) carries(c Candidate) bool {
 	if !strings.EqualFold(c.HeadRepo, t.Repo) || !strings.EqualFold(c.BaseRepo, t.Repo) {
 		return false
 	}
-	return c.HeadRef == t.Branch || hasTrailer(c.Body, t.Token)
+	if c.CreatedAt.IsZero() || c.CreatedAt.Before(t.CreatedAt) {
+		return false
+	}
+	if c.HeadRef == t.Branch {
+		return true
+	}
+	return t.ProposalID == "" && hasTrailer(c.Body, t.Token)
 }
 
 // hasTrailer reports whether body has a "Vulngraph-Fix: <token>" line.
@@ -108,6 +127,9 @@ func (s *Service) Discover(ctx context.Context) (DiscoverResult, error) {
 		}
 		repoTags := byRepo[key]
 		res.Repos++
+		// Stamped before the listing is read, so a repo that cannot be listed goes to
+		// the back of the queue and cannot starve the ones that can.
+		s.markScanned(ctx, repoTags, now)
 		open, err := s.prs.OpenPullRequests(ctx, repoTags[0].Repo)
 		if err != nil {
 			res.Unread++
@@ -117,13 +139,27 @@ func (s *Service) Discover(ctx context.Context) (DiscoverResult, error) {
 		if !open.Complete {
 			log.FromContext(ctx).Warn().Str("repo", repoTags[0].Repo).Msg("codefix: more open pull requests than were listed; a tagged one may not have been seen")
 		}
-		s.markScanned(ctx, repoTags, now)
 		for _, t := range repoTags {
+			var found []Candidate
 			for _, c := range open.List {
 				if t.carries(c) {
-					res.Matched++
-					s.linkTagged(ctx, t, c, now, &res)
-					break
+					found = append(found, c)
+				}
+			}
+			switch len(found) {
+			case 0:
+			case 1:
+				res.Matched++
+				s.linkTagged(ctx, t, found[0], now, &res)
+			default:
+				// Two pull requests claim one tag: which is the agent's is not for
+				// Vulngraph to guess. link_pull_request still names the right one.
+				res.Matched++
+				res.Ambiguous++
+				log.FromContext(ctx).Warn().Str("repo", t.Repo).Str("finding_id", t.FindingID).Int("pull_requests", len(found)).
+					Msg("codefix: more than one open pull request carries the same tag; none is linked")
+				if err := s.store.RefuseTag(ctx, t.ID, now); err != nil {
+					log.FromContext(ctx).Warn().Err(err).Msg("codefix: refusal not recorded")
 				}
 			}
 		}
@@ -147,6 +183,9 @@ func (s *Service) linkTagged(ctx context.Context, t Tag, c Candidate, now time.T
 	ref, err := ParsePRURL(c.HTMLURL)
 	if err == nil {
 		err = s.checkIssuer(ctx, t)
+	}
+	if err == nil {
+		err = s.checkAgent(ctx, t)
 	}
 	var prop *agentwork.Proposal
 	if err == nil && t.ProposalID != "" {
@@ -194,6 +233,24 @@ func (s *Service) checkIssuer(ctx context.Context, t Tag) error {
 		return refuse("the user the tag was issued to is no longer an admin")
 	case u.AuthorityVersion != t.IssuerAuthority:
 		return refuse("the admin's authority changed since the tag was issued")
+	}
+	return nil
+}
+
+// checkAgent holds a tag to the credential it was issued to still being a live,
+// admin credential that may call link_pull_request: revoking it, letting it
+// expire, narrowing it or demoting it ends what its tags can do.
+func (s *Service) checkAgent(ctx context.Context, t Tag) error {
+	c, err := s.store.Credential(ctx, t.Agent)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return refuse("the credential the tag was issued to is gone, revoked, expired or disabled")
+	case err != nil:
+		return fmt.Errorf("credential %s: %w", t.Agent, ErrUnreadable)
+	case !c.Admin:
+		return refuse("the credential the tag was issued to is no longer an admin credential")
+	case !c.AllowsLink:
+		return refuse("the credential the tag was issued to may no longer call %s", LinkTool)
 	}
 	return nil
 }

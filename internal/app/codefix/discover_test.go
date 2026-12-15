@@ -28,7 +28,7 @@ func taggedWorld(t *testing.T) (*world, Tag) {
 func candidate(n int, headRef, body string) Candidate {
 	return Candidate{
 		Number: n, HTMLURL: fmt.Sprintf("https://github.com/%s/pull/%d", repoName, n), BaseRepo: repoName, HeadRepo: repoName,
-		HeadRef: headRef, Body: body,
+		HeadRef: headRef, Body: body, CreatedAt: testNow.Add(time.Minute),
 	}
 }
 
@@ -134,8 +134,11 @@ func TestDiscover_AMatchedPullRequestStillHasToPassLink(t *testing.T) {
 			u.DisabledAt = &now
 			w.approvers.users["u-owner"] = u
 		},
-		"the admin is gone": func(w *world, _ Tag) { delete(w.approvers.users, "u-owner") },
-		"no issuer lookup":  func(w *world, _ Tag) { w.svc.WithApprovers(nil) },
+		"the admin is gone":           func(w *world, _ Tag) { delete(w.approvers.users, "u-owner") },
+		"the credential was revoked":  func(w *world, _ Tag) { delete(w.store.creds, "key:k1") },
+		"the credential was demoted":  func(w *world, _ Tag) { w.store.creds["key:k1"] = CredentialState{Admin: false, AllowsLink: true} },
+		"the credential was narrowed": func(w *world, _ Tag) { w.store.creds["key:k1"] = CredentialState{Admin: true, AllowsLink: false} },
+		"no issuer lookup":            func(w *world, _ Tag) { w.svc.WithApprovers(nil) },
 		"too many links already": func(w *world, _ Tag) {
 			for i := 0; i < MaxLinksPerFinding; i++ {
 				w.store.links = append(w.store.links, Link{ID: itoa(i), FindingID: findingID, Repo: repoName, Number: 100 + i})
@@ -250,7 +253,7 @@ func TestDiscover_AnUnreadableListingChangesNothing(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, res.Unread)
 	assert.Empty(t, w.store.links)
-	assert.Zero(t, w.store.scanned[tag.ID], "an unread repo is not marked as scanned")
+	assert.Equal(t, 1, w.store.scanned[tag.ID], "an unread repo is still stamped, so it cannot starve the ones that can be read")
 	assert.False(t, w.store.refused[tag.ID])
 }
 
@@ -292,5 +295,106 @@ func TestDiscover_ATagIsBoundToWhereTheFixWent(t *testing.T) {
 			assert.Equal(t, 1, res.Refused, "the tag was issued for %s", tag.Path)
 			assert.Empty(t, w.store.links)
 		})
+	}
+}
+
+func TestDiscover_ACredentialThatCannotBeReadIsUnreadNotRefused(t *testing.T) {
+	w, tag := taggedWorld(t)
+	w.store.credErr = errBoom
+	res, err := w.svc.Discover(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, DiscoverResult{Repos: 1, Matched: 1, Unread: 1}, res)
+	assert.Empty(t, w.store.links, "what cannot be checked is not linked")
+	assert.False(t, w.store.refused[tag.ID], "and is looked at again next run")
+}
+
+func TestDiscover_TwoPullRequestsCarryingOneTagLinkNeither(t *testing.T) {
+	w, tag := taggedWorld(t)
+	w.addPR(openPR(8, planPath))
+	// A decoy that copied the trailer, opened after the tag, beside the agent's own.
+	w.prs.open = []Candidate{candidate(7, tag.Branch, ""), candidate(8, "someone/else", "Looks fine.\n"+tag.Trailer())}
+	res, err := w.svc.Discover(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Ambiguous)
+	assert.Zero(t, res.Linked)
+	assert.Empty(t, w.store.links, "which is the agent's is not for Vulngraph to guess; a refused decoy must not block the real one by being first")
+	assert.True(t, w.store.refused[tag.ID])
+
+	// link_pull_request still names the right one.
+	_, err = w.svc.Link(adminAgent(), linkReq())
+	require.NoError(t, err)
+}
+
+func TestDiscover_APullRequestOlderThanTheTagIsNotIt(t *testing.T) {
+	for name, at := range map[string]time.Time{
+		"opened before the tag was issued": testNow.Add(-time.Hour),
+		"opening time unknown":             {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, tag := taggedWorld(t)
+			c := candidate(7, tag.Branch, tag.Trailer())
+			c.CreatedAt = at
+			w.prs.open = []Candidate{c}
+			res, err := w.svc.Discover(context.Background())
+			require.NoError(t, err)
+			assert.Zero(t, res.Matched, "an older pull request edited to add the trailer is not the agent's")
+			assert.Empty(t, w.store.links)
+		})
+	}
+	w, tag := taggedWorld(t)
+	c := candidate(7, "x", tag.Trailer())
+	c.CreatedAt = testNow // opened at the moment the tag was issued
+	w.prs.open = []Candidate{c}
+	res, err := w.svc.Discover(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Linked, "at or after the tag is fine")
+}
+
+func TestDiscover_AProposalsTagMatchesItsExactBranchOnly(t *testing.T) {
+	w := newWorld()
+	w.unprotect()
+	p := approvedProposal("key:k1")
+	p.Status = agentwork.StatusPending
+	w.proposals.byID[p.ID] = p
+	tag, err := w.svc.Tag(adminAgent(), findingID, p.ID)
+	require.NoError(t, err)
+	w.proposals.byID[p.ID] = approvedProposal("key:k1")
+	w.addPR(openPR(7, planPath))
+
+	w.prs.open = []Candidate{candidate(7, "agent/own-name", tag.Trailer())}
+	res, err := w.svc.Discover(context.Background())
+	require.NoError(t, err)
+	assert.Zero(t, res.Matched, "a trailer is text anyone who can read the pull request can copy")
+
+	w.prs.open = []Candidate{candidate(7, tag.Branch, "")}
+	res, err = w.svc.Discover(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, res.Linked)
+}
+
+func TestDiscover_RepoThatCannotBeListedAreStillStamped(t *testing.T) {
+	w := newWorld()
+	w.prs.listErr = ErrUnreadable
+	for i := 0; i < MaxDiscoverRepos+5; i++ {
+		w.store.tags = append(w.store.tags, Tag{ID: fmt.Sprintf("t-%d", i), Token: fmt.Sprintf("tok%d", i), Repo: fmt.Sprintf("acme-corp/r%d", i), FindingID: "f", ExpiresAt: testNow.Add(time.Hour)})
+	}
+	res, err := w.svc.Discover(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, MaxDiscoverRepos, res.Unread)
+	assert.Len(t, w.store.scanned, MaxDiscoverRepos, "each repo tried is stamped, so the same twenty do not hold the queue")
+}
+
+func TestAgentCaller_NeverABypassedOrLimitedCredential(t *testing.T) {
+	_, _, err := agentCaller(adminAgent())
+	require.NoError(t, err)
+	_, _, err = agentCaller(auth.ContextWithBypass(adminAgent()))
+	require.ErrorIs(t, err, ErrForbidden, "an auth bypass is no agent credential")
+}
+
+func TestPGRepo_CredentialOfNoSuchShapeIsNotFound(t *testing.T) {
+	r := &PGRepo{}
+	for _, p := range []string{"", "key:", "key:not-a-uuid", "other:11111111-1111-4111-8111-111111111111", "11111111-1111-4111-8111-111111111111"} {
+		_, err := r.Credential(context.Background(), p)
+		require.ErrorIs(t, err, ErrNotFound, p)
 	}
 }

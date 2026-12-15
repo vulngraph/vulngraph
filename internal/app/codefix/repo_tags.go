@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -94,8 +96,10 @@ func (r *PGRepo) RecordPrecedent(ctx context.Context, p Precedent, now time.Time
 	return nil
 }
 
-func (r *PGRepo) Precedents(ctx context.Context, checkID string, since time.Time, limit int) ([]Precedent, error) {
-	rows, err := r.q.ListCodeFixPrecedentsForCheck(ctx, sqlcgen.ListCodeFixPrecedentsForCheckParams{CheckID: checkID, Since: since, Lim: int32(limit)})
+func (r *PGRepo) Precedents(ctx context.Context, checkID string, since time.Time, limit int, scope PrecedentScope) ([]Precedent, error) {
+	rows, err := r.q.ListCodeFixPrecedentsForCheck(ctx, sqlcgen.ListCodeFixPrecedentsForCheckParams{
+		CheckID: checkID, Since: since, Scoped: scope.Limited, Accounts: nonNilStrings(scope.Accounts), Lim: int32(limit),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("Precedents: %w", err)
 	}
@@ -109,8 +113,10 @@ func (r *PGRepo) Precedents(ctx context.Context, checkID string, since time.Time
 	return out, nil
 }
 
-func (r *PGRepo) PrecedentChannels(ctx context.Context, checkID string, since time.Time) ([]ChannelCount, error) {
-	rows, err := r.q.CountCodeFixPrecedentChannels(ctx, sqlcgen.CountCodeFixPrecedentChannelsParams{CheckID: checkID, Since: since})
+func (r *PGRepo) PrecedentChannels(ctx context.Context, checkID string, since time.Time, scope PrecedentScope) ([]ChannelCount, error) {
+	rows, err := r.q.CountCodeFixPrecedentChannels(ctx, sqlcgen.CountCodeFixPrecedentChannelsParams{
+		CheckID: checkID, Since: since, Scoped: scope.Limited, Accounts: nonNilStrings(scope.Accounts),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("PrecedentChannels: %w", err)
 	}
@@ -146,4 +152,45 @@ func toTag(row sqlcgen.CodeFixTag) Tag {
 		ProposalID: uuidString(row.ProposalID), Agent: row.Agent, IssuedBy: row.IssuedByUserID, IssuerAuthority: row.IssuerAuthority,
 		CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt,
 	}
+}
+
+// Credential reads whether the credential behind a principal is still live and
+// what it may do. A principal of another shape is not found.
+func (r *PGRepo) Credential(ctx context.Context, principal string) (CredentialState, error) {
+	kind, id, ok := strings.Cut(principal, ":")
+	if !ok || !optUUID(id).Valid {
+		return CredentialState{}, fmt.Errorf("Credential: %w", ErrNotFound)
+	}
+	var (
+		scope string
+		tools []string
+		live  bool
+		err   error
+	)
+	switch kind {
+	case "key":
+		var row sqlcgen.CodeFixKeyCredentialRow
+		row, err = r.q.CodeFixKeyCredential(ctx, id)
+		scope, tools, live = row.Scopes, row.AllowedTools, !row.ExpiresAt.Valid || row.ExpiresAt.Time.After(time.Now())
+	case "identity":
+		var row sqlcgen.CodeFixIdentityCredentialRow
+		row, err = r.q.CodeFixIdentityCredential(ctx, id)
+		scope, tools, live = row.Scope, row.AllowedTools, row.Enabled
+	case "oauth":
+		var row sqlcgen.CodeFixGrantCredentialRow
+		row, err = r.q.CodeFixGrantCredential(ctx, id)
+		scope, tools, live = row.Scope, row.AllowedTools, !row.RevokedAt.Valid
+	default:
+		return CredentialState{}, fmt.Errorf("Credential: %w", ErrNotFound)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return CredentialState{}, fmt.Errorf("Credential: %w", ErrNotFound)
+	}
+	if err != nil {
+		return CredentialState{}, fmt.Errorf("Credential: %w", err)
+	}
+	if !live {
+		return CredentialState{}, fmt.Errorf("Credential: %w", ErrNotFound)
+	}
+	return CredentialState{Admin: scope == "admin", AllowsLink: tools == nil || slices.Contains(tools, LinkTool)}, nil
 }

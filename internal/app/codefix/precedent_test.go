@@ -2,6 +2,7 @@ package codefix
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -301,4 +302,47 @@ func TestClipFiles(t *testing.T) {
 	assert.Len(t, clipFiles(many), maxPrecedentFiles)
 	assert.Len(t, clipFiles([]string{string(make([]byte, 1000))}[0:1])[0], maxFileLen)
 	assert.Empty(t, clipFiles(nil))
+}
+
+func TestPrecedentsFor_AScopedSplitIsNotCutByThePoolAndSaysWhatIsHidden(t *testing.T) {
+	w := newWorld()
+	// Sixty newer precedents in another account, and five older ones in the caller's.
+	for i := 0; i < 60; i++ {
+		p := prec(fmt.Sprintf("other-%d", i), ChannelExecutor, "", "", testNow.Add(-time.Duration(i+1)*time.Minute))
+		p.AccountID = "999"
+		w.store.precedents = append(w.store.precedents, p)
+	}
+	for i := 0; i < 5; i++ {
+		w.store.precedents = append(w.store.precedents, prec(fmt.Sprintf("mine-%d", i), ChannelOutOfBand, "", "", testNow.Add(-time.Duration(i+1)*time.Hour)))
+	}
+	scope, _ := estatescope.New([]string{"111"})
+	set := w.svc.PrecedentsFor(estatescope.With(context.Background(), scope), checkID, "", "")
+	require.True(t, set.Known)
+	assert.Len(t, set.Items, MaxPrecedents, "the caller's own are found though sixty others are newer")
+	assert.Equal(t, []ChannelCount{{ChannelOutOfBand, 5}}, set.Channels, "the split is counted over everything visible, not over a page of rows")
+	assert.True(t, set.ScopeLimited, "and what is hidden is said to be")
+
+	full := w.svc.PrecedentsFor(context.Background(), checkID, "", "")
+	assert.False(t, full.ScopeLimited)
+	assert.Equal(t, 65, full.Channels[0].N+full.Channels[1].N)
+
+	own := newWorld()
+	own.store.precedents = []Precedent{prec("f1", ChannelOutOfBand, "", "", testNow.Add(-time.Hour))}
+	set = own.svc.PrecedentsFor(estatescope.With(context.Background(), scope), checkID, "", "")
+	assert.False(t, set.ScopeLimited, "nothing hidden, nothing said")
+}
+
+func TestRecordExecutorFixes_CountsAFindingOnce(t *testing.T) {
+	w := newWorld()
+	first, second := testNow.Add(-5*time.Hour), testNow.Add(-4*time.Hour)
+	w.execs.props = []agentwork.Proposal{executedProposal("p2", findingID, "b", second), executedProposal("p1", findingID, "a", first)}
+	w.setFinding(func(f *finding.Finding) {
+		f.ResolvedAt, f.ResolutionReason = second.Add(time.Hour), finding.ReasonFixed
+	})
+	w.seenAt(testNow)
+	n, err := w.svc.RecordExecutorFixes(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, n, "two executions of one finding are one fix")
+	require.Len(t, w.store.precedents, 1)
+	assert.Equal(t, "b", w.store.precedents[0].Action, "the latest execution is the one recorded")
 }

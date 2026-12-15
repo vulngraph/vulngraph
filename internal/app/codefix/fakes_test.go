@@ -168,6 +168,8 @@ type fakeStore struct {
 	refused    map[string]bool
 	precedents []Precedent
 	precErr    error
+	creds      map[string]CredentialState
+	credErr    error
 }
 
 // InsertLink models the table: linking the same pull request to the same
@@ -321,15 +323,19 @@ func (f *fakeStore) RecordPrecedent(_ context.Context, p Precedent, now time.Tim
 	return nil
 }
 
-func (f *fakeStore) Precedents(_ context.Context, checkID string, since time.Time, limit int) ([]Precedent, error) {
+func (f *fakeStore) Precedents(_ context.Context, checkID string, since time.Time, limit int, scope PrecedentScope) ([]Precedent, error) {
 	if f.precErr != nil {
 		return nil, f.precErr
 	}
 	var out []Precedent
 	for _, p := range f.precedents {
-		if p.CheckID == checkID && p.FixedAt.After(since) {
-			out = append(out, p)
+		if p.CheckID != checkID || !p.FixedAt.After(since) {
+			continue
 		}
+		if scope.Limited && (p.Channel == ChannelPR || !slices.Contains(scope.Accounts, p.AccountID)) {
+			continue
+		}
+		out = append(out, p)
 	}
 	slices.SortStableFunc(out, func(a, b Precedent) int { return b.FixedAt.Compare(a.FixedAt) })
 	if len(out) > limit {
@@ -338,9 +344,31 @@ func (f *fakeStore) Precedents(_ context.Context, checkID string, since time.Tim
 	return out, nil
 }
 
-func (f *fakeStore) PrecedentChannels(ctx context.Context, checkID string, since time.Time) ([]ChannelCount, error) {
-	all, err := f.Precedents(ctx, checkID, since, 1000)
-	return countChannels(all), err
+func (f *fakeStore) PrecedentChannels(ctx context.Context, checkID string, since time.Time, scope PrecedentScope) ([]ChannelCount, error) {
+	all, err := f.Precedents(ctx, checkID, since, 1000, scope)
+	var out []ChannelCount
+	for _, p := range all {
+		i := slices.IndexFunc(out, func(c ChannelCount) bool { return c.Channel == p.Channel })
+		if i < 0 {
+			out = append(out, ChannelCount{Channel: p.Channel})
+			i = len(out) - 1
+		}
+		out[i].N++
+	}
+	slices.SortStableFunc(out, func(a, b ChannelCount) int { return b.N - a.N })
+	return out, err
+}
+
+// Credential answers from creds, keyed by principal; one not listed is gone.
+func (f *fakeStore) Credential(_ context.Context, principal string) (CredentialState, error) {
+	if f.credErr != nil {
+		return CredentialState{}, f.credErr
+	}
+	c, ok := f.creds[principal]
+	if !ok {
+		return CredentialState{}, ErrNotFound
+	}
+	return c, nil
 }
 
 func (f *fakeStore) PrecedentChannelsOf(_ context.Context, ids []string) (map[string]string, error) {
@@ -468,6 +496,7 @@ func newWorld() *world {
 			"u-owner": {ID: "u-owner", Role: auth.RoleAdmin, AuthorityVersion: ownerAuthority},
 		}},
 	}
+	w.store.creds = map[string]CredentialState{"key:k1": {Admin: true, AllowsLink: true}}
 	w.svc = NewService(w.store, w.assets, w.findings, w.knowledge, w.proposals, w.prs, nil).WithApprovers(w.approvers).WithRepoHosts(w.hosts).WithExecutions(w.execs)
 	w.svc.now = func() time.Time { return testNow }
 	return w

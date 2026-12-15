@@ -75,6 +75,13 @@ type ChannelCount struct {
 	N       int
 }
 
+// PrecedentScope limits a read of precedents to a credential's accounts, and to
+// those that name no repo (a repo belongs to no account).
+type PrecedentScope struct {
+	Limited  bool
+	Accounts []string
+}
+
 // PrecedentSet is what is known of how a check was fixed before. Known false
 // means the precedents could not be read: it is never "none". Known true with no
 // items means nothing is recorded yet.
@@ -102,48 +109,40 @@ func (s *Service) PrecedentsFor(ctx context.Context, checkID, repo, path string)
 		return unknownPrecedents("the finding's check is not known")
 	}
 	since := s.now().Add(-PrecedentWindow)
-	pool, err := s.store.Precedents(ctx, checkID, since, precedentPool)
+	var scope PrecedentScope
+	if sc, limited := estatescope.From(ctx); limited {
+		scope = PrecedentScope{Limited: true, Accounts: sc.Accounts()}
+	}
+	pool, err := s.store.Precedents(ctx, checkID, since, precedentPool, scope)
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Str("check_id", checkID).Msg("codefix: precedents unreadable")
 		return unknownPrecedents("precedents could not be read")
 	}
-	out := PrecedentSet{Known: true}
-	scope, scoped := estatescope.From(ctx)
-	if scoped {
-		kept := pool[:0:0]
-		for _, p := range pool {
-			if p.Channel == ChannelPR || !scope.Has(p.AccountID) {
-				out.ScopeLimited = true
-				continue
-			}
-			kept = append(kept, p)
-		}
-		pool = kept
-		out.Channels = countChannels(pool)
-	} else {
-		counts, err := s.store.PrecedentChannels(ctx, checkID, since)
+	channels, err := s.store.PrecedentChannels(ctx, checkID, since, scope)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("check_id", checkID).Msg("codefix: precedent channels unreadable")
+		return unknownPrecedents("precedents could not be read")
+	}
+	out := PrecedentSet{Known: true, Channels: channels, Items: closest(pool, repo, path, MaxPrecedents)}
+	if scope.Limited {
+		// Said when the credential's view is smaller than the whole, counted in the
+		// store over every precedent of the check, not over the rows read here.
+		all, err := s.store.PrecedentChannels(ctx, checkID, since, PrecedentScope{})
 		if err != nil {
 			log.FromContext(ctx).Warn().Err(err).Str("check_id", checkID).Msg("codefix: precedent channels unreadable")
 			return unknownPrecedents("precedents could not be read")
 		}
-		out.Channels = counts
+		out.ScopeLimited = total(all) > total(channels)
 	}
-	out.Items = closest(pool, repo, path, MaxPrecedents)
 	return out
 }
 
-func countChannels(ps []Precedent) []ChannelCount {
-	var out []ChannelCount
-	for _, p := range ps {
-		i := slices.IndexFunc(out, func(c ChannelCount) bool { return c.Channel == p.Channel })
-		if i < 0 {
-			out = append(out, ChannelCount{Channel: p.Channel})
-			i = len(out) - 1
-		}
-		out[i].N++
+func total(cs []ChannelCount) int {
+	n := 0
+	for _, c := range cs {
+		n += c.N
 	}
-	slices.SortStableFunc(out, func(a, b ChannelCount) int { return b.N - a.N })
-	return out
+	return n
 }
 
 // closest ranks precedents by how near they are to repo and path (the same
@@ -274,9 +273,10 @@ func (s *Service) RecordExecutorFixes(ctx context.Context) (int, error) {
 		byID[f.ID] = f
 	}
 	recorded := 0
+	done := map[string]bool{}
 	for _, p := range props {
 		f, ok := byID[p.FindingID]
-		if !ok || have[p.FindingID] == ChannelPR || have[p.FindingID] == ChannelExecutor || p.Kind == agentwork.ProposalCodeFix || p.ExecutedAt.IsZero() {
+		if done[p.FindingID] || !ok || have[p.FindingID] == ChannelPR || have[p.FindingID] == ChannelExecutor || p.Kind == agentwork.ProposalCodeFix || p.ExecutedAt.IsZero() {
 			continue
 		}
 		if !f.Resolved() || f.ResolutionReason != finding.ReasonFixed || !f.ResolvedAt.After(p.ExecutedAt) || f.CheckID == "" {
@@ -293,6 +293,7 @@ func (s *Service) RecordExecutorFixes(ctx context.Context) (int, error) {
 		if err := s.store.RecordPrecedent(ctx, rec, now); err != nil {
 			return recorded, fmt.Errorf("RecordExecutorFixes: %w", err)
 		}
+		done[p.FindingID] = true
 		recorded++
 	}
 	return recorded, nil

@@ -89,10 +89,11 @@ func pathCovers(planned, file string) bool {
 // reason and nothing is stored. Admin agents only; never an account-limited
 // credential.
 func (s *Service) Link(ctx context.Context, req LinkRequest) (Link, error) {
-	u, agent, err := agentCaller(ctx)
+	u, key, err := agentCaller(ctx)
 	if err != nil {
 		return Link{}, fmt.Errorf("Link: %w", err)
 	}
+	agent := key.Principal()
 	ref, err := ParsePRURL(req.PRURL)
 	if err != nil {
 		return Link{}, fmt.Errorf("Link: %w", err)

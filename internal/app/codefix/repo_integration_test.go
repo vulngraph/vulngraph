@@ -204,14 +204,30 @@ func TestCodeFixPrecedents_AStrongerChannelReplacesAWeakerOne(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ChannelPR, got[finding])
 
-	ps, err := r.Precedents(ctx, check, now.Add(-time.Hour), 10)
+	ps, err := r.Precedents(ctx, check, now.Add(-time.Hour), 10, PrecedentScope{})
 	require.NoError(t, err)
 	require.Len(t, ps, 1)
 	require.Equal(t, []string{"main.tf"}, ps[0].Files)
-	cs, err := r.PrecedentChannels(ctx, check, now.Add(-time.Hour))
+	cs, err := r.PrecedentChannels(ctx, check, now.Add(-time.Hour), PrecedentScope{})
 	require.NoError(t, err)
 	require.Equal(t, []ChannelCount{{ChannelPR, 1}}, cs)
-	old, err := r.Precedents(ctx, check, now.Add(time.Hour), 10)
+	// A credential limited to account 999 sees nothing: the row is in 111 and names a repo.
+	mine := PrecedentScope{Limited: true, Accounts: []string{"999"}}
+	ps, err = r.Precedents(ctx, check, now.Add(-time.Hour), 10, mine)
+	require.NoError(t, err)
+	require.Empty(t, ps)
+	cs, err = r.PrecedentChannels(ctx, check, now.Add(-time.Hour), mine)
+	require.NoError(t, err)
+	require.Empty(t, cs)
+	old, err := r.Precedents(ctx, check, now.Add(time.Hour), 10, PrecedentScope{})
 	require.NoError(t, err)
 	require.Empty(t, old)
+}
+
+func TestCodeFixCredential_UnknownCredentialIsNotFound(t *testing.T) {
+	r, _, ctx := itRepo(t)
+	for _, p := range []string{"key:" + uuid.NewString(), "identity:" + uuid.NewString(), "oauth:" + uuid.NewString()} {
+		_, err := r.Credential(ctx, p)
+		require.ErrorIs(t, err, ErrNotFound, p)
+	}
 }

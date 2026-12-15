@@ -61,6 +61,57 @@ func (q *Queries) ActiveCodeFixTag(ctx context.Context, arg ActiveCodeFixTagPara
 	return i, err
 }
 
+const codeFixGrantCredential = `-- name: CodeFixGrantCredential :one
+SELECT scope, revoked_at, allowed_tools FROM oauth_grants WHERE id = $1::uuid
+`
+
+type CodeFixGrantCredentialRow struct {
+	Scope        string
+	RevokedAt    pgtype.Timestamptz
+	AllowedTools []string
+}
+
+func (q *Queries) CodeFixGrantCredential(ctx context.Context, id string) (CodeFixGrantCredentialRow, error) {
+	row := q.db.QueryRow(ctx, codeFixGrantCredential, id)
+	var i CodeFixGrantCredentialRow
+	err := row.Scan(&i.Scope, &i.RevokedAt, &i.AllowedTools)
+	return i, err
+}
+
+const codeFixIdentityCredential = `-- name: CodeFixIdentityCredential :one
+SELECT scope, enabled, allowed_tools FROM agent_identities WHERE id = $1::uuid
+`
+
+type CodeFixIdentityCredentialRow struct {
+	Scope        string
+	Enabled      bool
+	AllowedTools []string
+}
+
+func (q *Queries) CodeFixIdentityCredential(ctx context.Context, id string) (CodeFixIdentityCredentialRow, error) {
+	row := q.db.QueryRow(ctx, codeFixIdentityCredential, id)
+	var i CodeFixIdentityCredentialRow
+	err := row.Scan(&i.Scope, &i.Enabled, &i.AllowedTools)
+	return i, err
+}
+
+const codeFixKeyCredential = `-- name: CodeFixKeyCredential :one
+SELECT scopes, expires_at, allowed_tools FROM api_keys WHERE id = $1::uuid
+`
+
+type CodeFixKeyCredentialRow struct {
+	Scopes       string
+	ExpiresAt    pgtype.Timestamptz
+	AllowedTools []string
+}
+
+func (q *Queries) CodeFixKeyCredential(ctx context.Context, id string) (CodeFixKeyCredentialRow, error) {
+	row := q.db.QueryRow(ctx, codeFixKeyCredential, id)
+	var i CodeFixKeyCredentialRow
+	err := row.Scan(&i.Scopes, &i.ExpiresAt, &i.AllowedTools)
+	return i, err
+}
+
 const consumeCodeFixTag = `-- name: ConsumeCodeFixTag :exec
 UPDATE code_fix_tags SET consumed_at = $1::timestamptz WHERE id = $2 AND consumed_at IS NULL
 `
@@ -106,13 +157,16 @@ func (q *Queries) CountCodeFixLinksForFinding(ctx context.Context, findingID str
 const countCodeFixPrecedentChannels = `-- name: CountCodeFixPrecedentChannels :many
 SELECT channel, count(*) AS n FROM code_fix_precedents
 WHERE check_id = $1 AND fixed_at > $2::timestamptz
+  AND (NOT $3::boolean OR (channel <> 'pr' AND account_id = ANY($4::text[])))
 GROUP BY channel
 ORDER BY n DESC, channel
 `
 
 type CountCodeFixPrecedentChannelsParams struct {
-	CheckID string
-	Since   time.Time
+	CheckID  string
+	Since    time.Time
+	Scoped   bool
+	Accounts []string
 }
 
 type CountCodeFixPrecedentChannelsRow struct {
@@ -121,7 +175,12 @@ type CountCodeFixPrecedentChannelsRow struct {
 }
 
 func (q *Queries) CountCodeFixPrecedentChannels(ctx context.Context, arg CountCodeFixPrecedentChannelsParams) ([]CountCodeFixPrecedentChannelsRow, error) {
-	rows, err := q.db.Query(ctx, countCodeFixPrecedentChannels, arg.CheckID, arg.Since)
+	rows, err := q.db.Query(ctx, countCodeFixPrecedentChannels,
+		arg.CheckID,
+		arg.Since,
+		arg.Scoped,
+		arg.Accounts,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -441,18 +500,28 @@ func (q *Queries) ListCodeFixPrecedentChannels(ctx context.Context, ids []string
 const listCodeFixPrecedentsForCheck = `-- name: ListCodeFixPrecedentsForCheck :many
 SELECT id, finding_id, check_id, channel, asset_id, account_id, repo, path, pr_url, files, action, fixed_at, recorded_at FROM code_fix_precedents
 WHERE check_id = $1 AND fixed_at > $2::timestamptz
+  AND (NOT $3::boolean OR (channel <> 'pr' AND account_id = ANY($4::text[])))
 ORDER BY fixed_at DESC
-LIMIT $3
+LIMIT $5
 `
 
 type ListCodeFixPrecedentsForCheckParams struct {
-	CheckID string
-	Since   time.Time
-	Lim     int32
+	CheckID  string
+	Since    time.Time
+	Scoped   bool
+	Accounts []string
+	Lim      int32
 }
 
+// Scoped: only those in the accounts that name no repo (a repo belongs to no account).
 func (q *Queries) ListCodeFixPrecedentsForCheck(ctx context.Context, arg ListCodeFixPrecedentsForCheckParams) ([]CodeFixPrecedent, error) {
-	rows, err := q.db.Query(ctx, listCodeFixPrecedentsForCheck, arg.CheckID, arg.Since, arg.Lim)
+	rows, err := q.db.Query(ctx, listCodeFixPrecedentsForCheck,
+		arg.CheckID,
+		arg.Since,
+		arg.Scoped,
+		arg.Accounts,
+		arg.Lim,
+	)
 	if err != nil {
 		return nil, err
 	}

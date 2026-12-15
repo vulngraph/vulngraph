@@ -238,7 +238,7 @@ func (h *Handler) addTag(ctx context.Context, cf CodeFix, view map[string]any, p
 func (h *Handler) WithCodeFix(cf CodeFix, proposer CodeFixProposer) *Handler {
 	h.register(tool{
 		Name: toolPlanCodeFix,
-		Description: "Where and how to fix a finding in code, and who approves. Read only. Returns the target repo and path " +
+		Description: "Where and how to fix a finding in code, and who approves. It changes no repo or finding; for an admin agent allowed link_pull_request it stores a tag (a branch name and trailer) where GitHub's review is the approval. Returns the target repo and path " +
 			"(from fix_location and the declared deploys_from and module_source claims, each with its use), the reviewers " +
 			"(the CODEOWNERS team), the ground rules, the observed review requirement of the repo's default branch, and gate: " +
 			"pr_review (GitHub enforces an approving review that binds administrators, dismisses stale approvals or requires approval of the " +

@@ -245,13 +245,16 @@ type OpenCandidate struct {
 	HeadRepo string
 	HeadRef  string
 	Body     string
+	// CreatedAt is when it was opened.
+	CreatedAt time.Time
 }
 
 type openPullJSON struct {
-	Number  int    `json:"number"`
-	HTMLURL string `json:"html_url"`
-	Body    string `json:"body"`
-	Head    struct {
+	Number    int       `json:"number"`
+	CreatedAt time.Time `json:"created_at"`
+	HTMLURL   string    `json:"html_url"`
+	Body      string    `json:"body"`
+	Head      struct {
 		Ref  string `json:"ref"`
 		Repo *struct {
 			FullName string `json:"full_name"`
@@ -283,7 +286,7 @@ func (r *PullRequestReader) OpenPullRequests(ctx context.Context, repo string) (
 		}
 		for _, p := range pulls {
 			c := OpenCandidate{
-				Number: p.Number, HTMLURL: p.HTMLURL, BaseRepo: p.Base.Repo.FullName, HeadRef: p.Head.Ref, Body: p.Body,
+				Number: p.Number, HTMLURL: p.HTMLURL, BaseRepo: p.Base.Repo.FullName, HeadRef: p.Head.Ref, Body: p.Body, CreatedAt: p.CreatedAt,
 			}
 			if p.Head.Repo != nil {
 				c.HeadRepo = p.Head.Repo.FullName

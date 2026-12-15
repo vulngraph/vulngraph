@@ -134,3 +134,17 @@ func TestSlug(t *testing.T) {
 	}
 	assert.LessOrEqual(t, len(slug("a-very-long-check-id-that-goes-on-and-on-and-on-and-on-forever")), maxSlug)
 }
+
+func TestTag_OnlyToACredentialAllowedToLink(t *testing.T) {
+	limited := func(tools ...string) context.Context {
+		ctx := auth.ContextWithUser(context.Background(), auth.User{ID: "u-owner", Role: auth.RoleAdmin, AuthorityVersion: ownerAuthority})
+		return auth.ContextWithAPIKey(ctx, auth.APIKeyRecord{ID: "k1", Limits: auth.CredentialLimits{Tools: tools}})
+	}
+	w := newWorld()
+	_, err := w.svc.Tag(limited("plan_code_fix", "get_asset_context"), findingID, "")
+	require.ErrorIs(t, err, ErrForbidden, "a tag is a way to link, so it is not given to a key that may not link")
+	assert.Empty(t, w.store.tags)
+
+	_, err = w.svc.Tag(limited("plan_code_fix", LinkTool), findingID, "")
+	require.NoError(t, err)
+}

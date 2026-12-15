@@ -7,12 +7,19 @@ contain breaking changes; they are called out in its entry.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-15
+
+The first published release. 0.1.0 was tagged but never published: its release verification failed on the synced-claim bug fixed below.
+
 ### Added
 - Code fixes through pull requests ([ADR 107](docs/adr/107-code-fix-pull-requests.md)). Vulngraph still writes no code and its GitHub App stays read-only: the agent opens the pull request with its own GitHub access. The MCP tool `plan_code_fix` (read only; not available to a credential limited to some accounts) returns the target repo and path from `fix_location` and the visible declared claims (each with its `use`), the CODEOWNERS reviewers, the ground rules, the repo's observed review requirement and a `gate`: `pr_review` (the default branch requires an approving review by people and, where CODEOWNERS covers the path, a code owner's review, so GitHub's review is the approval) or `vulngraph_approval` (anything else, including a rule that could not be read: a person approves the plan first). It abstains, with a reason, when no repo and file is established. Under `vulngraph_approval` the agent files `propose_code_fix`; the repo and path are the plan's, a person approves the card on the Decisions page, and an approved `code_fix` proposal runs nothing: it never reaches the executor. `link_pull_request` records the pull request after Vulngraph reads it through its own App (the right repo and host, the default branch, a change to the planned path, and under `vulngraph_approval` an approved proposal). A job on the claims lane every ten minutes (at most 100 pull requests a run, none older than 30 days) tracks open, closed and merged; a finding resolved `fixed` after the merge reads "resolved after PR #N merged" (only the latest merged pull request of a finding is credited), and a merge with the resource seen unchanged a day later is flagged. The finding page shows the links; `GET /api/findings/{id}/code-fix`; proposals gain `kind`. The `pr_review` gate also needs the rule to bind administrators, stale approvals to be dismissed or the last push approved, no bypass actors (classic allowances and ruleset bypass actors, read with Administration: read) and a repo seen within the restamp interval plus the sync backoff ceiling plus a sync interval; only active rulesets with no bypass actor count. Under `vulngraph_approval` the pull request must be opened after the approval and not yet merged, the approver must still hold their authority, and one approval covers one pull request. Migrations 00036 and 00037.
 - The GitHub collector observes the default branch's review requirement (classic branch protection and the active rulesets that apply to it) and stamps `review_required` (`true`, `false` or `unknown`), `review_count`, `codeowner_review`, `review_source`, `review_admin_enforced` and `review_dismisses_stale` on each repo asset. A rule that could not be read is `unknown`, never `false`, and is not carried forward from an earlier sweep.
 
 ### Changed
-- The GitHub App needs one more read-only permission to link pull requests: Pull requests: read. Without it `link_pull_request` refuses with the reason and the rest of the flow, the plan and the review observation, is unaffected. See [identity and code connectors](docs/iam/identity-and-code-connectors.md).
+- Linking pull requests uses one more read-only GitHub App permission, Pull requests: read; grant it when you create the App. Without it `link_pull_request` refuses with the reason and the rest of the flow, the plan and the review observation, is unaffected. See [identity and code connectors](docs/iam/identity-and-code-connectors.md).
+
+### Fixed
+- Claims read from a repo's `.vulngraph/context.yaml` are stored. The insert left out the `NOT NULL` `body` column, so every synced claim failed and `note_context_sync` returned an error.
 
 ## [0.1.0] - 2026-12-15
 

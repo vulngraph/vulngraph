@@ -25,7 +25,7 @@ In **Findings → Supply chain**, search for `Demo:`. Read the private-key findi
 
 ## Review a real installation
 
-Connect GitHub with read access to the repositories you intend to cover. Repository **Contents: read** supports workflow inspection. Organization **Administration: read** is the separate, optional grant for enumerating organization installations. Confirm which repositories the installation can see before interpreting an empty result. [GitHub permission matrix](../iam/identity-and-code-connectors.md#github-app)
+Connect GitHub with read access to the repositories you intend to cover. Repository **Contents: read** supports workflow inspection. Organization **Administration: read** is the separate, optional grant for enumerating organization installations. Repository **Pull requests: read** lets Vulngraph follow the pull requests an agent opens for a code fix; without it `link_pull_request` refuses and the rest of the connector works. Confirm which repositories the installation can see before interpreting an empty result. [GitHub permission matrix](../iam/identity-and-code-connectors.md#github-app)
 
 In **Inventory**, select `github_app_installation`. Inspect the returned metadata for `app_relationship`, `permissions` and `permissions_current`. Prioritize third-party installations with write or admin permission on deployment repositories. An unknown owner or permission state needs verification in GitHub.
 

@@ -87,6 +87,10 @@ type fakePRs struct {
 	filesErr  error
 	reads     int
 	fileReads int
+	// open is what a listing of open pull requests shows.
+	open      []Candidate
+	listErr   error
+	listReads int
 }
 
 func (f *fakePRs) PullRequest(_ context.Context, repo string, n int) (PullRequest, error) {
@@ -118,6 +122,29 @@ type fakeHosts struct{ err error }
 
 func (f *fakeHosts) SoleConnector(context.Context, string) error { return f.err }
 
+func (f *fakePRs) OpenPullRequests(_ context.Context, repo string) (OpenPullRequests, error) {
+	f.listReads++
+	if f.listErr != nil {
+		return OpenPullRequests{}, f.listErr
+	}
+	out := OpenPullRequests{Complete: true}
+	for _, c := range f.open {
+		if c.BaseRepo == repo {
+			out.List = append(out.List, c)
+		}
+	}
+	return out, nil
+}
+
+type fakeExecutions struct {
+	props []agentwork.Proposal
+	err   error
+}
+
+func (f *fakeExecutions) ExecutedSince(context.Context, time.Time, int) ([]agentwork.Proposal, error) {
+	return f.props, f.err
+}
+
 type fakeApprovers struct {
 	users map[string]auth.User
 }
@@ -135,6 +162,14 @@ type fakeStore struct {
 	polls    map[string]int
 	failMark error
 	stopped  int
+
+	tags       []Tag
+	scanned    map[string]int
+	refused    map[string]bool
+	precedents []Precedent
+	precErr    error
+	creds      map[string]CredentialState
+	credErr    error
 }
 
 // InsertLink models the table: linking the same pull request to the same
@@ -183,6 +218,165 @@ func (f *fakeStore) LinksToTrack(_ context.Context, since time.Time, limit int) 
 	slices.SortStableFunc(out, func(a, b Link) int { return a.LastPolled.Compare(b.LastPolled) })
 	if len(out) > limit {
 		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (f *fakeStore) RecordFiles(_ context.Context, id string, files []string, complete bool) error {
+	if l := f.at(id); l != nil {
+		l.Files, l.FilesComplete = files, complete
+	}
+	return nil
+}
+
+func (f *fakeStore) InsertTag(_ context.Context, t Tag) (Tag, error) {
+	t.ID = fmt.Sprintf("tag-%d", len(f.tags)+1)
+	f.tags = append(f.tags, t)
+	return t, nil
+}
+
+func (f *fakeStore) ActiveTag(_ context.Context, findingID, repo, path, agent, proposalID string, now time.Time) (Tag, bool, error) {
+	for _, t := range f.tags {
+		if t.FindingID == findingID && t.Repo == repo && t.Path == path && t.Agent == agent && t.ProposalID == proposalID && t.ExpiresAt.After(now) && !f.consumed(t.ID) {
+			return t, true, nil
+		}
+	}
+	return Tag{}, false, nil
+}
+
+func (f *fakeStore) consumed(id string) bool {
+	for i := range f.tags {
+		if f.tags[i].ID == id {
+			return f.tags[i].Token == ""
+		}
+	}
+	return false
+}
+
+func (f *fakeStore) CountActiveTags(_ context.Context, findingID string, now time.Time) (int, error) {
+	n := 0
+	for _, t := range f.tags {
+		if t.FindingID == findingID && t.Token != "" && t.ExpiresAt.After(now) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (f *fakeStore) OutstandingTags(_ context.Context, now, _ time.Time, limit int) ([]Tag, error) {
+	var out []Tag
+	for _, t := range f.tags {
+		if t.Token != "" && t.ExpiresAt.After(now) && !f.refused[t.ID] {
+			out = append(out, t)
+		}
+	}
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// ConsumeTag blanks the token: a used tag is no longer outstanding.
+func (f *fakeStore) ConsumeTag(_ context.Context, id string, _ time.Time) error {
+	for i := range f.tags {
+		if f.tags[i].ID == id {
+			f.tags[i].Token = ""
+		}
+	}
+	return nil
+}
+
+func (f *fakeStore) RefuseTag(_ context.Context, id string, _ time.Time) error {
+	if f.refused == nil {
+		f.refused = map[string]bool{}
+	}
+	f.refused[id] = true
+	return nil
+}
+
+func (f *fakeStore) ScanTags(_ context.Context, ids []string, _ time.Time) error {
+	if f.scanned == nil {
+		f.scanned = map[string]int{}
+	}
+	for _, id := range ids {
+		f.scanned[id]++
+	}
+	return nil
+}
+
+var channelRank = map[string]int{ChannelPR: 3, ChannelExecutor: 2, ChannelOutOfBand: 1}
+
+func (f *fakeStore) RecordPrecedent(_ context.Context, p Precedent, now time.Time) error {
+	if f.precErr != nil {
+		return f.precErr
+	}
+	p.RecordedAt = now
+	for i, x := range f.precedents {
+		if x.FindingID == p.FindingID {
+			if channelRank[p.Channel] > channelRank[x.Channel] {
+				f.precedents[i] = p
+			}
+			return nil
+		}
+	}
+	f.precedents = append(f.precedents, p)
+	return nil
+}
+
+func (f *fakeStore) Precedents(_ context.Context, checkID string, since time.Time, limit int, scope PrecedentScope) ([]Precedent, error) {
+	if f.precErr != nil {
+		return nil, f.precErr
+	}
+	var out []Precedent
+	for _, p := range f.precedents {
+		if p.CheckID != checkID || !p.FixedAt.After(since) {
+			continue
+		}
+		if scope.Limited && (p.Channel == ChannelPR || !slices.Contains(scope.Accounts, p.AccountID)) {
+			continue
+		}
+		out = append(out, p)
+	}
+	slices.SortStableFunc(out, func(a, b Precedent) int { return b.FixedAt.Compare(a.FixedAt) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (f *fakeStore) PrecedentChannels(ctx context.Context, checkID string, since time.Time, scope PrecedentScope) ([]ChannelCount, error) {
+	all, err := f.Precedents(ctx, checkID, since, 1000, scope)
+	var out []ChannelCount
+	for _, p := range all {
+		i := slices.IndexFunc(out, func(c ChannelCount) bool { return c.Channel == p.Channel })
+		if i < 0 {
+			out = append(out, ChannelCount{Channel: p.Channel})
+			i = len(out) - 1
+		}
+		out[i].N++
+	}
+	slices.SortStableFunc(out, func(a, b ChannelCount) int { return b.N - a.N })
+	return out, err
+}
+
+// Credential answers from creds, keyed by principal; one not listed is gone.
+func (f *fakeStore) Credential(_ context.Context, principal string) (CredentialState, error) {
+	if f.credErr != nil {
+		return CredentialState{}, f.credErr
+	}
+	c, ok := f.creds[principal]
+	if !ok {
+		return CredentialState{}, ErrNotFound
+	}
+	return c, nil
+}
+
+func (f *fakeStore) PrecedentChannelsOf(_ context.Context, ids []string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, p := range f.precedents {
+		if slices.Contains(ids, p.FindingID) {
+			out[p.FindingID] = p.Channel
+		}
 	}
 	return out, nil
 }
@@ -250,6 +444,7 @@ type world struct {
 	store     *fakeStore
 	approvers *fakeApprovers
 	hosts     *fakeHosts
+	execs     *fakeExecutions
 	svc       *Service
 }
 
@@ -258,9 +453,11 @@ const (
 	repoName  = "acme-corp/infra"
 	planPath  = "modules/net/main.tf"
 	findingID = "f-1"
+	checkID   = "sg-open-ssh"
 
 	approverID        = "u-approver"
 	approverAuthority = int64(3)
+	ownerAuthority    = int64(5)
 )
 
 func protectedRepo(meta map[string]string) asset.Asset {
@@ -288,15 +485,19 @@ func newWorld() *world {
 			},
 			fix: asset.FixLocation{Known: true, Repos: []asset.FixRepo{{Repo: repoName, Path: planPath, Confidence: "high", InInventory: true}}},
 		},
-		findings:  &fakeFindings{byID: map[string]finding.Finding{findingID: {ID: findingID, ResourceID: sgID, Title: "SSH open to the internet", FirstDetectedAt: testNow.Add(-30 * 24 * time.Hour)}}},
+		findings:  &fakeFindings{byID: map[string]finding.Finding{findingID: {ID: findingID, ResourceID: sgID, Title: "SSH open to the internet", FirstDetectedAt: testNow.Add(-30 * 24 * time.Hour), CheckID: checkID}}},
 		knowledge: &fakeKnowledge{},
 		proposals: &fakeProposals{byID: map[string]agentwork.Proposal{}},
 		prs:       &fakePRs{prs: map[string]PullRequest{}},
 		store:     &fakeStore{},
 		hosts:     &fakeHosts{},
-		approvers: &fakeApprovers{users: map[string]auth.User{approverID: {ID: approverID, Role: auth.RoleAdmin, AuthorityVersion: approverAuthority}}},
+		execs:     &fakeExecutions{},
+		approvers: &fakeApprovers{users: map[string]auth.User{approverID: {ID: approverID, Role: auth.RoleAdmin, AuthorityVersion: approverAuthority},
+			"u-owner": {ID: "u-owner", Role: auth.RoleAdmin, AuthorityVersion: ownerAuthority},
+		}},
 	}
-	w.svc = NewService(w.store, w.assets, w.findings, w.knowledge, w.proposals, w.prs, nil).WithApprovers(w.approvers).WithRepoHosts(w.hosts)
+	w.store.creds = map[string]CredentialState{"key:k1": {Admin: true, AllowsLink: true}}
+	w.svc = NewService(w.store, w.assets, w.findings, w.knowledge, w.proposals, w.prs, nil).WithApprovers(w.approvers).WithRepoHosts(w.hosts).WithExecutions(w.execs)
 	w.svc.now = func() time.Time { return testNow }
 	return w
 }
@@ -324,7 +525,7 @@ func groundRule(text string) note.KnowledgeItem {
 
 // adminAgent is an admin's API key, the credential an agent calls with.
 func adminAgent() context.Context {
-	ctx := auth.ContextWithUser(context.Background(), auth.User{ID: "u-owner", Email: "o@example.com", Role: auth.RoleAdmin})
+	ctx := auth.ContextWithUser(context.Background(), auth.User{ID: "u-owner", Email: "o@example.com", Role: auth.RoleAdmin, AuthorityVersion: ownerAuthority})
 	return auth.ContextWithAPIKey(ctx, auth.APIKeyRecord{ID: "k1", UserID: "u-owner", Scope: "admin"})
 }
 

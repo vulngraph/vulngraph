@@ -897,6 +897,70 @@ func (q *Queries) ListAgentWorkItems(ctx context.Context, arg ListAgentWorkItems
 	return items, nil
 }
 
+const listExecutedAgentProposals = `-- name: ListExecutedAgentProposals :many
+SELECT id, root_id, revision, supersedes_id, status, finding_id, work_item_id, connector_id, action, params, plan, plan_hash, destructive, rationale, agent, proposed_by_user_id, proposed_by, created_at, updated_at, decided_by_user_id, decided_by, decided_at, decision_reason, approver_authority, approval_expires_at, executed_at, execution_detail, execution_error, kind FROM agent_proposals
+WHERE status = 'executed' AND kind <> 'code_fix' AND executed_at > $1::timestamptz
+ORDER BY executed_at DESC
+LIMIT $2
+`
+
+type ListExecutedAgentProposalsParams struct {
+	Since time.Time
+	Lim   int32
+}
+
+// Cloud actions that ran, newest execution first. A code_fix proposal runs
+// nothing, so it is never an execution.
+func (q *Queries) ListExecutedAgentProposals(ctx context.Context, arg ListExecutedAgentProposalsParams) ([]AgentProposal, error) {
+	rows, err := q.db.Query(ctx, listExecutedAgentProposals, arg.Since, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AgentProposal
+	for rows.Next() {
+		var i AgentProposal
+		if err := rows.Scan(
+			&i.ID,
+			&i.RootID,
+			&i.Revision,
+			&i.SupersedesID,
+			&i.Status,
+			&i.FindingID,
+			&i.WorkItemID,
+			&i.ConnectorID,
+			&i.Action,
+			&i.Params,
+			&i.Plan,
+			&i.PlanHash,
+			&i.Destructive,
+			&i.Rationale,
+			&i.Agent,
+			&i.ProposedByUserID,
+			&i.ProposedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DecidedByUserID,
+			&i.DecidedBy,
+			&i.DecidedAt,
+			&i.DecisionReason,
+			&i.ApproverAuthority,
+			&i.ApprovalExpiresAt,
+			&i.ExecutedAt,
+			&i.ExecutionDetail,
+			&i.ExecutionError,
+			&i.Kind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockAgentWork = `-- name: LockAgentWork :exec
 SELECT pg_advisory_xact_lock(hashtext('agent_work'))
 `

@@ -235,6 +235,24 @@ func (r *PGRepo) ListProposals(ctx context.Context, f ProposalFilter) ([]Proposa
 	return out, nil
 }
 
+// ExecutedSince lists the cloud actions that ran after since, newest execution
+// first. A code_fix proposal runs nothing and is never listed.
+func (r *PGRepo) ExecutedSince(ctx context.Context, since time.Time, limit int) ([]Proposal, error) {
+	rows, err := r.q.ListExecutedAgentProposals(ctx, sqlcgen.ListExecutedAgentProposalsParams{Since: since, Lim: int32(limit)})
+	if err != nil {
+		return nil, fmt.Errorf("ExecutedSince: %w", err)
+	}
+	out := make([]Proposal, 0, len(rows))
+	for _, row := range rows {
+		p, err := toProposal(row)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
 // StartExecution moves an approved, unexpired proposal to executing, for
 // exactly one caller. ErrWrongState otherwise.
 func (r *PGRepo) StartExecution(ctx context.Context, id string, now time.Time) (Proposal, error) {

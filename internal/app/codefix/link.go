@@ -89,16 +89,15 @@ func pathCovers(planned, file string) bool {
 // reason and nothing is stored. Admin agents only; never an account-limited
 // credential.
 func (s *Service) Link(ctx context.Context, req LinkRequest) (Link, error) {
-	u, ok := auth.UserFromContext(ctx)
-	key, isKey := auth.APIKeyFromContext(ctx)
-	if !ok || !isKey || u.ID == "" || u.Role != auth.RoleAdmin || auth.BypassFromContext(ctx) {
-		return Link{}, fmt.Errorf("Link: %w: only an admin agent's credential links a pull request", ErrForbidden)
-	}
-	ref, err := ParsePRURL(req.PRURL)
+	u, key, err := agentCaller(ctx)
 	if err != nil {
 		return Link{}, fmt.Errorf("Link: %w", err)
 	}
 	agent := key.Principal()
+	ref, err := ParsePRURL(req.PRURL)
+	if err != nil {
+		return Link{}, fmt.Errorf("Link: %w", err)
+	}
 
 	var prop *agentwork.Proposal
 	findingID := req.FindingID
@@ -119,6 +118,32 @@ func (s *Service) Link(ctx context.Context, req LinkRequest) (Link, error) {
 		return Link{}, fmt.Errorf("Link: %w: a finding_id, or a proposal_id for a finding, is required", ErrInvalid)
 	}
 
+	linkedBy := u.Email
+	if linkedBy == "" {
+		linkedBy = u.ID
+	}
+	return s.linkPR(ctx, linkInput{ref: ref, findingID: findingID, prop: prop, agent: agent, linkedBy: linkedBy})
+}
+
+// linkInput is a pull request found, by an agent's call or by its tag, and
+// what it is claimed to be for.
+type linkInput struct {
+	ref       PRRef
+	findingID string
+	prop      *agentwork.Proposal
+	agent     string
+	linkedBy  string
+	// tag, when set, is the tag the pull request was found by: the plan must still
+	// be the one it was issued for.
+	tag *Tag
+}
+
+// linkPR is every check a pull request passes before it is linked, however it
+// was found: the plan's repo, branch and path, the gate and its approval, the
+// state of the pull request and the bounds on links. A tag found it; it does
+// not vouch for it.
+func (s *Service) linkPR(ctx context.Context, in linkInput) (Link, error) {
+	ref, findingID, prop, agent := in.ref, in.findingID, in.prop, in.agent
 	plan, err := s.Plan(ctx, Subject{FindingID: findingID})
 	if err != nil {
 		return Link{}, fmt.Errorf("Link: %w", err)
@@ -128,6 +153,9 @@ func (s *Service) Link(ctx context.Context, req LinkRequest) (Link, error) {
 	}
 	if !strings.EqualFold(ref.FullName(), plan.Target.Repo) {
 		return Link{}, refuse("the pull request is in %s, the plan's repo is %s", ref.FullName(), plan.Target.Repo)
+	}
+	if t := in.tag; t != nil && (!strings.EqualFold(t.Repo, plan.Target.Repo) || t.Path != plan.Target.Path) {
+		return Link{}, refuse("where to fix it has changed since the tag was issued for %s %s", t.Repo, t.Path)
 	}
 	if err := s.checkApproval(ctx, plan, prop, agent); err != nil {
 		return Link{}, err
@@ -165,11 +193,8 @@ func (s *Service) Link(ctx context.Context, req LinkRequest) (Link, error) {
 	}
 	l := Link{
 		FindingID: findingID, AssetID: plan.AssetID, Repo: plan.Target.Repo, Path: plan.Target.Path, Number: pr.Number,
-		URL: pr.HTMLURL, Gate: plan.Gate.Kind, Agent: agent, LinkedBy: u.Email, OutsideFiles: outside, OutsideIncomplete: incomplete,
+		URL: pr.HTMLURL, Gate: plan.Gate.Kind, Agent: agent, LinkedBy: in.linkedBy, OutsideFiles: outside, OutsideIncomplete: incomplete,
 		BaseRef: pr.BaseRef, PRCreatedAt: pr.CreatedAt, PRAuthor: pr.Author, State: PROpen,
-	}
-	if l.LinkedBy == "" {
-		l.LinkedBy = u.ID
 	}
 	if prop != nil {
 		l.ProposalID = prop.ID

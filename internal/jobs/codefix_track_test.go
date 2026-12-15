@@ -12,14 +12,28 @@ import (
 )
 
 type fakeTracker struct {
-	limit int
-	calls int
-	err   error
+	limit   int
+	calls   int
+	err     error
+	order   []string
+	discErr error
+	execErr error
+}
+
+func (f *fakeTracker) Discover(context.Context) (codefix.DiscoverResult, error) {
+	f.order = append(f.order, "discover")
+	return codefix.DiscoverResult{}, f.discErr
+}
+
+func (f *fakeTracker) RecordExecutorFixes(context.Context) (int, error) {
+	f.order = append(f.order, "executor")
+	return 0, f.execErr
 }
 
 func (f *fakeTracker) Track(_ context.Context, limit int) (codefix.TrackResult, error) {
 	f.limit = limit
 	f.calls++
+	f.order = append(f.order, "track")
 	return codefix.TrackResult{Polled: 1}, f.err
 }
 
@@ -33,6 +47,17 @@ func TestCodeFixTrackWorker(t *testing.T) {
 	require.ErrorContains(t, NewCodeFixTrackWorker(tr).Work(context.Background(), &river.Job[CodeFixTrackArgs]{}), "code_fix_track")
 
 	require.NoError(t, NewCodeFixTrackWorker(nil).Work(context.Background(), &river.Job[CodeFixTrackArgs]{}), "no tracker, nothing to do")
+}
+
+func TestCodeFixTrackWorker_DiscoversFirstAndOneFailingStepDoesNotSkipTheRest(t *testing.T) {
+	tr := &fakeTracker{discErr: errors.New("listing down")}
+	err := NewCodeFixTrackWorker(tr).Work(context.Background(), &river.Job[CodeFixTrackArgs]{})
+	require.ErrorContains(t, err, "discover")
+	require.Equal(t, []string{"discover", "track", "executor"}, tr.order,
+		"tagged pull requests are linked before the poll, and a failing step leaves the others to run")
+
+	tr = &fakeTracker{execErr: errors.New("db")}
+	require.ErrorContains(t, NewCodeFixTrackWorker(tr).Work(context.Background(), &river.Job[CodeFixTrackArgs]{}), "executor fixes")
 }
 
 func TestCodeFixTrackRunsOnTheClaimsLane(t *testing.T) {

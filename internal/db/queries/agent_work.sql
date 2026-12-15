@@ -161,3 +161,11 @@ RETURNING *;
 UPDATE agent_work_items SET status = 'cancelled', completed_at = @now::timestamptz
 WHERE subject_kind = @subject_kind AND subject_id = @subject_id AND kind = @kind
   AND status IN ('open', 'claimed');
+
+-- name: ListExecutedAgentProposals :many
+-- Cloud actions that ran, newest execution first. A code_fix proposal runs
+-- nothing, so it is never an execution.
+SELECT * FROM agent_proposals
+WHERE status = 'executed' AND kind <> 'code_fix' AND executed_at > @since::timestamptz
+ORDER BY executed_at DESC
+LIMIT @lim;

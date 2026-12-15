@@ -240,3 +240,72 @@ func TestPullRequestReader_AMintInFlightDoesNotBlockAnotherRepo(t *testing.T) {
 	require.NoError(t, <-done)
 	require.EqualValues(t, 2, mints.Load(), "the two reads of the slow repo shared one mint, and the fast repo had its own")
 }
+
+func listServer(t *testing.T, total int) (*httptest.Server, *atomic.Int32, *atomic.Int32) {
+	t.Helper()
+	var pages, nonGET atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/app/installations/67890/access_tokens", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"token": "inst", "expires_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)})
+	})
+	mux.HandleFunc("/repos/acme-corp/infra/pulls", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			nonGET.Add(1)
+		}
+		pages.Add(1)
+		if r.URL.Query().Get("state") != "open" {
+			t.Errorf("listing asked for state %q", r.URL.Query().Get("state"))
+		}
+		page := mustAtoi(r.URL.Query().Get("page"))
+		var out []map[string]any
+		for i := 0; i < listPerPage; i++ {
+			n := (page-1)*listPerPage + i
+			if n >= total {
+				break
+			}
+			item := map[string]any{
+				"number": n + 1, "html_url": fmt.Sprintf("https://github.com/acme-corp/infra/pull/%d", n+1), "body": "Vulngraph-Fix: tok", "created_at": "2026-12-10T08:30:00Z",
+				"head": map[string]any{"ref": "vulngraph/fix-x", "repo": map[string]any{"full_name": "acme-corp/infra"}},
+				"base": map[string]any{"repo": map[string]any{"full_name": "acme-corp/infra"}},
+			}
+			if n == 1 {
+				item["head"] = map[string]any{"ref": "gone", "repo": nil} // a deleted fork
+				item["body"] = string(make([]byte, 3*maxBodyRead))
+			}
+			out = append(out, item)
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv, &pages, &nonGET
+}
+
+func TestPullRequestReader_ListsOpenPullRequestsWithTheirHeadAndBody(t *testing.T) {
+	srv, pages, nonGET := listServer(t, 5)
+	got, complete, err := readerFor(t, srv).OpenPullRequests(context.Background(), "acme-corp/infra")
+	require.NoError(t, err)
+	require.True(t, complete)
+	require.Len(t, got, 5)
+	require.Equal(t, OpenCandidate{
+		Number: 1, HTMLURL: "https://github.com/acme-corp/infra/pull/1", BaseRepo: "acme-corp/infra", HeadRepo: "acme-corp/infra",
+		HeadRef: "vulngraph/fix-x", Body: "Vulngraph-Fix: tok", CreatedAt: time.Date(2026, 12, 10, 8, 30, 0, 0, time.UTC),
+	}, got[0])
+	require.Empty(t, got[1].HeadRepo, "a head repo that is gone is empty, so it never matches a tag")
+	require.Len(t, got[1].Body, maxBodyRead, "a body is read only as far as a trailer could be")
+	require.EqualValues(t, 1, pages.Load())
+	require.Zero(t, nonGET.Load(), "listing only reads")
+}
+
+func TestPullRequestReader_TheListingIsPageLimited(t *testing.T) {
+	srv, pages, _ := listServer(t, listPerPage*listPages+50)
+	got, complete, err := readerFor(t, srv).OpenPullRequests(context.Background(), "acme-corp/infra")
+	require.NoError(t, err)
+	require.False(t, complete, "more open pull requests than were read, and it says so")
+	require.Len(t, got, listPerPage*listPages)
+	require.EqualValues(t, listPages, pages.Load(), "never an unbounded listing")
+
+	_, _, err = readerFor(t, srv).OpenPullRequests(context.Background(), "noslash")
+	require.Error(t, err)
+}

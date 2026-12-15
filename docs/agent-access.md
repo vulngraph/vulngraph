@@ -291,7 +291,7 @@ Every tool the endpoint registers:
 | `complete_work_item` | Analyst or admin. Finishes a claimed item with what the agent found or did. |
 | `release_work_item` | Analyst or admin. Hands a claimed item back to the queue. |
 | `execute_proposal` | Admin only. Carries out one of the agent's approved proposals, once, before the approval expires. The executor re-checks the approval and runs the change as the connector's execution identity (on AWS a 15-minute session limited to that action and resource; on GCP a 10-minute token) ([credentials for one change](#credentials-for-one-change)). |
-| `plan_code_fix` | Where and how to fix a finding in code, and who approves. Read only. The target repo and path (from `fix_location` and the visible `deploys_from` and `module_source` claims, each with its `use`), the CODEOWNERS reviewers, the ground rules, the repo's observed review requirement and `gate`: `pr_review` (GitHub enforces an approving review, so open the pull request) or `vulngraph_approval` (file `propose_code_fix` first). It abstains, with a reason, when no repo and file is established. See [Code fixes](#code-fixes-through-pull-requests). |
+| `plan_code_fix` | Where and how to fix a finding in code, and who approves. It changes no repo or finding; for an admin agent allowed `link_pull_request` it stores a tag where GitHub's review is the approval. The target repo and path (from `fix_location` and the visible `deploys_from` and `module_source` claims, each with its `use`), the CODEOWNERS reviewers, the ground rules, the repo's observed review requirement and `gate`: `pr_review` (GitHub enforces an approving review, so open the pull request) or `vulngraph_approval` (file `propose_code_fix` first). It abstains, with a reason, when no repo and file is established. See [Code fixes](#code-fixes-through-pull-requests). |
 | `propose_code_fix` | Admin only. Files a code-fix plan for a person to approve when the gate is `vulngraph_approval`. The repo and path are the plan's, never the agent's. Approving it runs nothing in Vulngraph. |
 | `link_pull_request` | Admin only. Records the pull request the agent opened, after Vulngraph reads it with its own read-only App: it must be in the plan's repo, target the default branch and change the planned path, and under `vulngraph_approval` an approved `code_fix` proposal must exist. A mismatch is refused with the reason. |
 | `submit_package_inventory` | Submits the installed-package inventory of one VM. It needs an inventory-scoped API key, which can call only this tool. The server matches vulnerabilities itself. |
@@ -556,6 +556,20 @@ and tracks the pull request to done. The design is in [ADR 107](adr/107-code-fix
    resource unchanged". A merge is not proof of a fix; the resource is. The finding's page shows the link,
    its state and the outcome. A fixed finding corroborates an attested, fresh `deploys_from` claim through
    the claim recheck, as for any fix.
+
+5. **Tag.** `plan_code_fix` (where GitHub's review is the approval) and `propose_code_fix` (for the
+   proposal) give an admin agent a tag: name the branch `vulngraph/fix-<check>-<token prefix>` or put
+   `Vulngraph-Fix: <token>` on a line of the pull request body only (never in a commit message), in the plan's repo (not a fork). Every
+   ten minutes Vulngraph lists the open pull requests of repos that have an outstanding tag (three
+   pages of 100 at most, Pull requests: read only) and links a match through the same checks as
+   `link_pull_request`, as `auto-discovery`. The tag grants nothing: an unknown token is ignored, and a
+   pull request that fails a check stays unlinked. A tag is issued only to a credential allowed `link_pull_request`, and stops working when that credential is revoked, expired, narrowed or demoted. A tag for a proposal matches only its exact branch, a pull request opened before the tag never matches, and two pull requests carrying one tag link neither. `link_pull_request` still works, and is the way
+   after a proposal is revised. See [ADR 108](adr/108-code-fix-tags-and-precedents.md).
+6. **Precedents.** `plan_code_fix` and `get_asset_context` (`code_fix_precedents`) show up to three
+   recent fixes of the same check, the closest repo and path first, with how that check has been fixed
+   (`pr`, `executor` or `out_of_band`). They are leads, "previously fixed like this", never answers.
+   `known: false` means they could not be read, never "none". A credential limited to some accounts
+   sees none that name a repo and none in other accounts.
 
 The observed review rule is as old as the last GitHub sweep, and one older than that is not
 relied on. A rule administrators are not bound by, or that anyone may bypass, never opens the `pr_review` gate.

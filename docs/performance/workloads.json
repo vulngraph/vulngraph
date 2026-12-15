@@ -5571,12 +5571,16 @@
         "module:internal/app/agentwork/service.go",
         "module:internal/app/agentwork/service_codefix.go",
         "module:internal/app/agentwork/service_work.go",
+        "module:internal/app/codefix/discover.go",
         "module:internal/app/codefix/domain.go",
         "module:internal/app/codefix/gate.go",
         "module:internal/app/codefix/handler.go",
         "module:internal/app/codefix/link.go",
+        "module:internal/app/codefix/precedent.go",
         "module:internal/app/codefix/repo.go",
+        "module:internal/app/codefix/repo_tags.go",
         "module:internal/app/codefix/service.go",
+        "module:internal/app/codefix/tag.go",
         "module:internal/app/codefix/track.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -6493,6 +6497,7 @@
         "migration:migrations/postgres/00035_skills.sql",
         "migration:migrations/postgres/00036_code_fix.sql",
         "migration:migrations/postgres/00037_code_fix_link_checks.sql",
+        "migration:migrations/postgres/00038_code_fix_tags_precedents.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

@@ -56,3 +56,90 @@ UPDATE code_fix_links SET poll_error = @poll_error, updated_at = @now::timestamp
 WHERE created_at <= @since::timestamptz
   AND poll_error <> @poll_error
   AND (pr_state IN ('open', 'closed') OR (pr_state = 'merged' AND outcome = ''));
+
+-- name: InsertCodeFixTag :one
+INSERT INTO code_fix_tags (
+    token, branch, finding_id, repo, path, proposal_id, agent, issued_by_user_id, issuer_authority, created_at, expires_at
+) VALUES (
+    @token, @branch, @finding_id, @repo, @path, sqlc.narg('proposal_id'), @agent, @issued_by_user_id, @issuer_authority,
+    @now::timestamptz, @expires_at
+)
+RETURNING *;
+
+-- name: ActiveCodeFixTag :one
+-- The tag already issued for the same work, so a repeated plan returns it.
+SELECT * FROM code_fix_tags
+WHERE finding_id = @finding_id AND repo = @repo AND path = @path AND agent = @agent
+  AND proposal_id IS NOT DISTINCT FROM sqlc.narg('proposal_id')
+  AND consumed_at IS NULL AND expires_at > @now::timestamptz
+ORDER BY created_at DESC
+LIMIT 1;
+
+-- name: CountActiveCodeFixTags :one
+SELECT count(*) FROM code_fix_tags
+WHERE finding_id = @finding_id AND consumed_at IS NULL AND expires_at > @now::timestamptz;
+
+-- name: ListOutstandingCodeFixTags :many
+-- Tags still waiting for a pull request, the longest unscanned first, skipping
+-- those whose pull request was refused recently.
+SELECT * FROM code_fix_tags
+WHERE consumed_at IS NULL AND expires_at > @now::timestamptz
+  AND (last_refused_at IS NULL OR last_refused_at < @refused_before::timestamptz)
+ORDER BY last_scanned_at NULLS FIRST, created_at
+LIMIT @lim;
+
+-- name: ConsumeCodeFixTag :exec
+UPDATE code_fix_tags SET consumed_at = @now::timestamptz WHERE id = @id AND consumed_at IS NULL;
+
+-- name: RefuseCodeFixTag :exec
+UPDATE code_fix_tags SET last_refused_at = @now::timestamptz WHERE id = @id;
+
+-- name: ScanCodeFixTags :exec
+UPDATE code_fix_tags SET last_scanned_at = @now::timestamptz WHERE id = ANY(@ids::uuid[]);
+
+-- name: RecordCodeFixFiles :exec
+UPDATE code_fix_links SET files = @files::text[], files_complete = @complete WHERE id = @id;
+
+-- name: UpsertCodeFixPrecedent :exec
+-- One row per finding. A stronger channel replaces a weaker one (pr over
+-- executor over out_of_band); a weaker or equal one changes nothing.
+INSERT INTO code_fix_precedents (
+    finding_id, check_id, channel, asset_id, account_id, repo, path, pr_url, files, action, fixed_at, recorded_at
+) VALUES (
+    @finding_id, @check_id, @channel, @asset_id, @account_id, @repo, @path, @pr_url, @files::text[], @action, @fixed_at,
+    @now::timestamptz
+)
+ON CONFLICT (finding_id) DO UPDATE SET
+    check_id = EXCLUDED.check_id, channel = EXCLUDED.channel, asset_id = EXCLUDED.asset_id, account_id = EXCLUDED.account_id,
+    repo = EXCLUDED.repo, path = EXCLUDED.path, pr_url = EXCLUDED.pr_url, files = EXCLUDED.files, action = EXCLUDED.action,
+    fixed_at = EXCLUDED.fixed_at, recorded_at = EXCLUDED.recorded_at
+WHERE (CASE EXCLUDED.channel WHEN 'pr' THEN 3 WHEN 'executor' THEN 2 ELSE 1 END)
+    > (CASE code_fix_precedents.channel WHEN 'pr' THEN 3 WHEN 'executor' THEN 2 ELSE 1 END);
+
+-- name: ListCodeFixPrecedentsForCheck :many
+-- Scoped: only those in the accounts that name no repo (a repo belongs to no account).
+SELECT * FROM code_fix_precedents
+WHERE check_id = @check_id AND fixed_at > @since::timestamptz
+  AND (NOT @scoped::boolean OR (channel <> 'pr' AND account_id = ANY(@accounts::text[])))
+ORDER BY fixed_at DESC
+LIMIT @lim;
+
+-- name: CountCodeFixPrecedentChannels :many
+SELECT channel, count(*) AS n FROM code_fix_precedents
+WHERE check_id = @check_id AND fixed_at > @since::timestamptz
+  AND (NOT @scoped::boolean OR (channel <> 'pr' AND account_id = ANY(@accounts::text[])))
+GROUP BY channel
+ORDER BY n DESC, channel;
+
+-- name: ListCodeFixPrecedentChannels :many
+-- The strongest recorded channel of each of these findings.
+SELECT finding_id, channel FROM code_fix_precedents WHERE finding_id = ANY(@ids::text[]);
+
+-- name: CodeFixKeyCredential :one
+SELECT scopes, expires_at, allowed_tools, allowed_accounts FROM api_keys WHERE id = @id::uuid;
+
+-- name: CodeFixIdentityCredential :one
+SELECT scope, enabled, allowed_tools, allowed_accounts FROM agent_identities WHERE id = @id::uuid;
+
+-- name: CodeFixGrantCredential :one
+SELECT scope, revoked_at, allowed_tools, allowed_accounts FROM oauth_grants WHERE id = @id::uuid;

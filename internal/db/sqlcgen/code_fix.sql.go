@@ -12,6 +12,155 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const activeCodeFixTag = `-- name: ActiveCodeFixTag :one
+SELECT id, token, branch, finding_id, repo, path, proposal_id, agent, issued_by_user_id, issuer_authority, created_at, expires_at, consumed_at, last_scanned_at, last_refused_at FROM code_fix_tags
+WHERE finding_id = $1 AND repo = $2 AND path = $3 AND agent = $4
+  AND proposal_id IS NOT DISTINCT FROM $5
+  AND consumed_at IS NULL AND expires_at > $6::timestamptz
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+type ActiveCodeFixTagParams struct {
+	FindingID  string
+	Repo       string
+	Path       string
+	Agent      string
+	ProposalID pgtype.UUID
+	Now        time.Time
+}
+
+// The tag already issued for the same work, so a repeated plan returns it.
+func (q *Queries) ActiveCodeFixTag(ctx context.Context, arg ActiveCodeFixTagParams) (CodeFixTag, error) {
+	row := q.db.QueryRow(ctx, activeCodeFixTag,
+		arg.FindingID,
+		arg.Repo,
+		arg.Path,
+		arg.Agent,
+		arg.ProposalID,
+		arg.Now,
+	)
+	var i CodeFixTag
+	err := row.Scan(
+		&i.ID,
+		&i.Token,
+		&i.Branch,
+		&i.FindingID,
+		&i.Repo,
+		&i.Path,
+		&i.ProposalID,
+		&i.Agent,
+		&i.IssuedByUserID,
+		&i.IssuerAuthority,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.ConsumedAt,
+		&i.LastScannedAt,
+		&i.LastRefusedAt,
+	)
+	return i, err
+}
+
+const codeFixGrantCredential = `-- name: CodeFixGrantCredential :one
+SELECT scope, revoked_at, allowed_tools, allowed_accounts FROM oauth_grants WHERE id = $1::uuid
+`
+
+type CodeFixGrantCredentialRow struct {
+	Scope           string
+	RevokedAt       pgtype.Timestamptz
+	AllowedTools    []string
+	AllowedAccounts []string
+}
+
+func (q *Queries) CodeFixGrantCredential(ctx context.Context, id string) (CodeFixGrantCredentialRow, error) {
+	row := q.db.QueryRow(ctx, codeFixGrantCredential, id)
+	var i CodeFixGrantCredentialRow
+	err := row.Scan(
+		&i.Scope,
+		&i.RevokedAt,
+		&i.AllowedTools,
+		&i.AllowedAccounts,
+	)
+	return i, err
+}
+
+const codeFixIdentityCredential = `-- name: CodeFixIdentityCredential :one
+SELECT scope, enabled, allowed_tools, allowed_accounts FROM agent_identities WHERE id = $1::uuid
+`
+
+type CodeFixIdentityCredentialRow struct {
+	Scope           string
+	Enabled         bool
+	AllowedTools    []string
+	AllowedAccounts []string
+}
+
+func (q *Queries) CodeFixIdentityCredential(ctx context.Context, id string) (CodeFixIdentityCredentialRow, error) {
+	row := q.db.QueryRow(ctx, codeFixIdentityCredential, id)
+	var i CodeFixIdentityCredentialRow
+	err := row.Scan(
+		&i.Scope,
+		&i.Enabled,
+		&i.AllowedTools,
+		&i.AllowedAccounts,
+	)
+	return i, err
+}
+
+const codeFixKeyCredential = `-- name: CodeFixKeyCredential :one
+SELECT scopes, expires_at, allowed_tools, allowed_accounts FROM api_keys WHERE id = $1::uuid
+`
+
+type CodeFixKeyCredentialRow struct {
+	Scopes          string
+	ExpiresAt       pgtype.Timestamptz
+	AllowedTools    []string
+	AllowedAccounts []string
+}
+
+func (q *Queries) CodeFixKeyCredential(ctx context.Context, id string) (CodeFixKeyCredentialRow, error) {
+	row := q.db.QueryRow(ctx, codeFixKeyCredential, id)
+	var i CodeFixKeyCredentialRow
+	err := row.Scan(
+		&i.Scopes,
+		&i.ExpiresAt,
+		&i.AllowedTools,
+		&i.AllowedAccounts,
+	)
+	return i, err
+}
+
+const consumeCodeFixTag = `-- name: ConsumeCodeFixTag :exec
+UPDATE code_fix_tags SET consumed_at = $1::timestamptz WHERE id = $2 AND consumed_at IS NULL
+`
+
+type ConsumeCodeFixTagParams struct {
+	Now time.Time
+	ID  string
+}
+
+func (q *Queries) ConsumeCodeFixTag(ctx context.Context, arg ConsumeCodeFixTagParams) error {
+	_, err := q.db.Exec(ctx, consumeCodeFixTag, arg.Now, arg.ID)
+	return err
+}
+
+const countActiveCodeFixTags = `-- name: CountActiveCodeFixTags :one
+SELECT count(*) FROM code_fix_tags
+WHERE finding_id = $1 AND consumed_at IS NULL AND expires_at > $2::timestamptz
+`
+
+type CountActiveCodeFixTagsParams struct {
+	FindingID string
+	Now       time.Time
+}
+
+func (q *Queries) CountActiveCodeFixTags(ctx context.Context, arg CountActiveCodeFixTagsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveCodeFixTags, arg.FindingID, arg.Now)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countCodeFixLinksForFinding = `-- name: CountCodeFixLinksForFinding :one
 SELECT count(*) FROM code_fix_links WHERE finding_id = $1
 `
@@ -21,6 +170,51 @@ func (q *Queries) CountCodeFixLinksForFinding(ctx context.Context, findingID str
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const countCodeFixPrecedentChannels = `-- name: CountCodeFixPrecedentChannels :many
+SELECT channel, count(*) AS n FROM code_fix_precedents
+WHERE check_id = $1 AND fixed_at > $2::timestamptz
+  AND (NOT $3::boolean OR (channel <> 'pr' AND account_id = ANY($4::text[])))
+GROUP BY channel
+ORDER BY n DESC, channel
+`
+
+type CountCodeFixPrecedentChannelsParams struct {
+	CheckID  string
+	Since    time.Time
+	Scoped   bool
+	Accounts []string
+}
+
+type CountCodeFixPrecedentChannelsRow struct {
+	Channel string
+	N       int64
+}
+
+func (q *Queries) CountCodeFixPrecedentChannels(ctx context.Context, arg CountCodeFixPrecedentChannelsParams) ([]CountCodeFixPrecedentChannelsRow, error) {
+	rows, err := q.db.Query(ctx, countCodeFixPrecedentChannels,
+		arg.CheckID,
+		arg.Since,
+		arg.Scoped,
+		arg.Accounts,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountCodeFixPrecedentChannelsRow
+	for rows.Next() {
+		var i CountCodeFixPrecedentChannelsRow
+		if err := rows.Scan(&i.Channel, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const insertCodeFixLink = `-- name: InsertCodeFixLink :one
@@ -34,7 +228,7 @@ INSERT INTO code_fix_links (
     $16, $17, $18, $19::timestamptz, $19::timestamptz
 )
 ON CONFLICT (finding_id, repo, pr_number) DO UPDATE SET updated_at = code_fix_links.updated_at
-RETURNING id, finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by, outside_files, pr_state, merge_commit, merged_at, outcome, outcome_at, last_polled_at, poll_error, created_at, updated_at, base_ref, pr_created_at, pr_author, outside_incomplete
+RETURNING id, finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by, outside_files, pr_state, merge_commit, merged_at, outcome, outcome_at, last_polled_at, poll_error, created_at, updated_at, base_ref, pr_created_at, pr_author, outside_incomplete, files, files_complete
 `
 
 type InsertCodeFixLinkParams struct {
@@ -110,12 +304,73 @@ func (q *Queries) InsertCodeFixLink(ctx context.Context, arg InsertCodeFixLinkPa
 		&i.PrCreatedAt,
 		&i.PrAuthor,
 		&i.OutsideIncomplete,
+		&i.Files,
+		&i.FilesComplete,
+	)
+	return i, err
+}
+
+const insertCodeFixTag = `-- name: InsertCodeFixTag :one
+INSERT INTO code_fix_tags (
+    token, branch, finding_id, repo, path, proposal_id, agent, issued_by_user_id, issuer_authority, created_at, expires_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9,
+    $10::timestamptz, $11
+)
+RETURNING id, token, branch, finding_id, repo, path, proposal_id, agent, issued_by_user_id, issuer_authority, created_at, expires_at, consumed_at, last_scanned_at, last_refused_at
+`
+
+type InsertCodeFixTagParams struct {
+	Token           string
+	Branch          string
+	FindingID       string
+	Repo            string
+	Path            string
+	ProposalID      pgtype.UUID
+	Agent           string
+	IssuedByUserID  string
+	IssuerAuthority int64
+	Now             time.Time
+	ExpiresAt       time.Time
+}
+
+func (q *Queries) InsertCodeFixTag(ctx context.Context, arg InsertCodeFixTagParams) (CodeFixTag, error) {
+	row := q.db.QueryRow(ctx, insertCodeFixTag,
+		arg.Token,
+		arg.Branch,
+		arg.FindingID,
+		arg.Repo,
+		arg.Path,
+		arg.ProposalID,
+		arg.Agent,
+		arg.IssuedByUserID,
+		arg.IssuerAuthority,
+		arg.Now,
+		arg.ExpiresAt,
+	)
+	var i CodeFixTag
+	err := row.Scan(
+		&i.ID,
+		&i.Token,
+		&i.Branch,
+		&i.FindingID,
+		&i.Repo,
+		&i.Path,
+		&i.ProposalID,
+		&i.Agent,
+		&i.IssuedByUserID,
+		&i.IssuerAuthority,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.ConsumedAt,
+		&i.LastScannedAt,
+		&i.LastRefusedAt,
 	)
 	return i, err
 }
 
 const listCodeFixLinksForFinding = `-- name: ListCodeFixLinksForFinding :many
-SELECT id, finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by, outside_files, pr_state, merge_commit, merged_at, outcome, outcome_at, last_polled_at, poll_error, created_at, updated_at, base_ref, pr_created_at, pr_author, outside_incomplete FROM code_fix_links WHERE finding_id = $1 ORDER BY created_at DESC
+SELECT id, finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by, outside_files, pr_state, merge_commit, merged_at, outcome, outcome_at, last_polled_at, poll_error, created_at, updated_at, base_ref, pr_created_at, pr_author, outside_incomplete, files, files_complete FROM code_fix_links WHERE finding_id = $1 ORDER BY created_at DESC
 `
 
 func (q *Queries) ListCodeFixLinksForFinding(ctx context.Context, findingID string) ([]CodeFixLink, error) {
@@ -153,6 +408,8 @@ func (q *Queries) ListCodeFixLinksForFinding(ctx context.Context, findingID stri
 			&i.PrCreatedAt,
 			&i.PrAuthor,
 			&i.OutsideIncomplete,
+			&i.Files,
+			&i.FilesComplete,
 		); err != nil {
 			return nil, err
 		}
@@ -165,7 +422,7 @@ func (q *Queries) ListCodeFixLinksForFinding(ctx context.Context, findingID stri
 }
 
 const listCodeFixLinksToTrack = `-- name: ListCodeFixLinksToTrack :many
-SELECT id, finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by, outside_files, pr_state, merge_commit, merged_at, outcome, outcome_at, last_polled_at, poll_error, created_at, updated_at, base_ref, pr_created_at, pr_author, outside_incomplete FROM code_fix_links
+SELECT id, finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by, outside_files, pr_state, merge_commit, merged_at, outcome, outcome_at, last_polled_at, poll_error, created_at, updated_at, base_ref, pr_created_at, pr_author, outside_incomplete, files, files_complete FROM code_fix_links
 WHERE created_at > $1::timestamptz
   AND (pr_state IN ('open', 'closed') OR (pr_state = 'merged' AND outcome <> 'fixed'))
 ORDER BY last_polled_at NULLS FIRST, created_at
@@ -215,6 +472,8 @@ func (q *Queries) ListCodeFixLinksToTrack(ctx context.Context, arg ListCodeFixLi
 			&i.PrCreatedAt,
 			&i.PrAuthor,
 			&i.OutsideIncomplete,
+			&i.Files,
+			&i.FilesComplete,
 		); err != nil {
 			return nil, err
 		}
@@ -226,10 +485,164 @@ func (q *Queries) ListCodeFixLinksToTrack(ctx context.Context, arg ListCodeFixLi
 	return items, nil
 }
 
+const listCodeFixPrecedentChannels = `-- name: ListCodeFixPrecedentChannels :many
+SELECT finding_id, channel FROM code_fix_precedents WHERE finding_id = ANY($1::text[])
+`
+
+type ListCodeFixPrecedentChannelsRow struct {
+	FindingID string
+	Channel   string
+}
+
+// The strongest recorded channel of each of these findings.
+func (q *Queries) ListCodeFixPrecedentChannels(ctx context.Context, ids []string) ([]ListCodeFixPrecedentChannelsRow, error) {
+	rows, err := q.db.Query(ctx, listCodeFixPrecedentChannels, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCodeFixPrecedentChannelsRow
+	for rows.Next() {
+		var i ListCodeFixPrecedentChannelsRow
+		if err := rows.Scan(&i.FindingID, &i.Channel); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCodeFixPrecedentsForCheck = `-- name: ListCodeFixPrecedentsForCheck :many
+SELECT id, finding_id, check_id, channel, asset_id, account_id, repo, path, pr_url, files, action, fixed_at, recorded_at FROM code_fix_precedents
+WHERE check_id = $1 AND fixed_at > $2::timestamptz
+  AND (NOT $3::boolean OR (channel <> 'pr' AND account_id = ANY($4::text[])))
+ORDER BY fixed_at DESC
+LIMIT $5
+`
+
+type ListCodeFixPrecedentsForCheckParams struct {
+	CheckID  string
+	Since    time.Time
+	Scoped   bool
+	Accounts []string
+	Lim      int32
+}
+
+// Scoped: only those in the accounts that name no repo (a repo belongs to no account).
+func (q *Queries) ListCodeFixPrecedentsForCheck(ctx context.Context, arg ListCodeFixPrecedentsForCheckParams) ([]CodeFixPrecedent, error) {
+	rows, err := q.db.Query(ctx, listCodeFixPrecedentsForCheck,
+		arg.CheckID,
+		arg.Since,
+		arg.Scoped,
+		arg.Accounts,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CodeFixPrecedent
+	for rows.Next() {
+		var i CodeFixPrecedent
+		if err := rows.Scan(
+			&i.ID,
+			&i.FindingID,
+			&i.CheckID,
+			&i.Channel,
+			&i.AssetID,
+			&i.AccountID,
+			&i.Repo,
+			&i.Path,
+			&i.PrUrl,
+			&i.Files,
+			&i.Action,
+			&i.FixedAt,
+			&i.RecordedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOutstandingCodeFixTags = `-- name: ListOutstandingCodeFixTags :many
+SELECT id, token, branch, finding_id, repo, path, proposal_id, agent, issued_by_user_id, issuer_authority, created_at, expires_at, consumed_at, last_scanned_at, last_refused_at FROM code_fix_tags
+WHERE consumed_at IS NULL AND expires_at > $1::timestamptz
+  AND (last_refused_at IS NULL OR last_refused_at < $2::timestamptz)
+ORDER BY last_scanned_at NULLS FIRST, created_at
+LIMIT $3
+`
+
+type ListOutstandingCodeFixTagsParams struct {
+	Now           time.Time
+	RefusedBefore time.Time
+	Lim           int32
+}
+
+// Tags still waiting for a pull request, the longest unscanned first, skipping
+// those whose pull request was refused recently.
+func (q *Queries) ListOutstandingCodeFixTags(ctx context.Context, arg ListOutstandingCodeFixTagsParams) ([]CodeFixTag, error) {
+	rows, err := q.db.Query(ctx, listOutstandingCodeFixTags, arg.Now, arg.RefusedBefore, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CodeFixTag
+	for rows.Next() {
+		var i CodeFixTag
+		if err := rows.Scan(
+			&i.ID,
+			&i.Token,
+			&i.Branch,
+			&i.FindingID,
+			&i.Repo,
+			&i.Path,
+			&i.ProposalID,
+			&i.Agent,
+			&i.IssuedByUserID,
+			&i.IssuerAuthority,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.ConsumedAt,
+			&i.LastScannedAt,
+			&i.LastRefusedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const recordCodeFixFiles = `-- name: RecordCodeFixFiles :exec
+UPDATE code_fix_links SET files = $1::text[], files_complete = $2 WHERE id = $3
+`
+
+type RecordCodeFixFilesParams struct {
+	Files    []string
+	Complete bool
+	ID       string
+}
+
+func (q *Queries) RecordCodeFixFiles(ctx context.Context, arg RecordCodeFixFilesParams) error {
+	_, err := q.db.Exec(ctx, recordCodeFixFiles, arg.Files, arg.Complete, arg.ID)
+	return err
+}
+
 const recordCodeFixOutcome = `-- name: RecordCodeFixOutcome :one
 UPDATE code_fix_links SET outcome = $1, outcome_at = $2::timestamptz, updated_at = $2::timestamptz
 WHERE id = $3 AND outcome <> 'fixed' AND outcome <> $1
-RETURNING id, finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by, outside_files, pr_state, merge_commit, merged_at, outcome, outcome_at, last_polled_at, poll_error, created_at, updated_at, base_ref, pr_created_at, pr_author, outside_incomplete
+RETURNING id, finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by, outside_files, pr_state, merge_commit, merged_at, outcome, outcome_at, last_polled_at, poll_error, created_at, updated_at, base_ref, pr_created_at, pr_author, outside_incomplete, files, files_complete
 `
 
 type RecordCodeFixOutcomeParams struct {
@@ -269,6 +682,8 @@ func (q *Queries) RecordCodeFixOutcome(ctx context.Context, arg RecordCodeFixOut
 		&i.PrCreatedAt,
 		&i.PrAuthor,
 		&i.OutsideIncomplete,
+		&i.Files,
+		&i.FilesComplete,
 	)
 	return i, err
 }
@@ -278,7 +693,7 @@ UPDATE code_fix_links SET
     pr_state = $1, merge_commit = $2, merged_at = COALESCE(merged_at, $3),
     last_polled_at = $4::timestamptz, poll_error = '', updated_at = $4::timestamptz
 WHERE id = $5 AND pr_state <> 'merged'
-RETURNING id, finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by, outside_files, pr_state, merge_commit, merged_at, outcome, outcome_at, last_polled_at, poll_error, created_at, updated_at, base_ref, pr_created_at, pr_author, outside_incomplete
+RETURNING id, finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by, outside_files, pr_state, merge_commit, merged_at, outcome, outcome_at, last_polled_at, poll_error, created_at, updated_at, base_ref, pr_created_at, pr_author, outside_incomplete, files, files_complete
 `
 
 type RecordCodeFixPollParams struct {
@@ -325,6 +740,8 @@ func (q *Queries) RecordCodeFixPoll(ctx context.Context, arg RecordCodeFixPollPa
 		&i.PrCreatedAt,
 		&i.PrAuthor,
 		&i.OutsideIncomplete,
+		&i.Files,
+		&i.FilesComplete,
 	)
 	return i, err
 }
@@ -343,6 +760,34 @@ type RecordCodeFixPollMarkParams struct {
 // A poll that changed nothing, or failed: only when it was last tried.
 func (q *Queries) RecordCodeFixPollMark(ctx context.Context, arg RecordCodeFixPollMarkParams) error {
 	_, err := q.db.Exec(ctx, recordCodeFixPollMark, arg.Now, arg.PollError, arg.ID)
+	return err
+}
+
+const refuseCodeFixTag = `-- name: RefuseCodeFixTag :exec
+UPDATE code_fix_tags SET last_refused_at = $1::timestamptz WHERE id = $2
+`
+
+type RefuseCodeFixTagParams struct {
+	Now time.Time
+	ID  string
+}
+
+func (q *Queries) RefuseCodeFixTag(ctx context.Context, arg RefuseCodeFixTagParams) error {
+	_, err := q.db.Exec(ctx, refuseCodeFixTag, arg.Now, arg.ID)
+	return err
+}
+
+const scanCodeFixTags = `-- name: ScanCodeFixTags :exec
+UPDATE code_fix_tags SET last_scanned_at = $1::timestamptz WHERE id = ANY($2::uuid[])
+`
+
+type ScanCodeFixTagsParams struct {
+	Now time.Time
+	Ids []string
+}
+
+func (q *Queries) ScanCodeFixTags(ctx context.Context, arg ScanCodeFixTagsParams) error {
+	_, err := q.db.Exec(ctx, scanCodeFixTags, arg.Now, arg.Ids)
 	return err
 }
 
@@ -367,4 +812,54 @@ func (q *Queries) StopTrackingCodeFixLinks(ctx context.Context, arg StopTracking
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const upsertCodeFixPrecedent = `-- name: UpsertCodeFixPrecedent :exec
+INSERT INTO code_fix_precedents (
+    finding_id, check_id, channel, asset_id, account_id, repo, path, pr_url, files, action, fixed_at, recorded_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9::text[], $10, $11,
+    $12::timestamptz
+)
+ON CONFLICT (finding_id) DO UPDATE SET
+    check_id = EXCLUDED.check_id, channel = EXCLUDED.channel, asset_id = EXCLUDED.asset_id, account_id = EXCLUDED.account_id,
+    repo = EXCLUDED.repo, path = EXCLUDED.path, pr_url = EXCLUDED.pr_url, files = EXCLUDED.files, action = EXCLUDED.action,
+    fixed_at = EXCLUDED.fixed_at, recorded_at = EXCLUDED.recorded_at
+WHERE (CASE EXCLUDED.channel WHEN 'pr' THEN 3 WHEN 'executor' THEN 2 ELSE 1 END)
+    > (CASE code_fix_precedents.channel WHEN 'pr' THEN 3 WHEN 'executor' THEN 2 ELSE 1 END)
+`
+
+type UpsertCodeFixPrecedentParams struct {
+	FindingID string
+	CheckID   string
+	Channel   string
+	AssetID   string
+	AccountID string
+	Repo      string
+	Path      string
+	PrUrl     string
+	Files     []string
+	Action    string
+	FixedAt   time.Time
+	Now       time.Time
+}
+
+// One row per finding. A stronger channel replaces a weaker one (pr over
+// executor over out_of_band); a weaker or equal one changes nothing.
+func (q *Queries) UpsertCodeFixPrecedent(ctx context.Context, arg UpsertCodeFixPrecedentParams) error {
+	_, err := q.db.Exec(ctx, upsertCodeFixPrecedent,
+		arg.FindingID,
+		arg.CheckID,
+		arg.Channel,
+		arg.AssetID,
+		arg.AccountID,
+		arg.Repo,
+		arg.Path,
+		arg.PrUrl,
+		arg.Files,
+		arg.Action,
+		arg.FixedAt,
+		arg.Now,
+	)
+	return err
 }

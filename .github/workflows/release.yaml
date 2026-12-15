@@ -3,14 +3,18 @@ name: Release image
 # Publishes the image to GHCR as
 # ghcr.io/<owner>/<repo> — ghcr.io/vulngraph/vulngraph for the upstream repo —
 # so users can `docker pull` / `helm install` instead of building from source.
-# Two triggers:
+# The release is its own process, not part of merging to main:
 #   - a `vX.Y.Z` tag → tags the image `vX.Y.Z`, `X.Y.Z` (what the chart's
 #     appVersion resolves to) and `latest`, and cuts a GitHub Release with
 #     auto-generated notes. The release fails before building if
 #     Chart.yaml's appVersion is not X.Y.Z.
-#   - push to main → tags the image `edge` (a rolling "main branch" build).
-# Both triggers build and smoke-test AMD64 and ARM64 natively, then publish one
-# signed multi-platform index. No public tag advances with only one architecture.
+#   - nightly, or run by hand on main → tags the image `edge`, a rolling
+#     build of the current main commit.
+# Neither re-runs CI. The commit must already have a successful CI run from a
+# push to main (a tag must point at a main commit), so a release waits for
+# main to be green instead of repeating the whole suite. Both build and
+# smoke-test AMD64 and ARM64 natively, then publish one signed multi-platform
+# index. No public tag advances with only one architecture.
 # A `vX.Y.Z` tag also attaches the CLI binaries to the GitHub Release:
 # vulngraph_<version>_<os>_<arch>.tar.gz for linux and darwin on amd64 and
 # arm64, checksums.txt (signed keyless with cosign once the repo is public),
@@ -23,27 +27,10 @@ name: Release image
 
 on:
   push:
-    branches: [main]
-    # A push to main that touches only these paths cannot change the image (the
-    # Dockerfile copies LICENSE, NOTICE and THIRD_PARTY_LICENSES.md, which are
-    # deliberately not listed, and no go:embed reads docs, llms.txt or these
-    # Markdown files), so it skips the rolling `edge` build. Path filters are
-    # not applied to tag pushes: a `vX.Y.Z` tag always builds.
-    paths-ignore:
-      - "docs/**"
-      - "README.md"
-      - "CHANGELOG.md"
-      - "CONTRIBUTING.md"
-      - "CODE_OF_CONDUCT.md"
-      - "GOVERNANCE.md"
-      - "MAINTAINERS.md"
-      - "ROADMAP.md"
-      - "SECURITY.md"
-      - "SUPPORT.md"
-      - "llms.txt"
-      - ".github/ISSUE_TEMPLATE/**"
-      - ".github/CODEOWNERS"
     tags: ["v*"]
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
 
 # Least privilege: read-only by default, elevated per job below.
 permissions:
@@ -51,13 +38,33 @@ permissions:
 
 jobs:
   verified:
-    name: Verify release source
-    # Reusable CI's change classifier requests this read permission even when
-    # the caller event is a push and no pull-request lookup runs.
+    name: Main CI passed on this commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       contents: read
-      pull-requests: read
-    uses: $/.github/workflows/ci.yaml
+      actions: read
+    steps:
+      - name: Require a green CI run on main for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" != tag && "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::edge builds come from main only, not $GITHUB_REF"
+            exit 1
+          fi
+          main="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$main" --jq .status)"
+          if [[ "$status" != identical && "$status" != ahead ]]; then
+            echo "::error::$GITHUB_SHA is not on main (compare status: $status)"
+            exit 1
+          fi
+          ok="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yaml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&status=success&per_page=1" --jq .total_count)"
+          if [[ "$ok" -lt 1 ]]; then
+            echo "::error::main CI has not passed on $GITHUB_SHA yet. Wait for it to go green, then re-run this workflow."
+            exit 1
+          fi
+          echo "main CI passed on $GITHUB_SHA"
 
   prepare:
     needs: verified

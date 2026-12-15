@@ -16,6 +16,8 @@
 // nothing and may be imported from any layer, including domain.go files.
 package graphschema
 
+import "time"
+
 // OnDemandEdgeTypes are inventory relationships excluded from the resident
 // graph and available through bounded exploration.
 func OnDemandEdgeTypes() []string {
@@ -303,6 +305,10 @@ func ExpiredShareStepBudgets() map[string]float64 {
 // than 72h older than the newest k8s_pod row, so edges over those types stop
 // being re-stamped (a partial correlate's by-ID load applies no such gate).
 const EdgeFreshnessCond = "synced_at > now() - INTERVAL 48 HOUR"
+
+// EdgeFreshnessWindow is the age EdgeFreshnessCond cuts off at, for Go callers
+// that judge an asset's freshness by the same rule (TestEdgeFreshnessWindowMatchesCond).
+const EdgeFreshnessWindow = 48 * time.Hour
 
 // EdgeTypes is the registry of every edge_type any producer writes.
 // Order is meaningful: derived slices (sync tiers → SQL IN lists) keep it.

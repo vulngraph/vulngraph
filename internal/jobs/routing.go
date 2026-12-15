@@ -50,6 +50,7 @@ func allJobArgs() []river.JobArgs {
 		RuntimeAlertSweepArgs{},
 		SuppressionExpiryArgs{},
 		NotePurgeArgs{},
+		NoteClaimRecheckArgs{},
 		SyncConnectorArgs{},
 		VerifyCIRoleArgs{},
 		EngineRebuildArgs{},
@@ -93,6 +94,7 @@ var queueWorkerCounts = map[string]int{
 	queueReenrich:   reenrichWorkers,
 	queueAdjudicate: adjudicateWorkers,
 	queueDrift:      driftWorkers,
+	queueClaims:     claimsWorkers,
 	// The heavy-scan lanes, split by pod-affinity. One worker per lane, so a lane
 	// runs at most one heavy scan at a time. See queueContentScan in client.go.
 	queueContentScan: heavyScanWorkers,

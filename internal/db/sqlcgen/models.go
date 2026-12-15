@@ -560,6 +560,19 @@ type Note struct {
 	ExpiresAt   time.Time
 	ConfirmedBy string
 	ConfirmedAt pgtype.Timestamptz
+	Relation    string
+	Value       []byte
+	Audience    []string
+	VerifyBy    pgtype.Timestamptz
+	ContentHash string
+}
+
+type NoteAnchorCheck struct {
+	NoteID    string
+	State     string
+	Reason    string
+	CheckedAt time.Time
+	ChangedAt pgtype.Timestamptz
 }
 
 type OauthAuthRequest struct {

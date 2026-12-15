@@ -14,11 +14,12 @@ import (
 
 // Repo persists notes. PGRepo implements it.
 type Repo interface {
-	// InsertIfRoom stores n unless the subject already has maxActive unexpired
-	// notes at now (ErrTooManyNotes), or n is an agent's and maxAgent unexpired
-	// agent notes exist (ErrTooManyAgentNotes). The counts and the insert run
-	// under locks, so both caps hold under concurrent adds.
-	InsertIfRoom(ctx context.Context, n Note, now time.Time, maxActive, maxAgent int) (Note, error)
+	// InsertIfRoom stores n unless the subject already has its cap of unexpired
+	// notes at now (ErrTooManyNotes) or claims (ErrTooManyClaims), n is an
+	// agent's and the agent-note cap is reached (ErrTooManyAgentNotes), or n is
+	// a claim and the claim cap is reached (ErrTooManyClaims). The counts and the
+	// insert run under locks, so every cap holds under concurrent adds.
+	InsertIfRoom(ctx context.Context, n Note, now time.Time, caps Caps) (Note, error)
 	// DeleteExpired removes every note that expired by now and reports how many.
 	DeleteExpired(ctx context.Context, now time.Time) (int64, error)
 	// ListActive returns the subject's notes that expire after now, newest first.
@@ -28,7 +29,26 @@ type Repo interface {
 	// Confirm marks an unexpired note confirmed (ErrNotFound if absent or expired).
 	Confirm(ctx context.Context, id, by string, now time.Time) (Note, error)
 	Delete(ctx context.Context, id string) error
+	// ListByRelation lists unexpired rows of one relation, newest first, at most
+	// limit; an empty kind or subjectID matches any.
+	ListByRelation(ctx context.Context, relation, kind, subjectID string, now time.Time, limit int) ([]Note, error)
+	// ListClaims returns the unexpired claims (every relation but note) on the subjects.
+	ListClaims(ctx context.Context, subjects []Subject, now time.Time) ([]Note, error)
+	// ListClaimsPage returns up to limit unexpired claims of any relation, newest
+	// first, after the cursor when one is given; an empty kind or subjectID matches any.
+	ListClaimsPage(ctx context.Context, kind, subjectID string, now time.Time, after *PageCursor, limit int) ([]Note, error)
+	// ListRecheckClaims returns up to limit unexpired asset claims of a checked
+	// relation, never-checked first and then least recently checked, leaving out
+	// any checked at or after runStarted.
+	ListRecheckClaims(ctx context.Context, runStarted, now time.Time, limit int) ([]Note, error)
+	// Checks returns the latest recheck of each claim id that has one.
+	Checks(ctx context.Context, ids []string) (map[string]AnchorCheck, error)
+	// SaveCheck stores a claim's latest recheck, replacing the previous one.
+	SaveCheck(ctx context.Context, c AnchorCheck) error
 }
+
+// MaxListRows bounds a listing by relation.
+const MaxListRows = 200
 
 // Auditor appends to the insert-only audit trail. *CHAuditRepo implements it.
 type Auditor interface {
@@ -67,25 +87,54 @@ func (s *Service) Add(ctx context.Context, in NewNote) (Note, error) {
 	}
 	now := s.now()
 	agent := in.Agent || viaAPIKey(ctx)
+	if in.Relation != RelationNote && agent {
+		return Note{}, fmt.Errorf("Add: %w", ErrClaimNeedsPerson)
+	}
 	if err := validateExpiry(now, in.ExpiresAt, agent); err != nil {
 		return Note{}, fmt.Errorf("Add: %w", err)
 	}
 	n := Note{
 		SubjectKind: in.SubjectKind, SubjectID: in.SubjectID, Body: in.Body, Author: in.Author,
 		AuthorKind: AuthorPerson, Status: StatusConfirmed, ExpiresAt: in.ExpiresAt,
+		Relation: in.Relation, Value: in.Value, Audience: in.Audience,
+	}
+	if n.IsClaim() {
+		if n.VerifyBy, err = resolveVerifyBy(now, in.ExpiresAt, in.VerifyBy); err != nil {
+			return Note{}, fmt.Errorf("Add: %w", err)
+		}
+		n.ContentHash = ContentHash(n.SubjectKind, n.SubjectID, n.Relation, n.Value, n.Audience)
 	}
 	if agent {
 		n.AuthorKind, n.Status = AuthorAgent, StatusProposed
 	}
-	saved, err := s.repo.InsertIfRoom(ctx, n, now, MaxActivePerSubject, MaxActiveAgentNotes)
+	saved, err := s.repo.InsertIfRoom(ctx, n, now, DefaultCaps())
 	if err != nil {
 		return Note{}, fmt.Errorf("Add: %w", err)
 	}
-	s.recordAudit(ctx, AuditActionAdd, saved, in.Author, map[string]any{
+	details := map[string]any{
 		"status": saved.Status, "author_kind": saved.AuthorKind,
 		"expires_at": saved.ExpiresAt.UTC().Format(time.RFC3339),
-	})
+	}
+	maps.Copy(details, claimAuditDetails(saved))
+	s.recordAudit(ctx, AuditActionAdd, saved, in.Author, details)
 	return saved, nil
+}
+
+// claimAuditDetails is what the audit trail keeps of a claim, on add and on
+// delete: enough to reconstruct what was declared and who could see it. A plain
+// note adds nothing.
+func claimAuditDetails(n Note) map[string]any {
+	if !n.IsClaim() {
+		return nil
+	}
+	d := map[string]any{
+		"relation": n.Relation, "subject_kind": n.SubjectKind, "subject_id": n.SubjectID,
+		"value": n.Value, "audience": n.Audience, "content_hash": n.ContentHash,
+	}
+	if !n.VerifyBy.IsZero() {
+		d["verify_by"] = n.VerifyBy.UTC().Format(time.RFC3339)
+	}
+	return d
 }
 
 // Confirm records that a person vouches for a note. It does not extend the
@@ -150,7 +199,9 @@ func (s *Service) Delete(ctx context.Context, id, by string) error {
 	if err := s.repo.Delete(ctx, id); err != nil {
 		return fmt.Errorf("Delete: %w", err)
 	}
-	s.recordAudit(ctx, AuditActionDelete, n, by, map[string]any{"author": n.Author, "status": n.Status, "body": n.Body})
+	details := map[string]any{"author": n.Author, "status": n.Status, "body": n.Body}
+	maps.Copy(details, claimAuditDetails(n))
+	s.recordAudit(ctx, AuditActionDelete, n, by, details)
 	return nil
 }
 
@@ -165,10 +216,142 @@ func (s *Service) PurgeExpired(ctx context.Context) (int64, error) {
 	return n, nil
 }
 
+// ListByRelation returns the unexpired rows of one relation, newest first, at
+// most MaxListRows, each with how far to rely on it and its latest recheck.
+// An empty kind or subjectID matches any. A failed read is an error.
+func (s *Service) ListByRelation(ctx context.Context, relation, kind, subjectID string) ([]Evaluated, error) {
+	switch {
+	case !ValidRelation(relation):
+		return nil, fmt.Errorf("ListByRelation: %w", ErrInvalidRelation)
+	case kind != "" && !ValidSubjectKind(kind):
+		return nil, fmt.Errorf("ListByRelation: %w", ErrInvalidSubjectKind)
+	case len(subjectID) > MaxSubjectIDBytes || !validText(subjectID):
+		return nil, fmt.Errorf("ListByRelation: %w: subject_id", ErrInvalidText)
+	}
+	rows, err := s.repo.ListByRelation(ctx, relation, kind, subjectID, s.now(), MaxListRows)
+	if err != nil {
+		return nil, fmt.Errorf("ListByRelation: %w", err)
+	}
+	out, err := s.evaluate(ctx, rows)
+	if err != nil {
+		return nil, fmt.Errorf("ListByRelation: %w", err)
+	}
+	return out, nil
+}
+
+// ListClaims returns a page of unexpired claims of every relation, newest
+// first, with how far to rely on each and its latest recheck. kind and
+// subjectID narrow it when set; cursor is the next value of the previous page
+// ("" for the first); limit is 1 to MaxListRows. The returned cursor is "" on
+// the last page.
+func (s *Service) ListClaims(ctx context.Context, kind, subjectID, cursor string, limit int) ([]Evaluated, string, error) {
+	switch {
+	case kind != "" && !ValidSubjectKind(kind):
+		return nil, "", fmt.Errorf("ListClaims: %w", ErrInvalidSubjectKind)
+	case len(subjectID) > MaxSubjectIDBytes || !validText(subjectID):
+		return nil, "", fmt.Errorf("ListClaims: %w: subject_id", ErrInvalidText)
+	case limit < 1 || limit > MaxListRows:
+		return nil, "", fmt.Errorf("ListClaims: %w", ErrInvalidLimit)
+	}
+	var after *PageCursor
+	if cursor != "" {
+		c, err := DecodeCursor(cursor)
+		if err != nil {
+			return nil, "", fmt.Errorf("ListClaims: %w", err)
+		}
+		after = &c
+	}
+	rows, err := s.repo.ListClaimsPage(ctx, kind, subjectID, s.now(), after, limit+1)
+	if err != nil {
+		return nil, "", fmt.Errorf("ListClaims: %w", err)
+	}
+	next := ""
+	if len(rows) > limit {
+		rows = rows[:limit]
+		next = PageCursor{CreatedAt: rows[limit-1].CreatedAt, ID: rows[limit-1].ID}.Encode()
+	}
+	out, err := s.evaluate(ctx, rows)
+	if err != nil {
+		return nil, "", fmt.Errorf("ListClaims: %w", err)
+	}
+	return out, next, nil
+}
+
+// Evaluate attaches a use label and the latest recheck to a note just read or
+// written; a plain note carries neither.
+func (s *Service) Evaluate(ctx context.Context, n Note) (Evaluated, error) {
+	out, err := s.evaluate(ctx, []Note{n})
+	if err != nil {
+		return Evaluated{}, fmt.Errorf("Evaluate: %w", err)
+	}
+	return out[0], nil
+}
+
+// evaluate labels each claim in notes with how far to rely on it. A failed
+// check read is an error: a claim is never labelled without its recheck.
+func (s *Service) evaluate(ctx context.Context, notes []Note) ([]Evaluated, error) {
+	var ids []string
+	for _, n := range notes {
+		if n.IsClaim() {
+			ids = append(ids, n.ID)
+		}
+	}
+	checks := map[string]AnchorCheck{}
+	if len(ids) > 0 {
+		var err error
+		if checks, err = s.repo.Checks(ctx, ids); err != nil {
+			return nil, fmt.Errorf("checks: %w", err)
+		}
+	}
+	now := s.now()
+	out := make([]Evaluated, len(notes))
+	for i, n := range notes {
+		out[i] = Evaluated{Note: n}
+		if !n.IsClaim() {
+			continue
+		}
+		if c, ok := checks[n.ID]; ok {
+			out[i].Check = &c
+		}
+		out[i].Use = Use(n, out[i].Check, now, CheckFreshWithin)
+	}
+	return out, nil
+}
+
+// ClaimsToRecheck returns up to limit unexpired asset claims of a checked
+// relation, never-checked first and then least recently checked, leaving out
+// any checked at or after runStarted. A run that saves each check before it
+// asks again therefore reaches every claim once, and the next run starts with
+// the ones this one left.
+func (s *Service) ClaimsToRecheck(ctx context.Context, runStarted time.Time, limit int) ([]Note, error) {
+	rows, err := s.repo.ListRecheckClaims(ctx, runStarted, s.now(), limit)
+	if err != nil {
+		return nil, fmt.Errorf("ClaimsToRecheck: %w", err)
+	}
+	return rows, nil
+}
+
+// Checks returns the latest recheck of each claim id that has one.
+func (s *Service) Checks(ctx context.Context, ids []string) (map[string]AnchorCheck, error) {
+	out, err := s.repo.Checks(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("Checks: %w", err)
+	}
+	return out, nil
+}
+
+// SaveCheck stores a claim's latest recheck.
+func (s *Service) SaveCheck(ctx context.Context, c AnchorCheck) error {
+	if err := s.repo.SaveCheck(ctx, c); err != nil {
+		return fmt.Errorf("SaveCheck: %w", err)
+	}
+	return nil
+}
+
 // ForSubject returns the subject's unexpired notes, newest first. A failed
 // read is an error, never an empty list: no notes and unreadable notes differ.
 func (s *Service) ForSubject(ctx context.Context, kind, subjectID string) ([]Note, error) {
-	if !ValidSubjectKind(kind) {
+	if !ValidNoteSubjectKind(kind) {
 		return nil, fmt.Errorf("ForSubject: %w", ErrInvalidSubjectKind)
 	}
 	if subjectID == "" {

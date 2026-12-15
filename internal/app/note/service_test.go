@@ -21,27 +21,41 @@ const day = 24 * time.Hour
 
 // fakeRepo is an in-memory Repo that enforces the same contract as PGRepo.
 type fakeRepo struct {
-	rows    map[string]Note
-	seq     int
-	listErr error
+	rows      map[string]Note
+	checks    map[string]AnchorCheck
+	seq       int
+	listErr   error
+	claimsErr error
+	checksErr error
+	saveErr   error
 }
 
-func newFakeRepo() *fakeRepo { return &fakeRepo{rows: map[string]Note{}} }
+func newFakeRepo() *fakeRepo {
+	return &fakeRepo{rows: map[string]Note{}, checks: map[string]AnchorCheck{}}
+}
 
-func (f *fakeRepo) InsertIfRoom(_ context.Context, n Note, now time.Time, maxActive, maxAgent int) (Note, error) {
-	active, agents := 0, 0
+func (f *fakeRepo) InsertIfRoom(_ context.Context, n Note, now time.Time, caps Caps) (Note, error) {
+	active, agents, claims := 0, 0, 0
 	for _, r := range f.rows {
-		if r.SubjectKind == n.SubjectKind && r.SubjectID == n.SubjectID && !r.Expired(now) {
+		if r.Expired(now) {
+			continue
+		}
+		if r.IsClaim() {
+			claims++
+		}
+		if r.SubjectKind == n.SubjectKind && r.SubjectID == n.SubjectID && r.IsClaim() == n.IsClaim() {
 			active++
 		}
-		if r.AuthorKind == AuthorAgent && !r.Expired(now) {
+		if r.AuthorKind == AuthorAgent {
 			agents++
 		}
 	}
-	if n.AuthorKind == AuthorAgent && agents >= maxAgent {
+	switch {
+	case n.AuthorKind == AuthorAgent && agents >= caps.AgentNotes:
 		return Note{}, ErrTooManyAgentNotes
-	}
-	if active >= maxActive {
+	case n.IsClaim() && (claims >= caps.Claims || active >= caps.PerSubjectClaims):
+		return Note{}, ErrTooManyClaims
+	case !n.IsClaim() && active >= caps.PerSubject:
 		return Note{}, ErrTooManyNotes
 	}
 	f.seq++
@@ -57,12 +71,126 @@ func (f *fakeRepo) ListActive(_ context.Context, kind, id string, now time.Time)
 	}
 	var out []Note
 	for _, r := range f.rows {
-		if r.SubjectKind == kind && r.SubjectID == id && !r.Expired(now) {
+		if r.SubjectKind == kind && r.SubjectID == id && !r.Expired(now) && !r.IsClaim() {
 			out = append(out, r)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
 	return out, nil
+}
+
+func (f *fakeRepo) ListByRelation(_ context.Context, relation, kind, id string, now time.Time, limit int) ([]Note, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	var out []Note
+	for _, r := range f.rows {
+		rel := r.Relation
+		if rel == "" {
+			rel = RelationNote
+		}
+		if rel == relation && (kind == "" || r.SubjectKind == kind) && (id == "" || r.SubjectID == id) && !r.Expired(now) {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) ListClaims(_ context.Context, subjects []Subject, now time.Time) ([]Note, error) {
+	if f.claimsErr != nil {
+		return nil, f.claimsErr
+	}
+	var out []Note
+	for _, r := range f.rows {
+		for _, s := range subjects {
+			if r.IsClaim() && !r.Expired(now) && r.SubjectKind == s.Kind && r.SubjectID == s.ID {
+				out = append(out, r)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func (f *fakeRepo) ListClaimsPage(_ context.Context, kind, id string, now time.Time, after *PageCursor, limit int) ([]Note, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	var out []Note
+	for _, r := range f.rows {
+		if r.IsClaim() && !r.Expired(now) && (kind == "" || r.SubjectKind == kind) && (id == "" || r.SubjectID == id) {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].ID > out[j].ID
+	})
+	if after != nil {
+		var rest []Note
+		for _, r := range out {
+			if r.CreatedAt.Before(after.CreatedAt) || (r.CreatedAt.Equal(after.CreatedAt) && r.ID < after.ID) {
+				rest = append(rest, r)
+			}
+		}
+		out = rest
+	}
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// ListRecheckClaims orders like PGRepo: never checked first, then oldest check.
+func (f *fakeRepo) ListRecheckClaims(_ context.Context, runStarted, now time.Time, limit int) ([]Note, error) {
+	var out []Note
+	for _, r := range f.rows {
+		if c, ok := f.checks[r.ID]; NeedsCheck(r) && !r.Expired(now) && (!ok || c.CheckedAt.Before(runStarted)) {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		ci, iok := f.checks[out[i].ID]
+		cj, jok := f.checks[out[j].ID]
+		switch {
+		case iok != jok:
+			return !iok
+		case iok && !ci.CheckedAt.Equal(cj.CheckedAt):
+			return ci.CheckedAt.Before(cj.CheckedAt)
+		}
+		return out[i].ID < out[j].ID
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) Checks(_ context.Context, ids []string) (map[string]AnchorCheck, error) {
+	if f.checksErr != nil {
+		return nil, f.checksErr
+	}
+	out := map[string]AnchorCheck{}
+	for _, id := range ids {
+		if c, ok := f.checks[id]; ok {
+			out[id] = c
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) SaveCheck(_ context.Context, c AnchorCheck) error {
+	if f.saveErr != nil {
+		return f.saveErr
+	}
+	f.checks[c.NoteID] = c
+	return nil
 }
 
 func (f *fakeRepo) Get(_ context.Context, id string) (Note, error) {

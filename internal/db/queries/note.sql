@@ -4,22 +4,83 @@ SELECT pg_advisory_xact_lock(hashtextextended(@subject_kind::text || ':' || @sub
 -- name: LockAgentNotes :exec
 SELECT pg_advisory_xact_lock(hashtextextended('notes:agent', 0));
 
+-- name: LockClaims :exec
+SELECT pg_advisory_xact_lock(hashtextextended('notes:claims', 0));
+
 -- name: CountActiveAgentNotes :one
 SELECT count(*) FROM notes WHERE author_kind = 'agent' AND expires_at > @now::timestamptz;
 
+-- name: CountActiveClaims :one
+SELECT count(*) FROM notes WHERE relation <> 'note' AND expires_at > @now::timestamptz;
+
+-- A subject's plain notes and its claims are counted apart: @is_claim picks which.
 -- name: InsertNoteIfRoom :one
-INSERT INTO notes (subject_kind, subject_id, body, author, author_kind, status, expires_at)
-SELECT @subject_kind::text, @subject_id::text, @body::text, @author::text, @author_kind::text, @status::text, @expires_at::timestamptz
+INSERT INTO notes (subject_kind, subject_id, body, author, author_kind, status, expires_at,
+                   relation, value, audience, verify_by, content_hash)
+SELECT @subject_kind::text, @subject_id::text, @body::text, @author::text, @author_kind::text, @status::text, @expires_at::timestamptz,
+       @relation::text, @value::jsonb, @audience::text[], sqlc.narg('verify_by')::timestamptz, @content_hash::text
 WHERE (
   SELECT count(*) FROM notes
   WHERE subject_kind = @subject_kind::text AND subject_id = @subject_id::text AND expires_at > @now::timestamptz
+    AND (relation <> 'note') = @is_claim::boolean
 ) < @max_active::bigint
 RETURNING *;
 
 -- name: ListActiveNotes :many
 SELECT * FROM notes
-WHERE subject_kind = $1 AND subject_id = $2 AND expires_at > $3
+WHERE subject_kind = $1 AND subject_id = $2 AND expires_at > $3 AND relation = 'note'
 ORDER BY created_at DESC, id;
+
+-- name: ListActiveByRelation :many
+SELECT * FROM notes
+WHERE relation = @relation::text
+  AND (@subject_kind::text = '' OR subject_kind = @subject_kind::text)
+  AND (@subject_id::text = '' OR subject_id = @subject_id::text)
+  AND expires_at > @now::timestamptz
+ORDER BY created_at DESC, id
+LIMIT @max_rows::int;
+
+-- name: ListActiveClaimsForSubjects :many
+SELECT * FROM notes
+WHERE relation <> 'note'
+  AND expires_at > @now::timestamptz
+  AND subject_kind = ANY(@kinds::text[])
+  AND subject_id = ANY(@ids::text[])
+ORDER BY created_at DESC, id;
+
+-- name: ListActiveClaimsPage :many
+SELECT * FROM notes
+WHERE relation <> 'note'
+  AND expires_at > @now::timestamptz
+  AND (@subject_kind::text = '' OR subject_kind = @subject_kind::text)
+  AND (@subject_id::text = '' OR subject_id = @subject_id::text)
+  AND (sqlc.narg('cursor_ts')::timestamptz IS NULL OR (created_at, id) < (sqlc.narg('cursor_ts')::timestamptz, sqlc.narg('cursor_id')::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT @max_rows::int;
+
+-- The claims least recently checked first, never-checked ones before all; a claim
+-- checked at or after @run_started is left out, so one run reaches each claim once.
+-- name: ListClaimsForRecheck :many
+SELECT n.* FROM notes n
+LEFT JOIN note_anchor_checks c ON c.note_id = n.id
+WHERE n.subject_kind = 'asset'
+  AND n.relation = ANY(@relations::text[])
+  AND n.expires_at > @now::timestamptz
+  AND (c.checked_at IS NULL OR c.checked_at < @run_started::timestamptz)
+ORDER BY c.checked_at ASC NULLS FIRST, n.id
+LIMIT @max_rows::int;
+
+-- name: ListAnchorChecks :many
+SELECT * FROM note_anchor_checks WHERE note_id = ANY(@ids::uuid[]);
+
+-- name: UpsertAnchorCheck :exec
+INSERT INTO note_anchor_checks (note_id, state, reason, checked_at, changed_at)
+VALUES (@note_id::uuid, @state::text, @reason::text, @checked_at::timestamptz, sqlc.narg('changed_at')::timestamptz)
+ON CONFLICT (note_id) DO UPDATE SET
+  state      = EXCLUDED.state,
+  reason     = EXCLUDED.reason,
+  checked_at = EXCLUDED.checked_at,
+  changed_at = EXCLUDED.changed_at;
 
 -- name: GetNote :one
 SELECT * FROM notes WHERE id = $1;

@@ -1,6 +1,6 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import type { ComponentType } from "react";
-import { Bell, Bot, Coins, EyeOff, Key, Plug2, Terminal, Users } from "lucide-react";
+import { Bell, BookOpen, Bot, Coins, EyeOff, Key, Plug2, Terminal, Users } from "lucide-react";
 import { PageHeader } from "../components/ui";
 import { ConnectorsSection } from "./Connectors";
 import { AlertsSection } from "./AlertChannels";
@@ -10,6 +10,7 @@ import { SuppressionsSection } from "./Suppressions";
 import { UsersSection } from "./Users";
 import { MCPSection } from "./Mcp";
 import { LLMUsageSection } from "./LLMUsage";
+import { KnowledgeSection } from "./Knowledge";
 import { useIsAdmin } from "../lib/queries";
 
 // ── Section registry ────────────────────────────────────────────────────────
@@ -20,6 +21,7 @@ const SECTIONS = {
   connectors:   { label: "Connectors",        icon: Plug2,    group: "Integrations", Component: ConnectorsSection },
   alerts:       { label: "Alerts",            icon: Bell,     group: "Integrations", Component: AlertsSection },
   policy:       { label: "Remediation Policy", icon: Bot,      group: "Agent",        Component: PolicySection },
+  knowledge:    { label: "Agent knowledge",   icon: BookOpen, group: "Agent",        Component: KnowledgeSection },
   llmusage:     { label: "LLM Usage",         icon: Coins,    group: "Agent",        Component: LLMUsageSection, adminOnly: true },
   apikeys:      { label: "API Keys",          icon: Key,      group: "Access",       Component: APIKeysSection },
   suppressions: { label: "Suppressions",      icon: EyeOff,   group: "Access",       Component: SuppressionsSection },

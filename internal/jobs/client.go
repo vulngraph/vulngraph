@@ -248,8 +248,14 @@ type Deps struct {
 	Forget   scopeForgetter
 	Suppress *suppress.Service
 	// Notes purges expired notes. Nil leaves the purge a no-op.
-	Notes   NotePurger
-	Respond *respond.Service
+	Notes NotePurger
+	// Claims and ClaimTagKeys feed the hourly recheck of declared repo and team
+	// claims; ClaimRecheckMax bounds a run (0 = defaultClaimRecheckMax). Nil
+	// Claims leaves the recheck a no-op.
+	Claims          ClaimStore
+	ClaimTagKeys    []string
+	ClaimRecheckMax int
+	Respond         *respond.Service
 	// KEVFetcher, OSV and MalFeed are outbound feeds that are on by default.
 	// Nil means switched off (feeds.go): the periodic is not scheduled, but
 	// the worker stays registered and no-ops, because the OSV and image-vuln
@@ -474,6 +480,11 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		suppressions: expiringSuppressions(deps.Suppress), notify: noticeDeliverer(deps.Notify),
 	})
 	river.AddWorker(workers, &NotePurgeWorker{notes: deps.Notes})
+	var claimAssets ClaimAssets // a nil *asset.Service must not become a non-nil interface
+	if deps.Assets != nil {
+		claimAssets = deps.Assets
+	}
+	river.AddWorker(workers, NewNoteClaimRecheckWorker(deps.Claims, claimAssets, deps.ClaimTagKeys, deps.ClaimRecheckMax))
 	// Always registered: the sweep periodic is unconditional.
 	river.AddWorker(workers, &RuntimeAlertWorker{alerts: deps.RuntimeAlerts})
 	river.AddWorker(workers, &RuntimeAlertSweepWorker{alerts: deps.RuntimeAlerts, inserts: riverRuntimeAlertInserter{}})

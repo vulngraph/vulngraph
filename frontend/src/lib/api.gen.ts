@@ -765,14 +765,16 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List a subject's unexpired notes, newest first
-         * @description Expired notes are not returned.
+         * List unexpired notes or claims, newest first
+         * @description Three forms. Without relation or claims it lists one subject's plain notes: subject_kind (asset or finding, 400 for account or estate) and subject_id are both required. With relation it lists rows of that relation across subjects (at most 200), optionally narrowed by subject_kind and subject_id. With claims=all it lists every claim relation (never plain notes), optionally narrowed by subject_kind and subject_id, newest first, at most limit rows (default 100); when more remain the response header X-Next-Cursor holds the cursor to pass as cursor for the next page, and it is absent on the last page. claims=all cannot be combined with relation. A claim carries its use label and its latest recheck. Expired rows are not returned.
          */
         get: operations["listNotes"];
         put?: never;
         /**
-         * Add a note to an asset or a finding (admin only)
-         * @description The author is taken from the session. On an API key (which an agent may hold) the note is stored as proposed with author_kind agent and expires_at may be at most 30 days away (400); a person's note is stored confirmed and may last up to 365 days. A subject holds at most 20 unexpired notes, and agents at most 5000 across every subject (409 beyond either).
+         * Add a note or declare a claim (admin only)
+         * @description The author is taken from the session. On an API key (which an agent may hold) the note is stored as proposed with author_kind agent and expires_at may be at most 30 days away (400); a person's note is stored confirmed and may last up to 365 days. A subject holds at most 20 unexpired notes and at most 50 unexpired claims (counted apart), and agents at most 5000 notes across every subject; the estate holds at most 2000 claims (409 beyond any of these).
+         *
+         *     A claim sets relation (not note) and a typed value instead of a body. Only a person on a signed-in session may declare one: an API key gets 403. The value is validated per relation (deploys_from and module_source take repo, path and ref; accountable_team takes team; reviewers takes teams; runbook takes an https url; tracker takes system and key; escalation takes channel; ground_rule takes text of at most 500 characters) and each other string is at most 256 characters; no string may hold a control or invisible formatting character (a ground rule's text may hold newlines). A claim attaches to an asset, an account or the estate, never a finding. audience lists the account ids whose account-limited credentials may see the claim, or *; empty means only unlimited callers. verify_by defaults to 90 days (never past expires_at) and must be at or before expires_at.
          */
         post: operations["addNote"];
         delete?: never;
@@ -3580,8 +3582,34 @@ export interface components {
         BulkUnsuppressRequest: {
             finding_ids: string[];
         };
-        /** @enum {string} */
-        NoteSubjectKind: "asset" | "finding";
+        /**
+         * @description A plain note attaches to an asset or a finding; a claim attaches to an asset, an account or the estate (subject_id estate), never a finding.
+         * @enum {string}
+         */
+        NoteSubjectKind: "asset" | "finding" | "account" | "estate";
+        /**
+         * @description note is the free-text note; every other relation is a claim with a typed value.
+         * @enum {string}
+         */
+        NoteRelation: "note" | "deploys_from" | "module_source" | "accountable_team" | "reviewers" | "runbook" | "tracker" | "escalation" | "ground_rule";
+        /**
+         * @description How far to rely on a claim. answer may be stated with its citation, verify_first must be verified before relying on it, lead is never a fact, withheld is not served to assistants.
+         * @enum {string}
+         */
+        NoteUse: "answer" | "verify_first" | "lead" | "withheld";
+        /** @description The latest recheck of an asset claim against what the graph shows now. changed_at is when the state last changed. */
+        NoteCheck: {
+            /**
+             * @description fresh means the graph's evidence names the declared value; contradicted means the evidence is readable and names something else; missing means the asset is gone from inventory; unknown means the evidence could not be read, or names nothing to compare.
+             * @enum {string}
+             */
+            state: "fresh" | "contradicted" | "missing" | "unknown";
+            reason?: string;
+            /** Format: date-time */
+            checked_at: string;
+            /** Format: date-time */
+            changed_at: string | null;
+        };
         Note: {
             id: string;
             subject_kind: components["schemas"]["NoteSubjectKind"];
@@ -3606,12 +3634,38 @@ export interface components {
             confirmed_by: string;
             /** Format: date-time */
             confirmed_at: string | null;
+            relation: components["schemas"]["NoteRelation"];
+            /** @description The claim's typed fact; {} on a plain note. */
+            value: {
+                [key: string]: unknown;
+            };
+            /** @description Account ids whose account-limited credentials may see the claim, or *. Empty on a plain note. */
+            audience: string[];
+            /**
+             * Format: date-time
+             * @description When a person should look at the claim again. Null on a plain note.
+             */
+            verify_by: string | null;
+            use?: components["schemas"]["NoteUse"];
+            check?: components["schemas"]["NoteCheck"];
         };
         AddNoteRequest: {
             subject_kind: components["schemas"]["NoteSubjectKind"];
             subject_id: string;
-            /** @description Trimmed before it is stored; 1 to 2000 characters. */
-            body: string;
+            /** @description Required for a plain note, 1 to 2000 characters, trimmed before it is stored. Not allowed on a claim. */
+            body?: string;
+            relation?: components["schemas"]["NoteRelation"];
+            /** @description Required for a claim, shaped by its relation. Not allowed on a plain note. */
+            value?: {
+                [key: string]: unknown;
+            };
+            /** @description Account ids or *. Claims only. */
+            audience?: string[];
+            /**
+             * Format: date-time
+             * @description Claims only. Must be in the future and at or before expires_at; defaults to 90 days from now, capped at expires_at.
+             */
+            verify_by?: string;
             /**
              * Format: date-time
              * @description Required. Must be in the future and at most 365 days away (one day of slack for date pickers), or 30 days on an API key.
@@ -6395,10 +6449,17 @@ export interface operations {
     };
     listNotes: {
         parameters: {
-            query: {
-                subject_kind: components["schemas"]["NoteSubjectKind"];
-                /** @description The asset id or finding id the notes are attached to. */
-                subject_id: string;
+            query?: {
+                subject_kind?: components["schemas"]["NoteSubjectKind"];
+                /** @description The asset id, finding id or account id the rows are attached to; estate for the estate. */
+                subject_id?: string;
+                relation?: components["schemas"]["NoteRelation"];
+                /** @description all lists every claim relation (not plain notes), paged. */
+                claims?: "all";
+                /** @description Page size for claims=all, 1 to 200; default 100. */
+                limit?: number;
+                /** @description The X-Next-Cursor of the previous page of a claims=all listing. */
+                cursor?: string;
             };
             header?: never;
             path?: never;
@@ -6406,9 +6467,11 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Notes, newest first. An empty array means the subject has none. */
+            /** @description Rows, newest first. An empty array means there are none. */
             200: {
                 headers: {
+                    /** @description claims=all only, when more rows remain. Pass it as cursor to read the next page. */
+                    "X-Next-Cursor"?: string;
                     [name: string]: unknown;
                 };
                 content: {

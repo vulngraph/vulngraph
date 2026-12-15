@@ -1,0 +1,200 @@
+package note
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"time"
+
+	"github.com/vulngraph/vulngraph/internal/estatescope"
+	"github.com/vulngraph/vulngraph/pkg/log"
+)
+
+// Limits on the knowledge block an assistant receives.
+const (
+	MaxKnowledgeClaims = 8
+	// MaxKnowledgeBytes bounds the encoded claims, so a block cannot crowd out the rest of a context bundle.
+	MaxKnowledgeBytes = 6000
+)
+
+// WithheldReason is the only thing a caller learns about a visible claim that
+// is not listed.
+const WithheldReason = "a declared location exists but cannot be verified right now"
+
+// Subject is what a claim is about.
+type Subject struct {
+	Kind string
+	ID   string
+}
+
+// Evaluated is a note with how far to rely on it and its latest recheck. Use
+// is empty for a plain note.
+type Evaluated struct {
+	Note
+	Use   string
+	Check *AnchorCheck
+}
+
+// Knowledge is the declared knowledge an assistant is given about one asset:
+// the claims on the asset, its account and the estate that the caller may see,
+// each with a Use label. Known false means the claims could not be read, never
+// that there are none: a block with nothing to say is not built at all.
+type Knowledge struct {
+	Known  bool            `json:"known"`
+	Reason string          `json:"reason,omitempty"`
+	Claims []KnowledgeItem `json:"claims,omitempty"`
+	// Truncated: more listable claims were left out to keep the block small.
+	Truncated bool `json:"truncated,omitempty"`
+	// WithheldKnown: a claim the caller may see exists but cannot be relied on
+	// at all right now. Nothing about claims the caller may not see is ever said.
+	WithheldKnown  bool   `json:"withheld_known,omitempty"`
+	WithheldReason string `json:"withheld_reason,omitempty"`
+}
+
+// KnowledgeItem is one claim as an assistant reads it.
+type KnowledgeItem struct {
+	Relation   string           `json:"relation"`
+	Value      json.RawMessage  `json:"value"`
+	Use        string           `json:"use"`
+	Subject    KnowledgeSubject `json:"subject"`
+	DeclaredBy string           `json:"declared_by"`
+	DeclaredAt time.Time        `json:"declared_at"`
+	VerifyBy   time.Time        `json:"verify_by"`
+	Check      *KnowledgeCheck  `json:"check,omitempty"`
+	ClaimID    string           `json:"claim_id"`
+}
+
+// KnowledgeSubject names what a claim is about.
+type KnowledgeSubject struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+}
+
+// KnowledgeCheck is the latest recheck of a claim against the graph.
+type KnowledgeCheck struct {
+	State     string    `json:"state"`
+	CheckedAt time.Time `json:"checked_at"`
+}
+
+// KnowledgeReader reads the knowledge block for an asset. *Service implements it.
+type KnowledgeReader interface {
+	KnowledgeFor(ctx context.Context, assetID, accountID string) (*Knowledge, error)
+}
+
+// BlockFor is what a context bundle holds under "knowledge": nil to leave the
+// key out (nothing the caller may see), the block, or a known=false block when
+// there is no reader or the read failed. A failed read is never an empty block.
+func BlockFor(ctx context.Context, r KnowledgeReader, assetID, accountID string) *Knowledge {
+	if r == nil {
+		return UnknownKnowledge("no declared-knowledge source is configured")
+	}
+	k, err := r.KnowledgeFor(ctx, assetID, accountID)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("asset_id", assetID).Msg("note: declared knowledge read failed; knowledge known=false")
+		return UnknownKnowledge("the declared knowledge could not be read")
+	}
+	return k
+}
+
+// UnknownKnowledge is the block for a failed claims read.
+func UnknownKnowledge(reason string) *Knowledge { return &Knowledge{Known: false, Reason: reason} }
+
+// KnowledgeFor returns the knowledge block for an asset in accountID, limited
+// to what the caller's estatescope (if any) may see. It returns nil, nil when
+// there is nothing to say, so the caller leaves the key out. An error means the
+// claims could not be read.
+func (s *Service) KnowledgeFor(ctx context.Context, assetID, accountID string) (*Knowledge, error) {
+	subjects := []Subject{{SubjectAsset, assetID}, {SubjectEstate, EstateSubjectID}}
+	if accountID != "" {
+		subjects = append(subjects, Subject{SubjectAccount, accountID})
+	}
+	claims, err := s.repo.ListClaims(ctx, subjects, s.now())
+	if err != nil {
+		return nil, fmt.Errorf("KnowledgeFor: %w", err)
+	}
+	scope, scoped := estatescope.From(ctx)
+	visible := claims[:0:0]
+	for _, c := range claims {
+		if Visible(c, scope, scoped, accountID) {
+			visible = append(visible, c)
+		}
+	}
+	if len(visible) == 0 {
+		return nil, nil
+	}
+	evaluated, err := s.evaluate(ctx, visible)
+	if err != nil {
+		return nil, fmt.Errorf("KnowledgeFor: %w", err)
+	}
+	return buildKnowledge(evaluated), nil
+}
+
+// buildKnowledge ranks the visible claims, drops the withheld ones (saying only
+// that some were), and caps what is left.
+func buildKnowledge(claims []Evaluated) *Knowledge {
+	k := &Knowledge{Known: true}
+	var listed []Evaluated
+	for _, c := range claims {
+		if c.Use == UseWithheld {
+			k.WithheldKnown, k.WithheldReason = true, WithheldReason
+			continue
+		}
+		listed = append(listed, c)
+	}
+	sort.SliceStable(listed, func(i, j int) bool {
+		if ri, rj := useRank(listed[i].Use), useRank(listed[j].Use); ri != rj {
+			return ri < rj
+		}
+		return subjectRank(listed[i].SubjectKind) < subjectRank(listed[j].SubjectKind)
+	})
+	size := 0
+	for _, c := range listed {
+		item := knowledgeItem(c)
+		b, err := json.Marshal(item)
+		if err != nil || len(k.Claims) == MaxKnowledgeClaims || size+len(b) > MaxKnowledgeBytes {
+			k.Truncated = true
+			break
+		}
+		size += len(b)
+		k.Claims = append(k.Claims, item)
+	}
+	if len(listed) == 0 && !k.WithheldKnown {
+		return nil
+	}
+	return k
+}
+
+func knowledgeItem(c Evaluated) KnowledgeItem {
+	item := KnowledgeItem{
+		Relation: c.Relation, Value: c.Value, Use: c.Use,
+		Subject:    KnowledgeSubject{Kind: c.SubjectKind, ID: c.SubjectID},
+		DeclaredBy: c.Author, DeclaredAt: c.CreatedAt, VerifyBy: c.VerifyBy, ClaimID: c.ID,
+	}
+	if c.Check != nil {
+		item.Check = &KnowledgeCheck{State: c.Check.State, CheckedAt: c.Check.CheckedAt}
+	}
+	return item
+}
+
+func useRank(use string) int {
+	switch use {
+	case UseAnswer:
+		return 0
+	case UseVerifyFirst:
+		return 1
+	}
+	return 2
+}
+
+// subjectRank orders an asset's own claims before its account's, and those
+// before the estate's.
+func subjectRank(kind string) int {
+	switch kind {
+	case SubjectAsset:
+		return 0
+	case SubjectAccount:
+		return 1
+	}
+	return 2
+}

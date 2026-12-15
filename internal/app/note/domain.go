@@ -1,11 +1,15 @@
 // Package note owns notes: short free-text context a person (or an agent, until
 // a person confirms it) attaches to an asset or a finding, such as "this bucket
 // is public on purpose; owned by the data team". Notes are shown wherever an
-// assistant or a person looks at the subject. They are context only: nothing
+// assistant or a person looks at the subject. A note row may instead be a
+// declared knowledge claim (claim.go): a typed fact no sync can observe, such
+// as the repo an asset deploys from, served to assistants with a "use" label
+// that says how far to rely on it. They are context only: nothing
 // that scores, decides or suppresses may read them (TestScoringAndDecisionPackagesDoNotImportNotes).
 package note
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -14,10 +18,16 @@ import (
 	"unicode/utf8"
 )
 
-// Subject kinds a note can attach to.
+// Subject kinds a note can attach to. Plain notes attach to an asset or a
+// finding; claims may also attach to an account or to the whole estate, whose
+// subject id is always EstateSubjectID.
 const (
 	SubjectAsset   = "asset"
 	SubjectFinding = "finding"
+	SubjectAccount = "account"
+	SubjectEstate  = "estate"
+
+	EstateSubjectID = "estate"
 )
 
 // Who wrote a note, and whether a person has vouched for it.
@@ -38,6 +48,10 @@ const (
 	// MaxActivePerSubject caps unexpired notes on one asset or finding, so a
 	// subject's notes stay readable in an assistant's context window.
 	MaxActivePerSubject = 20
+	// MaxActiveClaimsPerSubject and MaxActiveClaims cap claims, counted apart from
+	// notes so declared knowledge and agent notes never crowd each other out.
+	MaxActiveClaimsPerSubject = 50
+	MaxActiveClaims           = 2000
 	// MaxActiveAgentNotes caps unexpired agent-authored notes across every
 	// subject. The per-subject cap alone lets a key spread notes over any number
 	// of subject ids; this bounds what an agent can store in total.
@@ -51,6 +65,19 @@ const (
 	// MCP add_note tool, and REST on an API key.
 	AgentMaxExpiry = 30 * 24 * time.Hour
 )
+
+// Caps are the limits InsertIfRoom enforces: per subject, and in total.
+type Caps struct {
+	PerSubject       int // unexpired plain notes on one subject
+	PerSubjectClaims int // unexpired claims on one subject
+	AgentNotes       int // unexpired agent-authored notes across every subject
+	Claims           int // unexpired claims across every subject
+}
+
+// DefaultCaps are the limits a service applies.
+func DefaultCaps() Caps {
+	return Caps{MaxActivePerSubject, MaxActiveClaimsPerSubject, MaxActiveAgentNotes, MaxActiveClaims}
+}
 
 // Note is one piece of context about an asset or a finding. Every note
 // expires; an expired note is not returned by reads.
@@ -68,7 +95,21 @@ type Note struct {
 	// proposed note.
 	ConfirmedBy string
 	ConfirmedAt time.Time
+
+	// Relation is RelationNote for a plain note; any other relation makes the
+	// row a claim, whose typed fact is Value (canonical JSON). Audience says
+	// which scoped credentials may see a claim, VerifyBy when a person should
+	// look at it again, ContentHash what was declared. Zero VerifyBy on a plain
+	// note means none.
+	Relation    string
+	Value       json.RawMessage
+	Audience    []string
+	VerifyBy    time.Time
+	ContentHash string
 }
+
+// IsClaim reports whether the row is a declared knowledge claim.
+func (n Note) IsClaim() bool { return n.Relation != "" && n.Relation != RelationNote }
 
 // Expired reports whether the note has stopped being returned at now.
 func (n Note) Expired(now time.Time) bool { return !now.Before(n.ExpiresAt) }
@@ -83,6 +124,12 @@ type NewNote struct {
 	Author      string
 	ExpiresAt   time.Time
 	Agent       bool
+	// Relation, Value, Audience and VerifyBy declare a claim (claim.go). Empty
+	// Relation is a plain note.
+	Relation string
+	Value    json.RawMessage
+	Audience []string
+	VerifyBy time.Time
 }
 
 // AuditEvent is one row of the shared insert-only `audit_events` trail
@@ -122,6 +169,10 @@ var (
 	ErrAgentExpiryTooFar = errors.New("note: a note from an API key or agent may last at most 30 days")
 	// ErrTooManyNotes: the subject already has MaxActivePerSubject unexpired notes.
 	ErrTooManyNotes = errors.New("note: this subject already has the maximum number of notes")
+	// ErrInvalidLimit: a listing's limit is outside 1 to MaxListRows.
+	ErrInvalidLimit = errors.New("note: limit must be between 1 and 200")
+	// ErrTooManyClaims: the subject, or the estate as a whole, holds the maximum number of unexpired claims.
+	ErrTooManyClaims = errors.New("note: the maximum number of unexpired claims is reached")
 	// ErrTooManyAgentNotes: MaxActiveAgentNotes agent-authored notes are unexpired.
 	ErrTooManyAgentNotes = errors.New("note: the maximum number of unexpired agent notes is reached")
 	// ErrNeedsPerson: an API key tried to confirm or delete a note; only a
@@ -129,8 +180,17 @@ var (
 	ErrNeedsPerson = errors.New("note: a note can only be confirmed or deleted from a signed-in session")
 )
 
-// ValidSubjectKind reports whether kind is a subject a note can attach to.
-func ValidSubjectKind(kind string) bool { return kind == SubjectAsset || kind == SubjectFinding }
+// ValidNoteSubjectKind reports whether kind is a subject a plain note can attach to.
+func ValidNoteSubjectKind(kind string) bool { return kind == SubjectAsset || kind == SubjectFinding }
+
+// ValidSubjectKind reports whether kind is a subject a note or claim can attach to.
+func ValidSubjectKind(kind string) bool {
+	switch kind {
+	case SubjectAsset, SubjectFinding, SubjectAccount, SubjectEstate:
+		return true
+	}
+	return false
+}
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
@@ -142,20 +202,34 @@ func validID(id string) bool { return uuidPattern.MatchString(id) }
 // no NUL byte.
 func validText(s string) bool { return utf8.ValidString(s) && !strings.ContainsRune(s, 0) }
 
-// normalize trims and validates a request's subject and body. The returned
-// request carries the trimmed values.
+// normalize trims and validates a request's subject, relation and body. The
+// returned request carries the trimmed, canonical values.
 func normalize(in NewNote) (NewNote, error) {
 	in.SubjectID = strings.TrimSpace(in.SubjectID)
 	in.Body = strings.TrimSpace(in.Body)
+	if in.Relation == "" {
+		in.Relation = RelationNote
+	}
 	switch {
-	case !ValidSubjectKind(in.SubjectKind):
+	case !ValidRelation(in.Relation):
+		return in, ErrInvalidRelation
+	case in.Relation == RelationNote && !ValidNoteSubjectKind(in.SubjectKind):
 		return in, ErrInvalidSubjectKind
+	case in.Relation != RelationNote && !ValidSubjectKind(in.SubjectKind):
+		return in, claimErr("subject_kind must be asset, account or estate")
 	case in.SubjectID == "":
 		return in, ErrMissingSubjectID
 	case len(in.SubjectID) > MaxSubjectIDBytes:
 		return in, fmt.Errorf("%w: at most %d bytes", ErrSubjectIDTooLong, MaxSubjectIDBytes)
 	case !validText(in.SubjectID):
 		return in, fmt.Errorf("%w: subject_id", ErrInvalidText)
+	}
+	if in.Relation != RelationNote {
+		return normalizeClaim(in)
+	}
+	switch {
+	case len(in.Value) > 0 || len(in.Audience) > 0 || !in.VerifyBy.IsZero():
+		return in, claimErr("value, audience and verify_by apply to a claim; a plain note takes only a body")
 	case in.Body == "":
 		return in, ErrEmptyBody
 	case !validText(in.Body):

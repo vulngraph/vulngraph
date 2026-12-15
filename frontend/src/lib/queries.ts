@@ -42,6 +42,7 @@ import {
   type LLMUsageSummary,
   type Note,
   type NoteSubjectKind,
+  type AddNoteRequest,
   type AgentProposal,
   type AgentWorkItem,
   type Suppression,
@@ -333,6 +334,50 @@ export function useDeleteNote() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.del<void>(`/api/notes/${encodeURIComponent(id)}`),
+    onSuccess: () => invalidateNotes(qc),
+  });
+}
+
+// Declared knowledge claims are note rows with a relation. GET /api/notes?claims=all
+// pages every claim, newest first; the next cursor rides in X-Next-Cursor and is
+// absent on the last page. A failed page is an error, never an empty list.
+export type ClaimPage = { items: Note[]; next: string | null };
+
+function useClaimPages(subject?: { kind: NoteSubjectKind; id: string }) {
+  return useInfiniteQuery({
+    queryKey: ["notes", "claims", subject?.kind ?? "", subject?.id ?? ""],
+    initialPageParam: "",
+    queryFn: async ({ pageParam }): Promise<ClaimPage> => {
+      const q = new URLSearchParams({ claims: "all", limit: "100" });
+      if (subject) {
+        q.set("subject_kind", subject.kind);
+        q.set("subject_id", subject.id);
+      }
+      if (pageParam) q.set("cursor", pageParam);
+      let next: string | null = null;
+      const items = await api.get<Note[]>(`/api/notes?${q}`, {
+        onHeaders: (h) => {
+          next = h.get("X-Next-Cursor");
+        },
+      });
+      return { items, next };
+    },
+    getNextPageParam: (last) => last.next || undefined,
+  });
+}
+
+export function useClaims() {
+  return useClaimPages();
+}
+
+export function useAssetClaims(assetId: string) {
+  return useClaimPages({ kind: "asset", id: assetId });
+}
+
+export function useAddClaim() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (c: AddNoteRequest) => api.post<Note>("/api/notes", c),
     onSuccess: () => invalidateNotes(qc),
   });
 }

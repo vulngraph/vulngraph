@@ -29,6 +29,7 @@
         "browser:ApiKeys",
         "browser:AwsOrg",
         "browser:Connectors",
+        "browser:Knowledge",
         "browser:LLMUsage",
         "browser:Mcp",
         "browser:OAuthConsent",
@@ -5104,6 +5105,7 @@
         "schedule:EnrichSweepArgs",
         "schedule:InventoryRetirementArgs",
         "schedule:NotePurgeArgs",
+        "schedule:NoteClaimRecheckArgs",
         "schedule:OptimizeAssetsArgs",
         "schedule:RefreshDistroAdvisoriesArgs",
         "schedule:RefreshEPSSArgs",
@@ -5134,6 +5136,7 @@
         "worker:MalFeedWorker",
         "worker:NewVerifyCIRoleWorker",
         "worker:NotePurgeWorker",
+        "worker:NewNoteClaimRecheckWorker",
         "worker:OSVWorker",
         "worker:OptimizeAssetsWorker",
         "worker:ReenrichWorker",
@@ -5320,7 +5323,9 @@
       "status": "unmeasured",
       "entries": [
         "job:note_purge",
-        "module:internal/jobs/note_purge.go"
+        "job:note_claim_recheck",
+        "module:internal/jobs/note_purge.go",
+        "module:internal/jobs/note_claim_recheck.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -6100,6 +6105,7 @@
         "module:internal/app/mcp/tools_fixlocation.go",
         "module:internal/app/mcp/tools_inventory.go",
         "module:internal/app/mcp/tools_investigate.go",
+        "module:internal/app/mcp/tools_knowledge.go",
         "module:internal/app/mcp/tools_note.go",
         "module:internal/app/mcp/tools_overview.go",
         "module:internal/app/mcp/tools_resource_refresh.go",
@@ -6139,8 +6145,11 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "module:internal/app/note/claim.go",
+        "module:internal/app/note/claim_use.go",
         "module:internal/app/note/domain.go",
         "module:internal/app/note/handler.go",
+        "module:internal/app/note/knowledge.go",
         "module:internal/app/note/repo.go",
         "module:internal/app/note/service.go",
         "module:internal/app/note/view.go"
@@ -6386,6 +6395,7 @@
         "migration:migrations/postgres/00029_mcp_oauth_last_granted.sql",
         "migration:migrations/postgres/00030_disk_scan_contents.sql",
         "migration:migrations/postgres/00031_disk_scan_images.sql",
+        "migration:migrations/postgres/00032_note_claims.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

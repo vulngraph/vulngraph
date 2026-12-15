@@ -8,13 +8,15 @@ package sqlcgen
 import (
 	"context"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const confirmNote = `-- name: ConfirmNote :one
 UPDATE notes
 SET status = 'confirmed', confirmed_by = $1::text, confirmed_at = $2::timestamptz
 WHERE id = $3::uuid AND status = 'proposed' AND expires_at > $2::timestamptz
-RETURNING id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at
+RETURNING id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash
 `
 
 type ConfirmNoteParams struct {
@@ -38,6 +40,11 @@ func (q *Queries) ConfirmNote(ctx context.Context, arg ConfirmNoteParams) (Note,
 		&i.ExpiresAt,
 		&i.ConfirmedBy,
 		&i.ConfirmedAt,
+		&i.Relation,
+		&i.Value,
+		&i.Audience,
+		&i.VerifyBy,
+		&i.ContentHash,
 	)
 	return i, err
 }
@@ -48,6 +55,17 @@ SELECT count(*) FROM notes WHERE author_kind = 'agent' AND expires_at > $1::time
 
 func (q *Queries) CountActiveAgentNotes(ctx context.Context, now time.Time) (int64, error) {
 	row := q.db.QueryRow(ctx, countActiveAgentNotes, now)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countActiveClaims = `-- name: CountActiveClaims :one
+SELECT count(*) FROM notes WHERE relation <> 'note' AND expires_at > $1::timestamptz
+`
+
+func (q *Queries) CountActiveClaims(ctx context.Context, now time.Time) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveClaims, now)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -78,7 +96,7 @@ func (q *Queries) DeleteNote(ctx context.Context, id string) (int64, error) {
 }
 
 const getNote = `-- name: GetNote :one
-SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at FROM notes WHERE id = $1
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash FROM notes WHERE id = $1
 `
 
 func (q *Queries) GetNote(ctx context.Context, id string) (Note, error) {
@@ -96,18 +114,26 @@ func (q *Queries) GetNote(ctx context.Context, id string) (Note, error) {
 		&i.ExpiresAt,
 		&i.ConfirmedBy,
 		&i.ConfirmedAt,
+		&i.Relation,
+		&i.Value,
+		&i.Audience,
+		&i.VerifyBy,
+		&i.ContentHash,
 	)
 	return i, err
 }
 
 const insertNoteIfRoom = `-- name: InsertNoteIfRoom :one
-INSERT INTO notes (subject_kind, subject_id, body, author, author_kind, status, expires_at)
-SELECT $1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::timestamptz
+INSERT INTO notes (subject_kind, subject_id, body, author, author_kind, status, expires_at,
+                   relation, value, audience, verify_by, content_hash)
+SELECT $1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::timestamptz,
+       $8::text, $9::jsonb, $10::text[], $11::timestamptz, $12::text
 WHERE (
   SELECT count(*) FROM notes
-  WHERE subject_kind = $1::text AND subject_id = $2::text AND expires_at > $8::timestamptz
-) < $9::bigint
-RETURNING id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at
+  WHERE subject_kind = $1::text AND subject_id = $2::text AND expires_at > $13::timestamptz
+    AND (relation <> 'note') = $14::boolean
+) < $15::bigint
+RETURNING id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash
 `
 
 type InsertNoteIfRoomParams struct {
@@ -118,10 +144,17 @@ type InsertNoteIfRoomParams struct {
 	AuthorKind  string
 	Status      string
 	ExpiresAt   time.Time
+	Relation    string
+	Value       []byte
+	Audience    []string
+	VerifyBy    pgtype.Timestamptz
+	ContentHash string
 	Now         time.Time
+	IsClaim     bool
 	MaxActive   int64
 }
 
+// A subject's plain notes and its claims are counted apart: @is_claim picks which.
 func (q *Queries) InsertNoteIfRoom(ctx context.Context, arg InsertNoteIfRoomParams) (Note, error) {
 	row := q.db.QueryRow(ctx, insertNoteIfRoom,
 		arg.SubjectKind,
@@ -131,7 +164,13 @@ func (q *Queries) InsertNoteIfRoom(ctx context.Context, arg InsertNoteIfRoomPara
 		arg.AuthorKind,
 		arg.Status,
 		arg.ExpiresAt,
+		arg.Relation,
+		arg.Value,
+		arg.Audience,
+		arg.VerifyBy,
+		arg.ContentHash,
 		arg.Now,
+		arg.IsClaim,
 		arg.MaxActive,
 	)
 	var i Note
@@ -147,13 +186,195 @@ func (q *Queries) InsertNoteIfRoom(ctx context.Context, arg InsertNoteIfRoomPara
 		&i.ExpiresAt,
 		&i.ConfirmedBy,
 		&i.ConfirmedAt,
+		&i.Relation,
+		&i.Value,
+		&i.Audience,
+		&i.VerifyBy,
+		&i.ContentHash,
 	)
 	return i, err
 }
 
+const listActiveByRelation = `-- name: ListActiveByRelation :many
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash FROM notes
+WHERE relation = $1::text
+  AND ($2::text = '' OR subject_kind = $2::text)
+  AND ($3::text = '' OR subject_id = $3::text)
+  AND expires_at > $4::timestamptz
+ORDER BY created_at DESC, id
+LIMIT $5::int
+`
+
+type ListActiveByRelationParams struct {
+	Relation    string
+	SubjectKind string
+	SubjectID   string
+	Now         time.Time
+	MaxRows     int32
+}
+
+func (q *Queries) ListActiveByRelation(ctx context.Context, arg ListActiveByRelationParams) ([]Note, error) {
+	rows, err := q.db.Query(ctx, listActiveByRelation,
+		arg.Relation,
+		arg.SubjectKind,
+		arg.SubjectID,
+		arg.Now,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Note
+	for rows.Next() {
+		var i Note
+		if err := rows.Scan(
+			&i.ID,
+			&i.SubjectKind,
+			&i.SubjectID,
+			&i.Body,
+			&i.Author,
+			&i.AuthorKind,
+			&i.Status,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.ConfirmedBy,
+			&i.ConfirmedAt,
+			&i.Relation,
+			&i.Value,
+			&i.Audience,
+			&i.VerifyBy,
+			&i.ContentHash,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listActiveClaimsForSubjects = `-- name: ListActiveClaimsForSubjects :many
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash FROM notes
+WHERE relation <> 'note'
+  AND expires_at > $1::timestamptz
+  AND subject_kind = ANY($2::text[])
+  AND subject_id = ANY($3::text[])
+ORDER BY created_at DESC, id
+`
+
+type ListActiveClaimsForSubjectsParams struct {
+	Now   time.Time
+	Kinds []string
+	Ids   []string
+}
+
+func (q *Queries) ListActiveClaimsForSubjects(ctx context.Context, arg ListActiveClaimsForSubjectsParams) ([]Note, error) {
+	rows, err := q.db.Query(ctx, listActiveClaimsForSubjects, arg.Now, arg.Kinds, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Note
+	for rows.Next() {
+		var i Note
+		if err := rows.Scan(
+			&i.ID,
+			&i.SubjectKind,
+			&i.SubjectID,
+			&i.Body,
+			&i.Author,
+			&i.AuthorKind,
+			&i.Status,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.ConfirmedBy,
+			&i.ConfirmedAt,
+			&i.Relation,
+			&i.Value,
+			&i.Audience,
+			&i.VerifyBy,
+			&i.ContentHash,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listActiveClaimsPage = `-- name: ListActiveClaimsPage :many
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash FROM notes
+WHERE relation <> 'note'
+  AND expires_at > $1::timestamptz
+  AND ($2::text = '' OR subject_kind = $2::text)
+  AND ($3::text = '' OR subject_id = $3::text)
+  AND ($4::timestamptz IS NULL OR (created_at, id) < ($4::timestamptz, $5::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT $6::int
+`
+
+type ListActiveClaimsPageParams struct {
+	Now         time.Time
+	SubjectKind string
+	SubjectID   string
+	CursorTs    pgtype.Timestamptz
+	CursorID    pgtype.UUID
+	MaxRows     int32
+}
+
+func (q *Queries) ListActiveClaimsPage(ctx context.Context, arg ListActiveClaimsPageParams) ([]Note, error) {
+	rows, err := q.db.Query(ctx, listActiveClaimsPage,
+		arg.Now,
+		arg.SubjectKind,
+		arg.SubjectID,
+		arg.CursorTs,
+		arg.CursorID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Note
+	for rows.Next() {
+		var i Note
+		if err := rows.Scan(
+			&i.ID,
+			&i.SubjectKind,
+			&i.SubjectID,
+			&i.Body,
+			&i.Author,
+			&i.AuthorKind,
+			&i.Status,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.ConfirmedBy,
+			&i.ConfirmedAt,
+			&i.Relation,
+			&i.Value,
+			&i.Audience,
+			&i.VerifyBy,
+			&i.ContentHash,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listActiveNotes = `-- name: ListActiveNotes :many
-SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at FROM notes
-WHERE subject_kind = $1 AND subject_id = $2 AND expires_at > $3
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash FROM notes
+WHERE subject_kind = $1 AND subject_id = $2 AND expires_at > $3 AND relation = 'note'
 ORDER BY created_at DESC, id
 `
 
@@ -184,6 +405,103 @@ func (q *Queries) ListActiveNotes(ctx context.Context, arg ListActiveNotesParams
 			&i.ExpiresAt,
 			&i.ConfirmedBy,
 			&i.ConfirmedAt,
+			&i.Relation,
+			&i.Value,
+			&i.Audience,
+			&i.VerifyBy,
+			&i.ContentHash,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAnchorChecks = `-- name: ListAnchorChecks :many
+SELECT note_id, state, reason, checked_at, changed_at FROM note_anchor_checks WHERE note_id = ANY($1::uuid[])
+`
+
+func (q *Queries) ListAnchorChecks(ctx context.Context, ids []string) ([]NoteAnchorCheck, error) {
+	rows, err := q.db.Query(ctx, listAnchorChecks, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NoteAnchorCheck
+	for rows.Next() {
+		var i NoteAnchorCheck
+		if err := rows.Scan(
+			&i.NoteID,
+			&i.State,
+			&i.Reason,
+			&i.CheckedAt,
+			&i.ChangedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listClaimsForRecheck = `-- name: ListClaimsForRecheck :many
+SELECT n.id, n.subject_kind, n.subject_id, n.body, n.author, n.author_kind, n.status, n.created_at, n.expires_at, n.confirmed_by, n.confirmed_at, n.relation, n.value, n.audience, n.verify_by, n.content_hash FROM notes n
+LEFT JOIN note_anchor_checks c ON c.note_id = n.id
+WHERE n.subject_kind = 'asset'
+  AND n.relation = ANY($1::text[])
+  AND n.expires_at > $2::timestamptz
+  AND (c.checked_at IS NULL OR c.checked_at < $3::timestamptz)
+ORDER BY c.checked_at ASC NULLS FIRST, n.id
+LIMIT $4::int
+`
+
+type ListClaimsForRecheckParams struct {
+	Relations  []string
+	Now        time.Time
+	RunStarted time.Time
+	MaxRows    int32
+}
+
+// The claims least recently checked first, never-checked ones before all; a claim
+// checked at or after @run_started is left out, so one run reaches each claim once.
+func (q *Queries) ListClaimsForRecheck(ctx context.Context, arg ListClaimsForRecheckParams) ([]Note, error) {
+	rows, err := q.db.Query(ctx, listClaimsForRecheck,
+		arg.Relations,
+		arg.Now,
+		arg.RunStarted,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Note
+	for rows.Next() {
+		var i Note
+		if err := rows.Scan(
+			&i.ID,
+			&i.SubjectKind,
+			&i.SubjectID,
+			&i.Body,
+			&i.Author,
+			&i.AuthorKind,
+			&i.Status,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.ConfirmedBy,
+			&i.ConfirmedAt,
+			&i.Relation,
+			&i.Value,
+			&i.Audience,
+			&i.VerifyBy,
+			&i.ContentHash,
 		); err != nil {
 			return nil, err
 		}
@@ -204,6 +522,15 @@ func (q *Queries) LockAgentNotes(ctx context.Context) error {
 	return err
 }
 
+const lockClaims = `-- name: LockClaims :exec
+SELECT pg_advisory_xact_lock(hashtextextended('notes:claims', 0))
+`
+
+func (q *Queries) LockClaims(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockClaims)
+	return err
+}
+
 const lockNoteSubject = `-- name: LockNoteSubject :exec
 SELECT pg_advisory_xact_lock(hashtextextended($1::text || ':' || $2::text, 0))
 `
@@ -215,5 +542,34 @@ type LockNoteSubjectParams struct {
 
 func (q *Queries) LockNoteSubject(ctx context.Context, arg LockNoteSubjectParams) error {
 	_, err := q.db.Exec(ctx, lockNoteSubject, arg.SubjectKind, arg.SubjectID)
+	return err
+}
+
+const upsertAnchorCheck = `-- name: UpsertAnchorCheck :exec
+INSERT INTO note_anchor_checks (note_id, state, reason, checked_at, changed_at)
+VALUES ($1::uuid, $2::text, $3::text, $4::timestamptz, $5::timestamptz)
+ON CONFLICT (note_id) DO UPDATE SET
+  state      = EXCLUDED.state,
+  reason     = EXCLUDED.reason,
+  checked_at = EXCLUDED.checked_at,
+  changed_at = EXCLUDED.changed_at
+`
+
+type UpsertAnchorCheckParams struct {
+	NoteID    string
+	State     string
+	Reason    string
+	CheckedAt time.Time
+	ChangedAt pgtype.Timestamptz
+}
+
+func (q *Queries) UpsertAnchorCheck(ctx context.Context, arg UpsertAnchorCheckParams) error {
+	_, err := q.db.Exec(ctx, upsertAnchorCheck,
+		arg.NoteID,
+		arg.State,
+		arg.Reason,
+		arg.CheckedAt,
+		arg.ChangedAt,
+	)
 	return err
 }

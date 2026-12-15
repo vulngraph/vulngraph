@@ -206,6 +206,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	// audit sink anyway so no future worker-side write can be the one that is
 	// silently untraced.
 	suppressSvc := suppress.NewService(suppress.NewPGRepo(pool)).WithAudit(suppress.NewCHAuditRepo(ch))
+	noteSvc := note.NewService(note.NewPGRepo(pool))
 	// EPSS exploit-probability catalog: an in-memory cache refreshed by the
 	// periodic EPSS job and read by the enrich EPSS source. With the feed off it
 	// stays empty and the EPSS source contributes no factor.
@@ -515,7 +516,10 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		EnrichMaxAge:       enrichMaxAge(getenv),
 		Forget:             forgetSvc,
 		Suppress:           suppressSvc,
-		Notes:              note.NewService(note.NewPGRepo(pool)),
+		Notes:              noteSvc,
+		Claims:             noteSvc,
+		ClaimTagKeys:       ownerTagKeys(getenv),
+		ClaimRecheckMax:    claimRecheckMax(getenv),
 		Respond:            respondSvc,
 		// The outbound intel feeds: each is nil when switched off (worker_feeds.go).
 		KEVFetcher:   kevFetcher(feeds),

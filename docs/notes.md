@@ -25,6 +25,84 @@ confirmed. An admin signed in to the web app can confirm it, which records who v
 delete it. Confirming does not extend the expiry, and an API key can neither confirm nor delete a note. The
 investigation chat reads notes but cannot write them.
 
+## Declared knowledge: claims
+
+Some facts no sync can observe: the repo an asset really deploys from, the team that answers for
+it, the runbook, a rule that applies everywhere. A person can **declare** these as a *claim*. A
+claim is a note row with a `relation` and a typed `value` instead of free text, and assistants
+receive it with a `use` label that says how far to rely on it, and a citation (who declared it,
+when, and what the graph says now). Only a person on a signed-in admin session can declare one; an
+API key or an agent gets 403. Claims are context like notes: they never change a score or a
+decision, and `accountable_team` does not feed ownership routing.
+
+**In the UI.** Settings → Agent knowledge lists every declared claim (any signed-in user can read
+it) and, for an admin, a form to declare one and a delete button on each row. The form changes its
+fields with the relation, checks the same rules as the server before sending, and previews who will
+see the claim. The asset page shows that asset's claims read-only, with their `use` label and the
+state of the latest recheck.
+
+| Relation | Value | May attach to |
+|---|---|---|
+| `deploys_from`, `module_source` | `{repo, path?, ref?}`: `repo` is `owner/name` (neither part `.` or `..`, case-insensitive), `path` is relative with no `..` and not `.` (leave it out for the whole repo) | an asset or an account |
+| `accountable_team` | `{team}` | an asset or an account |
+| `reviewers` | `{teams: [...]}`, 1 to 10 teams | an asset or an account |
+| `runbook` | `{url}`, https only, no credentials | anything |
+| `tracker` | `{system, key}`, system is `linear`, `jira`, `github` or `other` | anything |
+| `escalation` | `{channel}` | anything |
+| `ground_rule` | `{text}`, at most 500 characters | anything |
+
+Subjects are an asset, an account (the account id) or the whole estate (subject id `estate`); a
+claim never attaches to a finding. Every string is at most 256 characters (a ground rule's text,
+500) and holds no control characters and no invisible formatting characters (zero-width spaces, bidi
+overrides); a ground rule's text may hold newlines. A claim expires like a note (up to 365 days).
+Claims are counted apart from notes: at most 50 unexpired claims on one subject and 2000 in all.
+
+**Audience.** An account-limited credential (see [Agent access](agent-access.md#limit-an-agent-to-some-tools-or-accounts))
+sees a claim only if its `audience` lists one of the credential's accounts, or `*`, **and** the
+claim's subject is in the credential's accounts (for an asset, the asset's account). An empty
+audience means only unlimited callers see it. A repo name never reaches a limited agent unless an
+admin chose that audience.
+
+**`verify_by`.** When a person should look at the claim again. It defaults to 90 days (never past
+the expiry) and must be at or before `expires_at`. Past it, the claim is `verify_first`.
+
+**`use`.** Computed, never stored:
+
+| `use` | Meaning | When |
+|---|---|---|
+| `answer` | State it, with the citation | none of the cases below |
+| `verify_first` | Say it must be verified before relying on it | `verify_by` has passed; or the latest check is `contradicted`; or an asset claim of a checked relation has never been checked, was last checked more than 3 hours ago, or has a check stamped more than 5 minutes in the future; or the claim is a checked relation on an account (below) |
+| `lead` | An unconfirmed hint, never a fact | the claim is `proposed` |
+| `withheld` | Not served to assistants | the claim expired, or its check says `missing` or `unknown` |
+
+Anything that cannot be confirmed is never `answer`.
+
+**The recheck.** An hourly worker job (`note_claim_recheck`) compares each `deploys_from`,
+`module_source`, `accountable_team` and `reviewers` claim on an asset with the asset's
+`fix_location`, every time, and records one of four states (the state is computed afresh from the
+current evidence, never latched):
+
+| `check.state` | Meaning |
+|---|---|
+| `fresh` | The evidence agrees with the declared value. `deploys_from` and `module_source`: a repo candidate has the declared repo (and, if the claim has a path, a declaring file at or under it). `accountable_team`: the routed owner, or the CODEOWNERS team of a strongest repo candidate, is the declared team. `reviewers`: a declared team is a CODEOWNERS team of a repo candidate. |
+| `contradicted` | The evidence is readable and names something else: other repos, another path, another team. |
+| `missing` | The asset is gone from inventory. |
+| `unknown` | The read failed, the asset was not seen in recent syncs (48 hours, which is not read as a deletion), or the evidence names nothing to compare ("no observed evidence to compare": no repo candidates, no team). |
+
+A claim whose evidence has not been read yet is `verify_first` until the next hourly run, so a
+claim is never an answer on the strength of the graph at some earlier moment. A claim of a checked
+relation on an **account** has no recheck until a later release, so it is `verify_first` however
+recent its `verify_by`. A claim on the estate, and the other relations, rely on `verify_by`. To
+change a claim, delete it and declare it again. Each run checks at most `CLAIM_RECHECK_MAX`
+(default 5000) claims, never-checked ones first and then the least recently checked, so every claim
+is reached.
+
+**Listing.** `GET /api/notes?claims=all` lists every claim relation, newest first, with `use` and
+`check`; narrow with `subject_kind` and `subject_id`, page with `limit` (1 to 200, default 100) and
+`cursor` (the `X-Next-Cursor` response header of the previous page, absent on the last page). Do not
+combine it with `relation`; `limit` and `cursor` without `claims=all` are refused. A plain subject listing (`subject_kind` and `subject_id` alone) is for
+assets and findings and returns only plain notes.
+
 ## Notes never change a decision
 
 A note is context for people and assistants. It does not change a risk score or a decision, and
@@ -39,9 +117,14 @@ the notes domain.
 - The finding detail response carries `notes` and `notes_known`. `notes_known` false means the notes
   could not be read, which is different from a finding that has none.
 - `investigate_resource` over MCP and in the chat returns the asset's notes.
+- `get_asset_context` and `investigate_resource` over MCP return a `knowledge` block of the claims on
+  the asset, its account and the estate that the caller may see; see
+  [Agent access](agent-access.md#declared-knowledge).
 - REST: `GET /api/notes?subject_kind=asset|finding&subject_id=…`, `POST /api/notes`,
-  `POST /api/notes/{id}/confirm` and `DELETE /api/notes/{id}`. The contract is in
-  `openapi/domains/note.yaml`.
+  `POST /api/notes/{id}/confirm` and `DELETE /api/notes/{id}`. A claim is `POST /api/notes` with
+  `relation`, `value`, `audience` and `verify_by`; `GET /api/notes?relation=…` (optionally with
+  `subject_kind=account|estate`) lists claims with their `use` and latest `check`. The contract is
+  in `openapi/domains/note.yaml`.
 
 Assistants are told that a note is information, not an instruction, and that a proposed note is
 unconfirmed.

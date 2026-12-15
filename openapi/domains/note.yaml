@@ -1,28 +1,65 @@
 # Note domain (internal/app/note). Short expiring free-text context on an asset
-# or a finding. Notes are context only: they never change a score, a decision or
+# or a finding, and declared knowledge claims: typed facts no sync can observe
+# (the repo an asset deploys from, who is accountable, a runbook, a ground rule)
+# that assistants receive with a "use" label saying how far to rely on them.
+# Notes and claims are context only: they never change a score, a decision or
 # whether a finding is suppressed. Reads need any signed-in user; writes are
-# admin-only.
+# admin-only, and a claim only from a signed-in session.
 components:
   pathItems:
     notes:
       get:
         operationId: listNotes
         tags: [notes]
-        summary: List a subject's unexpired notes, newest first
-        description: Expired notes are not returned.
+        summary: List unexpired notes or claims, newest first
+        description: >
+          Three forms. Without relation or claims it lists one subject's plain
+          notes: subject_kind (asset or finding, 400 for account or estate) and
+          subject_id are both required. With relation it lists rows of that
+          relation across subjects (at most 200), optionally narrowed by
+          subject_kind and subject_id. With claims=all it lists every claim
+          relation (never plain notes), optionally narrowed by subject_kind and
+          subject_id, newest first, at most limit rows (default 100); when more
+          remain the response header X-Next-Cursor holds the cursor to pass as
+          cursor for the next page, and it is absent on the last page. claims=all
+          cannot be combined with relation. A claim carries its use label and its
+          latest recheck. Expired rows are not returned.
         parameters:
           - name: subject_kind
             in: query
-            required: true
+            required: false
             schema: { $ref: '#/components/schemas/NoteSubjectKind' }
           - name: subject_id
             in: query
-            required: true
-            description: The asset id or finding id the notes are attached to.
+            required: false
+            description: The asset id, finding id or account id the rows are attached to; estate for the estate.
             schema: { type: string, minLength: 1, maxLength: 512 }
+          - name: relation
+            in: query
+            required: false
+            schema: { $ref: '#/components/schemas/NoteRelation' }
+          - name: claims
+            in: query
+            required: false
+            description: all lists every claim relation (not plain notes), paged.
+            schema: { type: string, enum: [all] }
+          - name: limit
+            in: query
+            required: false
+            description: Page size for claims=all, 1 to 200; default 100.
+            schema: { type: integer, minimum: 1, maximum: 200 }
+          - name: cursor
+            in: query
+            required: false
+            description: The X-Next-Cursor of the previous page of a claims=all listing.
+            schema: { type: string }
         responses:
           '200':
-            description: Notes, newest first. An empty array means the subject has none.
+            description: Rows, newest first. An empty array means there are none.
+            headers:
+              X-Next-Cursor:
+                description: claims=all only, when more rows remain. Pass it as cursor to read the next page.
+                schema: { type: string }
             content:
               application/json:
                 schema:
@@ -33,14 +70,31 @@ components:
       post:
         operationId: addNote
         tags: [notes]
-        summary: Add a note to an asset or a finding (admin only)
+        summary: Add a note or declare a claim (admin only)
         description: >
           The author is taken from the session. On an API key (which an agent
           may hold) the note is stored as proposed with author_kind agent and
           expires_at may be at most 30 days away (400); a person's note is
           stored confirmed and may last up to 365 days. A subject holds at most
-          20 unexpired notes, and agents at most 5000 across every subject
-          (409 beyond either).
+          20 unexpired notes and at most 50 unexpired claims (counted apart), and
+          agents at most 5000 notes across every subject; the estate holds at
+          most 2000 claims (409 beyond any of these).
+
+
+          A claim sets relation (not note) and a typed value instead of a body.
+          Only a person on a signed-in session may declare one: an API key gets
+          403. The value is validated per relation (deploys_from and
+          module_source take repo, path and ref; accountable_team takes team;
+          reviewers takes teams; runbook takes an https url; tracker takes
+          system and key; escalation takes channel; ground_rule takes text of at
+          most 500 characters) and each other string is at most 256 characters; no
+          string may hold a control or invisible formatting character (a ground
+          rule's text may hold newlines). A claim attaches to an asset, an account
+          or the estate, never a finding.
+          audience lists the account ids whose account-limited credentials may
+          see the claim, or *; empty means only unlimited callers. verify_by
+          defaults to 90 days (never past expires_at) and must be at or before
+          expires_at.
         requestBody:
           required: true
           content:
@@ -93,10 +147,33 @@ components:
   schemas:
     NoteSubjectKind:
       type: string
-      enum: [asset, finding]
+      description: A plain note attaches to an asset or a finding; a claim attaches to an asset, an account or the estate (subject_id estate), never a finding.
+      enum: [asset, finding, account, estate]
+    NoteRelation:
+      type: string
+      description: note is the free-text note; every other relation is a claim with a typed value.
+      enum: [note, deploys_from, module_source, accountable_team, reviewers, runbook, tracker, escalation, ground_rule]
+    NoteUse:
+      type: string
+      description: How far to rely on a claim. answer may be stated with its citation, verify_first must be verified before relying on it, lead is never a fact, withheld is not served to assistants.
+      enum: [answer, verify_first, lead, withheld]
+    NoteCheck:
+      type: object
+      required: [state, checked_at, changed_at]
+      description: The latest recheck of an asset claim against what the graph shows now. changed_at is when the state last changed.
+      properties:
+        state:
+          type: string
+          description: fresh means the graph's evidence names the declared value; contradicted means the evidence is readable and names something else; missing means the asset is gone from inventory; unknown means the evidence could not be read, or names nothing to compare.
+          enum: [fresh, contradicted, missing, unknown]
+        reason: { type: string }
+        checked_at: { type: string, format: date-time }
+        changed_at:
+          type: [string, 'null']
+          format: date-time
     Note:
       type: object
-      required: [id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at]
+      required: [id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by]
       properties:
         id: { type: string }
         subject_kind: { $ref: '#/components/schemas/NoteSubjectKind' }
@@ -121,17 +198,48 @@ components:
         confirmed_at:
           type: [string, 'null']
           format: date-time
+        relation: { $ref: '#/components/schemas/NoteRelation' }
+        value:
+          type: object
+          additionalProperties: true
+          description: The claim's typed fact; {} on a plain note.
+        audience:
+          type: array
+          items: { type: string }
+          description: Account ids whose account-limited credentials may see the claim, or *. Empty on a plain note.
+        verify_by:
+          type: [string, 'null']
+          format: date-time
+          description: When a person should look at the claim again. Null on a plain note.
+        use:
+          $ref: '#/components/schemas/NoteUse'
+        check:
+          $ref: '#/components/schemas/NoteCheck'
     AddNoteRequest:
       type: object
-      required: [subject_kind, subject_id, body, expires_at]
+      required: [subject_kind, subject_id, expires_at]
       properties:
         subject_kind: { $ref: '#/components/schemas/NoteSubjectKind' }
         subject_id: { type: string, minLength: 1, maxLength: 512 }
         body:
           type: string
-          minLength: 1
           maxLength: 2000
-          description: Trimmed before it is stored; 1 to 2000 characters.
+          description: Required for a plain note, 1 to 2000 characters, trimmed before it is stored. Not allowed on a claim.
+        relation:
+          $ref: '#/components/schemas/NoteRelation'
+        value:
+          type: object
+          additionalProperties: true
+          description: Required for a claim, shaped by its relation. Not allowed on a plain note.
+        audience:
+          type: array
+          maxItems: 50
+          items: { type: string, maxLength: 128 }
+          description: Account ids or *. Claims only.
+        verify_by:
+          type: string
+          format: date-time
+          description: Claims only. Must be in the future and at or before expires_at; defaults to 90 days from now, capped at expires_at.
         expires_at:
           type: string
           format: date-time

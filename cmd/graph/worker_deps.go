@@ -463,6 +463,17 @@ func enrichMaxAge(getenv func(string) string) time.Duration {
 	return d
 }
 
+// claimRecheckMax is CLAIM_RECHECK_MAX: the claims one hourly recheck run
+// covers. Unset, unparseable or not positive yields 0, which the job reads as
+// its built-in default.
+func claimRecheckMax(getenv func(string) string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(getenv("CLAIM_RECHECK_MAX")))
+	if err != nil || n < 1 {
+		return 0
+	}
+	return n
+}
+
 // sccFetcher builds the GCP Security Command Center threat-finding feed, or nil
 // when SCC_ORG_ID is unset (feed disabled — no worker/periodic registered).
 // SCC_QUOTA_PROJECT is the project the API bills to (must have the SCC API

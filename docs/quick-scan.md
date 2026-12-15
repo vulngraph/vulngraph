@@ -64,6 +64,7 @@ reads in-cluster credentials and the GitHub collector needs a GitHub App.
 | `--severity LEVEL` | Show only findings at or above this severity. It does not affect `--fail-on`, and the output says how many findings it hid. |
 | `--check ID,ID` | These check IDs only. |
 | `--compliance BENCHMARK` | Only checks mapped to a benchmark that applies to the provider (see below). Coverage per benchmark is in `docs/cspm-coverage.md`. |
+| `--wide` | Print the full table. On a terminal the table is fitted to the width (REGION is dropped, then RESOURCE and TITLE are cut with `…`); piped output and `--format json` or `sarif` always carry full values. |
 | `--fail-on LEVEL` | Exit non-zero if a finding in scope (after `--only`, `--check`, `--compliance`) is at or above this severity. |
 
 Benchmarks by provider: `aws` has `aws-fsbp`, `cis-aws-foundations` and `cis-eks`; `azure` has `cis-azure-foundations` and `cis-aks`; `gcp` has `cis-gcp-foundation` and `cis-gke`; `googleworkspace` has `cis-gcp-foundation`; `okta` has none. `cis-kubernetes` applies to Kubernetes, which this mode cannot scan.

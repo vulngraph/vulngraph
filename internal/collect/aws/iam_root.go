@@ -79,6 +79,9 @@ func rootHasVirtualMFA(ctx context.Context, c rootDetailAPI, partition, accountI
 		if !out.IsTruncated {
 			return false, true
 		}
+		if err := checkTruncatedAdvance(marker, out.Marker); err != nil {
+			return false, false
+		}
 		marker = out.Marker
 	}
 }

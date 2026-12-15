@@ -314,6 +314,9 @@ func collectRoles(ctx context.Context, c iamAPI, cache *managedPolicyCache, acco
 			}
 			return assets, edges, nil
 		}
+		if err := checkTruncatedAdvance(marker, out.Marker); err != nil {
+			return nil, nil, fmt.Errorf("collectRoles: %w", err)
+		}
 		marker = out.Marker
 	}
 }
@@ -508,6 +511,9 @@ func collectUsers(ctx context.Context, c iamAPI, cache *managedPolicyCache, acco
 					Msg("iam reads failed for some users — the affected keys are omitted (unknown) this sweep")
 			}
 			return assets, edges, nil
+		}
+		if err := checkTruncatedAdvance(marker, out.Marker); err != nil {
+			return nil, nil, fmt.Errorf("collectUsers: %w", err)
 		}
 		marker = out.Marker
 	}

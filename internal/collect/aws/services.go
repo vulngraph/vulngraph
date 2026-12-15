@@ -153,6 +153,9 @@ func collectKMSKeys(ctx context.Context, client kmsAPI, region, accountID string
 		if !out.Truncated {
 			return assets, nil
 		}
+		if err := checkTruncatedAdvance(marker, out.NextMarker); err != nil {
+			return nil, fmt.Errorf("collectKMSKeys: %w", err)
+		}
 		marker = out.NextMarker
 	}
 }

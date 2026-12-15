@@ -113,6 +113,9 @@ func readAuthorizationDetails(ctx context.Context, c iamAccountWideAPI, accountI
 		if !page.IsTruncated {
 			break
 		}
+		if err := checkTruncatedAdvance(marker, page.Marker); err != nil {
+			return nil, nil, fmt.Errorf("readAuthorizationDetails: %w", err)
+		}
 		marker = page.Marker
 	}
 	cache := newManagedPolicyCache(c)
@@ -233,6 +236,9 @@ func groupMemberCount(ctx context.Context, c iamAccountWideAPI, group string) (i
 		if !out.IsTruncated {
 			return n, nil
 		}
+		if err := checkTruncatedAdvance(marker, out.Marker); err != nil {
+			return 0, fmt.Errorf("groupMemberCount: %w", err)
+		}
 		marker = out.Marker
 	}
 }
@@ -262,6 +268,9 @@ func readServerCertificates(ctx context.Context, c iamAccountWideAPI, accountID 
 		if !page.IsTruncated {
 			return out, nil
 		}
+		if err := checkTruncatedAdvance(marker, page.Marker); err != nil {
+			return nil, fmt.Errorf("readServerCertificates: %w", err)
+		}
 		marker = page.Marker
 	}
 }
@@ -279,6 +288,9 @@ func countPolicyRoles(ctx context.Context, c iamAccountWideAPI, policyARN string
 		n += len(page.PolicyRoles)
 		if !page.IsTruncated {
 			return n, nil
+		}
+		if err := checkTruncatedAdvance(marker, page.Marker); err != nil {
+			return 0, fmt.Errorf("countPolicyRoles: %w", err)
 		}
 		marker = page.Marker
 	}

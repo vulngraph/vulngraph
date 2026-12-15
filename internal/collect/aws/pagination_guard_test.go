@@ -12,14 +12,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// paginationTokenFields are the continuation fields hand-rolled loops compare.
-var paginationTokenFields = map[string]bool{
-	"NextToken":         true,
-	"NextMarker":        true,
-	"Marker":            true,
-	"NextPageToken":     true,
-	"ContinuationToken": true,
+// paginationTokenIdents are the local variables loops keep a continuation
+// token in. Fields are matched by suffix instead: any field ending in Token or
+// Marker (NextToken, NextRecordsToken, NextPageMarker, ...).
+var paginationTokenIdents = map[string]bool{
+	"token": true, "next": true, "nextToken": true, "marker": true, "nextMarker": true, "tok": true,
 }
+
+// paginationHelperFile defines lastPage and checkTokenAdvanced, which compare
+// tokens to nil on purpose.
+const paginationHelperFile = "pagination.go"
 
 // TestNoNilComparedPaginationToken fails when a collector compares a
 // continuation token to nil. Some servers (LocalStack's ssm.ListDocuments)
@@ -32,7 +34,7 @@ func TestNoNilComparedPaginationToken(t *testing.T) {
 	fset := token.NewFileSet()
 	var offenders []string
 	for _, path := range files {
-		if strings.HasSuffix(path, "_test.go") {
+		if strings.HasSuffix(path, "_test.go") || path == paginationHelperFile {
 			continue
 		}
 		src, err := os.ReadFile(path)
@@ -54,10 +56,15 @@ func TestNoNilComparedPaginationToken(t *testing.T) {
 }
 
 func tokenFieldComparedToNil(field, other ast.Expr) bool {
-	sel, ok := field.(*ast.SelectorExpr)
-	if !ok || !paginationTokenFields[sel.Sel.Name] {
+	id, ok := other.(*ast.Ident)
+	if !ok || id.Name != "nil" {
 		return false
 	}
-	id, ok := other.(*ast.Ident)
-	return ok && id.Name == "nil"
+	switch x := field.(type) {
+	case *ast.SelectorExpr:
+		return strings.HasSuffix(x.Sel.Name, "Token") || strings.HasSuffix(x.Sel.Name, "Marker")
+	case *ast.Ident:
+		return paginationTokenIdents[x.Name]
+	}
+	return false
 }

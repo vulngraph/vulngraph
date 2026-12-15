@@ -183,8 +183,11 @@ func listJobDefinitions(ctx context.Context, jt monitoringJobType) ([]listedReso
 		for _, s := range page {
 			out = append(out, listedResource{arn: awssdk.ToString(s.MonitoringJobDefinitionArn), name: awssdk.ToString(s.MonitoringJobDefinitionName)})
 		}
-		if token == nil {
+		if lastPage(token) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(next, token); err != nil {
+			return nil, fmt.Errorf("listJobDefinitions: %w", err)
 		}
 		next = token
 	}

@@ -25,3 +25,16 @@ func checkTokenAdvanced(sent, next *string) error {
 	}
 	return nil
 }
+
+// errTruncatedWithoutMarker marks an IsTruncated page that carries no marker
+// to continue from.
+var errTruncatedWithoutMarker = errors.New("truncated page without a continuation marker")
+
+// checkTruncatedAdvance guards the IsTruncated/Marker loops: on a truncated
+// page the next marker must be present and differ from the one just sent.
+func checkTruncatedAdvance(sent, next *string) error {
+	if lastPage(next) {
+		return errTruncatedWithoutMarker
+	}
+	return checkTokenAdvanced(sent, next)
+}

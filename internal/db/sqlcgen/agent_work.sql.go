@@ -127,7 +127,7 @@ func (q *Queries) ClaimAgentWorkItem(ctx context.Context, arg ClaimAgentWorkItem
 const closeAgentProposal = `-- name: CloseAgentProposal :one
 UPDATE agent_proposals SET status = $1, updated_at = $2::timestamptz
 WHERE id = $3 AND status IN ('pending', 'approved', 'changes_requested')
-RETURNING id, root_id, revision, supersedes_id, status, finding_id, work_item_id, connector_id, action, params, plan, plan_hash, destructive, rationale, agent, proposed_by_user_id, proposed_by, created_at, updated_at, decided_by_user_id, decided_by, decided_at, decision_reason, approver_authority, approval_expires_at, executed_at, execution_detail, execution_error
+RETURNING id, root_id, revision, supersedes_id, status, finding_id, work_item_id, connector_id, action, params, plan, plan_hash, destructive, rationale, agent, proposed_by_user_id, proposed_by, created_at, updated_at, decided_by_user_id, decided_by, decided_at, decision_reason, approver_authority, approval_expires_at, executed_at, execution_detail, execution_error, kind
 `
 
 type CloseAgentProposalParams struct {
@@ -170,6 +170,7 @@ func (q *Queries) CloseAgentProposal(ctx context.Context, arg CloseAgentProposal
 		&i.ExecutedAt,
 		&i.ExecutionDetail,
 		&i.ExecutionError,
+		&i.Kind,
 	)
 	return i, err
 }
@@ -284,7 +285,7 @@ UPDATE agent_proposals SET
     approver_authority = $6, approval_expires_at = $7,
     updated_at = $4::timestamptz
 WHERE id = $8 AND status = 'pending'
-RETURNING id, root_id, revision, supersedes_id, status, finding_id, work_item_id, connector_id, action, params, plan, plan_hash, destructive, rationale, agent, proposed_by_user_id, proposed_by, created_at, updated_at, decided_by_user_id, decided_by, decided_at, decision_reason, approver_authority, approval_expires_at, executed_at, execution_detail, execution_error
+RETURNING id, root_id, revision, supersedes_id, status, finding_id, work_item_id, connector_id, action, params, plan, plan_hash, destructive, rationale, agent, proposed_by_user_id, proposed_by, created_at, updated_at, decided_by_user_id, decided_by, decided_at, decision_reason, approver_authority, approval_expires_at, executed_at, execution_detail, execution_error, kind
 `
 
 type DecideAgentProposalParams struct {
@@ -340,6 +341,7 @@ func (q *Queries) DecideAgentProposal(ctx context.Context, arg DecideAgentPropos
 		&i.ExecutedAt,
 		&i.ExecutionDetail,
 		&i.ExecutionError,
+		&i.Kind,
 	)
 	return i, err
 }
@@ -349,7 +351,7 @@ UPDATE agent_proposals SET
     status = $1, executed_at = $2::timestamptz, execution_detail = $3,
     execution_error = $4, updated_at = $2::timestamptz
 WHERE id = $5 AND status = 'executing'
-RETURNING id, root_id, revision, supersedes_id, status, finding_id, work_item_id, connector_id, action, params, plan, plan_hash, destructive, rationale, agent, proposed_by_user_id, proposed_by, created_at, updated_at, decided_by_user_id, decided_by, decided_at, decision_reason, approver_authority, approval_expires_at, executed_at, execution_detail, execution_error
+RETURNING id, root_id, revision, supersedes_id, status, finding_id, work_item_id, connector_id, action, params, plan, plan_hash, destructive, rationale, agent, proposed_by_user_id, proposed_by, created_at, updated_at, decided_by_user_id, decided_by, decided_at, decision_reason, approver_authority, approval_expires_at, executed_at, execution_detail, execution_error, kind
 `
 
 type FinishAgentProposalExecutionParams struct {
@@ -398,12 +400,13 @@ func (q *Queries) FinishAgentProposalExecution(ctx context.Context, arg FinishAg
 		&i.ExecutedAt,
 		&i.ExecutionDetail,
 		&i.ExecutionError,
+		&i.Kind,
 	)
 	return i, err
 }
 
 const getAgentProposal = `-- name: GetAgentProposal :one
-SELECT id, root_id, revision, supersedes_id, status, finding_id, work_item_id, connector_id, action, params, plan, plan_hash, destructive, rationale, agent, proposed_by_user_id, proposed_by, created_at, updated_at, decided_by_user_id, decided_by, decided_at, decision_reason, approver_authority, approval_expires_at, executed_at, execution_detail, execution_error FROM agent_proposals WHERE id = $1
+SELECT id, root_id, revision, supersedes_id, status, finding_id, work_item_id, connector_id, action, params, plan, plan_hash, destructive, rationale, agent, proposed_by_user_id, proposed_by, created_at, updated_at, decided_by_user_id, decided_by, decided_at, decision_reason, approver_authority, approval_expires_at, executed_at, execution_detail, execution_error, kind FROM agent_proposals WHERE id = $1
 `
 
 func (q *Queries) GetAgentProposal(ctx context.Context, id string) (AgentProposal, error) {
@@ -438,6 +441,7 @@ func (q *Queries) GetAgentProposal(ctx context.Context, id string) (AgentProposa
 		&i.ExecutedAt,
 		&i.ExecutionDetail,
 		&i.ExecutionError,
+		&i.Kind,
 	)
 	return i, err
 }
@@ -474,15 +478,15 @@ func (q *Queries) GetAgentWorkItem(ctx context.Context, id string) (AgentWorkIte
 
 const insertAgentProposal = `-- name: InsertAgentProposal :one
 INSERT INTO agent_proposals (
-    id, root_id, revision, supersedes_id, status, finding_id, work_item_id, connector_id, action,
+    id, root_id, revision, supersedes_id, status, kind, finding_id, work_item_id, connector_id, action,
     params, plan, plan_hash, destructive, rationale, agent, proposed_by_user_id, proposed_by,
     created_at, updated_at
 ) VALUES (
-    $1, $2, $3, $4, 'pending', $5, $6,
-    $7, $8, $9, $10, $11, $12, $13, $14,
-    $15, $16, $17::timestamptz, $17::timestamptz
+    $1, $2, $3, $4, 'pending', $5, $6, $7,
+    $8, $9, $10, $11, $12, $13, $14, $15,
+    $16, $17, $18::timestamptz, $18::timestamptz
 )
-RETURNING id, root_id, revision, supersedes_id, status, finding_id, work_item_id, connector_id, action, params, plan, plan_hash, destructive, rationale, agent, proposed_by_user_id, proposed_by, created_at, updated_at, decided_by_user_id, decided_by, decided_at, decision_reason, approver_authority, approval_expires_at, executed_at, execution_detail, execution_error
+RETURNING id, root_id, revision, supersedes_id, status, finding_id, work_item_id, connector_id, action, params, plan, plan_hash, destructive, rationale, agent, proposed_by_user_id, proposed_by, created_at, updated_at, decided_by_user_id, decided_by, decided_at, decision_reason, approver_authority, approval_expires_at, executed_at, execution_detail, execution_error, kind
 `
 
 type InsertAgentProposalParams struct {
@@ -490,6 +494,7 @@ type InsertAgentProposalParams struct {
 	RootID           string
 	Revision         int32
 	SupersedesID     pgtype.UUID
+	Kind             string
 	FindingID        string
 	WorkItemID       pgtype.UUID
 	ConnectorID      string
@@ -511,6 +516,7 @@ func (q *Queries) InsertAgentProposal(ctx context.Context, arg InsertAgentPropos
 		arg.RootID,
 		arg.Revision,
 		arg.SupersedesID,
+		arg.Kind,
 		arg.FindingID,
 		arg.WorkItemID,
 		arg.ConnectorID,
@@ -555,6 +561,7 @@ func (q *Queries) InsertAgentProposal(ctx context.Context, arg InsertAgentPropos
 		&i.ExecutedAt,
 		&i.ExecutionDetail,
 		&i.ExecutionError,
+		&i.Kind,
 	)
 	return i, err
 }
@@ -696,7 +703,7 @@ func (q *Queries) ListAgentProposalReviews(ctx context.Context, proposalID strin
 }
 
 const listAgentProposals = `-- name: ListAgentProposals :many
-SELECT id, root_id, revision, supersedes_id, status, finding_id, work_item_id, connector_id, action, params, plan, plan_hash, destructive, rationale, agent, proposed_by_user_id, proposed_by, created_at, updated_at, decided_by_user_id, decided_by, decided_at, decision_reason, approver_authority, approval_expires_at, executed_at, execution_detail, execution_error FROM agent_proposals
+SELECT id, root_id, revision, supersedes_id, status, finding_id, work_item_id, connector_id, action, params, plan, plan_hash, destructive, rationale, agent, proposed_by_user_id, proposed_by, created_at, updated_at, decided_by_user_id, decided_by, decided_at, decision_reason, approver_authority, approval_expires_at, executed_at, execution_detail, execution_error, kind FROM agent_proposals
 WHERE (cardinality($1::text[]) = 0 OR status = ANY($1::text[]))
   AND ($2::text = '' OR agent = $2::text)
   AND ($3::text = '' OR finding_id = $3::text)
@@ -755,6 +762,7 @@ func (q *Queries) ListAgentProposals(ctx context.Context, arg ListAgentProposals
 			&i.ExecutedAt,
 			&i.ExecutionDetail,
 			&i.ExecutionError,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}
@@ -975,8 +983,8 @@ func (q *Queries) ReleaseAgentWorkItem(ctx context.Context, arg ReleaseAgentWork
 
 const startAgentProposalExecution = `-- name: StartAgentProposalExecution :one
 UPDATE agent_proposals SET status = 'executing', updated_at = $1::timestamptz
-WHERE id = $2 AND status = 'approved' AND approval_expires_at > $1::timestamptz
-RETURNING id, root_id, revision, supersedes_id, status, finding_id, work_item_id, connector_id, action, params, plan, plan_hash, destructive, rationale, agent, proposed_by_user_id, proposed_by, created_at, updated_at, decided_by_user_id, decided_by, decided_at, decision_reason, approver_authority, approval_expires_at, executed_at, execution_detail, execution_error
+WHERE id = $2 AND status = 'approved' AND kind = 'cloud_action' AND approval_expires_at > $1::timestamptz
+RETURNING id, root_id, revision, supersedes_id, status, finding_id, work_item_id, connector_id, action, params, plan, plan_hash, destructive, rationale, agent, proposed_by_user_id, proposed_by, created_at, updated_at, decided_by_user_id, decided_by, decided_at, decision_reason, approver_authority, approval_expires_at, executed_at, execution_detail, execution_error, kind
 `
 
 type StartAgentProposalExecutionParams struct {
@@ -985,7 +993,8 @@ type StartAgentProposalExecutionParams struct {
 }
 
 // The single run of an approved proposal: only one caller moves it to
-// executing, and only while its approval counts.
+// executing, and only while its approval counts. A code_fix proposal never
+// runs anything (ADR 107): the kind is refused here as well as in the service.
 func (q *Queries) StartAgentProposalExecution(ctx context.Context, arg StartAgentProposalExecutionParams) (AgentProposal, error) {
 	row := q.db.QueryRow(ctx, startAgentProposalExecution, arg.Now, arg.ID)
 	var i AgentProposal
@@ -1018,6 +1027,7 @@ func (q *Queries) StartAgentProposalExecution(ctx context.Context, arg StartAgen
 		&i.ExecutedAt,
 		&i.ExecutionDetail,
 		&i.ExecutionError,
+		&i.Kind,
 	)
 	return i, err
 }

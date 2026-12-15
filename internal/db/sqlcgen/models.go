@@ -67,6 +67,7 @@ type AgentProposal struct {
 	ExecutedAt        pgtype.Timestamptz
 	ExecutionDetail   string
 	ExecutionError    string
+	Kind              string
 }
 
 type AgentProposalReview struct {
@@ -180,6 +181,30 @@ type AwsOrgAccount struct {
 	FirstSeenAt      time.Time
 	LastSeenAt       time.Time
 	StatusChangedAt  time.Time
+}
+
+type CodeFixLink struct {
+	ID           string
+	FindingID    string
+	AssetID      string
+	Repo         string
+	Path         string
+	PrNumber     int32
+	PrUrl        string
+	Gate         string
+	ProposalID   pgtype.UUID
+	Agent        string
+	LinkedBy     string
+	OutsideFiles int32
+	PrState      string
+	MergeCommit  string
+	MergedAt     pgtype.Timestamptz
+	Outcome      string
+	OutcomeAt    pgtype.Timestamptz
+	LastPolledAt pgtype.Timestamptz
+	PollError    string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 type Connector struct {

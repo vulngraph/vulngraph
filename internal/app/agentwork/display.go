@@ -73,6 +73,9 @@ func (s *Service) Display(ctx context.Context, ps []Proposal) []Display {
 	}
 	for i, p := range ps {
 		out[i] = Display{ResourceName: p.Params[resourceParam[p.Action]]}
+		if p.Kind == ProposalCodeFix {
+			out[i].ResourceName = p.Params[ParamPath]
+		}
 	}
 	if s.dir == nil || len(ps) == 0 {
 		return out
@@ -104,7 +107,8 @@ func (s *Service) Display(ctx context.Context, ps []Proposal) []Display {
 		if haveAgent {
 			d.AgentName = name
 		}
-		d.Known = haveConn && haveAgent && (p.FindingID == "" || haveFinding)
+		// A code fix names no connector: the repo and path are in its params.
+		d.Known = (haveConn || p.Kind == ProposalCodeFix) && haveAgent && (p.FindingID == "" || haveFinding)
 	}
 	for i := range out {
 		d := &out[i]

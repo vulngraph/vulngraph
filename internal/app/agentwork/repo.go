@@ -52,7 +52,7 @@ func insertProposalParams(p Proposal, now time.Time) (sqlcgen.InsertAgentProposa
 		return sqlcgen.InsertAgentProposalParams{}, fmt.Errorf("encode params: %w", err)
 	}
 	return sqlcgen.InsertAgentProposalParams{
-		ID: p.ID, RootID: p.RootID, Revision: int32(p.Revision), SupersedesID: optUUID(p.SupersedesID),
+		ID: p.ID, RootID: p.RootID, Revision: int32(p.Revision), SupersedesID: optUUID(p.SupersedesID), Kind: p.Kind,
 		FindingID: p.FindingID, WorkItemID: optUUID(p.WorkItemID), ConnectorID: p.ConnectorID,
 		Action: p.Action, Params: params, Plan: p.Plan, PlanHash: p.PlanHash, Destructive: p.Destructive,
 		Rationale: p.Rationale, Agent: p.Agent, ProposedByUserID: p.ProposedByUserID, ProposedBy: p.ProposedBy,
@@ -419,7 +419,7 @@ func toProposal(row sqlcgen.AgentProposal) (Proposal, error) {
 		return Proposal{}, fmt.Errorf("toProposal: params: %w", err)
 	}
 	return Proposal{
-		ID: row.ID, RootID: row.RootID, Revision: int(row.Revision), SupersedesID: uuidString(row.SupersedesID),
+		Kind: row.Kind, ID: row.ID, RootID: row.RootID, Revision: int(row.Revision), SupersedesID: uuidString(row.SupersedesID),
 		Status: row.Status, FindingID: row.FindingID, WorkItemID: uuidString(row.WorkItemID),
 		ConnectorID: row.ConnectorID, Action: row.Action, Params: params, Plan: row.Plan, PlanHash: row.PlanHash,
 		Destructive: row.Destructive, Rationale: row.Rationale, Agent: row.Agent,

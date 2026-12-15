@@ -38,6 +38,19 @@ const (
 	StatusExpired = "expired"
 )
 
+// Proposal kinds. A cloud_action proposal is a fix the executor can run after
+// a person approves it. A code_fix proposal (ADR 107) is a person's yes to an
+// agent opening a pull request for one plan: it names no connector and no
+// action, and approving it runs nothing in Vulngraph.
+const (
+	ProposalCloudAction = "cloud_action"
+	ProposalCodeFix     = "code_fix"
+
+	// CodeFixAction is the action a code_fix proposal stores. It is not an
+	// executor.Action, and the executor refuses it as unknown.
+	CodeFixAction = "code_fix"
+)
+
 // Review verdicts.
 const (
 	VerdictAgree        = "agree"
@@ -79,6 +92,11 @@ const (
 	MaxInstructionsRunes = 4000
 	MaxResultRunes       = 8000
 	MaxReasonRunes       = 2000
+	// MaxSummaryRunes bounds a code fix's one-line summary, and
+	// MaxPatchSummaryRunes the text beside it describing the change.
+	MaxSummaryRunes      = 200
+	MaxPatchSummaryRunes = 2000
+	MaxCodeFixPathRunes  = 512
 	MaxIDBytes           = 512
 	// MaxOpenProposalsPerAgent bounds what one agent can put in front of people.
 	MaxOpenProposalsPerAgent = 50
@@ -112,6 +130,8 @@ const (
 
 // Proposal is one revision of a fix an agent proposed.
 type Proposal struct {
+	// Kind is ProposalCloudAction or ProposalCodeFix.
+	Kind         string
 	ID           string
 	RootID       string
 	Revision     int
@@ -210,6 +230,20 @@ type NewProposal struct {
 	FindingID   string
 	WorkItemID  string
 	Rationale   string
+}
+
+// NewCodeFix is an agent's proposal to open a pull request. Repo, Path and
+// Reviewers come from Vulngraph's own plan (codefix), never from the agent's
+// words; the agent supplies the summary and what the change would be.
+type NewCodeFix struct {
+	FindingID    string
+	Repo         string
+	Path         string
+	Reviewers    string
+	Summary      string
+	PatchSummary string
+	Rationale    string
+	WorkItemID   string
 }
 
 // NewWorkItem is a request to queue work for agents.

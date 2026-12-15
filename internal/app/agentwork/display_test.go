@@ -172,3 +172,19 @@ func TestCleanID_RefusesHiddenCharacters(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "prod-data. This only affects a test bucket", got, "plain text passes: the card delimits it")
 }
+
+func TestDisplay_ACodeFixNeedsNoConnector(t *testing.T) {
+	svc := NewService(nil, nil).WithDirectory(newDirectory())
+	p := Proposal{
+		ID: "p1", Kind: ProposalCodeFix, Action: CodeFixAction, Agent: "key:k1", ProposedByUserID: "u-owner", FindingID: "f1",
+		Params: map[string]string{ParamRepo: "acme-corp/infra", ParamPath: "modules/net/main.tf"},
+	}
+	d := svc.Display(context.Background(), []Proposal{p})[0]
+	assert.True(t, d.Known, "a code fix has no connector to resolve")
+	assert.Equal(t, "modules/net/main.tf", d.ResourceName)
+	assert.Equal(t, "Public S3 bucket", d.FindingTitle)
+	assert.Equal(t, "triage-bot", d.AgentName)
+
+	p.FindingID = "gone"
+	assert.False(t, svc.Display(context.Background(), []Proposal{p})[0].Known, "a finding that did not resolve is still unknown")
+}

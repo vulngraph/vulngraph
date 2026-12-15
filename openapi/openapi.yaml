@@ -37,6 +37,7 @@ tags:
   - name: notes
   - name: skills
   - name: agent-work
+  - name: code-fix
   - name: mcp-oauth
   - name: decisions
   - name: govern
@@ -128,6 +129,8 @@ paths:
   /api/beliefs/{finding_id}:
     $ref: './domains/belief.yaml#/components/pathItems/getBelief'
 
+  /api/findings/{id}/code-fix:
+    $ref: './domains/codefix.yaml#/components/pathItems/findingCodeFix'
   /api/findings/{id}/resolve:
     $ref: './domains/finding.yaml#/components/pathItems/resolveFinding'
   /api/findings/{id}/suppress:

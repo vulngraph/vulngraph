@@ -200,10 +200,17 @@ components:
         created_at: { type: string, format: date-time }
     AgentProposal:
       type: object
-      required: [id, root_id, revision, supersedes_id, status, finding_id, work_item_id, connector_id, action, params,
+      required: [kind, id, root_id, revision, supersedes_id, status, finding_id, work_item_id, connector_id, action, params,
         plan, destructive, rationale, agent, proposed_by, created_at, decided_by, decided_at, decision_reason,
         approval_expires_at, executed_at, execution_detail, execution_error, reviews]
       properties:
+        kind:
+          type: string
+          enum: [cloud_action, code_fix]
+          description: |
+            cloud_action is a fix the executor can run after approval. code_fix is a person's yes to an agent
+            opening a pull request with its own GitHub access: it runs nothing in Vulngraph, connector_id is
+            empty, and params holds repo, path, reviewers, summary and patch_summary.
         id: { type: string }
         root_id: { type: string, description: 'The first revision''s id.' }
         revision: { type: integer, minimum: 1 }

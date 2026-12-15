@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -378,6 +379,10 @@ func (s *Service) List(ctx context.Context, f ProposalFilter, mine bool) ([]Prop
 	out, err := s.repo.ListProposals(ctx, f)
 	if err != nil {
 		return nil, fmt.Errorf("List: %w", err)
+	}
+	if _, scoped := estatescope.From(ctx); scoped {
+		// A code fix names a repo, which belongs to no account: not another agent's, and not even a listing's.
+		out = slices.DeleteFunc(out, func(p Proposal) bool { return p.Kind == ProposalCodeFix && p.Agent != c.agent })
 	}
 	return out, nil
 }

@@ -125,7 +125,7 @@ func TestProposeCodeFix_Refusals(t *testing.T) {
 		"no summary":          func(f *NewCodeFix) { f.Summary = " " },
 		"long summary":        func(f *NewCodeFix) { f.Summary = string(make([]rune, MaxSummaryRunes+1)) },
 		"summary two lines":   func(f *NewCodeFix) { f.Summary = "a\nb" },
-		"bidi in the path":    func(f *NewCodeFix) { f.Path = "a‮b.tf" },
+		"bidi in the path":    func(f *NewCodeFix) { f.Path = "a\u202eb.tf" },
 		"long patch summary":  func(f *NewCodeFix) { f.PatchSummary = string(make([]rune, MaxPatchSummaryRunes+1)) },
 		"no rationale":        func(f *NewCodeFix) { f.Rationale = "" },
 		"bad work item":       func(f *NewCodeFix) { f.WorkItemID = "x" },
@@ -139,10 +139,9 @@ func TestProposeCodeFix_Refusals(t *testing.T) {
 
 func TestDecide_ApprovesACodeFixWithoutAskingTheExecutor(t *testing.T) {
 	svc, repo := newCodeFixService(t)
-	p, err := svc.ProposeCodeFix(agentKey(auth.RoleAdmin, "admin"), someFix())
+	_, err := svc.ProposeCodeFix(agentKey(auth.RoleAdmin, "admin"), someFix())
 	require.NoError(t, err)
 	repo.stored[0].ID = someID
-	p.ID = someID
 
 	got, err := svc.Decide(session(auth.RoleAdmin), someID, StatusApproved, "")
 	require.NoError(t, err)
@@ -220,4 +219,35 @@ func TestGet_AnAccountLimitedAgentNeverSeesAnotherAgentsCodeFix(t *testing.T) {
 	other := Proposal{ID: someID, Kind: ProposalCodeFix, Agent: "key:k9", Params: map[string]string{ParamRepo: "acme-corp/infra"}}
 	_, err := NewService(refusingRepo{t: t, proposal: other}, planner{account: "111"}).Get(limited, someID)
 	require.ErrorIs(t, err, ErrNotFound)
+}
+
+type codeFixListRepo struct {
+	Repo
+	rows []Proposal
+}
+
+func (r codeFixListRepo) ListProposals(context.Context, ProposalFilter) ([]Proposal, error) {
+	return r.rows, nil
+}
+
+func TestList_AnAccountLimitedCredentialIsNotListedAnotherAgentsCodeFix(t *testing.T) {
+	rows := []Proposal{
+		{ID: "a", Kind: ProposalCloudAction, Agent: "key:k9"},
+		{ID: "b", Kind: ProposalCodeFix, Agent: "key:k9", Params: map[string]string{ParamRepo: "acme-corp/infra"}},
+		{ID: "c", Kind: ProposalCodeFix, Agent: "key:k1"},
+	}
+	svc := NewService(codeFixListRepo{rows: rows}, planner{})
+	s111, _ := estatescope.New([]string{"111"})
+
+	got, err := svc.List(estatescope.With(agentKey(auth.RoleAdmin, "admin"), s111), ProposalFilter{}, false)
+	require.NoError(t, err)
+	var ids []string
+	for _, p := range got {
+		ids = append(ids, p.ID)
+	}
+	assert.ElementsMatch(t, []string{"a", "c"}, ids, "another agent's code fix, which names a repo, is not listed")
+
+	got, err = svc.List(session(auth.RoleViewer), ProposalFilter{}, false)
+	require.NoError(t, err)
+	assert.Len(t, got, 3, "people see every proposal")
 }

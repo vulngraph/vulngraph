@@ -17,6 +17,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/belief"
 	"github.com/vulngraph/vulngraph/internal/app/chat"
+	"github.com/vulngraph/vulngraph/internal/app/codefix"
 	"github.com/vulngraph/vulngraph/internal/app/compliance"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/costdata"
@@ -546,13 +547,14 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	}
 	runtimeExpectSvc := runtimeevent.NewExpectService(runtimeExpectRepo, assetSvc, runtimeEventRepo, adminAudit)
 	diskScanSvc := serveDiskScan(pool)
+	codeFixSvc := codeFixService(pool, assetSvc, findingSvc, noteSvc, agentWorkSvc, connectorSvc, ownerTagKeys(getenv))
 	mcpHandler := mcp.NewHandler(assetSvc, findingSvc, findingCtxSvc, complianceSvc, exploreSvc, cypherRunner, graphStats, suppressSvc, liveAWS, connectorSvc, executorSvc).
 		WithOwnerTagKeys(ownerTagKeys(getenv)).WithLiveRole(liveRole).WithAudit(liveAudit).WithAlertContext(alertCtxSvc).
 		WithResourceResolver(alertCtxSvc, assetCtxSvc).WithFindingAnnotator(assetCtxSvc).WithNotes(noteSvc).WithKnowledge(noteSvc).WithProposals(noteSvc).WithGaps(knowledgeGaps).WithRuntimeExpected(runtimeExpectSvc).
 		WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).WithEstateOverview(overviewSvc).
 		WithResourceRefresh(enqueuer, assetSvc, connectorSvc, auth.NewKeyedLimiter(1, 2)).
 		WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}).WithGraphExamples(graphstore.AgentExamples()).
-		WithAgentWork(agentWorkSvc, executorSvc).WithSkills(skillSvc)
+		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithSkills(skillSvc)
 	// A credential's tool limit may name only the tools MCP serves, and a skill may need only those.
 	skillSvc.WithKnownTools(mcpHandler.IsTool)
 	apiKeySvc.WithKnownTools(mcpHandler.IsTool)
@@ -580,6 +582,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		Govern:        governHandler,
 		MCP:           mcpHandler,
 		AgentWork:     agentwork.NewHandler(agentWorkSvc),
+		CodeFix:       codefix.NewHandler(codeFixSvc),
 		DriftAnalysis: driftanalysis.NewHandler(driftAnalyses),
 		PkgInv:        pkginv.NewHandler(pkgInvSvc),
 		// 30 plans a minute per key, bursting 5, charged before the body is read.

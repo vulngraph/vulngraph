@@ -1,0 +1,65 @@
+# Code-fix domain (internal/app/codefix, ADR 107). The pull requests an agent
+# opened for a finding with its own GitHub access, read back by Vulngraph's
+# read-only App and tracked until the finding resolves. Agents use the MCP
+# tools; this route is the people's side. Nothing here writes to GitHub.
+components:
+  pathItems:
+    findingCodeFix:
+      get:
+        operationId: getFindingCodeFix
+        tags: [code-fix]
+        summary: The pull requests linked to a finding
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        responses:
+          '200':
+            description: The links, newest first; empty when none.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/FindingCodeFix' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+  schemas:
+    CodeFixLink:
+      type: object
+      required: [id, repo, path, pr_number, pr_url, gate, linked_by, linked_at, state, merged_at, outcome, outcome_at,
+        flagged, outside_files, last_polled_at]
+      properties:
+        id: { type: string }
+        repo: { type: string, description: 'owner/name, the plan''s repo.' }
+        path: { type: string, description: 'The planned path the pull request changes or sits under.' }
+        pr_number: { type: integer, minimum: 1 }
+        pr_url: { type: string, description: 'The pull request''s own address, as GitHub reports it.' }
+        gate:
+          type: string
+          enum: [pr_review, vulngraph_approval]
+          description: Who approved the plan; pr_review is GitHub's required review.
+        proposal_id: { type: string, description: 'The approved code_fix proposal, for the vulngraph_approval gate.' }
+        linked_by: { type: string, description: 'The credential owner that linked it.' }
+        linked_at: { type: string, format: date-time }
+        state:
+          type: string
+          enum: [open, closed, merged]
+          description: As of the last poll, which can be ten minutes old.
+        merged_at: { type: [string, 'null'], format: date-time }
+        merge_commit: { type: string }
+        outcome:
+          type: string
+          enum: ['', fixed, merged_unchanged]
+          description: |
+            Empty until decided. fixed: the finding resolved fixed after the merge ("fixed by PR #N").
+            merged_unchanged: merged, and the resource was seen a day or more later with the finding still open.
+        outcome_at: { type: [string, 'null'], format: date-time }
+        flagged: { type: boolean, description: 'True for merged_unchanged: a merge that changed nothing.' }
+        outside_files:
+          type: integer
+          minimum: 0
+          description: Changed files outside the planned path, among those Vulngraph read.
+        last_polled_at: { type: [string, 'null'], format: date-time }
+        poll_error: { type: string, description: 'Why the last poll could not read it; absent when it could.' }
+    FindingCodeFix:
+      type: object
+      required: [links]
+      properties:
+        links:
+          type: array
+          items: { $ref: '#/components/schemas/CodeFixLink' }

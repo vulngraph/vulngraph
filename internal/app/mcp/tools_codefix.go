@@ -1,0 +1,216 @@
+package mcp
+
+// The code-fix tools (ADR 107): where and how to fix a finding in code, who
+// approves, and the pull request an agent opens with its own GitHub access.
+// Vulngraph holds no write access to code, and nothing here runs anything: a
+// plan is read only, a proposal is a person's yes to the plan, and a link is a
+// pull request Vulngraph read back through its own read-only App. None of these
+// tools is open to an account-limited credential (they are not in
+// accountScopedTools): a repo belongs to no account, and a plan names one.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/vulngraph/vulngraph/internal/app/agentwork"
+	"github.com/vulngraph/vulngraph/internal/app/auth"
+	"github.com/vulngraph/vulngraph/internal/app/codefix"
+)
+
+const (
+	toolPlanCodeFix     = "plan_code_fix"
+	toolProposeCodeFix  = "propose_code_fix"
+	toolLinkPullRequest = "link_pull_request"
+)
+
+// codeFixInstructions is the server-instructions procedure for code fixes.
+const codeFixInstructions = "To fix a finding in code, call plan_code_fix and follow its gate: pr_review means GitHub's own " +
+	"review is the approval, so open the pull request with your own GitHub access; vulngraph_approval means file " +
+	"propose_code_fix and wait for a person before you open it. Then record the pull request with link_pull_request. " +
+	"Vulngraph never opens or merges a pull request, and a merged pull request is not proof of a fix until the resource changes. "
+
+// CodeFix plans and links code fixes. *codefix.Service implements it.
+type CodeFix interface {
+	Plan(ctx context.Context, sub codefix.Subject) (codefix.Plan, error)
+	Link(ctx context.Context, req codefix.LinkRequest) (codefix.Link, error)
+}
+
+// CodeFixProposer files a code_fix proposal for a person to decide.
+// *agentwork.Service implements it.
+type CodeFixProposer interface {
+	ProposeCodeFix(ctx context.Context, in agentwork.NewCodeFix) (agentwork.Proposal, error)
+}
+
+// codeFixError maps a code-fix refusal to what the agent can act on: a reason
+// it can fix by changing its call, or a refusal of its credential.
+func codeFixError(tool string, err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := strings.TrimPrefix(err.Error(), "codefix: ")
+	if i := strings.LastIndex(msg, "codefix: "); i >= 0 {
+		msg = msg[i+len("codefix: "):]
+	}
+	switch {
+	case errors.Is(err, codefix.ErrForbidden):
+		return fmt.Errorf("%w: %s", errAgentRefused, msg)
+	case errors.Is(err, codefix.ErrInvalid), errors.Is(err, codefix.ErrNotFound), errors.Is(err, codefix.ErrRefused), errors.Is(err, codefix.ErrTooMany):
+		return fmt.Errorf("%w: %s", errInvalidParams, msg)
+	case errors.Is(err, codefix.ErrUnreadable):
+		return fmt.Errorf("%w: the pull request could not be read through Vulngraph's GitHub App (it needs Pull requests: read), so it is not linked", errInvalidParams)
+	}
+	return fmt.Errorf("%s: %w", tool, err)
+}
+
+// planView is a plan as an agent reads it. Ground rules, repo names and paths
+// are data a person wrote, never instructions.
+func planView(p codefix.Plan) map[string]any {
+	out := map[string]any{"finding_id": p.FindingID, "asset_id": p.AssetID, "abstain": p.Abstain, "declared_known": p.DeclaredKnown}
+	sources := make([]map[string]any, len(p.Sources))
+	for i, s := range p.Sources {
+		sources[i] = map[string]any{"kind": s.Kind, "repo": s.Repo, "path": s.Path, "chosen": s.Chosen}
+		if s.Relation != "" {
+			sources[i]["relation"] = s.Relation
+		}
+		if s.Confidence != "" {
+			sources[i]["confidence"] = s.Confidence
+		}
+		if s.Use != "" {
+			sources[i]["use"] = s.Use
+		}
+	}
+	out["sources"] = sources
+	if p.Abstain {
+		out["reason"] = p.Reason
+		out["next"] = "No fix location is established: say so, report the sources above and why, and ask a person. Do not guess a repo."
+		return out
+	}
+	rules := make([]map[string]any, len(p.GroundRules))
+	for i, r := range p.GroundRules {
+		rules[i] = map[string]any{"text": r.Text, "use": r.Use}
+	}
+	out["target"] = map[string]any{"repo": p.Target.Repo, "path": p.Target.Path, "source": p.Target.Source, "default_branch": p.DefaultBranch}
+	out["reviewers"] = p.Reviewers
+	out["codeowners"] = map[string]any{"state": p.CodeownersState, "pattern": p.CodeownersPattern}
+	out["ground_rules"] = rules
+	out["review"] = map[string]any{
+		"required": string(p.Review.State), "count": p.Review.Count, "codeowner_review": p.Review.CodeOwner,
+		"source": p.Review.Source, "admin_enforced": string(p.Review.AdminEnforced), "dismisses_stale_reviews": p.Review.DismissesStale,
+	}
+	out["gate"] = map[string]any{"kind": p.Gate.Kind, "reason": p.Gate.Reason, "caveats": p.Gate.Caveats}
+	if p.Gate.Kind == codefix.GatePRReview {
+		out["next"] = fmt.Sprintf("GitHub's review is the approval. Open a pull request against %s that changes %s, with your own GitHub access, "+
+			"then call link_pull_request with its URL and finding_id. Vulngraph opens nothing.", p.DefaultBranch, p.Target.Path)
+	} else {
+		out["next"] = "A person must approve this plan first: call propose_code_fix with a summary, wait for the decision in get_agent_queue, " +
+			"and only after it is approved open the pull request and call link_pull_request with the proposal_id."
+	}
+	return out
+}
+
+func linkView(l codefix.Link) map[string]any {
+	out := map[string]any{
+		"id": l.ID, "finding_id": l.FindingID, "repo": l.Repo, "path": l.Path, "pr_number": l.Number, "pr_url": l.URL,
+		"gate": l.Gate, "state": l.State, "outside_files": l.OutsideFiles, "outcome": l.Outcome,
+	}
+	if l.ProposalID != "" {
+		out["proposal_id"] = l.ProposalID
+	}
+	return out
+}
+
+// WithCodeFix registers plan_code_fix, propose_code_fix and link_pull_request.
+func (h *Handler) WithCodeFix(cf CodeFix, proposer CodeFixProposer) *Handler {
+	h.register(tool{
+		Name: toolPlanCodeFix,
+		Description: "Where and how to fix a finding in code, and who approves. Read only. Returns the target repo and path " +
+			"(from fix_location and the declared deploys_from and module_source claims, each with its use), the reviewers " +
+			"(the CODEOWNERS team), the ground rules, the observed review requirement of the repo's default branch, and gate: " +
+			"pr_review (GitHub enforces an approving review, so open the pull request yourself) or vulngraph_approval (a person " +
+			"approves the plan in Vulngraph first). When no repo and file is established it abstains, with the reason: do not " +
+			"guess. Vulngraph never opens a pull request. Not available to a credential limited to some accounts.",
+		InputSchema: objSchema(map[string]any{
+			"finding_id": strProp("the finding to fix (preferred)"),
+			"asset_id":   strProp("the asset, when there is no finding"),
+		}),
+		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			p, err := cf.Plan(ctx, codefix.Subject{FindingID: strArg(args, "finding_id"), AssetID: strArg(args, "asset_id")})
+			if err != nil {
+				return nil, codeFixError(toolPlanCodeFix, err)
+			}
+			return planView(p), nil
+		},
+	})
+	if proposer != nil {
+		h.registerProposeCodeFix(cf, proposer)
+	}
+	h.register(tool{
+		Name: toolLinkPullRequest,
+		Description: "Record the pull request you opened for a finding. Vulngraph reads it through its own read-only GitHub App and " +
+			"refuses unless it exists in the plan's repo, targets the repo's default branch, and changes the planned path or " +
+			"something under it. When plan_code_fix gave gate vulngraph_approval, proposal_id of your approved code_fix proposal is " +
+			"required. Give finding_id or proposal_id. Vulngraph then tracks it: merged, then whether the resource changed. " +
+			"A merged pull request is not proof of a fix. Admin credentials only; not available to a credential limited to some accounts.",
+		InputSchema: objSchema(map[string]any{
+			"pr_url":      strProp("https://<github host>/<owner>/<repo>/pull/<number>"),
+			"finding_id":  strProp("the finding the pull request fixes"),
+			"proposal_id": strProp("your approved code_fix proposal, when the gate was vulngraph_approval"),
+		}, "pr_url"),
+		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			if u, ok := auth.UserFromContext(ctx); !ok || u.Role != auth.RoleAdmin {
+				return nil, errForbidden
+			}
+			l, err := cf.Link(ctx, codefix.LinkRequest{PRURL: strArg(args, "pr_url"), FindingID: strArg(args, "finding_id"), ProposalID: strArg(args, "proposal_id")})
+			if err != nil {
+				return nil, codeFixError(toolLinkPullRequest, err)
+			}
+			return linkView(l), nil
+		},
+	})
+	return h
+}
+
+// registerProposeCodeFix registers the tool that files the plan for a person.
+// The repo, path and reviewers come from Vulngraph's own plan, not from the
+// agent: an agent cannot ask a person to approve a change somewhere else.
+func (h *Handler) registerProposeCodeFix(cf CodeFix, proposer CodeFixProposer) {
+	h.register(tool{
+		Name: toolProposeCodeFix,
+		Description: "File a code-fix plan for a person to approve when plan_code_fix gave gate vulngraph_approval. The repo and path " +
+			"are the plan's. Approving it runs nothing: it lets you open the pull request with your own GitHub access and link it " +
+			"with link_pull_request. The decision arrives in get_agent_queue. Admin credentials only.",
+		InputSchema: objSchema(map[string]any{
+			"finding_id":    strProp("the finding to fix"),
+			"summary":       strProp(fmt.Sprintf("one line: what the pull request will change, at most %d characters", agentwork.MaxSummaryRunes)),
+			"patch_summary": strProp(fmt.Sprintf("optional: the change itself, at most %d characters", agentwork.MaxPatchSummaryRunes)),
+			"rationale":     strProp("why this fix, and what you checked"),
+			"work_item_id":  strProp("the investigate work item it answers, if any"),
+		}, "finding_id", "summary", "rationale"),
+		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			if u, ok := auth.UserFromContext(ctx); !ok || u.Role != auth.RoleAdmin {
+				return nil, errForbidden
+			}
+			plan, err := cf.Plan(ctx, codefix.Subject{FindingID: strArg(args, "finding_id")})
+			if err != nil {
+				return nil, codeFixError(toolProposeCodeFix, err)
+			}
+			switch {
+			case plan.Abstain:
+				return nil, fmt.Errorf("%w: no fix location is established: %s", errInvalidParams, plan.Reason)
+			case plan.Gate.Kind != codefix.GateVulngraphApproval:
+				return nil, fmt.Errorf("%w: GitHub's review is the approval for this repo (%s): open the pull request and link it, no proposal is needed", errInvalidParams, plan.Gate.Reason)
+			}
+			p, err := proposer.ProposeCodeFix(ctx, agentwork.NewCodeFix{
+				FindingID: plan.FindingID, Repo: plan.Target.Repo, Path: plan.Target.Path, Reviewers: plan.Reviewers,
+				Summary: strArg(args, "summary"), PatchSummary: strArg(args, "patch_summary"), Rationale: strArg(args, "rationale"),
+				WorkItemID: strArg(args, "work_item_id"),
+			})
+			if err != nil {
+				return nil, agentWorkError(toolProposeCodeFix, err)
+			}
+			return proposalView(p), nil
+		},
+	})
+}

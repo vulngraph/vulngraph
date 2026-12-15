@@ -112,7 +112,7 @@ func proposalView(p agentwork.Proposal) map[string]any {
 		reviews[i] = map[string]any{"verdict": r.Verdict, "notes": r.Notes, "reviewer": r.Reviewer, "reviewer_kind": r.ReviewerKind, "created_at": r.CreatedAt}
 	}
 	out := map[string]any{
-		"id": p.ID, "root_id": p.RootID, "revision": p.Revision, "status": p.EffectiveStatus(time.Now()),
+		"id": p.ID, "kind": p.Kind, "root_id": p.RootID, "revision": p.Revision, "status": p.EffectiveStatus(time.Now()),
 		"connector_id": p.ConnectorID, "action": p.Action, "params": p.Params, "plan": p.Plan,
 		"destructive": p.Destructive, "rationale": p.Rationale, "finding_id": p.FindingID, "work_item_id": p.WorkItemID,
 		"proposed_by": p.ProposedBy, "created_at": p.CreatedAt, "reviews": reviews,

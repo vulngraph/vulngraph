@@ -639,6 +639,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/findings/{id}/code-fix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The pull requests linked to a finding */
+        get: operations["getFindingCodeFix"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/findings/{id}/resolve": {
         parameters: {
             query?: never;
@@ -3699,6 +3716,54 @@ export interface components {
                 fact: string;
             }[];
         };
+        CodeFixLink: {
+            id: string;
+            /** @description owner/name, the plan's repo. */
+            repo: string;
+            /** @description The planned path the pull request changes or sits under. */
+            path: string;
+            pr_number: number;
+            /** @description The pull request's own address, as GitHub reports it. */
+            pr_url: string;
+            /**
+             * @description Who approved the plan; pr_review is GitHub's required review.
+             * @enum {string}
+             */
+            gate: "pr_review" | "vulngraph_approval";
+            /** @description The approved code_fix proposal, for the vulngraph_approval gate. */
+            proposal_id?: string;
+            /** @description The credential owner that linked it. */
+            linked_by: string;
+            /** Format: date-time */
+            linked_at: string;
+            /**
+             * @description As of the last poll, which can be ten minutes old.
+             * @enum {string}
+             */
+            state: "open" | "closed" | "merged";
+            /** Format: date-time */
+            merged_at: string | null;
+            merge_commit?: string;
+            /**
+             * @description Empty until decided. fixed: the finding resolved fixed after the merge ("fixed by PR #N").
+             *     merged_unchanged: merged, and the resource was seen a day or more later with the finding still open.
+             * @enum {string}
+             */
+            outcome: "" | "fixed" | "merged_unchanged";
+            /** Format: date-time */
+            outcome_at: string | null;
+            /** @description True for merged_unchanged: a merge that changed nothing. */
+            flagged: boolean;
+            /** @description Changed files outside the planned path, among those Vulngraph read. */
+            outside_files: number;
+            /** Format: date-time */
+            last_polled_at: string | null;
+            /** @description Why the last poll could not read it; absent when it could. */
+            poll_error?: string;
+        };
+        FindingCodeFix: {
+            links: components["schemas"]["CodeFixLink"][];
+        };
         ResolveFindingRequest: {
             /** @description Why this finding is being manually resolved, e.g. a live-verify verdict. */
             reason: string;
@@ -4050,6 +4115,13 @@ export interface components {
             created_at: string;
         };
         AgentProposal: {
+            /**
+             * @description cloud_action is a fix the executor can run after approval. code_fix is a person's yes to an agent
+             *     opening a pull request with its own GitHub access: it runs nothing in Vulngraph, connector_id is
+             *     empty, and params holds repo, path, reviewers, summary and patch_summary.
+             * @enum {string}
+             */
+            kind: "cloud_action" | "code_fix";
             id: string;
             /** @description The first revision's id. */
             root_id: string;
@@ -6645,6 +6717,30 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    getFindingCodeFix: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The links, newest first; empty when none. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingCodeFix"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     resolveFinding: {

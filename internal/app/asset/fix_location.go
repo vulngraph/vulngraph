@@ -196,3 +196,9 @@ func fixCandidateEdges(all []Edge) (kept []Edge, truncated bool) {
 	}
 	return kept, false
 }
+
+// CodeownersFor reads repo's CODEOWNERS state for path: which of the
+// Codeowners* states holds, and the team and pattern when a rule matches.
+func CodeownersFor(repo Asset, path string) (state, team, pattern string) {
+	return codeownersFor(repo, path)
+}

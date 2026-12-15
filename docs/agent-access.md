@@ -87,6 +87,7 @@ An account limit is enforced where the data is read:
 | `validate_cypher`, `get_graph_schema`, `list_graph_examples` | Unchanged: they hold no estate data. |
 | `list_skills`, `get_skill` | Unchanged: skills hold no estate data. The key's `allowed_skills` still applies. |
 | Proposals and the queue | A fix can be proposed and carried out only when the connector's execution account (the AWS account of its execution role, its GCP project or Azure subscription) is one of the accounts; this is checked again before the change runs. Another agent's proposal, and a review of it, is open to the agent only when its change runs in one of the accounts. The agent is offered and can claim only work a person addressed to it (and the decisions on its own proposals), never the open pool or another agent's review request. |
+| `plan_code_fix`, `propose_code_fix`, `link_pull_request` | Not available: a plan names a repo, and repos belong to no account. The tools are not listed to the credential and a call is refused. |
 
 Every other tool is refused to an account-limited credential, including any tool added later
 until it honours the limit. Node scores such as `score`, `internet_hops`, `privesc_count` and
@@ -290,6 +291,9 @@ Every tool the endpoint registers:
 | `complete_work_item` | Analyst or admin. Finishes a claimed item with what the agent found or did. |
 | `release_work_item` | Analyst or admin. Hands a claimed item back to the queue. |
 | `execute_proposal` | Admin only. Carries out one of the agent's approved proposals, once, before the approval expires. The executor re-checks the approval and runs the change as the connector's execution identity (on AWS a 15-minute session limited to that action and resource; on GCP a 10-minute token) ([credentials for one change](#credentials-for-one-change)). |
+| `plan_code_fix` | Where and how to fix a finding in code, and who approves. Read only. The target repo and path (from `fix_location` and the visible `deploys_from` and `module_source` claims, each with its `use`), the CODEOWNERS reviewers, the ground rules, the repo's observed review requirement and `gate`: `pr_review` (GitHub enforces an approving review, so open the pull request) or `vulngraph_approval` (file `propose_code_fix` first). It abstains, with a reason, when no repo and file is established. See [Code fixes](#code-fixes-through-pull-requests). |
+| `propose_code_fix` | Admin only. Files a code-fix plan for a person to approve when the gate is `vulngraph_approval`. The repo and path are the plan's, never the agent's. Approving it runs nothing in Vulngraph. |
+| `link_pull_request` | Admin only. Records the pull request the agent opened, after Vulngraph reads it with its own read-only App: it must be in the plan's repo, target the default branch and change the planned path, and under `vulngraph_approval` an approved `code_fix` proposal must exist. A mismatch is refused with the reason. |
 | `submit_package_inventory` | Submits the installed-package inventory of one VM. It needs an inventory-scoped API key, which can call only this tool. The server matches vulnerabilities itself. |
 
 Write Cypher in three steps: read the schema with `get_graph_schema`, check the query with
@@ -515,6 +519,40 @@ so CloudTrail shows which change it was. AWS grants the intersection of that pol
 so even a broadly written execution role cannot reach another resource through the session. On GCP the
 impersonated token lives 10 minutes. Azure has no per-call scoping the executor can attach; the
 execution service principal's own role assignments bound it.
+
+## Code fixes through pull requests
+
+Some fixes belong in code (a Terraform resource, a manifest). Vulngraph never writes code: its GitHub App
+stays read-only, and the agent opens the pull request with its own GitHub access (Claude Code with `gh`, or
+a bot account). Vulngraph tells the agent where and how to fix, decides who approves from what it observed,
+and tracks the pull request to done. The design is in [ADR 107](adr/107-code-fix-pull-requests.md).
+
+1. **Plan.** `plan_code_fix` takes a `finding_id` (or an `asset_id`) and returns the target repo and path,
+   the reviewers, the ground rules and the gate. The target is the graph's strongest repo with a path, or
+   an attested declared claim (`use` answer); when they disagree, when two repos tie, or when a declaration
+   is only a lead, it abstains and says why. It is not available to a credential limited to some accounts.
+2. **The gate is decided from what the collector observed** of the repo's default branch: classic branch
+   protection and the active rulesets. `pr_review`: at least one approving review by people is required and,
+   where CODEOWNERS covers the planned path, a code owner's review too. GitHub's review is the approval, so
+   the agent opens the pull request at once. `vulngraph_approval`: anything else, including a branch with no
+   protection and a rule that could not be read (it fails closed). The agent files `propose_code_fix`, a
+   person approves the plan in **Decisions → Agent proposals** ("Open a pull request in `acme-corp/infra` to
+   fix ..."), and only then is the agent told it may open the pull request. Approving a code fix runs
+   nothing: it never reaches the executor.
+3. **Link.** The agent calls `link_pull_request` with the pull request URL and the `finding_id` (or the
+   approved `proposal_id`). Vulngraph reads the pull request through its read-only App and refuses unless it
+   exists in the plan's repo, targets the default branch (the branch whose rule it read), and changes the
+   planned path or something under it. At most five pull requests are linked to one finding.
+4. **Track.** Every ten minutes a job reads the linked open pull requests (at most 100 a run, none older
+   than 30 days): open, closed, or merged with its merge commit. After the finding's resource is next seen
+   in a sync, a finding resolved `fixed` after the merge shows "fixed by PR #N". A pull request that merged
+   while the finding stays open, with the resource seen again a day after the merge, is flagged "merged,
+   resource unchanged". A merge is not proof of a fix; the resource is. The finding's page shows the link,
+   its state and the outcome. A fixed finding corroborates an attested, fresh `deploys_from` claim through
+   the claim recheck, as for any fix.
+
+The observed review rule is as old as the last GitHub sweep. Administrators and a ruleset's bypass actors
+can still merge without review: the plan says when the classic rule is not enforced for administrators.
 
 ## Choose where inference runs
 

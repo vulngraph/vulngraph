@@ -78,7 +78,7 @@ func (h *Handler) Suggestions(w http.ResponseWriter, r *http.Request) {
 			Matching: s.Matching, Total: s.Total, Exceptions: make([]exceptionResponse, len(s.Exceptions)),
 		}
 		for j, e := range s.Exceptions {
-			resp.Exceptions[j] = exceptionResponse{AssetID: e.AssetID, Repo: e.Repo, Team: e.Team}
+			resp.Exceptions[j] = exceptionResponse(e)
 		}
 		out.Suggestions[i] = resp
 	}

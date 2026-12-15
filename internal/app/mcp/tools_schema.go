@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/graphschema"
@@ -177,8 +178,8 @@ func (h *Handler) filterExamples(category, text string) []graphExample {
 	return out
 }
 
-// resources are the MCP resources the endpoint serves. Every one is static
-// per build and carries no estate data, so no result fence is needed.
+// resources are the MCP resources every endpoint serves. Each is static per
+// build and carries no estate data, so no result fence is needed.
 var resources = []map[string]any{
 	{"uri": resourceSchemaDigest, "name": "Graph schema digest", "mimeType": "text/markdown",
 		"description": "Query rules, queryable labels and properties, traversable relationships and worked examples."},
@@ -188,8 +189,23 @@ var resources = []map[string]any{
 		"description": "The example catalogue and the named investigation queries."},
 }
 
+// groundRulesEntry lists the declared ground rules, which are estate data and so
+// served only when a knowledge source is configured.
+var groundRulesEntry = map[string]any{
+	"uri": resourceGroundRules, "name": "Declared ground rules", "mimeType": "text/plain",
+	"description": "The ground rules, runbooks, trackers and escalations a person declared for the estate and for the caller's accounts, with how far to rely on each. Read it before answering who owns something or who to escalate to.",
+}
+
+// resourceList is the resources this handler serves.
+func (h *Handler) resourceList() []map[string]any {
+	if h.knowledge == nil {
+		return resources
+	}
+	return append(slices.Clone(resources), groundRulesEntry)
+}
+
 // readResource answers resources/read for one URI.
-func (h *Handler) readResource(params json.RawMessage) (any, *rpcError) {
+func (h *Handler) readResource(ctx context.Context, params json.RawMessage) (any, *rpcError) {
 	var p struct {
 		URI string `json:"uri"`
 	}
@@ -212,6 +228,15 @@ func (h *Handler) readResource(params json.RawMessage) (any, *rpcError) {
 			return nil, &rpcError{Code: codeInternal, Message: "examples export failed"}
 		}
 		mime, text = "application/json", string(b)
+	case resourceGroundRules:
+		if h.knowledge == nil {
+			return nil, &rpcError{Code: codeResourceNotFound, Message: "unknown resource: " + p.URI}
+		}
+		doc, rerr := h.groundRulesResource(ctx)
+		if rerr != nil {
+			return nil, rerr
+		}
+		mime, text = "text/plain", doc
 	default:
 		return nil, &rpcError{Code: codeResourceNotFound, Message: "unknown resource: " + p.URI}
 	}

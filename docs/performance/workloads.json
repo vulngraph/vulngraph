@@ -5412,6 +5412,7 @@
         "mcp:list_findings",
         "mcp:mark_runtime_event_expected",
         "mcp:search_assets",
+        "mcp:search_knowledge",
         "mcp:submit_package_inventory",
         "mcp:suppress_finding"
       ],
@@ -6158,6 +6159,7 @@
         "module:internal/app/note/domain.go",
         "module:internal/app/note/handler.go",
         "module:internal/app/note/knowledge.go",
+        "module:internal/app/note/knowledge_search.go",
         "module:internal/app/note/repo.go",
         "module:internal/app/note/service.go",
         "module:internal/app/note/view.go"

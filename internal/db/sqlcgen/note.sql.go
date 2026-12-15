@@ -545,6 +545,74 @@ func (q *Queries) LockNoteSubject(ctx context.Context, arg LockNoteSubjectParams
 	return err
 }
 
+const searchActiveClaims = `-- name: SearchActiveClaims :many
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash FROM notes
+WHERE relation <> 'note'
+  AND expires_at > $1::timestamptz
+  AND (cardinality($2::text[]) = 0 OR relation = ANY($2::text[]))
+  AND (cardinality($3::text[]) = 0 OR subject_kind = ANY($3::text[]))
+  AND ($4::text = '' OR subject_id = $4::text)
+  AND ($5::text = '' OR to_tsvector('simple', regexp_replace(value::text, '[^[:alnum:]]+', ' ', 'g'))
+        @@ plainto_tsquery('simple', regexp_replace($5::text, '[^[:alnum:]]+', ' ', 'g')))
+ORDER BY created_at DESC, id DESC
+LIMIT $6::int
+`
+
+type SearchActiveClaimsParams struct {
+	Now          time.Time
+	Relations    []string
+	SubjectKinds []string
+	SubjectID    string
+	SearchText   string
+	MaxRows      int32
+}
+
+// Claims by relation, subject and text. Text is matched as words (every non-alphanumeric
+// run is a separator, so "acme/infra" is found by "infra") with full text search over the value.
+func (q *Queries) SearchActiveClaims(ctx context.Context, arg SearchActiveClaimsParams) ([]Note, error) {
+	rows, err := q.db.Query(ctx, searchActiveClaims,
+		arg.Now,
+		arg.Relations,
+		arg.SubjectKinds,
+		arg.SubjectID,
+		arg.SearchText,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Note
+	for rows.Next() {
+		var i Note
+		if err := rows.Scan(
+			&i.ID,
+			&i.SubjectKind,
+			&i.SubjectID,
+			&i.Body,
+			&i.Author,
+			&i.AuthorKind,
+			&i.Status,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.ConfirmedBy,
+			&i.ConfirmedAt,
+			&i.Relation,
+			&i.Value,
+			&i.Audience,
+			&i.VerifyBy,
+			&i.ContentHash,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertAnchorCheck = `-- name: UpsertAnchorCheck :exec
 INSERT INTO note_anchor_checks (note_id, state, reason, checked_at, changed_at)
 VALUES ($1::uuid, $2::text, $3::text, $4::timestamptz, $5::timestamptz)

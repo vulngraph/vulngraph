@@ -157,6 +157,25 @@ func (r *PGRepo) ListClaimsPage(ctx context.Context, kind, subjectID string, now
 	return toNotes(rows), nil
 }
 
+// SearchClaims returns up to limit unexpired claims matching the filter, newest first.
+func (r *PGRepo) SearchClaims(ctx context.Context, f ClaimFilter, now time.Time, limit int) ([]Note, error) {
+	rows, err := r.q.SearchActiveClaims(ctx, sqlcgen.SearchActiveClaimsParams{
+		Relations: nonNil(f.Relations), SubjectKinds: nonNil(f.SubjectKinds), SubjectID: f.SubjectID,
+		SearchText: f.Text, Now: now, MaxRows: int32(limit),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("SearchClaims: %w", err)
+	}
+	return toNotes(rows), nil
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
 // ListRecheckClaims returns up to limit unexpired asset claims of a checked
 // relation, never-checked first and then least recently checked, leaving out
 // any checked at or after runStarted.

@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/riverqueue/river"
 	"github.com/stretchr/testify/require"
@@ -22,8 +25,9 @@ import (
 
 // claimRepo is an in-memory note.Repo for the scenarios.
 type claimRepo struct {
-	rows   map[string]note.Note
-	checks map[string]note.AnchorCheck
+	rows      map[string]note.Note
+	checks    map[string]note.AnchorCheck
+	searchErr error
 }
 
 func (r *claimRepo) InsertIfRoom(_ context.Context, n note.Note, now time.Time, _ note.Caps) (note.Note, error) {
@@ -57,6 +61,40 @@ func (r *claimRepo) ListClaims(_ context.Context, subjects []note.Subject, now t
 		}
 	}
 	return out, nil
+}
+
+// SearchClaims filters like the Postgres query, with every word of the text
+// contained in the value standing in for full text search; newest first.
+func (r *claimRepo) SearchClaims(_ context.Context, f note.ClaimFilter, now time.Time, limit int) ([]note.Note, error) {
+	if r.searchErr != nil {
+		return nil, r.searchErr
+	}
+	var out []note.Note
+	for _, n := range r.rows {
+		switch {
+		case !n.IsClaim() || n.Expired(now):
+		case len(f.Relations) > 0 && !slices.Contains(f.Relations, n.Relation):
+		case len(f.SubjectKinds) > 0 && !slices.Contains(f.SubjectKinds, n.SubjectKind):
+		case f.SubjectID != "" && n.SubjectID != f.SubjectID:
+		case !containsWords(string(n.Value), f.Text):
+		default:
+			out = append(out, n)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func containsWords(value, text string) bool {
+	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if !strings.Contains(strings.ToLower(value), w) {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *claimRepo) ListClaimsPage(context.Context, string, string, time.Time, *note.PageCursor, int) ([]note.Note, error) {
@@ -101,6 +139,16 @@ type graphFake struct {
 	accountErr   error
 }
 
+func (g *graphFake) AccountsByIDs(_ context.Context, ids []string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, id := range ids {
+		if id == g.a.ID && !g.gone {
+			out[id] = g.a.AccountID
+		}
+	}
+	return out, nil
+}
+
 func (g *graphFake) AccountAttribution(_ context.Context, account string) (asset.AccountAttribution, error) {
 	if g.accountErr != nil {
 		return asset.AccountAttribution{}, g.accountErr
@@ -142,8 +190,8 @@ type jobsWorker struct{ run func() }
 
 func newScenario(t *testing.T) *scenario {
 	repo := &claimRepo{rows: map[string]note.Note{}, checks: map[string]note.AnchorCheck{}}
-	svc := note.NewService(repo)
 	graph := &graphFake{a: asset.Asset{ID: "a-1", Name: "db", Type: "rds_instance", AccountID: "111", LastSeen: time.Now().Truncate(time.Hour)}, repo: "acme/infra", accountTeams: map[string]int{"payments": 90, "data": 10}}
+	svc := note.NewService(repo).WithAssetAccounts(graph)
 	w := jobs.NewNoteClaimRecheckWorker(svc, graph, graph, nil, 0)
 	return &scenario{t: t, repo: repo, svc: svc, graph: graph, worker: &jobsWorker{run: func() {
 		require.NoError(t, w.Work(context.Background(), &river.Job[jobs.NoteClaimRecheckArgs]{}))
@@ -402,5 +450,13 @@ func TestKnowledgeScenarios(t *testing.T) {
 type failingKnowledge struct{}
 
 func (failingKnowledge) KnowledgeFor(context.Context, string, string) (*note.Knowledge, error) {
+	return nil, fmt.Errorf("pg down")
+}
+
+func (failingKnowledge) GroundRules(context.Context) (*note.Knowledge, error) {
+	return nil, fmt.Errorf("pg down")
+}
+
+func (failingKnowledge) SearchKnowledge(context.Context, note.Search) (*note.Knowledge, error) {
 	return nil, fmt.Errorf("pg down")
 }

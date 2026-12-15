@@ -130,9 +130,20 @@ func (s *Service) KnowledgeFor(ctx context.Context, assetID, accountID string) (
 	return buildKnowledge(evaluated), nil
 }
 
-// buildKnowledge ranks the visible claims, drops the withheld ones (saying only
-// that some were), and caps what is left.
+// buildKnowledge ranks the visible claims of one asset's block, drops the
+// withheld ones (saying only that some were), and caps what is left. It is nil
+// when there is nothing to show.
 func buildKnowledge(claims []Evaluated) *Knowledge {
+	k := rankKnowledge(claims, MaxKnowledgeClaims, MaxKnowledgeBytes, subjectRank)
+	if len(k.Claims) == 0 && !k.Truncated && !k.WithheldKnown {
+		return nil
+	}
+	return k
+}
+
+// rankKnowledge orders claims by use, then by subject order, lists the ones not
+// withheld up to maxClaims and maxBytes, and says only that some were withheld.
+func rankKnowledge(claims []Evaluated, maxClaims, maxBytes int, subjectOrder func(kind string) int) *Knowledge {
 	k := &Knowledge{Known: true}
 	var listed []Evaluated
 	for _, c := range claims {
@@ -146,21 +157,18 @@ func buildKnowledge(claims []Evaluated) *Knowledge {
 		if ri, rj := useRank(listed[i].Use), useRank(listed[j].Use); ri != rj {
 			return ri < rj
 		}
-		return subjectRank(listed[i].SubjectKind) < subjectRank(listed[j].SubjectKind)
+		return subjectOrder(listed[i].SubjectKind) < subjectOrder(listed[j].SubjectKind)
 	})
 	size := 0
 	for _, c := range listed {
 		item := knowledgeItem(c)
 		b, err := json.Marshal(item)
-		if err != nil || len(k.Claims) == MaxKnowledgeClaims || size+len(b) > MaxKnowledgeBytes {
+		if err != nil || len(k.Claims) == maxClaims || size+len(b) > maxBytes {
 			k.Truncated = true
 			break
 		}
 		size += len(b)
 		k.Claims = append(k.Claims, item)
-	}
-	if len(listed) == 0 && !k.WithheldKnown {
-		return nil
 	}
 	return k
 }

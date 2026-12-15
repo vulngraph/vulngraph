@@ -87,10 +87,7 @@ func Visible(n Note, scope estatescope.Scope, scoped bool, assetAccount string) 
 	if !scoped {
 		return true
 	}
-	if len(scope.Accounts()) == 0 {
-		return false
-	}
-	if !slices.Contains(n.Audience, AudienceAll) && !slices.ContainsFunc(n.Audience, scope.Has) {
+	if !audienceAdmits(n, scope) {
 		return false
 	}
 	switch n.SubjectKind {
@@ -102,6 +99,14 @@ func Visible(n Note, scope estatescope.Scope, scoped bool, assetAccount string) 
 		return true
 	}
 	return false
+}
+
+// audienceAdmits reports whether a scoped caller is in the claim's audience.
+func audienceAdmits(n Note, scope estatescope.Scope) bool {
+	if len(scope.Accounts()) == 0 {
+		return false
+	}
+	return slices.Contains(n.Audience, AudienceAll) || slices.ContainsFunc(n.Audience, scope.Has)
 }
 
 // Observation is what one recheck concluded about a claim: State is one of

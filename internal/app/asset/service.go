@@ -518,6 +518,16 @@ func (s *Service) ByIDs(ctx context.Context, ids []string) ([]Asset, error) {
 	return out, nil
 }
 
+// AccountsByIDs returns the account of each id that has an asset row; an id
+// with none is left out, so a caller cannot read an absent asset as account-less.
+func (s *Service) AccountsByIDs(ctx context.Context, ids []string) (map[string]string, error) {
+	out, err := s.repo.AccountsByIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("AccountsByIDs: %w", err)
+	}
+	return out, nil
+}
+
 // ExistingIDs returns the subset of ids that currently have an asset row — the
 // dangling-finding sweep uses it to distinguish a finding whose
 // resource still exists from one whose resource is gone.

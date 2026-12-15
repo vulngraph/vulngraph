@@ -59,19 +59,60 @@ func (r *claimRepo) Confirm(_ context.Context, cur note.Note, by, ifHash string,
 	return n, nil
 }
 
-func (r *claimRepo) ListSynced(context.Context, string) ([]note.Note, error) { return nil, nil }
-func (r *claimRepo) ListSyncedRepos(context.Context) ([]string, error)       { return nil, nil }
+func (r *claimRepo) ListSynced(_ context.Context, repo string) ([]note.Note, error) {
+	var out []note.Note
+	for _, n := range r.rows {
+		if n.Origin != "" && n.OriginRef == repo {
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}
+
+func (r *claimRepo) ListSyncedRepos(context.Context) ([]string, error) {
+	var out []string
+	for _, n := range r.rows {
+		if n.Origin != "" && !slices.Contains(out, n.OriginRef) {
+			out = append(out, n.OriginRef)
+		}
+	}
+	return out, nil
+}
+
 func (r *claimRepo) InsertSynced(_ context.Context, n note.Note) (note.Note, error) {
 	n.ID = fmt.Sprintf("00000000-0000-0000-0000-%012d", len(r.rows)+1)
+	n.CreatedAt = time.Now()
 	r.rows[n.ID] = n
 	return n, nil
 }
-func (r *claimRepo) RenewSynced(context.Context, string, string, time.Time, bool, []string, string) error {
+
+func (r *claimRepo) RenewSynced(_ context.Context, id, anchor string, expiresAt time.Time, follow bool, audience []string, hash string) error {
+	n := r.rows[id]
+	n.Anchor, n.ExpiresAt, n.VerifyBy, n.SourceUnreadAt = anchor, expiresAt, expiresAt, time.Time{}
+	if follow {
+		n.Audience, n.ContentHash = audience, hash
+	}
+	r.rows[id] = n
 	return nil
 }
-func (r *claimRepo) DeleteSynced(context.Context, []string) (int64, error) { return 0, nil }
-func (r *claimRepo) MarkSyncedUnread(context.Context, string, time.Time) (int64, error) {
-	return 0, nil
+
+func (r *claimRepo) DeleteSynced(_ context.Context, ids []string) (int64, error) {
+	for _, id := range ids {
+		delete(r.rows, id)
+	}
+	return int64(len(ids)), nil
+}
+
+func (r *claimRepo) MarkSyncedUnread(_ context.Context, repo string, now time.Time) (int64, error) {
+	var count int64
+	for id, n := range r.rows {
+		if n.Origin != "" && n.OriginRef == repo {
+			n.SourceUnreadAt = now
+			r.rows[id] = n
+			count++
+		}
+	}
+	return count, nil
 }
 
 func (r *claimRepo) Delete(_ context.Context, id string) error {
@@ -170,7 +211,7 @@ func (r *claimRepo) ListClaimsPage(context.Context, string, string, time.Time, *
 func (r *claimRepo) ListRecheckClaims(_ context.Context, runStarted, now time.Time, _ int) ([]note.Note, error) {
 	var out []note.Note
 	for _, n := range r.rows {
-		if c, ok := r.checks[n.ID]; note.NeedsCheck(n) && !n.Expired(now) && (!ok || c.CheckedAt.Before(runStarted)) {
+		if c, ok := r.checks[n.ID]; note.NeedsCheck(n) && (n.SubjectKind == note.SubjectAsset || n.SubjectKind == note.SubjectAccount) && !n.Expired(now) && (!ok || c.CheckedAt.Before(runStarted)) {
 			out = append(out, n)
 		}
 	}

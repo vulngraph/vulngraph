@@ -547,7 +547,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	}
 	runtimeExpectSvc := runtimeevent.NewExpectService(runtimeExpectRepo, assetSvc, runtimeEventRepo, adminAudit)
 	diskScanSvc := serveDiskScan(pool)
-	codeFixSvc := codeFixService(pool, assetSvc, findingSvc, noteSvc, agentWorkSvc, connectorSvc, ownerTagKeys(getenv))
+	codeFixSvc := codeFixService(pool, assetSvc, findingSvc, noteSvc, agentWorkSvc, authRepo, connectorSvc, parseDuration(getenv("SYNC_INTERVAL")), ownerTagKeys(getenv))
 	mcpHandler := mcp.NewHandler(assetSvc, findingSvc, findingCtxSvc, complianceSvc, exploreSvc, cypherRunner, graphStats, suppressSvc, liveAWS, connectorSvc, executorSvc).
 		WithOwnerTagKeys(ownerTagKeys(getenv)).WithLiveRole(liveRole).WithAudit(liveAudit).WithAlertContext(alertCtxSvc).
 		WithResourceResolver(alertCtxSvc, assetCtxSvc).WithFindingAnnotator(assetCtxSvc).WithNotes(noteSvc).WithKnowledge(noteSvc).WithProposals(noteSvc).WithGaps(knowledgeGaps).WithRuntimeExpected(runtimeExpectSvc).

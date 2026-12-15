@@ -25,6 +25,10 @@ const (
 	MetaReviewSource        = "review_source"
 	MetaReviewAdminEnforced = "review_admin_enforced"
 	MetaReviewDismissStale  = "review_dismisses_stale"
+	MetaReviewLastPush      = "review_requires_last_push"
+	// MetaReviewBypass is the number of actors that may merge without the
+	// review ("0" for none); absent or unparseable means it was not read.
+	MetaReviewBypass = "review_bypass_actors"
 )
 
 // Where a review requirement came from.
@@ -44,10 +48,18 @@ type ReviewRequirement struct {
 	// CodeOwner: a code owner's review is required, by any rule.
 	CodeOwner bool
 	Source    string
-	// AdminEnforced: the classic rule applies to administrators too. Unknown
-	// when no classic rule exists: ruleset bypass actors are not read.
-	AdminEnforced  ReviewState
+	// AdminEnforced: no rule that counts lets administrators merge without the
+	// review. Unknown when no rule that counts was read.
+	AdminEnforced ReviewState
+	// DismissesStale: a push dismisses an approval it did not cover.
 	DismissesStale bool
+	// RequireLastPush: the last push must be approved by someone other than its pusher.
+	RequireLastPush bool
+	// BypassCount is how many actors may merge without the review: the classic
+	// rule's pull-request bypass allowances. It means something only when
+	// BypassKnown; a count that was not read is not zero.
+	BypassCount int
+	BypassKnown bool
 }
 
 // UnknownReview is the requirement of a repo whose rule could not be read.
@@ -68,7 +80,16 @@ func (r ReviewRequirement) Metadata() map[string]string {
 		MetaReviewSource:        r.Source,
 		MetaReviewAdminEnforced: string(r.AdminEnforced),
 		MetaReviewDismissStale:  strconv.FormatBool(r.DismissesStale),
+		MetaReviewLastPush:      strconv.FormatBool(r.RequireLastPush),
+		MetaReviewBypass:        bypassMeta(r),
 	}
+}
+
+func bypassMeta(r ReviewRequirement) string {
+	if !r.BypassKnown {
+		return string(ReviewUnknown)
+	}
+	return strconv.Itoa(r.BypassCount)
 }
 
 // ReviewFromMetadata reads the requirement a repo asset carries. Anything
@@ -92,8 +113,13 @@ func ReviewFromMetadata(m map[string]string) ReviewRequirement {
 		admin = ReviewUnknown
 	}
 	stale, _ := strconv.ParseBool(m[MetaReviewDismissStale])
-	return ReviewRequirement{
+	lastPush, _ := strconv.ParseBool(m[MetaReviewLastPush])
+	req := ReviewRequirement{
 		State: state, Count: count, CodeOwner: codeowner, Source: m[MetaReviewSource],
-		AdminEnforced: admin, DismissesStale: stale,
+		AdminEnforced: admin, DismissesStale: stale, RequireLastPush: lastPush,
 	}
+	if n, err := strconv.Atoi(m[MetaReviewBypass]); err == nil && n >= 0 {
+		req.BypassCount, req.BypassKnown = n, true
+	}
+	return req
 }

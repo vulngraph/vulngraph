@@ -8,10 +8,17 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/vulngraph/vulngraph/internal/db/sqlcgen"
+)
+
+// proposalUniqueIndex makes one approved proposal cover one pull request.
+const (
+	proposalUniqueIndex = "code_fix_links_proposal_uq"
+	uniqueViolation     = "23505"
 )
 
 // PGRepo implements Store on Postgres.
@@ -35,8 +42,13 @@ func (r *PGRepo) InsertLink(ctx context.Context, l Link, now time.Time) (Link, e
 	row, err := r.q.InsertCodeFixLink(ctx, sqlcgen.InsertCodeFixLinkParams{
 		FindingID: l.FindingID, AssetID: l.AssetID, Repo: l.Repo, Path: l.Path, PrNumber: int32(l.Number), PrUrl: l.URL,
 		Gate: l.Gate, ProposalID: optUUID(l.ProposalID), Agent: l.Agent, LinkedBy: l.LinkedBy, OutsideFiles: int32(l.OutsideFiles),
+		OutsideIncomplete: l.OutsideIncomplete, BaseRef: l.BaseRef, PrCreatedAt: timestamptz(l.PRCreatedAt), PrAuthor: l.PRAuthor,
 		PrState: l.State, MergeCommit: l.MergeCommit, MergedAt: timestamptz(l.MergedAt), Now: now,
 	})
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation && pgErr.ConstraintName == proposalUniqueIndex {
+		return Link{}, fmt.Errorf("InsertLink: %w", ErrProposalUsed)
+	}
 	if err != nil {
 		return Link{}, fmt.Errorf("InsertLink: %w", err)
 	}
@@ -79,6 +91,14 @@ func (r *PGRepo) RecordPoll(ctx context.Context, id, state, mergeCommit string, 
 	return nil
 }
 
+// StopTracking marks the links that are past since without a final result.
+func (r *PGRepo) StopTracking(ctx context.Context, since time.Time, now time.Time) error {
+	if _, err := r.q.StopTrackingCodeFixLinks(ctx, sqlcgen.StopTrackingCodeFixLinksParams{PollError: PollErrTrackingStopped, Since: since, Now: now}); err != nil {
+		return fmt.Errorf("StopTracking: %w", err)
+	}
+	return nil
+}
+
 func (r *PGRepo) RecordPollMark(ctx context.Context, id, pollError string, now time.Time) error {
 	if err := r.q.RecordCodeFixPollMark(ctx, sqlcgen.RecordCodeFixPollMarkParams{ID: id, PollError: pollError, Now: now}); err != nil {
 		return fmt.Errorf("RecordPollMark: %w", err)
@@ -111,7 +131,8 @@ func toLink(row sqlcgen.CodeFixLink) Link {
 	return Link{
 		ID: row.ID, FindingID: row.FindingID, AssetID: row.AssetID, Repo: row.Repo, Path: row.Path, Number: int(row.PrNumber),
 		URL: row.PrUrl, Gate: row.Gate, ProposalID: uuidString(row.ProposalID), Agent: row.Agent, LinkedBy: row.LinkedBy,
-		OutsideFiles: int(row.OutsideFiles), State: row.PrState, MergeCommit: row.MergeCommit, MergedAt: row.MergedAt.Time,
+		OutsideFiles: int(row.OutsideFiles), OutsideIncomplete: row.OutsideIncomplete, BaseRef: row.BaseRef,
+		PRCreatedAt: row.PrCreatedAt.Time, PRAuthor: row.PrAuthor, State: row.PrState, MergeCommit: row.MergeCommit, MergedAt: row.MergedAt.Time,
 		Outcome: row.Outcome, OutcomeAt: row.OutcomeAt.Time, LastPolled: row.LastPolledAt.Time, PollError: row.PollError,
 		CreatedAt: row.CreatedAt,
 	}

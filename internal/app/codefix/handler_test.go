@@ -55,3 +55,37 @@ func TestFindingLinks_AccountLimitedGets403(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, rec.Code)
 	assert.NotContains(t, rec.Body.String(), "acme-corp")
 }
+
+func TestFindingLinks_ShowNoEmailAndNoRawPollError(t *testing.T) {
+	w, id := linked(t)
+	l := w.store.at(id)
+	l.LinkedBy = "o.wner@example.com"
+	l.PollError = `pull request acme-corp/infra#7: get: GET https://ghe.internal.example/api/v3/repos/acme-corp/infra/pulls/7: 403 token abc`
+	l.OutsideFiles, l.OutsideIncomplete = 2, true
+	rec := get(t, w.svc, context.Background())
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.NotContains(t, rec.Body.String(), "example.com", "neither the address nor GitHub's wording leaves the server")
+	assert.NotContains(t, rec.Body.String(), "token abc")
+	var out struct {
+		Links []map[string]any `json:"links"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	assert.Equal(t, "o.wner", out.Links[0]["linked_by"])
+	assert.Equal(t, pollErrorShown, out.Links[0]["poll_error"])
+	assert.Equal(t, true, out.Links[0]["outside_files_incomplete"])
+
+	l.PollError = PollErrTrackingStopped
+	var stopped struct {
+		Links []map[string]any `json:"links"`
+	}
+	require.NoError(t, json.Unmarshal(get(t, w.svc, context.Background()).Body.Bytes(), &stopped))
+	assert.Equal(t, PollErrTrackingStopped, stopped.Links[0]["poll_error"], "the one stored message that is generic is shown as it is")
+
+	l.PollError, l.LinkedBy = "", "@example.com"
+	var none struct {
+		Links []map[string]any `json:"links"`
+	}
+	require.NoError(t, json.Unmarshal(get(t, w.svc, context.Background()).Body.Bytes(), &none))
+	assert.Equal(t, "an admin", none.Links[0]["linked_by"])
+	assert.NotContains(t, none.Links[0], "poll_error")
+}

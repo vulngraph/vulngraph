@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -16,12 +17,33 @@ import (
 // prServer serves the three calls a pull request read makes, and counts every
 // request that is not a read: the read-only App must never send one.
 func prServer(t *testing.T, files int, notFound bool) (*httptest.Server, *atomic.Int32) {
+	srv, writes, _ := prServerCounting(t, files, notFound)
+	return srv, writes
+}
+
+// prCalls counts what a reader asked of the server and records the scope of
+// every token it minted.
+type prCalls struct {
+	mints, fileReads atomic.Int32
+	scopes           chan tokenScope
+	expiresIn        time.Duration
+}
+
+func prServerCounting(t *testing.T, files int, notFound bool) (*httptest.Server, *atomic.Int32, *prCalls) {
 	t.Helper()
 	var writes atomic.Int32
+	calls := &prCalls{scopes: make(chan tokenScope, 16), expiresIn: time.Hour}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/app/installations/67890/access_tokens", func(w http.ResponseWriter, r *http.Request) {
+		calls.mints.Add(1)
+		var scope tokenScope
+		_ = json.NewDecoder(r.Body).Decode(&scope)
+		calls.scopes <- scope
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(map[string]any{"token": "inst", "permissions": map[string]string{"pull_requests": "read"}})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"token": "inst", "permissions": map[string]string{"pull_requests": "read"},
+			"expires_at": time.Now().Add(calls.expiresIn).UTC().Format(time.RFC3339),
+		})
 	})
 	mux.HandleFunc("/repos/acme-corp/infra/pulls/7", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -33,11 +55,13 @@ func prServer(t *testing.T, files int, notFound bool) (*httptest.Server, *atomic
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"number": 7, "html_url": "https://github.com/acme-corp/infra/pull/7", "state": "closed", "merged": true,
-			"merge_commit_sha": "abc123", "merged_at": "2026-12-14T10:00:00Z",
+			"merge_commit_sha": "abc123", "merged_at": "2026-12-14T10:00:00Z", "created_at": "2026-12-10T08:30:00Z",
+			"user": map[string]any{"login": "fix-bot"},
 			"base": map[string]any{"ref": "main", "repo": map[string]any{"full_name": "acme-corp/infra"}},
 		})
 	})
 	mux.HandleFunc("/repos/acme-corp/infra/pulls/7/files", func(w http.ResponseWriter, r *http.Request) {
+		calls.fileReads.Add(1)
 		if r.Method != http.MethodGet {
 			writes.Add(1)
 		}
@@ -58,7 +82,7 @@ func prServer(t *testing.T, files int, notFound bool) (*httptest.Server, *atomic
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return srv, &writes
+	return srv, &writes, calls
 }
 
 func mustAtoi(s string) int {
@@ -76,8 +100,8 @@ func readerFor(t *testing.T, srv *httptest.Server) *PullRequestReader {
 	return r
 }
 
-func TestPullRequestReader_ReadsStateAndFiles(t *testing.T) {
-	srv, writes := prServer(t, 5, false)
+func TestPullRequestReader_ReadsStateWithoutFiles(t *testing.T) {
+	srv, writes, calls := prServerCounting(t, 5, false)
 	pr, err := readerFor(t, srv).PullRequest(context.Background(), "acme-corp/infra", 7)
 	require.NoError(t, err)
 	require.Equal(t, "acme-corp/infra", pr.Repo)
@@ -85,20 +109,58 @@ func TestPullRequestReader_ReadsStateAndFiles(t *testing.T) {
 	require.True(t, pr.Merged)
 	require.Equal(t, "abc123", pr.MergeCommit)
 	require.False(t, pr.MergedAt.IsZero())
+	require.Equal(t, "fix-bot", pr.Author)
+	require.Equal(t, time.Date(2026, 12, 10, 8, 30, 0, 0, time.UTC), pr.CreatedAt)
 	require.Equal(t, "main", pr.BaseRef)
 	require.Equal(t, "https://github.com/acme-corp/infra/pull/7", pr.HTMLURL)
-	require.True(t, pr.FilesComplete)
-	require.Contains(t, pr.Files, "dir/f000.tf")
-	require.Contains(t, pr.Files, "old/name.tf", "a rename lists the old name too")
+	require.Zero(t, calls.fileReads.Load(), "a state read does not list files: a poll that sees no merge needs none")
 	require.Zero(t, writes.Load(), "the read-only App only reads")
+}
+
+func TestPullRequestReader_ReadsFiles(t *testing.T) {
+	srv, writes := prServer(t, 5, false)
+	files, err := readerFor(t, srv).ChangedFiles(context.Background(), "acme-corp/infra", 7)
+	require.NoError(t, err)
+	require.True(t, files.Complete)
+	require.Contains(t, files.Names, "dir/f000.tf")
+	require.Contains(t, files.Names, "old/name.tf", "a rename lists the old name too")
+	require.Zero(t, writes.Load())
 }
 
 func TestPullRequestReader_BoundsTheFileList(t *testing.T) {
 	srv, _ := prServer(t, prFilesPerPage*prFilePages+50, false)
-	pr, err := readerFor(t, srv).PullRequest(context.Background(), "acme-corp/infra", 7)
+	files, err := readerFor(t, srv).ChangedFiles(context.Background(), "acme-corp/infra", 7)
 	require.NoError(t, err)
-	require.False(t, pr.FilesComplete, "files beyond the bound were left unread, and the result says so")
-	require.Len(t, pr.Files, prFilesPerPage*prFilePages+1)
+	require.False(t, files.Complete, "files beyond the bound were left unread, and the result says so")
+	require.Len(t, files.Names, prFilesPerPage*prFilePages+1)
+}
+
+func TestPullRequestReader_TokenIsScopedToOneRepoAndPullRequestsRead(t *testing.T) {
+	srv, _, calls := prServerCounting(t, 1, false)
+	_, err := readerFor(t, srv).PullRequest(context.Background(), "acme-corp/infra", 7)
+	require.NoError(t, err)
+	scope := <-calls.scopes
+	require.Equal(t, []string{"infra"}, scope.Repositories, "the token reaches the one repo being read, not the installation")
+	require.Equal(t, map[string]string{"pull_requests": "read"}, scope.Permissions)
+}
+
+func TestPullRequestReader_CachesTheTokenUntilItIsNearExpiry(t *testing.T) {
+	srv, _, calls := prServerCounting(t, 1, false)
+	r := readerFor(t, srv)
+	clock := time.Now()
+	r.now = func() time.Time { return clock }
+	for i := 0; i < 3; i++ {
+		_, err := r.PullRequest(context.Background(), "acme-corp/infra", 7)
+		require.NoError(t, err)
+	}
+	_, err := r.ChangedFiles(context.Background(), "acme-corp/infra", 7)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, calls.mints.Load(), "reads of one repo share one token")
+
+	clock = clock.Add(time.Hour - time.Minute) // inside the refresh margin
+	_, err = r.PullRequest(context.Background(), "acme-corp/infra", 7)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, calls.mints.Load(), "a token about to expire is replaced")
 }
 
 func TestPullRequestReader_MissingPullRequestAndUnreadableCases(t *testing.T) {

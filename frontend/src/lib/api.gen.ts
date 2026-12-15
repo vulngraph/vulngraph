@@ -3732,12 +3732,12 @@ export interface components {
             gate: "pr_review" | "vulngraph_approval";
             /** @description The approved code_fix proposal, for the vulngraph_approval gate. */
             proposal_id?: string;
-            /** @description The credential owner that linked it. */
+            /** @description Who linked it, as a name (never an email address). */
             linked_by: string;
             /** Format: date-time */
             linked_at: string;
             /**
-             * @description As of the last poll, which can be ten minutes old.
+             * @description As of the last poll, which can be ten minutes old. A closed pull request is polled again for a while, so a reopen is seen.
              * @enum {string}
              */
             state: "open" | "closed" | "merged";
@@ -3745,7 +3745,9 @@ export interface components {
             merged_at: string | null;
             merge_commit?: string;
             /**
-             * @description Empty until decided. fixed: the finding resolved fixed after the merge ("fixed by PR #N").
+             * @description Empty until decided. fixed: the finding resolved as fixed after the merge and the resource was seen after it
+             *     ("resolved after PR #N merged": correlation, not proof the pull request did it). Only the latest merged link
+             *     of a finding is credited.
              *     merged_unchanged: merged, and the resource was seen a day or more later with the finding still open.
              * @enum {string}
              */
@@ -3756,9 +3758,14 @@ export interface components {
             flagged: boolean;
             /** @description Changed files outside the planned path, among those Vulngraph read. */
             outside_files: number;
+            /** @description True when more files changed than Vulngraph read, so outside_files is a lower bound. */
+            outside_files_incomplete: boolean;
             /** Format: date-time */
             last_polled_at: string | null;
-            /** @description Why the last poll could not read it; absent when it could. */
+            /**
+             * @description A generic reason the last poll could not refresh it, or that tracking stopped after the tracking window;
+             *     absent when there is none. The detail is not shown.
+             */
             poll_error?: string;
         };
         FindingCodeFix: {

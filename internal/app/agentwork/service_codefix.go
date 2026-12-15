@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"path"
 	"regexp"
 	"strings"
 
@@ -70,9 +71,15 @@ func (s *Service) prepareCodeFix(ctx context.Context, c caller, in NewCodeFix) (
 	if !repoNameRE.MatchString(repo) {
 		return Proposal{}, fmt.Errorf("%w: repo must be owner/name", ErrInvalid)
 	}
-	path, err := cleanText("path", in.Path, false, MaxCodeFixPathRunes)
+	rawPath, err := cleanText("path", in.Path, false, MaxCodeFixPathRunes)
 	if err != nil {
 		return Proposal{}, err
+	}
+	// A path that names the whole repo ("", "/", "./") would let an approval of
+	// one file cover any change.
+	filePath := NormalizeCodeFixPath(rawPath)
+	if filePath == "" {
+		return Proposal{}, fmt.Errorf("%w: path must name a file or directory in the repo, not the repo itself", ErrInvalid)
 	}
 	reviewers, err := cleanText("reviewers", in.Reviewers, false, MaxCodeFixPathRunes)
 	if err != nil {
@@ -86,7 +93,7 @@ func (s *Service) prepareCodeFix(ctx context.Context, c caller, in NewCodeFix) (
 	if err != nil {
 		return Proposal{}, err
 	}
-	for field, v := range map[string]string{"path": path, "reviewers": reviewers, "summary": summary} {
+	for field, v := range map[string]string{"path": filePath, "reviewers": reviewers, "summary": summary} {
 		if strings.IndexFunc(v, isHidden) >= 0 || strings.ContainsAny(v, "\n\r") {
 			return Proposal{}, fmt.Errorf("%w: %s must be one line without control or invisible formatting characters", ErrInvalid, field)
 		}
@@ -94,18 +101,18 @@ func (s *Service) prepareCodeFix(ctx context.Context, c caller, in NewCodeFix) (
 	if p.Rationale, err = cleanText("rationale", in.Rationale, true, MaxRationaleRunes); err != nil {
 		return Proposal{}, err
 	}
-	p.Params = map[string]string{ParamRepo: repo, ParamPath: path, ParamReviewers: reviewers, ParamSummary: summary, ParamPatchSummary: patch}
-	p.Plan = fmt.Sprintf("Open a pull request in %s to change %s: %s", repo, pathOrRepo(path), summary)
-	sum := sha256.Sum256([]byte(strings.Join([]string{ProposalCodeFix, p.FindingID, repo, path, summary, patch}, "\x00")))
+	p.Params = map[string]string{ParamRepo: repo, ParamPath: filePath, ParamReviewers: reviewers, ParamSummary: summary, ParamPatchSummary: patch}
+	p.Plan = fmt.Sprintf("Open a pull request in %s to change %s: %s", repo, filePath, summary)
+	sum := sha256.Sum256([]byte(strings.Join([]string{ProposalCodeFix, p.FindingID, repo, filePath, summary, patch}, "\x00")))
 	p.PlanHash = hex.EncodeToString(sum[:])
 	return p, nil
 }
 
-func pathOrRepo(path string) string {
-	if path == "" {
-		return "the repo"
-	}
-	return path
+// NormalizeCodeFixPath is a repo path as the code-fix flow compares it: rooted
+// at the repo, cleaned of "." and ".." segments, without leading or trailing
+// slashes. The repo itself is "".
+func NormalizeCodeFixPath(p string) string {
+	return strings.Trim(path.Clean("/"+strings.TrimSpace(p)), "/")
 }
 
 // reviseCodeFix supersedes a code_fix proposal. The repo, path and reviewers

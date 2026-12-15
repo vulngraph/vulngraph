@@ -523,7 +523,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		ContextClaims:      noteSvc,
 		ClaimTagKeys:       ownerTagKeys(getenv),
 		ClaimRecheckMax:    claimRecheckMax(getenv),
-		CodeFix:            codeFixService(pool, assetSvc, findingSvc, noteSvc, nil, connectorSvc, ownerTagKeys(getenv)),
+		CodeFix:            codeFixService(pool, assetSvc, findingSvc, noteSvc, nil, nil, connectorSvc, parseDuration(getenv("SYNC_INTERVAL")), ownerTagKeys(getenv)),
 		Respond:            respondSvc,
 		// The outbound intel feeds: each is nil when switched off (worker_feeds.go).
 		KEVFetcher:   kevFetcher(feeds),

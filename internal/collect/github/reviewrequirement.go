@@ -88,16 +88,42 @@ type reviewClassic struct {
 	RequiredApprovingReviewCount int  `json:"requiredApprovingReviewCount"`
 	RequiresCodeOwnerReviews     bool `json:"requiresCodeOwnerReviews"`
 	DismissesStaleReviews        bool `json:"dismissesStaleReviews"`
+	RequireLastPushApproval      bool `json:"requireLastPushApproval"`
 	IsAdminEnforced              bool `json:"isAdminEnforced"`
+	// BypassPullRequestAllowances is nil when the connection was not returned.
+	BypassPullRequestAllowances *totalCount `json:"bypassPullRequestAllowances"`
+}
+
+type totalCount struct {
+	TotalCount int `json:"totalCount"`
+}
+
+type reviewParameters struct {
+	RequiredApprovingReviewCount int  `json:"requiredApprovingReviewCount"`
+	RequireCodeOwnerReview       bool `json:"requireCodeOwnerReview"`
+	DismissStaleReviewsOnPush    bool `json:"dismissStaleReviewsOnPush"`
+	RequireLastPushApproval      bool `json:"requireLastPushApproval"`
+}
+
+// reviewRuleset is the ruleset a rule belongs to: only an active one, with no
+// bypass actor, binds everyone.
+type reviewRuleset struct {
+	Enforcement  string      `json:"enforcement"`
+	BypassActors *totalCount `json:"bypassActors"`
 }
 
 type reviewRule struct {
-	Type       string `json:"type"`
-	Parameters *struct {
-		RequiredApprovingReviewCount int  `json:"requiredApprovingReviewCount"`
-		RequireCodeOwnerReview       bool `json:"requireCodeOwnerReview"`
-		DismissStaleReviewsOnPush    bool `json:"dismissStaleReviewsOnPush"`
-	} `json:"parameters"`
+	Type              string            `json:"type"`
+	Parameters        *reviewParameters `json:"parameters"`
+	RepositoryRuleset *reviewRuleset    `json:"repositoryRuleset"`
+}
+
+// binding reports whether the rule's ruleset is active and nobody may bypass
+// it. A ruleset that was not returned, or whose bypass list was not, binds
+// no one as far as is known.
+func (r reviewRule) binding() bool {
+	rs := r.RepositoryRuleset
+	return rs != nil && rs.Enforcement == "ACTIVE" && rs.BypassActors != nil && rs.BypassActors.TotalCount == 0
 }
 
 func (c *Collector) reviewBatch(ctx context.Context, baseURL, token string, batch []repo) (map[string]asset.ReviewRequirement, error) {
@@ -106,8 +132,9 @@ func (c *Collector) reviewBatch(ctx context.Context, baseURL, token string, batc
 	for i, r := range batch {
 		owner, name, _ := strings.Cut(r.FullName, "/")
 		fmt.Fprintf(&q, " r%d: repository(owner:%q, name:%q){ defaultBranchRef{ "+
-			"branchProtectionRule{ requiresApprovingReviews requiredApprovingReviewCount requiresCodeOwnerReviews dismissesStaleReviews isAdminEnforced } "+
-			"rules(first:%d){ pageInfo{ hasNextPage } nodes{ type parameters{ ... on PullRequestParameters{ requiredApprovingReviewCount requireCodeOwnerReview dismissStaleReviewsOnPush } } } } } }",
+			"branchProtectionRule{ requiresApprovingReviews requiredApprovingReviewCount requiresCodeOwnerReviews dismissesStaleReviews requireLastPushApproval isAdminEnforced bypassPullRequestAllowances(first:1){ totalCount } } "+
+			"rules(first:%d){ pageInfo{ hasNextPage } nodes{ type repositoryRuleset{ enforcement bypassActors(first:1){ totalCount } } "+
+			"parameters{ ... on PullRequestParameters{ requiredApprovingReviewCount requireCodeOwnerReview dismissStaleReviewsOnPush requireLastPushApproval } } } } } }",
 			i, owner, name, reviewRulesPerRepo)
 	}
 	q.WriteString(" }")
@@ -157,9 +184,12 @@ func (c *Collector) reviewBatch(ctx context.Context, baseURL, token string, batc
 }
 
 // combineReview merges the classic rule and the branch's pull-request rules
-// into one requirement. The strictest of each setting wins, as on GitHub. A
-// rule list that was cut short or never read, and showed no pull-request rule,
-// leaves the answer unknown: the rule that matters may be on the next page.
+// into one requirement. The strictest of each setting wins, as on GitHub. Only
+// a rule that binds everyone counts: a classic rule, or a pull-request rule of
+// an active ruleset with no bypass actor. A ruleset that is evaluate-only,
+// disabled, or that someone may bypass is not a review rule here. A rule list
+// that was cut short or never read, and showed no counting rule, leaves the
+// answer unknown: the rule that matters may be on the next page.
 func combineReview(classic *reviewClassic, rules []reviewRule, truncated bool) asset.ReviewRequirement {
 	req := asset.ReviewRequirement{State: asset.ReviewNotRequired, Source: asset.ReviewSourceNone, AdminEnforced: asset.ReviewUnknown}
 	classicRequires := false
@@ -168,26 +198,31 @@ func combineReview(classic *reviewClassic, rules []reviewRule, truncated bool) a
 		if classic.IsAdminEnforced {
 			req.AdminEnforced = asset.ReviewRequired
 		}
-		req.DismissesStale = classic.DismissesStaleReviews
 		if classic.RequiresApprovingReviews && classic.RequiredApprovingReviewCount >= 1 {
 			classicRequires = true
 			req.Count = classic.RequiredApprovingReviewCount
 			req.CodeOwner = classic.RequiresCodeOwnerReviews
+			req.DismissesStale = classic.DismissesStaleReviews
+			req.RequireLastPush = classic.RequireLastPushApproval
+			if classic.BypassPullRequestAllowances != nil {
+				req.BypassCount, req.BypassKnown = classic.BypassPullRequestAllowances.TotalCount, true
+			}
 		}
 	}
 	rulesetRequires := false
 	for _, r := range rules {
-		if r.Type != "PULL_REQUEST" || r.Parameters == nil {
+		if r.Type != "PULL_REQUEST" || r.Parameters == nil || !r.binding() {
 			continue
 		}
 		p := r.Parameters
-		req.DismissesStale = req.DismissesStale || p.DismissStaleReviewsOnPush
 		// A pull-request rule that asks for no approval requires no review, whatever
 		// else it sets.
 		if p.RequiredApprovingReviewCount >= 1 {
 			rulesetRequires = true
 			req.Count = max(req.Count, p.RequiredApprovingReviewCount)
 			req.CodeOwner = req.CodeOwner || p.RequireCodeOwnerReview
+			req.DismissesStale = req.DismissesStale || p.DismissStaleReviewsOnPush
+			req.RequireLastPush = req.RequireLastPush || p.RequireLastPushApproval
 		}
 	}
 	switch {
@@ -196,7 +231,9 @@ func combineReview(classic *reviewClassic, rules []reviewRule, truncated bool) a
 	case classicRequires:
 		req.State, req.Source = asset.ReviewRequired, asset.ReviewSourceBranchProtection
 	case rulesetRequires:
-		req.State, req.Source = asset.ReviewRequired, asset.ReviewSourceRuleset
+		// Nobody may bypass it, administrators included.
+		req.State, req.Source, req.AdminEnforced = asset.ReviewRequired, asset.ReviewSourceRuleset, asset.ReviewRequired
+		req.BypassKnown = true // no ruleset that counts has a bypass actor
 	case truncated:
 		return asset.UnknownReview()
 	}

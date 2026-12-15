@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -31,26 +32,46 @@ type PullRequestInfo struct {
 	Merged      bool
 	MergeCommit string
 	MergedAt    time.Time
-	BaseRef     string
-	// Files are the changed paths read, a rename listing both names;
-	// FilesComplete is false when more files exist than prFilePages pages hold.
-	Files         []string
-	FilesComplete bool
+	CreatedAt   time.Time
+	// Author is the login that opened it.
+	Author  string
+	BaseRef string
 }
 
-// AppConfigFunc returns the decrypted config of the enabled GitHub connector
-// that collects repo, or an error when none does.
+// ChangedFiles are the paths a pull request changes, a rename listing both
+// names. Complete is false when more files exist than prFilePages pages hold.
+type ChangedFiles struct {
+	Names    []string
+	Complete bool
+}
+
+// AppConfigFunc returns the decrypted config of the one enabled GitHub
+// connector that collects repo, or an error when none does or when more than one
+// could be the one.
 type AppConfigFunc func(ctx context.Context, repo string) (map[string]string, error)
 
+// tokenRefreshMargin is how long before expiry a cached token is replaced.
+const tokenRefreshMargin = 5 * time.Minute
+
+type cachedToken struct {
+	token   string
+	expires time.Time
+}
+
 // PullRequestReader reads pull requests through the App of the connector that
-// collects the repo.
+// collects the repo. Its tokens are limited to Pull requests: read on the one
+// repo being read, and reused until shortly before they expire.
 type PullRequestReader struct {
 	c      *Collector
 	config AppConfigFunc
+	now    func() time.Time
+
+	mu     sync.Mutex
+	tokens map[string]cachedToken
 }
 
 func NewPullRequestReader(config AppConfigFunc) *PullRequestReader {
-	return &PullRequestReader{c: New(), config: config}
+	return &PullRequestReader{c: New(), config: config, now: time.Now, tokens: map[string]cachedToken{}}
 }
 
 type pullRequestJSON struct {
@@ -60,7 +81,11 @@ type pullRequestJSON struct {
 	Merged         bool      `json:"merged"`
 	MergeCommitSHA string    `json:"merge_commit_sha"`
 	MergedAt       time.Time `json:"merged_at"`
-	Base           struct {
+	CreatedAt      time.Time `json:"created_at"`
+	User           struct {
+		Login string `json:"login"`
+	} `json:"user"`
+	Base struct {
 		Ref  string `json:"ref"`
 		Repo struct {
 			FullName string `json:"full_name"`
@@ -73,58 +98,104 @@ type prFileJSON struct {
 	PreviousFilename string `json:"previous_filename"`
 }
 
-// PullRequest reads pull request number in repo ("owner/name") and its changed
-// files, at most prFilePages pages of them.
-func (r *PullRequestReader) PullRequest(ctx context.Context, repo string, number int) (PullRequestInfo, error) {
+// prSession is where and with what one repo's pull requests are read.
+type prSession struct {
+	baseURL, token, prPath string
+}
+
+// session resolves the connector for repo and a token limited to reading its
+// pull requests.
+func (r *PullRequestReader) session(ctx context.Context, repo string, number int) (prSession, error) {
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok || owner == "" || name == "" || number < 1 {
-		return PullRequestInfo{}, fmt.Errorf("PullRequest: %q #%d is not a pull request", repo, number)
+		return prSession{}, fmt.Errorf("session: %q #%d is not a pull request", repo, number)
 	}
 	cfg, err := r.config(ctx, repo)
 	if err != nil {
-		return PullRequestInfo{}, fmt.Errorf("PullRequest: %w", err)
+		return prSession{}, fmt.Errorf("session: %w", err)
 	}
 	baseURL := r.c.baseURL
 	if base := cfg["base_url"]; base != "" {
 		if err := checkBaseURL(base); err != nil {
-			return PullRequestInfo{}, fmt.Errorf("PullRequest: %w", err)
+			return prSession{}, fmt.Errorf("session: %w", err)
 		}
 		baseURL = base
 	}
+	token, err := r.token(ctx, cfg, baseURL, name)
+	if err != nil {
+		return prSession{}, fmt.Errorf("session: %w", err)
+	}
+	return prSession{
+		baseURL: baseURL, token: token,
+		prPath: fmt.Sprintf("%s/repos/%s/%s/pulls/%d", strings.TrimSuffix(baseURL, "/"), url.PathEscape(owner), url.PathEscape(name), number),
+	}, nil
+}
+
+func (r *PullRequestReader) token(ctx context.Context, cfg map[string]string, baseURL, repoName string) (string, error) {
+	key := strings.Join([]string{baseURL, cfg["app_id"], cfg["installation_id"], repoName}, "\x00")
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if t, ok := r.tokens[key]; ok && r.now().Before(t.expires.Add(-tokenRefreshMargin)) {
+		return t.token, nil
+	}
 	jwtToken, err := appJWT(cfg["app_id"], cfg["private_key_pem"])
 	if err != nil {
-		return PullRequestInfo{}, fmt.Errorf("PullRequest: %w", err)
+		return "", fmt.Errorf("token: %w", err)
 	}
-	credential, err := r.c.installationTokenInfo(ctx, baseURL, cfg["installation_id"], jwtToken)
+	cred, err := r.c.installationTokenScoped(ctx, baseURL, cfg["installation_id"], jwtToken,
+		&tokenScope{Repositories: []string{repoName}, Permissions: map[string]string{"pull_requests": "read"}})
+	if err != nil {
+		return "", fmt.Errorf("token: %w", err)
+	}
+	if cred.ExpiresAt.IsZero() {
+		return cred.Token, nil // no expiry reported: used for this read only, never cached
+	}
+	r.tokens[key] = cachedToken{token: cred.Token, expires: cred.ExpiresAt}
+	return cred.Token, nil
+}
+
+// PullRequest reads the state of pull request number in repo ("owner/name"),
+// without its files.
+func (r *PullRequestReader) PullRequest(ctx context.Context, repo string, number int) (PullRequestInfo, error) {
+	s, err := r.session(ctx, repo, number)
 	if err != nil {
 		return PullRequestInfo{}, fmt.Errorf("PullRequest: %w", err)
 	}
-	prPath := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", strings.TrimSuffix(baseURL, "/"), url.PathEscape(owner), url.PathEscape(name), number)
 	var pr pullRequestJSON
-	if err := r.get(ctx, prPath, credential.Token, &pr); err != nil {
+	if err := r.get(ctx, s.prPath, s.token, &pr); err != nil {
 		return PullRequestInfo{}, fmt.Errorf("PullRequest: %w", err)
 	}
-	info := PullRequestInfo{
+	return PullRequestInfo{
 		Repo: pr.Base.Repo.FullName, Number: pr.Number, HTMLURL: pr.HTMLURL, State: pr.State, Merged: pr.Merged,
-		MergeCommit: pr.MergeCommitSHA, MergedAt: pr.MergedAt, BaseRef: pr.Base.Ref,
+		MergeCommit: pr.MergeCommitSHA, MergedAt: pr.MergedAt, CreatedAt: pr.CreatedAt, Author: pr.User.Login, BaseRef: pr.Base.Ref,
+	}, nil
+}
+
+// ChangedFiles reads the files pull request number changes, at most
+// prFilePages pages of them.
+func (r *PullRequestReader) ChangedFiles(ctx context.Context, repo string, number int) (ChangedFiles, error) {
+	s, err := r.session(ctx, repo, number)
+	if err != nil {
+		return ChangedFiles{}, fmt.Errorf("ChangedFiles: %w", err)
 	}
+	var out ChangedFiles
 	for page := 1; page <= prFilePages; page++ {
 		var files []prFileJSON
-		if err := r.get(ctx, prPath+"/files?per_page="+strconv.Itoa(prFilesPerPage)+"&page="+strconv.Itoa(page), credential.Token, &files); err != nil {
-			return PullRequestInfo{}, fmt.Errorf("PullRequest: files: %w", err)
+		if err := r.get(ctx, s.prPath+"/files?per_page="+strconv.Itoa(prFilesPerPage)+"&page="+strconv.Itoa(page), s.token, &files); err != nil {
+			return ChangedFiles{}, fmt.Errorf("ChangedFiles: %w", err)
 		}
 		for _, f := range files {
-			info.Files = append(info.Files, f.Filename)
+			out.Names = append(out.Names, f.Filename)
 			if f.PreviousFilename != "" {
-				info.Files = append(info.Files, f.PreviousFilename)
+				out.Names = append(out.Names, f.PreviousFilename)
 			}
 		}
 		if len(files) < prFilesPerPage {
-			info.FilesComplete = true
+			out.Complete = true
 			break
 		}
 	}
-	return info, nil
+	return out, nil
 }
 
 func (r *PullRequestReader) get(ctx context.Context, rawURL, token string, out any) error {

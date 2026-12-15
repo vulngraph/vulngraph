@@ -10,6 +10,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/agentwork"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/estatescope"
@@ -23,6 +24,7 @@ type Store interface {
 	LinksForFinding(ctx context.Context, findingID string) ([]Link, error)
 	LinksToTrack(ctx context.Context, since time.Time, limit int) ([]Link, error)
 	RecordPoll(ctx context.Context, id, state, mergeCommit string, mergedAt, now time.Time) error
+	StopTracking(ctx context.Context, since, now time.Time) error
 	RecordPollMark(ctx context.Context, id, pollError string, now time.Time) error
 	RecordOutcome(ctx context.Context, id, outcome string, now time.Time) (bool, error)
 }
@@ -51,11 +53,26 @@ type Proposals interface {
 	Get(ctx context.Context, id string) (agentwork.Proposal, error)
 }
 
-// PullRequests reads a pull request through Vulngraph's own read-only App.
-// It returns ErrPullRequestNotFound for a pull request GitHub does not have and
-// ErrUnreadable for anything it could not read.
+// Approvers reads the people who approve proposals. *auth.Service implements it.
+type Approvers interface {
+	GetUserByID(ctx context.Context, id string) (auth.User, error)
+}
+
+// ChangedFiles are the paths a pull request changes; Complete is false when
+// more were left unread.
+type ChangedFiles struct {
+	Names    []string
+	Complete bool
+}
+
+// PullRequests reads a pull request through Vulngraph's own read-only App, from
+// the one connector that collects the repo. PullRequest reads its state without
+// the file list, which costs more and which only a merge needs. Both return
+// ErrPullRequestNotFound for a pull request GitHub does not have and
+// ErrUnreadable for anything they could not read.
 type PullRequests interface {
 	PullRequest(ctx context.Context, repo string, number int) (PullRequest, error)
+	ChangedFiles(ctx context.Context, repo string, number int) (ChangedFiles, error)
 }
 
 // Service plans code fixes, links the pull requests agents open for them, and
@@ -67,12 +84,35 @@ type Service struct {
 	knowledge Knowledge
 	proposals Proposals
 	prs       PullRequests
+	approvers Approvers
 	tagKeys   []string
-	now       func() time.Time
+	// maxRepoAge is how old a repo's inventory may be before nothing read from
+	// it (review rule, default branch, CODEOWNERS) is relied on.
+	maxRepoAge time.Duration
+	now        func() time.Time
 }
 
 func NewService(store Store, assets Assets, findings Findings, knowledge Knowledge, proposals Proposals, prs PullRequests, tagKeys []string) *Service {
-	return &Service{store: store, assets: assets, findings: findings, knowledge: knowledge, proposals: proposals, prs: prs, tagKeys: tagKeys, now: time.Now}
+	return &Service{
+		store: store, assets: assets, findings: findings, knowledge: knowledge, proposals: proposals, prs: prs, tagKeys: tagKeys,
+		maxRepoAge: StaleSyncFactor * DefaultSyncInterval, now: time.Now,
+	}
+}
+
+// WithApprovers sets where an approver is looked up when a pull request is
+// linked under an approved proposal. Without it, no such link is made.
+func (s *Service) WithApprovers(a Approvers) *Service {
+	s.approvers = a
+	return s
+}
+
+// WithSyncInterval sets the GitHub sync interval the staleness bound is
+// derived from; zero or less keeps DefaultSyncInterval.
+func (s *Service) WithSyncInterval(d time.Duration) *Service {
+	if d > 0 {
+		s.maxRepoAge = StaleSyncFactor * d
+	}
+	return s
 }
 
 // Subject is what a plan is asked for: a finding (preferred) or an asset.
@@ -182,6 +222,7 @@ func (s *Service) choose(ctx context.Context, plan *Plan, fl asset.FixLocation, 
 	var graph []asset.FixRepo
 	for _, r := range fl.Repos {
 		plan.Sources = append(plan.Sources, Source{Kind: SourceFixLocation, Repo: r.Repo, Path: r.Path, Confidence: r.Confidence})
+		r.Path = agentwork.NormalizeCodeFixPath(r.Path)
 		if r.Confidence == fl.Repos[0].Confidence && r.Path != "" {
 			graph = append(graph, r)
 		}
@@ -206,8 +247,8 @@ func (s *Service) choose(ctx context.Context, plan *Plan, fl asset.FixLocation, 
 				return nil
 			}
 		}
-	case len(answers) == 1 && answers[0].path != "":
-		target = Target{Repo: answers[0].repo, Path: answers[0].path, Source: SourceDeclared}
+	case len(answers) == 1 && agentwork.NormalizeCodeFixPath(answers[0].path) != "":
+		target = Target{Repo: answers[0].repo, Path: agentwork.NormalizeCodeFixPath(answers[0].path), Source: SourceDeclared}
 	case len(answers) > 1:
 		*plan = abstainPlan(*plan, "more than one declared repo is attested")
 		return nil
@@ -217,7 +258,7 @@ func (s *Service) choose(ctx context.Context, plan *Plan, fl asset.FixLocation, 
 	}
 	for i := range plan.Sources {
 		sr := plan.Sources[i]
-		plan.Sources[i].Chosen = strings.EqualFold(sr.Repo, target.Repo) && sr.Path == target.Path
+		plan.Sources[i].Chosen = strings.EqualFold(sr.Repo, target.Repo) && agentwork.NormalizeCodeFixPath(sr.Path) == target.Path
 	}
 	repoAsset, err := s.assets.GetInventory(ctx, target.Repo)
 	if errors.Is(err, asset.ErrNotFound) {
@@ -228,6 +269,15 @@ func (s *Service) choose(ctx context.Context, plan *Plan, fl asset.FixLocation, 
 		return fmt.Errorf("Plan: repo: %w", err)
 	}
 	plan.Target = target
+	if age := s.now().Sub(repoAsset.LastSeen); repoAsset.LastSeen.IsZero() || age > s.maxRepoAge {
+		// What the inventory says about the repo may no longer be so, whether a
+		// sync is failing or a connector was disabled: none of it is relied on,
+		// the default branch included, so nothing is linked until a sync.
+		plan.Review = asset.UnknownReview()
+		plan.CodeownersState = asset.CodeownersUnknown
+		plan.Gate = needsApproval(fmt.Sprintf("the repo's inventory was last synced more than %s ago, so its review rule, default branch and CODEOWNERS are not relied on", s.maxRepoAge))
+		return nil
+	}
 	plan.Review = asset.ReviewFromMetadata(repoAsset.Metadata)
 	plan.DefaultBranch = repoAsset.Metadata["default_branch"]
 	plan.CodeownersState, plan.Reviewers, plan.CodeownersPattern = asset.CodeownersFor(repoAsset, target.Path)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/pkg/errs"
@@ -39,8 +40,36 @@ type linkResponse struct {
 	OutcomeAt    *time.Time `json:"outcome_at"`
 	Flagged      bool       `json:"flagged"`
 	OutsideFiles int        `json:"outside_files"`
-	LastPolledAt *time.Time `json:"last_polled_at"`
-	PollError    string     `json:"poll_error,omitempty"`
+	// OutsideFilesIncomplete: more files changed than Vulngraph read, so
+	// OutsideFiles is a lower bound.
+	OutsideFilesIncomplete bool       `json:"outside_files_incomplete"`
+	LastPolledAt           *time.Time `json:"last_polled_at"`
+	PollError              string     `json:"poll_error,omitempty"`
+}
+
+// pollErrorShown is all a viewer learns of a failed poll: the stored reason can
+// carry GitHub's wording and the repo's, which a viewer was never given.
+const pollErrorShown = "the pull request could not be refreshed from GitHub on the last check"
+
+// shownPollError maps a stored poll error to what a viewer may read.
+func shownPollError(stored string) string {
+	switch stored {
+	case "":
+		return ""
+	case PollErrTrackingStopped:
+		return stored
+	}
+	return pollErrorShown
+}
+
+// linkedByShown is who linked it, as a name and not an address: the part of an
+// email before the @, or "an admin" when there is none.
+func linkedByShown(linkedBy string) string {
+	name, _, _ := strings.Cut(linkedBy, "@")
+	if name = strings.TrimSpace(name); name == "" || len(name) > 64 {
+		return "an admin"
+	}
+	return name
 }
 
 type findingLinksResponse struct {
@@ -57,9 +86,9 @@ func optTime(t time.Time) *time.Time {
 func toLinkResponse(l Link) linkResponse {
 	return linkResponse{
 		ID: l.ID, Repo: l.Repo, Path: l.Path, PRNumber: l.Number, PRURL: l.URL, Gate: l.Gate, ProposalID: l.ProposalID,
-		LinkedBy: l.LinkedBy, LinkedAt: l.CreatedAt, State: l.State, MergedAt: optTime(l.MergedAt), MergeCommit: l.MergeCommit,
+		LinkedBy: linkedByShown(l.LinkedBy), LinkedAt: l.CreatedAt, State: l.State, MergedAt: optTime(l.MergedAt), MergeCommit: l.MergeCommit,
 		Outcome: l.Outcome, OutcomeAt: optTime(l.OutcomeAt), Flagged: l.Flagged(), OutsideFiles: l.OutsideFiles,
-		LastPolledAt: optTime(l.LastPolled), PollError: l.PollError,
+		OutsideFilesIncomplete: l.OutsideIncomplete, LastPolledAt: optTime(l.LastPolled), PollError: shownPollError(l.PollError),
 	}
 }
 

@@ -10,7 +10,15 @@ import (
 )
 
 func required(count int, codeowner bool, source string) asset.ReviewRequirement {
-	return asset.ReviewRequirement{State: asset.ReviewRequired, Count: count, CodeOwner: codeowner, Source: source, AdminEnforced: asset.ReviewRequired}
+	return asset.ReviewRequirement{
+		State: asset.ReviewRequired, Count: count, CodeOwner: codeowner, Source: source, AdminEnforced: asset.ReviewRequired,
+		DismissesStale: true, BypassKnown: true,
+	}
+}
+
+func withState(r asset.ReviewRequirement, state asset.ReviewState) asset.ReviewRequirement {
+	r.State = state
+	return r
 }
 
 func TestDecideGate(t *testing.T) {
@@ -33,6 +41,8 @@ func TestDecideGate(t *testing.T) {
 		{"zero value (a repo never read)", asset.ReviewRequirement{}, asset.CodeownersNoMatch, GateVulngraphApproval},
 		{"required with a count of zero", asset.ReviewRequirement{State: asset.ReviewRequired, Count: 0}, asset.CodeownersNoMatch, GateVulngraphApproval},
 		{"garbled state", asset.ReviewRequirement{State: "maybe", Count: 3}, asset.CodeownersNoMatch, GateVulngraphApproval},
+		{"garbled state with every other fact in order", withState(required(1, false, asset.ReviewSourceBranchProtection), "maybe"), asset.CodeownersNoMatch, GateVulngraphApproval},
+		{"unknown state with every other fact in order", withState(required(1, false, asset.ReviewSourceBranchProtection), asset.ReviewUnknown), asset.CodeownersNoMatch, GateVulngraphApproval},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := DecideGate(tc.review, tc.codeowners)
@@ -42,14 +52,28 @@ func TestDecideGate(t *testing.T) {
 	}
 }
 
-func TestDecideGate_CaveatsNameWhatTheRuleDoesNotBind(t *testing.T) {
-	r := required(1, false, asset.ReviewSourceBranchProtection)
-	r.AdminEnforced = asset.ReviewNotRequired
-	g := DecideGate(r, asset.CodeownersNoMatch)
-	require.Equal(t, GatePRReview, g.Kind)
-	assert.Contains(t, g.Caveats[0], "administrators")
-
-	g = DecideGate(required(1, false, asset.ReviewSourceRuleset), asset.CodeownersAbsent)
-	require.Equal(t, GatePRReview, g.Kind)
-	assert.Contains(t, g.Caveats[0], "bypass actors")
+func TestDecideGate_EveryBindingFactMustBeObserved(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(r *asset.ReviewRequirement)
+		want   string
+	}{
+		{"all observed", func(*asset.ReviewRequirement) {}, GatePRReview},
+		{"last-push approval instead of stale dismissal", func(r *asset.ReviewRequirement) { r.DismissesStale, r.RequireLastPush = false, true }, GatePRReview},
+		{"administrators not bound", func(r *asset.ReviewRequirement) { r.AdminEnforced = asset.ReviewNotRequired }, GateVulngraphApproval},
+		{"administrator enforcement not observed", func(r *asset.ReviewRequirement) { r.AdminEnforced = asset.ReviewUnknown }, GateVulngraphApproval},
+		{"administrator enforcement zero value", func(r *asset.ReviewRequirement) { r.AdminEnforced = "" }, GateVulngraphApproval},
+		{"stale approvals survive a push", func(r *asset.ReviewRequirement) { r.DismissesStale, r.RequireLastPush = false, false }, GateVulngraphApproval},
+		{"bypass list not read", func(r *asset.ReviewRequirement) { r.BypassKnown = false }, GateVulngraphApproval},
+		{"bypass actors exist", func(r *asset.ReviewRequirement) { r.BypassCount = 1 }, GateVulngraphApproval},
+		{"bypass count set but not known", func(r *asset.ReviewRequirement) { r.BypassKnown, r.BypassCount = false, 0 }, GateVulngraphApproval},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := required(1, false, asset.ReviewSourceBranchProtection)
+			tc.mutate(&r)
+			g := DecideGate(r, asset.CodeownersAbsent)
+			require.Equal(t, tc.want, g.Kind, g.Reason)
+			assert.NotEmpty(t, g.Reason)
+		})
+	}
 }

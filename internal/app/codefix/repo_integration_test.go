@@ -97,6 +97,36 @@ func TestCodeFixLinks_TrackingIsBoundedByAgeAndLimit(t *testing.T) {
 	}
 }
 
+// A closed link is still polled so a reopen is seen; one past the tracking
+// window with no result says so, and a link's checks fields survive the round trip.
+func TestCodeFixLinks_ClosedIsTrackedAndExpiredLinksSayWhy(t *testing.T) {
+	r, finding, ctx := itRepo(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	in := itLink(finding, 1)
+	in.BaseRef, in.PRAuthor, in.PRCreatedAt, in.OutsideIncomplete = "main", "fix-bot", now.Add(-time.Hour), true
+	l, err := r.InsertLink(ctx, in, now)
+	require.NoError(t, err)
+	require.Equal(t, "main", l.BaseRef)
+	require.Equal(t, "fix-bot", l.PRAuthor)
+	require.True(t, l.PRCreatedAt.Equal(in.PRCreatedAt))
+	require.True(t, l.OutsideIncomplete)
+
+	require.NoError(t, r.RecordPoll(ctx, l.ID, PRClosed, "", time.Time{}, now))
+	todo, err := r.LinksToTrack(ctx, now.Add(-time.Hour), 10)
+	require.NoError(t, err)
+	require.Contains(t, ids(todo), l.ID, "a closed pull request may be reopened")
+	require.NoError(t, r.RecordPoll(ctx, l.ID, PROpen, "", time.Time{}, now))
+
+	require.NoError(t, r.StopTracking(ctx, now.Add(-time.Hour), now), "inside the window nothing stops")
+	got, err := r.LinksForFinding(ctx, finding)
+	require.NoError(t, err)
+	require.Empty(t, got[0].PollError)
+	require.NoError(t, r.StopTracking(ctx, now.Add(time.Hour), now))
+	got, err = r.LinksForFinding(ctx, finding)
+	require.NoError(t, err)
+	require.Equal(t, PollErrTrackingStopped, got[0].PollError)
+}
+
 func ids(ls []Link) []string {
 	out := make([]string, len(ls))
 	for i, l := range ls {

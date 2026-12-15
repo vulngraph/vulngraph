@@ -27,18 +27,27 @@ organization rulesets that apply to it (`pull_request` rule: `requiredApprovingR
 `requireCodeOwnerReview`), in the same GraphQL batch as branch protection. It stores a normalised
 result on the repo asset: `review_required` (`true`, `false` or `unknown`), `review_count`,
 `codeowner_review`, `review_source` (`branch_protection`, `ruleset`, `both`, `none`), and
-`review_admin_enforced`. Anything that could not be read is `unknown`, never `false`, and an unknown
+`review_admin_enforced`, `review_dismisses_stale`, `review_requires_last_push` and `review_bypass_actors`.
+Only a rule that binds everyone counts: a classic rule, or a pull-request rule of an **active** ruleset
+with **no bypass actor**. An evaluate-only or disabled ruleset, and one anybody may bypass, is not a
+review rule here. Anything that could not be read is `unknown`, never `false`, and an unknown
 is never carried forward from an earlier sweep: a stale `true` is the one unsafe value.
 
 **The approval gate is decided from observed facts** (`codefix.DecideGate`):
 
 - `pr_review`: the default branch requires at least one approving review by people, AND, where the
   repo's CODEOWNERS covers the planned path (or may cover it: a file that was read but not stored),
-  code-owner review is required too. GitHub's review is the approval, so the agent may open the pull
-  request at once.
+  code-owner review is required too, AND the rule is enforced for administrators, AND a push after an
+  approval cannot ride on it (stale approvals are dismissed, or the last push needs another person's
+  approval), AND the list of actors who may bypass the review was read and is empty (the classic
+  rule's pull-request bypass allowances included). GitHub's review is the approval, so the agent may
+  open the pull request at once.
 - `vulngraph_approval`: anything else. An unprotected branch, a review count of zero, a missing or
   unreadable protection or ruleset, a repo outside inventory, code-owner review not required where
-  CODEOWNERS covers the path. The gate fails closed: a person approves the plan on the Decisions page
+  CODEOWNERS covers the path, administrators not bound, nothing dismissing a stale approval, a bypass
+  list that was not read or is not empty, and a repo whose inventory was last synced more than twice
+  the sync interval ago (its review rule, default branch and CODEOWNERS are then not relied on, and
+  nothing is linked until a sync). The gate fails closed: a person approves the plan on the Decisions page
   first, the same gate as a cloud proposal, and only then is the agent told it may open the pull
   request.
 
@@ -61,12 +70,21 @@ the collecting connector's own host. Vulngraph then reads the pull request itsel
 the repo is one it collects and equals the plan's repo, the pull request targets the repo's default
 branch (the branch whose rules were read), and its changed files include the planned path or are under
 it (a bounded list; a truncated list that does not show the path is refused, not assumed). Under
-`vulngraph_approval` an approved, unexpired `code_fix` proposal for the same repo and path must exist.
-The link is stored in `code_fix_links`.
+`vulngraph_approval` an approved, unexpired `code_fix` proposal for the same repo and path must exist,
+its approver must still be an enabled admin with the authority they approved with (as the executor
+checks), the pull request must have been opened after the approval and not be merged yet, and one
+approval covers one pull request. The link is stored in `code_fix_links`, with the branch, the
+pull request's opening time and its author.
 
-A periodic job on the claims lane polls open links (bounded per run and by pull request age): state,
-merged, merge commit. On merge it records `merged_at`. After the finding's resource is next seen in a
-sync, a finding resolved `fixed` after the merge gives the outcome `fixed` ("fixed by PR #N"). A
+A periodic job on the claims lane polls open and closed links (a closed one may be reopened; bounded
+per run and by pull request age): state, merged, merge commit. On the poll that sees the merge it
+reads the changed files again and records the merge only if it is still the linked change (same repo,
+same branch, still changing the planned path); otherwise it records why in `poll_error` and credits
+nothing. A link still unmerged after the 30-day window says "tracking stopped" rather than staying
+"open". After the finding's resource is next seen in a sync, a finding resolved `fixed` after the
+merge, with the resource seen after the merge too, gives the outcome `fixed`, shown as "resolved after
+PR #N merged": that is correlation, not proof the pull request did it, and when several pull requests
+of a finding merged only the latest is credited. A
 finding still open after the pull request merged and the resource was seen a full settle window later
 gives `merged_unchanged`, which flags the finding and the link. An outcome of `fixed` replaces a
 flag. The claim recheck's outcome verification (`verified_by_outcome`) already credits an attested,
@@ -115,7 +133,11 @@ See [threat 31](../threat-model.md).
   [identity and code connectors](../iam/identity-and-code-connectors.md).
 - A repo whose protection is unknown goes through Vulngraph's approval, so a missing Administration
   grant makes every code fix wait for a person: slow but safe.
-- Admin bypass is not modelled: `review_admin_enforced` is recorded and shown on the plan. A ruleset's
-  bypass actors are not read.
+- Bypass is part of the gate: a rule administrators are not bound by, or that has any bypass actor
+  (read with the same Administration: read grant), keeps the plan on `vulngraph_approval`. A ruleset's
+  bypass actors need that grant too; without it the repo is unknown and a person approves.
+- The pull request read uses an installation token limited to Pull requests: read on that one repo,
+  reused until shortly before it expires. When two enabled GitHub connectors collect the same
+  owner/name (github.com and an enterprise server), the read fails rather than guess the host.
 - The link stores a pull request state that is a poll old. The finding and the merge are what count.
 - Outcome credit is unchanged: a fix is credited to a declared claim only through the recheck.

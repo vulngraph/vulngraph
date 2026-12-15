@@ -22,7 +22,7 @@ components:
     CodeFixLink:
       type: object
       required: [id, repo, path, pr_number, pr_url, gate, linked_by, linked_at, state, merged_at, outcome, outcome_at,
-        flagged, outside_files, last_polled_at]
+        flagged, outside_files, outside_files_incomplete, last_polled_at]
       properties:
         id: { type: string }
         repo: { type: string, description: 'owner/name, the plan''s repo.' }
@@ -34,19 +34,21 @@ components:
           enum: [pr_review, vulngraph_approval]
           description: Who approved the plan; pr_review is GitHub's required review.
         proposal_id: { type: string, description: 'The approved code_fix proposal, for the vulngraph_approval gate.' }
-        linked_by: { type: string, description: 'The credential owner that linked it.' }
+        linked_by: { type: string, description: 'Who linked it, as a name (never an email address).' }
         linked_at: { type: string, format: date-time }
         state:
           type: string
           enum: [open, closed, merged]
-          description: As of the last poll, which can be ten minutes old.
+          description: As of the last poll, which can be ten minutes old. A closed pull request is polled again for a while, so a reopen is seen.
         merged_at: { type: [string, 'null'], format: date-time }
         merge_commit: { type: string }
         outcome:
           type: string
           enum: ['', fixed, merged_unchanged]
           description: |
-            Empty until decided. fixed: the finding resolved fixed after the merge ("fixed by PR #N").
+            Empty until decided. fixed: the finding resolved as fixed after the merge and the resource was seen after it
+            ("resolved after PR #N merged": correlation, not proof the pull request did it). Only the latest merged link
+            of a finding is credited.
             merged_unchanged: merged, and the resource was seen a day or more later with the finding still open.
         outcome_at: { type: [string, 'null'], format: date-time }
         flagged: { type: boolean, description: 'True for merged_unchanged: a merge that changed nothing.' }
@@ -54,8 +56,15 @@ components:
           type: integer
           minimum: 0
           description: Changed files outside the planned path, among those Vulngraph read.
+        outside_files_incomplete:
+          type: boolean
+          description: 'True when more files changed than Vulngraph read, so outside_files is a lower bound.'
         last_polled_at: { type: [string, 'null'], format: date-time }
-        poll_error: { type: string, description: 'Why the last poll could not read it; absent when it could.' }
+        poll_error:
+          type: string
+          description: |
+            A generic reason the last poll could not refresh it, or that tracking stopped after the tracking window;
+            absent when there is none. The detail is not shown.
     FindingCodeFix:
       type: object
       required: [links]

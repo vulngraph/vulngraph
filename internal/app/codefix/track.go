@@ -13,41 +13,73 @@ import (
 
 // TrackResult counts what one tracking run did.
 type TrackResult struct {
-	Polled, Merged, Fixed, Flagged, Unread int
+	Polled, Merged, Fixed, Flagged, Unread, Refused int
 }
 
-// Track polls the linked pull requests that are still open or merged without a
-// final outcome, at most limit of them and none older than MaxLinkAge, the
-// least recently polled first. It reads state through the read-only App and
-// writes only the link rows, and is idempotent: a merged pull request stays
-// merged, merged_at is set once, an outcome is recorded once, and a repeat run
-// changes nothing.
+// Track polls the linked pull requests that are open, closed (it may be
+// reopened) or merged without a final outcome, at most limit of them and none
+// older than MaxLinkAge, the least recently polled first. A link past MaxLinkAge
+// with no final result is marked so, not left looking open. It reads state
+// through the read-only App and writes only the link rows, and is idempotent: a
+// merged pull request stays merged, merged_at is set once, an outcome is
+// recorded once, and a repeat run changes nothing.
+//
+// A pull request is recorded as merged only after what merged is read again and
+// is still the pull request that was linked: the same repo and branch, still
+// changing the planned path. One that is not is refused, with the reason in
+// poll_error, and earns nothing.
 //
 // A merged pull request earns an outcome only from a LATER sync of the
-// finding's resource. Fixed: the finding resolved fixed after the merge.
-// Flagged: the resource was seen after the merge and the settle window and the
-// finding is still open. Anything unread leaves the link as it was and says so
-// in poll_error: unreadable evidence is neither a fix nor a flag.
+// finding's resource, and only the latest merged link of a finding earns one.
+// Fixed: the finding resolved fixed after the merge and the resource was seen
+// after it. Flagged: the resource was seen after the merge and the settle
+// window and the finding is still open. Anything unread leaves the link as it
+// was and says so in poll_error: unreadable evidence is neither a fix nor a flag.
 func (s *Service) Track(ctx context.Context, limit int) (TrackResult, error) {
 	if limit <= 0 || limit > MaxTrackPerRun {
 		limit = MaxTrackPerRun
 	}
 	now := s.now()
-	links, err := s.store.LinksToTrack(ctx, now.Add(-MaxLinkAge), limit)
+	cutoff := now.Add(-MaxLinkAge)
+	if err := s.store.StopTracking(ctx, cutoff, now); err != nil {
+		return TrackResult{}, fmt.Errorf("Track: %w", err)
+	}
+	links, err := s.store.LinksToTrack(ctx, cutoff, limit)
 	if err != nil {
 		return TrackResult{}, fmt.Errorf("Track: %w", err)
 	}
 	var res TrackResult
 	var failed error
+	fail := func(l Link, err error) {
+		if errors.Is(err, ErrRefused) {
+			res.Refused++
+		} else {
+			res.Unread++
+		}
+		failed = errors.Join(failed, err)
+		s.markPolled(ctx, l.ID, truncate(err.Error(), 300), now)
+	}
+	// Every state is read before any outcome is judged, so that a pull request
+	// merged in this run is known to be merged when an earlier one is judged.
+	polled := links[:0:0]
 	for _, l := range links {
 		if err := ctx.Err(); err != nil {
 			return res, fmt.Errorf("Track: %w", err)
 		}
 		res.Polled++
-		if err := s.trackOne(ctx, l, now, &res); err != nil {
-			res.Unread++
-			failed = errors.Join(failed, err)
-			s.markPolled(ctx, l.ID, truncate(err.Error(), 300), now)
+		merged, err := s.pollState(ctx, l, now, &res)
+		if err != nil {
+			fail(l, err)
+			continue
+		}
+		polled = append(polled, merged)
+	}
+	for _, l := range polled {
+		if err := ctx.Err(); err != nil {
+			return res, fmt.Errorf("Track: %w", err)
+		}
+		if err := s.judgeOne(ctx, l, now, &res); err != nil {
+			fail(l, err)
 			continue
 		}
 		// Polled, so a merged link still waiting on its sync does not hold the
@@ -55,32 +87,47 @@ func (s *Service) Track(ctx context.Context, limit int) (TrackResult, error) {
 		s.markPolled(ctx, l.ID, "", now)
 	}
 	if failed != nil {
-		log.FromContext(ctx).Warn().Err(failed).Int("unread", res.Unread).Msg("codefix: some linked pull requests could not be tracked this run")
+		log.FromContext(ctx).Warn().Err(failed).Int("unread", res.Unread).Int("refused", res.Refused).Msg("codefix: some linked pull requests could not be tracked this run")
 	}
 	return res, nil
 }
 
-func (s *Service) trackOne(ctx context.Context, l Link, now time.Time, res *TrackResult) error {
-	if l.State != PRMerged {
-		pr, err := s.prs.PullRequest(ctx, l.Repo, l.Number)
-		if err != nil {
-			return fmt.Errorf("pull request %s#%d: %w", l.Repo, l.Number, err)
+// pollState reads a link's pull request unless it is already merged, records
+// what it is, and returns the link as it now stands.
+func (s *Service) pollState(ctx context.Context, l Link, now time.Time, res *TrackResult) (Link, error) {
+	if l.State == PRMerged {
+		return l, nil
+	}
+	pr, err := s.prs.PullRequest(ctx, l.Repo, l.Number)
+	if err != nil {
+		return l, fmt.Errorf("pull request %s#%d: %w", l.Repo, l.Number, err)
+	}
+	state := PROpen
+	switch {
+	case pr.Merged:
+		state = PRMerged
+		// The files are read only now: nothing else needs them.
+		if err := s.verifyMerge(ctx, l, pr); err != nil {
+			return l, err
 		}
-		state := PROpen
-		switch {
-		case pr.Merged:
-			state = PRMerged
-		case pr.State == "closed":
-			state = PRClosed
-		}
-		if err := s.store.RecordPoll(ctx, l.ID, state, pr.MergeCommit, pr.MergedAt, now); err != nil {
-			return fmt.Errorf("record poll: %w", err)
-		}
-		if state != PRMerged {
-			return nil
-		}
+	case pr.State == "closed":
+		state = PRClosed
+	}
+	if err := s.store.RecordPoll(ctx, l.ID, state, pr.MergeCommit, pr.MergedAt, now); err != nil {
+		return l, fmt.Errorf("record poll: %w", err)
+	}
+	l.State = state
+	if state == PRMerged {
 		res.Merged++
-		l.State, l.MergedAt = PRMerged, pr.MergedAt
+		l.MergedAt = pr.MergedAt
+	}
+	return l, nil
+}
+
+// judgeOne records what a merged link did, once the resource shows it.
+func (s *Service) judgeOne(ctx context.Context, l Link, now time.Time, res *TrackResult) error {
+	if l.State != PRMerged {
+		return nil
 	}
 	if l.MergedAt.IsZero() {
 		return fmt.Errorf("pull request %s#%d is merged with no merge time", l.Repo, l.Number)
@@ -104,9 +151,25 @@ func (s *Service) trackOne(ctx context.Context, l Link, now time.Time, res *Trac
 	return nil
 }
 
+func (s *Service) verifyMerge(ctx context.Context, l Link, pr PullRequest) error {
+	files, err := s.prs.ChangedFiles(ctx, l.Repo, l.Number)
+	if err != nil {
+		return fmt.Errorf("pull request %s#%d files: %w", l.Repo, l.Number, err)
+	}
+	pr.Files, pr.FilesComplete = files.Names, files.Complete
+	if _, _, err := verifyPR(pr, prWant{Number: l.Number, Repo: l.Repo, BaseRef: l.BaseRef, Path: l.Path, URL: l.URL}); err != nil {
+		return fmt.Errorf("pull request %s#%d merged but is not what was linked: %w", l.Repo, l.Number, err)
+	}
+	return nil
+}
+
 // judge decides what a merged pull request did, from the finding and a later
-// sync of its resource. None means not yet.
+// sync of its resource. None means not yet, or not this pull request's to claim.
 func (s *Service) judge(ctx context.Context, l Link, now time.Time) (string, error) {
+	later, err := s.mergedLater(ctx, l)
+	if err != nil || later {
+		return OutcomeNone, err
+	}
 	a, err := s.assets.GetInventory(ctx, l.AssetID)
 	if errors.Is(err, asset.ErrNotFound) {
 		return OutcomeNone, nil // a resource that is gone was not fixed by this
@@ -124,17 +187,37 @@ func (s *Service) judge(ctx context.Context, l Link, now time.Time) (string, err
 			f = &fs[i]
 		}
 	}
+	seenAfterMerge := a.LastSeen.After(l.MergedAt)
 	switch {
 	case f == nil:
 		return OutcomeNone, nil
-	case f.Resolved() && f.ResolutionReason == finding.ReasonFixed && f.ResolvedAt.After(l.MergedAt) && !f.ResolvedAt.After(now):
+	case f.Resolved() && f.ResolutionReason == finding.ReasonFixed && f.ResolvedAt.After(l.MergedAt) && !f.ResolvedAt.After(now) && seenAfterMerge:
 		return OutcomeFixed, nil
 	case f.Resolved():
-		return OutcomeNone, nil // resolved before the merge, or for another reason: not this pull request's doing
+		return OutcomeNone, nil // resolved before the merge, for another reason, or not yet seen after it: not shown to be this pull request's doing
 	case a.LastSeen.After(l.MergedAt.Add(SettleWindow)):
 		return OutcomeUnchanged, nil
 	}
 	return OutcomeNone, nil
+}
+
+// mergedLater reports whether another pull request linked to the same finding
+// merged after this one: only the latest merge is credited, since an earlier
+// one cannot be told apart from it in what the resource later showed.
+func (s *Service) mergedLater(ctx context.Context, l Link) (bool, error) {
+	links, err := s.store.LinksForFinding(ctx, l.FindingID)
+	if err != nil {
+		return false, fmt.Errorf("links of finding %s: %w", l.FindingID, err)
+	}
+	for _, o := range links {
+		if o.ID == l.ID || o.State != PRMerged || o.MergedAt.IsZero() {
+			continue
+		}
+		if o.MergedAt.After(l.MergedAt) || (o.MergedAt.Equal(l.MergedAt) && o.ID > l.ID) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func truncate(s string, n int) string {

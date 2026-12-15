@@ -39,13 +39,13 @@ func TestPlan_ProtectedRepoOpensThePRReviewGate(t *testing.T) {
 func TestPlan_UnknownProtectionFailsClosed(t *testing.T) {
 	w := newWorld()
 	// The repo asset says nothing about reviews: an older sync, or a rule that was never read.
-	w.assets.assets[repoName] = asset.Asset{ID: repoName, Metadata: map[string]string{"default_branch": "main"}}
+	w.assets.assets[repoName] = asset.Asset{ID: repoName, LastSeen: testNow, Metadata: map[string]string{"default_branch": "main"}}
 	p, err := w.svc.Plan(context.Background(), Subject{FindingID: findingID})
 	require.NoError(t, err)
 	require.False(t, p.Abstain)
 	assert.Equal(t, GateVulngraphApproval, p.Gate.Kind)
 
-	w.assets.assets[repoName] = asset.Asset{ID: repoName, Metadata: asset.UnknownReview().Metadata()}
+	w.assets.assets[repoName] = asset.Asset{ID: repoName, LastSeen: testNow, Metadata: asset.UnknownReview().Metadata()}
 	w.assets.assets[repoName].Metadata["default_branch"] = "main"
 	p, err = w.svc.Plan(context.Background(), Subject{FindingID: findingID})
 	require.NoError(t, err)

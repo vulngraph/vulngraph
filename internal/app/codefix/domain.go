@@ -29,9 +29,6 @@ const (
 type Gate struct {
 	Kind   string
 	Reason string
-	// Caveats are true things that do not change the gate but that a person
-	// would want beside it, such as administrators not being bound by the rule.
-	Caveats []string
 }
 
 // Where a target came from.
@@ -100,10 +97,17 @@ const (
 
 // Outcomes of a merged pull request.
 const (
-	OutcomeNone      = ""
+	OutcomeNone = ""
+	// OutcomeFixed: the finding resolved as fixed after the merge, and the
+	// resource was seen after the merge. That is correlation, not proof the pull
+	// request did it, so it is shown as "resolved after the merge".
 	OutcomeFixed     = "fixed"
 	OutcomeUnchanged = "merged_unchanged"
 )
+
+// PollErrTrackingStopped is the poll_error of a link that stopped being
+// tracked: MaxLinkAge passed with no final result.
+const PollErrTrackingStopped = "tracking stopped: no final result within the tracking window"
 
 // Limits.
 const (
@@ -115,8 +119,14 @@ const (
 	PRFilesPerPage = 100
 	// MaxTrackPerRun bounds the pull requests one tracking run polls.
 	MaxTrackPerRun = 100
-	// MaxLinkAge is how long a link is tracked after it was made.
+	// MaxLinkAge is how long a link is tracked after it was made, closed
+	// links included so that a reopened pull request is seen.
 	MaxLinkAge = 30 * 24 * time.Hour
+	// DefaultSyncInterval is the GitHub sync interval when none is configured.
+	DefaultSyncInterval = 2 * time.Hour
+	// StaleSyncFactor times the sync interval is how old a repo's inventory may
+	// be before nothing read from it is relied on.
+	StaleSyncFactor = 2
 	// SettleWindow is how long after a merge the resource may still be
 	// unchanged before the merge is flagged: deployments lag merges.
 	SettleWindow = 24 * time.Hour
@@ -136,14 +146,22 @@ type Link struct {
 	Agent        string
 	LinkedBy     string
 	OutsideFiles int
-	State        string
-	MergeCommit  string
-	MergedAt     time.Time
-	Outcome      string
-	OutcomeAt    time.Time
-	LastPolled   time.Time
-	PollError    string
-	CreatedAt    time.Time
+	// OutsideIncomplete: more files were changed than were read, so
+	// OutsideFiles is a lower bound.
+	OutsideIncomplete bool
+	// BaseRef is the branch the pull request targeted when it was linked.
+	BaseRef string
+	// PRCreatedAt and PRAuthor are what GitHub reported at link time.
+	PRCreatedAt time.Time
+	PRAuthor    string
+	State       string
+	MergeCommit string
+	MergedAt    time.Time
+	Outcome     string
+	OutcomeAt   time.Time
+	LastPolled  time.Time
+	PollError   string
+	CreatedAt   time.Time
 }
 
 // Flagged is a merge that changed nothing: the pull request merged, the
@@ -160,7 +178,10 @@ type PullRequest struct {
 	Merged      bool
 	MergeCommit string
 	MergedAt    time.Time
-	BaseRef     string
+	CreatedAt   time.Time
+	// Author is the login that opened it.
+	Author  string
+	BaseRef string
 	// Files are the changed paths read (a rename lists both names), at most
 	// MaxPRFilePages pages; FilesComplete is false when more were left unread.
 	Files         []string
@@ -179,6 +200,8 @@ var (
 	ErrTooMany = errors.New("codefix: limit reached")
 	// ErrPullRequestNotFound: GitHub has no such pull request in the repo.
 	ErrPullRequestNotFound = errors.New("codefix: pull request not found")
+	// ErrProposalUsed: the approved proposal already carries another pull request.
+	ErrProposalUsed = errors.New("codefix: proposal already used")
 	// ErrUnreadable: the pull request could not be read (the App lacks Pull
 	// requests: read, a rate limit, a network failure). It is not "absent".
 	ErrUnreadable = errors.New("codefix: pull request could not be read")

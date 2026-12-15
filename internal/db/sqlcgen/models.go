@@ -184,27 +184,31 @@ type AwsOrgAccount struct {
 }
 
 type CodeFixLink struct {
-	ID           string
-	FindingID    string
-	AssetID      string
-	Repo         string
-	Path         string
-	PrNumber     int32
-	PrUrl        string
-	Gate         string
-	ProposalID   pgtype.UUID
-	Agent        string
-	LinkedBy     string
-	OutsideFiles int32
-	PrState      string
-	MergeCommit  string
-	MergedAt     pgtype.Timestamptz
-	Outcome      string
-	OutcomeAt    pgtype.Timestamptz
-	LastPolledAt pgtype.Timestamptz
-	PollError    string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	ID                string
+	FindingID         string
+	AssetID           string
+	Repo              string
+	Path              string
+	PrNumber          int32
+	PrUrl             string
+	Gate              string
+	ProposalID        pgtype.UUID
+	Agent             string
+	LinkedBy          string
+	OutsideFiles      int32
+	PrState           string
+	MergeCommit       string
+	MergedAt          pgtype.Timestamptz
+	Outcome           string
+	OutcomeAt         pgtype.Timestamptz
+	LastPolledAt      pgtype.Timestamptz
+	PollError         string
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	BaseRef           string
+	PrCreatedAt       pgtype.Timestamptz
+	PrAuthor          string
+	OutsideIncomplete bool
 }
 
 type Connector struct {

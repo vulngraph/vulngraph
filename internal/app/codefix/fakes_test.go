@@ -80,10 +80,13 @@ func (f *fakeProposals) Get(_ context.Context, id string) (agentwork.Proposal, e
 	return p, nil
 }
 
+// fakePRs holds pull requests by "repo#n", with their Files as the changed files.
 type fakePRs struct {
-	prs   map[string]PullRequest // by "repo#n"
-	err   error
-	reads int
+	prs       map[string]PullRequest
+	err       error
+	filesErr  error
+	reads     int
+	fileReads int
 }
 
 func (f *fakePRs) PullRequest(_ context.Context, repo string, n int) (PullRequest, error) {
@@ -95,19 +98,50 @@ func (f *fakePRs) PullRequest(_ context.Context, repo string, n int) (PullReques
 	if !ok {
 		return PullRequest{}, ErrPullRequestNotFound
 	}
+	pr.Files, pr.FilesComplete = nil, false // a state read lists no files
 	return pr, nil
+}
+
+func (f *fakePRs) ChangedFiles(_ context.Context, repo string, n int) (ChangedFiles, error) {
+	f.fileReads++
+	if f.filesErr != nil {
+		return ChangedFiles{}, f.filesErr
+	}
+	pr, ok := f.prs[fmt.Sprintf("%s#%d", repo, n)]
+	if !ok {
+		return ChangedFiles{}, ErrPullRequestNotFound
+	}
+	return ChangedFiles{Names: pr.Files, Complete: pr.FilesComplete}, nil
+}
+
+type fakeApprovers struct {
+	users map[string]auth.User
+}
+
+func (f *fakeApprovers) GetUserByID(_ context.Context, id string) (auth.User, error) {
+	u, ok := f.users[id]
+	if !ok {
+		return auth.User{}, errBoom
+	}
+	return u, nil
 }
 
 type fakeStore struct {
 	links    []Link
 	polls    map[string]int
 	failMark error
+	stopped  int
 }
 
+// InsertLink models the table: linking the same pull request to the same
+// finding again returns the row there, and a proposal covers one pull request.
 func (f *fakeStore) InsertLink(_ context.Context, l Link, now time.Time) (Link, error) {
 	for _, x := range f.links {
 		if x.FindingID == l.FindingID && x.Repo == l.Repo && x.Number == l.Number {
 			return x, nil
+		}
+		if l.ProposalID != "" && x.ProposalID == l.ProposalID {
+			return Link{}, ErrProposalUsed
 		}
 	}
 	l.ID, l.CreatedAt = fmt.Sprintf("link-%d", len(f.links)+1), now
@@ -138,7 +172,7 @@ func (f *fakeStore) LinksForFinding(_ context.Context, findingID string) ([]Link
 func (f *fakeStore) LinksToTrack(_ context.Context, since time.Time, limit int) ([]Link, error) {
 	var out []Link
 	for _, l := range f.links {
-		if l.CreatedAt.After(since) && (l.State == PROpen || (l.State == PRMerged && l.Outcome != OutcomeFixed)) {
+		if l.CreatedAt.After(since) && (l.State == PROpen || l.State == PRClosed || (l.State == PRMerged && l.Outcome != OutcomeFixed)) {
 			out = append(out, l)
 		}
 	}
@@ -147,6 +181,17 @@ func (f *fakeStore) LinksToTrack(_ context.Context, since time.Time, limit int) 
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+func (f *fakeStore) StopTracking(_ context.Context, since, _ time.Time) error {
+	for i := range f.links {
+		l := &f.links[i]
+		if !l.CreatedAt.After(since) && (l.State != PRMerged || l.Outcome == OutcomeNone) {
+			l.PollError = PollErrTrackingStopped
+			f.stopped++
+		}
+	}
+	return nil
 }
 
 func (f *fakeStore) at(id string) *Link {
@@ -199,6 +244,7 @@ type world struct {
 	proposals *fakeProposals
 	prs       *fakePRs
 	store     *fakeStore
+	approvers *fakeApprovers
 	svc       *Service
 }
 
@@ -207,19 +253,25 @@ const (
 	repoName  = "acme-corp/infra"
 	planPath  = "modules/net/main.tf"
 	findingID = "f-1"
+
+	approverID        = "u-approver"
+	approverAuthority = int64(3)
 )
 
 func protectedRepo(meta map[string]string) asset.Asset {
 	m := map[string]string{
 		"default_branch": "main", asset.MetaCodeownersFile: "absent",
 	}
-	for k, v := range (asset.ReviewRequirement{State: asset.ReviewRequired, Count: 1, Source: asset.ReviewSourceBranchProtection, AdminEnforced: asset.ReviewRequired}).Metadata() {
+	for k, v := range (asset.ReviewRequirement{
+		State: asset.ReviewRequired, Count: 1, Source: asset.ReviewSourceBranchProtection, AdminEnforced: asset.ReviewRequired,
+		DismissesStale: true, BypassKnown: true,
+	}).Metadata() {
 		m[k] = v
 	}
 	for k, v := range meta {
 		m[k] = v
 	}
-	return asset.Asset{ID: repoName, Type: "github_repo", Metadata: m}
+	return asset.Asset{ID: repoName, Type: "github_repo", Metadata: m, LastSeen: testNow.Add(-10 * time.Minute)}
 }
 
 func newWorld() *world {
@@ -236,8 +288,9 @@ func newWorld() *world {
 		proposals: &fakeProposals{byID: map[string]agentwork.Proposal{}},
 		prs:       &fakePRs{prs: map[string]PullRequest{}},
 		store:     &fakeStore{},
+		approvers: &fakeApprovers{users: map[string]auth.User{approverID: {ID: approverID, Role: auth.RoleAdmin, AuthorityVersion: approverAuthority}}},
 	}
-	w.svc = NewService(w.store, w.assets, w.findings, w.knowledge, w.proposals, w.prs, nil)
+	w.svc = NewService(w.store, w.assets, w.findings, w.knowledge, w.proposals, w.prs, nil).WithApprovers(w.approvers)
 	w.svc.now = func() time.Time { return testNow }
 	return w
 }
@@ -269,10 +322,13 @@ func adminAgent() context.Context {
 	return auth.ContextWithAPIKey(ctx, auth.APIKeyRecord{ID: "k1", UserID: "u-owner", Scope: "admin"})
 }
 
+// decidedAt is when approvedProposal was approved; pull requests open later.
+var decidedAt = testNow.Add(-6 * time.Hour)
+
 func openPR(n int, files ...string) PullRequest {
 	return PullRequest{
 		Repo: repoName, Number: n, HTMLURL: fmt.Sprintf("https://github.com/%s/pull/%d", repoName, n), State: "open",
-		BaseRef: "main", Files: files, FilesComplete: true,
+		BaseRef: "main", Files: files, FilesComplete: true, CreatedAt: testNow.Add(-3 * time.Hour), Author: "fix-bot",
 	}
 }
 
@@ -282,6 +338,7 @@ func approvedProposal(agent string) agentwork.Proposal {
 	return agentwork.Proposal{
 		ID: "11111111-1111-4111-8111-111111111111", Kind: agentwork.ProposalCodeFix, Agent: agent, FindingID: findingID,
 		Status: agentwork.StatusApproved, ApprovalExpiresAt: testNow.Add(time.Hour),
+		DecidedByUserID: approverID, ApproverAuthority: approverAuthority, DecidedAt: decidedAt,
 		Params: map[string]string{agentwork.ParamRepo: repoName, agentwork.ParamPath: planPath},
 	}
 }

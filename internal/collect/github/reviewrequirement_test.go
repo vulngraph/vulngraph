@@ -14,16 +14,20 @@ import (
 )
 
 func pullRequestRule(count int, codeowner bool) reviewRule {
-	r := reviewRule{Type: "PULL_REQUEST"}
-	r.Parameters = &struct {
-		RequiredApprovingReviewCount int  `json:"requiredApprovingReviewCount"`
-		RequireCodeOwnerReview       bool `json:"requireCodeOwnerReview"`
-		DismissStaleReviewsOnPush    bool `json:"dismissStaleReviewsOnPush"`
-	}{RequiredApprovingReviewCount: count, RequireCodeOwnerReview: codeowner}
+	return reviewRule{
+		Type:              "PULL_REQUEST",
+		Parameters:        &reviewParameters{RequiredApprovingReviewCount: count, RequireCodeOwnerReview: codeowner},
+		RepositoryRuleset: &reviewRuleset{Enforcement: "ACTIVE", BypassActors: &totalCount{}},
+	}
+}
+
+func withRuleset(r reviewRule, enforcement string, bypass *totalCount) reviewRule {
+	r.RepositoryRuleset = &reviewRuleset{Enforcement: enforcement, BypassActors: bypass}
 	return r
 }
 
 func TestCombineReview(t *testing.T) {
+	zero := &totalCount{}
 	for _, tc := range []struct {
 		name      string
 		classic   *reviewClassic
@@ -32,14 +36,26 @@ func TestCombineReview(t *testing.T) {
 		want      asset.ReviewRequirement
 	}{
 		{
-			name:    "classic rule with two reviews and code owners",
-			classic: &reviewClassic{RequiresApprovingReviews: true, RequiredApprovingReviewCount: 2, RequiresCodeOwnerReviews: true, IsAdminEnforced: true, DismissesStaleReviews: true},
+			name: "classic rule with two reviews and code owners",
+			classic: &reviewClassic{RequiresApprovingReviews: true, RequiredApprovingReviewCount: 2, RequiresCodeOwnerReviews: true, IsAdminEnforced: true,
+				DismissesStaleReviews: true, RequireLastPushApproval: true, BypassPullRequestAllowances: zero},
 			want: asset.ReviewRequirement{State: asset.ReviewRequired, Count: 2, CodeOwner: true, Source: asset.ReviewSourceBranchProtection,
-				AdminEnforced: asset.ReviewRequired, DismissesStale: true},
+				AdminEnforced: asset.ReviewRequired, DismissesStale: true, RequireLastPush: true, BypassKnown: true},
+		},
+		{
+			name:    "classic rule with a bypass allowance",
+			classic: &reviewClassic{RequiresApprovingReviews: true, RequiredApprovingReviewCount: 1, IsAdminEnforced: true, BypassPullRequestAllowances: &totalCount{TotalCount: 2}},
+			want: asset.ReviewRequirement{State: asset.ReviewRequired, Count: 1, Source: asset.ReviewSourceBranchProtection,
+				AdminEnforced: asset.ReviewRequired, BypassCount: 2, BypassKnown: true},
+		},
+		{
+			name:    "classic rule whose bypass list was not returned is not an empty one",
+			classic: &reviewClassic{RequiresApprovingReviews: true, RequiredApprovingReviewCount: 1, IsAdminEnforced: true},
+			want:    asset.ReviewRequirement{State: asset.ReviewRequired, Count: 1, Source: asset.ReviewSourceBranchProtection, AdminEnforced: asset.ReviewRequired},
 		},
 		{
 			name:    "classic rule that asks for no review",
-			classic: &reviewClassic{RequiresApprovingReviews: false, RequiredApprovingReviewCount: 2},
+			classic: &reviewClassic{RequiresApprovingReviews: false, RequiredApprovingReviewCount: 2, DismissesStaleReviews: true},
 			want:    asset.ReviewRequirement{State: asset.ReviewNotRequired, Source: asset.ReviewSourceNone, AdminEnforced: asset.ReviewNotRequired},
 		},
 		{
@@ -48,16 +64,46 @@ func TestCombineReview(t *testing.T) {
 			want:    asset.ReviewRequirement{State: asset.ReviewNotRequired, Source: asset.ReviewSourceNone, AdminEnforced: asset.ReviewNotRequired},
 		},
 		{
-			name:  "ruleset only",
-			rules: []reviewRule{pullRequestRule(1, true)},
-			want:  asset.ReviewRequirement{State: asset.ReviewRequired, Count: 1, CodeOwner: true, Source: asset.ReviewSourceRuleset, AdminEnforced: asset.ReviewUnknown},
+			name: "active ruleset with no bypass actor binds administrators",
+			rules: []reviewRule{func() reviewRule {
+				r := pullRequestRule(1, true)
+				r.Parameters.RequireLastPushApproval = true
+				return r
+			}()},
+			want: asset.ReviewRequirement{State: asset.ReviewRequired, Count: 1, CodeOwner: true, Source: asset.ReviewSourceRuleset,
+				AdminEnforced: asset.ReviewRequired, RequireLastPush: true, BypassKnown: true},
 		},
 		{
-			name:    "both: the strictest of each wins",
-			classic: &reviewClassic{RequiresApprovingReviews: true, RequiredApprovingReviewCount: 1},
-			rules:   []reviewRule{pullRequestRule(3, true), pullRequestRule(2, false)},
+			name:  "ruleset that is only evaluating counts for nothing",
+			rules: []reviewRule{withRuleset(pullRequestRule(1, false), "EVALUATE", zero)},
+			want:  asset.ReviewRequirement{State: asset.ReviewNotRequired, Source: asset.ReviewSourceNone, AdminEnforced: asset.ReviewUnknown},
+		},
+		{
+			name:  "disabled ruleset counts for nothing",
+			rules: []reviewRule{withRuleset(pullRequestRule(1, false), "DISABLED", zero)},
+			want:  asset.ReviewRequirement{State: asset.ReviewNotRequired, Source: asset.ReviewSourceNone, AdminEnforced: asset.ReviewUnknown},
+		},
+		{
+			name:  "ruleset with a bypass actor counts for nothing",
+			rules: []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", &totalCount{TotalCount: 1})},
+			want:  asset.ReviewRequirement{State: asset.ReviewNotRequired, Source: asset.ReviewSourceNone, AdminEnforced: asset.ReviewUnknown},
+		},
+		{
+			name:  "ruleset whose bypass list was not returned counts for nothing",
+			rules: []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", nil)},
+			want:  asset.ReviewRequirement{State: asset.ReviewNotRequired, Source: asset.ReviewSourceNone, AdminEnforced: asset.ReviewUnknown},
+		},
+		{
+			name:  "rule with no ruleset behind it counts for nothing",
+			rules: []reviewRule{{Type: "PULL_REQUEST", Parameters: &reviewParameters{RequiredApprovingReviewCount: 1}}},
+			want:  asset.ReviewRequirement{State: asset.ReviewNotRequired, Source: asset.ReviewSourceNone, AdminEnforced: asset.ReviewUnknown},
+		},
+		{
+			name:    "both: the strictest of each wins, and a classic rule that binds not administrators stays so",
+			classic: &reviewClassic{RequiresApprovingReviews: true, RequiredApprovingReviewCount: 1, BypassPullRequestAllowances: zero},
+			rules:   []reviewRule{pullRequestRule(3, true), pullRequestRule(2, false), withRuleset(pullRequestRule(9, true), "EVALUATE", zero)},
 			want: asset.ReviewRequirement{State: asset.ReviewRequired, Count: 3, CodeOwner: true, Source: asset.ReviewSourceBoth,
-				AdminEnforced: asset.ReviewNotRequired},
+				AdminEnforced: asset.ReviewNotRequired, BypassKnown: true},
 		},
 		{
 			name:  "a ruleset rule that asks for zero approvals requires nothing",
@@ -83,7 +129,8 @@ func TestCombineReview(t *testing.T) {
 			name:      "a cut-short list does not unseat a review rule that was seen",
 			truncated: true,
 			rules:     []reviewRule{pullRequestRule(1, false)},
-			want:      asset.ReviewRequirement{State: asset.ReviewRequired, Count: 1, Source: asset.ReviewSourceRuleset, AdminEnforced: asset.ReviewUnknown},
+			want: asset.ReviewRequirement{State: asset.ReviewRequired, Count: 1, Source: asset.ReviewSourceRuleset, AdminEnforced: asset.ReviewRequired,
+				BypassKnown: true},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -141,6 +188,14 @@ func reviewServer(t *testing.T, f *reviewFake) *httptest.Server {
 	return srv
 }
 
+func prRuleJSON(enforcement string, bypass int) map[string]any {
+	return map[string]any{
+		"type":              "PULL_REQUEST",
+		"repositoryRuleset": map[string]any{"enforcement": enforcement, "bypassActors": map[string]any{"totalCount": bypass}},
+		"parameters":        map[string]any{"requiredApprovingReviewCount": 1, "requireCodeOwnerReview": false},
+	}
+}
+
 func ref(classic any, rules []map[string]any, more bool) map[string]any {
 	return map[string]any{
 		"branchProtectionRule": classic,
@@ -152,9 +207,10 @@ func TestCollectReviewRequirements_ParsesProtectionAndRulesets(t *testing.T) {
 	f := &reviewFake{
 		refs: map[string]any{
 			"org/classic": ref(map[string]any{"requiresApprovingReviews": true, "requiredApprovingReviewCount": 2, "requiresCodeOwnerReviews": true,
-				"dismissesStaleReviews": true, "isAdminEnforced": true}, nil, false),
-			"org/ruleset": ref(nil, []map[string]any{{"type": "PULL_REQUEST", "parameters": map[string]any{
-				"requiredApprovingReviewCount": 1, "requireCodeOwnerReview": false}}}, false),
+				"dismissesStaleReviews": true, "isAdminEnforced": true, "bypassPullRequestAllowances": map[string]any{"totalCount": 0}}, nil, false),
+			"org/ruleset": ref(nil, []map[string]any{prRuleJSON("ACTIVE", 0)}, false),
+			"org/bypass":  ref(nil, []map[string]any{prRuleJSON("ACTIVE", 2)}, false),
+			"org/eval":    ref(nil, []map[string]any{prRuleJSON("EVALUATE", 0)}, false),
 			"org/open":    ref(nil, nil, false),
 			"org/long":    ref(nil, nil, true),
 			"org/null":    nil,
@@ -164,7 +220,7 @@ func TestCollectReviewRequirements_ParsesProtectionAndRulesets(t *testing.T) {
 	}
 	srv := reviewServer(t, f)
 	c := newTestCollector(srv)
-	repos := append(bpRepos("org/classic", "org/ruleset", "org/open", "org/long", "org/null", "org/denied", "org/unobserved", "org/noreviw"),
+	repos := append(bpRepos("org/classic", "org/ruleset", "org/bypass", "org/eval", "org/open", "org/long", "org/null", "org/denied", "org/unobserved", "org/noreviw"),
 		repo{FullName: "org/archived", DefaultBranch: "main", Archived: true}, repo{FullName: "org/nobranch"})
 	bp := map[string]string{}
 	for _, r := range repos {
@@ -176,8 +232,11 @@ func TestCollectReviewRequirements_ParsesProtectionAndRulesets(t *testing.T) {
 	got := c.collectReviewRequirements(context.Background(), srv.URL, "tok", repos, bp)
 
 	require.Equal(t, asset.ReviewRequirement{State: asset.ReviewRequired, Count: 2, CodeOwner: true, Source: asset.ReviewSourceBranchProtection,
-		AdminEnforced: asset.ReviewRequired, DismissesStale: true}, got["org/classic"])
-	require.Equal(t, asset.ReviewRequirement{State: asset.ReviewRequired, Count: 1, Source: asset.ReviewSourceRuleset, AdminEnforced: asset.ReviewUnknown}, got["org/ruleset"])
+		AdminEnforced: asset.ReviewRequired, DismissesStale: true, BypassKnown: true}, got["org/classic"])
+	require.Equal(t, asset.ReviewRequirement{State: asset.ReviewRequired, Count: 1, Source: asset.ReviewSourceRuleset, AdminEnforced: asset.ReviewRequired,
+		BypassKnown: true}, got["org/ruleset"])
+	require.Equal(t, asset.ReviewNotRequired, got["org/bypass"].State, "a ruleset someone may bypass is not a review rule that binds")
+	require.Equal(t, asset.ReviewNotRequired, got["org/eval"].State, "an evaluate-only ruleset enforces nothing")
 	require.Equal(t, asset.ReviewNotRequired, got["org/open"].State, "a readable branch with no review rule is an observation")
 	require.Equal(t, asset.ReviewNotRequired, got["org/noreviw"].State)
 	for _, unknown := range []string{"org/long", "org/null", "org/denied", "org/unobserved"} {

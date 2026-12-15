@@ -26,31 +26,37 @@ func (q *Queries) CountCodeFixLinksForFinding(ctx context.Context, findingID str
 const insertCodeFixLink = `-- name: InsertCodeFixLink :one
 INSERT INTO code_fix_links (
     finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by,
-    outside_files, pr_state, merge_commit, merged_at, created_at, updated_at
+    outside_files, outside_incomplete, base_ref, pr_created_at, pr_author,
+    pr_state, merge_commit, merged_at, created_at, updated_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-    $11, $12, $13, $14, $15::timestamptz, $15::timestamptz
+    $11, $12, $13, $14, $15,
+    $16, $17, $18, $19::timestamptz, $19::timestamptz
 )
 ON CONFLICT (finding_id, repo, pr_number) DO UPDATE SET updated_at = code_fix_links.updated_at
-RETURNING id, finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by, outside_files, pr_state, merge_commit, merged_at, outcome, outcome_at, last_polled_at, poll_error, created_at, updated_at
+RETURNING id, finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by, outside_files, pr_state, merge_commit, merged_at, outcome, outcome_at, last_polled_at, poll_error, created_at, updated_at, base_ref, pr_created_at, pr_author, outside_incomplete
 `
 
 type InsertCodeFixLinkParams struct {
-	FindingID    string
-	AssetID      string
-	Repo         string
-	Path         string
-	PrNumber     int32
-	PrUrl        string
-	Gate         string
-	ProposalID   pgtype.UUID
-	Agent        string
-	LinkedBy     string
-	OutsideFiles int32
-	PrState      string
-	MergeCommit  string
-	MergedAt     pgtype.Timestamptz
-	Now          time.Time
+	FindingID         string
+	AssetID           string
+	Repo              string
+	Path              string
+	PrNumber          int32
+	PrUrl             string
+	Gate              string
+	ProposalID        pgtype.UUID
+	Agent             string
+	LinkedBy          string
+	OutsideFiles      int32
+	OutsideIncomplete bool
+	BaseRef           string
+	PrCreatedAt       pgtype.Timestamptz
+	PrAuthor          string
+	PrState           string
+	MergeCommit       string
+	MergedAt          pgtype.Timestamptz
+	Now               time.Time
 }
 
 // Idempotent: linking the same pull request to the same finding again returns
@@ -68,6 +74,10 @@ func (q *Queries) InsertCodeFixLink(ctx context.Context, arg InsertCodeFixLinkPa
 		arg.Agent,
 		arg.LinkedBy,
 		arg.OutsideFiles,
+		arg.OutsideIncomplete,
+		arg.BaseRef,
+		arg.PrCreatedAt,
+		arg.PrAuthor,
 		arg.PrState,
 		arg.MergeCommit,
 		arg.MergedAt,
@@ -96,12 +106,16 @@ func (q *Queries) InsertCodeFixLink(ctx context.Context, arg InsertCodeFixLinkPa
 		&i.PollError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.BaseRef,
+		&i.PrCreatedAt,
+		&i.PrAuthor,
+		&i.OutsideIncomplete,
 	)
 	return i, err
 }
 
 const listCodeFixLinksForFinding = `-- name: ListCodeFixLinksForFinding :many
-SELECT id, finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by, outside_files, pr_state, merge_commit, merged_at, outcome, outcome_at, last_polled_at, poll_error, created_at, updated_at FROM code_fix_links WHERE finding_id = $1 ORDER BY created_at DESC
+SELECT id, finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by, outside_files, pr_state, merge_commit, merged_at, outcome, outcome_at, last_polled_at, poll_error, created_at, updated_at, base_ref, pr_created_at, pr_author, outside_incomplete FROM code_fix_links WHERE finding_id = $1 ORDER BY created_at DESC
 `
 
 func (q *Queries) ListCodeFixLinksForFinding(ctx context.Context, findingID string) ([]CodeFixLink, error) {
@@ -135,6 +149,10 @@ func (q *Queries) ListCodeFixLinksForFinding(ctx context.Context, findingID stri
 			&i.PollError,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.BaseRef,
+			&i.PrCreatedAt,
+			&i.PrAuthor,
+			&i.OutsideIncomplete,
 		); err != nil {
 			return nil, err
 		}
@@ -147,9 +165,9 @@ func (q *Queries) ListCodeFixLinksForFinding(ctx context.Context, findingID stri
 }
 
 const listCodeFixLinksToTrack = `-- name: ListCodeFixLinksToTrack :many
-SELECT id, finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by, outside_files, pr_state, merge_commit, merged_at, outcome, outcome_at, last_polled_at, poll_error, created_at, updated_at FROM code_fix_links
+SELECT id, finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by, outside_files, pr_state, merge_commit, merged_at, outcome, outcome_at, last_polled_at, poll_error, created_at, updated_at, base_ref, pr_created_at, pr_author, outside_incomplete FROM code_fix_links
 WHERE created_at > $1::timestamptz
-  AND (pr_state = 'open' OR (pr_state = 'merged' AND outcome <> 'fixed'))
+  AND (pr_state IN ('open', 'closed') OR (pr_state = 'merged' AND outcome <> 'fixed'))
 ORDER BY last_polled_at NULLS FIRST, created_at
 LIMIT $2
 `
@@ -159,8 +177,9 @@ type ListCodeFixLinksToTrackParams struct {
 	Lim   int32
 }
 
-// Links still open, or merged without a final outcome, created since the
-// cutoff; the least recently polled first, so a bounded run works through all.
+// Links still open or closed (a closed one may be reopened), or merged without
+// a final outcome, created since the cutoff; the least recently polled first,
+// so a bounded run works through all.
 func (q *Queries) ListCodeFixLinksToTrack(ctx context.Context, arg ListCodeFixLinksToTrackParams) ([]CodeFixLink, error) {
 	rows, err := q.db.Query(ctx, listCodeFixLinksToTrack, arg.Since, arg.Lim)
 	if err != nil {
@@ -192,6 +211,10 @@ func (q *Queries) ListCodeFixLinksToTrack(ctx context.Context, arg ListCodeFixLi
 			&i.PollError,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.BaseRef,
+			&i.PrCreatedAt,
+			&i.PrAuthor,
+			&i.OutsideIncomplete,
 		); err != nil {
 			return nil, err
 		}
@@ -206,7 +229,7 @@ func (q *Queries) ListCodeFixLinksToTrack(ctx context.Context, arg ListCodeFixLi
 const recordCodeFixOutcome = `-- name: RecordCodeFixOutcome :one
 UPDATE code_fix_links SET outcome = $1, outcome_at = $2::timestamptz, updated_at = $2::timestamptz
 WHERE id = $3 AND outcome <> 'fixed' AND outcome <> $1
-RETURNING id, finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by, outside_files, pr_state, merge_commit, merged_at, outcome, outcome_at, last_polled_at, poll_error, created_at, updated_at
+RETURNING id, finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by, outside_files, pr_state, merge_commit, merged_at, outcome, outcome_at, last_polled_at, poll_error, created_at, updated_at, base_ref, pr_created_at, pr_author, outside_incomplete
 `
 
 type RecordCodeFixOutcomeParams struct {
@@ -242,6 +265,10 @@ func (q *Queries) RecordCodeFixOutcome(ctx context.Context, arg RecordCodeFixOut
 		&i.PollError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.BaseRef,
+		&i.PrCreatedAt,
+		&i.PrAuthor,
+		&i.OutsideIncomplete,
 	)
 	return i, err
 }
@@ -251,7 +278,7 @@ UPDATE code_fix_links SET
     pr_state = $1, merge_commit = $2, merged_at = COALESCE(merged_at, $3),
     last_polled_at = $4::timestamptz, poll_error = '', updated_at = $4::timestamptz
 WHERE id = $5 AND pr_state <> 'merged'
-RETURNING id, finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by, outside_files, pr_state, merge_commit, merged_at, outcome, outcome_at, last_polled_at, poll_error, created_at, updated_at
+RETURNING id, finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by, outside_files, pr_state, merge_commit, merged_at, outcome, outcome_at, last_polled_at, poll_error, created_at, updated_at, base_ref, pr_created_at, pr_author, outside_incomplete
 `
 
 type RecordCodeFixPollParams struct {
@@ -294,6 +321,10 @@ func (q *Queries) RecordCodeFixPoll(ctx context.Context, arg RecordCodeFixPollPa
 		&i.PollError,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.BaseRef,
+		&i.PrCreatedAt,
+		&i.PrAuthor,
+		&i.OutsideIncomplete,
 	)
 	return i, err
 }
@@ -313,4 +344,27 @@ type RecordCodeFixPollMarkParams struct {
 func (q *Queries) RecordCodeFixPollMark(ctx context.Context, arg RecordCodeFixPollMarkParams) error {
 	_, err := q.db.Exec(ctx, recordCodeFixPollMark, arg.Now, arg.PollError, arg.ID)
 	return err
+}
+
+const stopTrackingCodeFixLinks = `-- name: StopTrackingCodeFixLinks :execrows
+UPDATE code_fix_links SET poll_error = $1, updated_at = $2::timestamptz
+WHERE created_at <= $3::timestamptz
+  AND poll_error <> $1
+  AND (pr_state IN ('open', 'closed') OR (pr_state = 'merged' AND outcome = ''))
+`
+
+type StopTrackingCodeFixLinksParams struct {
+	PollError string
+	Now       time.Time
+	Since     time.Time
+}
+
+// Links past the tracking window with no final result say so, rather than
+// staying "open" for ever: still not merged, or merged and never judged.
+func (q *Queries) StopTrackingCodeFixLinks(ctx context.Context, arg StopTrackingCodeFixLinksParams) (int64, error) {
+	result, err := q.db.Exec(ctx, stopTrackingCodeFixLinks, arg.PollError, arg.Now, arg.Since)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

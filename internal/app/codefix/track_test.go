@@ -156,7 +156,12 @@ func TestTrack_OpenAndClosedPullRequests(t *testing.T) {
 
 	res, err = w.svc.Track(context.Background(), 0)
 	require.NoError(t, err)
-	assert.Equal(t, TrackResult{}, res, "a closed, unmerged pull request is not polled again")
+	assert.Equal(t, TrackResult{Polled: 1}, res, "a closed pull request is polled again: it may be reopened")
+
+	w.addPR(openPR(7, planPath)) // reopened
+	_, err = w.svc.Track(context.Background(), 0)
+	require.NoError(t, err)
+	assert.Equal(t, PROpen, w.store.at(id).State, "a reopened pull request is seen")
 }
 
 func TestTrack_UnreadEvidenceChangesNothing(t *testing.T) {

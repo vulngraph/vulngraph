@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -12,25 +13,44 @@ import (
 	collectgithub "github.com/vulngraph/vulngraph/internal/collect/github"
 )
 
-// githubAppConfig finds the decrypted config of the enabled GitHub connector
-// that collects repo, the App a pull request of that repo is read with (ADR
-// 107). A repo no connector collects has no pull request Vulngraph can read.
-func githubAppConfig(connectorSvc *connector.Service) collectgithub.AppConfigFunc {
+// githubConnectors is the part of the connector service the pull request read
+// needs.
+type githubConnectors interface {
+	ConnectorsCollecting(ctx context.Context, assetID string) ([]string, error)
+	Get(ctx context.Context, id string) (connector.Connector, error)
+}
+
+// githubAppConfig finds the decrypted config of the one enabled GitHub
+// connector that collects repo, the App a pull request of that repo is read with
+// (ADR 107). A repo no connector collects has no pull request Vulngraph can
+// read. A repo that two enabled GitHub connectors collect (the same owner/name
+// on github.com and on a GitHub Enterprise server, say) is ambiguous: which one
+// the review rule came from is not known, so the read fails rather than ask the
+// wrong host.
+func githubAppConfig(connectorSvc githubConnectors) collectgithub.AppConfigFunc {
 	return func(ctx context.Context, repo string) (map[string]string, error) {
 		ids, err := connectorSvc.ConnectorsCollecting(ctx, repo)
 		if err != nil {
 			return nil, fmt.Errorf("connectors collecting %s: %w", repo, err)
 		}
+		var found *connector.Connector
 		for _, id := range ids {
 			c, err := connectorSvc.Get(ctx, id)
 			if err != nil {
 				return nil, fmt.Errorf("connector %s: %w", id, err)
 			}
-			if c.Type == connector.TypeGitHub && c.Enabled {
-				return c.Config, nil
+			if c.Type != connector.TypeGitHub || !c.Enabled {
+				continue
 			}
+			if found != nil {
+				return nil, fmt.Errorf("more than one enabled GitHub connector collects %s, so which host it is on is not known", repo)
+			}
+			found = &c
 		}
-		return nil, fmt.Errorf("no enabled GitHub connector collects %s", repo)
+		if found == nil {
+			return nil, fmt.Errorf("no enabled GitHub connector collects %s", repo)
+		}
+		return found.Config, nil
 	}
 }
 
@@ -49,15 +69,27 @@ func (p pullRequestReader) PullRequest(ctx context.Context, repo string, number 
 	}
 	return codefix.PullRequest{
 		Repo: pr.Repo, Number: pr.Number, HTMLURL: pr.HTMLURL, State: pr.State, Merged: pr.Merged, MergeCommit: pr.MergeCommit,
-		MergedAt: pr.MergedAt, BaseRef: pr.BaseRef, Files: pr.Files, FilesComplete: pr.FilesComplete,
+		MergedAt: pr.MergedAt, CreatedAt: pr.CreatedAt, Author: pr.Author, BaseRef: pr.BaseRef,
 	}, nil
 }
 
-// codeFixService builds the code-fix service. knowledge and proposals may be
-// nil where only tracking runs (the worker): planning and linking are served
-// by the serve pod.
+func (p pullRequestReader) ChangedFiles(ctx context.Context, repo string, number int) (codefix.ChangedFiles, error) {
+	files, err := p.r.ChangedFiles(ctx, repo, number)
+	if errors.Is(err, collectgithub.ErrPullRequestNotFound) {
+		return codefix.ChangedFiles{}, codefix.ErrPullRequestNotFound
+	}
+	if err != nil {
+		return codefix.ChangedFiles{}, fmt.Errorf("%w: %w", codefix.ErrUnreadable, err)
+	}
+	return codefix.ChangedFiles{Names: files.Names, Complete: files.Complete}, nil
+}
+
+// codeFixService builds the code-fix service. knowledge, proposals and
+// approvers may be nil where only tracking runs (the worker): planning and
+// linking are served by the serve pod. syncInterval is the GitHub sync interval.
 func codeFixService(pool *pgxpool.Pool, assets codefix.Assets, findings codefix.Findings, knowledge codefix.Knowledge,
-	proposals codefix.Proposals, connectorSvc *connector.Service, tagKeys []string) *codefix.Service {
+	proposals codefix.Proposals, approvers codefix.Approvers, connectorSvc *connector.Service, syncInterval time.Duration, tagKeys []string) *codefix.Service {
 	reader := pullRequestReader{r: collectgithub.NewPullRequestReader(githubAppConfig(connectorSvc))}
-	return codefix.NewService(codefix.NewPGRepo(pool), assets, findings, knowledge, proposals, reader, tagKeys)
+	return codefix.NewService(codefix.NewPGRepo(pool), assets, findings, knowledge, proposals, reader, tagKeys).
+		WithApprovers(approvers).WithSyncInterval(syncInterval)
 }

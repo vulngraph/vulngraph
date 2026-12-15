@@ -126,6 +126,10 @@ func TestProposeCodeFix_Refusals(t *testing.T) {
 		"long summary":        func(f *NewCodeFix) { f.Summary = string(make([]rune, MaxSummaryRunes+1)) },
 		"summary two lines":   func(f *NewCodeFix) { f.Summary = "a\nb" },
 		"bidi in the path":    func(f *NewCodeFix) { f.Path = "a\u202eb.tf" },
+		"no path":             func(f *NewCodeFix) { f.Path = "" },
+		"path is the root":    func(f *NewCodeFix) { f.Path = "/" },
+		"path is dot-slash":   func(f *NewCodeFix) { f.Path = "./" },
+		"path climbs out":     func(f *NewCodeFix) { f.Path = "a/../.." },
 		"long patch summary":  func(f *NewCodeFix) { f.PatchSummary = string(make([]rune, MaxPatchSummaryRunes+1)) },
 		"no rationale":        func(f *NewCodeFix) { f.Rationale = "" },
 		"bad work item":       func(f *NewCodeFix) { f.WorkItemID = "x" },
@@ -250,4 +254,23 @@ func TestList_AnAccountLimitedCredentialIsNotListedAnotherAgentsCodeFix(t *testi
 	got, err = svc.List(session(auth.RoleViewer), ProposalFilter{}, false)
 	require.NoError(t, err)
 	assert.Len(t, got, 3, "people see every proposal")
+}
+
+func TestProposeCodeFix_StoresTheNormalisedPath(t *testing.T) {
+	svc, repo := newCodeFixService(t)
+	in := someFix()
+	in.Path = "./modules//net/../net/main.tf/"
+	p, err := svc.ProposeCodeFix(agentKey(auth.RoleAdmin, "admin"), in)
+	require.NoError(t, err)
+	assert.Equal(t, "modules/net/main.tf", p.Params[ParamPath])
+	assert.Equal(t, "modules/net/main.tf", repo.stored[0].Params[ParamPath])
+}
+
+func TestNormalizeCodeFixPath(t *testing.T) {
+	for in, want := range map[string]string{
+		"": "", "/": "", "./": "", ".": "", "..": "", "a/../..": "", " / ": "",
+		"a/b.tf": "a/b.tf", "/a/b.tf": "a/b.tf", "./a/./b.tf/": "a/b.tf", "a/../b": "b", "../../etc/passwd": "etc/passwd",
+	} {
+		assert.Equal(t, want, NormalizeCodeFixPath(in), in)
+	}
 }

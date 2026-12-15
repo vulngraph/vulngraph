@@ -58,7 +58,7 @@ func (w *CodeFixTrackWorker) Work(ctx context.Context, _ *river.Job[CodeFixTrack
 		return fmt.Errorf("code_fix_track: %w", err)
 	}
 	log.FromContext(ctx).Info().
-		Int("polled", res.Polled).Int("merged", res.Merged).Int("fixed", res.Fixed).Int("flagged", res.Flagged).Int("unread", res.Unread).
+		Int("polled", res.Polled).Int("merged", res.Merged).Int("fixed", res.Fixed).Int("flagged", res.Flagged).Int("unread", res.Unread).Int("refused", res.Refused).
 		Msg("code-fix pull requests tracked")
 	return nil
 }

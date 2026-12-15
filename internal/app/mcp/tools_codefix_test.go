@@ -48,7 +48,7 @@ func goodPlan(gate string) codefix.Plan {
 		FindingID: "f1", AssetID: "a1", DeclaredKnown: true, DefaultBranch: "main", Reviewers: "network",
 		Target:      codefix.Target{Repo: "acme-corp/infra", Path: "modules/net/main.tf", Source: codefix.SourceFixLocation},
 		Sources:     []codefix.Source{{Kind: codefix.SourceFixLocation, Repo: "acme-corp/infra", Path: "modules/net/main.tf", Confidence: "high", Chosen: true}},
-		Review:      asset.ReviewRequirement{State: asset.ReviewRequired, Count: 1, Source: asset.ReviewSourceBranchProtection, AdminEnforced: asset.ReviewRequired},
+		Review:      asset.ReviewRequirement{State: asset.ReviewRequired, Count: 1, Source: asset.ReviewSourceBranchProtection, AdminEnforced: asset.ReviewRequired, RequireLastPush: true, BypassKnown: true},
 		Gate:        codefix.Gate{Kind: gate, Reason: "because"},
 		GroundRules: []codefix.GroundRule{{Text: "no prod changes on Friday", Use: "answer"}},
 	}
@@ -65,7 +65,8 @@ func TestPlanCodeFix_ReturnsThePlan(t *testing.T) {
 	require.Equal(t, codefix.Subject{FindingID: "f1"}, cf.gotSub)
 	text := resultText(t, resp)
 	for _, want := range []string{`"abstain":false`, `"repo":"acme-corp/infra"`, `"path":"modules/net/main.tf"`, `"kind":"pr_review"`,
-		`"reviewers":"network"`, `"no prod changes on Friday"`, `"required":"true"`, `"default_branch":"main"`, "link_pull_request", `"chosen":true`} {
+		`"reviewers":"network"`, `"no prod changes on Friday"`, `"required":"true"`, `"default_branch":"main"`, "link_pull_request", `"chosen":true`,
+		`"requires_last_push_approval":true`, `"bypass_actors_known":true`, `"bypass_actors":0`} {
 		assert.Contains(t, text, want)
 	}
 }

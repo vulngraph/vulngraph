@@ -29,7 +29,7 @@ const (
 const codeFixInstructions = "To fix a finding in code, call plan_code_fix and follow its gate: pr_review means GitHub's own " +
 	"review is the approval, so open the pull request with your own GitHub access; vulngraph_approval means file " +
 	"propose_code_fix and wait for a person before you open it. Then record the pull request with link_pull_request. " +
-	"Vulngraph never opens or merges a pull request, and a merged pull request is not proof of a fix until the resource changes. "
+	"Vulngraph never opens or merges a pull request, and a merged pull request is not proof of a fix until the resource is seen changed after it. "
 
 // CodeFix plans and links code fixes. *codefix.Service implements it.
 type CodeFix interface {
@@ -98,8 +98,9 @@ func planView(p codefix.Plan) map[string]any {
 	out["review"] = map[string]any{
 		"required": string(p.Review.State), "count": p.Review.Count, "codeowner_review": p.Review.CodeOwner,
 		"source": p.Review.Source, "admin_enforced": string(p.Review.AdminEnforced), "dismisses_stale_reviews": p.Review.DismissesStale,
+		"requires_last_push_approval": p.Review.RequireLastPush, "bypass_actors_known": p.Review.BypassKnown, "bypass_actors": p.Review.BypassCount,
 	}
-	out["gate"] = map[string]any{"kind": p.Gate.Kind, "reason": p.Gate.Reason, "caveats": p.Gate.Caveats}
+	out["gate"] = map[string]any{"kind": p.Gate.Kind, "reason": p.Gate.Reason}
 	if p.Gate.Kind == codefix.GatePRReview {
 		out["next"] = fmt.Sprintf("GitHub's review is the approval. Open a pull request against %s that changes %s, with your own GitHub access, "+
 			"then call link_pull_request with its URL and finding_id. Vulngraph opens nothing.", p.DefaultBranch, p.Target.Path)
@@ -113,7 +114,7 @@ func planView(p codefix.Plan) map[string]any {
 func linkView(l codefix.Link) map[string]any {
 	out := map[string]any{
 		"id": l.ID, "finding_id": l.FindingID, "repo": l.Repo, "path": l.Path, "pr_number": l.Number, "pr_url": l.URL,
-		"gate": l.Gate, "state": l.State, "outside_files": l.OutsideFiles, "outcome": l.Outcome,
+		"gate": l.Gate, "state": l.State, "outside_files": l.OutsideFiles, "outside_files_incomplete": l.OutsideIncomplete, "outcome": l.Outcome,
 	}
 	if l.ProposalID != "" {
 		out["proposal_id"] = l.ProposalID
@@ -128,8 +129,9 @@ func (h *Handler) WithCodeFix(cf CodeFix, proposer CodeFixProposer) *Handler {
 		Description: "Where and how to fix a finding in code, and who approves. Read only. Returns the target repo and path " +
 			"(from fix_location and the declared deploys_from and module_source claims, each with its use), the reviewers " +
 			"(the CODEOWNERS team), the ground rules, the observed review requirement of the repo's default branch, and gate: " +
-			"pr_review (GitHub enforces an approving review, so open the pull request yourself) or vulngraph_approval (a person " +
-			"approves the plan in Vulngraph first). When no repo and file is established it abstains, with the reason: do not " +
+			"pr_review (GitHub enforces an approving review that binds administrators, dismisses stale approvals or requires approval of the " +
+			"last push, and has no bypass actors, all observed on a recent sync, so open the pull request yourself) or vulngraph_approval (a " +
+			"person approves the plan in Vulngraph first; anything not observed lands here). When no repo and file is established it abstains, with the reason: do not " +
 			"guess. Vulngraph never opens a pull request. Not available to a credential limited to some accounts.",
 		InputSchema: objSchema(map[string]any{
 			"finding_id": strProp("the finding to fix (preferred)"),
@@ -151,8 +153,9 @@ func (h *Handler) WithCodeFix(cf CodeFix, proposer CodeFixProposer) *Handler {
 		Description: "Record the pull request you opened for a finding. Vulngraph reads it through its own read-only GitHub App and " +
 			"refuses unless it exists in the plan's repo, targets the repo's default branch, and changes the planned path or " +
 			"something under it. When plan_code_fix gave gate vulngraph_approval, proposal_id of your approved code_fix proposal is " +
-			"required. Give finding_id or proposal_id. Vulngraph then tracks it: merged, then whether the resource changed. " +
-			"A merged pull request is not proof of a fix. Admin credentials only; not available to a credential limited to some accounts.",
+			"required, the pull request must have been opened after the approval and not be merged yet, and one approval covers one " +
+			"pull request. Give finding_id or proposal_id. Vulngraph then tracks it: merged, then whether the finding resolved and the " +
+			"resource was seen changed after the merge. A merged pull request is not proof of a fix. Admin credentials only; not available to a credential limited to some accounts.",
 		InputSchema: objSchema(map[string]any{
 			"pr_url":      strProp("https://<github host>/<owner>/<repo>/pull/<number>"),
 			"finding_id":  strProp("the finding the pull request fixes"),

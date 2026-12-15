@@ -123,9 +123,9 @@ test("shows the pull request an agent opened for the finding", async () => {
         links: [
           {
             id: "l1", repo: "acme-corp/infra", path: "main.tf", pr_number: 7, pr_url: "https://github.com/acme-corp/infra/pull/7",
-            gate: "pr_review", linked_by: "ops@example.com", linked_at: "2026-12-14T00:00:00Z", state: "merged",
+            gate: "pr_review", linked_by: "ops", linked_at: "2026-12-14T00:00:00Z", state: "merged",
             merged_at: "2026-12-14T10:00:00Z", outcome: "fixed", outcome_at: "2026-12-14T12:00:00Z", flagged: false,
-            outside_files: 0, last_polled_at: null,
+            outside_files: 0, outside_files_incomplete: false, last_polled_at: null,
           },
         ],
       }),
@@ -134,6 +134,6 @@ test("shows the pull request an agent opened for the finding", async () => {
 
   renderApp("/investigate/findings/f1");
 
-  expect(await screen.findByText("Fixed by PR #7")).toBeInTheDocument();
+  expect(await screen.findByText("Resolved after PR #7 merged")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "acme-corp/infra #7" })).toBeInTheDocument();
 });

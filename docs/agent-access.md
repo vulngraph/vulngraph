@@ -532,27 +532,33 @@ and tracks the pull request to done. The design is in [ADR 107](adr/107-code-fix
    an attested declared claim (`use` answer); when they disagree, when two repos tie, or when a declaration
    is only a lead, it abstains and says why. It is not available to a credential limited to some accounts.
 2. **The gate is decided from what the collector observed** of the repo's default branch: classic branch
-   protection and the active rulesets. `pr_review`: at least one approving review by people is required and,
-   where CODEOWNERS covers the planned path, a code owner's review too. GitHub's review is the approval, so
-   the agent opens the pull request at once. `vulngraph_approval`: anything else, including a branch with no
-   protection and a rule that could not be read (it fails closed). The agent files `propose_code_fix`, a
+   protection and the active rulesets that no one may bypass. `pr_review`: at least one approving review by
+   people is required and, where CODEOWNERS covers the planned path, a code owner's review too; the rule binds
+   administrators, a push after an approval cannot ride on it (stale approvals are dismissed, or the last push
+   needs approval), and no actor may bypass it. GitHub's review is the approval, so the agent opens the pull
+   request at once. `vulngraph_approval`: anything else, including a branch with no protection, a rule or a
+   bypass list that could not be read, and a repo not synced within twice the sync interval (it fails closed). The agent files `propose_code_fix`, a
    person approves the plan in **Decisions → Agent proposals** ("Open a pull request in `acme-corp/infra` to
    fix ..."), and only then is the agent told it may open the pull request. Approving a code fix runs
    nothing: it never reaches the executor.
 3. **Link.** The agent calls `link_pull_request` with the pull request URL and the `finding_id` (or the
    approved `proposal_id`). Vulngraph reads the pull request through its read-only App and refuses unless it
    exists in the plan's repo, targets the default branch (the branch whose rule it read), and changes the
-   planned path or something under it. At most five pull requests are linked to one finding.
+   planned path or something under it. Under an approval the pull request must have been opened after the
+   person approved and not be merged yet, the approver must still hold their admin authority, and one approval
+   covers one pull request. At most five pull requests are linked to one finding.
 4. **Track.** Every ten minutes a job reads the linked open pull requests (at most 100 a run, none older
-   than 30 days): open, closed, or merged with its merge commit. After the finding's resource is next seen
-   in a sync, a finding resolved `fixed` after the merge shows "fixed by PR #N". A pull request that merged
+   than 30 days): open, closed (it may be reopened), or merged with its merge commit; a merge is recorded only
+   if it is still the linked change. After the finding's resource is next seen in a sync, a finding resolved
+   `fixed` after the merge shows "resolved after PR #N merged" (only the latest merged pull request of a
+   finding is credited). A pull request that merged
    while the finding stays open, with the resource seen again a day after the merge, is flagged "merged,
    resource unchanged". A merge is not proof of a fix; the resource is. The finding's page shows the link,
    its state and the outcome. A fixed finding corroborates an attested, fresh `deploys_from` claim through
    the claim recheck, as for any fix.
 
-The observed review rule is as old as the last GitHub sweep. Administrators and a ruleset's bypass actors
-can still merge without review: the plan says when the classic rule is not enforced for administrators.
+The observed review rule is as old as the last GitHub sweep, and one older than twice the sync interval is not
+relied on. A rule administrators are not bound by, or that anyone may bypass, never opens the `pr_review` gate.
 
 ## Choose where inference runs
 

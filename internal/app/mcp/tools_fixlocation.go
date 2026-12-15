@@ -35,9 +35,11 @@ func (h *Handler) WithOwnerTagKeys(keys []string) *Handler { h.ownerTags = keys;
 // addFixLocation puts the fix_location block on a get_asset_context response.
 // An account-limited caller gets no key at all: repo assets belong to no
 // account, and a stub or count would still tell the agent repos exist.
-func (h *Handler) addFixLocation(ctx context.Context, out map[string]any, a asset.Asset) {
+// It returns the repos that declare the asset, for the knowledge block, and false
+// when they could not be read.
+func (h *Handler) addFixLocation(ctx context.Context, out map[string]any, a asset.Asset) ([]string, bool) {
 	if _, scoped := estatescope.From(ctx); scoped {
-		return
+		return nil, true
 	}
 	fl, err := h.assets.FixLocation(ctx, a, h.ownerTags)
 	if err != nil {
@@ -48,10 +50,15 @@ func (h *Handler) addFixLocation(ctx context.Context, out map[string]any, a asse
 		}
 		fl = asset.FixLocation{Reason: reason}
 	}
+	var repos []string
+	for _, r := range fl.Repos {
+		repos = append(repos, r.Repo)
+	}
 	view := fixLocationView{FixLocation: fl}
 	view.addDeclared(ctx, h.knowledge, a)
 	h.recordGap(ctx, a, view)
 	out["fix_location"] = view
+	return repos, err == nil && fl.Known
 }
 
 // WithGaps sets where a lookup that found no fix location is counted.

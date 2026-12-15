@@ -580,6 +580,10 @@ type Note struct {
 	ProposerUserID         string
 	Citations              []string
 	VerifiedByOutcomeAt    pgtype.Timestamptz
+	Origin                 string
+	OriginRef              string
+	Anchor                 string
+	SourceUnreadAt         pgtype.Timestamptz
 }
 
 type NoteAnchorCheck struct {

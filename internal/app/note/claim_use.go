@@ -50,15 +50,23 @@ const (
 // IaC evidence is not a claim gone bad, only one the graph cannot confirm.
 func Use(n Note, check *AnchorCheck, now time.Time, lastCheckFreshWithin time.Duration) string {
 	use := useOf(n, check, now, lastCheckFreshWithin)
-	if n.Status == StatusProposed && use != UseWithheld {
+	if n.Status == StatusProposed && use != UseWithheld && (use != UseAnswer || !observedAgrees(n, check)) {
 		// No person has attested it: whatever the graph says, it is a lead.
 		return UseLead
 	}
 	return use
 }
 
+// observedAgrees reports whether the graph itself confirms a claim read from a
+// repo's file: its latest recheck, which useOf already found current, is fresh.
+// It is the only thing besides a person's acceptance that lifts such a claim
+// above a lead. An agent's proposal is never lifted by it.
+func observedAgrees(n Note, check *AnchorCheck) bool {
+	return n.Origin != "" && n.SubjectKind == SubjectAccount && check != nil && check.State == CheckFresh
+}
+
 func useOf(n Note, check *AnchorCheck, now time.Time, lastCheckFreshWithin time.Duration) string {
-	if n.Expired(now) {
+	if n.Expired(now) || (n.Origin != "" && !n.SourceUnreadAt.IsZero()) {
 		return UseWithheld
 	}
 	if check != nil && check.State != CheckFresh && check.State != CheckContradicted {
@@ -74,8 +82,6 @@ func useOf(n Note, check *AnchorCheck, now time.Time, lastCheckFreshWithin time.
 		return UseVerifyFirst
 	case NeedsCheck(n) && (check == nil || checkStale(check, now, lastCheckFreshWithin)):
 		return UseVerifyFirst
-	case n.Status == StatusProposed:
-		return UseLead
 	}
 	return UseAnswer
 }
@@ -107,8 +113,8 @@ func subjectInScope(n Note, scope estatescope.Scope, assetAccount string) bool {
 		return scope.Has(assetAccount)
 	case SubjectAccount:
 		return scope.Has(n.SubjectID)
-	case SubjectEstate:
-		return true
+	case SubjectEstate, SubjectRepo:
+		return true // a repo belongs to no account: the audience alone decides
 	}
 	return false
 }

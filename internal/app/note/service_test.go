@@ -321,7 +321,7 @@ func (f *fakeRepo) Get(_ context.Context, id string) (Note, error) {
 	return n, nil
 }
 
-func (f *fakeRepo) Confirm(_ context.Context, cur Note, by, ifHash string, now time.Time, caps Caps) (Note, error) {
+func (f *fakeRepo) Confirm(_ context.Context, cur Note, by, ifHash string, now time.Time, caps Caps, audience []string, newHash string) (Note, error) {
 	n, ok := f.rows[cur.ID]
 	if !ok || n.Expired(now) || n.Status != StatusProposed || n.ContentHash != ifHash {
 		return Note{}, ErrNotFound
@@ -329,7 +329,7 @@ func (f *fakeRepo) Confirm(_ context.Context, cur Note, by, ifHash string, now t
 	if n.IsClaim() {
 		claims, onSubject := 0, 0
 		for _, r := range f.rows {
-			if r.IsClaim() && r.Status == StatusConfirmed && !r.Expired(now) {
+			if r.IsClaim() && r.Status == StatusConfirmed && r.Origin == "" && !r.Expired(now) {
 				claims++
 				if r.SubjectKind == n.SubjectKind && r.SubjectID == n.SubjectID {
 					onSubject++
@@ -341,6 +341,12 @@ func (f *fakeRepo) Confirm(_ context.Context, cur Note, by, ifHash string, now t
 		}
 	}
 	n.Status, n.ConfirmedBy, n.ConfirmedAt = StatusConfirmed, by, now
+	if audience != nil {
+		n.Audience = audience
+	}
+	if newHash != "" {
+		n.ContentHash = newHash
+	}
 	f.rows[cur.ID] = n
 	return n, nil
 }
@@ -729,13 +735,13 @@ type confirmedFirstRepo struct {
 	remove bool
 }
 
-func (r confirmedFirstRepo) Confirm(ctx context.Context, cur Note, by, ifHash string, now time.Time, caps Caps) (Note, error) {
+func (r confirmedFirstRepo) Confirm(ctx context.Context, cur Note, by, ifHash string, now time.Time, caps Caps, audience []string, newHash string) (Note, error) {
 	if r.remove {
 		delete(r.rows, r.id)
-	} else if _, err := r.fakeRepo.Confirm(ctx, cur, r.by, ifHash, now, caps); err != nil {
+	} else if _, err := r.fakeRepo.Confirm(ctx, cur, r.by, ifHash, now, caps, audience, newHash); err != nil {
 		return Note{}, err
 	}
-	return r.fakeRepo.Confirm(ctx, cur, by, ifHash, now, caps)
+	return r.fakeRepo.Confirm(ctx, cur, by, ifHash, now, caps, audience, newHash)
 }
 
 func TestDelete(t *testing.T) {
@@ -836,4 +842,67 @@ func TestAdd_AuditRowNamesTheMachineCredential(t *testing.T) {
 	d = nil
 	require.NoError(t, json.Unmarshal([]byte(audit.events[1].Details), &d))
 	require.NotContains(t, d, "api_key_id", "a session's row is unchanged")
+}
+
+func (f *fakeRepo) ListSynced(_ context.Context, repo string) ([]Note, error) {
+	var out []Note
+	for _, r := range f.rows {
+		if r.Origin != "" && r.OriginRef == repo {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func (f *fakeRepo) ListSyncedRepos(context.Context) ([]string, error) {
+	var out []string
+	for _, r := range f.rows {
+		if r.Origin != "" && !slices.Contains(out, r.OriginRef) {
+			out = append(out, r.OriginRef)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func (f *fakeRepo) InsertSynced(_ context.Context, n Note) (Note, error) {
+	f.seq++
+	n.ID = fmt.Sprintf("00000000-0000-0000-0000-%012d", f.seq)
+	n.CreatedAt = testNow
+	f.rows[n.ID] = n
+	return n, nil
+}
+
+func (f *fakeRepo) RenewSynced(_ context.Context, id, anchor string, expiresAt time.Time, follow bool, audience []string, hash string) error {
+	n := f.rows[id]
+	n.Anchor, n.ExpiresAt, n.VerifyBy, n.SourceUnreadAt = anchor, expiresAt, expiresAt, time.Time{}
+	if follow {
+		n.Audience, n.ContentHash = audience, hash
+	}
+	f.rows[id] = n
+	return nil
+}
+
+func (f *fakeRepo) DeleteSynced(_ context.Context, ids []string) (int64, error) {
+	var n int64
+	for _, id := range ids {
+		if _, ok := f.rows[id]; ok {
+			delete(f.rows, id)
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (f *fakeRepo) MarkSyncedUnread(_ context.Context, repo string, now time.Time) (int64, error) {
+	var n int64
+	for id, r := range f.rows {
+		if r.Origin != "" && r.OriginRef == repo && r.SourceUnreadAt.IsZero() {
+			r.SourceUnreadAt = now
+			f.rows[id] = r
+			n++
+		}
+	}
+	return n, nil
 }

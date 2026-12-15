@@ -121,13 +121,13 @@ func TestPGRepo_Proposals(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, got.VerifiedByOutcomeAt.IsZero(), "a proposal is never verified by outcome")
 
-		_, err = repo.Confirm(ctx, mine, "boss@b.example", "not-the-hash", now, DefaultCaps())
+		_, err = repo.Confirm(ctx, mine, "boss@b.example", "not-the-hash", now, DefaultCaps(), nil, "")
 		require.ErrorIs(t, err, ErrNotFound, "accepting matches on the content hash in the update itself")
 		noRoom := DefaultCaps()
 		noRoom.PerSubjectClaims = 0
-		_, err = repo.Confirm(ctx, mine, "boss@b.example", mine.ContentHash, now, noRoom)
+		_, err = repo.Confirm(ctx, mine, "boss@b.example", mine.ContentHash, now, noRoom, nil, "")
 		require.ErrorIs(t, err, ErrTooManyClaims, "accepting a claim counts against the claim caps")
-		confirmed, err := repo.Confirm(ctx, mine, "boss@b.example", mine.ContentHash, now, DefaultCaps())
+		confirmed, err := repo.Confirm(ctx, mine, "boss@b.example", mine.ContentHash, now, DefaultCaps(), nil, "")
 		require.NoError(t, err)
 		require.Equal(t, StatusConfirmed, confirmed.Status)
 		require.NoError(t, repo.SetOutcomeVerified(ctx, mine.ID, fixed, verifyBy, now))

@@ -49,7 +49,7 @@ func (r *claimRepo) Get(_ context.Context, id string) (note.Note, error) {
 	return n, nil
 }
 
-func (r *claimRepo) Confirm(_ context.Context, cur note.Note, by, ifHash string, now time.Time, _ note.Caps) (note.Note, error) {
+func (r *claimRepo) Confirm(_ context.Context, cur note.Note, by, ifHash string, now time.Time, _ note.Caps, _ []string, _ string) (note.Note, error) {
 	n, ok := r.rows[cur.ID]
 	if !ok || n.Status != note.StatusProposed || n.Expired(now) || n.ContentHash != ifHash {
 		return note.Note{}, note.ErrNotFound
@@ -57,6 +57,21 @@ func (r *claimRepo) Confirm(_ context.Context, cur note.Note, by, ifHash string,
 	n.Status, n.ConfirmedBy, n.ConfirmedAt = note.StatusConfirmed, by, now
 	r.rows[cur.ID] = n
 	return n, nil
+}
+
+func (r *claimRepo) ListSynced(context.Context, string) ([]note.Note, error) { return nil, nil }
+func (r *claimRepo) ListSyncedRepos(context.Context) ([]string, error)       { return nil, nil }
+func (r *claimRepo) InsertSynced(_ context.Context, n note.Note) (note.Note, error) {
+	n.ID = fmt.Sprintf("00000000-0000-0000-0000-%012d", len(r.rows)+1)
+	r.rows[n.ID] = n
+	return n, nil
+}
+func (r *claimRepo) RenewSynced(context.Context, string, string, time.Time, bool, []string, string) error {
+	return nil
+}
+func (r *claimRepo) DeleteSynced(context.Context, []string) (int64, error) { return 0, nil }
+func (r *claimRepo) MarkSyncedUnread(context.Context, string, time.Time) (int64, error) {
+	return 0, nil
 }
 
 func (r *claimRepo) Delete(_ context.Context, id string) error {
@@ -358,7 +373,7 @@ func TestKnowledgeScenarios(t *testing.T) {
 			s.graph.gone = true
 			s.recheck()
 			// The handler itself fails on a missing asset; the knowledge reader is what is asserted.
-			k, err := s.svc.KnowledgeFor(context.Background(), "a-1", "111")
+			k, err := s.svc.KnowledgeFor(context.Background(), "a-1", "111", nil)
 			require.NoError(t, err)
 			require.Empty(t, k.Claims)
 			require.True(t, k.WithheldKnown)
@@ -514,7 +529,7 @@ func TestKnowledgeScenarios(t *testing.T) {
 
 type failingKnowledge struct{}
 
-func (failingKnowledge) KnowledgeFor(context.Context, string, string) (*note.Knowledge, error) {
+func (failingKnowledge) KnowledgeFor(context.Context, string, string, []string) (*note.Knowledge, error) {
 	return nil, fmt.Errorf("pg down")
 }
 

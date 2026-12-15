@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -45,6 +46,9 @@ type Knowledge struct {
 	Claims []KnowledgeItem `json:"claims,omitempty"`
 	// Truncated: more listable claims were left out to keep the block small.
 	Truncated bool `json:"truncated,omitempty"`
+	// RepoClaimsUnknown: the repos that declare the asset could not be read, so
+	// what they declare about themselves is not in the block.
+	RepoClaimsUnknown bool `json:"repo_claims_unknown,omitempty"`
 	// WithheldKnown: a claim the caller may see exists but cannot be relied on
 	// at all right now. Nothing about claims the caller may not see is ever said.
 	WithheldKnown  bool   `json:"withheld_known,omitempty"`
@@ -65,7 +69,11 @@ type KnowledgeItem struct {
 	// Status is proposed for an agent's proposal no person has accepted (always
 	// use lead, read back only by its proposer), confirmed otherwise. ConfirmedBy
 	// and ConfirmedAt are the attestation of the person who accepted or declared it.
-	Status      string     `json:"status"`
+	Status string `json:"status"`
+	// Origin and Anchor are set for a claim read from a repo's context file: where it
+	// came from (declared_by names the repo), and the blob SHA of the file it was read from.
+	Origin      string     `json:"origin,omitempty"`
+	Anchor      string     `json:"anchor,omitempty"`
 	ConfirmedBy string     `json:"confirmed_by,omitempty"`
 	ConfirmedAt *time.Time `json:"confirmed_at,omitempty"`
 	// VerifiedByOutcome is when a finding on the asset was last seen fixed after
@@ -87,17 +95,17 @@ type KnowledgeCheck struct {
 
 // KnowledgeReader reads the knowledge block for an asset. *Service implements it.
 type KnowledgeReader interface {
-	KnowledgeFor(ctx context.Context, assetID, accountID string) (*Knowledge, error)
+	KnowledgeFor(ctx context.Context, assetID, accountID string, repos []string) (*Knowledge, error)
 }
 
 // BlockFor is what a context bundle holds under "knowledge": nil to leave the
 // key out (nothing the caller may see), the block, or a known=false block when
 // there is no reader or the read failed. A failed read is never an empty block.
-func BlockFor(ctx context.Context, r KnowledgeReader, assetID, accountID string) *Knowledge {
+func BlockFor(ctx context.Context, r KnowledgeReader, assetID, accountID string, repos []string) *Knowledge {
 	if r == nil {
 		return UnknownKnowledge("no declared-knowledge source is configured")
 	}
-	k, err := r.KnowledgeFor(ctx, assetID, accountID)
+	k, err := r.KnowledgeFor(ctx, assetID, accountID, repos)
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Str("asset_id", assetID).Msg("note: declared knowledge read failed; knowledge known=false")
 		return UnknownKnowledge("the declared knowledge could not be read")
@@ -105,17 +113,33 @@ func BlockFor(ctx context.Context, r KnowledgeReader, assetID, accountID string)
 	return k
 }
 
+// ReposUnread marks a block, or builds one when there is none, as lacking the
+// claims of the repos that declare the asset because they could not be read.
+func ReposUnread(k *Knowledge) *Knowledge {
+	if k == nil {
+		k = &Knowledge{Known: true}
+	}
+	k.RepoClaimsUnknown = true
+	return k
+}
+
 // UnknownKnowledge is the block for a failed claims read.
 func UnknownKnowledge(reason string) *Knowledge { return &Knowledge{Known: false, Reason: reason} }
 
 // KnowledgeFor returns the knowledge block for an asset in accountID, limited
-// to what the caller's estatescope (if any) may see. It returns nil, nil when
-// there is nothing to say, so the caller leaves the key out. An error means the
-// claims could not be read.
-func (s *Service) KnowledgeFor(ctx context.Context, assetID, accountID string) (*Knowledge, error) {
+// to what the caller's estatescope (if any) may see. repos are the repos the
+// asset's fix_location names as candidates: what each declares about itself is
+// part of the block. It returns nil, nil when there is nothing to say, so the
+// caller leaves the key out. An error means the claims could not be read.
+func (s *Service) KnowledgeFor(ctx context.Context, assetID, accountID string, repos []string) (*Knowledge, error) {
 	subjects := []Subject{{SubjectAsset, assetID}, {SubjectEstate, EstateSubjectID}}
 	if accountID != "" {
 		subjects = append(subjects, Subject{SubjectAccount, accountID})
+	}
+	for _, r := range repos {
+		if key := repoKey(r); validRepoName(key) && !slices.Contains(subjects, Subject{SubjectRepo, key}) {
+			subjects = append(subjects, Subject{SubjectRepo, key})
+		}
 	}
 	claims, err := s.repo.ListClaims(ctx, subjects, s.now(), viewerCredential(ctx))
 	if err != nil {
@@ -248,6 +272,9 @@ func knowledgeItem(c Evaluated) KnowledgeItem {
 		DeclaredBy: c.Author, DeclaredAt: c.CreatedAt, VerifyBy: c.VerifyBy, ClaimID: c.ID,
 	}
 	item.Status, item.ConfirmedBy = c.Status, c.ConfirmedBy
+	if c.Origin != "" {
+		item.Origin, item.Anchor = c.Origin, c.Anchor
+	}
 	if !c.ConfirmedAt.IsZero() {
 		at := c.ConfirmedAt
 		item.ConfirmedAt = &at
@@ -272,14 +299,16 @@ func useRank(use string) int {
 	return 2
 }
 
-// subjectRank orders an asset's own claims before its account's, and those
-// before the estate's.
+// subjectRank orders an asset's own claims before those of the repos that
+// declare it, those before its account's, and those before the estate's.
 func subjectRank(kind string) int {
 	switch kind {
 	case SubjectAsset:
 		return 0
-	case SubjectAccount:
+	case SubjectRepo:
 		return 1
+	case SubjectAccount:
+		return 2
 	}
-	return 2
+	return 3
 }

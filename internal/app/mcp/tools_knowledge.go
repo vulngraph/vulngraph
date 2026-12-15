@@ -112,8 +112,14 @@ func (h *Handler) groundRulesResource(ctx context.Context) (string, *rpcError) {
 // addKnowledge puts the knowledge block on a get_asset_context response. The
 // reader limits it to what an account-limited caller may see; when that is
 // nothing the key is left out, so the response matches an asset with no claims.
-func (h *Handler) addKnowledge(ctx context.Context, out map[string]any, a asset.Asset) {
-	if k := note.BlockFor(ctx, h.knowledge, a.ID, a.AccountID); k != nil {
+// repos are the repos that declare the asset: what each declares about itself
+// is in the block, and reposKnown false says they could not be read.
+func (h *Handler) addKnowledge(ctx context.Context, out map[string]any, a asset.Asset, repos []string, reposKnown bool) {
+	k := note.BlockFor(ctx, h.knowledge, a.ID, a.AccountID, repos)
+	if !reposKnown {
+		k = note.ReposUnread(k)
+	}
+	if k != nil {
 		out["knowledge"] = k
 	}
 }

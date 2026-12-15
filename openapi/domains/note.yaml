@@ -235,8 +235,11 @@ components:
   schemas:
     NoteSubjectKind:
       type: string
-      description: A plain note attaches to an asset or a finding; a claim attaches to an asset, an account or the estate (subject_id estate), never a finding.
-      enum: [asset, finding, account, estate]
+      description: >
+        A plain note attaches to an asset or a finding; a claim attaches to an asset, an account, a repo
+        (subject_id owner/name, lower case) or the estate (subject_id estate), never a finding. A repo
+        takes only reviewers, runbook, tracker, escalation and ground_rule.
+      enum: [asset, finding, account, estate, repo]
     NoteRelation:
       type: string
       description: note is the free-text note; every other relation is a claim with a typed value.
@@ -288,7 +291,8 @@ components:
         author: { type: string }
         author_kind:
           type: string
-          enum: [person, agent]
+          enum: [person, agent, sync]
+          description: sync is a claim read from a repo's context file, which no person or agent wrote.
         status:
           type: string
           enum: [confirmed, proposed]
@@ -342,12 +346,25 @@ components:
           type: string
           format: date-time
           description: When a finding on the asset was last fixed after a person attested the claim while the graph still agreed with it.
+        origin:
+          type: string
+          enum: [sync:github]
+          description: Set on a claim read from a repo's .vulngraph/context.yaml; author names the repo.
+        anchor:
+          type: string
+          description: The blob SHA of the context file the claim was read from.
     ConfirmNoteRequest:
       type: object
       properties:
         if_hash:
           type: string
           description: The content_hash of the claim that was reviewed. Required to accept a claim; a plain note takes none.
+        audience:
+          type: array
+          items: { type: string }
+          description: >
+            Who the accepted claim is shown to: account ids, or *, as when a claim is declared. Absent keeps
+            the claim's own audience; empty shows it to unlimited callers only. A claim only.
     NoteGap:
       type: object
       required: [subject_kind, subject_id, account, lookups, credentials, suggestion]

@@ -449,7 +449,7 @@ func TestConfirm_AcceptsAProposalByItsHash(t *testing.T) {
 		_, err := r.svc.Confirm(personCtx("u2"), p.ID, "u2@b.example", p.ContentHash)
 		require.NoError(t, err)
 
-		k, err := r.svc.KnowledgeFor(credCtx(t, "k2", "u3"), "a-1", "111")
+		k, err := r.svc.KnowledgeFor(credCtx(t, "k2", "u3"), "a-1", "111", nil)
 		require.NoError(t, err)
 		require.Len(t, k.Claims, 1)
 		require.Equal(t, UseAnswer, k.Claims[0].Use)
@@ -513,7 +513,7 @@ func TestProposals_AreServedOnlyToTheirAuthor(t *testing.T) {
 	}
 	reads := []read{
 		{"KnowledgeFor", func(ctx context.Context) ([]KnowledgeItem, error) {
-			k, err := r.svc.KnowledgeFor(ctx, "a-1", "111")
+			k, err := r.svc.KnowledgeFor(ctx, "a-1", "111", nil)
 			if k == nil {
 				return nil, err
 			}

@@ -3625,10 +3625,10 @@ export interface components {
             finding_ids: string[];
         };
         /**
-         * @description A plain note attaches to an asset or a finding; a claim attaches to an asset, an account or the estate (subject_id estate), never a finding.
+         * @description A plain note attaches to an asset or a finding; a claim attaches to an asset, an account, a repo (subject_id owner/name, lower case) or the estate (subject_id estate), never a finding. A repo takes only reviewers, runbook, tracker, escalation and ground_rule.
          * @enum {string}
          */
-        NoteSubjectKind: "asset" | "finding" | "account" | "estate";
+        NoteSubjectKind: "asset" | "finding" | "account" | "estate" | "repo";
         /**
          * @description note is the free-text note; every other relation is a claim with a typed value.
          * @enum {string}
@@ -3671,8 +3671,11 @@ export interface components {
             subject_id: string;
             body: string;
             author: string;
-            /** @enum {string} */
-            author_kind: "person" | "agent";
+            /**
+             * @description sync is a claim read from a repo's context file, which no person or agent wrote.
+             * @enum {string}
+             */
+            author_kind: "person" | "agent" | "sync";
             /**
              * @description A proposed note was written by an agent and no person has confirmed it yet.
              * @enum {string}
@@ -3718,6 +3721,13 @@ export interface components {
              * @description When a finding on the asset was last fixed after a person attested the claim while the graph still agreed with it.
              */
             verified_by_outcome_at?: string;
+            /**
+             * @description Set on a claim read from a repo's .vulngraph/context.yaml; author names the repo.
+             * @enum {string}
+             */
+            origin?: "sync:github";
+            /** @description The blob SHA of the context file the claim was read from. */
+            anchor?: string;
         };
         AddNoteRequest: {
             subject_kind: components["schemas"]["NoteSubjectKind"];
@@ -3794,6 +3804,8 @@ export interface components {
         ConfirmNoteRequest: {
             /** @description The content_hash of the claim that was reviewed. Required to accept a claim; a plain note takes none. */
             if_hash?: string;
+            /** @description Who the accepted claim is shown to: account ids, or *, as when a claim is declared. Absent keeps the claim's own audience; empty shows it to unlimited callers only. A claim only. */
+            audience?: string[];
         };
         AgentReview: {
             /** @enum {string} */

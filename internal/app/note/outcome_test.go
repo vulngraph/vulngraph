@@ -132,13 +132,13 @@ func TestKnowledgeItem_ServesVerifiedByOutcome(t *testing.T) {
 	n := seedClaim(t, repo, "c-1", RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"acme/infra"}`)
 	freshCheck(repo, "c-1", time.Minute)
 
-	k, err := svc.KnowledgeFor(context.Background(), "a-1", "")
+	k, err := svc.KnowledgeFor(context.Background(), "a-1", "", nil)
 	require.NoError(t, err)
 	require.Nil(t, k.Claims[0].VerifiedByOutcome, "no fix, no field")
 
 	n.VerifiedByOutcomeAt = testNow.Add(-day)
 	repo.rows[n.ID] = n
-	k, err = svc.KnowledgeFor(context.Background(), "a-1", "")
+	k, err = svc.KnowledgeFor(context.Background(), "a-1", "", nil)
 	require.NoError(t, err)
 	require.NotNil(t, k.Claims[0].VerifiedByOutcome)
 	require.Equal(t, testNow.Add(-day), *k.Claims[0].VerifiedByOutcome)

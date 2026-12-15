@@ -50,6 +50,9 @@ type noteResponse struct {
 	CitedByCount        int                 `json:"cited_by_count,omitempty"`
 	Conflicts           []noteResponse      `json:"conflicts,omitempty"`
 	VerifiedByOutcomeAt *time.Time          `json:"verified_by_outcome_at,omitempty"`
+	// A claim read from a repo's context file: where it came from and the blob SHA it was read at.
+	Origin string `json:"origin,omitempty"`
+	Anchor string `json:"anchor,omitempty"`
 }
 
 type proposedByResponse struct {
@@ -245,11 +248,14 @@ func (h *Handler) evaluated(ctx context.Context, n Note) Evaluated {
 
 type confirmRequest struct {
 	IfHash string `json:"if_hash"`
+	// Audience is who the accepted claim is shown to; absent keeps the claim's own.
+	Audience *[]string `json:"audience"`
 }
 
 // Confirm marks a proposed note as vouched for by the signed-in admin, or
 // accepts a proposed claim: the body names the content_hash that was reviewed
-// (if_hash), and an admin cannot accept what their own credential proposed.
+// (if_hash) and may choose the audience it is shown to (audience), and an admin
+// cannot accept what their own credential proposed.
 // Session-only: the router refuses an API key (and audits it); the service
 // refuses one too.
 func (h *Handler) Confirm(w http.ResponseWriter, r *http.Request) {
@@ -258,7 +264,11 @@ func (h *Handler) Confirm(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.InvalidInput("request body must be JSON with if_hash, or empty for a plain note"))
 		return
 	}
-	n, err := h.svc.Confirm(r.Context(), r.PathValue("id"), actor(r), req.IfHash)
+	var audience []string
+	if req.Audience != nil {
+		audience = append([]string{}, *req.Audience...)
+	}
+	n, err := h.svc.Accept(r.Context(), r.PathValue("id"), actor(r), req.IfHash, audience)
 	if writeInputError(w, err) {
 		return
 	}
@@ -395,6 +405,7 @@ func toResponse(e Evaluated, detail bool) noteResponse {
 		resp.VerifyBy = &at
 	}
 	resp.ContentHash = n.ContentHash
+	resp.Origin, resp.Anchor = n.Origin, n.Anchor
 	if !n.VerifiedByOutcomeAt.IsZero() {
 		at := n.VerifiedByOutcomeAt
 		resp.VerifiedByOutcomeAt = &at

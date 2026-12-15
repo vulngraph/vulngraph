@@ -18,7 +18,7 @@ type fakeKnowledge struct {
 	accountID string
 }
 
-func (f *fakeKnowledge) KnowledgeFor(_ context.Context, assetID, accountID string) (*note.Knowledge, error) {
+func (f *fakeKnowledge) KnowledgeFor(_ context.Context, assetID, accountID string, _ []string) (*note.Knowledge, error) {
 	f.assetID, f.accountID = assetID, accountID
 	return f.block, f.err
 }

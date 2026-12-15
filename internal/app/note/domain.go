@@ -19,13 +19,15 @@ import (
 )
 
 // Subject kinds a note can attach to. Plain notes attach to an asset or a
-// finding; claims may also attach to an account or to the whole estate, whose
-// subject id is always EstateSubjectID.
+// finding; claims may also attach to an account, a repo or to the whole estate,
+// whose subject id is always EstateSubjectID.
 const (
 	SubjectAsset   = "asset"
 	SubjectFinding = "finding"
 	SubjectAccount = "account"
 	SubjectEstate  = "estate"
+	// SubjectRepo is a repo's full name, lower case (owner/name). Only claims attach to one.
+	SubjectRepo = "repo"
 
 	EstateSubjectID = "estate"
 )
@@ -34,6 +36,9 @@ const (
 const (
 	AuthorPerson = "person"
 	AuthorAgent  = "agent"
+	// AuthorSync marks a claim read from a repo's context file (sync.go): no
+	// person or agent wrote it.
+	AuthorSync = "sync"
 
 	StatusConfirmed = "confirmed"
 	StatusProposed  = "proposed"
@@ -132,6 +137,15 @@ type Note struct {
 	Proposer            Proposer
 	Citations           []string
 	VerifiedByOutcomeAt time.Time
+
+	// A claim read from a repo's context file has Origin OriginSyncGitHub, the
+	// repo that declared it in OriginRef and the blob SHA of the file it was read
+	// from in Anchor. SourceUnreadAt is when that file last could not be read; a
+	// claim with it set is not served until the file is read again.
+	Origin         string
+	OriginRef      string
+	Anchor         string
+	SourceUnreadAt time.Time
 }
 
 // IsClaim reports whether the row is a declared knowledge claim.
@@ -176,6 +190,7 @@ const (
 	AuditActionConfirm = "note.confirm"
 	AuditActionDelete  = "note.delete"
 	AuditActionPropose = "note.propose"
+	AuditActionSync    = "note.sync"
 	// AuditActorUnknown is recorded when the caller supplied no actor.
 	AuditActorUnknown = "unknown"
 )
@@ -215,7 +230,7 @@ func ValidNoteSubjectKind(kind string) bool { return kind == SubjectAsset || kin
 // ValidSubjectKind reports whether kind is a subject a note or claim can attach to.
 func ValidSubjectKind(kind string) bool {
 	switch kind {
-	case SubjectAsset, SubjectFinding, SubjectAccount, SubjectEstate:
+	case SubjectAsset, SubjectFinding, SubjectAccount, SubjectEstate, SubjectRepo:
 		return true
 	}
 	return false
@@ -245,7 +260,7 @@ func normalize(in NewNote) (NewNote, error) {
 	case in.Relation == RelationNote && !ValidNoteSubjectKind(in.SubjectKind):
 		return in, ErrInvalidSubjectKind
 	case in.Relation != RelationNote && !ValidSubjectKind(in.SubjectKind):
-		return in, claimErr("subject_kind must be asset, account or estate")
+		return in, claimErr("subject_kind must be asset, account, repo or estate")
 	case in.SubjectID == "":
 		return in, ErrMissingSubjectID
 	case len(in.SubjectID) > MaxSubjectIDBytes:

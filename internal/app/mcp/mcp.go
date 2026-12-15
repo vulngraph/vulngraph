@@ -212,8 +212,8 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 				return nil, err
 			}
 			out := map[string]any{"asset": a}
-			h.addFixLocation(ctx, out, a)
-			h.addKnowledge(ctx, out, a)
+			repos, reposKnown := h.addFixLocation(ctx, out, a)
+			h.addKnowledge(ctx, out, a, repos, reposKnown)
 			if scopeAccounts(ctx) != nil {
 				// The walk crosses accounts and lists what it reaches.
 				out["blast_radius_known"], out["blast_radius_reason"] = false,

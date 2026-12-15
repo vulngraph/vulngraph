@@ -43,7 +43,7 @@ func TestKnowledgeFor(t *testing.T) {
 	seedClaim(t, repo, "c-other", RelationRunbook, SubjectAsset, "a-2", `{"url":"https://x.example.com"}`, "*")
 	freshCheck(repo, "c-asset", time.Hour)
 
-	got, err := svc.KnowledgeFor(context.Background(), "a-1", "111")
+	got, err := svc.KnowledgeFor(context.Background(), "a-1", "111", nil)
 	require.NoError(t, err)
 	require.True(t, got.Known)
 	var ids []string
@@ -60,14 +60,14 @@ func TestKnowledgeFor(t *testing.T) {
 		r := newFakeRepo()
 		s, _ := clockedService(r)
 		seedClaim(t, r, "c-team", RelationAccountableTeam, SubjectAccount, "111", `{"team":"payments"}`, "111")
-		got, err := s.KnowledgeFor(context.Background(), "a-1", "111")
+		got, err := s.KnowledgeFor(context.Background(), "a-1", "111", nil)
 		require.NoError(t, err)
 		require.Equal(t, UseVerifyFirst, got.Claims[0].Use)
 	})
 
 	t.Run("nothing to say builds no block", func(t *testing.T) {
 		empty, _ := clockedService(newFakeRepo())
-		got, err := empty.KnowledgeFor(context.Background(), "a-9", "")
+		got, err := empty.KnowledgeFor(context.Background(), "a-9", "", nil)
 		require.NoError(t, err)
 		require.Nil(t, got)
 	})
@@ -75,13 +75,13 @@ func TestKnowledgeFor(t *testing.T) {
 	t.Run("a failed read is an error, not an empty block", func(t *testing.T) {
 		repo.claimsErr = errors.New("pg down")
 		defer func() { repo.claimsErr = nil }()
-		got, err := svc.KnowledgeFor(context.Background(), "a-1", "111")
+		got, err := svc.KnowledgeFor(context.Background(), "a-1", "111", nil)
 		require.Error(t, err)
 		require.Nil(t, got)
 
 		repo.claimsErr, repo.checksErr = nil, errors.New("pg down")
 		defer func() { repo.checksErr = nil }()
-		_, err = svc.KnowledgeFor(context.Background(), "a-1", "111")
+		_, err = svc.KnowledgeFor(context.Background(), "a-1", "111", nil)
 		require.Error(t, err, "a claim is never labelled without its recheck")
 	})
 
@@ -95,7 +95,7 @@ func TestKnowledgeFor(t *testing.T) {
 		overdue := seedClaim(t, r, "c-3", RelationRunbook, SubjectAsset, "a-1", `{"url":"https://c.example.com"}`, "*")
 		overdue.VerifyBy = testNow.Add(-time.Hour)
 		r.rows["c-3"] = overdue
-		got, err := s.KnowledgeFor(keyCtx(), "a-1", "")
+		got, err := s.KnowledgeFor(keyCtx(), "a-1", "", nil)
 		require.NoError(t, err)
 		var order []string
 		for _, c := range got.Claims {
@@ -111,7 +111,7 @@ func TestKnowledgeFor_WithheldIsSaidOnlyForVisibleClaims(t *testing.T) {
 	seedClaim(t, repo, "c-asset", RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"acme/infra"}`, "111")
 	repo.checks["c-asset"] = AnchorCheck{NoteID: "c-asset", State: CheckMissing, CheckedAt: testNow}
 
-	got, err := svc.KnowledgeFor(scopedCtx(t, "111"), "a-1", "111")
+	got, err := svc.KnowledgeFor(scopedCtx(t, "111"), "a-1", "111", nil)
 	require.NoError(t, err)
 	require.Empty(t, got.Claims, "a withheld claim is not listed")
 	require.True(t, got.WithheldKnown)
@@ -124,7 +124,7 @@ func TestKnowledgeFor_WithheldIsSaidOnlyForVisibleClaims(t *testing.T) {
 		"not in the audience":        scopedCtx(t, "222"),
 		"asset account out of scope": scopedCtx(t, "333"),
 	} {
-		got, err := svc.KnowledgeFor(ctx, "a-1", "111")
+		got, err := svc.KnowledgeFor(ctx, "a-1", "111", nil)
 		require.NoError(t, err, name)
 		require.Nil(t, got, "%s: an invisible claim leaves no trace, not even withheld_known", name)
 	}
@@ -136,7 +136,7 @@ func TestKnowledgeFor_CapsClaimsAndBytes(t *testing.T) {
 	for i := range MaxKnowledgeClaims + 3 {
 		seedClaim(t, repo, fmt.Sprintf("c-%02d", i), RelationGroundRule, SubjectEstate, EstateSubjectID, `{"text":"r"}`, "*")
 	}
-	got, err := svc.KnowledgeFor(context.Background(), "a-1", "")
+	got, err := svc.KnowledgeFor(context.Background(), "a-1", "", nil)
 	require.NoError(t, err)
 	require.Len(t, got.Claims, MaxKnowledgeClaims)
 	require.True(t, got.Truncated)
@@ -148,7 +148,7 @@ func TestKnowledgeFor_CapsClaimsAndBytes(t *testing.T) {
 		n.Author = strings.Repeat("x", 1200)
 		repo.rows[n.ID] = n
 	}
-	got, err = svc.KnowledgeFor(context.Background(), "a-1", "")
+	got, err = svc.KnowledgeFor(context.Background(), "a-1", "", nil)
 	require.NoError(t, err)
 	b, _ := json.Marshal(got.Claims)
 	require.LessOrEqual(t, len(b), MaxKnowledgeBytes+MaxKnowledgeClaims, "the block stays near the byte budget")
@@ -161,7 +161,7 @@ func TestKnowledgeItemShape(t *testing.T) {
 	svc, _ := clockedService(repo)
 	seedClaim(t, repo, "c-asset", RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"acme/infra","path":"db"}`)
 	freshCheck(repo, "c-asset", time.Minute)
-	got, err := svc.KnowledgeFor(context.Background(), "a-1", "")
+	got, err := svc.KnowledgeFor(context.Background(), "a-1", "", nil)
 	require.NoError(t, err)
 	b, err := json.Marshal(got)
 	require.NoError(t, err)

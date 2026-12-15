@@ -13,16 +13,17 @@ SELECT pg_advisory_xact_lock(hashtextextended('notes:proposals', 0));
 -- name: CountActiveAgentNotes :one
 SELECT count(*) FROM notes WHERE author_kind = 'agent' AND relation = 'note' AND expires_at > @now::timestamptz;
 
--- Declared claims only: an agent's proposals are counted apart, so they can never fill a person's room.
+-- Declared claims only: an agent's proposals are counted apart, so they can never fill a person's room,
+-- and claims read from a repo's file (origin <> '') have their own bound and are not counted at all.
 -- name: CountActiveClaims :one
-SELECT count(*) FROM notes WHERE relation <> 'note' AND status = 'confirmed' AND expires_at > @now::timestamptz;
+SELECT count(*) FROM notes WHERE relation <> 'note' AND status = 'confirmed' AND origin = '' AND expires_at > @now::timestamptz;
 
 -- name: CountActiveProposals :one
-SELECT count(*) FROM notes WHERE relation <> 'note' AND status = 'proposed' AND expires_at > @now::timestamptz;
+SELECT count(*) FROM notes WHERE relation <> 'note' AND status = 'proposed' AND origin = '' AND expires_at > @now::timestamptz;
 
 -- name: CountActiveProposalsByCredential :one
 SELECT count(*) FROM notes
-WHERE relation <> 'note' AND status = 'proposed' AND proposer_credential = @credential::text AND expires_at > @now::timestamptz;
+WHERE relation <> 'note' AND status = 'proposed' AND origin = '' AND proposer_credential = @credential::text AND expires_at > @now::timestamptz;
 
 -- A subject's plain notes, its declared claims and its proposals are counted apart: @cap_kind
 -- (note, claim or proposal) picks which. Proposals are counted per proposer, so what one
@@ -36,7 +37,7 @@ SELECT @subject_kind::text, @subject_id::text, @body::text, @author::text, @auth
        @evidence::jsonb, @proposer_credential::text, @proposer_credential_name::text, @proposer_user_id::text
 WHERE (
   SELECT count(*) FROM notes
-  WHERE subject_kind = @subject_kind::text AND subject_id = @subject_id::text AND expires_at > @now::timestamptz
+  WHERE subject_kind = @subject_kind::text AND subject_id = @subject_id::text AND expires_at > @now::timestamptz AND origin = ''
     AND CASE @cap_kind::text
           WHEN 'note' THEN relation = 'note'
           WHEN 'claim' THEN relation <> 'note' AND status = 'confirmed'
@@ -60,11 +61,12 @@ WHERE relation = @relation::text
 ORDER BY created_at DESC, id
 LIMIT @max_rows::int;
 
--- A proposal is returned only to the credential that made it (@viewer; '' is nobody).
+-- An agent's proposal is returned only to the credential that made it (@viewer; '' is nobody);
+-- a claim read from a repo's file (origin <> '') is a lead for everyone who may see it.
 -- name: ListActiveClaimsForSubjects :many
 SELECT * FROM notes
 WHERE relation <> 'note'
-  AND (status = 'confirmed' OR (@viewer::text <> '' AND proposer_credential = @viewer::text))
+  AND (status = 'confirmed' OR origin <> '' OR (@viewer::text <> '' AND proposer_credential = @viewer::text))
   AND expires_at > @now::timestamptz
   AND subject_kind = ANY(@kinds::text[])
   AND subject_id = ANY(@ids::text[])
@@ -86,18 +88,19 @@ LIMIT @max_rows::int;
 -- For a caller limited to some accounts (@scoped), only rows whose audience holds "*" or one of
 -- its accounts (@audience_any) and whose account subject is one of them come back, so the row
 -- limit is spent on rows the caller may be told about; an asset claim still needs its asset's account.
--- A proposal is returned only to the credential that made it (@viewer; '' is nobody).
+-- A proposal is returned only to the credential that made it (@viewer; '' is nobody), except a claim
+-- read from a repo's file (origin <> '').
 -- name: SearchActiveClaims :many
 SELECT * FROM notes
 WHERE relation <> 'note'
-  AND (status = 'confirmed' OR (@viewer::text <> '' AND proposer_credential = @viewer::text))
+  AND (status = 'confirmed' OR origin <> '' OR (@viewer::text <> '' AND proposer_credential = @viewer::text))
   AND expires_at > @now::timestamptz
   AND (cardinality(@relations::text[]) = 0 OR relation = ANY(@relations::text[]))
   AND (cardinality(@subject_kinds::text[]) = 0 OR subject_kind = ANY(@subject_kinds::text[]))
   AND (@subject_id::text = '' OR subject_id = @subject_id::text)
   AND (NOT @scoped::boolean OR (
         (audience && @audience_any::text[] OR status = 'proposed')
-        AND (subject_kind IN ('estate', 'asset') OR (subject_kind = 'account' AND subject_id = ANY(@scope_accounts::text[])))))
+        AND (subject_kind IN ('estate', 'asset', 'repo') OR (subject_kind = 'account' AND subject_id = ANY(@scope_accounts::text[])))))
   AND (@search_text::text = '' OR to_tsvector('simple', regexp_replace(value::text, '[^[:alnum:]]+', ' ', 'g'))
         @@ plainto_tsquery('simple', regexp_replace(@search_text::text, '[^[:alnum:]]+', ' ', 'g')))
 ORDER BY created_at DESC, id DESC
@@ -183,20 +186,55 @@ DELETE FROM knowledge_gaps WHERE day < @before::date;
 -- name: GetNote :one
 SELECT * FROM notes WHERE id = $1;
 
--- Accepting names the content hash that was reviewed; a plain note's is ''.
+-- Accepting names the content hash that was reviewed; a plain note's is ''. A reviewer's audience, when
+-- they chose one, replaces the claim's, with the hash that goes with it.
 -- name: ConfirmNote :one
 UPDATE notes
-SET status = 'confirmed', confirmed_by = @confirmed_by::text, confirmed_at = @now::timestamptz
+SET status = 'confirmed', confirmed_by = @confirmed_by::text, confirmed_at = @now::timestamptz,
+    audience = COALESCE(sqlc.narg('audience')::text[], audience),
+    content_hash = COALESCE(sqlc.narg('content_hash')::text, content_hash)
 WHERE id = @id::uuid AND status = 'proposed' AND content_hash = @if_hash::text AND expires_at > @now::timestamptz
 RETURNING *;
 
 -- name: CountActiveClaimsOnSubject :one
 SELECT count(*) FROM notes
 WHERE subject_kind = @subject_kind::text AND subject_id = @subject_id::text
-  AND relation <> 'note' AND status = 'confirmed' AND expires_at > @now::timestamptz;
+  AND relation <> 'note' AND status = 'confirmed' AND origin = '' AND expires_at > @now::timestamptz;
 
 -- name: DeleteNote :execrows
 DELETE FROM notes WHERE id = $1;
 
 -- name: DeleteExpiredNotes :execrows
 DELETE FROM notes WHERE expires_at <= @now::timestamptz;
+
+-- Claims read from repo files. A repo's rows are all of them, expired ones too, so a re-read can reuse a row.
+-- name: ListSyncedClaims :many
+SELECT * FROM notes WHERE origin <> '' AND origin_ref = @origin_ref::text ORDER BY created_at, id;
+
+-- name: ListSyncedRepos :many
+SELECT DISTINCT origin_ref::text FROM notes WHERE origin <> '' ORDER BY 1;
+
+-- name: InsertSyncedClaim :one
+INSERT INTO notes (subject_kind, subject_id, author, author_kind, status, expires_at, relation, value, audience,
+                   verify_by, content_hash, origin, origin_ref, anchor)
+VALUES (@subject_kind::text, @subject_id::text, @author::text, 'sync', @status::text, @expires_at::timestamptz,
+        @relation::text, @value::jsonb, @audience::text[], @expires_at::timestamptz, @content_hash::text,
+        @origin::text, @origin_ref::text, @anchor::text)
+RETURNING *;
+
+-- A claim that the file still declares: new anchor, a later expiry, and the file is read again. A claim
+-- nobody has accepted follows the file's audience; an attested one keeps the audience its reviewer chose.
+-- name: RenewSyncedClaim :exec
+UPDATE notes
+SET anchor = @anchor::text, expires_at = @expires_at::timestamptz, verify_by = @expires_at::timestamptz,
+    source_unread_at = NULL,
+    audience = CASE WHEN @follow_audience::boolean THEN @audience::text[] ELSE audience END,
+    content_hash = CASE WHEN @follow_audience::boolean THEN @content_hash::text ELSE content_hash END
+WHERE id = @id::uuid AND origin <> '';
+
+-- name: DeleteSyncedClaims :execrows
+DELETE FROM notes WHERE origin <> '' AND id = ANY(@ids::uuid[]);
+
+-- name: MarkSyncedUnread :execrows
+UPDATE notes SET source_unread_at = @now::timestamptz
+WHERE origin <> '' AND origin_ref = @origin_ref::text AND source_unread_at IS NULL;

@@ -453,6 +453,10 @@ func (failingKnowledge) KnowledgeFor(context.Context, string, string) (*note.Kno
 	return nil, fmt.Errorf("pg down")
 }
 
+func (failingKnowledge) DeclaredFix(context.Context, string, string) (note.Declared, error) {
+	return note.Declared{}, fmt.Errorf("pg down")
+}
+
 func (failingKnowledge) GroundRules(context.Context) (*note.Knowledge, error) {
 	return nil, fmt.Errorf("pg down")
 }

@@ -45,6 +45,7 @@ type Search struct {
 // *Service implements it.
 type KnowledgeSource interface {
 	KnowledgeReader
+	DeclaredFix(ctx context.Context, assetID, accountID string) (Declared, error)
 	GroundRules(ctx context.Context) (*Knowledge, error)
 	SearchKnowledge(ctx context.Context, q Search) (*Knowledge, error)
 }

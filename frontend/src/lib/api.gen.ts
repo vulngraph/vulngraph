@@ -3696,7 +3696,7 @@ export interface components {
             asset_id: string;
             /** @description The repo whose IaC declares the resource instead. */
             repo: string;
-            /** @description The CODEOWNERS team of that repo */
+            /** @description The CODEOWNERS team of that repo, when one was read. */
             team?: string;
         };
         NoteSuggestion: {
@@ -3711,7 +3711,7 @@ export interface components {
             coverage: string;
             /** @description Resources the value describes. */
             matching: number;
-            /** @description IaC-attributed resources of the account the share is taken over (for a team */
+            /** @description IaC-attributed resources of the account the share is taken over (for a team, those whose CODEOWNERS team was read). */
             total: number;
             exceptions: components["schemas"]["NoteSuggestionException"][];
         };

@@ -148,6 +148,10 @@ the notes domain.
 - The finding detail response carries `notes` and `notes_known`. `notes_known` false means the notes
   could not be read, which is different from a finding that has none.
 - `investigate_resource` over MCP and in the chat returns the asset's notes.
+- `fix_location` on `get_asset_context` shows the asset's declared team and repo beside the graph's evidence;
+  ownership routing never reads them.
+- The MCP resource `vulngraph://knowledge/ground-rules` and the tool `search_knowledge` return declared claims
+  the caller may see; see [Agent access](agent-access.md#declared-knowledge).
 - `get_asset_context` and `investigate_resource` over MCP return a `knowledge` block of the claims on
   the asset, its account and the estate that the caller may see; see
   [Agent access](agent-access.md#declared-knowledge).

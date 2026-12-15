@@ -121,3 +121,50 @@ func TestGroundRules_OnlyTheFourRelationsOnEstateAndAccounts(t *testing.T) {
 	}
 	require.Equal(t, []string{"ground_rule@estate", "runbook@account"}, got)
 }
+
+func TestDeclaredFix(t *testing.T) {
+	repo := newFakeRepo()
+	svc, _ := clockedService(repo)
+	declare(t, svc, RelationAccountableTeam, SubjectAccount, "111", `{"team":"account-team"}`, "111")
+	declare(t, svc, RelationAccountableTeam, SubjectAsset, "a-1", `{"team":"asset-team"}`, "111")
+	declare(t, svc, RelationDeploysFrom, SubjectAccount, "111", `{"repo":"acme/account"}`, "222")
+	declare(t, svc, RelationModuleSource, SubjectAsset, "a-1", `{"repo":"acme/modules"}`, "111")
+
+	t.Run("unscoped caller: the asset's own claim, and the account's repo", func(t *testing.T) {
+		d, err := svc.DeclaredFix(context.Background(), "a-1", "111")
+		require.NoError(t, err)
+		require.JSONEq(t, `{"team":"asset-team"}`, string(d.Team.Value))
+		require.JSONEq(t, `{"repo":"acme/account"}`, string(d.Repo.Value), "module_source is not the deploys_from")
+	})
+	t.Run("scoped caller: only claims whose audience includes it", func(t *testing.T) {
+		d, err := svc.DeclaredFix(scopedCtx(t, "111"), "a-1", "111")
+		require.NoError(t, err)
+		require.JSONEq(t, `{"team":"asset-team"}`, string(d.Team.Value))
+		require.Nil(t, d.Repo, "the account's repo claim has another audience")
+	})
+	t.Run("the better use wins within one subject, whatever its age", func(t *testing.T) {
+		current := firstClaimID(t, repo, RelationAccountableTeam, SubjectAsset)
+		repo.checks[current] = AnchorCheck{NoteID: current, State: CheckFresh, CheckedAt: testNow}
+		declare(t, svc, RelationAccountableTeam, SubjectAsset, "a-1", `{"team":"newer-unchecked"}`, "111")
+		d, err := svc.DeclaredFix(context.Background(), "a-1", "111")
+		require.NoError(t, err)
+		require.JSONEq(t, `{"team":"asset-team"}`, string(d.Team.Value))
+		require.Equal(t, UseAnswer, d.Team.Use)
+	})
+	t.Run("a failed read is an error", func(t *testing.T) {
+		repo.claimsErr = errors.New("pg down")
+		_, err := svc.DeclaredFix(context.Background(), "a-1", "111")
+		require.ErrorIs(t, err, repo.claimsErr)
+	})
+}
+
+func firstClaimID(t *testing.T, repo *fakeRepo, relation, kind string) string {
+	t.Helper()
+	for id, n := range repo.rows {
+		if n.Relation == relation && n.SubjectKind == kind {
+			return id
+		}
+	}
+	require.FailNow(t, "no such claim")
+	return ""
+}

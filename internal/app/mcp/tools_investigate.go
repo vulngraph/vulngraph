@@ -43,7 +43,8 @@ func (h *Handler) WithResourceResolver(r ResourceResolver, inv Investigator) *Ha
 			"the count is a lower bound. A Kubernetes workload also gets a workload section: internet_exposure confirmed | " +
 			"possible | none with routes (possible is not confirmed); exposure_known, pods_known and image_findings_known " +
 			"false mean NOT MEASURED, and pods_truncated or image_findings_count_at_least true mean a lower bound. Use this first when you receive a GuardDuty " +
-			"alert or any security alert. " + knowledgeDescription,
+			"alert or any security alert. The result may carry skills: names of investigation skills that may fit " +
+			"(skills_known false means not read); load one with get_skill. " + knowledgeDescription,
 		InputSchema: objSchema(map[string]any{
 			"identifier":       strProp("IP, instance ID, ARN, hostname, or internal asset ID"),
 			"max_blast_radius": intProp("max blast radius nodes to return (default 20)"),
@@ -64,7 +65,9 @@ func (h *Handler) WithResourceResolver(r ResourceResolver, inv Investigator) *Ha
 			case err != nil:
 				return nil, fmt.Errorf("investigate_resource: %w", err)
 			}
-			return inv.Investigate(ctx, a, m, intArg(args, "max_blast_radius", 20)), nil
+			out := inv.Investigate(ctx, a, m, intArg(args, "max_blast_radius", 20))
+			h.addSkillHints(ctx, out, investigationContext(out))
+			return out, nil
 		},
 	})
 	return h

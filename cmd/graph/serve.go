@@ -47,6 +47,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/internal/app/runtimeevent"
 	"github.com/vulngraph/vulngraph/internal/app/savedquery"
+	"github.com/vulngraph/vulngraph/internal/app/skill"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 	"github.com/vulngraph/vulngraph/internal/app/webhook"
 	"github.com/vulngraph/vulngraph/internal/checks"
@@ -207,12 +208,24 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	suppressSvc := suppress.NewService(suppress.NewPGRepo(pool)).WithAudit(suppress.NewCHAuditRepo(ch)).
 		WithFindingGate(suppressAgentGate{findings: findingSvc})
 	// Notes are Postgres rows with the same audit trail.
+<<<<<<< HEAD
 	noteRepo := note.NewPGRepo(pool)
 	noteSvc := note.NewService(noteRepo).WithAudit(note.NewCHAuditRepo(ch)).WithAttribution(assetSvc).WithAssetAccounts(assetSvc).
 		WithEvidence(note.NewEvidenceReader(assetSvc, findingSvc)).WithGaps(noteRepo)
 	// Fix-location lookups that found nothing are counted behind a bounded buffer: a full one drops, never waits.
 	knowledgeGaps := note.NewGapRecorder(noteRepo)
 	safego(ctx, "knowledge-gaps", func() { knowledgeGaps.Run(ctx) })
+||||||| parent of 86958ed (skills: list_skills and get_skill over MCP, skills hint on investigations)
+	noteSvc := note.NewService(note.NewPGRepo(pool)).WithAudit(note.NewCHAuditRepo(ch))
+=======
+	noteSvc := note.NewService(note.NewPGRepo(pool)).WithAudit(note.NewCHAuditRepo(ch))
+	// Skills are built-in (shipped in the binary) and estate (Postgres), audited like other admin actions.
+	builtinSkills, err := skill.Builtins()
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+	skillSvc := skill.NewService(skill.NewPGRepo(pool), builtinSkills).WithAudit(adminAudit)
+>>>>>>> 86958ed (skills: list_skills and get_skill over MCP, skills hint on investigations)
 	complianceCatalog, err := compliance.LoadCatalog(getenv("FRAMEWORKS_DIR"))
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
@@ -545,8 +558,9 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).WithEstateOverview(overviewSvc).
 		WithResourceRefresh(enqueuer, assetSvc, connectorSvc, auth.NewKeyedLimiter(1, 2)).
 		WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}).WithGraphExamples(graphstore.AgentExamples()).
-		WithAgentWork(agentWorkSvc, executorSvc)
-	// A credential's tool limit may name only the tools MCP serves.
+		WithAgentWork(agentWorkSvc, executorSvc).WithSkills(skillSvc)
+	// A credential's tool limit may name only the tools MCP serves, and a skill may need only those.
+	skillSvc.WithKnownTools(mcpHandler.IsTool)
 	apiKeySvc.WithKnownTools(mcpHandler.IsTool)
 	agentSvc.WithKnownTools(mcpHandler.IsTool)
 	if mcpAuthSvc != nil {
@@ -563,6 +577,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		Belief:     belief.NewHandler(belief.NewService(belief.NewCHRepo(ch))),
 		Suppress:   suppress.NewHandler(suppressSvc),
 		Note:       note.NewHandler(noteSvc),
+		Skill:      skill.NewHandler(skillSvc),
 		Respond: respond.NewHandler(respond.NewCHRepo(ch), findingSvc).
 			WithRepeatHotspots(repeatHotspotsAdapter(reasonCacheSvc)).
 			WithRemediationGuide(respond.RemediationGuideFunc(remediationGuide)),

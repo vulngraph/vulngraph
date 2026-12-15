@@ -80,8 +80,11 @@ func collectECRImageList(ctx context.Context, client ecrImagesAPI, region, accou
 				assets = append(assets, a)
 			}
 		}
-		if repos.NextToken == nil {
+		if lastPage(repos.NextToken) {
 			return assets, joinFailed(failed)
+		}
+		if err := checkTokenAdvanced(repoTok, repos.NextToken); err != nil {
+			return nil, fmt.Errorf("collectECRImageList: %w", err)
 		}
 		repoTok = repos.NextToken
 	}
@@ -112,8 +115,11 @@ func newestImages(ctx context.Context, client ecrImagesAPI, repo string, limit i
 			return nil, fmt.Errorf("newestImages %s: %w", repo, err)
 		}
 		all = append(all, out.ImageDetails...)
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(tok, out.NextToken); err != nil {
+			return nil, fmt.Errorf("newestImages: %w", err)
 		}
 		tok = out.NextToken
 	}

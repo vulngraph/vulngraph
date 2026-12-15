@@ -131,8 +131,11 @@ func collectSecretsManagerSecrets(ctx context.Context, client secretsManagerAPI,
 				LastSeen:     now,
 			})
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, fmt.Errorf("collectSecretsManagerSecrets: %w", err)
 		}
 		token = out.NextToken
 	}
@@ -233,8 +236,11 @@ func collectSSMParams(ctx context.Context, client ssmAPI, region, accountID stri
 				LastSeen:     now,
 			})
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, fmt.Errorf("collectSSMParams: %w", err)
 		}
 		token = out.NextToken
 	}

@@ -175,9 +175,12 @@ func (c detectionClients) readAccessAnalyzer(ctx context.Context, meta map[strin
 				return nil
 			}
 		}
-		if out.NextToken == nil || *out.NextToken == "" {
+		if lastPage(out.NextToken) {
 			meta["access_analyzer_active"] = "false"
 			return nil
+		}
+		if err := checkTokenAdvanced(next, out.NextToken); err != nil {
+			return fmt.Errorf("readAccessAnalyzer: %w", err)
 		}
 		next = out.NextToken
 	}

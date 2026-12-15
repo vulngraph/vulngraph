@@ -1694,7 +1694,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestReadSSMDocuments", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/ssm_documents.go",
-		Old:  "accounts = append(accounts, out.AccountIds...)\n\t\tif out.NextToken == nil {",
+		Old:  "accounts = append(accounts, out.AccountIds...)\n\t\tif lastPage(out.NextToken) {",
 		New:  "accounts = append(accounts, out.AccountIds...)\n\t\tif true {",
 		Why:  "a document shared with 'all' on a later permission page reads as private — a public document with no finding",
 	},

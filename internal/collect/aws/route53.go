@@ -278,8 +278,11 @@ func queryLoggedZones(ctx context.Context, client route53API) (map[string]bool, 
 		for _, c := range page.QueryLoggingConfigs {
 			out[strings.TrimPrefix(awssdk.ToString(c.HostedZoneId), hostedZonePrefix)] = true
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+			return nil, fmt.Errorf("queryLoggedZones: %w", err)
 		}
 		token = page.NextToken
 	}

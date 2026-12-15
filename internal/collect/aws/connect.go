@@ -72,8 +72,11 @@ func readConnectInstances(ctx context.Context, client connectAPI, region, accoun
 				LastSeen:     now,
 			})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("readConnectInstances: %w", err)
 		}
 		next = page.NextToken
 	}
@@ -102,8 +105,11 @@ func connectContactFlowLogs(ctx context.Context, client connectAPI, instanceID *
 				return *a.Value, nil
 			}
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return "", errNoFlowLogsAttribute
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return "", fmt.Errorf("connectContactFlowLogs: %w", err)
 		}
 		next = page.NextToken
 	}

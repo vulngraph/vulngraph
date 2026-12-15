@@ -94,8 +94,11 @@ func fetchCostByService(ctx context.Context, client ceAPI, start, end string) ([
 				})
 			}
 		}
-		if out.NextPageToken == nil || *out.NextPageToken == "" {
+		if lastPage(out.NextPageToken) {
 			break
+		}
+		if err := checkTokenAdvanced(input.NextPageToken, out.NextPageToken); err != nil {
+			return nil, fmt.Errorf("fetchCostByService: %w", err)
 		}
 		input.NextPageToken = out.NextPageToken
 	}

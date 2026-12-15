@@ -118,8 +118,11 @@ func v2MappedAPIs(ctx context.Context, client apiGatewayV2API) (map[string]bool,
 				domains = append(domains, n)
 			}
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, fmt.Errorf("v2MappedAPIs: %w", err)
 		}
 		token = out.NextToken
 	}
@@ -134,8 +137,11 @@ func v2MappedAPIs(ctx context.Context, client apiGatewayV2API) (map[string]bool,
 			for _, m := range out.Items {
 				mapped[awssdk.ToString(m.ApiId)] = true
 			}
-			if out.NextToken == nil {
+			if lastPage(out.NextToken) {
 				break
+			}
+			if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+				return nil, fmt.Errorf("v2MappedAPIs: %w", err)
 			}
 			token = out.NextToken
 		}
@@ -212,12 +218,15 @@ func unauthorizedRoutes(ctx context.Context, client apiGatewayV2API, api apiv2ty
 				open = append(open, key)
 			}
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			if websocket && total == 0 {
 				return []string{websocketConnectRoute}, 1, nil
 			}
 			sort.Strings(open)
 			return open, total, nil
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, 0, fmt.Errorf("unauthorizedRoutes: %w", err)
 		}
 		token = out.NextToken
 	}
@@ -246,9 +255,12 @@ func privateIntegrationsWithoutTLS(ctx context.Context, client apiGatewayV2API, 
 				insecure = append(insecure, awssdk.ToString(in.IntegrationId))
 			}
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			sort.Strings(insecure)
 			return insecure, total, nil
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, 0, fmt.Errorf("privateIntegrationsWithoutTLS: %w", err)
 		}
 		token = out.NextToken
 	}
@@ -278,8 +290,11 @@ func pageV2APIs(ctx context.Context, client apiGatewayV2StagesAPI) ([]apiv2types
 				apis = append(apis, api)
 			}
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return apis, nil
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, fmt.Errorf("pageV2APIs: %w", err)
 		}
 		token = out.NextToken
 	}

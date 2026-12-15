@@ -64,8 +64,11 @@ func readPrivateCAs(ctx context.Context, client acmPCAAPI, region, accountID str
 				LastSeen:     now,
 			})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("readPrivateCAs: %w", err)
 		}
 		next = page.NextToken
 	}

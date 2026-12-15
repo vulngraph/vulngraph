@@ -267,8 +267,11 @@ func securityServiceDelegation(ctx context.Context, c orgPostureAPI) (map[string
 				trusted = append(trusted, p)
 			}
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+			return nil, fmt.Errorf("securityServiceDelegation: %w", err)
 		}
 		token = page.NextToken
 	}
@@ -292,8 +295,11 @@ func securityServiceDelegation(ctx context.Context, c orgPostureAPI) (map[string
 				delegated[s] = true
 			}
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+			return nil, fmt.Errorf("securityServiceDelegation: %w", err)
 		}
 		token = page.NextToken
 	}
@@ -329,8 +335,11 @@ func delegatedServices(ctx context.Context, c orgPostureAPI, account string) ([]
 		for _, s := range page.DelegatedServices {
 			out = append(out, awssdk.ToString(s.ServicePrincipal))
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+			return nil, fmt.Errorf("delegatedServices: %w", err)
 		}
 		token = page.NextToken
 	}
@@ -352,8 +361,11 @@ func activeMemberAccounts(ctx context.Context, c orgPostureAPI, mgmt string) ([]
 			}
 			out = append(out, id)
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+			return nil, fmt.Errorf("activeMemberAccounts: %w", err)
 		}
 		token = page.NextToken
 	}
@@ -399,8 +411,11 @@ func (w *guardrailWalker) targetHasGuardrail(ctx context.Context, target string,
 				has = true
 			}
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+			return false, fmt.Errorf("targetHasGuardrail: %w", err)
 		}
 		token = page.NextToken
 	}

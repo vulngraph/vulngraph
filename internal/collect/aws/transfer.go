@@ -93,8 +93,11 @@ func readTransferServers(ctx context.Context, client transferAPI, region, accoun
 				LastSeen:     now,
 			})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("readTransferServers: %w", err)
 		}
 		next = page.NextToken
 	}
@@ -138,8 +141,11 @@ func readTransferConnectors(ctx context.Context, client transferAPI, region, acc
 				LastSeen:     now,
 			})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("readTransferConnectors: %w", err)
 		}
 		next = page.NextToken
 	}

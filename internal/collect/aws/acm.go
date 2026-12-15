@@ -77,8 +77,11 @@ func collectACMCerts(ctx context.Context, client acmAPI, region, accountID strin
 			a := acmDetailAsset(arn, desc.Certificate, region, accountID, now)
 			assets = append(assets, a)
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(nextToken, out.NextToken); err != nil {
+			return nil, fmt.Errorf("collectACMCerts: %w", err)
 		}
 		nextToken = out.NextToken
 	}

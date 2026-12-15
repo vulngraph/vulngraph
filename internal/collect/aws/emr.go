@@ -83,8 +83,11 @@ func readEMRClusters(ctx context.Context, client emrAPI, region, accountID strin
 				DiscoveredAt: now, LastSeen: now,
 			})
 		}
-		if out.Marker == nil {
+		if lastPage(out.Marker) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(marker, out.Marker); err != nil {
+			return nil, fmt.Errorf("readEMRClusters: %w", err)
 		}
 		marker = out.Marker
 	}
@@ -123,8 +126,13 @@ func emrClusterNetwork(ctx context.Context, client emrAPI, region string, cluste
 				ips = append(ips, ip)
 			}
 		}
-		if out.Marker == nil {
+		if lastPage(out.Marker) {
 			break
+		}
+		if err := checkTokenAdvanced(in.Marker, out.Marker); err != nil {
+			log.FromContext(ctx).Warn().Err(err).Str("region", region).Str("cluster", awssdk.ToString(clusterID)).
+				Msg("emr: ListInstances pagination token repeated; primary-node exposure unknown this sweep")
+			return
 		}
 		in.Marker = out.Marker
 	}
@@ -207,8 +215,11 @@ func readEMRSecurityConfigurations(ctx context.Context, client emrAPI, region, a
 				Region: region, AccountID: accountID, Metadata: meta, DiscoveredAt: now, LastSeen: now,
 			})
 		}
-		if out.Marker == nil {
+		if lastPage(out.Marker) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(marker, out.Marker); err != nil {
+			return nil, fmt.Errorf("readEMRSecurityConfigurations: %w", err)
 		}
 		marker = out.Marker
 	}

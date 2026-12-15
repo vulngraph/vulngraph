@@ -101,8 +101,11 @@ func readEventBuses(ctx context.Context, client eventBridgeAPI, region, accountI
 				LastSeen:     now,
 			})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("readEventBuses: %w", err)
 		}
 		next = page.NextToken
 	}

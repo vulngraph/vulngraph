@@ -60,8 +60,11 @@ func readCodeBuildProjects(ctx context.Context, client codebuildAPI, region, acc
 			return nil, fmt.Errorf("readCodeBuildProjects: ListProjects: %w", err)
 		}
 		names = append(names, out.Projects...)
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(next, out.NextToken); err != nil {
+			return nil, fmt.Errorf("readCodeBuildProjects: %w", err)
 		}
 		next = out.NextToken
 	}
@@ -173,8 +176,11 @@ func readCodeBuildReportGroups(ctx context.Context, client codebuildReportAPI, r
 			return nil, fmt.Errorf("readCodeBuildReportGroups: ListReportGroups: %w", err)
 		}
 		arns = append(arns, out.ReportGroups...)
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(next, out.NextToken); err != nil {
+			return nil, fmt.Errorf("readCodeBuildReportGroups: %w", err)
 		}
 		next = out.NextToken
 	}

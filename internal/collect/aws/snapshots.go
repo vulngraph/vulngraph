@@ -72,8 +72,11 @@ func collectSnapshots(ctx context.Context, client ec2API, region, accountID stri
 				LastSeen:     now,
 			})
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, fmt.Errorf("collectSnapshots: %w", err)
 		}
 		token = out.NextToken
 	}
@@ -96,8 +99,11 @@ func publicSnapshotIDs(ctx context.Context, client ec2API) (map[string]bool, err
 		for _, s := range out.Snapshots {
 			ids[awssdk.ToString(s.SnapshotId)] = true
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return ids, nil
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, fmt.Errorf("publicSnapshotIDs: %w", err)
 		}
 		token = out.NextToken
 	}

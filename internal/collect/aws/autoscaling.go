@@ -79,8 +79,11 @@ func readAutoScaling(ctx context.Context, client autoScalingAPI, region, account
 				LastSeen:     now,
 			})
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, fmt.Errorf("readAutoScaling: %w", err)
 		}
 		token = out.NextToken
 	}
@@ -105,8 +108,11 @@ func pageAutoScalingGroups(ctx context.Context, client autoScalingAPI) ([]astype
 			return nil, fmt.Errorf("DescribeAutoScalingGroups: %w", err)
 		}
 		groups = append(groups, out.AutoScalingGroups...)
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return groups, nil
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, fmt.Errorf("pageAutoScalingGroups: %w", err)
 		}
 		token = out.NextToken
 	}

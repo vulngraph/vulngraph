@@ -478,8 +478,11 @@ func listPermissionSetARNs(ctx context.Context, sso ssoAPI, instanceARN string) 
 			return nil, fmt.Errorf("list permission sets: %w", err)
 		}
 		out = append(out, page.PermissionSets...)
-		if page.NextToken == nil || *page.NextToken == "" {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+			return nil, fmt.Errorf("listPermissionSetARNs: %w", err)
 		}
 		token = page.NextToken
 	}
@@ -568,8 +571,11 @@ func listManagedPolicyNames(ctx context.Context, sso ssoAPI, instanceARN, psARN 
 				out = append(out, n)
 			}
 		}
-		if page.NextToken == nil || *page.NextToken == "" {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+			return nil, fmt.Errorf("listManagedPolicyNames: %w", err)
 		}
 		token = page.NextToken
 	}
@@ -589,8 +595,11 @@ func listAssignments(ctx context.Context, sso ssoAPI, resolver *principalResolve
 			return nil, nil, fmt.Errorf("list provisioned accounts: %w", err)
 		}
 		accounts = append(accounts, page.AccountIds...)
-		if page.NextToken == nil || *page.NextToken == "" {
+		if lastPage(page.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(acctToken, page.NextToken); err != nil {
+			return nil, nil, fmt.Errorf("listAssignments: %w", err)
 		}
 		acctToken = page.NextToken
 	}
@@ -612,8 +621,11 @@ func listAssignments(ctx context.Context, sso ssoAPI, resolver *principalResolve
 					assignees = append(assignees, label)
 				}
 			}
-			if page.NextToken == nil || *page.NextToken == "" {
+			if lastPage(page.NextToken) {
 				break
+			}
+			if err := checkTokenAdvanced(asgToken, page.NextToken); err != nil {
+				return nil, nil, fmt.Errorf("listAssignments: %w", err)
 			}
 			asgToken = page.NextToken
 		}

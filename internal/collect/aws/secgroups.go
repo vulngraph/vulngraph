@@ -52,8 +52,11 @@ func collectSecurityGroups(ctx context.Context, client ec2API, region, accountID
 				edges = append(edges, *edge)
 			}
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return assets, edges, nil
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, nil, fmt.Errorf("collectSecurityGroups: %w", err)
 		}
 		token = out.NextToken
 	}

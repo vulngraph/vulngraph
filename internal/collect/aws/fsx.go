@@ -53,8 +53,11 @@ func collectFSxFileSystems(ctx context.Context, client fsxAPI, region, accountID
 				LastSeen:     now,
 			})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("collectFSxFileSystems: %w", err)
 		}
 		next = page.NextToken
 	}

@@ -72,8 +72,11 @@ func readDataSyncTasks(ctx context.Context, client dataSyncAPI, region, accountI
 				LastSeen:     now,
 			})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("readDataSyncTasks: %w", err)
 		}
 		next = page.NextToken
 	}

@@ -131,13 +131,16 @@ func collectLambdaFunctions(ctx context.Context, client lambdaAPI, region, accou
 
 			assets = append(assets, a)
 		}
-		if out.NextMarker == nil {
+		if lastPage(out.NextMarker) {
 			if unreadable > 0 {
 				log.FromContext(ctx).Warn().Int("unreadable", unreadable).Int("functions", len(assets)).
 					Str("region", region).
 					Msg("lambda: resource policy unreadable for some functions; public_access omitted (check the collector role's lambda:GetPolicy)")
 			}
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(marker, out.NextMarker); err != nil {
+			return nil, fmt.Errorf("collectLambdaFunctions: %w", err)
 		}
 		marker = out.NextMarker
 	}

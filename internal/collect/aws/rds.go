@@ -138,8 +138,11 @@ func collectRDSInstances(ctx context.Context, client rdsAPI, region, accountID s
 				LastSeen:     now,
 			})
 		}
-		if out.Marker == nil {
+		if lastPage(out.Marker) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(marker, out.Marker); err != nil {
+			return nil, fmt.Errorf("collectRDSInstances: %w", err)
 		}
 		marker = out.Marker
 	}

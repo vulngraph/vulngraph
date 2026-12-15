@@ -192,8 +192,11 @@ func listDBParameters(ctx context.Context, client rdsPostureAPI, group string) (
 			return nil, fmt.Errorf("listDBParameters %s: %w", group, err)
 		}
 		out = append(out, page.Parameters...)
-		if page.Marker == nil {
+		if lastPage(page.Marker) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(marker, page.Marker); err != nil {
+			return nil, fmt.Errorf("listDBParameters: %w", err)
 		}
 		marker = page.Marker
 	}
@@ -210,8 +213,11 @@ func listDBClusterParameters(ctx context.Context, client rdsPostureAPI, group st
 			return nil, fmt.Errorf("listDBClusterParameters %s: %w", group, err)
 		}
 		out = append(out, page.Parameters...)
-		if page.Marker == nil {
+		if lastPage(page.Marker) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(marker, page.Marker); err != nil {
+			return nil, fmt.Errorf("listDBClusterParameters: %w", err)
 		}
 		marker = page.Marker
 	}

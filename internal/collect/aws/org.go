@@ -189,8 +189,11 @@ func (o *Org) ListAccounts(ctx context.Context, cfg map[string]string, withOUs b
 				})
 			}
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, fmt.Errorf("ListAccounts: %w", err)
 		}
 		token = out.NextToken
 	}
@@ -247,8 +250,11 @@ func ouPaths(ctx context.Context, client orgsAPI) (map[string][]string, error) {
 			for _, a := range page.Accounts {
 				out[awssdk.ToString(a.Id)] = n.path
 			}
-			if page.NextToken == nil {
+			if lastPage(page.NextToken) {
 				break
+			}
+			if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+				return nil, fmt.Errorf("ouPaths: %w", err)
 			}
 			token = page.NextToken
 		}
@@ -263,8 +269,11 @@ func ouPaths(ctx context.Context, client orgsAPI) (map[string][]string, error) {
 				child := append(append([]string{}, n.path...), id)
 				queue = append(queue, node{id: id, path: child})
 			}
-			if page.NextToken == nil {
+			if lastPage(page.NextToken) {
 				break
+			}
+			if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+				return nil, fmt.Errorf("ouPaths: %w", err)
 			}
 			token = page.NextToken
 		}

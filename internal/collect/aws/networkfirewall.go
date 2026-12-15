@@ -116,8 +116,11 @@ func listFirewalls(ctx context.Context, client networkFirewallAPI) ([]nfwtypes.F
 			return nil, fmt.Errorf("listFirewalls: %w", err)
 		}
 		out = append(out, page.Firewalls...)
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+			return nil, fmt.Errorf("listFirewalls: %w", err)
 		}
 		token = page.NextToken
 	}
@@ -134,8 +137,11 @@ func listFirewallPolicies(ctx context.Context, client networkFirewallAPI) ([]nfw
 			return nil, fmt.Errorf("listFirewallPolicies: %w", err)
 		}
 		out = append(out, page.FirewallPolicies...)
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+			return nil, fmt.Errorf("listFirewallPolicies: %w", err)
 		}
 		token = page.NextToken
 	}
@@ -157,8 +163,11 @@ func listStatelessRuleGroups(ctx context.Context, client networkFirewallAPI) ([]
 			return nil, fmt.Errorf("listStatelessRuleGroups: %w", err)
 		}
 		out = append(out, page.RuleGroups...)
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+			return nil, fmt.Errorf("listStatelessRuleGroups: %w", err)
 		}
 		token = page.NextToken
 	}

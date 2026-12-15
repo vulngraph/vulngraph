@@ -64,8 +64,11 @@ func collectSubnets(ctx context.Context, client ec2API, region string, accountID
 				})
 			}
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return assets, edges, nil
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, nil, fmt.Errorf("collectSubnets: %w", err)
 		}
 		token = out.NextToken
 	}
@@ -103,8 +106,11 @@ func collectVPCs(ctx context.Context, client ec2API, region, accountID string, n
 				LastSeen:     now,
 			})
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, fmt.Errorf("collectVPCs: %w", err)
 		}
 		token = out.NextToken
 	}
@@ -148,8 +154,11 @@ func vpcEndpointServices(ctx context.Context, client ec2API, region string) (map
 			}
 			sets[vpc][svc] = true
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, fmt.Errorf("vpcEndpointServices: %w", err)
 		}
 		token = out.NextToken
 	}
@@ -239,8 +248,11 @@ func collectRouteTables(ctx context.Context, client ec2API) (*regionRoutes, erro
 				}
 			}
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+			return nil, fmt.Errorf("collectRouteTables: %w", err)
 		}
 		token = page.NextToken
 	}

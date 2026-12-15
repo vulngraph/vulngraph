@@ -75,8 +75,11 @@ func readStateMachines(ctx context.Context, client sfnAPI, region, accountID str
 				LastSeen:     now,
 			})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("readStateMachines: %w", err)
 		}
 		next = page.NextToken
 	}

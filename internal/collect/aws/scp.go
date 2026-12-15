@@ -107,7 +107,7 @@ func collectSCPsForAccountWithMembership(ctx context.Context, client orgAPI, acc
 			}
 			out = append(out, scpEvidenceAsset(evidence, now))
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, membership, nil
 		}
 		if seenTokens[*page.NextToken] {

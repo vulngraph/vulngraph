@@ -104,8 +104,11 @@ func listOwnedDocuments(ctx context.Context, client ssmDocumentsAPI) ([]ssmtypes
 				out = append(out, d)
 			}
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+			return nil, fmt.Errorf("listOwnedDocuments: %w", err)
 		}
 		token = page.NextToken
 	}
@@ -140,8 +143,11 @@ func ssmDocumentAsset(ctx context.Context, client ssmDocumentsAPI, d ssmtypes.Do
 			return a, fmt.Errorf("ssmDocumentAsset %s: %w", name, err)
 		}
 		accounts = append(accounts, out.AccountIds...)
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return a, fmt.Errorf("ssmDocumentAsset %s: %w", name, err)
 		}
 		token = out.NextToken
 	}

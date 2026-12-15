@@ -71,8 +71,11 @@ func readLaunchTemplates(ctx context.Context, client launchTemplateAPI, asg auto
 				LastSeen:     now,
 			})
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, fmt.Errorf("readLaunchTemplates: %w", err)
 		}
 		token = out.NextToken
 	}
@@ -194,8 +197,11 @@ func readSpotFleetRequests(ctx context.Context, client launchTemplateAPI, region
 				LastSeen:     now,
 			})
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, fmt.Errorf("readSpotFleetRequests: %w", err)
 		}
 		token = out.NextToken
 	}

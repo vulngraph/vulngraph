@@ -55,8 +55,11 @@ func listRDSEngineVersions(ctx context.Context, client rdsPostureAPI, engine str
 		for _, v := range page.DBEngineVersions {
 			versions[awssdk.ToString(v.EngineVersion)] = true
 		}
-		if page.Marker == nil {
+		if lastPage(page.Marker) {
 			return versions, nil
+		}
+		if err := checkTokenAdvanced(marker, page.Marker); err != nil {
+			return nil, fmt.Errorf("listRDSEngineVersions: %w", err)
 		}
 		marker = page.Marker
 	}

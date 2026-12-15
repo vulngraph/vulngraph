@@ -61,8 +61,11 @@ func collectVPCPeerings(ctx context.Context, client ec2API) ([]vpcPeering, error
 				{SrcID: accID, SrcType: "vpc", DstID: reqID, DstType: "vpc", EdgeType: "peered_with", Properties: props},
 			}})
 		}
-		if page.NextToken == nil || *page.NextToken == "" {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+			return nil, fmt.Errorf("collectVPCPeerings: %w", err)
 		}
 		token = page.NextToken
 	}

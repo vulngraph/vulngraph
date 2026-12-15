@@ -78,9 +78,12 @@ func readCloudFormationStacks(ctx context.Context, client cloudFormationAPI, reg
 				LastSeen:     now,
 			})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			stackTerminationProtection(ctx, client, region, out)
 			return out, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("readCloudFormationStacks: %w", err)
 		}
 		next = page.NextToken
 	}

@@ -50,8 +50,11 @@ func readAppSync(ctx context.Context, client appsyncAPI, region, accountID strin
 				DiscoveredAt: now, LastSeen: now,
 			})
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(next, out.NextToken); err != nil {
+			return nil, fmt.Errorf("readAppSync: %w", err)
 		}
 		next = out.NextToken
 	}

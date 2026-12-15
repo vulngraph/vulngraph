@@ -53,7 +53,7 @@ func readSCPRootStatus(ctx context.Context, client orgAPI) (map[string]string, e
 			}
 			roots[id] = status
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			if len(roots) == 0 {
 				return nil, errors.New("list roots: no organization root observed")
 			}
@@ -151,7 +151,7 @@ func readSCPLevel(ctx context.Context, client orgAPI, target string, cache map[s
 			level.Complete = level.Complete && !missing
 			level.Policies = append(level.Policies, ciem.SCPPolicyDocument{Name: awssdk.ToString(policy.Name), Document: document, Incomplete: missing})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return level
 		}
 		if seenTokens[*page.NextToken] {

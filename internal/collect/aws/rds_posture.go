@@ -97,8 +97,11 @@ func collectRDSProxies(ctx context.Context, client rdsPostureAPI, region, accoun
 				LastSeen:     now,
 			})
 		}
-		if page.Marker == nil {
+		if lastPage(page.Marker) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(marker, page.Marker); err != nil {
+			return nil, fmt.Errorf("collectRDSProxies: %w", err)
 		}
 		marker = page.Marker
 	}
@@ -148,8 +151,11 @@ func collectRDSGlobalClusters(ctx context.Context, client rdsPostureAPI, region,
 				LastSeen:     now,
 			})
 		}
-		if page.Marker == nil {
+		if lastPage(page.Marker) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(marker, page.Marker); err != nil {
+			return nil, fmt.Errorf("collectRDSGlobalClusters: %w", err)
 		}
 		marker = page.Marker
 	}

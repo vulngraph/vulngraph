@@ -45,8 +45,11 @@ func collectRDSClusters(ctx context.Context, client rdsPostureAPI, region, accou
 		for _, c := range page.DBClusters {
 			out = append(out, rdsClusterAsset(c, region, accountID, now))
 		}
-		if page.Marker == nil {
+		if lastPage(page.Marker) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(marker, page.Marker); err != nil {
+			return nil, fmt.Errorf("collectRDSClusters: %w", err)
 		}
 		marker = page.Marker
 	}

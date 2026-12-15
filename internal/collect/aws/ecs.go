@@ -78,8 +78,11 @@ func collectECSResources(ctx context.Context, client ecsAPI, tgClient targetGrou
 			return nil, nil, false, fmt.Errorf("collectECSResources: list clusters: %w", err)
 		}
 		clusterARNs = append(clusterARNs, out.ClusterArns...)
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, nil, false, fmt.Errorf("collectECSResources: %w", err)
 		}
 		token = out.NextToken
 	}
@@ -210,8 +213,11 @@ func collectECSServices(ctx context.Context, client ecsAPI, sw *ecsSweep, cluste
 			return fmt.Errorf("collectECSServices: list: %w", err)
 		}
 		serviceARNs = append(serviceARNs, out.ServiceArns...)
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return fmt.Errorf("collectECSServices: %w", err)
 		}
 		token = out.NextToken
 	}

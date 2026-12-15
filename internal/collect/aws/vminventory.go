@@ -255,8 +255,11 @@ func describeManagedNodes(ctx context.Context, client ssmInventoryAPI) (map[stri
 			}
 			out[id] = classifyManagedNode(info)
 		}
-		if page.NextToken == nil || *page.NextToken == "" {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+			return nil, fmt.Errorf("describeManagedNodes: %w", err)
 		}
 		token = page.NextToken
 	}
@@ -409,8 +412,11 @@ func readInventory(ctx context.Context, client ssmInventoryAPI, pace <-chan time
 				pkgs = append(pkgs, p)
 			}
 		}
-		if out.NextToken == nil || *out.NextToken == "" {
+		if lastPage(out.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return cachedInventory{}, nil, fmt.Errorf("readInventory %s: %w", id, err)
 		}
 		token = out.NextToken
 	}

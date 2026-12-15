@@ -7,6 +7,14 @@ contain breaking changes; they are called out in its entry.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-15
+
+### Fixed
+- Releases carry the CLI binaries, `checksums.txt` and `install.sh`. The repository's releases are immutable, and the release workflow published the GitHub Release before attaching the binaries, so the 0.1.1 release has the image and its SBOMs but no CLI downloads. The release is now created as a draft and published once every asset is attached.
+
+### Changed
+- Cutting a release is its own step: merging to `main` no longer builds or publishes an image, and the release workflow checks for a green CI run on `main` instead of running CI again (see CONTRIBUTING, "Cutting a release"). The `edge` image is built nightly.
+
 ## [0.1.1] - 2026-12-15
 
 The first published release. 0.1.0 was tagged but never published: its release verification failed on the synced-claim bug fixed below.

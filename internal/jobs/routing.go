@@ -50,6 +50,7 @@ func allJobArgs() []river.JobArgs {
 		RuntimeAlertSweepArgs{},
 		SuppressionExpiryArgs{},
 		NotePurgeArgs{},
+		NoteContextSyncArgs{},
 		NoteClaimRecheckArgs{},
 		AccountIaCRollupArgs{},
 		SyncConnectorArgs{},

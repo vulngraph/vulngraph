@@ -519,6 +519,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		Suppress:           suppressSvc,
 		Notes:              noteSvc,
 		Claims:             noteSvc,
+		ContextClaims:      noteSvc,
 		ClaimTagKeys:       ownerTagKeys(getenv),
 		ClaimRecheckMax:    claimRecheckMax(getenv),
 		Respond:            respondSvc,

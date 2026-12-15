@@ -276,6 +276,15 @@ func buildPeriodicJobs(cfg PeriodicConfig) []*river.PeriodicJob {
 			},
 			&river.PeriodicJobOpts{RunOnStart: true},
 		),
+		// RunOnStart: true so claims follow their files after a restart. It runs ahead
+		// of the recheck, which then compares what the sync just wrote.
+		river.NewPeriodicJob(
+			river.PeriodicInterval(noteContextSyncInterval),
+			func() (river.JobArgs, *river.InsertOpts) {
+				return NoteContextSyncArgs{}, scheduledOn(NoteContextSyncArgs{}, 18*time.Minute)
+			},
+			&river.PeriodicJobOpts{RunOnStart: true},
+		),
 		// RunOnStart: true — a restart should not leave claims unchecked for up to
 		// an hour, and an unchecked claim reads "verify first". The recheck is
 		// idempotent; the singleton opts keep restarts from stacking copies.

@@ -33,11 +33,11 @@ func fullConfig() PeriodicConfig {
 }
 
 func TestBuildPeriodicJobs_Gating(t *testing.T) {
-	// 12 always-on base jobs: sync, aws_org discovery, enrich, dangling, inventory retirement, optimize,
-	// suppression expiry, note purge, account IaC rollup, note claim recheck, runtime alert sweep, correlate. (Discovery calls AWS only for configured
+	// 13 always-on base jobs: sync, aws_org discovery, enrich, dangling, inventory retirement, optimize,
+	// suppression expiry, note purge, account IaC rollup, note context sync, note claim recheck, runtime alert sweep, correlate. (Discovery calls AWS only for configured
 	// aws_org connectors, so it is not an outbound feed.) The outbound feeds (kev, osv, osv malfeed, epss, domain monitor)
 	// are toggles, so OFFLINE_MODE can switch every one of them off.
-	const base = 12
+	const base = 13
 
 	// Everything off, no scan interval → just the base schedule.
 	require.Len(t, buildPeriodicJobs(PeriodicConfig{}), base,

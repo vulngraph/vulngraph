@@ -2434,7 +2434,9 @@
       "status": "unmeasured",
       "entries": [
         "collection:internal/collect/github:collectCodeowners",
-        "module:internal/collect/github/codeowners.go"
+        "collection:internal/collect/github:collectContextFiles",
+        "module:internal/collect/github/codeowners.go",
+        "module:internal/collect/github/context_file.go"
       ],
       "next_action": "Retain populated deterministic API/native fixtures; complete latency, quota, denied/partial and recovery scenarios across profiles before coverage credit. Async SBOM ready and pending report costs are distinct."
     },
@@ -5113,6 +5115,7 @@
         "schedule:InventoryRetirementArgs",
         "schedule:NotePurgeArgs",
         "schedule:AccountIaCRollupArgs",
+        "schedule:NoteContextSyncArgs",
         "schedule:NoteClaimRecheckArgs",
         "schedule:OptimizeAssetsArgs",
         "schedule:RefreshDistroAdvisoriesArgs",
@@ -5145,6 +5148,7 @@
         "worker:NewVerifyCIRoleWorker",
         "worker:NotePurgeWorker",
         "worker:AccountIaCRollupWorker",
+        "worker:NewNoteContextSyncWorker",
         "worker:NewNoteClaimRecheckWorker",
         "worker:OSVWorker",
         "worker:OptimizeAssetsWorker",
@@ -5332,9 +5336,11 @@
       "status": "unmeasured",
       "entries": [
         "job:note_purge",
+        "job:note_context_sync",
         "job:note_claim_recheck",
         "job:account_iac_rollup",
         "module:internal/jobs/note_purge.go",
+        "module:internal/jobs/note_context_sync.go",
         "module:internal/jobs/note_claim_recheck.go",
         "module:internal/jobs/account_iac_rollup.go"
       ],
@@ -5958,6 +5964,7 @@
       "entries": [
         "module:internal/app/asset/change.go",
         "module:internal/app/asset/codeowners.go",
+        "module:internal/app/asset/context_file.go",
         "module:internal/app/asset/cursor.go",
         "module:internal/app/asset/domain.go",
         "module:internal/app/asset/domain_derivations.go",
@@ -6172,6 +6179,8 @@
         "module:internal/app/note/outcome.go",
         "module:internal/app/note/proposal.go",
         "module:internal/app/note/account.go",
+        "module:internal/app/note/context_file.go",
+        "module:internal/app/note/sync.go",
         "module:internal/app/note/domain.go",
         "module:internal/app/note/handler.go",
         "module:internal/app/note/knowledge.go",
@@ -6424,6 +6433,7 @@
         "migration:migrations/postgres/00031_disk_scan_images.sql",
         "migration:migrations/postgres/00032_note_claims.sql",
         "migration:migrations/postgres/00033_note_claim_evidence.sql",
+        "migration:migrations/postgres/00034_note_repo_sync.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

@@ -1,6 +1,8 @@
 package cypher
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"go/ast"
 	goparser "go/parser"
@@ -128,20 +130,69 @@ func frontendCorpus(t *testing.T) []corpusEntry {
 		src, err := os.ReadFile(f)
 		require.NoError(t, err)
 		rel, _ := filepath.Rel(repoRoot, f)
-		for i, lit := range tsTemplate.FindAllString(string(src), -1) {
-			if !strings.Contains(lit, "MATCH ") {
-				continue
+		out = append(out, tsCorpusEntries(rel, string(src))...)
+	}
+	return out
+}
+
+// tsAnchor finds what a literal belongs to: an object's id: "x" or a top-level
+// declaration. The nearest one before the literal names it.
+var tsAnchor = regexp.MustCompile(`(?m)\bid:\s*"([^"\n]+)"|^(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function|const|let|var)\s+(\w+)`)
+
+// tsCorpusEntries extracts the queries of one TypeScript source, keyed
+// "<rel>#<anchor>". The key changes only when the query's own anchor does:
+// a position or ordinal over the whole file would renumber every later query
+// whenever one is added above it. Several queries under one anchor are
+// numbered .1, .2, … among themselves; a query with no anchor is keyed by a
+// hash of its text.
+func tsCorpusEntries(rel, src string) []corpusEntry {
+	type literal struct {
+		pos   int
+		query string
+	}
+	var lits []literal
+	for _, loc := range tsTemplate.FindAllStringIndex(src, -1) {
+		lit := src[loc[0]:loc[1]]
+		if !strings.Contains(lit, "MATCH ") {
+			continue
+		}
+		q := tsInterpolation.ReplaceAllString(lit[1:len(lit)-1], "0")
+		// Identity.tsx joins statements with ";;" and the client splits
+		// them before sending each one.
+		for _, part := range strings.Split(jsUnescape(q), ";;") {
+			lits = append(lits, literal{loc[0], strings.TrimSpace(part)})
+		}
+	}
+	for _, loc := range tsMatchString.FindAllStringIndex(src, -1) {
+		lits = append(lits, literal{loc[0], src[loc[0]+1 : loc[1]-1]})
+	}
+	sort.SliceStable(lits, func(i, j int) bool { return lits[i].pos < lits[j].pos })
+
+	anchors := tsAnchor.FindAllStringSubmatchIndex(src, -1)
+	seen := map[string]int{}
+	var out []corpusEntry
+	for _, l := range lits {
+		name := ""
+		for _, m := range anchors {
+			if m[0] >= l.pos {
+				break
 			}
-			q := tsInterpolation.ReplaceAllString(lit[1:len(lit)-1], "0")
-			// Identity.tsx joins statements with ";;" and the client splits
-			// them before sending each one.
-			for j, part := range strings.Split(jsUnescape(q), ";;") {
-				out = append(out, corpusEntry{fmt.Sprintf("%s#%d.%d", rel, i, j), strings.TrimSpace(part)})
+			if m[2] >= 0 {
+				name = src[m[2]:m[3]]
+			} else {
+				name = src[m[4]:m[5]]
 			}
 		}
-		for i, lit := range tsMatchString.FindAllString(string(src), -1) {
-			out = append(out, corpusEntry{fmt.Sprintf("%s#s%d", rel, i), lit[1 : len(lit)-1]})
+		if name == "" {
+			sum := sha256.Sum256([]byte(strings.Join(strings.Fields(l.query), " ")))
+			name = hex.EncodeToString(sum[:])[:12]
 		}
+		id := rel + "#" + name
+		if n := seen[id]; n > 0 {
+			id = fmt.Sprintf("%s.%d", id, n)
+		}
+		seen[rel+"#"+name]++
+		out = append(out, corpusEntry{id, l.query})
 	}
 	return out
 }

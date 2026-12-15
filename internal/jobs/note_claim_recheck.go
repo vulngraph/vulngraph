@@ -11,6 +11,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -56,6 +57,14 @@ type ClaimStore interface {
 	ClaimsToRecheck(ctx context.Context, runStarted time.Time, limit int) ([]note.Note, error)
 	Checks(ctx context.Context, ids []string) (map[string]note.AnchorCheck, error)
 	SaveCheck(ctx context.Context, c note.AnchorCheck) error
+	// RecordOutcome stamps an attested claim as verified by a fix at fixedAt.
+	RecordOutcome(ctx context.Context, n note.Note, fixedAt time.Time) error
+}
+
+// ClaimFindings reads the findings on an asset, resolved ones included.
+// *finding.Service implements it.
+type ClaimFindings interface {
+	ByResourceIDs(ctx context.Context, ids []string) ([]finding.Finding, error)
 }
 
 // ClaimAssets reads an asset and where its team would fix it. *asset.Service
@@ -82,14 +91,15 @@ type NoteClaimRecheckWorker struct {
 	claims   ClaimStore
 	assets   ClaimAssets
 	accounts ClaimAccounts // nil: account claims are recorded unknown
+	findings ClaimFindings // nil: no claim is verified by outcome
 	tagKeys  []string
 	max      int // 0 = defaultClaimRecheckMax
 	now      func() time.Time
 }
 
 // NewNoteClaimRecheckWorker builds the worker. max 0 means defaultClaimRecheckMax.
-func NewNoteClaimRecheckWorker(claims ClaimStore, assets ClaimAssets, accounts ClaimAccounts, tagKeys []string, max int) *NoteClaimRecheckWorker {
-	return &NoteClaimRecheckWorker{claims: claims, assets: assets, accounts: accounts, tagKeys: tagKeys, max: max, now: time.Now}
+func NewNoteClaimRecheckWorker(claims ClaimStore, assets ClaimAssets, accounts ClaimAccounts, findings ClaimFindings, tagKeys []string, max int) *NoteClaimRecheckWorker {
+	return &NoteClaimRecheckWorker{claims: claims, assets: assets, accounts: accounts, findings: findings, tagKeys: tagKeys, max: max, now: time.Now}
 }
 
 func (w *NoteClaimRecheckWorker) Timeout(_ *river.Job[NoteClaimRecheckArgs]) time.Duration {
@@ -97,7 +107,7 @@ func (w *NoteClaimRecheckWorker) Timeout(_ *river.Job[NoteClaimRecheckArgs]) tim
 }
 
 type recheckCounts struct {
-	checked, fresh, contradicted, missing, unknown, writeFailed int
+	checked, fresh, contradicted, missing, unknown, writeFailed, outcomes int
 }
 
 // Work rechecks up to the configured number of claims, the never-checked and
@@ -116,6 +126,7 @@ func (w *NoteClaimRecheckWorker) Work(ctx context.Context, _ *river.Job[NoteClai
 	var counts recheckCounts
 	var writeErr error
 	evidence := map[string]claimEvidence{} // by subject kind and id: claims on one subject share a read
+	fixed := map[string]fixedRead{}        // by asset id: claims on one asset share a findings read
 	for counts.checked < limit {
 		page, err := w.claims.ClaimsToRecheck(ctx, started, min(claimRecheckPageSize, limit-counts.checked))
 		if err != nil {
@@ -152,6 +163,9 @@ func (w *NoteClaimRecheckWorker) Work(ctx context.Context, _ *river.Job[NoteClai
 				continue
 			}
 			counts.add(next.State)
+			if next.State == note.CheckFresh && w.verifyByOutcome(ctx, c, fixed) {
+				counts.outcomes++
+			}
 		}
 		counts.checked += len(page)
 		// A claim whose check could not be saved would head the next page again.
@@ -162,6 +176,7 @@ func (w *NoteClaimRecheckWorker) Work(ctx context.Context, _ *river.Job[NoteClai
 	log.FromContext(ctx).Info().
 		Int("checked", counts.checked).Int("fresh", counts.fresh).Int("contradicted", counts.contradicted).
 		Int("missing", counts.missing).Int("unknown", counts.unknown).Int("write_failed", counts.writeFailed).
+		Int("verified_by_outcome", counts.outcomes).
 		Msg("note claims rechecked")
 	if writeErr != nil {
 		return fmt.Errorf("note_claim_recheck: %w", writeErr)
@@ -180,6 +195,46 @@ func (c *recheckCounts) add(state string) {
 	default:
 		c.unknown++
 	}
+}
+
+// fixedRead is what one read of an asset's findings yielded.
+type fixedRead struct {
+	findings []finding.Finding
+	failed   bool
+}
+
+// verifyByOutcome records that a fix followed an attested claim whose evidence
+// the graph still confirms, and reports whether it recorded one. Only a claim
+// the recheck just found fresh gets here: an asset that is gone, unread or
+// disagreeing never does. A findings read that fails records nothing; the next
+// run asks again.
+func (w *NoteClaimRecheckWorker) verifyByOutcome(ctx context.Context, c note.Note, cache map[string]fixedRead) bool {
+	if w.findings == nil || !note.OutcomeEligible(c) {
+		return false
+	}
+	read, ok := cache[c.SubjectID]
+	if !ok {
+		readCtx, cancel := context.WithTimeout(ctx, claimReadTimeout)
+		fs, err := w.findings.ByResourceIDs(readCtx, []string{c.SubjectID})
+		cancel()
+		if err != nil {
+			log.FromContext(ctx).Warn().Err(err).Str("asset_id", c.SubjectID).Msg("note_claim_recheck: findings unavailable; no outcome recorded")
+		}
+		read = fixedRead{findings: fs, failed: err != nil}
+		cache[c.SubjectID] = read
+	}
+	if read.failed {
+		return false
+	}
+	fixedAt, found := note.OutcomeFixedAt(c, read.findings, w.now())
+	if !found || !fixedAt.After(c.VerifiedByOutcomeAt) {
+		return false
+	}
+	if err := w.claims.RecordOutcome(ctx, c, fixedAt); err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("note_id", c.ID).Msg("note_claim_recheck: outcome not recorded")
+		return false
+	}
+	return true
 }
 
 // noEvidence is the reason when the graph names nothing to compare a claim with.

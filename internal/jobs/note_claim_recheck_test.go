@@ -19,12 +19,25 @@ import (
 var recheckNow = time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 
 type fakeClaimStore struct {
-	claims    []note.Note
-	checks    map[string]note.AnchorCheck
-	saveErr   map[string]error
-	listErr   error
-	checksErr error
-	pages     int
+	claims     []note.Note
+	checks     map[string]note.AnchorCheck
+	saveErr    map[string]error
+	listErr    error
+	checksErr  error
+	pages      int
+	outcomes   map[string]time.Time
+	outcomeErr error
+}
+
+func (f *fakeClaimStore) RecordOutcome(_ context.Context, n note.Note, fixedAt time.Time) error {
+	if f.outcomeErr != nil {
+		return f.outcomeErr
+	}
+	if f.outcomes == nil {
+		f.outcomes = map[string]time.Time{}
+	}
+	f.outcomes[n.ID] = fixedAt
+	return nil
 }
 
 // ClaimsToRecheck orders as the Postgres query does: never checked first, then

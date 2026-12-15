@@ -253,7 +253,7 @@ func newScenario(t *testing.T) *scenario {
 	repo := &claimRepo{rows: map[string]note.Note{}, checks: map[string]note.AnchorCheck{}}
 	graph := &graphFake{a: asset.Asset{ID: "a-1", Name: "db", Type: "rds_instance", AccountID: "111", LastSeen: time.Now().Truncate(time.Hour)}, repo: "acme/infra", accountTeams: map[string]int{"payments": 90, "data": 10}}
 	svc := note.NewService(repo).WithAssetAccounts(graph).WithEvidence(graph)
-	w := jobs.NewNoteClaimRecheckWorker(svc, graph, graph, nil, 0)
+	w := jobs.NewNoteClaimRecheckWorker(svc, graph, graph, nil, nil, 0)
 	return &scenario{t: t, repo: repo, svc: svc, graph: graph, worker: &jobsWorker{run: func() {
 		require.NoError(t, w.Work(context.Background(), &river.Job[jobs.NoteClaimRecheckArgs]{}))
 	}}}

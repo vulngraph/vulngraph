@@ -7,6 +7,10 @@ contain breaking changes; they are called out in its entry.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-15
+
+The first release.
+
 ### Added
 - Declarations as code: a repo can carry `.vulngraph/context.yaml` on its default branch (`version: 1`, `reviewers`, `runbook`, `tracker`, `escalation`, `rules`, `deploys`, optional `audience`). The GitHub collector reads it with CODEOWNERS' batching (50 repos a query, `HEAD` only, 64 KiB, dropped whole when larger) and stamps the repo asset with `context_file`, `context_sha`, `context_skipped` and `context_ignored`; the hourly worker job `note_context_sync` turns it into claims (`author_kind` `sync`, `origin` `sync:github`, `anchor` the blob SHA) checked by the same validators as a person's. A repo may declare facts about itself only: reviewers, runbook, tracker, escalation and rules are `answer` while the blob is unchanged and the file is read; that the repo deploys an account is a `lead` until a person accepts it or the account rollup shows the repo leading the account. A changed value is retired and added as new, a deleted file or a repo that left the inventory retires its claims, and an unreadable file withholds them without retiring anything. Claims can now attach to a repo (`subject_kind` `repo`, `owner/name`) and appear in an asset's `knowledge` block when `fix_location` names the repo (`repo_claims_unknown` when it could not be read) and in `search_knowledge`. Accepting a proposal takes the reviewer's `audience`. A repo is identified by its GitHub node id, so a re-created repo inherits no claim or acceptance; repo claims are `answer` only for the asset's strongest `fix_location` candidates (or a repo an accepted or observed `deploys_from` names), and leads otherwise; deleting a file's claim writes a tombstone that holds at that blob (a changed blob returns it as a lead), and an admin can ignore a repo's file (`PUT /api/notes/context-repos`, Settings → Agent knowledge → Repo context files); a file declares at most 5 accounts, and its leads are listed apart (`GET /api/notes?claims=proposed&origin=file`). Migration 00034.
 - `GET /api/notes/export` and `POST /api/notes/import` (admin, session only): every declared claim as YAML grouped by subject, and an import that queues each entry as a proposal for review, authored by the importer, who cannot accept their own import. Export and Import buttons on the Knowledge page.
@@ -715,9 +719,9 @@ contain breaking changes; they are called out in its entry.
   Collection now reads `orgpolicy.policies.get` on the applicable project and
   ancestors; see [GCP permissions](docs/iam/gcp-cspm-permissions.md).
 
-## [0.1.0]
+### Earlier changes in 0.1.0
 
-The first release.
+The foundations the work above builds on.
 
 ### Added
 

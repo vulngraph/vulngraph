@@ -74,7 +74,7 @@ func TestPGRepo_ClaimLifecycle(t *testing.T) {
 	byRelation, err := svc.ListByRelation(ctx, RelationAccountableTeam, SubjectAccount, account)
 	require.NoError(t, err)
 	require.Len(t, byRelation, 1)
-	require.Equal(t, UseAnswer, byRelation[0].Use)
+	require.Equal(t, UseVerifyFirst, byRelation[0].Use, "an account-level checked relation is verify_first until its account check exists")
 
 	t.Run("recheck listing puts never-checked claims first, then the oldest check", func(t *testing.T) {
 		long := time.Now().Add(time.Hour)

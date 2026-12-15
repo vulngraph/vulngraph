@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
-import type { Note } from "../lib/api";
+import type { Note, NoteGap } from "../lib/api";
 import { useAddClaim, useClaims, useDeleteNote, useIsAdmin } from "../lib/queries";
 import { Card, Empty, ErrorNote, Loading } from "../components/ui";
 import { ConfirmButton, FormActions, FormField, SuccessNote } from "../components/form";
 import { ClaimSuggestions } from "./KnowledgeSuggestions";
+import { AgentProposals, KnowledgeGaps } from "./KnowledgeProposals";
 import { ExpiryPicker } from "../components/SuppressionExpiry";
 import { expiryAfterDays, expiryBounds, expiryToISO } from "../lib/expiry";
 import { timeAgo } from "../lib/format";
@@ -17,6 +18,7 @@ import {
   audienceOf,
   audienceSummary,
   buildClaimRequest,
+  gapPrefill,
   isOverdue,
   subjectKindsFor,
   validateClaim,
@@ -31,6 +33,9 @@ export function KnowledgeSection() {
   const isAdmin = useIsAdmin();
   const q = useClaims();
   const rows = q.data?.pages.flatMap((p) => p.items);
+  // A gap's Declare button remounts the form with its fields filled in.
+  const [prefill, setPrefill] = useState<{ seq: number; form: Partial<ClaimForm> }>({ seq: 0, form: {} });
+  const declareFor = (g: NoteGap) => setPrefill((p) => ({ seq: p.seq + 1, form: gapPrefill(g) }));
 
   return (
     <div className="space-y-4">
@@ -61,8 +66,10 @@ export function KnowledgeSection() {
           </button>
         </div>
       )}
+      {isAdmin && <AgentProposals />}
+      {isAdmin && <KnowledgeGaps onDeclare={declareFor} />}
       {isAdmin && <ClaimSuggestions />}
-      {isAdmin && <DeclareClaim />}
+      {isAdmin && <DeclareClaim key={prefill.seq} prefill={prefill.form} />}
     </div>
   );
 }
@@ -135,9 +142,9 @@ function ClaimRow({ claim: n, isAdmin }: { claim: Note; isAdmin: boolean }) {
   );
 }
 
-function DeclareClaim() {
+function DeclareClaim({ prefill }: { prefill: Partial<ClaimForm> }) {
   const add = useAddClaim();
-  const [form, setForm] = useState<ClaimForm>(EMPTY_CLAIM_FORM);
+  const [form, setForm] = useState<ClaimForm>({ ...EMPTY_CLAIM_FORM, ...prefill });
   const [expiry, setExpiry] = useState(() => expiryBounds().max);
   const [verifyBy, setVerifyBy] = useState(() => expiryAfterDays(90));
   const [submitted, setSubmitted] = useState(false);

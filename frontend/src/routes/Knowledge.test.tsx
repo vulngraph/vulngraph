@@ -220,6 +220,7 @@ test("pages through the list with Load more and never hides a failure", async ()
   server.use(
     meHandler("admin"),
     http.get("/api/notes", ({ request }) => {
+      if (new URL(request.url).searchParams.get("claims") !== "all") return HttpResponse.json([]);
       const cursor = new URL(request.url).searchParams.get("cursor");
       cursors.push(cursor);
       return cursor
@@ -237,7 +238,14 @@ test("pages through the list with Load more and never hides a failure", async ()
 });
 
 test("a failed list shows an error, not an empty state", async () => {
-  server.use(meHandler("admin"), http.get("/api/notes", () => HttpResponse.json({ detail: "boom" }, { status: 500 })));
+  server.use(
+    meHandler("admin"),
+    http.get("/api/notes", ({ request }) =>
+      new URL(request.url).searchParams.get("claims") === "all"
+        ? HttpResponse.json({ detail: "boom" }, { status: 500 })
+        : HttpResponse.json([]),
+    ),
+  );
   renderApp("/settings?sub=knowledge");
   expect(await screen.findByText(/Could not load claims: boom/)).toBeInTheDocument();
   expect(screen.queryByText("No claims declared yet.")).not.toBeInTheDocument();

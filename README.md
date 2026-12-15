@@ -90,6 +90,8 @@ explore a fictional AWS account in a few minutes. The [getting started guide](ht
 every step, and covers your own cloud, an LLM and production. To check one account from the command line
 with no database, see [quick scan](https://docs.vulngraph.ai/quick-scan/).
 
+![A terminal recording of graph scan demo, run from the Vulngraph image with networking disabled against Acme, the fictional AWS account bundled as fixture data. With --severity high it prints the 3 most serious findings out of 21 across 36 assets in about half a second: an IAM user without MFA, an instance allowing IMDSv1, and a security group exposing an admin port to the internet. A --format json | jq one-liner then counts 36 assets, 21 findings and a complete, non-partial scan](docs/images/quick-scan-dark.gif)
+
 Then connect an agent. With `MCP_OAUTH_ISSUER` set to the URL people reach Vulngraph at, a client needs only
 the endpoint, and you approve it in the browser:
 
@@ -99,6 +101,12 @@ claude mcp add --transport http vulngraph https://vulngraph.example/api/mcp
 
 Without it, mint an API key under Settings → API Keys and pass it as a bearer token. Settings → MCP has
 ready-made configs for Claude Desktop and Cursor ([agent access](https://docs.vulngraph.ai/agent-access/)).
+
+![A terminal recording of Claude Code connected to Vulngraph over MCP, closing a real fix loop on an AWS account emulated by LocalStack. Asked about an open finding (S3 bucket acme-public-reports has no Block Public Access), the agent reads the finding and the asset context. It reports that no repo declares the bucket and applies a ground rule declared for this demo: click-ops resources are fixed through a Vulngraph proposal that a second admin approves. It cites the S3 runbook and files an s3_block_public proposal. Sam, a second admin, approves the exact plan from a signed-in session with one curl call. The agent then runs the approved proposal, which assumes a dedicated execution role with a per-action session policy (LocalStack does not enforce IAM policies, so this shows the call path, not the scoping). Reading the bucket back shows all four Block Public Access settings on, and after a re-collect Vulngraph marks the finding fixed. The recording is sped up and the model's thinking time is cut](docs/images/mcp-agent-fix-dark.gif)
+
+Teams can also declare what no sync can observe: which repo deploys an account, the runbook, the tracker and
+ground rules such as "never fix in the console". Agents get them on the resources they read, marked
+`answer` only while the evidence still agrees ([notes and knowledge](https://docs.vulngraph.ai/notes/)).
 
 ## What it covers
 

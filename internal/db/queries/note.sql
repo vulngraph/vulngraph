@@ -63,7 +63,7 @@ LIMIT @max_rows::int;
 -- name: ListClaimsForRecheck :many
 SELECT n.* FROM notes n
 LEFT JOIN note_anchor_checks c ON c.note_id = n.id
-WHERE n.subject_kind = 'asset'
+WHERE n.subject_kind IN ('asset', 'account')
   AND n.relation = ANY(@relations::text[])
   AND n.expires_at > @now::timestamptz
   AND (c.checked_at IS NULL OR c.checked_at < @run_started::timestamptz)

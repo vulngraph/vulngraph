@@ -60,6 +60,9 @@ type Repo interface {
 	PackageRiskByRunner(ctx context.Context) (map[string]uint8, error)
 	UpsertImageBases(ctx context.Context, bases []ImageBase) error
 	ImageBases(ctx context.Context) ([]ImageBase, error)
+	AccountIaCGroups(ctx context.Context, account string, limit int) ([]IaCGroup, error)
+	AccountNewestSeen(ctx context.Context, account string) (time.Time, error)
+	AttributedAccounts(ctx context.Context, after string, minResources, limit int) ([]string, error)
 }
 
 // Blast-radius traversal budgets.

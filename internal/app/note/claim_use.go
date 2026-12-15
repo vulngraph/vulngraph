@@ -7,7 +7,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/estatescope"
 )
 
-// CheckFreshWithin is how recent the latest recheck of an asset claim must be
+// CheckFreshWithin is how recent the latest recheck of an asset or account claim must be
 // for the claim to be answered from. The job runs hourly; a few missed runs
 // make the claim "verify first", never silently current.
 const CheckFreshWithin = 3 * time.Hour
@@ -45,21 +45,23 @@ const (
 
 // Use decides how far an assistant may rely on a claim at now. check is the
 // claim's latest recheck, nil when none has run. Anything not positively known
-// to be current is never UseAnswer. A claim of a checked relation on an account
-// has no recheck yet, so it is always verify_first.
+// to be current is never UseAnswer. An account claim whose recheck found nothing
+// to compare (unknown) is verify_first rather than withheld: an account with no
+// IaC evidence is not a claim gone bad, only one the graph cannot confirm.
 func Use(n Note, check *AnchorCheck, now time.Time, lastCheckFreshWithin time.Duration) string {
 	if n.Expired(now) {
 		return UseWithheld
 	}
 	if check != nil && check.State != CheckFresh && check.State != CheckContradicted {
+		if n.SubjectKind == SubjectAccount {
+			return UseVerifyFirst
+		}
 		return UseWithheld
 	}
 	switch {
 	case n.VerifyBy.IsZero() || !now.Before(n.VerifyBy):
 		return UseVerifyFirst
 	case check != nil && check.State == CheckContradicted:
-		return UseVerifyFirst
-	case isCheckedRelation(n) && n.SubjectKind == SubjectAccount:
 		return UseVerifyFirst
 	case NeedsCheck(n) && (check == nil || checkStale(check, now, lastCheckFreshWithin)):
 		return UseVerifyFirst

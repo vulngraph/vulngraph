@@ -80,13 +80,14 @@ func TestPGRepo_ClaimLifecycle(t *testing.T) {
 		long := time.Now().Add(time.Hour)
 		got, err := svc.ClaimsToRecheck(ctx, long, 100000)
 		require.NoError(t, err)
-		var found bool
+		var found, foundTeam bool
 		for _, c := range got {
 			require.True(t, NeedsCheck(c))
-			require.NotEqual(t, team.ID, c.ID, "an account claim is not rechecked")
 			found = found || c.ID == deploys.ID
+			foundTeam = foundTeam || c.ID == team.ID
 		}
 		require.True(t, found)
+		require.True(t, foundTeam, "an account claim of a checked relation is rechecked")
 
 		at := time.Now().UTC().Truncate(time.Millisecond)
 		require.NoError(t, svc.SaveCheck(ctx, AnchorCheck{NoteID: deploys.ID, State: CheckFresh, CheckedAt: at}))

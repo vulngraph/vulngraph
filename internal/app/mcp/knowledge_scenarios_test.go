@@ -96,6 +96,20 @@ type graphFake struct {
 	gone     bool
 	repo     string
 	fixError error
+	// accountTeams is how the account's IaC-attributed resources split by CODEOWNERS team.
+	accountTeams map[string]int
+	accountErr   error
+}
+
+func (g *graphFake) AccountAttribution(_ context.Context, account string) (asset.AccountAttribution, error) {
+	if g.accountErr != nil {
+		return asset.AccountAttribution{}, g.accountErr
+	}
+	att := asset.AccountAttribution{Account: account, NewestSeen: time.Now()}
+	for team, n := range g.accountTeams {
+		att.Groups = append(att.Groups, asset.AttributionGroup{Repo: g.repo, Team: team, Resources: n})
+	}
+	return att, nil
 }
 
 func (g *graphFake) GetInventory(_ context.Context, id string) (asset.Asset, error) {
@@ -129,8 +143,8 @@ type jobsWorker struct{ run func() }
 func newScenario(t *testing.T) *scenario {
 	repo := &claimRepo{rows: map[string]note.Note{}, checks: map[string]note.AnchorCheck{}}
 	svc := note.NewService(repo)
-	graph := &graphFake{a: asset.Asset{ID: "a-1", Name: "db", Type: "rds_instance", AccountID: "111", LastSeen: time.Now().Truncate(time.Hour)}, repo: "acme/infra"}
-	w := jobs.NewNoteClaimRecheckWorker(svc, graph, nil, 0)
+	graph := &graphFake{a: asset.Asset{ID: "a-1", Name: "db", Type: "rds_instance", AccountID: "111", LastSeen: time.Now().Truncate(time.Hour)}, repo: "acme/infra", accountTeams: map[string]int{"payments": 90, "data": 10}}
+	w := jobs.NewNoteClaimRecheckWorker(svc, graph, graph, nil, 0)
 	return &scenario{t: t, repo: repo, svc: svc, graph: graph, worker: &jobsWorker{run: func() {
 		require.NoError(t, w.Work(context.Background(), &river.Job[jobs.NoteClaimRecheckArgs]{}))
 	}}}
@@ -342,6 +356,32 @@ func TestKnowledgeScenarios(t *testing.T) {
 			v := view(k)
 			require.Equal(t, []string{"ground_rule:answer"}, v.uses())
 			require.Equal(t, map[string]any{"text": "prod changes need two reviewers"}, v.claims[0]["value"])
+		}},
+		{"k: an account's declared team is an answer while the account's IaC agrees, and verify_first once it does not", func(t *testing.T, s *scenario) {
+			s.declare(note.RelationAccountableTeam, note.SubjectAccount, "111", `{"team":"payments"}`)
+			s.declare(note.RelationDeploysFrom, note.SubjectAccount, "111", `{"repo":"acme/other"}`)
+			_, k := s.context(viewerCtx())
+			require.ElementsMatch(t, []string{"accountable_team:verify_first", "deploys_from:verify_first"}, view(k).uses(), "not checked yet")
+
+			s.recheck()
+			_, k = s.context(viewerCtx())
+			require.ElementsMatch(t, []string{"accountable_team:answer", "deploys_from:verify_first"}, view(k).uses())
+
+			s.graph.accountTeams = map[string]int{"payments": 10, "data": 90}
+			s.recheck()
+			_, k = s.context(viewerCtx())
+			require.ElementsMatch(t, []string{"accountable_team:verify_first", "deploys_from:verify_first"}, view(k).uses())
+		}},
+		{"k2: an account claim the graph cannot read is verify_first and still listed, never an answer", func(t *testing.T, s *scenario) {
+			s.declare(note.RelationAccountableTeam, note.SubjectAccount, "111", `{"team":"payments"}`)
+			s.graph.accountErr = fmt.Errorf("ch down")
+			s.recheck()
+			text, k := s.context(viewerCtx())
+			require.Equal(t, []string{"accountable_team:verify_first"}, view(k).uses())
+			require.NotContains(t, text, `"use":"answer"`)
+			for _, c := range s.repo.checks {
+				require.Equal(t, "unknown", c.State)
+			}
 		}},
 		{"an unreadable claims store is known false, never an empty list", func(t *testing.T, s *scenario) {
 			h := NewHandler(s.graph, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).

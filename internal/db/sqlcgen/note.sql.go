@@ -454,7 +454,7 @@ func (q *Queries) ListAnchorChecks(ctx context.Context, ids []string) ([]NoteAnc
 const listClaimsForRecheck = `-- name: ListClaimsForRecheck :many
 SELECT n.id, n.subject_kind, n.subject_id, n.body, n.author, n.author_kind, n.status, n.created_at, n.expires_at, n.confirmed_by, n.confirmed_at, n.relation, n.value, n.audience, n.verify_by, n.content_hash FROM notes n
 LEFT JOIN note_anchor_checks c ON c.note_id = n.id
-WHERE n.subject_kind = 'asset'
+WHERE n.subject_kind IN ('asset', 'account')
   AND n.relation = ANY($1::text[])
   AND n.expires_at > $2::timestamptz
   AND (c.checked_at IS NULL OR c.checked_at < $3::timestamptz)

@@ -71,15 +71,16 @@ the expiry) and must be at or before `expires_at`. Past it, the claim is `verify
 | `use` | Meaning | When |
 |---|---|---|
 | `answer` | State it, with the citation | none of the cases below |
-| `verify_first` | Say it must be verified before relying on it | `verify_by` has passed; or the latest check is `contradicted`; or an asset claim of a checked relation has never been checked, was last checked more than 3 hours ago, or has a check stamped more than 5 minutes in the future; or the claim is a checked relation on an account (below) |
+| `verify_first` | Say it must be verified before relying on it | `verify_by` has passed; or the latest check is `contradicted`; or an asset or account claim of a checked relation has never been checked, was last checked more than 3 hours ago, or has a check stamped more than 5 minutes in the future; or an account claim's check is `unknown` |
 | `lead` | An unconfirmed hint, never a fact | the claim is `proposed` |
-| `withheld` | Not served to assistants | the claim expired, or its check says `missing` or `unknown` |
+| `withheld` | Not served to assistants | the claim expired, or an asset claim's check says `missing` or `unknown` |
 
 Anything that cannot be confirmed is never `answer`.
 
 **The recheck.** An hourly worker job (`note_claim_recheck`) compares each `deploys_from`,
 `module_source`, `accountable_team` and `reviewers` claim on an asset with the asset's
-`fix_location`, every time, and records one of four states (the state is computed afresh from the
+`fix_location`, and the same claims on an account with how the account's resources split across
+repos and teams, every time, and records one of four states (the state is computed afresh from the
 current evidence, never latched):
 
 | `check.state` | Meaning |
@@ -87,15 +88,31 @@ current evidence, never latched):
 | `fresh` | The evidence agrees with the declared value. `deploys_from` and `module_source`: a repo candidate has the declared repo (and, if the claim has a path, a declaring file at or under it). `accountable_team`: the routed owner, or the CODEOWNERS team of a strongest repo candidate, is the declared team. `reviewers`: a declared team is a CODEOWNERS team of a repo candidate. |
 | `contradicted` | The evidence is readable and names something else: other repos, another path, another team. |
 | `missing` | The asset is gone from inventory. |
-| `unknown` | The read failed, the asset was not seen in recent syncs (48 hours, which is not read as a deletion), or the evidence names nothing to compare ("no observed evidence to compare": no repo candidates, no team). |
+| `unknown` | The read failed, the asset or account was not seen in recent syncs (48 hours, which is not read as a deletion), or the evidence names nothing to compare ("no observed evidence to compare": no repo candidates, no team). |
 
 A claim whose evidence has not been read yet is `verify_first` until the next hourly run, so a
-claim is never an answer on the strength of the graph at some earlier moment. A claim of a checked
-relation on an **account** has no recheck until a later release, so it is `verify_first` however
-recent its `verify_by`. A claim on the estate, and the other relations, rely on `verify_by`. To
-change a claim, delete it and declare it again. Each run checks at most `CLAIM_RECHECK_MAX`
-(default 5000) claims, never-checked ones first and then the least recently checked, so every claim
-is reached.
+claim is never an answer on the strength of the graph at some earlier moment. A claim on the
+estate, and the other relations, rely on `verify_by`. To change a claim, delete it and declare it
+again. Each run checks at most `CLAIM_RECHECK_MAX` (default 5000) claims, never-checked ones first
+and then the least recently checked, so every claim is reached.
+
+**Account claims.** The account's fingerprint is how its live resources split across the repos whose
+infrastructure code declares them: each resource is counted once, under its strongest `defined_in`
+edge drawn by the Terraform-state or Kubernetes-manifest correlator (tags and the image or
+identity-text rules play no part). A team is the CODEOWNERS team of that repo for the declaring
+path; a resource whose team cannot be read is left out of the team shares rather than counted
+against the declared team.
+
+| Share held by the declared value | Check |
+|---|---|
+| leads and holds at least 50% (`AccountFreshShare`) | `fresh` |
+| another repo or team leads with at least 50% | `contradicted`, naming it |
+| below 50% and not leading, including under 20% (`AccountContradictedShare`) | `contradicted`, "the declared repo deploys only N% of this account" |
+| no attributed resources, no readable team, more than 2000 repo and path groups, a failed read, or the account not seen in 48 hours | `unknown` |
+
+For `reviewers` the shares of the declared teams are added together. `use` for an account claim
+follows the same rule as for an asset claim, except that an `unknown` check is `verify_first`, not
+`withheld`: an account the graph cannot compare is not a claim gone bad.
 
 **Listing.** `GET /api/notes?claims=all` lists every claim relation, newest first, with `use` and
 `check`; narrow with `subject_kind` and `subject_id`, page with `limit` (1 to 200, default 100) and

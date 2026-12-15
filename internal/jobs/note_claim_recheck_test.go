@@ -244,7 +244,7 @@ func TestCompareClaims(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.fix.Known = true
-			got := assetEvidence{fix: tc.fix}.judge(tc.claim)
+			got := claimEvidence{fix: tc.fix}.judge(tc.claim, recheckNow)
 			require.Equal(t, tc.want, got.State, got.Reason)
 			require.Contains(t, got.Reason, tc.why)
 		})

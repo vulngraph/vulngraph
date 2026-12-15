@@ -144,7 +144,10 @@ func TestNonInventoryTypesCoversEveryDeclaredProducer(t *testing.T) {
 //
 // This mirrors graphschema's TestGraphEdgesReadersApplyFreshness for edges.
 var assetReadersRequiringLiveness = map[string]string{
-	"assetSummary": assetSummary,
+	"assetSummary":       assetSummary,
+	"accountIaCGroups":   accountIaCGroups,
+	"accountNewestSeen":  accountNewestSeen,
+	"attributedAccounts": attributedAccounts,
 }
 
 // livenessExemptAssetQueries are the query values in this package that read the

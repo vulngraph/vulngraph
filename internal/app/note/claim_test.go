@@ -367,11 +367,21 @@ func TestUse(t *testing.T) {
 		{"reviewers fresh", claim(RelationReviewers, SubjectAsset), check(CheckFresh, time.Minute), UseAnswer},
 		{"asset runbook needs no check", claim(RelationRunbook, SubjectAsset), nil, UseAnswer},
 		{"asset ground rule needs no check", claim(RelationGroundRule, SubjectAsset), nil, UseAnswer},
-		{"account deploys_from has no recheck yet", claim(RelationDeploysFrom, SubjectAccount), nil, UseVerifyFirst},
-		{"account module_source has no recheck yet", claim(RelationModuleSource, SubjectAccount), nil, UseVerifyFirst},
-		{"account accountable_team has no recheck yet", claim(RelationAccountableTeam, SubjectAccount), nil, UseVerifyFirst},
-		{"account reviewers has no recheck yet", claim(RelationReviewers, SubjectAccount), nil, UseVerifyFirst},
-		{"account accountable_team stays verify_first even with a fresh check row", claim(RelationAccountableTeam, SubjectAccount), check(CheckFresh, time.Minute), UseVerifyFirst},
+		{"account deploys_from, never checked", claim(RelationDeploysFrom, SubjectAccount), nil, UseVerifyFirst},
+		{"account module_source, never checked", claim(RelationModuleSource, SubjectAccount), nil, UseVerifyFirst},
+		{"account accountable_team, never checked", claim(RelationAccountableTeam, SubjectAccount), nil, UseVerifyFirst},
+		{"account reviewers, never checked", claim(RelationReviewers, SubjectAccount), nil, UseVerifyFirst},
+		{"account deploys_from, fresh recent check", claim(RelationDeploysFrom, SubjectAccount), check(CheckFresh, time.Minute), UseAnswer},
+		{"account accountable_team, fresh recent check", claim(RelationAccountableTeam, SubjectAccount), check(CheckFresh, time.Minute), UseAnswer},
+		{"account reviewers, fresh recent check", claim(RelationReviewers, SubjectAccount), check(CheckFresh, time.Minute), UseAnswer},
+		{"account claim, check exactly at the freshness limit", claim(RelationDeploysFrom, SubjectAccount), check(CheckFresh, within), UseAnswer},
+		{"account claim, check just past the limit", claim(RelationDeploysFrom, SubjectAccount), check(CheckFresh, within+time.Second), UseVerifyFirst},
+		{"account claim, check stamped over 5 minutes ahead", claim(RelationDeploysFrom, SubjectAccount), check(CheckFresh, -5*time.Minute-time.Second), UseVerifyFirst},
+		{"account claim, fresh but verify_by passed", verifyBy(claim(RelationDeploysFrom, SubjectAccount), now.Add(-time.Hour)), check(CheckFresh, time.Minute), UseVerifyFirst},
+		{"account claim, contradicted", claim(RelationDeploysFrom, SubjectAccount), check(CheckContradicted, time.Minute), UseVerifyFirst},
+		{"account claim, unknown is verify_first, not withheld", claim(RelationDeploysFrom, SubjectAccount), check(CheckUnknown, time.Minute), UseVerifyFirst},
+		{"account claim, state invented", claim(RelationDeploysFrom, SubjectAccount), check("fine", time.Minute), UseVerifyFirst},
+		{"account claim, fresh and proposed", withStatus(claim(RelationDeploysFrom, SubjectAccount), StatusProposed), check(CheckFresh, time.Minute), UseLead},
 		{"account accountable_team, expired", expires(claim(RelationAccountableTeam, SubjectAccount), now.Add(-day)), nil, UseWithheld},
 		{"account runbook needs no check", claim(RelationRunbook, SubjectAccount), nil, UseAnswer},
 		{"account escalation, verify_by passed", verifyBy(claim(RelationEscalation, SubjectAccount), now.Add(-day)), nil, UseVerifyFirst},
@@ -392,6 +402,11 @@ func TestUse_UnknownNeverAnswers(t *testing.T) {
 	n := Note{SubjectKind: SubjectAsset, Relation: RelationDeploysFrom, Status: StatusConfirmed, ExpiresAt: now.Add(day), VerifyBy: now.Add(day)}
 	for _, state := range []string{"", CheckUnknown, CheckMissing, CheckContradicted, "x"} {
 		require.NotEqual(t, UseAnswer, Use(n, &AnchorCheck{State: state, CheckedAt: now}, now, time.Hour), state)
+	}
+	require.NotEqual(t, UseAnswer, Use(n, nil, now, time.Hour))
+	n.SubjectKind = SubjectAccount
+	for _, state := range []string{"", CheckUnknown, CheckMissing, CheckContradicted, "x"} {
+		require.NotEqual(t, UseAnswer, Use(n, &AnchorCheck{State: state, CheckedAt: now}, now, time.Hour), "account "+state)
 	}
 	require.NotEqual(t, UseAnswer, Use(n, nil, now, time.Hour))
 }

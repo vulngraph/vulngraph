@@ -271,6 +271,18 @@ func (f *fakeRepo) ImageBases(_ context.Context) ([]ImageBase, error) {
 	return f.imageBases, nil
 }
 
+func (f *fakeRepo) AccountIaCGroups(context.Context, string, int) ([]IaCGroup, error) {
+	return nil, nil
+}
+
+func (f *fakeRepo) AccountNewestSeen(context.Context, string) (time.Time, error) {
+	return time.Time{}, nil
+}
+
+func (f *fakeRepo) AttributedAccounts(context.Context, string, int, int) ([]string, error) {
+	return nil, nil
+}
+
 func TestService_ImageBasesRoundTrip(t *testing.T) {
 	svc := NewService(newFakeRepo())
 	in := []ImageBase{{ImageID: "image/sha256:a", BaseImageSource: "os_release", BaseOS: "Debian:12", ScannedAt: time.Now()}}

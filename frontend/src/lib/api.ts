@@ -204,8 +204,16 @@ export type LLMUsageSummary = Schemas["LLMUsageSummary"];
 export type BlastRadius = Schemas["BlastRadius"];
 export type Suppression = Schemas["Suppression"];
 export type Note = Schemas["Note"];
+<<<<<<< HEAD
 export type NoteContextRepo = Schemas["NoteContextRepo"];
 export type NoteImportResult = Schemas["NoteImportResult"];
+||||||| parent of 1371b9c (skills: Settings, Agent skills page and API key skill limit)
+=======
+export type Skill = Schemas["Skill"];
+export type SkillDetail = Schemas["SkillDetail"];
+export type PreviewSkillResponse = Schemas["PreviewSkillResponse"];
+export type InstallSkillResponse = Schemas["InstallSkillResponse"];
+>>>>>>> 1371b9c (skills: Settings, Agent skills page and API key skill limit)
 export type AgentProposal = Schemas["AgentProposal"];
 export type AgentWorkItem = Schemas["AgentWorkItem"];
 export type OAuthConsent = Schemas["OAuthConsent"];
@@ -282,8 +290,9 @@ export interface APIKey {
   last_used_at: string | null;
   expires_at?: string | null;
   created_at: string;
-  // Absent when unlimited (credential limits: MCP only, these tools/accounts).
+  // Absent when unlimited (credential limits: MCP only, these tools/skills/accounts).
   allowed_tools?: string[];
+  allowed_skills?: string[];
   allowed_accounts?: string[];
 }
 
@@ -293,6 +302,7 @@ export interface CreateAPIKeyPayload {
   expires_at?: string | null;
   // Omit (or null) to leave that axis unlimited; never send an empty list.
   allowed_tools?: string[] | null;
+  allowed_skills?: string[] | null;
   allowed_accounts?: string[] | null;
 }
 

@@ -215,6 +215,7 @@ test("tool and account limits are sent as lists, blank as unlimited, and shown o
           expires_at: null,
           created_at: "2026-08-20T00:00:00Z",
           allowed_tools: ["run_cypher"],
+          allowed_skills: ["find-fix-location"],
           allowed_accounts: ["111"],
         },
       ]),
@@ -230,12 +231,14 @@ test("tool and account limits are sent as lists, blank as unlimited, and shown o
   renderApp("/settings?sub=apikeys");
 
   expect(await screen.findByText("tools: run_cypher")).toBeInTheDocument();
+  expect(screen.getByText("skills: find-fix-location")).toBeInTheDocument();
   expect(screen.getByText("accounts: 111")).toBeInTheDocument();
 
   fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "agent" } });
   fireEvent.change(screen.getByLabelText("Limit to MCP tools (optional)"), { target: { value: "run_cypher, list_findings" } });
+  fireEvent.change(screen.getByLabelText("Limit to agent skills (optional)"), { target: { value: "find-fix-location" } });
   fireEvent.change(screen.getByLabelText("Limit to accounts (optional)"), { target: { value: "  " } });
   fireEvent.click(screen.getByRole("button", { name: "Create key" }));
   await waitFor(() => expect(bodies).toHaveLength(1));
-  expect(bodies[0]).toMatchObject({ allowed_tools: ["run_cypher", "list_findings"], allowed_accounts: null });
+  expect(bodies[0]).toMatchObject({ allowed_tools: ["run_cypher", "list_findings"], allowed_skills: ["find-fix-location"], allowed_accounts: null });
 });

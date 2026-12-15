@@ -503,7 +503,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "tools/list":
 		resp.Result = map[string]any{"tools": h.list(r.Context())}
 	case "resources/list":
-		list := h.resourceList()
+		list := h.resourceList(r.Context())
 		if inventoryKeyOnly(r.Context()) {
 			list = []map[string]any{}
 		}

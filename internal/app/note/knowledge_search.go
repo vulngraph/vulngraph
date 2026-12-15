@@ -31,6 +31,13 @@ type ClaimFilter struct {
 	SubjectID    string
 	// Text is matched against the claim's value with Postgres full text search.
 	Text string
+	// Scoped limits the rows to those a caller limited to ScopeAccounts may be
+	// told about: the audience holds "*" or one of AudienceAny's accounts, and an
+	// account subject is one of ScopeAccounts. An asset claim still needs its
+	// asset's account. Applied before the row limit.
+	Scoped        bool
+	AudienceAny   []string
+	ScopeAccounts []string
 }
 
 // Search is what search_knowledge asks for. An empty field matches any.
@@ -115,10 +122,18 @@ func estateFirst(kind string) int {
 // knowledgeList reads the claims matching f, keeps those the caller may see and
 // labels them. The result is never nil: no visible match is a known, empty list.
 func (s *Service) knowledgeList(ctx context.Context, f ClaimFilter, maxClaims int, order func(string) int) (*Knowledge, error) {
-	now := s.now()
-	found, err := s.repo.SearchClaims(ctx, f, now, MaxActiveClaims)
+	if scope, scoped := estatescope.From(ctx); scoped {
+		f.Scoped, f.ScopeAccounts = true, scope.Accounts()
+		f.AudienceAny = append([]string{AudienceAll}, scope.Accounts()...)
+	}
+	limit := s.candidateCap()
+	found, err := s.repo.SearchClaims(ctx, f, s.now(), limit+1)
 	if err != nil {
 		return nil, fmt.Errorf("claims: %w", err)
+	}
+	capped := len(found) > limit
+	if capped {
+		found = found[:limit]
 	}
 	visible, err := s.visibleClaims(ctx, found)
 	if err != nil {
@@ -128,12 +143,26 @@ func (s *Service) knowledgeList(ctx context.Context, f ClaimFilter, maxClaims in
 	if err != nil {
 		return nil, err
 	}
-	return rankKnowledge(evaluated, maxClaims, MaxSearchBytes, order), nil
+	k := rankKnowledge(evaluated, maxClaims, MaxSearchBytes, order)
+	k.Truncated = k.Truncated || capped
+	return k, nil
+}
+
+// candidateCap is how many claims one search reads before the caller's own
+// filter; the total of unexpired claims is capped at MaxActiveClaims, so the
+// default reads them all.
+func (s *Service) candidateCap() int {
+	if s.maxCandidates > 0 {
+		return s.maxCandidates
+	}
+	return MaxActiveClaims
 }
 
 // visibleClaims keeps the claims the caller's estatescope may see. An asset
-// claim is placed in its asset's account only when the caller is in its audience,
-// so an out-of-audience claim costs no read and a failed read cannot hint at it.
+// claim is placed in its asset's account by one lookup that a scoped caller
+// always makes, with whatever audience-admitted asset ids there are (a sentinel
+// when there are none), so neither its cost nor a failure of it depends on which
+// claims exist.
 func (s *Service) visibleClaims(ctx context.Context, claims []Note) ([]Note, error) {
 	scope, scoped := estatescope.From(ctx)
 	if !scoped {
@@ -145,8 +174,11 @@ func (s *Service) visibleClaims(ctx context.Context, claims []Note) ([]Note, err
 			assetIDs = append(assetIDs, n.SubjectID)
 		}
 	}
+	if len(assetIDs) == 0 {
+		assetIDs = []string{""}
+	}
 	accounts := map[string]string{}
-	if len(assetIDs) > 0 && s.accounts != nil {
+	if s.accounts != nil {
 		var err error
 		if accounts, err = s.accounts.AccountsByIDs(ctx, assetIDs); err != nil {
 			return nil, fmt.Errorf("asset accounts: %w", err)

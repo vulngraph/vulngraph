@@ -283,3 +283,29 @@ func TestSearchKnowledge(t *testing.T) {
 		require.Equal(t, codeForbidden, resp.Error.Code)
 	})
 }
+
+func TestGroundRulesResourceFollowsTheToolLimit(t *testing.T) {
+	s := newScenario(t)
+	s.declare(note.RelationGroundRule, note.SubjectEstate, "estate", `{"text":"secret rule"}`, "*")
+	limited := limitedCtx(auth.CredentialLimits{Tools: []string{"search_assets"}})
+
+	resp := rpcCtx(t, limited, s.handler(), `{"jsonrpc":"2.0","id":1,"method":"resources/list"}`)
+	for _, r := range resp.Result.(map[string]any)["resources"].([]any) {
+		require.NotEqual(t, resourceGroundRules, r.(map[string]any)["uri"], "a key not allowed search_knowledge is not offered the resource")
+	}
+	require.Len(t, resp.Result.(map[string]any)["resources"], 3, "the schema and examples resources stay open")
+
+	read := func(ctx context.Context, uri string) rpcResponse {
+		return rpcCtx(t, ctx, s.handler(), `{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"`+uri+`"}}`)
+	}
+	got := read(limited, resourceGroundRules)
+	unknown := read(limited, "vulngraph://knowledge/nope")
+	require.NotNil(t, got.Error)
+	require.Equal(t, codeResourceNotFound, got.Error.Code)
+	require.Equal(t, strings.ReplaceAll(unknown.Error.Message, "knowledge/nope", "knowledge/ground-rules"), got.Error.Message, "the same error as an unknown resource")
+	require.Nil(t, got.Result)
+	require.Nil(t, read(limited, resourceSchemaDigest).Error)
+
+	allowed := limitedCtx(auth.CredentialLimits{Tools: []string{toolSearchKnowledge}})
+	require.Nil(t, read(allowed, resourceGroundRules).Error)
+}

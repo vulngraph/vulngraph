@@ -196,9 +196,18 @@ var groundRulesEntry = map[string]any{
 	"description": "The ground rules, runbooks, trackers and escalations a person declared for the estate and for the caller's accounts, with how far to rely on each. Read it before answering who owns something or who to escalate to.",
 }
 
-// resourceList is the resources this handler serves.
-func (h *Handler) resourceList() []map[string]any {
-	if h.knowledge == nil {
+// knowledgeResourceOpen reports whether the caller may read the ground-rules
+// resource: a knowledge source is configured and the credential may call
+// search_knowledge, so a tool limit or an account limit that closes the tool
+// closes the resource too. The schema and examples resources hold no estate data
+// and stay open to every credential but an inventory-only key.
+func (h *Handler) knowledgeResourceOpen(ctx context.Context) bool {
+	return h.knowledge != nil && toolRefusal(ctx, toolSearchKnowledge) == ""
+}
+
+// resourceList is the resources this caller may read.
+func (h *Handler) resourceList(ctx context.Context) []map[string]any {
+	if !h.knowledgeResourceOpen(ctx) {
 		return resources
 	}
 	return append(slices.Clone(resources), groundRulesEntry)
@@ -229,7 +238,7 @@ func (h *Handler) readResource(ctx context.Context, params json.RawMessage) (any
 		}
 		mime, text = "application/json", string(b)
 	case resourceGroundRules:
-		if h.knowledge == nil {
+		if !h.knowledgeResourceOpen(ctx) {
 			return nil, &rpcError{Code: codeResourceNotFound, Message: "unknown resource: " + p.URI}
 		}
 		doc, rerr := h.groundRulesResource(ctx)

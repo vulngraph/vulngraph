@@ -63,6 +63,8 @@ type Service struct {
 	attribution AttributionSource // nil = no suggestions
 	accounts    AssetAccounts     // nil = a scoped search sees no asset claims
 	now         func() time.Time
+	// maxCandidates overrides how many claims a search reads (tests); 0 = MaxActiveClaims.
+	maxCandidates int
 }
 
 func NewService(repo Repo) *Service { return &Service{repo: repo, now: time.Now} }

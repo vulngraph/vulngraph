@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -59,21 +60,59 @@ func TestSearchKnowledge_ScopedAssetClaimsNeedTheirAccount(t *testing.T) {
 	require.Len(t, k.Claims, 4, "an unscoped caller sees every claim")
 }
 
-func TestSearchKnowledge_OutOfAudienceClaimsCostNoLookup(t *testing.T) {
-	repo := newFakeRepo()
-	accounts := &fakeAccounts{err: errors.New("ch down")}
-	svc, _ := clockedService(repo)
+func TestSearchKnowledge_AccountLookupDoesNotDependOnTheClaims(t *testing.T) {
+	boom := errors.New("ch down")
+	for name, setup := range map[string]func(*Service){
+		"no claims":            func(*Service) {},
+		"only out of audience": func(svc *Service) { declare(t, svc, RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"acme/x"}`, "999") },
+		"an admitted asset":    func(svc *Service) { declare(t, svc, RelationDeploysFrom, SubjectAsset, "a-2", `{"repo":"acme/y"}`, "111") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			accounts := &fakeAccounts{err: boom}
+			svc, _ := clockedService(newFakeRepo())
+			svc.WithAssetAccounts(accounts)
+			setup(svc)
+			_, err := svc.SearchKnowledge(scopedCtx(t, "111"), Search{})
+			require.ErrorIs(t, err, boom, "the same lookup, and the same failure, whatever the claims")
+			require.Equal(t, 1, accounts.calls)
+		})
+	}
+	accounts := &fakeAccounts{}
+	svc, _ := clockedService(newFakeRepo())
 	svc.WithAssetAccounts(accounts)
-	declare(t, svc, RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"acme/x"}`, "999")
+	_, err := svc.SearchKnowledge(context.Background(), Search{})
+	require.NoError(t, err)
+	require.Zero(t, accounts.calls, "an unscoped caller needs no placement")
+}
+
+func TestSearchKnowledge_FilterRunsBeforeTheCandidateCap(t *testing.T) {
+	repo := newFakeRepo()
+	svc, _ := clockedService(repo)
+	svc.maxCandidates = 3
+	// The visible claim is the oldest; four newer ones are outside the caller's audience.
+	declare(t, svc, RelationGroundRule, SubjectEstate, "estate", `{"text":"visible"}`, "111")
+	for range 4 {
+		declare(t, svc, RelationGroundRule, SubjectEstate, "estate", `{"text":"hidden"}`, "999")
+	}
+	for id, n := range repo.rows {
+		if string(n.Value) == `{"text":"visible"}` {
+			n.CreatedAt = testNow.Add(-time.Hour)
+			repo.rows[id] = n
+		} else {
+			n.CreatedAt = testNow
+			repo.rows[id] = n
+		}
+	}
 
 	k, err := svc.SearchKnowledge(scopedCtx(t, "111"), Search{})
-	require.NoError(t, err, "a failing account lookup cannot hint at a claim the caller may not see")
-	require.Empty(t, k.Claims)
-	require.Zero(t, accounts.calls)
+	require.NoError(t, err)
+	require.Len(t, k.Claims, 1, "the cap is spent on rows the caller may see, not on newer rows it may not")
+	require.False(t, k.Truncated, "and it says nothing about rows it may not see")
 
-	declare(t, svc, RelationDeploysFrom, SubjectAsset, "a-2", `{"repo":"acme/y"}`, "111")
-	_, err = svc.SearchKnowledge(scopedCtx(t, "111"), Search{})
-	require.ErrorIs(t, err, accounts.err, "a claim the caller may see that cannot be placed is an error, not an empty list")
+	k, err = svc.SearchKnowledge(context.Background(), Search{})
+	require.NoError(t, err)
+	require.True(t, k.Truncated, "an unscoped read that hit the cap says so")
+	require.Len(t, k.Claims, 3)
 }
 
 func TestSearchKnowledge_NoAccountSourceHidesAssetClaimsFromAScopedCaller(t *testing.T) {

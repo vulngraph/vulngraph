@@ -552,29 +552,41 @@ WHERE relation <> 'note'
   AND (cardinality($2::text[]) = 0 OR relation = ANY($2::text[]))
   AND (cardinality($3::text[]) = 0 OR subject_kind = ANY($3::text[]))
   AND ($4::text = '' OR subject_id = $4::text)
-  AND ($5::text = '' OR to_tsvector('simple', regexp_replace(value::text, '[^[:alnum:]]+', ' ', 'g'))
-        @@ plainto_tsquery('simple', regexp_replace($5::text, '[^[:alnum:]]+', ' ', 'g')))
+  AND (NOT $5::boolean OR (
+        audience && $6::text[]
+        AND (subject_kind IN ('estate', 'asset') OR (subject_kind = 'account' AND subject_id = ANY($7::text[])))))
+  AND ($8::text = '' OR to_tsvector('simple', regexp_replace(value::text, '[^[:alnum:]]+', ' ', 'g'))
+        @@ plainto_tsquery('simple', regexp_replace($8::text, '[^[:alnum:]]+', ' ', 'g')))
 ORDER BY created_at DESC, id DESC
-LIMIT $6::int
+LIMIT $9::int
 `
 
 type SearchActiveClaimsParams struct {
-	Now          time.Time
-	Relations    []string
-	SubjectKinds []string
-	SubjectID    string
-	SearchText   string
-	MaxRows      int32
+	Now           time.Time
+	Relations     []string
+	SubjectKinds  []string
+	SubjectID     string
+	Scoped        bool
+	AudienceAny   []string
+	ScopeAccounts []string
+	SearchText    string
+	MaxRows       int32
 }
 
 // Claims by relation, subject and text. Text is matched as words (every non-alphanumeric
 // run is a separator, so "acme/infra" is found by "infra") with full text search over the value.
+// For a caller limited to some accounts (@scoped), only rows whose audience holds "*" or one of
+// its accounts (@audience_any) and whose account subject is one of them come back, so the row
+// limit is spent on rows the caller may be told about; an asset claim still needs its asset's account.
 func (q *Queries) SearchActiveClaims(ctx context.Context, arg SearchActiveClaimsParams) ([]Note, error) {
 	rows, err := q.db.Query(ctx, searchActiveClaims,
 		arg.Now,
 		arg.Relations,
 		arg.SubjectKinds,
 		arg.SubjectID,
+		arg.Scoped,
+		arg.AudienceAny,
+		arg.ScopeAccounts,
 		arg.SearchText,
 		arg.MaxRows,
 	)

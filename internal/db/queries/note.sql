@@ -60,6 +60,9 @@ LIMIT @max_rows::int;
 
 -- Claims by relation, subject and text. Text is matched as words (every non-alphanumeric
 -- run is a separator, so "acme/infra" is found by "infra") with full text search over the value.
+-- For a caller limited to some accounts (@scoped), only rows whose audience holds "*" or one of
+-- its accounts (@audience_any) and whose account subject is one of them come back, so the row
+-- limit is spent on rows the caller may be told about; an asset claim still needs its asset's account.
 -- name: SearchActiveClaims :many
 SELECT * FROM notes
 WHERE relation <> 'note'
@@ -67,6 +70,9 @@ WHERE relation <> 'note'
   AND (cardinality(@relations::text[]) = 0 OR relation = ANY(@relations::text[]))
   AND (cardinality(@subject_kinds::text[]) = 0 OR subject_kind = ANY(@subject_kinds::text[]))
   AND (@subject_id::text = '' OR subject_id = @subject_id::text)
+  AND (NOT @scoped::boolean OR (
+        audience && @audience_any::text[]
+        AND (subject_kind IN ('estate', 'asset') OR (subject_kind = 'account' AND subject_id = ANY(@scope_accounts::text[])))))
   AND (@search_text::text = '' OR to_tsvector('simple', regexp_replace(value::text, '[^[:alnum:]]+', ' ', 'g'))
         @@ plainto_tsquery('simple', regexp_replace(@search_text::text, '[^[:alnum:]]+', ' ', 'g')))
 ORDER BY created_at DESC, id DESC

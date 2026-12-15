@@ -171,6 +171,11 @@ func TestPGRepo_ClaimLifecycle(t *testing.T) {
 		require.False(t, search(ClaimFilter{SubjectID: assetID, Text: "acme other"})[deploys.ID])
 		require.True(t, search(ClaimFilter{Relations: []string{RelationGroundRule}, Text: "reviewers"})[rule.ID])
 		require.False(t, search(ClaimFilter{Relations: []string{RelationGroundRule}, Text: "'; DROP TABLE notes; --"})[rule.ID])
+		scoped := func(accounts ...string) ClaimFilter {
+			return ClaimFilter{SubjectID: account, Scoped: true, ScopeAccounts: accounts, AudienceAny: append([]string{AudienceAll}, accounts...)}
+		}
+		require.True(t, search(scoped(account))[team.ID], "audience holds the account and the account is in scope")
+		require.False(t, search(scoped("it-other-"+suffix))[team.ID], "another account's credential is outside the audience")
 		got, err := repo.SearchClaims(ctx, ClaimFilter{SubjectID: assetID}, time.Now().Add(365*24*time.Hour), 1000)
 		require.NoError(t, err)
 		require.Empty(t, got, "an expired claim is not found")

@@ -162,6 +162,7 @@ func (r *PGRepo) SearchClaims(ctx context.Context, f ClaimFilter, now time.Time,
 	rows, err := r.q.SearchActiveClaims(ctx, sqlcgen.SearchActiveClaimsParams{
 		Relations: nonNil(f.Relations), SubjectKinds: nonNil(f.SubjectKinds), SubjectID: f.SubjectID,
 		SearchText: f.Text, Now: now, MaxRows: int32(limit),
+		Scoped: f.Scoped, AudienceAny: nonNil(f.AudienceAny), ScopeAccounts: nonNil(f.ScopeAccounts),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("SearchClaims: %w", err)

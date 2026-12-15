@@ -76,6 +76,7 @@ func (r *claimRepo) SearchClaims(_ context.Context, f note.ClaimFilter, now time
 		case len(f.Relations) > 0 && !slices.Contains(f.Relations, n.Relation):
 		case len(f.SubjectKinds) > 0 && !slices.Contains(f.SubjectKinds, n.SubjectKind):
 		case f.SubjectID != "" && n.SubjectID != f.SubjectID:
+		case f.Scoped && !scopedAdmits(f, n):
 		case !containsWords(string(n.Value), f.Text):
 		default:
 			out = append(out, n)
@@ -86,6 +87,14 @@ func (r *claimRepo) SearchClaims(_ context.Context, f note.ClaimFilter, now time
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+// scopedAdmits is the Postgres predicate for a caller limited to some accounts.
+func scopedAdmits(f note.ClaimFilter, n note.Note) bool {
+	if !slices.ContainsFunc(n.Audience, func(a string) bool { return slices.Contains(f.AudienceAny, a) }) {
+		return false
+	}
+	return n.SubjectKind != note.SubjectAccount || slices.Contains(f.ScopeAccounts, n.SubjectID)
 }
 
 func containsWords(value, text string) bool {

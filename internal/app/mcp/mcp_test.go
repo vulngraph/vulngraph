@@ -447,3 +447,7 @@ func TestFixLocationIsExplainedToAgents(t *testing.T) {
 	require.Contains(t, tools["get_asset_context"].Description, "fix_location")
 	require.Contains(t, tools["get_asset_context"].Description, "NOT MEASURED")
 }
+
+func TestServerInstructionsAskForNamesOverIDs(t *testing.T) {
+	require.Contains(t, serverInstructions, "name findings by title and resources by name; quote ids only when asked or when no name exists.")
+}

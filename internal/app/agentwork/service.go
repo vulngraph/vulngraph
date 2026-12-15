@@ -61,6 +61,7 @@ type Service struct {
 	planner     Planner
 	audit       Auditor // nil = auditing disabled (unit tests)
 	approvalTTL time.Duration
+	dir         Directory // nil = no display names
 	now         func() time.Time
 }
 

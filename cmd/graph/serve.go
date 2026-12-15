@@ -359,6 +359,11 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	}
 	agentWorkSvc := agentwork.NewService(agentwork.NewPGRepo(pool), executorSvc).
 		WithAudit(agentwork.NewCHAuditRepo(ch)).WithApprovalTTL(agentApprovalTTL)
+	proposalNames := agentwork.Sources{ConnectorSvc: connectorSvc, FindingSvc: findingSvc, KeySvc: apiKeySvc, IdentitySvc: agentSvc}
+	if mcpAuthSvc != nil {
+		proposalNames.GrantSvc = mcpAuthSvc
+	}
+	agentWorkSvc.WithDirectory(proposalNames)
 	// Runs cut off by a crash read as outcome_unknown, never executing forever.
 	safego(ctx, "agent-work-stale-runs", func() {
 		ticker := time.NewTicker(15 * time.Minute)

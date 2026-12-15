@@ -445,6 +445,13 @@ score, a finding or a suppression. The design is in [ADR 104](adr/104-agent-prop
    plan: if the connector changed so the plan no longer reads the same, the proposal has to be revised.
    The plan ends with the account the change runs in, so a connector pointed at another account no
    longer reads the same.
+   Each card leads with a plain sentence ("Block all public access on bucket acme-public-reports"), the
+   executor's exact plan beneath it (the plan is what you approve), and one line saying which connector
+   and account, which agent (its key, identity or OAuth client name) and when. The finding appears as a
+   chip with its severity and title; the rationale collapses after a few lines; the ids (proposal,
+   credential, connector, finding, account, params) are under **Details**. The names are looked up when
+   the page loads, never stored and never taken from the agent; one that cannot be looked up shows as its
+   id. Only an admin sees other people's key and agent identity names; a viewer sees the credential id and owner instead. They appear in the people's UI and REST responses only, not in the MCP tools.
 4. **The decision reaches the agent.** It lands in `get_agent_queue` as a `proposal_decided` item. A
    changes-requested or denied proposal carries the reason; the agent revises with `revise_proposal`,
    which supersedes the old revision, voids any approval of it and cancels its open review requests.

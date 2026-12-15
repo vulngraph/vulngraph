@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { Link } from "@tanstack/react-router";
 import type { AgentProposal, AgentWorkItem } from "../lib/api";
 import {
   useAgentProposals,
@@ -10,7 +11,8 @@ import {
   useMe,
   useRequestAgentReview,
 } from "../lib/queries";
-import { Button, ErrorNote, Loading } from "./ui";
+import { timeAgo } from "../lib/format";
+import { Button, ErrorNote, Loading, SeverityBadge } from "./ui";
 
 // AgentProposals lists the fixes agents proposed that wait for a person. An
 // admin approves, denies or sends one back with a reason; approving lets the
@@ -48,6 +50,107 @@ const STATUS_TEXT: Record<string, string> = {
   expired: "Approval expired",
 };
 
+// Control and invisible formatting characters (bidi overrides, zero-width
+// joiners) can reorder or hide the text around them.
+const HIDDEN = /[\p{Cc}\p{Cf}]/gu;
+
+// Name shows an agent-supplied resource name delimited, so it cannot read as
+// part of the sentence around it.
+function Name({ value }: { value: string }) {
+  return <code className="rounded bg-surface-2 px-1 font-mono">{value.replace(HIDDEN, "")}</code>;
+}
+
+// HEADLINES say in plain words what an action changes, claiming only what
+// the action and its params prove. The executor's plan stays on the card too:
+// that exact string is what a person approves.
+const HEADLINES: Partial<Record<string, (name: ReactNode, params: Record<string, string>) => ReactNode>> = {
+  s3_block_public: (n) => <>Block all public access on bucket {n}</>,
+  sg_rule_remove: (n) => <>Remove an ingress rule from security group {n}</>,
+  iam_key_disable: (n, params) => (
+    <>
+      {params.delete_key === "true" ? "Delete" : "Disable"} an access key of IAM user {n}
+    </>
+  ),
+  ec2_stop: (n) => <>Stop EC2 instance {n}</>,
+  ec2_start: (n) => <>Start EC2 instance {n}</>,
+  gcp_sa_key_disable: (n) => <>Disable a key of service account {n}</>,
+  gcp_firewall_remove: (n) => <>Remove firewall rule {n}</>,
+  azure_nsg_rule_remove: (n) => <>Remove a rule from network security group {n}</>,
+};
+
+function headline(p: AgentProposal): ReactNode {
+  const make = HEADLINES[p.action];
+  return make && p.resource_name ? make(<Name value={p.resource_name} />, p.params) : p.plan;
+}
+
+// metaLine is "on <connector> · account <account> · proposed by <agent> · <when>".
+// A name that could not be resolved is shown as its id, never left blank.
+function metaLine(p: AgentProposal): string {
+  const parts = [`on ${p.connector_name ?? `connector ${p.connector_id}`}`];
+  if (p.account_label) parts.push(`account ${p.account_label}`);
+  parts.push(`proposed by ${p.display_known && p.agent_name ? p.agent_name : `${p.agent} (owned by ${p.proposed_by})`}`);
+  parts.push(timeAgo(p.created_at));
+  return parts.join(" · ");
+}
+
+const RATIONALE_COLLAPSE_CHARS = 240;
+
+function Rationale({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > RATIONALE_COLLAPSE_CHARS || text.split("\n").length > 3;
+  return (
+    <div className="mt-1">
+      <p className={`whitespace-pre-wrap break-words text-[12px] text-text-2 ${long && !open ? "line-clamp-3" : ""}`}>{text}</p>
+      {long && (
+        <button type="button" className="text-[11px] text-teal hover:underline" onClick={() => setOpen(!open)}>
+          {open ? "Show less" : "Show more"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function FindingChip({ proposal: p }: { proposal: AgentProposal }) {
+  return (
+    <Link
+      to="/investigate/findings/$id"
+      params={{ id: p.finding_id }}
+      className="mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded border border-border-subtle px-1.5 py-0.5 text-[11px] text-teal hover:underline"
+    >
+      {p.finding_severity && <SeverityBadge severity={p.finding_severity} />}
+      <span className="truncate">{p.finding_title ?? `finding ${p.finding_id}`}</span>
+    </Link>
+  );
+}
+
+function Details({ proposal: p }: { proposal: AgentProposal }) {
+  const rows: [string, string][] = [
+    ["Proposal", p.id],
+    ["Credential", p.agent],
+    ["Owned by", p.proposed_by],
+    ["Action", p.action],
+    ["Connector", p.connector_id],
+    ["Finding", p.finding_id],
+    ["Account", p.account_id ?? ""],
+    ["Params", Object.keys(p.params).length > 0 ? JSON.stringify(p.params) : ""],
+  ];
+  return (
+    <details className="mt-2 text-[11px] text-text-3">
+      <summary className="cursor-pointer select-none">Details</summary>
+      <dl className="mt-1 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5">
+        {rows
+          .filter(([, v]) => v !== "")
+          .map(([k, v]) => (
+            <div key={k} className="contents">
+              <dt>{k}</dt>
+              <dd className="break-all font-mono text-text-2">{v}</dd>
+            </div>
+          ))}
+      </dl>
+    </details>
+  );
+}
+
 function ProposalCard({ proposal: p, isAdmin }: { proposal: AgentProposal; isAdmin: boolean }) {
   const decide = useDecideAgentProposal();
   const review = useRequestAgentReview();
@@ -55,6 +158,8 @@ function ProposalCard({ proposal: p, isAdmin }: { proposal: AgentProposal; isAdm
   const [question, setQuestion] = useState("");
   const failed = decide.isError ? decide.error : review.isError ? review.error : null;
   const send = (decision: "approved" | "denied" | "changes_requested") => decide.mutate({ id: p.id, decision, reason });
+  const title = headline(p);
+  const plainHeadline = typeof title === "string";
 
   return (
     <article className="rounded-lg border border-border-subtle bg-surface p-3">
@@ -63,16 +168,18 @@ function ProposalCard({ proposal: p, isAdmin }: { proposal: AgentProposal; isAdm
           {STATUS_TEXT[p.status] ?? p.status}
         </span>
         <span>revision {p.revision}</span>
-        <span>· {p.agent}</span>
-        <span>· owned by {p.proposed_by}</span>
-        {p.destructive && <span className="text-red">· needs care: not restorable from the audit row</span>}
+        {p.destructive && <span className="text-red">needs care: not restorable from the audit row</span>}
       </div>
-      <p className="text-[13px] font-medium text-text">{p.plan}</p>
-      <p className="mt-1 whitespace-pre-wrap break-words text-[12px] text-text-2">{p.rationale}</p>
-      <p className="mt-1 text-[11px] text-text-3">
-        {p.action} on connector {p.connector_id}
-        {p.finding_id && <> · finding {p.finding_id}</>}
-      </p>
+      <p className="text-[13px] font-medium text-text">{title}</p>
+      {!plainHeadline && (
+        <p className="mt-0.5 text-[11px] text-text-3">
+          <span>Exact plan: </span>
+          <span className="text-text-2">{p.plan}</span>
+        </p>
+      )}
+      <p className="mt-1 text-[11px] text-text-3">{metaLine(p)}</p>
+      {p.finding_id && <FindingChip proposal={p} />}
+      <Rationale text={p.rationale} />
       {p.decision_reason && (
         <p className="mt-1 text-[11px] text-text-3">
           {p.decided_by}: {p.decision_reason}
@@ -83,6 +190,7 @@ function ProposalCard({ proposal: p, isAdmin }: { proposal: AgentProposal; isAdm
           Approved by {p.decided_by}; the agent may carry it out until {new Date(p.approval_expires_at).toLocaleString()}.
         </p>
       )}
+      <Details proposal={p} />
       {p.reviews.length > 0 && (
         <ul aria-label="Second opinions" className="mt-2 space-y-1 border-l border-border-subtle pl-2">
           {p.reviews.map((r, i) => (

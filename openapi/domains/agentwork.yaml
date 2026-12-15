@@ -235,6 +235,22 @@ components:
         reviews:
           type: array
           items: { $ref: '#/components/schemas/AgentReview' }
+        agent_name:
+          type: string
+          description: The proposing credential's name (API key, agent identity or OAuth client). Resolved at read time, never stored; absent when it could not be resolved, and for a viewer unless the credential is their own. Display strings are cut at 128 characters.
+        connector_name: { type: string, description: 'The connector''s name. Absent when it could not be read.' }
+        account_id: { type: string, description: 'The account id the change runs in. Absent when unknown.' }
+        account_label:
+          type: string
+          description: The account the change runs in, by its organisation name when one is known, else its id. Absent when unknown.
+        finding_title: { type: string, description: 'Absent when the finding is not set or could not be read.' }
+        finding_severity: { type: string, description: 'Absent with finding_title.' }
+        resource_name:
+          type: string
+          description: What the change targets, from the params the executor acts on. Absent when the action names none.
+        display_known:
+          type: boolean
+          description: False when a name this proposal needs could not be resolved; show the ids instead of the missing names.
     AgentWorkItem:
       type: object
       required: [id, kind, status, subject_kind, subject_id, title, instructions, assignee, created_by, created_at,

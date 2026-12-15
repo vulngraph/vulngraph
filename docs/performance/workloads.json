@@ -5523,6 +5523,8 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "module:internal/app/agentwork/directory.go",
+        "module:internal/app/agentwork/display.go",
         "module:internal/app/agentwork/domain.go",
         "module:internal/app/agentwork/handler.go",
         "module:internal/app/agentwork/repo.go",

@@ -42,6 +42,7 @@ export function APIKeysSection() {
   const [name, setName] = useState("");
   const [scope, setScope] = useState<APIScope>("read");
   const [tools, setTools] = useState("");
+  const [skills, setSkills] = useState("");
   const [accounts, setAccounts] = useState("");
   const [revealed, setRevealed] = useState<string | null>(null);
   const [created, setCreated] = useState(false);
@@ -77,6 +78,7 @@ export function APIKeysSection() {
         name,
         scopes: scope,
         allowed_tools: limitable ? splitList(tools) : null,
+        allowed_skills: limitable ? splitList(skills) : null,
         allowed_accounts: limitable ? splitList(accounts) : null,
       },
       {
@@ -86,6 +88,7 @@ export function APIKeysSection() {
           setName("");
           setScope("read");
           setTools("");
+          setSkills("");
           setAccounts("");
         },
       },
@@ -185,6 +188,11 @@ export function APIKeysSection() {
                         tools: {k.allowed_tools.join(", ")}
                       </span>
                     )}
+                    {k.allowed_skills && (
+                      <span className="rounded border border-border-subtle bg-surface px-1.5 py-0.5 text-[11px] text-text-3">
+                        skills: {k.allowed_skills.join(", ")}
+                      </span>
+                    )}
                     {k.allowed_accounts && (
                       <span className="rounded border border-border-subtle bg-surface px-1.5 py-0.5 text-[11px] text-text-3">
                         accounts: {k.allowed_accounts.join(", ")}
@@ -271,13 +279,21 @@ export function APIKeysSection() {
                   onChange={(e) => setTools(e.target.value)}
                 />
                 <FormField
+                  label="Limit to agent skills (optional)"
+                  type="text"
+                  placeholder="e.g. find-fix-location"
+                  help="Skills the key may load with get_skill. Leave empty to allow every enabled skill."
+                  value={skills}
+                  onChange={(e) => setSkills(e.target.value)}
+                />
+                <FormField
                   label="Limit to accounts (optional)"
                   type="text"
                   placeholder="e.g. 123456789012, prod-project"
                   value={accounts}
                   onChange={(e) => setAccounts(e.target.value)}
                 />
-                {(tools.trim() || accounts.trim()) && (
+                {(tools.trim() || skills.trim() || accounts.trim()) && (
                   <p className="text-xs text-text-3">
                     A limited key works only on the MCP endpoint. Limited to accounts, it reads only their graph,
                     assets and findings, and can call only the tools that honour the limit.
@@ -294,7 +310,7 @@ export function APIKeysSection() {
   );
 }
 
-// Single-purpose scopes take no tool or account limits (apikey/service.go).
+// Single-purpose scopes take no tool, skill or account limits (apikey/service.go).
 const SINGLE_PURPOSE = new Set<string>(["inventory", "runtime_events", "iac"]);
 
 // splitList reads a comma- or space-separated list; empty means unlimited

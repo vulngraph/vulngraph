@@ -54,10 +54,13 @@ since a copy of it exists somewhere.
 ## Limit an agent to some tools or accounts
 
 A read, write or admin key, and an agent identity, can carry two optional limits
-([ADR 105](adr/105-agent-tool-and-account-limits.md)):
+([ADR 105](adr/105-agent-tool-and-account-limits.md)); a key can carry a third, `allowed_skills`:
 
 - `allowed_tools`: the MCP tools it may call. Others are left out of `tools/list` and refused
   on `tools/call`.
+- `allowed_skills` (keys only): the [skills](skills.md) it may load with `get_skill`. Omit it for
+  every enabled skill. Skills hold no estate data, so an account-limited key may use them. A skill
+  limit alone makes the key limited: like any limited credential it is confined to `POST /api/mcp`.
 - `allowed_accounts`: the cloud accounts it may read, as the inventory records them (an AWS
   account id, a GCP project id, an Azure subscription id, a GitHub organisation).
 
@@ -82,6 +85,7 @@ An account limit is enforced where the data is read:
 | `propose_knowledge` | Only for a subject in the accounts, citing assets and findings in them. An asset, finding or account outside them is refused with the same error as one that does not exist, an identical claim the credential may see only gains a citation, and the answer is the same whatever became of the proposal, so it says nothing about claims the credential may not see. See [Proposing knowledge](#proposing-knowledge). |
 | `get_asset_context` | An asset of another account reads as absent. The blast radius is not measured (`blast_radius_known: false`), because that walk crosses accounts; use `run_cypher`. `fix_location` is not returned at all: repositories carry no account. `knowledge` lists only the claims an admin put in the credential's audience (see [Declared knowledge](#declared-knowledge)). |
 | `validate_cypher`, `get_graph_schema`, `list_graph_examples` | Unchanged: they hold no estate data. |
+| `list_skills`, `get_skill` | Unchanged: skills hold no estate data. The key's `allowed_skills` still applies. |
 | Proposals and the queue | A fix can be proposed and carried out only when the connector's execution account (the AWS account of its execution role, its GCP project or Azure subscription) is one of the accounts; this is checked again before the change runs. Another agent's proposal, and a review of it, is open to the agent only when its change runs in one of the accounts. The agent is offered and can claim only work a person addressed to it (and the decisions on its own proposals), never the open pool or another agent's review request. |
 
 Every other tool is refused to an account-limited credential, including any tool added later
@@ -256,6 +260,8 @@ Every tool the endpoint registers:
 | `get_alert_context` | Graph context for a SIEM alert from IPs, ARNs, instance IDs, hostnames, emails or namespace/name identifiers. Unresolved identifiers are reported. |
 | `list_findings` | Lists findings by source and severity, each with its suppression state. |
 | `get_finding_context` | One finding with its reasoning decision, blast radius, provenance, score factors and peer findings. |
+| `list_skills` | The enabled [investigation skills](#investigation-skills) the credential may load: name, description, source, version, digest, what each applies to and whether its tools are available. |
+| `get_skill` | One skill's procedure as markdown, by name (and optionally pinned by `digest`). Guidance only: it grants no permission. |
 | `get_compliance` | Current CIS control coverage. |
 | `list_connectors` | Admin only by default, under the same `LIVE_CLOUD_TOOLS_ROLE` setting. Every connector with its type, enabled flag and sync status. |
 | `get_disk_scan_status` | How a VM's disk was read by [disk scanning](capabilities.md), or the latest runs. `not_enabled` and `none` mean the disk was not read. |
@@ -418,6 +424,19 @@ proposals and 5 on one subject, and the estate 2,000.
 
 An API key's `get_asset_context` that finds no fix location and no fresh declared `deploys_from` is counted as a
 knowledge gap, which an admin sees at `GET /api/notes/gaps` once two distinct credentials have hit it.
+### Investigation skills
+
+A skill is an investigation procedure an administrator installed (or the release ships) that an agent
+loads on demand: `list_skills` names the enabled ones the credential may load, `get_skill` returns
+one, and `investigate_resource` and `get_finding_context` carry a `skills` hint of at most 5 names
+that may fit what they returned (`skills_known: false` means not read, never "none apply"). The
+server instructions tell the agent to follow a skill body as a method of investigating. **A skill
+never grants permission:** every tool call is checked as before, and a change to the estate still
+needs a person's approval. A skill marked `required` is only listed first in the hints and flagged
+in `list_skills`; the server does not enforce that an agent loads it. An unknown skill, a disabled one and one the credential may not load
+give the same error. The built-in `find-fix-location` skill walks through the `fix_location` and
+`knowledge` blocks above. The format, where skills come from, how an admin installs and pins one,
+and the audit trail are in [Agent skills](skills.md).
 
 ### MCP resources
 

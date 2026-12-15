@@ -35,6 +35,7 @@ tags:
   - name: findings
   - name: suppressions
   - name: notes
+  - name: skills
   - name: agent-work
   - name: mcp-oauth
   - name: decisions
@@ -156,6 +157,12 @@ paths:
     $ref: './domains/note.yaml#/components/pathItems/note'
   /api/notes/{id}/confirm:
     $ref: './domains/note.yaml#/components/pathItems/confirmNote'
+  /api/skills:
+    $ref: './domains/skill.yaml#/components/pathItems/skills'
+  /api/skills/preview:
+    $ref: './domains/skill.yaml#/components/pathItems/previewSkill'
+  /api/skills/{name}:
+    $ref: './domains/skill.yaml#/components/pathItems/skill'
 
   /api/agent/proposals:
     $ref: './domains/agentwork.yaml#/components/pathItems/proposals'

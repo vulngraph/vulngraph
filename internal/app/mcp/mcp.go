@@ -161,6 +161,7 @@ type Handler struct {
 	ownerTags []string              // owner tag keys for fix_location; nil => asset.DefaultOwnerTagKeys
 	knowledge note.KnowledgeSource  // declared knowledge; nil => knowledge known=false and no ground-rules resource or search_knowledge
 	gaps      note.GapSink          // where a fix-location lookup that found nothing is counted; nil => not counted
+	skills    SkillSource           // investigation skills; nil => no skill tools and no skills hint
 }
 
 func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingContextReader, comp ComplianceComputer, graph GraphExplorer, cypher GraphCypher, stats GraphStats, suppress SuppressionWriter, liveAWS LiveAWSCaller, connectors ConnectorLister, exec ActionExecutor) *Handler {
@@ -261,11 +262,15 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 	})
 	h.register(tool{
 		Name:        "get_finding_context",
-		Description: "Full context for one finding: the reasoning decision (action + rationale), blast radius, provenance (who owns it, where it was deployed from), the score-factor breakdown, its notes (context only; status proposed means no person has confirmed it; NotesKnown false means not read, never 'no notes'), CodeLinks (the same check's IaC finding in the repository whose Terraform state owns the resource, or for an IaC finding the live findings on the resources it declares; CodeLinksKnown false means not read), and peer findings on the same resource. Use this to judge whether a finding is real and what it can reach.",
+		Description: "Full context for one finding: the reasoning decision (action + rationale), blast radius, provenance (who owns it, where it was deployed from), the score-factor breakdown, its notes (context only; status proposed means no person has confirmed it; NotesKnown false means not read, never 'no notes'), CodeLinks (the same check's IaC finding in the repository whose Terraform state owns the resource, or for an IaC finding the live findings on the resources it declares; CodeLinksKnown false means not read), and peer findings on the same resource, and a skills hint (names of investigation skills that may fit; skills_known false means not read). Use this to judge whether a finding is real and what it can reach.",
 		InputSchema: objSchema(map[string]any{"finding_id": strProp("the finding id")}, "finding_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			id, _ := args["finding_id"].(string)
-			return findingCtx.Context(ctx, id)
+			fc, err := findingCtx.Context(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			return h.withSkillHints(ctx, fc), nil
 		},
 	})
 	h.register(tool{
@@ -626,7 +631,7 @@ const serverInstructions = "Every tool result is wrapped in " + promptfence.Open
 	"execute_action needs an approval_token from a human admin for any real change; propose_fix instead puts the fix " +
 	"in front of a person, and execute_proposal carries it out once they approve. " +
 	friendlyNamesInstruction +
-	fixLocationInstructions + knowledgeInstructions + proposeInstructions +
+	fixLocationInstructions + knowledgeInstructions + proposeInstructions + skillInstructions +
 	"Drift analysis fields (list_drift_analyses, get_drift_analysis) are LLM-derived and advisory: " +
 	"they never authorize a scan, and scan_recommendation unknown means not analysed, not that no scan is needed."
 

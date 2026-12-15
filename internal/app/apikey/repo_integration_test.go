@@ -47,14 +47,15 @@ func TestPGRepo_VerifyEnforcesExpiry(t *testing.T) {
 		"so does when the owner became admin")
 	require.Nil(t, got.Limits.Tools, "an unlimited key reads back unlimited (NULL), not limited to nothing")
 	require.Nil(t, got.Limits.Accounts)
+	require.Nil(t, got.Limits.Skills, "no skill limit reads back as every skill")
 
 	// Limits round-trip through Create, Verify and List.
 	_, limitedPlain, err := repo.Create(ctx, user.ID, "limited", ScopeRead, &future,
-		Limits{Tools: []string{"run_cypher"}, Accounts: []string{"111", "222"}})
+		Limits{Tools: []string{"run_cypher"}, Skills: []string{"find-fix-location"}, Accounts: []string{"111", "222"}})
 	require.NoError(t, err)
 	limited, err := repo.Verify(ctx, limitedPlain)
 	require.NoError(t, err)
-	require.Equal(t, Limits{Tools: []string{"run_cypher"}, Accounts: []string{"111", "222"}}, limited.Limits)
+	require.Equal(t, Limits{Tools: []string{"run_cypher"}, Skills: []string{"find-fix-location"}, Accounts: []string{"111", "222"}}, limited.Limits)
 	listed, err := repo.List(ctx, user.ID)
 	require.NoError(t, err)
 	var seen bool

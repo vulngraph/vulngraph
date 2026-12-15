@@ -1,0 +1,284 @@
+# Skill domain (internal/app/skill). Investigation procedures ("skills") agents
+# load on demand over MCP. A skill is a SKILL.md: YAML frontmatter (name,
+# description, version, applies_to, requires_tools) and a markdown body. Skills
+# are installed like software and pinned by the sha256 digest of their text. A
+# skill grants no permission: the server still checks every tool call. Reads
+# need any signed-in user; every write is admin-only and session-only (an API
+# key, an agent identity or an OAuth token gets 403).
+components:
+  pathItems:
+    skills:
+      get:
+        operationId: listSkills
+        tags: [skills]
+        summary: List skills, built-in and installed
+        description: >
+          Every skill by name, enabled or not, without its body. Built-in skills
+          ship in the binary and are always enabled. A skill whose stored text no
+          longer parses carries problem and is never served to an agent.
+        responses:
+          '200':
+            description: Skills by name.
+            content:
+              application/json:
+                schema:
+                  type: array
+                  items: { $ref: '#/components/schemas/Skill' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+      post:
+        operationId: installSkill
+        tags: [skills]
+        summary: Install a skill or a new revision of one (admin, session only)
+        description: >
+          Installs the SKILL.md in content. A new name is stored with enabled and
+          required as sent (a new skill is disabled unless enabled is true). A
+          name that is already installed gets a NEW revision and the old ones are
+          kept; the new revision keeps the old one's enabled and required flags.
+          An update needs if_digest to be the sha256 of the content sent (see
+          previewSkill), else 409; so does a new skill that sends a wrong one.
+          expected_digest is the current_digest the preview returned (empty for
+          a new skill); it is checked against the stored latest revision under
+          a lock, and a mismatch is 409, so two admins cannot overwrite each
+          other: an update sent for a skill someone else changed, or deleted, in
+          the meantime is refused, and so is a "new" skill that now exists.
+          Content identical to the installed revision changes nothing (200,
+          change unchanged). A built-in name is 409, a malformed SKILL.md or a
+          requires_tools entry no MCP tool carries is 400, and at most 100 skills
+          can be installed (409). Audited as skill.install or skill.update.
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InstallSkillRequest' }
+        responses:
+          '200':
+            description: A new revision of an installed skill, or the content it already had.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/InstallSkillResponse' }
+          '201':
+            description: A new skill installed.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/InstallSkillResponse' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
+
+    previewSkill:
+      post:
+        operationId: previewSkill
+        tags: [skills]
+        summary: Validate a SKILL.md and show its digest (admin, session only)
+        description: >
+          Parses and validates content without storing it, and says whether
+          installing it would be a new skill, an update or no change, with the
+          digest to confirm as if_digest. Writes nothing.
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PreviewSkillRequest' }
+        responses:
+          '200':
+            description: The parsed skill.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/PreviewSkillResponse' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
+
+    skill:
+      get:
+        operationId: getSkill
+        tags: [skills]
+        summary: One skill with its body and revisions
+        description: The body is markdown text; show it as text, never as HTML.
+        parameters: [ { $ref: '#/components/parameters/SkillName' } ]
+        responses:
+          '200':
+            description: The skill.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/SkillDetail' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+      patch:
+        operationId: updateSkillFlags
+        tags: [skills]
+        summary: Enable, disable or require a skill (admin, session only)
+        description: >
+          Changes enabled and/or required on the latest revision. Turning either
+          on needs if_digest, the digest of the revision the person reviewed; it
+          is checked in the statement that changes the flag, and another digest
+          (the skill was updated meanwhile) or a missing one is 409. Only an enabled
+          skill is listed to agents. Asking for the state a skill is already in
+          changes and audits nothing. A built-in skill is 409. Audited as
+          skill.enable, skill.disable, skill.require or skill.unrequire.
+        parameters: [ { $ref: '#/components/parameters/SkillName' } ]
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SkillFlagsRequest' }
+        responses:
+          '200':
+            description: The skill after the change.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/Skill' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+          '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
+      delete:
+        operationId: deleteSkill
+        tags: [skills]
+        summary: Delete an installed skill (admin, session only)
+        description: >
+          Removes the skill from use. Every revision stays in storage for audit
+          and the audit row (skill.delete) keeps the digest. A built-in skill is 409.
+        parameters: [ { $ref: '#/components/parameters/SkillName' } ]
+        responses:
+          '204': { description: Skill deleted. }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+          '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
+
+  parameters:
+    SkillName:
+      name: name
+      in: path
+      required: true
+      description: The skill name (lowercase letters, digits and single hyphens, at most 64 characters).
+      schema: { type: string, minLength: 1, maxLength: 64 }
+
+  schemas:
+    SkillAppliesTo:
+      type: object
+      required: [check_ids, asset_types, relations]
+      description: What a skill is for. All three empty means a general skill that applies to any investigation; otherwise it applies when any list has a match.
+      properties:
+        check_ids:
+          type: array
+          items: { type: string }
+          description: Finding check ids; an entry ending in * is a prefix.
+        asset_types:
+          type: array
+          items: { type: string }
+        relations:
+          type: array
+          items: { type: string }
+          description: Knowledge claim relations, such as deploys_from.
+    Skill:
+      type: object
+      required: [name, description, version, digest, source, enabled, required, revision, installed_by, installed_at, applies_to, requires_tools]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        version: { type: string }
+        digest:
+          type: string
+          description: sha256 (hex) of the SKILL.md text; what agents pin.
+        source:
+          type: string
+          enum: [builtin, estate]
+        enabled: { type: boolean }
+        required:
+          type: boolean
+          description: An administrator marked it as one agents should load before investigating what it applies to. Guidance only; the server cannot tell whether an agent read it.
+        revision:
+          type: integer
+          description: The stored revision of an installed skill; 0 for a built-in.
+        installed_by:
+          type: string
+          description: Empty for a built-in.
+        installed_at:
+          type: [string, 'null']
+          format: date-time
+        applies_to: { $ref: '#/components/schemas/SkillAppliesTo' }
+        requires_tools:
+          type: array
+          items: { type: string }
+        problem:
+          type: string
+          description: Set when the stored text no longer parses; the skill is not served.
+    SkillVersion:
+      type: object
+      required: [revision, version, digest, installed_by, installed_at]
+      properties:
+        revision: { type: integer }
+        version: { type: string }
+        digest: { type: string }
+        installed_by: { type: string }
+        installed_at: { type: string, format: date-time }
+    SkillDetail:
+      allOf:
+        - $ref: '#/components/schemas/Skill'
+        - type: object
+          required: [body, versions]
+          properties:
+            body:
+              type: string
+              description: The markdown body, as text.
+            versions:
+              type: array
+              description: Stored revisions, newest first, at most 50. Empty for a built-in.
+              items: { $ref: '#/components/schemas/SkillVersion' }
+    SkillChange:
+      type: string
+      description: new is a skill that is not installed, update a new revision of one, unchanged the content it already has.
+      enum: [new, update, unchanged]
+    PreviewSkillRequest:
+      type: object
+      required: [content]
+      properties:
+        content: { type: string, description: The SKILL.md text. }
+    PreviewSkillResponse:
+      allOf:
+        - $ref: '#/components/schemas/SkillDetail'
+        - type: object
+          required: [change, current_digest]
+          properties:
+            change: { $ref: '#/components/schemas/SkillChange' }
+            current_digest:
+              type: string
+              description: The digest of the installed revision this would replace; empty for a new skill.
+    InstallSkillRequest:
+      type: object
+      required: [content]
+      properties:
+        content: { type: string, description: The SKILL.md text. }
+        if_digest:
+          type: string
+          description: The sha256 the person confirmed; it must equal the digest of content. Required for an update.
+        expected_digest:
+          type: string
+          description: The current_digest of the preview, that is the digest of the installed revision this replaces; empty for a new skill. A different stored revision is 409.
+        enabled:
+          type: boolean
+          description: A new skill only. Default false.
+        required:
+          type: boolean
+          description: A new skill only. Default false.
+    InstallSkillResponse:
+      allOf:
+        - $ref: '#/components/schemas/SkillDetail'
+        - type: object
+          required: [change]
+          properties:
+            change: { $ref: '#/components/schemas/SkillChange' }
+    SkillFlagsRequest:
+      type: object
+      description: At least one of enabled and required.
+      properties:
+        if_digest:
+          type: string
+          description: The digest of the revision reviewed. Required when enabled or required is true.
+        enabled: { type: boolean }
+        required: { type: boolean }

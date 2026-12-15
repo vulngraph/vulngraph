@@ -5,6 +5,10 @@ import { clearChatStorage } from "./chatStorage";
 import {
   api,
   APIError,
+  type InstallSkillResponse,
+  type PreviewSkillResponse,
+  type Skill,
+  type SkillDetail,
   type APIKey,
   type Asset,
   type Belief,
@@ -463,6 +467,65 @@ export function useKnowledgeGaps() {
   return useQuery({
     queryKey: ["notes", "gaps"],
     queryFn: () => api.get<NoteGaps>("/api/notes/gaps"),
+  });
+}
+
+// ── Agent skills ────────────────────────────────────────────────────────────
+// Investigation procedures agents load over MCP. Any signed-in user reads; every
+// write is admin-only on a signed-in session. The body is text, never HTML.
+
+export function useSkills() {
+  return useQuery({ queryKey: ["skills"], queryFn: () => api.get<Skill[]>("/api/skills") });
+}
+
+export function useSkill(name: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["skills", name],
+    queryFn: () => api.get<SkillDetail>(`/api/skills/${encodeURIComponent(name)}`),
+    enabled,
+  });
+}
+
+export function usePreviewSkill() {
+  return useMutation({
+    mutationFn: (content: string) => api.post<PreviewSkillResponse>("/api/skills/preview", { content }),
+  });
+}
+
+function invalidateSkills(qc: ReturnType<typeof useQueryClient>) {
+  return qc.invalidateQueries({ queryKey: ["skills"] });
+}
+
+// ifDigest is the digest the person confirmed from the preview.
+export function useInstallSkill() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (d: { content: string; ifDigest: string; expectedDigest: string; enabled: boolean; required: boolean }) =>
+      api.post<InstallSkillResponse>("/api/skills", {
+        content: d.content,
+        if_digest: d.ifDigest,
+        expected_digest: d.expectedDigest,
+        enabled: d.enabled,
+        required: d.required,
+      }),
+    onSuccess: () => invalidateSkills(qc),
+  });
+}
+
+export function useUpdateSkillFlags() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (d: { name: string; ifDigest: string; enabled?: boolean; required?: boolean }) =>
+      api.patch<Skill>(`/api/skills/${encodeURIComponent(d.name)}`, { if_digest: d.ifDigest, enabled: d.enabled, required: d.required }),
+    onSuccess: () => invalidateSkills(qc),
+  });
+}
+
+export function useDeleteSkill() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) => api.del<void>(`/api/skills/${encodeURIComponent(name)}`),
+    onSuccess: () => invalidateSkills(qc),
   });
 }
 

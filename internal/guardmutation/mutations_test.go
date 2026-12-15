@@ -1699,6 +1699,20 @@ var mutations = []Mutation{
 		Why:  "a nil-only token check reads LocalStack's empty last-page token as 'more' and lists SSM documents forever",
 	},
 	{
+		Guard: "TestBuiltinSkillsRequireOnlyRegisteredTools", Pkg: "./internal/app/mcp",
+		File: "internal/app/skill/builtin/find-fix-location.md",
+		Old:  "  - propose_fix\n---",
+		New:  "  - propose_fix_later\n---",
+		Why:  "a built-in skill names a tool the server does not register, so agents are told to call something that does not exist",
+	},
+	{
+		Guard: "TestCollectorDoesNotImportTheNoteDomain", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/context_file.go",
+		Old:  "\t\"github.com/vulngraph/vulngraph/internal/knowledge/contextfile\"\n",
+		New:  "\t\"github.com/vulngraph/vulngraph/internal/knowledge/contextfile\"\n\t_ \"github.com/vulngraph/vulngraph/internal/app/note\"\n",
+		Why:  "the collector imports the knowledge domain, pulling its storage and auth into every sync and inviting an import cycle",
+	},
+	{
 		Guard: "TestReadSSMDocuments", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/ssm_documents.go",
 		Old:  "accounts = append(accounts, out.AccountIds...)\n\t\tif lastPage(out.NextToken) {",

@@ -926,6 +926,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List skills, built-in and installed
+         * @description Every skill by name, enabled or not, without its body. Built-in skills ship in the binary and are always enabled. A skill whose stored text no longer parses carries problem and is never served to an agent.
+         */
+        get: operations["listSkills"];
+        put?: never;
+        /**
+         * Install a skill or a new revision of one (admin, session only)
+         * @description Installs the SKILL.md in content. A new name is stored with enabled and required as sent (a new skill is disabled unless enabled is true). A name that is already installed gets a NEW revision and the old ones are kept; the new revision keeps the old one's enabled and required flags. An update needs if_digest to be the sha256 of the content sent (see previewSkill), else 409; so does a new skill that sends a wrong one. expected_digest is the current_digest the preview returned (empty for a new skill); it is checked against the stored latest revision under a lock, and a mismatch is 409, so two admins cannot overwrite each other: an update sent for a skill someone else changed, or deleted, in the meantime is refused, and so is a "new" skill that now exists. Content identical to the installed revision changes nothing (200, change unchanged). A built-in name is 409, a malformed SKILL.md or a requires_tools entry no MCP tool carries is 400, and at most 100 skills can be installed (409). Audited as skill.install or skill.update.
+         */
+        post: operations["installSkill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skills/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Validate a SKILL.md and show its digest (admin, session only)
+         * @description Parses and validates content without storing it, and says whether installing it would be a new skill, an update or no change, with the digest to confirm as if_digest. Writes nothing.
+         */
+        post: operations["previewSkill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skills/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One skill with its body and revisions
+         * @description The body is markdown text; show it as text, never as HTML.
+         */
+        get: operations["getSkill"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an installed skill (admin, session only)
+         * @description Removes the skill from use. Every revision stays in storage for audit and the audit row (skill.delete) keeps the digest. A built-in skill is 409.
+         */
+        delete: operations["deleteSkill"];
+        options?: never;
+        head?: never;
+        /**
+         * Enable, disable or require a skill (admin, session only)
+         * @description Changes enabled and/or required on the latest revision. Turning either on needs if_digest, the digest of the revision the person reviewed; it is checked in the statement that changes the flag, and another digest (the skill was updated meanwhile) or a missing one is 409. Only an enabled skill is listed to agents. Asking for the state a skill is already in changes and audits nothing. A built-in skill is 409. Audited as skill.enable, skill.disable, skill.require or skill.unrequire.
+         */
+        patch: operations["updateSkillFlags"];
+        trace?: never;
+    };
     "/api/agent/proposals": {
         parameters: {
             query?: never;
@@ -2231,7 +2303,7 @@ export interface paths {
         put?: never;
         /**
          * Create a new API key
-         * @description A key may not carry more privilege than its creator's role, and the scope must be one of read/write/admin/inventory/runtime_events/iac. An inventory key may only submit package inventory (PUT /api/assets/{id}/package-inventory, PUT /api/package-inventory, MCP submit_package_inventory) and only an admin can create one. A runtime_events key may only deliver runtime sensor events (POST /api/runtime-events/{cluster}), reads nothing, and only an admin can create one. An iac key may only submit a Terraform plan (PUT /api/iac/plan), reads nothing, and only an admin can create one. Every key expires: omit `expires_at` to get the maximum lifetime (API_KEY_MAX_LIFETIME_DAYS, default 90 days); an `expires_at` in the past or beyond the maximum is 400. Creating a key needs a session: a request authenticated with an API key gets 403, so a leaked key cannot mint successors. Requests made with a key act as the key's owner (audit identity is the owning user), with the key's scope capped at the owner's current role; a disabled owner's keys stop working. `allowed_tools` and `allowed_accounts` limit a read, write or admin key below its scope: the MCP tools it may call, and the cloud accounts it may read (graph, assets, findings, proposals). A limited key works only on the MCP endpoint, and an account-limited key can call only the tools that honour the limit. Omit both for an unlimited key; an empty list or an unknown tool is 400, and so is a limit on an inventory, runtime_events or iac key.
+         * @description A key may not carry more privilege than its creator's role, and the scope must be one of read/write/admin/inventory/runtime_events/iac. An inventory key may only submit package inventory (PUT /api/assets/{id}/package-inventory, PUT /api/package-inventory, MCP submit_package_inventory) and only an admin can create one. A runtime_events key may only deliver runtime sensor events (POST /api/runtime-events/{cluster}), reads nothing, and only an admin can create one. An iac key may only submit a Terraform plan (PUT /api/iac/plan), reads nothing, and only an admin can create one. Every key expires: omit `expires_at` to get the maximum lifetime (API_KEY_MAX_LIFETIME_DAYS, default 90 days); an `expires_at` in the past or beyond the maximum is 400. Creating a key needs a session: a request authenticated with an API key gets 403, so a leaked key cannot mint successors. Requests made with a key act as the key's owner (audit identity is the owning user), with the key's scope capped at the owner's current role; a disabled owner's keys stop working. `allowed_tools`, `allowed_skills` and `allowed_accounts` limit a read, write or admin key below its scope: the MCP tools it may call, the investigation skills it may load, and the cloud accounts it may read (graph, assets, findings, proposals). A limited key works only on the MCP endpoint, and an account-limited key can call only the tools that honour the limit (the skill tools hold no estate data and are among them). Omit all three for an unlimited key; an empty list, an unknown tool or a malformed skill name is 400, and so is a limit on an inventory, runtime_events or iac key.
          */
         post: operations["createAPIKey"];
         delete?: never;
@@ -3887,6 +3959,86 @@ export interface components {
             /** @description Who the accepted claim is shown to: account ids, or *, as when a claim is declared. Absent keeps the claim's own audience; empty shows it to unlimited callers only. A claim only. */
             audience?: string[];
         };
+        /** @description What a skill is for. All three empty means a general skill that applies to any investigation; otherwise it applies when any list has a match. */
+        SkillAppliesTo: {
+            /** @description Finding check ids; an entry ending in * is a prefix. */
+            check_ids: string[];
+            asset_types: string[];
+            /** @description Knowledge claim relations, such as deploys_from. */
+            relations: string[];
+        };
+        Skill: {
+            name: string;
+            description: string;
+            version: string;
+            /** @description sha256 (hex) of the SKILL.md text; what agents pin. */
+            digest: string;
+            /** @enum {string} */
+            source: "builtin" | "estate";
+            enabled: boolean;
+            /** @description An administrator marked it as one agents should load before investigating what it applies to. Guidance only; the server cannot tell whether an agent read it. */
+            required: boolean;
+            /** @description The stored revision of an installed skill; 0 for a built-in. */
+            revision: number;
+            /** @description Empty for a built-in. */
+            installed_by: string;
+            /** Format: date-time */
+            installed_at: string | null;
+            applies_to: components["schemas"]["SkillAppliesTo"];
+            requires_tools: string[];
+            /** @description Set when the stored text no longer parses; the skill is not served. */
+            problem?: string;
+        };
+        InstallSkillRequest: {
+            /** @description The SKILL.md text. */
+            content: string;
+            /** @description The sha256 the person confirmed; it must equal the digest of content. Required for an update. */
+            if_digest?: string;
+            /** @description The current_digest of the preview, that is the digest of the installed revision this replaces; empty for a new skill. A different stored revision is 409. */
+            expected_digest?: string;
+            /** @description A new skill only. Default false. */
+            enabled?: boolean;
+            /** @description A new skill only. Default false. */
+            required?: boolean;
+        };
+        SkillVersion: {
+            revision: number;
+            version: string;
+            digest: string;
+            installed_by: string;
+            /** Format: date-time */
+            installed_at: string;
+        };
+        SkillDetail: components["schemas"]["Skill"] & {
+            /** @description The markdown body, as text. */
+            body: string;
+            /** @description Stored revisions, newest first, at most 50. Empty for a built-in. */
+            versions: components["schemas"]["SkillVersion"][];
+        };
+        /**
+         * @description new is a skill that is not installed, update a new revision of one, unchanged the content it already has.
+         * @enum {string}
+         */
+        SkillChange: "new" | "update" | "unchanged";
+        InstallSkillResponse: components["schemas"]["SkillDetail"] & {
+            change: components["schemas"]["SkillChange"];
+        };
+        PreviewSkillRequest: {
+            /** @description The SKILL.md text. */
+            content: string;
+        };
+        PreviewSkillResponse: components["schemas"]["SkillDetail"] & {
+            change: components["schemas"]["SkillChange"];
+            /** @description The digest of the installed revision this would replace; empty for a new skill. */
+            current_digest: string;
+        };
+        /** @description At least one of enabled and required. */
+        SkillFlagsRequest: {
+            /** @description The digest of the revision reviewed. Required when enabled or required is true. */
+            if_digest?: string;
+            enabled?: boolean;
+            required?: boolean;
+        };
         AgentReview: {
             /** @enum {string} */
             verdict: "agree" | "disagree" | "needs_changes";
@@ -5155,6 +5307,8 @@ export interface components {
             created_at: string;
             /** @description The MCP tools the key may call. Absent when unlimited. */
             allowed_tools?: string[];
+            /** @description The skills the key may load with get_skill. Absent when it may load every enabled skill. */
+            allowed_skills?: string[];
             /** @description The cloud accounts the key may read. Absent when unlimited. */
             allowed_accounts?: string[];
         };
@@ -5165,6 +5319,8 @@ export interface components {
             expires_at?: string;
             /** @description MCP tool names the key may call; omit or null for every tool. */
             allowed_tools?: string[] | null;
+            /** @description Skill names the key may load; omit or null for every enabled skill. A name need not be installed yet. */
+            allowed_skills?: string[] | null;
             /** @description Account ids as the inventory records them (AWS account id, GCP project id, Azure subscription id); omit or null for every account. */
             allowed_accounts?: string[] | null;
         };
@@ -5452,6 +5608,8 @@ export interface components {
     };
     parameters: {
         IdPath: string;
+        /** @description The skill name (lowercase letters, digits and single hyphens, at most 64 characters). */
+        SkillName: string;
         /**
          * @description Base64url HMAC token minted by the email notifier when a decision is
          *     parked. It signs the exact decision set (finding ids + a hash binding
@@ -6939,6 +7097,174 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Note"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Skills by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Skill"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    installSkill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstallSkillRequest"];
+            };
+        };
+        responses: {
+            /** @description A new revision of an installed skill, or the content it already had. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstallSkillResponse"];
+                };
+            };
+            /** @description A new skill installed. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstallSkillResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    previewSkill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewSkillRequest"];
+            };
+        };
+        responses: {
+            /** @description The parsed skill. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewSkillResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getSkill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The skill name (lowercase letters, digits and single hyphens, at most 64 characters). */
+                name: components["parameters"]["SkillName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The skill. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteSkill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The skill name (lowercase letters, digits and single hyphens, at most 64 characters). */
+                name: components["parameters"]["SkillName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Skill deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    updateSkillFlags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The skill name (lowercase letters, digits and single hyphens, at most 64 characters). */
+                name: components["parameters"]["SkillName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillFlagsRequest"];
+            };
+        };
+        responses: {
+            /** @description The skill after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Skill"];
                 };
             };
             400: components["responses"]["BadRequest"];

@@ -47,6 +47,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/internal/app/runtimeevent"
 	"github.com/vulngraph/vulngraph/internal/app/savedquery"
+	"github.com/vulngraph/vulngraph/internal/app/skill"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 	"github.com/vulngraph/vulngraph/internal/app/webhook"
 	"github.com/vulngraph/vulngraph/internal/checks"
@@ -213,6 +214,12 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// Fix-location lookups that found nothing are counted behind a bounded buffer: a full one drops, never waits.
 	knowledgeGaps := note.NewGapRecorder(noteRepo)
 	safego(ctx, "knowledge-gaps", func() { knowledgeGaps.Run(ctx) })
+	// Skills are built-in (shipped in the binary) and estate (Postgres), audited like other admin actions.
+	builtinSkills, err := skill.Builtins()
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+	skillSvc := skill.NewService(skill.NewPGRepo(pool), builtinSkills).WithAudit(adminAudit)
 	complianceCatalog, err := compliance.LoadCatalog(getenv("FRAMEWORKS_DIR"))
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
@@ -545,8 +552,9 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).WithEstateOverview(overviewSvc).
 		WithResourceRefresh(enqueuer, assetSvc, connectorSvc, auth.NewKeyedLimiter(1, 2)).
 		WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}).WithGraphExamples(graphstore.AgentExamples()).
-		WithAgentWork(agentWorkSvc, executorSvc)
-	// A credential's tool limit may name only the tools MCP serves.
+		WithAgentWork(agentWorkSvc, executorSvc).WithSkills(skillSvc)
+	// A credential's tool limit may name only the tools MCP serves, and a skill may need only those.
+	skillSvc.WithKnownTools(mcpHandler.IsTool)
 	apiKeySvc.WithKnownTools(mcpHandler.IsTool)
 	agentSvc.WithKnownTools(mcpHandler.IsTool)
 	if mcpAuthSvc != nil {
@@ -563,6 +571,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		Belief:     belief.NewHandler(belief.NewService(belief.NewCHRepo(ch))),
 		Suppress:   suppress.NewHandler(suppressSvc),
 		Note:       note.NewHandler(noteSvc),
+		Skill:      skill.NewHandler(skillSvc),
 		Respond: respond.NewHandler(respond.NewCHRepo(ch), findingSvc).
 			WithRepeatHotspots(repeatHotspotsAdapter(reasonCacheSvc)).
 			WithRemediationGuide(respond.RemediationGuideFunc(remediationGuide)),

@@ -3,6 +3,7 @@ package auth
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +27,11 @@ func TestCredentialLimitsValidate(t *testing.T) {
 		{"unlimited", CredentialLimits{}, true},
 		{"tools", CredentialLimits{Tools: []string{"run_cypher"}}, true},
 		{"accounts", CredentialLimits{Accounts: []string{"123456789012", "my-project"}}, true},
+		{"skills", CredentialLimits{Skills: []string{"find-fix-location", "a1"}}, true},
+		{"empty skills is refused, not nothing", CredentialLimits{Skills: []string{}}, false},
+		{"skill name in capitals", CredentialLimits{Skills: []string{"Find"}}, false},
+		{"skill name with a space", CredentialLimits{Skills: []string{"a b"}}, false},
+		{"skill name too long", CredentialLimits{Skills: []string{strings.Repeat("a", 65)}}, false},
 		{"empty tools is refused, not nothing", CredentialLimits{Tools: []string{}}, false},
 		{"empty accounts is refused, not nothing", CredentialLimits{Accounts: []string{}}, false},
 		{"unknown tool", CredentialLimits{Tools: []string{"drop_database"}}, false},
@@ -49,6 +55,15 @@ func TestCredentialLimitsValidate(t *testing.T) {
 	assert.True(t, n.AllowsTool("run_cypher"))
 	assert.False(t, n.AllowsTool("execute_action"))
 	assert.True(t, CredentialLimits{}.AllowsTool("execute_action"))
+
+	s := CredentialLimits{Skills: []string{" b", "a", "b"}}.Normalize()
+	assert.Equal(t, []string{"a", "b"}, s.Skills)
+	assert.Nil(t, s.Tools, "nil stays unlimited")
+	assert.True(t, s.AllowsSkill("a"))
+	assert.False(t, s.AllowsSkill("c"))
+	assert.True(t, CredentialLimits{}.AllowsSkill("c"), "no skill list is every skill")
+	assert.True(t, s.Limited(), "a skill limit alone makes a credential limited")
+	assert.False(t, CredentialLimits{}.Limited())
 }
 
 // A limited credential reaches only the MCP endpoint, and its account limit
@@ -60,6 +75,8 @@ func TestRequireAuth_LimitedCredentialIsConfinedToMCP(t *testing.T) {
 			Limits: CredentialLimits{Accounts: []string{"111"}}},
 		"gph_tools": {ID: "k2", UserID: "u1", Scope: "read", OwnerEmail: "a@corp.example", OwnerRole: RoleAdmin, ExpiresAt: exp,
 			Limits: CredentialLimits{Tools: []string{"run_cypher"}}},
+		"gph_skills": {ID: "k4", UserID: "u1", Scope: "read", OwnerEmail: "a@corp.example", OwnerRole: RoleAdmin, ExpiresAt: exp,
+			Limits: CredentialLimits{Skills: []string{"find-fix-location"}}},
 		"gph_plain": {ID: "k3", UserID: "u1", Scope: "read", OwnerEmail: "a@corp.example", OwnerRole: RoleAdmin, ExpiresAt: exp},
 	})
 	run := func(key, pattern, method, path string) (int, estatescope.Scope, bool) {
@@ -86,7 +103,7 @@ func TestRequireAuth_LimitedCredentialIsConfinedToMCP(t *testing.T) {
 	require.Equal(t, http.StatusOK, code)
 	assert.False(t, scoped, "a tool limit alone does not limit the accounts")
 
-	for _, key := range []string{"gph_scoped", "gph_tools"} {
+	for _, key := range []string{"gph_scoped", "gph_tools", "gph_skills"} {
 		code, _, _ = run(key, "GET /api/findings", http.MethodGet, "/api/findings")
 		assert.Equal(t, http.StatusForbidden, code, "%s on REST", key)
 		code, _, _ = run(key, "POST /api/graph/cypher", http.MethodPost, "/api/graph/cypher")

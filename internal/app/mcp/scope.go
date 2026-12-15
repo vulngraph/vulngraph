@@ -20,6 +20,9 @@ var accountScopedTools = map[string]bool{
 	toolValidateCypher:   true,
 	toolGetGraphSchema:   true,
 	toolListGraphExample: true,
+	// Skills hold no estate data; get_skill honours the credential's skill allowlist.
+	toolListSkills: true,
+	toolGetSkill:   true,
 	// Filtered to the accounts' assets.
 	"search_assets":     true,
 	"list_findings":     true,

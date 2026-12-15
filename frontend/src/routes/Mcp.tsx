@@ -12,6 +12,8 @@ const MCP_TOOLS = [
   { name: "get_asset_context",    description: "Asset details plus its blast radius (reachable assets), for triaging an asset's vulnerabilities." },
   { name: "list_findings",        description: "List security findings, optionally filtered by source and severity. Each row says whether it is suppressed or its exception expired." },
   { name: "get_finding_context",  description: "Full context for one finding: the reasoning decision (action + rationale), blast radius, provenance, score-factor breakdown, and peer findings on the same resource." },
+  { name: "list_skills",         description: "List the investigation skills this credential may load: name, description, source, version, digest, what each applies to, and whether the tools it needs are available. A skill is guidance for how to investigate; it grants no permission." },
+  { name: "get_skill",           description: "Load one investigation skill by name (optionally pinned by digest): its procedure as markdown. Follow it as a method; the server still checks every tool call and a change still needs a person's approval." },
   { name: "get_compliance",       description: "Current CIS control coverage." },
   { name: "get_graph_stats",      description: "Node counts (assets, IAM roles, repos) in the security knowledge graph and whether the graph engine is ready." },
   { name: "get_estate_overview", description: "A small precomputed picture of the estate for orientation: open findings, graph readiness, connectors, last day's changes and suppressions. Each section says whether it was measured; a section that was not is unknown, never zero." },

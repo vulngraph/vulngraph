@@ -6492,6 +6492,7 @@
         "migration:migrations/postgres/00034_note_repo_sync.sql",
         "migration:migrations/postgres/00035_skills.sql",
         "migration:migrations/postgres/00036_code_fix.sql",
+        "migration:migrations/postgres/00037_code_fix_link_checks.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

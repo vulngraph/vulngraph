@@ -77,7 +77,7 @@ func collectGuardDutyFindings(ctx context.Context, client guardDutyAPI, region s
 	}
 	// AWS allows one detector per account per region, so a second page never
 	// arrives in practice; it is still not read, so the listing cannot claim it.
-	complete := detectors.NextToken == nil || *detectors.NextToken == ""
+	complete := lastPage(detectors.NextToken)
 
 	// GuardDuty emits a separate finding per (resource, threat-type,
 	// time-window/domain), so one infected host can yield many findings of
@@ -280,8 +280,11 @@ func listFindingIDs(ctx context.Context, client guardDutyAPI, detectorID string,
 			return nil, false, fmt.Errorf("listFindingIDs: %w", err)
 		}
 		ids = append(ids, page.FindingIds...)
-		if page.NextToken == nil || *page.NextToken == "" {
+		if lastPage(page.NextToken) {
 			return ids, true, nil
+		}
+		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+			return nil, false, fmt.Errorf("listFindingIDs: %w", err)
 		}
 		token = page.NextToken
 	}

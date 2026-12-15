@@ -110,8 +110,11 @@ func listEventSubscriptions(ctx context.Context, client rdsPostureAPI) ([]rdstyp
 			return nil, fmt.Errorf("listEventSubscriptions: %w", err)
 		}
 		out = append(out, page.EventSubscriptionsList...)
-		if page.Marker == nil {
+		if lastPage(page.Marker) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(marker, page.Marker); err != nil {
+			return nil, fmt.Errorf("listEventSubscriptions: %w", err)
 		}
 		marker = page.Marker
 	}

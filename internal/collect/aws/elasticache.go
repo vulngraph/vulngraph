@@ -75,8 +75,11 @@ func listCacheClusters(ctx context.Context, client elastiCacheAPI) ([]ectypes.Ca
 			return nil, fmt.Errorf("DescribeCacheClusters: %w", err)
 		}
 		out = append(out, page.CacheClusters...)
-		if page.Marker == nil || *page.Marker == "" {
+		if lastPage(page.Marker) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(marker, page.Marker); err != nil {
+			return nil, fmt.Errorf("listCacheClusters: %w", err)
 		}
 		marker = page.Marker
 	}
@@ -93,8 +96,11 @@ func listReplicationGroups(ctx context.Context, client elastiCacheAPI) ([]ectype
 			return nil, fmt.Errorf("DescribeReplicationGroups: %w", err)
 		}
 		out = append(out, page.ReplicationGroups...)
-		if page.Marker == nil || *page.Marker == "" {
+		if lastPage(page.Marker) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(marker, page.Marker); err != nil {
+			return nil, fmt.Errorf("listReplicationGroups: %w", err)
 		}
 		marker = page.Marker
 	}

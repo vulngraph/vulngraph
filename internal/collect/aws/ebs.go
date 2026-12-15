@@ -44,8 +44,11 @@ func collectVolumes(ctx context.Context, client ec2API, region, accountID string
 				LastSeen:     now,
 			})
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, fmt.Errorf("collectVolumes: %w", err)
 		}
 		token = out.NextToken
 	}

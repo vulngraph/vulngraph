@@ -80,8 +80,11 @@ func readBackupPlanCoverage(ctx context.Context, client backupPlanAPI) (*backupP
 					cov.rules = append(cov.rules, backupRuleFrom(*sel.BackupSelection))
 				}
 			}
-			if page.NextToken == nil {
+			if lastPage(page.NextToken) {
 				break
+			}
+			if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+				return nil, fmt.Errorf("readBackupPlanCoverage: %w", err)
 			}
 			next = page.NextToken
 		}
@@ -105,8 +108,11 @@ func listBackupPlanIDs(ctx context.Context, client backupPlanLister) ([]string, 
 				ids = append(ids, id)
 			}
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return ids, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("listBackupPlanIDs: %w", err)
 		}
 		next = page.NextToken
 	}

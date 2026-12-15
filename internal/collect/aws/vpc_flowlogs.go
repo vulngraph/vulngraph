@@ -40,8 +40,11 @@ func annotateFlowLogs(ctx context.Context, client ec2API, vpcs []asset.Asset) er
 				logged[awssdk.ToString(fl.ResourceId)] = true
 			}
 		}
-		if out.NextToken == nil || *out.NextToken == "" {
+		if lastPage(out.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(next, out.NextToken); err != nil {
+			return fmt.Errorf("annotateFlowLogs: %w", err)
 		}
 		next = out.NextToken
 	}

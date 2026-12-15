@@ -107,8 +107,11 @@ func readNetworkACLs(ctx context.Context, client ec2NetworkAPI, region, accountI
 				LastSeen:     now,
 			})
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, fmt.Errorf("readNetworkACLs: %w", err)
 		}
 		token = out.NextToken
 	}
@@ -189,8 +192,11 @@ func readTransitGateways(ctx context.Context, client ec2NetworkAPI, region, acco
 				LastSeen:     now,
 			})
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, fmt.Errorf("readTransitGateways: %w", err)
 		}
 		token = out.NextToken
 	}

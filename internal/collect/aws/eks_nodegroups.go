@@ -58,8 +58,11 @@ func listNodegroups(ctx context.Context, client eksNodegroupAPI, cluster string)
 			return nil, fmt.Errorf("listNodegroups: %w", err)
 		}
 		names = append(names, page.Nodegroups...)
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return names, nil
+		}
+		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+			return nil, fmt.Errorf("listNodegroups: %w", err)
 		}
 		token = page.NextToken
 	}

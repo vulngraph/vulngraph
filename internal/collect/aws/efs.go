@@ -123,8 +123,11 @@ func listEFSFileSystems(ctx context.Context, client efsAPI) ([]efstypes.FileSyst
 			return nil, fmt.Errorf("listEFSFileSystems: %w", err)
 		}
 		out = append(out, page.FileSystems...)
-		if page.NextMarker == nil {
+		if lastPage(page.NextMarker) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(marker, page.NextMarker); err != nil {
+			return nil, fmt.Errorf("listEFSFileSystems: %w", err)
 		}
 		marker = page.NextMarker
 	}
@@ -217,8 +220,11 @@ func listEFSAccessPoints(ctx context.Context, client efsAPI, region, accountID s
 				LastSeen:     now,
 			})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("listEFSAccessPoints: %w", err)
 		}
 		next = page.NextToken
 	}

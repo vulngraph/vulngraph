@@ -85,8 +85,11 @@ func collectLoadBalancers(ctx context.Context, client elbv2API, region, accountI
 				LastSeen:     now,
 			})
 		}
-		if out.NextMarker == nil {
+		if lastPage(out.NextMarker) {
 			break
+		}
+		if err := checkTokenAdvanced(marker, out.NextMarker); err != nil {
+			return nil, nil, fmt.Errorf("collectLoadBalancers: %w", err)
 		}
 		marker = out.NextMarker
 	}

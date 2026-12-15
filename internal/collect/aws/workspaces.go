@@ -74,8 +74,11 @@ func readWorkSpaces(ctx context.Context, client workspacesAPI, region, accountID
 				LastSeen:     now,
 			})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("readWorkSpaces: %w", err)
 		}
 		next = page.NextToken
 	}

@@ -58,8 +58,11 @@ func runningServiceImages(ctx context.Context, client ecsAPI, clusterARN string)
 			return nil, fmt.Errorf("runningServiceImages: list tasks: %w", err)
 		}
 		taskARNs = append(taskARNs, out.TaskArns...)
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, fmt.Errorf("runningServiceImages: %w", err)
 		}
 		token = out.NextToken
 	}
@@ -155,8 +158,11 @@ func describeTargetGroups(ctx context.Context, client targetGroupAPI, batch []st
 			arn := awssdk.ToString(tg.TargetGroupArn)
 			got[arn] = append(got[arn], tg.LoadBalancerArns...)
 		}
-		if resp.NextMarker == nil {
+		if lastPage(resp.NextMarker) {
 			break
+		}
+		if err := checkTokenAdvanced(marker, resp.NextMarker); err != nil {
+			return fmt.Errorf("describeTargetGroups: %w", err)
 		}
 		marker = resp.NextMarker
 	}

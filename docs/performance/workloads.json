@@ -640,6 +640,7 @@
         "module:internal/collect/aws/auth_session.go",
         "module:internal/collect/aws/identity.go",
         "module:internal/collect/aws/notoffered.go",
+        "module:internal/collect/aws/pagination.go",
         "module:internal/collect/aws/partition.go",
         "module:internal/collect/aws/region_detection.go",
         "module:internal/collect/aws/region_settings.go",

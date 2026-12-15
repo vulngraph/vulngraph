@@ -23,7 +23,7 @@ func TestConnectorScale(t *testing.T) {
 					page.Reservations[0].Instances = append(page.Reservations[0].Instances, ec2types.Instance{InstanceId: awssdk.String(fmt.Sprintf("i-%08d", i)), State: &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning}, InstanceType: ec2types.InstanceTypeT3Micro})
 				}
 				if start+100 < n {
-					page.NextToken = awssdk.String("next")
+					page.NextToken = awssdk.String(fmt.Sprintf("next-%d", start))
 				}
 				f.instancePages = append(f.instancePages, page)
 			}

@@ -74,8 +74,11 @@ func readCognitoUserPools(ctx context.Context, client cognitoUserPoolAPI, region
 			}
 			assets = append(assets, a)
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(next, out.NextToken); err != nil {
+			return nil, fmt.Errorf("readCognitoUserPools: %w", err)
 		}
 		next = out.NextToken
 	}
@@ -154,8 +157,11 @@ func readCognitoIdentityPools(ctx context.Context, client cognitoIdentityPoolAPI
 				Region: region, AccountID: accountID, Metadata: meta, DiscoveredAt: now, LastSeen: now,
 			})
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(next, out.NextToken); err != nil {
+			return nil, fmt.Errorf("readCognitoIdentityPools: %w", err)
 		}
 		next = out.NextToken
 	}

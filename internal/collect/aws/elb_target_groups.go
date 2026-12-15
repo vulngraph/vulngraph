@@ -68,8 +68,11 @@ func listTargetGroups(ctx context.Context, client elbv2TargetGroupAPI, region, a
 				LastSeen:     now,
 			})
 		}
-		if out.NextMarker == nil {
+		if lastPage(out.NextMarker) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(marker, out.NextMarker); err != nil {
+			return nil, fmt.Errorf("listTargetGroups: %w", err)
 		}
 		marker = out.NextMarker
 	}

@@ -73,8 +73,11 @@ func readServiceCatalogPortfolios(ctx context.Context, client serviceCatalogAPI,
 				LastSeen:     now,
 			})
 		}
-		if page.NextPageToken == nil {
+		if lastPage(page.NextPageToken) {
 			break
+		}
+		if err := checkTokenAdvanced(next, page.NextPageToken); err != nil {
+			return nil, fmt.Errorf("readServiceCatalogPortfolios: %w", err)
 		}
 		next = page.NextPageToken
 	}
@@ -98,9 +101,12 @@ func portfolioAccountShares(ctx context.Context, client serviceCatalogAPI, portf
 			return nil, fmt.Errorf("servicecatalog:ListPortfolioAccess: %w", err)
 		}
 		accounts = append(accounts, page.AccountIds...)
-		if page.NextPageToken == nil {
+		if lastPage(page.NextPageToken) {
 			sort.Strings(accounts)
 			return accounts, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextPageToken); err != nil {
+			return nil, fmt.Errorf("portfolioAccountShares: %w", err)
 		}
 		next = page.NextPageToken
 	}

@@ -115,8 +115,11 @@ func describeListeners(ctx context.Context, client elbv2API, arn string) ([]elbv
 			return nil, fmt.Errorf("describeListeners: %w", err)
 		}
 		out = append(out, page.Listeners...)
-		if page.NextMarker == nil {
+		if lastPage(page.NextMarker) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(marker, page.NextMarker); err != nil {
+			return nil, fmt.Errorf("describeListeners: %w", err)
 		}
 		marker = page.NextMarker
 	}
@@ -187,8 +190,11 @@ func describeRules(ctx context.Context, client elbv2API, listenerARN string) ([]
 			return nil, fmt.Errorf("describeRules: %w", err)
 		}
 		out = append(out, page.Rules...)
-		if page.NextMarker == nil {
+		if lastPage(page.NextMarker) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(marker, page.NextMarker); err != nil {
+			return nil, fmt.Errorf("describeRules: %w", err)
 		}
 		marker = page.NextMarker
 	}

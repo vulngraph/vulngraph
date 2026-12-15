@@ -78,8 +78,11 @@ func readCloudFront(ctx context.Context, client cloudfrontAPI, logs cloudfrontLo
 			break
 		}
 		dists = append(dists, out.DistributionList.Items...)
-		if !awssdk.ToBool(out.DistributionList.IsTruncated) || out.DistributionList.NextMarker == nil {
+		if !awssdk.ToBool(out.DistributionList.IsTruncated) || lastPage(out.DistributionList.NextMarker) {
 			break
+		}
+		if err := checkTokenAdvanced(marker, out.DistributionList.NextMarker); err != nil {
+			return nil, fmt.Errorf("readCloudFront: %w", err)
 		}
 		marker = out.DistributionList.NextMarker
 	}
@@ -292,8 +295,11 @@ func cloudfrontV2Logging(ctx context.Context, client cloudfrontLogsAPI) (map[str
 		for _, s := range out.DeliverySources {
 			sources[awssdk.ToString(s.Name)] = s.ResourceArns
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, fmt.Errorf("cloudfrontV2Logging: %w", err)
 		}
 		token = out.NextToken
 	}
@@ -309,8 +315,11 @@ func cloudfrontV2Logging(ctx context.Context, client cloudfrontLogsAPI) (map[str
 				logged[arn] = true
 			}
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return logged, nil
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, fmt.Errorf("cloudfrontV2Logging: %w", err)
 		}
 		token = out.NextToken
 	}

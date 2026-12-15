@@ -183,8 +183,11 @@ func listJobDefinitions(ctx context.Context, jt monitoringJobType) ([]listedReso
 		for _, s := range page {
 			out = append(out, listedResource{arn: awssdk.ToString(s.MonitoringJobDefinitionArn), name: awssdk.ToString(s.MonitoringJobDefinitionName)})
 		}
-		if token == nil {
+		if lastPage(token) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(next, token); err != nil {
+			return nil, fmt.Errorf("listJobDefinitions: %w", err)
 		}
 		next = token
 	}
@@ -203,8 +206,11 @@ func listMonitoringSchedules(ctx context.Context, client sageMakerMonitoringAPI)
 		for _, s := range page.MonitoringScheduleSummaries {
 			out = append(out, listedResource{arn: awssdk.ToString(s.MonitoringScheduleArn), name: awssdk.ToString(s.MonitoringScheduleName)})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("listMonitoringSchedules: %w", err)
 		}
 		next = page.NextToken
 	}
@@ -223,8 +229,11 @@ func listFeatureGroups(ctx context.Context, client sageMakerMonitoringAPI) ([]li
 		for _, g := range page.FeatureGroupSummaries {
 			out = append(out, listedResource{arn: awssdk.ToString(g.FeatureGroupArn), name: awssdk.ToString(g.FeatureGroupName)})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("listFeatureGroups: %w", err)
 		}
 		next = page.NextToken
 	}

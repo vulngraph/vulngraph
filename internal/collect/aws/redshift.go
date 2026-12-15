@@ -52,8 +52,11 @@ func collectRedshiftClusters(ctx context.Context, client redshiftAPI, region, ac
 			return nil, fmt.Errorf("collectRedshiftClusters: %w", err)
 		}
 		clusters = append(clusters, out.Clusters...)
-		if out.Marker == nil || *out.Marker == "" {
+		if lastPage(out.Marker) {
 			break
+		}
+		if err := checkTokenAdvanced(marker, out.Marker); err != nil {
+			return nil, fmt.Errorf("collectRedshiftClusters: %w", err)
 		}
 		marker = out.Marker
 	}
@@ -218,8 +221,11 @@ func redshiftParameterValue(ctx context.Context, client redshiftAPI, group, name
 				return strings.ToLower(strings.TrimSpace(awssdk.ToString(p.ParameterValue))), nil
 			}
 		}
-		if out.Marker == nil || *out.Marker == "" {
+		if lastPage(out.Marker) {
 			return "", nil
+		}
+		if err := checkTokenAdvanced(marker, out.Marker); err != nil {
+			return "", fmt.Errorf("redshiftParameterValue: %w", err)
 		}
 		marker = out.Marker
 	}

@@ -97,6 +97,9 @@ func collectDNSRecords(ctx context.Context, client route53API, accountID string,
 		if !out.IsTruncated {
 			break
 		}
+		if err := checkTruncatedAdvance(zoneMarker, out.NextMarker); err != nil {
+			return nil, nil, false, fmt.Errorf("collectDNSRecords: list zones: %w", err)
+		}
 		zoneMarker = out.NextMarker
 	}
 
@@ -234,6 +237,11 @@ func collectDNSRecords(ctx context.Context, client route53API, accountID string,
 				if !rrs.IsTruncated {
 					break
 				}
+				if lastPage(rrs.NextRecordName) || (awssdk.ToString(rrs.NextRecordName) == awssdk.ToString(rrNameMarker) && rrs.NextRecordType == rrTypeMarker) {
+					logger.Warn().Str("zone", zoneID).Msg("route53 record listing did not advance; zone records incomplete")
+					zonePartial = true
+					break
+				}
 				rrNameMarker = rrs.NextRecordName
 				rrTypeMarker = rrs.NextRecordType
 			}
@@ -278,8 +286,11 @@ func queryLoggedZones(ctx context.Context, client route53API) (map[string]bool, 
 		for _, c := range page.QueryLoggingConfigs {
 			out[strings.TrimPrefix(awssdk.ToString(c.HostedZoneId), hostedZonePrefix)] = true
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+			return nil, fmt.Errorf("queryLoggedZones: %w", err)
 		}
 		token = page.NextToken
 	}

@@ -97,8 +97,11 @@ func collectEKSClusters(ctx context.Context, client eksAPI, region, accountID st
 			}
 			assets = append(assets, a)
 		}
-		if lo.NextToken == nil {
+		if lastPage(lo.NextToken) {
 			return assets, partial, nil
+		}
+		if err := checkTokenAdvanced(next, lo.NextToken); err != nil {
+			return nil, false, fmt.Errorf("collectEKSClusters: %w", err)
 		}
 		next = lo.NextToken
 	}

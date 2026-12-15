@@ -66,8 +66,11 @@ func readElasticBeanstalk(ctx context.Context, client beanstalkAPI, region, acco
 				AccountID: accountID, Metadata: meta, DiscoveredAt: now, LastSeen: now,
 			})
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(next, out.NextToken); err != nil {
+			return nil, fmt.Errorf("readElasticBeanstalk: %w", err)
 		}
 		next = out.NextToken
 	}

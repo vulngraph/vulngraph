@@ -183,8 +183,11 @@ func dynamodbScaledDimensions(ctx context.Context, client scalableTargetsAPI) (m
 		for _, t := range page.ScalableTargets {
 			out[awssdk.ToString(t.ResourceId)+"|"+string(t.ScalableDimension)] = true
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("dynamodbScaledDimensions: %w", err)
 		}
 		next = page.NextToken
 	}
@@ -243,8 +246,11 @@ func collectDAXClusters(ctx context.Context, client daxAPI, region, accountID st
 				LastSeen:     now,
 			})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("collectDAXClusters: %w", err)
 		}
 		next = page.NextToken
 	}

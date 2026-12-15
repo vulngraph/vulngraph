@@ -86,8 +86,11 @@ func listDMSReplicationInstances(ctx context.Context, client dmsAPI, region, acc
 			out = append(out, dmsAsset(awssdk.ToString(ri.ReplicationInstanceArn), awssdk.ToString(ri.ReplicationInstanceIdentifier),
 				"dms_replication_instance", region, accountID, meta, now))
 		}
-		if page.Marker == nil || *page.Marker == "" {
+		if lastPage(page.Marker) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(marker, page.Marker); err != nil {
+			return nil, fmt.Errorf("listDMSReplicationInstances: %w", err)
 		}
 		marker = page.Marker
 	}
@@ -163,8 +166,11 @@ func listDMSReplicationTasks(ctx context.Context, client dmsAPI, region, account
 			out = append(out, dmsAsset(awssdk.ToString(t.ReplicationTaskArn), awssdk.ToString(t.ReplicationTaskIdentifier),
 				"dms_replication_task", region, accountID, meta, now))
 		}
-		if page.Marker == nil || *page.Marker == "" {
+		if lastPage(page.Marker) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(marker, page.Marker); err != nil {
+			return nil, fmt.Errorf("listDMSReplicationTasks: %w", err)
 		}
 		marker = page.Marker
 	}
@@ -184,8 +190,11 @@ func listDMSEndpoints(ctx context.Context, client dmsAPI, region, accountID stri
 			out = append(out, dmsAsset(awssdk.ToString(e.EndpointArn), awssdk.ToString(e.EndpointIdentifier),
 				"dms_endpoint", region, accountID, dmsEndpointMeta(e), now))
 		}
-		if page.Marker == nil || *page.Marker == "" {
+		if lastPage(page.Marker) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(marker, page.Marker); err != nil {
+			return nil, fmt.Errorf("listDMSEndpoints: %w", err)
 		}
 		marker = page.Marker
 	}

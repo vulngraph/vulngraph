@@ -109,8 +109,11 @@ func listDBSnapshots(ctx context.Context, client rdsAPI) ([]rdsSnapshot, error) 
 				},
 			})
 		}
-		if page.Marker == nil {
+		if lastPage(page.Marker) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(marker, page.Marker); err != nil {
+			return nil, fmt.Errorf("listDBSnapshots: %w", err)
 		}
 		marker = page.Marker
 	}
@@ -143,8 +146,11 @@ func listDBClusterSnapshots(ctx context.Context, client rdsAPI) ([]rdsSnapshot, 
 				},
 			})
 		}
-		if page.Marker == nil {
+		if lastPage(page.Marker) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(marker, page.Marker); err != nil {
+			return nil, fmt.Errorf("listDBClusterSnapshots: %w", err)
 		}
 		marker = page.Marker
 	}

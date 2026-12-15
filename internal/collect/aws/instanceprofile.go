@@ -62,8 +62,11 @@ func instanceProfileRoles(ctx context.Context, c instanceProfileAPI) (map[string
 				out[profileARN] = roleARN
 			}
 		}
-		if !resp.IsTruncated || resp.Marker == nil {
+		if !resp.IsTruncated || lastPage(resp.Marker) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(marker, resp.Marker); err != nil {
+			return nil, fmt.Errorf("instanceProfileRoles: %w", err)
 		}
 		marker = resp.Marker
 	}

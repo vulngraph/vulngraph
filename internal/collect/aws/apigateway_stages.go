@@ -187,8 +187,11 @@ func v2Stages(ctx context.Context, client apiGatewayV2StagesAPI, api apiv2types.
 			meta["api_id"] = id
 			assets = append(assets, stageAsset(v2APIARN(region, id)+"/stages/"+name, awssdk.ToString(api.Name)+"/"+name, region, accountID, meta, now))
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, fmt.Errorf("v2Stages: %w", err)
 		}
 		token = out.NextToken
 	}

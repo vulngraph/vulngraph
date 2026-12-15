@@ -104,7 +104,7 @@ func readSecurityGroupChange(ctx context.Context, client ec2API, account, region
 	if err != nil {
 		return collect.Result{}, fmt.Errorf("describe changed security group: %w", err)
 	}
-	if out == nil || out.NextToken != nil || len(out.SecurityGroups) != 1 {
+	if out == nil || !lastPage(out.NextToken) || len(out.SecurityGroups) != 1 {
 		return collect.Result{}, errors.New("incomplete targeted security group response")
 	}
 	group := out.SecurityGroups[0]

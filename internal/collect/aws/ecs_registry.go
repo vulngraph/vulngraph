@@ -46,8 +46,14 @@ func (sw *ecsSweep) collectLatestTaskDefinitions(ctx context.Context, client ecs
 			return
 		}
 		families = append(families, out.Families...)
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			log.FromContext(ctx).Warn().Err(err).Str("region", sw.region).
+				Msg("ecs: task definition family listing did not advance; standalone task definitions not graded this sweep")
+			sw.partial = true
+			return
 		}
 		token = out.NextToken
 	}
@@ -163,8 +169,14 @@ func (sw *ecsSweep) collectCapacityProviders(ctx context.Context, client ecsAPI)
 				LastSeen:     sw.now,
 			})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+			log.FromContext(ctx).Warn().Err(err).Str("region", sw.region).
+				Msg("ecs: capacity provider listing did not advance; not graded this sweep")
+			sw.partial = true
+			return
 		}
 		token = page.NextToken
 	}

@@ -107,8 +107,11 @@ func listGlueJobs(ctx context.Context, client glueAPI, region, accountID string,
 				LastSeen:     now,
 			})
 		}
-		if out.NextToken == nil || *out.NextToken == "" {
+		if lastPage(out.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(next, out.NextToken); err != nil {
+			return nil, fmt.Errorf("listGlueJobs: %w", err)
 		}
 		next = out.NextToken
 	}
@@ -140,8 +143,11 @@ func listGlueMLTransforms(ctx context.Context, client glueAPI, region, accountID
 				LastSeen:     now,
 			})
 		}
-		if out.NextToken == nil || *out.NextToken == "" {
+		if lastPage(out.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(next, out.NextToken); err != nil {
+			return nil, fmt.Errorf("listGlueMLTransforms: %w", err)
 		}
 		next = out.NextToken
 	}

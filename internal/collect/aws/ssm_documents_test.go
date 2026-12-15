@@ -3,6 +3,7 @@ package aws
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -178,5 +179,5 @@ type endlessCompliance struct{ calls int }
 
 func (e *endlessCompliance) ListResourceComplianceSummaries(context.Context, *ssm.ListResourceComplianceSummariesInput, ...func(*ssm.Options)) (*ssm.ListResourceComplianceSummariesOutput, error) {
 	e.calls++
-	return &ssm.ListResourceComplianceSummariesOutput{NextToken: awssdk.String("more")}, nil
+	return &ssm.ListResourceComplianceSummariesOutput{NextToken: awssdk.String(fmt.Sprintf("more%d", e.calls))}, nil
 }

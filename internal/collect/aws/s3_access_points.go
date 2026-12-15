@@ -50,8 +50,11 @@ func listS3AccessPoints(ctx context.Context, client s3AccessPointAPI, region, ac
 			return nil, fmt.Errorf("listS3AccessPoints: %w", err)
 		}
 		aps = append(aps, out.AccessPointList...)
-		if out.NextToken == nil || *out.NextToken == "" {
+		if lastPage(out.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(next, out.NextToken); err != nil {
+			return nil, fmt.Errorf("listS3AccessPoints: %w", err)
 		}
 		next = out.NextToken
 	}
@@ -163,8 +166,11 @@ func listMultiRegionAccessPoints(ctx context.Context, client s3MRAPAPI, partitio
 				LastSeen:     now,
 			})
 		}
-		if out.NextToken == nil || *out.NextToken == "" {
+		if lastPage(out.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(next, out.NextToken); err != nil {
+			return nil, fmt.Errorf("listMultiRegionAccessPoints: %w", err)
 		}
 		next = out.NextToken
 	}
@@ -200,8 +206,11 @@ func listS3DirectoryBuckets(ctx context.Context, client s3DirectoryBucketAPI, re
 			return nil, fmt.Errorf("listS3DirectoryBuckets: %w", err)
 		}
 		buckets = append(buckets, out.Buckets...)
-		if out.ContinuationToken == nil || *out.ContinuationToken == "" {
+		if lastPage(out.ContinuationToken) {
 			break
+		}
+		if err := checkTokenAdvanced(token, out.ContinuationToken); err != nil {
+			return nil, fmt.Errorf("listS3DirectoryBuckets: %w", err)
 		}
 		token = out.ContinuationToken
 	}

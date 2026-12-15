@@ -78,8 +78,11 @@ func listAgentRuntimes(ctx context.Context, client agentCoreAPI) ([]listedResour
 		for _, r := range page.AgentRuntimes {
 			out = append(out, listedResource{arn: awssdk.ToString(r.AgentRuntimeArn), name: awssdk.ToString(r.AgentRuntimeName), id: awssdk.ToString(r.AgentRuntimeId)})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("listAgentRuntimes: %w", err)
 		}
 		next = page.NextToken
 	}
@@ -116,8 +119,11 @@ func listGateways(ctx context.Context, client agentCoreAPI, region, accountID st
 				LastSeen:     now,
 			})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("listGateways: %w", err)
 		}
 		next = page.NextToken
 	}
@@ -138,8 +144,11 @@ func listCustomBrowsers(ctx context.Context, client agentCoreAPI) ([]listedResou
 		for _, b := range page.BrowserSummaries {
 			out = append(out, listedResource{arn: awssdk.ToString(b.BrowserArn), name: awssdk.ToString(b.Name), id: awssdk.ToString(b.BrowserId)})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("listCustomBrowsers: %w", err)
 		}
 		next = page.NextToken
 	}

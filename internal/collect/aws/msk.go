@@ -60,8 +60,11 @@ func collectMSKClusters(ctx context.Context, client kafkaAPI, region, accountID 
 				Metadata: mskClusterMeta(c), DiscoveredAt: now, LastSeen: now,
 			})
 		}
-		if page.NextToken == nil || *page.NextToken == "" {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("collectMSKClusters: %w", err)
 		}
 		next = page.NextToken
 	}
@@ -134,8 +137,11 @@ func collectMSKConnectors(ctx context.Context, client kafkaConnectAPI, region, a
 				Metadata: mskConnectorMeta(c), DiscoveredAt: now, LastSeen: now,
 			})
 		}
-		if page.NextToken == nil || *page.NextToken == "" {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("collectMSKConnectors: %w", err)
 		}
 		next = page.NextToken
 	}

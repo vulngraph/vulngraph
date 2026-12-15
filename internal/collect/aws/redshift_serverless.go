@@ -50,8 +50,11 @@ func collectRedshiftServerlessResources(ctx context.Context, client redshiftServ
 			return nil, false, fmt.Errorf("collectRedshiftServerlessResources: %w", err)
 		}
 		workgroups = append(workgroups, out.Workgroups...)
-		if out.NextToken == nil || *out.NextToken == "" {
+		if lastPage(out.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(next, out.NextToken); err != nil {
+			return nil, false, fmt.Errorf("collectRedshiftServerlessResources: %w", err)
 		}
 		next = out.NextToken
 	}

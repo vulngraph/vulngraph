@@ -150,8 +150,11 @@ func readClientVPNEndpoints(ctx context.Context, client ec2NetworkAPI, region, a
 				LastSeen:     now,
 			})
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, fmt.Errorf("readClientVPNEndpoints: %w", err)
 		}
 		token = out.NextToken
 	}

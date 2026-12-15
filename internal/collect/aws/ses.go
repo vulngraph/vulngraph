@@ -68,8 +68,11 @@ func readSESConfigurationSets(ctx context.Context, client sesAPI, region, accoun
 				LastSeen:     now,
 			})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("readSESConfigurationSets: %w", err)
 		}
 		next = page.NextToken
 	}

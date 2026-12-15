@@ -63,8 +63,11 @@ func listClassicELBs(ctx context.Context, client classicELBAPI, region, accountI
 			return nil, fmt.Errorf("listClassicELBs: %w", err)
 		}
 		lbs = append(lbs, out.LoadBalancerDescriptions...)
-		if out.NextMarker == nil {
+		if lastPage(out.NextMarker) {
 			break
+		}
+		if err := checkTokenAdvanced(marker, out.NextMarker); err != nil {
+			return nil, fmt.Errorf("listClassicELBs: %w", err)
 		}
 		marker = out.NextMarker
 	}

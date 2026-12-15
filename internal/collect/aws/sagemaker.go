@@ -101,8 +101,11 @@ func listNotebooks(ctx context.Context, client sageMakerAPI) ([]listedResource, 
 		for _, n := range page.NotebookInstances {
 			out = append(out, listedResource{arn: awssdk.ToString(n.NotebookInstanceArn), name: awssdk.ToString(n.NotebookInstanceName)})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("listNotebooks: %w", err)
 		}
 		next = page.NextToken
 	}
@@ -121,8 +124,11 @@ func listModels(ctx context.Context, client sageMakerAPI) ([]listedResource, err
 		for _, m := range page.Models {
 			out = append(out, listedResource{arn: awssdk.ToString(m.ModelArn), name: awssdk.ToString(m.ModelName)})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("listModels: %w", err)
 		}
 		next = page.NextToken
 	}
@@ -141,8 +147,11 @@ func listEndpointConfigs(ctx context.Context, client sageMakerAPI) ([]listedReso
 		for _, c := range page.EndpointConfigs {
 			out = append(out, listedResource{arn: awssdk.ToString(c.EndpointConfigArn), name: awssdk.ToString(c.EndpointConfigName)})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("listEndpointConfigs: %w", err)
 		}
 		next = page.NextToken
 	}

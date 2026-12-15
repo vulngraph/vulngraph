@@ -135,8 +135,11 @@ func collectS3Buckets(ctx context.Context, client s3API, acct accountBPA, accoun
 			return nil, nil, false, fmt.Errorf("collectS3Buckets: list: %w", err)
 		}
 		buckets = append(buckets, out.Buckets...)
-		if out.ContinuationToken == nil || *out.ContinuationToken == "" {
+		if lastPage(out.ContinuationToken) {
 			break
+		}
+		if err := checkTokenAdvanced(token, out.ContinuationToken); err != nil {
+			return nil, nil, false, fmt.Errorf("collectS3Buckets: %w", err)
 		}
 		token = out.ContinuationToken
 	}

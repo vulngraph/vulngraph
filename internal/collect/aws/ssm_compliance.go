@@ -82,8 +82,11 @@ func listComplianceSummaries(ctx context.Context, client ssmComplianceAPI, ctype
 				out[id] = string(item.Status)
 			}
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+			return nil, fmt.Errorf("listComplianceSummaries: %w", err)
 		}
 		token = page.NextToken
 	}

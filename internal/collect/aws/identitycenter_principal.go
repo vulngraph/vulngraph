@@ -66,7 +66,11 @@ func (r *principalResolver) groupMemberIDs(ctx context.Context, groupID string) 
 				out = append(out, u.Value)
 			}
 		}
-		if page.NextToken == nil || *page.NextToken == "" {
+		if lastPage(page.NextToken) {
+			return out
+		}
+		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
+			r.note(fmt.Errorf("ListGroupMemberships %s: %w", groupID, err))
 			return out
 		}
 		token = page.NextToken

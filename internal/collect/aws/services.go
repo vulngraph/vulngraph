@@ -153,6 +153,9 @@ func collectKMSKeys(ctx context.Context, client kmsAPI, region, accountID string
 		if !out.Truncated {
 			return assets, nil
 		}
+		if err := checkTruncatedAdvance(marker, out.NextMarker); err != nil {
+			return nil, fmt.Errorf("collectKMSKeys: %w", err)
+		}
 		marker = out.NextMarker
 	}
 }
@@ -264,8 +267,11 @@ func collectECRRepos(ctx context.Context, client ecrAPI, region, accountID strin
 				LastSeen:     now,
 			})
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(next, out.NextToken); err != nil {
+			return nil, fmt.Errorf("collectECRRepos: %w", err)
 		}
 		next = out.NextToken
 	}
@@ -353,8 +359,11 @@ func collectSQSQueues(ctx context.Context, client sqsAPI, region, accountID stri
 				LastSeen:     now,
 			})
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(next, out.NextToken); err != nil {
+			return nil, fmt.Errorf("collectSQSQueues: %w", err)
 		}
 		next = out.NextToken
 	}
@@ -430,8 +439,11 @@ func collectSNSTopics(ctx context.Context, client snsAPI, region, accountID stri
 				LastSeen:     now,
 			})
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return assets, nil
+		}
+		if err := checkTokenAdvanced(next, out.NextToken); err != nil {
+			return nil, fmt.Errorf("collectSNSTopics: %w", err)
 		}
 		next = out.NextToken
 	}

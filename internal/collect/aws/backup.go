@@ -173,8 +173,11 @@ func listBackupVaults(ctx context.Context, client backupAPI) ([]backupVault, err
 			}
 			out = append(out, backupVault{member: m, meta: meta})
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("listBackupVaults: %w", err)
 		}
 		next = page.NextToken
 	}
@@ -203,8 +206,11 @@ func unencryptedRecoveryPoints(ctx context.Context, client backupAPI, v backupty
 				n++
 			}
 		}
-		if page.NextToken == nil {
+		if lastPage(page.NextToken) {
 			return n, true
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return 0, false
 		}
 		next = page.NextToken
 	}

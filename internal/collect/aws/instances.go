@@ -136,8 +136,11 @@ func collectInstances(ctx context.Context, client ec2API, region, accountID stri
 				}
 			}
 		}
-		if out.NextToken == nil {
+		if lastPage(out.NextToken) {
 			return assets, edges, nil
+		}
+		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
+			return nil, nil, fmt.Errorf("collectInstances: %w", err)
 		}
 		token = out.NextToken
 	}

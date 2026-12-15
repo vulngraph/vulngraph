@@ -42,8 +42,11 @@ func collectKinesisStreams(ctx context.Context, client kinesisAPI, region, accou
 			return nil, fmt.Errorf("collectKinesisStreams: %w", err)
 		}
 		streams = append(streams, out.StreamSummaries...)
-		if out.NextToken == nil || !awssdk.ToBool(out.HasMoreStreams) {
+		if lastPage(out.NextToken) || !awssdk.ToBool(out.HasMoreStreams) {
 			break
+		}
+		if err := checkTokenAdvanced(next, out.NextToken); err != nil {
+			return nil, fmt.Errorf("collectKinesisStreams: %w", err)
 		}
 		next = out.NextToken
 	}

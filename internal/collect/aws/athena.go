@@ -46,8 +46,11 @@ func collectAthenaWorkgroups(ctx context.Context, client athenaAPI, region, acco
 			return nil, fmt.Errorf("collectAthenaWorkgroups: %w", err)
 		}
 		groups = append(groups, out.WorkGroups...)
-		if out.NextToken == nil || *out.NextToken == "" {
+		if lastPage(out.NextToken) {
 			break
+		}
+		if err := checkTokenAdvanced(next, out.NextToken); err != nil {
+			return nil, fmt.Errorf("collectAthenaWorkgroups: %w", err)
 		}
 		next = out.NextToken
 	}

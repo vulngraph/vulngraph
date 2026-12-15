@@ -146,6 +146,10 @@ func rolePolicies(ctx context.Context, c iamAPI, cache *managedPolicyCache, role
 		if !att.IsTruncated {
 			break
 		}
+		if err := checkTruncatedAdvance(marker, att.Marker); err != nil {
+			p.complete = false
+			break
+		}
 		marker = att.Marker
 	}
 	for marker := (*string)(nil); ; {
@@ -163,6 +167,10 @@ func rolePolicies(ctx context.Context, c iamAPI, cache *managedPolicyCache, role
 			p.addInline(name, awssdk.ToString(gp.PolicyDocument))
 		}
 		if !inl.IsTruncated {
+			break
+		}
+		if err := checkTruncatedAdvance(marker, inl.Marker); err != nil {
+			p.complete = false
 			break
 		}
 		marker = inl.Marker
@@ -187,6 +195,10 @@ func userPolicies(ctx context.Context, c iamAPI, cache *managedPolicyCache, user
 		if !att.IsTruncated {
 			break
 		}
+		if err := checkTruncatedAdvance(marker, att.Marker); err != nil {
+			p.complete = false
+			break
+		}
 		marker = att.Marker
 	}
 	for marker := (*string)(nil); ; {
@@ -204,6 +216,10 @@ func userPolicies(ctx context.Context, c iamAPI, cache *managedPolicyCache, user
 			p.addInline(name, awssdk.ToString(gp.PolicyDocument))
 		}
 		if !inl.IsTruncated {
+			break
+		}
+		if err := checkTruncatedAdvance(marker, inl.Marker); err != nil {
+			p.complete = false
 			break
 		}
 		marker = inl.Marker

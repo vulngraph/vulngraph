@@ -286,8 +286,11 @@ func listMetricFilters(ctx context.Context, client metricFilterAPI, group string
 			return nil, fmt.Errorf("listMetricFilters %s: %w", group, err)
 		}
 		out = append(out, page.MetricFilters...)
-		if page.NextToken == nil || *page.NextToken == "" {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("listMetricFilters: %w", err)
 		}
 		next = page.NextToken
 	}
@@ -372,8 +375,11 @@ func listMetricAlarms(ctx context.Context, cw metricAlarmAPI) ([]cwtypes.MetricA
 			return nil, fmt.Errorf("listMetricAlarms: %w", err)
 		}
 		out = append(out, page.MetricAlarms...)
-		if page.NextToken == nil || *page.NextToken == "" {
+		if lastPage(page.NextToken) {
 			return out, nil
+		}
+		if err := checkTokenAdvanced(next, page.NextToken); err != nil {
+			return nil, fmt.Errorf("listMetricAlarms: %w", err)
 		}
 		next = page.NextToken
 	}
@@ -403,8 +409,11 @@ func topicSubscribed(ctx context.Context, client topicSubscriptionAPI, topic str
 				return true, nil
 			}
 		}
-		if out.NextToken == nil || *out.NextToken == "" {
+		if lastPage(out.NextToken) {
 			return false, nil
+		}
+		if err := checkTokenAdvanced(next, out.NextToken); err != nil {
+			return false, fmt.Errorf("topicSubscribed: %w", err)
 		}
 		next = out.NextToken
 	}

@@ -20,7 +20,7 @@ type fakeKnowledge struct {
 	accountID string
 }
 
-func (f *fakeKnowledge) KnowledgeFor(_ context.Context, assetID, accountID string, _ []string) (*note.Knowledge, error) {
+func (f *fakeKnowledge) KnowledgeFor(_ context.Context, assetID, accountID string, _ []note.RepoCandidate) (*note.Knowledge, error) {
 	f.assetID, f.accountID = assetID, accountID
 	return f.block, f.err
 }
@@ -68,10 +68,10 @@ func (f fakeFixLocations) FixLocation(context.Context, asset.Asset, []string) (a
 
 type recordingKnowledge struct {
 	fakeKnowledge
-	repos []string
+	repos []note.RepoCandidate
 }
 
-func (r *recordingKnowledge) KnowledgeFor(ctx context.Context, assetID, accountID string, repos []string) (*note.Knowledge, error) {
+func (r *recordingKnowledge) KnowledgeFor(ctx context.Context, assetID, accountID string, repos []note.RepoCandidate) (*note.Knowledge, error) {
 	r.repos = repos
 	return r.fakeKnowledge.KnowledgeFor(ctx, assetID, accountID, repos)
 }
@@ -89,7 +89,7 @@ func TestInvestigate_KnowledgeCarriesTheDeclaringRepos(t *testing.T) {
 	t.Run("the repos the fix location names are asked about", func(t *testing.T) {
 		k := &recordingKnowledge{}
 		investigate(context.Background(), k, known)
-		require.Equal(t, []string{"acme/infra", "acme/modules"}, k.repos)
+		require.Equal(t, []note.RepoCandidate{{Name: "acme/infra", Strongest: true}, {Name: "acme/modules", Strongest: true}}, k.repos)
 	})
 	t.Run("a fix location that cannot be read is said so, even with no other claim", func(t *testing.T) {
 		for name, f := range map[string]fakeFixLocations{

@@ -40,7 +40,7 @@ function Subject({ n }: { n: Pick<Note, "subject_kind" | "subject_id"> }) {
 // server's reason is shown on that row. A proposal is a lead for the agent that
 // made it and invisible to every other agent until someone accepts it.
 export function AgentProposals() {
-  const q = useClaimProposals();
+  const q = useClaimProposals("agent");
   return (
     <Card className="max-w-3xl">
       <h2 className="mb-1 font-display text-sm text-text">Proposed by agents</h2>
@@ -52,6 +52,27 @@ export function AgentProposals() {
       {q.isLoading && <Loading />}
       {q.error && <ErrorNote message={`Could not load proposals: ${(q.error as Error).message}`} />}
       {q.data && q.data.length === 0 && <p className="text-xs text-text-3">No proposals are waiting.</p>}
+      {q.data?.map((n) => <ProposalRow key={n.id} proposal={n} />)}
+    </Card>
+  );
+}
+
+// Leads a repo's own context file declared about an account it says it deploys. The
+// repo is saying it about itself: nothing here is confirmed until you accept it, and
+// rejecting one only holds while the file stays as it is.
+export function FileLeads() {
+  const q = useClaimProposals("file");
+  return (
+    <Card className="max-w-3xl">
+      <h2 className="mb-1 font-display text-sm text-text">Leads from repo files</h2>
+      <p className="mb-3 text-xs text-text-3">
+        What a repo says about an account in its .vulngraph/context.yaml is a lead until you accept it or the account&rsquo;s
+        infrastructure agrees. Rejecting one keeps it out while the file is at the same revision; a changed file may
+        raise it again as a lead.
+      </p>
+      {q.isLoading && <Loading />}
+      {q.error && <ErrorNote message={`Could not load leads: ${(q.error as Error).message}`} />}
+      {q.data && q.data.length === 0 && <p className="text-xs text-text-3">No leads are waiting.</p>}
       {q.data?.map((n) => <ProposalRow key={n.id} proposal={n} />)}
     </Card>
   );

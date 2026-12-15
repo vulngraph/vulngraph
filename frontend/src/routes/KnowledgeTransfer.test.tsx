@@ -14,7 +14,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 async function openPage(role: "admin" | "viewer" = "admin") {
-  server.use(meHandler(role), listNothing);
+  server.use(meHandler(role), listNothing, http.get("/api/notes/context-repos", () => HttpResponse.json([])));
   renderApp("/settings?sub=knowledge");
   await screen.findByText(/Facts agents cannot observe/);
 }
@@ -63,4 +63,34 @@ test("a viewer sees neither button", async () => {
   await openPage("viewer");
   expect(screen.queryByRole("button", { name: "Export YAML" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Import YAML" })).not.toBeInTheDocument();
+});
+
+test("leads from repo files are listed apart, and a repo's context file can be ignored", async () => {
+  const asked: string[] = [];
+  let put: { repo: string; ignored: boolean } | null = null;
+  server.use(
+    meHandler("admin"),
+    http.get("/api/notes", ({ request }) => {
+      const u = new URL(request.url);
+      if (u.searchParams.get("claims") === "proposed") asked.push(u.searchParams.get("origin") ?? "");
+      return HttpResponse.json([]);
+    }),
+    http.get("/api/notes/context-repos", () => HttpResponse.json([{ repo: "acme/infra", ignored: false }])),
+    http.put("/api/notes/context-repos", async ({ request }) => {
+      put = (await request.json()) as { repo: string; ignored: boolean };
+      return HttpResponse.json(put);
+    }),
+  );
+  renderApp("/settings?sub=knowledge");
+  expect(await screen.findByText("Leads from repo files")).toBeInTheDocument();
+  expect([...new Set(asked)].sort()).toEqual(["agent", "file"]);
+  fireEvent.click(await screen.findByLabelText("Ignore the context file of acme/infra"));
+  await waitFor(() => expect(put).toEqual({ repo: "acme/infra", ignored: true }));
+
+  fireEvent.change(screen.getByLabelText("Repo to ignore"), { target: { value: "not valid" } });
+  expect(screen.getByText("a repo is owner/name")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Ignore repo" })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Repo to ignore"), { target: { value: "acme/other" } });
+  fireEvent.click(screen.getByRole("button", { name: "Ignore repo" }));
+  await waitFor(() => expect(put).toEqual({ repo: "acme/other", ignored: true }));
 });

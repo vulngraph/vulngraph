@@ -40,7 +40,7 @@ func (NoteContextSyncArgs) InsertOpts() river.InsertOpts {
 type ContextClaims interface {
 	ApplyRepoContext(ctx context.Context, rc note.RepoContext) (note.SyncResult, error)
 	RetireRepoContext(ctx context.Context, repo string) (note.SyncResult, error)
-	SyncedRepos(ctx context.Context) ([]string, error)
+	SyncedRepos(ctx context.Context) ([]note.SyncedRepo, error)
 }
 
 // ContextRepos reads the repo assets the collector stamped. *asset.Service implements it.
@@ -89,7 +89,7 @@ func (w *NoteContextSyncWorker) Work(ctx context.Context, _ *river.Job[NoteConte
 	}
 	hasClaims := map[string]bool{}
 	for _, r := range synced {
-		hasClaims[strings.ToLower(r)] = true
+		hasClaims[r.Ref] = true
 	}
 
 	var counts contextSyncCounts
@@ -105,13 +105,19 @@ func (w *NoteContextSyncWorker) Work(ctx context.Context, _ *river.Job[NoteConte
 	}
 	// A repo with claims that the listing did not hold is looked up on its own: gone
 	// retires its claims, and a failed lookup changes nothing.
-	for _, name := range synced {
-		name = strings.ToLower(name)
+	for _, sr := range synced {
+		name := sr.Ref
 		if seen[name] {
 			continue
 		}
+		if sr.Name == "" {
+			// A repo id is looked up as GitHub spells it, which a lower-cased key is not.
+			// With no spelling kept, absence proves nothing.
+			failures = errors.Join(failures, w.apply(ctx, name, note.RepoContext{Repo: name, State: note.ContextUnread}, &counts))
+			continue
+		}
 		readCtx, cancel := context.WithTimeout(ctx, contextReadTimeout)
-		a, err := w.repos.GetInventory(readCtx, name)
+		a, err := w.repos.GetInventory(readCtx, sr.Name)
 		cancel()
 		switch {
 		case errors.Is(err, asset.ErrNotFound):
@@ -165,12 +171,14 @@ func (w *NoteContextSyncWorker) apply(ctx context.Context, name string, rc note.
 // answer from a row seen recently is unread.
 func (w *NoteContextSyncWorker) contextOf(name string, a asset.Asset) note.RepoContext {
 	unread := note.RepoContext{Repo: name, State: note.ContextUnread}
+	named := note.RepoContext{Repo: name, Name: a.ID, RepoID: a.Metadata[asset.MetaContextRepoID]}
 	if w.now().Sub(a.LastSeen) > graphschema.EdgeFreshnessWindow {
 		return unread
 	}
 	switch a.Metadata[asset.MetaContextFile] {
 	case asset.ContextFileAbsent:
-		return note.RepoContext{Repo: name, State: note.ContextAbsent}
+		named.State = note.ContextAbsent
+		return named
 	case asset.ContextFilePresent:
 	default:
 		return unread
@@ -181,5 +189,6 @@ func (w *NoteContextSyncWorker) contextOf(name string, a asset.Asset) note.RepoC
 			return unread
 		}
 	}
-	return note.RepoContext{Repo: name, State: note.ContextPresent, SHA: a.Metadata[asset.MetaContextSHA], Claims: claims}
+	named.State, named.SHA, named.Claims = note.ContextPresent, a.Metadata[asset.MetaContextSHA], claims
+	return named
 }

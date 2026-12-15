@@ -22,7 +22,7 @@ func (s *scenario) sync(file string, audience ...string) {
 			parsed.Claims[i].Audience = audience
 		}
 	}
-	_, err := s.svc.ApplyRepoContext(context.Background(), note.RepoContext{Repo: "acme/infra", State: note.ContextPresent, SHA: "blob1", Claims: parsed.Claims})
+	_, err := s.svc.ApplyRepoContext(context.Background(), note.RepoContext{Repo: "acme/infra", Name: "acme/infra", RepoID: "node-1", State: note.ContextPresent, SHA: "blob1", Claims: parsed.Claims})
 	require.NoError(s.t, err)
 }
 

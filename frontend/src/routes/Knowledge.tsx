@@ -5,7 +5,8 @@ import { useAddClaim, useClaims, useDeleteNote, useIsAdmin } from "../lib/querie
 import { Card, Empty, ErrorNote, Loading } from "../components/ui";
 import { ConfirmButton, FormActions, FormField, SuccessNote } from "../components/form";
 import { ClaimSuggestions } from "./KnowledgeSuggestions";
-import { AgentProposals, KnowledgeGaps } from "./KnowledgeProposals";
+import { AgentProposals, FileLeads, KnowledgeGaps } from "./KnowledgeProposals";
+import { ContextRepos } from "./KnowledgeRepos";
 import { KnowledgeTransfer } from "./KnowledgeTransfer";
 import { ExpiryPicker } from "../components/SuppressionExpiry";
 import { expiryAfterDays, expiryBounds, expiryToISO } from "../lib/expiry";
@@ -69,6 +70,8 @@ export function KnowledgeSection() {
       )}
       {isAdmin && <KnowledgeTransfer />}
       {isAdmin && <AgentProposals />}
+      {isAdmin && <FileLeads />}
+      {isAdmin && <ContextRepos />}
       {isAdmin && <KnowledgeGaps onDeclare={declareFor} />}
       {isAdmin && <ClaimSuggestions />}
       {isAdmin && <DeclareClaim key={prefill.seq} prefill={prefill.form} />}

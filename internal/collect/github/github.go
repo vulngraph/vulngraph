@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/collect"
+	"github.com/vulngraph/vulngraph/internal/knowledge/contextfile"
 	"github.com/vulngraph/vulngraph/pkg/log"
 	"github.com/vulngraph/vulngraph/pkg/safenet"
 )
@@ -90,6 +92,9 @@ type Collector struct {
 	// derivations stores each repository's derived rows by tree SHA. nil by
 	// default (every repository is read in full); see SetDerivationStore.
 	derivations DerivationStore
+	// parseContext turns a repo's context file into claims. nil by default: no
+	// context file is read; see SetContextFileParser.
+	parseContext func(repo, text string) contextfile.Result
 }
 
 // priorRepoMetadata returns stored repo asset metadata keyed by repo ID
@@ -101,6 +106,13 @@ type priorRepoMetadata func(ctx context.Context, repoIDs []string) (map[string]m
 // asset.Service.ByIDs).
 func (c *Collector) SetPriorRepoMetadata(fn priorRepoMetadata) {
 	c.priorRepoMeta = fn
+}
+
+// SetContextFileParser wires what reads a .vulngraph/context.yaml into claims
+// (cmd/graph/worker.go passes note.ParseContextFile, which knows what a valid
+// claim is). Without it no context file is read and no repo asset states one.
+func (c *Collector) SetContextFileParser(fn func(repo, text string) contextfile.Result) {
+	c.parseContext = fn
 }
 
 // SetTFStateAWS wires the live S3 GetObject capability, the per-bucket
@@ -519,6 +531,13 @@ func (e *apiError) Error() string {
 // secondary rate limits (429, or 403 with Retry-After) and transient 5xx
 // responses, each a bounded number of times.
 func (c *Collector) doJSON(req *http.Request, wantStatus int, out any) error {
+	return c.doJSONLimit(req, wantStatus, out, 0)
+}
+
+// doJSONLimit is doJSON that refuses a body larger than maxBody bytes (0 is no
+// bound). The bound is for queries whose answer has a known ceiling; the REST
+// reads that doJSON serves (an SBOM runs to tens of megabytes) have none.
+func (c *Collector) doJSONLimit(req *http.Request, wantStatus int, out any, maxBody int64) error {
 	// Derive the rate-limit bucket from the installation token so concurrent
 	// syncs for different connectors track independently.
 	token := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
@@ -570,8 +589,16 @@ func (c *Collector) doJSON(req *http.Request, wantStatus int, out any) error {
 				rateLimited: resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0",
 			})
 		}
-		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		var body io.Reader = resp.Body
+		if maxBody > 0 {
+			body = io.LimitReader(resp.Body, maxBody+1)
+		}
+		cr := &countingReader{r: body}
+		if err := json.NewDecoder(cr).Decode(out); err != nil {
 			return fmt.Errorf("doJSON: decode: %w", err)
+		}
+		if maxBody > 0 && cr.n > maxBody {
+			return fmt.Errorf("doJSON: response larger than %d bytes", maxBody)
 		}
 		return nil
 	}
@@ -590,4 +617,16 @@ func retryClone(req *http.Request) *http.Request {
 		}
 	}
 	return clone
+}
+
+// countingReader counts the bytes read through it.
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
 }

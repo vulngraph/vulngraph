@@ -1,9 +1,11 @@
 package note
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/estatescope"
 	"github.com/vulngraph/vulngraph/pkg/errs"
@@ -85,4 +87,57 @@ func (h *Handler) Import(w http.ResponseWriter, r *http.Request) {
 		out.Skipped[i] = importSkipResponse(s)
 	}
 	writeJSON(r.Context(), w, http.StatusOK, out)
+}
+
+type contextRepoResponse struct {
+	Repo    string `json:"repo"`
+	Ignored bool   `json:"ignored"`
+}
+
+type contextRepoRequest struct {
+	Repo    string `json:"repo"`
+	Ignored bool   `json:"ignored"`
+}
+
+// ContextRepos lists the repos whose context file the sync reads, with the ones an
+// admin told it to ignore. Admin and session only, and not for a credential limited
+// to some accounts: a repo's name is not an account's to see.
+func (h *Handler) ContextRepos(w http.ResponseWriter, r *http.Request) {
+	if refuseScoped(w, r) {
+		return
+	}
+	repos, err := h.svc.ContextRepos(r.Context())
+	if err != nil {
+		log.FromContext(r.Context()).Error().Err(err).Msg("list context repos failed")
+		errs.WriteHTTPError(w, errs.Internal("failed to list repos"))
+		return
+	}
+	out := make([]contextRepoResponse, len(repos))
+	for i, c := range repos {
+		out[i] = contextRepoResponse(c)
+	}
+	writeJSON(r.Context(), w, http.StatusOK, out)
+}
+
+// SetContextRepo makes the sync stop reading a repo's context file, retiring the
+// claims it declared, or read it again. Admin and session only.
+func (h *Handler) SetContextRepo(w http.ResponseWriter, r *http.Request) {
+	if refuseScoped(w, r) {
+		return
+	}
+	var req contextRepoRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
+		errs.WriteHTTPError(w, errs.InvalidInput("request body must be JSON with repo (owner/name) and ignored"))
+		return
+	}
+	err := h.svc.SetRepoIgnored(r.Context(), req.Repo, actor(r), req.Ignored)
+	if writeInputError(w, err) {
+		return
+	}
+	if err != nil {
+		log.FromContext(r.Context()).Error().Err(err).Msg("set context repo failed")
+		errs.WriteHTTPError(w, errs.Internal("failed to update the repo"))
+		return
+	}
+	writeJSON(r.Context(), w, http.StatusOK, contextRepoResponse{Repo: strings.ToLower(strings.TrimSpace(req.Repo)), Ignored: req.Ignored})
 }

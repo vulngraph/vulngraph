@@ -27,15 +27,38 @@ const (
 // RepoContext is what one sweep found of one repo's context file. Claims are what
 // ParseContextFile derived from the file at blob SHA; they are checked again here.
 type RepoContext struct {
-	Repo   string
+	Repo string
+	// Name is the repo as GitHub spells it, kept so the repo can be looked up again.
+	Name string
+	// RepoID is the repo's GitHub node id. A name that now has another id is another
+	// repo, and inherits nothing from the one before.
+	RepoID string
 	State  string
 	SHA    string
 	Claims []ContextClaim
 }
 
+// SyncedRepo is a repo that has claims read from its file.
+type SyncedRepo struct {
+	Ref  string // lower case, the key
+	Name string // as GitHub spells it
+	ID   string // GitHub node id
+}
+
+// Tombstone is a claim a person deleted that the repo's file still declares: the
+// value (SyncKey), and the blob the file was at when they said no.
+type Tombstone struct {
+	OriginRef   string
+	OriginRefID string
+	SyncKey     string
+	Anchor      string
+}
+
 // SyncResult counts what a sync did to one repo's claims.
 type SyncResult struct {
 	Added, Kept, Retired, Rejected int
+	// Suppressed counts values a person deleted that the file still declares at the same blob.
+	Suppressed int
 }
 
 // ApplyRepoContext brings a repo's claims in line with what its file says.
@@ -52,12 +75,23 @@ func (s *Service) ApplyRepoContext(ctx context.Context, rc RepoContext) (SyncRes
 	if !validRepoName(repo) {
 		return SyncResult{}, fmt.Errorf("ApplyRepoContext: %w", claimErr("repo must be owner/name"))
 	}
-	switch rc.State {
-	case ContextPresent:
-		return s.reconcileRepo(ctx, repo, rc)
-	case ContextAbsent:
+	ignored, err := s.repo.ListIgnored(ctx)
+	if err != nil {
+		return SyncResult{}, fmt.Errorf("ApplyRepoContext: ignored repos: %w", err)
+	}
+	if slices.Contains(ignored, repo) {
 		return s.RetireRepoContext(ctx, repo)
 	}
+	switch {
+	case rc.State == ContextPresent && rc.RepoID != "":
+		return s.reconcileRepo(ctx, repo, rc)
+	case rc.State == ContextAbsent:
+		if err := s.repo.DeleteTombstones(ctx, repo, nil); err != nil {
+			return SyncResult{}, fmt.Errorf("ApplyRepoContext: %w", err)
+		}
+		return s.RetireRepoContext(ctx, repo)
+	}
+	// Anything else, a file read for a repo that cannot be identified included, is unread.
 	return SyncResult{}, s.markUnread(ctx, repo)
 }
 
@@ -75,8 +109,67 @@ func (s *Service) RetireRepoContext(ctx context.Context, repo string) (SyncResul
 	return SyncResult{Retired: len(rows)}, nil
 }
 
+// SetRepoIgnored makes the sync stop reading a repo's context file, retiring the
+// claims it declared, or read it again. An admin's choice, kept until they undo it.
+func (s *Service) SetRepoIgnored(ctx context.Context, repo, by string, ignored bool) error {
+	repo = strings.ToLower(strings.TrimSpace(repo))
+	if !validRepoName(repo) {
+		return fmt.Errorf("SetRepoIgnored: %w", claimErr("repo must be owner/name"))
+	}
+	if err := s.repo.SetIgnored(ctx, repo, by, ignored); err != nil {
+		return fmt.Errorf("SetRepoIgnored: %w", err)
+	}
+	if ignored {
+		if _, err := s.RetireRepoContext(ctx, repo); err != nil {
+			return fmt.Errorf("SetRepoIgnored: %w", err)
+		}
+	}
+	return nil
+}
+
+// IgnoredRepos returns the repos whose context file the sync does not read.
+func (s *Service) IgnoredRepos(ctx context.Context) ([]string, error) {
+	repos, err := s.repo.ListIgnored(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("IgnoredRepos: %w", err)
+	}
+	return repos, nil
+}
+
+// ContextRepo is a repo whose context file the sync reads or was told not to.
+type ContextRepo struct {
+	Repo    string
+	Ignored bool
+}
+
+// ContextRepos lists the repos that have claims read from their files and the
+// repos an admin told the sync to ignore, by name.
+func (s *Service) ContextRepos(ctx context.Context) ([]ContextRepo, error) {
+	synced, err := s.repo.ListSyncedRepos(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("ContextRepos: %w", err)
+	}
+	ignored, err := s.repo.ListIgnored(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("ContextRepos: %w", err)
+	}
+	byRepo := map[string]bool{}
+	for _, r := range synced {
+		byRepo[r.Ref] = false
+	}
+	for _, r := range ignored {
+		byRepo[r] = true
+	}
+	out := make([]ContextRepo, 0, len(byRepo))
+	for repo, ign := range byRepo {
+		out = append(out, ContextRepo{Repo: repo, Ignored: ign})
+	}
+	slices.SortFunc(out, func(a, b ContextRepo) int { return strings.Compare(a.Repo, b.Repo) })
+	return out, nil
+}
+
 // SyncedRepos returns the repos that have claims read from their files.
-func (s *Service) SyncedRepos(ctx context.Context) ([]string, error) {
+func (s *Service) SyncedRepos(ctx context.Context) ([]SyncedRepo, error) {
 	repos, err := s.repo.ListSyncedRepos(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("SyncedRepos: %w", err)
@@ -137,7 +230,7 @@ func syncKey(n Note) string {
 // file may declare. A repo's file declares reviewers, runbook, tracker, escalation and
 // rules for that repo, as answers; and that this repo deploys an account, as a lead
 // until a person accepts it or the graph agrees. Anything else is refused.
-func syncedClaim(repo string, c ContextClaim, sha string, now time.Time) (Note, error) {
+func syncedClaim(repo string, rc RepoContext, c ContextClaim, now time.Time) (Note, error) {
 	in, err := normalize(NewNote{Relation: c.Relation, SubjectKind: c.SubjectKind, SubjectID: c.SubjectID, Value: c.Value, Audience: c.Audience})
 	if err != nil {
 		return Note{}, err
@@ -145,7 +238,7 @@ func syncedClaim(repo string, c ContextClaim, sha string, now time.Time) (Note, 
 	n := Note{
 		SubjectKind: in.SubjectKind, SubjectID: in.SubjectID, Relation: in.Relation, Value: in.Value, Audience: in.Audience,
 		Author: OriginSyncGitHub + ":" + repo, AuthorKind: AuthorSync, Status: StatusConfirmed,
-		ExpiresAt: now.Add(SyncClaimTTL), Origin: OriginSyncGitHub, OriginRef: repo, Anchor: sha,
+		ExpiresAt: now.Add(SyncClaimTTL), Origin: OriginSyncGitHub, OriginRef: repo, OriginRefID: rc.RepoID, OriginName: rc.Name, Anchor: rc.SHA,
 	}
 	n.VerifyBy = n.ExpiresAt
 	switch {
@@ -169,7 +262,7 @@ func (s *Service) reconcileRepo(ctx context.Context, repo string, rc RepoContext
 	want := map[string]Note{}
 	var order []string
 	for _, c := range rc.Claims {
-		n, err := syncedClaim(repo, c, rc.SHA, now)
+		n, err := syncedClaim(repo, rc, c, now)
 		if err != nil || len(want) >= MaxContextClaims {
 			res.Rejected++
 			continue
@@ -183,15 +276,22 @@ func (s *Service) reconcileRepo(ctx context.Context, repo string, rc RepoContext
 	if err != nil {
 		return res, fmt.Errorf("ApplyRepoContext: %w", err)
 	}
+	tombstones, err := s.liveTombstones(ctx, repo, rc.RepoID, want)
+	if err != nil {
+		return res, fmt.Errorf("ApplyRepoContext: %w", err)
+	}
 	var stale []Note
+	reproposed := false // some claim here was read from another repo that had this name
 	kept := map[string]Note{}
 	for _, h := range have {
 		k := syncKey(h)
-		if _, ok := want[k]; ok && !hasKey(kept, k) {
+		// A claim read from another repo that had this name keeps nothing: not its row, not its acceptance.
+		if _, ok := want[k]; ok && !hasKey(kept, k) && h.OriginRefID == rc.RepoID {
 			kept[k] = h
 			continue
 		}
 		stale = append(stale, h)
+		reproposed = reproposed || h.OriginRefID != rc.RepoID
 	}
 	if err := s.retire(ctx, stale); err != nil {
 		return res, fmt.Errorf("ApplyRepoContext: %w", err)
@@ -212,6 +312,17 @@ func (s *Service) reconcileRepo(ctx context.Context, repo string, rc RepoContext
 			}
 			continue
 		}
+		if reproposed {
+			n.Status = StatusProposed // another repo's acceptance is no one's here: a person decides again
+		}
+		if t, ok := tombstones[k]; ok {
+			if t.Anchor == rc.SHA {
+				res.Suppressed++
+				continue
+			}
+			// A person said no to this value at another blob: it may come back, as a lead.
+			n.Status = StatusProposed
+		}
 		saved, err := s.repo.InsertSynced(ctx, n)
 		if err != nil {
 			return res, fmt.Errorf("ApplyRepoContext: %w", err)
@@ -229,7 +340,32 @@ func (s *Service) reconcileRepo(ctx context.Context, repo string, rc RepoContext
 	return res, nil
 }
 
-func hasKey(m map[string]Note, k string) bool {
+// liveTombstones returns the tombstones that still apply to a repo's file: those for
+// this repo (not another that had its name) and for a value the file still declares.
+// The rest are removed, so a value that leaves the file and comes back is new again.
+func (s *Service) liveTombstones(ctx context.Context, repo, repoID string, want map[string]Note) (map[string]Tombstone, error) {
+	all, err := s.repo.ListTombstones(ctx, repo)
+	if err != nil {
+		return nil, fmt.Errorf("tombstones: %w", err)
+	}
+	live := map[string]Tombstone{}
+	var drop []string
+	for _, t := range all {
+		if _, declared := want[t.SyncKey]; declared && t.OriginRefID == repoID {
+			live[t.SyncKey] = t
+		} else {
+			drop = append(drop, t.SyncKey)
+		}
+	}
+	if len(drop) > 0 {
+		if err := s.repo.DeleteTombstones(ctx, repo, drop); err != nil {
+			return nil, fmt.Errorf("tombstones: %w", err)
+		}
+	}
+	return live, nil
+}
+
+func hasKey[V any](m map[string]V, k string) bool {
 	_, ok := m[k]
 	return ok
 }

@@ -95,13 +95,13 @@ type KnowledgeCheck struct {
 
 // KnowledgeReader reads the knowledge block for an asset. *Service implements it.
 type KnowledgeReader interface {
-	KnowledgeFor(ctx context.Context, assetID, accountID string, repos []string) (*Knowledge, error)
+	KnowledgeFor(ctx context.Context, assetID, accountID string, repos []RepoCandidate) (*Knowledge, error)
 }
 
 // BlockFor is what a context bundle holds under "knowledge": nil to leave the
 // key out (nothing the caller may see), the block, or a known=false block when
 // there is no reader or the read failed. A failed read is never an empty block.
-func BlockFor(ctx context.Context, r KnowledgeReader, assetID, accountID string, repos []string) *Knowledge {
+func BlockFor(ctx context.Context, r KnowledgeReader, assetID, accountID string, repos []RepoCandidate) *Knowledge {
 	if r == nil {
 		return UnknownKnowledge("no declared-knowledge source is configured")
 	}
@@ -131,13 +131,19 @@ func UnknownKnowledge(reason string) *Knowledge { return &Knowledge{Known: false
 // asset's fix_location names as candidates: what each declares about itself is
 // part of the block. It returns nil, nil when there is nothing to say, so the
 // caller leaves the key out. An error means the claims could not be read.
-func (s *Service) KnowledgeFor(ctx context.Context, assetID, accountID string, repos []string) (*Knowledge, error) {
+func (s *Service) KnowledgeFor(ctx context.Context, assetID, accountID string, repos []RepoCandidate) (*Knowledge, error) {
 	subjects := []Subject{{SubjectAsset, assetID}, {SubjectEstate, EstateSubjectID}}
 	if accountID != "" {
 		subjects = append(subjects, Subject{SubjectAccount, accountID})
 	}
+	strongest := map[string]bool{}
 	for _, r := range repos {
-		if key := repoKey(r); validRepoName(key) && !slices.Contains(subjects, Subject{SubjectRepo, key}) {
+		key := repoKey(r.Name)
+		if !validRepoName(key) {
+			continue
+		}
+		strongest[key] = strongest[key] || r.Strongest
+		if !slices.Contains(subjects, Subject{SubjectRepo, key}) {
 			subjects = append(subjects, Subject{SubjectRepo, key})
 		}
 	}
@@ -153,7 +159,34 @@ func (s *Service) KnowledgeFor(ctx context.Context, assetID, accountID string, r
 	if err != nil {
 		return nil, fmt.Errorf("KnowledgeFor: %w", err)
 	}
-	return buildKnowledge(evaluated), nil
+	return buildKnowledge(demoteWeakRepos(evaluated, strongest)), nil
+}
+
+// RepoCandidate is a repo the asset's fix_location names. Strongest is true for the
+// candidates in its top confidence tier.
+type RepoCandidate struct {
+	Name      string
+	Strongest bool
+}
+
+// demoteWeakRepos serves what a repo's file says about itself as an answer only when
+// the repo is a strongest candidate for the asset, or an accepted or observed
+// deploys_from claim on the asset's account names it. A weaker candidate (a shared module,
+// say) says nothing the asset can rely on: its claims are leads. strongest is keyed by repoKey.
+func demoteWeakRepos(claims []Evaluated, strongest map[string]bool) []Evaluated {
+	backed := map[string]bool{}
+	for _, c := range claims {
+		if repo, _, ok := c.DeclaredRepo(); ok && c.SubjectKind == SubjectAccount && c.Relation == RelationDeploysFrom && c.Use == UseAnswer {
+			backed[repoKey(repo)] = true
+		}
+	}
+	for i, c := range claims {
+		if c.SubjectKind == SubjectRepo && c.Origin != "" && (c.Use == UseAnswer || c.Use == UseVerifyFirst) &&
+			!strongest[c.SubjectID] && !backed[c.SubjectID] {
+			claims[i].Use = UseLead
+		}
+	}
+	return claims
 }
 
 // visibleIn keeps the claims the caller may read, for subjects in one asset's

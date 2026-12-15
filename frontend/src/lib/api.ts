@@ -204,6 +204,7 @@ export type LLMUsageSummary = Schemas["LLMUsageSummary"];
 export type BlastRadius = Schemas["BlastRadius"];
 export type Suppression = Schemas["Suppression"];
 export type Note = Schemas["Note"];
+export type NoteContextRepo = Schemas["NoteContextRepo"];
 export type NoteImportResult = Schemas["NoteImportResult"];
 export type AgentProposal = Schemas["AgentProposal"];
 export type AgentWorkItem = Schemas["AgentWorkItem"];

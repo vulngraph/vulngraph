@@ -8,6 +8,9 @@ const (
 	// the repo and found none, and "unread" when it could not tell. No key at all means
 	// the repo was not asked about (an archived repo).
 	MetaContextFile = "context_file"
+	// MetaContextRepoID is the repo's GitHub node id. It survives a rename and not a
+	// delete and re-create, so a repo that is not the one a name used to be is told apart.
+	MetaContextRepoID = "context_repo_id"
 	// MetaContextSHA is the blob SHA of the file that was read.
 	MetaContextSHA = "context_sha"
 	// MetaContextClaims is the JSON list of the claims the file derived.

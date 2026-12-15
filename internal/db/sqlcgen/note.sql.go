@@ -39,7 +39,7 @@ SET status = 'confirmed', confirmed_by = $1::text, confirmed_at = $2::timestampt
     audience = COALESCE($3::text[], audience),
     content_hash = COALESCE($4::text, content_hash)
 WHERE id = $5::uuid AND status = 'proposed' AND content_hash = $6::text AND expires_at > $2::timestamptz
-RETURNING id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, anchor, source_unread_at
+RETURNING id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, origin_ref_id, origin_name, anchor, source_unread_at
 `
 
 type ConfirmNoteParams struct {
@@ -88,6 +88,8 @@ func (q *Queries) ConfirmNote(ctx context.Context, arg ConfirmNoteParams) (Note,
 		&i.VerifiedByOutcomeAt,
 		&i.Origin,
 		&i.OriginRef,
+		&i.OriginRefID,
+		&i.OriginName,
 		&i.Anchor,
 		&i.SourceUnreadAt,
 	)
@@ -177,6 +179,15 @@ func (q *Queries) DeleteExpiredNotes(ctx context.Context, now time.Time) (int64,
 	return result.RowsAffected(), nil
 }
 
+const deleteIgnoredRepo = `-- name: DeleteIgnoredRepo :exec
+DELETE FROM note_sync_ignored WHERE origin_ref = $1::text
+`
+
+func (q *Queries) DeleteIgnoredRepo(ctx context.Context, originRef string) error {
+	_, err := q.db.Exec(ctx, deleteIgnoredRepo, originRef)
+	return err
+}
+
 const deleteKnowledgeGapsBefore = `-- name: DeleteKnowledgeGapsBefore :execrows
 DELETE FROM knowledge_gaps WHERE day < $1::date
 `
@@ -201,6 +212,22 @@ func (q *Queries) DeleteNote(ctx context.Context, id string) (int64, error) {
 	return result.RowsAffected(), nil
 }
 
+const deleteSyncTombstones = `-- name: DeleteSyncTombstones :exec
+DELETE FROM note_sync_tombstones WHERE origin_ref = $1::text AND ($2::boolean OR sync_key = ANY($3::text[]))
+`
+
+type DeleteSyncTombstonesParams struct {
+	OriginRef string
+	Every     bool
+	Keys      []string
+}
+
+// An empty @keys with @all false deletes nothing.
+func (q *Queries) DeleteSyncTombstones(ctx context.Context, arg DeleteSyncTombstonesParams) error {
+	_, err := q.db.Exec(ctx, deleteSyncTombstones, arg.OriginRef, arg.Every, arg.Keys)
+	return err
+}
+
 const deleteSyncedClaims = `-- name: DeleteSyncedClaims :execrows
 DELETE FROM notes WHERE origin <> '' AND id = ANY($1::uuid[])
 `
@@ -214,7 +241,7 @@ func (q *Queries) DeleteSyncedClaims(ctx context.Context, ids []string) (int64, 
 }
 
 const getNote = `-- name: GetNote :one
-SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, anchor, source_unread_at FROM notes WHERE id = $1
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, origin_ref_id, origin_name, anchor, source_unread_at FROM notes WHERE id = $1
 `
 
 func (q *Queries) GetNote(ctx context.Context, id string) (Note, error) {
@@ -245,6 +272,8 @@ func (q *Queries) GetNote(ctx context.Context, id string) (Note, error) {
 		&i.VerifiedByOutcomeAt,
 		&i.Origin,
 		&i.OriginRef,
+		&i.OriginRefID,
+		&i.OriginName,
 		&i.Anchor,
 		&i.SourceUnreadAt,
 	)
@@ -267,7 +296,7 @@ WHERE (
           ELSE relation <> 'note' AND status = 'proposed' AND proposer_credential = $14::text
         END
 ) < $19::bigint
-RETURNING id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, anchor, source_unread_at
+RETURNING id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, origin_ref_id, origin_name, anchor, source_unread_at
 `
 
 type InsertNoteIfRoomParams struct {
@@ -343,6 +372,8 @@ func (q *Queries) InsertNoteIfRoom(ctx context.Context, arg InsertNoteIfRoomPara
 		&i.VerifiedByOutcomeAt,
 		&i.Origin,
 		&i.OriginRef,
+		&i.OriginRefID,
+		&i.OriginName,
 		&i.Anchor,
 		&i.SourceUnreadAt,
 	)
@@ -351,11 +382,11 @@ func (q *Queries) InsertNoteIfRoom(ctx context.Context, arg InsertNoteIfRoomPara
 
 const insertSyncedClaim = `-- name: InsertSyncedClaim :one
 INSERT INTO notes (subject_kind, subject_id, author, author_kind, status, expires_at, relation, value, audience,
-                   verify_by, content_hash, origin, origin_ref, anchor)
+                   verify_by, content_hash, origin, origin_ref, origin_ref_id, origin_name, anchor)
 VALUES ($1::text, $2::text, $3::text, 'sync', $4::text, $5::timestamptz,
         $6::text, $7::jsonb, $8::text[], $5::timestamptz, $9::text,
-        $10::text, $11::text, $12::text)
-RETURNING id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, anchor, source_unread_at
+        $10::text, $11::text, $12::text, $13::text, $14::text)
+RETURNING id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, origin_ref_id, origin_name, anchor, source_unread_at
 `
 
 type InsertSyncedClaimParams struct {
@@ -370,6 +401,8 @@ type InsertSyncedClaimParams struct {
 	ContentHash string
 	Origin      string
 	OriginRef   string
+	OriginRefID string
+	OriginName  string
 	Anchor      string
 }
 
@@ -386,6 +419,8 @@ func (q *Queries) InsertSyncedClaim(ctx context.Context, arg InsertSyncedClaimPa
 		arg.ContentHash,
 		arg.Origin,
 		arg.OriginRef,
+		arg.OriginRefID,
+		arg.OriginName,
 		arg.Anchor,
 	)
 	var i Note
@@ -414,6 +449,8 @@ func (q *Queries) InsertSyncedClaim(ctx context.Context, arg InsertSyncedClaimPa
 		&i.VerifiedByOutcomeAt,
 		&i.Origin,
 		&i.OriginRef,
+		&i.OriginRefID,
+		&i.OriginName,
 		&i.Anchor,
 		&i.SourceUnreadAt,
 	)
@@ -421,7 +458,7 @@ func (q *Queries) InsertSyncedClaim(ctx context.Context, arg InsertSyncedClaimPa
 }
 
 const listActiveByRelation = `-- name: ListActiveByRelation :many
-SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, anchor, source_unread_at FROM notes
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, origin_ref_id, origin_name, anchor, source_unread_at FROM notes
 WHERE relation = $1::text
   AND ($2::text = '' OR subject_kind = $2::text)
   AND ($3::text = '' OR subject_id = $3::text)
@@ -479,6 +516,8 @@ func (q *Queries) ListActiveByRelation(ctx context.Context, arg ListActiveByRela
 			&i.VerifiedByOutcomeAt,
 			&i.Origin,
 			&i.OriginRef,
+			&i.OriginRefID,
+			&i.OriginName,
 			&i.Anchor,
 			&i.SourceUnreadAt,
 		); err != nil {
@@ -493,7 +532,7 @@ func (q *Queries) ListActiveByRelation(ctx context.Context, arg ListActiveByRela
 }
 
 const listActiveClaimsForSubjects = `-- name: ListActiveClaimsForSubjects :many
-SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, anchor, source_unread_at FROM notes
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, origin_ref_id, origin_name, anchor, source_unread_at FROM notes
 WHERE relation <> 'note'
   AND (status = 'confirmed' OR origin <> '' OR ($1::text <> '' AND proposer_credential = $1::text))
   AND expires_at > $2::timestamptz
@@ -550,6 +589,8 @@ func (q *Queries) ListActiveClaimsForSubjects(ctx context.Context, arg ListActiv
 			&i.VerifiedByOutcomeAt,
 			&i.Origin,
 			&i.OriginRef,
+			&i.OriginRefID,
+			&i.OriginName,
 			&i.Anchor,
 			&i.SourceUnreadAt,
 		); err != nil {
@@ -564,7 +605,7 @@ func (q *Queries) ListActiveClaimsForSubjects(ctx context.Context, arg ListActiv
 }
 
 const listActiveClaimsPage = `-- name: ListActiveClaimsPage :many
-SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, anchor, source_unread_at FROM notes
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, origin_ref_id, origin_name, anchor, source_unread_at FROM notes
 WHERE relation <> 'note'
   AND status = 'confirmed'
   AND expires_at > $1::timestamptz
@@ -625,6 +666,8 @@ func (q *Queries) ListActiveClaimsPage(ctx context.Context, arg ListActiveClaims
 			&i.VerifiedByOutcomeAt,
 			&i.Origin,
 			&i.OriginRef,
+			&i.OriginRefID,
+			&i.OriginName,
 			&i.Anchor,
 			&i.SourceUnreadAt,
 		); err != nil {
@@ -639,7 +682,7 @@ func (q *Queries) ListActiveClaimsPage(ctx context.Context, arg ListActiveClaims
 }
 
 const listActiveNotes = `-- name: ListActiveNotes :many
-SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, anchor, source_unread_at FROM notes
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, origin_ref_id, origin_name, anchor, source_unread_at FROM notes
 WHERE subject_kind = $1 AND subject_id = $2 AND expires_at > $3 AND relation = 'note'
 ORDER BY created_at DESC, id
 `
@@ -684,6 +727,8 @@ func (q *Queries) ListActiveNotes(ctx context.Context, arg ListActiveNotesParams
 			&i.VerifiedByOutcomeAt,
 			&i.Origin,
 			&i.OriginRef,
+			&i.OriginRefID,
+			&i.OriginName,
 			&i.Anchor,
 			&i.SourceUnreadAt,
 		); err != nil {
@@ -728,7 +773,7 @@ func (q *Queries) ListAnchorChecks(ctx context.Context, ids []string) ([]NoteAnc
 }
 
 const listClaimsForRecheck = `-- name: ListClaimsForRecheck :many
-SELECT n.id, n.subject_kind, n.subject_id, n.body, n.author, n.author_kind, n.status, n.created_at, n.expires_at, n.confirmed_by, n.confirmed_at, n.relation, n.value, n.audience, n.verify_by, n.content_hash, n.evidence, n.proposer_credential, n.proposer_credential_name, n.proposer_user_id, n.citations, n.verified_by_outcome_at, n.origin, n.origin_ref, n.anchor, n.source_unread_at FROM notes n
+SELECT n.id, n.subject_kind, n.subject_id, n.body, n.author, n.author_kind, n.status, n.created_at, n.expires_at, n.confirmed_by, n.confirmed_at, n.relation, n.value, n.audience, n.verify_by, n.content_hash, n.evidence, n.proposer_credential, n.proposer_credential_name, n.proposer_user_id, n.citations, n.verified_by_outcome_at, n.origin, n.origin_ref, n.origin_ref_id, n.origin_name, n.anchor, n.source_unread_at FROM notes n
 LEFT JOIN note_anchor_checks c ON c.note_id = n.id
 WHERE n.subject_kind IN ('asset', 'account')
   AND n.relation = ANY($1::text[])
@@ -786,6 +831,8 @@ func (q *Queries) ListClaimsForRecheck(ctx context.Context, arg ListClaimsForRec
 			&i.VerifiedByOutcomeAt,
 			&i.Origin,
 			&i.OriginRef,
+			&i.OriginRefID,
+			&i.OriginName,
 			&i.Anchor,
 			&i.SourceUnreadAt,
 		); err != nil {
@@ -800,7 +847,7 @@ func (q *Queries) ListClaimsForRecheck(ctx context.Context, arg ListClaimsForRec
 }
 
 const listDeclaredClaims = `-- name: ListDeclaredClaims :many
-SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, anchor, source_unread_at FROM notes
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, origin_ref_id, origin_name, anchor, source_unread_at FROM notes
 WHERE relation <> 'note' AND status = 'confirmed' AND origin = '' AND expires_at > $1::timestamptz
 ORDER BY subject_kind, subject_id, relation, created_at, id
 LIMIT $2::int
@@ -846,6 +893,8 @@ func (q *Queries) ListDeclaredClaims(ctx context.Context, arg ListDeclaredClaims
 			&i.VerifiedByOutcomeAt,
 			&i.Origin,
 			&i.OriginRef,
+			&i.OriginRefID,
+			&i.OriginName,
 			&i.Anchor,
 			&i.SourceUnreadAt,
 		); err != nil {
@@ -859,20 +908,48 @@ func (q *Queries) ListDeclaredClaims(ctx context.Context, arg ListDeclaredClaims
 	return items, nil
 }
 
+const listIgnoredRepos = `-- name: ListIgnoredRepos :many
+SELECT origin_ref::text FROM note_sync_ignored ORDER BY origin_ref
+`
+
+func (q *Queries) ListIgnoredRepos(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, listIgnoredRepos)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var origin_ref string
+		if err := rows.Scan(&origin_ref); err != nil {
+			return nil, err
+		}
+		items = append(items, origin_ref)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProposedClaims = `-- name: ListProposedClaims :many
-SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, anchor, source_unread_at FROM notes
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, origin_ref_id, origin_name, anchor, source_unread_at FROM notes
 WHERE relation <> 'note' AND status = 'proposed' AND expires_at > $1::timestamptz
+  AND ((origin <> '') = $2::boolean)
 ORDER BY created_at DESC, id DESC
-LIMIT $2::int
+LIMIT $3::int
 `
 
 type ListProposedClaimsParams struct {
-	Now     time.Time
-	MaxRows int32
+	Now      time.Time
+	FromFile bool
+	MaxRows  int32
 }
 
+// Agents' and importers' proposals, or with @from_file the leads read from repo files, which are listed
+// apart so a repo cannot push a person's review of an agent's proposal out of the page.
 func (q *Queries) ListProposedClaims(ctx context.Context, arg ListProposedClaimsParams) ([]Note, error) {
-	rows, err := q.db.Query(ctx, listProposedClaims, arg.Now, arg.MaxRows)
+	rows, err := q.db.Query(ctx, listProposedClaims, arg.Now, arg.FromFile, arg.MaxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -905,6 +982,8 @@ func (q *Queries) ListProposedClaims(ctx context.Context, arg ListProposedClaims
 			&i.VerifiedByOutcomeAt,
 			&i.Origin,
 			&i.OriginRef,
+			&i.OriginRefID,
+			&i.OriginName,
 			&i.Anchor,
 			&i.SourceUnreadAt,
 		); err != nil {
@@ -918,8 +997,38 @@ func (q *Queries) ListProposedClaims(ctx context.Context, arg ListProposedClaims
 	return items, nil
 }
 
+const listSyncTombstones = `-- name: ListSyncTombstones :many
+SELECT origin_ref, origin_ref_id, sync_key, anchor, created_at FROM note_sync_tombstones WHERE origin_ref = $1::text
+`
+
+func (q *Queries) ListSyncTombstones(ctx context.Context, originRef string) ([]NoteSyncTombstone, error) {
+	rows, err := q.db.Query(ctx, listSyncTombstones, originRef)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NoteSyncTombstone
+	for rows.Next() {
+		var i NoteSyncTombstone
+		if err := rows.Scan(
+			&i.OriginRef,
+			&i.OriginRefID,
+			&i.SyncKey,
+			&i.Anchor,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSyncedClaims = `-- name: ListSyncedClaims :many
-SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, anchor, source_unread_at FROM notes WHERE origin <> '' AND origin_ref = $1::text ORDER BY created_at, id
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, origin_ref_id, origin_name, anchor, source_unread_at FROM notes WHERE origin <> '' AND origin_ref = $1::text ORDER BY created_at, id
 `
 
 // Claims read from repo files. A repo's rows are all of them, expired ones too, so a re-read can reuse a row.
@@ -957,6 +1066,8 @@ func (q *Queries) ListSyncedClaims(ctx context.Context, originRef string) ([]Not
 			&i.VerifiedByOutcomeAt,
 			&i.Origin,
 			&i.OriginRef,
+			&i.OriginRefID,
+			&i.OriginName,
 			&i.Anchor,
 			&i.SourceUnreadAt,
 		); err != nil {
@@ -971,22 +1082,29 @@ func (q *Queries) ListSyncedClaims(ctx context.Context, originRef string) ([]Not
 }
 
 const listSyncedRepos = `-- name: ListSyncedRepos :many
-SELECT DISTINCT origin_ref::text FROM notes WHERE origin <> '' ORDER BY 1
+SELECT DISTINCT ON (origin_ref) origin_ref::text AS origin_ref, origin_name::text AS origin_name, origin_ref_id::text AS origin_ref_id
+FROM notes WHERE origin <> '' ORDER BY origin_ref, created_at DESC
 `
 
-func (q *Queries) ListSyncedRepos(ctx context.Context) ([]string, error) {
+type ListSyncedReposRow struct {
+	OriginRef   string
+	OriginName  string
+	OriginRefID string
+}
+
+func (q *Queries) ListSyncedRepos(ctx context.Context) ([]ListSyncedReposRow, error) {
 	rows, err := q.db.Query(ctx, listSyncedRepos)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []ListSyncedReposRow
 	for rows.Next() {
-		var origin_ref string
-		if err := rows.Scan(&origin_ref); err != nil {
+		var i ListSyncedReposRow
+		if err := rows.Scan(&i.OriginRef, &i.OriginName, &i.OriginRefID); err != nil {
 			return nil, err
 		}
-		items = append(items, origin_ref)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1086,7 +1204,7 @@ func (q *Queries) RenewSyncedClaim(ctx context.Context, arg RenewSyncedClaimPara
 }
 
 const searchActiveClaims = `-- name: SearchActiveClaims :many
-SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, anchor, source_unread_at FROM notes
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, origin_ref_id, origin_name, anchor, source_unread_at FROM notes
 WHERE relation <> 'note'
   AND (status = 'confirmed' OR origin <> '' OR ($1::text <> '' AND proposer_credential = $1::text))
   AND expires_at > $2::timestamptz
@@ -1094,7 +1212,7 @@ WHERE relation <> 'note'
   AND (cardinality($4::text[]) = 0 OR subject_kind = ANY($4::text[]))
   AND ($5::text = '' OR subject_id = $5::text)
   AND (NOT $6::boolean OR (
-        (audience && $7::text[] OR status = 'proposed')
+        (audience && $7::text[] OR (status = 'proposed' AND origin = ''))
         AND (subject_kind IN ('estate', 'asset', 'repo') OR (subject_kind = 'account' AND subject_id = ANY($8::text[])))))
   AND ($9::text = '' OR to_tsvector('simple', regexp_replace(value::text, '[^[:alnum:]]+', ' ', 'g'))
         @@ plainto_tsquery('simple', regexp_replace($9::text, '[^[:alnum:]]+', ' ', 'g')))
@@ -1167,6 +1285,8 @@ func (q *Queries) SearchActiveClaims(ctx context.Context, arg SearchActiveClaims
 			&i.VerifiedByOutcomeAt,
 			&i.Origin,
 			&i.OriginRef,
+			&i.OriginRefID,
+			&i.OriginName,
 			&i.Anchor,
 			&i.SourceUnreadAt,
 		); err != nil {
@@ -1296,6 +1416,21 @@ func (q *Queries) UpsertAnchorCheck(ctx context.Context, arg UpsertAnchorCheckPa
 	return err
 }
 
+const upsertIgnoredRepo = `-- name: UpsertIgnoredRepo :exec
+INSERT INTO note_sync_ignored (origin_ref, set_by) VALUES ($1::text, $2::text)
+ON CONFLICT (origin_ref) DO UPDATE SET set_by = EXCLUDED.set_by, created_at = now()
+`
+
+type UpsertIgnoredRepoParams struct {
+	OriginRef string
+	SetBy     string
+}
+
+func (q *Queries) UpsertIgnoredRepo(ctx context.Context, arg UpsertIgnoredRepoParams) error {
+	_, err := q.db.Exec(ctx, upsertIgnoredRepo, arg.OriginRef, arg.SetBy)
+	return err
+}
+
 const upsertKnowledgeGap = `-- name: UpsertKnowledgeGap :exec
 INSERT INTO knowledge_gaps (day, subject_kind, subject_id, account, lookups, credentials)
 VALUES ($1::date, $2::text, $3::text, $4::text, 1, ARRAY[$5::text])
@@ -1326,6 +1461,29 @@ func (q *Queries) UpsertKnowledgeGap(ctx context.Context, arg UpsertKnowledgeGap
 		arg.Account,
 		arg.Credential,
 		arg.MaxCredentials,
+	)
+	return err
+}
+
+const upsertSyncTombstone = `-- name: UpsertSyncTombstone :exec
+INSERT INTO note_sync_tombstones (origin_ref, origin_ref_id, sync_key, anchor)
+VALUES ($1::text, $2::text, $3::text, $4::text)
+ON CONFLICT (origin_ref, sync_key) DO UPDATE SET origin_ref_id = EXCLUDED.origin_ref_id, anchor = EXCLUDED.anchor, created_at = now()
+`
+
+type UpsertSyncTombstoneParams struct {
+	OriginRef   string
+	OriginRefID string
+	SyncKey     string
+	Anchor      string
+}
+
+func (q *Queries) UpsertSyncTombstone(ctx context.Context, arg UpsertSyncTombstoneParams) error {
+	_, err := q.db.Exec(ctx, upsertSyncTombstone,
+		arg.OriginRef,
+		arg.OriginRefID,
+		arg.SyncKey,
+		arg.Anchor,
 	)
 	return err
 }

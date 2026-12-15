@@ -34,6 +34,9 @@ type fakeRepo struct {
 	saveErr   error
 	searchErr error
 	citeErr   error
+
+	tombstones map[string]Tombstone
+	ignored    []string
 }
 
 func newFakeRepo() *fakeRepo {
@@ -98,13 +101,13 @@ func sameCapKind(a, b Note) bool {
 	return kind(a) == kind(b)
 }
 
-func (f *fakeRepo) ListProposed(_ context.Context, now time.Time, limit int) ([]Note, error) {
+func (f *fakeRepo) ListProposed(_ context.Context, now time.Time, limit int, fromFile bool) ([]Note, error) {
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
 	var out []Note
 	for _, r := range f.rows {
-		if r.IsClaim() && r.Status == StatusProposed && !r.Expired(now) {
+		if r.IsClaim() && r.Status == StatusProposed && !r.Expired(now) && (r.Origin != "") == fromFile {
 			out = append(out, r)
 		}
 	}
@@ -872,16 +875,55 @@ func (f *fakeRepo) ListSynced(_ context.Context, repo string) ([]Note, error) {
 	return out, nil
 }
 
-func (f *fakeRepo) ListSyncedRepos(context.Context) ([]string, error) {
-	var out []string
+func (f *fakeRepo) ListSyncedRepos(context.Context) ([]SyncedRepo, error) {
+	var out []SyncedRepo
 	for _, r := range f.rows {
-		if r.Origin != "" && !slices.Contains(out, r.OriginRef) {
-			out = append(out, r.OriginRef)
+		if r.Origin != "" && !slices.ContainsFunc(out, func(s SyncedRepo) bool { return s.Ref == r.OriginRef }) {
+			out = append(out, SyncedRepo{Ref: r.OriginRef, Name: r.OriginName, ID: r.OriginRefID})
 		}
 	}
-	sort.Strings(out)
+	sort.Slice(out, func(i, j int) bool { return out[i].Ref < out[j].Ref })
 	return out, nil
 }
+
+func (f *fakeRepo) AddTombstone(_ context.Context, t Tombstone) error {
+	if f.tombstones == nil {
+		f.tombstones = map[string]Tombstone{}
+	}
+	f.tombstones[t.OriginRef+"|"+t.SyncKey] = t
+	return nil
+}
+
+func (f *fakeRepo) ListTombstones(_ context.Context, repo string) ([]Tombstone, error) {
+	var out []Tombstone
+	for _, t := range f.tombstones {
+		if t.OriginRef == repo {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) DeleteTombstones(_ context.Context, repo string, keys []string) error {
+	for k, t := range f.tombstones {
+		if t.OriginRef == repo && (keys == nil || slices.Contains(keys, t.SyncKey)) {
+			delete(f.tombstones, k)
+		}
+	}
+	return nil
+}
+
+func (f *fakeRepo) SetIgnored(_ context.Context, repo, _ string, ignored bool) error {
+	if ignored && !slices.Contains(f.ignored, repo) {
+		f.ignored = append(f.ignored, repo)
+	}
+	if !ignored {
+		f.ignored = slices.DeleteFunc(f.ignored, func(r string) bool { return r == repo })
+	}
+	return nil
+}
+
+func (f *fakeRepo) ListIgnored(context.Context) ([]string, error) { return f.ignored, nil }
 
 func (f *fakeRepo) InsertSynced(_ context.Context, n Note) (Note, error) {
 	f.seq++

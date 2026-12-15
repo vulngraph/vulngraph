@@ -783,6 +783,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/notes/context-repos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Repos whose context file the sync reads or ignores (admin, signed-in session only)
+         * @description The repos that have claims read from their .vulngraph/context.yaml, and the repos an admin told the sync to ignore, by lower-case owner/name. Not available to an API key or to a credential limited to some accounts (403).
+         */
+        get: operations["listContextRepos"];
+        /**
+         * Stop the sync reading a repo's context file, or read it again (admin, signed-in session only)
+         * @description With ignored true the claims the repo's file declared are retired at once and none is derived from it until ignored is set false again; a person's decision, kept across reads and restarts. Not available to an API key or to a credential limited to some accounts (403).
+         */
+        put: operations["setContextRepo"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/notes/export": {
         parameters: {
             query?: never;
@@ -3792,6 +3816,12 @@ export interface components {
              */
             expires_at: string;
         };
+        NoteContextRepo: {
+            /** @description Lower-case owner/name. */
+            repo: string;
+            /** @description True when the sync does not read the repo's context file. */
+            ignored: boolean;
+        };
         NoteImportResult: {
             /** @description Proposals queued for review. */
             created: number;
@@ -6657,6 +6687,8 @@ export interface operations {
                 relation?: components["schemas"]["NoteRelation"];
                 /** @description all lists every claim relation (not plain notes), paged; proposed lists the agents' claim proposals awaiting review (admin session only). */
                 claims?: "all" | "proposed";
+                /** @description With claims=proposed, agent (the default) lists the proposals of agents and imports; file lists the leads read from repos' context files, apart so they cannot push the others out of the page. */
+                origin?: "agent" | "file";
                 /** @description Page size for claims=all, 1 to 200; default 100. */
                 limit?: number;
                 /** @description The X-Next-Cursor of the previous page of a claims=all listing. */
@@ -6710,6 +6742,55 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    listContextRepos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The repos. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteContextRepo"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    setContextRepo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteContextRepo"];
+            };
+        };
+        responses: {
+            /** @description The repo as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteContextRepo"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     exportNotes: {

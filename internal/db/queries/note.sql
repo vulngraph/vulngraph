@@ -99,7 +99,7 @@ WHERE relation <> 'note'
   AND (cardinality(@subject_kinds::text[]) = 0 OR subject_kind = ANY(@subject_kinds::text[]))
   AND (@subject_id::text = '' OR subject_id = @subject_id::text)
   AND (NOT @scoped::boolean OR (
-        (audience && @audience_any::text[] OR status = 'proposed')
+        (audience && @audience_any::text[] OR (status = 'proposed' AND origin = ''))
         AND (subject_kind IN ('estate', 'asset', 'repo') OR (subject_kind = 'account' AND subject_id = ANY(@scope_accounts::text[])))))
   AND (@search_text::text = '' OR to_tsvector('simple', regexp_replace(value::text, '[^[:alnum:]]+', ' ', 'g'))
         @@ plainto_tsquery('simple', regexp_replace(@search_text::text, '[^[:alnum:]]+', ' ', 'g')))
@@ -130,9 +130,12 @@ ON CONFLICT (note_id) DO UPDATE SET
   checked_at = EXCLUDED.checked_at,
   changed_at = EXCLUDED.changed_at;
 
+-- Agents' and importers' proposals, or with @from_file the leads read from repo files, which are listed
+-- apart so a repo cannot push a person's review of an agent's proposal out of the page.
 -- name: ListProposedClaims :many
 SELECT * FROM notes
 WHERE relation <> 'note' AND status = 'proposed' AND expires_at > @now::timestamptz
+  AND ((origin <> '') = @from_file::boolean)
 ORDER BY created_at DESC, id DESC
 LIMIT @max_rows::int;
 
@@ -212,14 +215,37 @@ DELETE FROM notes WHERE expires_at <= @now::timestamptz;
 SELECT * FROM notes WHERE origin <> '' AND origin_ref = @origin_ref::text ORDER BY created_at, id;
 
 -- name: ListSyncedRepos :many
-SELECT DISTINCT origin_ref::text FROM notes WHERE origin <> '' ORDER BY 1;
+SELECT DISTINCT ON (origin_ref) origin_ref::text AS origin_ref, origin_name::text AS origin_name, origin_ref_id::text AS origin_ref_id
+FROM notes WHERE origin <> '' ORDER BY origin_ref, created_at DESC;
+
+-- name: UpsertSyncTombstone :exec
+INSERT INTO note_sync_tombstones (origin_ref, origin_ref_id, sync_key, anchor)
+VALUES (@origin_ref::text, @origin_ref_id::text, @sync_key::text, @anchor::text)
+ON CONFLICT (origin_ref, sync_key) DO UPDATE SET origin_ref_id = EXCLUDED.origin_ref_id, anchor = EXCLUDED.anchor, created_at = now();
+
+-- name: ListSyncTombstones :many
+SELECT * FROM note_sync_tombstones WHERE origin_ref = @origin_ref::text;
+
+-- An empty @keys with @all false deletes nothing.
+-- name: DeleteSyncTombstones :exec
+DELETE FROM note_sync_tombstones WHERE origin_ref = @origin_ref::text AND (@every::boolean OR sync_key = ANY(@keys::text[]));
+
+-- name: UpsertIgnoredRepo :exec
+INSERT INTO note_sync_ignored (origin_ref, set_by) VALUES (@origin_ref::text, @set_by::text)
+ON CONFLICT (origin_ref) DO UPDATE SET set_by = EXCLUDED.set_by, created_at = now();
+
+-- name: DeleteIgnoredRepo :exec
+DELETE FROM note_sync_ignored WHERE origin_ref = @origin_ref::text;
+
+-- name: ListIgnoredRepos :many
+SELECT origin_ref::text FROM note_sync_ignored ORDER BY origin_ref;
 
 -- name: InsertSyncedClaim :one
 INSERT INTO notes (subject_kind, subject_id, author, author_kind, status, expires_at, relation, value, audience,
-                   verify_by, content_hash, origin, origin_ref, anchor)
+                   verify_by, content_hash, origin, origin_ref, origin_ref_id, origin_name, anchor)
 VALUES (@subject_kind::text, @subject_id::text, @author::text, 'sync', @status::text, @expires_at::timestamptz,
         @relation::text, @value::jsonb, @audience::text[], @expires_at::timestamptz, @content_hash::text,
-        @origin::text, @origin_ref::text, @anchor::text)
+        @origin::text, @origin_ref::text, @origin_ref_id::text, @origin_name::text, @anchor::text)
 RETURNING *;
 
 -- A claim that the file still declares: new anchor, a later expiry, and the file is read again. A claim

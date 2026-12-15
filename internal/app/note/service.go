@@ -40,8 +40,9 @@ type Repo interface {
 	// ListClaims returns the unexpired claims (every relation but note) on the
 	// subjects. A proposal is returned only when viewer is the credential that made it.
 	ListClaims(ctx context.Context, subjects []Subject, now time.Time, viewer string) ([]Note, error)
-	// ListProposed returns up to limit unexpired proposals, newest first.
-	ListProposed(ctx context.Context, now time.Time, limit int) ([]Note, error)
+	// ListProposed returns up to limit unexpired proposals, newest first: the leads read
+	// from repo files when fromFile is set, every other proposal when not.
+	ListProposed(ctx context.Context, now time.Time, limit int, fromFile bool) ([]Note, error)
 	// AddCitation records that credential proposed claim id too, at most MaxCitations of them.
 	AddCitation(ctx context.Context, id, credential string) error
 	// SetOutcomeVerified stamps a confirmed claim as verified by the fix at
@@ -67,7 +68,17 @@ type Repo interface {
 	// ListSynced returns every claim, expired ones too, that a repo's context file declared.
 	ListSynced(ctx context.Context, repo string) ([]Note, error)
 	// ListSyncedRepos returns the repos that have claims read from their files.
-	ListSyncedRepos(ctx context.Context) ([]string, error)
+	ListSyncedRepos(ctx context.Context) ([]SyncedRepo, error)
+	// AddTombstone records that a person deleted a claim a repo's file declares.
+	AddTombstone(ctx context.Context, t Tombstone) error
+	// ListTombstones returns a repo's tombstones.
+	ListTombstones(ctx context.Context, repo string) ([]Tombstone, error)
+	// DeleteTombstones removes a repo's tombstones with these keys, or all of them when keys is nil.
+	DeleteTombstones(ctx context.Context, repo string, keys []string) error
+	// SetIgnored makes the sync stop reading a repo's file, or read it again.
+	SetIgnored(ctx context.Context, repo, by string, ignored bool) error
+	// ListIgnored returns the repos the sync does not read.
+	ListIgnored(ctx context.Context) ([]string, error)
 	// InsertSynced stores a claim read from a repo's file. Claims read from files are bounded
 	// per file, so they take no part in the caps InsertIfRoom enforces.
 	InsertSynced(ctx context.Context, n Note) (Note, error)
@@ -312,6 +323,13 @@ func (s *Service) Delete(ctx context.Context, id, by string) error {
 	n, err := s.repo.Get(ctx, id)
 	if err != nil {
 		return fmt.Errorf("Delete: %w", err)
+	}
+	if n.Origin != "" {
+		// The file still says it: remember that a person said no, or the next read puts it back.
+		t := Tombstone{OriginRef: n.OriginRef, OriginRefID: n.OriginRefID, SyncKey: syncKey(n), Anchor: n.Anchor}
+		if err := s.repo.AddTombstone(ctx, t); err != nil {
+			return fmt.Errorf("Delete: tombstone: %w", err)
+		}
 	}
 	if err := s.repo.Delete(ctx, id); err != nil {
 		return fmt.Errorf("Delete: %w", err)

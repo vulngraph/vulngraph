@@ -246,16 +246,22 @@ deploys:                # leads unless attested or observed
     path: envs/prod
 ```
 
-`version` must be `1`. Unknown keys are ignored and counted. Each entry is checked by the same validators as a claim
+`version` must be `1`. Unknown keys are ignored and counted, and a key written twice is skipped and counted (the first stands). With `*` in
+the audience, the other entries mean nothing and are counted as skipped. Each entry is checked by the same validators as a claim
 declared by hand (control and invisible characters, https URLs without credentials, the tracker systems, at most 10
 reviewer teams, 500-character rules, an account id, a relative path with no `..`); one that does not validate is skipped
 and counted, and the rest of the file is kept. Quote an account id, so YAML does not read it as a number.
 
 | Key | Becomes | Served as |
 |---|---|---|
-| `reviewers`, `runbook`, `tracker`, `escalation` | the claim of that relation on the repo (`repo` subject) | `answer` while the blob SHA is unchanged and the file is read |
+| `reviewers`, `runbook`, `tracker`, `escalation` | the claim of that relation on the repo (`repo` subject) | `answer` while the blob SHA is unchanged, the file is read, and the repo is the strongest `fix_location` candidate for the asset (below) |
 | `rules` | one `ground_rule` per entry, scoped to the repo (subject kind `repo`, id `owner/name`) | `answer`, as above |
-| `deploys` | a `deploys_from` claim on the account, with `repo` set to this repo and the entry's `path` | `lead` |
+| `deploys` | a `deploys_from` claim on the account, with `repo` set to this repo and the entry's `path`; at most 5 entries (the rest are skipped and counted) | `lead` |
+
+**Which assets a repo speaks for.** A repo's claims appear in the `knowledge` block of an asset whose `fix_location` names the repo, but
+they are an `answer` only when the repo is in the strongest confidence tier of that asset's candidates, or when an accepted or
+observed `deploys_from` claim on the asset's account names it. A weaker candidate (a shared module, say) can only lead: a repo
+that merely appears among an asset's candidates cannot put rules or a runbook into its answers.
 
 **What a file may say.** Only about its own repo. A file cannot name another repo, declare an estate rule, or say that
 another repo deploys an account; those entries have no place in the schema, and the sync stores nothing else even if the
@@ -265,6 +271,20 @@ accepts it in the review queue (Settings → Agent knowledge → Proposed by age
 the graph agrees: the hourly recheck compares it with the account's IaC rollup, and a repo that leads the account with at least
 50% of its attributed resources reads `fresh` ([account claims](#declared-knowledge-claims)). A rollup that disagrees or cannot
 say leaves it a lead, and an agent's proposal is never lifted that way.
+
+**Which repo it is.** The collector stamps the repo's GitHub node id (`context_repo_id`) beside the name, and every claim
+records it. A repo that was deleted and created again under the same name has another id: the claims and acceptances of
+the one before are retired, and what the new file declares comes back as leads, repo facts included, for a person to
+accept. A claim the sync cannot tie to a node id (a file read with no id) is unread, not trusted.
+
+**Saying no.** Deleting a claim a file declares writes a tombstone for that value at the file's blob SHA: the sync does not put
+it back while the file still holds it at that blob. At a new blob, or once the value has left the file and returned, it may
+come back, but as a lead for review, never as an answer. A tombstone is forgotten when the value leaves the file. To stop
+reading a repo's file altogether, an admin ignores the repo (Settings → Agent knowledge → Repo context files, or
+`PUT /api/notes/context-repos` with `{"repo": "owner/name", "ignored": true}`): its claims are retired at once, nothing is
+derived from its file, and the choice is kept until it is turned off. Leads from files are listed apart from agents'
+proposals (`GET /api/notes?claims=proposed&origin=file`; `origin=agent` is the default) so they cannot push those out of the
+queue.
 
 **When the file changes.** The claims are derived again from the new blob. A value the file still declares keeps its row,
 its identity and any acceptance, and is re-anchored to the new SHA; a value that changed is retired and added as a new
@@ -300,7 +320,7 @@ from. Repo claims are context like every claim and never feed ownership routing 
 Settings → Agent knowledge has Export and Import buttons (admin, signed-in session only; not for a credential limited to
 some accounts). `GET /api/notes/export` returns every claim a person declared or accepted, as YAML grouped by subject;
 plain notes, agents' proposals and claims read from repo files (their source is the file) are not in it.
-`POST /api/notes/import` takes that YAML (at most 2 MiB, one document, no anchors or aliases, 500 claims read) and
+`POST /api/notes/import` takes that YAML (at most 2 MiB, one document, no anchors or aliases, at most 120,000 value-starting bytes counted before it is parsed, 500 claims read) and
 creates **each entry as a proposal** in the review queue, authored by the importer as a person. Each entry is checked as a
 claim declared by hand and skipped, with its reason in the response, when it does not validate, when the same claim is
 already declared or already waiting, or when the review queue is full (5 per subject for the importer, 2,000 in all; imports share a

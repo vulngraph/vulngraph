@@ -38,7 +38,7 @@ type (
 	// Knowledge reads the declared knowledge claims about an asset that the
 	// caller may see. note.Service implements it.
 	Knowledge interface {
-		KnowledgeFor(ctx context.Context, assetID, accountID string, repos []string) (*note.Knowledge, error)
+		KnowledgeFor(ctx context.Context, assetID, accountID string, repos []note.RepoCandidate) (*note.Knowledge, error)
 	}
 	// FixLocations says where an asset would be fixed, which names the repos that
 	// declare it. asset.Service implements it.
@@ -248,14 +248,12 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 // that declare it say about themselves. An account-limited caller gets none of those
 // repos, as it gets no fix_location; a fix location that cannot be read is said so.
 func (s *Service) knowledgeBlock(ctx context.Context, a asset.Asset) *note.Knowledge {
-	var repos []string
+	var repos []note.RepoCandidate
 	reposKnown := true
 	if _, scoped := estatescope.From(ctx); !scoped && s.fixes != nil {
 		fl, err := s.fixes.FixLocation(ctx, a, s.tagKeys)
 		reposKnown = err == nil && fl.Known
-		for _, r := range fl.Repos {
-			repos = append(repos, r.Repo)
-		}
+		repos = repoCandidates(fl)
 	}
 	k := note.BlockFor(ctx, s.knowledge, a.ID, a.AccountID, repos)
 	if !reposKnown {
@@ -385,4 +383,13 @@ func setBlast(out map[string]any, reachable []asset.Asset, truncated bool, edges
 		atLeast = "at least "
 	}
 	return fmt.Sprintf("blast radius reaches %s%d assets", atLeast, len(reachable))
+}
+
+// repoCandidates names the repos a fix location lists, marking those in its top confidence tier.
+func repoCandidates(fl asset.FixLocation) []note.RepoCandidate {
+	out := make([]note.RepoCandidate, len(fl.Repos))
+	for i, r := range fl.Repos {
+		out[i] = note.RepoCandidate{Name: r.Repo, Strongest: r.Confidence == fl.Repos[0].Confidence}
+	}
+	return out
 }

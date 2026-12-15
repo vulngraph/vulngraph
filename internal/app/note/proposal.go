@@ -380,11 +380,11 @@ type ProposalView struct {
 // each with the claims on the same subject and relation that say something else.
 // A session only: an API key can neither read nor decide proposals, and a
 // credential limited to some accounts is refused by the handler.
-func (s *Service) Proposals(ctx context.Context) ([]ProposalView, error) {
+func (s *Service) Proposals(ctx context.Context, fromFile bool) ([]ProposalView, error) {
 	if viaAPIKey(ctx) {
 		return nil, fmt.Errorf("Proposals: %w", ErrNeedsPerson)
 	}
-	rows, err := s.repo.ListProposed(ctx, s.now(), MaxProposalRows)
+	rows, err := s.repo.ListProposed(ctx, s.now(), MaxProposalRows, fromFile)
 	if err != nil {
 		return nil, fmt.Errorf("Proposals: %w", err)
 	}

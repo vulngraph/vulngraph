@@ -10,13 +10,17 @@ import (
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
-	"github.com/vulngraph/vulngraph/internal/app/note"
+	"github.com/vulngraph/vulngraph/internal/knowledge/contextfile"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // ctxBatchSize is how many repositories one GraphQL query asks about, each for
-// one blob of at most note.MaxContextFileBytes.
+// one blob of at most contextfile.MaxBytes.
 const ctxBatchSize = 50
+
+// ctxMaxResponse bounds one batch's answer: 50 blobs of at most contextfile.MaxBytes,
+// with room for JSON escaping.
+const ctxMaxResponse = 16 << 20
 
 type ctxBlob struct {
 	OID         string  `json:"oid"`
@@ -25,8 +29,15 @@ type ctxBlob struct {
 	IsTruncated bool    `json:"isTruncated"`
 }
 
+// ctxRepo is one repository of a batch: its node id, which survives a rename but
+// not a delete and re-create, and the file.
+type ctxRepo struct {
+	ID string   `json:"id"`
+	F  *ctxBlob `json:"f"`
+}
+
 type ctxResponse struct {
-	Data   map[string]map[string]*ctxBlob `json:"data"`
+	Data   map[string]*ctxRepo `json:"data"`
 	Errors []struct {
 		Path    []any  `json:"path"`
 		Message string `json:"message"`
@@ -36,7 +47,7 @@ type ctxResponse struct {
 // collectContextFiles reads each non-archived repo's .vulngraph/context.yaml on
 // its default branch (HEAD, never another ref) and returns, by repo full name,
 // the metadata for the repo asset: the file's state, its blob SHA and the claims
-// it derives (asset.MetaContext*). A file larger than note.MaxContextFileBytes is
+// it derives (asset.MetaContext*). A file larger than contextfile.MaxBytes is
 // dropped whole and counted, never cut.
 //
 // Batched over GraphQL like collectCodeowners, one blob per repo. Best-effort: a
@@ -45,6 +56,9 @@ type ctxResponse struct {
 // until it is read again, and not retired. An unread repo carries its stored
 // counts and SHA forward, so the asset still says what was last read.
 func (c *Collector) collectContextFiles(ctx context.Context, baseURL, token string, repos []repo) map[string]map[string]string {
+	if c.parseContext == nil {
+		return nil
+	}
 	targets := make([]repo, 0, len(repos))
 	for _, r := range repos {
 		if !r.Archived && r.DefaultBranch != "" && strings.Contains(r.FullName, "/") {
@@ -88,7 +102,7 @@ func (c *Collector) markContextUnread(ctx context.Context, out map[string]map[st
 	}
 	for _, name := range unread {
 		meta := map[string]string{asset.MetaContextFile: asset.ContextFileUnread}
-		for _, k := range []string{asset.MetaContextSHA, asset.MetaContextSkipped, asset.MetaContextIgnored, asset.MetaContextReason} {
+		for _, k := range []string{asset.MetaContextRepoID, asset.MetaContextSHA, asset.MetaContextSkipped, asset.MetaContextIgnored, asset.MetaContextReason} {
 			if v := prior[name][k]; v != "" {
 				meta[k] = v
 			}
@@ -104,8 +118,8 @@ func (c *Collector) contextBatch(ctx context.Context, baseURL, token string, bat
 	q.WriteString("query {")
 	for i, r := range batch {
 		owner, name, _ := strings.Cut(r.FullName, "/")
-		fmt.Fprintf(&q, " r%d: repository(owner:%q, name:%q){ f: object(expression:%q){ ... on Blob { oid text byteSize isTruncated } } }",
-			i, owner, name, "HEAD:"+note.ContextFilePath)
+		fmt.Fprintf(&q, " r%d: repository(owner:%q, name:%q){ id f: object(expression:%q){ ... on Blob { oid text byteSize isTruncated } } }",
+			i, owner, name, "HEAD:"+contextfile.Path)
 	}
 	q.WriteString(" }")
 
@@ -122,7 +136,7 @@ func (c *Collector) contextBatch(ctx context.Context, baseURL, token string, bat
 	req.Header.Set("Content-Type", "application/json")
 
 	var resp ctxResponse
-	if err := c.doJSON(req, http.StatusOK, &resp); err != nil {
+	if err := c.doJSONLimit(req, http.StatusOK, &resp, ctxMaxResponse); err != nil {
 		return nil, nil, fmt.Errorf("contextBatch: %w", err)
 	}
 	failed := map[string]bool{}
@@ -142,31 +156,32 @@ func (c *Collector) contextBatch(ctx context.Context, baseURL, token string, bat
 	var unread []string
 	for i, r := range batch {
 		alias := fmt.Sprintf("r%d", i)
-		files, ok := resp.Data[alias]
-		if failed[alias] || !ok || files == nil {
+		got, ok := resp.Data[alias]
+		if failed[alias] || !ok || got == nil || got.ID == "" {
 			unread = append(unread, r.FullName)
 			continue
 		}
-		out[r.FullName] = contextMetadata(r.FullName, files["f"])
+		out[r.FullName] = contextMetadata(r.FullName, got, c.parseContext)
 	}
 	return out, unread, nil
 }
 
 // contextMetadata is the asset metadata for one repo that was read: blob is nil
 // when the repo has no file.
-func contextMetadata(repoName string, blob *ctxBlob) map[string]string {
+func contextMetadata(repoName string, got *ctxRepo, parse func(repo, text string) contextfile.Result) map[string]string {
+	blob := got.F
 	if blob == nil {
-		return map[string]string{asset.MetaContextFile: asset.ContextFileAbsent}
+		return map[string]string{asset.MetaContextFile: asset.ContextFileAbsent, asset.MetaContextRepoID: got.ID}
 	}
-	meta := map[string]string{asset.MetaContextFile: asset.ContextFilePresent, asset.MetaContextSHA: blob.OID}
-	var res note.ContextResult
+	meta := map[string]string{asset.MetaContextFile: asset.ContextFilePresent, asset.MetaContextSHA: blob.OID, asset.MetaContextRepoID: got.ID}
+	var res contextfile.Result
 	switch {
-	case blob.IsTruncated || blob.ByteSize > note.MaxContextFileBytes:
-		res = note.ContextResult{Skipped: 1, Reason: fmt.Sprintf("the file is larger than %d bytes", note.MaxContextFileBytes)}
+	case blob.IsTruncated || blob.ByteSize > contextfile.MaxBytes:
+		res = contextfile.Result{Skipped: 1, Reason: fmt.Sprintf("the file is larger than %d bytes", contextfile.MaxBytes)}
 	case blob.Text == nil:
-		res = note.ContextResult{Skipped: 1, Reason: "the file is not text"}
+		res = contextfile.Result{Skipped: 1, Reason: "the file is not text"}
 	default:
-		res = note.ParseContextFile(repoName, *blob.Text)
+		res = parse(repoName, *blob.Text)
 	}
 	meta[asset.MetaContextSkipped] = strconv.Itoa(res.Skipped)
 	meta[asset.MetaContextIgnored] = strconv.Itoa(res.Ignored)

@@ -144,6 +144,8 @@ type Note struct {
 	// claim with it set is not served until the file is read again.
 	Origin         string
 	OriginRef      string
+	OriginRefID    string // the repo's GitHub node id: a re-created repo has another
+	OriginName     string // the repo's name as GitHub spells it; OriginRef is lower case
 	Anchor         string
 	SourceUnreadAt time.Time
 }

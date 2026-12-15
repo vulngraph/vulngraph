@@ -13,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
+	"github.com/vulngraph/vulngraph/internal/knowledge/contextfile"
 )
 
 // Limits on a YAML import.
@@ -22,8 +23,12 @@ const (
 	// MaxImportClaims bounds the entries one import reads; the rest are not looked at.
 	MaxImportClaims = 500
 	// importExpiry is how long an imported claim waits for review, and then lasts if accepted.
-	importExpiry     = 90 * 24 * time.Hour
-	maxImportNodes   = 40000
+	importExpiry   = 90 * 24 * time.Hour
+	maxImportNodes = 40000
+	// maxImportTokens bounds the bytes that start a YAML value, counted before the parser
+	// allocates a node for each: a 2 MiB document of one-byte items would otherwise cost
+	// hundreds of megabytes. An export of every claim holds about 15 for each.
+	maxImportTokens  = 120000
 	maxImportDepth   = 8
 	exportVersion    = 1
 	importCredential = "import:"
@@ -149,6 +154,9 @@ func parseExport(data []byte) (exportDoc, error) {
 	if len(data) > MaxImportBytes {
 		return exportDoc{}, InvalidImportError{Detail: fmt.Sprintf("larger than %d bytes", MaxImportBytes)}
 	}
+	if contextfile.StructureTokens(data) > maxImportTokens {
+		return exportDoc{}, InvalidImportError{Detail: "too many values"}
+	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var root yaml.Node
 	if err := dec.Decode(&root); err != nil {
@@ -159,7 +167,7 @@ func parseExport(data []byte) (exportDoc, error) {
 		return exportDoc{}, InvalidImportError{Detail: "more than one YAML document"}
 	}
 	nodes := 0
-	if reason := checkTree(&root, 0, &nodes, maxImportNodes, maxImportDepth); reason != "" {
+	if reason := contextfile.CheckTree(&root, 0, &nodes, maxImportNodes, maxImportDepth); reason != "" {
 		return exportDoc{}, InvalidImportError{Detail: reason}
 	}
 	var doc exportDoc

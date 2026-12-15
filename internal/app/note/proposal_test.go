@@ -372,13 +372,13 @@ func TestPropose_ProposalsExpireWithinTheAgentMaximum(t *testing.T) {
 	n := r.onlyRow(t)
 	require.True(t, !n.ExpiresAt.After(testNow.Add(AgentMaxExpiry)))
 
-	list, err := r.svc.Proposals(personCtx("u2"))
+	list, err := r.svc.Proposals(personCtx("u2"), false)
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 
 	later := *r.svc
 	later.now = func() time.Time { return testNow.Add(AgentMaxExpiry + time.Minute) }
-	list, err = later.Proposals(personCtx("u2"))
+	list, err = later.Proposals(personCtx("u2"), false)
 	require.NoError(t, err)
 	require.Empty(t, list, "an expired proposal is not offered for review")
 }
@@ -466,14 +466,14 @@ func TestProposals_TheReviewListShowsConflictsAndNeedsAPerson(t *testing.T) {
 	_, err := r.svc.Propose(credCtx(t, "k1", "u1"), repoProposal("a-1", "acme/proposed"))
 	require.NoError(t, err)
 
-	list, err := r.svc.Proposals(personCtx("u2"))
+	list, err := r.svc.Proposals(personCtx("u2"), false)
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	require.Equal(t, UseLead, list[0].Use)
 	require.Len(t, list[0].Conflicts, 1, "the claim a scoped agent could never see is shown to the reviewer; the team claim is another relation")
 	require.JSONEq(t, `{"repo":"acme/declared"}`, string(list[0].Conflicts[0].Value))
 
-	_, err = r.svc.Proposals(keyCtx())
+	_, err = r.svc.Proposals(keyCtx(), false)
 	require.ErrorIs(t, err, ErrNeedsPerson)
 
 	t.Run("a proposal that agrees with the declared claim is no conflict", func(t *testing.T) {
@@ -481,7 +481,7 @@ func TestProposals_TheReviewListShowsConflictsAndNeedsAPerson(t *testing.T) {
 		declare(t, r.svc, RelationDeploysFrom, SubjectAsset, "a-1", `{"repo":"acme/infra"}`, "999")
 		_, err := r.svc.Propose(credCtx(t, "k1", "u1"), repoProposal("a-1", "Acme/Infra"))
 		require.NoError(t, err)
-		list, err := r.svc.Proposals(personCtx("u2"))
+		list, err := r.svc.Proposals(personCtx("u2"), false)
 		require.NoError(t, err)
 		require.Empty(t, list, "an unscoped proposer sees the claim it matches, so it only cites it")
 	})

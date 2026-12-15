@@ -37,7 +37,7 @@ func (h *Handler) WithOwnerTagKeys(keys []string) *Handler { h.ownerTags = keys;
 // account, and a stub or count would still tell the agent repos exist.
 // It returns the repos that declare the asset, for the knowledge block, and false
 // when they could not be read.
-func (h *Handler) addFixLocation(ctx context.Context, out map[string]any, a asset.Asset) ([]string, bool) {
+func (h *Handler) addFixLocation(ctx context.Context, out map[string]any, a asset.Asset) ([]note.RepoCandidate, bool) {
 	if _, scoped := estatescope.From(ctx); scoped {
 		return nil, true
 	}
@@ -50,9 +50,9 @@ func (h *Handler) addFixLocation(ctx context.Context, out map[string]any, a asse
 		}
 		fl = asset.FixLocation{Reason: reason}
 	}
-	var repos []string
-	for _, r := range fl.Repos {
-		repos = append(repos, r.Repo)
+	repos := make([]note.RepoCandidate, len(fl.Repos))
+	for i, r := range fl.Repos {
+		repos[i] = note.RepoCandidate{Name: r.Repo, Strongest: r.Confidence == fl.Repos[0].Confidence}
 	}
 	view := fixLocationView{FixLocation: fl}
 	view.addDeclared(ctx, h.knowledge, a)

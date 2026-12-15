@@ -76,7 +76,7 @@ func TestPGRepo_Proposals(t *testing.T) {
 		byRelation, err := repo.ListByRelation(ctx, RelationDeploysFrom, SubjectAsset, assetID, now, 10)
 		require.NoError(t, err)
 		require.Empty(t, byRelation)
-		review, err := repo.ListProposed(ctx, now, 1000)
+		review, err := repo.ListProposed(ctx, now, 1000, false)
 		require.NoError(t, err)
 		var found bool
 		for _, n := range review {

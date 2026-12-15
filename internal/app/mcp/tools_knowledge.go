@@ -118,7 +118,7 @@ func (h *Handler) groundRulesResource(ctx context.Context) (string, *rpcError) {
 // nothing the key is left out, so the response matches an asset with no claims.
 // repos are the repos that declare the asset: what each declares about itself
 // is in the block, and reposKnown false says they could not be read.
-func (h *Handler) addKnowledge(ctx context.Context, out map[string]any, a asset.Asset, repos []string, reposKnown bool) {
+func (h *Handler) addKnowledge(ctx context.Context, out map[string]any, a asset.Asset, repos []note.RepoCandidate, reposKnown bool) {
 	k := note.BlockFor(ctx, h.knowledge, a.ID, a.AccountID, repos)
 	if !reposKnown {
 		k = note.ReposUnread(k)

@@ -21,7 +21,16 @@ func readFile(t *testing.T, text string) []ContextClaim {
 }
 
 func present(sha string, claims []ContextClaim) RepoContext {
-	return RepoContext{Repo: "Acme/Net", State: ContextPresent, SHA: sha, Claims: claims}
+	return RepoContext{Repo: "Acme/Net", Name: "Acme/Net", RepoID: "node-1", State: ContextPresent, SHA: sha, Claims: claims}
+}
+
+// cands names repos as fix_location candidates of the strongest tier.
+func cands(names ...string) []RepoCandidate {
+	out := make([]RepoCandidate, len(names))
+	for i, n := range names {
+		out[i] = RepoCandidate{Name: n, Strongest: true}
+	}
+	return out
 }
 
 func syncedBy(repo *fakeRepo, relation, kind string) (Note, bool) {
@@ -209,7 +218,7 @@ func TestApplyRepoContext_Retiring(t *testing.T) {
 		repo := newFakeRepo()
 		svc, _ := clockedService(repo)
 		other := ParseContextFile("acme/other", "version: 1\nrunbook: https://wiki.example.com/o\n").Claims
-		_, err := svc.ApplyRepoContext(ctx, RepoContext{Repo: "acme/other", State: ContextPresent, SHA: "x", Claims: other})
+		_, err := svc.ApplyRepoContext(ctx, RepoContext{Repo: "acme/other", Name: "acme/other", RepoID: "node-2", State: ContextPresent, SHA: "x", Claims: other})
 		require.NoError(t, err)
 		_, err = svc.ApplyRepoContext(ctx, present("blob1", v1))
 		require.NoError(t, err)
@@ -304,7 +313,7 @@ func TestSyncedClaims_Visibility(t *testing.T) {
 		require.NoError(t, err)
 		return svc
 	}
-	repos := []string{"acme/net"}
+	repos := cands("acme/net")
 	ids := func(k *Knowledge) []string {
 		var out []string
 		if k != nil {
@@ -331,12 +340,12 @@ func TestSyncedClaims_Visibility(t *testing.T) {
 		k, err := svc.KnowledgeFor(ctx, "a-1", "999", nil)
 		require.NoError(t, err)
 		require.Nil(t, k)
-		k, err = svc.KnowledgeFor(ctx, "a-1", "999", []string{"https://not a repo", "acme/other"})
+		k, err = svc.KnowledgeFor(ctx, "a-1", "999", cands("https://not a repo", "acme/other"))
 		require.NoError(t, err)
 		require.Nil(t, k)
 	})
 	t.Run("a repo is matched whatever its case", func(t *testing.T) {
-		k, err := apply(t, noAudience).KnowledgeFor(ctx, "a-1", "999", []string{"GitHub.com/ACME/Net.git"})
+		k, err := apply(t, noAudience).KnowledgeFor(ctx, "a-1", "999", cands("GitHub.com/ACME/Net.git"))
 		require.NoError(t, err)
 		require.Equal(t, []string{"repo/runbook"}, ids(k))
 	})

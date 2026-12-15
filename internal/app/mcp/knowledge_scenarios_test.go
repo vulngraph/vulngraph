@@ -73,15 +73,23 @@ func (r *claimRepo) ListSynced(_ context.Context, repo string) ([]note.Note, err
 	return out, nil
 }
 
-func (r *claimRepo) ListSyncedRepos(context.Context) ([]string, error) {
-	var out []string
+func (r *claimRepo) ListSyncedRepos(context.Context) ([]note.SyncedRepo, error) {
+	var out []note.SyncedRepo
 	for _, n := range r.rows {
-		if n.Origin != "" && !slices.Contains(out, n.OriginRef) {
-			out = append(out, n.OriginRef)
+		if n.Origin != "" && !slices.ContainsFunc(out, func(s note.SyncedRepo) bool { return s.Ref == n.OriginRef }) {
+			out = append(out, note.SyncedRepo{Ref: n.OriginRef, Name: n.OriginName, ID: n.OriginRefID})
 		}
 	}
 	return out, nil
 }
+
+func (r *claimRepo) AddTombstone(context.Context, note.Tombstone) error { return nil }
+func (r *claimRepo) ListTombstones(context.Context, string) ([]note.Tombstone, error) {
+	return nil, nil
+}
+func (r *claimRepo) DeleteTombstones(context.Context, string, []string) error { return nil }
+func (r *claimRepo) SetIgnored(context.Context, string, string, bool) error   { return nil }
+func (r *claimRepo) ListIgnored(context.Context) ([]string, error)            { return nil, nil }
 
 func (r *claimRepo) InsertSynced(_ context.Context, n note.Note) (note.Note, error) {
 	n.ID = fmt.Sprintf("00000000-0000-0000-0000-%012d", len(r.rows)+1)
@@ -124,10 +132,10 @@ func (r *claimRepo) Delete(_ context.Context, id string) error {
 	return nil
 }
 
-func (r *claimRepo) ListProposed(_ context.Context, now time.Time, _ int) ([]note.Note, error) {
+func (r *claimRepo) ListProposed(_ context.Context, now time.Time, _ int, fromFile bool) ([]note.Note, error) {
 	var out []note.Note
 	for _, n := range r.rows {
-		if n.IsClaim() && n.Status == note.StatusProposed && !n.Expired(now) {
+		if n.IsClaim() && n.Status == note.StatusProposed && !n.Expired(now) && (n.Origin != "") == fromFile {
 			out = append(out, n)
 		}
 	}
@@ -193,7 +201,7 @@ func (r *claimRepo) SearchClaims(_ context.Context, f note.ClaimFilter, now time
 
 // scopedAdmits is the Postgres predicate for a caller limited to some accounts.
 func scopedAdmits(f note.ClaimFilter, n note.Note) bool {
-	if n.Status != note.StatusProposed && !slices.ContainsFunc(n.Audience, func(a string) bool { return slices.Contains(f.AudienceAny, a) }) {
+	if (n.Status != note.StatusProposed || n.Origin != "") && !slices.ContainsFunc(n.Audience, func(a string) bool { return slices.Contains(f.AudienceAny, a) }) {
 		return false
 	}
 	return n.SubjectKind != note.SubjectAccount || slices.Contains(f.ScopeAccounts, n.SubjectID)
@@ -574,7 +582,7 @@ func TestKnowledgeScenarios(t *testing.T) {
 
 type failingKnowledge struct{}
 
-func (failingKnowledge) KnowledgeFor(context.Context, string, string, []string) (*note.Knowledge, error) {
+func (failingKnowledge) KnowledgeFor(context.Context, string, string, []note.RepoCandidate) (*note.Knowledge, error) {
 	return nil, fmt.Errorf("pg down")
 }
 

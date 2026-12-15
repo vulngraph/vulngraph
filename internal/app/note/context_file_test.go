@@ -2,10 +2,14 @@ package note
 
 import (
 	"encoding/json"
+	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/knowledge/contextfile"
 )
 
 const goodContext = `
@@ -124,7 +128,7 @@ func TestParseContextFile_Bounds(t *testing.T) {
 		require.Equal(t, 10, r.Skipped)
 	})
 	t.Run("a tree that is too large is refused", func(t *testing.T) {
-		file := "version: 1\nrules: [" + strings.Repeat("a, ", maxContextNodes) + "a]\n"
+		file := "version: 1\nrules: [" + strings.Repeat("a, ", contextfile.MaxNodes) + "a]\n"
 		require.Less(t, len(file), MaxContextFileBytes)
 		r := ParseContextFile("acme/net", file)
 		require.Equal(t, "the file holds too many values", r.Reason)
@@ -156,4 +160,58 @@ func TestParseContextFile_OwnRepoOnly(t *testing.T) {
 			require.Equal(t, "acme/net", v.Repo)
 		}
 	}
+}
+
+func TestParseContextFile_Hardening(t *testing.T) {
+	t.Run("a repeated key is skipped and counted, the first stands", func(t *testing.T) {
+		r := ParseContextFile("acme/net", "version: 1\nrunbook: https://first.example.com\nrunbook: https://second.example.com\naudience: ['*']\naudience: ['111']\n")
+		require.Equal(t, 2, r.Skipped)
+		require.Len(t, r.Claims, 1)
+		require.JSONEq(t, `{"url":"https://first.example.com"}`, string(r.Claims[0].Value))
+		require.Equal(t, []string{"*"}, r.Claims[0].Audience)
+	})
+	t.Run("a repeated version is not read twice", func(t *testing.T) {
+		r := ParseContextFile("acme/net", "version: 2\nversion: 1\n")
+		require.Equal(t, "version must be 1", r.Reason)
+	})
+	t.Run("with * the other audience entries mean nothing and are counted", func(t *testing.T) {
+		r := ParseContextFile("acme/net", "version: 1\naudience: ['*', '111', '222']\nrunbook: https://x.example.com\n")
+		require.Equal(t, 2, r.Skipped)
+		require.Equal(t, []string{AudienceAll}, r.Claims[0].Audience)
+	})
+	t.Run("at most five accounts are declared, the rest counted", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("version: 1\ndeploys:\n")
+		for i := range 9 {
+			fmt.Fprintf(&b, "  - account: '%d'\n", 100+i)
+		}
+		r := ParseContextFile("acme/net", b.String())
+		require.Len(t, r.Claims, contextfile.MaxDeploys)
+		require.Equal(t, 4, r.Skipped)
+	})
+}
+
+// A hostile import is refused on a count of bytes, before the parser allocates a node
+// for each value: two megabytes of one-byte items would otherwise cost hundreds of megabytes.
+func TestParseExport_RefusesAHostileDocumentCheaply(t *testing.T) {
+	doc := []byte("version: 1\nsubjects: [" + strings.Repeat("a,", (MaxImportBytes-30)/2) + "a]\n")
+	require.LessOrEqual(t, len(doc), MaxImportBytes)
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := parseExport(doc)
+	runtime.ReadMemStats(&after)
+	var invalid InvalidImportError
+	require.ErrorAs(t, err, &invalid)
+	require.Equal(t, "too many values", invalid.Detail)
+	require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(16<<20), "refused without building a tree")
+
+	t.Run("an export of every claim is under the bound", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("version: 1\nsubjects:\n")
+		for i := range MaxActiveClaims {
+			fmt.Fprintf(&b, "  - kind: asset\n    id: a-%d\n    claims:\n      - relation: deploys_from\n        value: {repo: acme/infra-%d, path: stacks/db-%d}\n        audience: [\"111\", \"222\"]\n", i, i, i)
+		}
+		require.Less(t, contextfile.StructureTokens([]byte(b.String())), maxImportTokens)
+	})
 }

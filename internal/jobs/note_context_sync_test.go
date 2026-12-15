@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 )
 
 type fakeContextClaims struct {
-	synced   []string
+	synced   []note.SyncedRepo
 	applied  []note.RepoContext
 	retired  []string
 	applyErr map[string]error
@@ -38,8 +39,17 @@ func (f *fakeContextClaims) RetireRepoContext(_ context.Context, repo string) (n
 	return note.SyncResult{Retired: 1}, nil
 }
 
-func (f *fakeContextClaims) SyncedRepos(context.Context) ([]string, error) {
+func (f *fakeContextClaims) SyncedRepos(context.Context) ([]note.SyncedRepo, error) {
 	return f.synced, f.listErr
+}
+
+// syncedRepos names repos that have claims, spelled as given and keyed in lower case.
+func syncedRepos(names ...string) []note.SyncedRepo {
+	out := make([]note.SyncedRepo, len(names))
+	for i, n := range names {
+		out[i] = note.SyncedRepo{Ref: strings.ToLower(n), Name: n, ID: "node-" + n}
+	}
+	return out
 }
 
 type fakeContextRepos struct {
@@ -103,12 +113,12 @@ func TestNoteContextSync_AFileThatWasReadIsApplied(t *testing.T) {
 }
 
 func TestNoteContextSync_AFileThatIsGoneRetiresItsClaims(t *testing.T) {
-	c := &fakeContextClaims{synced: []string{"acme/other", "acme/gone"}}
+	c := &fakeContextClaims{synced: syncedRepos("acme/other", "acme/gone")}
 	r := &fakeContextRepos{
 		listed: []asset.Asset{contextRepo("acme/other", asset.ContextFileAbsent, recheckNow, nil)},
 	}
 	require.NoError(t, runContextSync(t, c, r))
-	require.Equal(t, []note.RepoContext{{Repo: "acme/other", State: note.ContextAbsent}}, c.applied, "read and found without a file")
+	require.Equal(t, []note.RepoContext{{Repo: "acme/other", Name: "acme/other", State: note.ContextAbsent}}, c.applied, "read and found without a file")
 	require.Equal(t, []string{"acme/gone"}, c.retired, "a repo no longer in the inventory")
 }
 
@@ -127,7 +137,7 @@ func TestNoteContextSync_UnreadIsNeverRetired(t *testing.T) {
 	}
 	for name, a := range cases {
 		t.Run(name, func(t *testing.T) {
-			c := &fakeContextClaims{synced: []string{"acme/net"}}
+			c := &fakeContextClaims{synced: syncedRepos("acme/net")}
 			require.NoError(t, runContextSync(t, c, &fakeContextRepos{listed: []asset.Asset{a}}))
 			require.Equal(t, []note.RepoContext{{Repo: "acme/net", State: note.ContextUnread}}, c.applied)
 			require.Empty(t, c.retired)
@@ -135,14 +145,14 @@ func TestNoteContextSync_UnreadIsNeverRetired(t *testing.T) {
 	}
 
 	t.Run("a failed lookup of a repo missing from the listing retires nothing and fails the run", func(t *testing.T) {
-		c := &fakeContextClaims{synced: []string{"acme/net"}}
+		c := &fakeContextClaims{synced: syncedRepos("acme/net")}
 		r := &fakeContextRepos{lookup: map[string]error{"acme/net": errors.New("clickhouse down")}}
 		require.Error(t, runContextSync(t, c, r))
 		require.Empty(t, c.retired)
 		require.Empty(t, c.applied)
 	})
 	t.Run("a failed listing retires nothing and fails the run", func(t *testing.T) {
-		c := &fakeContextClaims{synced: []string{"acme/net"}}
+		c := &fakeContextClaims{synced: syncedRepos("acme/net")}
 		require.Error(t, runContextSync(t, c, &fakeContextRepos{listErr: errors.New("clickhouse down")}))
 		require.Empty(t, c.retired)
 		require.Empty(t, c.applied)
@@ -164,7 +174,7 @@ func TestNoteContextSync_UnreadIsNeverRetired(t *testing.T) {
 }
 
 func TestNoteContextSync_ARepoBeyondTheListingIsLookedUpOnItsOwn(t *testing.T) {
-	c := &fakeContextClaims{synced: []string{"acme/big"}}
+	c := &fakeContextClaims{synced: syncedRepos("acme/big")}
 	r := &fakeContextRepos{byID: map[string]asset.Asset{
 		"acme/big": contextRepo("acme/big", asset.ContextFilePresent, recheckNow, map[string]string{asset.MetaContextClaims: syncClaimsJSON}),
 	}}
@@ -184,4 +194,28 @@ func TestNoteContextSync_ClaimsDecodeLikeTheCollectorWroteThem(t *testing.T) {
 	var claims []note.ContextClaim
 	require.NoError(t, json.Unmarshal([]byte(syncClaimsJSON), &claims))
 	require.Equal(t, note.SubjectRepo, claims[0].SubjectKind)
+}
+
+// A repo is looked up as GitHub spells it. Its key is lower case, so a mixed-case
+// repo outside the listing must be found by its name, and one whose spelling was
+// not kept is unread, never taken for gone.
+func TestNoteContextSync_AMixedCaseRepoOutsideTheListingIsNotRetired(t *testing.T) {
+	present := contextRepo("Acme/Mixed-Repo", asset.ContextFilePresent, recheckNow, map[string]string{
+		asset.MetaContextClaims: syncClaimsJSON, asset.MetaContextRepoID: "node-1", asset.MetaContextSHA: "sha1",
+	})
+	c := &fakeContextClaims{synced: syncedRepos("Acme/Mixed-Repo")}
+	r := &fakeContextRepos{byID: map[string]asset.Asset{"Acme/Mixed-Repo": present}}
+	require.NoError(t, runContextSync(t, c, r))
+	require.Equal(t, []string{"Acme/Mixed-Repo"}, r.looked, "looked up as GitHub spells it")
+	require.Empty(t, c.retired)
+	require.Equal(t, "acme/mixed-repo", c.applied[0].Repo)
+	require.Equal(t, "Acme/Mixed-Repo", c.applied[0].Name)
+	require.Equal(t, "node-1", c.applied[0].RepoID, "and with its node id")
+
+	t.Run("a spelling that was not kept proves nothing", func(t *testing.T) {
+		c := &fakeContextClaims{synced: []note.SyncedRepo{{Ref: "acme/mixed-repo"}}}
+		require.NoError(t, runContextSync(t, c, &fakeContextRepos{}))
+		require.Empty(t, c.retired)
+		require.Equal(t, []note.RepoContext{{Repo: "acme/mixed-repo", State: note.ContextUnread}}, c.applied)
+	})
 }

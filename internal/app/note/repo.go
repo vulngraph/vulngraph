@@ -234,9 +234,10 @@ func nonNil(s []string) []string {
 	return s
 }
 
-// ListProposed returns up to limit unexpired proposals, newest first.
-func (r *PGRepo) ListProposed(ctx context.Context, now time.Time, limit int) ([]Note, error) {
-	rows, err := r.q.ListProposedClaims(ctx, sqlcgen.ListProposedClaimsParams{Now: now, MaxRows: int32(limit)})
+// ListProposed returns up to limit unexpired proposals, newest first: the leads read from
+// repo files when fromFile is set, every other proposal when not.
+func (r *PGRepo) ListProposed(ctx context.Context, now time.Time, limit int, fromFile bool) ([]Note, error) {
+	rows, err := r.q.ListProposedClaims(ctx, sqlcgen.ListProposedClaimsParams{Now: now, MaxRows: int32(limit), FromFile: fromFile})
 	if err != nil {
 		return nil, fmt.Errorf("ListProposed: %w", err)
 	}
@@ -447,7 +448,7 @@ func toNote(row sqlcgen.Note) Note {
 		ConfirmedBy: row.ConfirmedBy,
 		// NULL confirmed_at = never confirmed → zero time.
 		ConfirmedAt: row.ConfirmedAt.Time,
-		Origin:      row.Origin, OriginRef: row.OriginRef, Anchor: row.Anchor, SourceUnreadAt: row.SourceUnreadAt.Time,
+		Origin:      row.Origin, OriginRef: row.OriginRef, OriginRefID: row.OriginRefID, OriginName: row.OriginName, Anchor: row.Anchor, SourceUnreadAt: row.SourceUnreadAt.Time,
 	}
 }
 
@@ -508,10 +509,68 @@ func (r *PGRepo) ListSynced(ctx context.Context, repo string) ([]Note, error) {
 }
 
 // ListSyncedRepos returns the repos that have claims read from their files.
-func (r *PGRepo) ListSyncedRepos(ctx context.Context) ([]string, error) {
-	repos, err := r.q.ListSyncedRepos(ctx)
+func (r *PGRepo) ListSyncedRepos(ctx context.Context) ([]SyncedRepo, error) {
+	rows, err := r.q.ListSyncedRepos(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("ListSyncedRepos: %w", err)
+	}
+	out := make([]SyncedRepo, len(rows))
+	for i, row := range rows {
+		out[i] = SyncedRepo{Ref: row.OriginRef, Name: row.OriginName, ID: row.OriginRefID}
+	}
+	return out, nil
+}
+
+// AddTombstone records that a person deleted a claim a repo's file declares.
+func (r *PGRepo) AddTombstone(ctx context.Context, t Tombstone) error {
+	err := r.q.UpsertSyncTombstone(ctx, sqlcgen.UpsertSyncTombstoneParams{OriginRef: t.OriginRef, OriginRefID: t.OriginRefID, SyncKey: t.SyncKey, Anchor: t.Anchor})
+	if err != nil {
+		return fmt.Errorf("AddTombstone: %w", err)
+	}
+	return nil
+}
+
+// ListTombstones returns a repo's tombstones.
+func (r *PGRepo) ListTombstones(ctx context.Context, repo string) ([]Tombstone, error) {
+	rows, err := r.q.ListSyncTombstones(ctx, repo)
+	if err != nil {
+		return nil, fmt.Errorf("ListTombstones: %w", err)
+	}
+	out := make([]Tombstone, len(rows))
+	for i, row := range rows {
+		out[i] = Tombstone{OriginRef: row.OriginRef, OriginRefID: row.OriginRefID, SyncKey: row.SyncKey, Anchor: row.Anchor}
+	}
+	return out, nil
+}
+
+// DeleteTombstones removes a repo's tombstones with these keys, or all of them when keys is nil.
+func (r *PGRepo) DeleteTombstones(ctx context.Context, repo string, keys []string) error {
+	err := r.q.DeleteSyncTombstones(ctx, sqlcgen.DeleteSyncTombstonesParams{OriginRef: repo, Every: keys == nil, Keys: nonNil(keys)})
+	if err != nil {
+		return fmt.Errorf("DeleteTombstones: %w", err)
+	}
+	return nil
+}
+
+// SetIgnored makes the sync stop reading a repo's file, or read it again.
+func (r *PGRepo) SetIgnored(ctx context.Context, repo, by string, ignored bool) error {
+	var err error
+	if ignored {
+		err = r.q.UpsertIgnoredRepo(ctx, sqlcgen.UpsertIgnoredRepoParams{OriginRef: repo, SetBy: by})
+	} else {
+		err = r.q.DeleteIgnoredRepo(ctx, repo)
+	}
+	if err != nil {
+		return fmt.Errorf("SetIgnored: %w", err)
+	}
+	return nil
+}
+
+// ListIgnored returns the repos the sync does not read.
+func (r *PGRepo) ListIgnored(ctx context.Context) ([]string, error) {
+	repos, err := r.q.ListIgnoredRepos(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("ListIgnored: %w", err)
 	}
 	return repos, nil
 }
@@ -522,7 +581,7 @@ func (r *PGRepo) InsertSynced(ctx context.Context, n Note) (Note, error) {
 	row, err := r.q.InsertSyncedClaim(ctx, sqlcgen.InsertSyncedClaimParams{
 		SubjectKind: n.SubjectKind, SubjectID: n.SubjectID, Author: n.Author, Status: n.Status, ExpiresAt: n.ExpiresAt,
 		Relation: n.Relation, Value: []byte(n.Value), Audience: nonNil(n.Audience), ContentHash: n.ContentHash,
-		Origin: n.Origin, OriginRef: n.OriginRef, Anchor: n.Anchor,
+		Origin: n.Origin, OriginRef: n.OriginRef, OriginRefID: n.OriginRefID, OriginName: n.OriginName, Anchor: n.Anchor,
 	})
 	if err != nil {
 		return Note{}, fmt.Errorf("InsertSynced: %w", err)

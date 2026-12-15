@@ -45,13 +45,14 @@ const proposal = {
 
 function notesHandler(proposals: unknown[]) {
   return http.get("/api/notes", ({ request }) => {
-    const claims = new URL(request.url).searchParams.get("claims");
-    return HttpResponse.json(claims === "proposed" ? proposals : []);
+    const q = new URL(request.url).searchParams;
+    const fromFile = q.get("origin") === "file";
+    return HttpResponse.json(q.get("claims") === "proposed" ? (proposals as { origin?: string }[]).filter((p) => !!p.origin === fromFile) : []);
   });
 }
 
 async function openPage(proposals: unknown[] = [proposal]) {
-  server.use(meHandler("admin"), notesHandler(proposals));
+  server.use(meHandler("admin"), notesHandler(proposals), http.get("/api/notes/context-repos", () => HttpResponse.json([])));
   renderApp("/settings?sub=knowledge");
   await screen.findByText("Proposed by agents");
 }
@@ -270,6 +271,7 @@ test("a claim read from a repo's file says where it came from, not who proposed 
   };
   await openPage([synced]);
   expect(await screen.findByText(/context file at/)).toBeInTheDocument();
+  expect(screen.getByText("Leads from repo files")).toBeInTheDocument();
   expect(screen.getByText("abcdef1")).toBeInTheDocument();
   expect(screen.getAllByText("acme/infra")).toHaveLength(2); // the value, and the repo it was read from
   expect(screen.queryByText(/proposed by/)).not.toBeInTheDocument();

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -28,6 +29,10 @@ func TestPGRepo_SyncedClaims(t *testing.T) {
 	t.Cleanup(func() {
 		_, err := pool.Exec(ctx, "DELETE FROM notes WHERE origin_ref = $1", origin)
 		require.NoError(t, err)
+		_, err = pool.Exec(ctx, "DELETE FROM note_sync_tombstones WHERE origin_ref = $1", origin)
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, "DELETE FROM note_sync_ignored WHERE origin_ref = $1", origin)
+		require.NoError(t, err)
 	})
 	now := time.Now()
 	synced := func(kind, id, relation string, value any, status string) Note {
@@ -35,7 +40,7 @@ func TestPGRepo_SyncedClaims(t *testing.T) {
 		require.NoError(t, err)
 		n := Note{
 			SubjectKind: kind, SubjectID: id, Relation: relation, Value: raw, Author: "sync:github:" + origin, AuthorKind: AuthorSync,
-			Status: status, ExpiresAt: now.Add(SyncClaimTTL), Origin: OriginSyncGitHub, OriginRef: origin, Anchor: "blob1",
+			Status: status, ExpiresAt: now.Add(SyncClaimTTL), Origin: OriginSyncGitHub, OriginRef: origin, OriginRefID: "node-it", OriginName: "It-Sync/Net", Anchor: "blob1",
 			Audience: []string{"*"},
 		}
 		n.ContentHash = ContentHash(kind, id, relation, raw, n.Audience)
@@ -53,7 +58,7 @@ func TestPGRepo_SyncedClaims(t *testing.T) {
 		got, err := repo.ListClaims(ctx, []Subject{{SubjectRepo, origin}, {SubjectAccount, account}}, now, "")
 		require.NoError(t, err)
 		require.Len(t, got, 2)
-		review, err := repo.ListProposed(ctx, now, 1000)
+		review, err := repo.ListProposed(ctx, now, 1000, true)
 		require.NoError(t, err)
 		var found bool
 		for _, n := range review {
@@ -111,10 +116,59 @@ func TestPGRepo_SyncedClaims(t *testing.T) {
 	t.Run("the repos with claims, and deleting them", func(t *testing.T) {
 		repos, err := repo.ListSyncedRepos(ctx)
 		require.NoError(t, err)
-		require.Contains(t, repos, origin)
+		require.Contains(t, repos, SyncedRepo{Ref: origin, Name: "It-Sync/Net", ID: "node-it"})
 		n, err := repo.DeleteSynced(ctx, []string{fact.ID, lead.ID})
 		require.NoError(t, err)
 		require.EqualValues(t, 2, n)
+	})
+	t.Run("a scoped search finds a file lead by its audience, not by being proposed", func(t *testing.T) {
+		lead := synced(SubjectAccount, account+"-b", RelationDeploysFrom, repoValue{Repo: origin}, StatusProposed)
+		t.Cleanup(func() { _, _ = repo.DeleteSynced(ctx, []string{lead.ID}) })
+		f := ClaimFilter{SubjectID: lead.SubjectID, Scoped: true, AudienceAny: []string{"*"}, ScopeAccounts: []string{lead.SubjectID}}
+		got, err := repo.SearchClaims(ctx, f, now, 10)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		f.AudienceAny = []string{"222"}
+		got, err = repo.SearchClaims(ctx, f, now, 10)
+		require.NoError(t, err)
+		require.Empty(t, got, "a proposal from a file passes the audience check like any claim")
+	})
+	t.Run("the review queue lists file leads apart from other proposals", func(t *testing.T) {
+		lead := synced(SubjectAccount, account+"-c", RelationDeploysFrom, repoValue{Repo: origin}, StatusProposed)
+		t.Cleanup(func() { _, _ = repo.DeleteSynced(ctx, []string{lead.ID}) })
+		files, err := repo.ListProposed(ctx, now, 1000, true)
+		require.NoError(t, err)
+		agents, err := repo.ListProposed(ctx, now, 1000, false)
+		require.NoError(t, err)
+		require.True(t, slices.ContainsFunc(files, func(n Note) bool { return n.ID == lead.ID }))
+		require.False(t, slices.ContainsFunc(agents, func(n Note) bool { return n.ID == lead.ID }))
+	})
+	t.Run("tombstones and ignored repos are stored", func(t *testing.T) {
+		tomb := Tombstone{OriginRef: origin, OriginRefID: "node-it", SyncKey: "k1", Anchor: "blob1"}
+		require.NoError(t, repo.AddTombstone(ctx, tomb))
+		tomb.Anchor = "blob2"
+		require.NoError(t, repo.AddTombstone(ctx, tomb))
+		require.NoError(t, repo.AddTombstone(ctx, Tombstone{OriginRef: origin, OriginRefID: "node-it", SyncKey: "k2", Anchor: "blob2"}))
+		got, err := repo.ListTombstones(ctx, origin)
+		require.NoError(t, err)
+		require.ElementsMatch(t, []Tombstone{tomb, {OriginRef: origin, OriginRefID: "node-it", SyncKey: "k2", Anchor: "blob2"}}, got)
+		require.NoError(t, repo.DeleteTombstones(ctx, origin, []string{"k1"}))
+		got, err = repo.ListTombstones(ctx, origin)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		require.NoError(t, repo.DeleteTombstones(ctx, origin, nil))
+		got, err = repo.ListTombstones(ctx, origin)
+		require.NoError(t, err)
+		require.Empty(t, got)
+
+		require.NoError(t, repo.SetIgnored(ctx, origin, "boss", true))
+		ignored, err := repo.ListIgnored(ctx)
+		require.NoError(t, err)
+		require.Contains(t, ignored, origin)
+		require.NoError(t, repo.SetIgnored(ctx, origin, "boss", false))
+		ignored, err = repo.ListIgnored(ctx)
+		require.NoError(t, err)
+		require.NotContains(t, ignored, origin)
 	})
 	t.Run("the table refuses a sync row without an origin, and a person's row with one", func(t *testing.T) {
 		_, err := pool.Exec(ctx, `INSERT INTO notes (subject_kind, subject_id, author, author_kind, status, expires_at, relation, origin, origin_ref)

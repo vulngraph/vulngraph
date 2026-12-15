@@ -94,10 +94,10 @@ func TestImportYAML_RoundTripsAsProposalsThatAnotherPersonAccepts(t *testing.T) 
 	require.Equal(t, 5, imports)
 
 	t.Run("an import's claims are not served before review", func(t *testing.T) {
-		k, err := dst.KnowledgeFor(context.Background(), "a-1", "111", []string{"acme/infra"})
+		k, err := dst.KnowledgeFor(context.Background(), "a-1", "111", cands("acme/infra"))
 		require.NoError(t, err)
 		require.Nil(t, k)
-		k, err = dst.KnowledgeFor(credCtx(t, "k1", "u1"), "a-1", "111", []string{"acme/infra"})
+		k, err = dst.KnowledgeFor(credCtx(t, "k1", "u1"), "a-1", "111", cands("acme/infra"))
 		require.NoError(t, err)
 		require.Nil(t, k, "not even to a key of the importer")
 	})

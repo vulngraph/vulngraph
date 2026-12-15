@@ -256,6 +256,8 @@ var sessionOnlyRoutes = []string{
 	"POST /api/notes/{id}/confirm",
 	"GET /api/notes/export",
 	"POST /api/notes/import",
+	"GET /api/notes/context-repos",
+	"PUT /api/notes/context-repos",
 	"POST /api/agent/proposals/{id}/decision",
 	"POST /api/agent/work-items/{id}/cancel",
 	"GET /api/oauth/requests/{id}",

@@ -142,6 +142,8 @@ paths:
 
   /api/notes:
     $ref: './domains/note.yaml#/components/pathItems/notes'
+  /api/notes/context-repos:
+    $ref: './domains/note.yaml#/components/pathItems/contextRepos'
   /api/notes/export:
     $ref: './domains/note.yaml#/components/pathItems/exportNotes'
   /api/notes/import:

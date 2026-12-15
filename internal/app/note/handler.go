@@ -174,7 +174,9 @@ func (h *Handler) listClaims(w http.ResponseWriter, r *http.Request) ([]Evaluate
 	return rows, nil
 }
 
-// listProposals serves claims=proposed. The proposals name the credentials that
+// listProposals serves claims=proposed, by default the proposals of agents and
+// imports; origin=file lists the leads read from repo files instead, apart so that
+// they cannot push the others out of the page. The proposals name the credentials that
 // made them and every claim they contradict, so only an unlimited admin session
 // reads them: the service refuses an API key, and a credential limited to some
 // accounts would see claims outside them.
@@ -191,7 +193,12 @@ func (h *Handler) listProposals(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.InvalidInput("claims=proposed takes no limit, cursor or relation"))
 		return
 	}
-	views, err := h.svc.Proposals(r.Context())
+	origin := r.URL.Query().Get("origin")
+	if origin != "" && origin != "agent" && origin != "file" {
+		errs.WriteHTTPError(w, errs.InvalidInput("origin must be agent or file"))
+		return
+	}
+	views, err := h.svc.Proposals(r.Context(), origin == "file")
 	if writeInputError(w, err) {
 		return
 	}

@@ -1,7 +1,7 @@
 name: Website published
 
 # website/ is the source of vulngraph.ai. The vulngraph.github.io repository
-# publishes it, when Website deploy asks after a merge and on its own schedule,
+# publishes it on its own schedule or when its Website workflow is run by hand,
 # and writes the commit it published to /version.txt. This fails when the live
 # site is behind main for more than six hours, so a stopped publisher is
 # noticed instead of the site going stale.
@@ -39,5 +39,5 @@ jobs:
             echo "website/ changed $age seconds ago; the publisher has six hours"
             exit 0
           fi
-          echo "::error::vulngraph.ai serves '$live' but website/ on main is at $want. Run the Website workflow in vulngraph/vulngraph.github.io, and check that SITE_DEPLOY_TOKEN is set and current."
+          echo "::error::vulngraph.ai serves '$live' but website/ on main is at $want. Run the Website workflow in vulngraph/vulngraph.github.io: gh workflow run pages.yaml --repo vulngraph/vulngraph.github.io"
           exit 1

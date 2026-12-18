@@ -11,7 +11,7 @@ The GitHub connector collects a lot and raises few hygiene findings from it. Onl
 checks have Provider GitHub: `github-public-repo` (Low), `github-no-branch-protection` (Medium) and
 `github-no-codeowners-file` (Medium). One compliance mapping exists (`CIS-GH-1.1`).
 
-Four distinct gaps, checked against `main` at 7916336e:
+Four distinct gaps, checked against `main` at 7916336e (all cited files unchanged since):
 
 1. **Collected but never judged.** ADR 107 review-requirement metadata (`review_required`,
    `review_admin_enforced`, `review_dismisses_stale`, `review_bypass_actors`, ...) is consumed only
@@ -36,8 +36,9 @@ Four distinct gaps, checked against `main` at 7916336e:
 
 ## Goals
 
-1. Fix gap 2 first: protection is `enabled` when classic protection **or** an active ruleset binds
-   the default branch, and unobserved otherwise. No finding on unobserved.
+1. Fix gap 2 first: `github-no-branch-protection` fires only when classic protection is absent
+   **and** no active ruleset binds the default branch **and** the rules were observed.
+   `branch_protection` itself keeps its classic-only meaning. No finding on unobserved.
 2. Ship checks over metadata we already collect (gap 1). No new API calls.
 3. Lint workflows from the files we already fetch (gap 4). No new API calls.
 4. Collect repo settings, then org settings, then credentials (gap 3), each stage optional-permission
@@ -95,9 +96,13 @@ Repo (`github_repo`, from ADR 107 keys and the new rule keys): `github-repo-no-r
 `github-repo-no-required-status-checks` (Low). `unknown` never fires. `review_admin_enforced` is `unknown` when a repo has no classic rule, so
 that check covers only repos with a classic rule that is not admin-enforced.
 
-Key conventions differ and both are kept: the ADR 107 keys are written as the string `"unknown"`
-when unread (omitted only for archived repos or repos without a default branch); the new keys are
-omitted when unobserved, like `branch_protection`. Checks treat both as non-firing.
+Key conventions differ and both are kept. `review_required` is written as the string `"unknown"` when
+the state could not be read; `review_dismisses_stale`, `review_bypass_actors` and the other review keys
+are omitted in that case, and `review_admin_enforced` and `review_bypass_actors` can still be
+`"unknown"` while the state is known (`asset/review.go`). The new keys are omitted when unobserved,
+like `branch_protection`. Checks treat omitted and `"unknown"` alike as non-firing. Checks that read a
+secondary review key (`github-repo-stale-reviews-not-dismissed`, `github-repo-admins-bypass-review`)
+also require `review_required == "true"`, so they never fire on a repo with no required review.
 
 App (`github_app_installation` / `github_app_grant`): `github-app-third-party-admin-permission`
 (High; `app_relationship == "third_party"` holding administration, workflows, secrets or contents
@@ -109,7 +114,7 @@ write), `github-app-all-repos-write` (Medium; `repository_selection == "all"` wi
 
 `workflow_visibility.go` already fetches up to 50 workflow files per repo (the tree through
 `repository_read_cache`, file contents through `fetchFileContent`) and calls
-`iac.ParseWorkflowSupplyChain`, so lint adds no requests and leaves the 4N+200 ceiling unchanged.
+`iac.ParseWorkflowSupplyChain`, so lint adds no requests and leaves the current request ceiling unchanged (`6N+200`, `7N+200` with a pending poll; the older `4N+200` figure was retired with the synchronous SBOM endpoint, see `github-async-sbom-reports.md`).
 The parser today keeps triggers, public-input triggers, tokens, calls, cloud and credential
 references and the untrusted checkout and expression detection (`workflow_untrusted.go`). It does
 **not** keep per-step `uses` pinning, whether a `permissions:` block exists, or `runs-on`
@@ -224,7 +229,7 @@ section 1. Coverage statements live in `docs/capabilities.md:61` and the generat
 ## Rollout
 
 0. **Spike** on a real installation: which org fields, `installations` and `2fa_disabled` an
-   installation token actually receives. Shrinks stage 5 if needed.
+   installation token actually receives. Shrinks stage 4 if needed.
 1. **Rulesets and checks over existing metadata** (sections 1 and 2) plus the `connecting.md` fix.
    No new permission.
 2. **Workflow lint** (section 3). No new request.
@@ -242,7 +247,7 @@ findings on ruleset-only orgs, none on unobserved), which is called out in the P
 2. Ruleset with bypass actors: protected-but-bypassable (this spec) or not protected (ADR 107
    semantics for the review gate)?
 3. What an installation token returns for owner-gated org fields (stage 0).
-4. PAT owner who has left the org: needs the member list; in stage 5 or later?
+4. PAT owner who has left the org: needs the member list; in stage 4 or later?
 5. `github-repo-no-secret-scanning`: public repos get it free; exclude them?
 6. Compliance: only `CIS-GH-1.1` exists. New checks ship unmapped until each CIS GitHub id is
    confirmed against the benchmark text.

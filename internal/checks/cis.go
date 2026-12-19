@@ -90,6 +90,14 @@ func Default() *Registry {
 		// GitHub supply-chain
 		githubNoBranchProtection, // no branch protection = unreviewed code to prod
 		githubNoCodeowners,       // no CODEOWNERS = no automatic owner review
+		// GitHub workflow lint, from the workflow files the collector already reads
+		githubWorkflowUnpinnedAction,
+		githubWorkflowNoPermissions,
+		githubWorkflowWriteAll,
+		githubWorkflowPRTargetCheckout,
+		githubWorkflowExpressionInjection,
+		githubWorkflowRunForkArtifact,
+		githubWorkflowSelfHostedPublic,
 		// Kubernetes cluster identity: the connector's configured cluster_name
 		// disagreeing with the cluster's own name breaks every name-keyed join
 		// into cloud cluster inventory, silently.

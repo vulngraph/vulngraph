@@ -59,7 +59,7 @@ if the engine is unavailable; raw Cypher, saved queries and NL-to-Cypher do not.
 
 About 904 posture checks, mostly AWS (roughly AWS 470, GCP 130, Kubernetes 130, Azure 120,
 Oracle Cloud 44, Cloudflare 6, GitHub and Google Workspace a handful, at time of writing). They cover CIS Benchmark controls and other common misconfigurations. Oracle Cloud checks map to the CIS Oracle Cloud Infrastructure Foundations Benchmark 3.1.2: IAM policies, user MFA and credential age, security lists and network security groups, Compute instance settings, Events notification rules, flow and bucket logs, Cloud Guard, Vault key rotation, customer-managed encryption keys, bucket versioning and compartment structure. Per-benchmark coverage is in
-[`docs/cspm-coverage.md`](cspm-coverage.md). There are also 66 documented CIEM
+[`docs/cspm-coverage.md`](cspm-coverage.md). GitHub workflow lint reads the workflow files the connector already fetches and flags unpinned third-party actions, missing or `write-all` token permissions, `pull_request_target` checkouts of pull request code, expression injection into `run:` steps, `workflow_run` artifact downloads and self-hosted runners in public repositories, with higher severity when the workflow exchanges its OIDC token for a GitHub App token. There are also 66 documented CIEM
 privilege-escalation techniques across AWS, GCP and Azure. AWS evaluation applies unconditional
 explicit Deny statements, permission boundaries and SCPs, and Azure honours role NotActions.
 Negated deny exceptions stay grouped within each statement. Trust analysis separates assumption

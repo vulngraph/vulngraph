@@ -358,6 +358,9 @@ func TestCollect_UnknownBranchProtection_OmitsKey(t *testing.T) {
 			require.Equal(t, "unknown", a.Metadata["review_required"],
 				"an unread review rule is written as unknown, never false and never left to read as absent")
 			require.NotContains(t, a.Metadata, "review_count")
+			for _, k := range []string{"ruleset_coverage", "ruleset_rule_types", "ruleset_rules_complete", "ruleset_bypass_actors", "classic_allows_force_push", "classic_requires_status_checks"} {
+				require.NotContains(t, a.Metadata, k, "unread rules write no rule key: an absent key is unknown, never an empty rule list")
+			}
 		}
 	}
 }

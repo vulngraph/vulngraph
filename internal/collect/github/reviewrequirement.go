@@ -99,6 +99,8 @@ type reviewClassic struct {
 	IsAdminEnforced              bool `json:"isAdminEnforced"`
 	// AllowsForcePushes is nil when the field was not returned.
 	AllowsForcePushes *bool `json:"allowsForcePushes"`
+	// RequiresStatusChecks is nil when the field was not returned.
+	RequiresStatusChecks *bool `json:"requiresStatusChecks"`
 	// BypassPullRequestAllowances is nil when the connection was not returned.
 	BypassPullRequestAllowances *totalCount `json:"bypassPullRequestAllowances"`
 }
@@ -141,7 +143,7 @@ func (c *Collector) reviewBatch(ctx context.Context, baseURL, token string, batc
 	for i, r := range batch {
 		owner, name, _ := strings.Cut(r.FullName, "/")
 		fmt.Fprintf(&q, " r%d: repository(owner:%q, name:%q){ defaultBranchRef{ "+
-			"branchProtectionRule{ requiresApprovingReviews requiredApprovingReviewCount requiresCodeOwnerReviews dismissesStaleReviews requireLastPushApproval isAdminEnforced allowsForcePushes bypassPullRequestAllowances(first:1){ totalCount } } "+
+			"branchProtectionRule{ requiresApprovingReviews requiredApprovingReviewCount requiresCodeOwnerReviews dismissesStaleReviews requireLastPushApproval isAdminEnforced allowsForcePushes requiresStatusChecks bypassPullRequestAllowances(first:1){ totalCount } } "+
 			"rules(first:%d){ pageInfo{ hasNextPage } nodes{ type repositoryRuleset{ enforcement bypassActors(first:1){ totalCount } } "+
 			"parameters{ ... on PullRequestParameters{ requiredApprovingReviewCount requireCodeOwnerReview dismissStaleReviewsOnPush requireLastPushApproval } } } } } }",
 			i, owner, name, reviewRulesPerRepo)

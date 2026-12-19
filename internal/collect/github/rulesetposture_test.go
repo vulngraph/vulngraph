@@ -76,8 +76,8 @@ func TestObserveBranchRules(t *testing.T) {
 		},
 		{
 			name:     "the classic force-push setting is carried",
-			classic:  &reviewClassic{AllowsForcePushes: &yes},
-			want:     branchRules{Complete: true, BypassKnown: true, ClassicForcePush: &yes},
+			classic:  &reviewClassic{AllowsForcePushes: &yes, RequiresStatusChecks: &no},
+			want:     branchRules{Complete: true, BypassKnown: true, ClassicForcePush: &yes, ClassicStatusChecks: &no},
 			observed: true,
 		},
 		{
@@ -101,8 +101,8 @@ func TestBranchRulesMetadata(t *testing.T) {
 	no := false
 	require.Equal(t, map[string]string{
 		"ruleset_coverage": "observed", "ruleset_rule_types": "DELETION,PULL_REQUEST", "ruleset_rules_complete": "true",
-		"ruleset_bypass_actors": "2", "classic_allows_force_push": "false",
-	}, branchRules{Types: []string{"DELETION", "PULL_REQUEST"}, Complete: true, BypassActors: 2, BypassKnown: true, ClassicForcePush: &no}.Metadata())
+		"ruleset_bypass_actors": "2", "classic_allows_force_push": "false", "classic_requires_status_checks": "false",
+	}, branchRules{Types: []string{"DELETION", "PULL_REQUEST"}, Complete: true, BypassActors: 2, BypassKnown: true, ClassicForcePush: &no, ClassicStatusChecks: &no}.Metadata())
 
 	require.Equal(t, map[string]string{
 		"ruleset_coverage": "observed", "ruleset_rule_types": "", "ruleset_rules_complete": "false",

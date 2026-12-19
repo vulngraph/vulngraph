@@ -15,6 +15,7 @@ const (
 	metaRulesetRulesComplete = "ruleset_rules_complete"
 	metaRulesetBypassActors  = "ruleset_bypass_actors"
 	metaClassicForcePush     = "classic_allows_force_push"
+	metaClassicStatusChecks  = "classic_requires_status_checks"
 
 	rulesetCoverageObserved = "observed"
 )
@@ -30,9 +31,11 @@ type branchRules struct {
 	// bind the branch. It means something only when BypassKnown.
 	BypassActors int
 	BypassKnown  bool
-	// ClassicForcePush is whether the classic rule allows force pushes; nil
-	// without a classic rule or when the field was not returned.
-	ClassicForcePush *bool
+	// ClassicForcePush and ClassicStatusChecks are whether the classic rule
+	// allows force pushes and requires status checks; nil without a classic
+	// rule or when the field was not returned.
+	ClassicForcePush    *bool
+	ClassicStatusChecks *bool
 }
 
 // observeBranchRules reads the rules binding a branch. Only an active ruleset
@@ -43,7 +46,7 @@ type branchRules struct {
 func observeBranchRules(classic *reviewClassic, rules []reviewRule, truncated bool) (branchRules, bool) {
 	out := branchRules{Complete: !truncated, BypassKnown: true}
 	if classic != nil {
-		out.ClassicForcePush = classic.AllowsForcePushes
+		out.ClassicForcePush, out.ClassicStatusChecks = classic.AllowsForcePushes, classic.RequiresStatusChecks
 	}
 	for _, r := range rules {
 		rs := r.RepositoryRuleset
@@ -82,6 +85,9 @@ func (b branchRules) Metadata() map[string]string {
 	}
 	if b.ClassicForcePush != nil {
 		m[metaClassicForcePush] = strconv.FormatBool(*b.ClassicForcePush)
+	}
+	if b.ClassicStatusChecks != nil {
+		m[metaClassicStatusChecks] = strconv.FormatBool(*b.ClassicStatusChecks)
 	}
 	return m
 }

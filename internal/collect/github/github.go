@@ -200,7 +200,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	branchProtection := c.collectBranchProtection(ctx, baseURL, instToken, repos)
 	// Review requirement: whether that branch needs an approving review by people
 	// (ADR 107). Unknown, never false, for a repo whose rule was not read.
-	reviews := c.collectReviewRequirements(ctx, baseURL, instToken, repos, branchProtection)
+	reviews, ruleStates := c.collectReviewRequirements(ctx, baseURL, instToken, repos, branchProtection)
 
 	// CODEOWNERS: stamped on each repo asset so owner resolution can route a
 	// resource declared in this repo to the team owning the declaring file.
@@ -276,6 +276,9 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		}
 		if rr, ok := reviews[r.FullName]; ok {
 			maps.Copy(meta, rr.Metadata())
+		}
+		if br, ok := ruleStates[r.FullName]; ok {
+			maps.Copy(meta, br.Metadata())
 		}
 		if co, ok := codeowners[r.FullName]; ok {
 			meta[asset.MetaCodeowners] = co

@@ -229,7 +229,7 @@ func TestCollectReviewRequirements_ParsesProtectionAndRulesets(t *testing.T) {
 		}
 	}
 
-	got := c.collectReviewRequirements(context.Background(), srv.URL, "tok", repos, bp)
+	got, _ := c.collectReviewRequirements(context.Background(), srv.URL, "tok", repos, bp)
 
 	require.Equal(t, asset.ReviewRequirement{State: asset.ReviewRequired, Count: 2, CodeOwner: true, Source: asset.ReviewSourceBranchProtection,
 		AdminEnforced: asset.ReviewRequired, DismissesStale: true, BypassKnown: true}, got["org/classic"])
@@ -251,7 +251,7 @@ func TestCollectReviewRequirements_ARejectedQueryIsUnknownNotFalse(t *testing.T)
 	srv := reviewServer(t, f)
 	c := newTestCollector(srv)
 	repos := bpRepos("org/a", "org/b")
-	got := c.collectReviewRequirements(context.Background(), srv.URL, "tok", repos, map[string]string{"org/a": "enabled", "org/b": "disabled"})
+	got, _ := c.collectReviewRequirements(context.Background(), srv.URL, "tok", repos, map[string]string{"org/a": "enabled", "org/b": "disabled"})
 	require.Equal(t, map[string]asset.ReviewRequirement{"org/a": asset.UnknownReview(), "org/b": asset.UnknownReview()}, got)
 }
 
@@ -259,7 +259,7 @@ func TestCollectReviewRequirements_NoProtectionObservationMeansNoQuery(t *testin
 	f := &reviewFake{refs: map[string]any{}}
 	srv := reviewServer(t, f)
 	c := newTestCollector(srv)
-	got := c.collectReviewRequirements(context.Background(), srv.URL, "tok", bpRepos("org/a"), map[string]string{})
+	got, _ := c.collectReviewRequirements(context.Background(), srv.URL, "tok", bpRepos("org/a"), map[string]string{})
 	require.Equal(t, asset.UnknownReview(), got["org/a"])
 	require.Zero(t, f.requests, "a discarded protection read (a permission gap) must not be second-guessed by a query")
 }
@@ -274,6 +274,6 @@ func TestCollectReviewRequirements_BatchesByHundred(t *testing.T) {
 	f := &reviewFake{refs: map[string]any{}}
 	srv := reviewServer(t, f)
 	c := newTestCollector(srv)
-	c.collectReviewRequirements(context.Background(), srv.URL, "tok", bpRepos(names...), bp)
+	_, _ = c.collectReviewRequirements(context.Background(), srv.URL, "tok", bpRepos(names...), bp)
 	require.Equal(t, 3, f.requests)
 }

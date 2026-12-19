@@ -499,6 +499,7 @@
         "module:internal/checks/frameworks/frameworks.go",
         "module:internal/checks/frameworks/render.go",
         "module:internal/checks/github_posture.go",
+        "module:internal/checks/github_workflow.go",
         "module:internal/checks/goatcoverage/goatcoverage.go",
         "module:internal/checks/hygiene.go",
         "module:internal/checks/keyscan/keys.go",
@@ -2404,6 +2405,7 @@
         "module:internal/collect/github/github.go",
         "module:internal/collect/github/workflow_ingest.go",
         "module:internal/collect/github/workflow_lifecycle.go",
+        "module:internal/collect/github/workflow_lint.go",
         "module:internal/collect/github/workflow_visibility.go"
       ],
       "next_action": "Retain populated deterministic API/native fixtures; complete latency, quota, denied/partial and recovery scenarios across profiles before coverage credit. Async SBOM ready and pending report costs are distinct."
@@ -2714,6 +2716,7 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "module:internal/collect/iac/workflow_lint.go",
         "module:internal/collect/iac/workflow_supply_chain.go",
         "module:internal/collect/iac/workflow_untrusted.go",
         "module:internal/collect/iac/workflows.go"

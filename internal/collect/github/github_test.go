@@ -54,7 +54,7 @@ func fakeGitHub(t *testing.T, totalRepos int) *httptest.Server {
 	mux.HandleFunc("POST /app/installations/{id}/access_tokens", func(w http.ResponseWriter, r *http.Request) {
 		require.True(t, strings.HasPrefix(r.Header.Get("Authorization"), "Bearer "), "must send the App JWT")
 		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"token":"ghs_installation_token"}`))
+		_, _ = w.Write([]byte(`{"token":"ghs_installation_token","permissions":{"administration":"read"}}`))
 	})
 
 	mux.HandleFunc("GET /installation/repositories", func(w http.ResponseWriter, r *http.Request) {
@@ -358,6 +358,9 @@ func TestCollect_UnknownBranchProtection_OmitsKey(t *testing.T) {
 			require.Equal(t, "unknown", a.Metadata["review_required"],
 				"an unread review rule is written as unknown, never false and never left to read as absent")
 			require.NotContains(t, a.Metadata, "review_count")
+			for _, k := range []string{"ruleset_coverage", "ruleset_rule_types", "ruleset_bypass_actors", "review_missing", "review_admins_exempt", "review_stale_kept", "force_push_allowed", "status_checks_missing", "ruleset_bypass_present"} {
+				require.NotContains(t, a.Metadata, k, "unread rules write no rule key: an absent key is unknown, never an empty rule list")
+			}
 		}
 	}
 }

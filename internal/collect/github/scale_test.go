@@ -53,7 +53,7 @@ func TestConnectorScale(t *testing.T) {
 					status := http.StatusOK
 					switch {
 					case strings.HasSuffix(path, "/access_tokens"):
-						body = `{"token":"fixture-scale"}`
+						body = `{"token":"fixture-scale","permissions":{"administration":"read"}}`
 						status = http.StatusCreated
 					case path == "/app":
 						body = `{"id":123,"slug":"fixture","owner":{"login":"builder"}}`

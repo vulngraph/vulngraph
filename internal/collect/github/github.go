@@ -164,6 +164,15 @@ func checkBaseURL(raw string) error {
 	return fmt.Errorf("base_url must use https")
 }
 
+// canReadBranchRules reports whether the token's permissions include the
+// Administration grant branch protection and rulesets are read with.
+// GitHub's administration permission is only read or write; any other value,
+// "admin" included, is not accepted and leaves the rules unknown.
+func canReadBranchRules(permissions map[string]string) bool {
+	level := permissions["administration"]
+	return level == "read" || level == "write"
+}
+
 // Collect authenticates with the App credentials in cfg and returns one asset
 // per repository the installation can see.
 func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect.Result, error) {
@@ -197,10 +206,20 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	ghasFindings, ghasClosed, ghasPartial := c.collectGHAS(ctx, baseURL, instToken, repos)
 
 	// Branch protection: check whether each repo's default branch is protected.
-	branchProtection := c.collectBranchProtection(ctx, baseURL, instToken, repos)
+	// Without Administration: read a silent null is indistinguishable from "no
+	// protection", and only the 50-repo floor would catch it; so nothing is
+	// asked, and every repo's protection and rules stay unknown.
+	// branch_protection and the rules come from two queries a few seconds apart;
+	// a change between them is accepted and corrected on the next sweep.
+	branchProtection := map[string]string{}
+	if canReadBranchRules(credential.Permissions) {
+		branchProtection = c.collectBranchProtection(ctx, baseURL, instToken, repos)
+	} else {
+		log.FromContext(ctx).Warn().Msg("github: the installation token lacks administration:read; branch protection, rulesets and review rules are unknown on every repo")
+	}
 	// Review requirement: whether that branch needs an approving review by people
 	// (ADR 107). Unknown, never false, for a repo whose rule was not read.
-	reviews := c.collectReviewRequirements(ctx, baseURL, instToken, repos, branchProtection)
+	reviews, ruleStates := c.collectReviewRequirements(ctx, baseURL, instToken, repos, branchProtection)
 
 	// CODEOWNERS: stamped on each repo asset so owner resolution can route a
 	// resource declared in this repo to the team owning the declaring file.
@@ -274,8 +293,13 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		if bp, ok := branchProtection[r.FullName]; ok {
 			meta["branch_protection"] = bp
 		}
+		br, rulesObserved := ruleStates[r.FullName]
+		if rulesObserved {
+			maps.Copy(meta, br.Metadata())
+		}
 		if rr, ok := reviews[r.FullName]; ok {
 			maps.Copy(meta, rr.Metadata())
+			maps.Copy(meta, branchPosture(rr, br, rulesObserved))
 		}
 		if co, ok := codeowners[r.FullName]; ok {
 			meta[asset.MetaCodeowners] = co

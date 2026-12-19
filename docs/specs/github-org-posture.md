@@ -71,9 +71,9 @@ record, per repo, which rule **types** are active on the default branch (GraphQL
 plus `ruleset_bypass_actors` (count). Only rules whose ruleset enforcement is `ACTIVE` count;
 evaluate-only and disabled rulesets are ignored (the existing code returns them and filters in
 `binding()`, so the same filter is required here). The rules query runs only for repos where
-classic branch protection was observed, so `ruleset_coverage` is `unknown` wherever
-`branch_protection` is absent, including the uniform-null case. That is intended. New metadata `ruleset_coverage` is `observed` or `unknown`;
-`unknown` when the rules list is truncated at 20 with no deciding rule, or the query was not
+classic branch protection was observed, so rules are unobserved wherever
+`branch_protection` is absent, including the uniform-null case. That is intended. New metadata `ruleset_coverage` is `observed` or omitted, never written as `unknown`
+(a written `unknown` would let a check close its finding as fixed). It is omitted when the rules list is truncated at 20 with no deciding rule, or the query was not
 permitted.
 
 `github-no-branch-protection` becomes: classic `disabled` **and** `ruleset_coverage == "observed"`
@@ -84,17 +84,27 @@ current classic-only meaning so nothing else that reads it changes.
 An active ruleset with bypass actors counts as **protected** for this check ("protected, but
 bypassable"). ADR 107 calls it non-binding for the *review* gate, which gives `review_required ==
 "false"` for that repo. To keep the two from contradicting each other,
-`github-repo-no-required-review` does not fire when `review_bypass_actors` is non-zero; those repos
+`github-repo-no-required-review` does not fire when an active `PULL_REQUEST` rule with approvals >= 1 has bypass actors; those repos
 are reported by `github-repo-ruleset-bypass-actors` instead.
 
 ### 2. Checks over existing metadata
 
-Repo (`github_repo`, from ADR 107 keys and the new rule keys): `github-repo-no-required-review`
-(Medium; `review_required == "false"` and the repo is not archived), `github-repo-admins-bypass-review`
-(Low; `review_admin_enforced == "false"`), `github-repo-stale-reviews-not-dismissed` (Low),
-`github-repo-force-push-allowed` (Medium), `github-repo-ruleset-bypass-actors` (Low),
-`github-repo-no-required-status-checks` (Low). `unknown` never fires. `review_admin_enforced` is `unknown` when a repo has no classic rule, so
-that check covers only repos with a classic rule that is not admin-enforced.
+Each stage 1 check reads one derived key the collector writes (`branchposture.go`, `appposture.go`):
+`review_missing`, `review_admins_exempt`, `review_stale_kept`, `force_push_allowed`,
+`status_checks_missing`, `ruleset_bypass_present` on `github_repo`, and `third_party_high_risk_write`,
+`third_party_all_repos_write`, `third_party_suspended` on `github_app_installation`. A key is `"true"` for the
+gap and `"false"` for its absence, and is omitted when the reads do not settle the question (a cut-short rule
+list that shows no deciding rule, an unclassified rule, an unknown review state, an installation row kept from
+an earlier sweep). The judgement is made once in the collector, so a check is a plain read and an omitted key
+is unknown: it neither fires nor lets a finding close. The raw review keys below remain the inputs.
+
+Repo (`github_repo`, from ADR 107 keys and the new rule keys), each firing on its derived key being `"true"`
+on a repo that is not archived: `github-repo-no-required-review` (Medium; `review_missing`),
+`github-repo-admins-bypass-review` (Low; `review_admins_exempt`), `github-repo-stale-reviews-not-dismissed`
+(Low; `review_stale_kept`), `github-repo-force-push-allowed` (Medium; `force_push_allowed`),
+`github-repo-ruleset-bypass-actors` (Low; `ruleset_bypass_present`), `github-repo-no-required-status-checks`
+(Low; `status_checks_missing`). An unknown never fires. `review_admins_exempt` is `"true"` only for a review
+that comes from a classic rule alone, whose administrator enforcement is off.
 
 Key conventions differ and both are kept. `review_required` is written as the string `"unknown"` when
 the state could not be read; `review_dismisses_stale`, `review_bypass_actors` and the other review keys

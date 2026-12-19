@@ -189,9 +189,9 @@ func stepCondition(forkFlag bool, conditions ...string) string {
 }
 
 var (
-	checkoutRefMarkers        = []string{"github.event.pull_request.head.", "github.head_ref", "refs/pull/", "github.event.workflow_run.head_sha", "github.event.workflow_run.head_branch"}
+	checkoutRefMarkers        = []string{"github.event.pull_request.head.", "github.head_ref", "refs/pull/", "github.event.workflow_run.head_sha", "github.event.workflow_run.head_branch", "github.event.pull_request.merge_commit_sha"}
 	checkoutRepositoryMarkers = []string{headRepoContext, "github.event.workflow_run.head_repository."}
-	gitCheckoutMarkers        = []string{"github.event.pull_request.head.", "github.head_ref"}
+	gitCheckoutMarkers        = []string{"github.event.pull_request.head.", "github.head_ref", "github.event.pull_request.merge_commit_sha"}
 )
 
 func firstMarker(s string, markers []string) string {
@@ -207,22 +207,24 @@ func firstMarker(s string, markers []string) string {
 // workspace, or "" when it does not. A checkout with no ref is the base.
 func untrustedCheckout(step supplyStep) string {
 	if action, _, _ := strings.Cut(strings.ToLower(step.Uses), "@"); action == "actions/checkout" {
-		if marker := firstMarker(scalarArg(step.With, "ref"), checkoutRefMarkers); marker != "" {
+		if marker := firstMarker(bracketIndexRE.ReplaceAllString(scalarArg(step.With, "ref"), ".$1"), checkoutRefMarkers); marker != "" {
 			return "actions/checkout ref: " + marker
 		}
-		if marker := firstMarker(scalarArg(step.With, "repository"), checkoutRepositoryMarkers); marker != "" {
+		if marker := firstMarker(bracketIndexRE.ReplaceAllString(scalarArg(step.With, "repository"), ".$1"), checkoutRepositoryMarkers); marker != "" {
 			return "actions/checkout repository: " + marker
 		}
 		return ""
 	}
 	script := strings.ReplaceAll(step.Run, "\\\n", " ")
 	for _, command := range strings.FieldsFunc(script, func(r rune) bool { return r == '\n' || r == ';' || r == '&' || r == '|' }) {
-		command = strings.Join(strings.Fields(command), " ")
+		command = bracketIndexRE.ReplaceAllString(strings.Join(strings.Fields(command), " "), ".$1")
 		switch {
 		case strings.Contains(command, "gh pr checkout"):
 			return "run: gh pr checkout"
 		case strings.Contains(command, "git fetch") && strings.Contains(command, "pull/"):
 			return "run: git fetch pull/"
+		case strings.Contains(command, "git fetch") && firstMarker(command, gitCheckoutMarkers) != "":
+			return "run: git fetch " + firstMarker(command, gitCheckoutMarkers)
 		case strings.Contains(command, "git checkout") && firstMarker(command, gitCheckoutMarkers) != "":
 			return "run: git checkout " + firstMarker(command, gitCheckoutMarkers)
 		}
@@ -231,6 +233,10 @@ func untrustedCheckout(step supplyStep) string {
 }
 
 var expressionRE = regexp.MustCompile(`(?s)\$\{\{(.*?)\}\}`)
+
+// bracketIndexRE matches `['name']` and `["name"]` property access, which
+// reads the same context as `.name`.
+var bracketIndexRE = regexp.MustCompile(`(?i)\[\s*['"]([a-z0-9_-]+)['"]\s*\]`)
 
 var untrustedContexts = []string{
 	"github.event.issue.title", "github.event.issue.body",
@@ -241,18 +247,22 @@ var untrustedContexts = []string{
 	"github.event.pull_request.head.repo.default_branch", "github.head_ref",
 	"github.event.head_commit.message", "github.event.head_commit.author.name", "github.event.head_commit.author.email",
 	"github.event.workflow_run.head_branch", "github.event.workflow_run.head_commit.message",
+	"github.event.workflow_run.display_title", "github.event.workflow_run.head_commit.author.",
 }
 
 // untrustedExpression returns the attacker-controlled context that a `${{ }}`
 // expression in s interpolates, or "".
 func untrustedExpression(s string) string {
 	for _, m := range expressionRE.FindAllStringSubmatch(s, -1) {
-		body := strings.ToLower(m[1])
+		body := bracketIndexRE.ReplaceAllString(strings.ToLower(m[1]), ".$1")
 		if context := firstMarker(body, untrustedContexts); context != "" {
 			return context
 		}
 		if _, rest, ok := strings.Cut(body, "github.event.commits"); ok && (strings.Contains(rest, ".message") || strings.Contains(rest, ".author.")) {
 			return "github.event.commits"
+		}
+		if _, rest, ok := strings.Cut(body, "github.event.workflow_run.pull_requests"); ok && (strings.Contains(rest, ".head.ref") || strings.Contains(rest, ".head.label")) {
+			return "github.event.workflow_run.pull_requests"
 		}
 		if _, rest, ok := strings.Cut(body, "github.event.pages"); ok && strings.Contains(rest, ".page_name") {
 			return "github.event.pages"

@@ -35,7 +35,7 @@ func workflowClosures(baseURL string, repos []repo, prior map[string]map[string]
 			currentPaths[w.Path] = w
 		}
 		for _, w := range old.Workflows {
-			oldID := visibilityID(baseURL, "workflow", r.FullName+":"+w.Path+":"+digest(jsonString(w)))
+			oldID := workflowID(baseURL, r.FullName, w)
 			replacement, exists := currentPaths[w.Path]
 			for _, token := range w.Tokens {
 				id := "github-app-public-input-private-access:" + tokenScopeID(oldID, token, oldIdx)

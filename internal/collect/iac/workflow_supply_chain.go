@@ -22,6 +22,10 @@ type WorkflowSupplyChain struct {
 	Calls               []WorkflowCall  `json:"calls"`
 	Cloud               []WorkflowCloud `json:"cloud"`
 	CredentialRefs      []string        `json:"credential_refs"`
+	// Lint is computed beside the declarations above and is left out of the
+	// workflow ID digest (see Declarations). Nil means the workflow was
+	// parsed before lint existed, which is unknown, never clean.
+	Lint *WorkflowLint `json:"lint,omitempty"`
 }
 
 type WorkflowToken struct {
@@ -41,6 +45,10 @@ type WorkflowToken struct {
 	PublicInput        bool               `json:"public_input"`
 	UntrustedExecution bool               `json:"untrusted_execution"`
 	Untrusted          *WorkflowUntrusted `json:"untrusted,omitempty"`
+	// Federated is true when the step exchanges the run's OIDC token for an
+	// installation token: a client ID, no private key, and a job granted
+	// id-token: write. Left out of the workflow ID digest.
+	Federated bool `json:"federated,omitempty"`
 }
 
 type WorkflowCall struct {
@@ -81,6 +89,7 @@ type supplyJob struct {
 	Uses        string       `yaml:"uses"`
 	Secrets     any          `yaml:"secrets"`
 	Permissions any          `yaml:"permissions"`
+	RunsOn      any          `yaml:"runs-on"`
 	Steps       []supplyStep `yaml:"steps"`
 }
 
@@ -205,6 +214,11 @@ func ParseWorkflowSupplyChain(path string, content []byte, repository string) (W
 				}
 				t.CredentialRefs = credentialRefs(scalarArg(step.With, "private-key"))
 				t.CredentialProvided = scalarArg(step.With, "private-key") != ""
+				permissions := doc.Permissions
+				if job.Permissions != nil {
+					permissions = job.Permissions
+				}
+				t.Federated = (client != "" || scalarArg(step.With, "client-id") != "") && !t.CredentialProvided && idTokenGrant(permissions) == "requested"
 				out.Tokens = append(out.Tokens, t)
 			case "aws-actions/configure-aws-credentials", "google-github-actions/auth", "azure/login":
 				d := WorkflowCloud{Job: id, Condition: condition, PublicInput: publicInput, UntrustedExecution: untrusted != nil, Untrusted: untrusted}
@@ -239,6 +253,7 @@ func ParseWorkflowSupplyChain(path string, content []byte, repository string) (W
 			}
 		}
 	}
+	out.Lint = lintWorkflow(doc.Permissions, doc.Jobs, jobs, out.Triggers, forkFlag)
 	return out, nil
 }
 

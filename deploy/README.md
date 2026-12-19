@@ -445,6 +445,56 @@ gets from `templates/clickhouse-config.yaml`: cache ceilings, system-log TTLs,
 and a `max_execution_time` of at least 600s (each query's Go timeout is the
 real bound; a lower server default kills the long bulk reads).
 
+### ClickHouse Cloud and ClickHouse Managed Postgres
+
+These are the datastores to point the external-datastore settings above at. Written from
+ClickHouse's documentation (read 2026-12-19) and checked against this repository's migrations, not yet
+run end to end on a Cloud service. Each item marked "check" is one the docs do not settle, so confirm
+it on your service before relying on it.
+
+**ClickHouse Cloud service**
+
+- Create the service (console, API or the `clickhouse_service` Terraform resource). Use the native
+  secure port in the DSN: `clickhouse://graph:<pw>@<host>:9440/graph?secure=true`. Cloud passwords
+  need at least 12 characters with complexity.
+- **IP access list.** A new service allows all addresses by default (IPv4 only). Replace that with
+  the egress address of the app (the NAT gateway's Elastic IP on ECS or EKS). PrivateLink is AWS-only
+  and needs the Scale or Enterprise plan; with it, set `DenyAll` in the IP list to take the public
+  path away.
+- **Grants.** Cloud does not support `GRANT ALL`. Replace `GRANT ALL ON graph.* TO graph_migrate`
+  with an explicit list to start from: `GRANT SHOW, SELECT, INSERT, ALTER, CREATE, DROP, SYSTEM MERGES ON
+  graph.* TO graph_migrate` (checked against `migrations/clickhouse`: `SYSTEM MERGES` is for migration
+  3's `SYSTEM STOP/START MERGES`). Everything else in the block above is plain privilege grants.
+  Check: run `SHOW GRANTS FOR graph_migrate` and `graph`, then a migrate run, before the first
+  install; Cloud's docs do not mention `ALTER DELETE`, `OPTIMIZE` or the `system.*` grants either way.
+- **Migration 3 needs an `Atomic` database.** It stops with `precise versions requires an Atomic
+  database` otherwise, and it uses `CREATE TABLE ... UUID`, `DETACH ... PERMANENTLY` and `ATTACH`.
+  Cloud assigns the `Shared` database engine. Check: `SELECT engine FROM system.databases WHERE
+  name = 'graph'`. If it is not `Atomic`, a fresh install will not migrate until that is resolved.
+- **Settings.** You cannot edit server configuration files on Cloud, so use SQL profiles (`CREATE
+  SETTINGS PROFILE`, then `ALTER USER graph SETTINGS PROFILE ...`; expected to work, not confirmed) and
+  keep `readonly=0`. Check: whether `max_execution_time`
+  and the cache ceilings can be set at all (`SELECT name, value, changeable_in_readonly FROM
+  system.settings`); the docs name no list. Cloud allows about 1,000 concurrent queries per replica.
+- **Idle services.** An idle service must wake before it answers, and the first connection can time
+  out. Turn idling off for a production service, or expect a retry after a quiet period.
+
+**ClickHouse Managed Postgres** (generally available on AWS)
+
+- Create it from the console, the API, the `clickhousectl` CLI, or the alpha
+  `clickhouse_postgres_service` Terraform resource. The admin user is a real superuser, so the
+  `GRANT graph TO CURRENT_USER` step in the role setup above is unnecessary; the rest is unchanged.
+- **Use the direct port, 5432, for every DSN.** The pooled port, 6432, runs PgBouncer in transaction
+  mode. Migrate takes a session advisory lock (`pg_advisory_lock`), which fails through it, and River
+  uses LISTEN/NOTIFY, which it loses (job and leader notifications) unless it runs poll-only, which
+  the chart does not set. DSN: `postgres://graph:<pw>@<host>:5432/graph?sslmode=require`.
+- **TLS** is TLS 1.3 with a per-instance CA. `sslmode=require` works as is; `verify-full` needs that
+  CA as an `sslrootcert` file in the pods.
+- **Network.** Public endpoint with an IP filter (new instances are open to all addresses; narrow it
+  to the app's egress address), or AWS PrivateLink (check the plan it needs on the pricing page; self-service setup is in the
+  provider as `clickhouse_postgres_private_endpoint`, provider 3.45.0 or later, in beta). The IP
+  filter and backup settings are not in Terraform; set them in the console or API.
+
 ### Sizing
 
 ClickHouse holds the inventory, findings and graph edges; Postgres holds users,

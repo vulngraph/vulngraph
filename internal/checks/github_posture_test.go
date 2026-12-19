@@ -63,12 +63,6 @@ func TestGitHubNoBranchProtection_UnobservedRulesIsNotEvaluable(t *testing.T) {
 	require.True(t, c.Evaluable(protected), "a ruleset that was read and binds the branch is a real fix")
 }
 
-func without(m map[string]string, key string) map[string]string {
-	out := maps.Clone(m)
-	delete(out, key)
-	return out
-}
-
 // Each derived-key check fires on "true" only. "false" is an observation that
 // settles the check clean, and an omitted key is unknown: neither fires, and
 // the omitted one is not evaluable, so it can never close a finding.

@@ -304,3 +304,12 @@ func TestGitHubReviewChecksSettleOnlyOnReadRules(t *testing.T) {
 		})
 	}
 }
+
+// An active pull-request rule whose parameters were not returned leaves the
+// rules unobserved: no keys are written, so the check neither fires nor closes.
+func TestGitHubNoRequiredReview_UnreadPullRequestParametersIsNotEvaluable(t *testing.T) {
+	c, _ := Default().ByID("github-repo-no-required-review")
+	a := repoAsset(map[string]string{"archived": "false", "review_required": "unknown"})
+	require.False(t, c.Violates(a))
+	require.False(t, c.Evaluable(a))
+}

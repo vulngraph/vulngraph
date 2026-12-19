@@ -17,7 +17,7 @@ import (
 var githubRepoNoRequiredReview = Check{
 	ID:          "github-repo-no-required-review",
 	Title:       "GitHub repository default branch does not require an approving review",
-	Description: "Neither a branch protection rule nor an active ruleset requires an approving pull request review on the default branch, so a change can merge with no second person reading it. A repository whose rules could not be read, an archived repository, and a repository where an active pull-request ruleset has bypass actors (reported by github-repo-ruleset-bypass-actors) are not evaluated. Severity is medium.",
+	Description: "Neither a branch protection rule nor an active ruleset requires an approving pull request review on the default branch, so a change can merge with no second person reading it. A repository whose rules could not be read, and an archived repository are not evaluated. A repository whose active pull-request ruleset has bypass actors is evaluated but clean here: github-repo-ruleset-bypass-actors reports it. Severity is medium.",
 	Remediation: "Console: Settings > Rules > Rulesets > New branch ruleset, target the default branch, enable Require a pull request before merging with at least 1 required approval, and leave the bypass list empty. For many repositories use an organization ruleset (Organization Settings > Repository > Rules). CLI: `gh api -X POST repos/ORG/REPO/rulesets --input ruleset.json` (or `orgs/ORG/rulesets`) with a `pull_request` rule of `required_approving_review_count` 1 and `enforcement` `active`.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityMedium,

@@ -166,6 +166,8 @@ func checkBaseURL(raw string) error {
 
 // canReadBranchRules reports whether the token's permissions include the
 // Administration grant branch protection and rulesets are read with.
+// GitHub's administration permission is only read or write; any other value,
+// "admin" included, is not accepted and leaves the rules unknown.
 func canReadBranchRules(permissions map[string]string) bool {
 	level := permissions["administration"]
 	return level == "read" || level == "write"
@@ -207,6 +209,8 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	// Without Administration: read a silent null is indistinguishable from "no
 	// protection", and only the 50-repo floor would catch it; so nothing is
 	// asked, and every repo's protection and rules stay unknown.
+	// branch_protection and the rules come from two queries a few seconds apart;
+	// a change between them is accepted and corrected on the next sweep.
 	branchProtection := map[string]string{}
 	if canReadBranchRules(credential.Permissions) {
 		branchProtection = c.collectBranchProtection(ctx, baseURL, instToken, repos)

@@ -54,7 +54,7 @@ func fakeGitHub(t *testing.T, totalRepos int) *httptest.Server {
 	mux.HandleFunc("POST /app/installations/{id}/access_tokens", func(w http.ResponseWriter, r *http.Request) {
 		require.True(t, strings.HasPrefix(r.Header.Get("Authorization"), "Bearer "), "must send the App JWT")
 		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"token":"ghs_installation_token"}`))
+		_, _ = w.Write([]byte(`{"token":"ghs_installation_token","permissions":{"administration":"read"}}`))
 	})
 
 	mux.HandleFunc("GET /installation/repositories", func(w http.ResponseWriter, r *http.Request) {

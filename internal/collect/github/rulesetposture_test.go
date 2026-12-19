@@ -8,7 +8,11 @@ import (
 )
 
 func ruleOf(typ, enforcement string, bypass *totalCount) reviewRule {
-	return reviewRule{Type: typ, RepositoryRuleset: &reviewRuleset{Enforcement: enforcement, BypassActors: bypass}}
+	r := reviewRule{Type: typ, RepositoryRuleset: &reviewRuleset{Enforcement: enforcement, BypassActors: bypass}}
+	if typ == "PULL_REQUEST" {
+		r.Parameters = &reviewParameters{} // asks for no approval
+	}
+	return r
 }
 
 func TestObserveBranchRules(t *testing.T) {
@@ -72,6 +76,17 @@ func TestObserveBranchRules(t *testing.T) {
 			name:     "a review ruleset whose bypass list was not returned leaves the review bypass unknown",
 			rules:    []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", nil)},
 			want:     branchRules{Types: []string{"PULL_REQUEST"}, Complete: true},
+			observed: true,
+		},
+		{
+			name:     "an active pull-request rule whose parameters were not returned is not observed",
+			rules:    []reviewRule{{Type: "PULL_REQUEST", RepositoryRuleset: &reviewRuleset{Enforcement: "ACTIVE", BypassActors: &totalCount{TotalCount: 2}}}},
+			observed: false,
+		},
+		{
+			name:     "an evaluate-only pull-request rule without parameters is ignored",
+			rules:    []reviewRule{{Type: "PULL_REQUEST", RepositoryRuleset: &reviewRuleset{Enforcement: "EVALUATE", BypassActors: &totalCount{}}}},
+			want:     branchRules{Complete: true, BypassKnown: true, ReviewBypassKnown: true},
 			observed: true,
 		},
 		{

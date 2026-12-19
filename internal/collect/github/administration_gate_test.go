@@ -119,3 +119,10 @@ func TestCollect_WithAdministrationReadAsksForBranchPosture(t *testing.T) {
 		}
 	}
 }
+
+func TestCanReadBranchRules(t *testing.T) {
+	for level, want := range map[string]bool{"read": true, "write": true, "admin": false, "": false, "none": false} {
+		require.Equal(t, want, canReadBranchRules(map[string]string{"administration": level}), level)
+	}
+	require.False(t, canReadBranchRules(nil))
+}

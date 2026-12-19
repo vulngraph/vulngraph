@@ -67,6 +67,10 @@ func observeBranchRules(classic *reviewClassic, rules []reviewRule, truncated bo
 		if rs.Enforcement != "ACTIVE" {
 			continue
 		}
+		if r.Type == "PULL_REQUEST" && r.Parameters == nil {
+			// Its approval count was not returned; reading that as zero would report no review rule.
+			return branchRules{}, false
+		}
 		if !slices.Contains(out.Types, r.Type) {
 			out.Types = append(out.Types, r.Type)
 		}

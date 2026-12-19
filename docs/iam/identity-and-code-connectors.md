@@ -32,7 +32,7 @@ For **other App installations in the organization**, also grant **organization
 Administration: read**. This is distinct from repository Administration:
 `app_inventory.go` calls `GET /orgs/{org}/installations`, whose
 [installation-token permission requirement is documented by GitHub](https://docs.github.com/en/rest/orgs/orgs#list-app-installations-for-an-organization).
-Without it, that enumeration remains unknown. Reading installation metadata does
+Without it, that enumeration remains unknown, and the checks over third-party Apps (`github-app-third-party-admin-permission`, `github-app-all-repos-write`, `github-app-suspended-installed`) have nothing to read and raise no finding. Reading installation metadata does
 not grant access to another App's selected repository list; those memberships can
 remain unknown even with this permission. The connector never exchanges a token
 for another installation.

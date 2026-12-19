@@ -17,31 +17,36 @@ import (
 var githubRepoNoRequiredReview = Check{
 	ID:          "github-repo-no-required-review",
 	Title:       "GitHub repository default branch does not require an approving review",
-	Description: "Neither a branch protection rule nor an active ruleset requires an approving pull request review on the default branch, so a change can merge with no second person reading it. A repository whose rules could not be read, an archived repository, and a repository where an active ruleset has bypass actors (reported by github-repo-ruleset-bypass-actors) are not evaluated. Severity is medium.",
-	Remediation: "Console: Settings > Rules > Rulesets > New branch ruleset, target the default branch, enable Require a pull request before merging with at least 1 required approval, and leave the bypass list empty. CLI: `gh api -X POST repos/ORG/REPO/rulesets --input ruleset.json` with a `pull_request` rule of `required_approving_review_count` 1 and `enforcement` `active`.",
+	Description: "Neither a branch protection rule nor an active ruleset requires an approving pull request review on the default branch, so a change can merge with no second person reading it. A repository whose rules could not be read, an archived repository, and a repository where an active pull-request ruleset has bypass actors (reported by github-repo-ruleset-bypass-actors) are not evaluated. Severity is medium.",
+	Remediation: "Console: Settings > Rules > Rulesets > New branch ruleset, target the default branch, enable Require a pull request before merging with at least 1 required approval, and leave the bypass list empty. For many repositories use an organization ruleset (Organization Settings > Repository > Rules). CLI: `gh api -X POST repos/ORG/REPO/rulesets --input ruleset.json` (or `orgs/ORG/rulesets`) with a `pull_request` rule of `required_approving_review_count` 1 and `enforcement` `active`.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityMedium,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_repo",
+	// An unknown review state is not an answer, so it never closes a finding.
+	Conclusive: func(a asset.Asset) bool { return reviewStateKnown(a.Metadata["review_required"]) },
 	Violates: func(a asset.Asset) bool {
 		return a.Metadata["review_required"] == "false" &&
 			a.Metadata["archived"] != "true" &&
-			a.Metadata["ruleset_bypass_actors"] == "0" &&
-			!nonZeroCount(a.Metadata["review_bypass_actors"])
+			a.Metadata["ruleset_review_bypass_actors"] == "0"
 	},
 }
 
 var githubRepoAdminsBypassReview = Check{
 	ID:          "github-repo-admins-bypass-review",
 	Title:       "GitHub repository review rule does not apply to administrators",
-	Description: "The default branch requires an approving review, but its classic branch protection rule does not enforce it on administrators, so any repository admin can merge without one. Only repositories with a classic rule are evaluated. Severity is low.",
+	Description: "The default branch requires an approving review only through its classic branch protection rule, and that rule does not enforce it on administrators, so any repository admin can merge without one. Only repositories whose review requirement comes from a classic rule alone are evaluated; a ruleset that also requires it binds administrators. Severity is low.",
 	Remediation: "Console: Settings > Branches > edit the branch protection rule and tick Do not allow bypassing the above settings. CLI: `gh api -X POST repos/ORG/REPO/branches/BRANCH/protection/enforce_admins`.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityLow,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_repo",
+	Conclusive: func(a asset.Asset) bool {
+		return reviewStateKnown(a.Metadata["review_required"]) && reviewStateKnown(a.Metadata["review_admin_enforced"])
+	},
 	Violates: func(a asset.Asset) bool {
 		return a.Metadata["review_required"] == "true" &&
+			a.Metadata["review_source"] == "branch_protection" &&
 			a.Metadata["review_admin_enforced"] == "false" &&
 			a.Metadata["archived"] != "true"
 	},
@@ -56,6 +61,7 @@ var githubRepoStaleReviewsNotDismissed = Check{
 	Severity:    finding.SeverityLow,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_repo",
+	Conclusive:  func(a asset.Asset) bool { return reviewStateKnown(a.Metadata["review_required"]) },
 	Violates: func(a asset.Asset) bool {
 		return a.Metadata["review_required"] == "true" &&
 			a.Metadata["review_dismisses_stale"] == "false" &&
@@ -67,11 +73,14 @@ var githubRepoForcePushAllowed = Check{
 	ID:          "github-repo-force-push-allowed",
 	Title:       "GitHub repository default branch allows force pushes",
 	Description: "Nothing blocks force pushes to the default branch: no active ruleset has a non-fast-forward rule, and the classic branch protection rule is absent or allows them. A force push can rewrite history and erase the record of a change. Evaluated only when the rule list was read to its end. Severity is medium.",
-	Remediation: "Console: Settings > Rules > Rulesets > New branch ruleset, target the default branch and enable Block force pushes. For a classic rule, untick Allow force pushes. CLI: `gh api -X PUT repos/ORG/REPO/branches/BRANCH/protection` with `allow_force_pushes` false.",
+	Remediation: "Console: Settings > Rules > Rulesets > New branch ruleset, target the default branch and enable Block force pushes (an organization ruleset under Organization Settings > Repository > Rules covers many repositories). For a classic rule, untick Allow force pushes. CLI: `gh api -X POST repos/ORG/REPO/rulesets --input ruleset.json` (or `orgs/ORG/rulesets`) with a `non_fast_forward` rule and `enforcement` `active`; to change a classic rule instead, `gh api repos/ORG/REPO/branches/BRANCH/protection` to read it, then PUT the full body back with `allow_force_pushes` false, because a partial PUT replaces the whole rule.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityMedium,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_repo",
+	Conclusive: func(a asset.Asset) bool {
+		return a.Metadata["ruleset_rules_complete"] == "true" || hasRuleType(a, "NON_FAST_FORWARD")
+	},
 	Violates: func(a asset.Asset) bool {
 		return a.Metadata["archived"] != "true" &&
 			rulesObserved(a) &&
@@ -89,6 +98,9 @@ var githubRepoRulesetBypassActors = Check{
 	Severity:    finding.SeverityLow,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_repo",
+	Conclusive: func(a asset.Asset) bool {
+		return a.Metadata["ruleset_rules_complete"] == "true" || nonZeroCount(a.Metadata["ruleset_bypass_actors"])
+	},
 	Violates: func(a asset.Asset) bool {
 		return a.Metadata["archived"] != "true" &&
 			a.Metadata["ruleset_coverage"] == "observed" &&
@@ -99,16 +111,19 @@ var githubRepoRulesetBypassActors = Check{
 var githubRepoNoRequiredStatusChecks = Check{
 	ID:          "github-repo-no-required-status-checks",
 	Title:       "GitHub repository default branch does not require status checks",
-	Description: "Neither the classic branch protection rule nor an active ruleset requires status checks to pass before merging into the default branch, so failing tests or scans do not block a merge. Evaluated only when the rule list was read to its end. Severity is low.",
-	Remediation: "Console: Settings > Rules > Rulesets > edit the default branch ruleset and enable Require status checks to pass, then add the CI jobs. For a classic rule, tick Require status checks to pass before merging. CLI: `gh api -X PATCH repos/ORG/REPO/branches/BRANCH/protection/required_status_checks -f strict=true -f 'contexts[]=ci'`.",
+	Description: "Neither the classic branch protection rule nor an active ruleset (a status-check or required-workflows rule) requires checks to pass before merging into the default branch, so failing tests or scans do not block a merge. Evaluated only when the rule list was read to its end. Severity is low.",
+	Remediation: "Console: Settings > Rules > Rulesets > edit the default branch ruleset and enable Require status checks to pass, then add the CI jobs. For a classic rule, tick Require status checks to pass before merging. An organization ruleset (Organization Settings > Repository > Rules) covers many repositories. CLI: `gh api -X POST repos/ORG/REPO/rulesets --input ruleset.json` (or `orgs/ORG/rulesets`) with a `required_status_checks` rule; to change a classic rule, protection must already exist on the branch, then `gh api -X PATCH repos/ORG/REPO/branches/BRANCH/protection/required_status_checks --input checks.json` with `strict` and a `checks` list of `{context, app_id}`.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityLow,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_repo",
+	Conclusive: func(a asset.Asset) bool {
+		return a.Metadata["ruleset_rules_complete"] == "true" || requiresChecks(a)
+	},
 	Violates: func(a asset.Asset) bool {
 		return a.Metadata["archived"] != "true" &&
 			rulesObserved(a) &&
-			!hasRuleType(a, "REQUIRED_STATUS_CHECKS") &&
+			!requiresChecks(a) &&
 			(a.Metadata["branch_protection"] == "disabled" || a.Metadata["classic_requires_status_checks"] == "false")
 	},
 }
@@ -116,32 +131,36 @@ var githubRepoNoRequiredStatusChecks = Check{
 var githubAppThirdPartyAdminPermission = Check{
 	ID:          "github-app-third-party-admin-permission",
 	Title:       "Third-party GitHub App holds a write permission that can change code, secrets or settings",
-	Description: "An App owned by another account is installed with write access to administration, workflows, secrets or contents. Such an App can push code, change repository settings, edit workflow files or read and replace Actions secrets, and anyone who compromises the App inherits that. Own, first-party and enterprise-owned Apps and suspended installations are not evaluated. Severity is high.",
+	Description: "An App owned by another account is installed with write access to administration, workflows, secrets, environments, repository hooks, contents, or the organization's administration, secrets or self-hosted runners. Such an App can push code, change settings, edit workflow files, replace Actions secrets, add webhooks or register runners, and anyone who compromises the App inherits that. Own, first-party and enterprise-owned Apps, suspended installations and installations not observed in this sweep are not evaluated. Third-party Apps are visible only with the optional organization Administration: read. Severity is high.",
 	Remediation: "Console: Organization Settings > GitHub Apps (Installed) > Configure the App, review its permissions and repository access, and uninstall it or ask the vendor for a narrower permission set. CLI: `gh api orgs/ORG/installations` lists installations; `gh api -X DELETE app/installations/ID` (as the App) or the Uninstall button removes one.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityHigh,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_app_installation",
 	TableProbes: []string{`{"administration":"write"}`},
+	Conclusive:  appObserved,
 	Violates: func(a asset.Asset) bool {
-		return a.Metadata["app_relationship"] == "third_party" &&
+		return a.Metadata["coverage"] == "observed" &&
+			a.Metadata["app_relationship"] == "third_party" &&
 			a.Metadata["suspended"] == "false" &&
-			holdsWrite(a.Metadata["permissions"], "administration", "workflows", "secrets", "contents")
+			holdsWrite(a.Metadata["permissions"], highRiskPermissions...)
 	},
 }
 
 var githubAppAllReposWrite = Check{
 	ID:          "github-app-all-repos-write",
 	Title:       "Third-party GitHub App has write access on every repository",
-	Description: "An App owned by another account is installed on all repositories of the account, present and future, with at least one write permission. Scoping it to the repositories it needs limits what a compromise can reach. Own, first-party and enterprise-owned Apps and suspended installations are not evaluated. Severity is medium.",
-	Remediation: "Console: Organization Settings > GitHub Apps (Installed) > Configure the App > Repository access > Only select repositories, and pick the ones it needs. CLI: `gh api -X PUT user/installations/INSTALLATION_ID/repositories/REPO_ID` adds a repository to a selected-repositories installation.",
+	Description: "An App owned by another account is installed on all repositories of the account, present and future, with at least one write permission. Anyone who compromises it reaches every repository, including those created later. Scoping it to the repositories it needs limits what a compromise can reach. Own, first-party and enterprise-owned Apps, suspended installations and installations not observed in this sweep are not evaluated. Third-party Apps are visible only with the optional organization Administration: read. Severity is medium.",
+	Remediation: "Console only: Organization Settings > GitHub Apps (Installed) > Configure the App > Repository access > Only select repositories, and pick the ones it needs. GitHub offers no API to change an installation from All to Selected; once it is Selected, repositories can be added through the API.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityMedium,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_app_installation",
 	TableProbes: []string{`{"administration":"write"}`},
+	Conclusive:  appObserved,
 	Violates: func(a asset.Asset) bool {
-		return a.Metadata["app_relationship"] == "third_party" &&
+		return a.Metadata["coverage"] == "observed" &&
+			a.Metadata["app_relationship"] == "third_party" &&
 			a.Metadata["suspended"] == "false" &&
 			a.Metadata["repository_selection"] == "all" &&
 			holdsWrite(a.Metadata["permissions"])
@@ -151,15 +170,39 @@ var githubAppAllReposWrite = Check{
 var githubAppSuspendedInstalled = Check{
 	ID:          "github-app-suspended-installed",
 	Title:       "Suspended third-party GitHub App is still installed",
-	Description: "A third-party App installation is suspended but not removed. It grants nothing while suspended, but anyone with the right to unsuspend it restores the full permission set without a new approval. Severity is info.",
+	Description: "A third-party App installation is suspended but not removed. It grants nothing while suspended, but anyone with the right to unsuspend it restores the full permission set without a new approval. Installations not observed in this sweep are not evaluated, and third-party Apps are visible only with the optional organization Administration: read. Severity is info.",
 	Remediation: "Console: Organization Settings > GitHub Apps (Installed) > Configure the App > Uninstall, if it is no longer needed. CLI: `gh api -X DELETE app/installations/INSTALLATION_ID` authenticated as the App, or use the Uninstall button.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityInfo,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_app_installation",
+	Conclusive:  appObserved,
 	Violates: func(a asset.Asset) bool {
-		return a.Metadata["app_relationship"] == "third_party" && a.Metadata["suspended"] == "true"
+		return a.Metadata["coverage"] == "observed" &&
+			a.Metadata["app_relationship"] == "third_party" && a.Metadata["suspended"] == "true"
 	},
+}
+
+// highRiskPermissions are the installation permissions whose write level lets
+// an App change code, settings, workflows, secrets, webhooks or runners.
+var highRiskPermissions = []string{
+	"administration", "workflows", "secrets", "contents", "environments", "repository_hooks",
+	"organization_administration", "organization_secrets", "organization_self_hosted_runners",
+}
+
+// appObserved reports that the installation row was seen in this sweep and its
+// owner is known. A row kept from an earlier sweep carries coverage "unknown"
+// and must never prove a current grant, nor close a finding.
+func appObserved(a asset.Asset) bool {
+	return a.Metadata["coverage"] == "observed" && a.Metadata["app_relationship"] != "unknown"
+}
+
+// reviewStateKnown is true for the two answers a review key can give.
+func reviewStateKnown(v string) bool { return v == "true" || v == "false" }
+
+// requiresChecks reports an active status-check or required-workflows rule.
+func requiresChecks(a asset.Asset) bool {
+	return hasRuleType(a, "REQUIRED_STATUS_CHECKS") || hasRuleType(a, "WORKFLOWS")
 }
 
 // rulesObserved reports that the default branch's rules were read to their end.

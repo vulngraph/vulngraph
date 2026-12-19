@@ -498,6 +498,7 @@
         "module:internal/checks/cspm_serverless.go",
         "module:internal/checks/frameworks/frameworks.go",
         "module:internal/checks/frameworks/render.go",
+        "module:internal/checks/github_posture.go",
         "module:internal/checks/goatcoverage/goatcoverage.go",
         "module:internal/checks/hygiene.go",
         "module:internal/checks/keyscan/keys.go",
@@ -2423,7 +2424,8 @@
         "collection:internal/collect/github:collectReviewRequirements",
         "module:internal/collect/github/branchprotection.go",
         "module:internal/collect/github/pullrequest.go",
-        "module:internal/collect/github/reviewrequirement.go"
+        "module:internal/collect/github/reviewrequirement.go",
+        "module:internal/collect/github/rulesetposture.go"
       ],
       "next_action": "Retain populated deterministic API/native fixtures; complete latency, quota, denied/partial and recovery scenarios across profiles before coverage credit. Async SBOM ready and pending report costs are distinct."
     },

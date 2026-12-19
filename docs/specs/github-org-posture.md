@@ -71,9 +71,9 @@ record, per repo, which rule **types** are active on the default branch (GraphQL
 plus `ruleset_bypass_actors` (count). Only rules whose ruleset enforcement is `ACTIVE` count;
 evaluate-only and disabled rulesets are ignored (the existing code returns them and filters in
 `binding()`, so the same filter is required here). The rules query runs only for repos where
-classic branch protection was observed, so `ruleset_coverage` is `unknown` wherever
-`branch_protection` is absent, including the uniform-null case. That is intended. New metadata `ruleset_coverage` is `observed` or `unknown`;
-`unknown` when the rules list is truncated at 20 with no deciding rule, or the query was not
+classic branch protection was observed, so rules are unobserved wherever
+`branch_protection` is absent, including the uniform-null case. That is intended. New metadata `ruleset_coverage` is `observed` or omitted, never written as `unknown`
+(a written `unknown` would let a check close its finding as fixed). It is omitted when the rules list is truncated at 20 with no deciding rule, or the query was not
 permitted.
 
 `github-no-branch-protection` becomes: classic `disabled` **and** `ruleset_coverage == "observed"`

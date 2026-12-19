@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
-	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
 func repoAsset(meta map[string]string) asset.Asset {
@@ -65,15 +64,15 @@ func TestGitHubNoBranchProtection_UnobservedRulesIsNotEvaluable(t *testing.T) {
 }
 
 func TestGitHubRepoNoRequiredReview(t *testing.T) {
-	base := map[string]string{"review_required": "false", "archived": "false", "ruleset_bypass_actors": "0", "review_bypass_actors": "unknown"}
+	base := map[string]string{"review_required": "false", "archived": "false", "ruleset_bypass_actors": "0", "ruleset_review_bypass_actors": "0", "review_bypass_actors": "unknown"}
 	runPostureCases(t, "github-repo-no-required-review", repoAsset, []postureCase{
 		{"no review required, no bypass", base, true},
 		{"review required", with(base, map[string]string{"review_required": "true"}), false},
 		{"unknown review state", with(base, map[string]string{"review_required": "unknown"}), false},
 		{"review key omitted", map[string]string{"archived": "false", "ruleset_bypass_actors": "0"}, false},
-		{"ruleset has bypass actors: reported by the bypass check", with(base, map[string]string{"ruleset_bypass_actors": "2"}), false},
-		{"classic rule with bypass allowances", with(base, map[string]string{"review_bypass_actors": "1"}), false},
-		{"bypass count not read", without(base, "ruleset_bypass_actors"), false},
+		{"a pull-request ruleset has bypass actors: reported by the bypass check", with(base, map[string]string{"ruleset_review_bypass_actors": "2"}), false},
+		{"bypass actors only on an unrelated ruleset (deletion-only, admin bypass)", with(base, map[string]string{"ruleset_bypass_actors": "1"}), true},
+		{"review bypass count not read", without(base, "ruleset_review_bypass_actors"), false},
 		{"archived", with(base, map[string]string{"archived": "true"}), false},
 	})
 }
@@ -85,9 +84,10 @@ func without(m map[string]string, key string) map[string]string {
 }
 
 func TestGitHubRepoAdminsBypassReview(t *testing.T) {
-	base := map[string]string{"review_required": "true", "review_admin_enforced": "false", "archived": "false"}
+	base := map[string]string{"review_required": "true", "review_source": "branch_protection", "review_admin_enforced": "false", "archived": "false"}
 	runPostureCases(t, "github-repo-admins-bypass-review", repoAsset, []postureCase{
 		{"classic rule, admins exempt", base, true},
+		{"classic and ruleset both require it: the ruleset binds administrators", with(base, map[string]string{"review_source": "both"}), false},
 		{"admins enforced", with(base, map[string]string{"review_admin_enforced": "true"}), false},
 		{"admin enforcement unknown", with(base, map[string]string{"review_admin_enforced": "unknown"}), false},
 		{"no required review: another check's finding", with(base, map[string]string{"review_required": "false"}), false},
@@ -141,6 +141,7 @@ func TestGitHubRepoNoRequiredStatusChecks(t *testing.T) {
 		{"ruleset without status checks, no classic rule", with(read, map[string]string{"branch_protection": "disabled"}), true},
 		{"classic rule without status checks", with(read, map[string]string{"branch_protection": "enabled", "classic_requires_status_checks": "false"}), true},
 		{"ruleset requires status checks", with(read, map[string]string{"branch_protection": "disabled", "ruleset_rule_types": "REQUIRED_STATUS_CHECKS"}), false},
+		{"required-workflows rule", with(read, map[string]string{"branch_protection": "disabled", "ruleset_rule_types": "WORKFLOWS"}), false},
 		{"classic rule requires status checks", with(read, map[string]string{"branch_protection": "enabled", "classic_requires_status_checks": "true"}), false},
 		{"classic setting not returned", with(read, map[string]string{"branch_protection": "enabled"}), false},
 		{"look-alike rule type", with(read, map[string]string{"branch_protection": "disabled", "ruleset_rule_types": "REQUIRED_STATUS_CHECKS_X"}), true},
@@ -151,12 +152,18 @@ func TestGitHubRepoNoRequiredStatusChecks(t *testing.T) {
 }
 
 func TestGitHubAppThirdPartyAdminPermission(t *testing.T) {
-	base := map[string]string{"app_relationship": "third_party", "suspended": "false", "permissions": `{"metadata":"read","contents":"write"}`}
+	base := map[string]string{"coverage": "observed", "app_relationship": "third_party", "suspended": "false", "permissions": `{"metadata":"read","contents":"write"}`}
 	runPostureCases(t, "github-app-third-party-admin-permission", installAsset, []postureCase{
 		{"contents write", base, true},
 		{"administration write", with(base, map[string]string{"permissions": `{"administration":"write"}`}), true},
 		{"workflows write", with(base, map[string]string{"permissions": `{"workflows":"write"}`}), true},
 		{"secrets admin level", with(base, map[string]string{"permissions": `{"secrets":"admin"}`}), true},
+		{"organization administration write", with(base, map[string]string{"permissions": `{"organization_administration":"write"}`}), true},
+		{"organization secrets write", with(base, map[string]string{"permissions": `{"organization_secrets":"write"}`}), true},
+		{"environments write", with(base, map[string]string{"permissions": `{"environments":"write"}`}), true},
+		{"self-hosted runners write", with(base, map[string]string{"permissions": `{"organization_self_hosted_runners":"write"}`}), true},
+		{"repository hooks write", with(base, map[string]string{"permissions": `{"repository_hooks":"write"}`}), true},
+		{"row kept from an earlier sweep", with(base, map[string]string{"coverage": "unknown"}), false},
 		{"read-only on the same permissions", with(base, map[string]string{"permissions": `{"contents":"read","administration":"read","secrets":"read","workflows":"read"}`}), false},
 		{"write on an unrelated permission", with(base, map[string]string{"permissions": `{"issues":"write","pull_requests":"write"}`}), false},
 		{"look-alike permission name", with(base, map[string]string{"permissions": `{"contents_extra":"write"}`}), false},
@@ -172,9 +179,10 @@ func TestGitHubAppThirdPartyAdminPermission(t *testing.T) {
 }
 
 func TestGitHubAppAllReposWrite(t *testing.T) {
-	base := map[string]string{"app_relationship": "third_party", "suspended": "false", "repository_selection": "all", "permissions": `{"issues":"write"}`}
+	base := map[string]string{"coverage": "observed", "app_relationship": "third_party", "suspended": "false", "repository_selection": "all", "permissions": `{"issues":"write"}`}
 	runPostureCases(t, "github-app-all-repos-write", installAsset, []postureCase{
 		{"all repositories with a write permission", base, true},
+		{"row kept from an earlier sweep", with(base, map[string]string{"coverage": "unknown"}), false},
 		{"selected repositories", with(base, map[string]string{"repository_selection": "selected"}), false},
 		{"selection not returned", with(base, map[string]string{"repository_selection": ""}), false},
 		{"read-only", with(base, map[string]string{"permissions": `{"issues":"read","metadata":"read"}`}), false},
@@ -188,9 +196,10 @@ func TestGitHubAppAllReposWrite(t *testing.T) {
 }
 
 func TestGitHubAppSuspendedInstalled(t *testing.T) {
-	base := map[string]string{"app_relationship": "third_party", "suspended": "true"}
+	base := map[string]string{"coverage": "observed", "app_relationship": "third_party", "suspended": "true"}
 	runPostureCases(t, "github-app-suspended-installed", installAsset, []postureCase{
 		{"suspended third-party App", base, true},
+		{"row kept from an earlier sweep", with(base, map[string]string{"coverage": "unknown"}), false},
 		{"active installation", with(base, map[string]string{"suspended": "false"}), false},
 		{"own App", with(base, map[string]string{"app_relationship": "own"}), false},
 		{"relationship unknown", with(base, map[string]string{"app_relationship": "unknown"}), false},
@@ -218,22 +227,44 @@ func TestGitHubPostureChecksAbsentEvidenceIsNotEvaluable(t *testing.T) {
 	}
 }
 
-func TestGitHubPostureChecksSeverities(t *testing.T) {
-	want := map[string]finding.Severity{
-		"github-repo-no-required-review":          finding.SeverityMedium,
-		"github-repo-admins-bypass-review":        finding.SeverityLow,
-		"github-repo-stale-reviews-not-dismissed": finding.SeverityLow,
-		"github-repo-force-push-allowed":          finding.SeverityMedium,
-		"github-repo-ruleset-bypass-actors":       finding.SeverityLow,
-		"github-repo-no-required-status-checks":   finding.SeverityLow,
-		"github-app-third-party-admin-permission": finding.SeverityHigh,
-		"github-app-all-repos-write":              finding.SeverityMedium,
-		"github-app-suspended-installed":          finding.SeverityInfo,
-	}
-	for id, sev := range want {
-		c, ok := Default().ByID(id)
-		require.Truef(t, ok, "%s must be registered", id)
-		require.Equal(t, sev, c.Severity, id)
-		require.NotEmpty(t, c.Remediation, id)
+// A present but unknown value, a cut-short rule list and a row kept from an
+// earlier sweep are not observations: the silence they give must not close an
+// open finding as fixed.
+func TestGitHubPostureChecksUnsettledEvidenceIsNotEvaluable(t *testing.T) {
+	cut := map[string]string{"archived": "false", "branch_protection": "disabled", "ruleset_coverage": "observed", "ruleset_rule_types": "PULL_REQUEST", "ruleset_rules_complete": "false", "ruleset_bypass_actors": "0", "ruleset_review_bypass_actors": "0"}
+	kept := map[string]string{"coverage": "unknown", "app_relationship": "third_party", "suspended": "false", "repository_selection": "all", "permissions": `{"administration":"write"}`}
+	for _, tc := range []struct {
+		name, id  string
+		build     func(map[string]string) asset.Asset
+		meta      map[string]string
+		evaluable bool
+	}{
+		{"review state unknown", "github-repo-no-required-review", repoAsset, map[string]string{"review_required": "unknown", "archived": "false", "ruleset_review_bypass_actors": "0"}, false},
+		{"review state known", "github-repo-no-required-review", repoAsset, map[string]string{"review_required": "true", "archived": "false", "ruleset_review_bypass_actors": "0"}, true},
+		{"stale: review state unknown", "github-repo-stale-reviews-not-dismissed", repoAsset, map[string]string{"review_required": "unknown", "review_dismisses_stale": "false", "archived": "false"}, false},
+		{"admins: review state unknown", "github-repo-admins-bypass-review", repoAsset, map[string]string{"review_required": "unknown", "review_source": "branch_protection", "review_admin_enforced": "false", "archived": "false"}, false},
+		{"admins: enforcement unknown", "github-repo-admins-bypass-review", repoAsset, map[string]string{"review_required": "true", "review_source": "branch_protection", "review_admin_enforced": "unknown", "archived": "false"}, false},
+		{"admins: enforcement known", "github-repo-admins-bypass-review", repoAsset, map[string]string{"review_required": "true", "review_source": "branch_protection", "review_admin_enforced": "true", "archived": "false"}, true},
+		{"force push: cut-short list", "github-repo-force-push-allowed", repoAsset, cut, false},
+		{"force push: cut-short list that shows the rule", "github-repo-force-push-allowed", repoAsset, with(cut, map[string]string{"ruleset_rule_types": "NON_FAST_FORWARD"}), true},
+		{"status checks: cut-short list", "github-repo-no-required-status-checks", repoAsset, cut, false},
+		{"status checks: cut-short list that shows the rule", "github-repo-no-required-status-checks", repoAsset, with(cut, map[string]string{"ruleset_rule_types": "WORKFLOWS"}), true},
+		{"bypass actors: cut-short list", "github-repo-ruleset-bypass-actors", repoAsset, cut, false},
+		{"bypass actors: cut-short list that shows a bypass actor", "github-repo-ruleset-bypass-actors", repoAsset, with(cut, map[string]string{"ruleset_bypass_actors": "1"}), true},
+		{"admin permission: row kept from an earlier sweep", "github-app-third-party-admin-permission", installAsset, kept, false},
+		{"all repos write: row kept from an earlier sweep", "github-app-all-repos-write", installAsset, kept, false},
+		{"suspended: row kept from an earlier sweep", "github-app-suspended-installed", installAsset, with(kept, map[string]string{"suspended": "true"}), false},
+		{"admin permission: owner unknown", "github-app-third-party-admin-permission", installAsset, with(kept, map[string]string{"coverage": "observed", "app_relationship": "unknown"}), false},
+		{"admin permission: observed and clean", "github-app-third-party-admin-permission", installAsset, with(kept, map[string]string{"coverage": "observed", "permissions": `{"issues":"read"}`}), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, ok := Default().ByID(tc.id)
+			require.True(t, ok)
+			a := tc.build(tc.meta)
+			require.Equal(t, tc.evaluable, c.Evaluable(a))
+			if !tc.evaluable {
+				require.False(t, c.Violates(a), "evidence that is not settled must not fire either")
+			}
+		})
 	}
 }

@@ -445,6 +445,47 @@ gets from `templates/clickhouse-config.yaml`: cache ceilings, system-log TTLs,
 and a `max_execution_time` of at least 600s (each query's Go timeout is the
 real bound; a lower server default kills the long bulk reads).
 
+### ClickHouse Cloud and ClickHouse Managed Postgres
+
+Both work as the external datastores above, on EKS, ECS or anywhere the app can reach them. Written
+from ClickHouse's documentation (read 2026-12-19); each item marked "check" is one the docs do not
+settle, so confirm it on your service before relying on it.
+
+**ClickHouse Cloud service**
+
+- Create the service (console, API or the `clickhouse_service` Terraform resource). Use the native
+  secure port in the DSN: `clickhouse://graph:<pw>@<host>:9440/graph?secure=true`. Cloud passwords
+  need at least 12 characters with complexity.
+- **IP access list.** A new service allows all addresses by default (IPv4 only). Replace that with
+  the egress address of the app (the NAT gateway's Elastic IP on ECS or EKS). PrivateLink is AWS-only
+  and needs the Scale or Enterprise plan; with it, set `DenyAll` in the IP list to take the public
+  path away.
+- **Grants.** Cloud does not support `GRANT ALL`. Replace `GRANT ALL ON graph.* TO graph_migrate`
+  with an explicit list to start from: `GRANT SHOW, SELECT, INSERT, ALTER, CREATE, DROP, TRUNCATE, OPTIMIZE ON
+  graph.* TO graph_migrate`. Everything else in the block above is plain privilege grants. Check:
+  run `SHOW GRANTS FOR graph_migrate` and `graph`, then a migrate run, before the first install;
+  `ALTER DELETE`, `OPTIMIZE` and the `system.*` grants are not mentioned in Cloud's docs either way.
+- **Settings.** XML profiles are not supported on Cloud; use SQL (`CREATE SETTINGS PROFILE`, then
+  `ALTER USER graph SETTINGS PROFILE ...`) and keep `readonly=0`. Check: whether `max_execution_time`
+  and the cache ceilings can be set at all (`SELECT name, value, changeable_in_readonly FROM
+  system.settings`); the docs name no list. Cloud sets `max_concurrent_queries` to 1,000 per server.
+- **Idle services.** An idle service must wake before it answers, and the first connection can time
+  out. Turn idling off for a production service, or expect a retry after a quiet period.
+
+**ClickHouse Managed Postgres** (generally available on AWS)
+
+- Create it from the console, the API, `clickhousectl cloud postgres create`, or the alpha
+  `clickhouse_postgres_service` Terraform resource. The admin user is a real superuser, so the
+  `GRANT graph TO CURRENT_USER` step in the role setup above is unnecessary; the rest is unchanged.
+- **Use the direct port, 5432, for every DSN.** The pooled port, 6432, runs PgBouncer in transaction
+  mode. Migrate takes a session advisory lock (`pg_advisory_lock`) and River uses LISTEN/NOTIFY, and
+  neither works through it. DSN: `postgres://graph:<pw>@<host>:5432/graph?sslmode=require`.
+- **TLS** is TLS 1.3 with a per-instance CA. `sslmode=require` works as is; `verify-full` needs that
+  CA as an `sslrootcert` file in the pods.
+- **Network.** Public endpoint with an IP filter (new instances are open to all addresses; narrow it
+  to the app's egress address), or AWS PrivateLink on the Scale and Enterprise plans. The IP filter
+  and backup settings are not in Terraform; set them in the console or API.
+
 ### Sizing
 
 ClickHouse holds the inventory, findings and graph edges; Postgres holds users,

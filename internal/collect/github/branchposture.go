@@ -50,9 +50,10 @@ func branchPosture(req asset.ReviewRequirement, rules branchRules, rulesObserved
 		m[metaStatusChecksMissing] = strconv.FormatBool(!*rules.ClassicStatusChecks)
 	}
 	switch {
-	case !rules.BypassKnown:
 	case rules.BypassActors > 0:
+		// A proven bypass actor is a finding even when another ruleset's list is unknown.
 		m[metaRulesetBypassPresent] = "true"
+	case !rules.BypassKnown:
 	case complete:
 		m[metaRulesetBypassPresent] = "false"
 	}
@@ -76,13 +77,14 @@ func reviewPosture(m map[string]string, req asset.ReviewRequirement, rules branc
 	case !required && rulesObserved, required && req.Source != asset.ReviewSourceBranchProtection:
 		// A ruleset review binds administrators; no review has nothing to exempt them from.
 		m[metaReviewAdminsExempt] = "false"
-	case required && complete && adminKnown:
+	case required && complete && rules.ReviewBypassKnown && adminKnown:
 		m[metaReviewAdminsExempt] = strconv.FormatBool(req.AdminEnforced == asset.ReviewNotRequired)
 	}
 	switch {
-	case !required && rulesObserved, required && req.DismissesStale:
+	case !required && rulesObserved && rules.ReviewBypassKnown, required && req.DismissesStale:
+		// An unreturned bypass list leaves a review ruleset unclassified: it may bind and dismiss.
 		m[metaReviewStaleKept] = "false"
-	case required && complete:
+	case required && complete && rules.ReviewBypassKnown:
 		m[metaReviewStaleKept] = "true"
 	}
 }

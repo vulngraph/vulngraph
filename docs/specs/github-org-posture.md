@@ -98,12 +98,13 @@ list that shows no deciding rule, an unclassified rule, an unknown review state,
 an earlier sweep). The judgement is made once in the collector, so a check is a plain read and an omitted key
 is unknown: it neither fires nor lets a finding close. The raw review keys below remain the inputs.
 
-Repo (`github_repo`, from ADR 107 keys and the new rule keys): `github-repo-no-required-review`
-(Medium; `review_required == "false"` and the repo is not archived), `github-repo-admins-bypass-review`
-(Low; `review_admin_enforced == "false"`), `github-repo-stale-reviews-not-dismissed` (Low),
-`github-repo-force-push-allowed` (Medium), `github-repo-ruleset-bypass-actors` (Low),
-`github-repo-no-required-status-checks` (Low). `unknown` never fires. `review_admin_enforced` is `unknown` when a repo has no classic rule, so
-that check covers only repos with a classic rule that is not admin-enforced.
+Repo (`github_repo`, from ADR 107 keys and the new rule keys), each firing on its derived key being `"true"`
+on a repo that is not archived: `github-repo-no-required-review` (Medium; `review_missing`),
+`github-repo-admins-bypass-review` (Low; `review_admins_exempt`), `github-repo-stale-reviews-not-dismissed`
+(Low; `review_stale_kept`), `github-repo-force-push-allowed` (Medium; `force_push_allowed`),
+`github-repo-ruleset-bypass-actors` (Low; `ruleset_bypass_present`), `github-repo-no-required-status-checks`
+(Low; `status_checks_missing`). An unknown never fires. `review_admins_exempt` is `"true"` only for a review
+that comes from a classic rule alone, whose administrator enforcement is off.
 
 Key conventions differ and both are kept. `review_required` is written as the string `"unknown"` when
 the state could not be read; `review_dismisses_stale`, `review_bypass_actors` and the other review keys

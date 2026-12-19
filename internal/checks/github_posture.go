@@ -13,7 +13,7 @@ import (
 var githubRepoNoRequiredReview = Check{
 	ID:          "github-repo-no-required-review",
 	Title:       "GitHub repository default branch does not require an approving review",
-	Description: "Neither a branch protection rule nor an active ruleset requires an approving pull request review on the default branch, so a change can merge with no second person reading it. A repository whose rules could not be read, and an archived repository are not evaluated. A repository whose active pull-request ruleset has bypass actors is evaluated but clean here: github-repo-ruleset-bypass-actors reports it. Severity is medium.",
+	Description: "Neither a branch protection rule nor an active ruleset requires an approving pull request review on the default branch, so a change can merge with no second person reading it. A repository whose rules could not be read is not judged, and an archived repository does not fire. A repository whose active pull-request ruleset has bypass actors is evaluated but clean here: github-repo-ruleset-bypass-actors reports it. Severity is medium.",
 	Remediation: "Console: Settings > Rules > Rulesets > New branch ruleset, target the default branch, enable Require a pull request before merging with at least 1 required approval, and leave the bypass list empty. For many repositories use an organization ruleset (Organization Settings > Repository > Rules). CLI: `gh api -X POST repos/ORG/REPO/rulesets --input ruleset.json` (or `orgs/ORG/rulesets`) with a `pull_request` rule of `required_approving_review_count` 1 and `enforcement` `active`.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityMedium,
@@ -97,7 +97,7 @@ var githubRepoNoRequiredStatusChecks = Check{
 var githubAppThirdPartyAdminPermission = Check{
 	ID:          "github-app-third-party-admin-permission",
 	Title:       "Third-party GitHub App holds a write permission that can change code, secrets or settings",
-	Description: "An App owned by another account is installed with write access to administration, workflows, secrets, environments, repository hooks, contents, or the organization's administration, secrets, self-hosted runners, members or hooks. Such an App can push code, change settings, edit workflow files, replace Actions secrets, add webhooks, register runners or change who belongs to the organization, and anyone who compromises the App inherits that. Own, first-party and enterprise-owned Apps, suspended installations and installations not observed in this sweep are not evaluated. Third-party Apps are visible only with the optional organization Administration: read. Severity is high.",
+	Description: "An App owned by another account is installed with write access to administration, workflows, Actions, Dependabot or Codespaces secrets, environments, repository hooks, contents, or the organization's administration, secrets, self-hosted runners, members or hooks. Such an App can push code, change settings, edit workflow files, replace Actions secrets, add webhooks, register runners or change who belongs to the organization, and anyone who compromises the App inherits that. Own, first-party and enterprise-owned Apps, suspended installations and installations not observed in this sweep do not fire. Third-party Apps are visible only with the optional organization Administration: read. Severity is high.",
 	Remediation: "Console: Organization Settings > GitHub Apps (Installed) > Configure the App, review its permissions and repository access, and uninstall it or ask the vendor for a narrower permission set. CLI: `gh api orgs/ORG/installations` lists installations; `gh api -X DELETE app/installations/ID` (as the App) or the Uninstall button removes one.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityHigh,
@@ -109,7 +109,7 @@ var githubAppThirdPartyAdminPermission = Check{
 var githubAppAllReposWrite = Check{
 	ID:          "github-app-all-repos-write",
 	Title:       "Third-party GitHub App has write access on every repository",
-	Description: "An App owned by another account is installed on all repositories of the account, present and future, with at least one write permission. Anyone who compromises it reaches every repository, including those created later. Scoping it to the repositories it needs limits what a compromise can reach. Own, first-party and enterprise-owned Apps, suspended installations and installations not observed in this sweep are not evaluated. Third-party Apps are visible only with the optional organization Administration: read. Severity is medium.",
+	Description: "An App owned by another account is installed on all repositories of the account, present and future, with at least one write permission. Anyone who compromises it reaches every repository, including those created later. Scoping it to the repositories it needs limits what a compromise can reach. Own, first-party and enterprise-owned Apps, suspended installations and installations not observed in this sweep do not fire. Third-party Apps are visible only with the optional organization Administration: read. Severity is medium.",
 	Remediation: "Console only: Organization Settings > GitHub Apps (Installed) > Configure the App > Repository access > Only select repositories, and pick the ones it needs. GitHub offers no API to change an installation from All to Selected; once it is Selected, repositories can be added through the API.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityMedium,
@@ -121,7 +121,7 @@ var githubAppAllReposWrite = Check{
 var githubAppSuspendedInstalled = Check{
 	ID:          "github-app-suspended-installed",
 	Title:       "Suspended third-party GitHub App is still installed",
-	Description: "A third-party App installation is suspended but not removed. It grants nothing while suspended, but anyone with the right to unsuspend it restores the full permission set without a new approval. Installations not observed in this sweep are not evaluated, and third-party Apps are visible only with the optional organization Administration: read. Severity is info.",
+	Description: "A third-party App installation is suspended but not removed. It grants nothing while suspended, but anyone with the right to unsuspend it restores the full permission set without a new approval. Installations not observed in this sweep do not fire, and third-party Apps are visible only with the optional organization Administration: read. Severity is info.",
 	Remediation: "Console: Organization Settings > GitHub Apps (Installed) > Configure the App > Uninstall, if it is no longer needed. CLI: `gh api -X DELETE app/installations/INSTALLATION_ID` authenticated as the App, or use the Uninstall button.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityInfo,

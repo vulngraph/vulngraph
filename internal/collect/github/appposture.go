@@ -14,12 +14,12 @@ const (
 )
 
 // highRiskPermissions are the installation permissions whose write level lets
-// an App change code, settings, workflows, secrets, webhooks, runners or
-// membership.
+// an App change code, settings, workflows, secrets (Actions, Dependabot and
+// Codespaces), webhooks, runners or membership.
 var highRiskPermissions = []string{
 	"administration", "workflows", "secrets", "contents", "environments", "repository_hooks",
 	"organization_administration", "organization_secrets", "organization_self_hosted_runners",
-	"members", "organization_hooks",
+	"members", "organization_hooks", "dependabot_secrets", "codespaces_secrets", "organization_codespaces_secrets",
 }
 
 // thirdPartyPosture judges an installation of another account's App. Own,

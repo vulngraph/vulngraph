@@ -80,7 +80,25 @@ func TestBranchPosture(t *testing.T) {
 		{
 			name:  "a review ruleset whose bypass list was not returned: the missing review is unknown and no bypass is claimed",
 			rules: []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", nil)},
-			want: map[string]string{"review_admins_exempt": "false", "review_stale_kept": "false",
+			want: map[string]string{"review_admins_exempt": "false",
+				"force_push_allowed": "true", "status_checks_missing": "true"},
+		},
+		{
+			name:    "a classic review beside a review ruleset whose bypass list was not returned: administrators and stale approvals are unknown",
+			classic: classicReview(false, false),
+			rules:   []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", nil)},
+			want:    map[string]string{"review_missing": "false", "force_push_allowed": "false", "status_checks_missing": "true"},
+		},
+		{
+			name:  "a proven bypass actor is a finding although another ruleset's list was not returned",
+			rules: []reviewRule{ruleOf("DELETION", "ACTIVE", &totalCount{TotalCount: 1}), ruleOf("CREATION", "ACTIVE", nil)},
+			want: map[string]string{"review_missing": "true", "review_admins_exempt": "false", "review_stale_kept": "false",
+				"force_push_allowed": "true", "status_checks_missing": "true", "ruleset_bypass_present": "true"},
+		},
+		{
+			name:  "no proven bypass actor and one list not returned: unknown",
+			rules: []reviewRule{ruleOf("DELETION", "ACTIVE", zero), ruleOf("CREATION", "ACTIVE", nil)},
+			want: map[string]string{"review_missing": "true", "review_admins_exempt": "false", "review_stale_kept": "false",
 				"force_push_allowed": "true", "status_checks_missing": "true"},
 		},
 		{
@@ -197,6 +215,14 @@ func TestBranchPosture_ChecksOverTheDerivedKeys(t *testing.T) {
 			"github-repo-no-required-review": {false, true}, "github-repo-admins-bypass-review": {false, false},
 			"github-repo-stale-reviews-not-dismissed": {false, false}, "github-repo-force-push-allowed": {false, false},
 			"github-repo-ruleset-bypass-actors": {false, false}, "github-repo-no-required-status-checks": {false, false}}},
+		{"review ruleset whose bypass list was not returned", nil, []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", nil)}, false, map[string]outcome{
+			"github-repo-no-required-review": {false, false}, "github-repo-admins-bypass-review": {false, true},
+			"github-repo-stale-reviews-not-dismissed": {false, false}, "github-repo-force-push-allowed": {true, true},
+			"github-repo-ruleset-bypass-actors": {false, false}, "github-repo-no-required-status-checks": {true, true}}},
+		{"classic review beside such a ruleset", classicReview(false, false), []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", nil)}, false, map[string]outcome{
+			"github-repo-no-required-review": {false, true}, "github-repo-admins-bypass-review": {false, false},
+			"github-repo-stale-reviews-not-dismissed": {false, false}, "github-repo-force-push-allowed": {false, true},
+			"github-repo-ruleset-bypass-actors": {false, false}, "github-repo-no-required-status-checks": {true, true}}},
 		{"rule with no ruleset", nil, []reviewRule{{Type: "PULL_REQUEST"}}, false, map[string]outcome{
 			"github-repo-no-required-review": {false, false}, "github-repo-admins-bypass-review": {false, false},
 			"github-repo-stale-reviews-not-dismissed": {false, false}, "github-repo-force-push-allowed": {false, false},
@@ -242,6 +268,10 @@ func TestThirdPartyPosture(t *testing.T) {
 		{"look-alike permission name", inst("observed", "all", map[string]string{"contents_extra": "write"}, nil), "third_party", judged("false", "true", "false")},
 		{"each widened permission", inst("observed", "selected", map[string]string{"organization_administration": "write"}, nil), "third_party", judged("true", "false", "false")},
 		{"members", inst("observed", "selected", map[string]string{"members": "write"}, nil), "third_party", judged("true", "false", "false")},
+		{"dependabot secrets", inst("observed", "selected", map[string]string{"dependabot_secrets": "write"}, nil), "third_party", judged("true", "false", "false")},
+		{"codespaces secrets", inst("observed", "selected", map[string]string{"codespaces_secrets": "write"}, nil), "third_party", judged("true", "false", "false")},
+		{"organization codespaces secrets", inst("observed", "selected", map[string]string{"organization_codespaces_secrets": "write"}, nil), "third_party", judged("true", "false", "false")},
+		{"packages and variables are not high risk", inst("observed", "selected", map[string]string{"packages": "write", "actions_variables": "write"}, nil), "third_party", judged("false", "false", "false")},
 		{"organization hooks", inst("observed", "selected", map[string]string{"organization_hooks": "write"}, nil), "third_party", judged("true", "false", "false")},
 		{"suspended grants nothing", inst("observed", "all", map[string]string{"contents": "write"}, &suspended), "third_party", judged("false", "false", "true")},
 		{"own App", inst("observed", "all", map[string]string{"contents": "write"}, nil), "own", judged("false", "false", "false")},

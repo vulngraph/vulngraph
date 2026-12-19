@@ -158,3 +158,68 @@ func TestFederatedAppTokenRaisesThePublicInputFinding(t *testing.T) {
 		})
 	}
 }
+
+func TestUnknownRunnerOmitsTheSelfHostedAnswer(t *testing.T) {
+	public := repo{FullName: "org/public", Visibility: "public"}
+	for _, tc := range []struct {
+		name, runsOn string
+		wantSelf     string
+		wantUnknown  string
+	}{
+		{"hosted is an observed empty set", "ubuntu-latest", "[]", "[]"},
+		{"self-hosted", "self-hosted", `["build"]`, "[]"},
+		{"custom label is unknown, not clean", "[linux, gpu-box]", "", `["build"]`},
+		{"runner group is unknown, not clean", "{group: ci}", "", `["build"]`},
+		{"expression is unknown, not clean", "${{ matrix.r }}", "", `["build"]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := parseCI(t, workflowYAML("on: push\n", "    runs-on: "+tc.runsOn+"\n", runStep))
+			m := lintAsset(t, public, w, workflowSnapshot{Coverage: "complete"}).Metadata
+			require.Equal(t, "complete", m["lint_coverage"])
+			require.JSONEq(t, tc.wantUnknown, m["lint_runner_unknown_jobs"])
+			if tc.wantSelf == "" {
+				require.NotContains(t, m, "lint_self_hosted_jobs")
+				return
+			}
+			require.JSONEq(t, tc.wantSelf, m["lint_self_hosted_jobs"])
+		})
+	}
+	t.Run("a known self-hosted job still reports beside an unknown one", func(t *testing.T) {
+		w := parseCI(t, "on: push\njobs:\n  a:\n    runs-on: self-hosted\n    steps:\n      - run: x\n  b:\n    runs-on: ${{ matrix.r }}\n    steps:\n      - run: x\n")
+		m := lintAsset(t, public, w, workflowSnapshot{Coverage: "complete"}).Metadata
+		require.JSONEq(t, `["a"]`, m["lint_self_hosted_jobs"])
+		require.JSONEq(t, `["b"]`, m["lint_runner_unknown_jobs"])
+	})
+}
+
+func TestArchivedRepositoryWorkflowLintIsUnknown(t *testing.T) {
+	c := New()
+	c.workflowTree = func(context.Context, string, string, repo) ([]string, bool) {
+		t.Fatal("an archived repository is not read")
+		return nil, false
+	}
+	archived := repo{FullName: "org/public", Visibility: "public", DefaultBranch: "main", Archived: true}
+	prior := map[string]map[string]string{"org/public": {"workflow_snapshot": jsonString(workflowSnapshot{Coverage: "complete", Workflows: []iac.WorkflowSupplyChain{parseCI(t, workflowYAML("on: push\n", "", runStep))}})}}
+	inventory := c.collectWorkflowVisibility(t.Context(), "", "", []repo{archived}, prior, appInventory{})
+	require.NotEmpty(t, inventory.Assets)
+	for _, a := range inventory.Assets {
+		if a.Type == "github_workflow" {
+			require.Equal(t, "unknown", a.Metadata["lint_coverage"])
+			require.NotContains(t, a.Metadata, "lint_unpinned_actions")
+		}
+	}
+}
+
+func TestPinnedActionWithVersionCommentIsNotListed(t *testing.T) {
+	sha := "0123456789abcdef0123456789abcdef01234567"
+	w := parseCI(t, workflowYAML("on: push\n", "", "      - uses: acme/deploy@"+sha+" # v1.2.3\n"))
+	m := lintAsset(t, repo{FullName: "org/public", Visibility: "public"}, w, workflowSnapshot{Coverage: "complete"}).Metadata
+	require.Equal(t, "[]", m["lint_unpinned_actions"])
+}
+
+func TestDisabledFederatedStepIsNotFederated(t *testing.T) {
+	step := "      - uses: actions/create-github-app-token@v3\n        if: false\n        with:\n          client-id: Iv1.abc\n"
+	w := parseCI(t, workflowYAML("on: push\n", jobIDTokenWrite, step))
+	m := lintAsset(t, repo{FullName: "org/public", Visibility: "public"}, w, workflowSnapshot{Coverage: "complete"}).Metadata
+	require.Equal(t, "false", m["lint_federated_app_token"])
+}

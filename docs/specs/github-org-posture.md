@@ -125,6 +125,9 @@ Classes: unpinned third-party `uses:` (not a 40-hex SHA), no `permissions:` bloc
 `run:`, `workflow_run` consuming fork artifacts, self-hosted runner in a public repo (needs repo
 visibility joined in). One check per class on `AssetType: "github_workflow"`.
 
+`actions/` and `github/` owners are deliberately exempt from the pin rule: "third-party" means
+outside GitHub's own organizations.
+
 #### App workload federation (GitHub changelog, 2026-12-18, public preview)
 
 A GitHub App can now trust an Actions workflow as its credential: the run's OIDC token is exchanged
@@ -139,10 +142,14 @@ as the App. It affects this spec in three ways, none needing a new request:
   already parses `actions/create-github-app-token` into a `WorkflowToken` (`ClientID`, owner,
   permissions, public-input and untrusted-execution flags), and `workflow_visibility.go` already
   declares the `github_workflow` to `github_workflow_token` edge. Today `CredentialProvided` is true
-  only when `private-key` is set, and `github-app-public-input-private-access` requires it, so a
-  federated step (action v3.5.0 or later, `client-id`, no `private-key`, `id-token: write` on the job)
-  raises nothing. The work is a `Federated` flag on that token, like `WorkflowCloud.Federated`, and
-  extending that finding to cover it. No new asset type or edge is needed; if one is wanted, justify
+  only when `private-key` is set. Only `github-app-key-untrusted-job` requires it;
+  `github-app-public-input-private-access` does not (it fires on `exposed && privateCount > 0 &&
+  repositoryContentAccess`), so a federated step (action v3.5.0 or later, `client-id`, no
+  `private-key`, `id-token: write` on the job) already reaches it. The work is a `Federated` flag on
+  that token, like `WorkflowCloud.Federated`, and labelling the existing finding for it
+  (`credential=github_app_oidc_exchange`, `federated=true`). A key-less step without
+  `id-token: write` cannot mint a token yet still fires that finding today; that existing false
+  positive is out of scope here. No new asset type or edge is needed; if one is wanted, justify
   it against `GitHubWorkflowToken` and `GitHubTokenGrant`. The flag is computed beside the parsed
   struct and kept out of the workflow ID digest, like lint, or every workflow ID changes.
 - **Raise the lint severity when the workflow is federated.** The lint classes above (unpinned
@@ -154,6 +161,11 @@ as the App. It affects this spec in three ways, none needing a new request:
   names; CODEOWNERS or a ruleset on `.github/workflows` is the control. A workflow that still passes
   a `private-key` secret for an organization-owned private App (`app_relationship` from the App
   inventory) is a low-severity migration hint; third-party and public Apps cannot migrate.
+
+**Deferred (Stage 2 does not implement these two items).** The private-key migration hint needs
+the App-inventory join (`app_relationship` of the App a `private-key` step uses), and the trusted
+branch and workflow-file review weighting needs Stage 1's ruleset and required-review data. Both will
+follow once that data is available.
 
 The policies themselves (too broad, risky event types such as `pull_request`, a deleted workflow)
 cannot be judged from workflow files and are not collectable until GitHub exposes a read API;

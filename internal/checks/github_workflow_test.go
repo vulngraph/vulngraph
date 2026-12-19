@@ -19,7 +19,7 @@ func cleanLint(overrides map[string]string) map[string]string {
 	md := map[string]string{
 		"lint_coverage": "complete", "lint_unpinned_actions": noLint, "lint_permissions": "declared",
 		"lint_prt_checkout": noLint, "lint_expression_injection": noLint, "lint_fork_artifacts": noLint,
-		"lint_self_hosted_jobs": noLint, "lint_federated_app_token": "false", "source_visibility": "public",
+		"lint_self_hosted_jobs": noLint, "lint_runner_unknown_jobs": noLint, "lint_federated_app_token": "false", "source_visibility": "public",
 	}
 	for k, v := range overrides {
 		md[k] = v
@@ -116,4 +116,16 @@ func TestGitHubWorkflowLintClosesOnlyOnObservation(t *testing.T) {
 func TestGitHubWorkflowLintEvidence(t *testing.T) {
 	a := workflowAsset(cleanLint(map[string]string{"lint_unpinned_actions": unpinned, "workflow_path": ".github/workflows/ci.yml"}))
 	require.Equal(t, map[string]string{"workflow_path": ".github/workflows/ci.yml", "lint_unpinned_actions": unpinned}, githubWorkflowUnpinnedAction.EvidenceFor(a))
+}
+
+// A workflow whose runner is an expression, a group or a custom label has no
+// lint_self_hosted_jobs key: the check neither fires nor closes an open finding.
+func TestGitHubWorkflowSelfHostedUnknownRunnerIsNotEvaluable(t *testing.T) {
+	md := cleanLint(map[string]string{"lint_runner_unknown_jobs": `["build"]`})
+	delete(md, "lint_self_hosted_jobs")
+	a := workflowAsset(md)
+	c, ok := Default().ByID("github-workflow-self-hosted-runner-public-repo")
+	require.True(t, ok)
+	require.False(t, c.Violates(a))
+	require.False(t, c.Evaluable(a), "an unknown runner must not close an open finding")
 }

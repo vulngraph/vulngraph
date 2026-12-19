@@ -31,6 +31,7 @@ func TestLintUnpinnedActions(t *testing.T) {
 		{"short sha is not a pin", "acme/deploy@0123456", []string{"acme/deploy@0123456"}},
 		{"reusable workflow tag", "acme/ci/.github/workflows/build.yml@v2", []string{"acme/ci/.github/workflows/build.yml@v2"}},
 		{"full sha", "acme/deploy@" + sha40, nil},
+		{"full sha with a trailing version comment", "acme/deploy@" + sha40 + " # v1", nil},
 		{"upper-case sha", "acme/deploy@" + strings.ToUpper(sha40), nil},
 		{"github-owned action", "actions/checkout@v4", nil},
 		{"github org action", "github/codeql-action/init@v3", nil},
@@ -125,26 +126,153 @@ func TestLintForkArtifacts(t *testing.T) {
 	}
 }
 
-func TestLintSelfHosted(t *testing.T) {
+func TestLintRunnerKinds(t *testing.T) {
 	for _, tc := range []struct {
-		name, runsOn string
-		want         []string
+		name, runsOn  string
+		self, unknown []string
 	}{
-		{"label", "self-hosted", []string{"build"}},
-		{"list", "[self-hosted, linux, x64]", []string{"build"}},
-		{"mixed case", "Self-Hosted", []string{"build"}},
-		{"map labels", "{group: ci, labels: [self-hosted]}", []string{"build"}},
-		{"hosted", "ubuntu-latest", nil},
-		{"hosted list", "[ubuntu-latest]", nil},
-		{"hosted group", "{group: larger-runners}", nil},
+		{"label", "self-hosted", []string{"build"}, nil},
+		{"list", "[self-hosted, linux, x64]", []string{"build"}, nil},
+		{"mixed case", "Self-Hosted", []string{"build"}, nil},
+		{"map labels", "{group: ci, labels: [self-hosted]}", []string{"build"}, nil},
+		{"hosted", "ubuntu-latest", nil, nil},
+		{"hosted list", "[ubuntu-22.04]", nil, nil},
+		{"windows and macos", "windows-2022", nil, nil},
+		{"larger runner label", "ubuntu-latest-8-cores", nil, nil},
+		{"runner group", "{group: larger-runners}", nil, []string{"build"}},
+		{"custom labels", "[linux, gpu-box]", nil, []string{"build"}},
+		{"custom label with hosted one", "[ubuntu-latest, gpu-box]", nil, []string{"build"}},
+		{"expression", "${{ matrix.r }}", nil, []string{"build"}},
+		{"expression with hosted label", "${{ matrix.os }}-latest", nil, []string{"build"}},
+		{"single custom label", "gpu-box", nil, []string{"build"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source := "on: push\njobs:\n  build:\n    runs-on: " + tc.runsOn + "\n" + steps("      - run: echo\n")
-			require.Equal(t, tc.want, lintOf(t, source).SelfHostedJobs)
+			lint := lintOf(t, source)
+			require.Equal(t, tc.self, lint.SelfHostedJobs)
+			require.Equal(t, tc.unknown, lint.RunnerUnknownJobs)
+		})
+	}
+	t.Run("missing runs-on is unknown", func(t *testing.T) {
+		require.Equal(t, []string{"build"}, lintOf(t, "on: push\njobs:\n  build:\n"+steps("      - run: echo\n")).RunnerUnknownJobs)
+	})
+	t.Run("reusable workflow call has no runner", func(t *testing.T) {
+		lint := lintOf(t, "on: push\njobs:\n  call:\n    uses: ./.github/workflows/x.yml\n")
+		require.Empty(t, lint.RunnerUnknownJobs)
+		require.Empty(t, lint.SelfHostedJobs)
+	})
+}
+
+func TestLintForkArtifactsScriptsAndCLI(t *testing.T) {
+	for _, tc := range []struct{ name, step, want string }{
+		{"github-script list", "      - uses: actions/github-script@v7\n        with:\n          script: |\n            github.rest.actions.listWorkflowRunArtifacts({})\n", "actions/github-script"},
+		{"github-script download", "      - uses: actions/github-script@v7\n        with:\n          script: github.rest.actions.downloadArtifact({})\n", "actions/github-script"},
+		{"gh run download", "      - run: gh run download ${{ github.event.workflow_run.id }}\n", "run: gh run download"},
+		{"gh run download after continuation", "      - run: |\n          echo hi\n          gh run download 1 -n out\n", "run: gh run download"},
+		{"unrelated github-script", "      - uses: actions/github-script@v7\n        with:\n          script: console.log(1)\n", ""},
+		{"gh run list", "      - run: gh run list\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hits := lintOf(t, "on: workflow_run\njobs:\n  build:\n"+steps(tc.step)).ForkArtifacts
+			if tc.want == "" {
+				require.Empty(t, hits)
+				return
+			}
+			require.Len(t, hits, 1)
+			require.Equal(t, tc.want, hits[0].Evidence)
 		})
 	}
 }
 
+func TestLintForkArtifactsSameRepositoryGuard(t *testing.T) {
+	dl := "      - uses: dawidd6/action-download-artifact@v6\n"
+	guard := "github.event.workflow_run.head_repository.full_name == github.repository"
+	for _, tc := range []struct {
+		name, job, step string
+		want            int
+	}{
+		{"unguarded", "", dl, 1},
+		{"job guard", "    if: " + guard + "\n", dl, 0},
+		{"step guard with conclusion", "", dl + "        if: github.event.workflow_run.conclusion == 'success' && " + guard + "\n", 0},
+		{"reversed", "    if: github.repository == github.event.workflow_run.head_repository.full_name\n", dl, 0},
+		{"guard in an alternative", "    if: " + guard + " || github.actor == 'bot'\n", dl, 1},
+		{"only a conclusion check", "    if: github.event.workflow_run.conclusion == 'success'\n", dl, 1},
+		{"different repository comparison", "    if: github.event.workflow_run.head_repository.full_name == 'org/other'\n", dl, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := "on: workflow_run\njobs:\n  build:\n" + tc.job + steps(tc.step)
+			require.Len(t, lintOf(t, source).ForkArtifacts, tc.want)
+		})
+	}
+}
+
+func TestLintInjectionContextsAndSpelling(t *testing.T) {
+	for _, tc := range []struct{ name, step, evidence string }{
+		{"workflow_run display title", "      - run: echo ${{ github.event.workflow_run.display_title }}\n", "run: github.event.workflow_run.display_title"},
+		{"workflow_run head author", "      - run: echo ${{ github.event.workflow_run.head_commit.author.email }}\n", "run: github.event.workflow_run.head_commit.author."},
+		{"workflow_run pull requests", "      - run: echo ${{ github.event.workflow_run.pull_requests[0].head.ref }}\n", "run: github.event.workflow_run.pull_requests"},
+		{"bracket indexing", "      - run: echo \"${{ github.event['issue']['title'] }}\"\n", "run: github.event.issue.title"},
+		{"double-quoted bracket indexing", "      - run: echo ${{ github.event[\"issue\"][ \"body\" ] }}\n", "run: github.event.issue.body"},
+		{"github-script", "      - uses: actions/github-script@v7\n        with:\n          script: console.log(\"${{ github.event.issue.title }}\")\n", "actions/github-script script: github.event.issue.title"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hits := lintOf(t, "on: issues\njobs:\n  build:\n"+steps(tc.step)).ExpressionInjection
+			require.Len(t, hits, 1)
+			require.Equal(t, tc.evidence, hits[0].Evidence)
+		})
+	}
+	for _, tc := range []struct{ name, step string }{
+		{"bracket access of a safe context", "      - run: echo ${{ github.event['repository']['name'] }}\n"},
+		{"github-script with env indirection", "      - uses: actions/github-script@v7\n        env:\n          T: ${{ github.event.issue.title }}\n        with:\n          script: console.log(process.env.T)\n"},
+		{"workflow_run id", "      - run: echo ${{ github.event.workflow_run.id }}\n"},
+	} {
+		t.Run("negative "+tc.name, func(t *testing.T) {
+			require.Empty(t, lintOf(t, "on: issues\njobs:\n  build:\n"+steps(tc.step)).ExpressionInjection)
+		})
+	}
+}
+
+func TestMergeCommitSHACheckoutIsUntrusted(t *testing.T) {
+	merge := "      - uses: actions/checkout@v4\n        with:\n          ref: ${{ github.event.pull_request.merge_commit_sha }}\n"
+	lint := lintOf(t, "on: pull_request_target\njobs:\n  build:\n"+steps(merge))
+	require.Len(t, lint.PullRequestTargetCheckout, 1)
+	require.Equal(t, "actions/checkout ref: github.event.pull_request.merge_commit_sha", lint.PullRequestTargetCheckout[0].Evidence)
+	out, err := ParseWorkflowSupplyChain("ci.yml", []byte("on: pull_request_target\njobs:\n  build:\n"+steps(merge, testRun, testToken)), "org/public")
+	require.NoError(t, err)
+	require.True(t, out.Tokens[0].UntrustedExecution)
+	require.Equal(t, "run_after_checkout", out.Tokens[0].Untrusted.Reason)
+}
+
+func TestLintWorkflowWriteAllNeedsAnInheritingJob(t *testing.T) {
+	job := func(id, extra string) string {
+		return "  " + id + ":\n    runs-on: ubuntu-latest\n" + extra + steps("      - run: echo\n")
+	}
+	for _, tc := range []struct{ name, source, want string }{
+		{"inherited by a job", "on: push\npermissions: write-all\njobs:\n" + job("a", ""), LintPermissionsWriteAll},
+		{"inherited by one of two", "on: push\npermissions: write-all\njobs:\n" + job("a", "    permissions: {contents: read}\n") + job("b", ""), LintPermissionsWriteAll},
+		{"every job overrides", "on: push\npermissions: write-all\njobs:\n" + job("a", "    permissions: {contents: read}\n"), LintPermissionsDeclared},
+		{"job-level write-all stays", "on: push\npermissions: read-all\njobs:\n" + job("a", "    permissions: write-all\n"), LintPermissionsWriteAll},
+	} {
+		t.Run(tc.name, func(t *testing.T) { require.Equal(t, tc.want, lintOf(t, tc.source).Permissions) })
+	}
+}
+
+func TestFederatedIgnoresDisabledSteps(t *testing.T) {
+	step := func(cond string) string {
+		return "      - uses: actions/create-github-app-token@v3\n" + cond + "        with:\n          client-id: Iv1.abc123\n"
+	}
+	job := "    permissions:\n      id-token: write\n"
+	for _, tc := range []struct {
+		name, cond string
+		want       bool
+	}{{"enabled", "", true}, {"disabled", "        if: false\n", false}, {"conditional", "        if: github.ref == 'refs/heads/main'\n", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := ParseWorkflowSupplyChain("ci.yml", []byte("on: push\njobs:\n  build:\n    runs-on: x\n"+job+steps(step(tc.cond))), "org/public")
+			require.NoError(t, err)
+			require.Equal(t, tc.want, out.Federated())
+		})
+	}
+}
 func TestFederatedAppToken(t *testing.T) {
 	clientOnly := "      - uses: actions/create-github-app-token@v3\n        with:\n          client-id: Iv1.abc123\n"
 	withKey := clientOnly + "          private-key: ${{ secrets.APP_KEY }}\n"

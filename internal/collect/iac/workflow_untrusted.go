@@ -189,7 +189,7 @@ func stepCondition(forkFlag bool, conditions ...string) string {
 }
 
 var (
-	checkoutRefMarkers        = []string{"github.event.pull_request.head.", "github.head_ref", "refs/pull/", "github.event.workflow_run.head_sha", "github.event.workflow_run.head_branch"}
+	checkoutRefMarkers        = []string{"github.event.pull_request.head.", "github.head_ref", "refs/pull/", "github.event.workflow_run.head_sha", "github.event.workflow_run.head_branch", "github.event.pull_request.merge_commit_sha"}
 	checkoutRepositoryMarkers = []string{headRepoContext, "github.event.workflow_run.head_repository."}
 	gitCheckoutMarkers        = []string{"github.event.pull_request.head.", "github.head_ref"}
 )
@@ -232,6 +232,10 @@ func untrustedCheckout(step supplyStep) string {
 
 var expressionRE = regexp.MustCompile(`(?s)\$\{\{(.*?)\}\}`)
 
+// bracketIndexRE matches `['name']` and `["name"]` property access, which
+// reads the same context as `.name`.
+var bracketIndexRE = regexp.MustCompile(`\[\s*['"]([a-z0-9_-]+)['"]\s*\]`)
+
 var untrustedContexts = []string{
 	"github.event.issue.title", "github.event.issue.body",
 	"github.event.pull_request.title", "github.event.pull_request.body",
@@ -241,13 +245,14 @@ var untrustedContexts = []string{
 	"github.event.pull_request.head.repo.default_branch", "github.head_ref",
 	"github.event.head_commit.message", "github.event.head_commit.author.name", "github.event.head_commit.author.email",
 	"github.event.workflow_run.head_branch", "github.event.workflow_run.head_commit.message",
+	"github.event.workflow_run.display_title", "github.event.workflow_run.head_commit.author.", "github.event.workflow_run.pull_requests",
 }
 
 // untrustedExpression returns the attacker-controlled context that a `${{ }}`
 // expression in s interpolates, or "".
 func untrustedExpression(s string) string {
 	for _, m := range expressionRE.FindAllStringSubmatch(s, -1) {
-		body := strings.ToLower(m[1])
+		body := bracketIndexRE.ReplaceAllString(strings.ToLower(m[1]), ".$1")
 		if context := firstMarker(body, untrustedContexts); context != "" {
 			return context
 		}

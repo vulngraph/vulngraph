@@ -56,7 +56,7 @@ var githubWorkflowNoPermissions = Check{
 	ID:          "github-workflow-no-permissions",
 	Title:       "GitHub workflow does not declare token permissions",
 	Description: "Neither the workflow nor every one of its jobs sets a permissions block, so each job gets the repository's default GITHUB_TOKEN rights, which can include write access to contents and packages. Severity is low.",
-	Remediation: "Add `permissions: contents: read` at the top of the workflow and grant extra scopes only to the jobs that need them.",
+	Remediation: "Add `permissions: {contents: read}` at the top of the workflow and grant extra scopes only to the jobs that need them.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityLow,
 	Provider:    asset.ProviderGitHub,
@@ -123,12 +123,15 @@ var githubWorkflowRunForkArtifact = Check{
 var githubWorkflowSelfHostedPublic = Check{
 	ID:          "github-workflow-self-hosted-runner-public-repo",
 	Title:       "GitHub workflow in a public repository runs on a self-hosted runner",
-	Description: "A job in a public repository targets a self-hosted runner. Anyone can open a pull request or issue that triggers workflows, and a self-hosted runner keeps its state between jobs and sits inside your network, so code from a fork can persist on it or reach internal systems. Repositories whose visibility was not read are not evaluated. Severity is high.",
+	Description: "A job in a public repository targets a self-hosted runner. Anyone can open a pull request or issue that triggers workflows, and a self-hosted runner keeps its state between jobs and sits inside your network, so code from a fork can persist on it or reach internal systems. Repositories whose visibility was not read, and workflows whose runner is an expression, a runner group or a custom label that is not known to be self-hosted, are not evaluated. Severity is high.",
 	Remediation: "Use GitHub-hosted runners for public repositories, or restrict the runner group to private repositories and require approval for workflows from outside collaborators.",
 	Type:        "exposure",
 	Severity:    finding.SeverityHigh,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_workflow",
+	// The job list is a JSON value the literal-based probe derivation cannot see;
+	// without a probe, an absent list beside a present visibility reads as clean.
+	TableProbes: []string{`["job"]`},
 	Violates: func(a asset.Asset) bool {
 		return a.Metadata["source_visibility"] == "public" && workflowLintListed(a.Metadata["lint_self_hosted_jobs"])
 	},

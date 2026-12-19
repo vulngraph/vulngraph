@@ -18,7 +18,13 @@ func addWorkflowLint(meta map[string]string, w iac.WorkflowSupplyChain, r repo, 
 	meta["lint_prt_checkout"] = jsonString(nonNil(l.PullRequestTargetCheckout))
 	meta["lint_expression_injection"] = jsonString(nonNil(l.ExpressionInjection))
 	meta["lint_fork_artifacts"] = jsonString(nonNil(l.ForkArtifacts))
-	meta["lint_self_hosted_jobs"] = jsonString(nonNil(l.SelfHostedJobs))
+	meta["lint_runner_unknown_jobs"] = jsonString(nonNil(l.RunnerUnknownJobs))
+	// Jobs whose runner is an expression, a group or a custom label may be
+	// self-hosted: with none known to be, the answer is unknown, so the key is
+	// omitted rather than written as an empty clean set.
+	if len(l.SelfHostedJobs) > 0 || len(l.RunnerUnknownJobs) == 0 {
+		meta["lint_self_hosted_jobs"] = jsonString(nonNil(l.SelfHostedJobs))
+	}
 	meta["lint_federated_app_token"] = "false"
 	if w.Federated() {
 		meta["lint_federated_app_token"] = "true"

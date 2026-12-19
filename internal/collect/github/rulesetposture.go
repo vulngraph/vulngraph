@@ -39,8 +39,9 @@ type branchRules struct {
 	ReviewBypassActors int
 	ReviewBypassKnown  bool
 	// ClassicForcePush and ClassicStatusChecks are whether the classic rule
-	// allows force pushes and requires status checks; nil without a classic
-	// rule or when the field was not returned.
+	// allows force pushes and requires status checks. A branch with no classic
+	// rule allows the first and requires neither, decided in this one read; nil
+	// when the field was not returned.
 	ClassicForcePush    *bool
 	ClassicStatusChecks *bool
 }
@@ -54,6 +55,9 @@ func observeBranchRules(classic *reviewClassic, rules []reviewRule, truncated bo
 	out := branchRules{Complete: !truncated, BypassKnown: true, ReviewBypassKnown: true}
 	if classic != nil {
 		out.ClassicForcePush, out.ClassicStatusChecks = classic.AllowsForcePushes, classic.RequiresStatusChecks
+	} else {
+		allowed, required := true, false
+		out.ClassicForcePush, out.ClassicStatusChecks = &allowed, &required
 	}
 	for _, r := range rules {
 		rs := r.RepositoryRuleset

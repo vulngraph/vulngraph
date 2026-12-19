@@ -84,7 +84,7 @@ current classic-only meaning so nothing else that reads it changes.
 An active ruleset with bypass actors counts as **protected** for this check ("protected, but
 bypassable"). ADR 107 calls it non-binding for the *review* gate, which gives `review_required ==
 "false"` for that repo. To keep the two from contradicting each other,
-`github-repo-no-required-review` does not fire when `review_bypass_actors` is non-zero; those repos
+`github-repo-no-required-review` does not fire when `ruleset_review_bypass_actors` (the largest bypass list among active `PULL_REQUEST` rules with approvals >= 1) is non-zero; those repos
 are reported by `github-repo-ruleset-bypass-actors` instead.
 
 ### 2. Checks over existing metadata

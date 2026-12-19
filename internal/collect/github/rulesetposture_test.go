@@ -114,6 +114,10 @@ func TestObserveBranchRules(t *testing.T) {
 			got, ok := observeBranchRules(tc.classic, tc.rules, tc.truncated)
 			require.Equal(t, tc.observed, ok)
 			if tc.observed {
+				if tc.classic == nil {
+					// No classic rule: force pushes are not blocked and no status check is required.
+					tc.want.ClassicForcePush, tc.want.ClassicStatusChecks = &yes, &no
+				}
 				require.Equal(t, tc.want, got)
 			}
 		})

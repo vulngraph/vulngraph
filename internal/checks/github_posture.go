@@ -24,10 +24,11 @@ var githubRepoNoRequiredReview = Check{
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_repo",
 	// An unknown review state is not an answer, so it never closes a finding.
-	Conclusive: func(a asset.Asset) bool { return reviewStateKnown(a.Metadata["review_required"]) },
+	Conclusive: reviewSettled,
 	Violates: func(a asset.Asset) bool {
 		return a.Metadata["review_required"] == "false" &&
 			a.Metadata["archived"] != "true" &&
+			a.Metadata["ruleset_coverage"] == "observed" &&
 			a.Metadata["ruleset_review_bypass_actors"] == "0"
 	},
 }
@@ -41,13 +42,17 @@ var githubRepoAdminsBypassReview = Check{
 	Severity:    finding.SeverityLow,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_repo",
+	// No required review cannot violate this check once the rules are known to
+	// have been read; a required one always carries its admin setting.
 	Conclusive: func(a asset.Asset) bool {
-		return reviewStateKnown(a.Metadata["review_required"]) && reviewStateKnown(a.Metadata["review_admin_enforced"])
+		return reviewSettled(a) &&
+			(a.Metadata["review_required"] == "false" || a.Metadata["ruleset_rules_complete"] == "true" || a.Metadata["review_source"] != "branch_protection")
 	},
 	Violates: func(a asset.Asset) bool {
 		return a.Metadata["review_required"] == "true" &&
 			a.Metadata["review_source"] == "branch_protection" &&
 			a.Metadata["review_admin_enforced"] == "false" &&
+			a.Metadata["ruleset_rules_complete"] == "true" &&
 			a.Metadata["archived"] != "true"
 	},
 }
@@ -61,10 +66,14 @@ var githubRepoStaleReviewsNotDismissed = Check{
 	Severity:    finding.SeverityLow,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_repo",
-	Conclusive:  func(a asset.Asset) bool { return reviewStateKnown(a.Metadata["review_required"]) },
+	Conclusive: func(a asset.Asset) bool {
+		return reviewSettled(a) &&
+			(a.Metadata["review_required"] == "false" || a.Metadata["ruleset_rules_complete"] == "true" || a.Metadata["review_dismisses_stale"] == "true")
+	},
 	Violates: func(a asset.Asset) bool {
 		return a.Metadata["review_required"] == "true" &&
 			a.Metadata["review_dismisses_stale"] == "false" &&
+			a.Metadata["ruleset_rules_complete"] == "true" &&
 			a.Metadata["archived"] != "true"
 	},
 }
@@ -85,7 +94,7 @@ var githubRepoForcePushAllowed = Check{
 		return a.Metadata["archived"] != "true" &&
 			rulesObserved(a) &&
 			!hasRuleType(a, "NON_FAST_FORWARD") &&
-			(a.Metadata["branch_protection"] == "disabled" || a.Metadata["classic_allows_force_push"] == "true")
+			a.Metadata["classic_allows_force_push"] == "true"
 	},
 }
 
@@ -124,14 +133,14 @@ var githubRepoNoRequiredStatusChecks = Check{
 		return a.Metadata["archived"] != "true" &&
 			rulesObserved(a) &&
 			!requiresChecks(a) &&
-			(a.Metadata["branch_protection"] == "disabled" || a.Metadata["classic_requires_status_checks"] == "false")
+			a.Metadata["classic_requires_status_checks"] == "false"
 	},
 }
 
 var githubAppThirdPartyAdminPermission = Check{
 	ID:          "github-app-third-party-admin-permission",
 	Title:       "Third-party GitHub App holds a write permission that can change code, secrets or settings",
-	Description: "An App owned by another account is installed with write access to administration, workflows, secrets, environments, repository hooks, contents, or the organization's administration, secrets or self-hosted runners. Such an App can push code, change settings, edit workflow files, replace Actions secrets, add webhooks or register runners, and anyone who compromises the App inherits that. Own, first-party and enterprise-owned Apps, suspended installations and installations not observed in this sweep are not evaluated. Third-party Apps are visible only with the optional organization Administration: read. Severity is high.",
+	Description: "An App owned by another account is installed with write access to administration, workflows, secrets, environments, repository hooks, contents, or the organization's administration, secrets, self-hosted runners, members or hooks. Such an App can push code, change settings, edit workflow files, replace Actions secrets, add webhooks, register runners or change who belongs to the organization, and anyone who compromises the App inherits that. Own, first-party and enterprise-owned Apps, suspended installations and installations not observed in this sweep are not evaluated. Third-party Apps are visible only with the optional organization Administration: read. Severity is high.",
 	Remediation: "Console: Organization Settings > GitHub Apps (Installed) > Configure the App, review its permissions and repository access, and uninstall it or ask the vendor for a narrower permission set. CLI: `gh api orgs/ORG/installations` lists installations; `gh api -X DELETE app/installations/ID` (as the App) or the Uninstall button removes one.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityHigh,
@@ -188,6 +197,7 @@ var githubAppSuspendedInstalled = Check{
 var highRiskPermissions = []string{
 	"administration", "workflows", "secrets", "contents", "environments", "repository_hooks",
 	"organization_administration", "organization_secrets", "organization_self_hosted_runners",
+	"members", "organization_hooks",
 }
 
 // appObserved reports that the installation row was seen in this sweep and its
@@ -197,8 +207,19 @@ func appObserved(a asset.Asset) bool {
 	return a.Metadata["coverage"] == "observed" && a.Metadata["app_relationship"] != "unknown"
 }
 
-// reviewStateKnown is true for the two answers a review key can give.
-func reviewStateKnown(v string) bool { return v == "true" || v == "false" }
+// reviewSettled reports that review_required is a real answer. "true" is, and
+// so is "false" only when the branch's rules were also read: the collector
+// states "false" for a rule it could not classify, and that rule might have
+// required a review.
+func reviewSettled(a asset.Asset) bool {
+	switch a.Metadata["review_required"] {
+	case "true":
+		return true
+	case "false":
+		return a.Metadata["ruleset_coverage"] == "observed"
+	}
+	return false
+}
 
 // requiresChecks reports an active status-check or required-workflows rule.
 func requiresChecks(a asset.Asset) bool {

@@ -327,6 +327,7 @@ func (in *appInventory) project(baseURL string) {
 			"app_relationship":    appRelationship(in.OwnAppID, app, i.Account),
 			"permissions_current": permissionsCurrent(app.Permissions, i.Permissions),
 		}
+		maps.Copy(meta, thirdPartyPosture(i, meta["app_relationship"]))
 		if i.SuspendedAt != nil {
 			meta["suspended"] = "true"
 			meta["suspended_at"] = textOrUnknown(*i.SuspendedAt)

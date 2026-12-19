@@ -1,18 +1,14 @@
 package checks
 
 import (
-	"encoding/json"
-	"slices"
-	"strconv"
-	"strings"
-
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
-// The repo checks read the review keys of ADR 107 and the ruleset keys of the
-// GitHub collector. Every key is written only when observed, so a missing or
-// "unknown" value never fires a check.
+// Each check reads one key the GitHub collector derives from what it observed
+// (branchposture.go, appposture.go): "true" is the gap, "false" its absence.
+// The key is omitted when the reads do not settle the question, so an unknown
+// never fires a check and, absent, never closes a finding.
 
 var githubRepoNoRequiredReview = Check{
 	ID:          "github-repo-no-required-review",
@@ -23,13 +19,8 @@ var githubRepoNoRequiredReview = Check{
 	Severity:    finding.SeverityMedium,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_repo",
-	// An unknown review state is not an answer, so it never closes a finding.
-	Conclusive: reviewSettled,
 	Violates: func(a asset.Asset) bool {
-		return a.Metadata["review_required"] == "false" &&
-			a.Metadata["archived"] != "true" &&
-			a.Metadata["ruleset_coverage"] == "observed" &&
-			a.Metadata["ruleset_review_bypass_actors"] == "0"
+		return a.Metadata["archived"] != "true" && a.Metadata["review_missing"] == "true"
 	},
 }
 
@@ -42,18 +33,8 @@ var githubRepoAdminsBypassReview = Check{
 	Severity:    finding.SeverityLow,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_repo",
-	// No required review cannot violate this check once the rules are known to
-	// have been read; a required one always carries its admin setting.
-	Conclusive: func(a asset.Asset) bool {
-		return reviewSettled(a) &&
-			(a.Metadata["review_required"] == "false" || a.Metadata["ruleset_rules_complete"] == "true" || a.Metadata["review_source"] != "branch_protection")
-	},
 	Violates: func(a asset.Asset) bool {
-		return a.Metadata["review_required"] == "true" &&
-			a.Metadata["review_source"] == "branch_protection" &&
-			a.Metadata["review_admin_enforced"] == "false" &&
-			a.Metadata["ruleset_rules_complete"] == "true" &&
-			a.Metadata["archived"] != "true"
+		return a.Metadata["archived"] != "true" && a.Metadata["review_admins_exempt"] == "true"
 	},
 }
 
@@ -66,15 +47,8 @@ var githubRepoStaleReviewsNotDismissed = Check{
 	Severity:    finding.SeverityLow,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_repo",
-	Conclusive: func(a asset.Asset) bool {
-		return reviewSettled(a) &&
-			(a.Metadata["review_required"] == "false" || a.Metadata["ruleset_rules_complete"] == "true" || a.Metadata["review_dismisses_stale"] == "true")
-	},
 	Violates: func(a asset.Asset) bool {
-		return a.Metadata["review_required"] == "true" &&
-			a.Metadata["review_dismisses_stale"] == "false" &&
-			a.Metadata["ruleset_rules_complete"] == "true" &&
-			a.Metadata["archived"] != "true"
+		return a.Metadata["archived"] != "true" && a.Metadata["review_stale_kept"] == "true"
 	},
 }
 
@@ -87,14 +61,8 @@ var githubRepoForcePushAllowed = Check{
 	Severity:    finding.SeverityMedium,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_repo",
-	Conclusive: func(a asset.Asset) bool {
-		return a.Metadata["ruleset_rules_complete"] == "true" || hasRuleType(a, "NON_FAST_FORWARD")
-	},
 	Violates: func(a asset.Asset) bool {
-		return a.Metadata["archived"] != "true" &&
-			rulesObserved(a) &&
-			!hasRuleType(a, "NON_FAST_FORWARD") &&
-			a.Metadata["classic_allows_force_push"] == "true"
+		return a.Metadata["archived"] != "true" && a.Metadata["force_push_allowed"] == "true"
 	},
 }
 
@@ -107,13 +75,8 @@ var githubRepoRulesetBypassActors = Check{
 	Severity:    finding.SeverityLow,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_repo",
-	Conclusive: func(a asset.Asset) bool {
-		return a.Metadata["ruleset_rules_complete"] == "true" || nonZeroCount(a.Metadata["ruleset_bypass_actors"])
-	},
 	Violates: func(a asset.Asset) bool {
-		return a.Metadata["archived"] != "true" &&
-			a.Metadata["ruleset_coverage"] == "observed" &&
-			nonZeroCount(a.Metadata["ruleset_bypass_actors"])
+		return a.Metadata["archived"] != "true" && a.Metadata["ruleset_bypass_present"] == "true"
 	},
 }
 
@@ -126,14 +89,8 @@ var githubRepoNoRequiredStatusChecks = Check{
 	Severity:    finding.SeverityLow,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_repo",
-	Conclusive: func(a asset.Asset) bool {
-		return a.Metadata["ruleset_rules_complete"] == "true" || requiresChecks(a)
-	},
 	Violates: func(a asset.Asset) bool {
-		return a.Metadata["archived"] != "true" &&
-			rulesObserved(a) &&
-			!requiresChecks(a) &&
-			a.Metadata["classic_requires_status_checks"] == "false"
+		return a.Metadata["archived"] != "true" && a.Metadata["status_checks_missing"] == "true"
 	},
 }
 
@@ -146,14 +103,7 @@ var githubAppThirdPartyAdminPermission = Check{
 	Severity:    finding.SeverityHigh,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_app_installation",
-	TableProbes: []string{`{"administration":"write"}`},
-	Conclusive:  appObserved,
-	Violates: func(a asset.Asset) bool {
-		return a.Metadata["coverage"] == "observed" &&
-			a.Metadata["app_relationship"] == "third_party" &&
-			a.Metadata["suspended"] == "false" &&
-			holdsWrite(a.Metadata["permissions"], highRiskPermissions...)
-	},
+	Violates:    func(a asset.Asset) bool { return a.Metadata["third_party_high_risk_write"] == "true" },
 }
 
 var githubAppAllReposWrite = Check{
@@ -165,15 +115,7 @@ var githubAppAllReposWrite = Check{
 	Severity:    finding.SeverityMedium,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_app_installation",
-	TableProbes: []string{`{"administration":"write"}`},
-	Conclusive:  appObserved,
-	Violates: func(a asset.Asset) bool {
-		return a.Metadata["coverage"] == "observed" &&
-			a.Metadata["app_relationship"] == "third_party" &&
-			a.Metadata["suspended"] == "false" &&
-			a.Metadata["repository_selection"] == "all" &&
-			holdsWrite(a.Metadata["permissions"])
-	},
+	Violates:    func(a asset.Asset) bool { return a.Metadata["third_party_all_repos_write"] == "true" },
 }
 
 var githubAppSuspendedInstalled = Check{
@@ -185,50 +127,7 @@ var githubAppSuspendedInstalled = Check{
 	Severity:    finding.SeverityInfo,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_app_installation",
-	Conclusive:  appObserved,
-	Violates: func(a asset.Asset) bool {
-		return a.Metadata["coverage"] == "observed" &&
-			a.Metadata["app_relationship"] == "third_party" && a.Metadata["suspended"] == "true"
-	},
-}
-
-// highRiskPermissions are the installation permissions whose write level lets
-// an App change code, settings, workflows, secrets, webhooks or runners.
-var highRiskPermissions = []string{
-	"administration", "workflows", "secrets", "contents", "environments", "repository_hooks",
-	"organization_administration", "organization_secrets", "organization_self_hosted_runners",
-	"members", "organization_hooks",
-}
-
-// appObserved reports that the installation row was seen in this sweep and its
-// owner is known. A row kept from an earlier sweep carries coverage "unknown"
-// and must never prove a current grant, nor close a finding.
-func appObserved(a asset.Asset) bool {
-	return a.Metadata["coverage"] == "observed" && a.Metadata["app_relationship"] != "unknown"
-}
-
-// reviewSettled reports that review_required is a real answer. "true" is, and
-// so is "false" only when the branch's rules were also read: the collector
-// states "false" for a rule it could not classify, and that rule might have
-// required a review.
-func reviewSettled(a asset.Asset) bool {
-	switch a.Metadata["review_required"] {
-	case "true":
-		return true
-	case "false":
-		return a.Metadata["ruleset_coverage"] == "observed"
-	}
-	return false
-}
-
-// requiresChecks reports an active status-check or required-workflows rule.
-func requiresChecks(a asset.Asset) bool {
-	return hasRuleType(a, "REQUIRED_STATUS_CHECKS") || hasRuleType(a, "WORKFLOWS")
-}
-
-// rulesObserved reports that the default branch's rules were read to their end.
-func rulesObserved(a asset.Asset) bool {
-	return a.Metadata["ruleset_coverage"] == "observed" && a.Metadata["ruleset_rules_complete"] == "true"
+	Violates:    func(a asset.Asset) bool { return a.Metadata["third_party_suspended"] == "true" },
 }
 
 // noActiveRules reports that the rule types were written and are empty: an
@@ -236,30 +135,4 @@ func rulesObserved(a asset.Asset) bool {
 func noActiveRules(a asset.Asset) bool {
 	types, written := a.Metadata["ruleset_rule_types"]
 	return written && types == ""
-}
-
-func hasRuleType(a asset.Asset, ruleType string) bool {
-	return slices.Contains(strings.Split(a.Metadata["ruleset_rule_types"], ","), ruleType)
-}
-
-// nonZeroCount is true for a count above zero; "unknown", "" and garbage are not.
-func nonZeroCount(s string) bool {
-	n, err := strconv.Atoi(s)
-	return err == nil && n > 0
-}
-
-// holdsWrite reports whether the permissions JSON grants write or admin on any
-// of the named permissions, or on any permission when none is named. An absent,
-// "unknown" or malformed value holds nothing.
-func holdsWrite(permissionsJSON string, names ...string) bool {
-	var perms map[string]string
-	if json.Unmarshal([]byte(permissionsJSON), &perms) != nil {
-		return false
-	}
-	for name, level := range perms {
-		if (level == "write" || level == "admin") && (len(names) == 0 || slices.Contains(names, name)) {
-			return true
-		}
-	}
-	return false
 }

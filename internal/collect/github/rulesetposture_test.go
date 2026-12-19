@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -140,15 +141,12 @@ func TestObserveBranchRules(t *testing.T) {
 }
 
 func TestBranchRulesMetadata(t *testing.T) {
-	no := false
 	require.Equal(t, map[string]string{
-		"ruleset_coverage": "observed", "ruleset_rule_types": "DELETION,PULL_REQUEST", "ruleset_rules_complete": "true",
-		"ruleset_bypass_actors": "2", "ruleset_review_bypass_actors": "1", "classic_allows_force_push": "false", "classic_requires_status_checks": "false",
-	}, branchRules{Types: []string{"DELETION", "PULL_REQUEST"}, Complete: true, BypassActors: 2, BypassKnown: true, ReviewBypassActors: 1, ReviewBypassKnown: true, ClassicForcePush: &no, ClassicStatusChecks: &no}.Metadata())
+		"ruleset_coverage": "observed", "ruleset_rule_types": "DELETION,PULL_REQUEST", "ruleset_bypass_actors": "2",
+	}, branchRules{Types: []string{"DELETION", "PULL_REQUEST"}, Complete: true, BypassActors: 2, BypassKnown: true}.Metadata())
 
-	require.Equal(t, map[string]string{
-		"ruleset_coverage": "observed", "ruleset_rule_types": "", "ruleset_rules_complete": "false",
-	}, branchRules{}.Metadata(), "an unknown bypass count and an unread force-push setting are omitted, never zero or false")
+	require.Equal(t, map[string]string{"ruleset_coverage": "observed", "ruleset_rule_types": ""},
+		branchRules{}.Metadata(), "an unknown bypass count is omitted, never zero")
 }
 
 func TestCollectReviewRequirements_RuleFixtures(t *testing.T) {
@@ -180,14 +178,14 @@ func TestCollectReviewRequirements_RuleFixtures(t *testing.T) {
 	_, got := c.collectReviewRequirements(context.Background(), srv.URL, "tok", bpRepos(names...), bp)
 
 	require.Equal(t, "", got["org/classic-only"].Metadata()["ruleset_rule_types"])
-	require.Equal(t, "false", got["org/classic-only"].Metadata()["classic_allows_force_push"])
+	require.Equal(t, "false", strconv.FormatBool(*got["org/classic-only"].ClassicForcePush))
 	require.Equal(t, "PULL_REQUEST", got["org/ruleset-only"].Metadata()["ruleset_rule_types"], "a ruleset-only repo shows its rule")
 	require.Equal(t, "PULL_REQUEST", got["org/both"].Metadata()["ruleset_rule_types"])
 	require.Contains(t, got, "org/neither")
 	require.Equal(t, "", got["org/neither"].Metadata()["ruleset_rule_types"])
 	require.Equal(t, "3", got["org/bypass"].Metadata()["ruleset_bypass_actors"])
 	require.Equal(t, "", got["org/eval-only"].Metadata()["ruleset_rule_types"], "an evaluate-only ruleset binds nothing")
-	require.Equal(t, "false", got["org/truncated-rule"].Metadata()["ruleset_rules_complete"])
+	require.False(t, got["org/truncated-rule"].Complete)
 	for _, unobserved := range []string{"org/truncated-bare", "org/null", "org/denied", "org/unobserved"} {
 		require.NotContains(t, got, unobserved, "%s was not read: no rule keys, never an empty rule list", unobserved)
 	}

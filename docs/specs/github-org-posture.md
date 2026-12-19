@@ -84,10 +84,19 @@ current classic-only meaning so nothing else that reads it changes.
 An active ruleset with bypass actors counts as **protected** for this check ("protected, but
 bypassable"). ADR 107 calls it non-binding for the *review* gate, which gives `review_required ==
 "false"` for that repo. To keep the two from contradicting each other,
-`github-repo-no-required-review` does not fire when `ruleset_review_bypass_actors` (the largest bypass list among active `PULL_REQUEST` rules with approvals >= 1) is non-zero; those repos
+`github-repo-no-required-review` does not fire when an active `PULL_REQUEST` rule with approvals >= 1 has bypass actors; those repos
 are reported by `github-repo-ruleset-bypass-actors` instead.
 
 ### 2. Checks over existing metadata
+
+Each stage 1 check reads one derived key the collector writes (`branchposture.go`, `appposture.go`):
+`review_missing`, `review_admins_exempt`, `review_stale_kept`, `force_push_allowed`,
+`status_checks_missing`, `ruleset_bypass_present` on `github_repo`, and `third_party_high_risk_write`,
+`third_party_all_repos_write`, `third_party_suspended` on `github_app_installation`. A key is `"true"` for the
+gap and `"false"` for its absence, and is omitted when the reads do not settle the question (a cut-short rule
+list that shows no deciding rule, an unclassified rule, an unknown review state, an installation row kept from
+an earlier sweep). The judgement is made once in the collector, so a check is a plain read and an omitted key
+is unknown: it neither fires nor lets a finding close. The raw review keys below remain the inputs.
 
 Repo (`github_repo`, from ADR 107 keys and the new rule keys): `github-repo-no-required-review`
 (Medium; `review_required == "false"` and the repo is not archived), `github-repo-admins-bypass-review`

@@ -293,11 +293,13 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		if bp, ok := branchProtection[r.FullName]; ok {
 			meta["branch_protection"] = bp
 		}
+		br, rulesObserved := ruleStates[r.FullName]
+		if rulesObserved {
+			maps.Copy(meta, br.Metadata())
+		}
 		if rr, ok := reviews[r.FullName]; ok {
 			maps.Copy(meta, rr.Metadata())
-		}
-		if br, ok := ruleStates[r.FullName]; ok {
-			maps.Copy(meta, br.Metadata())
+			maps.Copy(meta, branchPosture(rr, br, rulesObserved))
 		}
 		if co, ok := codeowners[r.FullName]; ok {
 			meta[asset.MetaCodeowners] = co

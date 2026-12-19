@@ -62,8 +62,8 @@ func permissionsFake(t *testing.T, permissions string, repos int) (*httptest.Ser
 }
 
 var branchRuleKeys = []string{
-	"branch_protection", "ruleset_coverage", "ruleset_rule_types", "ruleset_rules_complete", "ruleset_bypass_actors",
-	"ruleset_review_bypass_actors", "classic_allows_force_push", "classic_requires_status_checks",
+	"branch_protection", "ruleset_coverage", "ruleset_rule_types", "ruleset_bypass_actors", "review_missing", "review_admins_exempt",
+	"review_stale_kept", "force_push_allowed", "status_checks_missing", "ruleset_bypass_present",
 }
 
 var branchPostureChecks = []string{

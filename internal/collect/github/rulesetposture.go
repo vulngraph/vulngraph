@@ -9,14 +9,11 @@ import (
 // github_repo metadata keys describing the rules that bind a default branch.
 // They are written only for a repo whose rules were observed; an unobserved one
 // carries none, and a check reads their absence as unknown, never as no rules.
+// The other findings of the branch (branchPosture) are written beside them.
 const (
-	metaRulesetCoverage      = "ruleset_coverage"
-	metaRulesetRuleTypes     = "ruleset_rule_types"
-	metaRulesetRulesComplete = "ruleset_rules_complete"
-	metaRulesetBypassActors  = "ruleset_bypass_actors"
-	metaRulesetReviewBypass  = "ruleset_review_bypass_actors"
-	metaClassicForcePush     = "classic_allows_force_push"
-	metaClassicStatusChecks  = "classic_requires_status_checks"
+	metaRulesetCoverage     = "ruleset_coverage"
+	metaRulesetRuleTypes    = "ruleset_rule_types"
+	metaRulesetBypassActors = "ruleset_bypass_actors"
 
 	rulesetCoverageObserved = "observed"
 )
@@ -93,24 +90,15 @@ func observeBranchRules(classic *reviewClassic, rules []reviewRule, truncated bo
 }
 
 // Metadata is the observation as repo metadata. The bypass count is written
-// only when every active ruleset returned its list.
+// only when every active ruleset returned its list. What the checks judge from
+// the rest of it is branchPosture.
 func (b branchRules) Metadata() map[string]string {
 	m := map[string]string{
-		metaRulesetCoverage:      rulesetCoverageObserved,
-		metaRulesetRuleTypes:     strings.Join(b.Types, ","),
-		metaRulesetRulesComplete: strconv.FormatBool(b.Complete),
+		metaRulesetCoverage:  rulesetCoverageObserved,
+		metaRulesetRuleTypes: strings.Join(b.Types, ","),
 	}
 	if b.BypassKnown {
 		m[metaRulesetBypassActors] = strconv.Itoa(b.BypassActors)
-	}
-	if b.ReviewBypassKnown {
-		m[metaRulesetReviewBypass] = strconv.Itoa(b.ReviewBypassActors)
-	}
-	if b.ClassicForcePush != nil {
-		m[metaClassicForcePush] = strconv.FormatBool(*b.ClassicForcePush)
-	}
-	if b.ClassicStatusChecks != nil {
-		m[metaClassicStatusChecks] = strconv.FormatBool(*b.ClassicStatusChecks)
 	}
 	return m
 }

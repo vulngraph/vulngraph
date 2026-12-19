@@ -236,7 +236,7 @@ func runGuardConjunct(expr string, depth int) bool {
 // githubHostedRE is the exact set of standard GitHub-hosted runner labels.
 // Larger runners are named by the organization, so they cannot be told from a
 // custom label and stay unknown.
-var githubHostedRE = regexp.MustCompile(`^(ubuntu-(latest|\d{2}\.\d{2})(-arm)?|ubuntu-slim|windows-(latest|\d{4})|windows-11-arm|macos-(latest|\d{2})(-(large|xlarge|intel))?)$`)
+var githubHostedRE = regexp.MustCompile(`^(ubuntu-(latest|\d{2}\.04(-arm)?)|ubuntu-slim|windows-(latest|20(19|22|25))|windows-11-arm|macos-(latest|\d{2})(-(large|xlarge))?|macos-(13|15)-intel)$`)
 
 type runnerKind int
 

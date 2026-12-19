@@ -96,6 +96,10 @@ func lintWorkflow(permissions any, jobs map[string]supplyJob, ids, triggers []st
 		if unpinnedThirdParty(job.Uses) {
 			unpinned[job.Uses] = true
 		}
+		if job.Uses != "" && !strings.HasPrefix(job.Uses, "./") {
+			// The callee's runners are not visible from this file.
+			lint.RunnerUnknownJobs = append(lint.RunnerUnknownJobs, id)
+		}
 		if job.Uses == "" {
 			switch classifyRunner(job.RunsOn) {
 			case runnerSelfHosted:
@@ -229,6 +233,11 @@ func runGuardConjunct(expr string, depth int) bool {
 	return false
 }
 
+// githubHostedRE is the exact set of standard GitHub-hosted runner labels.
+// Larger runners are named by the organization, so they cannot be told from a
+// custom label and stay unknown.
+var githubHostedRE = regexp.MustCompile(`^(ubuntu-(latest|\d{2}\.\d{2})(-arm)?|ubuntu-slim|windows-(latest|\d{4})|windows-11-arm|macos-(latest|\d{2})(-(large|xlarge|intel))?)$`)
+
 type runnerKind int
 
 const (
@@ -238,12 +247,12 @@ const (
 )
 
 // classifyRunner answers where a job runs. Only the standard GitHub-hosted
-// label families are hosted; a self-hosted label is self-hosted; an
+// labels are hosted; a self-hosted label is self-hosted; an
 // expression, a runner group, a custom label or a missing runs-on is unknown,
 // because any of them can route to a self-hosted runner.
 func classifyRunner(runsOn any) runnerKind {
 	var labels []string
-	grouped := false
+	grouped, mapped := false, false
 	switch v := runsOn.(type) {
 	case string:
 		labels = []string{v}
@@ -256,7 +265,7 @@ func classifyRunner(runsOn any) runnerKind {
 			labels = append(labels, s)
 		}
 	case map[string]any:
-		grouped = v["group"] != nil
+		grouped, mapped = v["group"] != nil, true
 		switch l := v["labels"].(type) {
 		case nil:
 		case string:
@@ -280,13 +289,12 @@ func classifyRunner(runsOn any) runnerKind {
 			return runnerSelfHosted
 		}
 	}
-	if grouped || len(labels) == 0 {
+	if grouped || mapped || len(labels) == 0 {
 		return runnerUnknown
 	}
 	for _, l := range labels {
 		l = strings.ToLower(strings.TrimSpace(l))
-		hostedFamily := strings.HasPrefix(l, "ubuntu-") || strings.HasPrefix(l, "windows-") || strings.HasPrefix(l, "macos-")
-		if strings.Contains(l, "${{") || !hostedFamily {
+		if !githubHostedRE.MatchString(l) {
 			return runnerUnknown
 		}
 	}

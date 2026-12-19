@@ -167,6 +167,11 @@ the App-inventory join (`app_relationship` of the App a `private-key` step uses)
 branch and workflow-file review weighting needs Stage 1's ruleset and required-review data. Both will
 follow once that data is available.
 
+Known lint gaps, also not covered in Stage 2: injection through `toJSON(github.event[...])`, and
+`workflow_run` artifact downloads through `gh api .../actions/artifacts/<id>/zip` or a `curl` of
+`artifacts_url`. Runners are classified against the exact standard GitHub-hosted labels; larger
+runners, groups, expressions and custom labels are unknown, never hosted.
+
 The policies themselves (too broad, risky event types such as `pull_request`, a deleted workflow)
 cannot be judged from workflow files and are not collectable until GitHub exposes a read API;
 tracked in open question 7. Third-party Apps are out of preview scope, so this concerns the

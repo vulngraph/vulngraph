@@ -95,7 +95,7 @@ var githubWorkflowPRTargetCheckout = Check{
 var githubWorkflowExpressionInjection = Check{
 	ID:          "github-workflow-expression-injection",
 	Title:       "GitHub workflow interpolates attacker-controlled input into a run script",
-	Description: "A run step interpolates a context an outsider controls, such as an issue or pull request title, body, branch name or commit message, with `${{ }}`. The value is pasted into the shell script before it runs, so a crafted value runs commands in the job. Severity is high, one level higher when the workflow exchanges its OIDC token for a GitHub App token.",
+	Description: "A run step, or an actions/github-script script, interpolates a context an outsider controls, such as an issue or pull request title, body, branch name or commit message, with `${{ }}`. The value is pasted into the shell script before it runs, so a crafted value runs commands in the job. Severity is high, one level higher when the workflow exchanges its OIDC token for a GitHub App token.",
 	Remediation: "Pass the value through an environment variable (`env: TITLE: ${{ github.event.pull_request.title }}`) and read `\"$TITLE\"` in the script.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityHigh,
@@ -123,7 +123,7 @@ var githubWorkflowRunForkArtifact = Check{
 var githubWorkflowSelfHostedPublic = Check{
 	ID:          "github-workflow-self-hosted-runner-public-repo",
 	Title:       "GitHub workflow in a public repository runs on a self-hosted runner",
-	Description: "A job in a public repository targets a self-hosted runner. Anyone can open a pull request or issue that triggers workflows, and a self-hosted runner keeps its state between jobs and sits inside your network, so code from a fork can persist on it or reach internal systems. Repositories whose visibility was not read, and workflows whose runner is an expression, a runner group or a custom label that is not known to be self-hosted, are not evaluated. Severity is high.",
+	Description: "A job in a public repository targets a self-hosted runner. Anyone can open a pull request or issue that triggers workflows, and a self-hosted runner keeps its state between jobs and sits inside your network, so code from a fork can persist on it or reach internal systems. Repositories whose visibility was not read, and workflows whose runner is an expression, a runner group, a larger runner, a remote reusable-workflow call or any other label this cannot classify as GitHub-hosted, are not evaluated. Severity is high.",
 	Remediation: "Use GitHub-hosted runners for public repositories, or restrict the runner group to private repositories and require approval for workflows from outside collaborators.",
 	Type:        "exposure",
 	Severity:    finding.SeverityHigh,

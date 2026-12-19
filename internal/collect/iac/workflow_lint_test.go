@@ -138,7 +138,14 @@ func TestLintRunnerKinds(t *testing.T) {
 		{"hosted", "ubuntu-latest", nil, nil},
 		{"hosted list", "[ubuntu-22.04]", nil, nil},
 		{"windows and macos", "windows-2022", nil, nil},
-		{"larger runner label", "ubuntu-latest-8-cores", nil, nil},
+		{"hosted arm and macos variants", "[ubuntu-24.04-arm]", nil, nil},
+		{"hosted macos large", "macos-14-large", nil, nil},
+		{"org-named larger runner", "ubuntu-latest-8-cores", nil, []string{"build"}},
+		{"custom ubuntu label", "ubuntu-gpu", nil, []string{"build"}},
+		{"custom ubuntu suffix", "ubuntu-custom", nil, []string{"build"}},
+		{"custom windows label", "windows-mybox", nil, []string{"build"}},
+		{"custom macos label", "macos-builder", nil, []string{"build"}},
+		{"map form is unknown", "{labels: ubuntu-latest}", nil, []string{"build"}},
 		{"runner group", "{group: larger-runners}", nil, []string{"build"}},
 		{"custom labels", "[linux, gpu-box]", nil, []string{"build"}},
 		{"custom label with hosted one", "[ubuntu-latest, gpu-box]", nil, []string{"build"}},
@@ -156,7 +163,12 @@ func TestLintRunnerKinds(t *testing.T) {
 	t.Run("missing runs-on is unknown", func(t *testing.T) {
 		require.Equal(t, []string{"build"}, lintOf(t, "on: push\njobs:\n  build:\n"+steps("      - run: echo\n")).RunnerUnknownJobs)
 	})
-	t.Run("reusable workflow call has no runner", func(t *testing.T) {
+	t.Run("remote reusable workflow call has unknown runners", func(t *testing.T) {
+		lint := lintOf(t, "on: push\njobs:\n  call:\n    uses: acme/ci/.github/workflows/x.yml@"+sha40+"\n")
+		require.Equal(t, []string{"call"}, lint.RunnerUnknownJobs)
+		require.Empty(t, lint.SelfHostedJobs)
+	})
+	t.Run("local reusable workflow call has no runner", func(t *testing.T) {
 		lint := lintOf(t, "on: push\njobs:\n  call:\n    uses: ./.github/workflows/x.yml\n")
 		require.Empty(t, lint.RunnerUnknownJobs)
 		require.Empty(t, lint.SelfHostedJobs)
@@ -312,4 +324,41 @@ func TestDeclarationsDropLintAndFederated(t *testing.T) {
 	require.NotContains(t, string(b), "federated")
 	require.True(t, out.Tokens[0].Federated, "Declarations must not modify the receiver's tokens")
 	require.NotNil(t, out.Lint)
+}
+
+func TestWorkflowRunPullRequestsContext(t *testing.T) {
+	for _, tc := range []struct {
+		name, expr string
+		want       bool
+	}{
+		{"head ref", "github.event.workflow_run.pull_requests[0].head.ref", true},
+		{"head label", "github.event.workflow_run.pull_requests[0].head.label", true},
+		{"bracket spelling", "github.event.workflow_run['pull_requests'][0]['head']['ref']", true},
+		{"number is an integer", "github.event.workflow_run.pull_requests[0].number", false},
+		{"id is an integer", "github.event.workflow_run.pull_requests[0].id", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hits := lintOf(t, "on: workflow_run\njobs:\n  build:\n"+steps("      - run: echo ${{ "+tc.expr+" }}\n")).ExpressionInjection
+			require.Equal(t, tc.want, len(hits) == 1)
+		})
+	}
+}
+
+func TestUntrustedCheckoutSpellings(t *testing.T) {
+	for _, tc := range []struct {
+		name, step string
+		want       bool
+	}{
+		{"bracket ref", "      - uses: actions/checkout@v4\n        with:\n          ref: ${{ github.event['pull_request']['head']['sha'] }}\n", true},
+		{"bracket repository", "      - uses: actions/checkout@v4\n        with:\n          repository: ${{ github.event['pull_request']['head']['repo']['full_name'] }}\n", true},
+		{"bracket base ref", "      - uses: actions/checkout@v4\n        with:\n          ref: ${{ github.event['pull_request']['base']['sha'] }}\n", false},
+		{"git checkout of the merge sha", "      - run: git checkout ${{ github.event.pull_request.merge_commit_sha }}\n", true},
+		{"fetch then checkout FETCH_HEAD", "      - run: git fetch origin ${{ github.head_ref }} && git checkout FETCH_HEAD\n", true},
+		{"fetch of the base branch", "      - run: git fetch origin main && git checkout FETCH_HEAD\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hits := lintOf(t, "on: pull_request_target\njobs:\n  build:\n"+steps(tc.step)).PullRequestTargetCheckout
+			require.Equal(t, tc.want, len(hits) == 1)
+		})
+	}
 }

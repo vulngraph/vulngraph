@@ -14,6 +14,7 @@ const (
 	metaRulesetRuleTypes     = "ruleset_rule_types"
 	metaRulesetRulesComplete = "ruleset_rules_complete"
 	metaRulesetBypassActors  = "ruleset_bypass_actors"
+	metaRulesetReviewBypass  = "ruleset_review_bypass_actors"
 	metaClassicForcePush     = "classic_allows_force_push"
 	metaClassicStatusChecks  = "classic_requires_status_checks"
 
@@ -31,6 +32,12 @@ type branchRules struct {
 	// bind the branch. It means something only when BypassKnown.
 	BypassActors int
 	BypassKnown  bool
+	// ReviewBypassActors is the largest bypass list among the active rulesets
+	// whose pull-request rule asks for an approval: the ones that decide whether
+	// the review gate binds everyone. It means something only when
+	// ReviewBypassKnown.
+	ReviewBypassActors int
+	ReviewBypassKnown  bool
 	// ClassicForcePush and ClassicStatusChecks are whether the classic rule
 	// allows force pushes and requires status checks; nil without a classic
 	// rule or when the field was not returned.
@@ -44,7 +51,7 @@ type branchRules struct {
 // ruleset or enforcement was not returned might be active, and a cut-short list
 // with no active rule may hold one on the next page.
 func observeBranchRules(classic *reviewClassic, rules []reviewRule, truncated bool) (branchRules, bool) {
-	out := branchRules{Complete: !truncated, BypassKnown: true}
+	out := branchRules{Complete: !truncated, BypassKnown: true, ReviewBypassKnown: true}
 	if classic != nil {
 		out.ClassicForcePush, out.ClassicStatusChecks = classic.AllowsForcePushes, classic.RequiresStatusChecks
 	}
@@ -59,11 +66,16 @@ func observeBranchRules(classic *reviewClassic, rules []reviewRule, truncated bo
 		if !slices.Contains(out.Types, r.Type) {
 			out.Types = append(out.Types, r.Type)
 		}
+		reviewRule := r.Type == "PULL_REQUEST" && r.Parameters != nil && r.Parameters.RequiredApprovingReviewCount >= 1
 		if rs.BypassActors == nil {
 			out.BypassKnown = false
+			out.ReviewBypassKnown = out.ReviewBypassKnown && !reviewRule
 			continue
 		}
 		out.BypassActors = max(out.BypassActors, rs.BypassActors.TotalCount)
+		if reviewRule {
+			out.ReviewBypassActors = max(out.ReviewBypassActors, rs.BypassActors.TotalCount)
+		}
 	}
 	if truncated && len(out.Types) == 0 {
 		return branchRules{}, false
@@ -82,6 +94,9 @@ func (b branchRules) Metadata() map[string]string {
 	}
 	if b.BypassKnown {
 		m[metaRulesetBypassActors] = strconv.Itoa(b.BypassActors)
+	}
+	if b.ReviewBypassKnown {
+		m[metaRulesetReviewBypass] = strconv.Itoa(b.ReviewBypassActors)
 	}
 	if b.ClassicForcePush != nil {
 		m[metaClassicForcePush] = strconv.FormatBool(*b.ClassicForcePush)

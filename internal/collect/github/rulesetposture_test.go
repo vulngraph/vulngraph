@@ -24,30 +24,53 @@ func TestObserveBranchRules(t *testing.T) {
 	}{
 		{
 			name:     "no rules on a fully read list is an observation of none",
-			want:     branchRules{Complete: true, BypassKnown: true},
+			want:     branchRules{Complete: true, BypassKnown: true, ReviewBypassKnown: true},
 			observed: true,
 		},
 		{
 			name:     "active rules are recorded sorted and de-duplicated",
 			rules:    []reviewRule{ruleOf("PULL_REQUEST", "ACTIVE", zero), ruleOf("DELETION", "ACTIVE", zero), ruleOf("PULL_REQUEST", "ACTIVE", zero)},
-			want:     branchRules{Types: []string{"DELETION", "PULL_REQUEST"}, Complete: true, BypassKnown: true},
+			want:     branchRules{Types: []string{"DELETION", "PULL_REQUEST"}, Complete: true, BypassKnown: true, ReviewBypassKnown: true},
 			observed: true,
 		},
 		{
 			name:     "evaluate-only and disabled rulesets are ignored",
 			rules:    []reviewRule{ruleOf("PULL_REQUEST", "EVALUATE", zero), ruleOf("DELETION", "DISABLED", zero)},
-			want:     branchRules{Complete: true, BypassKnown: true},
+			want:     branchRules{Complete: true, BypassKnown: true, ReviewBypassKnown: true},
 			observed: true,
 		},
 		{
 			name:     "bypass actors take the largest list among active rulesets",
 			rules:    []reviewRule{ruleOf("PULL_REQUEST", "ACTIVE", &totalCount{TotalCount: 2}), ruleOf("DELETION", "ACTIVE", &totalCount{TotalCount: 1}), ruleOf("NON_FAST_FORWARD", "EVALUATE", &totalCount{TotalCount: 9})},
-			want:     branchRules{Types: []string{"DELETION", "PULL_REQUEST"}, Complete: true, BypassActors: 2, BypassKnown: true},
+			want:     branchRules{Types: []string{"DELETION", "PULL_REQUEST"}, Complete: true, BypassActors: 2, BypassKnown: true, ReviewBypassKnown: true},
 			observed: true,
 		},
 		{
 			name:     "an active ruleset whose bypass list was not returned leaves the count unknown",
 			rules:    []reviewRule{ruleOf("PULL_REQUEST", "ACTIVE", nil)},
+			want:     branchRules{Types: []string{"PULL_REQUEST"}, Complete: true, ReviewBypassKnown: true},
+			observed: true,
+		},
+		{
+			name: "the review bypass count is the largest list among rulesets whose pull-request rule asks for an approval",
+			rules: []reviewRule{
+				pullRequestRule(1, false),
+				withRuleset(pullRequestRule(1, false), "ACTIVE", &totalCount{TotalCount: 3}),
+				withRuleset(pullRequestRule(0, false), "ACTIVE", &totalCount{TotalCount: 7}),
+				ruleOf("DELETION", "ACTIVE", &totalCount{TotalCount: 9}),
+			},
+			want:     branchRules{Types: []string{"DELETION", "PULL_REQUEST"}, Complete: true, BypassActors: 9, BypassKnown: true, ReviewBypassActors: 3, ReviewBypassKnown: true},
+			observed: true,
+		},
+		{
+			name:     "a deletion-only ruleset with a bypass actor leaves the review bypass at zero",
+			rules:    []reviewRule{ruleOf("DELETION", "ACTIVE", &totalCount{TotalCount: 1})},
+			want:     branchRules{Types: []string{"DELETION"}, Complete: true, BypassActors: 1, BypassKnown: true, ReviewBypassKnown: true},
+			observed: true,
+		},
+		{
+			name:     "a review ruleset whose bypass list was not returned leaves the review bypass unknown",
+			rules:    []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", nil)},
 			want:     branchRules{Types: []string{"PULL_REQUEST"}, Complete: true},
 			observed: true,
 		},
@@ -71,19 +94,19 @@ func TestObserveBranchRules(t *testing.T) {
 			name:      "a cut-short list with an active rule is observed but incomplete",
 			rules:     []reviewRule{ruleOf("DELETION", "ACTIVE", zero)},
 			truncated: true,
-			want:      branchRules{Types: []string{"DELETION"}, BypassKnown: true},
+			want:      branchRules{Types: []string{"DELETION"}, BypassKnown: true, ReviewBypassKnown: true},
 			observed:  true,
 		},
 		{
 			name:     "the classic force-push setting is carried",
 			classic:  &reviewClassic{AllowsForcePushes: &yes, RequiresStatusChecks: &no},
-			want:     branchRules{Complete: true, BypassKnown: true, ClassicForcePush: &yes, ClassicStatusChecks: &no},
+			want:     branchRules{Complete: true, BypassKnown: true, ReviewBypassKnown: true, ClassicForcePush: &yes, ClassicStatusChecks: &no},
 			observed: true,
 		},
 		{
 			name:     "a classic rule that forbids force pushes",
 			classic:  &reviewClassic{AllowsForcePushes: &no},
-			want:     branchRules{Complete: true, BypassKnown: true, ClassicForcePush: &no},
+			want:     branchRules{Complete: true, BypassKnown: true, ReviewBypassKnown: true, ClassicForcePush: &no},
 			observed: true,
 		},
 	} {
@@ -101,8 +124,8 @@ func TestBranchRulesMetadata(t *testing.T) {
 	no := false
 	require.Equal(t, map[string]string{
 		"ruleset_coverage": "observed", "ruleset_rule_types": "DELETION,PULL_REQUEST", "ruleset_rules_complete": "true",
-		"ruleset_bypass_actors": "2", "classic_allows_force_push": "false", "classic_requires_status_checks": "false",
-	}, branchRules{Types: []string{"DELETION", "PULL_REQUEST"}, Complete: true, BypassActors: 2, BypassKnown: true, ClassicForcePush: &no, ClassicStatusChecks: &no}.Metadata())
+		"ruleset_bypass_actors": "2", "ruleset_review_bypass_actors": "1", "classic_allows_force_push": "false", "classic_requires_status_checks": "false",
+	}, branchRules{Types: []string{"DELETION", "PULL_REQUEST"}, Complete: true, BypassActors: 2, BypassKnown: true, ReviewBypassActors: 1, ReviewBypassKnown: true, ClassicForcePush: &no, ClassicStatusChecks: &no}.Metadata())
 
 	require.Equal(t, map[string]string{
 		"ruleset_coverage": "observed", "ruleset_rule_types": "", "ruleset_rules_complete": "false",

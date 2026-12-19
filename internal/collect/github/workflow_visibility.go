@@ -176,6 +176,13 @@ func newAppScopeIndex(snapshot appSnapshot, repos []repo) appScopeIndex {
 	return idx
 }
 
+// workflowID keys the workflow asset by a digest of its declarations. Lint and
+// the federated flag are not declarations, so a workflow that did not change
+// keeps its ID, and with it every token and reference asset keyed off it.
+func workflowID(baseURL, repoName string, w iac.WorkflowSupplyChain) string {
+	return visibilityID(baseURL, "workflow", repoName+":"+w.Path+":"+digest(jsonString(w.Declarations())))
+}
+
 func projectWorkflowVisibility(baseURL string, r repo, snapshot workflowSnapshot, idx appScopeIndex) ([]asset.Asset, []asset.Edge, []finding.Finding) {
 	var assets []asset.Asset
 	var edges []asset.Edge
@@ -187,11 +194,12 @@ func projectWorkflowVisibility(baseURL string, r repo, snapshot workflowSnapshot
 		// snapshot is not evidence of what the file declares now.
 		fileRead := snapshot.Coverage == "complete" || snapshot.parsed[w.Path]
 		// Versions isolate changed declarations from old edges during retirement.
-		wid := visibilityID(baseURL, "workflow", r.FullName+":"+w.Path+":"+digest(jsonString(w)))
+		wid := workflowID(baseURL, r.FullName, w)
 		meta := map[string]string{"repo": r.FullName, "workflow_path": w.Path, "coverage": snapshot.Coverage, "triggers": jsonString(w.Triggers), "credential_references": jsonString(w.CredentialRefs), "reusable_workflows": jsonString(w.Calls), "cloud_declarations": jsonString(w.Cloud), "evidence": "declaration", "execution": "unverified"}
 		if len(w.PublicInputTriggers) > 0 {
 			meta["public_input_triggers"] = jsonString(w.PublicInputTriggers)
 		}
+		addWorkflowLint(meta, w, r, fileRead)
 		for _, d := range w.Cloud {
 			if d.Provider == "azure" {
 				meta["azure_identity_coverage"] = "unknown_client_id_to_principal_mapping"
@@ -241,6 +249,11 @@ func projectWorkflowVisibility(baseURL string, r repo, snapshot workflowSnapshot
 			if exposed && privateCount > 0 && repositoryContentAccess(effective) {
 				f := workflowPathFinding(id, "github_app_token_scope", r, w.Path, "github-app-public-input-private-access", fmt.Sprintf("Untrusted-input workflow may expose App access to %d other observed private repositories", privateCount), t.Condition, now)
 				f.Metadata["credential"] = "github_app_installation_token"
+				if t.Federated {
+					f.Metadata["credential"] = "github_app_oidc_exchange"
+					f.Metadata["federated"] = "true"
+					f.Description += " The token step has no private key: it exchanges the run's GitHub OIDC token for the installation token, so code that runs in this workflow, or a change to it, acts as the App."
+				}
 				f.Metadata["credential_step"] = strconv.Itoa(t.Step)
 				pathEvidence(&f, w, t.Job, t.Untrusted, snapshot.Coverage)
 				findings = append(findings, f)

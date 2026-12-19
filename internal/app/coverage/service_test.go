@@ -208,8 +208,8 @@ func TestSuppressorOnlyExemptionIsNotBlanket(t *testing.T) {
 	c, ok := reg.ByID("github-no-branch-protection")
 	require.True(t, ok)
 	evidence, suppressor := evidenceKeys(c, "github_repo")
-	assert.Equal(t, []string{"branch_protection"}, evidence,
-		"branch_protection absent genuinely hides violations — no repos carry it")
+	assert.Equal(t, []string{"branch_protection", "ruleset_coverage", "ruleset_rule_types"}, evidence,
+		"each of the classic state and the ruleset observation, absent, genuinely hides violations")
 	assert.Equal(t, []string{"archived"}, suppressor,
 		"absent `archived` correctly means not archived")
 }

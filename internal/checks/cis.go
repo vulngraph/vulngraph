@@ -90,6 +90,17 @@ func Default() *Registry {
 		// GitHub supply-chain
 		githubNoBranchProtection, // no branch protection = unreviewed code to prod
 		githubNoCodeowners,       // no CODEOWNERS = no automatic owner review
+		// GitHub review and ruleset posture (ADR 107 metadata, no new requests)
+		githubRepoNoRequiredReview,
+		githubRepoAdminsBypassReview,
+		githubRepoStaleReviewsNotDismissed,
+		githubRepoForcePushAllowed,
+		githubRepoRulesetBypassActors,
+		githubRepoNoRequiredStatusChecks,
+		// GitHub App inventory: third-party Apps with broad write access
+		githubAppThirdPartyAdminPermission,
+		githubAppAllReposWrite,
+		githubAppSuspendedInstalled,
 		// Kubernetes cluster identity: the connector's configured cluster_name
 		// disagreeing with the cluster's own name breaks every name-keyed join
 		// into cloud cluster inventory, silently.

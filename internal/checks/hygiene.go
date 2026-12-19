@@ -409,15 +409,17 @@ func overprivilegedAdminRole(a asset.Asset) bool {
 var githubNoBranchProtection = Check{
 	ID:          "github-no-branch-protection",
 	Title:       "GitHub repository default branch has no branch protection rules",
-	Description: "The repository's default branch has no branch protection rules. Anyone with write access can force-push, delete the branch, or merge unreviewed code directly. This is a supply-chain risk: malicious commits can reach production without code review.",
-	Remediation: "Enable branch protection: require pull request reviews before merging, require status checks to pass, and enable 'Require branches to be up to date'. Consider enabling signed commits and dismissal of stale reviews.",
+	Description: "The repository's default branch has no classic branch protection rule and no active ruleset binds it. Anyone with write access can force-push, delete the branch, or merge unreviewed code directly. This is a supply-chain risk: malicious commits can reach production without code review. A repository whose rulesets could not be read (permission, truncated rule list) is not evaluated, and evaluate-only or disabled rulesets do not count as protection.",
+	Remediation: "Enable branch protection or add a repository or organization ruleset for the default branch: require pull request reviews before merging, require status checks to pass, and block force pushes and deletion. Consider enabling signed commits and dismissal of stale reviews.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityMedium,
 	Provider:    asset.ProviderGitHub,
 	AssetType:   "github_repo",
 	Violates: func(a asset.Asset) bool {
 		return a.Metadata["branch_protection"] == "disabled" &&
-			a.Metadata["archived"] != "true"
+			a.Metadata["archived"] != "true" &&
+			a.Metadata["ruleset_coverage"] == "observed" &&
+			noActiveRules(a)
 	},
 }
 

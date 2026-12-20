@@ -90,6 +90,17 @@ func Default() *Registry {
 		// GitHub supply-chain
 		githubNoBranchProtection, // no branch protection = unreviewed code to prod
 		githubNoCodeowners,       // no CODEOWNERS = no automatic owner review
+		// GitHub review and ruleset posture (ADR 107 metadata, no new requests)
+		githubRepoNoRequiredReview,
+		githubRepoAdminsBypassReview,
+		githubRepoStaleReviewsNotDismissed,
+		githubRepoForcePushAllowed,
+		githubRepoRulesetBypassActors,
+		githubRepoNoRequiredStatusChecks,
+		// GitHub App inventory: third-party Apps with broad write access
+		githubAppThirdPartyAdminPermission,
+		githubAppAllReposWrite,
+		githubAppSuspendedInstalled,
 		// GitHub workflow lint, from the workflow files the collector already reads
 		githubWorkflowUnpinnedAction,
 		githubWorkflowNoPermissions,

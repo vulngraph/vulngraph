@@ -31,8 +31,12 @@ const reviewRulesPerRepo = 20
 // bp is collectBranchProtection's result. A repo it did not observe is unknown
 // here without a query, and so is every repo when it was discarded as a
 // permission gap.
-func (c *Collector) collectReviewRequirements(ctx context.Context, baseURL, token string, repos []repo, bp map[string]string) map[string]asset.ReviewRequirement {
+//
+// The second result is what the same read says about the branch's rules,
+// present only for a repo whose rules were observed (see observeBranchRules).
+func (c *Collector) collectReviewRequirements(ctx context.Context, baseURL, token string, repos []repo, bp map[string]string) (map[string]asset.ReviewRequirement, map[string]branchRules) {
 	out := map[string]asset.ReviewRequirement{}
+	rules := map[string]branchRules{}
 	var targets []repo
 	for _, r := range repos {
 		if r.Archived || r.DefaultBranch == "" || !strings.Contains(r.FullName, "/") {
@@ -46,7 +50,7 @@ func (c *Collector) collectReviewRequirements(ctx context.Context, baseURL, toke
 	unread := 0
 	for start := 0; start < len(targets); start += bpBatchSize {
 		batch := targets[start:min(start+bpBatchSize, len(targets))]
-		got, err := c.reviewBatch(ctx, baseURL, token, batch)
+		got, gotRules, err := c.reviewBatch(ctx, baseURL, token, batch)
 		if err != nil {
 			unread += len(batch)
 			log.FromContext(ctx).Debug().Err(err).Int("repos", len(batch)).Msg("review-requirement: batch unread; repos are unknown")
@@ -55,12 +59,15 @@ func (c *Collector) collectReviewRequirements(ctx context.Context, baseURL, toke
 		for name, req := range got {
 			out[name] = req
 		}
+		for name, br := range gotRules {
+			rules[name] = br
+		}
 	}
 	if unread > 0 {
 		log.FromContext(ctx).Warn().Int("unread", unread).Int("targets", len(targets)).
 			Msg("review-requirement: some repos unread; they are unknown, and code fixes there need Vulngraph's approval")
 	}
-	return out
+	return out, rules
 }
 
 type reviewResponse struct {
@@ -90,6 +97,10 @@ type reviewClassic struct {
 	DismissesStaleReviews        bool `json:"dismissesStaleReviews"`
 	RequireLastPushApproval      bool `json:"requireLastPushApproval"`
 	IsAdminEnforced              bool `json:"isAdminEnforced"`
+	// AllowsForcePushes is nil when the field was not returned.
+	AllowsForcePushes *bool `json:"allowsForcePushes"`
+	// RequiresStatusChecks is nil when the field was not returned.
+	RequiresStatusChecks *bool `json:"requiresStatusChecks"`
 	// BypassPullRequestAllowances is nil when the connection was not returned.
 	BypassPullRequestAllowances *totalCount `json:"bypassPullRequestAllowances"`
 }
@@ -126,13 +137,13 @@ func (r reviewRule) binding() bool {
 	return rs != nil && rs.Enforcement == "ACTIVE" && rs.BypassActors != nil && rs.BypassActors.TotalCount == 0
 }
 
-func (c *Collector) reviewBatch(ctx context.Context, baseURL, token string, batch []repo) (map[string]asset.ReviewRequirement, error) {
+func (c *Collector) reviewBatch(ctx context.Context, baseURL, token string, batch []repo) (map[string]asset.ReviewRequirement, map[string]branchRules, error) {
 	var q strings.Builder
 	q.WriteString("query {")
 	for i, r := range batch {
 		owner, name, _ := strings.Cut(r.FullName, "/")
 		fmt.Fprintf(&q, " r%d: repository(owner:%q, name:%q){ defaultBranchRef{ "+
-			"branchProtectionRule{ requiresApprovingReviews requiredApprovingReviewCount requiresCodeOwnerReviews dismissesStaleReviews requireLastPushApproval isAdminEnforced bypassPullRequestAllowances(first:1){ totalCount } } "+
+			"branchProtectionRule{ requiresApprovingReviews requiredApprovingReviewCount requiresCodeOwnerReviews dismissesStaleReviews requireLastPushApproval isAdminEnforced allowsForcePushes requiresStatusChecks bypassPullRequestAllowances(first:1){ totalCount } } "+
 			"rules(first:%d){ pageInfo{ hasNextPage } nodes{ type repositoryRuleset{ enforcement bypassActors(first:1){ totalCount } } "+
 			"parameters{ ... on PullRequestParameters{ requiredApprovingReviewCount requireCodeOwnerReview dismissStaleReviewsOnPush requireLastPushApproval } } } } } }",
 			i, owner, name, reviewRulesPerRepo)
@@ -140,32 +151,33 @@ func (c *Collector) reviewBatch(ctx context.Context, baseURL, token string, batc
 	q.WriteString(" }")
 	body, err := json.Marshal(map[string]string{"query": q.String()})
 	if err != nil {
-		return nil, fmt.Errorf("reviewBatch: encode: %w", err)
+		return nil, nil, fmt.Errorf("reviewBatch: encode: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, graphQLURL(baseURL), bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("reviewBatch: %w", err)
+		return nil, nil, fmt.Errorf("reviewBatch: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Content-Type", "application/json")
 	var out reviewResponse
 	if err := c.doJSON(req, http.StatusOK, &out); err != nil {
-		return nil, fmt.Errorf("reviewBatch: %w", err)
+		return nil, nil, fmt.Errorf("reviewBatch: %w", err)
 	}
 	failed := map[string]bool{}
 	for _, e := range out.Errors {
 		if len(e.Path) == 0 {
-			return nil, fmt.Errorf("reviewBatch: query rejected")
+			return nil, nil, fmt.Errorf("reviewBatch: query rejected")
 		}
 		if alias, ok := e.Path[0].(string); ok {
 			failed[alias] = true
 		}
 	}
 	if out.Data == nil {
-		return nil, fmt.Errorf("reviewBatch: query returned no data")
+		return nil, nil, fmt.Errorf("reviewBatch: query returned no data")
 	}
 	got := make(map[string]asset.ReviewRequirement, len(batch))
+	gotRules := map[string]branchRules{}
 	for i, r := range batch {
 		alias := fmt.Sprintf("r%d", i)
 		repoData := out.Data[alias]
@@ -179,8 +191,13 @@ func (c *Collector) reviewBatch(ctx context.Context, baseURL, token string, batc
 			rules, truncated = ref.Rules.Nodes, ref.Rules.PageInfo.HasNextPage
 		}
 		got[r.FullName] = combineReview(ref.BranchProtectionRule, rules, truncated)
+		if ref.Rules != nil {
+			if br, ok := observeBranchRules(ref.BranchProtectionRule, rules, truncated); ok {
+				gotRules[r.FullName] = br
+			}
+		}
 	}
-	return got, nil
+	return got, gotRules, nil
 }
 
 // combineReview merges the classic rule and the branch's pull-request rules

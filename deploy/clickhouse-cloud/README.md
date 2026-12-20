@@ -20,6 +20,9 @@ database needs an `Atomic` one (see
 Verified live on a ClickHouse Cloud service (version 26.6, AWS us-east-1):
 
 - Creating the service with the flags in step 4.
+- `bootstrap-users.sh` against the real `clickhousectl` 1.0.1 and the service: a
+  re-run over existing users, 19 statements ok, passwords masked, exit 0. The
+  first-create path was run by hand earlier with the same statements.
 - DDL and grants through the Query API as `sql_console_admin`.
 - Passwords need at least 12 characters and a special character.
 - `GRANT ALL` is unsupported; `SYSTEM MERGES` cannot be granted by the admin identity.
@@ -43,7 +46,7 @@ Not verified:
 - Whether `graph` can set `max_execution_time`.
 - PrivateLink.
 - Everything about Managed Postgres in step 6 (`bootstrap-postgres.sh`, the IP
-  allow-list dance). Its creation flags are as the CLI documents them.
+  allow-list dance). Running as `graph_migrate` over the native protocol. Its creation flags are as the CLI documents them.
 - The exact release asset names in step 1 (placeholders below).
 
 ## 1. Install clickhousectl without `curl | sh`
@@ -85,9 +88,16 @@ clickhousectl cloud access request --org <ORG> --perms role:<ADMIN-ROLE-UUID> \
 chmod 600 access-request.json
 ```
 
-Redirect the output: it contains the key secret. The CLI also saves the key in
-`.clickhouse/credentials.json` in the project root (mode 0600, ignored by its
-own `.gitignore`). Delete the key in the console when you are done.
+Redirect the output with `--json > file`: it contains the key secret, and the
+plain output prints it to the terminal. The CLI also saves the key in
+`.clickhouse/credentials.json` in the project root of the directory where you ran
+the command (it prints `activeIn`; mode 0600, ignored by its own `.gitignore`).
+**Run every later `clickhousectl cloud ...` write, including step 5, from that
+directory.** From anywhere else the CLI silently falls back to the read-only
+OAuth identity, and the Query API then fails with `SQL error 164 ... Cannot
+execute query` naming a JWT identity. The alternative is to pass the key through
+`CLICKHOUSE_CLOUD_API_KEY` and `CLICKHOUSE_CLOUD_API_SECRET`. Delete the key in
+the console when you are done.
 
 ## 4. Create the ClickHouse service
 
@@ -119,6 +129,9 @@ No IP-allowed client is needed: `clickhousectl cloud clickhouse query` runs one
 statement per call through the Query API as the key's identity
 (`sql_console_admin`). The first use binds the key to the service's Query API
 endpoint, which is a write.
+
+Run it from the directory where you requested the key (step 3). If the first
+statement fails with "JWT" or "Cannot execute", the script prints that hint.
 
 [`bootstrap-users.sh`](bootstrap-users.sh) runs the statements of
 [`grants.sql`](grants.sql), the reference for what each user gets:

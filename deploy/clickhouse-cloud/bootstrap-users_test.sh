@@ -22,7 +22,7 @@ done
 stmt=$(cat "$file")
 printf '%s\n' "$stmt" >>"$STUB_STATEMENTS"
 if [ -n "${STUB_FAIL_ON:-}" ] && [[ $stmt == *"$STUB_FAIL_ON"* ]]; then
-  echo "Code: 497. ACCESS_DENIED while running: $stmt" >&2
+  echo "${STUB_FAIL_MSG:-Code: 497. ACCESS_DENIED} while running: $stmt" >&2
   exit 1
 fi
 echo ok
@@ -101,6 +101,13 @@ check lacks "$out3" "$migrate_pw"
 if run "$work/out3b" STUB_FAIL_ON="CREATE USER IF NOT EXISTS graph_migrate"; then fail=1; fi
 check lacks "$(cat "$work/out3b")" "$migrate_pw"
 check contains "$(cat "$work/out3b")" "********"
+
+# 3c. A read-only identity failure on the first statement prints the hint.
+: >"$work/statements.log"
+if run "$work/out3c" STUB_FAIL_ON="CREATE DATABASE" STUB_FAIL_MSG="SQL error 164: Cannot execute query for JWT identity"; then fail=1; fi
+check contains "$(cat "$work/out3c")" "hint:"
+check contains "$(cat "$work/out3c")" "CLICKHOUSE_CLOUD_API_KEY"
+check lacks "$out3" "hint:"
 
 # 4. A bad password file is refused before anything is sent.
 printf 'short' >"$work/bad.pw"

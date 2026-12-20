@@ -109,6 +109,13 @@ while IFS= read -r statement; do
   else
     printf '%02d  FAILED  %s\n' "$n" "$(redact "$statement" | sed "s/'__[A-Z_]*PASSWORD__'/'********'/")" >&2
     printf '%s\n' "$(redact "$out")" >&2
+    if [ "$n" -eq 1 ]; then
+      case $out in
+        *JWT* | *'Cannot execute'*)
+          echo "hint: this looks like the read-only OAuth identity. The scoped key from 'cloud access request' is only used in the directory where you ran it (.clickhouse/credentials.json); run this from there, or pass the key via CLICKHOUSE_CLOUD_API_KEY / CLICKHOUSE_CLOUD_API_SECRET." >&2
+          ;;
+      esac
+    fi
     exit 1
   fi
   rm -f "$file"

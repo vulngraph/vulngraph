@@ -490,8 +490,10 @@ docs and that run do not settle, so confirm them on your service before relying 
   Verified on a live Cloud service (26.6): `CREATE DATABASE` yields `Shared`; `ENGINE = Atomic` is
   refused; tables report `SharedReplacingMergeTree`; the fresh-install SQL sequence of migration 3
   and migrations 1, 2 and 4 to 11 ran without failure on a `Shared` database, replayed statement by
-  statement through the Query API as `sql_console_admin`. Not verified: the `graph migrate` binary
-  itself against Cloud, and the `Atomic`-only statements of the copy path (assumed not to work).
+  statement through the Query API as `sql_console_admin`; `clickhouse-cloud/bootstrap-users.sh` ran
+  against the real `clickhousectl` and the service (a re-run over existing users). Not verified: the
+  `graph migrate` binary itself against Cloud, running as `graph_migrate` over the native protocol, and
+  the `Atomic`-only statements of the copy path (assumed not to work).
   Check: `SELECT engine FROM system.databases WHERE name = 'graph'`.
 - **Settings.** You cannot edit server configuration files on Cloud, so use SQL profiles (`CREATE
   SETTINGS PROFILE`, then `ALTER USER graph SETTINGS PROFILE ...`; expected to work, not confirmed) and

@@ -1,6 +1,6 @@
 # GitHub posture: protection, workflows, repo settings, org and credentials
 
-**Status:** draft
+**Status:** draft (stages 1 to 3 implemented)
 **Author:** Flipmonster
 **Date:** 2026-12-18
 **Issue:** https://github.com/vulngraph/vulngraph/issues/227
@@ -124,7 +124,7 @@ write), `github-app-all-repos-write` (Medium; `repository_selection == "all"` wi
 
 `workflow_visibility.go` already fetches up to 50 workflow files per repo (the tree through
 `repository_read_cache`, file contents through `fetchFileContent`) and calls
-`iac.ParseWorkflowSupplyChain`, so lint adds no requests and leaves the current request ceiling unchanged (`6N+200`, `7N+200` with a pending poll; the older `4N+200` figure was retired with the synchronous SBOM endpoint, see `github-async-sbom-reports.md`).
+`iac.ParseWorkflowSupplyChain`, so lint adds no requests and leaves the current request ceiling unchanged (`6N+200`, `7N+200` with a pending poll before stage 3, which raises them to `7N+200` and `8N+200`; the older `4N+200` figure was retired with the synchronous SBOM endpoint, see `github-async-sbom-reports.md`).
 The parser today keeps triggers, public-input triggers, tokens, calls, cloud and credential
 references and the untrusted checkout and expression detection (`workflow_untrusted.go`). It does
 **not** keep per-step `uses` pinning, whether a `permissions:` block exists, or `runs-on`
@@ -217,6 +217,28 @@ New keys: `secret_scanning`, `secret_scanning_push_protection`, `dependabot_aler
 Checks: `github-repo-no-secret-scanning`, `github-repo-no-push-protection`,
 `github-repo-no-dependabot-alerts`, `github-repo-write-deploy-key`, `github-repo-no-security-policy`.
 Permissions: Administration: read, already requested.
+
+**Stage 3 as built.** Keys are written per setting and only when read: `secret_scanning`,
+`secret_scanning_push_protection` and `dependabot_alerts` are `enabled` or `disabled`,
+`has_security_policy` is `true` or `false`, `deploy_keys_write` is a count and `allow_forking` is
+`true` or `false`. A check reads one key and fires on the gap. `deployKeys` is read with `first: 10`: a
+repo with more, a key whose access was not returned or a refused connection writes no count (a write key
+seen on a cut-short list is not counted either). The GraphQL read is one query per 100 repositories asking
+for 1,000 nodes (100 repos x 10 keys): about 1 point by GitHub's documented formula (requests per
+connection divided by 100, minimum 1; the `repository` lookups are not connections), a static
+estimate to confirm with `rateLimit { cost }`. The settings fields are a separate query from the
+branch batch, so they add N/100 GraphQL requests. `security_and_analysis` is read with `GET /repos/{owner}/{repo}`, 8 at
+a time, for non-archived repos only; the connector configuration `repo_security_settings: off` skips it.
+Nothing in this stage is asked without Administration: read. Request ceiling: `7N+200`, `8N+200` with
+a pending SBOM poll (measured fixture at N=1,000, all requests including SBOM downloads: 5,059 before and 6,069 after,
+a rise of 1,010 = N REST requests + N/100 GraphQL batches; denied GraphQL 5,049 to 6,059, pending
+6,059 to 7,069). The N REST requests run before the CODEOWNERS, workflow and SBOM reads.
+Public repos are not excluded from the secret scanning check (open question 5 is unresolved), and
+private repos without a Secret Protection or GHAS licence may report secret scanning disabled, so
+the check will be noisy there. Archived
+repos are not read, so their keys are absent and the checks do not fire. `allow_forking` has no check.
+Severities: secret scanning medium, push protection low, Dependabot alerts low, write deploy key medium,
+security policy info (proposals).
 
 ### 5. Org settings and credentials (optional permissions)
 

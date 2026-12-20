@@ -60,9 +60,13 @@ with this explicit protocol cost, preserving the earlier evidence as a legacy
 protocol baseline. Synthetic local timings omit remote generation time, network
 latency and quota waits; live throughput and freshness remain unmeasured.
 
-The populated ready and GraphQL-denied scenarios require fewer than `6N+200`
-total requests; the one-pending-poll scenario requires fewer than `7N+200`.
+The populated ready and GraphQL-denied scenarios were required to take fewer than `6N+200`
+total requests, and the one-pending-poll scenario fewer than `7N+200`.
 All require exactly `N` downloads and respectively `2N` or `3N` SBOM API calls.
+GitHub posture stage 3 adds one `GET /repos/{owner}/{repo}` per non-archived
+repository when the token has Administration: read (off with the connector
+configuration `repo_security_settings: off`), so the fixture ceilings are now `7N+200`
+and `8N+200` with that read, and `6N+200` and `7N+200` with it off.
 The former `4N+200` ceiling applied to the retired single-request protocol;
 the increase is the explicit two-request per-repository protocol cost. Pending
 fixture waits use a virtual clock and are counted separately. Exact output

@@ -333,9 +333,11 @@ export const connectorConfigKeys: Record<ConnectorType, string[]> = {
 // connectorOptionalConfigKeys are config inputs the form offers but does not
 // require. webhook_secret opts a GitHub connector into event-driven sync:
 // set it here and point a GitHub webhook at /api/webhooks/github/{id}.
+// repo_security_settings set to "off" skips the one-request-per-repository
+// secret scanning read.
 export const connectorOptionalConfigKeys: Partial<Record<ConnectorType, string[]>> = {
   oci: ["discovery_mode"],
-  github: ["webhook_secret"],
+  github: ["webhook_secret", "repo_security_settings"],
   aws: ["event_queue_name"],
   // hub_auth defaults to Vulngraph's own ambient identity; access_key (with the two
   // key fields) is the fallback. hub_role_arn is the hub role to assume first when

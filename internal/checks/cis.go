@@ -97,6 +97,12 @@ func Default() *Registry {
 		githubRepoForcePushAllowed,
 		githubRepoRulesetBypassActors,
 		githubRepoNoRequiredStatusChecks,
+		// GitHub repository security settings (Administration: read)
+		githubRepoNoSecretScanning,
+		githubRepoNoPushProtection,
+		githubRepoNoDependabotAlerts,
+		githubRepoWriteDeployKey,
+		githubRepoNoSecurityPolicy,
 		// GitHub App inventory: third-party Apps with broad write access
 		githubAppThirdPartyAdminPermission,
 		githubAppAllReposWrite,

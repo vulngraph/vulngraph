@@ -221,6 +221,14 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	// (ADR 107). Unknown, never false, for a repo whose rule was not read.
 	reviews, ruleStates := c.collectReviewRequirements(ctx, baseURL, instToken, repos, branchProtection)
 
+	// Repo settings: Dependabot alerts, security policy, deploy keys and, unless
+	// the connector turns it off, secret scanning (one request per repo). All
+	// need Administration: read; without it nothing is asked.
+	var repoSettings map[string]map[string]string
+	if canReadBranchRules(credential.Permissions) {
+		repoSettings = c.collectRepoSettings(ctx, baseURL, instToken, repos, !repoSettingsOff(cfg))
+	}
+
 	// CODEOWNERS: stamped on each repo asset so owner resolution can route a
 	// resource declared in this repo to the team owning the declaring file.
 	codeowners, codeownersFile := c.collectCodeowners(ctx, baseURL, instToken, repos)
@@ -302,6 +310,10 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 			maps.Copy(meta, rr.Metadata())
 			maps.Copy(meta, branchPosture(rr, br, rulesObserved))
 		}
+		if r.AllowForking != nil {
+			meta[metaAllowForking] = strconv.FormatBool(*r.AllowForking)
+		}
+		maps.Copy(meta, repoSettings[r.FullName])
 		if co, ok := codeowners[r.FullName]; ok {
 			meta[asset.MetaCodeowners] = co
 		}
@@ -497,6 +509,8 @@ type repo struct {
 	Archived      bool       `json:"archived"`
 	Language      string     `json:"language"`
 	DefaultBranch string     `json:"default_branch"`
+	// AllowForking is nil when the listing did not carry the field.
+	AllowForking *bool `json:"allow_forking"`
 	// PushedAt stays a string so a value GitHub formats unexpectedly cannot
 	// fail the repository listing; sbomSettled parses it.
 	PushedAt string `json:"pushed_at"`

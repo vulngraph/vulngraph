@@ -346,6 +346,10 @@ through a GitHub App you own.
    Actions secrets (names and timestamps, never values); and organization Personal access tokens: read, for the
    inventory of fine-grained tokens. An organization owner must approve each one. Without them the matching
    settings stay unknown and the organization's asset names the missing permission.
+   With repository Administration: read the connector also reads each repository's secret
+   scanning, push protection, Dependabot alerts, security policy and deploy keys; the secret scanning read is
+   one request per repository, and setting `repo_security_settings` to `off` in the connector configuration
+   (any case; no other value turns it off) skips it.
 2. **Generate a private key** and download the `.pem` file.
 3. **Install the App** only on the repositories you want inventoried. The installation id is the number at the
    end of the installation's URL.

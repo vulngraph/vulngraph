@@ -7,18 +7,40 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/vulngraph/vulngraph/pkg/db"
 )
 
 // Managed ClickHouse (ClickHouse Cloud) creates databases with the Shared
 // engine, which cannot run the verified copy in rebuildVersion (explicit
 // table UUIDs, permanent detach, SYSTEM STOP MERGES). A fresh install has
-// nothing to copy, so on any non-Atomic database the seven tables are
-// recreated with the target version type, but only once each is proven empty.
-// A table that holds data is never dropped: the migration stops instead.
+// nothing to copy, so on a Shared database (and only there; every other engine
+// keeps rebuildVersions' refusal) the seven tables are recreated with the
+// target version type, but only once each is proven empty. A table that holds
+// data is never dropped: the migration stops instead. A table that fails the
+// proof after earlier tables were recreated leaves those earlier tables
+// recreated; they were proven empty, so nothing is lost.
+
+// useFreshInstall is the dispatch rule of the migration registered by
+// PreciseVersionsWithFreshInstall.
+func useFreshInstall(engine string) bool { return engine == "Shared" }
+
+// Replicated and shared storage can serve a read from a replica that has not
+// seen the newest parts. select_sequential_consistency makes the row counts
+// wait for them, so a row inserted just before the migration cannot hide.
+// It changes reads of replicated MergeTree storage only; the system.* probes
+// read in-memory part metadata and are not given it (on a Shared database that
+// metadata may lag, which is why count() and the parts must agree).
+const sequentially = " SETTINGS select_sequential_consistency=1"
+
+// replacingEngines are the engines the canonical tables may carry: the plain
+// name on Atomic and the name Cloud reports for it.
+var replacingEngines = []string{"ReplacingMergeTree", "SharedReplacingMergeTree"}
 
 // tableState is everything the emptiness proof reads about one table.
 type tableState struct {
 	exists           bool
+	engine           string
 	versionType      string
 	columns          []string
 	rows             uint64 // count() on the table
@@ -31,7 +53,7 @@ type tableState struct {
 
 // freshStore is the database access the fresh-install path needs.
 type freshStore interface {
-	stagingTables(ctx context.Context) (uint64, error)
+	leftovers(ctx context.Context) (staging, detached uint64, err error)
 	tableState(ctx context.Context, t canonicalTable) (tableState, error)
 	exec(ctx context.Context, query string) error
 }
@@ -63,13 +85,17 @@ func freshInstall(ctx context.Context, s freshStore, engine, target string) erro
 }
 
 func refuseCopyLeftovers(ctx context.Context, s freshStore, engine string) error {
-	n, err := s.stagingTables(ctx)
+	staging, detached, err := s.leftovers(ctx)
 	if err != nil {
-		return fmt.Errorf("precise versions: staging tables: %w", err)
+		return fmt.Errorf("precise versions: staging and detached tables: %w", err)
 	}
-	if n != 0 {
+	if staging != 0 {
 		return fmt.Errorf("precise versions: database engine %s is not Atomic but %d _vg_m3_ staging table(s) exist from an interrupted copy; "+
-			"finish that copy on an Atomic database; do not drop them", engine, n)
+			"finish that copy on an Atomic database; do not drop them", engine, staging)
+	}
+	if detached != 0 {
+		return fmt.Errorf("precise versions: database engine %s is not Atomic but %d migration or _vg_m3_ table(s) are detached; "+
+			"a detached table may hold data, so attach or inspect it first; do not drop anything blindly", engine, detached)
 	}
 	return nil
 }
@@ -85,6 +111,8 @@ func recreateEmpty(ctx context.Context, s freshStore, engine string, t canonical
 	if !st.exists {
 		return createCanonical(ctx, s, t, target)
 	}
+	// A table already at the target type is intentionally not inspected: it is
+	// never dropped, so a resume only has to finish the seed.
 	if st.versionType == target {
 		return seedIfEmpty(ctx, s, t, st)
 	}
@@ -122,10 +150,12 @@ func seedIfEmpty(ctx context.Context, s freshStore, t canonicalTable, st tableSt
 }
 
 // checkRecreatable is the emptiness proof. A table that exists must be one
-// the migration may drop: the expected columns, no pending mutations or
-// dependent views, and no data beyond its migration-1 seed row, as counted by
-// both the table and its active parts. A table that does not exist holds
-// nothing, so it only needs creating. Every unknown is a refusal.
+// the migration may drop: a replacing engine, the opposite version type, the
+// expected columns, no pending mutations or dependent views, and no data
+// beyond its migration-1 seed row. The row count and the active parts must
+// agree and the parts must hold no rows, which is also a consistency check
+// between the two reads. A table that does not exist holds nothing, so it only
+// needs creating. Every unknown is a refusal.
 func checkRecreatable(t canonicalTable, st tableState, target string) error {
 	if !st.exists || st.versionType == target {
 		return nil
@@ -133,6 +163,9 @@ func checkRecreatable(t canonicalTable, st tableState, target string) error {
 	other := "DateTime"
 	if target == "DateTime" {
 		other = "DateTime64(9)"
+	}
+	if !slices.Contains(replacingEngines, st.engine) {
+		return fmt.Errorf("engine %q is not ReplacingMergeTree or SharedReplacingMergeTree", st.engine)
 	}
 	if st.versionType != other {
 		return fmt.Errorf("version column %s has type %q, expected %s or %s", t.column, st.versionType, other, target)
@@ -183,20 +216,27 @@ type sqlFreshStore struct{ db *sql.DB }
 
 func (s sqlFreshStore) exec(ctx context.Context, query string) error { return exec(ctx, s.db, query) }
 
-func (s sqlFreshStore) stagingTables(ctx context.Context) (uint64, error) {
-	var n uint64
-	err := s.db.QueryRowContext(ctx, `SELECT count() FROM system.tables WHERE database=currentDatabase() AND startsWith(name, '_vg_m3_')`).Scan(&n)
-	return n, err
+func (s sqlFreshStore) leftovers(ctx context.Context) (staging, detached uint64, err error) {
+	if err = s.db.QueryRowContext(ctx, `SELECT count() FROM system.tables WHERE database=currentDatabase() AND startsWith(name, '_vg_m3_')`).Scan(&staging); err != nil {
+		return 0, 0, err
+	}
+	names := make([]string, len(canonicalTables))
+	for i, t := range canonicalTables {
+		names[i] = t.name
+	}
+	in, args := db.CHIn(names)
+	err = s.db.QueryRowContext(ctx, `SELECT count() FROM system.detached_tables WHERE database=currentDatabase() AND (table IN (`+in+`) OR startsWith(table, '_vg_m3_'))`, args...).Scan(&detached)
+	return staging, detached, err
 }
 
 func (s sqlFreshStore) tableState(ctx context.Context, t canonicalTable) (tableState, error) {
 	var st tableState
-	var exists uint64
-	if err := s.db.QueryRowContext(ctx, `SELECT count() FROM system.tables WHERE database=currentDatabase() AND name=?`, t.name).Scan(&exists); err != nil {
-		return st, err
-	}
-	if exists == 0 {
+	err := s.db.QueryRowContext(ctx, `SELECT engine FROM system.tables WHERE database=currentDatabase() AND name=?`, t.name).Scan(&st.engine)
+	if errors.Is(err, sql.ErrNoRows) {
 		return st, nil
+	}
+	if err != nil {
+		return st, err
 	}
 	st.exists = true
 	rows, err := s.db.QueryContext(ctx, `SELECT name, type FROM system.columns WHERE database=currentDatabase() AND table=? ORDER BY position`, t.name)
@@ -219,13 +259,13 @@ func (s sqlFreshStore) tableState(ctx context.Context, t canonicalTable) (tableS
 	}
 	table := ident(t.name)
 	queries := []probe{
-		{"SELECT count() FROM " + table, nil, []any{&st.rows}},
+		{"SELECT count() FROM " + table + sequentially, nil, []any{&st.rows}},
 		{`SELECT count(), sum(rows) FROM system.parts WHERE database=currentDatabase() AND table=? AND active`, []any{t.name}, []any{&st.activeParts, &st.partRows}},
 		{`SELECT count() FROM system.mutations WHERE database=currentDatabase() AND table=? AND NOT is_done`, []any{t.name}, []any{&st.pendingMutations}},
 		{`SELECT toUInt64(length(dependencies_table)+length(loading_dependent_table)) FROM system.tables WHERE database=currentDatabase() AND name=?`, []any{t.name}, []any{&st.dependencies}},
 	}
 	if t.seedWhere != "" {
-		queries = append(queries, probe{"SELECT count() FROM " + table + " WHERE " + t.seedWhere, nil, []any{&st.seedRows}})
+		queries = append(queries, probe{"SELECT count() FROM " + table + " WHERE " + t.seedWhere + sequentially, nil, []any{&st.seedRows}})
 	}
 	for _, q := range queries {
 		if err := s.db.QueryRowContext(ctx, q.query, q.args...).Scan(q.dest...); err != nil {

@@ -16,15 +16,17 @@ import (
 // fakeStore answers tableState from a script per table (the last entry repeats
 // once a script is used up) and records every statement it is asked to run.
 type fakeStore struct {
-	staging  uint64
-	states   map[string][]tableState
-	calls    map[string]int
-	stateErr map[string]error
-	execErr  error
-	execs    []string
+	staging, detached uint64
+	states            map[string][]tableState
+	calls             map[string]int
+	stateErr          map[string]error
+	execErr           error
+	execs             []string
 }
 
-func (f *fakeStore) stagingTables(context.Context) (uint64, error) { return f.staging, nil }
+func (f *fakeStore) leftovers(context.Context) (uint64, uint64, error) {
+	return f.staging, f.detached, nil
+}
 
 func (f *fakeStore) tableState(_ context.Context, t canonicalTable) (tableState, error) {
 	if err := f.stateErr[t.name]; err != nil {
@@ -42,7 +44,7 @@ func (f *fakeStore) exec(_ context.Context, q string) error {
 }
 
 func emptyState(t canonicalTable, versionType string) tableState {
-	return tableState{exists: true, versionType: versionType, columns: slices.Clone(t.columns)}
+	return tableState{exists: true, engine: "ReplacingMergeTree", versionType: versionType, columns: slices.Clone(t.columns)}
 }
 
 func seededState(t canonicalTable, versionType string) tableState {
@@ -129,6 +131,8 @@ func TestFreshInstall_RefusesWithoutProofAndDropsNothing(t *testing.T) {
 		{"column drift", "phishing_candidates", func(s *tableState) { s.columns = s.columns[1:] }, "differ"},
 		{"unknown version type", "assets", func(s *tableState) { s.versionType = "String" }, "has type"},
 		{"empty version type", "assets", func(s *tableState) { s.versionType = "" }, "has type"},
+		{"wrong engine", "findings", func(s *tableState) { s.engine = "MergeTree" }, "engine"},
+		{"empty engine", "findings", func(s *tableState) { s.engine = "" }, "engine"},
 		{"sync_state bumped", "sync_state", func(s *tableState) { s.seedRows = 0 }, "holds 1 row"},
 		{"sync_state two rows", "sync_state", func(s *tableState) { s.rows, s.partRows = 2, 2 }, "holds 2 row"},
 		{"sync_state seed matched twice", "sync_state", func(s *tableState) { s.seedRows = 2 }, "holds 1 row"},
@@ -165,6 +169,33 @@ func TestFreshInstall_RefusesStagingTables(t *testing.T) {
 	err := freshInstall(context.Background(), f, "Shared", "DateTime64(9)")
 	require.ErrorContains(t, err, "staging table")
 	assert.Empty(t, f.execs)
+}
+
+func TestFreshInstall_AcceptsTheSharedEngineName(t *testing.T) {
+	f := freshInstallStore()
+	for _, c := range canonicalTables {
+		st := f.states[c.name][0]
+		st.engine = "SharedReplacingMergeTree"
+		f.states[c.name] = []tableState{st}
+	}
+	require.NoError(t, freshInstall(context.Background(), f, "Shared", "DateTime64(9)"))
+	assert.Len(t, dropped(f.execs), len(canonicalTables))
+}
+
+func TestFreshInstall_RefusesDetachedTables(t *testing.T) {
+	f := freshInstallStore()
+	f.detached = 1
+	err := freshInstall(context.Background(), f, "Shared", "DateTime64(9)")
+	require.ErrorContains(t, err, "detached")
+	assert.Empty(t, f.execs)
+}
+
+func TestUseFreshInstallOnlyForShared(t *testing.T) {
+	for engine, want := range map[string]bool{
+		"Shared": true, "Atomic": false, "Ordinary": false, "Lazy": false, "Replicated": false, "": false, "shared": false,
+	} {
+		assert.Equal(t, want, useFreshInstall(engine), engine)
+	}
 }
 
 func TestFreshInstall_RejectsUnknownTarget(t *testing.T) {
@@ -321,14 +352,87 @@ func TestCanonicalTablesMatchMigrations(t *testing.T) {
 	assert.Len(t, seeds, 1, "a new seed row in migration 1 must be in the canonical definitions")
 }
 
+// Every table whose TTL is on the version column must convert it for
+// DateTime64(9), and the others must not change.
 func TestCanonicalCreateSQLAppliesTarget(t *testing.T) {
 	sync := tableByName(t, "sync_state")
 	assert.Contains(t, sync.createSQL("DateTime64(9)"), "updated_at DateTime64(9) DEFAULT now64(9)")
-	assert.Contains(t, sync.createSQL("DateTime64(9)"), "TTL toDateTime(updated_at) + INTERVAL 180 DAY")
 	assert.Contains(t, sync.createSQL("DateTime"), "updated_at DateTime DEFAULT now()")
 	assert.Contains(t, tableByName(t, "phishing_candidates").createSQL("DateTime64(9)"), "synced_at        DateTime64(9) DEFAULT now64(9)")
 	assert.Contains(t, tableByName(t, "beliefs").createSQL("DateTime64(9)"), "created_at        DateTime64(9),")
+
+	versionTTL := 0
 	for _, c := range canonicalTables {
-		assert.NotContains(t, c.createSQL("DateTime64(9)"), "@")
+		old, wide := ttlLine(t, c.createSQL("DateTime")), ttlLine(t, c.createSQL("DateTime64(9)"))
+		if strings.HasPrefix(old, "TTL "+c.column+" + ") {
+			versionTTL++
+			assert.Equal(t, strings.Replace(old, "TTL "+c.column, "TTL toDateTime("+c.column+")", 1), wide, c.name)
+		} else {
+			assert.Equal(t, old, wide, c.name)
+		}
+		assert.NotContains(t, c.createSQL("DateTime64(9)"), "@", c.name)
+	}
+	assert.Equal(t, 3, versionTTL, "graph_edges, sync_state and findings have a TTL on the version column")
+}
+
+func ttlLine(t *testing.T, ddl string) string {
+	t.Helper()
+	for _, line := range strings.Split(ddl, "\n") {
+		if strings.HasPrefix(line, "TTL ") {
+			return line
+		}
+	}
+	require.FailNow(t, "no TTL line in "+ddl)
+	return ""
+}
+
+var paddedColumn = regexp.MustCompile(`^    (\w+) +(\S.*)$`)
+
+// showCreate renders a migration DDL the way SHOW CREATE TABLE prints it:
+// backticked column names, single spaces, "(" on its own line.
+func showCreate(name, ddl string) string {
+	var out []string
+	for _, line := range strings.Split(ddl, "\n") {
+		if m := paddedColumn.FindStringSubmatch(line); m != nil && m[1] != "INDEX" {
+			line = "    " + ident(m[1]) + " " + m[2]
+		}
+		out = append(out, line)
+	}
+	joined := strings.Join(out, "\n")
+	return strings.Replace(joined, "CREATE TABLE "+ident(name)+" (", "CREATE TABLE default."+ident(name)+"\n(", 1)
+}
+
+// The fresh-install DDL and the DDL the Atomic copy builds from SHOW CREATE
+// must create the same table, so both paths end in the same schema.
+func TestFreshDDLEqualsAtomicCopyDDL(t *testing.T) {
+	for _, c := range canonicalTables {
+		t.Run(c.name, func(t *testing.T) {
+			m := copyMarker{Table: c.name, Column: c.column, Target: "DateTime64(9)", CopyUUID: "00000000-0000-4000-8000-000000000000"}
+			atomic, err := copyDDL(showCreate(c.name, c.createSQL("DateTime")), "copy", m)
+			require.NoError(t, err)
+			atomic = atomic[strings.Index(atomic, "\n("):strings.LastIndex(atomic, "\nCOMMENT ")]
+			fresh := c.createSQL("DateTime64(9)")
+			fresh = fresh[strings.Index(fresh, " ("):]
+			assert.Equal(t, squash(atomic), squash(fresh))
+		})
+	}
+}
+
+// The seed's WHERE must select exactly the row the seed inserts.
+func TestSeedPredicateMatchesSeed(t *testing.T) {
+	for _, c := range canonicalTables {
+		if c.seed == "" {
+			assert.Empty(t, c.seedWhere, c.name)
+			continue
+		}
+		m := regexp.MustCompile(`^INSERT INTO ` + c.name + ` \((.*)\) VALUES \((.*)\)$`).FindStringSubmatch(c.seed)
+		require.NotNil(t, m, c.seed)
+		cols, vals := strings.Split(m[1], ", "), strings.Split(m[2], ", ")
+		require.Len(t, vals, len(cols))
+		var preds []string
+		for i := range cols {
+			preds = append(preds, cols[i]+" = "+vals[i])
+		}
+		assert.Equal(t, strings.Join(preds, " AND "), c.seedWhere)
 	}
 }

@@ -65,7 +65,7 @@ func rebuildVersions(ctx context.Context, db *sql.DB, target string) error {
 		return fmt.Errorf("precise versions: database engine: %w", err)
 	}
 	if engine != "Atomic" {
-		return freshInstall(ctx, sqlFreshStore{db}, engine, target)
+		return fmt.Errorf("precise versions requires an Atomic database, got %s", engine)
 	}
 	for _, c := range versionColumns {
 		if err := rebuildVersion(ctx, db, c.table, c.column, target); err != nil {

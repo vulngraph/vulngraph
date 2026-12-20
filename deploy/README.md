@@ -295,7 +295,7 @@ chart), and the bundled ClickHouse loads its users from
 | Postgres | `postgres` (`secret.postgresSuperuserPassword`) | only the Postgres StatefulSet | the image's bootstrap superuser |
 | ClickHouse | `graph` (`secret.clickhousePassword`) | serve, worker | `SELECT` and `INSERT` on `graph.*`, `ALTER DELETE` on `assets`, `graph_edges`, `asset_finding_risk` and `asset_risk_publications` (connector purge), `OPTIMIZE` on five tables and `SELECT` on `system.parts` and `system.projection_parts` (part compaction); no DDL, no `DROP` or `TRUNCATE`, nothing that rewrites `audit_events` |
 | ClickHouse | `graph_scanner` (`secret.clickhouseScannerPassword`) | scanner | `SELECT` on `goose_db_version`; nothing else |
-| ClickHouse | `graph_migrate` (`secret.clickhouseMigratePassword`) | the migrate init container, and the image's bootstrap of the `graph` database | `ALL` on `graph.*`; `SELECT` on `system.detached_tables` and `system.mutations` for resumable migration checks |
+| ClickHouse | `graph_migrate` (`secret.clickhouseMigratePassword`) | the migrate init container, and the image's bootstrap of the `graph` database | `ALL` on `graph.*`; `SELECT` on `system.detached_tables` and `system.mutations` for resumable migration checks (the `Shared`-database path also needs `system.parts`, see the setup SQL) |
 
 The bundled ClickHouse has no other user: the image's passwordless `default`
 admin is removed. `kubectl -n graph exec -it graph-clickhouse-0 --
@@ -406,6 +406,7 @@ CREATE USER graph_migrate IDENTIFIED WITH sha256_password BY '<pw>' DEFAULT DATA
 GRANT ALL ON graph.* TO graph_migrate;
 GRANT SELECT ON system.detached_tables TO graph_migrate;
 GRANT SELECT ON system.mutations TO graph_migrate;
+GRANT SELECT ON system.parts TO graph_migrate;
 CREATE USER graph IDENTIFIED WITH sha256_password BY '<pw>' DEFAULT DATABASE graph;
 GRANT SELECT, INSERT ON graph.* TO graph;
 GRANT ALTER DELETE ON graph.assets TO graph;
@@ -463,20 +464,24 @@ it on your service before relying on it.
   path away.
 - **Grants.** Cloud does not support `GRANT ALL`. Replace `GRANT ALL ON graph.* TO graph_migrate`
   with an explicit list to start from: `GRANT SHOW, SELECT, INSERT, ALTER, CREATE, DROP ON graph.* TO
-  graph_migrate`, plus `GRANT SELECT ON system.parts TO graph_migrate` (the fresh-install path of
-  migration 3 reads it to prove the tables are empty) next to the two `system.*` grants in the block
-  above. Migrations 4 to 11 use `ALTER` (column and TTL changes, `ALTER ... DELETE`), `CREATE TABLE`,
+  graph_migrate`, and keep the three `system.*` grants from the block above (`system.parts` is read by
+  the fresh-install path of migration 3 to prove the tables are empty; the bundled chart does not grant
+  it because its database is always `Atomic`). Migrations 4 to 11 use `ALTER` (column and TTL changes, `ALTER ... DELETE`), `CREATE TABLE`,
   `CREATE VIEW` and `INSERT`; no migration needs `SYSTEM` privileges on Cloud (`SYSTEM MERGES` is used
   only by the copy path for an `Atomic` database). Check: run `SHOW GRANTS FOR graph_migrate` and
   `graph`, then a migrate run, before the first install; Cloud's docs do not mention `ALTER DELETE`,
   `OPTIMIZE` or the `system.*` grants either way.
 - **Migration 3 and the `Shared` database engine.** Cloud creates `CREATE DATABASE graph` with the
   `Shared` engine and refuses `ENGINE = Atomic`. Migration 3 widens the version columns of seven
-  tables by a verified copy, which needs an `Atomic` database. On any other engine it takes a
+  tables by a verified copy, which needs an `Atomic` database. On a `Shared` database it takes a
   fresh-install path instead: it recreates each of the seven tables with the wider column type, but
-  only after proving the table empty (`count()`, active parts and pending mutations, with the one
-  `sync_state` seed row allowed), and it refuses, without dropping anything, if any table holds data
-  or cannot be checked. So a managed ClickHouse (`Shared`) database is supported for **fresh
+  only after proving that table empty immediately before its `DROP`: a replacing engine
+  (`ReplacingMergeTree` or `SharedReplacingMergeTree`), the old version type, exactly the expected
+  columns, no pending mutations, no dependent views, no detached migration tables, and `count()` and
+  the active parts both showing zero rows (`sync_state` may hold only its seed row, which is
+  re-inserted). If a table fails the proof it is not dropped and the migration stops. Tables
+  recreated before that point were proven empty, so nothing is lost. Any other non-Atomic engine
+  keeps the original refusal. So a managed ClickHouse (`Shared`) database is supported for **fresh
   installs only**. Migrating an existing populated database needs an `Atomic` one. If the refusal
   names tables that hold data, do not drop them: restore into an `Atomic` database.
   Verified on a live ClickHouse Cloud service (version 26.6): `CREATE DATABASE` yields engine

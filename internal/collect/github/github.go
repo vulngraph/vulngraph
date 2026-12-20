@@ -253,6 +253,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		}
 	}
 	appInventory := c.collectAppInventory(ctx, baseURL, jwtToken, instToken, installationID, repos, reposPartial, prior[priorIDs[0]])
+	orgs := c.collectOrgPosture(ctx, baseURL, instToken, credential.Permissions, repos, time.Now())
 	cache := derivationCache{store: c.derivations, connectorID: cfg[collect.ConnectorIDConfigKey]}
 	sources := c.collectRepositorySources(ctx, baseURL, instToken, repos, prior, appInventory, cfg["tfstate_aws_account_id"], cache)
 	if sources.Failed {
@@ -339,6 +340,8 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	assets = append(assets, workflows.Assets...)
 	assets = append(assets, appInventory.Assets...)
 	edges = append(edges, appInventory.Edges...)
+	assets = append(assets, orgs.Assets...)
+	edges = append(edges, orgs.Edges...)
 	edges = append(edges, workflows.Edges...)
 	findings := append(ghasFindings, sources.Findings...)
 	findings = append(findings, workflows.Findings...)
@@ -370,6 +373,14 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	}
 	if !reposPartial && appInventory.Snapshot.Coverage == "complete" {
 		result.MarkComplete(installationID+"/github:installations", []string{"github_app_installation", "github_app_grant"}, len(appInventory.Snapshot.Installations)*2)
+	}
+	// Organizations come from the complete repository list; tokens only from a
+	// listing the permission allowed and every page of which was read.
+	if !reposPartial {
+		result.MarkComplete(installationID+"/github:orgs", []string{"github_org"}, orgScopeCount(orgs.Assets, "github_org"))
+		if orgs.PATsComplete {
+			result.MarkComplete(installationID+"/github:pats", []string{"github_pat"}, orgScopeCount(orgs.Assets, "github_pat"))
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return collect.Result{}, fmt.Errorf("Collect: cancelled: %w", err)

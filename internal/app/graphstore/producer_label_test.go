@@ -50,6 +50,7 @@ var producerEdges = []producerEdge{
 	{"github_app_installation", "github_app", "github_app_installation", "collect/github/app_inventory.go or workflow_visibility.go"},
 	{"github_installation_grant", "github_app_installation", "github_app_grant", "collect/github/app_inventory.go or workflow_visibility.go"},
 	{"github_grant_repository", "github_app_grant", "github_repo", "collect/github/app_inventory.go or workflow_visibility.go"},
+	{"github_grant_repository", "github_pat", "github_repo", "collect/github/pat_inventory.go"},
 	{"github_workflow", "github_repo", "github_workflow", "collect/github/app_inventory.go or workflow_visibility.go"},
 	{"github_workflow_token", "github_workflow", "github_app_token_scope", "collect/github/app_inventory.go or workflow_visibility.go"},
 	{"github_token_grant", "github_app_token_scope", "github_app_grant", "collect/github/app_inventory.go or workflow_visibility.go"},

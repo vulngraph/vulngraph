@@ -40,6 +40,14 @@ App and installation assets are available in Inventory and Graph. The Identity
 page's current census excludes `github_app` and `github_app_installation`;
 its totals are not an inventory of every GitHub principal.
 
+Organization and fine-grained token assets (`github_org`, `github_pat`) appear in
+Inventory when the optional organization permissions are approved
+([connector permissions](iam/identity-and-code-connectors.md#optional-organization-permissions-settings-secrets-and-fine-grained-tokens)).
+A `github_pat` limited to chosen repositories has a `GitHubGrantRepository` edge to each
+listed repository, and `repositories_coverage` says whether that list was read in full. A
+setting the token could not read has no key on the `github_org` asset; its
+`missing_permissions` and `unread` say why.
+
 **Whose App, installed where.** The graph carries topology only, so ownership is
 read from inventory metadata, not from Cypher. A `github_app` records `owner`,
 `owner_type` (`user`, `organization`, `enterprise`) and its declared

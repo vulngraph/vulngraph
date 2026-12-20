@@ -39,6 +39,37 @@ not grant access to another App's selected repository list; those memberships ca
 remain unknown even with this permission. The connector never exchanges a token
 for another installation.
 
+### Optional organization permissions: settings, secrets and fine-grained tokens
+
+Three more optional **organization** permissions let the collector judge the
+organization itself. All are read-only, and an organization owner must approve
+each one. The collector reads them only for an organization that owns a listed
+repository, only when the installation token reports the permission at `read` or
+`write` (a token without it is not asked, so there is no failed request), and
+bounds every list.
+
+| Permission (organization) | Calls (`internal/collect/github`) | Backs |
+|---|---|---|
+| Administration: read | `GET /orgs/{org}`, `GET /orgs/{org}/actions/permissions`, `GET /orgs/{org}/actions/permissions/workflow` (`orgposture.go`) | the `github_org` asset's `two_factor_required`, `default_repo_permission`, `members_can_create_public_repos`, `members_can_fork_private_repos`, `actions_enabled_repositories`, `allowed_actions`, `sha_pinning_required`, `default_workflow_permissions` and `can_approve_prs`, and the checks `github-org-2fa-not-required`, `github-org-default-permission-write`, `github-org-actions-allow-all`, `github-org-default-token-write`, `github-org-actions-can-approve-prs`. Also the installation list above |
+| Secrets: read | `GET /orgs/{org}/actions/secrets` (at most 10 pages of 100; names, visibility and timestamps, never values) (`orgposture.go`) | `secrets_count`, `secrets_broad_visibility`, `secrets_stale` and the names behind them, and the checks `github-org-secret-broad-visibility` (visible to all repositories) and `github-org-secret-stale` (not updated in 365 days) |
+| Personal access tokens: read | `GET /orgs/{org}/personal-access-tokens` (at most 10 pages of 100) and, for at most 100 tokens limited to chosen repositories, `GET /orgs/{org}/personal-access-tokens/{pat_id}/repositories` (at most 3 pages of 100, 4 at a time) (`pat_inventory.go`) | one `github_pat` asset per fine-grained token (owner, repository selection, flattened permissions, expiry and last use) with an edge to each listed repository it is limited to, and the checks `github-pat-no-expiry`, `github-pat-all-repos`, `github-pat-admin-scope` and `github-pat-stale` |
+
+Per organization this is 3 requests for the settings read, up to 10 for secrets,
+up to 10 for the token list and up to 300 for token repository scopes (100 tokens,
+3 pages each): 5 when the organization has no secret past the first page and no
+token, 323 at most. It does not grow with the number of repositories.
+
+A key is written only for a value GitHub returned. GitHub reports some of these
+fields to organization owners only (`two_factor_requirement_enabled` is
+`boolean or null`), and whether an installation token receives them, and whether
+it can list the tokens at all, has not been verified against a live installation.
+Whatever the token cannot read is left out: the organization asset says which
+permission is missing (`missing_permissions`) and which read failed (`unread`),
+no check fires on it, and a finding already open on it is not closed as fixed.
+Only fine-grained tokens an owner has approved for the organization are listed;
+classic personal access tokens cannot be listed and are not covered. The listing
+does not say which tokens belong to people who have left the organization.
+
 See [GitHub investigations](../queries.md#github-apps-and-workflows) for App grants,
 workflow token scopes and the conditions required to emit potential-path findings.
 

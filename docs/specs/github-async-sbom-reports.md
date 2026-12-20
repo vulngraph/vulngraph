@@ -67,10 +67,13 @@ GitHub posture stage 3 adds one `GET /repos/{owner}/{repo}` per non-archived
 repository when the token has Administration: read (off with the connector
 configuration `repo_security_settings: off`), so the fixture ceilings are now `7N+200`
 and `8N+200` with that read, and `6N+200` and `7N+200` with it off.
+The organization settings, secrets and token reads add a per-organization constant (5 in the fixture,
+323 at most; see `github-org-posture.md`) that does not depend on `N`, on top of the stage 3 request per repository. The fixture stays inside
+the `+200` (with 6N+6 assets: the organization is one more); a real organization with many tokens limited to chosen repositories can exceed it.
 The former `4N+200` ceiling applied to the retired single-request protocol;
 the increase is the explicit two-request per-repository protocol cost. Pending
 fixture waits use a virtual clock and are counted separately. Exact output
-bounds stay `6N+5` assets and `7N+2` relationships; allocation remains below
+bounds stay `6N+6` assets and `7N+2` relationships; allocation remains below
 `384 KiB*N + 16 MiB` per collection.
 
 ## Measured local evidence

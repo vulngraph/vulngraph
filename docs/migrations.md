@@ -85,12 +85,24 @@ from collapsing to the same second; it does not impose ordering across machines
 with skewed clocks or repair older writes whose precision was already lost.
 
 Schedule a maintenance window, stop writers, back up the database and allow
-temporary space for a second copy of the largest affected table. The migration
+temporary space for a second copy of the largest affected table. The copy
 requires an Atomic database and the migration role's database-wide grants, plus
 `SELECT` on `system.detached_tables` and `system.mutations`. Bundled deployments
 include these grants. Before upgrading an external ClickHouse database, have its
 administrator apply the two additional grants in [the setup SQL](../deploy/README.md#external-datastores). Custom dependent views must be removed and recreated around the upgrade.
 Migration time depends on the table sizes and storage throughput.
+
+On a database that is not Atomic (ClickHouse Cloud creates `Shared` ones) the
+migration cannot copy. It instead recreates each of the seven tables with the
+new type, in either direction, but only when the table is empty: `count()`, its
+active parts and pending mutations are checked immediately before each `DROP`,
+and `sync_state` may hold only its migration-1 seed row, which is inserted again.
+If any table holds data or cannot be checked, the migration stops before
+changing anything and asks for an Atomic database. It also stops if `_vg_m3_`
+tables from an interrupted copy exist. A rerun after a crash between `DROP` and
+`CREATE` creates the missing table. The definitions it recreates are kept in
+`migrations/clickhouse/precise_versions_canonical.go`;
+`TestCanonicalTablesMatchMigrations` fails if migrations 1 or 2 change them.
 
 During each table copy the public name is unavailable. A synchronous detach/attach
 drains existing users after the rename. The migration compares canonical row

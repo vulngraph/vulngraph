@@ -171,7 +171,7 @@ The supported async SBOM protocol has separate request costs: at 10k repositorie
 ready reports require 40,409 API requests plus 10,000 downloads; one pending poll
 per report raises the total from 50,409 to 60,409. Native graph replay and integration
 checks passed for these changes. These are synthetic results, not live-provider
-throughput, quota or full-profile acceptance. See the measured records in
+throughput, quota or full-profile acceptance. GitHub posture stage 3 adds one request per repository for secret scanning settings (off with `repo_security_settings: off`) and a GraphQL query of up to 1,100 nodes per 100 repositories; the fixture ceilings become 7N+200 and 8N+200. See the measured records in
 [App/workflow visibility](../specs/github-app-workflow-visibility.md) and
 [async SBOM reports](../specs/github-async-sbom-reports.md).
 

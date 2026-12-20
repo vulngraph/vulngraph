@@ -17,7 +17,7 @@ var FS embed.FS
 // have independent version sequences inside the same process.
 func ProviderOptions(dialect goose.Dialect) goose.ProviderOption {
 	if dialect == goose.DialectClickHouse {
-		return goose.WithGoMigrations(clickhouse.PreciseVersions())
+		return goose.WithGoMigrations(clickhouse.PreciseVersionsWithFreshInstall())
 	}
 	return goose.WithGoMigrations()
 }

@@ -295,7 +295,7 @@ chart), and the bundled ClickHouse loads its users from
 | Postgres | `postgres` (`secret.postgresSuperuserPassword`) | only the Postgres StatefulSet | the image's bootstrap superuser |
 | ClickHouse | `graph` (`secret.clickhousePassword`) | serve, worker | `SELECT` and `INSERT` on `graph.*`, `ALTER DELETE` on `assets`, `graph_edges`, `asset_finding_risk` and `asset_risk_publications` (connector purge), `OPTIMIZE` on five tables and `SELECT` on `system.parts` and `system.projection_parts` (part compaction); no DDL, no `DROP` or `TRUNCATE`, nothing that rewrites `audit_events` |
 | ClickHouse | `graph_scanner` (`secret.clickhouseScannerPassword`) | scanner | `SELECT` on `goose_db_version`; nothing else |
-| ClickHouse | `graph_migrate` (`secret.clickhouseMigratePassword`) | the migrate init container, and the image's bootstrap of the `graph` database | `ALL` on `graph.*`; `SELECT` on `system.detached_tables` and `system.mutations` for resumable migration checks |
+| ClickHouse | `graph_migrate` (`secret.clickhouseMigratePassword`) | the migrate init container, and the image's bootstrap of the `graph` database | `ALL` on `graph.*`; `SELECT` on `system.detached_tables` and `system.mutations` for resumable migration checks (the `Shared`-database path also needs `system.parts`, see the setup SQL) |
 
 The bundled ClickHouse has no other user: the image's passwordless `default`
 admin is removed. `kubectl -n graph exec -it graph-clickhouse-0 --
@@ -398,7 +398,8 @@ take away:
   no Vulngraph data, and when migrate runs as the server's bootstrap superuser
   it owns all of them.
 
-On ClickHouse, as a user with access management:
+On ClickHouse, as a user with access management (on ClickHouse Cloud use
+[`clickhouse-cloud/grants.sql`](clickhouse-cloud/grants.sql) instead of `GRANT ALL`):
 
 ```sql
 CREATE DATABASE graph;
@@ -406,6 +407,7 @@ CREATE USER graph_migrate IDENTIFIED WITH sha256_password BY '<pw>' DEFAULT DATA
 GRANT ALL ON graph.* TO graph_migrate;
 GRANT SELECT ON system.detached_tables TO graph_migrate;
 GRANT SELECT ON system.mutations TO graph_migrate;
+GRANT SELECT ON system.parts TO graph_migrate;
 CREATE USER graph IDENTIFIED WITH sha256_password BY '<pw>' DEFAULT DATABASE graph;
 GRANT SELECT, INSERT ON graph.* TO graph;
 GRANT ALTER DELETE ON graph.assets TO graph;
@@ -447,10 +449,11 @@ real bound; a lower server default kills the long bulk reads).
 
 ### ClickHouse Cloud and ClickHouse Managed Postgres
 
-These are the datastores to point the external-datastore settings above at. Written from
-ClickHouse's documentation (read 2026-12-19) and checked against this repository's migrations, not yet
-run end to end on a Cloud service. Each item marked "check" is one the docs do not settle, so confirm
-it on your service before relying on it.
+These are the datastores to point the external-datastore settings above at. The step-by-step runbook,
+with the CLI commands, a user and grants script and its test, is in
+[`deploy/clickhouse-cloud/`](clickhouse-cloud/README.md); it also lists what was verified live on a
+ClickHouse Cloud service (version 26.6) and what was not. Items below marked "check" are ones the
+docs and that run do not settle, so confirm them on your service before relying on them.
 
 **ClickHouse Cloud service**
 
@@ -461,16 +464,37 @@ it on your service before relying on it.
   the egress address of the app (the NAT gateway's Elastic IP on ECS or EKS). PrivateLink is AWS-only
   and needs the Scale or Enterprise plan; with it, set `DenyAll` in the IP list to take the public
   path away.
-- **Grants.** Cloud does not support `GRANT ALL`. Replace `GRANT ALL ON graph.* TO graph_migrate`
-  with an explicit list to start from: `GRANT SHOW, SELECT, INSERT, ALTER, CREATE, DROP, SYSTEM MERGES ON
-  graph.* TO graph_migrate` (checked against `migrations/clickhouse`: `SYSTEM MERGES` is for migration
-  3's `SYSTEM STOP/START MERGES`). Everything else in the block above is plain privilege grants.
-  Check: run `SHOW GRANTS FOR graph_migrate` and `graph`, then a migrate run, before the first
-  install; Cloud's docs do not mention `ALTER DELETE`, `OPTIMIZE` or the `system.*` grants either way.
-- **Migration 3 needs an `Atomic` database.** It stops with `precise versions requires an Atomic
-  database` otherwise, and it uses `CREATE TABLE ... UUID`, `DETACH ... PERMANENTLY` and `ATTACH`.
-  Cloud assigns the `Shared` database engine. Check: `SELECT engine FROM system.databases WHERE
-  name = 'graph'`. If it is not `Atomic`, a fresh install will not migrate until that is resolved.
+- **Grants.** Cloud does not support `GRANT ALL`, and the admin identity cannot grant `SYSTEM MERGES`.
+  The grants that were applied are in [`clickhouse-cloud/grants.sql`](clickhouse-cloud/grants.sql):
+  `SHOW, SELECT, INSERT, ALTER, CREATE, DROP, TRUNCATE, OPTIMIZE ON graph.*` for `graph_migrate`
+  instead of `GRANT ALL`, plus `SELECT` on `system.detached_tables`, `system.mutations` and
+  `system.parts` (the fresh-install path of migration 3 reads all three). Migrations 4 to 11 use
+  `ALTER` (column and TTL changes, `ALTER ... DELETE`), `CREATE TABLE`, `CREATE VIEW` and `INSERT`; no
+  migration needs `SYSTEM` privileges on Cloud. They were listed with `SHOW GRANTS` but no one has
+  logged in as `graph_migrate` and migrated with them. Check that first, and that `ALTER DELETE` and
+  `OPTIMIZE` work as `graph` at runtime.
+- **Migration 3 and the `Shared` database engine.** Cloud creates `CREATE DATABASE graph` with the
+  `Shared` engine and refuses `ENGINE = Atomic`. Migration 3 widens the version columns of seven
+  tables by a verified copy, which needs an `Atomic` database. On a `Shared` database it takes a
+  fresh-install path instead: it recreates each of the seven tables with the wider column type, but
+  only after proving that table empty immediately before its `DROP`: a replacing engine
+  (`ReplacingMergeTree` or `SharedReplacingMergeTree`), the old version type, exactly the expected
+  columns, no pending mutations, no dependent views, and `count()` and the active parts both showing
+  zero rows (`sync_state` may hold only its seed row, which is re-inserted). Once, before the first
+  change, it also refuses if a migration table or a `_vg_m3_` table is detached or a `_vg_m3_` table
+  exists. If a table fails the proof it is not dropped and the migration stops; tables recreated
+  before that point were proven empty, so nothing is lost. Any other non-Atomic engine keeps the
+  original refusal. So a managed ClickHouse (`Shared`) database is supported for **fresh installs
+  only**, with writers stopped. Migrating an existing populated database needs an `Atomic` one. If
+  the refusal names tables that hold data, do not drop them: restore into an `Atomic` database.
+  Verified on a live Cloud service (26.6): `CREATE DATABASE` yields `Shared`; `ENGINE = Atomic` is
+  refused; tables report `SharedReplacingMergeTree`; the fresh-install SQL sequence of migration 3
+  and migrations 1, 2 and 4 to 11 ran without failure on a `Shared` database, replayed statement by
+  statement through the Query API as `sql_console_admin`; `clickhouse-cloud/bootstrap-users.sh` ran
+  against the real `clickhousectl` and the service (a re-run over existing users). Not verified: the
+  `graph migrate` binary itself against Cloud, running as `graph_migrate` over the native protocol, and
+  the `Atomic`-only statements of the copy path (assumed not to work).
+  Check: `SELECT engine FROM system.databases WHERE name = 'graph'`.
 - **Settings.** You cannot edit server configuration files on Cloud, so use SQL profiles (`CREATE
   SETTINGS PROFILE`, then `ALTER USER graph SETTINGS PROFILE ...`; expected to work, not confirmed) and
   keep `readonly=0`. Check: whether `max_execution_time`

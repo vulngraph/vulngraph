@@ -223,7 +223,7 @@ Permissions: Administration: read, already requested.
 Already optional and documented: org Administration: read (`installations`, and the org Actions
 permission endpoints). Genuinely new: org Secrets: read and org Personal access tokens: read.
 
-New `github_org` asset (ID `github:org:<login>`), one per org the installation covers, with the
+New `github_org` asset (ID `github:<base_url>:org:<login>`, built with `visibilityID` like the other visibility assets so a GHES connector and github.com never share a row), one per org the installation covers, with the
 observed-only keys: `two_factor_required`, `default_repo_permission`,
 `members_can_create_public_repos`, Actions `allowed_actions`, `sha_pinning_required`,
 `default_workflow_permissions`, `can_approve_prs`, org-secret `visibility` and `updated_at` ages
@@ -251,7 +251,7 @@ cannot read is left out, so a check neither fires nor closes a finding on it.
   A read is made only when its permission is reported; otherwise nothing is requested and the `github_org`
   asset lists it in `missing_permissions`. A read that was requested and failed, was forbidden, returned
   another organization's login or was cut short is named in `unread`.
-- `github_org` (`github:org:<login>`, one per organization owning a listed repository) carries
+- `github_org` (`github:<base_url>:org:<login>`, one per organization owning a listed repository) carries
   `two_factor_required`, `default_repo_permission`, `members_can_create_public_repos`,
   `members_can_fork_private_repos`, `actions_enabled_repositories`, `allowed_actions` (left out when Actions
   is disabled for every repository, because no policy then applies), `sha_pinning_required`,
@@ -261,7 +261,7 @@ cannot read is left out, so a check neither fires nor closes a finding on it.
   `oldest_secret_updated_at`. A secret with a visibility or timestamp the collector does not understand
   leaves the matching verdict out unless a proven gap already decides it. Only Actions secrets are read;
   Dependabot and Codespaces org secrets are not.
-- `github_pat` (`github:pat:<org>:<pat_id>`) carries owner, `repository_selection`, flattened
+- `github_pat` (`github:<base_url>:pat:<org>:<pat_id>`) carries owner, `repository_selection`, flattened
   `scope:name` permissions, `token_expires_at` and `token_last_used_at` (omitted when null), and the derived
   `no_expiry`, `all_repos`, `admin_scope` and `stale` (90 days; a never-used token counts from
   `access_granted_at`). An expired token has no gap, and a token whose `token_expired` was not returned has
@@ -279,8 +279,17 @@ cannot read is left out, so a check neither fires nor closes a finding on it.
   `<installation>/github:pats` only when, in addition, the token permission was reported and every
   organization's token list was read to its end. Both families are allow-listed in `internal/app/forget`.
 - Request budget, per organization and independent of the repository count: 3 for settings, at most 10 for
-  secrets, at most 10 for the token list and at most 100 for token repository scopes (3 pages each, 4 at a
-  time), so 5 in the scale fixture and 123 at most. The `6N+200` and `7N+200` fixture ceilings hold.
+  secrets, at most 10 for the token list and at most 300 for token repository scopes (100 tokens, 3 pages
+  each, 4 at a time), so 5 in the scale fixture and 323 at most. The `6N+200` and `7N+200` fixture
+  ceilings hold for the fixture; a real organization with many scoped tokens can exceed the `+200`
+  slack by up to 123.
+- Organizations are discovered from the listed repositories, so an installation with no selected
+  repositories yields no `github_org`, and a complete listing then retires the existing org and token
+  rows. That is the safe direction: nothing stale keeps a finding open.
+- `allowed_actions` is written only when `enabled_repositories` was returned and is not `none`.
+- `admin_scope` is written only when the token's permission object carried both the organization and
+  repository scopes; the high-risk names include organization Dependabot secrets and organization
+  Personal access tokens.
 - Not built: mapping a token owner who has left the organization (open question 4), org Dependabot
   secrets, pending token requests and SSO-authorised credentials.
 

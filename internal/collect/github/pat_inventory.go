@@ -120,7 +120,8 @@ func patPosture(g patGrant, now time.Time) map[string]string {
 	case "subset", "none":
 		m["all_repos"] = "false"
 	}
-	if g.Permissions != nil {
+	// A permission object missing either scope is not a listing of what the token holds.
+	if g.Permissions != nil && g.Permissions.Repository != nil && g.Permissions.Organization != nil {
 		m["admin_scope"] = boolString(active && patHighRiskWrite(*g.Permissions))
 	}
 	if stale, ok := patStale(g, now); ok {
@@ -147,8 +148,8 @@ func patStale(g patGrant, now time.Time) (stale, ok bool) {
 	return now.Sub(since) > patStaleAfter, true
 }
 
-func patAssetID(org string, id int64) string {
-	return "github:pat:" + org + ":" + strconv.FormatInt(id, 10)
+func patAssetID(baseURL, org string, id int64) string {
+	return visibilityID(baseURL, "pat", org+":"+strconv.FormatInt(id, 10))
 }
 
 // listPATs pages an organization's fine-grained tokens. It reports complete
@@ -248,11 +249,11 @@ func (c *Collector) readPATScope(ctx context.Context, baseURL, token, org string
 
 // patAssets projects one organization's tokens into assets and their edges to
 // the repositories they reach.
-func patAssets(org string, grants []patGrant, scopes map[int64]patScope, now time.Time) ([]asset.Asset, []asset.Edge) {
+func patAssets(baseURL, org string, grants []patGrant, scopes map[int64]patScope, now time.Time) ([]asset.Asset, []asset.Edge) {
 	var assets []asset.Asset
 	var edges []asset.Edge
 	for _, g := range grants {
-		id := patAssetID(org, g.ID)
+		id := patAssetID(baseURL, org, g.ID)
 		meta := map[string]string{
 			"organization":         org,
 			"pat_id":               strconv.FormatInt(g.ID, 10),
@@ -328,14 +329,14 @@ func (c *Collector) collectOrgPosture(ctx context.Context, baseURL, token string
 				reads.Unread = append(reads.Unread, "personal_access_tokens")
 				out.PATsComplete = false
 			}
-			assets, edges := patAssets(org, grants, c.readPATScopes(ctx, baseURL, token, org, grants, known), now)
+			assets, edges := patAssets(baseURL, org, grants, c.readPATScopes(ctx, baseURL, token, org, grants, known), now)
 			out.Assets = append(out.Assets, assets...)
 			out.Edges = append(out.Edges, edges...)
 		} else {
 			reads.Missing = append(reads.Missing, permOrgPATs)
 		}
 		sort.Strings(reads.Missing)
-		out.Assets = append(out.Assets, orgAsset(org, orgMetadata(reads, now), now))
+		out.Assets = append(out.Assets, orgAsset(baseURL, org, orgMetadata(reads, now), now))
 	}
 	return out
 }

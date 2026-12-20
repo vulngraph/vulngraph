@@ -53,9 +53,9 @@ bounds every list.
 | Personal access tokens: read | `GET /orgs/{org}/personal-access-tokens` (at most 10 pages of 100) and, for at most 100 tokens limited to chosen repositories, `GET /orgs/{org}/personal-access-tokens/{pat_id}/repositories` (at most 3 pages of 100, 4 at a time) (`pat_inventory.go`) | one `github_pat` asset per fine-grained token (owner, repository selection, flattened permissions, expiry and last use) with an edge to each listed repository it is limited to, and the checks `github-pat-no-expiry`, `github-pat-all-repos`, `github-pat-admin-scope` and `github-pat-stale` |
 
 Per organization this is 3 requests for the settings read, up to 10 for secrets,
-up to 10 for the token list and up to 100 for token repository scopes: 5 when the
-organization has no secret past the first page and no token, 123 at most. It does
-not grow with the number of repositories.
+up to 10 for the token list and up to 300 for token repository scopes (100 tokens,
+3 pages each): 5 when the organization has no secret past the first page and no
+token, 323 at most. It does not grow with the number of repositories.
 
 A key is written only for a value GitHub returned. GitHub reports some of these
 fields to organization owners only (`two_factor_requirement_enabled` is

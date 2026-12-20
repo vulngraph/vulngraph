@@ -172,7 +172,7 @@ ready reports require 40,409 API requests plus 10,000 downloads; one pending pol
 per report raises the total from 50,409 to 60,409. Native graph replay and integration
 checks passed for these changes. These are synthetic results, not live-provider
 throughput, quota or full-profile acceptance. The optional organization reads (settings, Actions
-secrets, fine-grained tokens) add a per-organization constant, 5 requests in the fixture and 123 at
+secrets, fine-grained tokens) add a per-organization constant, 5 requests in the fixture and 323 at
 most, not a per-repository cost. See the measured records in
 [App/workflow visibility](../specs/github-app-workflow-visibility.md) and
 [async SBOM reports](../specs/github-async-sbom-reports.md).

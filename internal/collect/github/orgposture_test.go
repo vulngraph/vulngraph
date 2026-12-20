@@ -34,6 +34,7 @@ type orgFake struct {
 	responses map[string]orgResponse
 	// partialRepos makes the repository list a full first page and a failing second.
 	partialRepos bool
+	base         string
 }
 
 // vulnerableOrg answers every org read with the setting a check flags.
@@ -91,6 +92,7 @@ func (f *orgFake) serve(t *testing.T, permissions string, repos int) *httptest.S
 	})
 	srv := httptest.NewTLSServer(mux)
 	t.Cleanup(srv.Close)
+	f.base = srv.URL
 	return srv
 }
 
@@ -127,7 +129,7 @@ func orgOf(t *testing.T, res collect.Result) asset.Asset {
 	t.Helper()
 	orgs := assetsOfType(res, "github_org")
 	require.Len(t, orgs, 1)
-	require.Equal(t, "github:org:org", orgs[0].ID)
+	require.True(t, strings.HasPrefix(orgs[0].ID, "github:https://") && strings.HasSuffix(orgs[0].ID, ":org:org"), orgs[0].ID)
 	require.Equal(t, asset.ProviderGitHub, orgs[0].Provider)
 	return orgs[0]
 }
@@ -453,4 +455,18 @@ func TestCollectOrg_PartialRepositoryListClaimsNoCompleteness(t *testing.T) {
 	completed := completedTypes(res)
 	require.False(t, completed["github_org"], "an org missing from a partial repository list is not gone")
 	require.False(t, completed["github_pat"])
+}
+
+func TestAssetIDsCarryTheBaseURL(t *testing.T) {
+	require.NotEqual(t, orgAssetID("https://api.github.com", "acme"), orgAssetID("https://ghes.example/api/v3", "acme"))
+	require.NotEqual(t, patAssetID("https://api.github.com", "acme", 1), patAssetID("https://ghes.example/api/v3", "acme", 1))
+	require.Equal(t, "github:https://api.github.com:org:acme", orgAssetID("https://api.github.com/", "acme"))
+	require.Equal(t, "github:https://api.github.com:pat:acme:1", patAssetID("https://api.github.com", "acme", 1))
+}
+
+func TestCollectOrg_AllowedActionsNeedsKnownEnabledRepositories(t *testing.T) {
+	responses := vulnerableOrg()
+	responses["/orgs/org/actions/permissions"] = fixed(200, `{"allowed_actions":"all"}`)
+	res, _ := collectOrg(t, allOrgPermissions, responses)
+	require.NotContains(t, orgOf(t, res).Metadata, "allowed_actions")
 }

@@ -20,6 +20,7 @@ var highRiskPermissions = []string{
 	"administration", "workflows", "secrets", "contents", "environments", "repository_hooks",
 	"organization_administration", "organization_secrets", "organization_self_hosted_runners",
 	"members", "organization_hooks", "dependabot_secrets", "codespaces_secrets", "organization_codespaces_secrets",
+	"organization_dependabot_secrets", "organization_personal_access_tokens",
 }
 
 // thirdPartyPosture judges an installation of another account's App. Own,

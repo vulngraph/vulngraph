@@ -55,7 +55,7 @@ func organizations(repos []repo) []string {
 	return out
 }
 
-func orgAssetID(login string) string { return "github:org:" + login }
+func orgAssetID(baseURL, login string) string { return visibilityID(baseURL, "org", login) }
 
 // The org read bodies. A pointer is nil when the field was absent or null, which
 // is how GitHub reports a field the caller may not see (for example
@@ -139,9 +139,9 @@ func orgMetadata(r orgReads, now time.Time) map[string]string {
 		if enabledKnown {
 			m["actions_enabled_repositories"] = enabled
 		}
-		// With Actions disabled for every repository no policy applies, so the
-		// allowed-actions policy is not a setting that decides anything.
-		if v, ok := enumValue(a.AllowedActions, "all", "local_only", "selected"); ok && enabled != "none" {
+		// With Actions disabled for every repository no policy applies, and
+		// without knowing whether it is, the policy is not judged.
+		if v, ok := enumValue(a.AllowedActions, "all", "local_only", "selected"); ok && enabledKnown && enabled != "none" {
 			m["allowed_actions"] = v
 		}
 		putBool(m, "sha_pinning_required", a.ShaPinningRequired)
@@ -279,6 +279,6 @@ func (c *Collector) listOrgSecrets(ctx context.Context, baseURL, token, base str
 	return nil, false
 }
 
-func orgAsset(org string, meta map[string]string, now time.Time) asset.Asset {
-	return visibilityAsset(orgAssetID(org), "github_org", org, meta, now)
+func orgAsset(baseURL, org string, meta map[string]string, now time.Time) asset.Asset {
+	return visibilityAsset(orgAssetID(baseURL, org), "github_org", org, meta, now)
 }

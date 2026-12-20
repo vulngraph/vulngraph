@@ -63,15 +63,22 @@ func TestPATPosture(t *testing.T) {
 		{"all repositories", map[string]string{"repository_selection": `"all"`}, map[string]string{"all_repos": "true"}, ""},
 		{"no repositories", map[string]string{"repository_selection": `"none"`}, map[string]string{"all_repos": "false"}, ""},
 		{"selection not returned is unknown", map[string]string{"repository_selection": "-"}, nil, "all_repos"},
-		{"repository contents write", map[string]string{"permissions": `{"repository":{"contents":"write"}}`}, map[string]string{"admin_scope": "true"}, ""},
-		{"repository administration admin", map[string]string{"permissions": `{"repository":{"administration":"admin"}}`}, map[string]string{"admin_scope": "true"}, ""},
-		{"organization administration written without the prefix", map[string]string{"permissions": `{"organization":{"administration":"write"}}`}, map[string]string{"admin_scope": "true"}, ""},
-		{"organization members write", map[string]string{"permissions": `{"organization":{"members":"write"}}`}, map[string]string{"admin_scope": "true"}, ""},
-		{"organization secrets written with the prefix", map[string]string{"permissions": `{"organization":{"organization_secrets":"write"}}`}, map[string]string{"admin_scope": "true"}, ""},
+		{"repository contents write", map[string]string{"permissions": `{"organization":{},"repository":{"contents":"write"}}`}, map[string]string{"admin_scope": "true"}, ""},
+		{"repository administration admin", map[string]string{"permissions": `{"organization":{},"repository":{"administration":"admin"}}`}, map[string]string{"admin_scope": "true"}, ""},
+		{"organization administration written without the prefix", map[string]string{"permissions": `{"organization":{"administration":"write"},"repository":{}}`}, map[string]string{"admin_scope": "true"}, ""},
+		{"organization members write", map[string]string{"permissions": `{"organization":{"members":"write"},"repository":{}}`}, map[string]string{"admin_scope": "true"}, ""},
+		{"organization secrets written with the prefix", map[string]string{"permissions": `{"organization":{"organization_secrets":"write"},"repository":{}}`}, map[string]string{"admin_scope": "true"}, ""},
 		{"read access to the same permissions", map[string]string{"permissions": `{"organization":{"administration":"read","members":"read"},"repository":{"contents":"read","workflows":"read"}}`}, map[string]string{"admin_scope": "false"}, ""},
-		{"low-risk write", map[string]string{"permissions": `{"repository":{"issues":"write","pull_requests":"write"}}`}, map[string]string{"admin_scope": "false"}, ""},
-		{"a repository name is not an organization name", map[string]string{"permissions": `{"organization":{"contents":"write"}}`}, map[string]string{"admin_scope": "false"}, ""},
+		{"low-risk write", map[string]string{"permissions": `{"organization":{},"repository":{"issues":"write","pull_requests":"write"}}`}, map[string]string{"admin_scope": "false"}, ""},
+		{"a repository name is not an organization name", map[string]string{"permissions": `{"organization":{"contents":"write"},"repository":{}}`}, map[string]string{"admin_scope": "false"}, ""},
 		{"permissions not returned is unknown", map[string]string{"permissions": "-"}, nil, "admin_scope"},
+		{"permissions null is unknown", map[string]string{"permissions": `null`}, nil, "admin_scope"},
+		{"empty permissions object is unknown", map[string]string{"permissions": `{}`}, nil, "admin_scope"},
+		{"null repository scope is unknown", map[string]string{"permissions": `{"organization":{},"repository":null}`}, nil, "admin_scope"},
+		{"null organization scope is unknown", map[string]string{"permissions": `{"organization":null,"repository":{"contents":"write"}}`}, nil, "admin_scope"},
+		{"empty scopes are a real empty grant", map[string]string{"permissions": `{"organization":{},"repository":{}}`}, map[string]string{"admin_scope": "false"}, ""},
+		{"organization token write", map[string]string{"permissions": `{"organization":{"personal_access_tokens":"write"},"repository":{}}`}, map[string]string{"admin_scope": "true"}, ""},
+		{"organization dependabot secrets write", map[string]string{"permissions": `{"organization":{"dependabot_secrets":"write"},"repository":{}}`}, map[string]string{"admin_scope": "true"}, ""},
 		{"unused for 91 days", map[string]string{"token_last_used_at": `"2026-09-19T00:00:00Z"`}, map[string]string{"stale": "true"}, ""},
 		{"used 89 days ago", map[string]string{"token_last_used_at": `"2026-09-22T00:00:00Z"`}, map[string]string{"stale": "false"}, ""},
 		{"never used and approved long ago", map[string]string{"token_last_used_at": `null`, "access_granted_at": `"2026-01-01T00:00:00Z"`}, map[string]string{"stale": "true"}, ""},
@@ -100,7 +107,7 @@ func TestPATPosture(t *testing.T) {
 func TestPATPosture_ExpiredTokenHasNoGap(t *testing.T) {
 	got := patPosture(parsePAT(t, map[string]string{
 		"token_expired": `true`, "token_expires_at": `"2026-01-01T00:00:00Z"`, "repository_selection": `"all"`,
-		"permissions": `{"repository":{"administration":"write"}}`, "token_last_used_at": `null`, "access_granted_at": `"2025-01-01T00:00:00Z"`,
+		"permissions": `{"organization":{},"repository":{"administration":"write"}}`, "token_last_used_at": `null`, "access_granted_at": `"2025-01-01T00:00:00Z"`,
 	}), patNow)
 	require.Equal(t, map[string]string{"no_expiry": "false", "all_repos": "false", "admin_scope": "false", "stale": "false"}, got)
 }
@@ -112,10 +119,10 @@ func TestPATPosture_UnknownStandingWritesNothing(t *testing.T) {
 
 func TestPATChecks(t *testing.T) {
 	g := parsePAT(t, map[string]string{
-		"token_expires_at": `null`, "repository_selection": `"all"`, "permissions": `{"repository":{"administration":"write"}}`,
+		"token_expires_at": `null`, "repository_selection": `"all"`, "permissions": `{"organization":{},"repository":{"administration":"write"}}`,
 		"token_last_used_at": `null`, "access_granted_at": `"2025-01-01T00:00:00Z"`,
 	})
-	assets, _ := patAssets("org", []patGrant{g}, nil, patNow)
+	assets, _ := patAssets("https://api.github.com", "org", []patGrant{g}, nil, patNow)
 	require.Len(t, assets, 1)
 	for _, id := range []string{"github-pat-no-expiry", "github-pat-all-repos", "github-pat-admin-scope", "github-pat-stale"} {
 		c, ok := checks.Default().ByID(id)
@@ -123,13 +130,13 @@ func TestPATChecks(t *testing.T) {
 		require.True(t, c.Violates(assets[0]), id)
 		require.True(t, c.Evaluable(assets[0]), id)
 	}
-	healthy, _ := patAssets("org", []patGrant{parsePAT(t, nil)}, nil, patNow)
+	healthy, _ := patAssets("https://api.github.com", "org", []patGrant{parsePAT(t, nil)}, nil, patNow)
 	for _, id := range []string{"github-pat-no-expiry", "github-pat-all-repos", "github-pat-admin-scope", "github-pat-stale"} {
 		c, _ := checks.Default().ByID(id)
 		require.False(t, c.Violates(healthy[0]), id)
 		require.True(t, c.Evaluable(healthy[0]), id)
 	}
-	unknown, _ := patAssets("org", []patGrant{parsePAT(t, map[string]string{"token_expired": "-"})}, nil, patNow)
+	unknown, _ := patAssets("https://api.github.com", "org", []patGrant{parsePAT(t, map[string]string{"token_expired": "-"})}, nil, patNow)
 	for _, id := range []string{"github-pat-no-expiry", "github-pat-all-repos", "github-pat-admin-scope", "github-pat-stale"} {
 		c, _ := checks.Default().ByID(id)
 		require.False(t, c.Violates(unknown[0]), id)
@@ -162,18 +169,18 @@ func TestCollectPATs_AssetsMetadataAndEdges(t *testing.T) {
 	for _, a := range pats {
 		byID[a.ID] = a.Metadata
 	}
-	m := byID["github:pat:org:7"]
+	m := byID[pid(f, 7)]
 	require.Equal(t, "org", m["organization"])
 	require.Equal(t, "7", m["pat_id"])
 	require.Equal(t, "alice", m["owner"])
 	require.Equal(t, "subset", m["repository_selection"])
 	require.Equal(t, "true", m["no_expiry"])
-	require.Equal(t, "2027-06-01T00:00:00Z", byID["github:pat:org:8"]["token_expires_at"])
+	require.Equal(t, "2027-06-01T00:00:00Z", byID[pid(f, 8)]["token_expires_at"])
 	require.NotContains(t, m, "token_expires_at", "a token that never expires has no expiry time")
 	require.JSONEq(t, `{"repository:metadata":"read"}`, m["permissions"])
 	require.Equal(t, "complete", m["repositories_coverage"])
-	require.Equal(t, "true", byID["github:pat:org:8"]["all_repos"])
-	require.NotContains(t, byID["github:pat:org:8"], "repositories_coverage", "an all-repositories token is not enumerated")
+	require.Equal(t, "true", byID[pid(f, 8)]["all_repos"])
+	require.NotContains(t, byID[pid(f, 8)], "repositories_coverage", "an all-repositories token is not enumerated")
 
 	var edges []string
 	for _, e := range res.Edges {
@@ -181,7 +188,7 @@ func TestCollectPATs_AssetsMetadataAndEdges(t *testing.T) {
 			edges = append(edges, e.SrcID+">"+e.DstID+" "+e.EdgeType+" "+e.Properties["coverage"])
 		}
 	}
-	require.Equal(t, []string{"github:pat:org:7>org/repo0 github_grant_repository complete"}, edges, "only repositories the installation lists get an edge")
+	require.Equal(t, []string{pid(f, 7) + ">org/repo0 github_grant_repository complete"}, edges, "only repositories the installation lists get an edge")
 	require.Equal(t, 1, f.hits["/orgs/org/personal-access-tokens/7/repositories"])
 	require.Zero(t, f.hits["/orgs/org/personal-access-tokens/8/repositories"])
 	require.True(t, completedTypes(res)["github_pat"])
@@ -318,3 +325,5 @@ func TestCollectPATs_RepositoryReadsAreBounded(t *testing.T) {
 	}
 	require.Equal(t, patRepoReads, covered, "a token past the budget has an unknown scope, not an empty one")
 }
+
+func pid(f *orgFake, id int64) string { return patAssetID(f.base, "org", id) }

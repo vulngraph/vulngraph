@@ -88,7 +88,7 @@ var githubOrgSecretBroadVisibility = Check{
 var githubOrgSecretStale = Check{
 	ID:          "github-org-secret-stale",
 	Title:       "GitHub organization Actions secret has not been updated in a year",
-	Description: "An organization Actions secret was last updated more than 365 days ago. A credential that is never rotated keeps working for whoever copied it once. Only secret names and timestamps are read, never values. Evaluated only when the secret list was read to its end and every timestamp was understood. Needs the optional organization Secrets: read permission. Severity is low.",
+	Description: "An organization Actions secret was last updated more than 365 days ago. A credential that is never rotated keeps working for whoever copied it once. Only secret names and timestamps are read, never values. The secret list must have been read to its end; it is judged clean only when every timestamp was understood. Needs the optional organization Secrets: read permission. Severity is low.",
 	Remediation: "Rotate the credential at its source, then set the new value: Organization settings > Secrets and variables > Actions > the secret > Update, or `gh secret set NAME --org ORG`, which prompts for the value and keeps the secret's repository access.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityLow,
@@ -100,8 +100,8 @@ var githubOrgSecretStale = Check{
 var githubPATNoExpiry = Check{
 	ID:          "github-pat-no-expiry",
 	Title:       "Fine-grained personal access token has no expiration",
-	Description: "A fine-grained personal access token approved for the organization never expires, so a copy that leaks stays usable until someone revokes it. An expired token has no gap and is not evaluated. Classic personal access tokens cannot be listed and are not covered. Needs the optional organization Personal access tokens: read permission. Severity is medium.",
-	Remediation: "Ask the token's owner to replace it with one that expires, then revoke the old one: Organization settings > Personal access tokens > Active tokens > select the token > Revoke. CLI, as an organization owner: `gh api -X POST orgs/ORG/personal-access-tokens/PAT_ID -f action=revoke`, where PAT_ID is the pat_id in the asset's metadata.",
+	Description: "A fine-grained personal access token approved for the organization never expires, so a copy that leaks stays usable until someone revokes it. An expired token has no gap: it is judged clean and an open finding closes. Classic personal access tokens cannot be listed and are not covered. Needs the optional organization Personal access tokens: read permission. Severity is medium.",
+	Remediation: "Ask the token's owner to replace it with one that expires, then revoke the old one: Organization settings > Personal access tokens > Active tokens > select the token > Revoke. GitHub's REST endpoint for revoking a token (`POST orgs/ORG/personal-access-tokens/PAT_ID`) is usable only by a GitHub App holding Personal access tokens: write, which Vulngraph never has, so use the console.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityMedium,
 	Provider:    asset.ProviderGitHub,
@@ -112,8 +112,8 @@ var githubPATNoExpiry = Check{
 var githubPATAllRepos = Check{
 	ID:          "github-pat-all-repos",
 	Title:       "Fine-grained personal access token reaches every repository",
-	Description: "A fine-grained personal access token approved for the organization is scoped to all repositories its owner can reach, present and future, rather than to a chosen few. Anyone who obtains it reaches all of them. An expired token has no gap and is not evaluated. Needs the optional organization Personal access tokens: read permission. Severity is medium.",
-	Remediation: "Ask the token's owner to create a token scoped to the repositories it needs (Only select repositories), then revoke this one: Organization settings > Personal access tokens > Active tokens > select the token > Revoke. CLI, as an organization owner: `gh api -X POST orgs/ORG/personal-access-tokens/PAT_ID -f action=revoke`, where PAT_ID is the pat_id in the asset's metadata.",
+	Description: "A fine-grained personal access token approved for the organization is scoped to all repositories its owner can reach, present and future, rather than to a chosen few. Anyone who obtains it reaches all of them. An expired token has no gap: it is judged clean and an open finding closes. Needs the optional organization Personal access tokens: read permission. Severity is medium.",
+	Remediation: "Ask the token's owner to create a token scoped to the repositories it needs (Only select repositories), then revoke this one: Organization settings > Personal access tokens > Active tokens > select the token > Revoke. GitHub's REST endpoint for revoking a token (`POST orgs/ORG/personal-access-tokens/PAT_ID`) is usable only by a GitHub App holding Personal access tokens: write, which Vulngraph never has, so use the console.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityMedium,
 	Provider:    asset.ProviderGitHub,
@@ -124,8 +124,8 @@ var githubPATAllRepos = Check{
 var githubPATAdminScope = Check{
 	ID:          "github-pat-admin-scope",
 	Title:       "Fine-grained personal access token can change code, settings or secrets",
-	Description: "A fine-grained personal access token approved for the organization holds write access to administration, workflows, Actions, Dependabot or Codespaces secrets, environments, repository hooks, contents, or the organization's administration, secrets, self-hosted runners, members or hooks. Anyone who obtains it can push code, change settings, edit workflow files, replace secrets or change membership. An expired token has no gap and is not evaluated. Needs the optional organization Personal access tokens: read permission. Severity is high.",
-	Remediation: "Ask the token's owner to create a token with read access or only the write permissions it needs, then revoke this one: Organization settings > Personal access tokens > Active tokens > select the token > Revoke. CLI, as an organization owner: `gh api -X POST orgs/ORG/personal-access-tokens/PAT_ID -f action=revoke`, where PAT_ID is the pat_id in the asset's metadata.",
+	Description: "A fine-grained personal access token approved for the organization holds write access to administration, workflows, Actions, Dependabot or Codespaces secrets, environments, repository hooks, contents, or the organization's administration, secrets, self-hosted runners, members or hooks. Anyone who obtains it can push code, change settings, edit workflow files, replace secrets or change membership. An expired token has no gap: it is judged clean and an open finding closes. Needs the optional organization Personal access tokens: read permission. Severity is high.",
+	Remediation: "Ask the token's owner to create a token with read access or only the write permissions it needs, then revoke this one: Organization settings > Personal access tokens > Active tokens > select the token > Revoke. GitHub's REST endpoint for revoking a token (`POST orgs/ORG/personal-access-tokens/PAT_ID`) is usable only by a GitHub App holding Personal access tokens: write, which Vulngraph never has, so use the console.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityHigh,
 	Provider:    asset.ProviderGitHub,
@@ -136,8 +136,8 @@ var githubPATAdminScope = Check{
 var githubPATStale = Check{
 	ID:          "github-pat-stale",
 	Title:       "Fine-grained personal access token has not been used in 90 days",
-	Description: "A fine-grained personal access token approved for the organization was last used more than 90 days ago, or was never used and was approved more than 90 days ago. An unused credential is access nobody is watching. GitHub reports last use with some delay. An expired token has no gap and is not evaluated. Needs the optional organization Personal access tokens: read permission. Severity is low.",
-	Remediation: "Confirm with the token's owner that it is no longer needed, then revoke it: Organization settings > Personal access tokens > Active tokens > select the token > Revoke. CLI, as an organization owner: `gh api -X POST orgs/ORG/personal-access-tokens/PAT_ID -f action=revoke`, where PAT_ID is the pat_id in the asset's metadata.",
+	Description: "A fine-grained personal access token approved for the organization was last used more than 90 days ago, or was never used and was approved more than 90 days ago. An unused credential is access nobody is watching. GitHub reports last use with some delay. An expired token has no gap: it is judged clean and an open finding closes. Needs the optional organization Personal access tokens: read permission. Severity is low.",
+	Remediation: "Confirm with the token's owner that it is no longer needed, then revoke it: Organization settings > Personal access tokens > Active tokens > select the token > Revoke. GitHub's REST endpoint for revoking a token (`POST orgs/ORG/personal-access-tokens/PAT_ID`) is usable only by a GitHub App holding Personal access tokens: write, which Vulngraph never has, so use the console.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityLow,
 	Provider:    asset.ProviderGitHub,

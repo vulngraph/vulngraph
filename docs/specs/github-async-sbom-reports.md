@@ -64,7 +64,8 @@ The populated ready and GraphQL-denied scenarios require fewer than `6N+200`
 total requests; the one-pending-poll scenario requires fewer than `7N+200`.
 All require exactly `N` downloads and respectively `2N` or `3N` SBOM API calls.
 The organization settings, secrets and token reads add a per-organization constant (5 in the fixture,
-123 at most; see `github-org-posture.md`) that does not depend on `N` and stays inside the `+200`.
+323 at most; see `github-org-posture.md`) that does not depend on `N`. The fixture stays inside
+the `+200`; a real organization with many tokens limited to chosen repositories can exceed it.
 The former `4N+200` ceiling applied to the retired single-request protocol;
 the increase is the explicit two-request per-repository protocol cost. Pending
 fixture waits use a virtual clock and are counted separately. Exact output

@@ -73,7 +73,7 @@ the `+200` (with 6N+6 assets: the organization is one more); a real organization
 The former `4N+200` ceiling applied to the retired single-request protocol;
 the increase is the explicit two-request per-repository protocol cost. Pending
 fixture waits use a virtual clock and are counted separately. Exact output
-bounds stay `6N+5` assets and `7N+2` relationships; allocation remains below
+bounds stay `6N+6` assets and `7N+2` relationships; allocation remains below
 `384 KiB*N + 16 MiB` per collection.
 
 ## Measured local evidence

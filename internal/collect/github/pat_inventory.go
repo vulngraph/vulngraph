@@ -103,31 +103,49 @@ func patHighRiskWrite(p patPermissions) bool {
 }
 
 // patPosture judges one token. Each key is written only when the listing
-// settled the question; an expired token grants nothing and has no gap. Without
-// token_expired the token's standing is unknown and no key is written.
+// settled the question. An expired token cannot authenticate: it has no gap on
+// any key, whatever else was or was not returned. Without token_expired the
+// token's standing is unknown and no key is written.
 func patPosture(g patGrant, now time.Time) map[string]string {
-	m := map[string]string{}
 	if g.TokenExpired == nil {
-		return m
+		return map[string]string{}
 	}
-	active := !*g.TokenExpired
+	if *g.TokenExpired {
+		return map[string]string{"no_expiry": "false", "all_repos": "false", "admin_scope": "false", "stale": "false"}
+	}
+	m := map[string]string{}
 	if _, isNull, ok := rawTime(g.TokenExpiresAt); ok {
-		m["no_expiry"] = boolString(active && isNull)
+		m["no_expiry"] = boolString(isNull)
 	}
 	switch g.RepositorySelection {
 	case "all":
-		m["all_repos"] = boolString(active)
+		m["all_repos"] = "true"
 	case "subset", "none":
 		m["all_repos"] = "false"
 	}
-	// A permission object missing either scope is not a listing of what the token holds.
-	if g.Permissions != nil && g.Permissions.Repository != nil && g.Permissions.Organization != nil {
-		m["admin_scope"] = boolString(active && patHighRiskWrite(*g.Permissions))
+	if v, ok := patAdminScope(g.Permissions); ok {
+		m["admin_scope"] = v
 	}
 	if stale, ok := patStale(g, now); ok {
-		m["stale"] = boolString(active && stale)
+		m["stale"] = boolString(stale)
 	}
 	return m
+}
+
+// patAdminScope proves a gap from any scope that holds a high-risk write, and
+// proves its absence only when both the organization and repository scopes
+// were returned: a missing scope could hold the write.
+func patAdminScope(p *patPermissions) (string, bool) {
+	if p == nil {
+		return "", false
+	}
+	if patHighRiskWrite(*p) {
+		return "true", true
+	}
+	if p.Repository != nil && p.Organization != nil {
+		return "false", true
+	}
+	return "", false
 }
 
 // patStale says whether a token has gone unused for patStaleAfter. A token never

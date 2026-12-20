@@ -10,11 +10,11 @@ import (
 )
 
 func orgAsset(meta map[string]string) asset.Asset {
-	return asset.Asset{ID: "github:org:acme", Type: "github_org", Provider: asset.ProviderGitHub, Metadata: meta}
+	return asset.Asset{ID: "github:https://api.github.com:org:acme", Type: "github_org", Provider: asset.ProviderGitHub, Metadata: meta}
 }
 
 func patAsset(meta map[string]string) asset.Asset {
-	return asset.Asset{ID: "github:pat:acme:1", Type: "github_pat", Provider: asset.ProviderGitHub, Metadata: meta}
+	return asset.Asset{ID: "github:https://api.github.com:pat:acme:1", Type: "github_pat", Provider: asset.ProviderGitHub, Metadata: meta}
 }
 
 // Each org and token check fires on one value, settles clean on a safe value,

@@ -164,7 +164,7 @@ families. PERF-15 requires a fresh independent replay of every critical family.
 
 ## GitHub collector evidence
 
-Populated 100/1k/10k synthetic App/workflow fixtures retain exact 6N+5 assets and
+Populated 100/1k/10k synthetic App/workflow fixtures retain exact 6N+6 assets (one `github_org`) and
 7N+2 collected edges. Per-repository read reuse reduced requests from
 813/8,049/80,409 to 313/3,049/30,409 under the historical synchronous SBOM protocol.
 The supported async SBOM protocol has separate request costs: at 10k repositories,

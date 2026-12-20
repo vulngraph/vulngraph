@@ -303,15 +303,25 @@ cannot read is left out, so a check neither fires nor closes a finding on it.
 - Request budget, per organization and independent of the repository count: 3 for settings, at most 10 for
   secrets, at most 10 for the token list and at most 300 for token repository scopes (100 tokens, 3 pages
   each, 4 at a time), so 5 in the scale fixture and 323 at most. The `7N+200` and `8N+200` (pending
-  poll) fixture ceilings of stage 3 hold for the fixture with these 5 requests included; a real organization with many scoped tokens can exceed the `+200`
-  slack by up to 123.
+  poll) fixture ceilings of stage 3 hold for the fixture with these 5 requests included; a real organization adds up to 323 requests on
+  top of `7N+200` / `8N+200`, and the `+200` slack holds for the fixture only. The counts exclude
+  rate-limit retries (up to 3 attempts per request), the same convention as stage 3.
 - Organizations are discovered from the listed repositories, so an installation with no selected
   repositories yields no `github_org`, and a complete listing then retires the existing org and token
   rows. That is the safe direction: nothing stale keeps a finding open.
 - `allowed_actions` is written only when `enabled_repositories` was returned and is not `none`.
-- `admin_scope` is written only when the token's permission object carried both the organization and
-  repository scopes; the high-risk names include organization Dependabot secrets and organization
-  Personal access tokens.
+- `admin_scope` is `true` when any returned scope holds a high-risk write, `false` only when both the
+  organization and repository scopes were returned and neither does, and omitted otherwise. An expired
+  token (`token_expired` true) gets all four derived keys `false`, whatever else is absent, because it
+  cannot authenticate: an open finding on it closes, and reopens if the owner regenerates the token.
+- The high-risk permission list is shared with the stage 1 App check
+  `github-app-third-party-admin-permission`, which this stage widened with `organization_dependabot_secrets`
+  and `organization_personal_access_tokens`; it now fires for a third-party App holding either at write.
+  `organization_dependabot_secrets` as an installation permission key is unverified until the live spike.
+- Retirement is gated by `forget` (shadow mode by default) and refused as `population_too_small` below
+  `MinScopePopulation` (10) stored rows in a scope. `github:orgs` normally holds one row, so an org row is
+  in practice not retired by deletion reconciliation; the same applies to `github:installations`. A
+  token scope retires only once it holds ten or more rows. The mechanism is unchanged.
 - Not built: mapping a token owner who has left the organization (open question 4), org Dependabot
   secrets, pending token requests and SSO-authorised credentials.
 

@@ -63,7 +63,7 @@ func TestPATPosture(t *testing.T) {
 		{"all repositories", map[string]string{"repository_selection": `"all"`}, map[string]string{"all_repos": "true"}, ""},
 		{"no repositories", map[string]string{"repository_selection": `"none"`}, map[string]string{"all_repos": "false"}, ""},
 		{"selection not returned is unknown", map[string]string{"repository_selection": "-"}, nil, "all_repos"},
-		{"repository contents write", map[string]string{"permissions": `{"organization":{},"repository":{"contents":"write"}}`}, map[string]string{"admin_scope": "true"}, ""},
+		{"repository contents write", map[string]string{"permissions": `{"repository":{"contents":"write"}}`}, map[string]string{"admin_scope": "true"}, ""},
 		{"repository administration admin", map[string]string{"permissions": `{"organization":{},"repository":{"administration":"admin"}}`}, map[string]string{"admin_scope": "true"}, ""},
 		{"organization administration written without the prefix", map[string]string{"permissions": `{"organization":{"administration":"write"},"repository":{}}`}, map[string]string{"admin_scope": "true"}, ""},
 		{"organization members write", map[string]string{"permissions": `{"organization":{"members":"write"},"repository":{}}`}, map[string]string{"admin_scope": "true"}, ""},
@@ -71,11 +71,15 @@ func TestPATPosture(t *testing.T) {
 		{"read access to the same permissions", map[string]string{"permissions": `{"organization":{"administration":"read","members":"read"},"repository":{"contents":"read","workflows":"read"}}`}, map[string]string{"admin_scope": "false"}, ""},
 		{"low-risk write", map[string]string{"permissions": `{"organization":{},"repository":{"issues":"write","pull_requests":"write"}}`}, map[string]string{"admin_scope": "false"}, ""},
 		{"a repository name is not an organization name", map[string]string{"permissions": `{"organization":{"contents":"write"},"repository":{}}`}, map[string]string{"admin_scope": "false"}, ""},
+		{"organization-only write proves the gap", map[string]string{"permissions": `{"organization":{"members":"write"}}`}, map[string]string{"admin_scope": "true"}, ""},
+		{"repository-only clean is unknown", map[string]string{"permissions": `{"repository":{"issues":"read"}}`}, nil, "admin_scope"},
+		{"organization-only clean is unknown", map[string]string{"permissions": `{"organization":{"members":"read"}}`}, nil, "admin_scope"},
 		{"permissions not returned is unknown", map[string]string{"permissions": "-"}, nil, "admin_scope"},
 		{"permissions null is unknown", map[string]string{"permissions": `null`}, nil, "admin_scope"},
 		{"empty permissions object is unknown", map[string]string{"permissions": `{}`}, nil, "admin_scope"},
 		{"null repository scope is unknown", map[string]string{"permissions": `{"organization":{},"repository":null}`}, nil, "admin_scope"},
-		{"null organization scope is unknown", map[string]string{"permissions": `{"organization":null,"repository":{"contents":"write"}}`}, nil, "admin_scope"},
+		{"null organization scope with a write still proves the gap", map[string]string{"permissions": `{"organization":null,"repository":{"contents":"write"}}`}, map[string]string{"admin_scope": "true"}, ""},
+		{"null organization scope and clean is unknown", map[string]string{"permissions": `{"organization":null,"repository":{"issues":"read"}}`}, nil, "admin_scope"},
 		{"empty scopes are a real empty grant", map[string]string{"permissions": `{"organization":{},"repository":{}}`}, map[string]string{"admin_scope": "false"}, ""},
 		{"organization token write", map[string]string{"permissions": `{"organization":{"personal_access_tokens":"write"},"repository":{}}`}, map[string]string{"admin_scope": "true"}, ""},
 		{"organization dependabot secrets write", map[string]string{"permissions": `{"organization":{"dependabot_secrets":"write"},"repository":{}}`}, map[string]string{"admin_scope": "true"}, ""},
@@ -110,6 +114,20 @@ func TestPATPosture_ExpiredTokenHasNoGap(t *testing.T) {
 		"permissions": `{"organization":{},"repository":{"administration":"write"}}`, "token_last_used_at": `null`, "access_granted_at": `"2025-01-01T00:00:00Z"`,
 	}), patNow)
 	require.Equal(t, map[string]string{"no_expiry": "false", "all_repos": "false", "admin_scope": "false", "stale": "false"}, got)
+}
+
+func TestPATPosture_ExpiredTokenIsCleanWhateverElseIsAbsent(t *testing.T) {
+	want := map[string]string{"no_expiry": "false", "all_repos": "false", "admin_scope": "false", "stale": "false"}
+	for _, absent := range []string{"token_expires_at", "token_last_used_at", "access_granted_at", "permissions", "repository_selection"} {
+		t.Run("without "+absent, func(t *testing.T) {
+			got := patPosture(parsePAT(t, map[string]string{"token_expired": `true`, absent: "-"}), patNow)
+			require.Equal(t, want, got)
+		})
+	}
+	t.Run("without an organization scope", func(t *testing.T) {
+		got := patPosture(parsePAT(t, map[string]string{"token_expired": `true`, "permissions": `{"repository":{"administration":"write"}}`}), patNow)
+		require.Equal(t, want, got)
+	})
 }
 
 func TestPATPosture_UnknownStandingWritesNothing(t *testing.T) {

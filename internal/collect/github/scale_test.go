@@ -34,7 +34,7 @@ func TestConnectorScale(t *testing.T) {
 		}
 		for _, n := range sizes {
 			t.Run(fmt.Sprintf("%s/%d", name, n), func(t *testing.T) {
-				var calls, apiCalls, downloads, sbomCalls, waits atomic.Int64
+				var calls, apiCalls, downloads, sbomCalls, securityCalls, waits atomic.Int64
 				polls := make([]atomic.Int64, n)
 				prior := map[string]map[string]string{}
 				transport := collectbench.Transport(func(req *http.Request) (*http.Response, error) {
@@ -95,6 +95,9 @@ func TestConnectorScale(t *testing.T) {
 						return resp, nil
 					case strings.Contains(path, "/git/trees/"):
 						body = `{"tree":[{"path":".github/workflows/ci.yml","type":"blob"}],"truncated":false}`
+					case strings.Count(path, "/") == 3 && strings.HasPrefix(path, "/repos/org/repo"):
+						securityCalls.Add(1)
+						body = `{"security_and_analysis":{"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"disabled"}}}`
 					case strings.Contains(path, "/branches/"):
 						body = `{"protected":true}`
 					case path == "/graphql":
@@ -110,7 +113,9 @@ func TestConnectorScale(t *testing.T) {
 							}
 							data := map[string]any{}
 							for _, m := range bpQueryRe.FindAllStringSubmatch(in.Query, -1) {
-								if strings.Contains(in.Query, "branchProtectionRule") {
+								if strings.Contains(in.Query, "hasVulnerabilityAlertsEnabled") {
+									data[m[1]] = map[string]any{"hasVulnerabilityAlertsEnabled": true, "isSecurityPolicyEnabled": false, "deployKeys": map[string]any{"pageInfo": map[string]bool{"hasNextPage": false}, "nodes": []any{map[string]bool{"readOnly": true}}}}
+								} else if strings.Contains(in.Query, "branchProtectionRule") {
 									data[m[1]] = map[string]any{"nameWithOwner": m[2] + "/" + m[3], "defaultBranchRef": map[string]any{"branchProtectionRule": map[string]string{"id": "protected"}}}
 								} else {
 									data[m[1]] = map[string]any{"f0": map[string]any{"text": "* @org/platform", "byteSize": 15, "isTruncated": false}}
@@ -138,6 +143,7 @@ func TestConnectorScale(t *testing.T) {
 					apiCalls.Store(0)
 					downloads.Store(0)
 					sbomCalls.Store(0)
+					securityCalls.Store(0)
 					waits.Store(0)
 					for i := range polls {
 						polls[i].Store(0)
@@ -161,15 +167,16 @@ func TestConnectorScale(t *testing.T) {
 					r, err := c.Collect(context.Background(), cfg)
 					runtime.ReadMemStats(&after)
 					require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(n)*384*1024+16*1024*1024, "allocation budget must remain linear")
-					requestMultiplier, wantSBOM, wantWaits := 6, 2*n, 0
+					requestMultiplier, wantSBOM, wantWaits := 7, 2*n, 0
 					if scenario.pending {
-						requestMultiplier, wantSBOM, wantWaits = 7, 3*n, n
+						requestMultiplier, wantSBOM, wantWaits = 8, 3*n, n
 					}
 					require.Less(t, int(calls.Load()), requestMultiplier*n+200, "async protocol request count must remain linear")
 					require.EqualValues(t, n, downloads.Load())
+					require.EqualValues(t, n, securityCalls.Load(), "one security_and_analysis request per repository")
 					require.EqualValues(t, wantSBOM, sbomCalls.Load())
 					require.EqualValues(t, wantWaits, waits.Load())
-					t.Log("SBOM_REQUEST_COST " + jsonString(map[string]any{"scenario": name, "repositories": n, "api_requests": apiCalls.Load(), "download_requests": downloads.Load(), "sbom_api_requests": sbomCalls.Load(), "virtual_waits": waits.Load()}))
+					t.Log("SBOM_REQUEST_COST " + jsonString(map[string]any{"scenario": name, "repositories": n, "api_requests": apiCalls.Load(), "download_requests": downloads.Load(), "sbom_api_requests": sbomCalls.Load(), "security_api_requests": securityCalls.Load(), "virtual_waits": waits.Load()}))
 					require.NoError(t, err)
 					counts := map[string]int{}
 					for _, a := range r.Assets {
@@ -198,6 +205,8 @@ func TestConnectorScale(t *testing.T) {
 						for _, a := range r.Assets {
 							if a.Type == "github_repo" {
 								require.Equal(t, branchProtectionEnabled, a.Metadata["branch_protection"])
+								require.Equal(t, "enabled", a.Metadata["dependabot_alerts"])
+								require.Equal(t, "disabled", a.Metadata["secret_scanning_push_protection"])
 							}
 						}
 					}

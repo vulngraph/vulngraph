@@ -257,20 +257,28 @@ func (s sqlFreshStore) tableState(ctx context.Context, t canonicalTable) (tableS
 	if err := rows.Err(); err != nil {
 		return st, err
 	}
-	table := ident(t.name)
-	queries := []probe{
-		{"SELECT count() FROM " + table + sequentially, nil, []any{&st.rows}},
-		{`SELECT count(), sum(rows) FROM system.parts WHERE database=currentDatabase() AND table=? AND active`, []any{t.name}, []any{&st.activeParts, &st.partRows}},
-		{`SELECT count() FROM system.mutations WHERE database=currentDatabase() AND table=? AND NOT is_done`, []any{t.name}, []any{&st.pendingMutations}},
-		{`SELECT toUInt64(length(dependencies_table)+length(loading_dependent_table)) FROM system.tables WHERE database=currentDatabase() AND name=?`, []any{t.name}, []any{&st.dependencies}},
-	}
-	if t.seedWhere != "" {
-		queries = append(queries, probe{"SELECT count() FROM " + table + " WHERE " + t.seedWhere + sequentially, nil, []any{&st.seedRows}})
-	}
+	queries := tableProbes(t, &st)
 	for _, q := range queries {
 		if err := s.db.QueryRowContext(ctx, q.query, q.args...).Scan(q.dest...); err != nil {
 			return st, fmt.Errorf("%s: %w", strings.SplitN(q.query, " FROM", 2)[0], err)
 		}
 	}
 	return st, nil
+}
+
+// tableProbes are the count and metadata reads of the emptiness proof, in the
+// order they run. Only the two reads of the table itself carry the sequential
+// consistency setting; see sequentially.
+func tableProbes(t canonicalTable, st *tableState) []probe {
+	table := ident(t.name)
+	probes := []probe{
+		{"SELECT count() FROM " + table + sequentially, nil, []any{&st.rows}},
+		{`SELECT count(), sum(rows) FROM system.parts WHERE database=currentDatabase() AND table=? AND active`, []any{t.name}, []any{&st.activeParts, &st.partRows}},
+		{`SELECT count() FROM system.mutations WHERE database=currentDatabase() AND table=? AND NOT is_done`, []any{t.name}, []any{&st.pendingMutations}},
+		{`SELECT toUInt64(length(dependencies_table)+length(loading_dependent_table)) FROM system.tables WHERE database=currentDatabase() AND name=?`, []any{t.name}, []any{&st.dependencies}},
+	}
+	if t.seedWhere != "" {
+		probes = append(probes, probe{"SELECT count() FROM " + table + " WHERE " + t.seedWhere + sequentially, nil, []any{&st.seedRows}})
+	}
+	return probes
 }

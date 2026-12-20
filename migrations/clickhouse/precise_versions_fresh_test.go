@@ -436,3 +436,35 @@ func TestSeedPredicateMatchesSeed(t *testing.T) {
 		assert.Equal(t, strings.Join(preds, " AND "), c.seedWhere)
 	}
 }
+
+func TestWrapperRegistersTheSameMigrationAsTheReleasedOne(t *testing.T) {
+	released, wrapper := PreciseVersions(), PreciseVersionsWithFreshInstall()
+	assert.Equal(t, released.Version, wrapper.Version)
+	assert.Equal(t, released.Source, wrapper.Source)
+	assert.Equal(t, released.Type, wrapper.Type)
+	assert.Equal(t, "00003_precise_versions.go", wrapper.Source)
+}
+
+// The proof's probes are pinned verbatim: dropping the sequential consistency
+// setting or loosening a probe must fail here, not on a Shared database.
+func TestTableProbesArePinned(t *testing.T) {
+	var st tableState
+	var got []string
+	for _, p := range tableProbes(tableByName(t, "sync_state"), &st) {
+		got = append(got, p.query)
+	}
+	assert.Equal(t, []string{
+		"SELECT count() FROM `sync_state` SETTINGS select_sequential_consistency=1",
+		"SELECT count(), sum(rows) FROM system.parts WHERE database=currentDatabase() AND table=? AND active",
+		"SELECT count() FROM system.mutations WHERE database=currentDatabase() AND table=? AND NOT is_done",
+		"SELECT toUInt64(length(dependencies_table)+length(loading_dependent_table)) FROM system.tables WHERE database=currentDatabase() AND name=?",
+		"SELECT count() FROM `sync_state` WHERE key = 'topology_version' AND version = 1 SETTINGS select_sequential_consistency=1",
+	}, got)
+
+	got = nil
+	for _, p := range tableProbes(tableByName(t, "graph_edges"), &st) {
+		got = append(got, p.query)
+	}
+	assert.Len(t, got, 4, "only a table with a seed has the seed probe")
+	assert.Equal(t, "SELECT count() FROM `graph_edges` SETTINGS select_sequential_consistency=1", got[0])
+}

@@ -5,6 +5,8 @@ package clickhouse
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -182,4 +184,56 @@ func TestFreshInstallRefusesPendingMutation(t *testing.T) {
 	require.ErrorContains(t, err, "pending mutation")
 	require.Equal(t, before, tableUUIDs(t, ctx, db))
 	require.NoError(t, exec(ctx, db, "SYSTEM START MERGES assets"))
+}
+
+// tableSchemas lists, per version table, everything a reader can see of its
+// definition: columns with types and defaults, engine (with any Shared prefix
+// removed), sorting key, TTL (part of engine_full) and skip indexes.
+func tableSchemas(t *testing.T, ctx context.Context, db *sql.DB) []string {
+	t.Helper()
+	var out []string
+	for _, c := range versionColumns {
+		rows, err := db.QueryContext(ctx, `SELECT name, type, default_kind, default_expression FROM system.columns WHERE database=currentDatabase() AND table=? ORDER BY position`, c.table)
+		require.NoError(t, err)
+		for rows.Next() {
+			var name, typ, kind, expr string
+			require.NoError(t, rows.Scan(&name, &typ, &kind, &expr))
+			out = append(out, fmt.Sprintf("%s column %s %s %s %s", c.table, name, typ, kind, expr))
+		}
+		require.NoError(t, rows.Err())
+		require.NoError(t, rows.Close())
+
+		var engineFull, sortingKey string
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT engine_full, sorting_key FROM system.tables WHERE database=currentDatabase() AND name=?`, c.table).Scan(&engineFull, &sortingKey))
+		out = append(out, fmt.Sprintf("%s engine %s key %s", c.table, strings.Replace(engineFull, "SharedReplacing", "Replacing", 1), sortingKey))
+
+		idx, err := db.QueryContext(ctx, `SELECT name, type_full, expr, granularity FROM system.data_skipping_indices WHERE database=currentDatabase() AND table=? ORDER BY name`, c.table)
+		require.NoError(t, err)
+		for idx.Next() {
+			var name, typ, expr string
+			var granularity uint64
+			require.NoError(t, idx.Scan(&name, &typ, &expr, &granularity))
+			out = append(out, fmt.Sprintf("%s index %s %s %s %d", c.table, name, typ, expr, granularity))
+		}
+		require.NoError(t, idx.Err())
+		require.NoError(t, idx.Close())
+	}
+	return out
+}
+
+// Both paths must leave the same schema, in both directions.
+func TestFreshInstallAndCopyPathLeaveTheSameSchema(t *testing.T) {
+	ctxCopy, copied, p := versionTestDB(t)
+	seedVersions(t, ctxCopy, copied)
+	_, err := p.UpTo(ctxCopy, 3)
+	require.NoError(t, err)
+	ctxFresh, fresh, _ := versionTestDB(t)
+	require.NoError(t, freshInstall(ctxFresh, sqlFreshStore{fresh}, "Atomic", "DateTime64(9)"))
+
+	require.Equal(t, tableSchemas(t, ctxCopy, copied), tableSchemas(t, ctxFresh, fresh))
+
+	_, err = p.DownTo(ctxCopy, 2)
+	require.NoError(t, err)
+	require.NoError(t, freshInstall(ctxFresh, sqlFreshStore{fresh}, "Atomic", "DateTime"))
+	require.Equal(t, tableSchemas(t, ctxCopy, copied), tableSchemas(t, ctxFresh, fresh))
 }

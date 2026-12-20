@@ -94,16 +94,17 @@ Migration time depends on the table sizes and storage throughput.
 
 On a `Shared` database (ClickHouse Cloud creates these) the migration cannot
 copy. It instead recreates each of the seven tables with the new type, in either
-direction, but only when the table is provably empty. Immediately before each
+direction, but only when the table is provably empty. As with the copy, stop
+all writers first, including async inserts. Immediately before each
 `DROP` it checks that the table has a replacing engine (`ReplacingMergeTree` or
 `SharedReplacingMergeTree`), the opposite version type and exactly the expected
 columns, no pending mutations and no dependent views, and that `count()` and
 the active parts agree on zero rows (`sync_state` may hold only its migration-1
-seed row, which is inserted again). It also refuses if any of the seven tables
-or any `_vg_m3_` table is detached, or if `_vg_m3_` tables from an interrupted
-copy exist. Every check runs once for all tables before the first change; if
-one fails there, nothing was changed. The check is repeated per table right
-before its `DROP`, so a table that fails then can follow tables already
+seed row, which is inserted again). Once, before the first change, it also
+refuses if any of the seven tables or any `_vg_m3_` table is detached, or if
+`_vg_m3_` tables from an interrupted copy exist. The per-table checks also run
+for all tables before the first change; if one fails there, nothing was
+changed. They are repeated per table right before its `DROP`, so a table that fails then can follow tables already
 recreated; those were proven empty, so nothing is lost. A table already at the
 new type is skipped without inspection. A rerun after a crash between `DROP`
 and `CREATE` creates the missing table. Every other non-Atomic engine

@@ -259,6 +259,8 @@ jobs:
         run: |
           shellcheck deploy/clickhouse-cloud/*.sh
           bash deploy/clickhouse-cloud/bootstrap-users_test.sh
+          bash deploy/clickhouse-cloud/bootstrap-postgres_test.sh
+          python3 -m unittest discover -s deploy/clickhouse-cloud -p 'scram_verifier_test.py'
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

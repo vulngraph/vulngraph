@@ -9,7 +9,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fail=0
 
-mkdir "$work/bin"
+mkdir "$work/bin" "$work/tmp"
 cat >"$work/bin/clickhousectl" <<'STUB'
 #!/usr/bin/env bash
 # Records argv and the statement file's content; fails on request.
@@ -43,7 +43,7 @@ run() { # run <outfile> [VAR=value ...]; stdout and stderr of the script go to o
   shift
   env PATH="$work/bin:$PATH" ORG=org1 SERVICE=svc1 \
     GRAPH_MIGRATE_PASSWORD_FILE="$work/migrate.pw" GRAPH_PASSWORD_FILE="$work/app.pw" \
-    STUB_ARGV="$work/argv.log" STUB_STATEMENTS="$work/statements.log" "$@" \
+    TMPDIR="$work/tmp" STUB_ARGV="$work/argv.log" STUB_STATEMENTS="$work/statements.log" "$@" \
     bash "$script" >"$out" 2>&1
 }
 
@@ -95,28 +95,80 @@ check contains "$out3" "FAILED"
 check contains "$out3" "ACCESS_DENIED"
 check [ "$(wc -l <"$work/statements.log")" -eq 4 ]
 check lacks "$out3" "$migrate_pw"
+check [ -z "$(ls -A "$work/tmp")" ]
 
-# 3b. A server message that echoes a password is redacted.
+# 3b. A failing statement that carries a password prints only the server's
+# code, never its message (which may quote the statement).
 : >"$work/statements.log"
 if run "$work/out3b" STUB_FAIL_ON="CREATE USER IF NOT EXISTS graph_migrate"; then fail=1; fi
-check lacks "$(cat "$work/out3b")" "$migrate_pw"
-check contains "$(cat "$work/out3b")" "********"
+out3b=$(cat "$work/out3b")
+check lacks "$out3b" "$migrate_pw"
+check contains "$out3b" "Code: 497"
+check contains "$out3b" "withheld"
+check contains "$out3b" "BY '********'"
 
 # 3c. A read-only identity failure on the first statement prints the hint.
 : >"$work/statements.log"
 if run "$work/out3c" STUB_FAIL_ON="CREATE DATABASE" STUB_FAIL_MSG="SQL error 164: Cannot execute query for JWT identity"; then fail=1; fi
 check contains "$(cat "$work/out3c")" "hint:"
 check contains "$(cat "$work/out3c")" "CLICKHOUSE_CLOUD_API_KEY"
-check lacks "$out3" "hint:"
 
-# 4. A bad password file is refused before anything is sent.
-printf 'short' >"$work/bad.pw"
-: >"$work/statements.log"
-if run "$work/out4" GRAPH_PASSWORD_FILE="$work/bad.pw"; then
-  echo "FAIL: a weak password must be refused" >&2
+# 3d. An ordinary failure on the first statement does not.
+if run "$work/out3d" STUB_FAIL_ON="CREATE DATABASE"; then fail=1; fi
+check contains "$(cat "$work/out3d")" "ACCESS_DENIED"
+check lacks "$(cat "$work/out3d")" "hint:"
+check [ -z "$(ls -A "$work/tmp")" ]
+
+# 4. Password files that are weak or unsafe for SQL and URLs are refused before
+# anything is sent.
+i=0
+while IFS= read -r content; do
+  i=$((i + 1))
+  printf '%b' "$content" >"$work/bad$i.pw"
+  : >"$work/statements.log"
+  if run "$work/out4" GRAPH_PASSWORD_FILE="$work/bad$i.pw"; then
+    echo "FAIL: password file $i must be refused" >&2
+    fail=1
+  fi
+  check [ ! -s "$work/statements.log" ]
+done <<'CASES'
+short
+a'b*cdefghijkl
+has space*abcdefg
+dollar$*abcdefgh
+non-ascii-\0303\0251*abcdef
+abcdefghijklmnop
+cr-in-it*abcdef\r
+back\\slash*abcdef
+CASES
+check [ -z "$(ls -A "$work/tmp")" ]
+
+# 4b. A missing, empty or CRLF grants file never reports success and creates no
+# password file.
+if run "$work/out4b" GRANTS_FILE="$work/missing.sql" GRAPH_MIGRATE_PASSWORD_FILE="$work/n1.pw" GRAPH_PASSWORD_FILE="$work/n2.pw"; then
+  echo "FAIL: a missing grants file must fail" >&2
   fail=1
 fi
-check [ ! -s "$work/statements.log" ]
+printf '%s\n' '-- only a comment' >"$work/empty.sql"
+if run "$work/out4c" GRANTS_FILE="$work/empty.sql" GRAPH_MIGRATE_PASSWORD_FILE="$work/n1.pw" GRAPH_PASSWORD_FILE="$work/n2.pw"; then
+  echo "FAIL: a grants file without statements must fail" >&2
+  fail=1
+fi
+check [ ! -e "$work/n1.pw" ]
+check [ ! -e "$work/n2.pw" ]
+sed 's/$/\r/' "$here/grants.sql" >"$work/crlf.sql"
+: >"$work/statements.log"
+check run "$work/out4d" GRANTS_FILE="$work/crlf.sql"
+check [ "$(cat "$work/statements.log")" = "$want" ]
+check [ -z "$(ls -A "$work/tmp")" ]
+
+# 4c. DRY_RUN accepts only 1.
+if run "$work/out4e" DRY_RUN=yes; then fail=1; fi
+
+# 4d. A regenerated password file is announced as applying to new users only.
+rm -f "$work/new-migrate.pw"
+check run "$work/out4f" GRAPH_MIGRATE_PASSWORD_FILE="$work/new-migrate.pw"
+check contains "$(cat "$work/out4f")" "applied only if the user does not exist"
 
 # 5. DRY_RUN sends nothing, creates no password file and masks passwords.
 rm -f "$work/dry-migrate.pw" "$work/dry-app.pw"

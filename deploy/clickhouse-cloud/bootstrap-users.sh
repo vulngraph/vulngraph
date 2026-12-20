@@ -5,12 +5,15 @@
 # Usage: ORG=<org-id> SERVICE=<service-id-or-name> \
 #          GRAPH_MIGRATE_PASSWORD_FILE=<path> GRAPH_PASSWORD_FILE=<path> \
 #          [GRAPH_SCANNER_PASSWORD_FILE=<path>] [DRY_RUN=1] \
-#          deploy/clickhouse-cloud/bootstrap-users.sh
+#          /absolute/path/to/bootstrap-users.sh
 #
-# A password file that does not exist is created (mode 600) with a generated
-# password. A password never appears on a command line or in the output: each
-# statement goes to clickhousectl as a mode-600 temporary file.
+# Run it from the directory where you requested the scoped key. A password file
+# that does not exist is created (mode 600) with a generated password. A
+# password never appears on a command line or in the output: each statement
+# goes to clickhousectl as a mode-600 temporary file. The script exits 1 on the
+# first failure, whatever clickhousectl's own exit code was.
 set -euo pipefail
+export LC_ALL=C
 
 here=$(cd "$(dirname "$0")" && pwd)
 grants="${GRANTS_FILE:-$here/grants.sql}"
@@ -18,23 +21,59 @@ grants="${GRANTS_FILE:-$here/grants.sql}"
 : "${SERVICE:?set SERVICE to the service id or name}"
 : "${GRAPH_MIGRATE_PASSWORD_FILE:?set GRAPH_MIGRATE_PASSWORD_FILE}"
 : "${GRAPH_PASSWORD_FILE:?set GRAPH_PASSWORD_FILE}"
-dry_run="${DRY_RUN:-}"
 scanner_file="${GRAPH_SCANNER_PASSWORD_FILE:-}"
+case "${DRY_RUN:-}" in
+  '') dry_run= ;;
+  1) dry_run=1 ;;
+  *) echo "DRY_RUN must be 1 or unset" >&2; exit 1 ;;
+esac
 
 umask 077
-tmp=$(mktemp -d)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/bootstrap-users.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
+
+# statements prints the statements of the wanted sections, one per line.
+statements() {
+  local section="" line
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    case $line in
+      '-- @section '*) section=${line#-- @section } ;;
+      '--'* | '') ;;
+      *)
+        case $section in
+          base) printf '%s\n' "$line" ;;
+          scanner) if [ -n "$scanner_file" ]; then printf '%s\n' "$line"; fi ;;
+        esac
+        ;;
+    esac
+  done <"$grants"
+}
+
+# The statements are read, and counted, before any password file is touched.
+[ -r "$grants" ] || { echo "cannot read $grants" >&2; exit 1; }
+all=$(statements)
+count=0
+if [ -n "$all" ]; then count=$(printf '%s\n' "$all" | wc -l | tr -d ' '); fi
+if [ "$count" -eq 0 ]; then
+  echo "$grants holds no statements" >&2
+  exit 1
+fi
 
 # Cloud wants at least 12 characters with a special one. '*' is the special
 # character that is safe in a URL and a SQL string, so the shape is fixed.
 read_password() {
-  local file=$1 pw
+  local file=$1 pw generated
   if [ ! -e "$file" ]; then
-    printf 'Vg%s*Z9' "$(openssl rand -hex 14)" >"$file"
+    command -v openssl >/dev/null || { echo "openssl is needed to generate $file" >&2; return 1; }
+    generated=$(openssl rand -hex 14)
+    (set -o noclobber && printf 'Vg%s*Z9' "$generated" >"$file")
     chmod 600 "$file"
-    echo "created password file $file" >&2
+    echo "created password file $file. It is applied only if the user does not exist yet:" \
+      "CREATE USER IF NOT EXISTS keeps an existing user's password (see the README on rotation)." >&2
   fi
-  pw=$(cat "$file")
+  [ -f "$file" ] || { echo "$file is not a regular file" >&2; return 1; }
+  pw=$(cat -- "$file")
   case $pw in
     *[!A-Za-z0-9*._~-]* | '') echo "$file: only A-Z a-z 0-9 * . _ ~ - are allowed" >&2; return 1 ;;
   esac
@@ -70,22 +109,7 @@ redact() {
   printf '%s' "$text"
 }
 
-# statements prints the statements of the wanted sections, one per line.
-statements() {
-  local section="" line
-  while IFS= read -r line || [ -n "$line" ]; do
-    case $line in
-      '-- @section '*) section=${line#-- @section } ;;
-      '--'* | '') ;;
-      *)
-        case $section in
-          base) printf '%s\n' "$line" ;;
-          scanner) if [ -n "$scanner_file" ]; then printf '%s\n' "$line"; fi ;;
-        esac
-        ;;
-    esac
-  done <"$grants"
-}
+mask() { sed "s/'__[A-Z_]*PASSWORD__'/'********'/"; }
 
 fill() {
   local s=$1
@@ -99,16 +123,23 @@ n=0
 while IFS= read -r statement; do
   n=$((n + 1))
   if [ -n "$dry_run" ]; then
-    printf '%02d  %s\n' "$n" "$statement" | sed "s/'__[A-Z_]*PASSWORD__'/'********'/"
+    printf '%02d  %s\n' "$n" "$statement" | mask
     continue
   fi
   file="$tmp/statement-$n.sql"
   fill "$statement" >"$file"
   if out=$(clickhousectl cloud clickhouse query --clickhouse "$SERVICE" --org "$ORG" --queries-file "$file" 2>&1); then
-    printf '%02d  ok      %s\n' "$n" "$(redact "$statement" | sed "s/'__[A-Z_]*PASSWORD__'/'********'/")"
+    printf '%02d  ok      %s\n' "$n" "$(printf '%s' "$statement" | mask)"
   else
-    printf '%02d  FAILED  %s\n' "$n" "$(redact "$statement" | sed "s/'__[A-Z_]*PASSWORD__'/'********'/")" >&2
-    printf '%s\n' "$(redact "$out")" >&2
+    printf '%02d  FAILED  %s\n' "$n" "$(printf '%s' "$statement" | mask)" >&2
+    case $statement in
+      *PASSWORD__*)
+        # The server message may quote the statement; keep only its code.
+        printf '%s\n' "$(redact "$out" | sed -n 's/.*\(Code: [0-9]*\).*/\1/p' | head -n 1)" >&2
+        echo "(server message withheld: the statement carries a password)" >&2
+        ;;
+      *) printf '%s\n' "$(redact "$out")" >&2 ;;
+    esac
     if [ "$n" -eq 1 ]; then
       case $out in
         *JWT* | *'Cannot execute'*)
@@ -119,7 +150,9 @@ while IFS= read -r statement; do
     exit 1
   fi
   rm -f "$file"
-done < <(statements)
+done <<EOF_STATEMENTS
+$all
+EOF_STATEMENTS
 
 if [ -n "$dry_run" ]; then
   echo "dry run: nothing was sent"

@@ -188,8 +188,10 @@ func TestFreshInstallRefusesPendingMutation(t *testing.T) {
 
 // tableSchemas lists, per version table, everything a reader can see of its
 // definition: columns with types and defaults, engine (with any Shared prefix
-// removed), sorting key, TTL (part of engine_full) and skip indexes.
-func tableSchemas(t *testing.T, ctx context.Context, db *sql.DB) []string {
+// removed), sorting key, TTL (part of engine_full) and skip indexes. With
+// identityTTL, a toDateTime() wrapper around the version column in the TTL is
+// dropped; see TestFreshInstallAndCopyPathLeaveTheSameSchema.
+func tableSchemas(t *testing.T, ctx context.Context, db *sql.DB, identityTTL bool) []string {
 	t.Helper()
 	var out []string
 	for _, c := range versionColumns {
@@ -205,7 +207,11 @@ func tableSchemas(t *testing.T, ctx context.Context, db *sql.DB) []string {
 
 		var engineFull, sortingKey string
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT engine_full, sorting_key FROM system.tables WHERE database=currentDatabase() AND name=?`, c.table).Scan(&engineFull, &sortingKey))
-		out = append(out, fmt.Sprintf("%s engine %s key %s", c.table, strings.Replace(engineFull, "SharedReplacing", "Replacing", 1), sortingKey))
+		engineFull = strings.Replace(engineFull, "SharedReplacing", "Replacing", 1)
+		if identityTTL {
+			engineFull = strings.Replace(engineFull, "toDateTime("+c.column+") +", c.column+" +", 1)
+		}
+		out = append(out, fmt.Sprintf("%s engine %s key %s", c.table, engineFull, sortingKey))
 
 		idx, err := db.QueryContext(ctx, `SELECT name, type_full, expr, granularity FROM system.data_skipping_indices WHERE database=currentDatabase() AND table=? ORDER BY name`, c.table)
 		require.NoError(t, err)
@@ -221,7 +227,12 @@ func tableSchemas(t *testing.T, ctx context.Context, db *sql.DB) []string {
 	return out
 }
 
-// Both paths must leave the same schema, in both directions.
+// Both paths must leave an equivalent schema, in both directions. Up, the
+// schemas are byte-equal. Down, the copy path leaves the toDateTime(col) TTL
+// wrapper that the up migration added (copyDDL only rewrites a TTL that starts
+// with the bare column), while the fresh path recreates migration 1's
+// definition. toDateTime of a DateTime column is the identity, so the down
+// comparison ignores that one wrapper and nothing else.
 func TestFreshInstallAndCopyPathLeaveTheSameSchema(t *testing.T) {
 	ctxCopy, copied, p := versionTestDB(t)
 	seedVersions(t, ctxCopy, copied)
@@ -230,10 +241,10 @@ func TestFreshInstallAndCopyPathLeaveTheSameSchema(t *testing.T) {
 	ctxFresh, fresh, _ := versionTestDB(t)
 	require.NoError(t, freshInstall(ctxFresh, sqlFreshStore{fresh}, "Atomic", "DateTime64(9)"))
 
-	require.Equal(t, tableSchemas(t, ctxCopy, copied), tableSchemas(t, ctxFresh, fresh))
+	require.Equal(t, tableSchemas(t, ctxCopy, copied, false), tableSchemas(t, ctxFresh, fresh, false))
 
 	_, err = p.DownTo(ctxCopy, 2)
 	require.NoError(t, err)
 	require.NoError(t, freshInstall(ctxFresh, sqlFreshStore{fresh}, "Atomic", "DateTime"))
-	require.Equal(t, tableSchemas(t, ctxCopy, copied), tableSchemas(t, ctxFresh, fresh))
+	require.Equal(t, tableSchemas(t, ctxCopy, copied, true), tableSchemas(t, ctxFresh, fresh, true))
 }

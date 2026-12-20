@@ -498,6 +498,7 @@
         "module:internal/checks/cspm_serverless.go",
         "module:internal/checks/frameworks/frameworks.go",
         "module:internal/checks/frameworks/render.go",
+        "module:internal/checks/github_org.go",
         "module:internal/checks/github_posture.go",
         "module:internal/checks/github_workflow.go",
         "module:internal/checks/goatcoverage/goatcoverage.go",
@@ -2423,10 +2424,13 @@
       "status": "unmeasured",
       "entries": [
         "collection:internal/collect/github:collectBranchProtection",
+        "collection:internal/collect/github:collectOrgPosture",
         "collection:internal/collect/github:collectReviewRequirements",
         "module:internal/collect/github/appposture.go",
         "module:internal/collect/github/branchposture.go",
         "module:internal/collect/github/branchprotection.go",
+        "module:internal/collect/github/orgposture.go",
+        "module:internal/collect/github/pat_inventory.go",
         "module:internal/collect/github/pullrequest.go",
         "module:internal/collect/github/reviewrequirement.go",
         "module:internal/collect/github/rulesetposture.go"

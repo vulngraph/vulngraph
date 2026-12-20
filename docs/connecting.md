@@ -341,8 +341,11 @@ through a GitHub App you own.
    read-only repository permissions in [`iam/identity-and-code-connectors.md`](iam/identity-and-code-connectors.md#github-app):
    Metadata, Contents, Administration, Pull requests, Code scanning alerts and Secret scanning alerts. No
    organization or account permissions are needed for the repository inventory. Optionally add organization
-   Administration: read, so Vulngraph can list the other Apps installed in the organization; without it that
-   list stays unknown.
+   Administration: read, so Vulngraph can list the other Apps installed in the organization and read the organization's
+   two-factor, base-permission and Actions settings; organization Secrets: read, for the age and visibility of
+   Actions secrets (names and timestamps, never values); and organization Personal access tokens: read, for the
+   inventory of fine-grained tokens. An organization owner must approve each one. Without them the matching
+   settings stay unknown and the organization's asset names the missing permission.
 2. **Generate a private key** and download the `.pem` file.
 3. **Install the App** only on the repositories you want inventoried. The installation id is the number at the
    end of the installation's URL.

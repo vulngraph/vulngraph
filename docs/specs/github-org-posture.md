@@ -239,6 +239,51 @@ Whether an installation token can read the owner-gated org fields (`two_factor_r
 is documented as `boolean or null`) and `members?filter=2fa_disabled` (owner-only) is not documented.
 Stage 0 below decides how much of this ships.
 
+**Stage 4 as built (no live verification yet).** The stage was written and tested against fixtures only.
+The stage 0 spike has not been run, so it is unknown whether an installation token receives
+`two_factor_requirement_enabled`, `default_repository_permission` and the other owner-gated org fields,
+and whether `GET /orgs/{org}/personal-access-tokens` accepts an installation token at all. The design
+makes that safe: every key is written only when GitHub returned a known value, and whatever the token
+cannot read is left out, so a check neither fires nor closes a finding on it.
+
+- Permissions are the installation permission names `organization_administration`,
+  `organization_secrets` and `organization_personal_access_tokens`, each accepted at `read` or `write`.
+  A read is made only when its permission is reported; otherwise nothing is requested and the `github_org`
+  asset lists it in `missing_permissions`. A read that was requested and failed, was forbidden, returned
+  another organization's login or was cut short is named in `unread`.
+- `github_org` (`github:org:<login>`, one per organization owning a listed repository) carries
+  `two_factor_required`, `default_repo_permission`, `members_can_create_public_repos`,
+  `members_can_fork_private_repos`, `actions_enabled_repositories`, `allowed_actions` (left out when Actions
+  is disabled for every repository, because no policy then applies), `sha_pinning_required`,
+  `default_workflow_permissions`, `can_approve_prs`, and, only when the secret list was read to its end,
+  `secrets_count`, `secrets_broad_visibility` (visibility `all`; `private` and `selected` are not judged
+  broad), `secrets_stale` (not updated in 365 days), the capped names behind both and
+  `oldest_secret_updated_at`. A secret with a visibility or timestamp the collector does not understand
+  leaves the matching verdict out unless a proven gap already decides it. Only Actions secrets are read;
+  Dependabot and Codespaces org secrets are not.
+- `github_pat` (`github:pat:<org>:<pat_id>`) carries owner, `repository_selection`, flattened
+  `scope:name` permissions, `token_expires_at` and `token_last_used_at` (omitted when null), and the derived
+  `no_expiry`, `all_repos`, `admin_scope` and `stale` (90 days; a never-used token counts from
+  `access_granted_at`). An expired token has no gap, and a token whose `token_expired` was not returned has
+  no derived key. Classic tokens are not listed by GitHub and stay out of scope.
+- Edges: a `subset` token gets a `github_grant_repository` edge to each listed repository the installation
+  also lists, with `coverage` `complete` or `observed_intersection` when its repository list hit the page
+  cap. That edge type is reused, so no Ladybug DDL or loading set changes. `repositories_coverage` is
+  omitted for a token whose scope was not read.
+- Checks and proposed severities (the spec had none): `github-org-2fa-not-required` High,
+  `github-org-default-permission-write` Medium, `github-org-actions-allow-all` Low,
+  `github-org-default-token-write` Medium, `github-org-actions-can-approve-prs` Medium,
+  `github-org-secret-broad-visibility` Medium, `github-org-secret-stale` Low, `github-pat-no-expiry` Medium,
+  `github-pat-all-repos` Medium, `github-pat-admin-scope` High, `github-pat-stale` Low. Each reads one key.
+- Retirement: `<installation>/github:orgs` is claimed with a complete repository list;
+  `<installation>/github:pats` only when, in addition, the token permission was reported and every
+  organization's token list was read to its end. Both families are allow-listed in `internal/app/forget`.
+- Request budget, per organization and independent of the repository count: 3 for settings, at most 10 for
+  secrets, at most 10 for the token list and at most 100 for token repository scopes (3 pages each, 4 at a
+  time), so 5 in the scale fixture and 123 at most. The `6N+200` and `7N+200` fixture ceilings hold.
+- Not built: mapping a token owner who has left the organization (open question 4), org Dependabot
+  secrets, pending token requests and SSO-authorised credentials.
+
 ### Constraints carried from existing specs and ADRs
 
 - Unknown is never clean and never carried forward (ADR 107, App and workflow visibility spec).
@@ -297,7 +342,8 @@ section 1. Coverage statements live in `docs/capabilities.md:61` and the generat
 2. **Workflow lint** (section 3). No new request.
 3. **Repo settings** (section 4). Administration: read already requested.
 4. **Org settings and PATs** (section 5). New optional permissions an org owner must approve;
-   until then the keys are omitted and coverage shows the gap.
+   until then the keys are omitted and coverage shows the gap. Built without the stage 0 spike (see
+   "Stage 4 as built"); live verification is pending.
 
 Each stage is its own PR citing this spec, with DCO sign-off. Rollback is removing the checks;
 collected keys are inert. Stage 1 changes `github-no-branch-protection` behaviour (fewer
@@ -308,7 +354,8 @@ findings on ruleset-only orgs, none on unobserved), which is called out in the P
 1. Severities above are proposals; ship anything Info-only until tuned?
 2. Ruleset with bypass actors: protected-but-bypassable (this spec) or not protected (ADR 107
    semantics for the review gate)?
-3. What an installation token returns for owner-gated org fields (stage 0).
+3. What an installation token returns for owner-gated org fields (stage 0), and whether it can list
+   fine-grained tokens. Stage 4 is built to leave anything unreturned out; the spike is still to run.
 4. PAT owner who has left the org: needs the member list; in stage 4 or later?
 5. `github-repo-no-secret-scanning`: public repos get it free; exclude them?
 6. Compliance: only `CIS-GH-1.1` exists. New checks ship unmapped until each CIS GitHub id is

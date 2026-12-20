@@ -34,7 +34,7 @@ func TestConnectorScale(t *testing.T) {
 		}
 		for _, n := range sizes {
 			t.Run(fmt.Sprintf("%s/%d", name, n), func(t *testing.T) {
-				var calls, apiCalls, downloads, sbomCalls, waits atomic.Int64
+				var calls, apiCalls, downloads, sbomCalls, waits, orgCalls atomic.Int64
 				polls := make([]atomic.Int64, n)
 				prior := map[string]map[string]string{}
 				transport := collectbench.Transport(func(req *http.Request) (*http.Response, error) {
@@ -53,8 +53,22 @@ func TestConnectorScale(t *testing.T) {
 					status := http.StatusOK
 					switch {
 					case strings.HasSuffix(path, "/access_tokens"):
-						body = `{"token":"fixture-scale","permissions":{"administration":"read"}}`
+						body = `{"token":"fixture-scale","permissions":{"administration":"read","organization_administration":"read","organization_secrets":"read","organization_personal_access_tokens":"read"}}`
 						status = http.StatusCreated
+					case path == "/orgs/org":
+						orgCalls.Add(1)
+						body = `{"login":"org","two_factor_requirement_enabled":true,"default_repository_permission":"read"}`
+					case path == "/orgs/org/actions/permissions":
+						orgCalls.Add(1)
+						body = `{"enabled_repositories":"all","allowed_actions":"selected"}`
+					case path == "/orgs/org/actions/permissions/workflow":
+						orgCalls.Add(1)
+						body = `{"default_workflow_permissions":"read","can_approve_pull_request_reviews":false}`
+					case path == "/orgs/org/actions/secrets":
+						orgCalls.Add(1)
+						body = `{"total_count":0,"secrets":[]}`
+					case path == "/orgs/org/personal-access-tokens":
+						orgCalls.Add(1)
 					case path == "/app":
 						body = `{"id":123,"slug":"fixture","owner":{"login":"builder"}}`
 					case path == "/app/installations":
@@ -139,6 +153,7 @@ func TestConnectorScale(t *testing.T) {
 					downloads.Store(0)
 					sbomCalls.Store(0)
 					waits.Store(0)
+					orgCalls.Store(0)
 					for i := range polls {
 						polls[i].Store(0)
 					}
@@ -166,6 +181,7 @@ func TestConnectorScale(t *testing.T) {
 						requestMultiplier, wantSBOM, wantWaits = 7, 3*n, n
 					}
 					require.Less(t, int(calls.Load()), requestMultiplier*n+200, "async protocol request count must remain linear")
+					require.EqualValues(t, 5, orgCalls.Load(), "org settings, two Actions policies, secrets and tokens: a constant, not per repository")
 					require.EqualValues(t, n, downloads.Load())
 					require.EqualValues(t, wantSBOM, sbomCalls.Load())
 					require.EqualValues(t, wantWaits, waits.Load())
@@ -186,7 +202,8 @@ func TestConnectorScale(t *testing.T) {
 					require.Equal(t, n, edgeCounts["github_token_grant"])
 					require.Equal(t, n, edgeCounts["github_token_repository"])
 					require.Equal(t, 7*n+2, len(r.Edges), "exact fixture relationships; no all-to-all App relationships")
-					require.Equal(t, 6*n+5, len(r.Assets), "all populated fixture assets must survive")
+					require.Equal(t, 6*n+6, len(r.Assets), "all populated fixture assets must survive, and the organization")
+					require.Equal(t, 1, counts["github_org"])
 					potential := 0
 					for _, f := range r.Findings {
 						if f.CheckID == "github-app-public-input-private-access" {

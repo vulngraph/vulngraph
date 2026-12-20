@@ -271,6 +271,10 @@ var enforceableFamilies = map[string]Family{
 	"github:workflows":     {Types: []string{"github_workflow", "github_workflow_reference", "declared_ci_access"}, RegionScoped: false},
 	"github:tokens":        {Types: []string{"github_app_token_scope"}, RegionScoped: false},
 	"github:installations": {Types: []string{"github_app_installation", "github_app_grant"}, RegionScoped: false},
+	// Claimed from a complete repository list. The token scope is claimed only
+	// when the permission was reported and every page of the list was read.
+	"github:orgs": {Types: []string{"github_org"}, RegionScoped: false},
+	"github:pats": {Types: []string{"github_pat"}, RegionScoped: false},
 	// Claimed only after every namespace and every pod page completed. The
 	// prefix is the cluster name, matching the stored pod's Region exactly.
 	"kubernetes:pods": {Types: []string{"k8s_pod"}, RegionScoped: true},

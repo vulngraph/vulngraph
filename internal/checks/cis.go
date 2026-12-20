@@ -109,6 +109,19 @@ func Default() *Registry {
 		githubWorkflowExpressionInjection,
 		githubWorkflowRunForkArtifact,
 		githubWorkflowSelfHostedPublic,
+		// GitHub organization settings, Actions secrets and fine-grained tokens
+		// (optional organization permissions; absent keys are unknown)
+		githubOrg2FANotRequired,
+		githubOrgDefaultPermissionWrite,
+		githubOrgActionsAllowAll,
+		githubOrgDefaultTokenWrite,
+		githubOrgActionsCanApprovePRs,
+		githubOrgSecretBroadVisibility,
+		githubOrgSecretStale,
+		githubPATNoExpiry,
+		githubPATAllRepos,
+		githubPATAdminScope,
+		githubPATStale,
 		// Kubernetes cluster identity: the connector's configured cluster_name
 		// disagreeing with the cluster's own name breaks every name-keyed join
 		// into cloud cluster inventory, silently.

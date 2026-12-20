@@ -60,8 +60,8 @@ with this explicit protocol cost, preserving the earlier evidence as a legacy
 protocol baseline. Synthetic local timings omit remote generation time, network
 latency and quota waits; live throughput and freshness remain unmeasured.
 
-The populated ready and GraphQL-denied scenarios require fewer than `6N+200`
-total requests; the one-pending-poll scenario requires fewer than `7N+200`.
+The populated ready and GraphQL-denied scenarios were required to take fewer than `6N+200`
+total requests, and the one-pending-poll scenario fewer than `7N+200`.
 All require exactly `N` downloads and respectively `2N` or `3N` SBOM API calls.
 GitHub posture stage 3 adds one `GET /repos/{owner}/{repo}` per non-archived
 repository when the token has Administration: read (off with the connector

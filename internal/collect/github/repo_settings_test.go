@@ -157,7 +157,7 @@ func deployKeys(more bool, readOnly ...any) map[string]any {
 	for _, ro := range readOnly {
 		nodes = append(nodes, map[string]any{"readOnly": ro})
 	}
-	return map[string]any{"pageInfo": map[string]any{"hasNextPage": more}, "nodes": nodes}
+	return map[string]any{"totalCount": len(nodes), "pageInfo": map[string]any{"hasNextPage": more}, "nodes": nodes}
 }
 
 func settingsRepoValue(alerts, policy any, keys any) map[string]any {
@@ -338,6 +338,9 @@ func TestCollect_RepoSettingsRESTIsBoundedAndSkipsArchived(t *testing.T) {
 }
 
 func TestWriteDeployKeys(t *testing.T) {
+	withTotal := func(total any, nodes any) map[string]any {
+		return map[string]any{"totalCount": total, "pageInfo": map[string]any{"hasNextPage": false}, "nodes": nodes}
+	}
 	for _, tc := range []struct {
 		name    string
 		keys    map[string]any
@@ -353,6 +356,12 @@ func TestWriteDeployKeys(t *testing.T) {
 		{"access not returned", deployKeys(false, true, nil), false, 0, false},
 		{"connection null", nil, false, 0, false},
 		{"refused", deployKeys(false, false), true, 0, false},
+		{"nodes null", withTotal(0, nil), false, 0, false},
+		{"nodes absent", map[string]any{"totalCount": 0, "pageInfo": map[string]any{"hasNextPage": false}}, false, 0, false},
+		{"total absent", map[string]any{"pageInfo": map[string]any{"hasNextPage": false}, "nodes": []any{}}, false, 0, false},
+		{"total larger than nodes", withTotal(3, []any{map[string]any{"readOnly": false}}), false, 0, false},
+		{"total smaller than nodes", withTotal(0, []any{map[string]any{"readOnly": false}}), false, 0, false},
+		{"real empty list", withTotal(0, []any{}), false, 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw, err := json.Marshal(settingsRepoValue(true, true, tc.keys))
@@ -364,4 +373,33 @@ func TestWriteDeployKeys(t *testing.T) {
 			require.Equal(t, tc.want, n)
 		})
 	}
+}
+
+func TestRepoSettingsOff(t *testing.T) {
+	for value, want := range map[string]bool{
+		"off": true, "OFF": true, " Off ": true, "on": false, "": false, "false": false, "disabled": false, "0": false, "offf": false,
+	} {
+		require.Equal(t, want, repoSettingsOff(map[string]string{"repo_security_settings": value}), "%q", value)
+	}
+	require.False(t, repoSettingsOff(nil))
+}
+
+func TestCollectSecurityAnalysis_CountsUnsettledRepos(t *testing.T) {
+	f := &settingsFake{
+		permissions: `{"metadata":"read","administration":"read"}`,
+		repos:       []string{"org/ok", "org/forbidden", "org/missing", "org/no-block", "org/bad-json", "org/gone"},
+		rest: map[string]string{
+			"org/ok": saBody("enabled", "enabled"), "org/no-block": `{"name":"x"}`, "org/bad-json": `{`, "org/forbidden": saBody("enabled", "enabled"),
+		},
+		restStatus: map[string]int{"org/forbidden": http.StatusForbidden, "org/gone": http.StatusNotFound},
+	}
+	srv := f.server(t)
+	c := newTestCollector(srv)
+	var targets []repo
+	for _, full := range f.repos {
+		targets = append(targets, repo{FullName: full})
+	}
+	out, stats := c.collectSecurityAnalysis(context.Background(), srv.URL, "ghs_installation_token", targets)
+	require.Equal(t, map[string]map[string]string{"org/ok": {"secret_scanning": "enabled", "secret_scanning_push_protection": "enabled"}}, out)
+	require.Equal(t, securityReadStats{Unread: 4, NoBlock: 1}, stats)
 }

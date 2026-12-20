@@ -2683,7 +2683,7 @@ var derivedLogicDigests = map[string]string{
 	"github-repo-admins-bypass-review":                                "11fdc518a35c1acf",
 	"github-repo-force-push-allowed":                                  "3afd13ae8bdb3fff",
 	"github-repo-no-dependabot-alerts":                                "9c7ef349bbf3c0cb",
-	"github-repo-no-push-protection":                                  "11044e022b401802",
+	"github-repo-no-push-protection":                                  "0fdafde1c11a07d8",
 	"github-repo-no-required-review":                                  "f1289d97e1568168",
 	"github-repo-no-required-status-checks":                           "f27c055771c7b5c2",
 	"github-repo-no-secret-scanning":                                  "116359b1c62fb1fe",

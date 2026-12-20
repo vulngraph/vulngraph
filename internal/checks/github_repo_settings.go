@@ -29,7 +29,7 @@ var githubRepoNoSecretScanning = Check{
 var githubRepoNoPushProtection = Check{
 	ID:          "github-repo-no-push-protection",
 	Title:       "GitHub repository does not have secret scanning push protection enabled",
-	Description: "GitHub reports push protection as disabled in the repository's security_and_analysis settings, so a push containing a supported secret is not blocked before it lands. A repository with secret scanning off also has push protection off and fires both checks. A repository whose settings could not be read is not judged, and an archived repository does not fire. Severity is low.",
+	Description: "GitHub reports push protection as disabled in the repository's security_and_analysis settings, so a push containing a supported secret is not blocked before it lands. A repository with secret scanning off usually fires both checks, since GitHub may leave the push protection status out when scanning is off. A repository whose settings could not be read is not judged, and an archived repository does not fire. Severity is low.",
 	Remediation: "Console: Settings > Advanced Security (Code security) > Push protection > Enable (secret scanning must be on first). CLI: `gh api -X PATCH repos/ORG/REPO -f 'security_and_analysis[secret_scanning_push_protection][status]=enabled'`. For many repositories use Organization Settings > Code security > Configurations.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityLow,

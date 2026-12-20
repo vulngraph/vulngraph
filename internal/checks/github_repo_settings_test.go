@@ -56,3 +56,18 @@ func TestGitHubRepoSettingsChecksIgnoreOtherAssetsAndPublicVisibility(t *testing
 	public := repoAsset(map[string]string{"archived": "false", "visibility": "public", "secret_scanning": "disabled"})
 	require.True(t, c.Violates(public), "public repositories are not excluded")
 }
+
+func TestGitHubWriteDeployKeyCheckIgnoresAnUnobservedCount(t *testing.T) {
+	c, _ := Default().ByID("github-repo-write-deploy-key")
+	for _, count := range []string{"", "unknown", "-1", "x"} {
+		meta := map[string]string{"archived": "false"}
+		if count != "" {
+			meta["deploy_keys_write"] = count
+		}
+		a := repoAsset(meta)
+		require.Falsef(t, c.Violates(a), "%q", count)
+		if count == "" {
+			require.False(t, c.Evaluable(a), "an omitted count must not close a finding")
+		}
+	}
+}

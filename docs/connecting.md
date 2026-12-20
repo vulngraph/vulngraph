@@ -345,7 +345,7 @@ through a GitHub App you own.
    list stays unknown. With repository Administration: read the connector also reads each repository's secret
    scanning, push protection, Dependabot alerts, security policy and deploy keys; the secret scanning read is
    one request per repository, and setting `repo_security_settings` to `off` in the connector configuration
-   skips it.
+   (any case; no other value turns it off) skips it.
 2. **Generate a private key** and download the `.pem` file.
 3. **Install the App** only on the repositories you want inventoried. The installation id is the number at the
    end of the installation's URL.

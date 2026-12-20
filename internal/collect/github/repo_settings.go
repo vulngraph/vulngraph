@@ -30,9 +30,9 @@ const (
 
 	// deployKeysPerRepo is how many deploy keys one query reads per repo. A repo
 	// with more has a cut-short list and no count: the key that matters may be on
-	// the next page. GitHub charges the connection's node limit, not what comes
-	// back: a 100-repo batch asks for 100 + 100*deployKeysPerRepo nodes, which is
-	// 11 points of the 5,000 point/hour budget.
+	// the next page. GitHub counts the connection's requested node limit, not
+	// what comes back: a 100-repo batch asks for 100*deployKeysPerRepo = 1,000
+	// nodes, about 1 point of the 5,000 point/hour budget (a static estimate).
 	deployKeysPerRepo = 10
 
 	// securitySettingsConcurrency bounds the per-repo GET /repos/{owner}/{repo}
@@ -41,9 +41,10 @@ const (
 )
 
 // repoSettingsOff reports whether the connector turns the one-request-per-repo
-// security_and_analysis read off. Only the exact value "off" does.
+// security_and_analysis read off. Only "off", in any case and with surrounding
+// space ignored, does.
 func repoSettingsOff(cfg map[string]string) bool {
-	return cfg[repoSecuritySettingsConfig] == "off"
+	return strings.EqualFold(strings.TrimSpace(cfg[repoSecuritySettingsConfig]), "off")
 }
 
 // collectRepoSettings reads each non-archived repo's security settings and
@@ -77,7 +78,12 @@ func (c *Collector) collectRepoSettings(ctx context.Context, baseURL, token stri
 			Msg("repo-settings: some repos unread; their settings are unknown")
 	}
 	if withREST {
-		for name, meta := range c.collectSecurityAnalysis(ctx, baseURL, token, targets) {
+		analysis, stats := c.collectSecurityAnalysis(ctx, baseURL, token, targets)
+		if stats.Unread > 0 || stats.NoBlock > 0 {
+			log.FromContext(ctx).Warn().Int("unread", stats.Unread).Int("no_security_and_analysis", stats.NoBlock).Int("targets", len(targets)).
+				Msg("repo-settings: secret scanning and push protection unknown on some repos (request failed, or GitHub returned no security_and_analysis, which it does only to a caller that can administer the repo); set repo_security_settings to off in the connector configuration to skip this per-repo read")
+		}
+		for name, meta := range analysis {
 			if out[name] == nil {
 				out[name] = map[string]string{}
 			}
@@ -100,7 +106,8 @@ type settingsRepo struct {
 	HasVulnerabilityAlertsEnabled *bool `json:"hasVulnerabilityAlertsEnabled"`
 	IsSecurityPolicyEnabled       *bool `json:"isSecurityPolicyEnabled"`
 	DeployKeys                    *struct {
-		PageInfo struct {
+		TotalCount *int `json:"totalCount"`
+		PageInfo   struct {
 			HasNextPage bool `json:"hasNextPage"`
 		} `json:"pageInfo"`
 		Nodes []*struct {
@@ -114,7 +121,7 @@ func (c *Collector) repoSettingsBatch(ctx context.Context, baseURL, token string
 	q.WriteString("query {")
 	for i, r := range batch {
 		owner, name, _ := strings.Cut(r.FullName, "/")
-		fmt.Fprintf(&q, " r%d: repository(owner:%q, name:%q){ hasVulnerabilityAlertsEnabled isSecurityPolicyEnabled deployKeys(first:%d){ pageInfo{ hasNextPage } nodes{ readOnly } } }",
+		fmt.Fprintf(&q, " r%d: repository(owner:%q, name:%q){ hasVulnerabilityAlertsEnabled isSecurityPolicyEnabled deployKeys(first:%d){ totalCount pageInfo{ hasNextPage } nodes{ readOnly } } }",
 			i, owner, name, deployKeysPerRepo)
 	}
 	q.WriteString(" }")
@@ -178,17 +185,20 @@ func (c *Collector) repoSettingsBatch(ctx context.Context, baseURL, token string
 // writeDeployKeys counts the deploy keys that can push. It reports false, and
 // the caller writes nothing, for a connection that was refused, cut short or
 // holds a key whose access was not returned: a count of what was read is not a
-// count of what exists.
+// count of what exists. totalCount must equal the nodes read.
 func writeDeployKeys(d *settingsRepo, refused bool) (int, bool) {
-	if refused || d.DeployKeys == nil || d.DeployKeys.PageInfo.HasNextPage {
+	k := d.DeployKeys
+	// A real empty list decodes to a non-nil slice; null or absent nodes, or a
+	// total the nodes do not add up to, is a list that was not read.
+	if refused || k == nil || k.PageInfo.HasNextPage || k.Nodes == nil || k.TotalCount == nil || *k.TotalCount != len(k.Nodes) {
 		return 0, false
 	}
 	n := 0
-	for _, k := range d.DeployKeys.Nodes {
-		if k == nil || k.ReadOnly == nil {
+	for _, node := range k.Nodes {
+		if node == nil || node.ReadOnly == nil {
 			return 0, false
 		}
-		if !*k.ReadOnly {
+		if !*node.ReadOnly {
 			n++
 		}
 	}
@@ -213,16 +223,21 @@ type securityAnalysisResponse struct {
 	} `json:"security_and_analysis"`
 }
 
+// securityReadStats counts the repos whose security_and_analysis was not
+// settled: Unread failed to be read, NoBlock answered without the object.
+type securityReadStats struct{ Unread, NoBlock int }
+
 // collectSecurityAnalysis reads secret scanning and push protection from
 // GET /repos/{owner}/{repo}: one request per repo, which GitHub answers with
 // security_and_analysis only to a caller with admin access. A repo whose answer
 // has no such object, or a status that is not enabled or disabled, is unobserved.
-func (c *Collector) collectSecurityAnalysis(ctx context.Context, baseURL, token string, targets []repo) map[string]map[string]string {
+func (c *Collector) collectSecurityAnalysis(ctx context.Context, baseURL, token string, targets []repo) (map[string]map[string]string, securityReadStats) {
 	var (
-		mu  sync.Mutex
-		wg  sync.WaitGroup
-		sem = make(chan struct{}, securitySettingsConcurrency)
-		out = map[string]map[string]string{}
+		stats securityReadStats
+		mu    sync.Mutex
+		wg    sync.WaitGroup
+		sem   = make(chan struct{}, securitySettingsConcurrency)
+		out   = map[string]map[string]string{}
 	)
 	for _, r := range targets {
 		wg.Add(1)
@@ -231,6 +246,9 @@ func (c *Collector) collectSecurityAnalysis(ctx context.Context, baseURL, token 
 			defer func() {
 				if rec := recover(); rec != nil {
 					log.FromContext(ctx).Error().Interface("panic", rec).Str("repo", r.FullName).Msg("repo-settings: security_and_analysis read panicked; skipped")
+					mu.Lock()
+					stats.Unread++
+					mu.Unlock()
 				}
 			}()
 			select {
@@ -239,34 +257,47 @@ func (c *Collector) collectSecurityAnalysis(ctx context.Context, baseURL, token 
 			case <-ctx.Done():
 				return
 			}
-			m := c.repoSecurityAnalysis(ctx, baseURL, token, r)
-			if len(m) == 0 {
-				return
-			}
+			m, outcome := c.repoSecurityAnalysis(ctx, baseURL, token, r)
 			mu.Lock()
-			out[r.FullName] = m
-			mu.Unlock()
+			defer mu.Unlock()
+			switch outcome {
+			case securityUnread:
+				stats.Unread++
+			case securityNoBlock:
+				stats.NoBlock++
+			}
+			if len(m) > 0 {
+				out[r.FullName] = m
+			}
 		}()
 	}
 	wg.Wait()
-	return out
+	return out, stats
 }
 
-func (c *Collector) repoSecurityAnalysis(ctx context.Context, baseURL, token string, r repo) map[string]string {
+type securityOutcome int
+
+const (
+	securityRead securityOutcome = iota
+	securityUnread
+	securityNoBlock
+)
+
+func (c *Collector) repoSecurityAnalysis(ctx context.Context, baseURL, token string, r repo) (map[string]string, securityOutcome) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/repos/"+r.FullName, nil)
 	if err != nil {
-		return nil
+		return nil, securityUnread
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	var body securityAnalysisResponse
 	if err := c.doJSONLimit(req, http.StatusOK, &body, 4<<20); err != nil {
 		log.FromContext(ctx).Debug().Err(err).Str("repo", r.FullName).Msg("repo-settings: security_and_analysis unread; keys omitted")
-		return nil
+		return nil, securityUnread
 	}
 	sa := body.SecurityAndAnalysis
 	if sa == nil {
-		return nil
+		return nil, securityNoBlock
 	}
 	m := map[string]string{}
 	if v, ok := observedStatus(sa.SecretScanning); ok {
@@ -275,7 +306,7 @@ func (c *Collector) repoSecurityAnalysis(ctx context.Context, baseURL, token str
 	if v, ok := observedStatus(sa.SecretScanningPushProtection); ok {
 		m[metaSecretScanningPush] = v
 	}
-	return m
+	return m, securityRead
 }
 
 func observedStatus(s *securityStatus) (string, bool) {

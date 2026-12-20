@@ -168,10 +168,13 @@ Populated 100/1k/10k synthetic App/workflow fixtures retain exact 6N+5 assets an
 7N+2 collected edges. Per-repository read reuse reduced requests from
 813/8,049/80,409 to 313/3,049/30,409 under the historical synchronous SBOM protocol.
 The supported async SBOM protocol has separate request costs: at 10k repositories,
-ready reports require 40,409 API requests plus 10,000 downloads; one pending poll
-per report raises the total from 50,409 to 60,409. Native graph replay and integration
+ready reports required 40,409 API requests plus 10,000 downloads, and one pending poll
+per report raised the total from 50,409 to 60,409, before GitHub posture stage 3. Stage 3
+adds N requests plus N/100 GraphQL batches: +10,100 at 10k (extrapolated from the measured
+1k delta), giving 50,509 API requests plus 10,000 downloads, and 60,509 + 10,000 with a
+pending poll per report. Native graph replay and integration
 checks passed for these changes. These are synthetic results, not live-provider
-throughput, quota or full-profile acceptance. GitHub posture stage 3 adds one request per repository for secret scanning settings (off with `repo_security_settings: off`) and a GraphQL query of up to 1,100 nodes per 100 repositories; the fixture ceilings become 7N+200 and 8N+200. See the measured records in
+throughput, quota or full-profile acceptance. GitHub posture stage 3 adds one request per repository for secret scanning settings (off with `repo_security_settings: off`) and a GraphQL query of 1,000 requested nodes per 100 repositories (about 1 point by GitHub's documented formula, a static estimate to confirm with `rateLimit { cost }`); the fixture ceilings become 7N+200 and 8N+200. Those N requests run before the CODEOWNERS, workflow and SBOM reads, so on a tight primary rate limit they spend the budget those reads would have used. See the measured records in
 [App/workflow visibility](../specs/github-app-workflow-visibility.md) and
 [async SBOM reports](../specs/github-async-sbom-reports.md).
 

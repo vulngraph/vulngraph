@@ -67,22 +67,26 @@ mkdir -m 700 ~/vulngraph-bootstrap && cd ~/vulngraph-bootstrap
 ```
 
 Pick `<target>` from `aarch64-apple-darwin`, `x86_64-apple-darwin`,
-`aarch64-unknown-linux-musl`, `x86_64-unknown-linux-musl`, and `<ver>` from the
-[release page](https://github.com/ClickHouse/clickhousectl/releases) (tag
-`v<ver>`):
+`aarch64-unknown-linux-musl`, `x86_64-unknown-linux-musl`, and `<tag>` (for
+example `v1.0.1`, the `v` is part of the asset names) from the
+[release page](https://github.com/ClickHouse/clickhousectl/releases):
 
 ```bash
-gh release download v<ver> -R ClickHouse/clickhousectl \
-  -p "clickhousectl-<target>-<ver>.tar.gz" -p SHA256SUMS
-grep " clickhousectl-<target>-<ver>.tar.gz\$" SHA256SUMS | shasum -a 256 -c -   # sha256sum -c - on Linux
-gh attestation verify clickhousectl-<target>-<ver>.tar.gz -R ClickHouse/clickhousectl
-mkdir unpacked && tar -xf clickhousectl-<target>-<ver>.tar.gz -C unpacked
-install -m 0755 unpacked/clickhousectl-<target>-<ver>/clickhousectl ~/.local/bin/
+gh release download <tag> -R ClickHouse/clickhousectl \
+  -p "clickhousectl-<target>-<tag>.tar.gz" -p SHA256SUMS
+line=$(grep " clickhousectl-<target>-<tag>.tar.gz\$" SHA256SUMS) && \
+  printf '%s\n' "$line" | shasum -a 256 -c -      # sha256sum -c - on Linux
+gh attestation verify clickhousectl-<target>-<tag>.tar.gz -R ClickHouse/clickhousectl
+mkdir unpacked && tar -xf clickhousectl-<target>-<tag>.tar.gz -C unpacked
+mkdir -p ~/.local/bin
+install -m 0755 unpacked/clickhousectl-<target>-<tag>/clickhousectl ~/.local/bin/
 clickhousectl telemetry disable                    # optional
 ```
 
-The `grep` makes a missing or mismatched checksum line fail instead of passing
-vacuously. The archive holds a directory `clickhousectl-<target>-<ver>/` with
+Run the lines one at a time and stop at the first failure. If the checksum line
+is missing, `grep` fails and nothing is checked, so that command stops instead
+of passing vacuously. The archive holds a directory
+`clickhousectl-<target>-<tag>/` with
 `clickhousectl` and `LICENSE`.
 
 ## 2. Sign in read-only and look around
@@ -194,14 +198,16 @@ granted and is not needed: migration 3's fresh-install path uses none of
 
 **Rotating a ClickHouse password.** Write the statement to a mode-600 file and
 send that; never put the password on a command line (`printf` is a shell
-builtin, so it is in no process's argv):
+builtin, so it is in no process's argv). Run from `~/vulngraph-bootstrap`; the
+old file is replaced only if the `ALTER` succeeded:
 
 ```bash
-umask 077
+cd ~/vulngraph-bootstrap && umask 077
 printf 'Vg%s*Z9' "$(openssl rand -hex 14)" > graph.pw.new
 printf "ALTER USER graph IDENTIFIED WITH sha256_password BY '%s';\n" "$(cat graph.pw.new)" > rotate.sql
-clickhousectl cloud clickhouse query --clickhouse <SERVICE> --org <ORG> --queries-file rotate.sql
-rm rotate.sql && mv graph.pw.new graph.pw      # then update the app's DSN secret
+clickhousectl cloud clickhouse query --clickhouse <SERVICE> --org <ORG> --queries-file rotate.sql \
+  && mv graph.pw.new graph.pw
+rm -f rotate.sql      # then update the app's DSN secret
 ```
 
 ## 6. Managed Postgres (not verified end to end)
@@ -241,25 +247,46 @@ PG_SSLROOTCERT=$PWD/postgres-ca.pem \
 ```
 
 [`bootstrap-postgres.sh`](bootstrap-postgres.sh) creates role `graph` and
-database `graph` owned by it, idempotently. It needs `psql` and `python3`.
+database `graph` owned by it, idempotently, and checks afterwards that `graph`
+can log in and owns the database (an existing database with another owner is
+reported, not adopted). It needs `psql` 16 or newer and `python3`.
 
 - The cleartext `graph` password never reaches the server: the script computes a
   SCRAM-SHA-256 verifier on your machine ([`scram_verifier.py`](scram_verifier.py),
   tested against the RFC 7677 vector) and sends only that, so no server log,
   `pg_stat_activity` or audit extension sees it. An existing role is left alone,
-  password included.
+  password included. **No live Postgres has yet been seen to accept the
+  pre-hashed verifier**; PostgreSQL documents that it stores one as given.
 - The admin password goes to `psql` through a mode-600 `PGPASSFILE` in a
   temporary directory removed on exit, not through the environment or argv.
-- With `PG_SSLROOTCERT` (the instance's CA file) the connection is `verify-full`.
-  Without it the script uses `sslmode=require` and warns that this encrypts but
-  does not authenticate the server. `PG_CHANNEL_BINDING=1` adds
-  `channel_binding=require`; that is unverified against Managed Postgres.
-- Rotating the role password: compute a verifier with
-  `python3 -I scram_verifier.py < pg-graph.pw.new` and run
-  `ALTER ROLE graph PASSWORD '<verifier>'` through `psql` the way the script
-  does. A lost password file does not match the live role.
+- The connection is `verify-full` against `PG_SSLROOTCERT` (the instance's CA
+  file), and libpq is set to accept only SCRAM-SHA-256 (`PGREQUIREAUTH`, libpq
+  16 or newer), so a man in the middle cannot get the admin password in
+  cleartext. The script refuses to run without a CA unless `PG_TLS_NO_VERIFY=1`,
+  which leaves the server unauthenticated (`PG_ALLOW_ANY_AUTH=1` skips the
+  libpq 16 requirement). `PG_CHANNEL_BINDING=1` adds `channel_binding=require`;
+  that is unverified against Managed Postgres.
 - `bootstrap-postgres_test.sh` tests it against a stub `psql`. It has never run
   against a real instance.
+
+**Rotating the role password** (same files and layout as above; the admin
+password never goes into a URL or argv, only into a mode-600 `PGPASSFILE`):
+
+```bash
+cd ~/vulngraph-bootstrap && umask 077
+printf 'Vg%s*Z9' "$(openssl rand -hex 14)" > pg-graph.pw.new
+verifier=$(python3 -I /absolute/path/to/checkout/deploy/clickhouse-cloud/scram_verifier.py < pg-graph.pw.new)
+printf '%s:5432:*:postgres:%s\n' "<host>" "$(sed -e 's/\\/\\\\/g' -e 's/:/\\:/g' pg-admin.pw)" > pgpass
+export PGPASSFILE=$PWD/pgpass PGSSLMODE=verify-full PGSSLROOTCERT=$PWD/postgres-ca.pem PGREQUIREAUTH=scram-sha-256
+psql --host <host> --port 5432 --username postgres --dbname postgres --no-psqlrc --no-password \
+     --set ON_ERROR_STOP=1 <<SQL && mv pg-graph.pw.new pg-graph.pw
+\\set verifier '$verifier'
+SELECT format('ALTER ROLE graph PASSWORD %L', :'verifier') \\gexec
+SQL
+rm -f pgpass          # then update the app's DSN secret
+```
+
+A password file that was lost does not match the live role; rotating is the fix.
 
 ## 7. DSNs
 

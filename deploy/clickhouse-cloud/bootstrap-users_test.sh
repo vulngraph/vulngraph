@@ -29,6 +29,16 @@ echo ok
 STUB
 chmod +x "$work/bin/clickhousectl"
 
+# openssl stub: the real one unless told to fail or to lose a race.
+real_openssl=$(command -v openssl)
+cat >"$work/bin/openssl" <<STUB
+#!/usr/bin/env bash
+if [ "\${STUB_OPENSSL:-}" = fail ]; then exit 1; fi
+if [ "\${STUB_OPENSSL:-}" = race ]; then printf 'Other*Content12' >"\$STUB_RACE_FILE"; fi
+exec "$real_openssl" "\$@"
+STUB
+chmod +x "$work/bin/openssl"
+
 check() {
   if ! "$@"; then
     echo "FAIL: $*" >&2
@@ -185,6 +195,41 @@ check lacks "$out5" "__GRAPH"
 check run "$work/out6" GRAPH_SCANNER_PASSWORD_FILE="$work/scanner.pw"
 check contains "$(cat "$work/statements.log")" "graph_scanner"
 check lacks "$(cat "$work/out6")" "$(cat "$work/scanner.pw")"
+
+# 6. A JWT failure after the first statement gets no hint.
+: >"$work/statements.log"
+if run "$work/out6b" STUB_FAIL_ON="GRANT SELECT ON system.detached_tables" STUB_FAIL_MSG="SQL error 164: Cannot execute query for JWT identity"; then fail=1; fi
+check lacks "$(cat "$work/out6b")" "hint:"
+
+# 7. A server message that echoes a password is redacted (statement without a placeholder).
+: >"$work/statements.log"
+if run "$work/out7" STUB_FAIL_ON="GRANT SELECT ON system.parts TO graph_migrate" STUB_FAIL_MSG="denied; password was $migrate_pw"; then fail=1; fi
+check lacks "$(cat "$work/out7")" "$migrate_pw"
+check contains "$(cat "$work/out7")" "password was ********"
+
+# 8. A failing openssl creates no file, reports no creation and sends nothing.
+: >"$work/statements.log"
+rm -f "$work/o-migrate.pw"
+if run "$work/out8" STUB_OPENSSL=fail GRAPH_MIGRATE_PASSWORD_FILE="$work/o-migrate.pw"; then
+  echo "FAIL: openssl failure must fail the script" >&2
+  fail=1
+fi
+check [ ! -e "$work/o-migrate.pw" ]
+check lacks "$(cat "$work/out8")" "created password file"
+check [ ! -s "$work/statements.log" ]
+
+# 9. A file that appears between the existence check and the write is never
+# overwritten and its content is never sent.
+: >"$work/statements.log"
+rm -f "$work/r-migrate.pw"
+if run "$work/out9" STUB_OPENSSL=race STUB_RACE_FILE="$work/r-migrate.pw" GRAPH_MIGRATE_PASSWORD_FILE="$work/r-migrate.pw"; then
+  echo "FAIL: losing the creation race must fail the script" >&2
+  fail=1
+fi
+check [ "$(cat "$work/r-migrate.pw")" = "Other*Content12" ]
+check [ ! -s "$work/statements.log" ]
+check lacks "$(cat "$work/out9")" "created password file"
+check [ -z "$(ls -A "$work/tmp")" ]
 
 if [ "$fail" -ne 0 ]; then
   echo "bootstrap-users_test.sh: FAILED" >&2

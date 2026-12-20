@@ -9,9 +9,12 @@ import base64
 import hashlib
 import hmac
 import os
+import re
 import sys
 
 ITERATIONS = 4096
+# The charset and length the bootstrap scripts accept; a CR or NUL never matches.
+PASSWORD = re.compile(rb"[A-Za-z0-9*._~-]{12,}")
 
 
 def verifier(password, salt, iterations=ITERATIONS):
@@ -25,9 +28,11 @@ def verifier(password, salt, iterations=ITERATIONS):
 
 
 def main():
-    password = sys.stdin.buffer.read().rstrip(b"\n")
-    if not password or not password.isascii():
-        sys.exit("scram_verifier: the password must be non-empty ASCII")
+    password = sys.stdin.buffer.read()
+    if password.endswith(b"\n"):
+        password = password[:-1]
+    if not PASSWORD.fullmatch(password):
+        sys.exit("scram_verifier: the password must be 12 or more of A-Z a-z 0-9 * . _ ~ -")
     print(verifier(password, os.urandom(16)))
 
 

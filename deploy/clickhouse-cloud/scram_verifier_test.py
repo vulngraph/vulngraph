@@ -48,14 +48,14 @@ class ScramVerifierTest(unittest.TestCase):
                               input=stdin, capture_output=True, check=False)
 
     def test_main_uses_a_random_salt_and_never_echoes_the_password(self):
-        first, second = self.run_main(b"Vgsecret*Z9\n"), self.run_main(b"Vgsecret*Z9\n")
+        first, second = self.run_main(b"Vgsecret1234*Z9\n"), self.run_main(b"Vgsecret1234*Z9\n")
         self.assertEqual(0, first.returncode)
         self.assertTrue(first.stdout.startswith(b"SCRAM-SHA-256$4096:"))
         self.assertNotEqual(first.stdout, second.stdout)
-        self.assertNotIn(b"Vgsecret", first.stdout + first.stderr)
+        self.assertNotIn(b"Vgsecret1234", first.stdout + first.stderr)
 
-    def test_main_rejects_empty_and_non_ascii(self):
-        for stdin in (b"", b"\n", "pässword".encode()):
+    def test_main_rejects_what_the_scripts_reject(self):
+        for stdin in (b"", b"\n", "pässword*abcdef".encode(), b"short*", b"abc*defghijklm\r\n", b"abc*defghi\x00jkl", b"abc*def ghijkl", b"abc*defghijkl\n\n"):
             self.assertNotEqual(0, self.run_main(stdin).returncode)
 
 

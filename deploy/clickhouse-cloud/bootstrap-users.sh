@@ -66,14 +66,15 @@ read_password() {
   local file=$1 pw generated
   if [ ! -e "$file" ]; then
     command -v openssl >/dev/null || { echo "openssl is needed to generate $file" >&2; return 1; }
-    generated=$(openssl rand -hex 14)
-    (set -o noclobber && printf 'Vg%s*Z9' "$generated" >"$file")
-    chmod 600 "$file"
+    generated=$(openssl rand -hex 14) || return 1
+    [ "${#generated}" -eq 28 ] || { echo "openssl returned an unexpected value" >&2; return 1; }
+    (set -o noclobber && printf 'Vg%s*Z9' "$generated" >"$file") || { echo "$file appeared or cannot be written" >&2; return 1; }
+    chmod 600 "$file" || return 1
     echo "created password file $file. It is applied only if the user does not exist yet:" \
       "CREATE USER IF NOT EXISTS keeps an existing user's password (see the README on rotation)." >&2
   fi
   [ -f "$file" ] || { echo "$file is not a regular file" >&2; return 1; }
-  pw=$(cat -- "$file")
+  pw=$(cat -- "$file") || return 1
   case $pw in
     *[!A-Za-z0-9*._~-]* | '') echo "$file: only A-Z a-z 0-9 * . _ ~ - are allowed" >&2; return 1 ;;
   esac
@@ -93,10 +94,10 @@ app_pw=__unused__
 scanner_pw=__unused__
 if [ -z "$dry_run" ]; then
   command -v clickhousectl >/dev/null || { echo "clickhousectl is not on PATH" >&2; exit 1; }
-  migrate_pw=$(read_password "$GRAPH_MIGRATE_PASSWORD_FILE")
-  app_pw=$(read_password "$GRAPH_PASSWORD_FILE")
+  migrate_pw=$(read_password "$GRAPH_MIGRATE_PASSWORD_FILE") || exit 1
+  app_pw=$(read_password "$GRAPH_PASSWORD_FILE") || exit 1
   if [ -n "$scanner_file" ]; then
-    scanner_pw=$(read_password "$scanner_file")
+    scanner_pw=$(read_password "$scanner_file") || exit 1
   fi
 fi
 
@@ -135,7 +136,9 @@ while IFS= read -r statement; do
     case $statement in
       *PASSWORD__*)
         # The server message may quote the statement; keep only its code.
-        printf '%s\n' "$(redact "$out" | sed -n 's/.*\(Code: [0-9]*\).*/\1/p' | head -n 1)" >&2
+        code=$(redact "$out" | sed -n 's/.*\(Code: [0-9]*\).*/\1/p' | head -n 1)
+        if [ -z "$code" ]; then code=$(redact "$out" | head -n 1); fi
+        printf '%s\n' "$code" >&2
         echo "(server message withheld: the statement carries a password)" >&2
         ;;
       *) printf '%s\n' "$(redact "$out")" >&2 ;;

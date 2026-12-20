@@ -3,7 +3,7 @@
 # Postgres whose admin is a superuser). NOT yet verified end to end.
 #
 # Usage: PG_HOST=<host> PG_ADMIN_PASSWORD_FILE=<path> PG_GRAPH_PASSWORD_FILE=<path> \
-#          [PG_SSLROOTCERT=<ca file>] [PG_CHANNEL_BINDING=1] \
+#          PG_SSLROOTCERT=<ca file> [PG_CHANNEL_BINDING=1] \
 #          /absolute/path/to/bootstrap-postgres.sh
 #
 # Needs psql, python3 (it computes the SCRAM-SHA-256 verifier of the graph
@@ -17,8 +17,11 @@
 # directory removed on exit; no password is on a command line or in the
 # environment. A missing PG_GRAPH_PASSWORD_FILE is created (mode 600) with a
 # generated password, and an existing role is left as it is, including its
-# password. With PG_SSLROOTCERT the connection uses verify-full; without it only
-# `require`, which encrypts but does not authenticate the server.
+# password. The connection is verify-full against PG_SSLROOTCERT, and libpq is
+# told to accept only SCRAM-SHA-256 (PGREQUIREAUTH, libpq 16 or newer), so a
+# man in the middle cannot ask for the admin password in cleartext. Without a CA
+# the script refuses, unless PG_TLS_NO_VERIFY=1, which leaves the server
+# unauthenticated. PG_ALLOW_ANY_AUTH=1 skips the libpq 16 requirement.
 # PG_CHANNEL_BINDING=1 adds channel_binding=require; that is unverified against
 # Managed Postgres.
 set -euo pipefail
@@ -31,9 +34,13 @@ here=$(cd "$(dirname "$0")" && pwd)
 admin_user="${PG_ADMIN_USER:-postgres}"
 port="${PG_PORT:-5432}"
 case $port in
-  6432) echo "refusing the pooled port 6432; use 5432" >&2; exit 1 ;;
   '' | *[!0-9]*) echo "PG_PORT must be a number" >&2; exit 1 ;;
 esac
+port=$((10#$port))
+if [ "$port" -eq 6432 ]; then
+  echo "refusing the pooled port 6432; use 5432" >&2
+  exit 1
+fi
 for path in "$PG_ADMIN_PASSWORD_FILE" "$PG_GRAPH_PASSWORD_FILE" "${PG_SSLROOTCERT:-}"; do
   case $path in
     -*) echo "$path: a path must not start with '-'" >&2; exit 1 ;;
@@ -41,6 +48,15 @@ for path in "$PG_ADMIN_PASSWORD_FILE" "$PG_GRAPH_PASSWORD_FILE" "${PG_SSLROOTCER
 done
 command -v psql >/dev/null || { echo "psql is not on PATH" >&2; exit 1; }
 command -v python3 >/dev/null || { echo "python3 is needed for the SCRAM verifier" >&2; exit 1; }
+if [ -z "${PG_SSLROOTCERT:-}" ] && [ "${PG_TLS_NO_VERIFY:-}" != 1 ]; then
+  echo "set PG_SSLROOTCERT to the instance's CA file; without it the server is not authenticated (PG_TLS_NO_VERIFY=1 accepts that)" >&2
+  exit 1
+fi
+psql_major=$(psql --version | sed -n 's/^[^0-9]*\([0-9][0-9]*\).*/\1/p' | head -n 1)
+if [ "${PG_ALLOW_ANY_AUTH:-}" != 1 ] && { [ -z "$psql_major" ] || [ "$psql_major" -lt 16 ]; }; then
+  echo "psql ${psql_major:-?} is older than 16, which cannot require SCRAM-SHA-256 (PGREQUIREAUTH); upgrade it, or set PG_ALLOW_ANY_AUTH=1" >&2
+  exit 1
+fi
 
 umask 077
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/bootstrap-postgres.XXXXXX")
@@ -82,21 +98,33 @@ if [ -n "${PG_SSLROOTCERT:-}" ]; then
   [ -r "$PG_SSLROOTCERT" ] || { echo "cannot read $PG_SSLROOTCERT" >&2; exit 1; }
   export PGSSLMODE=verify-full PGSSLROOTCERT="$PG_SSLROOTCERT"
 else
-  echo "warning: no PG_SSLROOTCERT; sslmode=require encrypts but does not authenticate the server" >&2
+  echo "warning: PG_TLS_NO_VERIFY=1: the connection is encrypted but the server is not authenticated" >&2
   export PGSSLMODE=require
+fi
+if [ "${PG_ALLOW_ANY_AUTH:-}" != 1 ]; then
+  export PGREQUIREAUTH=scram-sha-256
 fi
 if [ "${PG_CHANNEL_BINDING:-}" = 1 ]; then
   export PGCHANNELBINDING=require
 fi
 
-verifier=$(python3 -I "$here/scram_verifier.py" <"$PG_GRAPH_PASSWORD_FILE")
+verifier=$(python3 -I "$here/scram_verifier.py" <"$PG_GRAPH_PASSWORD_FILE") || exit 1
 
-psql --host "$PG_HOST" --port "$port" --username "$admin_user" --dbname postgres \
-  --no-psqlrc --no-password --set ON_ERROR_STOP=1 --quiet <<SQL
+psql_args=(--host "$PG_HOST" --port "$port" --username "$admin_user" --dbname postgres --no-psqlrc --no-password)
+
+psql "${psql_args[@]}" --set ON_ERROR_STOP=1 --quiet <<SQL
 \\set verifier '$verifier'
 SELECT format('CREATE ROLE graph LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE', :'verifier')
   WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'graph') \\gexec
 SELECT 'CREATE DATABASE graph OWNER graph'
   WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'graph') \\gexec
 SQL
-echo "done: role and database graph exist; an existing role keeps its password"
+
+# An existing role or database may not be what was meant: check before saying done.
+ok=$(psql "${psql_args[@]}" --set ON_ERROR_STOP=1 --tuples-only --no-align --command \
+  "SELECT count(*) FROM pg_database d JOIN pg_roles r ON r.oid = d.datdba WHERE d.datname = 'graph' AND r.rolname = 'graph' AND r.rolcanlogin")
+if [ "$ok" != 1 ]; then
+  echo "role graph or database graph exists but graph does not own the database or cannot log in; fix it by hand" >&2
+  exit 1
+fi
+echo "done: role graph (can log in) owns database graph; an existing role keeps its password"

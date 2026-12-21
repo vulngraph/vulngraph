@@ -114,11 +114,27 @@ The other user commands run the same way (`graph user <create|list|password|totp
 ```
 
 `user password` takes an optional `--password`, with the same shell-history
-caveat as `user create`. Each of these writes an audit row
-(`auth.password_reset`, `auth.totp_enroll`, `auth.totp_remove`; actor `cli`),
-so they need ClickHouse as well as Postgres. A locked-out admin with direct
-database access to the cluster can run them; there is no HTTP path for a
-password or TOTP reset.
+caveat as `user create`. Each change writes an audit row
+(`auth.password_reset`, `auth.totp_enroll`, `auth.totp_remove`; actor `cli`;
+`user list` writes none), so the commands need ClickHouse as well as Postgres.
+Whoever can run them in the cluster can run them; there is no HTTP path for a
+password or TOTP reset. They do not need the TOTP seed to decrypt, so they work
+when `GRAPH_SECRET_KEY` is wrong or lost.
+
+What each command leaves alone:
+
+- A command ends sessions when it changes what proves identity or authority,
+  not when it removes a factor. `user password` ends the user's sessions;
+  `user totp --remove` does not, on purpose: existing sessions were opened with
+  the stronger factor. For a lost or stolen device also run `user password`.
+- A password reset does not end the user's API keys, MCP OAuth tokens or agent
+  identities. For a suspected compromise, revoke or delete those separately
+  ([A leaked API key](../docs/security-hardening.md#a-leaked-api-key)).
+- Resetting the password of an SSO-provisioned account gives it a working
+  password, which matters when password login is on (Google or Okta without a
+  proxy, or `PASSWORD_LOGIN_BREAK_GLASS=true`).
+- A reset on a disabled account succeeds and leaves it disabled; the command
+  prints `(account is disabled)`.
 
 ### Sign-in modes
 
@@ -131,7 +147,7 @@ Pick one; the settings live in the linked sections.
   in with the password alone. See
   [Admin MFA](../docs/security-hardening.md#admin-mfa) and
   [production checklist step 7](../docs/production-checklist.md#7-the-first-admin-with-totp).
-- **Behind a VPN or tailnet, password only.** Vulngraph has no setting for the
+- **Behind a VPN or tailnet (still password-based).** Vulngraph has no setting for the
   network: it checks the password (and TOTP, if enrolled), not where the
   request came from. If you keep the ingress reachable only over your VPN, the
   password is the only factor unless you enroll TOTP, and

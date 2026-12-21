@@ -597,14 +597,24 @@ Vulngraph's only local second factor is TOTP, enrolled with
 `graph user totp --email <user>`. Running it again replaces the seed (each run
 is an `auth.totp_enroll` row, `replaced: true` for a reset), and
 `graph user totp --email <user> --remove` clears it for a user who lost the
-authenticator (an `auth.totp_remove` row; an error if none is enrolled). TOTP is checked only on password sign-in (`POST /api/auth/login`).
-Google, Okta, IAP and oauth2-proxy sign-ins never ask for it, and Vulngraph
+authenticator (an `auth.totp_remove` row; an error if none is enrolled). TOTP
+is checked only on password sign-in (`POST /api/auth/login`). Google, Okta, IAP and oauth2-proxy sign-ins never ask for it, and Vulngraph
 does not read the IdP's `amr`/`acr` claims, so for them MFA is whatever the
 IdP enforces. A forgotten password is reset with
 `graph user password --email <user>`, which prints a new generated password
 once and ends that user's sessions (an `auth.password_reset` row with
 `sessions_revoked`). Both commands need the database and ClickHouse, the same
-trust as `graph user create`; `graph user list` shows who has 2FA on.
+trust as `graph user create`, but not the TOTP seed to decrypt, so they work
+when `GRAPH_SECRET_KEY` is wrong or lost. `graph user list` shows who has 2FA on.
+
+A command ends sessions when it changes what proves identity or authority, not
+when it removes a factor. So a password reset ends the user's sessions but not
+their API keys, MCP OAuth tokens or agent identities (revoke or delete those
+separately for a suspected compromise), and removing TOTP ends none, on purpose:
+existing sessions were opened with the stronger factor. For a lost or stolen
+device also run `graph user password`. A reset on an SSO-provisioned account
+gives it a working password, which matters when password login is on, and on a
+disabled account it succeeds and leaves the account disabled.
 
 By default TOTP is optional. `REQUIRE_ADMIN_TOTP=true` on serve (`true` or
 `false`, case-insensitive; any other value stops serve at startup; Helm:

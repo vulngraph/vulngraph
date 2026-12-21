@@ -20,6 +20,7 @@ type stubUsers struct {
 	removed    bool
 	enrolled   bool
 	revokedFor int64
+	disabled   bool
 }
 
 func (s *stubUsers) CreateUser(_ context.Context, email, password string, role auth.Role) (auth.User, error) {
@@ -29,9 +30,9 @@ func (s *stubUsers) CreateUser(_ context.Context, email, password string, role a
 
 func (s *stubUsers) ListUsers(context.Context) ([]auth.User, error) { return s.users, s.err }
 
-func (s *stubUsers) ResetPassword(_ context.Context, email, password string) (int64, error) {
+func (s *stubUsers) ResetPassword(_ context.Context, email, password string) (auth.PasswordReset, error) {
 	s.gotEmail, s.gotPass = email, password
-	return s.revokedFor, s.err
+	return auth.PasswordReset{SessionsRevoked: s.revokedFor, Disabled: s.disabled}, s.err
 }
 
 func (s *stubUsers) EnrollTOTP(_ context.Context, email string) (string, error) {
@@ -75,6 +76,12 @@ func TestUserPassword(t *testing.T) {
 
 		require.Len(t, svc.gotPass, 24)
 		require.Equal(t, "password reset for a@example.com; 2 session(s) ended\npassword: "+svc.gotPass+"\n", out.String())
+	})
+
+	t.Run("a disabled account is flagged", func(t *testing.T) {
+		var out bytes.Buffer
+		require.NoError(t, userPassword(context.Background(), &stubUsers{disabled: true}, &out, []string{"--email", "a@example.com"}))
+		require.Contains(t, out.String(), "(account is disabled)\n")
 	})
 
 	t.Run("a given password is used and not echoed", func(t *testing.T) {

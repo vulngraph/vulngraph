@@ -21,7 +21,7 @@ const userUsage = "graph user <create|list|password|totp|token>"
 type userService interface {
 	CreateUser(ctx context.Context, email, password string, role auth.Role) (auth.User, error)
 	ListUsers(ctx context.Context) ([]auth.User, error)
-	ResetPassword(ctx context.Context, email, password string) (int64, error)
+	ResetPassword(ctx context.Context, email, password string) (auth.PasswordReset, error)
 	EnrollTOTP(ctx context.Context, email string) (string, error)
 	RemoveTOTP(ctx context.Context, email string) error
 	IssueToken(ctx context.Context, email string) (string, error)
@@ -154,12 +154,15 @@ func userPassword(ctx context.Context, svc userService, out io.Writer, args []st
 	if err != nil {
 		return fmt.Errorf("user password: %w", err)
 	}
-	revoked, err := svc.ResetPassword(ctx, *email, pw)
+	res, err := svc.ResetPassword(ctx, *email, pw)
 	if err != nil {
 		return fmt.Errorf("user password: %w", err)
 	}
 
-	_, _ = fmt.Fprintf(out, "password reset for %s; %d session(s) ended\n", auth.NormalizeEmail(*email), revoked)
+	_, _ = fmt.Fprintf(out, "password reset for %s; %d session(s) ended\n", auth.NormalizeEmail(*email), res.SessionsRevoked)
+	if res.Disabled {
+		_, _ = fmt.Fprintln(out, "(account is disabled)")
+	}
 	if generated {
 		_, _ = fmt.Fprintf(out, "password: %s\n", pw)
 	}

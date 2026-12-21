@@ -307,12 +307,49 @@ func TestRemoveTOTP_ClearsSecretAndIsAudited(t *testing.T) {
 }
 
 func TestRemoveTOTP_Refusals(t *testing.T) {
-	svc, _, a, _ := newAuditedAuth(t)
+	svc, repo, a, _ := newAuditedAuth(t)
 	ctx := context.Background()
 
 	require.ErrorIs(t, svc.RemoveTOTP(ctx, "admin@example.com"), ErrTOTPNotEnrolled)
 	require.ErrorIs(t, svc.RemoveTOTP(ctx, "nobody@example.com"), ErrNotFound)
-	require.Empty(t, a.rows, "a refused removal writes no row")
+
+	_, err := svc.EnrollTOTP(ctx, "admin@example.com")
+	require.NoError(t, err)
+	a.rows = nil
+	repo.clearTOTPErr = errors.New("connection reset")
+	require.Error(t, svc.RemoveTOTP(ctx, "admin@example.com"))
+	require.Empty(t, a.rows, "a refused or failed removal writes no row")
+	require.NotEmpty(t, repo.users["admin@example.com"].TOTPSecret, "the failed removal left the secret")
+}
+
+// Both commands are the way out of a lockout, so neither may need the TOTP
+// seed to open: with a wrong or lost GRAPH_SECRET_KEY the credentials lookup
+// fails, and they must still work.
+func TestRemoveTOTPAndResetPassword_WorkWithAnUnopenableSeed(t *testing.T) {
+	svc, repo, a, _ := newAuditedAuth(t)
+	ctx := context.Background()
+	_, err := svc.EnrollTOTP(ctx, "admin@example.com")
+	require.NoError(t, err)
+	repo.credsErr = errors.New("open totp seed: wrong key")
+
+	_, err = svc.ResetPassword(ctx, "admin@example.com", "a-brand-new-password")
+	require.NoError(t, err)
+	require.NoError(t, svc.RemoveTOTP(ctx, "admin@example.com"))
+
+	require.Empty(t, repo.users["admin@example.com"].TOTPSecret)
+	require.Len(t, rowsWithAction(a.rows, AuditActionPasswordReset), 1)
+	require.Len(t, rowsWithAction(a.rows, AuditActionTOTPRemove), 1)
+}
+
+func TestResetPassword_DisabledAccountSucceedsAndStaysDisabled(t *testing.T) {
+	svc, repo, _, _ := newAuditedAuth(t)
+	repo.disable("admin@example.com")
+
+	res, err := svc.ResetPassword(context.Background(), "admin@example.com", "a-brand-new-password")
+
+	require.NoError(t, err)
+	require.True(t, res.Disabled)
+	require.NotNil(t, repo.users["admin@example.com"].DisabledAt)
 }
 
 func TestResetPassword_ReplacesPasswordEndsSessionsAndIsAudited(t *testing.T) {
@@ -325,10 +362,11 @@ func TestResetPassword_ReplacesPasswordEndsSessionsAndIsAudited(t *testing.T) {
 	require.NoError(t, err)
 	a.rows = nil
 
-	revoked, err := svc.ResetPassword(ctx, "Admin@Example.com", newPassword)
+	res, err := svc.ResetPassword(ctx, "Admin@Example.com", newPassword)
 	require.NoError(t, err)
 
-	require.Equal(t, int64(2), revoked)
+	require.Equal(t, int64(2), res.SessionsRevoked)
+	require.False(t, res.Disabled)
 	for _, token := range []string{oldToken, otherToken} {
 		_, err = svc.Authenticate(ctx, token)
 		require.ErrorIs(t, err, ErrUnauthenticated)
@@ -350,13 +388,16 @@ func TestResetPassword_Refusals(t *testing.T) {
 	svc, repo, a, _ := newAuditedAuth(t)
 	ctx := context.Background()
 
+	const password = "a-brand-new-password"
 	_, err := svc.ResetPassword(ctx, "admin@example.com", "short")
 	require.ErrorIs(t, err, ErrPasswordTooShort)
-	_, err = svc.ResetPassword(ctx, "nobody@example.com", "a-brand-new-password")
+	_, err = svc.ResetPassword(ctx, "nobody@example.com", password)
 	require.ErrorIs(t, err, ErrNotFound)
+	require.NotContains(t, err.Error(), password)
 	repo.userWriteErr = errors.New("connection reset")
-	_, err = svc.ResetPassword(ctx, "admin@example.com", "a-brand-new-password")
+	_, err = svc.ResetPassword(ctx, "admin@example.com", password)
 	require.Error(t, err)
+	require.NotContains(t, err.Error(), password)
 
 	require.Empty(t, a.rows, "a refused reset writes no row")
 	repo.userWriteErr = nil

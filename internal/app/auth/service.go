@@ -30,6 +30,9 @@ type Repo interface {
 	CreateUserOrFirstAdmin(ctx context.Context, email, passwordHash string, role Role) (User, error)
 	ListUsers(ctx context.Context) ([]User, error)
 	GetUserCredentialsByEmail(ctx context.Context, email string) (UserCredentials, error)
+	// GetUserByEmail never opens the sealed TOTP seed, so it works when
+	// GRAPH_SECRET_KEY is wrong or lost.
+	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserCredentialsByOIDC(ctx context.Context, issuer, subject string) (UserCredentials, error)
 	BindOIDCIdentity(ctx context.Context, userID, issuer, subject string) error
 	GetUserBySessionToken(ctx context.Context, tokenHash string) (User, error)
@@ -442,8 +445,8 @@ func (s *Service) CreateUser(ctx context.Context, email, password string, role R
 	if !role.Valid() {
 		return User{}, fmt.Errorf("CreateUser: %w %q", ErrInvalidRole, role)
 	}
-	if len(password) < minPasswordLength {
-		return User{}, fmt.Errorf("CreateUser: %w: must be at least %d characters", ErrPasswordTooShort, minPasswordLength)
+	if err := checkPasswordLength(password); err != nil {
+		return User{}, fmt.Errorf("CreateUser: %w", err)
 	}
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
@@ -491,46 +494,64 @@ func (s *Service) EnrollTOTP(ctx context.Context, email string) (string, error) 
 
 // RemoveTOTP clears the user's TOTP secret, so password sign-in no longer asks
 // for a code. It is the way out when an authenticator is lost or was enrolled
-// by mistake. ErrTOTPNotEnrolled when there is none to remove.
+// by mistake, so it never opens the seed. ErrTOTPNotEnrolled when there is none
+// to remove. It does not end sessions: they were opened with the stronger factor.
+//
+// A command ends sessions when it changes what proves identity or authority
+// (a password reset, a role change, a disable), not when it removes a factor.
 func (s *Service) RemoveTOTP(ctx context.Context, email string) error {
 	email = NormalizeEmail(email)
-	creds, err := s.repo.GetUserCredentialsByEmail(ctx, email)
+	user, err := s.repo.GetUserByEmail(ctx, email)
 	if err != nil {
 		return fmt.Errorf("RemoveTOTP: %w", err)
 	}
-	if creds.TOTPSecret == "" {
-		return fmt.Errorf("RemoveTOTP: %w", ErrTOTPNotEnrolled)
-	}
-	if err := s.repo.ClearTOTPSecret(ctx, creds.ID); err != nil {
+	if err := s.repo.ClearTOTPSecret(ctx, user.ID); err != nil {
 		return fmt.Errorf("RemoveTOTP: %w", err)
 	}
-	s.record(ctx, AuditActionTOTPRemove, creds.ID, map[string]any{"email": creds.Email})
+	s.record(ctx, AuditActionTOTPRemove, user.ID, map[string]any{"email": user.Email})
 	return nil
 }
 
+// PasswordReset is the outcome of ResetPassword.
+type PasswordReset struct {
+	SessionsRevoked int64
+	// Disabled is true when the account is disabled: the reset succeeded and
+	// the account stays disabled.
+	Disabled bool
+}
+
 // ResetPassword replaces the user's password and ends all of their sessions in
-// the same transaction, returning how many ended. The password is not echoed
-// anywhere: neither the audit row nor an error carries it. API keys are
-// separate credentials and are not touched.
-func (s *Service) ResetPassword(ctx context.Context, email, password string) (int64, error) {
+// the same transaction. The password is not echoed anywhere: neither the audit
+// row nor an error carries it. API keys, MCP OAuth tokens and agent identities
+// are separate credentials and are not touched. It works on a disabled account
+// (which stays disabled) and gives an SSO-provisioned account a usable password.
+func (s *Service) ResetPassword(ctx context.Context, email, password string) (PasswordReset, error) {
 	email = NormalizeEmail(email)
-	if len(password) < minPasswordLength {
-		return 0, fmt.Errorf("ResetPassword: %w: must be at least %d characters", ErrPasswordTooShort, minPasswordLength)
+	if err := checkPasswordLength(password); err != nil {
+		return PasswordReset{}, fmt.Errorf("ResetPassword: %w", err)
 	}
-	creds, err := s.repo.GetUserCredentialsByEmail(ctx, email)
+	user, err := s.repo.GetUserByEmail(ctx, email)
 	if err != nil {
-		return 0, fmt.Errorf("ResetPassword: %w", err)
+		return PasswordReset{}, fmt.Errorf("ResetPassword: %w", err)
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
 	if err != nil {
-		return 0, fmt.Errorf("ResetPassword: %w", err)
+		return PasswordReset{}, fmt.Errorf("ResetPassword: %w", err)
 	}
-	revoked, err := s.repo.SetUserPassword(ctx, creds.ID, string(hash), true)
+	revoked, err := s.repo.SetUserPassword(ctx, user.ID, string(hash), true)
 	if err != nil {
-		return 0, fmt.Errorf("ResetPassword: %w", err)
+		return PasswordReset{}, fmt.Errorf("ResetPassword: %w", err)
 	}
-	s.record(ctx, AuditActionPasswordReset, creds.ID, map[string]any{"email": creds.Email, "sessions_revoked": revoked})
-	return revoked, nil
+	s.record(ctx, AuditActionPasswordReset, user.ID, map[string]any{"email": user.Email, "sessions_revoked": revoked})
+	return PasswordReset{SessionsRevoked: revoked, Disabled: user.DisabledAt != nil}, nil
+}
+
+// checkPasswordLength is the one home of the password policy: length only.
+func checkPasswordLength(password string) error {
+	if len(password) < minPasswordLength {
+		return fmt.Errorf("%w: must be at least %d characters", ErrPasswordTooShort, minPasswordLength)
+	}
+	return nil
 }
 
 // totpPeriod and totpSkew match what EnrollTOTP provisions (pquerna/otp

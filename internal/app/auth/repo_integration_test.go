@@ -194,6 +194,17 @@ func TestPGRepo_RemoveTOTPAndResetPassword(t *testing.T) {
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, "DELETE FROM users WHERE email = $1", email) })
 	user, err := repo.CreateUser(ctx, email, "old-hash", RoleViewer)
 	require.NoError(t, err)
+	otherEmail := "it-reset-other-" + time.Now().Format("150405.000000") + "@example.com"
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, "DELETE FROM users WHERE email = $1", otherEmail) })
+	other, err := repo.CreateUser(ctx, otherEmail, "other-hash", RoleViewer)
+	require.NoError(t, err)
+	require.NoError(t, repo.SetTOTPSecret(ctx, other.ID, "other-secret"))
+
+	byEmail, err := repo.GetUserByEmail(ctx, email)
+	require.NoError(t, err)
+	require.Equal(t, user.ID, byEmail.ID)
+	_, err = repo.GetUserByEmail(ctx, "nobody-"+email)
+	require.ErrorIs(t, err, ErrNotFound)
 
 	require.ErrorIs(t, repo.ClearTOTPSecret(ctx, user.ID), ErrTOTPNotEnrolled)
 	require.NoError(t, repo.SetTOTPSecret(ctx, user.ID, "secret"))
@@ -204,6 +215,20 @@ func TestPGRepo_RemoveTOTPAndResetPassword(t *testing.T) {
 	require.Empty(t, creds.TOTPSecret)
 	require.False(t, creds.TOTPEnabled)
 	require.ErrorIs(t, repo.ClearTOTPSecret(ctx, user.ID), ErrTOTPNotEnrolled)
+	otherCreds, err := repo.GetUserCredentialsByEmail(ctx, otherEmail)
+	require.NoError(t, err)
+	require.Equal(t, "other-secret", otherCreds.TOTPSecret, "clearing one user's secret leaves the other's")
+
+	// A seed that cannot be opened (wrong key) must not block the way out.
+	_, err = pool.Exec(ctx, "UPDATE users SET totp_secret = 'plainseed' WHERE id = $1", user.ID)
+	require.NoError(t, err)
+	_, err = repo.GetUserCredentialsByEmail(ctx, email)
+	require.Error(t, err)
+	_, err = repo.GetUserByEmail(ctx, email)
+	require.NoError(t, err)
+	require.NoError(t, repo.ClearTOTPSecret(ctx, user.ID))
+
+	require.ErrorIs(t, repo.ClearTOTPSecret(ctx, "00000000-0000-0000-0000-000000000000"), ErrNotFound)
 
 	for i := range 2 {
 		require.NoError(t, repo.CreateSession(ctx, fmt.Sprintf("rst-%d-%s", i, user.ID), user.ID, time.Now().Add(time.Hour)))
@@ -215,6 +240,10 @@ func TestPGRepo_RemoveTOTPAndResetPassword(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "new-hash", creds.PasswordHash)
 	require.Greater(t, creds.AuthorityVersion, user.AuthorityVersion, "the credential change bumps authority_version")
+
+	otherCreds, err = repo.GetUserCredentialsByEmail(ctx, otherEmail)
+	require.NoError(t, err)
+	require.Equal(t, "other-hash", otherCreds.PasswordHash, "resetting one password leaves the other's")
 
 	_, err = repo.SetUserPassword(ctx, "00000000-0000-0000-0000-000000000000", "x", true)
 	require.ErrorIs(t, err, ErrNotFound)

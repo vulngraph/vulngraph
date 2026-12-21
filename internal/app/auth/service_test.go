@@ -123,6 +123,25 @@ func (f *fakeRepo) SetTOTPSecret(_ context.Context, userID, secret string) error
 	return ErrNotFound
 }
 
+func (f *fakeRepo) ClearTOTPSecret(_ context.Context, userID string) error {
+	for email, creds := range f.users {
+		if creds.ID == userID {
+			if creds.TOTPSecret == "" {
+				return ErrTOTPNotEnrolled
+			}
+			creds.TOTPSecret = ""
+			f.users[email] = creds
+			delete(f.totpSteps, userID)
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
+func (f *fakeRepo) SetUserPassword(ctx context.Context, id, passwordHash string, revokeSessions bool) (int64, error) {
+	return f.updateUser(ctx, id, revokeSessions, func(c *UserCredentials) { c.PasswordHash = passwordHash })
+}
+
 func (f *fakeRepo) AdvanceTOTPStep(_ context.Context, userID string, step int64) error {
 	if last, ok := f.totpSteps[userID]; ok && step <= last {
 		return ErrTOTPReplayed

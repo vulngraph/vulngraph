@@ -594,13 +594,17 @@ Every token minted is an `auth.token_issue` row in `audit_events` (actor
 ### Admin MFA
 
 Vulngraph's only local second factor is TOTP, enrolled with
-`graph user totp --email <user>`. Running it again replaces the seed: that is
-the TOTP reset (each run is an `auth.totp_enroll` row, `replaced: true` for a
-reset). TOTP is checked only on password sign-in (`POST /api/auth/login`).
+`graph user totp --email <user>`. Running it again replaces the seed (each run
+is an `auth.totp_enroll` row, `replaced: true` for a reset), and
+`graph user totp --email <user> --remove` clears it for a user who lost the
+authenticator (an `auth.totp_remove` row; an error if none is enrolled). TOTP is checked only on password sign-in (`POST /api/auth/login`).
 Google, Okta, IAP and oauth2-proxy sign-ins never ask for it, and Vulngraph
 does not read the IdP's `amr`/`acr` claims, so for them MFA is whatever the
-IdP enforces. There is no password-reset path: an admin who forgot a password
-is given a new account or signs in through SSO.
+IdP enforces. A forgotten password is reset with
+`graph user password --email <user>`, which prints a new generated password
+once and ends that user's sessions (an `auth.password_reset` row with
+`sessions_revoked`). Both commands need the database and ClickHouse, the same
+trust as `graph user create`; `graph user list` shows who has 2FA on.
 
 By default TOTP is optional. `REQUIRE_ADMIN_TOTP=true` on serve (`true` or
 `false`, case-insensitive; any other value stops serve at startup; Helm:
@@ -978,6 +982,8 @@ command) logs `AUDIT WRITE FAILED` at error level: alert on that line. The
 | `auth.user_delete` | `user` | `DELETE /api/users/{id}` (the user's sessions and API keys go with it) | `email`, `role` |
 | `auth.sessions_revoke` | `user` | `POST /api/users/{id}/revoke-sessions` | `email`, `sessions_revoked` |
 | `auth.totp_enroll` | `user` | `graph user totp` | `email`, `replaced` (true: an enrolled seed was reset) |
+| `auth.totp_remove` | `user` | `graph user totp --remove` | `email` |
+| `auth.password_reset` | `user` | `graph user password` (ends the user's sessions) | `email`, `sessions_revoked` |
 | `auth.token_issue` | `user` | `graph user token` | `email`, `role`, `expires_at` |
 | `auth.login` | `user` | a session starts: a password sign-in, or a Google, Okta, IAP or oauth2-proxy sign-in (actor: the user) | `email`, `method` (`password`, `oidc` with `issuer`, or `oauth2_proxy`); `totp` (enrolled) for a password sign-in |
 | `auth.login_failed` | `user` (`target_id` the account the sign-in matched, or empty; an SSO refusal names one only for `disabled` and `identity_mismatch`, since its domain, hosted-domain, group and verified-email gates refuse before any account is looked up) | a refused password sign-in, whatever the failed factor; a Google or Okta callback, IAP or oauth2-proxy sign-in refused after the identity provider vouched for the identity (actor `unknown`) | `method` (`password`, `google`, `okta`, `iap`, `oauth2_proxy`), `reason` (`unknown_email`, `wrong_password`, `disabled`, `admin_totp_required`, `wrong_or_missing_totp`, `totp_replayed`, `email_unverified`, `domain_not_allowed`, `hosted_domain_not_allowed`, `required_group_missing`, `identity_mismatch`), `email` as typed or asserted (left out, with `email_malformed: true`, when it is not an email address) |

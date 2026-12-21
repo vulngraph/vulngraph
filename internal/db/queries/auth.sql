@@ -50,6 +50,13 @@ SELECT count(*) FROM users WHERE role = 'admin' AND disabled_at IS NULL;
 -- name: SetUserTOTPSecret :exec
 UPDATE users SET totp_secret = $2, totp_last_step = NULL, updated_at = now() WHERE id = $1;
 
+-- name: ClearUserTOTPSecret :execrows
+UPDATE users SET totp_secret = NULL, totp_last_step = NULL, updated_at = now()
+WHERE id = $1 AND totp_secret IS NOT NULL;
+
+-- name: SetUserPasswordHash :execrows
+UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1;
+
 -- name: AdvanceUserTOTPStep :execrows
 UPDATE users SET totp_last_step = sqlc.arg(step)
 WHERE id = sqlc.arg(id) AND (totp_last_step IS NULL OR totp_last_step < sqlc.arg(step));

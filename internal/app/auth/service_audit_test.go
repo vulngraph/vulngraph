@@ -285,3 +285,81 @@ func TestLogout_IsAudited(t *testing.T) {
 	require.Equal(t, []auditRow{{AuditActionLogout, AuditTargetUser, repo.users["admin@example.com"].ID, "admin@example.com",
 		map[string]any{"reason": "sign_out"}}}, a.rows)
 }
+
+func TestRemoveTOTP_ClearsSecretAndIsAudited(t *testing.T) {
+	svc, repo, a, _ := newAuditedAuth(t)
+	ctx := context.Background()
+	_, err := svc.EnrollTOTP(ctx, "admin@example.com")
+	require.NoError(t, err)
+	a.rows = nil
+
+	require.NoError(t, svc.RemoveTOTP(ctx, " Admin@Example.com "))
+
+	require.Empty(t, repo.users["admin@example.com"].TOTPSecret)
+	_, _, err = svc.Login(ctx, "admin@example.com", testPassword, "")
+	require.NoError(t, err, "password alone signs in once TOTP is removed")
+	id := userID(t, svc, "admin@example.com")
+	removes := rowsWithAction(a.rows, AuditActionTOTPRemove)
+	require.Equal(t, []auditRow{
+		{AuditActionTOTPRemove, AuditTargetUser, id, "", map[string]any{"email": "admin@example.com"}},
+	}, removes)
+	requireNoSecrets(t, a.rows)
+}
+
+func TestRemoveTOTP_Refusals(t *testing.T) {
+	svc, _, a, _ := newAuditedAuth(t)
+	ctx := context.Background()
+
+	require.ErrorIs(t, svc.RemoveTOTP(ctx, "admin@example.com"), ErrTOTPNotEnrolled)
+	require.ErrorIs(t, svc.RemoveTOTP(ctx, "nobody@example.com"), ErrNotFound)
+	require.Empty(t, a.rows, "a refused removal writes no row")
+}
+
+func TestResetPassword_ReplacesPasswordEndsSessionsAndIsAudited(t *testing.T) {
+	svc, repo, a, _ := newAuditedAuth(t)
+	ctx := context.Background()
+	const newPassword = "a-brand-new-password"
+	oldToken, _, err := svc.Login(ctx, "admin@example.com", testPassword, "")
+	require.NoError(t, err)
+	otherToken, _, err := svc.Login(ctx, "admin@example.com", testPassword, "")
+	require.NoError(t, err)
+	a.rows = nil
+
+	revoked, err := svc.ResetPassword(ctx, "Admin@Example.com", newPassword)
+	require.NoError(t, err)
+
+	require.Equal(t, int64(2), revoked)
+	for _, token := range []string{oldToken, otherToken} {
+		_, err = svc.Authenticate(ctx, token)
+		require.ErrorIs(t, err, ErrUnauthenticated)
+	}
+	_, _, err = svc.Login(ctx, "admin@example.com", testPassword, "")
+	require.ErrorIs(t, err, ErrInvalidCredentials, "the old password stops working")
+	_, _, err = svc.Login(ctx, "admin@example.com", newPassword, "")
+	require.NoError(t, err)
+	require.NotContains(t, repo.users["admin@example.com"].PasswordHash, newPassword)
+
+	id := userID(t, svc, "admin@example.com")
+	require.Equal(t, []auditRow{
+		{AuditActionPasswordReset, AuditTargetUser, id, "", map[string]any{"email": "admin@example.com", "sessions_revoked": int64(2)}},
+	}, rowsWithAction(a.rows, AuditActionPasswordReset))
+	requireNoSecrets(t, a.rows)
+}
+
+func TestResetPassword_Refusals(t *testing.T) {
+	svc, repo, a, _ := newAuditedAuth(t)
+	ctx := context.Background()
+
+	_, err := svc.ResetPassword(ctx, "admin@example.com", "short")
+	require.ErrorIs(t, err, ErrPasswordTooShort)
+	_, err = svc.ResetPassword(ctx, "nobody@example.com", "a-brand-new-password")
+	require.ErrorIs(t, err, ErrNotFound)
+	repo.userWriteErr = errors.New("connection reset")
+	_, err = svc.ResetPassword(ctx, "admin@example.com", "a-brand-new-password")
+	require.Error(t, err)
+
+	require.Empty(t, a.rows, "a refused reset writes no row")
+	repo.userWriteErr = nil
+	_, _, err = svc.Login(ctx, "admin@example.com", testPassword, "")
+	require.NoError(t, err, "the old password still works after a refused reset")
+}

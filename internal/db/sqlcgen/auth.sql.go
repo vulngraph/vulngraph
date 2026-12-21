@@ -60,6 +60,19 @@ func (q *Queries) BindUserOIDCIdentity(ctx context.Context, arg BindUserOIDCIden
 	return result.RowsAffected(), nil
 }
 
+const clearUserTOTPSecret = `-- name: ClearUserTOTPSecret :execrows
+UPDATE users SET totp_secret = NULL, totp_last_step = NULL, updated_at = now()
+WHERE id = $1 AND totp_secret IS NOT NULL
+`
+
+func (q *Queries) ClearUserTOTPSecret(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.Exec(ctx, clearUserTOTPSecret, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countActiveAdmins = `-- name: CountActiveAdmins :one
 SELECT count(*) FROM users WHERE role = 'admin' AND disabled_at IS NULL
 `
@@ -382,6 +395,23 @@ type SetUserDisabledAtParams struct {
 
 func (q *Queries) SetUserDisabledAt(ctx context.Context, arg SetUserDisabledAtParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setUserDisabledAt, arg.ID, arg.DisabledAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setUserPasswordHash = `-- name: SetUserPasswordHash :execrows
+UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1
+`
+
+type SetUserPasswordHashParams struct {
+	ID           string
+	PasswordHash string
+}
+
+func (q *Queries) SetUserPasswordHash(ctx context.Context, arg SetUserPasswordHashParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setUserPasswordHash, arg.ID, arg.PasswordHash)
 	if err != nil {
 		return 0, err
 	}

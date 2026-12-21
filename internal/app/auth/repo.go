@@ -212,6 +212,27 @@ func (r *PGRepo) SetTOTPSecret(ctx context.Context, userID, secret string) error
 	return nil
 }
 
+func (r *PGRepo) ClearTOTPSecret(ctx context.Context, userID string) error {
+	n, err := r.q.ClearUserTOTPSecret(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("ClearTOTPSecret: %w", err)
+	}
+	if n == 0 {
+		return ErrTOTPNotEnrolled
+	}
+	return nil
+}
+
+func (r *PGRepo) SetUserPassword(ctx context.Context, id, passwordHash string, revokeSessions bool) (int64, error) {
+	n, err := r.updateUser(ctx, id, revokeSessions, func(q *sqlcgen.Queries) (int64, error) {
+		return q.SetUserPasswordHash(ctx, sqlcgen.SetUserPasswordHashParams{ID: id, PasswordHash: passwordHash})
+	})
+	if err != nil {
+		return 0, fmt.Errorf("SetUserPassword: %w", err)
+	}
+	return n, nil
+}
+
 func (r *PGRepo) GetUserByID(ctx context.Context, id string) (User, error) {
 	row, err := r.q.GetUserByID(ctx, id)
 	if err != nil {

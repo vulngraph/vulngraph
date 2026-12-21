@@ -7,6 +7,9 @@ contain breaking changes; they are called out in its entry.
 
 ## [Unreleased]
 
+### Added
+- `graph user totp --email <user> --remove` clears an enrolled TOTP secret, `graph user password --email <user>` sets a new generated password (or `--password`) and ends that user's sessions, and `graph user list` prints each user's email, role, whether 2FA is on and whether the account is disabled. Before, a user who enrolled TOTP by mistake or lost the authenticator could not sign in again, and a lost password had no reset path. Both writes are audited (`auth.totp_remove`, `auth.password_reset`; actor `cli`). See [Admin MFA](docs/security-hardening.md#admin-mfa) and the new Sign-in modes section of [deploy/README.md](deploy/README.md#sign-in-modes).
+
 ## [0.1.3] - 2026-12-20
 
 ### Added

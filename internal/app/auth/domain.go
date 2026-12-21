@@ -167,8 +167,10 @@ const (
 	AuditActionUserEnable     = "auth.user_enable"
 	AuditActionUserDelete     = "auth.user_delete"
 	AuditActionSessionsRevoke = "auth.sessions_revoke"
-	AuditActionTOTPEnroll     = "auth.totp_enroll" // details: replaced, true when an enrolled seed was reset
-	AuditActionTokenIssue     = "auth.token_issue" // graph user token
+	AuditActionTOTPEnroll     = "auth.totp_enroll"    // details: replaced, true when an enrolled seed was reset
+	AuditActionTOTPRemove     = "auth.totp_remove"    // graph user totp --remove
+	AuditActionPasswordReset  = "auth.password_reset" // graph user password; details: sessions_revoked
+	AuditActionTokenIssue     = "auth.token_issue"    // graph user token
 	// AuditActionLogin: a session started (details: method, email; issuer for
 	// an OIDC sign-in). The actor is the signed-in user.
 	AuditActionLogin = "auth.login"
@@ -218,6 +220,7 @@ var (
 	ErrInvalidRole        = errors.New("auth: invalid role")
 	ErrInvalidEmail       = errors.New("auth: invalid email address")
 	ErrPasswordTooShort   = errors.New("auth: password too short")
+	ErrTOTPNotEnrolled    = errors.New("auth: user has no TOTP enrolled")
 	// ErrRedirectURLRequired: an OAuth provider is configured without an
 	// explicit redirect URL and without the dev-only host derivation opt-in.
 	ErrRedirectURLRequired = errors.New("auth: OAuth redirect URL required")

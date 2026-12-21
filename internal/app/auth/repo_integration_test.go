@@ -180,6 +180,46 @@ func TestPGRepo_UserAdministration(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 }
 
+// Removing TOTP and resetting a password write through to the row: the seed is
+// gone and sign-in no longer asks for it, and a reset swaps the hash and ends
+// the sessions in one transaction.
+func TestPGRepo_RemoveTOTPAndResetPassword(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, testPGDSN(), db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	repo := NewPGRepo(pool, testCipher(t))
+
+	email := "it-reset-" + time.Now().Format("150405.000000") + "@example.com"
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, "DELETE FROM users WHERE email = $1", email) })
+	user, err := repo.CreateUser(ctx, email, "old-hash", RoleViewer)
+	require.NoError(t, err)
+
+	require.ErrorIs(t, repo.ClearTOTPSecret(ctx, user.ID), ErrTOTPNotEnrolled)
+	require.NoError(t, repo.SetTOTPSecret(ctx, user.ID, "secret"))
+	require.NoError(t, repo.AdvanceTOTPStep(ctx, user.ID, 7))
+	require.NoError(t, repo.ClearTOTPSecret(ctx, user.ID))
+	creds, err := repo.GetUserCredentialsByEmail(ctx, email)
+	require.NoError(t, err)
+	require.Empty(t, creds.TOTPSecret)
+	require.False(t, creds.TOTPEnabled)
+	require.ErrorIs(t, repo.ClearTOTPSecret(ctx, user.ID), ErrTOTPNotEnrolled)
+
+	for i := range 2 {
+		require.NoError(t, repo.CreateSession(ctx, fmt.Sprintf("rst-%d-%s", i, user.ID), user.ID, time.Now().Add(time.Hour)))
+	}
+	revoked, err := repo.SetUserPassword(ctx, user.ID, "new-hash", true)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), revoked)
+	creds, err = repo.GetUserCredentialsByEmail(ctx, email)
+	require.NoError(t, err)
+	require.Equal(t, "new-hash", creds.PasswordHash)
+	require.Greater(t, creds.AuthorityVersion, user.AuthorityVersion, "the credential change bumps authority_version")
+
+	_, err = repo.SetUserPassword(ctx, "00000000-0000-0000-0000-000000000000", "x", true)
+	require.ErrorIs(t, err, ErrNotFound)
+}
+
 // admin_since is when the role last became admin, written in the same statement
 // as the role. It starts the executor's approver age floor, so promoting an old
 // account must restart it, and a legacy admin (NULL) must keep reading as unknown.

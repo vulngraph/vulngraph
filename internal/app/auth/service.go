@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pquerna/otp"
@@ -55,6 +56,9 @@ type Repo interface {
 	DeleteUser(ctx context.Context, id string) error
 	DeleteUserSessions(ctx context.Context, userID string) (int64, error)
 	CountActiveAdmins(ctx context.Context) (int64, error)
+	// AnyPasswordTOTPEnrolled reports whether any enabled account that can sign
+	// in with a password (not bound to an IdP) has TOTP enrolled.
+	AnyPasswordTOTPEnrolled(ctx context.Context) (bool, error)
 }
 
 const (
@@ -81,6 +85,7 @@ type Service struct {
 	// requireAdminTOTP refuses password sign-in to an admin with no TOTP
 	// enrolled (REQUIRE_ADMIN_TOTP).
 	requireAdminTOTP bool
+	totpHint         totpHintCache
 }
 
 func NewService(repo Repo) *Service {
@@ -612,4 +617,43 @@ func mustHash(password string) []byte {
 		panic(err) // unreachable: bcrypt only errors on invalid cost
 	}
 	return hash
+}
+
+// totpHintTTL bounds how often the unauthenticated providers endpoint reaches
+// the database: at most one lookup per TTL per process, however hard it is hit.
+// A first-ever enrollment can therefore take this long to reach the login page
+// (other processes, such as `graph user totp`, cannot invalidate the cache).
+const totpHintTTL = 30 * time.Second
+
+type totpHintCache struct {
+	mu      sync.Mutex
+	value   bool
+	expires time.Time
+}
+
+// TOTPPossible reports whether TOTP can matter on this deployment: the
+// operator requires it for admins, or an enabled account that can sign in
+// with a password has it enrolled. It is deployment-wide on purpose: it says
+// nothing about any one email, so the login page may hide its code field when
+// it is false without the API ever confirming a password or an account.
+//
+// It fails safe: a lookup error returns true, so the field is shown rather
+// than hidden from someone who needs it.
+func (s *Service) TOTPPossible(ctx context.Context) bool {
+	if s.requireAdminTOTP {
+		return true
+	}
+	c := &s.totpHint
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if s.now().Before(c.expires) {
+		return c.value
+	}
+	enrolled, err := s.repo.AnyPasswordTOTPEnrolled(ctx)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("TOTPPossible: lookup failed; the login page will show the code field")
+		enrolled = true
+	}
+	c.value, c.expires = enrolled, s.now().Add(totpHintTTL)
+	return enrolled
 }

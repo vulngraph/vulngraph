@@ -27,6 +27,10 @@ type fakeRepo struct {
 	credsErr error
 	// clearTOTPErr, when set, fails ClearTOTPSecret (a store error).
 	clearTOTPErr error
+	// totpHintErr, when set, fails AnyPasswordTOTPEnrolled; totpHintCalls counts
+	// the lookups that reached the store.
+	totpHintErr   error
+	totpHintCalls int
 }
 
 type session struct {

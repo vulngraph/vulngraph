@@ -13,7 +13,9 @@ components:
           password, disabled account, missing/wrong/already-used code) returns the
           same 401 with detail "invalid email, password or authenticator code" —
           the API never says a code is required, since that would confirm the
-          password. Clients should always offer the optional code field. Attempts
+          password. Clients should offer the optional code field unless
+          `totp_possible` on the password provider (`GET /api/auth/providers`) is
+          `false`; when it is `true`, or absent, show it. Attempts
           are rate limited per client IP and per account (429 + Retry-After).
           Disabled (404) when IAP or oauth2-proxy fronts the app, unless the
           operator set PASSWORD_LOGIN_BREAK_GLASS=true.
@@ -170,7 +172,14 @@ components:
         description: >
           Password login is omitted when an authenticating proxy (oauth2-proxy /
           IAP) fronts the app (unless PASSWORD_LOGIN_BREAK_GLASS=true); OAuth
-          entries appear only when configured.
+          entries appear only when configured. The password entry carries
+          `totp_possible`, one answer for the whole deployment: `true` when
+          REQUIRE_ADMIN_TOTP is on or an enabled account that can sign in with a
+          password has TOTP enrolled, and also when that could not be looked up.
+          It says nothing about any one email, so it confirms no account,
+          password or enrolment; it does reveal that the deployment uses 2FA
+          somewhere, a weaker guarantee than hiding the field per account. The
+          answer is cached for 30 seconds.
         security: []
         responses:
           '200':
@@ -188,6 +197,12 @@ components:
       properties:
         id: { type: string, enum: [password, google, okta] }
         name: { type: string }
+        totp_possible:
+          type: boolean
+          description: >
+            Password provider only. False means no TOTP code can be needed on
+            this deployment, so a client may hide the authenticator code field.
+            See the providers operation for exactly what it reveals.
     Role:
       type: string
       enum: [admin, analyst, viewer]

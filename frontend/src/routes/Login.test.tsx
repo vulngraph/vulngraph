@@ -12,7 +12,7 @@ afterEach(() => {
 
 const signedOut = http.get("/api/auth/me", () => HttpResponse.json({ detail: "unauthorized" }, { status: 401 }));
 
-function providers(list: { id: string; name: string }[], onCall?: () => void) {
+function providers(list: { id: string; name: string; totp_possible?: boolean }[], onCall?: () => void) {
   return http.get("/api/auth/providers", () => {
     onCall?.();
     return HttpResponse.json(list);
@@ -20,6 +20,8 @@ function providers(list: { id: string; name: string }[], onCall?: () => void) {
 }
 
 const PASSWORD = { id: "password", name: "Email + password" };
+const PASSWORD_NO_TOTP = { ...PASSWORD, totp_possible: false };
+const PASSWORD_TOTP = { ...PASSWORD, totp_possible: true };
 
 function fillAndSubmit(code = "") {
   fireEvent.change(screen.getByLabelText("Email"), { target: { value: "a@example.com" } });
@@ -43,7 +45,7 @@ test("an empty provider list (access proxy) explains itself and does not auto-re
   await waitFor(() => expect(calls).toBe(2));
 });
 
-test("Okta gets a sign-in button when configured, and the TOTP field is always visible", async () => {
+test("Okta gets a sign-in button when configured, and the TOTP field shows when the server does not say it is unused", async () => {
   server.use(signedOut, providers([PASSWORD, { id: "okta", name: "Sign in with Okta" }]));
 
   renderApp("/home");
@@ -52,6 +54,31 @@ test("Okta gets a sign-in button when configured, and the TOTP field is always v
   expect(okta).toHaveAttribute("href", "/api/auth/okta");
   expect(screen.queryByRole("link", { name: /Google/ })).not.toBeInTheDocument();
   expect(screen.getByLabelText(/Authenticator code/)).toBeInTheDocument();
+});
+
+test("the authenticator code field is hidden when no TOTP is in use on the deployment", async () => {
+  server.use(signedOut, providers([PASSWORD_NO_TOTP]));
+
+  renderApp("/home");
+
+  await screen.findByLabelText("Email");
+  expect(screen.queryByLabelText(/Authenticator code/)).not.toBeInTheDocument();
+});
+
+test("the authenticator code field is shown when TOTP is in use on the deployment", async () => {
+  server.use(signedOut, providers([PASSWORD_TOTP]));
+
+  renderApp("/home");
+
+  expect(await screen.findByLabelText(/Authenticator code/)).toBeInTheDocument();
+});
+
+test("the authenticator code field is shown when provider discovery fails", async () => {
+  server.use(signedOut, http.get("/api/auth/providers", () => HttpResponse.json({ detail: "boom" }, { status: 500 })));
+
+  renderApp("/home");
+
+  expect(await screen.findByLabelText(/Authenticator code/)).toBeInTheDocument();
 });
 
 test("clicking SSO remembers where the user was", async () => {

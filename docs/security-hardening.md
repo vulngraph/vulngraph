@@ -618,6 +618,17 @@ device also run `graph user password`. A reset on an SSO-provisioned account
 gives it a working password, which matters when password login is on, and on a
 disabled account it succeeds and leaves the account disabled.
 
+The password form shows its authenticator code field only when TOTP can matter
+on the deployment: `REQUIRE_ADMIN_TOTP=true`, or at least one enabled account
+that is not bound to an IdP has TOTP enrolled. `GET /api/auth/providers` carries
+that as `totp_possible` on the `password` entry; the answer is cached for 30
+seconds, and a failed lookup shows the field. The flag is one answer for the
+whole deployment, so it confirms nothing about any email, password or
+enrolment, but anyone can read that the deployment uses 2FA somewhere. That is
+a weaker guarantee than hiding the field per account. The login request is
+unchanged: the code still travels with the password, and a missing or wrong
+code is the same 401 as a wrong password.
+
 By default TOTP is optional. `REQUIRE_ADMIN_TOTP=true` on serve (`true` or
 `false`, case-insensitive; any other value stops serve at startup; Helm:
 `config.requireAdminTotp: true`, Docker Compose: `app.env`) makes it mandatory for

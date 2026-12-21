@@ -88,3 +88,9 @@ SELECT id, totp_secret FROM users WHERE totp_secret IS NOT NULL ORDER BY id;
 -- name: ResealUserTOTPSecret :execrows
 UPDATE users SET totp_secret = sqlc.arg(sealed)
 WHERE id = sqlc.arg(id) AND totp_secret = sqlc.arg(old);
+
+-- name: AnyPasswordTOTPEnrolled :one
+SELECT EXISTS (
+  SELECT 1 FROM users
+  WHERE totp_secret IS NOT NULL AND disabled_at IS NULL AND oidc_issuer IS NULL
+);

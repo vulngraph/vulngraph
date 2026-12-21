@@ -363,3 +363,47 @@ func testPGDSN() string {
 	}
 	return "postgres://graph:graph@localhost:5432/graph?sslmode=disable"
 }
+
+// Only an enabled account that is not bound to an IdP counts. The table is
+// shared, so the test needs a baseline of no enrolled account to assert false.
+func TestPGRepo_AnyPasswordTOTPEnrolled(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, testPGDSN(), db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	repo := NewPGRepo(pool, testCipher(t))
+
+	baseline, err := repo.AnyPasswordTOTPEnrolled(ctx)
+	require.NoError(t, err)
+	if baseline {
+		t.Skip("the database already has an enrolled password account")
+	}
+
+	email := "it-totp-hint-" + time.Now().Format("150405.000000") + "@example.com"
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, "DELETE FROM users WHERE email = $1", email) })
+	user, err := repo.CreateUser(ctx, email, "fake-hash", RoleViewer)
+	require.NoError(t, err)
+
+	got, err := repo.AnyPasswordTOTPEnrolled(ctx)
+	require.NoError(t, err)
+	require.False(t, got, "no TOTP enrolled")
+
+	require.NoError(t, repo.SetTOTPSecret(ctx, user.ID, "secret"))
+	got, err = repo.AnyPasswordTOTPEnrolled(ctx)
+	require.NoError(t, err)
+	require.True(t, got, "enabled password account with TOTP")
+
+	now := time.Now()
+	_, err = repo.SetUserDisabledAt(ctx, user.ID, &now, false)
+	require.NoError(t, err)
+	got, err = repo.AnyPasswordTOTPEnrolled(ctx)
+	require.NoError(t, err)
+	require.False(t, got, "a disabled account does not count")
+
+	_, err = repo.SetUserDisabledAt(ctx, user.ID, nil, false)
+	require.NoError(t, err)
+	require.NoError(t, repo.BindOIDCIdentity(ctx, user.ID, "https://idp.example", "sub-"+user.ID))
+	got, err = repo.AnyPasswordTOTPEnrolled(ctx)
+	require.NoError(t, err)
+	require.False(t, got, "an IdP-bound account does not count")
+}

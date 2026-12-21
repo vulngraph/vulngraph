@@ -30,6 +30,20 @@ func (q *Queries) AdvanceUserTOTPStep(ctx context.Context, arg AdvanceUserTOTPSt
 	return result.RowsAffected(), nil
 }
 
+const anyPasswordTOTPEnrolled = `-- name: AnyPasswordTOTPEnrolled :one
+SELECT EXISTS (
+  SELECT 1 FROM users
+  WHERE totp_secret IS NOT NULL AND disabled_at IS NULL AND oidc_issuer IS NULL
+)
+`
+
+func (q *Queries) AnyPasswordTOTPEnrolled(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, anyPasswordTOTPEnrolled)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const anyUserExists = `-- name: AnyUserExists :one
 SELECT EXISTS (SELECT 1 FROM users)
 `

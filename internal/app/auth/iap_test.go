@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -329,4 +330,49 @@ func TestIAP_OutageCausesBoundedFetches(t *testing.T) {
 	}
 	wg.Wait()
 	require.EqualValues(t, 1, f.hits.Load())
+}
+
+// The password provider carries one deployment-wide totp_possible flag; other
+// providers do not carry it, and a lookup error shows the field.
+func TestProviders_PasswordCarriesTOTPPossible(t *testing.T) {
+	flag := func(h *Handler) *bool {
+		rec := httptest.NewRecorder()
+		h.Providers(rec, httptest.NewRequest(http.MethodGet, "/api/auth/providers", nil))
+		var items []struct {
+			ID           string `json:"id"`
+			TOTPPossible *bool  `json:"totp_possible"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &items))
+		var got *bool
+		for _, i := range items {
+			if i.ID == "password" {
+				got = i.TOTPPossible
+			} else {
+				require.Nil(t, i.TOTPPossible, "only the password item carries the flag")
+			}
+		}
+		return got
+	}
+
+	h, _ := newTestHandler(t)
+	got := flag(h)
+	require.NotNil(t, got)
+	require.False(t, *got, "no TOTP enrolled anywhere")
+
+	h, _ = newTestHandler(t)
+	_, err := h.svc.EnrollTOTP(context.Background(), "viewer@example.com")
+	require.NoError(t, err)
+	got = flag(h)
+	require.NotNil(t, got)
+	require.True(t, *got)
+
+	h, _ = newTestHandler(t)
+	h.svc.repo.(*fakeRepo).totpHintErr = errors.New("db down")
+	got = flag(h)
+	require.NotNil(t, got)
+	require.True(t, *got, "a failed lookup must show the field")
+
+	h, _ = newTestHandler(t)
+	h.WithOAuth2Proxy(proxyCfg([]string{"example.com"}, false))
+	require.Nil(t, flag(h), "no password item behind a proxy")
 }

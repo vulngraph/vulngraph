@@ -669,6 +669,12 @@ func (h *Handler) Providers(w http.ResponseWriter, r *http.Request) {
 	type item struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
+		// TOTPPossible is set on the password item only. It is one
+		// deployment-wide answer (REQUIRE_ADMIN_TOTP, or some enabled password
+		// account has TOTP enrolled), never per account, so it confirms no
+		// email, password or enrolment. It is a weaker guarantee than hiding
+		// the field per account: it shows that the deployment uses 2FA somewhere.
+		TOTPPossible *bool `json:"totp_possible,omitempty"`
 	}
 	// When oauth2-proxy or IAP is active, the proxy handles authentication
 	// before the request reaches the app — password login is irrelevant.
@@ -677,7 +683,8 @@ func (h *Handler) Providers(w http.ResponseWriter, r *http.Request) {
 	// page tells that apart from a failed lookup by reading `[]`, not `null`.
 	items := []item{}
 	if h.passwordLoginEnabled() {
-		items = append(items, item{ID: "password", Name: "Email + password"})
+		possible := h.svc == nil || h.svc.TOTPPossible(r.Context())
+		items = append(items, item{ID: "password", Name: "Email + password", TOTPPossible: &possible})
 	}
 	if h.googleCfg != nil {
 		items = append(items, item{ID: "google", Name: "Sign in with Google"})

@@ -61,6 +61,9 @@ export function Login() {
   // If discovery failed (transient error), offer the form anyway rather than
   // a dead end; a 404 from login then explains when it isn't served.
   const hasPassword = providers.isError || ids.has("password");
+  // Hide the code field only when the server says no TOTP can be needed on
+  // this deployment. Absent or failed discovery shows it.
+  const showTotp = list?.find((p) => p.id === "password")?.totp_possible !== false;
   const proxyOnly = list != null && list.length === 0;
   const googleOnly = list != null && list.length === 1 && hasGoogle;
   const [autoSSO] = useState(() => !recentlyAutoRedirected());
@@ -190,22 +193,26 @@ export function Login() {
                 className="w-full rounded border border-border-subtle bg-bg px-2 py-1.5 text-sm text-text outline-none focus:border-teal"
               />
             </label>
-            {/* Always visible: the backend checks password and code together and
-                answers with one generic error, so the UI can't wait to be told
-                a code is needed. Leave blank if 2FA isn't enabled. */}
-            <label className="mb-3 block">
-              <span className="mb-1 block text-[11px] text-text-2">
-                Authenticator code <span className="text-text-3">(if 2FA is enabled)</span>
-              </span>
-              <input
-                value={totp}
-                onChange={(e) => setTotp(e.target.value)}
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                pattern="[0-9 ]*"
-                className="w-full rounded border border-border-subtle bg-bg px-2 py-1.5 text-sm text-text outline-none focus:border-teal"
-              />
-            </label>
+            {/* The backend checks password and code together and answers with
+                one generic error, so the UI can't wait to be told a code is
+                needed. It is hidden only when the deployment-wide totp_possible
+                flag is false (no account anywhere uses TOTP); leave blank if
+                2FA isn't enabled for this account. */}
+            {showTotp && (
+              <label className="mb-3 block">
+                <span className="mb-1 block text-[11px] text-text-2">
+                  Authenticator code <span className="text-text-3">(if 2FA is enabled)</span>
+                </span>
+                <input
+                  value={totp}
+                  onChange={(e) => setTotp(e.target.value)}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="[0-9 ]*"
+                  className="w-full rounded border border-border-subtle bg-bg px-2 py-1.5 text-sm text-text outline-none focus:border-teal"
+                />
+              </label>
+            )}
 
             {login.isError && (
               <p role="alert" className="mb-3 text-[11px] text-red">

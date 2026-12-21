@@ -351,6 +351,14 @@ func (r *PGRepo) CountActiveAdmins(ctx context.Context) (int64, error) {
 	return n, nil
 }
 
+func (r *PGRepo) AnyPasswordTOTPEnrolled(ctx context.Context) (bool, error) {
+	enrolled, err := r.q.AnyPasswordTOTPEnrolled(ctx)
+	if err != nil {
+		return false, fmt.Errorf("AnyPasswordTOTPEnrolled: %w", err)
+	}
+	return enrolled, nil
+}
+
 // AdvanceTOTPStep records step as the user's last accepted TOTP step, and
 // returns ErrTOTPReplayed when it is not later than the one already stored.
 // The conditional UPDATE makes two concurrent logins with the same code race

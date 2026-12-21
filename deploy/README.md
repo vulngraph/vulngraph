@@ -452,7 +452,7 @@ real bound; a lower server default kills the long bulk reads).
 These are the datastores to point the external-datastore settings above at. The step-by-step runbook,
 with the CLI commands, a user and grants script and its test, is in
 [`deploy/clickhouse-cloud/`](clickhouse-cloud/README.md); it also lists what was verified live on a
-ClickHouse Cloud service (version 26.6) and what was not. Items below marked "check" are ones the
+ClickHouse Cloud service (version 26.8) and on Managed Postgres, and what was not. Items below marked "check" are ones the
 docs and that run do not settle, so confirm them on your service before relying on them.
 
 **ClickHouse Cloud service**
@@ -470,9 +470,9 @@ docs and that run do not settle, so confirm them on your service before relying 
   instead of `GRANT ALL`, plus `SELECT` on `system.detached_tables`, `system.mutations` and
   `system.parts` (the fresh-install path of migration 3 reads all three). Migrations 4 to 11 use
   `ALTER` (column and TTL changes, `ALTER ... DELETE`), `CREATE TABLE`, `CREATE VIEW` and `INSERT`; no
-  migration needs `SYSTEM` privileges on Cloud. They were listed with `SHOW GRANTS` but no one has
-  logged in as `graph_migrate` and migrated with them. Check that first, and that `ALTER DELETE` and
-  `OPTIMIZE` work as `graph` at runtime.
+  migration needs `SYSTEM` privileges on Cloud. The real `graph migrate` ran as `graph_migrate`
+  over the native TLS port 9440 on a live service and exited 0. Not verified: that `ALTER DELETE` and
+  `OPTIMIZE` work as `graph` at runtime; check that first.
 - **Migration 3 and the `Shared` database engine.** Cloud creates `CREATE DATABASE graph` with the
   `Shared` engine and refuses `ENGINE = Atomic`. Migration 3 widens the version columns of seven
   tables by a verified copy, which needs an `Atomic` database. On a `Shared` database it takes a
@@ -491,8 +491,9 @@ docs and that run do not settle, so confirm them on your service before relying 
   refused; tables report `SharedReplacingMergeTree`; the fresh-install SQL sequence of migration 3
   and migrations 1, 2 and 4 to 11 ran without failure on a `Shared` database, replayed statement by
   statement through the Query API as `sql_console_admin`; `clickhouse-cloud/bootstrap-users.sh` ran
-  against the real `clickhousectl` and the service (a re-run over existing users). Not verified: the
-  `graph migrate` binary itself against Cloud, running as `graph_migrate` over the native protocol, and
+  against the real `clickhousectl` and the service (a re-run over existing users). Later, on 26.8, the
+  real `graph migrate` binary (v0.1.3 image) ran as a one-off ECS task on a fresh `Shared` database
+  and applied ClickHouse migrations 1 to 11, Postgres 1 to 38 and River 1 to 8, exit 0. Not verified:
   the `Atomic`-only statements of the copy path (assumed not to work).
   Check: `SELECT engine FROM system.databases WHERE name = 'graph'`.
 - **Settings.** You cannot edit server configuration files on Cloud, so use SQL profiles (`CREATE
@@ -518,6 +519,13 @@ docs and that run do not settle, so confirm them on your service before relying 
   to the app's egress address), or AWS PrivateLink (check the plan it needs on the pricing page; self-service setup is in the
   provider as `clickhouse_postgres_private_endpoint`, provider 3.45.0 or later, in beta). The IP
   filter and backup settings are not in Terraform; set them in the console or API.
+
+### Container memory limits
+
+A container has no cgroup memory limit unless the platform sets one. Without it
+the worker logs `no finite container memory limit; memory protection cannot be
+established`. On ECS or Kubernetes, set a hard memory limit on the worker
+container (see [ADR 071](../docs/adr/071-worker-memory-budget.md)).
 
 ### Sizing
 

@@ -17,20 +17,34 @@ database needs an `Atomic` one (see
 
 ## What was verified, and what was not
 
-Verified live on a ClickHouse Cloud service (version 26.6, AWS us-east-1):
+Verified live on ClickHouse Cloud (AWS us-east-1) and ClickHouse Managed
+Postgres. Each item names the ClickHouse version it ran on: the first work was
+on 26.6, and ClickHouse moved the service to 26.8 underneath us.
 
-- Creating the service with the flags in step 4.
-- DDL and grants through the Query API as `sql_console_admin`.
-- `bootstrap-users.sh` against the real `clickhousectl` 1.0.1 and the service: a
-  re-run over existing users, 19 statements ok, passwords masked, exit 0. The
-  first-create path was run by hand earlier with the same statements. Changes
-  made to the script after that run (input checks, the hint, withheld server
-  messages) are covered by the stub test only.
+- 26.6: creating the service with the flags in step 4.
+- 26.6: DDL and grants through the Query API as `sql_console_admin`.
+- 26.6: `bootstrap-users.sh` against the real `clickhousectl` 1.0.1 and the
+  service: a re-run over existing users, 19 statements ok, passwords masked,
+  exit 0. The first-create path was run by hand earlier with the same
+  statements. Changes made to the script after that run (input checks, the
+  hint, withheld server messages) are covered by the stub test only.
+- 26.8: the real `graph migrate` binary (the v0.1.3 image), run as a one-off ECS
+  task on a fresh `Shared` database: Postgres migrations 1 to 38, River 1 to 8
+  and ClickHouse 1 to 11 applied, exit 0.
+- 26.8: that migrate job ran as `graph_migrate` over the native TLS port, with
+  `clickhouse://graph_migrate@<ch-host>:9440/graph?secure=true`, so the
+  `graph_migrate` grants are enough to migrate.
+- Managed Postgres: `bootstrap-postgres.sh` against the real instance, with the
+  SCRAM-SHA-256 verifier and `verify-full` TLS. The server accepted the
+  pre-hashed verifier.
+- Managed Postgres: the temporary allow-list rule in step 6
+  (`postgres update --add-ip-allow "<ip>/32:5432=desc"`, then
+  `--remove-ip-allow <RULE-ID>`) opened and closed an address for the bootstrap.
 - Passwords need at least 12 characters and a special character.
 - `GRANT ALL` is unsupported; `SYSTEM MERGES` cannot be granted by the admin identity.
 - `CREATE DATABASE` yields engine `Shared`; `ENGINE = Atomic` is refused;
   tables report `SharedReplacingMergeTree`.
-- Migration 3's fresh-install SQL sequence, replayed statement by statement
+- 26.6: migration 3's fresh-install SQL sequence, replayed statement by statement
   through the Query API as `sql_console_admin`: every probe (including
   `system.parts`, `system.detached_tables`, `system.mutations` and
   `select_sequential_consistency=1` on `count()`), `DROP TABLE ... SYNC` then
@@ -41,16 +55,10 @@ Verified live on a ClickHouse Cloud service (version 26.6, AWS us-east-1):
 
 Not verified:
 
-- Running the real `graph migrate` binary against Cloud. The Go code that sends
-  the probes (`sqlFreshStore`) has only been compiled and unit tested.
-- The `graph_migrate` grants were applied and listed with `SHOW GRANTS`, but no
-  one logged in as that user and ran a migration with them (that includes the
-  native protocol).
 - `ALTER DELETE`, `OPTIMIZE` and lightweight deletes at runtime as the `graph` user.
 - Whether `graph` can set `max_execution_time`.
 - PrivateLink.
-- Everything about Managed Postgres in step 6: `bootstrap-postgres.sh` (tested
-  only against a stub `psql`) and the IP allow-list dance.
+- `make-dsns.sh` (step 7) against a live deployment; it has only its test with a logging wrapper around the real `python3`.
 - Possible hardening: the ClickHouse users are created with
   `IDENTIFIED WITH sha256_password BY '<cleartext>'`, so the cleartext password
   passes through the Query API and may reach Cloud's query log. ClickHouse also
@@ -103,6 +111,11 @@ clickhousectl cloud clickhouse list --org <ORG>
 The CLI shows no plan tier. `org get` lists `privateEndpoints` when PrivateLink
 is set up.
 
+- Every `clickhousectl cloud ...` command in this runbook needs `--org <ORG>`
+  when you belong to more than one organization.
+- An organization may hold other teams' services: when listing, pick yours by
+  name and do not act on a service you did not create.
+
 ## 3. Request a scoped write key
 
 Creating a service needs the Admin role (`organization:create-service`). Run
@@ -128,10 +141,15 @@ fails with `SQL error 164 ... Cannot execute query` naming a JWT identity. The
 alternative is to pass the key through `CLICKHOUSE_CLOUD_API_KEY` and
 `CLICKHOUSE_CLOUD_API_SECRET`.
 
+The scoped key expires after about a day. An expired key in
+`.clickhouse/credentials.json` still takes priority over the read-only OAuth
+login and fails without saying why, so delete `.clickhouse` or request a new key
+before continuing on another day.
+
 ## 4. Create the ClickHouse service
 
 ```bash
-clickhousectl cloud clickhouse create --name <NAME> --provider aws --region us-east-1 \
+clickhousectl cloud clickhouse create --org <ORG> --name <NAME> --provider aws --region us-east-1 \
   --num-replicas 2 --min-replica-memory-gb 8 --max-replica-memory-gb 8 \
   --idle-scaling false --ip-allow "<EGRESS-IP>=vulngraph app egress" \
   --deletion-protection --tag app=vulngraph --json > service.json
@@ -148,8 +166,11 @@ clickhousectl cloud clickhouse create --name <NAME> --provider aws --region us-e
 Wait for `state: running`:
 
 ```bash
-clickhousectl cloud clickhouse get <SERVICE> --org <ORG>
+clickhousectl cloud clickhouse get --clickhouse <SERVICE> --org <ORG>
 ```
+
+A stopped service is started with
+`clickhousectl cloud clickhouse start --clickhouse <SERVICE> --org <ORG> --wait`.
 
 ## 5. Create the database, users and grants
 
@@ -210,13 +231,13 @@ clickhousectl cloud clickhouse query --clickhouse <SERVICE> --org <ORG> --querie
 rm -f rotate.sql      # then update the app's DSN secret
 ```
 
-## 6. Managed Postgres (not verified end to end)
+## 6. Managed Postgres
 
 ```bash
-clickhousectl cloud postgres create --name <NAME> --region us-east-1 --size r6gd.medium \
+clickhousectl cloud postgres create --org <ORG> --name <NAME> --region us-east-1 --size r6gd.medium \
   --pg-version 18 --ha-type none --ip-allow "<EGRESS-IP>:5432=vulngraph app egress" \
   --tag app=vulngraph --json > postgres.json
-clickhousectl cloud postgres get <POSTGRES> --org <ORG>        # wait for state: running
+clickhousectl cloud postgres get --postgres <POSTGRES> --org <ORG>  # wait for state: running
 ```
 
 `postgres.json` holds the admin password (user `postgres`, a real superuser):
@@ -233,11 +254,22 @@ mode 600, do not print it.
   inside the allowed egress, or add your address for the duration:
 
 ```bash
-clickhousectl cloud postgres update --postgres <POSTGRES> --add-ip-allow "<YOUR-IP>/32:5432=temp"
-clickhousectl cloud postgres get <POSTGRES> --org <ORG>        # note the rule id of "temp"
+clickhousectl cloud postgres update --postgres <POSTGRES> --org <ORG> --add-ip-allow "<YOUR-IP>/32:5432=temp"
+clickhousectl cloud postgres get --postgres <POSTGRES> --org <ORG>  # note the rule id of "temp"
 # ... run the script below ...
-clickhousectl cloud postgres update --postgres <POSTGRES> --remove-ip-allow <RULE-ID>
+clickhousectl cloud postgres update --postgres <POSTGRES> --org <ORG> --remove-ip-allow <RULE-ID>
 ```
+
+The script needs the CA as a PEM file, and `certs get` can write one directly
+(mode 0600; `--json` would only wrap it):
+
+```bash
+cd ~/vulngraph-bootstrap
+clickhousectl cloud postgres certs get --postgres <POSTGRES> --org <ORG> --output postgres-ca.pem
+grep -q 'BEGIN CERTIFICATE' postgres-ca.pem && echo ok
+```
+
+The file holds two certificates; keep all of them.
 
 ```bash
 cd ~/vulngraph-bootstrap
@@ -255,8 +287,7 @@ reported, not adopted). It needs `psql` 16 or newer and `python3`.
   SCRAM-SHA-256 verifier on your machine ([`scram_verifier.py`](scram_verifier.py),
   tested against the RFC 7677 vector) and sends only that, so no server log,
   `pg_stat_activity` or audit extension sees it. An existing role is left alone,
-  password included. **No live Postgres has yet been seen to accept the
-  pre-hashed verifier**; PostgreSQL documents that it stores one as given.
+  password included. A live Managed Postgres accepted the pre-hashed verifier.
 - The admin password goes to `psql` through a mode-600 `PGPASSFILE` in a
   temporary directory removed on exit, not through the environment or argv.
 - The connection is `verify-full` against `PG_SSLROOTCERT` (the instance's CA
@@ -266,8 +297,7 @@ reported, not adopted). It needs `psql` 16 or newer and `python3`.
   which leaves the server unauthenticated (`PG_ALLOW_ANY_AUTH=1` skips the
   libpq 16 requirement). `PG_CHANNEL_BINDING=1` adds `channel_binding=require`;
   that is unverified against Managed Postgres.
-- `bootstrap-postgres_test.sh` tests it against a stub `psql`. It has never run
-  against a real instance.
+- `bootstrap-postgres_test.sh` tests it against a stub `psql`.
 
 **Rotating the role password** (same files and layout as above; the admin
 password never goes into a URL or argv, only into a mode-600 `PGPASSFILE`):
@@ -296,13 +326,37 @@ clickhouseUrl:         clickhouse://graph:<pw>@<ch-host>:9440/graph?secure=true
 clickhouseMigrateUrl:  clickhouse://graph_migrate:<pw>@<ch-host>:9440/graph?secure=true
 ```
 
-- `sslmode=verify-full` needs the instance's CA as `sslrootcert`.
-- A generated password (`Vg<hex>*Z9`) needs no escaping. Any other special
-  character must be percent-encoded in a DSN.
+[`make-dsns.sh`](make-dsns.sh) builds them from the password files, so no
+password is typed or printed:
+
+```bash
+cd ~/vulngraph-bootstrap && mkdir -m 700 dsn
+PG_HOST=<pg-host> CH_HOST=<ch-host> PG_GRAPH_PASSWORD_FILE=$PWD/pg-graph.pw \
+GRAPH_PASSWORD_FILE=$PWD/graph.pw GRAPH_MIGRATE_PASSWORD_FILE=$PWD/graph_migrate.pw OUT_DIR=$PWD/dsn \
+  /absolute/path/to/checkout/deploy/clickhouse-cloud/make-dsns.sh
+```
+
+- It writes `database-url`, `clickhouse-url` and `clickhouse-migrate-url` to
+  `OUT_DIR`, each mode 600, refuses to overwrite one, and requires the password
+  files to be mode 600. Passwords are percent-encoded (`*` is left as is), so a
+  password with `/`, `@`, `:` or `%` is safe in a DSN. `make-dsns_test.sh` tests
+  it with a logging wrapper around the real `python3`.
+- `sslmode=require` encrypts the connection but does not verify the server.
+  `sslmode=verify-full` needs the instance's CA as an `sslrootcert` file inside
+  the container, which the image does not ship; mount it yourself first.
 - The scanner users are only needed with the scanner pod; see
   [deploy/README.md](../README.md#external-datastores).
 
-## 8. Clean up
+## 8. Worker memory limit
+
+A container has no cgroup memory limit unless the platform sets one. Without it
+the worker logs `no finite container memory limit; memory protection cannot be
+established` and runs unmanaged. Set a hard memory limit on the worker container
+(an ECS task or container `memory`, a Kubernetes `resources.limits.memory`); the
+budget is described in
+[ADR 071](../../docs/adr/071-worker-memory-budget.md).
+
+## 9. Clean up
 
 When the bootstrap is done:
 
@@ -310,5 +364,6 @@ When the bootstrap is done:
   states no CLI command for it because none was verified).
 - Delete the JSON outputs and the stored key: `rm -rf access-request.json
   service.json postgres.json .clickhouse` in `~/vulngraph-bootstrap`. Keep the
-  `*.pw` files only until the DSNs are in your secret store, then delete them.
+  `*.pw` files and the `dsn/` directory only until the DSNs are in your secret
+  store, then delete them.
 - Remove any temporary `--add-ip-allow` rule from the Postgres instance.

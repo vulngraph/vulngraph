@@ -497,8 +497,10 @@ func (s *Service) EnrollTOTP(ctx context.Context, email string) (string, error) 
 // by mistake, so it never opens the seed. ErrTOTPNotEnrolled when there is none
 // to remove. It does not end sessions: they were opened with the stronger factor.
 //
-// A command ends sessions when it changes what proves identity or authority
-// (a password reset, a role change, a disable), not when it removes a factor.
+// Sessions end on a password reset, a disable, and a promotion to admin under
+// REQUIRE_ADMIN_TOTP; a role demotion and a TOTP enrolment or removal do not
+// end them. A password reset's authority_version bump also invalidates the
+// user's pending executor approvals and codefix tags.
 func (s *Service) RemoveTOTP(ctx context.Context, email string) error {
 	email = NormalizeEmail(email)
 	user, err := s.repo.GetUserByEmail(ctx, email)

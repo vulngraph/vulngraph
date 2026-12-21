@@ -117,19 +117,24 @@ The other user commands run the same way (`graph user <create|list|password|totp
 caveat as `user create`. Each change writes an audit row
 (`auth.password_reset`, `auth.totp_enroll`, `auth.totp_remove`; actor `cli`;
 `user list` writes none), so the commands need ClickHouse as well as Postgres.
-Whoever can run them in the cluster can run them; there is no HTTP path for a
-password or TOTP reset. They do not need the TOTP seed to decrypt, so they work
-when `GRAPH_SECRET_KEY` is wrong or lost.
+Anyone who can exec into the serve pod (or run the one-off task) can run them;
+there is no HTTP path for a password or TOTP reset. `user password` and
+`user totp --remove` do not need the TOTP seed to decrypt, so they work when
+`GRAPH_SECRET_KEY` is wrong or replaced (a valid key must still be set). `user
+totp` enrolment still opens the seed. With an unopenable seed the user still
+cannot sign in (login returns an error) until `user totp --remove` is run, so
+run that as well as `user password`.
 
 What each command leaves alone:
 
-- A command ends sessions when it changes what proves identity or authority,
-  not when it removes a factor. `user password` ends the user's sessions;
-  `user totp --remove` does not, on purpose: existing sessions were opened with
-  the stronger factor. For a lost or stolen device also run `user password`.
+- Sessions end on a password reset, a disable, and a promotion to admin under `REQUIRE_ADMIN_TOTP`; a role demotion and a TOTP enrolment or removal do not end them. A password reset also bumps the user's `authority_version`, which invalidates their pending executor approvals and codefix tags. `user password` ends the user's sessions; `user totp --remove`
+  does not, on purpose: existing sessions were opened with the stronger factor.
+  For a lost or stolen device also run `user password`.
 - A password reset does not end the user's API keys, MCP OAuth tokens or agent
   identities. For a suspected compromise, revoke or delete those separately
-  ([A leaked API key](../docs/security-hardening.md#a-leaked-api-key)).
+  ([A leaked API key](../docs/security-hardening.md#a-leaked-api-key),
+  [MCP OAuth](../docs/security-hardening.md#mcp-oauth),
+  [Agent identities](../docs/security-hardening.md#agent-identities)).
 - Resetting the password of an SSO-provisioned account gives it a working
   password, which matters when password login is on (Google or Okta without a
   proxy, or `PASSWORD_LOGIN_BREAK_GLASS=true`).

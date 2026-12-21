@@ -258,11 +258,15 @@ kubectl -n graph exec deploy/graph-serve -c serve -- /graph user password --emai
 
 `user password` prints a new generated password once and ends that user's
 sessions, but not their API keys, MCP OAuth tokens or agent identities: for a
-suspected compromise revoke or delete those separately. `user totp --remove`
-does not end sessions, on purpose (they were opened with the stronger factor);
-for a lost or stolen device also run `user password`. The rule: a command ends
-sessions when it changes what proves identity or authority, not when it
-removes a factor. A reset on an SSO-provisioned account gives it a working
+suspected compromise revoke or delete those separately
+([API keys](security-hardening.md#a-leaked-api-key),
+[MCP OAuth](security-hardening.md#mcp-oauth),
+[agent identities](security-hardening.md#agent-identities)).
+`user totp --remove` does not end sessions, on purpose (they were opened with
+the stronger factor); for a lost or stolen device also run `user password`.
+Sessions end on a password reset, a disable, and a promotion to admin under `REQUIRE_ADMIN_TOTP`; a role demotion and a TOTP enrolment or removal do not end them. A password reset also bumps the user's `authority_version`, which invalidates their pending executor approvals and codefix tags. If the TOTP seed cannot be opened (a wrong or replaced
+`GRAPH_SECRET_KEY`), the user still cannot sign in until `user totp --remove`
+is run, so run that as well as `user password`. A reset on an SSO-provisioned account gives it a working
 password (relevant when password login is on), and on a disabled account it
 succeeds and leaves the account disabled. With `config.requireAdminTotp` on, an admin whose TOTP was removed
 cannot sign in with a password until it is enrolled again. `graph user list`

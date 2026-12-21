@@ -604,11 +604,13 @@ IdP enforces. A forgotten password is reset with
 `graph user password --email <user>`, which prints a new generated password
 once and ends that user's sessions (an `auth.password_reset` row with
 `sessions_revoked`). Both commands need the database and ClickHouse, the same
-trust as `graph user create`, but not the TOTP seed to decrypt, so they work
-when `GRAPH_SECRET_KEY` is wrong or lost. `graph user list` shows who has 2FA on.
+trust as `graph user create`; `graph user password` and `graph user totp --remove`
+do not need the TOTP seed to decrypt, so they work when `GRAPH_SECRET_KEY` is
+wrong or replaced (a valid key must still be set), but the user cannot sign in
+with an unopenable seed until `--remove` is run. `graph user list` shows who has 2FA on.
 
-A command ends sessions when it changes what proves identity or authority, not
-when it removes a factor. So a password reset ends the user's sessions but not
+Sessions end on a password reset, a disable, and a promotion to admin under `REQUIRE_ADMIN_TOTP`; a role demotion and a TOTP enrolment or removal do not end them. A password reset also bumps the user's `authority_version`, which invalidates their pending executor approvals and codefix tags.
+So a password reset ends the user's sessions but not
 their API keys, MCP OAuth tokens or agent identities (revoke or delete those
 separately for a suspected compromise), and removing TOTP ends none, on purpose:
 existing sessions were opened with the stronger factor. For a lost or stolen

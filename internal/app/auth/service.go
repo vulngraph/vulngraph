@@ -56,8 +56,8 @@ type Repo interface {
 	DeleteUser(ctx context.Context, id string) error
 	DeleteUserSessions(ctx context.Context, userID string) (int64, error)
 	CountActiveAdmins(ctx context.Context) (int64, error)
-	// AnyPasswordTOTPEnrolled reports whether any enabled account that can sign
-	// in with a password (not bound to an IdP) has TOTP enrolled.
+	// AnyPasswordTOTPEnrolled reports whether any account, disabled or bound to
+	// an IdP included, has TOTP enrolled: such an account keeps its password.
 	AnyPasswordTOTPEnrolled(ctx context.Context) (bool, error)
 }
 
@@ -625,6 +625,10 @@ func mustHash(password string) []byte {
 // (other processes, such as `graph user totp`, cannot invalidate the cache).
 const totpHintTTL = 30 * time.Second
 
+// totpHintTimeout bounds the lookup so a stuck database cannot hold the cache
+// lock, and with it every providers request.
+const totpHintTimeout = 2 * time.Second
+
 type totpHintCache struct {
 	mu      sync.Mutex
 	value   bool
@@ -649,7 +653,9 @@ func (s *Service) TOTPPossible(ctx context.Context) bool {
 	if s.now().Before(c.expires) {
 		return c.value
 	}
-	enrolled, err := s.repo.AnyPasswordTOTPEnrolled(ctx)
+	lookupCtx, cancel := context.WithTimeout(ctx, totpHintTimeout)
+	defer cancel()
+	enrolled, err := s.repo.AnyPasswordTOTPEnrolled(lookupCtx)
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Msg("TOTPPossible: lookup failed; the login page will show the code field")
 		enrolled = true

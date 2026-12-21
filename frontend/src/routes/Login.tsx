@@ -63,7 +63,8 @@ export function Login() {
   const hasPassword = providers.isError || ids.has("password");
   // Hide the code field only when the server says no TOTP can be needed on
   // this deployment. Absent or failed discovery shows it.
-  const showTotp = list?.find((p) => p.id === "password")?.totp_possible !== false;
+  const [revealTotp, setRevealTotp] = useState(false);
+  const showTotp = revealTotp || list?.find((p) => p.id === "password")?.totp_possible !== false;
   const proxyOnly = list != null && list.length === 0;
   const googleOnly = list != null && list.length === 1 && hasGoogle;
   const [autoSSO] = useState(() => !recentlyAutoRedirected());
@@ -80,7 +81,11 @@ export function Login() {
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    login.mutate({ email, password, totp_code: totp.trim() || undefined });
+    login.mutate(
+      { email, password, totp_code: totp.trim() || undefined },
+      // The flag may be stale (a first enrolment since it was fetched).
+      { onError: () => void providers.refetch() },
+    );
   }
 
   function retry() {
@@ -212,6 +217,16 @@ export function Login() {
                   className="w-full rounded border border-border-subtle bg-bg px-2 py-1.5 text-sm text-text outline-none focus:border-teal"
                 />
               </label>
+            )}
+
+            {!showTotp && (
+              <button
+                type="button"
+                onClick={() => setRevealTotp(true)}
+                className="mb-3 block text-[11px] text-text-3 underline hover:text-text-2"
+              >
+                Use an authenticator code
+              </button>
             )}
 
             {login.isError && (

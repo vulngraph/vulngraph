@@ -29,7 +29,9 @@ type fakeRepo struct {
 	clearTOTPErr error
 	// totpHintErr, when set, fails AnyPasswordTOTPEnrolled; totpHintCalls counts
 	// the lookups that reached the store.
-	totpHintErr   error
+	totpHintErr error
+	// totpHintBlock makes the lookup wait for its context to end.
+	totpHintBlock bool
 	totpHintCalls int
 }
 

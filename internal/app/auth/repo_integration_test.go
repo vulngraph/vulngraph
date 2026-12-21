@@ -364,7 +364,7 @@ func testPGDSN() string {
 	return "postgres://graph:graph@localhost:5432/graph?sslmode=disable"
 }
 
-// Only an enabled account that is not bound to an IdP counts. The table is
+// Every enrolled account counts, disabled or IdP-bound included. The table is
 // shared, so the test needs a baseline of no enrolled account to assert false.
 func TestPGRepo_AnyPasswordTOTPEnrolled(t *testing.T) {
 	ctx := context.Background()
@@ -391,19 +391,19 @@ func TestPGRepo_AnyPasswordTOTPEnrolled(t *testing.T) {
 	require.NoError(t, repo.SetTOTPSecret(ctx, user.ID, "secret"))
 	got, err = repo.AnyPasswordTOTPEnrolled(ctx)
 	require.NoError(t, err)
-	require.True(t, got, "enabled password account with TOTP")
+	require.True(t, got, "account with TOTP")
 
 	now := time.Now()
 	_, err = repo.SetUserDisabledAt(ctx, user.ID, &now, false)
 	require.NoError(t, err)
 	got, err = repo.AnyPasswordTOTPEnrolled(ctx)
 	require.NoError(t, err)
-	require.False(t, got, "a disabled account does not count")
+	require.True(t, got, "a disabled account still counts")
 
 	_, err = repo.SetUserDisabledAt(ctx, user.ID, nil, false)
 	require.NoError(t, err)
 	require.NoError(t, repo.BindOIDCIdentity(ctx, user.ID, "https://idp.example", "sub-"+user.ID))
 	got, err = repo.AnyPasswordTOTPEnrolled(ctx)
 	require.NoError(t, err)
-	require.False(t, got, "an IdP-bound account does not count")
+	require.True(t, got, "an IdP-bound account keeps its password and still counts")
 }

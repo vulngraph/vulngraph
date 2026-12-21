@@ -31,10 +31,7 @@ func (q *Queries) AdvanceUserTOTPStep(ctx context.Context, arg AdvanceUserTOTPSt
 }
 
 const anyPasswordTOTPEnrolled = `-- name: AnyPasswordTOTPEnrolled :one
-SELECT EXISTS (
-  SELECT 1 FROM users
-  WHERE totp_secret IS NOT NULL AND disabled_at IS NULL AND oidc_issuer IS NULL
-)
+SELECT EXISTS (SELECT 1 FROM users WHERE totp_secret IS NOT NULL)
 `
 
 func (q *Queries) AnyPasswordTOTPEnrolled(ctx context.Context) (bool, error) {

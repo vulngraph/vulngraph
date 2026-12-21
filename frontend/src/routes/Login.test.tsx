@@ -65,6 +65,36 @@ test("the authenticator code field is hidden when no TOTP is in use on the deplo
   expect(screen.queryByLabelText(/Authenticator code/)).not.toBeInTheDocument();
 });
 
+test("a link reveals the hidden authenticator code field", async () => {
+  server.use(signedOut, providers([PASSWORD_NO_TOTP]));
+
+  renderApp("/home");
+
+  fireEvent.click(await screen.findByRole("button", { name: "Use an authenticator code" }));
+  expect(screen.getByLabelText(/Authenticator code/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Use an authenticator code" })).not.toBeInTheDocument();
+});
+
+test("a failed sign-in refetches the providers, and the field appears once TOTP is in use", async () => {
+  let enrolled = false;
+  server.use(
+    signedOut,
+    http.get("/api/auth/providers", () => HttpResponse.json([enrolled ? PASSWORD_TOTP : PASSWORD_NO_TOTP])),
+    http.post("/api/auth/login", () => {
+      enrolled = true;
+      return HttpResponse.json({ detail: "invalid credentials" }, { status: 401 });
+    }),
+  );
+
+  renderApp("/home");
+  await screen.findByLabelText("Email");
+  expect(screen.queryByLabelText(/Authenticator code/)).not.toBeInTheDocument();
+
+  fillAndSubmit();
+
+  expect(await screen.findByLabelText(/Authenticator code/)).toBeInTheDocument();
+});
+
 test("the authenticator code field is shown when TOTP is in use on the deployment", async () => {
   server.use(signedOut, providers([PASSWORD_TOTP]));
 

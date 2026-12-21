@@ -619,8 +619,9 @@ gives it a working password, which matters when password login is on, and on a
 disabled account it succeeds and leaves the account disabled.
 
 The password form shows its authenticator code field only when TOTP can matter
-on the deployment: `REQUIRE_ADMIN_TOTP=true`, or at least one enabled account
-that is not bound to an IdP has TOTP enrolled. `GET /api/auth/providers` carries
+on the deployment: `REQUIRE_ADMIN_TOTP=true`, or at least one account has TOTP
+enrolled (disabled and IdP-bound accounts count: a bound account keeps its
+password, and a disabled one can be re-enabled). `GET /api/auth/providers` carries
 that as `totp_possible` on the `password` entry; the answer is cached for 30
 seconds, and a failed lookup shows the field. The flag is one answer for the
 whole deployment, so it confirms nothing about any email, password or

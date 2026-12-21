@@ -75,13 +75,17 @@ func (f *fakeRepo) DeleteUserSessions(_ context.Context, userID string) (int64, 
 	return n, nil
 }
 
-func (f *fakeRepo) AnyPasswordTOTPEnrolled(_ context.Context) (bool, error) {
+func (f *fakeRepo) AnyPasswordTOTPEnrolled(ctx context.Context) (bool, error) {
+	if f.totpHintBlock {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
 	if f.totpHintErr != nil {
 		return false, f.totpHintErr
 	}
 	f.totpHintCalls++
 	for _, c := range f.users {
-		if c.TOTPSecret != "" && c.DisabledAt == nil && c.OIDCIssuer == "" {
+		if c.TOTPSecret != "" {
 			return true, nil
 		}
 	}

@@ -43,16 +43,16 @@ func TestTOTPPossible(t *testing.T) {
 		{"store error shows the field", func(_ *testing.T, _ *Service, repo *fakeRepo) {
 			repo.totpHintErr = errors.New("db down")
 		}, true},
-		{"enrolled but disabled does not count", func(t *testing.T, svc *Service, repo *fakeRepo) {
+		{"enrolled but disabled still counts", func(t *testing.T, svc *Service, repo *fakeRepo) {
 			enroll(t, svc, "a@example.com")
 			repo.disable("a@example.com")
-		}, false},
-		{"enrolled but bound to an IdP does not count", func(t *testing.T, svc *Service, repo *fakeRepo) {
+		}, true},
+		{"enrolled and bound to an IdP still counts (it keeps its password)", func(t *testing.T, svc *Service, repo *fakeRepo) {
 			enroll(t, svc, "a@example.com")
 			c := repo.users["a@example.com"]
 			c.OIDCIssuer, c.OIDCSubject = "https://idp.example", "sub-1"
 			repo.users["a@example.com"] = c
-		}, false},
+		}, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -83,4 +83,18 @@ func TestTOTPPossible_CachesWithinTTL(t *testing.T) {
 	clock = clock.Add(totpHintTTL + time.Second)
 	require.True(t, svc.TOTPPossible(ctx))
 	require.Equal(t, 2, repo.totpHintCalls)
+}
+
+// A stuck store must not hold every providers request: the lookup times out
+// and the safe value is cached.
+func TestTOTPPossible_StuckLookupTimesOutToTrue(t *testing.T) {
+	svc, repo := totpHintFixture(t)
+	repo.totpHintBlock = true
+
+	start := time.Now()
+	require.True(t, svc.TOTPPossible(context.Background()))
+	require.Less(t, time.Since(start), totpHintTimeout+time.Second)
+
+	repo.totpHintBlock = false
+	require.True(t, svc.TOTPPossible(context.Background()), "the safe answer is cached for the TTL")
 }

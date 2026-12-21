@@ -670,8 +670,8 @@ func (h *Handler) Providers(w http.ResponseWriter, r *http.Request) {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 		// TOTPPossible is set on the password item only. It is one
-		// deployment-wide answer (REQUIRE_ADMIN_TOTP, or some enabled password
-		// account has TOTP enrolled), never per account, so it confirms no
+		// deployment-wide answer (REQUIRE_ADMIN_TOTP, or some account has TOTP
+		// enrolled), never per account, so it confirms no
 		// email, password or enrolment. It is a weaker guarantee than hiding
 		// the field per account: it shows that the deployment uses 2FA somewhere.
 		TOTPPossible *bool `json:"totp_possible,omitempty"`

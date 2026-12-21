@@ -136,7 +136,7 @@ export interface paths {
         };
         /**
          * Available authentication methods (no auth — pre-login discovery)
-         * @description Password login is omitted when an authenticating proxy (oauth2-proxy / IAP) fronts the app (unless PASSWORD_LOGIN_BREAK_GLASS=true); OAuth entries appear only when configured. The password entry carries `totp_possible`, one answer for the whole deployment: `true` when REQUIRE_ADMIN_TOTP is on or an enabled account that can sign in with a password has TOTP enrolled, and also when that could not be looked up. It says nothing about any one email, so it confirms no account, password or enrolment; it does reveal that the deployment uses 2FA somewhere, a weaker guarantee than hiding the field per account. The answer is cached for 30 seconds.
+         * @description Password login is omitted when an authenticating proxy (oauth2-proxy / IAP) fronts the app (unless PASSWORD_LOGIN_BREAK_GLASS=true); OAuth entries appear only when configured. The password entry carries `totp_possible`, one answer for the whole deployment: `true` when REQUIRE_ADMIN_TOTP is on or any account has TOTP enrolled (disabled and IdP-bound accounts included), and also when that could not be looked up. It says nothing about any one email, so it confirms no account, password or enrolment; it does reveal that the deployment uses 2FA somewhere, a weaker guarantee than hiding the field per account. The answer is cached for 30 seconds.
          */
         get: operations["listAuthProviders"];
         put?: never;

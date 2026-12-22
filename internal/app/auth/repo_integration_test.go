@@ -180,6 +180,75 @@ func TestPGRepo_UserAdministration(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 }
 
+// Removing TOTP and resetting a password write through to the row: the seed is
+// gone and sign-in no longer asks for it, and a reset swaps the hash and ends
+// the sessions in one transaction.
+func TestPGRepo_RemoveTOTPAndResetPassword(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, testPGDSN(), db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	repo := NewPGRepo(pool, testCipher(t))
+
+	email := "it-reset-" + time.Now().Format("150405.000000") + "@example.com"
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, "DELETE FROM users WHERE email = $1", email) })
+	user, err := repo.CreateUser(ctx, email, "old-hash", RoleViewer)
+	require.NoError(t, err)
+	otherEmail := "it-reset-other-" + time.Now().Format("150405.000000") + "@example.com"
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, "DELETE FROM users WHERE email = $1", otherEmail) })
+	other, err := repo.CreateUser(ctx, otherEmail, "other-hash", RoleViewer)
+	require.NoError(t, err)
+	require.NoError(t, repo.SetTOTPSecret(ctx, other.ID, "other-secret"))
+
+	byEmail, err := repo.GetUserByEmail(ctx, email)
+	require.NoError(t, err)
+	require.Equal(t, user.ID, byEmail.ID)
+	_, err = repo.GetUserByEmail(ctx, "nobody-"+email)
+	require.ErrorIs(t, err, ErrNotFound)
+
+	require.ErrorIs(t, repo.ClearTOTPSecret(ctx, user.ID), ErrTOTPNotEnrolled)
+	require.NoError(t, repo.SetTOTPSecret(ctx, user.ID, "secret"))
+	require.NoError(t, repo.AdvanceTOTPStep(ctx, user.ID, 7))
+	require.NoError(t, repo.ClearTOTPSecret(ctx, user.ID))
+	creds, err := repo.GetUserCredentialsByEmail(ctx, email)
+	require.NoError(t, err)
+	require.Empty(t, creds.TOTPSecret)
+	require.False(t, creds.TOTPEnabled)
+	require.ErrorIs(t, repo.ClearTOTPSecret(ctx, user.ID), ErrTOTPNotEnrolled)
+	otherCreds, err := repo.GetUserCredentialsByEmail(ctx, otherEmail)
+	require.NoError(t, err)
+	require.Equal(t, "other-secret", otherCreds.TOTPSecret, "clearing one user's secret leaves the other's")
+
+	// A seed that cannot be opened (wrong key) must not block the way out.
+	_, err = pool.Exec(ctx, "UPDATE users SET totp_secret = 'plainseed' WHERE id = $1", user.ID)
+	require.NoError(t, err)
+	_, err = repo.GetUserCredentialsByEmail(ctx, email)
+	require.Error(t, err)
+	_, err = repo.GetUserByEmail(ctx, email)
+	require.NoError(t, err)
+	require.NoError(t, repo.ClearTOTPSecret(ctx, user.ID))
+
+	require.ErrorIs(t, repo.ClearTOTPSecret(ctx, "00000000-0000-0000-0000-000000000000"), ErrNotFound)
+
+	for i := range 2 {
+		require.NoError(t, repo.CreateSession(ctx, fmt.Sprintf("rst-%d-%s", i, user.ID), user.ID, time.Now().Add(time.Hour)))
+	}
+	revoked, err := repo.SetUserPassword(ctx, user.ID, "new-hash", true)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), revoked)
+	creds, err = repo.GetUserCredentialsByEmail(ctx, email)
+	require.NoError(t, err)
+	require.Equal(t, "new-hash", creds.PasswordHash)
+	require.Greater(t, creds.AuthorityVersion, user.AuthorityVersion, "the credential change bumps authority_version")
+
+	otherCreds, err = repo.GetUserCredentialsByEmail(ctx, otherEmail)
+	require.NoError(t, err)
+	require.Equal(t, "other-hash", otherCreds.PasswordHash, "resetting one password leaves the other's")
+
+	_, err = repo.SetUserPassword(ctx, "00000000-0000-0000-0000-000000000000", "x", true)
+	require.ErrorIs(t, err, ErrNotFound)
+}
+
 // admin_since is when the role last became admin, written in the same statement
 // as the role. It starts the executor's approver age floor, so promoting an old
 // account must restart it, and a legacy admin (NULL) must keep reading as unknown.
@@ -293,4 +362,48 @@ func testPGDSN() string {
 		return v
 	}
 	return "postgres://graph:graph@localhost:5432/graph?sslmode=disable"
+}
+
+// Every enrolled account counts, disabled or IdP-bound included. The table is
+// shared, so the test needs a baseline of no enrolled account to assert false.
+func TestPGRepo_AnyPasswordTOTPEnrolled(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, testPGDSN(), db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	repo := NewPGRepo(pool, testCipher(t))
+
+	baseline, err := repo.AnyPasswordTOTPEnrolled(ctx)
+	require.NoError(t, err)
+	if baseline {
+		t.Skip("the database already has an enrolled password account")
+	}
+
+	email := "it-totp-hint-" + time.Now().Format("150405.000000") + "@example.com"
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, "DELETE FROM users WHERE email = $1", email) })
+	user, err := repo.CreateUser(ctx, email, "fake-hash", RoleViewer)
+	require.NoError(t, err)
+
+	got, err := repo.AnyPasswordTOTPEnrolled(ctx)
+	require.NoError(t, err)
+	require.False(t, got, "no TOTP enrolled")
+
+	require.NoError(t, repo.SetTOTPSecret(ctx, user.ID, "secret"))
+	got, err = repo.AnyPasswordTOTPEnrolled(ctx)
+	require.NoError(t, err)
+	require.True(t, got, "account with TOTP")
+
+	now := time.Now()
+	_, err = repo.SetUserDisabledAt(ctx, user.ID, &now, false)
+	require.NoError(t, err)
+	got, err = repo.AnyPasswordTOTPEnrolled(ctx)
+	require.NoError(t, err)
+	require.True(t, got, "a disabled account still counts")
+
+	_, err = repo.SetUserDisabledAt(ctx, user.ID, nil, false)
+	require.NoError(t, err)
+	require.NoError(t, repo.BindOIDCIdentity(ctx, user.ID, "https://idp.example", "sub-"+user.ID))
+	got, err = repo.AnyPasswordTOTPEnrolled(ctx)
+	require.NoError(t, err)
+	require.True(t, got, "an IdP-bound account keeps its password and still counts")
 }

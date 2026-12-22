@@ -119,6 +119,17 @@ func (r *PGRepo) GetUserCredentialsByEmail(ctx context.Context, email string) (U
 	return creds, nil
 }
 
+func (r *PGRepo) GetUserByEmail(ctx context.Context, email string) (User, error) {
+	row, err := r.q.GetUserByEmail(ctx, email)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return User{}, ErrNotFound
+		}
+		return User{}, fmt.Errorf("GetUserByEmail: %w", err)
+	}
+	return toDomainUser(row), nil
+}
+
 func (r *PGRepo) GetUserCredentialsByOIDC(ctx context.Context, issuer, subject string) (UserCredentials, error) {
 	row, err := r.q.GetUserByOIDCIdentity(ctx, sqlcgen.GetUserByOIDCIdentityParams{
 		OidcIssuer:  pgtype.Text{String: issuer, Valid: true},
@@ -210,6 +221,31 @@ func (r *PGRepo) SetTOTPSecret(ctx context.Context, userID, secret string) error
 		return fmt.Errorf("SetTOTPSecret: %w", err)
 	}
 	return nil
+}
+
+func (r *PGRepo) ClearTOTPSecret(ctx context.Context, userID string) error {
+	n, err := r.q.ClearUserTOTPSecret(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("ClearTOTPSecret: %w", err)
+	}
+	if n == 0 {
+		// Nothing cleared: either no seed, or the user was deleted since the caller read it.
+		if _, err := r.GetUserByID(ctx, userID); err != nil {
+			return fmt.Errorf("ClearTOTPSecret: %w", err)
+		}
+		return ErrTOTPNotEnrolled
+	}
+	return nil
+}
+
+func (r *PGRepo) SetUserPassword(ctx context.Context, id, passwordHash string, revokeSessions bool) (int64, error) {
+	n, err := r.updateUser(ctx, id, revokeSessions, func(q *sqlcgen.Queries) (int64, error) {
+		return q.SetUserPasswordHash(ctx, sqlcgen.SetUserPasswordHashParams{ID: id, PasswordHash: passwordHash})
+	})
+	if err != nil {
+		return 0, fmt.Errorf("SetUserPassword: %w", err)
+	}
+	return n, nil
 }
 
 func (r *PGRepo) GetUserByID(ctx context.Context, id string) (User, error) {
@@ -313,6 +349,14 @@ func (r *PGRepo) CountActiveAdmins(ctx context.Context) (int64, error) {
 		return 0, fmt.Errorf("CountActiveAdmins: %w", err)
 	}
 	return n, nil
+}
+
+func (r *PGRepo) AnyPasswordTOTPEnrolled(ctx context.Context) (bool, error) {
+	enrolled, err := r.q.AnyPasswordTOTPEnrolled(ctx)
+	if err != nil {
+		return false, fmt.Errorf("AnyPasswordTOTPEnrolled: %w", err)
+	}
+	return enrolled, nil
 }
 
 // AdvanceTOTPStep records step as the user's last accepted TOTP step, and

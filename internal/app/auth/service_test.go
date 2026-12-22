@@ -22,6 +22,17 @@ type fakeRepo struct {
 	// userWriteErr, when set, fails CreateUser, SetUserRole and
 	// SetUserDisabledAt with nothing changed (a rolled-back transaction).
 	userWriteErr error
+	// credsErr, when set, fails GetUserCredentialsByEmail as an unopenable
+	// TOTP seed does (wrong GRAPH_SECRET_KEY); GetUserByEmail never opens it.
+	credsErr error
+	// clearTOTPErr, when set, fails ClearTOTPSecret (a store error).
+	clearTOTPErr error
+	// totpHintErr, when set, fails AnyPasswordTOTPEnrolled; totpHintCalls counts
+	// the lookups that reached the store.
+	totpHintErr error
+	// totpHintBlock makes the lookup wait for its context to end.
+	totpHintBlock bool
+	totpHintCalls int
 }
 
 type session struct {
@@ -61,7 +72,19 @@ func (f *fakeRepo) ListUsers(_ context.Context) ([]User, error) {
 	return out, nil
 }
 
+func (f *fakeRepo) GetUserByEmail(_ context.Context, email string) (User, error) {
+	creds, ok := f.users[email]
+	if !ok {
+		return User{}, ErrNotFound
+	}
+	creds.TOTPEnabled = creds.TOTPSecret != ""
+	return creds.User, nil
+}
+
 func (f *fakeRepo) GetUserCredentialsByEmail(_ context.Context, email string) (UserCredentials, error) {
+	if f.credsErr != nil {
+		return UserCredentials{}, f.credsErr
+	}
 	creds, ok := f.users[email]
 	if !ok {
 		return UserCredentials{}, ErrNotFound
@@ -121,6 +144,28 @@ func (f *fakeRepo) SetTOTPSecret(_ context.Context, userID, secret string) error
 		}
 	}
 	return ErrNotFound
+}
+
+func (f *fakeRepo) ClearTOTPSecret(_ context.Context, userID string) error {
+	if f.clearTOTPErr != nil {
+		return f.clearTOTPErr
+	}
+	for email, creds := range f.users {
+		if creds.ID == userID {
+			if creds.TOTPSecret == "" {
+				return ErrTOTPNotEnrolled
+			}
+			creds.TOTPSecret = ""
+			f.users[email] = creds
+			delete(f.totpSteps, userID)
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
+func (f *fakeRepo) SetUserPassword(ctx context.Context, id, passwordHash string, revokeSessions bool) (int64, error) {
+	return f.updateUser(ctx, id, revokeSessions, func(c *UserCredentials) { c.PasswordHash = passwordHash })
 }
 
 func (f *fakeRepo) AdvanceTOTPStep(_ context.Context, userID string, step int64) error {

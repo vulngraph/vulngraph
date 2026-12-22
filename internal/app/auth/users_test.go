@@ -75,6 +75,23 @@ func (f *fakeRepo) DeleteUserSessions(_ context.Context, userID string) (int64, 
 	return n, nil
 }
 
+func (f *fakeRepo) AnyPasswordTOTPEnrolled(ctx context.Context) (bool, error) {
+	if f.totpHintBlock {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
+	if f.totpHintErr != nil {
+		return false, f.totpHintErr
+	}
+	f.totpHintCalls++
+	for _, c := range f.users {
+		if c.TOTPSecret != "" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (f *fakeRepo) CountActiveAdmins(_ context.Context) (int64, error) {
 	var n int64
 	for _, c := range f.users {

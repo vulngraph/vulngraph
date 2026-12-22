@@ -30,6 +30,17 @@ func (q *Queries) AdvanceUserTOTPStep(ctx context.Context, arg AdvanceUserTOTPSt
 	return result.RowsAffected(), nil
 }
 
+const anyPasswordTOTPEnrolled = `-- name: AnyPasswordTOTPEnrolled :one
+SELECT EXISTS (SELECT 1 FROM users WHERE totp_secret IS NOT NULL)
+`
+
+func (q *Queries) AnyPasswordTOTPEnrolled(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, anyPasswordTOTPEnrolled)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const anyUserExists = `-- name: AnyUserExists :one
 SELECT EXISTS (SELECT 1 FROM users)
 `
@@ -54,6 +65,19 @@ type BindUserOIDCIdentityParams struct {
 
 func (q *Queries) BindUserOIDCIdentity(ctx context.Context, arg BindUserOIDCIdentityParams) (int64, error) {
 	result, err := q.db.Exec(ctx, bindUserOIDCIdentity, arg.ID, arg.OidcIssuer, arg.OidcSubject)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const clearUserTOTPSecret = `-- name: ClearUserTOTPSecret :execrows
+UPDATE users SET totp_secret = NULL, totp_last_step = NULL, updated_at = now()
+WHERE id = $1 AND totp_secret IS NOT NULL
+`
+
+func (q *Queries) ClearUserTOTPSecret(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.Exec(ctx, clearUserTOTPSecret, id)
 	if err != nil {
 		return 0, err
 	}
@@ -382,6 +406,23 @@ type SetUserDisabledAtParams struct {
 
 func (q *Queries) SetUserDisabledAt(ctx context.Context, arg SetUserDisabledAtParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setUserDisabledAt, arg.ID, arg.DisabledAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setUserPasswordHash = `-- name: SetUserPasswordHash :execrows
+UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1
+`
+
+type SetUserPasswordHashParams struct {
+	ID           string
+	PasswordHash string
+}
+
+func (q *Queries) SetUserPasswordHash(ctx context.Context, arg SetUserPasswordHashParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setUserPasswordHash, arg.ID, arg.PasswordHash)
 	if err != nil {
 		return 0, err
 	}

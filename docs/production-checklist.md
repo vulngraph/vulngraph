@@ -236,7 +236,9 @@ sign-in), not configuration.
 
 The chart creates no user. With SSO, the admins come from
 `config.adminEmails` or `config.oidcAdminGroups` (step 6). Otherwise, create
-one admin and enroll TOTP for it:
+one admin and enroll TOTP for it. TOTP is optional unless
+`config.requireAdminTotp` (`REQUIRE_ADMIN_TOTP=true`) is set, which the
+hardened overlay does:
 
 ```sh
 kubectl -n graph exec deploy/graph-serve -c serve -- /graph user create --email you@example.com --role admin
@@ -246,7 +248,29 @@ kubectl -n graph exec deploy/graph-serve -c serve -- /graph user totp --email yo
 The first command prints a generated password. The second prints an
 `otpauth://` URL to add to an authenticator app. That URL is the TOTP secret,
 so do not paste it anywhere else. Running `user totp` again replaces the
-secret.
+secret. If an authenticator is lost or TOTP was enrolled by mistake, remove
+it, and reset the password too if that is lost:
+
+```sh
+kubectl -n graph exec deploy/graph-serve -c serve -- /graph user totp --email you@example.com --remove
+kubectl -n graph exec deploy/graph-serve -c serve -- /graph user password --email you@example.com
+```
+
+`user password` prints a new generated password once and ends that user's
+sessions, but not their API keys, MCP OAuth tokens or agent identities: for a
+suspected compromise revoke or delete those separately
+([API keys](security-hardening.md#a-leaked-api-key),
+[MCP OAuth](security-hardening.md#mcp-oauth),
+[agent identities](security-hardening.md#agent-identities)).
+`user totp --remove` does not end sessions, on purpose (they were opened with
+the stronger factor); for a lost or stolen device also run `user password`.
+Sessions end on a password reset, a disable, and a promotion to admin under `REQUIRE_ADMIN_TOTP`; a role demotion and a TOTP enrolment or removal do not end them. A password reset also bumps the user's `authority_version`, which invalidates their pending executor approvals and codefix tags. If the TOTP seed cannot be opened (a wrong or replaced
+`GRAPH_SECRET_KEY`), the user still cannot sign in until `user totp --remove`
+is run, so run that as well as `user password`. A reset on an SSO-provisioned account gives it a working
+password (relevant when password login is on), and on a disabled account it
+succeeds and leaves the account disabled. With `config.requireAdminTotp` on, an admin whose TOTP was removed
+cannot sign in with a password until it is enrolled again. `graph user list`
+shows each user's role, whether 2FA is on, and whether the account is disabled.
 
 Verify that every enabled admin who signs in with a password has TOTP. This
 prints no rows when they all do. Behind IAP or oauth2-proxy password login is

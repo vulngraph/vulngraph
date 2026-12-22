@@ -85,7 +85,7 @@ export function useIsAdmin() {
 export function useAuthProviders() {
   return useQuery({
     queryKey: ["auth-providers"],
-    queryFn: () => api.get<Array<{ id: string; name: string }>>("/api/auth/providers"),
+    queryFn: () => api.get<Array<{ id: string; name: string; totp_possible?: boolean }>>("/api/auth/providers"),
     retry: false,
     staleTime: Infinity,
   });

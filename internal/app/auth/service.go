@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pquerna/otp"
@@ -30,6 +31,9 @@ type Repo interface {
 	CreateUserOrFirstAdmin(ctx context.Context, email, passwordHash string, role Role) (User, error)
 	ListUsers(ctx context.Context) ([]User, error)
 	GetUserCredentialsByEmail(ctx context.Context, email string) (UserCredentials, error)
+	// GetUserByEmail never opens the sealed TOTP seed, so it works when
+	// GRAPH_SECRET_KEY is wrong or lost.
+	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserCredentialsByOIDC(ctx context.Context, issuer, subject string) (UserCredentials, error)
 	BindOIDCIdentity(ctx context.Context, userID, issuer, subject string) error
 	GetUserBySessionToken(ctx context.Context, tokenHash string) (User, error)
@@ -37,6 +41,11 @@ type Repo interface {
 	DeleteSession(ctx context.Context, tokenHash string) error
 	DeleteExpiredSessions(ctx context.Context) (int64, error)
 	SetTOTPSecret(ctx context.Context, userID, secret string) error
+	// ClearTOTPSecret returns ErrTOTPNotEnrolled when the user has no secret.
+	ClearTOTPSecret(ctx context.Context, userID string) error
+	// SetUserPassword also deletes the user's sessions when revokeSessions is
+	// set, in the same transaction, and returns how many ended.
+	SetUserPassword(ctx context.Context, id, passwordHash string, revokeSessions bool) (int64, error)
 	AdvanceTOTPStep(ctx context.Context, userID string, step int64) error
 	GetUserByID(ctx context.Context, id string) (User, error)
 	// SetUserRole and SetUserDisabledAt also delete the user's sessions when
@@ -47,6 +56,9 @@ type Repo interface {
 	DeleteUser(ctx context.Context, id string) error
 	DeleteUserSessions(ctx context.Context, userID string) (int64, error)
 	CountActiveAdmins(ctx context.Context) (int64, error)
+	// AnyPasswordTOTPEnrolled reports whether any account, disabled or bound to
+	// an IdP included, has TOTP enrolled: such an account keeps its password.
+	AnyPasswordTOTPEnrolled(ctx context.Context) (bool, error)
 }
 
 const (
@@ -73,6 +85,7 @@ type Service struct {
 	// requireAdminTOTP refuses password sign-in to an admin with no TOTP
 	// enrolled (REQUIRE_ADMIN_TOTP).
 	requireAdminTOTP bool
+	totpHint         totpHintCache
 }
 
 func NewService(repo Repo) *Service {
@@ -437,8 +450,8 @@ func (s *Service) CreateUser(ctx context.Context, email, password string, role R
 	if !role.Valid() {
 		return User{}, fmt.Errorf("CreateUser: %w %q", ErrInvalidRole, role)
 	}
-	if len(password) < minPasswordLength {
-		return User{}, fmt.Errorf("CreateUser: %w: must be at least %d characters", ErrPasswordTooShort, minPasswordLength)
+	if err := checkPasswordLength(password); err != nil {
+		return User{}, fmt.Errorf("CreateUser: %w", err)
 	}
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
@@ -482,6 +495,70 @@ func (s *Service) EnrollTOTP(ctx context.Context, email string) (string, error) 
 	}
 	s.record(ctx, AuditActionTOTPEnroll, creds.ID, map[string]any{"email": creds.Email, "replaced": creds.TOTPSecret != ""})
 	return key.URL(), nil
+}
+
+// RemoveTOTP clears the user's TOTP secret, so password sign-in no longer asks
+// for a code. It is the way out when an authenticator is lost or was enrolled
+// by mistake, so it never opens the seed. ErrTOTPNotEnrolled when there is none
+// to remove. It does not end sessions: they were opened with the stronger factor.
+//
+// Sessions end on a password reset, a disable, and a promotion to admin under
+// REQUIRE_ADMIN_TOTP; a role demotion and a TOTP enrolment or removal do not
+// end them. A password reset's authority_version bump also invalidates the
+// user's pending executor approvals and codefix tags.
+func (s *Service) RemoveTOTP(ctx context.Context, email string) error {
+	email = NormalizeEmail(email)
+	user, err := s.repo.GetUserByEmail(ctx, email)
+	if err != nil {
+		return fmt.Errorf("RemoveTOTP: %w", err)
+	}
+	if err := s.repo.ClearTOTPSecret(ctx, user.ID); err != nil {
+		return fmt.Errorf("RemoveTOTP: %w", err)
+	}
+	s.record(ctx, AuditActionTOTPRemove, user.ID, map[string]any{"email": user.Email})
+	return nil
+}
+
+// PasswordReset is the outcome of ResetPassword.
+type PasswordReset struct {
+	SessionsRevoked int64
+	// Disabled is true when the account is disabled: the reset succeeded and
+	// the account stays disabled.
+	Disabled bool
+}
+
+// ResetPassword replaces the user's password and ends all of their sessions in
+// the same transaction. The password is not echoed anywhere: neither the audit
+// row nor an error carries it. API keys, MCP OAuth tokens and agent identities
+// are separate credentials and are not touched. It works on a disabled account
+// (which stays disabled) and gives an SSO-provisioned account a usable password.
+func (s *Service) ResetPassword(ctx context.Context, email, password string) (PasswordReset, error) {
+	email = NormalizeEmail(email)
+	if err := checkPasswordLength(password); err != nil {
+		return PasswordReset{}, fmt.Errorf("ResetPassword: %w", err)
+	}
+	user, err := s.repo.GetUserByEmail(ctx, email)
+	if err != nil {
+		return PasswordReset{}, fmt.Errorf("ResetPassword: %w", err)
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
+	if err != nil {
+		return PasswordReset{}, fmt.Errorf("ResetPassword: %w", err)
+	}
+	revoked, err := s.repo.SetUserPassword(ctx, user.ID, string(hash), true)
+	if err != nil {
+		return PasswordReset{}, fmt.Errorf("ResetPassword: %w", err)
+	}
+	s.record(ctx, AuditActionPasswordReset, user.ID, map[string]any{"email": user.Email, "sessions_revoked": revoked})
+	return PasswordReset{SessionsRevoked: revoked, Disabled: user.DisabledAt != nil}, nil
+}
+
+// checkPasswordLength is the one home of the password policy: length only.
+func checkPasswordLength(password string) error {
+	if len(password) < minPasswordLength {
+		return fmt.Errorf("%w: must be at least %d characters", ErrPasswordTooShort, minPasswordLength)
+	}
+	return nil
 }
 
 // totpPeriod and totpSkew match what EnrollTOTP provisions (pquerna/otp
@@ -540,4 +617,49 @@ func mustHash(password string) []byte {
 		panic(err) // unreachable: bcrypt only errors on invalid cost
 	}
 	return hash
+}
+
+// totpHintTTL bounds how often the unauthenticated providers endpoint reaches
+// the database: at most one lookup per TTL per process, however hard it is hit.
+// A first-ever enrollment can therefore take this long to reach the login page
+// (other processes, such as `graph user totp`, cannot invalidate the cache).
+const totpHintTTL = 30 * time.Second
+
+// totpHintTimeout bounds the lookup so a stuck database cannot hold the cache
+// lock, and with it every providers request.
+const totpHintTimeout = 2 * time.Second
+
+type totpHintCache struct {
+	mu      sync.Mutex
+	value   bool
+	expires time.Time
+}
+
+// TOTPPossible reports whether TOTP can matter on this deployment: the
+// operator requires it for admins, or an enabled account that can sign in
+// with a password has it enrolled. It is deployment-wide on purpose: it says
+// nothing about any one email, so the login page may hide its code field when
+// it is false without the API ever confirming a password or an account.
+//
+// It fails safe: a lookup error returns true, so the field is shown rather
+// than hidden from someone who needs it.
+func (s *Service) TOTPPossible(ctx context.Context) bool {
+	if s.requireAdminTOTP {
+		return true
+	}
+	c := &s.totpHint
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if s.now().Before(c.expires) {
+		return c.value
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, totpHintTimeout)
+	defer cancel()
+	enrolled, err := s.repo.AnyPasswordTOTPEnrolled(lookupCtx)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("TOTPPossible: lookup failed; the login page will show the code field")
+		enrolled = true
+	}
+	c.value, c.expires = enrolled, s.now().Add(totpHintTTL)
+	return enrolled
 }

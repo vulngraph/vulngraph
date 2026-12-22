@@ -15,7 +15,7 @@ export interface paths {
         put?: never;
         /**
          * Authenticate and start a session
-         * @description Send the password and, for a user with TOTP enrolled, the authenticator code in the same request. Every failed factor (unknown email, wrong password, disabled account, missing/wrong/already-used code) returns the same 401 with detail "invalid email, password or authenticator code" — the API never says a code is required, since that would confirm the password. Clients should always offer the optional code field. Attempts are rate limited per client IP and per account (429 + Retry-After). Disabled (404) when IAP or oauth2-proxy fronts the app, unless the operator set PASSWORD_LOGIN_BREAK_GLASS=true.
+         * @description Send the password and, for a user with TOTP enrolled, the authenticator code in the same request. Every failed factor (unknown email, wrong password, disabled account, missing/wrong/already-used code) returns the same 401 with detail "invalid email, password or authenticator code" — the API never says a code is required, since that would confirm the password. Clients should offer the optional code field unless `totp_possible` on the password provider (`GET /api/auth/providers`) is `false`; when it is `true`, or absent, show it. Attempts are rate limited per client IP and per account (429 + Retry-After). Disabled (404) when IAP or oauth2-proxy fronts the app, unless the operator set PASSWORD_LOGIN_BREAK_GLASS=true.
          */
         post: operations["login"];
         delete?: never;
@@ -136,7 +136,7 @@ export interface paths {
         };
         /**
          * Available authentication methods (no auth — pre-login discovery)
-         * @description Password login is omitted when an authenticating proxy (oauth2-proxy / IAP) fronts the app (unless PASSWORD_LOGIN_BREAK_GLASS=true); OAuth entries appear only when configured.
+         * @description Password login is omitted when an authenticating proxy (oauth2-proxy / IAP) fronts the app (unless PASSWORD_LOGIN_BREAK_GLASS=true); OAuth entries appear only when configured. The password entry carries `totp_possible`, one answer for the whole deployment: `true` when REQUIRE_ADMIN_TOTP is on or any account has TOTP enrolled (disabled and IdP-bound accounts included), and also when that could not be looked up. It says nothing about any one email, so it confirms no account, password or enrolment; it does reveal that the deployment uses 2FA somewhere, a weaker guarantee than hiding the field per account. The answer is cached for 30 seconds.
          */
         get: operations["listAuthProviders"];
         put?: never;
@@ -2610,6 +2610,8 @@ export interface components {
             /** @enum {string} */
             id: "password" | "google" | "okta";
             name: string;
+            /** @description Password provider only. False means no TOTP code can be needed on this deployment, so a client may hide the authenticator code field. See the providers operation for exactly what it reveals. */
+            totp_possible?: boolean;
         };
         /**
          * @description Which tier named the owner (ADR 089): `tag` (an explicit owner/team tag), `codeowners` (the defining repo's CODEOWNERS rule for the declaring file), `iac` (the repo that declares the resource via defined_in), or `none` — every tier was consulted and none named an owner (unowned is a real, visible state). The empty string means resolution has not run yet.

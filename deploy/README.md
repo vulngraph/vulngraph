@@ -104,6 +104,72 @@ first admins in `config.adminEmails` instead.
 `kubectl -n graph exec deploy/graph-serve -c serve -- /graph version` prints the
 running release.
 
+The other user commands run the same way (`graph user <create|list|password|totp|token>`):
+
+```sh
+/graph user list                                        # email, role, 2FA on/off, disabled; no secrets
+/graph user password --email you@example.com            # new generated password, printed once; ends that user's sessions
+/graph user totp --email you@example.com                # enroll TOTP (prints the otpauth:// URL); again = replace
+/graph user totp --email you@example.com --remove       # remove TOTP, e.g. after a lost authenticator
+```
+
+`user password` takes an optional `--password`, with the same shell-history
+caveat as `user create`. Each change writes an audit row
+(`auth.password_reset`, `auth.totp_enroll`, `auth.totp_remove`; actor `cli`;
+`user list` writes none), so the commands need ClickHouse as well as Postgres.
+Anyone who can exec into the serve pod (or run the one-off task) can run them;
+there is no HTTP path for a password or TOTP reset. `user password` and
+`user totp --remove` do not need the TOTP seed to decrypt, so they work when
+`GRAPH_SECRET_KEY` is wrong or replaced (a valid key must still be set). `user
+totp` enrolment still opens the seed. With an unopenable seed the user still
+cannot sign in (login returns an error) until `user totp --remove` is run, so
+run that as well as `user password`.
+
+What each command leaves alone:
+
+- Sessions end on a password reset, a disable, and a promotion to admin under `REQUIRE_ADMIN_TOTP`; a role demotion and a TOTP enrolment or removal do not end them. A password reset also bumps the user's `authority_version`, which invalidates their pending executor approvals and codefix tags. `user password` ends the user's sessions; `user totp --remove`
+  does not, on purpose: existing sessions were opened with the stronger factor.
+  For a lost or stolen device also run `user password`.
+- A password reset does not end the user's API keys, MCP OAuth tokens or agent
+  identities. For a suspected compromise, revoke or delete those separately
+  ([A leaked API key](../docs/security-hardening.md#a-leaked-api-key),
+  [MCP OAuth](../docs/security-hardening.md#mcp-oauth),
+  [Agent identities](../docs/security-hardening.md#agent-identities)).
+- Resetting the password of an SSO-provisioned account gives it a working
+  password, which matters when password login is on (Google or Okta without a
+  proxy, or `PASSWORD_LOGIN_BREAK_GLASS=true`).
+- A reset on a disabled account succeeds and leaves it disabled; the command
+  prints `(account is disabled)`.
+
+### Sign-in modes
+
+Pick one; the settings live in the linked sections.
+
+- **Password, optionally with TOTP.** The default when no SSO is configured.
+  Enroll TOTP per user with `graph user totp`. `REQUIRE_ADMIN_TOTP=true`
+  (Helm `config.requireAdminTotp`) refuses password sign-in to any admin with no
+  TOTP; with it unset or `false`, TOTP is optional and a user without it signs
+  in with the password alone. See
+  [Admin MFA](../docs/security-hardening.md#admin-mfa) and
+  [production checklist step 7](../docs/production-checklist.md#7-the-first-admin-with-totp).
+- **Behind a VPN or tailnet (still password-based).** Vulngraph has no setting for the
+  network: it checks the password (and TOTP, if enrolled), not where the
+  request came from. If you keep the ingress reachable only over your VPN, the
+  password is the only factor unless you enroll TOTP, and
+  [Admin MFA](../docs/security-hardening.md#admin-mfa) recommends
+  `REQUIRE_ADMIN_TOTP=true` for password-only installs. TLS must still end in
+  front of `serve` ([Put a TLS-terminating proxy in
+  front](../docs/security-hardening.md#put-a-tls-terminating-proxy-in-front)).
+- **SSO, with password login off.** Behind oauth2-proxy
+  ([oauth2-proxy](../docs/security-hardening.md#oauth2-proxy)) or GCP IAP
+  ([IAP](../docs/security-hardening.md#iap)), password login answers 404 unless
+  `PASSWORD_LOGIN_BREAK_GLASS=true`, and MFA is whatever the IdP enforces.
+  Name the first admins with `ADMIN_EMAILS` (Helm `config.adminEmails`; see
+  [SSO roles](../docs/security-hardening.md#sso-roles)). Google and Okta
+  sign-in without a proxy leave password login on next to SSO; the variables
+  are in [Auth and sessions](../docs/configuration.md#auth-and-sessions) and
+  [Sign-in, ingress and extra settings](#sign-in-ingress-and-extra-settings).
+
 ### Building the image yourself
 
 To run a commit that has no release, or a change of your own, build the image

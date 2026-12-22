@@ -285,3 +285,122 @@ func TestLogout_IsAudited(t *testing.T) {
 	require.Equal(t, []auditRow{{AuditActionLogout, AuditTargetUser, repo.users["admin@example.com"].ID, "admin@example.com",
 		map[string]any{"reason": "sign_out"}}}, a.rows)
 }
+
+func TestRemoveTOTP_ClearsSecretAndIsAudited(t *testing.T) {
+	svc, repo, a, _ := newAuditedAuth(t)
+	ctx := context.Background()
+	_, err := svc.EnrollTOTP(ctx, "admin@example.com")
+	require.NoError(t, err)
+	a.rows = nil
+
+	require.NoError(t, svc.RemoveTOTP(ctx, " Admin@Example.com "))
+
+	require.Empty(t, repo.users["admin@example.com"].TOTPSecret)
+	_, _, err = svc.Login(ctx, "admin@example.com", testPassword, "")
+	require.NoError(t, err, "password alone signs in once TOTP is removed")
+	id := userID(t, svc, "admin@example.com")
+	removes := rowsWithAction(a.rows, AuditActionTOTPRemove)
+	require.Equal(t, []auditRow{
+		{AuditActionTOTPRemove, AuditTargetUser, id, "", map[string]any{"email": "admin@example.com"}},
+	}, removes)
+	requireNoSecrets(t, a.rows)
+}
+
+func TestRemoveTOTP_Refusals(t *testing.T) {
+	svc, repo, a, _ := newAuditedAuth(t)
+	ctx := context.Background()
+
+	require.ErrorIs(t, svc.RemoveTOTP(ctx, "admin@example.com"), ErrTOTPNotEnrolled)
+	require.ErrorIs(t, svc.RemoveTOTP(ctx, "nobody@example.com"), ErrNotFound)
+
+	_, err := svc.EnrollTOTP(ctx, "admin@example.com")
+	require.NoError(t, err)
+	a.rows = nil
+	repo.clearTOTPErr = errors.New("connection reset")
+	require.Error(t, svc.RemoveTOTP(ctx, "admin@example.com"))
+	require.Empty(t, a.rows, "a refused or failed removal writes no row")
+	require.NotEmpty(t, repo.users["admin@example.com"].TOTPSecret, "the failed removal left the secret")
+}
+
+// Both commands are the way out of a lockout, so neither may need the TOTP
+// seed to open: with a wrong or lost GRAPH_SECRET_KEY the credentials lookup
+// fails, and they must still work.
+func TestRemoveTOTPAndResetPassword_WorkWithAnUnopenableSeed(t *testing.T) {
+	svc, repo, a, _ := newAuditedAuth(t)
+	ctx := context.Background()
+	_, err := svc.EnrollTOTP(ctx, "admin@example.com")
+	require.NoError(t, err)
+	repo.credsErr = errors.New("open totp seed: wrong key")
+
+	_, err = svc.ResetPassword(ctx, "admin@example.com", "a-brand-new-password")
+	require.NoError(t, err)
+	require.NoError(t, svc.RemoveTOTP(ctx, "admin@example.com"))
+
+	require.Empty(t, repo.users["admin@example.com"].TOTPSecret)
+	require.Len(t, rowsWithAction(a.rows, AuditActionPasswordReset), 1)
+	require.Len(t, rowsWithAction(a.rows, AuditActionTOTPRemove), 1)
+}
+
+func TestResetPassword_DisabledAccountSucceedsAndStaysDisabled(t *testing.T) {
+	svc, repo, _, _ := newAuditedAuth(t)
+	repo.disable("admin@example.com")
+
+	res, err := svc.ResetPassword(context.Background(), "admin@example.com", "a-brand-new-password")
+
+	require.NoError(t, err)
+	require.True(t, res.Disabled)
+	require.NotNil(t, repo.users["admin@example.com"].DisabledAt)
+}
+
+func TestResetPassword_ReplacesPasswordEndsSessionsAndIsAudited(t *testing.T) {
+	svc, repo, a, _ := newAuditedAuth(t)
+	ctx := context.Background()
+	const newPassword = "a-brand-new-password"
+	oldToken, _, err := svc.Login(ctx, "admin@example.com", testPassword, "")
+	require.NoError(t, err)
+	otherToken, _, err := svc.Login(ctx, "admin@example.com", testPassword, "")
+	require.NoError(t, err)
+	a.rows = nil
+
+	res, err := svc.ResetPassword(ctx, "Admin@Example.com", newPassword)
+	require.NoError(t, err)
+
+	require.Equal(t, int64(2), res.SessionsRevoked)
+	require.False(t, res.Disabled)
+	for _, token := range []string{oldToken, otherToken} {
+		_, err = svc.Authenticate(ctx, token)
+		require.ErrorIs(t, err, ErrUnauthenticated)
+	}
+	_, _, err = svc.Login(ctx, "admin@example.com", testPassword, "")
+	require.ErrorIs(t, err, ErrInvalidCredentials, "the old password stops working")
+	_, _, err = svc.Login(ctx, "admin@example.com", newPassword, "")
+	require.NoError(t, err)
+	require.NotContains(t, repo.users["admin@example.com"].PasswordHash, newPassword)
+
+	id := userID(t, svc, "admin@example.com")
+	require.Equal(t, []auditRow{
+		{AuditActionPasswordReset, AuditTargetUser, id, "", map[string]any{"email": "admin@example.com", "sessions_revoked": int64(2)}},
+	}, rowsWithAction(a.rows, AuditActionPasswordReset))
+	requireNoSecrets(t, a.rows)
+}
+
+func TestResetPassword_Refusals(t *testing.T) {
+	svc, repo, a, _ := newAuditedAuth(t)
+	ctx := context.Background()
+
+	const password = "a-brand-new-password"
+	_, err := svc.ResetPassword(ctx, "admin@example.com", "short")
+	require.ErrorIs(t, err, ErrPasswordTooShort)
+	_, err = svc.ResetPassword(ctx, "nobody@example.com", password)
+	require.ErrorIs(t, err, ErrNotFound)
+	require.NotContains(t, err.Error(), password)
+	repo.userWriteErr = errors.New("connection reset")
+	_, err = svc.ResetPassword(ctx, "admin@example.com", password)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), password)
+
+	require.Empty(t, a.rows, "a refused reset writes no row")
+	repo.userWriteErr = nil
+	_, _, err = svc.Login(ctx, "admin@example.com", testPassword, "")
+	require.NoError(t, err, "the old password still works after a refused reset")
+}

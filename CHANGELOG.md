@@ -7,6 +7,12 @@ contain breaking changes; they are called out in its entry.
 
 ## [Unreleased]
 
+### Added
+- `graph user totp --email <user> --remove` clears an enrolled TOTP secret, `graph user password --email <user>` sets a new generated password (or `--password`) and ends that user's sessions, and `graph user list` prints each user's email, role, whether 2FA is on and whether the account is disabled. Before, TOTP enrolled by mistake could only be re-enrolled, never turned off, and a lost authenticator or password had no recovery path. Both writes are audited (`auth.totp_remove`, `auth.password_reset`; actor `cli`). See [Admin MFA](docs/security-hardening.md#admin-mfa) and the new Sign-in modes section of [deploy/README.md](deploy/README.md#sign-in-modes).
+
+### Changed
+- The login page hides the authenticator code field on a deployment where no TOTP is in use. `GET /api/auth/providers` adds `totp_possible` to the `password` entry: true when `REQUIRE_ADMIN_TOTP` is on or any account has TOTP enrolled (disabled and IdP-bound accounts included, since a bound account keeps its password), and also when that lookup fails. It is deployment-wide, not per account, so it reveals that the deployment uses 2FA somewhere and nothing about any email. Cached for 30 seconds. `POST /api/auth/login` is unchanged.
+
 ## [0.1.3] - 2026-12-20
 
 ### Added

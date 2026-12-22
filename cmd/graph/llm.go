@@ -82,6 +82,12 @@ func newLLMUsage(ctx context.Context, pool *pgxpool.Pool, getenv func(string) st
 	if err != nil {
 		return nil, err
 	}
+	for purpose, model := range routes {
+		if !prices.Explicit(model) {
+			log.FromContext(ctx).Warn().Str("purpose", string(purpose)).Str("model", model).
+				Msg("llm: routed model has no LLM_PRICES entry — priced at the \"*\" entry or the high default")
+		}
+	}
 	budget := llmusage.Budget{MonthlyMicroUSD: monthly, InteractiveMicroUSD: interactive,
 		UserDailyMicroUSD: userDaily, UserMonthlyMicroUSD: userMonthly}
 	log.FromContext(ctx).Info().

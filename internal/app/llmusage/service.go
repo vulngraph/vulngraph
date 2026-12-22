@@ -75,7 +75,7 @@ func (s *Service) record(ctx context.Context, p Purpose, userID string, provider
 		model = resp.Model
 	}
 	model = orUnknown(model)
-	price, _ := s.prices.Lookup(model)
+	cost := s.chargedCost(req.Model, model, usage)
 	rec := Record{
 		Purpose:      p,
 		UserID:       userID,
@@ -83,7 +83,7 @@ func (s *Service) record(ctx context.Context, p Purpose, userID string, provider
 		Model:        model,
 		Usage:        usage,
 		Failed:       callErr != nil,
-		CostMicroUSD: price.CostMicroUSD(usage),
+		CostMicroUSD: cost,
 	}
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
@@ -92,6 +92,22 @@ func (s *Service) record(ctx context.Context, p Purpose, userID string, provider
 		log.FromContext(ctx).Error().Err(err).Str("purpose", string(p)).Int64("cost_micro_usd", rec.CostMicroUSD).
 			Msg("llmusage: ledger write failed — spend held in memory against the budget")
 	}
+}
+
+// chargedCost prices usage at the dearer of the requested and the served
+// model. The served name is what a server reports: an Azure deployment name
+// or a gateway alias the price table may not list, or lists at a "*" of zero.
+// Charging only that name could drop a call below the price it was reserved
+// at. An empty requested model (a backend that cannot resolve one) adds no
+// price, so the default is not charged on top of a known served name.
+func (s *Service) chargedCost(requested, served string, usage llm.Usage) int64 {
+	price, _ := s.prices.Lookup(served)
+	cost := price.CostMicroUSD(usage)
+	if requested != "" && requested != served {
+		reqPrice, _ := s.prices.Lookup(requested)
+		cost = max(cost, reqPrice.CostMicroUSD(usage))
+	}
+	return cost
 }
 
 // Summary reports a calendar month ("YYYY-MM"; empty = the current month).

@@ -28,13 +28,14 @@ func TestOpenAI_RecordsTheModelThatAnswered(t *testing.T) {
 }
 
 func TestOpenAI_StreamRecordsTheModelThatAnswered(t *testing.T) {
-	stream := "data: {\"model\":\"routed-model\",\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n" +
+	stream := "data: {\"model\":\"first-model\",\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n" +
+		"data: {\"model\":\"routed-model\",\"choices\":[{\"delta\":{\"content\":\"!\"}}]}\n\n" +
 		"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
 		"data: [DONE]\n\n"
 	c, _ := newTestOpenAI(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, stream) })
 	resp, err := c.Stream(context.Background(), Request{Messages: []Message{UserText("x")}, MaxTokens: 5}, nil)
 	require.NoError(t, err)
-	require.Equal(t, "routed-model", resp.Model, "a later chunk without a model must not erase it")
+	require.Equal(t, "routed-model", resp.Model, "the last non-empty chunk wins; a later chunk without a model must not erase it")
 
 	plain, _ := newTestOpenAI(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")

@@ -5523,7 +5523,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestChartDefaultImageTagIsPublished", Pkg: "./cmd/graph",
 		File: "deploy/helm-chart/graph/Chart.yaml",
-		Old:  "appVersion: \"0.1.3\"",
+		Old:  "appVersion: \"0.1.4\"",
 		New:  "appVersion: \"edge\"",
 		Why:  "a plain helm install runs the rolling main-branch build: unversioned, no upgrade guarantees, and with pullPolicy IfNotPresent a different build on each node",
 	},

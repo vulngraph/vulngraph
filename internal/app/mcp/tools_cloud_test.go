@@ -212,7 +212,7 @@ func TestLiveTools_EveryReadIsAuditedFirst(t *testing.T) {
 
 	audit.err = errors.New("clickhouse down")
 	resp := rpcCtx(t, adminCtx(), h, toolCall(t, "live_aws_describe", describeArgs))
-	require.NotNil(t, resp.Error)
+	requireToolError(t, resp)
 	require.Equal(t, 1, live.calls, "an unaudited read is refused")
 }
 

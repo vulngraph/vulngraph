@@ -311,8 +311,7 @@ func TestToolsCall_UnknownTool(t *testing.T) {
 func TestToolsCall_ToolError(t *testing.T) {
 	h := NewHandler(fakeAssets{err: errors.New("not found")}, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil)
 	resp := rpc(t, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_asset_context","arguments":{"asset_id":"x"}}}`)
-	require.NotNil(t, resp.Error)
-	require.Equal(t, codeInternal, resp.Error.Code)
+	requireToolError(t, resp)
 }
 
 func TestToolsCall_SuppressFinding_Admin(t *testing.T) {
@@ -414,7 +413,7 @@ func TestToolsCall_SearchAssets(t *testing.T) {
 
 func TestToolsCall_SearchAssets_MissingQ(t *testing.T) {
 	resp := rpc(t, newHandler(), `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_assets","arguments":{}}}`)
-	require.NotNil(t, resp.Error)
+	requireToolError(t, resp)
 }
 
 func TestToolsList_IncludesNewTools(t *testing.T) {

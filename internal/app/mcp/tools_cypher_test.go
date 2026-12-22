@@ -102,9 +102,8 @@ func TestCypherTools_RefuseOverlongQueryUnlexed(t *testing.T) {
 func TestRunCypher_OtherFailuresStayGeneric(t *testing.T) {
 	h := cypherHandler(erringCypher{errors.New("graph engine: segfault at 0xdead")})
 	resp := rpc(t, h, toolCall(t, "run_cypher", map[string]any{"query": "MATCH (a:Asset) RETURN a LIMIT 1"}))
-	require.NotNil(t, resp.Error)
-	require.Equal(t, codeInternal, resp.Error.Code)
-	require.Equal(t, "tool execution failed", resp.Error.Message)
+	requireToolError(t, resp)
+	require.Equal(t, "tool execution failed", toolErrorText(t, resp))
 }
 
 func validateCypherCall(t *testing.T, h *Handler, q string) map[string]any {

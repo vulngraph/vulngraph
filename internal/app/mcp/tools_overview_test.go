@@ -50,5 +50,5 @@ func TestGetEstateOverview_ReturnsKnownFlagsAndNoNumbersForUnknownSections(t *te
 func TestGetEstateOverview_FailureIsAnError(t *testing.T) {
 	h := newHandler().WithEstateOverview(fakeOverview{err: errors.New("nothing measured")})
 	resp := rpc(t, h, toolCall(t, "get_estate_overview", nil))
-	require.NotNil(t, resp.Error)
+	requireToolError(t, resp)
 }

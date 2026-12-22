@@ -112,8 +112,7 @@ func TestInvestigateResource_AmbiguousOrUnresolvedIsAnError(t *testing.T) {
 
 	h := investigateHandler(fakeResolver{err: fmtErr(alertctx.ErrLookupFailed)}, fixedAsset{}, &filterAwareFindings{})
 	resp := rpc(t, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"investigate_resource","arguments":{"identifier":"prod"}}}`)
-	require.NotNil(t, resp.Error)
-	require.Equal(t, codeInternal, resp.Error.Code, "a failed lookup is not 'not found'")
+	requireToolError(t, resp)
 
 	resp = rpc(t, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"investigate_resource","arguments":{}}}`)
 	require.NotNil(t, resp.Error)

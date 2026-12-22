@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/assetctx"
@@ -607,16 +608,47 @@ func (h *Handler) call(ctx context.Context, params json.RawMessage) (any, *rpcEr
 	}
 	if err != nil {
 		// Log the detail; never surface internal error strings to the external
-		// MCP seam.
+		// MCP seam. The MCP specification reports a tool that ran and failed as
+		// a successful response with isError set, so the model can see it.
 		log.FromContext(ctx).Error().Err(err).Str("tool", p.Name).Msg("mcp tool failed")
-		return nil, &rpcError{Code: codeInternal, Message: "tool execution failed"}
+		return map[string]any{
+			"isError": true,
+			"content": []map[string]any{{"type": "text", "text": "tool execution failed"}},
+		}, nil
 	}
 	// MCP tool results are content blocks; serialize the payload as JSON text.
 	// Every result is fenced, the same way the chat agent fences its tool
 	// results: finding titles, resource names, tags and live cloud responses
 	// are attacker-influenceable, and the client is usually an LLM.
 	payload, _ := json.Marshal(result)
-	return map[string]any{"content": []map[string]any{{"type": "text", "text": promptfence.Fence(string(payload))}}}, nil
+	text, notice := capResult(string(payload))
+	content := []map[string]any{{"type": "text", "text": promptfence.Fence(text)}}
+	if notice != "" {
+		// Outside the fence, so data inside it cannot fake or suppress it.
+		content = append(content, map[string]any{"type": "text", "text": notice})
+	}
+	return map[string]any{"content": content}, nil
+}
+
+// maxResultBytes caps the JSON payload of one tool result before fencing.
+// Fence escaping can still grow the final text, so it bounds the payload, not
+// the bytes sent. A result is read by an LLM with a finite context window, so
+// an oversized one is cut and flagged rather than sent whole.
+const maxResultBytes = 100 << 10
+
+// capResult cuts payload to maxResultBytes on a rune boundary. When it cuts,
+// it also returns a notice for the caller to send outside the fence. It runs
+// before promptfence.Fence, so the fence's closing marker is added after the
+// cut and can never be lost to it.
+func capResult(payload string) (text, notice string) {
+	if len(payload) <= maxResultBytes {
+		return payload, ""
+	}
+	cut := maxResultBytes
+	for cut > 0 && !utf8.RuneStart(payload[cut]) {
+		cut--
+	}
+	return payload[:cut], fmt.Sprintf("[truncated: result was %d bytes; showing the first %d. Narrow the query or add a limit.]", len(payload), cut)
 }
 
 // friendlyNamesInstruction keeps an agent's messages readable to the person who

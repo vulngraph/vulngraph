@@ -296,6 +296,26 @@ Every tool the endpoint registers:
 | `link_pull_request` | Admin only. Records the pull request the agent opened, after Vulngraph reads it with its own read-only App: it must be in the plan's repo, target the default branch and change the planned path, and under `vulngraph_approval` an approved `code_fix` proposal must exist. A mismatch is refused with the reason. |
 | `submit_package_inventory` | Submits the installed-package inventory of one VM. It needs an inventory-scoped API key, which can call only this tool. The server matches vulnerabilities itself. |
 
+### Tool results and errors
+
+Every successful tool result is JSON text wrapped in `<<<UNTRUSTED>>>` ... `<<<END UNTRUSTED>>>` markers. The
+JSON payload is capped at 100 KiB. A larger one is cut before the markers are added, so the closing marker is
+always present, and a second text block outside the markers says
+`[truncated: result was N bytes; showing the first M. Narrow the query or add a limit.]`. A truncated result is
+no longer valid JSON; ask for less (a `limit`, a narrower filter) instead of parsing it. The cap bounds the
+payload, not the final bytes: escaping marker look-alikes inside the data can grow the text, in the worst case
+to about 1.9 times the cap.
+
+A tool that ran and failed returns a normal response with `isError: true` and one text block, as the MCP
+specification says, so the model sees the failure and can adjust. That block is neither fenced nor JSON: the
+text is the fixed string `tool execution failed`, and the detail is in the server log. Earlier versions
+answered these failures with a JSON-RPC `-32603` error, so a client that treated every `-32603` as a tool
+failure must also check `isError`. `-32603` is still sent in two cases: an execution cut off with its outcome
+unknown (the client must check the cloud console and must not retry it) and a `run_cypher` resource-limit or
+timeout error. The other refusals keep their JSON-RPC errors: `-32001` for a refusal such as a missing role,
+grant, approval or tool allowlist, an inventory-scoped key calling another tool, or an unauthenticated caller, `-32602` for invalid params, `-32601` for an unknown tool and `-32029` for the rate and budget
+limits.
+
 Write Cypher in three steps: read the schema with `get_graph_schema`, check the query with
 `validate_cypher`, then run it with `run_cypher`. A query the engine refuses comes back as invalid
 params with the engine's reason and the schema check's hints. The same schema is in

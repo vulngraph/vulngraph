@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Creates the graph role and database on ClickHouse Managed Postgres (or any
-# Postgres whose admin is a superuser). NOT yet verified end to end.
+# Postgres whose admin is a superuser).
 #
 # Usage: PG_HOST=<host> PG_ADMIN_PASSWORD_FILE=<path> PG_GRAPH_PASSWORD_FILE=<path> \
 #          PG_SSLROOTCERT=<ca file> [PG_CHANNEL_BINDING=1] \

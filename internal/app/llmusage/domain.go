@@ -193,11 +193,11 @@ func (t PriceTable) Lookup(model string) (p Price, known bool) {
 // Explicit reports whether the table names model by an exact key or a key
 // prefix, as opposed to leaving it to "*" or DefaultPrice.
 func (t PriceTable) Explicit(model string) bool {
-	if _, ok := t[model]; ok && model != "*" {
+	if _, ok := t[model]; ok && model != "*" && model != "" {
 		return true
 	}
 	for k := range t {
-		if k != "*" && strings.HasPrefix(model, k) {
+		if k != "*" && k != "" && strings.HasPrefix(model, k) {
 			return true
 		}
 	}

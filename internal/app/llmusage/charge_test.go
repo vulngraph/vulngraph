@@ -29,10 +29,10 @@ func TestRecord_ChargesTheDearerOfRequestedAndServedModel(t *testing.T) {
 		served    string
 		wantCost  int64
 	}{
-		{"azure deployment name unlisted: the high default, never below the requested price",
-			PriceTable{"gpt-5": {Output: 10}}, "gpt-5", "my-azure-deployment", 75000},
-		{"azure deployment name priced explicitly by the operator",
-			PriceTable{"gpt-5": {Output: 10}, "my-azure-deployment": {Output: 12}}, "gpt-5", "my-azure-deployment", 12000},
+		{"reported name missing from the table: the high default, never below the requested price",
+			PriceTable{"gpt-5": {Output: 10}}, "gpt-5", "openai/gpt-5", 75000},
+		{"reported name priced explicitly by the operator",
+			PriceTable{"gpt-5": {Output: 10}, "openai/gpt-5": {Output: 12}}, "gpt-5", "openai/gpt-5", 12000},
 		{"free star must not make a priced requested model free",
 			PriceTable{"*": {}, "gpt-5": {Output: 10}}, "gpt-5", "gateway-alias", 10000},
 		{"explicitly priced alias served for an unlisted request under a free star",
@@ -59,6 +59,8 @@ func TestRecord_ChargesTheDearerOfRequestedAndServedModel(t *testing.T) {
 
 func TestPriceTable_Explicit(t *testing.T) {
 	table := PriceTable{"*": {}, "claude-opus": {Input: 1}}
+	require.False(t, table.Explicit("*"), "\"*\" is the fallback, not a match")
+	require.False(t, PriceTable{"": {Input: 1}}.Explicit("gpt-5"), "an empty key never matches")
 	require.True(t, table.Explicit("claude-opus"))
 	require.True(t, table.Explicit("claude-opus-5-5"), "a prefix key counts")
 	require.False(t, table.Explicit("gpt-5"), "only \"*\" prices it")

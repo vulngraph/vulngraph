@@ -10,7 +10,8 @@ import (
 type PurposeModels map[Purpose]string
 
 // routablePurposes may be pointed at another model. Reason, adjudicate and
-// drift_analysis are pinned by their eval golden sets (ADR 038), so a model
+// drift_analysis are pinned by their own settings and gated by eval golden sets
+// (reason and adjudicate: ADR 038; drift_analysis: drift_eval_test.go), so a model
 // swap there goes through REASON_MODEL / ADJUDICATOR_MODEL /
 // DRIFT_ANALYSIS_MODEL and an eval run, not through this map.
 var routablePurposes = []Purpose{PurposeChat, PurposeNLQuery, PurposeRefine, PurposeCTTriage}
@@ -34,7 +35,7 @@ func ParsePurposeModels(raw string) (PurposeModels, error) {
 		}
 		p := Purpose(name)
 		if slices.Contains(pinnedPurposes, p) {
-			return nil, fmt.Errorf("ParsePurposeModels: LLM_PURPOSE_MODELS cannot route %q: its model is pinned by its own setting and eval run (ADR 038)", name)
+			return nil, fmt.Errorf("ParsePurposeModels: LLM_PURPOSE_MODELS cannot route %q: its model is pinned by its own setting and eval run", name)
 		}
 		if !slices.Contains(routablePurposes, p) {
 			return nil, fmt.Errorf("ParsePurposeModels: LLM_PURPOSE_MODELS names unknown purpose %q (routable: %s)", name, joinPurposes(routablePurposes))

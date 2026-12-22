@@ -20,12 +20,15 @@ default rather than the price of the model it ran on.
    recorded under it rather than "unknown".
 2. **`LLM_PURPOSE_MODELS`** (`purpose=model` pairs) routes `chat`, `nl_query`, `refine` and
    `ct_triage`. It is validated at startup. `reason`, `adjudicate` and `drift_analysis` are
-   rejected: their models are pinned by their own settings and the eval golden sets
-   ([ADR 038](038-reasoning-eval-harness.md)). Unset changes nothing.
+   rejected: their models are pinned by their own settings and gated by eval
+   golden sets (reason and adjudicate: [ADR 038](038-reasoning-eval-harness.md); drift analysis:
+   its own eval in `internal/reason/drift_eval_test.go`). Unset changes nothing.
 3. **The ledger prices the dearer of the requested and the reported model.** The OpenAI-format
    backend records the model the response names (a gateway may route elsewhere), but a
    reported name the price table does not list, or lists at `"*"` of zero, must not make a
-   call cheaper than the price it was reserved at.
+   call cheaper than the price it was reserved at. When the reported model is cheaper, its
+   ledger row carries the requested model's price under the reported name, so per-model
+   lines can overstate the cheaper model; totals are right.
 
 ## Consequences
 

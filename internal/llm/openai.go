@@ -131,6 +131,9 @@ type oaChoice struct {
 }
 
 type oaResponse struct {
+	// Model is the model that answered, which a gateway may have routed
+	// away from the one requested. Absent on servers that do not echo it.
+	Model   string     `json:"model"`
 	Choices []oaChoice `json:"choices"`
 	// Error is set when a server reports a failure in-band: as a stream
 	// chunk after the 200 headers went out, or (some proxies) as a 200 body.
@@ -301,6 +304,14 @@ func (o *openAIClient) post(ctx context.Context, body oaRequest) (*http.Response
 	return resp, nil
 }
 
+// servedModel is the model the server says answered, else the one requested.
+func servedModel(reported, requested string) string {
+	if reported != "" {
+		return reported
+	}
+	return requested
+}
+
 func (o *openAIClient) Complete(ctx context.Context, req Request) (*Response, error) {
 	body, tokens := o.buildOpenAIRequest(req, false)
 	httpResp, err := o.post(ctx, body)
@@ -319,7 +330,7 @@ func (o *openAIClient) Complete(ctx context.Context, req Request) (*Response, er
 		return nil, fmt.Errorf("openai: response had no choices")
 	}
 	ch := wire.Choices[0]
-	resp := &Response{Model: body.Model, MaxTokens: tokens, Usage: wire.Usage.toUsage()}
+	resp := &Response{Model: servedModel(wire.Model, body.Model), MaxTokens: tokens, Usage: wire.Usage.toUsage()}
 	if ch.Message.Content != nil {
 		resp.Text = *ch.Message.Content
 	}
@@ -344,10 +355,11 @@ func (o *openAIClient) Stream(ctx context.Context, req Request, onText func(stri
 		finish  string
 		calls   toolCallAccumulator
 		usage   *oaUsage
+		served  string
 		done    bool
 	)
 	partial := func() *Response {
-		resp := &Response{Model: body.Model, MaxTokens: tokens, Text: text.String(), ToolCalls: calls.toolCalls(), Usage: usage.toUsage()}
+		resp := &Response{Model: servedModel(served, body.Model), MaxTokens: tokens, Text: text.String(), ToolCalls: calls.toolCalls(), Usage: usage.toUsage()}
 		resp.StopReason, resp.Refusal = openAIStop(finish, refusal.String(), len(resp.ToolCalls) > 0)
 		return resp
 	}
@@ -367,6 +379,9 @@ func (o *openAIClient) Stream(ctx context.Context, req Request, onText func(stri
 		}
 		if msg := chunk.errorMessage(); msg != "" {
 			return partial(), fmt.Errorf("openai stream: provider error: %s", msg)
+		}
+		if chunk.Model != "" {
+			served = chunk.Model
 		}
 		if chunk.Usage != nil {
 			usage = chunk.Usage
@@ -521,3 +536,6 @@ func rawArgs(args string) json.RawMessage {
 	}
 	return json.RawMessage(args)
 }
+
+// ResolveModel reports the model a request goes to.
+func (o *openAIClient) ResolveModel(req Request) string { return o.cfg.modelFor(req) }

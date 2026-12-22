@@ -152,3 +152,4 @@ unused). Each ADR's own status line carries the dates and detail.
 | [106](106-mcp-oauth.md) | OAuth for MCP clients, with Vulngraph as the authorization server | accepted |
 | [107](107-code-fix-pull-requests.md) | Code fixes go through pull requests the agent opens; Vulngraph reads them and tracks them to done | accepted |
 | [108](108-code-fix-tags-and-precedents.md) | Agents tag their pull requests so Vulngraph finds them, and earlier fixes become leads | accepted |
+| [109](109-per-purpose-llm-model-routing.md) | Per-purpose model routing in the metering client | accepted |

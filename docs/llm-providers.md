@@ -48,8 +48,9 @@ LLM_PROVIDER=openai LLM_BASE_URL=https://generativelanguage.googleapis.com/v1bet
 LLM_BASE_URL=http://localhost:11434/v1 LLM_MODEL=qwen3:32b
 ```
 
-Helm: set `llm.provider` / `llm.baseURL` / `llm.model` / `llm.fastModel` and
-`secret.llmApiKey`.
+Helm: set `llm.provider` / `llm.baseURL` / `llm.model` / `llm.fastModel` /
+`llm.purposeModels` and `secret.llmApiKey`. `helm --set` splits a value on commas, so put
+`llm.purposeModels` in a values file, or escape each comma (`--set llm.purposeModels='chat=a\,nl_query=b'`).
 
 ## Thinking on the anthropic backend
 
@@ -127,6 +128,7 @@ charges, database resources or a local inference server's CPU/GPU and operations
 | External agent with a read key | Tools such as `get_asset_context`, `get_finding_context`, `get_alert_context`, `search_assets` and read-only `run_cypher` | The agent pays for its own inference; these tools do not invoke a second model in Vulngraph |
 | `graph_query`, chat and translation | Server-side model calls using the configured capable model | An external agent calling `graph_query` can pay for both its own reasoning and Vulngraph's translation; prefer deterministic tools when they answer the question |
 | CT-log phishing triage | `LLM_FAST_MODEL` | This is the current automatic fast-tier route; it is not a system-wide cheap-model switch |
+| Chat, query translation, refinement and CT triage | `LLM_PURPOSE_MODELS` | Optional per-purpose model, e.g. `chat=claude-sonnet-4-5,nl_query=claude-haiku-4-5`. Unset keeps today's routing (CT triage on the fast tier, the rest on `LLM_MODEL`). Only these four purposes can be routed; naming an unknown purpose, an empty model, or `reason`, `adjudicate` or `drift_analysis` fails startup. A routed model must exist on the configured provider and endpoint (one process has one backend). Set `LLM_PRICES` for each routed model; startup warns when one is priced only by `"*"` or the default. On the `openai` format the ledger records and prices the model name the response reports, so price the names your endpoint reports (for example `openai/gpt-5` on OpenRouter). A reported name missing from `LLM_PRICES` is charged at `"*"` or the high default, which is deliberately conservative and can exceed the reservation; a call is never charged below the price of the model requested |
 | Reasoning, adjudication and drift analysis | Explicit per-feature model overrides | Choose a cheaper model only after validating that feature; there is no automatic cheap-to-capable escalation router |
 | Repeated decisions | Context-fingerprint reasoning cache, with an age limit; policy and verification still run | An unchanged valid cached plan avoids a new reasoning call |
 | Provider prompt caching | Cacheable system blocks and usage accounting | Savings depend on provider support, minimum prefix length and actual cache hits; measure reported cache tokens |

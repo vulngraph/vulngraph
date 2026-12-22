@@ -56,5 +56,8 @@ ADR is that addition — as an in-process interface, not a gateway service.
 - Per-call-site model pins were replaced by tiers. One visible change: nuclei template
   generation previously defaulted to `claude-sonnet-5`; it now uses the default tier
   (`LLM_MODEL`), overridable with `TEMPLATE_GEN_MODEL`.
+- Per-purpose model routing (`LLM_PURPOSE_MODELS`) now sits on top of the tiers, inside the
+  metering client; see [ADR 109](109-per-purpose-llm-model-routing.md). Eval-pinned purposes
+  stay out of it.
 - Tool-use loops replay only text and tool calls between turns, never provider thinking
   blocks. No current loop enables thinking; one that does must extend `llm.Message`.

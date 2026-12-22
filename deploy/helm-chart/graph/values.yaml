@@ -745,12 +745,15 @@ secret:
 #   fastModel: cheap model for high-volume triage (defaults: claude-haiku-4-5 on
 #              anthropic, model on openai).
 #   reasoningEffort: openai only — reasoning_effort for reasoning models.
+#   purposeModels: optional purpose=model pairs (chat, nl_query, refine,
+#              ct_triage), e.g. "chat=claude-sonnet-4-5,nl_query=claude-haiku-4-5".
 llm:
   provider: ""
   baseURL: ""
   model: ""
   fastModel: ""
   reasoningEffort: ""
+  purposeModels: ""
 
 # NetworkPolicy for the graph pods (templates/networkpolicy.yaml), on by
 # default. Ingress only; egress stays open, since the collectors call cloud

@@ -51,6 +51,9 @@ func newLLMClient(ctx context.Context, getenv func(string) string) (llm.Client, 
 //	LLM_USER_MONTHLY_BUDGET_USD         cap on one user's interactive spend per month.
 //	                                    0 or unset = unlimited (both).
 //	LLM_PRICES                          JSON price table, USD per million tokens.
+//	LLM_PURPOSE_MODELS                  purpose=model pairs routing chat, nl_query, refine
+//	                                    or ct_triage to another model. Unset = every
+//	                                    purpose uses its tier's configured model.
 //
 // A malformed value fails startup: silently reading a typo'd budget as
 // "unlimited" would fail open.
@@ -75,6 +78,16 @@ func newLLMUsage(ctx context.Context, pool *pgxpool.Pool, getenv func(string) st
 	if err != nil {
 		return nil, err
 	}
+	routes, err := llmusage.ParsePurposeModels(getenv("LLM_PURPOSE_MODELS"))
+	if err != nil {
+		return nil, err
+	}
+	for purpose, model := range routes {
+		if !prices.Explicit(model) {
+			log.FromContext(ctx).Warn().Str("purpose", string(purpose)).Str("model", model).
+				Msg("llm: routed model has no LLM_PRICES entry — priced at the \"*\" entry or the high default")
+		}
+	}
 	budget := llmusage.Budget{MonthlyMicroUSD: monthly, InteractiveMicroUSD: interactive,
 		UserDailyMicroUSD: userDaily, UserMonthlyMicroUSD: userMonthly}
 	log.FromContext(ctx).Info().
@@ -83,8 +96,9 @@ func newLLMUsage(ctx context.Context, pool *pgxpool.Pool, getenv func(string) st
 		Float64("user_daily_budget_usd", float64(userDaily)/1e6).
 		Float64("user_monthly_budget_usd", float64(userMonthly)/1e6).
 		Int("priced_models", len(prices)).
+		Int("routed_purposes", len(routes)).
 		Msg("llm: usage ledger configured (0 = unlimited)")
-	return llmusage.NewService(llmusage.NewPGRepo(pool), prices, budget), nil
+	return llmusage.NewService(llmusage.NewPGRepo(pool), prices, budget).WithPurposeModels(routes), nil
 }
 
 // budgetUSD parses a non-negative dollar amount into micro-USD; unset is 0.

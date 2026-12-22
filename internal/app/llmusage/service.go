@@ -28,6 +28,8 @@ type Service struct {
 	repo   Repo
 	prices PriceTable
 	budget Budget
+	// models routes purposes to a model (LLM_PURPOSE_MODELS); nil routes none.
+	models PurposeModels
 	now    func() time.Time
 
 	// gate serialises budget checks with the reservations they make
@@ -56,6 +58,13 @@ func NewService(repo Repo, prices PriceTable, budget Budget) *Service {
 	return &Service{repo: repo, prices: prices, budget: budget, now: time.Now, readTimeout: spendReadTimeout}
 }
 
+// WithPurposeModels routes the given purposes to their models in every
+// client this service wraps. It returns s for chaining at wiring time.
+func (s *Service) WithPurposeModels(m PurposeModels) *Service {
+	s.models = m
+	return s
+}
+
 // record writes one call to the ledger, charging llm.ChargeableUsage (the
 // worst case when the provider reported nothing). resp is nil when the call
 // failed before a response existed.
@@ -66,7 +75,7 @@ func (s *Service) record(ctx context.Context, p Purpose, userID string, provider
 		model = resp.Model
 	}
 	model = orUnknown(model)
-	price, _ := s.prices.Lookup(model)
+	cost := s.chargedCost(req.Model, model, usage)
 	rec := Record{
 		Purpose:      p,
 		UserID:       userID,
@@ -74,7 +83,7 @@ func (s *Service) record(ctx context.Context, p Purpose, userID string, provider
 		Model:        model,
 		Usage:        usage,
 		Failed:       callErr != nil,
-		CostMicroUSD: price.CostMicroUSD(usage),
+		CostMicroUSD: cost,
 	}
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
@@ -83,6 +92,22 @@ func (s *Service) record(ctx context.Context, p Purpose, userID string, provider
 		log.FromContext(ctx).Error().Err(err).Str("purpose", string(p)).Int64("cost_micro_usd", rec.CostMicroUSD).
 			Msg("llmusage: ledger write failed — spend held in memory against the budget")
 	}
+}
+
+// chargedCost prices usage at the dearer of the requested and the served
+// model. The served name is what a server reports: an Azure deployment name
+// or a gateway alias the price table may not list, or lists at a "*" of zero.
+// Charging only that name could drop a call below the price it was reserved
+// at. An empty requested model (a backend that cannot resolve one) adds no
+// price, so the default is not charged on top of a known served name.
+func (s *Service) chargedCost(requested, served string, usage llm.Usage) int64 {
+	price, _ := s.prices.Lookup(served)
+	cost := price.CostMicroUSD(usage)
+	if requested != "" && requested != served {
+		reqPrice, _ := s.prices.Lookup(requested)
+		cost = max(cost, reqPrice.CostMicroUSD(usage))
+	}
+	return cost
 }
 
 // Summary reports a calendar month ("YYYY-MM"; empty = the current month).
@@ -205,7 +230,25 @@ type meteredClient struct {
 
 func (m *meteredClient) Provider() llm.Provider { return m.next.Provider() }
 
+// resolve fixes the model a call runs on before it is priced or sent: a
+// caller's own pin wins, then the purpose's routed model, then the model the
+// backend picks for the request's tier. Left empty (a backend that cannot say),
+// the call is priced and recorded as "unknown", as before.
+func (m *meteredClient) resolve(req llm.Request) llm.Request {
+	if req.Model != "" {
+		return req
+	}
+	req.Model = m.svc.models[m.purpose]
+	if req.Model == "" {
+		if rs, ok := m.next.(llm.ModelResolver); ok {
+			req.Model = rs.ResolveModel(req)
+		}
+	}
+	return req
+}
+
 func (m *meteredClient) Complete(ctx context.Context, req llm.Request) (resp *llm.Response, err error) {
+	req = m.resolve(req)
 	r, err := m.svc.Reserve(ctx, m.purpose, req)
 	if err != nil {
 		return nil, err
@@ -215,6 +258,7 @@ func (m *meteredClient) Complete(ctx context.Context, req llm.Request) (resp *ll
 }
 
 func (m *meteredClient) Stream(ctx context.Context, req llm.Request, onText func(string)) (resp *llm.Response, err error) {
+	req = m.resolve(req)
 	r, err := m.svc.Reserve(ctx, m.purpose, req)
 	if err != nil {
 		return nil, err

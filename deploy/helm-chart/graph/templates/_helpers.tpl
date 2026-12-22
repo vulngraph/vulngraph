@@ -505,6 +505,10 @@ untrusted scan responses is the point (docs/security-hardening.md).
 - name: LLM_REASONING_EFFORT
   value: {{ .reasoningEffort | quote }}
 {{- end }}
+{{- if .purposeModels }}
+- name: LLM_PURPOSE_MODELS
+  value: {{ .purposeModels | quote }}
+{{- end }}
 {{- end }}
 {{- if .Values.config.decisionWebhookUrl }}
 - name: DECISION_WEBHOOK_URL

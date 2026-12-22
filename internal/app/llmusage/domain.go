@@ -190,6 +190,20 @@ func (t PriceTable) Lookup(model string) (p Price, known bool) {
 	return DefaultPrice, false
 }
 
+// Explicit reports whether the table names model by an exact key or a key
+// prefix, as opposed to leaving it to "*" or DefaultPrice.
+func (t PriceTable) Explicit(model string) bool {
+	if _, ok := t[model]; ok && model != "*" && model != "" {
+		return true
+	}
+	for k := range t {
+		if k != "*" && k != "" && strings.HasPrefix(model, k) {
+			return true
+		}
+	}
+	return false
+}
+
 // CostMicroUSD prices u. A cache class without its own price is charged
 // conservatively: cache reads at the input price, cache writes at twice it.
 func (p Price) CostMicroUSD(u llm.Usage) int64 {

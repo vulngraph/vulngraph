@@ -120,9 +120,14 @@ func TestPlanCodeFix_MapsErrors(t *testing.T) {
 		{fmt.Errorf("Plan: %w: a finding_id or an asset_id is required", codefix.ErrInvalid), codeInvalidParams},
 		{fmt.Errorf("Plan: finding: %w", codefix.ErrNotFound), codeInvalidParams},
 		{fmt.Errorf("Plan: %w: not available", codefix.ErrForbidden), codeForbidden},
-		{fmt.Errorf("Plan: %w", errBoomCodeFix), codeInternal},
+		{fmt.Errorf("Plan: %w", errBoomCodeFix), 0},
 	} {
 		resp := rpcCtx(t, viewerCtx(), codeFixHandler(&fakeCodeFix{planErr: c.err}, &fakeProposer{}), agentToolCall("plan_code_fix", `{"finding_id":"f1"}`))
+		if c.code == 0 {
+			requireToolError(t, resp)
+			assert.NotContains(t, toolErrorText(t, resp), "hunter2")
+			continue
+		}
 		require.NotNil(t, resp.Error, c.err)
 		assert.Equal(t, c.code, resp.Error.Code, c.err)
 	}

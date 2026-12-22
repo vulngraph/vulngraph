@@ -257,9 +257,7 @@ func TestSearchKnowledge(t *testing.T) {
 		s.declareRules()
 		s.repo.searchErr = context.DeadlineExceeded
 		resp := rpcCtx(t, viewerCtx(), s.handler(), `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_knowledge","arguments":{}}}`)
-		require.NotNil(t, resp.Error)
-		require.Equal(t, codeInternal, resp.Error.Code)
-		require.Nil(t, resp.Result)
+		requireToolError(t, resp)
 	})
 
 	t.Run("bad arguments are invalid params", func(t *testing.T) {

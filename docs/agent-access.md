@@ -296,6 +296,20 @@ Every tool the endpoint registers:
 | `link_pull_request` | Admin only. Records the pull request the agent opened, after Vulngraph reads it with its own read-only App: it must be in the plan's repo, target the default branch and change the planned path, and under `vulngraph_approval` an approved `code_fix` proposal must exist. A mismatch is refused with the reason. |
 | `submit_package_inventory` | Submits the installed-package inventory of one VM. It needs an inventory-scoped API key, which can call only this tool. The server matches vulnerabilities itself. |
 
+### Tool results and errors
+
+Every tool result is JSON text wrapped in `<<<UNTRUSTED>>>` ... `<<<END UNTRUSTED>>>` markers. A result
+larger than 100 KiB is cut before the markers are added, so the closing marker is always present, and ends
+with `[truncated: result was N bytes; showing the first M. Narrow the query or add a limit.]`. A truncated
+result is no longer valid JSON; ask for less (a `limit`, a narrower filter) instead of parsing it.
+
+A tool that ran and failed returns a normal response with `isError: true` and one text block, as the MCP
+specification says, so the model sees the failure and can adjust. The text is the fixed string
+`tool execution failed`; the detail is in the server log. Earlier versions answered these failures with a
+JSON-RPC `-32603` error, so a client that branched on that code must now check `isError` instead.
+Protocol and policy refusals keep their JSON-RPC errors: `-32001` for a missing role, grant, approval or
+tool allowlist, `-32602` for invalid params, and the rate and budget limits.
+
 Write Cypher in three steps: read the schema with `get_graph_schema`, check the query with
 `validate_cypher`, then run it with `run_cypher`. A query the engine refuses comes back as invalid
 params with the engine's reason and the schema check's hints. The same schema is in

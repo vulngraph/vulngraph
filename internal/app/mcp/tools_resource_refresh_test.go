@@ -52,11 +52,11 @@ func TestAgentRefreshAuthorizesAndUsesInventoryIdentity(t *testing.T) {
 	require.Empty(t, q.requested)
 	require.Empty(t, audit.events)
 	audit.err = errors.New("audit unavailable")
-	require.NotNil(t, rpcCtx(t, adminCtx(), h, call).Error)
+	requireToolError(t, rpcCtx(t, adminCtx(), h, call))
 	require.Empty(t, q.requested)
 	audit.err = nil
 	a.row.Metadata["prov_connector_id"] = "other"
-	require.NotNil(t, rpcCtx(t, adminCtx(), h, call).Error)
+	requireToolError(t, rpcCtx(t, adminCtx(), h, call))
 	require.Empty(t, q.requested)
 	a.row.Metadata["prov_connector_id"] = "c"
 	result := rpcCtx(t, adminCtx(), h, call)

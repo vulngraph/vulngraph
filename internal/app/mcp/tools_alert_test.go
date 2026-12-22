@@ -87,9 +87,8 @@ func TestGetAlertContext_InvalidArgsAreCallerVisible(t *testing.T) {
 func TestGetAlertContext_InternalErrorIsOpaque(t *testing.T) {
 	resp := rpc(t, alertHandler(&fakeAlertCtx{err: errors.New("clickhouse dsn leak")}),
 		toolCall(t, "get_alert_context", map[string]any{"identifiers": []string{"x"}}))
-	require.NotNil(t, resp.Error)
-	require.Equal(t, codeInternal, resp.Error.Code)
-	require.NotContains(t, resp.Error.Message, "leak")
+	requireToolError(t, resp)
+	require.NotContains(t, toolErrorText(t, resp), "leak")
 }
 
 // Read-only for every role: a viewer (or read-scope API key) may call it.

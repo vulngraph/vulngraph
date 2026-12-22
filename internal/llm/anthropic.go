@@ -301,3 +301,6 @@ func fromAnthropicMessage(msg *anthropic.Message, params anthropic.MessageNewPar
 	}
 	return resp
 }
+
+// ResolveModel reports the model a request goes to.
+func (a *anthropicClient) ResolveModel(req Request) string { return a.cfg.modelFor(req) }

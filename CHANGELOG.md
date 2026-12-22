@@ -10,6 +10,11 @@ contain breaking changes; they are called out in its entry.
 ### Added
 - `graph user totp --email <user> --remove` clears an enrolled TOTP secret, `graph user password --email <user>` sets a new generated password (or `--password`) and ends that user's sessions, and `graph user list` prints each user's email, role, whether 2FA is on and whether the account is disabled. Before, TOTP enrolled by mistake could only be re-enrolled, never turned off, and a lost authenticator or password had no recovery path. Both writes are audited (`auth.totp_remove`, `auth.password_reset`; actor `cli`). See [Admin MFA](docs/security-hardening.md#admin-mfa) and the new Sign-in modes section of [deploy/README.md](deploy/README.md#sign-in-modes).
 
+- `LLM_PURPOSE_MODELS` (`purpose=model` pairs for `chat`, `nl_query`, `refine` and `ct_triage`; Helm `config.llm.purposeModels`) runs those purposes on another model, for example a cheaper one for query translation. Unset changes nothing. `reason`, `adjudicate` and `drift_analysis` stay pinned and are rejected at startup. See [LLM providers](docs/llm-providers.md).
+
+### Fixed
+- LLM budget reservations now price the model a call will actually use. A call that picks its model by tier was reserved at the `"*"` price (or the high default) instead of its real model's price, so a `"*"` of zero for a local model made tier calls reserve nothing. Failed calls are recorded under that model instead of `unknown`, and the OpenAI-format backend records the model the response names (a gateway may route elsewhere), falling back to the requested one.
+
 ### Changed
 - The login page hides the authenticator code field on a deployment where no TOTP is in use. `GET /api/auth/providers` adds `totp_possible` to the `password` entry: true when `REQUIRE_ADMIN_TOTP` is on or any account has TOTP enrolled (disabled and IdP-bound accounts included, since a bound account keeps its password), and also when that lookup fails. It is deployment-wide, not per account, so it reveals that the deployment uses 2FA somewhere and nothing about any email. Cached for 30 seconds. `POST /api/auth/login` is unchanged.
 

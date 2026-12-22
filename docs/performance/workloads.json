@@ -6160,6 +6160,7 @@
       "entries": [
         "module:internal/app/llmusage/domain.go",
         "module:internal/app/llmusage/handler.go",
+        "module:internal/app/llmusage/purpose_models.go",
         "module:internal/app/llmusage/repo.go",
         "module:internal/app/llmusage/reserve.go",
         "module:internal/app/llmusage/service.go"

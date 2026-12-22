@@ -28,6 +28,8 @@ type Service struct {
 	repo   Repo
 	prices PriceTable
 	budget Budget
+	// models routes purposes to a model (LLM_PURPOSE_MODELS); nil routes none.
+	models PurposeModels
 	now    func() time.Time
 
 	// gate serialises budget checks with the reservations they make
@@ -54,6 +56,13 @@ type Service struct {
 // NewService builds the ledger service. A zero Budget is unlimited.
 func NewService(repo Repo, prices PriceTable, budget Budget) *Service {
 	return &Service{repo: repo, prices: prices, budget: budget, now: time.Now, readTimeout: spendReadTimeout}
+}
+
+// WithPurposeModels routes the given purposes to their models in every
+// client this service wraps. It returns s for chaining at wiring time.
+func (s *Service) WithPurposeModels(m PurposeModels) *Service {
+	s.models = m
+	return s
 }
 
 // record writes one call to the ledger, charging llm.ChargeableUsage (the
@@ -205,7 +214,25 @@ type meteredClient struct {
 
 func (m *meteredClient) Provider() llm.Provider { return m.next.Provider() }
 
+// resolve fixes the model a call runs on before it is priced or sent: a
+// caller's own pin wins, then the purpose's routed model, then the model the
+// backend picks for the request's tier. Left empty (a backend that cannot say),
+// the call is priced and recorded as "unknown", as before.
+func (m *meteredClient) resolve(req llm.Request) llm.Request {
+	if req.Model != "" {
+		return req
+	}
+	req.Model = m.svc.models[m.purpose]
+	if req.Model == "" {
+		if rs, ok := m.next.(llm.ModelResolver); ok {
+			req.Model = rs.ResolveModel(req)
+		}
+	}
+	return req
+}
+
 func (m *meteredClient) Complete(ctx context.Context, req llm.Request) (resp *llm.Response, err error) {
+	req = m.resolve(req)
 	r, err := m.svc.Reserve(ctx, m.purpose, req)
 	if err != nil {
 		return nil, err
@@ -215,6 +242,7 @@ func (m *meteredClient) Complete(ctx context.Context, req llm.Request) (resp *ll
 }
 
 func (m *meteredClient) Stream(ctx context.Context, req llm.Request, onText func(string)) (resp *llm.Response, err error) {
+	req = m.resolve(req)
 	r, err := m.svc.Reserve(ctx, m.purpose, req)
 	if err != nil {
 		return nil, err

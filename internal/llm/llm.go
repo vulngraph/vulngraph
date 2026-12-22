@@ -148,7 +148,8 @@ type Response struct {
 	ToolCalls  []ToolCall
 	StopReason StopReason
 	Refusal    Refusal
-	// Model is the model id the request was sent to.
+	// Model is the model that answered: the one the server reports when it
+	// reports one (a gateway may route elsewhere), else the one requested.
 	Model string
 	// MaxTokens is the budget this request actually used, so a truncation
 	// error can name it.
@@ -193,6 +194,13 @@ type Client interface {
 	Stream(ctx context.Context, req Request, onText func(string)) (*Response, error)
 	// Provider names the backend (for logs and diagnostics).
 	Provider() Provider
+}
+
+// ModelResolver is implemented by a Client that can say which model a request
+// will run on (tier resolved to the configured model). A meter needs it to
+// price a call before it is made.
+type ModelResolver interface {
+	ResolveModel(req Request) string
 }
 
 // ErrNotConfigured is returned by New when no provider is configured.

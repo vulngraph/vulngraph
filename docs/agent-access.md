@@ -312,8 +312,8 @@ text is the fixed string `tool execution failed`, and the detail is in the serve
 answered these failures with a JSON-RPC `-32603` error, so a client that treated every `-32603` as a tool
 failure must also check `isError`. `-32603` is still sent in two cases: an execution cut off with its outcome
 unknown (the client must check the cloud console and must not retry it) and a `run_cypher` resource-limit or
-timeout error. The other refusals keep their JSON-RPC errors: `-32001` for a missing role, grant, approval or
-tool allowlist, `-32602` for invalid params, `-32601` for an unknown tool and `-32029` for the rate and budget
+timeout error. The other refusals keep their JSON-RPC errors: `-32001` for a refusal such as a missing role,
+grant, approval or tool allowlist, an inventory-scoped key calling another tool, or an unauthenticated caller, `-32602` for invalid params, `-32601` for an unknown tool and `-32029` for the rate and budget
 limits.
 
 Write Cypher in three steps: read the schema with `get_graph_schema`, check the query with

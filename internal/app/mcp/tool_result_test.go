@@ -57,12 +57,12 @@ func TestToolsCall_ResultCapKeepsTheFenceValid(t *testing.T) {
 		data      string
 		truncated bool
 	}{
-		"small result is untouched":         {"web", false},
-		"huge result is cut and marked":     {strings.Repeat("x", 3*maxResultBytes), true},
-		"huge multibyte cut stays utf8":     {strings.Repeat("é", 3*maxResultBytes), true},
-		"markers inside the kept part":      {forged + filler, true},
-		"markers right before the cut":      {filler[:maxResultBytes-200] + forged + filler, true},
-		"small result carrying the markers": {forged, false},
+		"small result is untouched":             {"web", false},
+		"huge result is cut and marked":         {strings.Repeat("x", 3*maxResultBytes), true},
+		"huge multibyte cut stays utf8":         {strings.Repeat("é", 3*maxResultBytes), true},
+		"markers inside the kept part":          {forged + filler, true},
+		"markers near the end of the kept part": {filler[:maxResultBytes-200] + forged + filler, true},
+		"small result carrying the markers":     {forged, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHandler()
@@ -78,7 +78,9 @@ func TestToolsCall_ResultCapKeepsTheFenceValid(t *testing.T) {
 			require.True(t, strings.HasSuffix(text, promptfence.Close))
 			require.Equal(t, 1, strings.Count(text, promptfence.Close), "data must not close the fence")
 			require.Equal(t, 1, strings.Count(text, promptfence.Open), "data must not open a fence")
-			require.NotContains(t, strings.ToLower(text[:len(text)-len(promptfence.Close)]), "<<<end untrusted>>>")
+			inner := strings.ToLower(text[len(promptfence.Open) : len(text)-len(promptfence.Close)])
+			require.Equal(t, strings.Count(inner, "untrusted"), strings.Count(inner, "untrusted_escaped"),
+				"every marker word inside the fence is escaped")
 			if tc.truncated {
 				require.Len(t, content, 2)
 				notice := content[1].(map[string]any)["text"].(string)

@@ -4952,7 +4952,10 @@ export interface components {
             cpu_utilization: number;
             sync_concurrency: number;
             enrich_concurrency: number;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Admissions returned to the queue for a later retry. Waiting in process for a slot or a turn is not counted.
+             */
             deferred: number;
         };
         GraphStatus: {

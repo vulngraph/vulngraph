@@ -494,7 +494,7 @@ components:
         cpu_utilization: { type: number, description: 'Fraction of measured quota; meaningful only when cpu_known is true.' }
         sync_concurrency: { type: integer }
         enrich_concurrency: { type: integer }
-        deferred: { type: integer, format: int64 }
+        deferred: { type: integer, format: int64, description: 'Admissions returned to the queue for a later retry. Waiting in process for a slot or a turn is not counted.' }
     GraphStatus:
       type: object
       required: [ready, state]

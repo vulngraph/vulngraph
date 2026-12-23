@@ -123,21 +123,24 @@ func (s resultShape) filters() []string {
 }
 
 // field is one top-level member of a result object, in its original order.
+// list is what encodeFields writes for a list member; full is the list as the
+// tool returned it.
 type field struct {
 	key  string
 	raw  json.RawMessage
-	list []json.RawMessage // set when raw is an array
-	full []json.RawMessage // the list before shortening
+	list []json.RawMessage
+	full []json.RawMessage
 }
 
 // capResult returns a tool result's JSON text, at most maxResultBytes. It
 // never cuts bytes: an over-cap result keeps its other members in their
-// order, its top-level lists are refilled round-robin from empty, one entry at
-// a time, while the next entry still fits, and a response_truncated object,
-// last, says what was cut and how to read the rest with the arguments this
-// call's form takes. When nothing can be shown, the result is replaced by that
-// object alone, which says why. The notice repeats it for the caller to send
-// outside the fence, so data inside the fence cannot fake or hide it.
+// order, its top-level lists are refilled from empty one entry at a time,
+// always into the list holding the fewest, while the next entry still fits
+// (see fill), and a response_truncated object, last, says what was cut and how
+// to read the rest with the arguments this call's form takes. When nothing
+// can be shown, the result is replaced by that object alone, which says why.
+// The notice repeats it for the caller to send outside the fence, so data
+// inside the fence cannot fake or hide it.
 func capResult(payload []byte, s resultShape) (text, notice string) {
 	if len(payload) <= maxResultBytes {
 		return string(payload), ""
@@ -152,127 +155,14 @@ func capResult(payload []byte, s resultShape) (text, notice string) {
 			largestField(fields), len(fieldRaw(fields, largestField(fields))), narrowing(s))
 	default:
 		f := newFill(fields, t, s)
-		if out, ok := f.run(); ok {
-			return string(out), noticeFor(f.state())
+		if f.run() {
+			return string(f.encode()), noticeFor(f.state())
 		}
 		name := largestField(fields)
 		t.HowToPage = fmt.Sprintf("even with every list emptied the result is over the cap: its field %s alone is %d bytes, so none of it is shown: %s",
 			name, len(fieldRaw(fields, name)), narrowing(s))
 	}
 	return string(encodeFields(nil, t)), noticeFor(t)
-}
-
-// fill is the round-robin refill of a result's lists.
-type fill struct {
-	fields    []field
-	lists     []int // indexes of the non-empty lists, in field order
-	kept      map[int]int
-	overCap   map[int]bool
-	base      truncation
-	s         resultShape
-	hasCursor bool
-}
-
-func newFill(fields []field, base truncation, s resultShape) *fill {
-	f := &fill{fields: fields, kept: map[int]int{}, overCap: map[int]bool{}, base: base, s: s}
-	for i, fl := range fields {
-		if len(fl.full) > 0 {
-			f.lists = append(f.lists, i)
-		}
-		if fl.key == "next_cursor" {
-			f.hasCursor = true
-		}
-	}
-	return f
-}
-
-// state is the response_truncated object for the current fill.
-func (f *fill) state() truncation {
-	t := truncation{ResultBytes: f.base.ResultBytes, MaxBytes: f.base.MaxBytes}
-	for _, i := range f.lists {
-		if n := f.kept[i]; n < len(f.fields[i].full) {
-			t.Lists = append(t.Lists, listCut{Field: f.fields[i].key, Kept: n, Total: len(f.fields[i].full), EntryOverCap: f.overCap[i]})
-			if f.hasCursor && f.fields[i].key == f.s.pages {
-				t.NextCursorDropped = true
-			}
-		}
-	}
-	for _, i := range f.lists {
-		n := f.kept[i]
-		f.fields[i].list = f.fields[i].full[:n:n]
-	}
-	t.HowToPage = howToPage(f.fields, t, f.s)
-	return t
-}
-
-func (f *fill) size() int { return len(encodeFields(f.fields, f.state())) }
-
-// run fills the lists and returns the encoded result, or false when even
-// every list empty is over the cap.
-func (f *fill) run() ([]byte, bool) {
-	if f.size() > maxResultBytes {
-		return nil, false
-	}
-	// A list whose first entry cannot fit even alone shows nothing, and only
-	// such a list is said to hold an entry over the cap.
-	for _, i := range f.lists {
-		f.kept[i] = 1
-		f.overCap[i] = f.size() > maxResultBytes
-		f.kept[i] = 0
-	}
-	// Fast pass: grow round-robin by byte length, with slack for the notice,
-	// whose numbers and advice change as entries are added.
-	size := f.size()
-	slack := 256 * len(f.lists)
-	var order []int
-	for grown := true; grown; {
-		grown = false
-		for _, i := range f.lists {
-			n := f.kept[i]
-			if f.overCap[i] || n == len(f.fields[i].full) {
-				continue
-			}
-			add := len(f.fields[i].full[n])
-			if n > 0 {
-				add++ // the separator
-			}
-			if size+add+slack <= maxResultBytes {
-				f.kept[i]++
-				size += add
-				order = append(order, i)
-				grown = true
-			}
-		}
-	}
-	// The slack was an estimate: fall back one entry at a time until it fits.
-	for f.size() > maxResultBytes && len(order) > 0 {
-		f.kept[order[len(order)-1]]--
-		order = order[:len(order)-1]
-	}
-	// Exact pass: keep adding while the full encoding fits, always to the list
-	// that holds the fewest entries (the first such list on a tie), so the
-	// lists stay level and none stops while its next entry would still fit.
-	blocked := map[int]bool{}
-	for {
-		next := -1
-		for _, i := range f.lists {
-			if f.overCap[i] || blocked[i] || f.kept[i] == len(f.fields[i].full) {
-				continue
-			}
-			if next < 0 || f.kept[i] < f.kept[next] {
-				next = i
-			}
-		}
-		if next < 0 {
-			break
-		}
-		f.kept[next]++
-		if f.size() > maxResultBytes {
-			f.kept[next]--
-			blocked[next] = true
-		}
-	}
-	return encodeFields(f.fields, f.state()), true
 }
 
 // largestField names the non-list member with the longest encoding.
@@ -335,7 +225,8 @@ func decodeFields(payload []byte) ([]field, bool) {
 }
 
 // encodeFields writes the fields in order, then the response_truncated object.
-// next_cursor is left out when the truncation dropped it.
+// next_cursor is left out when the truncation dropped it. fill.size counts the
+// same bytes without writing them; the two must agree.
 func encodeFields(fields []field, t truncation) []byte {
 	var b bytes.Buffer
 	b.WriteByte('{')
@@ -365,76 +256,6 @@ func encodeFields(fields []field, t truncation) []byte {
 	b.Write(tb)
 	b.WriteByte('}')
 	return b.Bytes()
-}
-
-// howToPage says, for each shortened list, what to send next to read what it
-// left out, naming only arguments the call's form takes.
-func howToPage(fields []field, t truncation, s resultShape) string {
-	parts := make([]string, len(t.Lists))
-	for i, c := range t.Lists {
-		parts[i] = fmt.Sprintf("%s keeps %d of %d entries: %s", c.Field, c.Kept, c.Total, readRest(fields, c, t, s))
-	}
-	return "the result was over the response cap; " + strings.Join(parts, "; ")
-}
-
-// readRest is the advice for one shortened list.
-func readRest(fields []field, c listCut, t truncation, s resultShape) string {
-	if c.EntryOverCap {
-		msg := "one entry alone is over the cap"
-		if tool, ok := detailTools[c.Field]; ok {
-			msg += ", so read entries one at a time with " + tool
-		}
-		return msg + "; " + narrowing(s)
-	}
-	limit := c.Kept
-	if c.Field == s.pages && s.unit != "" {
-		limit = unitLimit(fields, c.Field, s.unit)
-	}
-	switch {
-	case c.Kept == 0:
-		return "the other lists' entries left no room; " + narrowing(s)
-	case limit == 0:
-		// One unit holds every entry: a smaller limit cannot shrink it.
-		return narrowing(s)
-	}
-	switch {
-	case c.Field == s.pages && s.args["cursor"] && s.args["limit"]:
-		if t.NextCursorDropped {
-			return fmt.Sprintf("next_cursor was left out because it would skip the dropped entries; call again with the same cursor and limit=%d, then page on with next_cursor", limit)
-		}
-		return fmt.Sprintf("call again with limit=%d and page on with next_cursor", limit)
-	case (c.Field == "nodes" || c.Field == "edges") && s.args["max_nodes"]:
-		return fmt.Sprintf("call again with max_%s=%d, or a narrower query", c.Field, c.Kept)
-	case s.args["limit"] && c.Field == s.pages, s.args["limit"] && s.pages == "":
-		return fmt.Sprintf("call again with limit=%d, or %s", limit, narrowing(s))
-	}
-	return narrowing(s)
-}
-
-// unitLimit converts the kept entries of a list whose limit counts distinct
-// values of unit into a limit in that unit: the units the kept entries cover,
-// at least 1 and fewer than the units in the whole list, so the request always
-// shrinks. It is 0 when the whole list is one unit, which no limit shrinks.
-func unitLimit(fields []field, name, unit string) int {
-	units := func(entries []json.RawMessage) int {
-		seen := map[string]bool{}
-		for _, e := range entries {
-			var m map[string]any
-			if json.Unmarshal(e, &m) == nil {
-				seen[fmt.Sprint(m[unit])] = true
-			}
-		}
-		return len(seen)
-	}
-	for _, f := range fields {
-		if f.key == name {
-			if total := units(f.full); total > 1 {
-				return max(1, min(units(f.list), total-1))
-			}
-			return 0
-		}
-	}
-	return 0
 }
 
 // narrowing names what narrows this call's result.

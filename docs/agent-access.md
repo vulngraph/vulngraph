@@ -328,9 +328,10 @@ Every tool the endpoint registers:
 
 Every successful tool result is JSON text wrapped in `<<<UNTRUSTED>>>` ... `<<<END UNTRUSTED>>>` markers. The
 JSON payload is capped at 100 KiB. A larger result is never cut mid-byte: it stays valid JSON. Its top-level
-lists (a top-level list becomes `items`) are refilled from empty, one entry at a time in round-robin order, each
-in its own order, while the next entry still fits beside the `response_truncated` notice, so lists of similar
-entries stay within one entry of each other and no list stops while its next entry would fit. Its other members
+lists (a top-level list becomes `items`) are refilled from empty, one entry at a time, each in its own order and
+always into the list holding the fewest entries, while the next entry still fits beside the `response_truncated`
+notice, so lists of similar entries stay within one entry of each other and no list stops while its next entry
+would fit. Its other members
 are kept in order, and the `response_truncated` object at the end gives `result_bytes`, `max_bytes`, the `lists`
 cut (`field`, `kept`, `total`, and `entry_over_cap: true` only for a list whose first entry alone does not fit
 with every other list empty) and `how_to_page`. `how_to_page` names only arguments the call's form takes and has

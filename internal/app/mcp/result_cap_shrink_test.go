@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -214,20 +215,57 @@ func TestResultShape_Filters(t *testing.T) {
 	}
 }
 
-// fillOf runs the fill on a payload and returns it for inspection.
+// fillOf runs the fill on a payload and returns it with its encoding.
 func fillOf(t *testing.T, payload []byte, s resultShape) (*fill, []byte, bool) {
 	t.Helper()
 	fields, ok := decodeFields(payload)
 	require.True(t, ok)
 	f := newFill(fields, truncation{ResultBytes: len(payload), MaxBytes: maxResultBytes}, s)
-	out, ok := f.run()
-	return f, out, ok
+	if !f.run() {
+		return f, nil, false
+	}
+	return f, f.encode(), true
 }
 
-// Over random list shapes, the refill always yields valid JSON within the cap,
-// never empties every list while an entry would fit, stops a list only when
-// its next entry no longer fits, keeps equally sized lists level, and gives
-// the same answer every time.
+// requireFillProperties checks one over-cap payload: the result is valid JSON
+// within the cap and the same every time, the fill's counted size is the
+// encoded size (in the final state and with any cut list one entry longer),
+// no cut list could take its next entry, and every list is empty only when
+// each one holds an entry over the cap.
+func requireFillProperties(t *testing.T, in []byte, s resultShape) *fill {
+	t.Helper()
+	text, _ := capResult(in, s)
+	again, _ := capResult(in, s)
+	require.Equal(t, text, again, "deterministic")
+	require.LessOrEqual(t, len(text), maxResultBytes)
+	require.True(t, json.Valid([]byte(text)))
+
+	f, out, ok := fillOf(t, in, s)
+	if !ok {
+		require.Contains(t, text, "even with every list emptied")
+		return nil
+	}
+	require.Equal(t, text, string(out))
+	require.Equal(t, len(out), f.size(), "the counted size is the encoded size")
+	anyKept, allOverCap := false, true
+	for _, i := range f.lists {
+		anyKept = anyKept || f.kept[i] > 0
+		allOverCap = allOverCap && f.overCap[i]
+		if f.kept[i] == len(f.fields[i].full) {
+			continue
+		}
+		f.kept[i]++
+		grown := f.encode()
+		require.Equal(t, len(grown), f.size(), "the counted size is the encoded size")
+		require.Greater(t, len(grown), maxResultBytes, "%s stopped at %d/%d while its next entry fits",
+			f.fields[i].key, f.kept[i]-1, len(f.fields[i].full))
+		f.kept[i]--
+	}
+	require.True(t, anyKept || allOverCap, "never every list empty while an entry fits")
+	return f
+}
+
+// Over random list shapes, many entries per list.
 func TestCapResult_RandomShapes(t *testing.T) {
 	for seed := range uint64(150) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
@@ -236,8 +274,7 @@ func TestCapResult_RandomShapes(t *testing.T) {
 			obj := map[string]any{"count": seed, "note": strings.Repeat("n", rng.IntN(maxResultBytes/2))}
 			size := 1 + rng.IntN(3000)
 			for l := range 1 + rng.IntN(5) {
-				n := rng.IntN(800)
-				list := make([]string, n)
+				list := make([]string, rng.IntN(800))
 				for i := range list {
 					if !uniform {
 						size = 1 + rng.IntN(4000)
@@ -254,44 +291,116 @@ func TestCapResult_RandomShapes(t *testing.T) {
 			if len(in) <= maxResultBytes {
 				t.Skip("under the cap")
 			}
-			text, _ := capResult(in, shapeWith("", "source"))
-			again, _ := capResult(in, shapeWith("", "source"))
-			require.Equal(t, text, again, "deterministic")
-			require.LessOrEqual(t, len(text), maxResultBytes)
-			require.True(t, json.Valid([]byte(text)))
-
-			f, out, ok := fillOf(t, in, shapeWith("", "source"))
-			if !ok {
-				require.Contains(t, text, "even with every list emptied")
+			f := requireFillProperties(t, in, shapeWith("", "source"))
+			if f == nil || !uniform {
 				return
 			}
-			require.Equal(t, text, string(out))
-			anyKept, allOverCap := false, true
+			// Fewest first: equally sized lists that were cut stay within one entry.
 			var cut []int
 			for _, i := range f.lists {
-				anyKept = anyKept || f.kept[i] > 0
-				allOverCap = allOverCap && f.overCap[i]
-				if f.kept[i] < len(f.fields[i].full) && !f.overCap[i] {
+				if f.kept[i] < len(f.fields[i].full) {
 					cut = append(cut, i)
 				}
 			}
-			require.True(t, anyKept || allOverCap, "never every list empty while an entry fits")
 			for _, i := range cut {
-				f.kept[i]++
-				require.Greater(t, f.size(), maxResultBytes, "%s stopped while its next entry still fit", f.fields[i].key)
-				f.kept[i]--
-			}
-			if uniform && len(cut) > 1 {
-				lo, hi := f.kept[cut[0]], f.kept[cut[0]]
-				for _, i := range cut {
-					lo, hi = min(lo, f.kept[i]), max(hi, f.kept[i])
+				for _, j := range cut {
+					require.LessOrEqual(t, f.kept[j]-f.kept[i], 1, "equally sized lists stay level")
 				}
-				var counts []string
-				for _, i := range cut {
-					counts = append(counts, fmt.Sprintf("%s %d/%d", f.fields[i].key, f.kept[i], len(f.fields[i].full)))
-				}
-				require.LessOrEqual(t, hi-lo, 1, "equally sized lists stay level: %v", counts)
 			}
+		})
+	}
+}
+
+// Over random near-cap shapes: a few lists of a few entries beside a filler
+// that leaves only a few kilobytes, where a list completing shrinks the
+// notice enough for a stopped list to take its next entry.
+func TestCapResult_RandomNearCapShapes(t *testing.T) {
+	for seed := range uint64(1200) {
+		rng := rand.New(rand.NewPCG(seed, 11))
+		obj := map[string]any{"filler": strings.Repeat("f", maxResultBytes-2048-rng.IntN(3072))}
+		for l := range 2 + rng.IntN(3) {
+			list := make([]string, 1+rng.IntN(4))
+			for i := range list {
+				list[i] = strings.Repeat(string(rune('a'+l)), 1+rng.IntN(1500))
+			}
+			obj[fmt.Sprintf("l%d", l)] = list
+		}
+		in, err := json.Marshal(obj)
+		require.NoError(t, err)
+		if len(in) <= maxResultBytes {
+			continue
+		}
+		requireFillProperties(t, in, shapeWith("", "source"))
+	}
+}
+
+// Regression: one list's first entry nearly fills the cap. It still fits, so
+// the list keeps both its entries and the other list takes what is left.
+func TestCapResult_ANearCapEntryStillFits(t *testing.T) {
+	in, err := json.Marshal(map[string]any{
+		"a": []string{strings.Repeat("x", maxResultBytes-800), "y"},
+		"b": strs(5000, 30, "b"),
+	})
+	require.NoError(t, err)
+	f := requireFillProperties(t, in, shapeWith("", "source"))
+	require.NotNil(t, f)
+	byKey := map[string]int{}
+	for _, i := range f.lists {
+		byKey[f.fields[i].key] = f.kept[i]
+	}
+	require.Equal(t, 2, byKey["a"], "a's entries fit, so a keeps both")
+	require.Positive(t, byKey["b"])
+}
+
+// Regression: a stopped list is retried once another list completes and its
+// part of the notice drops out.
+func TestCapResult_StoppedListIsRetriedWhenAnotherCompletes(t *testing.T) {
+	// Find a state where l1 completes and frees exactly enough for l0's next entry.
+	for pad := range 3000 {
+		in, err := json.Marshal(map[string]any{
+			"filler": strings.Repeat("f", maxResultBytes-pad),
+			"l0":     []string{strings.Repeat("a", 600), strings.Repeat("a", 600)},
+			"l1":     []string{"b", "b"},
+		})
+		require.NoError(t, err)
+		if len(in) > maxResultBytes {
+			requireFillProperties(t, in, shapeWith("", "source"))
+		}
+	}
+}
+
+// The fill stays fast on large lists: each step costs one notice, not one
+// result, and each suggestion's account is read once.
+func TestCapResult_LargeListsAreFast(t *testing.T) {
+	ints := make([]int, 300_000)
+	for i := range ints {
+		ints[i] = i
+	}
+	intsJSON, err := json.Marshal(map[string]any{"items": ints})
+	require.NoError(t, err)
+
+	suggestions := make([]any, 20_000)
+	for i := range suggestions {
+		suggestions[i] = map[string]any{"account": fmt.Sprintf("%012d", i/2), "relation": "deploys_from", "value": map[string]string{"repo": "org/infra"}, "coverage": "9 of 10 resources"}
+	}
+	suggJSON, err := json.Marshal(map[string]any{"suggestions": suggestions, "next_cursor": "c", "unread_accounts": []string{}})
+	require.NoError(t, err)
+	tl := newHandler().WithNoteReads(newFakeNotes()).tools["list_note_suggestions"]
+
+	for name, tc := range map[string]struct {
+		in    []byte
+		shape resultShape
+	}{
+		"300k small ints": {intsJSON, shapeWith("", "limit")},
+		"20k suggestions": {suggJSON, shapeOf(tl, map[string]any{"limit": float64(50)})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			start := time.Now()
+			text, _ := capResult(tc.in, tc.shape)
+			took := time.Since(start)
+			t.Logf("%s: %v for %d input bytes", name, took, len(tc.in))
+			require.LessOrEqual(t, len(text), maxResultBytes)
+			require.Less(t, took, time.Second)
 		})
 	}
 }

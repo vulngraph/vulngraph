@@ -320,11 +320,9 @@ func TestCapResult_KeepsTheLongestPrefixThatFits(t *testing.T) {
 	kept := len(out.Items)
 	require.Equal(t, kept, out.Truncated.Lists[0].Kept)
 
-	fields, ok := decodeFields(in)
+	f, encoded, ok := fillOf(t, in, shape)
 	require.True(t, ok)
-	tr := out.Truncated
-	tr.Lists[0].Kept = kept + 1
-	tr.HowToPage = howToPage(fields, tr, shape)
-	fields[1].list = fields[1].list[:kept+1]
-	require.Greater(t, len(encodeFields(fields, tr)), maxResultBytes, "one more entry would not fit")
+	require.Equal(t, text, string(encoded))
+	f.kept[1]++
+	require.Greater(t, len(f.encode()), maxResultBytes, "one more entry would not fit")
 }

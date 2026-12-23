@@ -21,11 +21,13 @@ import (
 )
 
 // Preserve the production placement: graph admission is inside Work, where
-// River has installed Worker.Timeout, rather than in global middleware.
+// River has installed Worker.Timeout, rather than in global middleware. Work
+// measures the admission bound back from that deadline by graphExecution, so
+// the timeout leaves a 50ms admission window.
 type shortCapacityGraphWorker struct{ EngineRebuildWorker }
 
 func (*shortCapacityGraphWorker) Timeout(*river.Job[EngineRebuildArgs]) time.Duration {
-	return 50 * time.Millisecond
+	return graphExecution + 50*time.Millisecond
 }
 
 type capacityGraphSyncer struct {
@@ -80,7 +82,9 @@ func TestCapacityGraphAdmissionDeadlineDoesNotSpendRiverAttempt(t *testing.T) {
 	inserted, err := client.Insert(ctx, EngineRebuildArgs{}, &river.InsertOpts{Queue: queue, MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByQueue: true}})
 	require.NoError(t, err)
 	defer func() { _, _ = pool.Exec(ctx, "DELETE FROM river_job WHERE id=$1", inserted.Job.ID) }()
-	require.NoError(t, client.Start(ctx))
+	// River derives each job's context from this one, so it must carry no
+	// deadline of its own: Work measures admission back from the job's deadline.
+	require.NoError(t, client.Start(t.Context()))
 	defer func() {
 		stopCtx, done := context.WithTimeout(context.Background(), 5*time.Second)
 		defer done()

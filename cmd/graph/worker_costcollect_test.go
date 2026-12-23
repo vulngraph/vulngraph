@@ -32,14 +32,16 @@ func TestCostCollectEnabled(t *testing.T) {
 	}
 }
 
-// Switched off, the worker gets no deps, so the job makes no AWS call; switched
-// on, every dep is set (a nil one would panic mid-run instead).
+// Switched off, the deps say so (the job records it and makes no AWS call);
+// either way every dep is set, since a nil one would panic mid-run instead.
 func TestCostCollectDeps(t *testing.T) {
 	off, err := costCollectDeps(func(k string) string {
 		return map[string]string{"COST_COLLECT_DISABLED": "true"}[k]
 	}, nil, nil)
 	require.NoError(t, err)
-	require.Nil(t, off)
+	require.NotNil(t, off)
+	require.False(t, off.Enabled)
+	require.NotNil(t, off.Costs)
 
 	_, err = costCollectDeps(func(k string) string {
 		return map[string]string{"OFFLINE_MODE": "maybe"}[k]
@@ -49,6 +51,7 @@ func TestCostCollectDeps(t *testing.T) {
 	on, err := costCollectDeps(func(string) string { return "" }, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, on)
+	require.True(t, on.Enabled)
 	require.NotNil(t, on.Costs)
 	require.NotNil(t, on.AWSConfig)
 }

@@ -26,6 +26,11 @@ type fakeRepo struct {
 	anomalies []CostAnomaly
 	statuses  map[string]CollectStatus
 	statusErr error
+	// statusCtxErr is the context error SaveStatus saw, so a test can tell a
+	// write that ran on a cancelled context.
+	statusCtxErr error
+	run          RunState
+	runSaved     []RunState
 }
 
 func (f *fakeRepo) SaveSnapshots(_ context.Context, snaps []CostSnapshot) error {
@@ -51,7 +56,8 @@ func (f *fakeRepo) SnapshotCounts(context.Context) (map[string]SnapshotCount, er
 	return f.counts, nil
 }
 
-func (f *fakeRepo) SaveStatus(_ context.Context, st CollectStatus) error {
+func (f *fakeRepo) SaveStatus(ctx context.Context, st CollectStatus) error {
+	f.statusCtxErr = ctx.Err()
 	if f.statusErr != nil {
 		return f.statusErr
 	}
@@ -61,6 +67,25 @@ func (f *fakeRepo) SaveStatus(_ context.Context, st CollectStatus) error {
 	f.statuses[st.ConnectorID] = st
 	return nil
 }
+
+func (f *fakeRepo) MarkNotAttempted(_ context.Context, ids []string) error {
+	if f.statuses == nil {
+		f.statuses = map[string]CollectStatus{}
+	}
+	for _, id := range ids {
+		st := f.statuses[id]
+		st.ConnectorID, st.Outcome = id, OutcomeNotAttempted
+		f.statuses[id] = st
+	}
+	return nil
+}
+
+func (f *fakeRepo) SaveRun(_ context.Context, run RunState) error {
+	f.runSaved = append(f.runSaved, run)
+	return nil
+}
+
+func (f *fakeRepo) LoadRun(context.Context) (RunState, error) { return f.run, nil }
 
 func (f *fakeRepo) ListStatuses(context.Context) ([]CollectStatus, error) {
 	out := make([]CollectStatus, 0, len(f.statuses))
@@ -258,11 +283,11 @@ func TestStatuses_ReadsStoredAttempts(t *testing.T) {
 // text: the live failure put the connector UUID in account_id, and the raw
 // error names role ARNs, account ids and authorization ids.
 func TestNewStatusResponse_ClassifiesAndHidesRawErrors(t *testing.T) {
-	resp := NewStatusResponse([]CollectStatus{
+	resp := NewStatusResponse(StatusReport{Connectors: []CollectStatus{
 		{ConnectorID: "b4876c7d-3760-42af-906b-4b0484a18a0e", AccountID: "b4876c7d-3760-42af-906b-4b0484a18a0e", Outcome: OutcomeCredentialError},
 		{ConnectorID: "c-2", AccountID: "463754717262", Outcome: OutcomePermissionDenied},
 		{ConnectorID: "c-3", Outcome: OutcomeConfigError},
-	})
+	}})
 	require.Len(t, resp.Connectors, 3)
 
 	uuidRow := resp.Connectors[0]
@@ -275,10 +300,53 @@ func TestNewStatusResponse_ClassifiesAndHidesRawErrors(t *testing.T) {
 	require.Contains(t, resp.Connectors[1].Detail, RequiredIAMPermission)
 
 	require.False(t, resp.Connectors[2].AccountKnown)
+	require.Equal(t, CollectionUnknown, resp.CollectionState, "no recorded run is unknown, never enabled")
 	for _, outcome := range []string{OutcomeOK, OutcomeEmpty, OutcomePermissionDenied, OutcomeConfigError,
-		OutcomeCredentialError, OutcomeAPIError, OutcomeStoreError} {
+		OutcomeCredentialError, OutcomeAPIError, OutcomeStoreError, OutcomeNotAttempted} {
 		d := OutcomeDetail(outcome)
 		require.NotEmptyf(t, d, "outcome %q has no sentence", outcome)
 		require.NotContains(t, d, "arn:")
+	}
+}
+
+// A switched-off worker says so: the Cost page must not promise a collection
+// every 6 hours that will never happen.
+func TestNewStatusResponse_CollectionState(t *testing.T) {
+	ran := time.Date(2026, 12, 23, 20, 0, 0, 0, time.UTC)
+	off := NewStatusResponse(StatusReport{Run: RunState{Known: true, Enabled: false, RanAt: ran}})
+	require.Equal(t, CollectionDisabled, off.CollectionState)
+	require.Equal(t, "2026-12-23T20:00:00Z", off.LastRunAt)
+	on := NewStatusResponse(StatusReport{Run: RunState{Known: true, Enabled: true, RanAt: ran}})
+	require.Equal(t, CollectionEnabled, on.CollectionState)
+
+	repo := &fakeRepo{}
+	require.NoError(t, NewService(repo).RecordRun(context.Background(), false))
+	require.Len(t, repo.runSaved, 1)
+	require.False(t, repo.runSaved[0].Enabled)
+	require.False(t, repo.runSaved[0].RanAt.IsZero())
+}
+
+// The attempt being recorded is often the one that just ran out of time, so
+// the status write must not inherit the caller's cancellation: an unrecorded
+// timeout leaves an old "ok" on the Cost page.
+func TestCollect_StatusIsWrittenAfterTheAttemptTimedOut(t *testing.T) {
+	repo := &fakeRepo{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	st, err := NewService(repo).Collect(ctx, "c-1", "", awssdk.Config{Region: "us-east-1"})
+	require.Error(t, err)
+	require.NoError(t, repo.statusCtxErr, "the status write ran on the cancelled context")
+	require.Equal(t, st.Outcome, repo.statuses["c-1"].Outcome)
+}
+
+// Only an answered Cost Explorer call is billed, so only that counts toward
+// the freshness skip.
+func TestBilled(t *testing.T) {
+	for outcome, want := range map[string]bool{
+		OutcomeOK: true, OutcomeEmpty: true, OutcomeAPIError: true, OutcomeStoreError: true,
+		OutcomePermissionDenied: false, OutcomeCredentialError: false, OutcomeConfigError: false,
+		OutcomeNotAttempted: false, "": false,
+	} {
+		require.Equalf(t, want, Billed(outcome), "outcome %q", outcome)
 	}
 }

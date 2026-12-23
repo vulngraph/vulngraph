@@ -22,8 +22,17 @@ type Repo interface {
 	DetectAnomalies(ctx context.Context, connectorID string) ([]CostAnomaly, error)
 	SnapshotCounts(ctx context.Context) (map[string]SnapshotCount, error)
 	SaveStatus(ctx context.Context, st CollectStatus) error
+	MarkNotAttempted(ctx context.Context, connectorIDs []string) error
 	ListStatuses(ctx context.Context) ([]CollectStatus, error)
+	SaveRun(ctx context.Context, run RunState) error
+	LoadRun(ctx context.Context) (RunState, error)
 }
+
+// statusWriteTimeout bounds a status write. The write runs on a context
+// detached from the caller's cancellation: the attempt it records is often the
+// one that just ran out of time, and an unrecorded timeout would leave the
+// previous outcome (an old "ok") on the Cost page.
+const statusWriteTimeout = 10 * time.Second
 
 // Service provides cost data collection and anomaly detection.
 type Service struct {
@@ -40,7 +49,8 @@ func NewService(repo Repo) *Service {
 //
 // It returns the classified CollectStatus as well as the error, and stores that
 // status, so a caller cannot accidentally reduce a permission denial to "nothing
-// happened". A status that cannot be stored is part of the returned error. A nil error with Outcome == OutcomeEmpty is a real
+// happened". A status that cannot be stored is part of the returned error, with
+// the outcome still set. A nil error with Outcome == OutcomeEmpty is a real
 // outcome, not a success: SaveSnapshots is a no-op on an empty batch, so before
 // this the "the API returned nothing" case was indistinguishable from a healthy
 // collection.
@@ -97,11 +107,41 @@ func (s *Service) RecordStatus(ctx context.Context, st CollectStatus) error {
 	return nil
 }
 
+// RecordNotAttempted records that a run ended before reaching these
+// connectors, keeping each one's last real attempt time.
+func (s *Service) RecordNotAttempted(ctx context.Context, connectorIDs []string) error {
+	if len(connectorIDs) == 0 {
+		return nil
+	}
+	wctx, cancel := detachedWrite(ctx)
+	defer cancel()
+	if err := s.repo.MarkNotAttempted(wctx, connectorIDs); err != nil {
+		return fmt.Errorf("RecordNotAttempted: %w", err)
+	}
+	return nil
+}
+
+// RecordRun records whether collection is switched on, so serve can say so.
+func (s *Service) RecordRun(ctx context.Context, enabled bool) error {
+	wctx, cancel := detachedWrite(ctx)
+	defer cancel()
+	if err := s.repo.SaveRun(wctx, RunState{Known: true, Enabled: enabled, RanAt: s.now()}); err != nil {
+		return fmt.Errorf("RecordRun: %w", err)
+	}
+	return nil
+}
+
 func (s *Service) saveStatus(ctx context.Context, st CollectStatus) error {
-	if err := s.repo.SaveStatus(ctx, st); err != nil {
+	wctx, cancel := detachedWrite(ctx)
+	defer cancel()
+	if err := s.repo.SaveStatus(wctx, st); err != nil {
 		return fmt.Errorf("save collection status: %w", err)
 	}
 	return nil
+}
+
+func detachedWrite(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), statusWriteTimeout)
 }
 
 // GetSnapshots returns recent cost snapshots for a connector.

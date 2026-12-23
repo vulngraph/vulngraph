@@ -4261,6 +4261,46 @@ var mutations = []Mutation{
 			"collection never succeeds on any connector",
 	},
 	{
+		Guard: "TestCollect_StatusIsWrittenAfterTheAttemptTimedOut", Pkg: "./internal/app/costdata",
+		File: "internal/app/costdata/service.go",
+		Old:  "\treturn context.WithTimeout(context.WithoutCancel(ctx), statusWriteTimeout)",
+		New:  "\treturn context.WithTimeout(ctx, statusWriteTimeout)",
+		Why: "the status write inherits the attempt's deadline, so a Cost Explorer call that timed out is never " +
+			"recorded and the Cost page keeps the previous outcome (an old \"ok\") for a connector that is failing",
+	},
+	{
+		Guard: "TestCostCollectWorker_SpentBudgetRecordsTheRestAsNotAttempted", Pkg: "./internal/jobs",
+		File: "internal/jobs/cost_collect.go",
+		Old:  "\t\tif hasDeadline && time.Until(deadline) < costCollectPerConnector {",
+		New:  "\t\tif hasDeadline && time.Until(deadline) < 0 {",
+		Why: "connectors past the run's budget start on a dying context, so their config read fails and each is " +
+			"recorded as config_error (\"connector config unusable\") instead of not attempted",
+	},
+	{
+		Guard: "TestCostCollectWorker_SkipsRecentlyBilledAttempts", Pkg: "./internal/jobs",
+		File: "internal/jobs/cost_collect.go",
+		Old:  "\tif costdata.Billed(st.Outcome) && !st.AttemptAt.IsZero()",
+		New:  "\tif st.Outcome == \"\" && costdata.Billed(st.Outcome) && !st.AttemptAt.IsZero()",
+		Why: "only stored snapshots count as fresh again, so an empty answer, a failed page or a failed write is " +
+			"pulled and billed again on every run and every leader election",
+	},
+	{
+		Guard: "TestCostCollectWorker_LeastRecentlyAttemptedFirst", Pkg: "./internal/jobs",
+		File: "internal/jobs/cost_collect.go",
+		Old:  "\tleastRecentlyAttemptedFirst(due, statuses)\n",
+		New:  "",
+		Why: "the run follows the connector list's fixed (type, name) order, so when the budget runs out the same " +
+			"tail of connectors is never collected",
+	},
+	{
+		Guard: "TestCostCollectWorker_OKWithUnrecordedStatusStillCountsRows", Pkg: "./internal/jobs",
+		File: "internal/jobs/cost_collect.go",
+		Old:  "\t\tw.metrics.ObserveCostCollectSuccess(connectorID, float64(time.Now().Unix()), st.Fetched)\n",
+		New:  "\t\tif err == nil {\n\t\t\tw.metrics.ObserveCostCollectSuccess(connectorID, float64(time.Now().Unix()), st.Fetched)\n\t\t}\n",
+		Why: "stored snapshots whose status write failed are not counted as rows written, so the stores-nothing " +
+			"alert fires on a collection that stored data",
+	},
+	{
 		Guard: "TestPoolSizesFitPostgresConnectionLimit", Pkg: "./internal/db",
 		File: "internal/db/pool.go",
 		Old:  "\tMaxConnsServe   = 10\n\tMaxConnsScanner = 10",

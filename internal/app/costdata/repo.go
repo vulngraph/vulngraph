@@ -2,9 +2,11 @@ package costdata
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -38,15 +40,18 @@ DO UPDATE SET cost_usd = EXCLUDED.cost_usd, account_id = EXCLUDED.account_id, co
 	return nil
 }
 
-// SnapshotCounts returns, per connector, how many cost snapshots are stored and
-// when the newest was collected. Cheap aggregate over a small table; it is the
-// durable half of the "is cost collection working" answer, so the UI can say
-// "never collected" instead of "no anomalies".
+// SnapshotCounts returns, per enabled connector, how many cost snapshots are
+// stored and when the newest was collected. Cheap aggregate over a small table;
+// it is the durable half of the "is cost collection working" answer, so the UI
+// can say "never collected" instead of "no anomalies". A disabled or deleted
+// connector's rows are not reported: nothing collects for it any more.
 func (r *PGRepo) SnapshotCounts(ctx context.Context) (map[string]SnapshotCount, error) {
 	const q = `
-SELECT connector_id, count(*)::bigint, max(collected_at)
-FROM cost_snapshots
-GROUP BY connector_id`
+SELECT s.connector_id, count(*)::bigint, max(s.collected_at)
+FROM cost_snapshots AS s
+JOIN connectors AS c ON c.id::text = s.connector_id
+WHERE c.enabled
+GROUP BY s.connector_id`
 
 	rows, err := r.pool.Query(ctx, q)
 	if err != nil {
@@ -85,19 +90,42 @@ ON CONFLICT (connector_id)
 DO UPDATE SET account_id = EXCLUDED.account_id, outcome = EXCLUDED.outcome,
               fetched = EXCLUDED.fetched, attempt_at = EXCLUDED.attempt_at`
 
+	var attemptAt *time.Time
+	if !st.AttemptAt.IsZero() {
+		attemptAt = &st.AttemptAt
+	}
 	if _, err := r.pool.Exec(ctx, q,
-		st.ConnectorID, st.AccountID, st.Outcome, st.Fetched, st.AttemptAt,
+		st.ConnectorID, st.AccountID, st.Outcome, st.Fetched, attemptAt,
 	); err != nil {
 		return fmt.Errorf("SaveStatus: %w", err)
 	}
 	return nil
 }
 
-// ListStatuses returns every connector's latest stored collection attempt.
+// MarkNotAttempted records that a run ended before reaching these connectors.
+// Only the outcome changes: attempt_at keeps the last real attempt, which is
+// what puts these connectors first in the next run.
+func (r *PGRepo) MarkNotAttempted(ctx context.Context, connectorIDs []string) error {
+	const q = `
+INSERT INTO cost_collect_status (connector_id, account_id, outcome, fetched, attempt_at)
+SELECT id, '', $2, 0, NULL FROM unnest($1::uuid[]) AS id
+ON CONFLICT (connector_id) DO UPDATE SET outcome = EXCLUDED.outcome`
+
+	if _, err := r.pool.Exec(ctx, q, connectorIDs, OutcomeNotAttempted); err != nil {
+		return fmt.Errorf("MarkNotAttempted: %w", err)
+	}
+	return nil
+}
+
+// ListStatuses returns every enabled connector's latest stored collection
+// attempt. Deleted connectors' rows are gone (ON DELETE CASCADE); disabled
+// connectors' rows are kept but not reported.
 func (r *PGRepo) ListStatuses(ctx context.Context) ([]CollectStatus, error) {
 	const q = `
-SELECT connector_id, account_id, outcome, fetched, attempt_at
-FROM cost_collect_status`
+SELECT s.connector_id::text, s.account_id, s.outcome, s.fetched, s.attempt_at
+FROM cost_collect_status AS s
+JOIN connectors AS c ON c.id = s.connector_id
+WHERE c.enabled`
 
 	rows, err := r.pool.Query(ctx, q)
 	if err != nil {
@@ -108,19 +136,51 @@ FROM cost_collect_status`
 	var out []CollectStatus
 	for rows.Next() {
 		var (
-			st      CollectStatus
-			fetched int32
+			st        CollectStatus
+			fetched   int32
+			attemptAt *time.Time
 		)
-		if err := rows.Scan(&st.ConnectorID, &st.AccountID, &st.Outcome, &fetched, &st.AttemptAt); err != nil {
+		if err := rows.Scan(&st.ConnectorID, &st.AccountID, &st.Outcome, &fetched, &attemptAt); err != nil {
 			return nil, fmt.Errorf("ListStatuses: scan: %w", err)
 		}
 		st.Fetched = int(fetched)
+		if attemptAt != nil {
+			st.AttemptAt = *attemptAt
+		}
 		out = append(out, st)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("ListStatuses: rows: %w", err)
 	}
 	return out, nil
+}
+
+// SaveRun records whether the worker's collection is switched on, as of now.
+func (r *PGRepo) SaveRun(ctx context.Context, run RunState) error {
+	const q = `
+INSERT INTO cost_collect_run (id, enabled, ran_at) VALUES (true, $1, $2)
+ON CONFLICT (id) DO UPDATE SET enabled = EXCLUDED.enabled, ran_at = EXCLUDED.ran_at`
+
+	if _, err := r.pool.Exec(ctx, q, run.Enabled, run.RanAt); err != nil {
+		return fmt.Errorf("SaveRun: %w", err)
+	}
+	return nil
+}
+
+// LoadRun returns the last recorded run. Known is false when none was recorded.
+func (r *PGRepo) LoadRun(ctx context.Context) (RunState, error) {
+	const q = `SELECT enabled, ran_at FROM cost_collect_run WHERE id`
+
+	var run RunState
+	err := r.pool.QueryRow(ctx, q).Scan(&run.Enabled, &run.RanAt)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return RunState{}, nil
+	case err != nil:
+		return RunState{}, fmt.Errorf("LoadRun: %w", err)
+	}
+	run.Known = true
+	return run, nil
 }
 
 // ListRecent returns snapshots for a connector from the last N days, newest first.

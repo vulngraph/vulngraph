@@ -304,6 +304,20 @@ type ConnectorScopeRead struct {
 	ReadAt      time.Time
 }
 
+type CostCollectRun struct {
+	ID      bool
+	Enabled bool
+	RanAt   time.Time
+}
+
+type CostCollectStatus struct {
+	ConnectorID string
+	AccountID   string
+	Outcome     string
+	Fetched     int32
+	AttemptAt   pgtype.Timestamptz
+}
+
 type CostSnapshot struct {
 	ID          string
 	ConnectorID string

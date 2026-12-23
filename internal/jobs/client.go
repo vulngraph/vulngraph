@@ -367,8 +367,9 @@ type Deps struct {
 	// verify_ci_role job for each after every full sweep. Nil disables the
 	// enqueue (e.g. the CIAccess rule isn't registered in this deployment).
 	CIAccessPending PendingCIVerifier
-	// CostCollect pulls AWS Cost Explorer data per AWS connector. Nil means
-	// cost collection is switched off; the job stays scheduled and no-ops.
+	// CostCollect pulls AWS Cost Explorer data per AWS connector. Its Enabled
+	// flag carries COST_COLLECT_DISABLED / OFFLINE_MODE; nil (a pod that never
+	// wires it) leaves the job a no-op.
 	CostCollect *CostCollectDeps
 	// LiveAWS makes real-time AWS API calls (IAM GetRole, …) using a connector's
 	// stored credentials — shared with the MCP/chat live-read tools. Required for
@@ -493,7 +494,8 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		suppressions: expiringSuppressions(deps.Suppress), notify: noticeDeliverer(deps.Notify),
 	})
 	river.AddWorker(workers, &NotePurgeWorker{notes: deps.Notes})
-	// Always registered: the periodic is unconditional, and nil deps no-op.
+	// Always registered: the periodic is unconditional, and a switched-off
+	// collection only records that it is off.
 	river.AddWorker(workers, &CostCollectWorker{deps: deps.CostCollect, metrics: deps.Metrics})
 	var (
 		claimAssets   ClaimAssets   // a nil *asset.Service must not become a non-nil interface

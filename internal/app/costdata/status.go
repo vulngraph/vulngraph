@@ -24,7 +24,36 @@ const (
 	OutcomeCredentialError  = "credential_error"  // the connector's credentials could not be obtained or refreshed
 	OutcomeAPIError         = "api_error"         // Cost Explorer call failed for another reason
 	OutcomeStoreError       = "store_error"       // fetch worked, the write did not
+	OutcomeNotAttempted     = "not_attempted"     // the run's time budget ran out before this connector
 )
+
+// Billed reports whether an outcome means Cost Explorer answered, which AWS
+// bills ($0.01 per request) whatever the answer held. A billed attempt counts
+// toward the freshness skip, so a restart or a leader election does not pay
+// for the same pull again; a credential, config or permission failure never
+// reached a billed call and is retried on the next run.
+func Billed(outcome string) bool {
+	switch outcome {
+	case OutcomeOK, OutcomeEmpty, OutcomeAPIError, OutcomeStoreError:
+		return true
+	}
+	return false
+}
+
+// RunState is whether the worker's cost collection was switched on at its
+// last run. Known is false when no run has been recorded.
+type RunState struct {
+	Known   bool
+	Enabled bool
+	RanAt   time.Time
+}
+
+// StatusReport is what GET /api/cost/status reports: every enabled
+// connector's status and whether collection is switched on.
+type StatusReport struct {
+	Connectors []CollectStatus
+	Run        RunState
+}
 
 // CollectStatus is the outcome of the most recent collection attempt for one
 // connector, plus what is actually stored for it. Both halves matter: the
@@ -66,6 +95,8 @@ func OutcomeDetail(outcome string) string {
 		return "The Cost Explorer call failed; the worker log has the AWS error."
 	case OutcomeStoreError:
 		return "Cost data was fetched but could not be written to Postgres."
+	case OutcomeNotAttempted:
+		return "Not attempted in the last run: its time budget ran out first. It goes first in the next run."
 	}
 	return ""
 }
@@ -169,6 +200,20 @@ func IsPermissionDenied(err error) bool {
 // is empty. Exported so the API can tell an operator what to grant instead of
 // showing them an empty panel.
 const RequiredIAMPermission = "ce:GetCostAndUsage"
+
+// Report returns every enabled connector's status and whether collection is
+// switched on.
+func (s *Service) Report(ctx context.Context) (StatusReport, error) {
+	statuses, err := s.Statuses(ctx)
+	if err != nil {
+		return StatusReport{}, fmt.Errorf("Report: %w", err)
+	}
+	run, err := s.repo.LoadRun(ctx)
+	if err != nil {
+		return StatusReport{}, fmt.Errorf("Report: %w", err)
+	}
+	return StatusReport{Connectors: statuses, Run: run}, nil
+}
 
 // Statuses returns the per-connector collection status, newest attempt first,
 // merging the last stored attempt outcome with the stored snapshot counts. The

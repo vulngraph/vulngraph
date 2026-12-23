@@ -76,7 +76,7 @@ func TestPeriodicSingletonInsertOpts(t *testing.T) {
 		{DomainMonitorArgs{}, queueFeeds, 2},
 		{RefreshImageVulnArgs{}, queueContentScan, 2},
 		{SuppressionExpiryArgs{}, queueFeeds, 2},
-		{CostCollectArgs{}, queueFeeds, 2},
+		{CostCollectArgs{}, queueCost, 2},
 		{NotePurgeArgs{}, queueFeeds, 2},
 		{NoteClaimRecheckArgs{}, queueClaims, 2},
 		{CodeFixTrackArgs{}, queueClaims, 2},

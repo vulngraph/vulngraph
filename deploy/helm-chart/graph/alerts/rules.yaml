@@ -1630,7 +1630,7 @@ groups:
         annotations:
           summary: "graph: cost collection is attempting and never succeeding"
           description: >-
-            The job runs on worker startup and every 6h, so two intervals with zero ok
+            The job runs about 30 minutes after worker start and every 6h, so two intervals with zero ok
             outcomes means every AWS connector is failing. Read the outcome label to
             see which class (permission_denied, config_error, credential_error, api_error, store_error)
             and graph_cost_last_success_timestamp_seconds to see whether any connector

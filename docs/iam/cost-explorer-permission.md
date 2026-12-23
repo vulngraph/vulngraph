@@ -1,7 +1,8 @@
 # Granting Vulngraph AWS Cost Explorer read access (`ce:GetCostAndUsage`)
 
 Vulngraph's Cost surface collects daily per-service spend from **AWS Cost Explorer**
-(`internal/collect/aws/costexplorer.go`, called every 6h and on worker startup by
+(`internal/collect/aws/costexplorer.go`, called about 30 minutes after the worker
+starts and then every 6h by
 the `cost_collect` job in `internal/jobs/cost_collect.go`) and stores it in
 `cost_snapshots`. The job runs in the worker, as the same identity that assumes
 each connector's `role_arn` for the sync, so the role's trust policy needs no
@@ -61,7 +62,7 @@ Two account-level prerequisites beyond IAM, both one-time:
 The collect job never fails silently — every outcome is logged and counted:
 
 - Metric `graph_cost_collect_total{outcome="permission_denied"}` (also
-  `config_error`, `credential_error`, `api_error`, `empty`, `store_error`, `connector_list_error`,
+  `config_error`, `credential_error`, `api_error`, `empty`, `store_error`, `not_attempted`, `connector_list_error`,
   `no_aws_connectors`, `ok`), and `graph_cost_last_success_timestamp_seconds`
   per connector (`internal/obs/metrics.go`).
 - Log line `cost collect: AWS denied Cost Explorer; grant the permission to the
@@ -75,7 +76,8 @@ The collect job never fails silently — every outcome is logged and counted:
   in `cost_collect_status`), stored row count, and the required permission string. The Cost page renders this verbatim, so a denial
   reads as a denial instead of "no cost anomalies".
 
-After the grant lands, the next collect cycle (≤6h, or a worker restart) should show
+After the grant lands, the next run (within 6h, or about 30 minutes after a worker
+restart: a denied attempt is not billed, so it is not skipped as recent) should show
 `outcome="ok"` and a rising `graph_cost_snapshot_rows_written_total`.
 
 ## Why this matters beyond the panel

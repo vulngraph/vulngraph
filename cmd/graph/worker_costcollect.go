@@ -27,18 +27,17 @@ func costCollectEnabled(getenv func(string) string) (bool, error) {
 	return !off, nil
 }
 
-// costCollectDeps wires the worker's cost collection, or returns nil when it is
-// switched off. It runs in the worker because the worker task identity is the
-// one each connector's read-only role trusts.
+// costCollectDeps wires the worker's cost collection. Switched off, the job
+// still runs to record that collection is off, so serve can say so. It runs in
+// the worker because the worker task identity is the one each connector's
+// read-only role trusts.
 func costCollectDeps(getenv func(string) string, pool *pgxpool.Pool, connectors *connector.Service) (*jobs.CostCollectDeps, error) {
 	on, err := costCollectEnabled(getenv)
 	if err != nil {
 		return nil, fmt.Errorf("costCollectDeps: %w", err)
 	}
-	if !on {
-		return nil, nil
-	}
 	return &jobs.CostCollectDeps{
+		Enabled:    on,
 		Connectors: connectors,
 		Costs:      costdata.NewService(costdata.NewPGRepo(pool)),
 		AWSConfig:  awscollect.BaseConfig,

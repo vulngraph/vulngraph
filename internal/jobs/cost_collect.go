@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"fmt"
+	"sort"
 	"time"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
@@ -15,17 +16,31 @@ import (
 )
 
 // costCollectInterval is the cadence. costCollectFreshness is how recent a
-// stored collection must be for a run to skip that connector: the job runs on
-// every worker boot (RunOnStart), and every Cost Explorer request is billed by
-// AWS ($0.01 each), so a restart storm must not re-pull what was just pulled.
-// It is shorter than the interval so the previous scheduled run never
-// suppresses the next one.
+// connector's last billed attempt must be for a run to skip it: the job runs
+// after every worker boot and leader election (RunOnStart), and AWS bills every
+// Cost Explorer request ($0.01) whatever it answered, so a restart storm must
+// not pay for the same pull again. It is shorter than the interval so the
+// previous scheduled run never suppresses the next one.
 const (
 	costCollectInterval  = 6 * time.Hour
 	costCollectFreshness = 5 * time.Hour
-	// costCollectPerConnector bounds one connector's AssumeRole + Cost Explorer
-	// call, so one hanging account cannot hold the job past its timeout.
-	costCollectPerConnector = 2 * time.Minute
+	// costCollectPerConnector bounds one connector's AssumeRole and Cost
+	// Explorer pages. It is above the collector's 5-minute slow-read window
+	// (aws.slowReadTimeout), so a slow but healthy GetCostAndUsage completes.
+	costCollectPerConnector = 6 * time.Minute
+	// costCollectTimeout is one run's budget: eight connectors at the full
+	// per-connector budget, under River's 1-hour rescue age (capacityRescueAfter)
+	// so a long run is never rescued and run twice. Connectors the budget does
+	// not reach are recorded as not attempted and go first next run.
+	costCollectTimeout = 50 * time.Minute
+
+	// queueCost is cost collection's own lane: a run may take up to its
+	// 50-minute timeout, and on the feeds lane it would hold up KEV, EPSS and
+	// the suppression-expiry notice behind it.
+	queueCost = "cost"
+	// costWorkers: one collection run at a time, so AWS is never billed twice
+	// for the same pull.
+	costWorkers = 1
 )
 
 // CostCollectArgs pulls the last 30 days of AWS Cost Explorer data for every
@@ -39,11 +54,12 @@ type CostCollectArgs struct{}
 
 func (CostCollectArgs) Kind() string { return "cost_collect" }
 
-// InsertOpts: the feeds lane carries the other light periodic ticks; this is
-// one AssumeRole and one Cost Explorer call per AWS connector. MaxAttempts 2 —
-// the next tick is the real retry, and every attempt is billed.
+// InsertOpts: cost collection has its own lane, because one run can take most
+// of an hour and the feeds lane's single worker also carries KEV, EPSS and the
+// suppression-expiry notice. MaxAttempts 2: the next tick is the real retry,
+// and every attempt is billed.
 func (CostCollectArgs) InsertOpts() river.InsertOpts {
-	return periodicSingletonOpts(queueFeeds, 2)
+	return periodicSingletonOpts(queueCost, 2)
 }
 
 // CostConnectors lists the connectors to collect for and decrypts one's
@@ -59,12 +75,15 @@ type CostCollector interface {
 	Statuses(ctx context.Context) ([]costdata.CollectStatus, error)
 	Collect(ctx context.Context, connectorID, accountID string, awsCfg awssdk.Config) (costdata.CollectStatus, error)
 	RecordStatus(ctx context.Context, st costdata.CollectStatus) error
+	RecordNotAttempted(ctx context.Context, connectorIDs []string) error
+	RecordRun(ctx context.Context, enabled bool) error
 }
 
-// CostCollectDeps wires cost collection. A nil *CostCollectDeps in Deps means
-// collection is switched off (COST_COLLECT_DISABLED or OFFLINE_MODE): the job
-// stays scheduled and makes no AWS call.
+// CostCollectDeps wires cost collection. Enabled false (COST_COLLECT_DISABLED
+// or OFFLINE_MODE) keeps the job scheduled: it records that collection is off,
+// so serve can say so, and makes no AWS call.
 type CostCollectDeps struct {
+	Enabled    bool
 	Connectors CostConnectors
 	Costs      CostCollector
 	// AWSConfig builds a connector's AWS config from its decrypted config map
@@ -90,11 +109,18 @@ type CostCollectWorker struct {
 }
 
 func (w *CostCollectWorker) Timeout(_ *river.Job[CostCollectArgs]) time.Duration {
-	return 15 * time.Minute
+	return costCollectTimeout
 }
 
 func (w *CostCollectWorker) Work(ctx context.Context, _ *river.Job[CostCollectArgs]) error {
 	if w.deps == nil {
+		// Only a pod that never wired cost collection; the worker always does.
+		return nil
+	}
+	if err := w.deps.Costs.RecordRun(ctx, w.deps.Enabled); err != nil {
+		log.FromContext(ctx).Error().Err(err).Msg("cost collect: run state could not be recorded; the Cost page cannot say whether collection is on")
+	}
+	if !w.deps.Enabled {
 		log.FromContext(ctx).Warn().Msg("cost collect: disabled by COST_COLLECT_DISABLED or OFFLINE_MODE; no Cost Explorer calls will be made and cost panels stay empty")
 		return nil
 	}
@@ -104,33 +130,92 @@ func (w *CostCollectWorker) Work(ctx context.Context, _ *river.Job[CostCollectAr
 		log.FromContext(ctx).Error().Err(err).Msg("cost collect: connector list failed; no cost data will be collected this cycle")
 		return fmt.Errorf("cost_collect: %w", err)
 	}
-	fresh := w.recentlyCollected(ctx, time.Now())
-	attempted := 0
+	if !hasAWS(connectors) {
+		w.metrics.ObserveCostCollect("no_aws_connectors")
+		log.FromContext(ctx).Info().Msg("cost collect: no enabled AWS connectors; nothing to collect")
+		return nil
+	}
+	statuses := w.storedStatuses(ctx)
+	now := time.Now()
+	var due []string
 	for _, c := range connectors {
 		if c.Type != connector.TypeAWS {
 			continue
 		}
-		attempted++
-		if fresh[c.ID] {
+		if recentlyBilled(statuses[c.ID], now) {
 			w.metrics.ObserveCostCollect("recently_collected")
 			log.FromContext(ctx).Debug().Str("connector_id", c.ID).
-				Msg("cost collect: collected within the freshness window; skipped")
+				Msg("cost collect: billed within the freshness window; skipped")
 			continue
 		}
-		w.collectOne(ctx, c.ID)
+		due = append(due, c.ID)
 	}
-	if attempted == 0 {
-		w.metrics.ObserveCostCollect("no_aws_connectors")
-		log.FromContext(ctx).Info().Msg("cost collect: no enabled AWS connectors; nothing to collect")
+	leastRecentlyAttemptedFirst(due, statuses)
+
+	deadline, hasDeadline := ctx.Deadline()
+	for i, id := range due {
+		if hasDeadline && time.Until(deadline) < costCollectPerConnector {
+			w.notAttempted(ctx, due[i:])
+			return nil
+		}
+		w.collectOne(ctx, id)
 	}
 	return nil
+}
+
+func hasAWS(connectors []connector.Connector) bool {
+	for _, c := range connectors {
+		if c.Type == connector.TypeAWS {
+			return true
+		}
+	}
+	return false
+}
+
+// recentlyBilled reports whether a connector's last billed attempt, or its
+// newest stored snapshot, is inside the freshness window.
+func recentlyBilled(st costdata.CollectStatus, now time.Time) bool {
+	if costdata.Billed(st.Outcome) && !st.AttemptAt.IsZero() && now.Sub(st.AttemptAt) < costCollectFreshness {
+		return true
+	}
+	return !st.LastCollectedAt.IsZero() && now.Sub(st.LastCollectedAt) < costCollectFreshness
+}
+
+// leastRecentlyAttemptedFirst orders the run so a connector the budget did
+// not reach last time goes first: never attempted, then oldest attempt.
+// Without it the connector list's fixed order (type, name) makes the same
+// tail lose every run.
+func leastRecentlyAttemptedFirst(ids []string, statuses map[string]costdata.CollectStatus) {
+	sort.SliceStable(ids, func(i, j int) bool {
+		a, b := statuses[ids[i]].AttemptAt, statuses[ids[j]].AttemptAt
+		if !a.Equal(b) {
+			return a.Before(b)
+		}
+		return ids[i] < ids[j]
+	})
+}
+
+// notAttempted records the connectors the run's budget did not reach. They are
+// not a config error and not a failure: they keep their last attempt time and
+// go first next run.
+func (w *CostCollectWorker) notAttempted(ctx context.Context, ids []string) {
+	for range ids {
+		w.metrics.ObserveCostCollect(costdata.OutcomeNotAttempted)
+	}
+	logger := log.FromContext(ctx)
+	if err := w.deps.Costs.RecordNotAttempted(ctx, ids); err != nil {
+		logger.Error().Err(err).Int("connectors", len(ids)).
+			Msg("cost collect: not-attempted connectors could not be recorded")
+	}
+	logger.Warn().Int("connectors", len(ids)).
+		Msg("cost collect: the run's time budget ran out; the remaining connectors go first next run")
 }
 
 // collectOne collects one connector and reports its outcome. A failure here is
 // that connector's, so it is recorded rather than failing the job: a retry
 // would re-bill every other connector.
-func (w *CostCollectWorker) collectOne(ctx context.Context, connectorID string) {
-	ctx, cancel := context.WithTimeout(ctx, costCollectPerConnector)
+func (w *CostCollectWorker) collectOne(parent context.Context, connectorID string) {
+	ctx, cancel := context.WithTimeout(parent, costCollectPerConnector)
 	defer cancel()
 	logger := log.FromContext(ctx)
 
@@ -151,29 +236,35 @@ func (w *CostCollectWorker) collectOne(ctx context.Context, connectorID string) 
 	}
 	st, err := w.deps.Costs.Collect(ctx, connectorID, accountID, awsCfg)
 	w.metrics.ObserveCostCollect(st.Outcome)
-	switch {
-	case costdata.IsPermissionDenied(err):
+	switch st.Outcome {
+	case costdata.OutcomePermissionDenied:
 		logger.Error().Err(err).
 			Str("connector_id", connectorID).Str("account_id", accountID).
 			Str("required_permission", costdata.RequiredIAMPermission).
 			Msg("cost collect: AWS denied Cost Explorer; grant the permission to the connector role or cost panels stay empty")
-	case costdata.IsCredentialError(err):
+	case costdata.OutcomeCredentialError:
 		logger.Error().Err(err).
 			Str("connector_id", connectorID).Str("account_id", accountID).
 			Msg("cost collect: could not obtain AWS credentials for the connector; check the worker identity and the connector role's trust policy (Cost Explorer permissions were not evaluated)")
-	case err != nil:
-		logger.Error().Err(err).
-			Str("connector_id", connectorID).Str("outcome", st.Outcome).
-			Msg("cost collect failed")
-	case st.Outcome == costdata.OutcomeEmpty:
+	case costdata.OutcomeEmpty:
 		logger.Warn().
 			Str("connector_id", connectorID).Str("account_id", accountID).
 			Msg("cost collect: Cost Explorer returned zero cost entries; nothing stored")
-	default:
+	case costdata.OutcomeOK:
+		// The snapshots are stored even when the status write failed below, so
+		// the rows-written counter must still move.
 		w.metrics.ObserveCostCollectSuccess(connectorID, float64(time.Now().Unix()), st.Fetched)
 		logger.Info().
 			Str("connector_id", connectorID).Int("snapshots", st.Fetched).
 			Msg("cost collect ok")
+	default:
+		logger.Error().Err(err).
+			Str("connector_id", connectorID).Str("outcome", st.Outcome).
+			Msg("cost collect failed")
+	}
+	if err != nil && (st.Outcome == costdata.OutcomeOK || st.Outcome == costdata.OutcomeEmpty) {
+		logger.Error().Err(err).Str("connector_id", connectorID).
+			Msg("cost collect: the outcome could not be recorded; the Cost page will show the previous one")
 	}
 }
 
@@ -191,20 +282,17 @@ func (w *CostCollectWorker) configError(ctx context.Context, st costdata.Collect
 		Msg("cost collect: connector config unusable; skipped")
 }
 
-// recentlyCollected returns, per connector, whether cost data was stored within
-// costCollectFreshness of now. A status read failure returns nil: collecting
-// twice costs cents, skipping on a guess costs the data.
-func (w *CostCollectWorker) recentlyCollected(ctx context.Context, now time.Time) map[string]bool {
+// storedStatuses returns the stored status per connector. A read failure
+// returns nil: collecting twice costs cents, skipping on a guess costs the data.
+func (w *CostCollectWorker) storedStatuses(ctx context.Context) map[string]costdata.CollectStatus {
 	statuses, err := w.deps.Costs.Statuses(ctx)
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Msg("cost collect: stored collection times unreadable; collecting every connector this cycle")
 		return nil
 	}
-	fresh := map[string]bool{}
+	out := make(map[string]costdata.CollectStatus, len(statuses))
 	for _, st := range statuses {
-		if !st.LastCollectedAt.IsZero() && now.Sub(st.LastCollectedAt) < costCollectFreshness {
-			fresh[st.ConnectorID] = true
-		}
+		out[st.ConnectorID] = st
 	}
-	return fresh
+	return out
 }

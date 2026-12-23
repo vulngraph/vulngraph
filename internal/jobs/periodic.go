@@ -253,10 +253,10 @@ func buildPeriodicJobs(cfg PeriodicConfig) []*river.PeriodicJob {
 			&river.PeriodicJobOpts{RunOnStart: true},
 		),
 		// RunOnStart: true — a 6h interval on a worker that restarts more often
-		// never elapses. Each run skips connectors collected within
+		// never elapses. Each run skips connectors billed within
 		// costCollectFreshness, so a restart storm is not re-billed. Offset 30
-		// minutes, past the boot storm. Unconditional: with collection switched
-		// off the worker has no deps and the job makes no AWS call.
+		// minutes, past the boot storm. Unconditional: switched off, the job
+		// only records that collection is off and makes no AWS call.
 		river.NewPeriodicJob(
 			river.PeriodicInterval(costCollectInterval),
 			func() (river.JobArgs, *river.InsertOpts) {

@@ -2571,7 +2571,7 @@ export interface paths {
         };
         /**
          * Per-connector cost-collection outcome and the IAM permission it needs
-         * @description Explains why the cost panels are empty, distinguishing a permission denial, a connector-config skip and a genuine zero (which would otherwise all look like "no cost anomalies", since an empty snapshot batch is a valid save). `outcome` is the last recorded attempt, made by the worker (empty string = no attempt yet); `snapshots_stored` is the durable answer to "did it ever work".
+         * @description Explains why the cost panels are empty, distinguishing a permission denial, a connector-config skip and a genuine zero (which would otherwise all look like "no cost anomalies", since an empty snapshot batch is a valid save). `outcome` is the last recorded attempt, made by the worker (empty string = no attempt yet); `snapshots_stored` is the durable answer to "did it ever work". Only enabled connectors are listed. `collection_state` says whether the worker's collection is switched on at all.
          */
         get: operations["getCostCollectionStatus"];
         put?: never;
@@ -5863,7 +5863,7 @@ export interface components {
             account_id?: string;
             /** @description False when the connector names no AWS account (no account_id and no role ARN). */
             account_known: boolean;
-            /** @description ok | empty | permission_denied | config_error | credential_error | api_error | store_error. Empty string = no attempt recorded yet. */
+            /** @description ok | empty | permission_denied | config_error | credential_error | api_error | store_error | not_attempted (the last run's time budget ran out first). Empty string = no attempt recorded yet. */
             outcome: string;
             /** @description A fixed sentence for the outcome. Never the raw AWS error, which is in the worker log. */
             detail?: string;
@@ -5881,6 +5881,16 @@ export interface components {
             collected: boolean;
             /** @description The IAM action collection needs (ce:GetCostAndUsage). See docs/iam/cost-explorer-permission.md. */
             required_iam_permission: string;
+            /**
+             * @description The worker's switch at its last run: disabled means COST_COLLECT_DISABLED or OFFLINE_MODE is set; unknown means no run has been recorded yet.
+             * @enum {string}
+             */
+            collection_state: "enabled" | "disabled" | "unknown";
+            /**
+             * Format: date-time
+             * @description When the worker last ran collection (enabled or not).
+             */
+            last_run_at?: string;
         };
     };
     responses: {

@@ -39,8 +39,13 @@ type fakeCostCollector struct {
 	statuses    []costdata.CollectStatus
 	statusesErr error
 	results     map[string]error
-	collected   []collectCall
-	recorded    []costdata.CollectStatus
+	// outcomes overrides the classified outcome, for a Collect that returns an
+	// outcome together with a status-write error.
+	outcomes     map[string]string
+	collected    []collectCall
+	recorded     []costdata.CollectStatus
+	notAttempted []string
+	runs         []bool
 }
 
 func (f *fakeCostCollector) Statuses(context.Context) ([]costdata.CollectStatus, error) {
@@ -51,10 +56,23 @@ func (f *fakeCostCollector) Collect(_ context.Context, connectorID, accountID st
 	f.collected = append(f.collected, collectCall{connectorID, accountID})
 	err := f.results[connectorID]
 	st := costdata.CollectStatus{ConnectorID: connectorID, AccountID: accountID, Outcome: costdata.ClassifyCollectError(err)}
-	if err == nil {
+	if o, ok := f.outcomes[connectorID]; ok {
+		st.Outcome = o
+	}
+	if st.Outcome == costdata.OutcomeOK {
 		st.Fetched = 30
 	}
 	return st, err
+}
+
+func (f *fakeCostCollector) RecordNotAttempted(_ context.Context, ids []string) error {
+	f.notAttempted = append(f.notAttempted, ids...)
+	return nil
+}
+
+func (f *fakeCostCollector) RecordRun(_ context.Context, enabled bool) error {
+	f.runs = append(f.runs, enabled)
+	return nil
 }
 
 func (f *fakeCostCollector) RecordStatus(_ context.Context, st costdata.CollectStatus) error {
@@ -82,7 +100,7 @@ func newCostWorker(conns *fakeCostConnectors, costs *fakeCostCollector, m *fakeC
 	awsCfg func(context.Context, map[string]string) (awssdk.Config, error),
 ) *CostCollectWorker {
 	return &CostCollectWorker{
-		deps:    &CostCollectDeps{Connectors: conns, Costs: costs, AWSConfig: awsCfg},
+		deps:    &CostCollectDeps{Enabled: true, Connectors: conns, Costs: costs, AWSConfig: awsCfg},
 		metrics: m,
 	}
 }
@@ -190,11 +208,100 @@ func TestCostCollectWorker_NoAWSConnectorsIsCounted(t *testing.T) {
 	require.Equal(t, []string{"no_aws_connectors"}, m.outcomes)
 }
 
-// Switched off (nil deps): no connector is read and no AWS call is made.
-func TestCostCollectWorker_DisabledMakesNoCall(t *testing.T) {
+// Switched off, the run records that collection is off (so the Cost page can
+// say so), reads no connector and makes no AWS call.
+func TestCostCollectWorker_DisabledRecordsItAndMakesNoCall(t *testing.T) {
 	m := &fakeCostMetrics{}
-	require.NoError(t, (&CostCollectWorker{metrics: m}).Work(context.Background(), nil))
+	conns := &fakeCostConnectors{listErr: errors.New("must not be listed")}
+	costs := &fakeCostCollector{}
+	w := &CostCollectWorker{deps: &CostCollectDeps{Enabled: false, Connectors: conns, Costs: costs}, metrics: m}
+	require.NoError(t, w.Work(context.Background(), nil))
+	require.Equal(t, []bool{false}, costs.runs)
 	require.Empty(t, m.outcomes)
+	require.Empty(t, costs.collected)
+
+	require.NoError(t, newCostWorker(&fakeCostConnectors{}, costs, m, okAWSConfig).Work(context.Background(), nil))
+	require.Equal(t, []bool{false, true}, costs.runs)
+}
+
+// A billed attempt (any answered Cost Explorer call) counts toward the
+// freshness skip even when it stored nothing; an unbilled failure does not.
+func TestCostCollectWorker_SkipsRecentlyBilledAttempts(t *testing.T) {
+	now := time.Now()
+	conns := &fakeCostConnectors{list: []connector.Connector{
+		{ID: "empty", Type: connector.TypeAWS}, {ID: "api", Type: connector.TypeAWS},
+		{ID: "denied", Type: connector.TypeAWS}, {ID: "old-empty", Type: connector.TypeAWS},
+	}}
+	costs := &fakeCostCollector{statuses: []costdata.CollectStatus{
+		{ConnectorID: "empty", Outcome: costdata.OutcomeEmpty, AttemptAt: now.Add(-time.Hour)},
+		{ConnectorID: "api", Outcome: costdata.OutcomeAPIError, AttemptAt: now.Add(-time.Hour)},
+		{ConnectorID: "denied", Outcome: costdata.OutcomePermissionDenied, AttemptAt: now.Add(-time.Hour)},
+		{ConnectorID: "old-empty", Outcome: costdata.OutcomeEmpty, AttemptAt: now.Add(-costCollectFreshness - time.Minute)},
+	}}
+	require.NoError(t, newCostWorker(conns, costs, &fakeCostMetrics{}, okAWSConfig).Work(context.Background(), nil))
+	require.Equal(t, []collectCall{{"old-empty", ""}, {"denied", ""}}, costs.collected,
+		"unbilled and stale attempts are collected, oldest attempt first")
+}
+
+// The connector list is ordered by type and name, so without reordering the
+// same tail would lose every run whose budget ran out. Never-attempted
+// connectors go first, then the oldest attempt.
+func TestCostCollectWorker_LeastRecentlyAttemptedFirst(t *testing.T) {
+	now := time.Now()
+	conns := &fakeCostConnectors{list: []connector.Connector{
+		{ID: "a-recent", Type: connector.TypeAWS}, {ID: "b-never", Type: connector.TypeAWS}, {ID: "c-old", Type: connector.TypeAWS},
+	}}
+	costs := &fakeCostCollector{statuses: []costdata.CollectStatus{
+		{ConnectorID: "a-recent", Outcome: costdata.OutcomeCredentialError, AttemptAt: now.Add(-time.Minute)},
+		{ConnectorID: "c-old", Outcome: costdata.OutcomeNotAttempted, AttemptAt: now.Add(-48 * time.Hour)},
+	}}
+	require.NoError(t, newCostWorker(conns, costs, &fakeCostMetrics{}, okAWSConfig).Work(context.Background(), nil))
+	require.Equal(t, []collectCall{{"b-never", ""}, {"c-old", ""}, {"a-recent", ""}}, costs.collected)
+}
+
+// A run whose budget is spent stops before the next connector rather than
+// starting it on a dead context (which read as config_error): the rest are
+// recorded as not attempted, counted, and no AWS call is made for them.
+func TestCostCollectWorker_SpentBudgetRecordsTheRestAsNotAttempted(t *testing.T) {
+	conns := &fakeCostConnectors{list: []connector.Connector{
+		{ID: "c-1", Type: connector.TypeAWS}, {ID: "c-2", Type: connector.TypeAWS},
+	}}
+	costs := &fakeCostCollector{}
+	m := &fakeCostMetrics{}
+	ctx, cancel := context.WithTimeout(context.Background(), costCollectPerConnector-time.Second)
+	defer cancel()
+	require.NoError(t, newCostWorker(conns, costs, m, okAWSConfig).Work(ctx, nil))
+	require.Empty(t, conns.gets, "no connector was started")
+	require.Empty(t, costs.collected)
+	require.Empty(t, costs.recorded, "not a config error")
+	require.Equal(t, []string{"c-1", "c-2"}, costs.notAttempted)
+	require.Equal(t, []string{costdata.OutcomeNotAttempted, costdata.OutcomeNotAttempted}, m.outcomes)
+}
+
+// The job budget fits at least eight connectors at the full per-connector
+// budget, the per-connector budget covers one slow Cost Explorer read, and the
+// whole run stays under River's rescue age so it is never run twice at once.
+func TestCostCollectBudgets(t *testing.T) {
+	require.GreaterOrEqual(t, costCollectPerConnector, 5*time.Minute+time.Minute)
+	require.GreaterOrEqual(t, costCollectTimeout, 8*costCollectPerConnector)
+	require.Less(t, costCollectTimeout, capacityRescueAfter)
+	require.Equal(t, costCollectTimeout, (&CostCollectWorker{}).Timeout(nil))
+	require.Equal(t, costWorkers, queueWorkerCounts[queueCost])
+	require.NotEqual(t, queueFeeds, CostCollectArgs{}.InsertOpts().Queue, "a 50-minute run must not hold the feeds lane")
+}
+
+// Snapshots stored but the status write failed: the rows were written, so the
+// rows-written counter must move, or the stores-nothing alert fires falsely.
+func TestCostCollectWorker_OKWithUnrecordedStatusStillCountsRows(t *testing.T) {
+	conns := &fakeCostConnectors{list: []connector.Connector{{ID: "c-1", Type: connector.TypeAWS}}}
+	costs := &fakeCostCollector{
+		results:  map[string]error{"c-1": errors.New("Collect: save collection status: pg down")},
+		outcomes: map[string]string{"c-1": costdata.OutcomeOK},
+	}
+	m := &fakeCostMetrics{}
+	require.NoError(t, newCostWorker(conns, costs, m, okAWSConfig).Work(context.Background(), nil))
+	require.Equal(t, []string{costdata.OutcomeOK}, m.outcomes)
+	require.Equal(t, []string{"c-1"}, m.successes)
 }
 
 // A Cost Explorer denial is only actionable when the log names the permission

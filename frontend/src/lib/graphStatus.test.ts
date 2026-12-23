@@ -8,6 +8,7 @@ describe("graph status copy", () => {
     [{ ready: false, state: "not_ready", node_count: 0 }, true, "graph not ready"],
     [{ ready: false, state: "not_configured" }, true, "graph engine not configured"],
     [{ ready: false, state: "unknown" }, true, "graph status unknown"],
+    [{ ready: false, state: "waiting_for_migrations" }, true, "graph waiting for migrations"],
     [undefined, false, "graph status unknown"],
   ])("%o → banner %s, label %s", (status, banner, label) => {
     expect(graphNotReadyNotice(status) !== null).toBe(banner);
@@ -18,6 +19,7 @@ describe("graph status copy", () => {
     expect(graphNotReadyNotice({ ready: false, state: "not_ready" })).toMatch(/restores its saved snapshot/);
     expect(graphNotReadyNotice({ ready: false, state: "not_configured" })).toMatch(/No graph engine configured/);
     expect(graphNotReadyNotice({ ready: false, state: "unknown" })).toMatch(/state unknown/);
+    expect(graphNotReadyNotice({ ready: false, state: "waiting_for_migrations" })).toMatch(/waiting for database migrations/);
   });
 });
 

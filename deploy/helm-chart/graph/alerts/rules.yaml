@@ -70,6 +70,26 @@ groups:
             Resource-aware admission is waiting for a usable cgroup memory reading.
             Check the worker cgroup mount and capacity logs. Unknown usage is not
             spare capacity; do not treat an idle queue consumer as successful processing.
+      # The worker holds before building anything until every migration is
+      # applied, so a forgotten migrate job leaves it Running and healthy with
+      # no syncs, correlation or graph build, and serve answers "unknown". The
+      # gauge is 1 only while that hold lasts; a rollout where the migrate job
+      # runs first clears it within a minute, so 10m is a missed job, not churn.
+      - alert: GraphWorkerWaitingForMigrations
+        expr: max by (namespace) (graph_worker_waiting_for_migrations{namespace="__NAMESPACE__", component="worker"}) == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "graph: worker is waiting for database migrations"
+          description: >-
+            The worker has been held for at least 10 minutes because the database
+            schema is behind the binary, so it runs no syncs, correlation or graph
+            build. Run the migrate job (graph migrate) against the database this
+            release uses; the worker starts by itself once it completes. The worker
+            logs the pending migration sets, and GET /api/graph/status reports
+            state waiting_for_migrations with them.
+            GraphMigrationPending may fire for the same cause.
   - name: graph-availability
     rules:
       # Total-outage backstop. If graph-serve cannot become ready (an

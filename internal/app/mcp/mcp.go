@@ -532,8 +532,12 @@ func (h *Handler) call(ctx context.Context, params json.RawMessage) (any, *rpcEr
 		// a successful response with isError set, so the model can see it.
 		log.FromContext(ctx).Error().Err(err).Str("tool", p.Name).Msg("mcp tool failed")
 		text := "tool execution failed"
-		if errors.Is(err, errGraphQueryUnavailable) {
+		switch {
+		case errors.Is(err, errGraphQueryUnavailable):
 			text = errGraphQueryUnavailable.Error()
+		case errors.Is(err, explore.ErrWaitingForMigrations):
+			// Fixed text naming the operator action; the wrapped RPC error stays in the log.
+			text = explore.WaitingForMigrationsMessage
 		}
 		return map[string]any{
 			"isError": true,

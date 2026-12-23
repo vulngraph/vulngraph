@@ -1,6 +1,7 @@
 import type { GraphStatus } from "../lib/api";
 
 export function WorkerCapacityNotice({ status }: { status: GraphStatus | undefined }) {
+  if (status?.state === "waiting_for_migrations") return <MigrationWaitNotice pending={status.pending_migrations} />;
   const capacity = status?.worker_capacity;
   if (!capacity || capacity.state === "ready") return null;
   const heading = capacity.state === "capacity_blocked"
@@ -17,6 +18,21 @@ export function WorkerCapacityNotice({ status }: { status: GraphStatus | undefin
       <p className="mt-1 text-xs text-text-3">
         Queued work remains pending. A serving graph can lag the latest observations; check its last build time.
       </p>
+    </aside>
+  );
+}
+
+function MigrationWaitNotice({ pending }: { pending: string[] | undefined }) {
+  return (
+    <aside role="alert" className="my-3 rounded-lg border border-border-subtle bg-surface-2 p-3 text-sm text-text-2">
+      <p className="font-medium text-text">The worker is waiting for database migrations</p>
+      <p>
+        The database schema is behind this release, so the worker runs no syncs, correlation or graph build until the
+        migrations are applied. Run the migrate job; the worker starts by itself once it completes.
+      </p>
+      {pending && pending.length > 0 && (
+        <p className="mt-1 text-xs text-text-3">Pending: {pending.join(", ")}</p>
+      )}
     </aside>
   );
 }

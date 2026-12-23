@@ -114,7 +114,32 @@ func (r *EngineRPCRepo) Neighbors(ctx context.Context, ids, edgeTypes []string, 
 	return resp.Edges, resp.Nodes, resp.Truncated, nil
 }
 
+// post calls the worker's query service. On a Helm install that service lists
+// ready pods only, so a worker waiting for migrations is unreachable here and
+// only the status service sees it. When a call fails without a classified
+// answer, the worker's health says whether it is waiting, so the caller gets
+// that reason instead of a connection error.
 func (r *EngineRPCRepo) post(ctx context.Context, client *http.Client, path string, body []byte, out any) error {
+	err := r.doPost(ctx, client, path, body, out)
+	if err == nil || r.healthURL == "" || !unclassifiedRPCFailure(ctx, err) {
+		return err
+	}
+	if hl, herr := r.GraphHealth(ctx); herr == nil && hl.WaitingForMigrations != nil {
+		return fmt.Errorf("RPC %s: %w", path, ErrWaitingForMigrations)
+	}
+	return err
+}
+
+// unclassifiedRPCFailure is a failure that says nothing about the query: the
+// worker was unreachable or answered a bare 5xx, and the caller is still there.
+func unclassifiedRPCFailure(ctx context.Context, err error) bool {
+	var rej *QueryRejection
+	var lim *QueryResourceLimit
+	return ctx.Err() == nil && !errors.As(err, &rej) && !errors.As(err, &lim) &&
+		!errors.Is(err, ErrQueryTimeout) && !errors.Is(err, ErrWaitingForMigrations) && !errors.Is(err, ErrScopeNotApplied)
+}
+
+func (r *EngineRPCRepo) doPost(ctx context.Context, client *http.Client, path string, body []byte, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.baseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -159,6 +184,10 @@ func rpcError(path string, resp *http.Response) error {
 		return &QueryResourceLimit{Reason: p.Detail}
 	case errs.CodeTimeout.String():
 		return fmt.Errorf("RPC %s: %w", path, ErrQueryTimeout)
+	case errs.CodeUnavailable.String():
+		if p.Detail == WaitingForMigrationsMessage {
+			return fmt.Errorf("RPC %s: %w", path, ErrWaitingForMigrations)
+		}
 	}
 	return fmt.Errorf("RPC %s: HTTP %d", path, resp.StatusCode)
 }
@@ -193,10 +222,17 @@ type rpcStatsResp struct {
 // rpcHealthResp mirrors graphstore.internalHealthResponse. LastBuilt is absent
 // when the worker's graph was never built.
 type rpcHealthResp struct {
-	WorkerCapacity *worklimit.Status `json:"worker_capacity,omitempty"`
-	Ready          bool              `json:"ready"`
-	NodeCount      int64             `json:"node_count"`
-	LastBuilt      *time.Time        `json:"last_built"`
+	WorkerCapacity       *worklimit.Status `json:"worker_capacity,omitempty"`
+	WaitingForMigrations *rpcMigrationWait `json:"waiting_for_migrations,omitempty"`
+	Ready                bool              `json:"ready"`
+	NodeCount            int64             `json:"node_count"`
+	LastBuilt            *time.Time        `json:"last_built"`
+}
+
+// rpcMigrationWait mirrors graphstore.migrationWaitResponse.
+type rpcMigrationWait struct {
+	Pending []string  `json:"pending"`
+	Since   time.Time `json:"since"`
 }
 
 // NodeCounts implements explore.NodeStatsProvider via the worker's internal stats endpoint.
@@ -214,6 +250,11 @@ func (r *EngineRPCRepo) GraphHealth(ctx context.Context) (GraphHealth, error) {
 	var s rpcHealthResp
 	if err := r.get(ctx, "/internal/graph/health", &s); err != nil {
 		return GraphHealth{WorkerCapacity: unknownWorkerCapacity()}, fmt.Errorf("EngineRPCRepo.GraphHealth: %w", err)
+	}
+	if s.WaitingForMigrations != nil {
+		return GraphHealth{WaitingForMigrations: &MigrationWait{
+			Pending: s.WaitingForMigrations.Pending, Since: s.WaitingForMigrations.Since,
+		}}, nil
 	}
 	h := GraphHealth{
 		WorkerCapacity: s.WorkerCapacity,

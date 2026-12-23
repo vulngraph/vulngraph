@@ -129,10 +129,11 @@ func (h *Handler) Stats(w http.ResponseWriter, r *http.Request) {
 // when the graph was never built, so the serve pod cannot read a zero time as
 // a build.
 type internalHealthResponse struct {
-	WorkerCapacity *worklimit.Status `json:"worker_capacity,omitempty"`
-	Ready          bool              `json:"ready"`
-	NodeCount      int64             `json:"node_count"`
-	LastBuilt      *time.Time        `json:"last_built,omitempty"`
+	WorkerCapacity       *worklimit.Status      `json:"worker_capacity,omitempty"`
+	WaitingForMigrations *migrationWaitResponse `json:"waiting_for_migrations,omitempty"`
+	Ready                bool                   `json:"ready"`
+	NodeCount            int64                  `json:"node_count"`
+	LastBuilt            *time.Time             `json:"last_built,omitempty"`
 }
 
 // Health returns the worker graph's build state for the serve pod.
@@ -275,7 +276,7 @@ func (h *Handler) Neighbors(w http.ResponseWriter, r *http.Request) {
 // refuses to start unless GRAPH_RPC_INSECURE=true explicitly opts into an
 // unauthenticated RPC (dev/docker-compose) — mirroring the BYPASS_AUTH pattern.
 // An unauthenticated RPC lets any in-cluster pod query the graph.
-func StartInternalServer(ctx context.Context, h *Handler, addr, secret string) error {
+func StartInternalServer(ctx context.Context, h interface{ Register(*http.ServeMux) }, addr, secret string) error {
 	mux := http.NewServeMux()
 	h.Register(mux)
 	if secret == "" {

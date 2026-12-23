@@ -50,6 +50,7 @@ func emittableMetricNames(t *testing.T) map[string]bool {
 
 	m := New()
 	m.RegisterWorkerCapacity(func() worklimit.Status { return worklimit.Status{State: "ready"} })
+	m.RegisterMigrationWait(func() bool { return false })
 	m.RegisterSources(Sources{
 		QueueDepth: func(context.Context) []QueueStat { return []QueueStat{{Queue: "q", State: "available", N: 1}} },
 		Connectors: func(context.Context) []ConnectorStat { return []ConnectorStat{{Name: "c"}} },

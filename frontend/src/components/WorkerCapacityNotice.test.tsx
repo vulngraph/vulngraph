@@ -26,3 +26,9 @@ test("missing capacity is not presented as a capacity measurement", () => {
   const { container } = render(<WorkerCapacityNotice status={{ ready: true, state: "ready" }} />);
   expect(container).toBeEmptyDOMElement();
 });
+test("a worker waiting for migrations names the operator action, not an unknown state", () => {
+  render(<WorkerCapacityNotice status={{ ready: false, state: "waiting_for_migrations", pending_migrations: ["clickhouse 34<35"] }} />);
+  expect(screen.getByText("The worker is waiting for database migrations")).toBeInTheDocument();
+  expect(screen.getByText(/Run the migrate job/)).toBeInTheDocument();
+  expect(screen.getByText(/clickhouse 34<35/)).toBeInTheDocument();
+});

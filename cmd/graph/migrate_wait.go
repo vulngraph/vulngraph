@@ -3,19 +3,28 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/app/graphstore"
 	"github.com/vulngraph/vulngraph/internal/migrate"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// Backoff bounds for waitForMigrations: fast enough to start promptly once the
-// serve pod's migrate init container finishes, slow enough not to hammer a
-// database that is mid-migration.
-const (
-	migrationWaitMinBackoff = time.Second
-	migrationWaitMaxBackoff = 30 * time.Second
-)
+// Timing for waitForMigrations. The backoff is fast enough to start promptly
+// once the serve pod's migrate init container finishes, slow enough not to
+// hammer a database that is mid-migration. A wait longer than warnAfter is
+// not a rollout in progress: the operator most likely never ran the migrate
+// job, so it is logged at warn.
+type migrationWaitTiming struct {
+	minBackoff, maxBackoff, warnAfter time.Duration
+}
+
+var defaultMigrationWaitTiming = migrationWaitTiming{
+	minBackoff: time.Second,
+	maxBackoff: 30 * time.Second,
+	warnAfter:  5 * time.Minute,
+}
 
 type migrationStatusFunc func(ctx context.Context) ([]migrate.DBStatus, error)
 
@@ -32,22 +41,32 @@ type migrationStatusFunc func(ctx context.Context) ([]migrate.DBStatus, error)
 // rollout) is fine: migrations are additive.
 //
 // A Status error is retried, not fatal: the databases may still be starting.
-func waitForMigrations(ctx context.Context, status migrationStatusFunc, minBackoff, maxBackoff time.Duration) error {
+//
+// wait mirrors the loop for the worker's status endpoint and gauge: set while
+// migrations are pending, cleared when they are applied.
+func waitForMigrations(ctx context.Context, status migrationStatusFunc, timing migrationWaitTiming, wait *graphstore.MigrationWait) error {
 	logger := log.FromContext(ctx)
-	backoff := minBackoff
+	backoff := timing.minBackoff
 	waited := false
+	started := time.Now()
 	for {
 		statuses, err := status(ctx)
 		if err == nil {
 			pending := pendingMigrations(statuses)
 			if len(pending) == 0 {
+				wait.Clear()
 				if waited {
 					logger.Info().Msg("migrations applied — starting")
 				}
 				return nil
 			}
-			logger.Info().Strs("pending", pending).Dur("retry_in", backoff).
-				Msg("waiting for migrations (applied by the serve pod's migrate init container)")
+			wait.Set(pending)
+			event := logger.Info()
+			if time.Since(started) >= timing.warnAfter {
+				event = logger.Warn()
+			}
+			event.Strs("pending", pending).Dur("waited", time.Since(started).Round(time.Second)).Dur("retry_in", backoff).
+				Msg("waiting for migrations: run the migrate job (the serve pod's migrate init container applies them); no syncs, correlation or graph build run until then")
 		} else {
 			logger.Warn().Err(err).Dur("retry_in", backoff).Msg("migration status unavailable — retrying")
 		}
@@ -60,7 +79,7 @@ func waitForMigrations(ctx context.Context, status migrationStatusFunc, minBacko
 			return fmt.Errorf("waitForMigrations: %w", ctx.Err())
 		case <-timer.C:
 		}
-		backoff = min(backoff*2, maxBackoff)
+		backoff = min(backoff*2, timing.maxBackoff)
 	}
 }
 
@@ -73,6 +92,31 @@ func pendingMigrations(statuses []migrate.DBStatus) []string {
 		}
 	}
 	return out
+}
+
+// startMigrationWaitStatus serves the graph RPC's status routes while the
+// worker waits for migrations, so serve can say why the graph is missing. It
+// binds the port the real RPC server uses, so the returned stop must run
+// before that server starts; it blocks until the port is free. A worker with
+// no graph engine (GRAPH_RPC_PORT unset) has no RPC and starts nothing.
+func startMigrationWaitStatus(ctx context.Context, getenv func(string) string, wait *graphstore.MigrationWait) (stop func()) {
+	port := getenv("GRAPH_RPC_PORT")
+	if port == "" {
+		return func() {}
+	}
+	serveCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	safego(serveCtx, "migration-wait-status", func() {
+		defer close(done)
+		h := graphstore.NewMigrationWaitHandler(wait)
+		if err := graphstore.StartInternalServer(serveCtx, h, net.JoinHostPort("", port), getenv("GRAPH_RPC_SECRET")); err != nil {
+			log.FromContext(ctx).Error().Err(err).Msg("worker: migration wait status server exited")
+		}
+	})
+	return func() {
+		cancel()
+		<-done
+	}
 }
 
 // migrateStatus reads migration status for the databases getenv points at.

@@ -4962,13 +4962,13 @@ export interface components {
             /** @description A graph engine is configured AND reports a completed build that loaded at least one node. A configured engine alone is not ready. */
             ready: boolean;
             /**
-             * @description not_configured: no graph engine is wired (Cypher answers 503). unknown: the engine's build state could not be read (the worker is unreachable, or predates its /internal/graph/health route). Cypher may still answer. not_ready: the engine answered but has no non-empty build loaded (restoring, rebuilding, or the last build loaded no nodes). ready: a built graph is serving.
+             * @description not_configured: no graph engine is wired (Cypher answers 503). unknown: the engine's build state could not be read (the worker is unreachable, or predates its /internal/graph/health route). Cypher may still answer. not_ready: the engine answered but has no non-empty build loaded (restoring, rebuilding, or the last build loaded no nodes). waiting_for_migrations: the worker is up but holds before any sync, correlation or graph build because the database schema is behind the binary; run the migrate job. pending_migrations names the sets still behind. No graph has been built, so node_count and last_built_at are absent, and /api/graph/stats and the Cypher routes answer 503 with that reason (when the query and status services are separate, as in the Helm chart, a query that cannot reach the worker reads its status to say so). ready: a built graph is serving.
              * @enum {string}
              */
-            state: "not_configured" | "unknown" | "not_ready" | "ready";
+            state: "not_configured" | "unknown" | "not_ready" | "waiting_for_migrations" | "ready";
             /** @description Capacity of the graph-owning worker. Absent when the worker is unreachable or reports no capacity; absence is not evidence of spare capacity. */
             worker_capacity?: components["schemas"]["WorkerCapacity"];
-            /** @description Asset nodes in the loaded graph. Absent when the state is not_configured or unknown. */
+            /** @description Asset nodes in the loaded graph. Absent when the state is not_configured, unknown or waiting_for_migrations. */
             node_count?: number;
             /**
              * Format: date-time
@@ -4977,6 +4977,8 @@ export interface components {
             last_built_at?: string;
             /** @description Seconds since last_built_at; absent with it. */
             stale_seconds?: number;
+            /** @description Migration sets still behind the binary, as "<db> <applied><<target>" (for example "clickhouse 34<35"). Present only while the state is waiting_for_migrations. */
+            pending_migrations?: string[];
         };
         GraphStats: {
             nodes: {

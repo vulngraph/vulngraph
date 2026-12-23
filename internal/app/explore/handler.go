@@ -116,6 +116,9 @@ func (h *Handler) Query(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
 		return
 	}
+	if writeIfWaitingForMigrations(w, err) {
+		return
+	}
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Msg("graph query failed")
 		errs.WriteHTTPError(w, errs.Internal("graph query failed"))
@@ -191,6 +194,9 @@ func (h *Handler) NL(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, ErrTranslateUnavailable):
 		errs.WriteHTTPError(w, errs.InvalidInput("NL query translation is not configured (set an LLM provider: LLM_PROVIDER/LLM_API_KEY or ANTHROPIC_API_KEY)"))
 		return
+	case errors.Is(err, ErrWaitingForMigrations):
+		errs.WriteHTTPError(w, errs.Unavailable(WaitingForMigrationsMessage))
+		return
 	case err != nil:
 		log.FromContext(r.Context()).Error().Err(err).Str("question", req.Question).
 			Str("cypher", cypher).Msg("nl graph query failed")
@@ -208,6 +214,9 @@ func (h *Handler) Expand(w http.ResponseWriter, r *http.Request) {
 	res, err := h.svc.ExpandNode(r.Context(), id, r.URL.Query()["edge_type"], dir)
 	if errors.Is(err, ErrInvalidSpec) {
 		errs.WriteHTTPError(w, errs.InvalidInput("id is required"))
+		return
+	}
+	if writeIfWaitingForMigrations(w, err) {
 		return
 	}
 	if err != nil {
@@ -290,6 +299,9 @@ func (h *Handler) probeNamedQueries(ctx context.Context) []queryHealth {
 			if errors.Is(err, context.DeadlineExceeded) {
 				msg = "probe timed out"
 			}
+			if errors.Is(err, ErrWaitingForMigrations) {
+				msg = WaitingForMigrationsMessage
+			}
 			results = append(results, queryHealth{Name: q.Name, Healthy: false, Probed: true, Error: msg})
 			continue
 		}
@@ -307,18 +319,33 @@ const (
 	graphStateUnknown       = "unknown"        // the engine's build state could not be read; Cypher may still answer
 	graphStateNotReady      = "not_ready"      // engine reachable, no non-empty build loaded yet
 	graphStateReady         = "ready"          // a built, non-empty graph is serving
+
+	// graphStateWaitingForMigrations: the worker is up but holds before building
+	// anything because the database schema is behind the binary.
+	graphStateWaitingForMigrations = "waiting_for_migrations"
 )
+
+// writeIfWaitingForMigrations answers 503 with the fixed reason when err says
+// the worker is waiting for migrations, and reports whether it did.
+func writeIfWaitingForMigrations(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, ErrWaitingForMigrations) {
+		return false
+	}
+	errs.WriteHTTPError(w, errs.Unavailable(WaitingForMigrationsMessage))
+	return true
+}
 
 // GraphStatus is the JSON shape returned by Status and the MCP get_graph_stats tool. The build fields are
 // omitted when the build state is unknown, and the build time when the graph was
 // never built: an absent value is unknown, never a fresh build.
 type GraphStatus struct {
-	WorkerCapacity *worklimit.Status `json:"worker_capacity,omitempty"`
-	Ready          bool              `json:"ready"`
-	State          string            `json:"state"`
-	NodeCount      *int64            `json:"node_count,omitempty"`
-	LastBuiltAt    *time.Time        `json:"last_built_at,omitempty"`
-	StaleSeconds   *int              `json:"stale_seconds,omitempty"`
+	WorkerCapacity    *worklimit.Status `json:"worker_capacity,omitempty"`
+	Ready             bool              `json:"ready"`
+	State             string            `json:"state"`
+	NodeCount         *int64            `json:"node_count,omitempty"`
+	LastBuiltAt       *time.Time        `json:"last_built_at,omitempty"`
+	StaleSeconds      *int              `json:"stale_seconds,omitempty"`
+	PendingMigrations []string          `json:"pending_migrations,omitempty"`
 }
 
 // Status reports whether the graph engine has a built graph to serve.
@@ -348,6 +375,9 @@ func (h *Handler) Status(w http.ResponseWriter, r *http.Request) {
 
 // GraphStatusFromHealth reports a successfully read build state.
 func GraphStatusFromHealth(hl GraphHealth) GraphStatus {
+	if hl.WaitingForMigrations != nil {
+		return GraphStatus{State: graphStateWaitingForMigrations, PendingMigrations: hl.WaitingForMigrations.Pending}
+	}
 	resp := GraphStatus{WorkerCapacity: hl.WorkerCapacity, Ready: hl.Ready, State: graphStateNotReady, NodeCount: &hl.NodeCount}
 	if hl.Ready {
 		resp.State = graphStateReady
@@ -388,6 +418,10 @@ func (h *Handler) Stats(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.FromContext(r.Context()).Warn().Err(err).Msg("graph stats: graph health unavailable")
 		errs.WriteHTTPError(w, errs.Unavailable("graph build state unavailable"))
+		return
+	}
+	if hl.WaitingForMigrations != nil {
+		errs.WriteHTTPError(w, errs.Unavailable(WaitingForMigrationsMessage))
 		return
 	}
 	assets, roles, repos, err := h.nodeStats.NodeCounts(r.Context())
@@ -448,6 +482,9 @@ func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &lim):
 		log.FromContext(r.Context()).Warn().Err(err).Msg("graph cypher exceeded a resource limit")
 		errs.WriteHTTPError(w, errs.Unprocessable(cypherLimitMessage(lim.Reason)))
+		return
+	case errors.Is(err, ErrWaitingForMigrations):
+		errs.WriteHTTPError(w, errs.Unavailable(WaitingForMigrationsMessage))
 		return
 	case errors.Is(err, ErrQueryTimeout):
 		log.FromContext(r.Context()).Warn().Err(err).Msg("graph cypher timed out")

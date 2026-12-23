@@ -277,7 +277,9 @@ func (r *CHRepo) LoadViewForTypes(ctx context.Context, types []string) ([]asset.
 	if len(types) == 0 {
 		return nil, false, nil
 	}
-	qCtx, cancel := context.WithTimeout(ctx, loadViewTimeout)
+	// Consistent for the same reason as loadSeedPage: the partial view must
+	// include the assets whose ingest triggered it.
+	qCtx, cancel := context.WithTimeout(dbutil.ReadOwnWrites(ctx), loadViewTimeout)
 	defer cancel()
 
 	placeholders, typeArgs := dbutil.CHIn(types)
@@ -320,7 +322,9 @@ func (r *CHRepo) LoadByIDs(ctx context.Context, ids []string) ([]asset.Asset, er
 }
 
 func (r *CHRepo) loadSeedPage(ctx context.Context, ids []string) ([]asset.Asset, error) {
-	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	// The ids were just ingested: a replica that has not received them yet
+	// returns no rows and PartialCorrelate would report "nothing to do".
+	qCtx, cancel := context.WithTimeout(dbutil.ReadOwnWrites(ctx), 10*time.Second)
 	defer cancel()
 	placeholders, args := dbutil.CHIn(ids)
 

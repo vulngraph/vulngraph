@@ -146,7 +146,8 @@ func stagedIDBatch(ids []string) (int, error) {
 }
 
 func (r *CHRepo) stageSource(ctx context.Context, snapshot *stagedFile, query string, args []any, add func(io.Writer, asset.Asset) error) error {
-	qctx, cancel := context.WithTimeout(ctx, loadViewTimeout)
+	// Consistent: the staged view feeds PartialCorrelate right after an ingest.
+	qctx, cancel := context.WithTimeout(dbutil.ReadOwnWrites(ctx), loadViewTimeout)
 	defer cancel()
 	qctx = r.ch.WithQuerySettings(qctx, map[string]any{"max_bytes_before_external_group_by": snapshot.limits.AggregationSpillBytes, "max_block_size": 4096})
 	buffer := bufio.NewWriterSize(snapshot.input, 256<<10)

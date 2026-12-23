@@ -888,7 +888,13 @@ func (r *CHRepo) List(ctx context.Context, f Filter) ([]Asset, error) {
 // empties graph columns rather than failing, which is why the caller derives it from a
 // registry with a guard test (graphstore.SyncMetadataKeys) instead of hardcoding a list.
 // See asset.SyncProjection for the cost of each field.
+//
+// The read is consistent (dbutil.ReadOwnWrites): the graph worker compares a
+// digest of this set against the last load, so a replica that has not yet
+// received the sweep's inserts would read as "load set unchanged" and keep a
+// stale graph until the safety interval.
 func (r *CHRepo) ListAllForSync(ctx context.Context, proj SyncProjection) (AssetSyncResult, error) {
+	ctx = dbutil.ReadOwnWrites(ctx)
 	qCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	query, args := syncAssetQuery(proj)
@@ -1165,7 +1171,10 @@ func (r *CHRepo) ProviderHighWater(ctx context.Context, provider string) (time.T
 // Two-pass strategy — attack-path critical edges are loaded with NO limit so they
 // always appear in the graph regardless of how large connected_via_sg or depends_on
 // grow. Bulk context edges are loaded in a second pass capped at syncBulkEdgeLimit.
+//
+// Consistent read for the same reason as ListAllForSync.
 func (r *CHRepo) AllEdgesForSync(ctx context.Context, proj SyncProjection) (EdgeSyncResult, error) {
+	ctx = dbutil.ReadOwnWrites(ctx)
 	// Both passes append into ONE slice, and the bulk pass is read back as a view
 	// over its tail. Scanning into two slices and concatenating them at the end
 	// would build a third, full-size copy of the edge set while both halves are

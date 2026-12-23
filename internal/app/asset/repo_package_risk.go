@@ -7,6 +7,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
+	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
 const packageRiskByRunner = `SELECT e.src_id, max(p.score)
@@ -22,7 +23,11 @@ const packageRiskByRunner = `SELECT e.src_id, max(p.score)
 // PackageRiskByRunner reduces package memberships in ClickHouse. Only one
 // score per runtime/repository crosses into the worker, regardless of package
 // inventory size. Failure aborts the graph refresh rather than dropping risk.
+//
+// Consistent read (dbutil.ReadOwnWrites): it feeds the same load-set digest as
+// ListAllForSync.
 func (r *CHRepo) PackageRiskByRunner(ctx context.Context) (map[string]uint8, error) {
+	ctx = dbutil.ReadOwnWrites(ctx)
 	qctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	out := map[string]uint8{}

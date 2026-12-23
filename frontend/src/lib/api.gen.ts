@@ -4942,8 +4942,10 @@ export interface components {
         };
         ControlStatus: {
             control: components["schemas"]["Control"];
+            /** @description Providers whose evidence is stale (see ComplianceCloud.stale): their checks count as unevaluated, so a control whose only checks read a stale cloud is not_assessed, never passing. */
+            stale_clouds: string[];
             /**
-             * @description failing — a mapped check has an open finding. passing — no open finding, and every mapped check evaluated a live asset. partial — no open finding, but only some mapped checks could evaluate anything; the rest are not evidence of compliance. not_assessed — no open finding, and no mapped check could evaluate anything (no applicable assets, no connector, or the evidence the check reads was never collected); absence of findings is not evidence of compliance.
+             * @description failing — a mapped check has an open finding. passing — no open finding, and every mapped check evaluated a live asset. partial — no open finding, but only some mapped checks could evaluate anything; the rest are not evidence of compliance. not_assessed — no open finding, and no mapped check could evaluate anything (no applicable assets, no connector, the evidence the check reads was never collected, or the check's cloud evidence is stale); absence of findings is not evidence of compliance.
              * @enum {string}
              */
             state: "passing" | "failing" | "partial" | "not_assessed";
@@ -4958,6 +4960,18 @@ export interface components {
             partial: number;
             not_assessed: number;
         };
+        ComplianceCloud: {
+            provider: string;
+            /** @description Enabled collecting connectors. */
+            connectors: number;
+            has_inventory: boolean;
+            /**
+             * Format: date-time
+             * @description Oldest last successful sync across the provider's connectors; null when one never synced.
+             */
+            evidence_as_of: string | null;
+            stale: boolean;
+        };
         ComplianceCoverage: {
             total: number;
             passing: number;
@@ -4966,6 +4980,8 @@ export interface components {
             not_assessed: number;
             controls: components["schemas"]["ControlStatus"][];
             frameworks: components["schemas"]["FrameworkCoverage"][];
+            /** @description Evidence health of every in-scope cloud, in provider order. */
+            clouds: components["schemas"]["ComplianceCloud"][];
         };
         ComplianceFrameworkSummary: {
             /** @description e.g. nist-800-53-r5, or the id of a custom framework */
@@ -4982,18 +4998,6 @@ export interface components {
         };
         ComplianceFrameworkList: {
             frameworks: components["schemas"]["ComplianceFrameworkSummary"][];
-        };
-        ComplianceCloud: {
-            provider: string;
-            /** @description Enabled collecting connectors. */
-            connectors: number;
-            has_inventory: boolean;
-            /**
-             * Format: date-time
-             * @description Oldest last successful sync across the provider's connectors; null when one never synced.
-             */
-            evidence_as_of: string | null;
-            stale: boolean;
         };
         ComplianceRequirement: {
             id: string;

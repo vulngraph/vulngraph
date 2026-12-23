@@ -38,6 +38,7 @@ func TestCompute_ConfiguredCloudWithoutInventoryIsNotAssessed(t *testing.T) {
 	awsDNS := evaluableSample(t, "dns-cname-takeover-risk")
 	compute := func(conns *fakeConnectors, samples ...asset.Asset) Coverage {
 		t.Helper()
+		conns.conns = append(conns.conns, freshFor(samples).conns...)
 		cov, err := NewService(fakeFindings{}, &fakeInventory{samples: samples}, reg, conns).Compute(context.Background())
 		require.NoError(t, err)
 		return cov
@@ -249,7 +250,7 @@ func keySetSamples(assets []asset.Asset) []asset.Asset {
 
 func allStates(t *testing.T, inv *fakeInventory) map[string]string {
 	t.Helper()
-	cov, err := NewService(fakeFindings{}, inv, checks.Default(), &fakeConnectors{}).Compute(context.Background())
+	cov, err := NewService(fakeFindings{}, inv, checks.Default(), freshFor(inv.samples)).Compute(context.Background())
 	require.NoError(t, err)
 	out := map[string]string{}
 	for _, st := range cov.Controls {

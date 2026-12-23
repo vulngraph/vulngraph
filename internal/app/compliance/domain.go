@@ -225,6 +225,9 @@ type Status struct {
 	Control Control `json:"control"`
 	State   string  `json:"state"`
 	Passing bool    `json:"passing"`
+	// StaleClouds are the providers whose stale evidence (CloudEvidence.Stale)
+	// kept some of the control's checks from counting as evaluated.
+	StaleClouds []string `json:"stale_clouds"`
 }
 
 // FrameworkCoverage is the per-state rollup for one framework.
@@ -246,6 +249,8 @@ type Coverage struct {
 	NotAssessed int                 `json:"not_assessed"`
 	Controls    []Status            `json:"controls"`
 	Frameworks  []FrameworkCoverage `json:"frameworks"`
+	// Clouds is every in-scope cloud's evidence health, in provider order.
+	Clouds []CloudEvidence `json:"clouds"`
 }
 
 // ErrFrameworkNotFound: no requirement-level framework has that ID.

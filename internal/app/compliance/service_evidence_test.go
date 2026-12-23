@@ -37,6 +37,21 @@ func freshAWS() *fakeConnectors {
 	return &fakeConnectors{conns: []connector.Connector{conn(connector.TypeAWS, &syncedAt)}}
 }
 
+// freshFor is one recently synced connector per provider the samples hold
+// (each collecting connector type is named for its provider), so the evidence
+// is current and only the inventory decides what was assessed.
+func freshFor(samples []asset.Asset) *fakeConnectors {
+	seen := map[asset.Provider]bool{}
+	out := &fakeConnectors{}
+	for _, a := range samples {
+		if !seen[a.Provider] {
+			seen[a.Provider] = true
+			out.conns = append(out.conns, conn(connector.Type(a.Provider), &syncedAt))
+		}
+	}
+	return out
+}
+
 func TestCloudEvidence(t *testing.T) {
 	now := syncedAt.Add(time.Hour)
 	old := now.Add(-3 * connector.DefaultStaleAfter)
@@ -73,6 +88,15 @@ func TestCloudEvidence(t *testing.T) {
 	require.Equal(t, CloudEvidence{Provider: "oci", Connectors: 1, EvidenceAsOf: syncedAt, Stale: true},
 		cloudEvidence([]connector.Connector{conn(connector.TypeOCI, &syncedAt)}, nil, now)["oci"], "a configured Oracle Cloud connector with no inventory is in scope and stale")
 	require.True(t, never.EvidenceAsOf.IsZero(), "and its evidence age unknown, not the other account's date")
+
+	gh := cloudEvidence([]connector.Connector{conn(connector.TypeGitHub, &syncedAt), conn(connector.TypeCloudflare, &syncedAt)},
+		map[string]bool{"github": true, "cloudflare": true}, now)
+	require.False(t, gh["github"].Stale, "a synced GitHub connector vouches for its inventory")
+	require.False(t, gh["cloudflare"].Stale, "a synced Cloudflare connector vouches for its inventory")
+	demo := cloudEvidence([]connector.Connector{conn(connector.TypeDemo, &syncedAt)}, map[string]bool{"aws": true, "github": true}, now)
+	require.Equal(t, CloudEvidence{Provider: "aws", Connectors: 1, HasInventory: true, EvidenceAsOf: syncedAt}, demo["aws"])
+	require.Equal(t, CloudEvidence{Provider: "github", Connectors: 1, HasInventory: true, EvidenceAsOf: syncedAt}, demo["github"],
+		"the demo connector refreshes both clouds it collects")
 
 	empty := cloudEvidence([]connector.Connector{conn(connector.TypeAzure, &syncedAt)}, nil, now)["azure"]
 	require.Equal(t, CloudEvidence{Provider: "azure", Connectors: 1, EvidenceAsOf: syncedAt, Stale: true}, empty,

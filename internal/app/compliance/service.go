@@ -80,8 +80,10 @@ func NewService(findings CheckIDs, inventory Inventory, registry *checks.Registr
 
 // Compute reports control coverage. A control fails when any of its check_ids
 // has at least one open finding; otherwise it passes only if every one of its
-// in-scope checks evaluated every live asset it applies to, is partial when
-// only some did, and is not assessed when none did.
+// in-scope checks evaluated every live asset it applies to on a cloud whose
+// evidence is current, is partial when only some did, and is not assessed when
+// none did. A check on a stale cloud (cloudEvidence, the gate the requirement
+// rollup applies) evaluated nothing anyone can vouch for.
 // Uses a distinct-check_id query so accuracy is not bounded by the findings
 // page size.
 func (s *Service) Compute(ctx context.Context) (Coverage, error) {
@@ -100,7 +102,7 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 		failingChecks[id] = true
 	}
 
-	cov := Coverage{Total: len(controls), Controls: make([]Status, 0, len(controls))}
+	cov := Coverage{Total: len(controls), Controls: make([]Status, 0, len(controls)), Clouds: sortedClouds(ev.clouds)}
 	// Per-framework rollup: a control counts toward every framework it satisfies.
 	fwCov := map[string]*FrameworkCoverage{}
 	for _, c := range controls {
@@ -134,7 +136,7 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 				fc.NotAssessed++
 			}
 		}
-		cov.Controls = append(cov.Controls, Status{Control: c, State: state, Passing: state == StatePassing})
+		cov.Controls = append(cov.Controls, Status{Control: c, State: state, Passing: state == StatePassing, StaleClouds: staleClouds(c, ev)})
 	}
 	// Stable framework order for the UI.
 	for _, fw := range []string{FrameworkCIS, FrameworkSOC2, FrameworkPCIDSS, FrameworkHIPAA} {
@@ -147,7 +149,7 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 
 // controlState: an open finding is evidence of failure whatever the inventory
 // says; without one, the control passes only if every in-scope mapped check
-// was evaluated. A check that evaluated nothing is not evidence of compliance,
+// was evaluated on a cloud whose evidence is current. A check that evaluated nothing is not evidence of compliance,
 // so a control with some unevaluated checks is partial, never passing. A check
 // for a cloud with neither a configured connector nor inventory is out of
 // scope (a two-cloud control in a single-cloud estate), not a hole in the
@@ -163,7 +165,7 @@ func controlState(c Control, failing map[string]bool, ev assessment) string {
 			continue
 		}
 		inScope++
-		if ev.evaluated[id] {
+		if ev.evaluated[id] && !ev.stale[id] {
 			n++
 		}
 	}
@@ -177,11 +179,28 @@ func controlState(c Control, failing map[string]bool, ev assessment) string {
 	}
 }
 
-// assessment is, per mapped check, whether it evaluated the estate and whether
-// its cloud is out of scope (no configured connector and no inventory).
+// assessment is, per mapped check, whether it evaluated the estate, whether
+// its cloud is out of scope (no configured connector and no inventory), and
+// whether its cloud's evidence is stale. clouds is every in-scope cloud's
+// evidence health, keyed by provider.
 type assessment struct {
 	evaluated  map[string]bool
 	outOfScope map[string]bool
+	stale      map[string]bool
+	provider   map[string]string
+	clouds     map[string]CloudEvidence
+}
+
+// staleClouds is the sorted providers whose stale evidence holds back some of
+// the control's in-scope checks.
+func staleClouds(c Control, ev assessment) []string {
+	set := map[string]bool{}
+	for _, id := range c.CheckIDs {
+		if ev.stale[id] && !ev.outOfScope[id] {
+			set[ev.provider[id]] = true
+		}
+	}
+	return sortedKeys(set)
 }
 
 // assessedChecks classifies every check a control maps against one inventory
@@ -208,13 +227,16 @@ func (s *Service) assessedChecks(ctx context.Context) (assessment, error) {
 		return assessment{}, fmt.Errorf("assessedChecks: %w", err)
 	}
 
-	ev := assessment{evaluated: map[string]bool{}, outOfScope: map[string]bool{}}
+	ev := assessment{evaluated: map[string]bool{}, outOfScope: map[string]bool{}, stale: map[string]bool{},
+		provider: map[string]string{}, clouds: clouds}
 	for _, id := range ids {
 		if p, ok := s.checkProvider(id); ok {
-			if _, configured := clouds[string(p)]; !configured {
+			ce, configured := clouds[string(p)]
+			if !configured {
 				ev.outOfScope[id] = true
 				continue
 			}
+			ev.provider[id], ev.stale[id] = string(p), ce.Stale
 		}
 		ev.evaluated[id] = s.checkEvaluated(id, samples)
 	}

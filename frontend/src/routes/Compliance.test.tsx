@@ -14,26 +14,31 @@ const CONTROLS = [
     control: { id: "cis-1-1", title: "Root account has no access keys", check_ids: ["aws-privesc-1"], frameworks: ["CIS"] },
     state: "failing",
     passing: false,
+    stale_clouds: [] as string[],
   },
   {
     control: { id: "cis-1-2", title: "MFA enabled for root", check_ids: ["aws-privesc-2"], frameworks: ["CIS"] },
     state: "passing",
     passing: true,
+    stale_clouds: [] as string[],
   },
   {
     control: { id: "soc2-2-1", title: "Access logging enabled", check_ids: ["aws-privesc-3"], frameworks: ["SOC2"] },
     state: "passing",
     passing: true,
+    stale_clouds: [] as string[],
   },
   {
     control: { id: "soc2-3-1", title: "Audit trail retained", check_ids: ["aws-cloudtrail-1"], frameworks: ["HIPAA"] },
     state: "not_assessed",
     passing: false,
+    stale_clouds: [] as string[],
   },
   {
     control: { id: "soc2-4-1", title: "DNS records not dangling", check_ids: ["dns-a", "dns-b"], frameworks: ["HIPAA"] },
     state: "partial",
     passing: false,
+    stale_clouds: [] as string[],
   },
 ];
 
@@ -49,6 +54,7 @@ const COMPLIANCE = {
     { framework: "SOC2", total: 1, passing: 1, failing: 0, partial: 0, not_assessed: 0 },
     { framework: "HIPAA", total: 2, passing: 0, failing: 0, partial: 1, not_assessed: 1 },
   ],
+  clouds: [{ provider: "aws", connectors: 1, has_inventory: true, evidence_as_of: "2026-12-20T00:00:00Z", stale: false }],
 };
 
 const CLUSTERS = {
@@ -136,6 +142,31 @@ test("a never-assessed control reads 'not assessed', not passing or failing", as
   fireEvent.click(await screen.findByText("soc2-3", { selector: "span" }));
   expect(await screen.findByText("Audit trail retained")).toBeInTheDocument();
   expect(screen.getByText("not assessed")).toBeInTheDocument();
+});
+
+test("a control held back by stale cloud evidence says which cloud, and the banner names it", async () => {
+  const stale = {
+    ...COMPLIANCE,
+    controls: CONTROLS.map((c) => (c.control.id === "soc2-3-1" ? { ...c, stale_clouds: ["aws"] } : c)),
+    clouds: [{ provider: "aws", connectors: 1, has_inventory: true, evidence_as_of: null, stale: true }],
+  };
+  mockCompliance();
+  server.use(http.get("/api/compliance", () => HttpResponse.json(stale)));
+  renderApp("/compliance");
+
+  expect(await screen.findByTestId("stale-clouds")).toHaveTextContent("Evidence is stale for aws");
+  fireEvent.click(screen.getByRole("button", { name: "Failing only" }));
+  fireEvent.click(await screen.findByText("soc2-3", { selector: "span" }));
+  expect(await screen.findByText("stale evidence: aws")).toBeInTheDocument();
+  expect(screen.getByText("not assessed")).toBeInTheDocument();
+});
+
+test("fresh cloud evidence shows no stale notice", async () => {
+  mockCompliance();
+  renderApp("/compliance");
+
+  await screen.findByText(/fully covered/);
+  expect(screen.queryByTestId("stale-clouds")).not.toBeInTheDocument();
 });
 
 test("a control with some unevaluated checks reads 'partially assessed', never passing", async () => {

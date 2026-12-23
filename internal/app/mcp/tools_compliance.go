@@ -39,7 +39,8 @@ func optionalBool(args map[string]any, key string) (bool, error) {
 func (h *Handler) registerCompliance(comp ComplianceComputer) {
 	h.register(tool{
 		Name: "get_compliance",
-		Description: "Current CIS control coverage, with a per-framework passing/total rollup. " +
+		Description: "Current CIS control coverage, with a per-framework passing/total rollup and each cloud's evidence health (clouds); " +
+			"a control whose cloud evidence is stale reads not_assessed, never passing, and names the cloud in stale_clouds. " +
 			"framework=<id> returns that framework's requirement-level status (each requirement's state, failing and " +
 			"unevaluated checks, gaps, and the evidence age per cloud); list_frameworks=true lists every framework with " +
 			"its requirement counts (total, passing, failing, unknown, manual). unknown means the evidence is incomplete, never passing. " +

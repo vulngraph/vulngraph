@@ -1087,6 +1087,27 @@ var mutations = []Mutation{
 		Why:  "a requirement with nothing evaluated (no inventory) reading as passing — absence of findings over nothing looked at counted as compliance",
 	},
 	{
+		Guard: "TestControlState", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service.go",
+		Old:  "if ev.evaluated[id] && !ev.stale[id] {",
+		New:  "if ev.evaluated[id] {",
+		Why:  "a control passing on inventory its cloud's stale or partially failing connector can no longer vouch for",
+	},
+	{
+		Guard: "TestCompute_StaleCloudEvidenceIsNotPassing", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service.go",
+		Old:  "ev.provider[id], ev.stale[id] = string(p), ce.Stale",
+		New:  "ev.provider[id], ev.stale[id] = string(p), ce.Stale && false",
+		Why:  "the default get_compliance ignoring cloud evidence health, so a stale AWS estate reads CIS-AWS-2.1 as passing while the framework view reports aws stale",
+	},
+	{
+		Guard: "TestCloudEvidence", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service_evidence.go",
+		Old:  "\tconnector.TypeDemo: {\"aws\", \"github\"},\n",
+		New:  "\tconnector.TypeDemo: {\"aws\"},\n",
+		Why:  "inventory a configured connector refreshes reading as unrefreshed, so its controls can never be assessed",
+	},
+	{
 		Guard: "TestCSVSafe", Pkg: "./internal/app/compliance",
 		File: "internal/app/compliance/handler.go",
 		Old:  "strings.ContainsRune(\"=+-@\\t\\r\", rune(s[0]))",

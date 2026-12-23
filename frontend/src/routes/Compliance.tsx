@@ -214,6 +214,7 @@ export function Compliance() {
   const fullyCoveredFrameworks = (data?.frameworks ?? []).filter(
     (fw) => fw.total > 0 && fw.passing === fw.total
   ).length;
+  const staleClouds = (data?.clouds ?? []).filter((c) => c.stale).map((c) => c.provider);
 
   // Worst failing cluster across all controls for the summary callout
   const allFailingClusters: FindingCluster[] = [];
@@ -323,6 +324,16 @@ export function Compliance() {
                   style={{ width: `${overallPct}%` }}
                 />
               </div>
+            )}
+            {/* A cloud whose connector is stale, partially failing or never
+                synced cannot vouch for its inventory: its controls read not
+                assessed, never passing. Say which clouds, so the count above
+                is not mistaken for missing checks. */}
+            {staleClouds.length > 0 && (
+              <p className="mt-3 text-[11px] text-amber" data-testid="stale-clouds">
+                Evidence is stale for {staleClouds.join(", ")}: controls that read{" "}
+                {staleClouds.length === 1 ? "it" : "them"} are not assessed until a connector syncs successfully.
+              </p>
             )}
             {/* Per-framework coverage — the same checks rolled up under each
                 real framework (CIS / SOC2 / PCI-DSS / HIPAA). Clickable: sets
@@ -564,6 +575,11 @@ function ControlRow({
             {provider && (
               <span className="rounded border border-border-subtle bg-surface-2 px-1 py-px font-sans text-[10px] text-text-3">
                 {provider}
+              </span>
+            )}
+            {(c.stale_clouds ?? []).length > 0 && (
+              <span className="font-sans text-[10px] text-amber">
+                stale evidence: {c.stale_clouds.join(", ")}
               </span>
             )}
           </div>

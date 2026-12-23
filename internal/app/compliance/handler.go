@@ -44,6 +44,9 @@ type ControlStatusResponse struct {
 	Control ControlResponse `json:"control"`
 	State   string          `json:"state"`
 	Passing bool            `json:"passing"`
+	// StaleClouds: providers whose stale evidence kept some of the control's
+	// checks from counting as evaluated.
+	StaleClouds []string `json:"stale_clouds"`
 }
 
 // FrameworkCoverageResponse is the per-state rollup for one framework.
@@ -65,6 +68,7 @@ type CoverageResponse struct {
 	NotAssessed int                         `json:"not_assessed"`
 	Controls    []ControlStatusResponse     `json:"controls"`
 	Frameworks  []FrameworkCoverageResponse `json:"frameworks"`
+	Clouds      []CloudResponse             `json:"clouds"`
 }
 
 // NewCoverageResponse shapes coverage as GET /api/compliance returns it.
@@ -73,18 +77,28 @@ func NewCoverageResponse(c Coverage) CoverageResponse {
 		Total: c.Total, Passing: c.Passing, Failing: c.Failing, Partial: c.Partial, NotAssessed: c.NotAssessed,
 		Controls:   make([]ControlStatusResponse, 0, len(c.Controls)),
 		Frameworks: make([]FrameworkCoverageResponse, 0, len(c.Frameworks)),
+		Clouds:     cloudResponses(c.Clouds),
 	}
 	for _, st := range c.Controls {
 		resp.Controls = append(resp.Controls, ControlStatusResponse{
 			Control: ControlResponse{ID: st.Control.ID, Title: st.Control.Title,
 				CheckIDs: orEmpty(st.Control.CheckIDs), Frameworks: orEmpty(st.Control.Frameworks)},
-			State: st.State, Passing: st.Passing,
+			State: st.State, Passing: st.Passing, StaleClouds: orEmpty(st.StaleClouds),
 		})
 	}
 	for _, f := range c.Frameworks {
 		resp.Frameworks = append(resp.Frameworks, FrameworkCoverageResponse(f))
 	}
 	return resp
+}
+
+func cloudResponses(clouds []CloudEvidence) []CloudResponse {
+	out := make([]CloudResponse, 0, len(clouds))
+	for _, c := range clouds {
+		out = append(out, CloudResponse{Provider: c.Provider, Connectors: c.Connectors,
+			HasInventory: c.HasInventory, EvidenceAsOf: timeOrNil(c.EvidenceAsOf), Stale: c.Stale})
+	}
+	return out
 }
 
 // FrameworkSummaryResponse is one framework's requirement counts.
@@ -200,12 +214,8 @@ func (h *Handler) GetFramework(w http.ResponseWriter, r *http.Request) {
 // returns it.
 func NewFrameworkResponse(fs FrameworkStatus) FrameworkResponse {
 	resp := FrameworkResponse{FrameworkSummaryResponse: summaryResponse(fs.FrameworkSummary),
-		Clouds:       make([]CloudResponse, 0, len(fs.Clouds)),
+		Clouds:       cloudResponses(fs.Clouds),
 		Requirements: make([]RequirementResponse, 0, len(fs.Requirements))}
-	for _, c := range fs.Clouds {
-		resp.Clouds = append(resp.Clouds, CloudResponse{Provider: c.Provider, Connectors: c.Connectors,
-			HasInventory: c.HasInventory, EvidenceAsOf: timeOrNil(c.EvidenceAsOf), Stale: c.Stale})
-	}
 	for _, q := range fs.Requirements {
 		resp.Requirements = append(resp.Requirements, RequirementResponse{
 			ID: q.ID, Title: q.Title, State: q.State, Controls: orEmpty(q.Controls), CheckIDs: orEmpty(q.CheckIDs),

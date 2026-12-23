@@ -669,8 +669,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestWriteStampIsTakenInsideTheBatchCallback", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/repo.go",
-		Old:  "\t\t\tnow := r.writeStamp()\n\t\t\tfor _, e := range chunk {",
-		New:  "\t\t\tfor _, e := range chunk {",
+		Old:  "\t\terr := r.ch.Batch(ctx, insertEdges, func(b driver.Batch) error {\n\t\t\tnow := r.writeStamp()\n",
+		New:  "\t\tnow := r.writeStamp()\n\t\terr := r.ch.Batch(ctx, insertEdges, func(b driver.Batch) error {\n",
 		Why: "an edge chunk stamped before it waits for the ClickHouse semaphore can be minutes older than its insert, " +
 			"and the exposure none answer reads that stamp as written before the sweep's view",
 	},
@@ -3007,16 +3007,10 @@ var mutations = []Mutation{
 		// guard for the wrong reason. Updated when BlastRadius was
 		// retargeted off the graph engine onto the retained Go adjacency (BlastSeed replaces
 		// MatchSeed) — same bug shape, same fix, new call.
-		Old: "\tseed, ok := k.graph.BlastSeed(seedID)\n" +
-			"\tif !ok {\n" +
-			"\t\tlog.FromContext(ctx).Debug().Str(\"seed_id\", seedID).\n" +
-			"\t\t\tMsg(\"engine_blast: seed not in the retained adjacency (pruned, unknown, or not yet built), falling back to CH BFS\")\n" +
-			"\t\treturn k.assets.BlastRadius(ctx, seedID, maxDepth)\n" +
-			"\t}\n",
-		New: "\tseed := asset.Asset{ID: seedID}\n" +
-			"\tif s, ok := k.graph.BlastSeed(seedID); ok {\n" +
-			"\t\tseed = s\n" +
-			"\t}\n",
+		Old: "\t\t\tMsg(\"engine_blast: seed not in the retained adjacency (pruned, unknown, or not yet built), falling back to CH BFS\")\n" +
+			"\t\treturn k.assets.BlastRadius(ctx, seedID, maxDepth)\n",
+		New: "\t\t\tMsg(\"engine_blast: seed not in the retained adjacency (pruned, unknown, or not yet built), falling back to CH BFS\")\n" +
+			"\t\treturn asset.BlastRadius{SeedID: seedID, Assets: []asset.Asset{{ID: seedID}}, MaxDepth: maxDepth}, nil\n",
 		Why: "a BlastSeed miss on a pruned asset is not \"no blast radius\": the walk returns a typeless " +
 			"one-asset BlastRadius with a NIL error, and respond.blastRadiusFor only retries via ResolveID on " +
 			"err != nil, so its recovery path never runs and Decide sizes a confirmed subdomain takeover " +

@@ -555,6 +555,9 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithRepeatHotspots(repeatHotspotsAdapter(reasonCacheSvc)).
 		WithRemediationGuide(respond.RemediationGuideFunc(remediationGuide))
 	identitySvc := identity.NewService(identity.NewCHRepo(ch))
+	intelSvc := intel.NewService(intel.NewPGRepo(pool), intel.NewCHRepo(ch), llmUsage.Client(llmClient, llmusage.PurposeCTTriage)).
+		WithNotifier(notifySvc)
+	beliefSvc := belief.NewService(belief.NewCHRepo(ch))
 	mcpHandler := mcp.NewHandler(assetSvc, findingSvc, findingCtxSvc, complianceSvc, exploreSvc, cypherRunner, graphStats, suppressSvc, liveAWS, connectorSvc, executorSvc).
 		WithOwnerTagKeys(ownerTagKeys(getenv)).WithLiveRole(liveRole).WithAudit(liveAudit).WithAlertContext(alertCtxSvc).
 		WithResourceResolver(alertCtxSvc, assetCtxSvc).WithFindingAnnotator(assetCtxSvc).WithNotes(noteSvc).WithKnowledge(noteSvc).WithProposals(noteSvc).WithGaps(knowledgeGaps).WithRuntimeExpected(runtimeExpectSvc).
@@ -563,7 +566,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}).WithGraphExamples(graphstore.AgentExamples()).
 		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithPrecedents(codeFixSvc).WithSkills(skillSvc).
 		WithIdentitySummary(identitySvc).WithDSPMSummary(cypherRunner).WithCostSummary(costdataSvc, findingSvc).WithLLMUsage(llmUsage).
-		WithDecisions(respondHandler, governSvc).WithDriftEvents(asset.NewDriftSource(assetCHRepo, pool)).WithSuppressionList(suppressSvc)
+		WithDecisions(respondHandler, governSvc).WithDriftEvents(asset.NewDriftSource(assetCHRepo, pool)).WithSuppressionList(suppressSvc).
+		WithFindingClusters(findingSvc).WithBeliefs(beliefSvc).WithSavedQueries(savedQuerySvc).WithPolicy(policySvc).WithIntel(intelSvc).WithNoteReads(noteSvc)
 	// A credential's tool limit may name only the tools MCP serves, and a skill may need only those.
 	skillSvc.WithKnownTools(mcpHandler.IsTool)
 	apiKeySvc.WithKnownTools(mcpHandler.IsTool)
@@ -579,7 +583,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		Connector:     connector.NewHandler(connectorSvc, enqueuer),
 		Finding:       finding.NewHandler(findingSvc, suppressSvc),
 		FindingCtx:    findingctx.NewHandler(findingCtxSvc),
-		Belief:        belief.NewHandler(belief.NewService(belief.NewCHRepo(ch))),
+		Belief:        belief.NewHandler(beliefSvc),
 		Suppress:      suppress.NewHandler(suppressSvc),
 		Note:          note.NewHandler(noteSvc),
 		Skill:         skill.NewHandler(skillSvc),
@@ -615,15 +619,12 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		Chat:          chatHandler,
 		CostData:      costdata.NewHandler(costdataSvc),
 		DriftData:     asset.NewDriftHandlerWithPool(assetCHRepo, pool),
-		Intel: intel.NewHandler(
-			intel.NewService(intel.NewPGRepo(pool), intel.NewCHRepo(ch), llmUsage.Client(llmClient, llmusage.PurposeCTTriage)).
-				WithNotifier(notifySvc),
-		),
-		Alert:      notify.NewHandler(notifySvc),
-		Identity:   identity.NewHandler(identitySvc),
-		SavedQuery: savedquery.NewHandler(savedQuerySvc),
-		LLMUsage:   llmusage.NewHandler(llmUsage),
-		KEV:        kevwatch.NewHandler(kevwatch.NewService(kevwatch.NewPGRepo(pool))),
+		Intel:         intel.NewHandler(intelSvc),
+		Alert:         notify.NewHandler(notifySvc),
+		Identity:      identity.NewHandler(identitySvc),
+		SavedQuery:    savedquery.NewHandler(savedQuerySvc),
+		LLMUsage:      llmusage.NewHandler(llmUsage),
+		KEV:           kevwatch.NewHandler(kevwatch.NewService(kevwatch.NewPGRepo(pool))),
 		// Readiness: DB reachable. (Graph readiness is deliberately excluded — the
 		// serve pod stays ready and falls back to ClickHouse BFS when the graph engine is down.)
 		Ready: ready.Check,

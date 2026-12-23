@@ -1,0 +1,136 @@
+package mcp
+
+// Read-only views the UI shows and MCP could not see: the grouped Findings
+// view, the adjudicator's belief on a finding, the saved Cypher queries and
+// the autonomy policy. Each tool calls the service behind the matching REST
+// endpoint and returns the REST shape. None is in accountScopedTools: the
+// clusters, the saved queries and the policy span the whole estate, and a
+// belief is not filtered by account, so a credential limited to some accounts
+// is refused.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/vulngraph/vulngraph/internal/app/belief"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/policy"
+	"github.com/vulngraph/vulngraph/internal/app/savedquery"
+)
+
+// FindingClusterReader groups findings by check. *finding.Service implements it.
+type FindingClusterReader interface {
+	Clusters(ctx context.Context, f finding.Filter) ([]finding.Cluster, int, error)
+}
+
+// WithFindingClusters registers the read-only list_finding_clusters tool.
+func (h *Handler) WithFindingClusters(r FindingClusterReader) *Handler {
+	h.register(tool{
+		Name: "list_finding_clusters",
+		Description: "Findings grouped by check, worst score first, as GET /api/findings/clusters (the grouped Findings view): " +
+			"per check its title, severity, source, remediation, worst score and band, how many findings (instances) on how many resources, " +
+			"whether it is known exploited, and when it was last detected. total_checks is the true number of checks; " +
+			"truncated true means the list was cut at the server's limit, so more checks exist than items. " +
+			"Optional source narrows it. Not available to a credential limited to some accounts: the groups cover the whole estate.",
+		InputSchema: objSchema(map[string]any{"source": strProp("only checks of this source (cspm, supply_chain; nuclei is historical)")}),
+		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			source, err := optionalString(args, "source")
+			if err != nil {
+				return nil, fmt.Errorf("list_finding_clusters: %w", err)
+			}
+			clusters, total, err := r.Clusters(ctx, finding.Filter{Source: source})
+			if err != nil {
+				return nil, fmt.Errorf("list_finding_clusters: %w", err)
+			}
+			return finding.NewClustersResponse(clusters, total), nil
+		},
+	})
+	return h
+}
+
+// BeliefReader reads the current belief on a finding. *belief.Service implements it.
+type BeliefReader interface {
+	Get(ctx context.Context, findingID string) (belief.Belief, error)
+}
+
+// WithBeliefs registers the read-only get_finding_belief tool. It is a tool of
+// its own rather than a field of get_finding_context, so that tool keeps the
+// shape of GET /api/findings/{id}/context.
+func (h *Handler) WithBeliefs(r BeliefReader) *Handler {
+	h.register(tool{
+		Name: "get_finding_belief",
+		Description: "The adjudicator's current belief on one finding, as GET /api/beliefs/{finding_id}: its claim, the severity and confidence it reached, " +
+			"its status and provenance, and the evidence it cites. A belief is a judgement with its grounds, not a fact: weigh the evidence. " +
+			"A finding with no belief yet is an error (not adjudicated), never a clean verdict.",
+		InputSchema: objSchema(map[string]any{"finding_id": strProp("the finding id")}, "finding_id"),
+		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			id, err := optionalString(args, "finding_id")
+			if err != nil {
+				return nil, fmt.Errorf("get_finding_belief: %w", err)
+			}
+			if id == "" {
+				return nil, fmt.Errorf("get_finding_belief: %w: finding_id is required", errInvalidParams)
+			}
+			b, err := r.Get(ctx, id)
+			if errors.Is(err, belief.ErrNotFound) {
+				return nil, errNotFound("belief for finding", id)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("get_finding_belief: %w", err)
+			}
+			return belief.NewResponse(b), nil
+		},
+	})
+	return h
+}
+
+// SavedQueryReader lists the saved Cypher queries. *savedquery.Service implements it.
+type SavedQueryReader interface {
+	List(ctx context.Context) ([]savedquery.SavedQuery, error)
+}
+
+// WithSavedQueries registers the read-only list_saved_queries tool. It lists;
+// running one is run_cypher with its text, under that tool's own guard.
+func (h *Handler) WithSavedQueries(r SavedQueryReader) *Handler {
+	h.register(tool{
+		Name: "list_saved_queries",
+		Description: "The saved Cypher queries, as GET /api/saved-queries: name, description, the Cypher text, its schedule and alerting, and the outcome of its newest run " +
+			"(schedule_error set means the stored schedule can never fire, so the detection is not running). " +
+			"This only lists them: to run one, pass its cypher to run_cypher.",
+		InputSchema: objSchema(nil),
+		handler: func(ctx context.Context, _ map[string]any) (any, error) {
+			qs, err := r.List(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("list_saved_queries: %w", err)
+			}
+			return savedquery.NewListResponse(qs), nil
+		},
+	})
+	return h
+}
+
+// PolicyReader reads the autonomy policy. *policy.Service implements it.
+type PolicyReader interface {
+	Get(ctx context.Context) (policy.Policy, error)
+}
+
+// WithPolicy registers the read-only get_policy tool. Like GET /api/policy it
+// is open to any signed-in caller; changing the policy is a person's, through
+// the admin-only PUT.
+func (h *Handler) WithPolicy(r PolicyReader) *Handler {
+	h.register(tool{
+		Name: "get_policy",
+		Description: "The autonomy policy, as GET /api/policy: the score at or above which a fix is suggested and the mode of each action class. " +
+			"Read only: it cannot be changed here, and only read-only observe actions ever run without a person's approval, whatever the policy says.",
+		InputSchema: objSchema(nil),
+		handler: func(ctx context.Context, _ map[string]any) (any, error) {
+			p, err := r.Get(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("get_policy: %w", err)
+			}
+			return policy.NewResponse(p), nil
+		},
+	})
+	return h
+}

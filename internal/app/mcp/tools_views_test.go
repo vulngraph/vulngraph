@@ -1,0 +1,220 @@
+package mcp
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/belief"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/policy"
+	"github.com/vulngraph/vulngraph/internal/app/savedquery"
+)
+
+// ── list_finding_clusters ────────────────────────────────────────────────────
+
+type fakeClusters struct {
+	clusters  []finding.Cluster
+	total     int
+	err       error
+	gotSource *string
+	log       *reads
+}
+
+func (f fakeClusters) Clusters(_ context.Context, flt finding.Filter) ([]finding.Cluster, int, error) {
+	f.log.add("Clusters")
+	*f.gotSource = flt.Source
+	return f.clusters, f.total, f.err
+}
+
+func sampleClusters() []finding.Cluster {
+	return []finding.Cluster{
+		{CheckID: "s3-public", Title: "Public bucket", Severity: finding.Severity("high"), Source: "cspm", Remediation: "block public access", MaxScore: 90, WorstBand: "critical", Instances: 12, Resources: 9, KnownExploited: true, LastDetected: time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)},
+		{CheckID: "no-mfa", Title: "No MFA", Severity: finding.Severity("medium"), Source: "cspm", MaxScore: 40, Instances: 3, Resources: 3},
+	}
+}
+
+func TestListFindingClusters_MatchesRESTAndPassesTheSourceFilter(t *testing.T) {
+	var source string
+	f := fakeClusters{clusters: sampleClusters(), total: 40, gotSource: &source, log: &reads{}}
+	h := newHandler().WithFindingClusters(f)
+
+	got := fencedBody(t, callTool(t, viewerCtx(), h, "list_finding_clusters", map[string]any{"source": "cspm"}))
+	require.Equal(t, asMap(t, finding.NewClustersResponse(f.clusters, 40)), got)
+	require.Equal(t, "cspm", source)
+	require.Equal(t, true, got["truncated"], "40 checks exist and 2 are listed")
+	require.EqualValues(t, 40, got["total_checks"])
+	require.Equal(t, []string{"Clusters"}, f.log.got())
+
+	got = fencedBody(t, callTool(t, viewerCtx(), h, "list_finding_clusters", nil))
+	require.Equal(t, "", source)
+	require.Len(t, got["items"], 2)
+}
+
+func TestListFindingClusters_InvalidSourceNeverReachesTheReader(t *testing.T) {
+	var source string
+	f := fakeClusters{gotSource: &source, log: &reads{}}
+	h := newHandler().WithFindingClusters(f)
+	requireRPCError(t, callTool(t, viewerCtx(), h, "list_finding_clusters", map[string]any{"source": 7}), codeInvalidParams)
+	require.Empty(t, f.log.got())
+}
+
+func TestListFindingClusters_FailureIsAnErrorNotAnEmptyList(t *testing.T) {
+	var source string
+	h := newHandler().WithFindingClusters(fakeClusters{err: errors.New("clickhouse down"), gotSource: &source, log: &reads{}})
+	requireToolError(t, callTool(t, viewerCtx(), h, "list_finding_clusters", nil))
+}
+
+func TestListFindingClusters_RefusedToAccountLimitedCallers(t *testing.T) {
+	var source string
+	h := newHandler().WithFindingClusters(fakeClusters{gotSource: &source, log: &reads{}})
+	requireRefusedWhenScoped(t, h, scopedViewer(), "list_finding_clusters", nil)
+}
+
+// ── get_finding_belief ───────────────────────────────────────────────────────
+
+type fakeBeliefs struct {
+	b     belief.Belief
+	err   error
+	gotID *string
+	log   *reads
+}
+
+func (f fakeBeliefs) Get(_ context.Context, id string) (belief.Belief, error) {
+	f.log.add("Get")
+	*f.gotID = id
+	return f.b, f.err
+}
+
+func sampleBelief() belief.Belief {
+	return belief.Belief{
+		FindingID: "f1", ResourceID: "arn:aws:s3:::b", Claim: "reachable and sensitive", Severity: finding.Severity("high"),
+		Confidence: "medium", Status: "confirmed", Provenance: belief.ProvenanceAdjudicator,
+		Evidence: []belief.Evidence{{Source: "graph", Fact: "bucket holds PII"}},
+	}
+}
+
+func TestGetFindingBelief_MatchesRESTShape(t *testing.T) {
+	var id string
+	f := fakeBeliefs{b: sampleBelief(), gotID: &id, log: &reads{}}
+	h := newHandler().WithBeliefs(f)
+
+	got := fencedBody(t, callTool(t, viewerCtx(), h, "get_finding_belief", map[string]any{"finding_id": "f1"}))
+	require.Equal(t, asMap(t, belief.NewResponse(f.b)), got)
+	require.Equal(t, "f1", id)
+	require.Equal(t, "adjudicator", got["provenance"])
+	require.Contains(t, got, "evidence")
+}
+
+func TestGetFindingBelief_InvalidArguments(t *testing.T) {
+	var id string
+	f := fakeBeliefs{gotID: &id, log: &reads{}}
+	h := newHandler().WithBeliefs(f)
+	for name, args := range map[string]map[string]any{
+		"missing":    nil,
+		"empty":      {"finding_id": ""},
+		"wrong type": {"finding_id": 5},
+	} {
+		t.Run(name, func(t *testing.T) {
+			requireRPCError(t, callTool(t, viewerCtx(), h, "get_finding_belief", args), codeInvalidParams)
+		})
+	}
+	require.Empty(t, f.log.got(), "invalid params never reach the reader")
+}
+
+func TestGetFindingBelief_NoBeliefAndFailureAreErrors(t *testing.T) {
+	var id string
+	absent := newHandler().WithBeliefs(fakeBeliefs{err: belief.ErrNotFound, gotID: &id, log: &reads{}})
+	requireRPCError(t, callTool(t, viewerCtx(), absent, "get_finding_belief", map[string]any{"finding_id": "f1"}), codeInvalidParams)
+
+	broken := newHandler().WithBeliefs(fakeBeliefs{err: errors.New("clickhouse down"), gotID: &id, log: &reads{}})
+	requireToolError(t, callTool(t, viewerCtx(), broken, "get_finding_belief", map[string]any{"finding_id": "f1"}))
+}
+
+func TestGetFindingBelief_RefusedToAccountLimitedCallers(t *testing.T) {
+	var id string
+	h := newHandler().WithBeliefs(fakeBeliefs{b: sampleBelief(), gotID: &id, log: &reads{}})
+	requireRefusedWhenScoped(t, h, scopedViewer(), "get_finding_belief", map[string]any{"finding_id": "f1"})
+}
+
+// ── list_saved_queries ───────────────────────────────────────────────────────
+
+type fakeSavedQueries struct {
+	qs  []savedquery.SavedQuery
+	err error
+	log *reads
+}
+
+func (f fakeSavedQueries) List(context.Context) ([]savedquery.SavedQuery, error) {
+	f.log.add("List")
+	return f.qs, f.err
+}
+
+func TestListSavedQueries_MatchesRESTAndCarriesTheCypher(t *testing.T) {
+	ran := time.Date(2026, 12, 8, 3, 0, 0, 0, time.UTC)
+	qs := []savedquery.SavedQuery{
+		{ID: "q1", Name: "Public buckets", Cypher: "MATCH (a:Asset) RETURN a LIMIT 5", Schedule: "0 2 * * *", Enabled: true, LastRunAt: &ran, LastResultCount: 4},
+		{ID: "q2", Name: "Broken schedule", Cypher: "MATCH (a) RETURN a", Schedule: "0 2 * *"},
+	}
+	f := fakeSavedQueries{qs: qs, log: &reads{}}
+	h := newHandler().WithSavedQueries(f)
+
+	got := fencedBody(t, callTool(t, viewerCtx(), h, "list_saved_queries", nil))
+	require.Equal(t, asMap(t, savedquery.NewListResponse(qs)), got)
+	rows := got["queries"].([]any)
+	require.Equal(t, "MATCH (a:Asset) RETURN a LIMIT 5", rows[0].(map[string]any)["cypher"])
+	require.Contains(t, rows[1].(map[string]any)["schedule_error"], "invalid schedule", "a schedule that can never fire is visible")
+}
+
+func TestListSavedQueries_NoneIsAnEmptyListAndFailureIsAnError(t *testing.T) {
+	h := newHandler().WithSavedQueries(fakeSavedQueries{log: &reads{}})
+	got := fencedBody(t, callTool(t, viewerCtx(), h, "list_saved_queries", nil))
+	require.Equal(t, []any{}, got["queries"])
+
+	broken := newHandler().WithSavedQueries(fakeSavedQueries{err: errors.New("pg down"), log: &reads{}})
+	requireToolError(t, callTool(t, viewerCtx(), broken, "list_saved_queries", nil))
+}
+
+func TestListSavedQueries_RefusedToAccountLimitedCallers(t *testing.T) {
+	h := newHandler().WithSavedQueries(fakeSavedQueries{log: &reads{}})
+	requireRefusedWhenScoped(t, h, scopedViewer(), "list_saved_queries", nil)
+}
+
+// ── get_policy ───────────────────────────────────────────────────────────────
+
+type fakePolicy struct {
+	p   policy.Policy
+	err error
+	log *reads
+}
+
+func (f fakePolicy) Get(context.Context) (policy.Policy, error) {
+	f.log.add("Get")
+	return f.p, f.err
+}
+
+func TestGetPolicy_MatchesRESTAndIsOpenToAnySignedInCaller(t *testing.T) {
+	p := policy.Policy{
+		ID: "default", SuggestThreshold: 70, ActionRules: map[string]policy.ActionMode{"observe": "auto"},
+		UpdatedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), UpdatedBy: "a@b.example",
+	}
+	h := newHandler().WithPolicy(fakePolicy{p: p, log: &reads{}})
+
+	for name, ctx := range map[string]context.Context{"viewer": viewerCtx(), "admin": adminCtx()} {
+		got := fencedBody(t, callTool(t, ctx, h, "get_policy", nil))
+		require.Equal(t, asMap(t, policy.NewResponse(p)), got, name)
+	}
+}
+
+func TestGetPolicy_FailureIsAnError(t *testing.T) {
+	h := newHandler().WithPolicy(fakePolicy{err: policy.ErrNotFound, log: &reads{}})
+	requireToolError(t, callTool(t, viewerCtx(), h, "get_policy", nil))
+}
+
+func TestGetPolicy_RefusedToAccountLimitedCallers(t *testing.T) {
+	h := newHandler().WithPolicy(fakePolicy{log: &reads{}})
+	requireRefusedWhenScoped(t, h, scopedViewer(), "get_policy", nil)
+}

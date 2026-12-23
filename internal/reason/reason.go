@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"unicode"
 
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/internal/llm"
@@ -459,19 +458,13 @@ func parsePlan(text string) (respond.Plan, error) {
 	if !validClass(class) {
 		return respond.Plan{}, fmt.Errorf("parsePlan: unknown action_class %q", p.ActionClass)
 	}
-	if strings.TrimSpace(p.Summary) == "" {
-		return respond.Plan{}, fmt.Errorf("parsePlan: empty summary: %w", errEmptyPlanField)
+	// A leaked control token ends the model's turn; the text before it may
+	// still be a plan, so it is cut off and the rest checked like any other.
+	summary, rationale := respond.StripControlTokens(p.Summary), respond.StripControlTokens(p.Rationale)
+	if err := respond.CheckPlanText(summary, rationale); err != nil {
+		return respond.Plan{}, fmt.Errorf("parsePlan: %w: %w", err, errEmptyPlanField)
 	}
-	if strings.TrimSpace(p.Rationale) == "" {
-		return respond.Plan{}, fmt.Errorf("parsePlan: empty rationale: %w", errEmptyPlanField)
-	}
-	if !substantive(p.Summary, minSummaryChars) {
-		return respond.Plan{}, fmt.Errorf("parsePlan: placeholder summary %q: %w", p.Summary, errEmptyPlanField)
-	}
-	if !substantive(p.Rationale, minRationaleChars) {
-		return respond.Plan{}, fmt.Errorf("parsePlan: placeholder rationale %q: %w", p.Rationale, errEmptyPlanField)
-	}
-	return respond.Plan{ActionClass: class, Summary: p.Summary, Rationale: p.Rationale}, nil
+	return respond.Plan{ActionClass: class, Summary: summary, Rationale: rationale}, nil
 }
 
 // ErrUnusablePlan is Reason's answer when the model returned an empty or
@@ -484,38 +477,6 @@ var ErrUnusablePlan = errors.New("reason: the model returned no usable plan")
 // summary/rationale errors — Reason checks for it via errors.Is to decide
 // whether a failure is worth its one retry.
 var errEmptyPlanField = errors.New("reason: plan has an empty or placeholder summary or rationale")
-
-// A summary is one line and a rationale cites graph signals, so a reply with
-// fewer letters and digits than this carries no plan: the output schema is
-// satisfied by "x", and an action class alone must not pass as a reasoned
-// decision.
-const (
-	minSummaryChars   = 8
-	minRationaleChars = 16
-)
-
-// placeholderTexts are what a model emits to satisfy the schema without
-// saying anything, including the schema's own field names echoed back.
-var placeholderTexts = map[string]bool{
-	"n/a": true, "na": true, "none": true, "null": true, "nil": true,
-	"tbd": true, "todo": true, "string": true, "summary": true, "rationale": true,
-	"placeholder": true, "unknown": true, "no summary": true, "no rationale": true,
-}
-
-// substantive reports whether text has at least minChars letters or digits and
-// is not a bare placeholder.
-func substantive(text string, minChars int) bool {
-	if placeholderTexts[strings.ToLower(strings.Trim(strings.TrimSpace(text), ".!"))] {
-		return false
-	}
-	n := 0
-	for _, r := range text {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			n++
-		}
-	}
-	return n >= minChars
-}
 
 func validClass(c respond.ActionClass) bool {
 	switch c {

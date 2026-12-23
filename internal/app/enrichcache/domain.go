@@ -52,7 +52,9 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // v7: an exposure edge of any tier but none is never fix-safe, and reach past
 // the walk's scale from a possible-tier seed is unknown. The fingerprint hashes
 // confirmed exposure only, so cached findings on possible-tier assets need a pass.
-const LogicVersion = "v7"
+// v8: an IAM role is fix-safe only with idle evidence, and an Identity Center role
+// carries no safety class, so roles stored as safe re-enrich once.
+const LogicVersion = "v8"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

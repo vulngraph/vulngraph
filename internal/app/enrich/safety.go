@@ -2,6 +2,7 @@ package enrich
 
 import (
 	"context"
+	"strconv"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -184,7 +185,36 @@ func assessSafety(ctx context.Context, p FixSafetyProvider, f finding.Finding, s
 	if safetyUnassessableTypes[f.ResourceType] || asset.DependentsUnread(seed) {
 		sig.Class = ""
 	}
+	sig.Class = roleUsageGate(f.ResourceType, seed, sig.Class)
 	return sig
+}
+
+// roleIdleDays is how long an IAM role must have gone unused before an empty
+// dependents count may support "safe". Matches the 90 day dormancy threshold the
+// identity checks and the admin right-sizing score use.
+const roleIdleDays = 90
+
+// roleUsageGate stops an IAM role being graded safe on the strength of an empty
+// dependents count alone. A role's callers are mostly people and external
+// workloads that leave no edge in our graph, so 0 dependents is a lower bound.
+// "Safe" needs positive idle evidence (an inactive principal, or an observed
+// last-used date past roleIdleDays); an observed recent use is risky; a missing
+// reading is unknown, so caution. It only ever demotes.
+func roleUsageGate(resourceType string, seed asset.Asset, class string) string {
+	if resourceType != "iam_role" || class != SafetySafe || isInactive(seed) {
+		return class
+	}
+	if seed.Metadata["last_used_observed"] != "true" {
+		return SafetyCaution
+	}
+	days, err := strconv.Atoi(seed.Metadata["last_used_days"])
+	switch {
+	case err != nil:
+		return SafetyCaution
+	case days < roleIdleDays:
+		return SafetyRisky
+	}
+	return class
 }
 
 // classifySafety is the conservative, action-independent band (see the class

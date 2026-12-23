@@ -317,7 +317,7 @@ func TestAssessSafety_DependencyClassesAreNotSafe(t *testing.T) {
 // ASSESSABLE type is still safe. The fix must discriminate, not blanket-risky.
 func TestAssessSafety_UnreferencedResourceStaysSafe(t *testing.T) {
 	now := time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC)
-	present := asset.Asset{LastSeen: now.Add(-1 * time.Hour)}
+	present := asset.Asset{LastSeen: now.Add(-1 * time.Hour), Metadata: map[string]string{"inactive": "true"}}
 	p := fakeSafetyProvider{seed: present}
 
 	f := finding.Finding{ResourceID: "arn:aws:iam::1:role/abandoned", ResourceType: "iam_role"}
@@ -381,9 +381,54 @@ func TestAssessSafety_ServiceLinkedRoleCarriesNoClass(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := finding.Finding{ResourceID: tc.id, ResourceType: "iam_role"}
-			seed := asset.Asset{ID: tc.id, Type: "iam_role", LastSeen: now.Add(-time.Hour), Metadata: map[string]string{"path": tc.path}}
+			seed := asset.Asset{ID: tc.id, Type: "iam_role", LastSeen: now.Add(-time.Hour), Metadata: map[string]string{"path": tc.path, "inactive": "true"}}
 			got := assessSafety(context.Background(), fakeSafetyProvider{seed: seed}, f, seed, now)
 			require.Equal(t, tc.want, got.Class)
+		})
+	}
+}
+
+// The production symptom: iam_role findings graded safe by enrichment and
+// must-fix by the classifier, which INV-4 then had to repair on every pass. A
+// role's dependents count is a lower bound (people assume SSO roles through the
+// IdP and no edge records a caller), so "safe" needs positive idle evidence.
+func TestAssessSafety_IAMRoleSafeNeedsIdleEvidence(t *testing.T) {
+	now := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+	const ssoID = "arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_AdminAccess_0123456789abcdef"
+	const plainID = "arn:aws:iam::111122223333:role/deploy"
+	idle := map[string]string{"last_used_observed": "true", "last_used_days": "200"}
+
+	tests := []struct {
+		name string
+		id   string
+		meta map[string]string
+		want string
+	}{
+		{"sso admin role with no edges carries no class", ssoID, map[string]string{"path": "/aws-reserved/sso.amazonaws.com/"}, ""},
+		{"sso role observed idle still carries no class", ssoID, idle, ""},
+		{"plain role with no usage reading is caution", plainID, nil, SafetyCaution},
+		{"plain role with unobserved last-used is caution", plainID, map[string]string{"last_used_days": "200"}, SafetyCaution},
+		{"plain role with unparseable last-used is caution", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "x"}, SafetyCaution},
+		{"plain role used recently is risky", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "3"}, SafetyRisky},
+		{"plain role observed idle is safe", plainID, idle, SafetySafe},
+		{"plain role never used is safe", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "9999"}, SafetySafe},
+		{"inactive principal is safe", plainID, map[string]string{"inactive": "true"}, SafetySafe},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := finding.Finding{ResourceID: tc.id, ResourceType: "iam_role"}
+			seed := asset.Asset{ID: tc.id, Type: "iam_role", LastSeen: now.Add(-time.Hour), Metadata: tc.meta}
+			got := assessSafety(context.Background(), fakeSafetyProvider{seed: seed}, f, seed, now)
+			require.Equal(t, tc.want, got.Class)
+
+			// A must-fix role never reaches INV-4 with a safe class, except where
+			// idle evidence really backs it (those rows stay safe and are repaired).
+			f.SafetyClass = got.Class
+			res := reconcileConsistency(f, Score{}, MustFix, "privesc")
+			if got.Class != SafetySafe {
+				require.NotContains(t, res.Violations, consistencyInvSafeMustFix)
+				require.Equal(t, got.Class, res.SafetyClass)
+			}
 		})
 	}
 }

@@ -252,9 +252,11 @@
         "browser-route:investigateChild:/identity",
         "browser-route:path:/",
         "browser-route:path:/assets",
+        "browser-route:path:/assets/$id",
         "browser-route:path:/connectors",
         "browser-route:path:/explore",
         "browser-route:path:/findings",
+        "browser-route:path:/findings/$id",
         "browser-route:path:/investigate",
         "browser-route:path:/investigate/home",
         "browser-route:route:/compliance",
@@ -262,6 +264,7 @@
         "browser-route:route:/home",
         "browser-route:route:/oauth/consent",
         "browser-route:route:/settings",
+        "browser:NotFound",
         "module:frontend/src/router.tsx"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."

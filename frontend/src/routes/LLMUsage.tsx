@@ -48,8 +48,26 @@ function UsageBody({ data }: { data: LLMUsageSummary }) {
       )}
       {data.default_price_used_for_models.length > 0 && (
         <p className="text-[11px] text-text-3">
-          Priced at the high fallback rate (add to LLM_PRICES for accurate costs):{" "}
+          {usd(data.default_priced_usd)} of recorded spend was charged at the high fallback rate:{" "}
           <span className="font-mono">{data.default_price_used_for_models.join(", ")}</span>
+        </p>
+      )}
+      {!data.price_source_known && (
+        <p className="text-[11px] text-amber">
+          Price source unknown for earlier calls: {count(data.price_source_unknown_calls)} calls (
+          {usd(data.price_source_unknown_usd)}) were recorded before Vulngraph stored whether the fallback rate was used
+          {data.price_source_unknown_for_models.length > 0 && (
+            <>
+              {" "}(<span className="font-mono">{data.price_source_unknown_for_models.join(", ")}</span>)
+            </>
+          )}
+          .
+        </p>
+      )}
+      {data.unpriced_models.length > 0 && (
+        <p className="text-[11px] text-text-3">
+          Not in LLM_PRICES, so new calls use the fallback rate (add them for accurate costs):{" "}
+          <span className="font-mono">{data.unpriced_models.join(", ")}</span>
         </p>
       )}
       {data.lines.length === 0 ? (

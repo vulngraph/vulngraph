@@ -97,6 +97,12 @@ Usage (`GET /api/llm/usage`).
   `unreported_calls`. A failed call is charged the same way.
 - Costs are estimates. No vendor price is built in as truth: unpriced models use a high
   fallback, so set `LLM_PRICES` (see [configuration](configuration.md#llm-provider)).
+- Each call stores whether it was charged at that fallback, so the usage view's
+  `default_price_used_for_models` and `default_priced_usd` cover calls made before a model
+  was added to `LLM_PRICES`; `unpriced_models` lists the models the current table still
+  leaves at the fallback. Calls recorded before this was stored are counted in
+  `price_source_unknown_calls` and `price_source_unknown_usd`, `price_source_known` is false,
+  and `price_source_note` says that the price source is unknown for those earlier calls.
 - `LLM_MONTHLY_BUDGET_USD` measures all recorded spend and stops background work when reached (or when
   the ledger is unreadable). `LLM_INTERACTIVE_MONTHLY_BUDGET_USD` caps interactive spend
   separately, so background spend never cuts a user off. Both default to unlimited.

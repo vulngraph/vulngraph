@@ -4686,6 +4686,10 @@ export interface components {
             cache_read_tokens: number;
             cache_write_tokens: number;
             cost_usd: number;
+            /** @description Calls charged at the fallback price. */
+            default_priced_calls: number;
+            /** @description Calls recorded before the price source was stored. */
+            price_source_unknown_calls: number;
         };
         LLMUsageSummary: {
             /** @description The month reported (YYYY-MM). */
@@ -4711,8 +4715,20 @@ export interface components {
             background_spent_usd: number;
             /** @description Spend this process could not write to the ledger. It still counts against the budgets; non-zero means the ledger is understating. */
             unrecorded_usd: number;
-            /** @description Models this month that LLM_PRICES does not name, priced at the deliberately high fallback. Add them to LLM_PRICES for accurate figures. */
+            /** @description Models with calls this month that were charged at the deliberately high fallback price, from what each call stored, so calls made before a model was added to LLM_PRICES are included. Partial when price_source_known is false: calls recorded before the price source was stored are not in it. */
             default_price_used_for_models: string[];
+            /** @description Spend this month charged at the fallback price. */
+            default_priced_usd: number;
+            /** @description False when some calls this month were recorded before the price source was stored; whether those used the fallback is unknown. */
+            price_source_known: boolean;
+            /** @description Present when price_source_known is false, saying the price source is unknown for those earlier calls. */
+            price_source_note?: string;
+            /** @description Models with calls this month whose price source is unknown. */
+            price_source_unknown_for_models: string[];
+            price_source_unknown_calls: number;
+            price_source_unknown_usd: number;
+            /** @description Models seen this month that the current LLM_PRICES leaves at the fallback price. Add them to LLM_PRICES for accurate figures. */
+            unpriced_models: string[];
             lines: components["schemas"]["LLMUsageLine"][];
         };
         KEVAddition: {

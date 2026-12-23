@@ -14,11 +14,11 @@ const insertLLMUsage = `-- name: InsertLLMUsage :exec
 INSERT INTO llm_usage (
     purpose, interactive, provider, model,
     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-    usage_reported, failed, cost_micro_usd, user_id
+    usage_reported, failed, cost_micro_usd, user_id, default_priced
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6, $7, $8,
-    $9, $10, $11, $12
+    $9, $10, $11, $12, $13::boolean
 )
 `
 
@@ -35,6 +35,7 @@ type InsertLLMUsageParams struct {
 	Failed           bool
 	CostMicroUsd     int64
 	UserID           string
+	DefaultPriced    bool
 }
 
 func (q *Queries) InsertLLMUsage(ctx context.Context, arg InsertLLMUsageParams) error {
@@ -51,6 +52,7 @@ func (q *Queries) InsertLLMUsage(ctx context.Context, arg InsertLLMUsageParams) 
 		arg.Failed,
 		arg.CostMicroUsd,
 		arg.UserID,
+		arg.DefaultPriced,
 	)
 	return err
 }
@@ -116,7 +118,13 @@ SELECT
     COALESCE(SUM(output_tokens), 0)::bigint                 AS output_tokens,
     COALESCE(SUM(cache_read_tokens), 0)::bigint             AS cache_read_tokens,
     COALESCE(SUM(cache_write_tokens), 0)::bigint            AS cache_write_tokens,
-    COALESCE(SUM(cost_micro_usd), 0)::bigint                AS cost_micro_usd
+    COALESCE(SUM(cost_micro_usd), 0)::bigint                AS cost_micro_usd,
+    -- default_priced is NULL for calls recorded before it was stored: those
+    -- are counted apart, as unknown, never as table-priced.
+    COUNT(*) FILTER (WHERE default_priced)::bigint          AS default_priced_calls,
+    COALESCE(SUM(cost_micro_usd) FILTER (WHERE default_priced), 0)::bigint AS default_priced_micro_usd,
+    COUNT(*) FILTER (WHERE default_priced IS NULL)::bigint  AS price_source_unknown_calls,
+    COALESCE(SUM(cost_micro_usd) FILTER (WHERE default_priced IS NULL), 0)::bigint AS price_source_unknown_micro_usd
 FROM llm_usage
 WHERE ts >= $1 AND ts < $2
 GROUP BY purpose, model
@@ -129,17 +137,21 @@ type SummarizeLLMUsageParams struct {
 }
 
 type SummarizeLLMUsageRow struct {
-	Purpose          string
-	Model            string
-	Interactive      bool
-	Calls            int64
-	UnreportedCalls  int64
-	FailedCalls      int64
-	InputTokens      int64
-	OutputTokens     int64
-	CacheReadTokens  int64
-	CacheWriteTokens int64
-	CostMicroUsd     int64
+	Purpose                    string
+	Model                      string
+	Interactive                bool
+	Calls                      int64
+	UnreportedCalls            int64
+	FailedCalls                int64
+	InputTokens                int64
+	OutputTokens               int64
+	CacheReadTokens            int64
+	CacheWriteTokens           int64
+	CostMicroUsd               int64
+	DefaultPricedCalls         int64
+	DefaultPricedMicroUsd      int64
+	PriceSourceUnknownCalls    int64
+	PriceSourceUnknownMicroUsd int64
 }
 
 // Per purpose and model, for the admin usage view, over [@since, @until).
@@ -164,6 +176,10 @@ func (q *Queries) SummarizeLLMUsage(ctx context.Context, arg SummarizeLLMUsagePa
 			&i.CacheReadTokens,
 			&i.CacheWriteTokens,
 			&i.CostMicroUsd,
+			&i.DefaultPricedCalls,
+			&i.DefaultPricedMicroUsd,
+			&i.PriceSourceUnknownCalls,
+			&i.PriceSourceUnknownMicroUsd,
 		); err != nil {
 			return nil, err
 		}

@@ -42,6 +42,12 @@ components:
         - background_spent_usd
         - unrecorded_usd
         - default_price_used_for_models
+        - default_priced_usd
+        - price_source_known
+        - price_source_unknown_for_models
+        - price_source_unknown_calls
+        - price_source_unknown_usd
+        - unpriced_models
         - lines
       properties:
         month: { type: string, description: 'The month reported (YYYY-MM).' }
@@ -80,8 +86,31 @@ components:
           type: array
           items: { type: string }
           description: >
-            Models this month that LLM_PRICES does not name, priced at the deliberately
-            high fallback. Add them to LLM_PRICES for accurate figures.
+            Models with calls this month that were charged at the deliberately high
+            fallback price, from what each call stored, so calls made before a model
+            was added to LLM_PRICES are included. Partial when price_source_known is
+            false: calls recorded before the price source was stored are not in it.
+        default_priced_usd: { type: number, description: Spend this month charged at the fallback price. }
+        price_source_known:
+          type: boolean
+          description: >
+            False when some calls this month were recorded before the price source was
+            stored; whether those used the fallback is unknown.
+        price_source_note:
+          type: string
+          description: Present when price_source_known is false, saying the price source is unknown for those earlier calls.
+        price_source_unknown_for_models:
+          type: array
+          items: { type: string }
+          description: Models with calls this month whose price source is unknown.
+        price_source_unknown_calls: { type: integer }
+        price_source_unknown_usd: { type: number }
+        unpriced_models:
+          type: array
+          items: { type: string }
+          description: >
+            Models seen this month that the current LLM_PRICES leaves at the fallback
+            price. Add them to LLM_PRICES for accurate figures.
         lines:
           type: array
           items: { $ref: '#/components/schemas/LLMUsageLine' }
@@ -101,6 +130,8 @@ components:
         - cache_read_tokens
         - cache_write_tokens
         - cost_usd
+        - default_priced_calls
+        - price_source_unknown_calls
       properties:
         purpose:
           type: string
@@ -117,3 +148,5 @@ components:
         cache_read_tokens: { type: integer }
         cache_write_tokens: { type: integer }
         cost_usd: { type: number }
+        default_priced_calls: { type: integer, description: Calls charged at the fallback price. }
+        price_source_unknown_calls: { type: integer, description: Calls recorded before the price source was stored. }

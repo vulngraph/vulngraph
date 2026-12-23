@@ -605,6 +605,7 @@ type LlmUsage struct {
 	Failed           bool
 	CostMicroUsd     int64
 	UserID           string
+	DefaultPriced    pgtype.Bool
 }
 
 type LoadSetVersion struct {

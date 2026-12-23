@@ -75,15 +75,16 @@ func (s *Service) record(ctx context.Context, p Purpose, userID string, provider
 		model = resp.Model
 	}
 	model = orUnknown(model)
-	cost := s.chargedCost(req.Model, model, usage)
+	cost, defaulted := s.chargedCost(req.Model, model, usage)
 	rec := Record{
-		Purpose:      p,
-		UserID:       userID,
-		Provider:     string(provider),
-		Model:        model,
-		Usage:        usage,
-		Failed:       callErr != nil,
-		CostMicroUSD: cost,
+		Purpose:       p,
+		UserID:        userID,
+		Provider:      string(provider),
+		Model:         model,
+		Usage:         usage,
+		Failed:        callErr != nil,
+		CostMicroUSD:  cost,
+		DefaultPriced: defaulted,
 	}
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
@@ -100,14 +101,23 @@ func (s *Service) record(ctx context.Context, p Purpose, userID string, provider
 // Charging only that name could drop a call below the price it was reserved
 // at. An empty requested model (a backend that cannot resolve one) adds no
 // price, so the default is not charged on top of a known served name.
-func (s *Service) chargedCost(requested, served string, usage llm.Usage) int64 {
-	price, _ := s.prices.Lookup(served)
-	cost := price.CostMicroUSD(usage)
+//
+// defaulted reports whether the charged cost came from DefaultPrice: the
+// dearer lookup was a default one. On a tie a table price accounts for it.
+func (s *Service) chargedCost(requested, served string, usage llm.Usage) (cost int64, defaulted bool) {
+	price, known := s.prices.Lookup(served)
+	cost, defaulted = price.CostMicroUSD(usage), !known
 	if requested != "" && requested != served {
-		reqPrice, _ := s.prices.Lookup(requested)
-		cost = max(cost, reqPrice.CostMicroUSD(usage))
+		reqPrice, reqKnown := s.prices.Lookup(requested)
+		reqCost := reqPrice.CostMicroUSD(usage)
+		switch {
+		case reqCost > cost:
+			cost, defaulted = reqCost, !reqKnown
+		case reqCost == cost && reqKnown:
+			defaulted = false
+		}
 	}
-	return cost
+	return cost, defaulted
 }
 
 // Summary reports a calendar month ("YYYY-MM"; empty = the current month).
@@ -125,24 +135,41 @@ func (s *Service) Summary(ctx context.Context, month string) (Summary, error) {
 		return Summary{}, fmt.Errorf("Summary: %w", err)
 	}
 	sum := Summary{Month: since.Format("2006-01"), Since: since, Until: until, Budget: s.budget, Lines: lines}
-	defaulted := map[string]bool{}
+	defaulted, unknownSource, unpriced := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, l := range lines {
 		sum.TotalMicroUSD += l.CostMicroUSD
 		if l.Interactive {
 			sum.InteractiveMicroUSD += l.CostMicroUSD
 		}
-		if _, known := s.prices.Lookup(l.Model); !known {
+		if l.DefaultPricedCalls > 0 {
 			defaulted[l.Model] = true
+			sum.DefaultPricedMicroUSD += l.DefaultPricedMicroUSD
+		}
+		if l.PriceSourceUnknownCalls > 0 {
+			unknownSource[l.Model] = true
+			sum.PriceSourceUnknownCalls += l.PriceSourceUnknownCalls
+			sum.PriceSourceUnknownMicroUSD += l.PriceSourceUnknownMicroUSD
+		}
+		if _, known := s.prices.Lookup(l.Model); !known {
+			unpriced[l.Model] = true
 		}
 	}
-	for m := range defaulted {
-		sum.DefaultPriceUsedForModels = append(sum.DefaultPriceUsedForModels, m)
-	}
-	sort.Strings(sum.DefaultPriceUsedForModels)
+	sum.DefaultPriceUsedForModels = sortedKeys(defaulted)
+	sum.PriceSourceUnknownForModels = sortedKeys(unknownSource)
+	sum.UnpricedModels = sortedKeys(unpriced)
 	if u := s.plusUnrecorded(since, Spend{}); u.TotalMicroUSD > 0 {
 		sum.UnrecordedMicroUSD = u.TotalMicroUSD
 	}
 	return sum, nil
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func orUnknown(model string) string {

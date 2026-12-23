@@ -6579,6 +6579,7 @@
         "migration:migrations/postgres/00036_code_fix.sql",
         "migration:migrations/postgres/00037_code_fix_link_checks.sql",
         "migration:migrations/postgres/00038_code_fix_tags_precedents.sql",
+        "migration:migrations/postgres/00039_llm_usage_price_source.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

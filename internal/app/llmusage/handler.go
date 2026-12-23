@@ -21,20 +21,38 @@ func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 // SummaryResponse is the wire shape of GET /api/llm/usage. Money is in USD;
 // a budget of 0 means unlimited.
 type SummaryResponse struct {
-	Month                     string         `json:"month"`
-	Since                     time.Time      `json:"since"`
-	Until                     time.Time      `json:"until"`
-	MonthlyBudgetUSD          float64        `json:"monthly_budget_usd"`
-	InteractiveBudgetUSD      float64        `json:"interactive_budget_usd"`
-	UserDailyBudgetUSD        float64        `json:"user_daily_budget_usd"`
-	UserMonthlyBudgetUSD      float64        `json:"user_monthly_budget_usd"`
-	SpentUSD                  float64        `json:"spent_usd"`
-	InteractiveSpentUSD       float64        `json:"interactive_spent_usd"`
-	BackgroundSpentUSD        float64        `json:"background_spent_usd"`
-	UnrecordedUSD             float64        `json:"unrecorded_usd"`
-	DefaultPriceUsedForModels []string       `json:"default_price_used_for_models"`
-	Lines                     []LineResponse `json:"lines"`
+	Month                string    `json:"month"`
+	Since                time.Time `json:"since"`
+	Until                time.Time `json:"until"`
+	MonthlyBudgetUSD     float64   `json:"monthly_budget_usd"`
+	InteractiveBudgetUSD float64   `json:"interactive_budget_usd"`
+	UserDailyBudgetUSD   float64   `json:"user_daily_budget_usd"`
+	UserMonthlyBudgetUSD float64   `json:"user_monthly_budget_usd"`
+	SpentUSD             float64   `json:"spent_usd"`
+	InteractiveSpentUSD  float64   `json:"interactive_spent_usd"`
+	BackgroundSpentUSD   float64   `json:"background_spent_usd"`
+	UnrecordedUSD        float64   `json:"unrecorded_usd"`
+	// DefaultPriceUsedForModels and DefaultPricedUSD are the recorded calls
+	// charged at the built-in default price, from what each call stored.
+	DefaultPriceUsedForModels []string `json:"default_price_used_for_models"`
+	DefaultPricedUSD          float64  `json:"default_priced_usd"`
+	// PriceSourceKnown is false when some calls this month were recorded
+	// before the price source was stored; PriceSourceNote then says so, and
+	// DefaultPriceUsedForModels covers only the later calls.
+	PriceSourceKnown            bool     `json:"price_source_known"`
+	PriceSourceNote             string   `json:"price_source_note,omitempty"`
+	PriceSourceUnknownForModels []string `json:"price_source_unknown_for_models"`
+	PriceSourceUnknownCalls     int64    `json:"price_source_unknown_calls"`
+	PriceSourceUnknownUSD       float64  `json:"price_source_unknown_usd"`
+	// UnpricedModels are the models the current LLM_PRICES leaves at the
+	// default price.
+	UnpricedModels []string       `json:"unpriced_models"`
+	Lines          []LineResponse `json:"lines"`
 }
+
+// priceSourceUnknownNote is PriceSourceNote for a month with calls recorded
+// before the price source was stored.
+const priceSourceUnknownNote = "unknown for earlier calls: calls recorded before this version did not store whether they were charged at the default price, so default_price_used_for_models covers only later calls"
 
 // LineResponse is one purpose × model row.
 type LineResponse struct {
@@ -49,6 +67,10 @@ type LineResponse struct {
 	CacheReadTokens  int64   `json:"cache_read_tokens"`
 	CacheWriteTokens int64   `json:"cache_write_tokens"`
 	CostUSD          float64 `json:"cost_usd"`
+	// DefaultPricedCalls were charged at the default price;
+	// PriceSourceUnknownCalls were recorded before that was stored.
+	DefaultPricedCalls      int64 `json:"default_priced_calls"`
+	PriceSourceUnknownCalls int64 `json:"price_source_unknown_calls"`
 }
 
 // Summary handles GET /api/llm/usage?month=YYYY-MM (default: this month).
@@ -70,19 +92,28 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 // NewSummaryResponse shapes a usage summary as GET /api/llm/usage returns it.
 func NewSummaryResponse(sum Summary) SummaryResponse {
 	resp := SummaryResponse{
-		Month:                     sum.Month,
-		Since:                     sum.Since,
-		Until:                     sum.Until,
-		MonthlyBudgetUSD:          usd(sum.Budget.MonthlyMicroUSD),
-		InteractiveBudgetUSD:      usd(sum.Budget.InteractiveMicroUSD),
-		UserDailyBudgetUSD:        usd(sum.Budget.UserDailyMicroUSD),
-		UserMonthlyBudgetUSD:      usd(sum.Budget.UserMonthlyMicroUSD),
-		SpentUSD:                  usd(sum.TotalMicroUSD),
-		InteractiveSpentUSD:       usd(sum.InteractiveMicroUSD),
-		BackgroundSpentUSD:        usd(sum.TotalMicroUSD - sum.InteractiveMicroUSD),
-		UnrecordedUSD:             usd(sum.UnrecordedMicroUSD),
-		DefaultPriceUsedForModels: append([]string{}, sum.DefaultPriceUsedForModels...),
-		Lines:                     make([]LineResponse, len(sum.Lines)),
+		Month:                       sum.Month,
+		Since:                       sum.Since,
+		Until:                       sum.Until,
+		MonthlyBudgetUSD:            usd(sum.Budget.MonthlyMicroUSD),
+		InteractiveBudgetUSD:        usd(sum.Budget.InteractiveMicroUSD),
+		UserDailyBudgetUSD:          usd(sum.Budget.UserDailyMicroUSD),
+		UserMonthlyBudgetUSD:        usd(sum.Budget.UserMonthlyMicroUSD),
+		SpentUSD:                    usd(sum.TotalMicroUSD),
+		InteractiveSpentUSD:         usd(sum.InteractiveMicroUSD),
+		BackgroundSpentUSD:          usd(sum.TotalMicroUSD - sum.InteractiveMicroUSD),
+		UnrecordedUSD:               usd(sum.UnrecordedMicroUSD),
+		DefaultPriceUsedForModels:   append([]string{}, sum.DefaultPriceUsedForModels...),
+		DefaultPricedUSD:            usd(sum.DefaultPricedMicroUSD),
+		PriceSourceKnown:            sum.PriceSourceUnknownCalls == 0,
+		PriceSourceUnknownForModels: append([]string{}, sum.PriceSourceUnknownForModels...),
+		PriceSourceUnknownCalls:     sum.PriceSourceUnknownCalls,
+		PriceSourceUnknownUSD:       usd(sum.PriceSourceUnknownMicroUSD),
+		UnpricedModels:              append([]string{}, sum.UnpricedModels...),
+		Lines:                       make([]LineResponse, len(sum.Lines)),
+	}
+	if !resp.PriceSourceKnown {
+		resp.PriceSourceNote = priceSourceUnknownNote
 	}
 	for i, l := range sum.Lines {
 		resp.Lines[i] = LineResponse{
@@ -97,6 +128,9 @@ func NewSummaryResponse(sum Summary) SummaryResponse {
 			CacheReadTokens:  l.CacheReadTokens,
 			CacheWriteTokens: l.CacheWriteTokens,
 			CostUSD:          usd(l.CostMicroUSD),
+
+			DefaultPricedCalls:      l.DefaultPricedCalls,
+			PriceSourceUnknownCalls: l.PriceSourceUnknownCalls,
 		}
 	}
 	return resp

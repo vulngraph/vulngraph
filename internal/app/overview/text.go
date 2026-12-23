@@ -82,7 +82,7 @@ func (c ConnectorsSection) line() string {
 	if !c.Known {
 		return "connectors: not measured"
 	}
-	parts := []string{fmt.Sprintf("connectors: %d (%d enabled, %d last synced ok)", c.Total, c.Enabled, c.SyncOK)}
+	parts := []string{fmt.Sprintf("connectors: %d (%d enabled, %d synced ok, %d partial, %d stale)", c.Total, c.Enabled, c.SyncOK, c.Partial, c.Stale)}
 	if s := counts(c.ByType, nil); s != "" {
 		parts = append(parts, "by type "+s)
 	}

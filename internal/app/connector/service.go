@@ -601,6 +601,8 @@ func (s *Service) RecordSyncNoted(ctx context.Context, id string, runErr error, 
 	status, msg := SyncOK, note
 	if runErr != nil {
 		status, msg = SyncError, runErr.Error()
+	} else if partial && msg == "" {
+		msg = partialNoNote
 	}
 	if err := s.repo.SetSyncResult(ctx, id, status, msg, at, cleanNoOp, partial); err != nil {
 		return fmt.Errorf("RecordSync: %w", err)

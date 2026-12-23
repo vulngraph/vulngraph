@@ -17,7 +17,7 @@ func TestText_RendersKnownSections(t *testing.T) {
 		"as of 2026-12-08T10:00:00Z",
 		"findings: 12 open; severity critical 2, high 10; score band urgent 3; top owners payments 7, unresolved 4, platform 1; environments prod 9, dev 3",
 		"graph: ready; 700 assets, 20 roles, 10 repos; built 2026-12-08T09:00:00Z",
-		"connectors: 4 (3 enabled, 1 last synced ok); by type aws 2, github 2; oldest successful sync 2026-12-07T04:00:00Z; 1 enabled never synced",
+		"connectors: 7 (6 enabled, 1 synced ok, 2 partial, 1 stale); by type gcp 3, aws 2, github 2; oldest successful sync 2026-12-07T04:00:00Z; 1 enabled never synced",
 		"changes (24h): new_exposure 1, new_asset 1",
 		"- new_exposure lb-1 (load_balancer) 2026-12-08T08:00:00Z",
 		"- new_asset vm-1 (ec2_instance) 2026-12-08T09:00:00Z",

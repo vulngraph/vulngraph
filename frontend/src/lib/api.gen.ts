@@ -3411,7 +3411,7 @@ export interface components {
         IdentityHumans: {
             /** @description Console-capable, non-root principals deduplicated across accounts and sources — one person counts once. */
             distinct: number;
-            /** @description False when the people count is not measured. Either no source that could name a person was read (no IAM user whose console access is known and no directory identity is collected), or people sign in through SSO or SAML federation (`federation.sso_federation_roles`, `federation.sso_permission_sets` or `federation.saml_federation_roles` nonzero) and no directory or identity provider naming them is collected. `distinct` then counts only the IAM console users named (a lower bound), and must read as unknown, never as the headcount. */
+            /** @description False when the people count is not measured. Either no source that could name a person was read (no IAM user whose console access is known and no directory identity is collected), or people sign in through SSO or SAML federation (`federation.sso_federation_roles`, `federation.sso_permission_sets`, `federation.sso_groups` or `federation.saml_federation_roles` nonzero) and no directory or identity provider naming them is collected. `distinct` then counts only the IAM console users named (a lower bound), and must read as unknown, never as the headcount. */
             distinct_known: boolean;
             /** @description Why `distinct` is not measured. Present only when `distinct_known` is false. */
             unknown_reason?: string;
@@ -5353,6 +5353,11 @@ export interface components {
             stale: boolean;
             /** @description Enabled connector has racked up several consecutive Partial syncs — a best-effort collector (e.g. one AWS global service) keeps skipping. Distinct from stale: a Partial sync still succeeds overall (sync_status stays ok, last_success_at still advances), so this is the only signal that catches it. */
             partially_stale: boolean;
+            /**
+             * @description The one definition of a synced connector, which Home and the connectors page both count with. ok only when the last sync completed, is fresh and left no partial-sync note; partial when sync_status is ok but partially_stale is true or sync_error carries a partial-sync note (a skipped region, a missing permission); stale when no sync succeeded inside the staleness window.
+             * @enum {string}
+             */
+            health: "ok" | "partial" | "stale" | "pending" | "error";
             mode: components["schemas"]["ConnectorMode"];
             /**
              * @description Agentless disk scan opt-in; off until an admin enables it (PUT /api/connectors/{id}/disk-scan).

@@ -16,7 +16,7 @@ func (h *Handler) registerGraphStats(stats GraphStats) {
 		Name: "get_graph_stats",
 		Description: "Returns node counts (assets, IAM roles, repos) in the security knowledge graph, whether the graph engine has a completed, non-empty build loaded (ready), and when it was last built (last_built_at, null if never built). " +
 			"Also the fields of GET /api/graph/status: state (ready or not_ready), node_count, stale_seconds (seconds since the last build; null if never built) and worker_capacity (the worker's state, reason and limited_since; throttled or capacity_blocked is a limited worker holding work back, so the graph may be draining or behind; " +
-				"busy is every slot at its configured cap in use with work waiting its turn, not a limit; waiting counts admissions waiting in process and deferred those returned to the queue; null when not reported). " +
+			"busy is every slot at its configured cap in use with work waiting its turn, not a limit; waiting counts admissions waiting in process and deferred those returned to the queue; null when not reported). " +
 			"While the worker is held at start-up for database migrations the call fails saying so (the operator must run the migrate job). " +
 			"Use to gauge graph coverage before running Cypher queries.",
 		InputSchema: objSchema(nil),

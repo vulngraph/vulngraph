@@ -15,6 +15,7 @@ const org = {
   sync_status: "ok",
   stale: false,
   partially_stale: false,
+  health: "ok",
   mode: "read_only",
 };
 

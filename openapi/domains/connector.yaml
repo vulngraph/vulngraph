@@ -259,7 +259,7 @@ components:
       enum: [read_only, read_write]
     Connector:
       type: object
-      required: [id, type, name, enabled, sync_status, stale, partially_stale, mode, disk_scan_mode]
+      required: [id, type, name, enabled, sync_status, stale, partially_stale, health, mode, disk_scan_mode]
       properties:
         id: { type: string }
         type: { $ref: '#/components/schemas/ConnectorType' }
@@ -272,6 +272,14 @@ components:
         last_success_at: { type: string, format: date-time, description: 'Last sync that completed without error; null until the first success.' }
         stale: { type: boolean, description: 'Enabled connector has not SUCCEEDED within the staleness window — surfaces a collector that has silently stopped working, including one that keeps attempting but errors every time.' }
         partially_stale: { type: boolean, description: 'Enabled connector has racked up several consecutive Partial syncs — a best-effort collector (e.g. one AWS global service) keeps skipping. Distinct from stale: a Partial sync still succeeds overall (sync_status stays ok, last_success_at still advances), so this is the only signal that catches it.' }
+        health:
+          type: string
+          enum: [ok, partial, stale, pending, error]
+          description: >-
+            The one definition of a synced connector, which Home and the connectors page both count with.
+            ok only when the last sync completed, is fresh and left no partial-sync note; partial when
+            sync_status is ok but partially_stale is true or sync_error carries a partial-sync note (a skipped
+            region, a missing permission); stale when no sync succeeded inside the staleness window.
         mode: { $ref: '#/components/schemas/ConnectorMode' }
         disk_scan_mode: { type: string, enum: [off, existing_snapshots, create_snapshots], description: 'Agentless disk scan opt-in; off until an admin enables it (PUT /api/connectors/{id}/disk-scan).' }
     CreateConnectorRequest:

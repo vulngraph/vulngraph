@@ -104,6 +104,27 @@ const HEALTH_CHIPS: { key: ConnectorHealth; label: string }[] = [
   { key: "error", label: "errored" },
 ];
 
+const HEALTH_TONE: Record<ConnectorHealth, "ok" | "warning" | "error"> = {
+  ok: "ok", partial: "warning", stale: "error", pending: "warning", error: "error",
+};
+
+// SyncNote clamps a long note (every unread region is named) to three lines
+// with a toggle to read it whole.
+function SyncNote({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 180;
+  return (
+    <>
+      <span className={`${open ? "" : "line-clamp-3"} break-words text-text-2`}>{text}</span>
+      {long && (
+        <button type="button" onClick={() => setOpen(!open)} className="mt-0.5 text-teal hover:underline">
+          {open ? "show less" : "show all"}
+        </button>
+      )}
+    </>
+  );
+}
+
 function StatusBtn({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
   return (
     <button onClick={onClick} className={`rounded px-2 py-1 text-[11px] ${active ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"}`}>
@@ -162,11 +183,9 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-y-1">
         <div className="flex flex-wrap items-center gap-2">
-          <StatusDot
-            tone={c.sync_status === "ok" ? "ok" : c.sync_status === "error" ? "error" : "warning"}
-            label={c.sync_status}
-          />
-          {c.stale && <StatusDot tone="error" label="stale" />}
+          {/* The dot is the connector's health, not its raw sync_status: an ok
+              sync that left unread scopes or a missing permission is partial. */}
+          <StatusDot tone={HEALTH_TONE[c.health]} label={c.health} />
           {c.partially_stale && <StatusDot tone="warning" label="partially stale" />}
         </div>
         <div
@@ -192,14 +211,20 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
       {c.sync_error && c.sync_status === "ok" && (
         <div className="mt-2 rounded border border-[var(--st-med-bd)] bg-[var(--st-med-bg)] px-2.5 py-1.5 text-[11px]">
           <span className="font-medium text-[var(--st-med-fg)]">Partial sync: </span>
-          <span className="line-clamp-3 break-words text-text-2">{c.sync_error}</span>
+          <SyncNote text={c.sync_error} />
           <p className="mt-1 text-text-3">What was read is stored; nothing outside it was retired.</p>
         </div>
+      )}
+      {/* A streak recorded before partial syncs carried a note: never an empty explanation. */}
+      {!c.sync_error && c.partially_stale && (
+        <p className="mt-2 text-[11px] text-[var(--st-med-fg)]">
+          Partial sync: recent syncs keep finishing partial, and the collector did not report why.
+        </p>
       )}
       {c.sync_error && c.sync_status !== "ok" && (
         <div className="mt-2 rounded border border-[var(--st-crit-bd)] bg-[var(--st-crit-bg)] px-2.5 py-1.5 text-[11px]">
           <span className="font-medium text-[var(--st-crit-fg)]">Sync failed: </span>
-          <span className="line-clamp-3 break-words text-text-2">{c.sync_error}</span>
+          <SyncNote text={c.sync_error} />
           <p className="mt-1 text-text-3">Check your credentials and try syncing again.</p>
         </div>
       )}

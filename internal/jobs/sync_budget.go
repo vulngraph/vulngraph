@@ -30,8 +30,11 @@ const syncWriteReserve = 10 * time.Minute
 // own budget, as opposed to the job being cancelled or timing out.
 var errCollectionBudget = errors.New("collection exceeded its time budget")
 
-// maxUnreadNamed bounds how many unread scopes the connector's note names.
-const maxUnreadNamed = 5
+// maxUnreadNamed bounds how many unread scopes the connector's note names. It
+// is far above one connector's region count (about 36 AWS regions plus global
+// services), so in practice the note names every unread scope: the operator
+// needs the whole list to see what is missing, and the UI expands it.
+const maxUnreadNamed = 100
 
 // collectionDeadline is when collection must stop: the job's deadline less the
 // write reserve. A ctx without a deadline (a direct call, not River) is given
@@ -120,7 +123,7 @@ func budgetNote(budget time.Duration, unread []string) string {
 	named := unread[:min(len(unread), maxUnreadNamed)]
 	note += fmt.Sprintf("; %d scopes not read: %s", len(unread), strings.Join(named, ", "))
 	if len(unread) > len(named) {
-		note += ", ..."
+		note += fmt.Sprintf(", and %d more", len(unread)-len(named))
 	}
 	return note
 }

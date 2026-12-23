@@ -8,8 +8,8 @@ import { renderApp } from "../test/render";
 const summaryData = { total: 100, by_severity: { critical: 7, high: 31 }, by_band: { page: 4, high: 20, pipeline: 50, monitor: 26 }, unenriched: 0 };
 const complianceData = { total: 28, passing: 10, controls: [] };
 const connectorData = [
-  { id: "c1", type: "aws", name: "aws-1", sync_status: "ok", last_synced_at: "2026-06-15T00:00:00Z" },
-  { id: "c2", type: "aws", name: "aws-2", sync_status: "pending", last_synced_at: null },
+  { id: "c1", type: "aws", name: "aws-1", sync_status: "ok", health: "ok", last_synced_at: "2026-06-15T00:00:00Z" },
+  { id: "c2", type: "aws", name: "aws-2", sync_status: "pending", health: "pending", last_synced_at: null },
 ];
 const decisionData = { items: [], next_cursor: "" };
 const clusterData = {
@@ -93,7 +93,7 @@ test("shows empty top risks message when all findings are monitor band", async (
     http.get("/api/compliance", () => HttpResponse.json(complianceData)),
     // All connectors synced (no pending) so we get the happy-path empty state.
     http.get("/api/connectors", () => HttpResponse.json([
-      { id: "c1", type: "aws", name: "aws-1", sync_status: "ok", last_synced_at: "2026-06-15T00:00:00Z" },
+      { id: "c1", type: "aws", name: "aws-1", sync_status: "ok", health: "ok", last_synced_at: "2026-06-15T00:00:00Z" },
     ])),
     http.get("/api/decisions", () => HttpResponse.json(decisionData)),
     http.get("/api/findings/clusters", () => HttpResponse.json({ items: [
@@ -166,16 +166,16 @@ test("with connectors configured it does not show the first-run prompt", async (
   expect(screen.queryByText("Connect your first source")).not.toBeInTheDocument();
 });
 
-const okConnector = { id: "c1", type: "aws", name: "aws-1", sync_status: "ok", last_synced_at: "2026-06-15T00:00:00Z", stale: false, partially_stale: false };
+const okConnector = { id: "c1", type: "aws", name: "aws-1", sync_status: "ok", health: "ok", last_synced_at: "2026-06-15T00:00:00Z", stale: false, partially_stale: false };
 const monitorOnlyClusters = { items: [
   { check_id: "aws-privesc-01", title: "IAM expected", severity: "critical", source: "cspm", max_score: 20,
     worst_band: "monitor", instances: 5, resources: 5, known_exploited: false, last_detected: "2026-06-10T00:00:00Z" },
 ] };
 
 test.each([
-  ["stale", { stale: true }, "1 stale"],
-  ["partially stale", { partially_stale: true }, "1 partial"],
-  ["finished partial (a missing permission)", { sync_error: "iam: AccessDenied on GetAccountAuthorizationDetails" }, "1 partial"],
+  ["stale", { stale: true, health: "stale" }, "1 stale"],
+  ["partially stale", { partially_stale: true, health: "partial" }, "1 partial"],
+  ["finished partial (a missing permission)", { sync_error: "iam: AccessDenied on GetAccountAuthorizationDetails", health: "partial" }, "1 partial"],
 ])("a connector with sync ok but %s is not counted as synced and the banner is not an all-clear", async (_n, flags, sub) => {
   server.use(
     http.get("/api/connectors", () => HttpResponse.json([{ ...okConnector, ...flags }])),
@@ -192,7 +192,7 @@ test.each([
 
 test("an errored connector is listed as failed, not pending", async () => {
   server.use(
-    http.get("/api/connectors", () => HttpResponse.json([{ ...okConnector, sync_status: "error" }])),
+    http.get("/api/connectors", () => HttpResponse.json([{ ...okConnector, sync_status: "error", health: "error" }])),
     ...baseHandlers(),
   );
   renderApp("/");

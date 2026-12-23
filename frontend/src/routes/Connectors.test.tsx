@@ -16,6 +16,7 @@ const conn = {
   last_success_at: "2026-06-10T00:00:00Z",
   stale: false,
   partially_stale: false,
+  health: "ok",
   mode: "read_only",
 };
 
@@ -146,7 +147,7 @@ test("okta's api_token renders masked, github's private_key_pem renders as a tex
 test("a disabled connector and a stale connector look visually distinct from a healthy one", async () => {
   const healthy = { ...conn, id: "c-healthy", name: "healthy" };
   const disabled = { ...conn, id: "c-disabled", name: "disabled-conn", enabled: false };
-  const stale = { ...conn, id: "c-stale", name: "stale-conn", stale: true };
+  const stale = { ...conn, id: "c-stale", name: "stale-conn", stale: true, health: "stale" };
   server.use(
     meHandler("admin"),
     http.get("/api/connectors", () => HttpResponse.json([healthy, disabled, stale])),
@@ -312,13 +313,16 @@ test("an ok sync with a sync_error note renders as a partial sync, not a failure
   const note = "collection exceeded its time budget (20m0s); 2 scopes not read: r2, r3";
   server.use(
     meHandler("viewer"),
-    http.get("/api/connectors", () => HttpResponse.json([{ ...conn, sync_error: note }])),
+    http.get("/api/connectors", () => HttpResponse.json([{ ...conn, sync_error: note, health: "partial" }])),
   );
 
   renderWithClient(<ConnectorsSection />);
 
   expect(await screen.findByText(note)).toBeInTheDocument();
   expect(screen.getByText(/Partial sync:/)).toBeInTheDocument();
+  // The dot says partial, never a green "ok" beside the partial-sync box.
+  expect(screen.getByText("partial")).toBeInTheDocument();
+  expect(screen.queryByText("ok")).not.toBeInTheDocument();
   expect(screen.queryByText(/Sync failed:/)).not.toBeInTheDocument();
   expect(screen.queryByText(/Check your credentials/)).not.toBeInTheDocument();
 });
@@ -326,7 +330,7 @@ test("an ok sync with a sync_error note renders as a partial sync, not a failure
 test("a failed sync still renders as a failure", async () => {
   server.use(
     meHandler("viewer"),
-    http.get("/api/connectors", () => HttpResponse.json([{ ...conn, sync_status: "error", sync_error: "assume role denied" }])),
+    http.get("/api/connectors", () => HttpResponse.json([{ ...conn, sync_status: "error", sync_error: "assume role denied", health: "error" }])),
   );
 
   renderWithClient(<ConnectorsSection />);
@@ -344,9 +348,9 @@ test("filter chips count partial and stale connectors apart from ok", async () =
     http.get("/api/connectors", () =>
       HttpResponse.json([
         conn,
-        { ...conn, id: "c2", name: "streak", partially_stale: true },
-        { ...conn, id: "c3", name: "denied", sync_error: "iam: AccessDenied" },
-        { ...conn, id: "c4", name: "old", stale: true },
+        { ...conn, id: "c2", name: "streak", partially_stale: true, health: "partial" },
+        { ...conn, id: "c3", name: "denied", sync_error: "iam: AccessDenied", health: "partial" },
+        { ...conn, id: "c4", name: "old", stale: true, health: "stale" },
       ]),
     ),
   );
@@ -360,4 +364,29 @@ test("filter chips count partial and stale connectors apart from ok", async () =
   expect(screen.getByText("denied")).toBeInTheDocument();
   expect(screen.queryByText("prod")).not.toBeInTheDocument();
   expect(screen.queryByText("old")).not.toBeInTheDocument();
+});
+
+// pg-staging read partially_stale with an empty sync_error: the card must still
+// say the syncs are partial rather than show nothing.
+test("a partially stale connector with no note still explains itself", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/connectors", () => HttpResponse.json([{ ...conn, partially_stale: true, health: "partial" }])),
+  );
+
+  renderWithClient(<ConnectorsSection />);
+
+  expect(await screen.findByText(/recent syncs keep finishing partial/)).toBeInTheDocument();
+});
+
+// Every unread region is named; a long note is clamped with a toggle.
+test("a long sync note can be expanded", async () => {
+  const note = "collection exceeded its time budget (20m0s); 36 scopes not read: " + Array.from({ length: 36 }, (_, i) => `region-${i}`).join(", ");
+  server.use(meHandler("viewer"), http.get("/api/connectors", () => HttpResponse.json([{ ...conn, sync_error: note, health: "partial" }])));
+
+  renderWithClient(<ConnectorsSection />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "show all" }));
+  expect(screen.getByRole("button", { name: "show less" })).toBeInTheDocument();
+  expect(screen.getByText(note)).not.toHaveClass("line-clamp-3");
 });

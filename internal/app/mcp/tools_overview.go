@@ -17,7 +17,7 @@ func (h *Handler) WithEstateOverview(o EstateOverview) *Handler {
 	h.register(tool{
 		Name: "get_estate_overview",
 		Description: "A small precomputed picture of the estate for orientation: open findings (by severity, score band, top owners and environments), " +
-			"graph size and readiness, connectors and their last sync, inventory changes in the last 24 hours, and suppressions. " +
+			"graph size and readiness, connectors and their last sync (sync_ok counts only complete, fresh syncs; partial and stale are counted apart, as the UI does), inventory changes in the last 24 hours, and suppressions. " +
 			"Each section has its own known flag: known false means NOT MEASURED, never zero or none, and its values must be ignored. " +
 			"The snapshot is normally under a minute old, and up to five minutes old when a refresh is failing or slow (see generated_at); verify specifics with the other tools.",
 		InputSchema: objSchema(nil),

@@ -3165,7 +3165,13 @@ export interface components {
             exposure: {
                 known: boolean;
                 unavailable_reason?: string;
+                /** @description True for a confirmed or possible exposure. Meaningful only when known is true. */
                 exposed_to_internet: boolean;
+                /**
+                 * @description The graded exposure; absent when known is false.
+                 * @enum {string}
+                 */
+                exposure_tier?: "confirmed" | "possible" | "none";
             };
             blast_radius: {
                 known: boolean;

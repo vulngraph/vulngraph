@@ -6069,6 +6069,7 @@
         "module:internal/app/asset/codeowners.go",
         "module:internal/app/asset/context_file.go",
         "module:internal/app/asset/cursor.go",
+        "module:internal/app/asset/deploy_state.go",
         "module:internal/app/asset/domain.go",
         "module:internal/app/asset/domain_derivations.go",
         "module:internal/app/asset/drift.go",

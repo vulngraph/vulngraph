@@ -54,7 +54,11 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // confirmed exposure only, so cached findings on possible-tier assets need a pass.
 // v8: an IAM role is fix-safe only with idle evidence, and an Identity Center role
 // carries no safety class, so roles stored as safe re-enrich once.
-const LogicVersion = "v8"
+// v9: a package nothing was found running is deploy-unknown, not undeployed, unless
+// every container runtime has a workload inventory. Unknown earns a pipeline-sized
+// factor, and the KEV floor drops from page to high only for a proven-absent
+// package, so supply-chain findings re-enrich once.
+const LogicVersion = "v9"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

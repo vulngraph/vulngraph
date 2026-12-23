@@ -357,7 +357,12 @@ func (s *Service) buildContextPack(ctx context.Context, f finding.Finding, br as
 		return peers
 	}
 	pack.Exposure.InternetFacing = enrich.ConfirmsResourceExposure(f, f.ResourceID)
-	pack.Exposure.EdgeTier, pack.Exposure.EdgeKnown = s.exposureEdgeTier(ctx, f.ResourceID)
+	// A package purl never carries an exposed_to_internet edge of its own; its
+	// exposure is rolled up from the workloads running it, below.
+	isPackage := f.Source == "supply_chain" && f.ResourceType == "package"
+	if !isPackage {
+		pack.Exposure.EdgeTier, pack.Exposure.EdgeKnown = s.exposureEdgeTier(ctx, f.ResourceID)
+	}
 	if pack.Exposure.EdgeTier == asset.PublicAccessConfirmed {
 		pack.Exposure.InternetFacing = true
 	}
@@ -429,6 +434,9 @@ func (s *Service) buildContextPack(ctx context.Context, f finding.Finding, br as
 	// ── Supply-chain blast path (supply_chain findings only) ───────────────────
 	if f.Source == "supply_chain" {
 		pack.SupplyChain = s.buildSupplyChainPath(ctx, f.ResourceID)
+		if isPackage {
+			pack.SupplyChain.applyExposure(&pack.Exposure)
+		}
 	}
 
 	// ── Impact / safe-to-fix (structural; action folded in later) ──────────────
@@ -752,16 +760,8 @@ func (p ContextPack) fingerprintExtra() []string {
 	if p.Identity != nil {
 		extra = append(extra, "identity:executes_as="+p.Identity.ExecutesAsID)
 	}
-	// Repository identities, distinct workload witnesses and read coverage all
-	// change the evidence presented to the reasoner. extra is sorted below.
 	if sc := p.SupplyChain; sc != nil {
-		extra = append(extra, "sc:repo_read="+string(sc.RepoRead), "sc:workload_read="+string(sc.WorkloadRead))
-		for _, id := range sc.RepoIDs {
-			extra = append(extra, fmt.Sprintf("sc:repo=%q", id))
-		}
-		for _, w := range sc.Workloads {
-			extra = append(extra, fmt.Sprintf("sc:workload=%q %q", w.ID, w.Type))
-		}
+		extra = append(extra, sc.fingerprintParts()...)
 	}
 	sort.Strings(extra)
 	return extra

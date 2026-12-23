@@ -245,6 +245,19 @@ bounded scoring heuristic, not proof of safety or absence of other entry points;
 reachability adds no negative factor. The scoring logic version advances to `v2` so the
 existing full-pass mechanism recalculates findings previously suppressed by name.
 
+A vulnerable package has a deploy state: `deployed` (a fresh `runs_image` workload edge, a VM
+inventory or a repository deployment shows something running it), `absent` or `unknown`. A package
+is `absent` only when no workload runs it and every container runtime has a workload inventory:
+at least one inventory source exists (an ECS cluster, a Kubernetes connector or a Cloud Run
+service) and no EKS, GKE or OKE cluster lacks a Kubernetes connector reading it. Images are
+pullable from any account, so coverage is estate-wide. Anything else with no workload found is
+`unknown`, which adds a small positive factor (10 points: a critical package with an unread
+lineage reaches the pipeline band instead of staying in monitor). A known-exploited (KEV) package
+floors to the page band when deployed or unknown, and to the high band only when absent. The
+finding context reports `deploy_state`, the workloads running the package and the strongest
+exposure tier among them, and says why a state is unknown. The coverage report counts managed
+clusters against Kubernetes clusters with a workload inventory.
+
 ## Scanning
 
 Vulngraph analyzes container images and package inventories and supports opt-in

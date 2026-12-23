@@ -84,6 +84,7 @@ type Service struct {
 	repo           Repo
 	deletionProofs DeletionProofs
 	loadSet        LoadSetMarker // nil = load-set writes are not recorded
+	inventory      inventoryCache
 }
 
 type DeletionProofs interface {

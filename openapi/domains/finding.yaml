@@ -699,13 +699,22 @@ components:
             Supply-chain findings only. Counts cover distinct repository dependency
             and deployment endpoints observed in the graph. The workload read covers
             the returned repositories. A truncated read can omit further links.
-            Runtime package presence needs independent evidence.
-          required: [repo_read, workload_read, repositories_observed, workloads_observed]
+            Runtime package presence needs independent evidence. The workload read and
+            the workload count cover repository deployments and the workloads or
+            hosts running the package through a container image or host inventory.
+            deploy_state is absent only when no workload runs the package AND every
+            container runtime has a workload inventory; unknown means nothing was
+            found but the absence is not proven.
+          required: [repo_read, workload_read, repositories_observed, workloads_observed, deploy_state]
           properties:
             repo_read: { type: string, enum: [complete, truncated, unavailable] }
             workload_read: { type: string, enum: [complete, truncated, unavailable] }
             repositories_observed: { type: integer, minimum: 0 }
             workloads_observed: { type: integer, minimum: 0 }
+            deploy_state: { type: string, enum: [deployed, absent, unknown] }
+            inventory_gap:
+              type: string
+              description: Which container runtimes lack a workload inventory, when that is why deploy_state is unknown.
         provenance:
           type: object
           properties:

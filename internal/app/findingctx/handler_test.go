@@ -87,7 +87,7 @@ func TestRepositoryDeploymentEvidenceInResponse(t *testing.T) {
 	require.NotContains(t, out.Narrative, "No workload")
 	encoded, err := json.Marshal(out.RepositoryLineage)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"repo_read":"truncated","workload_read":"unavailable","repositories_observed":1,"workloads_observed":0}`, string(encoded))
+	require.JSONEq(t, `{"repo_read":"truncated","workload_read":"unavailable","repositories_observed":1,"workloads_observed":0,"deploy_state":"unknown"}`, string(encoded))
 	require.Nil(t, toResponse(FindingContext{}).RepositoryLineage)
 }
 

@@ -55,7 +55,8 @@ func newFindingReadService(blast respond.BlastRadiusProvider, peers respond.Peer
 	svc := respond.NewReadService(blast, peers, assets).
 		WithOwnerTagKeys(ownerKeys). // same owner keys enrich routes by
 		WithFactors(factors).        // score breakdown in finding-detail view
-		WithRepositoryLineage(assets)
+		WithRepositoryLineage(assets).
+		WithWorkloadInventory(assets) // deploy state of a package: absent only when every runtime is inventoried
 	if scorer != nil {
 		svc.WithEPSS(scorer) // live EPSS probability for CVE findings
 	}
@@ -66,4 +67,5 @@ func newFindingReadService(blast respond.BlastRadiusProvider, peers respond.Peer
 type findingReadAssets interface {
 	respond.Lineage
 	respond.RepositoryLineage
+	respond.InventoryReader
 }

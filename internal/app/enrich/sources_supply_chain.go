@@ -2,6 +2,7 @@ package enrich
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -22,7 +23,7 @@ const maxSupplyChainRepos = 200
 // (glibc, openssl) is referenced by many images, each run by many pods. Beyond
 // the cap the traversal is a best-effort sample — enough to establish "runs on
 // an exposed pod", never an exhaustive walk.
-const maxSupplyChainImages = 200
+const maxSupplyChainImages = asset.MaxLineageImages
 
 // maxSupplyChainWorkloads caps reposDeployExposure's second hop
 // (workloads → exposed_to_internet) the same way imageDeployExposure caps its
@@ -32,7 +33,7 @@ const maxSupplyChainImages = 200
 // produce a much larger workload list. Unbounded, that list feeds a ClickHouse
 // CHIn (values interpolated into the query text, not true bind parameters),
 // which can exceed max_query_size.
-const maxSupplyChainWorkloads = 200
+const maxSupplyChainWorkloads = asset.MaxLineageWorkloads
 
 // LineageProvider walks the supply-chain → cloud edges: package ← repo (depends_on)
 // and repo → workload (deploys_to) → exposed_to_internet. Satisfied by asset.Service.
@@ -52,7 +53,19 @@ type LineageProvider interface {
 // measurement: the unvisited remainder may be exposed. Nothing may demote a
 // finding to contained on a truncated walk.
 type deployExposure struct {
-	lineage, deployed, exposed, truncated bool
+	lineage, imageLineage, deployed, exposed, truncated bool
+}
+
+// unknownDeployPoints is the factor a package earns when nothing was found
+// running it but the absence is not proven (asset.DeployUnknown). It is sized so
+// a critical (base 40) with an unread lineage reaches ThresholdPipeline: an
+// unread lineage must be reasoned about, not filed under monitor.
+const unknownDeployPoints = 10
+
+// InventoryProvider reports which container runtimes have a workload inventory.
+// Satisfied by asset.Service.
+type InventoryProvider interface {
+	WorkloadInventory(context.Context) (asset.WorkloadInventory, error)
 }
 
 // EngineDeployGraph queries the graph engine for workloads deployed from repos and their
@@ -88,6 +101,9 @@ type SupplyChainExposure struct {
 	// too). See FleetCanonical and AlertCarrier.
 	Fleets FleetFindingLister
 	Reach  ReachProvider
+	// Inventory decides whether "no workload runs this" is an observation.
+	// Optional: nil never proves absence, so such a package is deploy-unknown.
+	Inventory InventoryProvider
 }
 
 func (SupplyChainExposure) Name() string { return "supply_chain_exposure" }
@@ -111,8 +127,19 @@ func (s SupplyChainExposure) Evaluate(ctx context.Context, f finding.Finding) (F
 	if err != nil {
 		return Factor{}, false, err
 	}
-	if !de.lineage || !de.deployed {
-		return Factor{}, false, nil // no dependent repo, or shipped but never deployed
+	if !de.deployed {
+		state, inv, err := s.deployState(ctx, de)
+		if err != nil {
+			return Factor{}, false, err
+		}
+		if state == asset.DeployAbsent {
+			return Factor{}, false, nil // every runtime is inventoried and none runs it
+		}
+		return Factor{
+			Source: s.Name(),
+			Points: unknownDeployPoints,
+			Detail: "deploy state unknown: no workload found running the package, but " + unknownDeployReason(de, inv),
+		}, true, nil
 	}
 	if de.exposed {
 		return Factor{
@@ -136,6 +163,48 @@ func (s SupplyChainExposure) Evaluate(ctx context.Context, f finding.Finding) (F
 func (s SupplyChainExposure) PackageDeployExposure(ctx context.Context, packageID string) (anyDeployed, anyExposed, truncated bool, err error) {
 	de, err := s.packageDeployExposure(ctx, packageID)
 	return de.deployed, de.exposed, de.truncated, err
+}
+
+// PackageDeployState is the package's tri-state deploy state and the coverage
+// it was decided against. Scoring (the supply-chain factor, the KEV floor) and
+// the respond context decide it through asset.ClassifyDeploy, never separately.
+func (s SupplyChainExposure) PackageDeployState(ctx context.Context, packageID string) (asset.DeployState, asset.WorkloadInventory, error) {
+	de, err := s.packageDeployExposure(ctx, packageID)
+	if err != nil {
+		return asset.DeployUnknown, asset.WorkloadInventory{}, err
+	}
+	return s.deployState(ctx, de)
+}
+
+// deployState reads the inventory only when it can change the answer: a package
+// already running, never linked to an image, or on a truncated walk is decided
+// without it.
+func (s SupplyChainExposure) deployState(ctx context.Context, de deployExposure) (asset.DeployState, asset.WorkloadInventory, error) {
+	ev := asset.DeployEvidence{Lineage: de.lineage, ImageLineage: de.imageLineage, Running: de.deployed, Truncated: de.truncated}
+	var inv asset.WorkloadInventory
+	if !ev.Running && ev.ImageLineage && !ev.Truncated && s.Inventory != nil {
+		var err error
+		if inv, err = s.Inventory.WorkloadInventory(ctx); err != nil {
+			return asset.DeployUnknown, asset.WorkloadInventory{}, fmt.Errorf("deploy state: %w", err)
+		}
+	}
+	return asset.ClassifyDeploy(ev, inv), inv, nil
+}
+
+// unknownDeployReason says why an unrun package is not proven absent, most
+// specific cause first.
+func unknownDeployReason(de deployExposure, inv asset.WorkloadInventory) string {
+	switch {
+	case !de.lineage:
+		return "it is not linked to any repository, image or host"
+	case de.truncated:
+		return "the lineage walk hit a fan-out cap"
+	case !de.imageLineage:
+		return "it is linked to no container image whose runtime inventory could show it"
+	case inv.Gap() != "":
+		return inv.Gap()
+	}
+	return "workload inventory coverage could not be read"
 }
 
 // RepoDeployExposure implements enrich.SupplyChainReachProvider (mustfix.go) for
@@ -203,10 +272,11 @@ func (s SupplyChainExposure) packageDeployExposure(ctx context.Context, packageI
 		return deployExposure{}, err
 	}
 	return deployExposure{
-		lineage:   repo.lineage || img.lineage || vm.lineage,
-		deployed:  repo.deployed || img.deployed || vm.deployed,
-		exposed:   vm.exposed,
-		truncated: truncated || repo.truncated || img.truncated || vm.truncated,
+		lineage:      repo.lineage || img.lineage || vm.lineage,
+		imageLineage: img.lineage,
+		deployed:     repo.deployed || img.deployed || vm.deployed,
+		exposed:      vm.exposed,
+		truncated:    truncated || repo.truncated || img.truncated || vm.truncated,
 	}, nil
 }
 
@@ -280,30 +350,29 @@ func (s SupplyChainExposure) imageDeployExposure(ctx context.Context, imgEdges [
 	if len(imageIDs) == 0 {
 		return deployExposure{}, nil // package not linked to any image — no image lineage
 	}
-	truncated := len(imageIDs) > maxSupplyChainImages
-	if truncated {
-		imageIDs = imageIDs[:maxSupplyChainImages]
-	}
 
 	// One batched read covers all selected images and deduplicates workloads
 	// in storage. Shared pods cannot consume the cap once per image.
-	podEdges, podTruncated, err := s.Graph.LineageSources(ctx, imageIDs, "runs_image", maxSupplyChainWorkloads)
+	runners, err := asset.ImageRunnersOf(ctx, s.Graph, imageIDs, maxSupplyChainImages, maxSupplyChainWorkloads)
 	if err != nil {
-		return deployExposure{lineage: true}, err
+		return deployExposure{lineage: true, imageLineage: true}, err
 	}
-	podIDs := uniqueSrcIDs(podEdges)
-	truncated = truncated || podTruncated
-
-	if len(podIDs) == 0 {
-		return deployExposure{lineage: true}, nil // image exists but no live pod runs it
+	if len(runners.Workloads) == 0 {
+		// No fresh runs_image edge. Whether that means nothing runs it is the
+		// caller's deploy-state question, never answered here.
+		return deployExposure{lineage: true, imageLineage: true, truncated: runners.Truncated}, nil
 	}
 
 	// Step 3: pod → internet.
+	podIDs := make([]string, len(runners.Workloads))
+	for i, w := range runners.Workloads {
+		podIDs[i] = w.SrcID
+	}
 	exposed, unknown, err := s.workloadExposure(ctx, podIDs)
 	if err != nil {
-		return deployExposure{lineage: true, deployed: true}, err
+		return deployExposure{lineage: true, imageLineage: true, deployed: true}, err
 	}
-	return deployExposure{lineage: true, deployed: true, exposed: exposed, truncated: truncated || unknown}, nil
+	return deployExposure{lineage: true, imageLineage: true, deployed: true, exposed: exposed, truncated: runners.Truncated || unknown}, nil
 }
 
 // isSupplyChainPackage reports whether a finding's resource is a bare package

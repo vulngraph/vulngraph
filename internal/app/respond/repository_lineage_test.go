@@ -17,7 +17,12 @@ type repositoryReads struct {
 	require                          *require.Assertions
 }
 
+// LineageSources answers the repository read and reports no runtime lineage:
+// the package runs nowhere the graph knows of, whatever its repositories say.
 func (r *repositoryReads) LineageSources(_ context.Context, ids []string, relation string, limit int) ([]asset.Edge, bool, error) {
+	if relation == "runs_package" {
+		return nil, false, nil
+	}
 	r.require.Equal([]string{"pkg:a"}, ids)
 	r.require.Equal("depends_on", relation)
 	r.require.Equal(maxRepos, limit)

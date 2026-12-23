@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
@@ -57,6 +58,10 @@ func buildNarrative(pack respond.ContextPack) string {
 	// Direct access comes from current finding evidence. The score can also
 	// carry a modeled inbound path when direct access has never been observed.
 	switch {
+	case pack.SupplyChain != nil && f.ResourceType == "package":
+		if sentence := packageExposureSentence(pack); sentence != "" {
+			s = append(s, sentence)
+		}
 	case pack.Exposure.InternetFacing && pack.Exposure.Privileged:
 		s = append(s, "Findings provide evidence of public access and a privilege-escalation path on this resource.")
 	case pack.Exposure.InternetFacing:
@@ -109,6 +114,25 @@ func buildNarrative(pack respond.ContextPack) string {
 	}
 
 	return strings.Join(s, " ")
+}
+
+// packageExposureSentence states a package's exposure, which is its running
+// workloads' exposure: a package purl has no exposed_to_internet edge of its own,
+// so the absence of one on it says nothing. Empty when nothing runs the package,
+// which the lineage summary already states.
+func packageExposureSentence(pack respond.ContextPack) string {
+	sc := pack.SupplyChain
+	switch {
+	case pack.Exposure.InternetFacing:
+		return "A workload running this package has confirmed internet exposure."
+	case pack.Exposure.PossiblyExposed():
+		return "A workload running this package may be reachable from the internet (possible-tier exposure)."
+	case pack.Exposure.EdgeKnown && sc.State() == asset.DeployDeployed:
+		return "No workload running this package has an observed internet exposure."
+	case pack.Exposure.EdgeKnown:
+		return ""
+	}
+	return "Whether a workload running this package is internet-exposed is unknown."
 }
 
 // transitivelyReachable reports whether the enrich pipeline's internet-hops BFS

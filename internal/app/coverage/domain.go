@@ -191,6 +191,15 @@ var LineageStages = []LineageStage{
 		Name: "VMs", Kind: StageAssets, Types: []string{"ec2_instance", "gce_instance", "azure_vm"},
 		Question: "how many virtual machines exist at all",
 	},
+	{
+		Name: "managed Kubernetes clusters", Kind: StageAssets, Types: []string{"eks_cluster", "gke_cluster"},
+		Question: "how many clusters run pods the cloud collectors cannot see",
+	},
+	{
+		Name: "Kubernetes clusters with a workload inventory", Kind: StageAssets, Types: []string{"k8s_cluster"},
+		Question: "does a Kubernetes connector read the pods of each managed cluster; below 100% the clusters left over have no workload inventory, so a package no pod runs is deploy-unknown, never undeployed",
+		OfStage:  "managed Kubernetes clusters",
+	},
 }
 
 // CheckFact is one registered check plus, when live, the evidence its predicate

@@ -268,7 +268,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	// exact same package↔deployment lineage, so they can never disagree about
 	// what "reachable" means for a supply-chain finding. Fleets lets it defer a
 	// VM-only package to its per-fleet vm_vuln findings (one finding per host fleet).
-	supplyChainExposure := enrich.SupplyChainExposure{Graph: assetSvc, Engine: supplyChainEngine, Fleets: findingSvc, Reach: reachProvider}
+	supplyChainExposure := enrich.SupplyChainExposure{Graph: assetSvc, Engine: supplyChainEngine, Fleets: findingSvc, Reach: reachProvider, Inventory: assetSvc}
 
 	// SSO-graph resolver: grounds the compensating-control decision so an
 	// SSO permission set that grants admin is not demoted as "SSO-gated". Shared by
@@ -277,12 +277,12 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	signalRepo := enrich.NewSignalCHRepo(ch)
 	enrichSvc := enrich.NewService(findingSvc, signalRepo, []enrich.Source{
 		enrich.BaseSeverity{},
-		enrich.ExposureType{},   // medium exposure findings boosted to the high band
-		enrich.CriticalFloor{},  // context-independent criticals (root access key) → page band floor
-		enrich.SignalFloor{},    // secrets/web-vulns/IaC on edge-less resource types → out of monitor
-		enrich.HygieneCeiling{}, // IAM hygiene/optimization advisories (right-size, rotate, disable-if-unused) capped below page band
-		enrich.KEV{},
-		enrich.RootCauseKEV{}, // a base-image root cause pages for the KEV members it carries (their own alerts are suppressed)
+		enrich.ExposureType{},                   // medium exposure findings boosted to the high band
+		enrich.CriticalFloor{},                  // context-independent criticals (root access key) → page band floor
+		enrich.SignalFloor{},                    // secrets/web-vulns/IaC on edge-less resource types → out of monitor
+		enrich.HygieneCeiling{},                 // IAM hygiene/optimization advisories (right-size, rotate, disable-if-unused) capped below page band
+		enrich.KEV{Deploy: supplyChainExposure}, // a KEV package nothing runs, in a fully inventoried estate, floors to high not page
+		enrich.RootCauseKEV{},                   // a base-image root cause pages for the KEV members it carries (their own alerts are suppressed)
 		blastSource,
 		enrich.TeamHistory{Provider: memorySvc}, // decaying-memory model
 		&enrich.CrossCluster{Findings: findingSvc},
@@ -374,6 +374,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	).WithFactors(signalRepo). // per-source score breakdown → reason prompt
 					WithEPSS(epssCache).                    // live EPSS probability for CVE findings
 					WithRepositoryLineage(assetSvc).        // bounded repository deployment lineage
+					WithWorkloadInventory(assetSvc).        // deploy state of a package: absent only when every runtime is inventoried
 					WithOwnerTagKeys(ownerTagKeys(getenv)). // same owner keys enrich routes by
 					WithReasonCacheMetrics(metrics).        // planFor cache hit/miss
 		// executor.HasExecutableAction is the single source of truth for what

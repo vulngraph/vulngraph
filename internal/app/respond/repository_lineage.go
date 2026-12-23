@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // RepositoryLineage reads distinct typed endpoints with a one-row truncation
@@ -24,24 +26,127 @@ const (
 	LineageTruncated   LineageRead = "truncated"
 )
 
-// SupplyChainPath traces recorded repository dependencies and deployments.
-// WorkloadRead describes the repositories actually checked. A complete second
-// read cannot fill gaps in a truncated first read. Neither read inspects workloads.
+// InventoryReader reports which container runtimes have a workload inventory,
+// the half of the deploy-state decision the graph cannot answer itself.
+// asset.Service satisfies it.
+type InventoryReader interface {
+	WorkloadInventory(ctx context.Context) (asset.WorkloadInventory, error)
+}
+
+// maxExposureReads bounds the per-workload exposure edge reads of the rollup.
+const maxExposureReads = maxWorkloads
+
+// SupplyChainPath traces where a vulnerable package is declared and runs:
+// repository dependencies and deployments, and the container images and hosts
+// that carry it to the workloads running them. WorkloadRead describes the
+// workload reads across ALL of those lineages; a complete read of one cannot
+// fill a gap in another, and a lineage never read is not complete.
 type SupplyChainPath struct {
-	RepoIDs      []string
+	RepoIDs []string
+	// Workloads are the repository deployment targets plus the workloads and
+	// hosts running the package through an image or an inventory, capped at
+	// maxWorkloads. Running counts the latter: fresh runs_image or runs_package
+	// evidence, which unlike a repository deployment link says the package is
+	// present at runtime.
 	Workloads    []WorkloadSummary
+	Running      int
 	RepoRead     LineageRead
 	WorkloadRead LineageRead
+	// DeployState is decided by asset.ClassifyDeploy, the same call the scorer
+	// makes. DeployUnknown whenever the lineage was not read.
+	DeployState asset.DeployState
+	// InventoryGap says which container runtimes lack a workload inventory when
+	// that is why DeployState is unknown.
+	InventoryGap string
+	// ExposureTier is the strongest exposed_to_internet tier among Workloads
+	// (asset.PublicAccessConfirmed, PublicAccessPossible, or PublicAccessNone).
+	// Meaningful only when ExposureKnown: an unread lineage or unknown deploy
+	// state is exposure unmeasured, never none.
+	ExposureTier  string
+	ExposureKnown bool
+}
+
+// applyExposure sets the workloads' rolled-up exposure as the package's own.
+func (p *SupplyChainPath) applyExposure(e *ExposureFlags) {
+	e.EdgeTier, e.EdgeKnown = p.ExposureTier, p.ExposureKnown
+	if e.EdgeTier == asset.PublicAccessConfirmed {
+		e.InternetFacing = true
+	}
+}
+
+// fingerprintParts are the lineage inputs that change the evidence presented to
+// the reasoner: repository identities, distinct workload witnesses, read
+// coverage and deploy state.
+func (p *SupplyChainPath) fingerprintParts() []string {
+	parts := []string{"sc:repo_read=" + string(p.RepoRead), "sc:workload_read=" + string(p.WorkloadRead), "sc:deploy=" + string(p.DeployState)}
+	for _, id := range p.RepoIDs {
+		parts = append(parts, fmt.Sprintf("sc:repo=%q", id))
+	}
+	for _, w := range p.Workloads {
+		parts = append(parts, fmt.Sprintf("sc:workload=%q %q", w.ID, w.Type))
+	}
+	return parts
+}
+
+// State is the deploy state, unknown when the path never decided one: an empty
+// state must not render as a measurement.
+func (p *SupplyChainPath) State() asset.DeployState {
+	if p.DeployState == "" {
+		return asset.DeployUnknown
+	}
+	return p.DeployState
+}
+
+func readWorst(a, b LineageRead) LineageRead {
+	if a == LineageUnavailable || b == LineageUnavailable {
+		return LineageUnavailable
+	}
+	if a == LineageTruncated || b == LineageTruncated {
+		return LineageTruncated
+	}
+	return LineageComplete
 }
 
 func (s *Service) buildSupplyChainPath(ctx context.Context, packageID string) *SupplyChainPath {
-	path := &SupplyChainPath{RepoRead: LineageUnavailable, WorkloadRead: LineageUnavailable}
+	path := &SupplyChainPath{RepoRead: LineageUnavailable, WorkloadRead: LineageUnavailable, DeployState: asset.DeployUnknown}
 	if s.repoLineage == nil || packageID == "" {
 		return path
 	}
+	var ev asset.DeployEvidence
+	types := map[string]string{}
+	running := map[string]bool{}
+
+	repoWorkloadRead := s.readRepositoryPath(ctx, packageID, path, types)
+	ev.Lineage = len(path.RepoIDs) > 0
+
+	runtimeRead, imageLineage, runtimeLineage := s.readRuntimePath(ctx, packageID, types, running)
+	ev.ImageLineage = imageLineage
+	ev.Lineage = ev.Lineage || runtimeLineage
+
+	path.WorkloadRead = readWorst(repoWorkloadRead, runtimeRead)
+	ev.Running = len(types) > 0
+	ev.Truncated = path.RepoRead == LineageTruncated || path.WorkloadRead == LineageTruncated
+	path.Running = len(running)
+	for id, typ := range types {
+		path.Workloads = append(path.Workloads, WorkloadSummary{ID: id, Type: typ})
+	}
+	sort.Slice(path.Workloads, func(i, j int) bool { return path.Workloads[i].ID < path.Workloads[j].ID })
+	if len(path.Workloads) > maxWorkloads {
+		path.Workloads = path.Workloads[:maxWorkloads]
+	}
+
+	path.DeployState, path.InventoryGap = s.deployState(ctx, path, ev)
+	s.rollUpExposure(ctx, path)
+	return path
+}
+
+// readRepositoryPath is the SBOM lineage: package ← depends_on ← repo →
+// deploys_to → workload. It fills path.RepoIDs and RepoRead and returns the
+// workload read of the repositories actually checked.
+func (s *Service) readRepositoryPath(ctx context.Context, packageID string, path *SupplyChainPath, types map[string]string) LineageRead {
 	repos, truncated, err := s.repoLineage.LineageSources(ctx, []string{packageID}, "depends_on", maxRepos)
 	if err != nil {
-		return path
+		return LineageUnavailable
 	}
 	path.RepoRead = LineageComplete
 	if truncated {
@@ -56,53 +161,153 @@ func (s *Service) buildSupplyChainPath(ctx context.Context, packageID string) *S
 	}
 	sort.Strings(path.RepoIDs)
 	if len(path.RepoIDs) == 0 {
-		path.WorkloadRead = LineageComplete
-		return path
+		return LineageComplete
 	}
 	targets, truncated, err := s.repoLineage.LineageTargets(ctx, path.RepoIDs, "deploys_to", maxWorkloads)
 	if err != nil {
-		return path
+		return LineageUnavailable
 	}
-	path.WorkloadRead = LineageComplete
-	if truncated {
-		path.WorkloadRead = LineageTruncated
-	}
-	types := map[string]string{}
 	for _, e := range targets {
-		if e.DstID == "" {
+		if e.DstID != "" {
+			addWorkloadType(types, e.DstID, e.DstType)
+		}
+	}
+	if truncated {
+		return LineageTruncated
+	}
+	return LineageComplete
+}
+
+// readRuntimePath is the image and host lineage: package ← runs_package ←
+// container_image ← runs_image ← workload, and package ← runs_package ← VM.
+// Workloads it finds are added to types and running.
+func (s *Service) readRuntimePath(ctx context.Context, packageID string, types map[string]string, running map[string]bool) (read LineageRead, imageLineage, lineage bool) {
+	sources, truncated, err := s.repoLineage.LineageSources(ctx, []string{packageID}, "runs_package", asset.MaxLineageImages+asset.MaxLineageVMs)
+	if err != nil {
+		return LineageUnavailable, false, false
+	}
+	read = LineageComplete
+	if truncated {
+		read = LineageTruncated
+	}
+	var imageIDs []string
+	vms := 0
+	for _, e := range sources {
+		switch {
+		case e.SrcID == "":
+		case graphschema.IsVMType(e.SrcType):
+			vms++
+			if vms > asset.MaxLineageVMs {
+				read = LineageTruncated
+				continue
+			}
+			addWorkloadType(types, e.SrcID, e.SrcType)
+			running[e.SrcID] = true
+		default:
+			imageIDs = append(imageIDs, e.SrcID)
+		}
+	}
+	lineage = len(sources) > 0
+	if len(imageIDs) == 0 {
+		return read, false, lineage
+	}
+	runners, err := asset.ImageRunnersOf(ctx, s.repoLineage, imageIDs, asset.MaxLineageImages, asset.MaxLineageWorkloads)
+	if err != nil {
+		return LineageUnavailable, true, lineage
+	}
+	if runners.Truncated {
+		read = LineageTruncated
+	}
+	for _, w := range runners.Workloads {
+		addWorkloadType(types, w.SrcID, w.SrcType)
+		running[w.SrcID] = true
+	}
+	return read, true, lineage
+}
+
+// addWorkloadType records a workload's type; the same id seen with two types is
+// "unknown" rather than either.
+func addWorkloadType(types map[string]string, id, typ string) {
+	if prev, found := types[id]; found && prev != typ {
+		types[id] = "unknown"
+		return
+	}
+	types[id] = typ
+}
+
+// deployState decides the tri-state. An unread lineage is unknown without
+// consulting the inventory: nothing was observed that coverage could vouch for.
+func (s *Service) deployState(ctx context.Context, path *SupplyChainPath, ev asset.DeployEvidence) (asset.DeployState, string) {
+	if !ev.Running && (path.RepoRead == LineageUnavailable || path.WorkloadRead == LineageUnavailable) {
+		return asset.DeployUnknown, ""
+	}
+	var inv asset.WorkloadInventory
+	if !ev.Running && ev.ImageLineage && !ev.Truncated && s.inventory != nil {
+		var err error
+		if inv, err = s.inventory.WorkloadInventory(ctx); err != nil {
+			log.FromContext(ctx).Warn().Err(err).Msg("respond: workload inventory read failed — deploy state reported as unknown")
+			return asset.DeployUnknown, ""
+		}
+	}
+	state := asset.ClassifyDeploy(ev, inv)
+	if state == asset.DeployUnknown {
+		return state, inv.Gap()
+	}
+	return state, ""
+}
+
+// rollUpExposure sets the strongest exposure tier among the workloads running
+// the package. The package itself carries no exposed_to_internet edge, so
+// exposure can only come from where it runs.
+func (s *Service) rollUpExposure(ctx context.Context, path *SupplyChainPath) {
+	known := path.RepoRead == LineageComplete && path.WorkloadRead == LineageComplete && path.DeployState != asset.DeployUnknown
+	tier := asset.PublicAccessNone
+	for i, w := range path.Workloads {
+		if i >= maxExposureReads {
+			known = false
+			break
+		}
+		t, ok := s.exposureEdgeTier(ctx, w.ID)
+		if !ok {
+			known = false
 			continue
 		}
-		if typ, found := types[e.DstID]; found && typ != e.DstType {
-			types[e.DstID] = "unknown"
-		} else {
-			types[e.DstID] = e.DstType
+		switch t {
+		case asset.PublicAccessConfirmed:
+			path.ExposureTier, path.ExposureKnown = asset.PublicAccessConfirmed, true
+			return
+		case asset.PublicAccessPossible:
+			tier = asset.PublicAccessPossible
 		}
 	}
-	for id, typ := range types {
-		path.Workloads = append(path.Workloads, WorkloadSummary{ID: id, Type: typ})
-	}
-	sort.Slice(path.Workloads, func(i, j int) bool { return path.Workloads[i].ID < path.Workloads[j].ID })
-	return path
+	path.ExposureTier, path.ExposureKnown = tier, known || tier == asset.PublicAccessPossible
 }
 
 // Summary is the evidence statement shared by the human narrative and the
 // reasoning prompt. Counts describe only the observed endpoints.
 func (p *SupplyChainPath) Summary() string {
-	if p == nil || (p.RepoRead != LineageComplete && p.RepoRead != LineageTruncated) {
+	if p == nil {
 		return "Repository deployment lineage is unavailable."
 	}
 	var parts []string
-	if n := len(p.RepoIDs); n > 0 {
+	switch {
+	case p.RepoRead != LineageComplete && p.RepoRead != LineageTruncated:
+		parts = append(parts, "Repository deployment lineage is unavailable.")
+	case len(p.RepoIDs) > 0:
+		n := len(p.RepoIDs)
 		parts = append(parts, fmt.Sprintf("Repository SBOMs link this package to %d distinct %s.", n, countNoun(n, "repository", "repositories")))
-	} else if p.RepoRead == LineageComplete {
-		return "No repository dependency link was found for this package in the graph."
+	case p.RepoRead == LineageComplete:
+		parts = append(parts, "No repository dependency link was found for this package in the graph.")
 	}
 	if p.RepoRead == LineageTruncated {
 		parts = append(parts, "The repository lookup was truncated.")
 	}
 	if n := len(p.Workloads); n > 0 {
-		parts = append(parts, fmt.Sprintf("Deployment links from the repositories checked lead to %d distinct %s. Runtime package presence needs separate evidence.", n, countNoun(n, "workload", "workloads")))
-	} else if p.WorkloadRead == LineageComplete {
+		parts = append(parts, fmt.Sprintf("Links from the repositories, images and hosts checked lead to %d distinct %s.", n, countNoun(n, "workload", "workloads")))
+		if p.Running == 0 {
+			parts = append(parts, "Runtime package presence needs separate evidence.")
+		}
+	} else if p.WorkloadRead == LineageComplete && len(p.RepoIDs) > 0 {
 		parts = append(parts, "No workload deployment link was found for the repositories checked.")
 	}
 	switch p.WorkloadRead {
@@ -111,6 +316,18 @@ func (p *SupplyChainPath) Summary() string {
 	case LineageComplete:
 	default:
 		parts = append(parts, "Workload deployment evidence is unavailable.")
+	}
+	switch p.DeployState {
+	case asset.DeployDeployed:
+		parts = append(parts, fmt.Sprintf("Deploy state: deployed (%d %s run it at runtime).", p.Running, countNoun(p.Running, "workload", "workloads")))
+	case asset.DeployAbsent:
+		parts = append(parts, "Deploy state: absent. No workload runs this package and every container runtime has a workload inventory.")
+	default:
+		reason := "the workload lineage was not fully read"
+		if p.InventoryGap != "" {
+			reason = p.InventoryGap
+		}
+		parts = append(parts, "Deploy state: unknown ("+reason+"). A missing workload link is not evidence that none exists.")
 	}
 	return strings.Join(parts, " ")
 }

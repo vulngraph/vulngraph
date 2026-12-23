@@ -3,6 +3,15 @@
 Gaps that affect what Vulngraph reports, with what it does about each. Per-feature
 limits are in [capabilities](capabilities.md).
 
+- **A container image's deploy state is unknown when a runtime has no workload inventory.** A
+  managed Kubernetes cluster (EKS, GKE, OKE) with no Kubernetes connector reading it holds pods
+  Vulngraph cannot see, so a package no workload is found running is scored `unknown`, not
+  undeployed, and a known-exploited one keeps its page floor. Coverage is estate-wide because an
+  image can be pulled from any account, a cluster is matched to its Kubernetes connector by OIDC
+  issuer (EKS) or cloud cluster ID (GKE), and a cluster or connector not seen for 7 days is treated
+  as gone. Container runtimes no collector detects (AKS, App Runner, Lambda container images) cannot
+  be counted as uninventoried, so an estate using one can still see `absent` for a package they run.
+  The coverage report shows managed clusters against Kubernetes clusters with an inventory.
 - **Terraform state ownership of remote modules is medium confidence.** A resource created inside a
   module fetched from git or a registry has no `resource` block in the repo that deploys it, so the repo is
   credited as the deployer, not the author, and the edge says so (`module_source`, `module_ref`,

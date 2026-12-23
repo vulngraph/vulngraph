@@ -249,12 +249,14 @@ export function Assets() {
       )}
       {items.length > 0 && (
         <>
-          <div className="glass overflow-hidden rounded-lg">
-            <table className="w-full border-collapse text-sm">
+          <div className="vg-table-wrap">
+            {/* Fixed layout on a phone so the name column truncates instead of
+                pushing the row past the screen. */}
+            <table className="w-full border-collapse text-sm max-md:table-fixed">
               <thead>
                 <tr className="border-b border-border-subtle text-left text-[11px] uppercase tracking-wide text-text-3">
                   {/* Risk column header is a sort toggle */}
-                  <th className="px-3 py-2 font-medium">
+                  <th className="px-3 py-2 font-medium max-md:w-[132px]">
                     <button
                       onClick={() => setSort(sort === "risk" ? "" : "risk")}
                       className={`transition-colors hover:text-text-2 ${sort === "risk" ? "text-teal" : ""}`}
@@ -264,10 +266,10 @@ export function Assets() {
                     </button>
                   </th>
                   <th className="px-3 py-2 font-medium">Name</th>
-                  <th className="px-3 py-2 font-medium">Provider</th>
-                  <th className="px-3 py-2 font-medium">Network</th>
-                  <th className="px-3 py-2 text-right font-medium">Seen</th>
-                  <th className="px-3 py-2 font-medium w-0" />
+                  <th className="vg-col-optional px-3 py-2 font-medium">Provider</th>
+                  <th className="vg-col-optional px-3 py-2 font-medium">Network</th>
+                  <th className="vg-col-optional px-3 py-2 text-right font-medium">Seen</th>
+                  <th className="px-3 py-2 font-medium w-0 max-md:w-11" />
                 </tr>
               </thead>
               <tbody>
@@ -473,15 +475,15 @@ function AssetRow({ a, onOpenPanel, onAskAI }: { a: Asset; onOpenPanel: () => vo
           </div>
         </td>
 
-        <td className="px-3 py-2">
+        <td className="vg-col-optional px-3 py-2">
           <span className={`inline-flex rounded border px-1.5 py-0.5 text-[11px] font-medium uppercase ${providerClass(a.provider)}`}>
             {a.provider}
           </span>
         </td>
-        <td className="px-3 py-2">
+        <td className="vg-col-optional px-3 py-2">
           <NetworkCell a={a} />
         </td>
-        <td className="px-3 py-2 text-right text-[11px] text-text-3">{timeAgo(a.last_seen)}</td>
+        <td className="vg-col-optional px-3 py-2 text-right text-[11px] text-text-3">{timeAgo(a.last_seen)}</td>
         {/* Per-row actions — a keyboard-focusable ⋯ menu rather than hover-only
             buttons, which were unreachable by keyboard and invisible on touch. */}
         <td className="px-2 py-2" onClick={(e) => e.stopPropagation()}>

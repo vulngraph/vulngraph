@@ -123,10 +123,10 @@ export function FindingWorklist({
                     <input type="checkbox" checked={allSelected} onChange={toggleAll} aria-label="select all" />
                   </th>
                 )}
-                <th className="py-2 font-medium">Score</th>
+                <th className="py-2 pr-3 font-medium">Score</th>
                 <th className="py-2 font-medium">Issue</th>
-                <th className="py-2 font-medium">{whyHeader}</th>
-                <th className="py-2 font-medium">Resource</th>
+                <th className="vg-col-optional py-2 font-medium">{whyHeader}</th>
+                <th className="vg-col-optional py-2 font-medium">Resource</th>
               </tr>
             </thead>
             <tbody>
@@ -143,7 +143,7 @@ export function FindingWorklist({
                   )}
                   <td className="py-2"><ScoreBadge score={f.score} band={f.score_band} /></td>
                   <td className="py-2">
-                    <span className="text-text transition-colors group-hover:text-teal">{f.title}</span>
+                    <span className="break-words text-text transition-colors group-hover:text-teal">{f.title}</span>
                     <div className="mt-0.5 flex items-center gap-2 text-[11px] text-text-3">
                       {f.known_exploited && <KevBadge />}
                       <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} />
@@ -160,8 +160,8 @@ export function FindingWorklist({
                       </Link>
                     </div>
                   </td>
-                  <td className="py-2">{whyColumn(f)}</td>
-                  <td className="max-w-[14rem] truncate py-2 font-mono text-[11px] text-text-2" title={f.resource_id}>{shortenId(f.resource_id)}</td>
+                  <td className="vg-col-optional py-2">{whyColumn(f)}</td>
+                  <td className="vg-col-optional max-w-[14rem] truncate py-2 font-mono text-[11px] text-text-2" title={f.resource_id}>{shortenId(f.resource_id)}</td>
                 </tr>
               ))}
             </tbody>

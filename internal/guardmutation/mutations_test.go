@@ -8569,6 +8569,13 @@ var mutations = []Mutation{
 		New:  "\t\trepos := sc.RepoIDs\n",
 		Why:  "a package depended on by thousands of repositories lists every one in get_finding_context, past the response cap",
 	},
+	{
+		Guard: "TestListNotes_MissingFormNamesTheRequiredArguments", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_notes_read.go",
+		Old:  "\t\t\tif q.Get(\"claims\") == \"\" && q.Get(\"relation\") == \"\" && (q.Get(\"subject_kind\") == \"\" || q.Get(\"subject_id\") == \"\") {\n",
+		New:  "\t\t\tif false {\n",
+		Why:  "list_notes with no arguments answers with the service's bare 'invalid subject kind', which names none of the arguments the call needs",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

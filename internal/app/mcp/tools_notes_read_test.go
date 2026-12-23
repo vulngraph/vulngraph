@@ -154,6 +154,30 @@ func TestListNotes_InvalidArgumentsNeverReachTheService(t *testing.T) {
 	}
 }
 
+// A call that names no form is refused with a message naming the arguments
+// each form needs, never the service's terse "invalid subject kind".
+func TestListNotes_MissingFormNamesTheRequiredArguments(t *testing.T) {
+	for name, args := range map[string]map[string]any{
+		"no arguments":         nil,
+		"empty arguments":      {},
+		"subject_kind alone":   {"subject_kind": "asset"},
+		"subject_id alone":     {"subject_id": "a1"},
+		"empty subject_kind":   {"subject_kind": "", "subject_id": "a1"},
+		"empty subject_id":     {"subject_kind": "finding", "subject_id": ""},
+		"empty relation alone": {"relation": ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeNotes()
+			resp := callTool(t, viewerCtx(), notesHandler(f), "list_notes", args)
+			requireRPCError(t, resp, codeInvalidParams)
+			for _, arg := range []string{"subject_kind", "subject_id", "relation", "claims=all"} {
+				require.Contains(t, resp.Error.Message, arg)
+			}
+			require.Empty(t, *f.called, "the service is not asked")
+		})
+	}
+}
+
 func TestListNotes_ServiceRefusalsOfTheArgumentsAreInvalidParams(t *testing.T) {
 	for _, bad := range []error{note.ErrInvalidRelation, note.ErrInvalidSubjectKind, note.ErrMissingSubjectID, note.ErrInvalidLimit, note.ErrInvalidCursor} {
 		f := newFakeNotes()

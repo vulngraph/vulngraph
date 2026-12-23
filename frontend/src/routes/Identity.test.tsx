@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
-import { countFederatedEdges } from "./Identity";
+import { countFederatedEdges, federationPaths } from "./Identity";
 
 // The census the backend returns for an estate. Representative fixture
 // numbers exercising the shape: humans behind IAM console principal rows,
@@ -278,7 +278,7 @@ test("Identity people tile is unknown when people sign in through SSO", async ()
 
   expect(await screen.findByText("unknown")).toBeInTheDocument();
   expect(screen.getByText(/connect the identity provider/)).toBeInTheDocument();
-  expect(screen.getByText(/at least 3 named as IAM console users/)).toBeInTheDocument();
+  expect(screen.getByText(/at least 3 named by the sources read/)).toBeInTheDocument();
 });
 
 // Identity Center itself unread: no permission sets or groups, but 40 landing
@@ -298,6 +298,14 @@ test("Identity flags uncollected federated humans from landing roles alone", asy
   renderApp("/investigate/identity");
 
   expect(await screen.findByText(/Federated humans are not collected/)).toBeInTheDocument();
-  expect(screen.getByText(/People land through/)).toBeInTheDocument();
-  expect(screen.getByText(/40 AWSReservedSSO_\* roles/)).toBeInTheDocument();
+  expect(screen.getByText(/People sign in through 40 AWSReservedSSO_\* roles,/)).toBeInTheDocument();
+  expect(screen.queryByText(/permission sets/)).not.toBeInTheDocument();
+});
+
+// Phrased by what exists: a SAML-only estate never reads "0 AWSReservedSSO_* roles".
+test("federationPaths names only the evidence that exists", () => {
+  const none = { ...censusHumans.federation, sso_permission_sets: 0, sso_groups: 0, sso_group_assignments: 0, sso_federation_roles: 0, saml_federation_roles: 0 };
+  expect(federationPaths({ ...none, saml_federation_roles: 3 })).toBe("3 roles trusting a SAML provider");
+  expect(federationPaths({ ...none, sso_federation_roles: 40, saml_federation_roles: 2 })).toBe("40 AWSReservedSSO_* roles, 2 roles trusting a SAML provider");
+  expect(federationPaths(none)).toBe("");
 });

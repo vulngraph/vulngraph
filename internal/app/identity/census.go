@@ -327,23 +327,25 @@ func buildCensus(in censusInput, now time.Time) Census {
 // humansMeasured reports whether the people count rests on a read source, and
 // otherwise why it is unknown.
 //
-// A collected directory identity names the people an IdP signs in. Without
-// one, a human federation path (Identity Center permission sets, their
+// A human federation path (Identity Center permission sets, their
 // AWSReservedSSO_* landing roles, or a role trusting a SAML provider) means
-// people reach AWS through a door the IAM users do not show, so the count is
-// unknown however many IAM users were read: the IAM console users alone,
-// reported as the headcount, would read as "these are all the people".
+// people reach AWS through a door the IAM users do not show. The count is
+// measured only when the directory behind every such path was read: Identity
+// Center's own users for SSO (the IdP behind it provisions them there), and the
+// SAML provider's directory for a role trusting it. A directory from somewhere
+// else names other people, so it does not make the count known; neither do the
+// IAM console users alone, which would read as "these are all the people".
 //
-// Otherwise the count rests on an IAM user whose console access was read (a
-// person or a key-only user). The root principal comes from the account
-// summary alone and a user with unread console access names nobody, so neither
-// is a measurement.
+// With no federation path, a collected directory, or an IAM user whose console
+// access was read (a person or a key-only user), is a measurement. The root
+// principal comes from the account summary alone and a user with unread
+// console access names nobody, so neither is.
 func humansMeasured(in censusInput) (bool, string) {
+	if path := humanFederationPath(in); path != "" {
+		return false, "people sign in through " + path + " and the directory that names them is not collected; connect that identity provider to count them"
+	}
 	if len(in.DirectoryIdentities) > 0 {
 		return true, ""
-	}
-	if path := humanFederationPath(in); path != "" {
-		return false, "people sign in through " + path + " and no identity provider or directory is collected to name them; connect the identity provider (Identity Center, Okta or Google Workspace) to count them"
 	}
 	for _, p := range in.Principals {
 		if c := ClassifyPrincipal(p); c == ClassHumanConsole || c == ClassProgrammatic {
@@ -356,30 +358,61 @@ func humansMeasured(in censusInput) (bool, string) {
 	return false, "no identity source is collected: no AWS IAM users and no directory identities (Identity Center, Okta, Google Workspace, GitHub)"
 }
 
-// humanFederationPath names the human federation surface the census holds
-// evidence of, or "" when there is none. An OIDC trust is not a human path
-// here: in AWS it is overwhelmingly machine federation (GitHub Actions, EKS
-// IRSA), which the workload census counts.
+// humanFederationPath names the human federation paths whose directory was
+// not collected, or "" when every path in evidence is named. An OIDC trust is
+// not a human path here: in AWS it is overwhelmingly machine federation
+// (GitHub Actions, EKS IRSA), which the workload census counts.
 func humanFederationPath(in censusInput) string {
-	sso := 0
-	for _, r := range in.Roles {
-		if IsSSORole(r.Name) {
-			sso++
-		}
+	read := map[string]bool{}
+	for _, d := range in.DirectoryIdentities {
+		read[d.Provider] = true
 	}
 	var parts []string
-	switch {
-	case sso > 0:
-		parts = append(parts, fmt.Sprintf("SSO (%d AWSReservedSSO_* roles)", sso))
-	case in.SSOPermissionSets > 0:
-		parts = append(parts, fmt.Sprintf("SSO (%d Identity Center permission sets)", in.SSOPermissionSets))
-	case in.SSOGroups > 0:
-		parts = append(parts, fmt.Sprintf("SSO (%d Identity Center groups)", in.SSOGroups))
+	if !read[identityCenterDirectory] {
+		sso := 0
+		for _, r := range in.Roles {
+			if IsSSORole(r.Name) {
+				sso++
+			}
+		}
+		switch {
+		case sso > 0:
+			parts = append(parts, fmt.Sprintf("SSO (%d AWSReservedSSO_* roles)", sso))
+		case in.SSOPermissionSets > 0:
+			parts = append(parts, fmt.Sprintf("SSO (%d Identity Center permission sets)", in.SSOPermissionSets))
+		case in.SSOGroups > 0:
+			parts = append(parts, fmt.Sprintf("SSO (%d Identity Center groups)", in.SSOGroups))
+		}
 	}
-	if saml := samlFederationRoles(in.Roles); saml > 0 {
-		parts = append(parts, fmt.Sprintf("SAML federation (%d roles trust a SAML provider)", saml))
+	unnamed := 0
+	for _, r := range in.Roles {
+		if r.FederatedTrust == "saml" && !IsSSORole(r.Name) && !read[samlDirectory(r.FederatedProvider)] {
+			unnamed++
+		}
+	}
+	if unnamed > 0 {
+		parts = append(parts, fmt.Sprintf("SAML federation (%d roles trust a SAML provider whose directory is not collected)", unnamed))
 	}
 	return strings.Join(parts, " and ")
+}
+
+// identityCenterDirectory is the human_identity provider of Identity Center
+// users (the AWS collector's ssoGrantGraph).
+const identityCenterDirectory = "aws"
+
+// samlDirectory is the human_identity provider whose directory names the
+// people a SAML provider signs in, recognised from the provider's ARN name
+// (arn:aws:iam::<acct>:saml-provider/<name>), or "" when the platform
+// collects no directory for it: their people are then not named.
+func samlDirectory(providerARN string) string {
+	name := strings.ToLower(providerARN[strings.LastIndex(providerARN, "/")+1:])
+	switch {
+	case strings.Contains(name, "okta"):
+		return "okta"
+	case strings.Contains(name, "google"):
+		return "google"
+	}
+	return ""
 }
 
 // samlFederationRoles counts the roles outside Identity Center whose trust

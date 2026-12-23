@@ -8894,8 +8894,29 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead", Pkg: "./internal/app/identity",
 		File: "internal/app/identity/census.go",
-		Old:  "\tif saml := samlFederationRoles(in.Roles); saml > 0 {\n",
-		New:  "\tif saml := samlFederationRoles(in.Roles); saml < 0 {\n",
+		Old:  "\tif !read[identityCenterDirectory] {\n",
+		New:  "\tif len(in.DirectoryIdentities) == 0 {\n",
+		Why:  "an Okta or Google directory makes the people count measured although nobody read the Identity Center users the SSO roles sign in",
+	},
+	{
+		Guard: "TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead", Pkg: "./internal/app/identity",
+		File: "internal/app/identity/census.go",
+		Old:  "\t\tif r.FederatedTrust == \"saml\" && !IsSSORole(r.Name) && !read[samlDirectory(r.FederatedProvider)] {\n",
+		New:  "\t\tif r.FederatedTrust == \"saml\" && !IsSSORole(r.Name) && len(in.DirectoryIdentities) == 0 {\n",
+		Why:  "any collected directory names the people a different SAML provider signs in",
+	},
+	{
+		Guard: "TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead", Pkg: "./internal/app/identity",
+		File: "internal/app/identity/census.go",
+		Old:  "\tcase strings.Contains(name, \"okta\"):\n\t\treturn \"okta\"\n",
+		New:  "",
+		Why:  "a role trusting an Okta SAML provider never counts as named by the collected Okta directory",
+	},
+	{
+		Guard: "TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead", Pkg: "./internal/app/identity",
+		File: "internal/app/identity/census.go",
+		Old:  "\tif unnamed > 0 {\n",
+		New:  "\tif unnamed < 0 {\n",
 		Why:  "people signing in through an outside SAML IdP stop marking the people count unknown",
 	},
 	{
@@ -8939,6 +8960,13 @@ var mutations = []Mutation{
 		Old:  "\t\tnote += fmt.Sprintf(\", and %d more\", len(unread)-len(named))\n",
 		New:  "\t\tnote += \", ...\"\n",
 		Why:  "past the bound the note ends in an opaque ellipsis instead of saying how many scopes it did not name",
+	},
+	{
+		Guard: "TestTrust_FederationAndServiceClassification", Pkg: "./internal/app/ciem",
+		File: "internal/app/ciem/trust.go",
+		Old:  "(eval.FederationKind == \"\" || (kind == \"saml\" && eval.FederationKind != \"saml\"))",
+		New:  "eval.FederationKind == \"\"",
+		Why:  "a role trusting OIDC in its first statement and SAML in a later one reads as machine federation, so the people it signs in drop out of the census",
 	},
 	{
 		Guard: "TestConnectorHealth", Pkg: "./internal/app/connector",

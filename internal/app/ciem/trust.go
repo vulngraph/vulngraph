@@ -212,12 +212,13 @@ func EvaluateTrustPolicy(doc string) TrustEvaluation {
 		}
 		if fed := a.federatedPrincipals(); len(fed) > 0 {
 			eval.HasFederated = true
-			if eval.FederationKind == "" {
-				for _, f := range fed {
-					if kind := FederationKind(f); kind != "" {
-						eval.FederationKind, eval.FederationProvider = kind, f
-						break
-					}
+			// The first recognised IdP wins, except that a SAML trust in any
+			// statement outranks an OIDC one: SAML is people signing in, and a
+			// role trusting both must not read as machine federation alone.
+			for _, f := range fed {
+				kind := FederationKind(f)
+				if kind != "" && (eval.FederationKind == "" || (kind == "saml" && eval.FederationKind != "saml")) {
+					eval.FederationKind, eval.FederationProvider = kind, f
 				}
 			}
 		}

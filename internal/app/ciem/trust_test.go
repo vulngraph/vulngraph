@@ -193,6 +193,15 @@ func TestTrust_FederationAndServiceClassification(t *testing.T) {
 		 "Action":"sts:AssumeRoleWithWebIdentity"}]}`)
 	require.Equal(t, "oidc", oidc.FederationKind)
 
+	// A SAML trust in a later statement still marks the role SAML: people
+	// sign in through it, whatever OIDC statement comes first.
+	both := EvaluateTrustPolicy(`{"Statement":[
+		{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::1:oidc-provider/token.actions.githubusercontent.com"},
+		 "Action":"sts:AssumeRoleWithWebIdentity"},
+		{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::1:saml-provider/Okta"},"Action":"sts:AssumeRoleWithSAML"}]}`)
+	require.Equal(t, "saml", both.FederationKind)
+	require.Equal(t, "arn:aws:iam::1:saml-provider/Okta", both.FederationProvider)
+
 	svc := EvaluateTrustPolicy(`{"Statement":[
 		{"Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole"}]}`)
 	require.Equal(t, TrustEntryServiceOnly, svc.EntryClass(selfAccount))

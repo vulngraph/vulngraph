@@ -407,7 +407,7 @@ function CensusTiles({ census }: { census: IdentityCensus }) {
             ...(!humans.distinct_known && humans.unknown_reason ? [`not measured: ${humans.unknown_reason}`] : []),
             // Unmeasured, distinct is only the IAM console users the read sources
             // named: a lower bound, never the headcount.
-            ...(!humans.distinct_known && humans.distinct > 0 ? [`at least ${humans.distinct} named as IAM console users`] : []),
+            ...(!humans.distinct_known && humans.distinct > 0 ? [`at least ${humans.distinct} named by the sources read`] : []),
             `${humans.console_principals} IAM principals across accounts`,
             ...(humans.distinct_known ? [`${humans.with_corporate_email} with a corporate email`] : []),
             ...nonZeroEntries(humans.by_provider).map(([p, n]) => `${n} via ${providerLabel(p)}`),
@@ -513,30 +513,40 @@ function FederationNote({ federation, distinct }: {
   // AWSReservedSSO_* roles in every account.
   const paths = f.sso_permission_sets + f.sso_groups + f.sso_federation_roles + f.saml_federation_roles;
   if (paths === 0) return null;
-  const blind = f.directory_identities === 0;
+  // Blind when nobody was collected, or when the census says the people
+  // behind these doors are not named (a directory from elsewhere names others).
+  const blind = f.directory_identities === 0 || distinct === null;
   return (
     <div className={`rounded-lg border px-3 py-2 text-[11px] ${blind ? "border-red/30 bg-red/5 text-red" : "border-border-subtle bg-surface text-text-3"}`}>
       {blind ? (
         <>
           <span className="font-medium">Federated humans are not collected.</span>{" "}
-          {f.sso_permission_sets > 0 || f.sso_groups > 0
-            ? `${f.sso_permission_sets} SSO permission sets are granted to ${f.sso_groups} groups (${f.sso_group_assignments} assignments, ${f.sso_user_assignments} direct to a user), materialising `
-            : "People land through "}
-          {f.sso_federation_roles} AWSReservedSSO_* roles
-          {f.saml_federation_roles > 0 && ` and ${f.saml_federation_roles} roles trusting a SAML provider`} — but 0 people were
-          collected from them{distinct === null ? ", and the people count above is not measured." : `, so the ${distinct} above are IAM console users only.`}
+          People sign in through {federationPaths(f)}, but the directory that names them was not collected
+          {distinct === null ? ", so the people count above is not measured." : `, so the ${distinct} above are IAM console users only.`}
         </>
       ) : (
         <>
           {f.directory_identities} federated {f.directory_identities === 1 ? "person" : "people"}
           {nonZeroEntries(f.directory_by_provider).length > 0 &&
             ` (${nonZeroEntries(f.directory_by_provider).map(([p, n]) => `${n} ${providerLabel(p)}`).join(" · ")})`}
-          {" · "}{f.sso_permission_sets} permission sets · {f.sso_groups} groups ·{" "}
-          {f.sso_federation_roles} AWSReservedSSO_* roles
+          {" · "}{federationPaths(f)}
         </>
       )}
     </div>
   );
+}
+
+// federationPaths names only the federation evidence that exists, so a SAML-only
+// estate never reads "0 AWSReservedSSO_* roles".
+export function federationPaths(f: IdentityCensus["humans"]["federation"]): string {
+  const parts: string[] = [];
+  if (f.sso_permission_sets > 0) parts.push(`${f.sso_permission_sets} SSO permission sets`);
+  if (f.sso_groups > 0) {
+    parts.push(`${f.sso_groups} Identity Center groups (${f.sso_group_assignments} group assignments, ${f.sso_user_assignments} direct to a user)`);
+  }
+  if (f.sso_federation_roles > 0) parts.push(`${f.sso_federation_roles} AWSReservedSSO_* roles`);
+  if (f.saml_federation_roles > 0) parts.push(`${f.saml_federation_roles} roles trusting a SAML provider`);
+  return parts.join(", ");
 }
 
 // ── People tab — directory (human_identity) + IAM users ───────────────────────

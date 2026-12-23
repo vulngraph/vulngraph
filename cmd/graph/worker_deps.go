@@ -188,6 +188,14 @@ func engineSyncFn(svc *graphstore.Service, assetSvc *asset.Service, findingSvc *
 	})
 }
 
+// engineState returns nil, not a typed nil, when the graph engine is disabled.
+func engineState(svc *graphstore.Service) jobs.EngineState {
+	if svc == nil {
+		return nil
+	}
+	return svc
+}
+
 // loadSetMarker adapts loadset.Service to graphstore.LoadSetMarker, so
 // graphstore needn't import the loadset domain.
 type loadSetMarker struct{ svc *loadset.Service }

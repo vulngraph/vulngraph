@@ -168,12 +168,14 @@ type CorrelateWorker struct {
 	assets        AssetExposer
 	findings      FindingsByResource
 	enrichCache   EnrichCacheInvalidator
-	engine        EngineSyncer      // nil = the graph engine not configured
-	loadSet       LoadSetStreams    // nil = load-set marker recording disabled
-	findingsList  FindingRiskSource // nil = finding scoring disabled
-	derivedAssets DerivedAssetStore // nil = finding scoring disabled
-	ciAccess      PendingCIVerifier // nil = verify_ci_role enqueue disabled
-	metrics       *obs.Metrics      // nil = correlate sweep metrics disabled
+	engine        EngineSyncer                // nil = the graph engine not configured
+	engineState   EngineState                 // nil = state unknown, so a partial requests a rebuild
+	insertRebuild func(context.Context) error // nil = insert through the context's River client
+	loadSet       LoadSetStreams              // nil = load-set marker recording disabled
+	findingsList  FindingRiskSource           // nil = finding scoring disabled
+	derivedAssets DerivedAssetStore           // nil = finding scoring disabled
+	ciAccess      PendingCIVerifier           // nil = verify_ci_role enqueue disabled
+	metrics       *obs.Metrics                // nil = correlate sweep metrics disabled
 }
 
 // Timeout overrides River's default 1-minute job timeout. Correlate + the graph engine sync
@@ -195,9 +197,13 @@ func (w *CorrelateWorker) Work(ctx context.Context, job *river.Job[CorrelateArgs
 		if job.Args.RefreshID != 0 {
 			return queueRefreshStage(ctx, EngineRebuildArgs{RefreshID: job.Args.RefreshID})
 		}
-		// Without a rebuild the partial's edges stay out of the graph until the
-		// next full sweep. The sync no-ops on an unchanged load set.
-		w.enqueueEngineRebuild(ctx)
+		// A partial closes its load-set stream incomplete, so the marker always
+		// moves and a rebuild is a full heavy phase, and the coalescer can emit
+		// one a minute. Request it only while the graph holds nothing to serve;
+		// otherwise the next full sweep carries the partial's edges.
+		if w.engineNeedsBuild() {
+			w.enqueueEngineRebuild(ctx)
+		}
 		return nil
 	}
 	return w.workFull(ctx, job.Args.RefreshID)
@@ -340,14 +346,37 @@ func (w *CorrelateWorker) enqueueEngineRebuild(ctx context.Context) {
 	if w.engine == nil {
 		return
 	}
-	client, err := river.ClientFromContextSafely[pgx.Tx](ctx)
-	if err != nil {
-		log.FromContext(ctx).Warn().Err(err).Msg("graph engine rebuild enqueue failed — no river client in context; graph queries may be stale")
-		return
+	insert := w.insertRebuild
+	if insert == nil {
+		insert = insertEngineRebuild
 	}
-	if _, err := client.Insert(ctx, EngineRebuildArgs{}, nil); err != nil {
+	if err := insert(ctx); err != nil {
 		log.FromContext(ctx).Warn().Err(err).Msg("graph engine rebuild enqueue failed — graph queries may be stale")
 	}
+}
+
+func insertEngineRebuild(ctx context.Context) error {
+	client, err := river.ClientFromContextSafely[pgx.Tx](ctx)
+	if err != nil {
+		return fmt.Errorf("no river client in context: %w", err)
+	}
+	if _, err := client.Insert(ctx, EngineRebuildArgs{}, nil); err != nil {
+		return fmt.Errorf("insert graph_rebuild: %w", err)
+	}
+	return nil
+}
+
+// EngineState is what the worker knows about its in-memory graph.
+// *graphstore.Service implements it.
+type EngineState interface {
+	Ready() bool
+	NodeCount() int64
+}
+
+// engineNeedsBuild is true unless the graph is built and holds nodes. An
+// unknown state counts as needing a build.
+func (w *CorrelateWorker) engineNeedsBuild() bool {
+	return w.engineState == nil || !w.engineState.Ready() || w.engineState.NodeCount() == 0
 }
 
 // enqueueVerifyCIRole inserts one VerifyCIRoleArgs job per pending target,

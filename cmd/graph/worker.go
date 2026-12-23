@@ -565,6 +565,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 			return &graphCtxSvc{assets: assetSvc, findings: findingSvc}
 		}(),
 		EngineSync:    engineSyncFn(graphDB, assetSvc, findingSvc, loadSetSvc, epssCache, metrics),
+		EngineState:   engineState(graphDB),
 		LoadSet:       assetSvc,
 		Intel:         domainMonitor(feeds, pool, ch, llmUsage.Client(llmClient, llmusage.PurposeCTTriage)),
 		Notify:        notifySvc,

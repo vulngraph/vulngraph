@@ -1,42 +1,52 @@
 package jobs
 
 import (
-	"bytes"
 	"context"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/rs/zerolog"
-	zlog "github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
 )
 
-// Without a river client in the context the enqueue only logs, so the log line
-// is what shows that a rebuild was requested.
-func TestCorrelateWorker_PartialRequestsEngineRebuild(t *testing.T) {
+type fakeEngineState struct {
+	ready bool
+	nodes int64
+}
+
+func (f fakeEngineState) Ready() bool      { return f.ready }
+func (f fakeEngineState) NodeCount() int64 { return f.nodes }
+
+// A partial's rebuild is a full heavy phase, so it is requested only while the
+// graph has nothing to serve.
+func TestCorrelateWorker_PartialRequestsEngineRebuildOnlyWhenGraphIsEmpty(t *testing.T) {
 	engine := EngineSyncFn(func(context.Context) error { return nil })
 	tests := []struct {
 		name      string
 		engine    EngineSyncer
+		state     EngineState
 		refreshID int64
-		want      bool
+		want      int
 	}{
-		{"untracked partial", engine, 0, true},
-		{"tracked refresh queues its own stage", engine, 7, false},
-		{"graph disabled", nil, 0, false},
+		{"populated graph", engine, fakeEngineState{ready: true, nodes: 10}, 0, 0},
+		{"empty graph", engine, fakeEngineState{ready: true, nodes: 0}, 0, 1},
+		{"graph not ready", engine, fakeEngineState{ready: false, nodes: 10}, 0, 1},
+		{"unknown state", engine, nil, 0, 1},
+		{"graph disabled", nil, fakeEngineState{}, 0, 0},
+		{"tracked refresh queues its own stage", engine, fakeEngineState{}, 7, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var buf bytes.Buffer
-			previous := zlog.Logger
-			zlog.Logger = zerolog.New(&buf)
-			t.Cleanup(func() { zlog.Logger = previous })
-			w := &CorrelateWorker{correlate: &fakeCorrelator{}, engine: tt.engine}
+			inserts := 0
+			w := &CorrelateWorker{
+				correlate: &fakeCorrelator{}, engine: tt.engine, engineState: tt.state,
+				insertRebuild: func(context.Context) error { inserts++; return nil },
+			}
 			job := correlateJob(time.Now(), []string{"i-123"})
 			job.Args.RefreshID = tt.refreshID
+			// A tracked refresh queues its stage through the context's River
+			// client, which a unit test has none of; only the direct insert matters.
 			_ = w.Work(t.Context(), job)
-			require.Equal(t, tt.want, strings.Contains(buf.String(), "graph engine rebuild enqueue failed"))
+			require.Equal(t, tt.want, inserts)
 		})
 	}
 }

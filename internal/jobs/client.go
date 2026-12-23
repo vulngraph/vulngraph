@@ -309,6 +309,9 @@ type Deps struct {
 	// EngineSync rebuilds the graph engine embedded graph after each correlate sweep.
 	// Nil disables the graph engine sync. See engineSyncFn in worker.go.
 	EngineSync EngineSyncer
+	// EngineState lets a partial correlation tell an empty graph from a built
+	// one. Nil is read as unknown, which requests a rebuild.
+	EngineState EngineState
 	// LoadSet records correlation sweeps against the graph load-set marker, so
 	// the graph engine sync can skip reading a load set no writer changed. Nil
 	// disables recording; the sync closure must then not gate on the marker.
@@ -469,6 +472,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		findings:      deps.ExposedFindings,
 		enrichCache:   deps.EnrichCacheInvalidator,
 		engine:        deps.EngineSync,
+		engineState:   deps.EngineState,
 		loadSet:       deps.LoadSet,
 		findingsList:  deps.Findings,
 		derivedAssets: deps.Assets,

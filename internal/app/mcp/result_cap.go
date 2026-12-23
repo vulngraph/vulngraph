@@ -26,6 +26,9 @@ type listCut struct {
 	Kept         int    `json:"kept"`
 	Total        int    `json:"total"`
 	EntryOverCap bool   `json:"entry_over_cap,omitempty"`
+	// limit is the limit to advise, in the unit the tool's limit counts; 0
+	// when no smaller limit would shrink the list. It is not on the wire.
+	limit int
 }
 
 // truncation is the response_truncated object.
@@ -123,8 +126,9 @@ func (s resultShape) filters() []string {
 }
 
 // field is one top-level member of a result object, in its original order.
-// list is what encodeFields writes for a list member; full is the list as the
-// tool returned it.
+// full is the list as the tool returned it, and list what encodeFields writes
+// for it. Both are nil for a member that is not a list, which encodeFields
+// writes from raw; an empty list is non-nil and written as [].
 type field struct {
 	key  string
 	raw  json.RawMessage
@@ -270,6 +274,43 @@ func narrowing(s resultShape) string {
 		return "narrow the call with " + strings.Join(f, ", ")
 	}
 	return "this tool takes no further argument that narrows it, so ask for less with a more specific tool"
+}
+
+// howToPage says, for each shortened list, what to send next to read what it
+// left out, naming only arguments the call's form takes.
+func howToPage(t truncation, s resultShape) string {
+	parts := make([]string, len(t.Lists))
+	for i, c := range t.Lists {
+		parts[i] = fmt.Sprintf("%s keeps %d of %d entries: %s", c.Field, c.Kept, c.Total, readRest(c, t, s))
+	}
+	return "the result was over the response cap; " + strings.Join(parts, "; ")
+}
+
+// readRest is the advice for one shortened list.
+func readRest(c listCut, t truncation, s resultShape) string {
+	switch {
+	case c.EntryOverCap:
+		msg := "one entry alone is over the cap"
+		if tool, ok := detailTools[c.Field]; ok {
+			msg += ", so read entries one at a time with " + tool
+		}
+		return msg + "; " + narrowing(s)
+	case c.Kept == 0:
+		return "the other lists' entries left no room; " + narrowing(s)
+	case c.limit == 0:
+		// One unit holds every entry: a smaller limit cannot shrink it.
+		return narrowing(s)
+	case c.Field == s.pages && s.args["cursor"] && s.args["limit"]:
+		if t.NextCursorDropped {
+			return fmt.Sprintf("next_cursor was left out because it would skip the dropped entries; call again with the same cursor and limit=%d, then page on with next_cursor", c.limit)
+		}
+		return fmt.Sprintf("call again with limit=%d and page on with next_cursor", c.limit)
+	case (c.Field == "nodes" || c.Field == "edges") && s.args["max_nodes"]:
+		return fmt.Sprintf("call again with max_%s=%d, or a narrower query", c.Field, c.Kept)
+	case s.args["limit"] && c.Field == s.pages, s.args["limit"] && s.pages == "":
+		return fmt.Sprintf("call again with limit=%d, or %s", c.limit, narrowing(s))
+	}
+	return narrowing(s)
 }
 
 // noticeFor is the text sent beside the fence when a result was truncated.

@@ -271,7 +271,11 @@ func TestCapResult_RandomShapes(t *testing.T) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			rng := rand.New(rand.NewPCG(seed, 7))
 			uniform := seed%3 == 0
-			obj := map[string]any{"count": seed, "note": strings.Repeat("n", rng.IntN(maxResultBytes/2))}
+			note := rng.IntN(maxResultBytes / 2)
+			if seed%4 == 1 {
+				note = maxResultBytes - rng.IntN(4000) // bulk that leaves the lists almost no room
+			}
+			obj := map[string]any{"count": seed, "note": strings.Repeat("n", note)}
 			size := 1 + rng.IntN(3000)
 			for l := range 1 + rng.IntN(5) {
 				list := make([]string, rng.IntN(800))

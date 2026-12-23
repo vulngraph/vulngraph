@@ -8621,22 +8621,22 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCapResult", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/result_fill.go",
-		Old:  "\t\t\tif f.hasCursor && f.fields[i].key == f.s.pages {\n",
-		New:  "\t\t\tif f.hasCursor {\n",
+		Old:  "\t\tif f.hasNext && f.fields[i].key == f.s.pages {\n",
+		New:  "\t\tif f.hasNext {\n",
 		Why:  "shortening a list the cursor does not page drops next_cursor, so the agent cannot read the next page at all",
 	},
 	{
 		Guard: "TestCapResult_AdviceMatchesTheTool", Pkg: "./internal/app/mcp",
-		File: "internal/app/mcp/result_fill.go",
+		File: "internal/app/mcp/result_cap.go",
 		Old:  "\tcase s.args[\"limit\"] && c.Field == s.pages, s.args[\"limit\"] && s.pages == \"\":\n",
 		New:  "\tcase true:\n",
 		Why:  "a truncated result tells the agent to pass a limit the tool does not take",
 	},
 	{
 		Guard: "TestCapResult_AdviceMatchesTheTool", Pkg: "./internal/app/mcp",
-		File: "internal/app/mcp/result_fill.go",
-		Old:  "\tif c.EntryOverCap {\n",
-		New:  "\tif false {\n",
+		File: "internal/app/mcp/result_cap.go",
+		Old:  "\tcase c.EntryOverCap:\n",
+		New:  "\tcase false:\n",
 		Why:  "a single entry over the cap is not named as such, so the agent keeps shrinking a limit that can never fit it",
 	},
 	{
@@ -8726,7 +8726,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCapResult_EntryOverCapOnlyWhenOneEntryIs", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/result_fill.go",
-		Old:  "\t\tf.overCap[i] = f.size() > maxResultBytes\n",
+		Old:  "\t\tf.overCap[i] = f.sizeOf(probe, others) > maxResultBytes\n",
 		New:  "\t\tf.overCap[i] = false\n",
 		Why:  "a list whose one entry can never fit is not named as such, so the agent keeps shrinking a limit that cannot help",
 	},
@@ -8740,8 +8740,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCapResult_SuggestionsAdviceShrinksTheRequest", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/result_fill.go",
-		Old:  "\t\t\treturn max(1, min(f.units[i][c.Kept], total-1))\n",
-		New:  "\t\t\treturn c.Kept\n",
+		Old:  "\t\t\t\tc.limit = max(1, min(u[n], units-1))\n",
+		New:  "\t\t\t\tc.limit = n\n",
 		Why:  "list_note_suggestions is told to page with a limit in suggestions, an account count that can overflow again and repeat the advice",
 	},
 	{
@@ -8820,6 +8820,27 @@ var mutations = []Mutation{
 		Old:  "\t\t\t\tp[k+1]++ // the separator\n",
 		New:  "",
 		Why:  "the counted size drifts from the encoded size, so the fill can send a result over the cap or stop short of it",
+	},
+	{
+		Guard: "TestCapResult_FlagsAreCountedInTheEmptyState", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/result_fill.go",
+		Old:  "\tf.flagEntriesOverCap()\n\tif f.size() > maxResultBytes {\n\t\treturn false\n\t}\n",
+		New:  "\tif f.size() > maxResultBytes {\n\t\treturn false\n\t}\n\tf.flagEntriesOverCap()\n",
+		Why:  "the empty state is checked before its flags lengthen the notice, so a result whose lists are all over the cap is sent over it",
+	},
+	{
+		Guard: "TestCapResult_FlagsDoNotDependOnOrder", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/result_fill.go",
+		Old:  "\tfor _, i := range f.lists {\n\t\tothers[i] = true\n\t}\n",
+		New:  "",
+		Why:  "each list is probed with only the lists before it flagged, so an empty list is told the others left no room when its own entry cannot fit",
+	},
+	{
+		Guard: "TestCapResult_ArrayCursorIsNotRefilled", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/result_fill.go",
+		Old:  "\t\t\tf.hasNext, f.cursor = true, member+len(fl.raw)\n\t\t\tcontinue\n",
+		New:  "\t\t\tf.hasNext, f.cursor = true, member+len(fl.raw)\n",
+		Why:  "a next_cursor holding an array is counted twice and refilled like a list, so the counted size is off and the cursor is cut",
 	},
 }
 

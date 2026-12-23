@@ -164,6 +164,17 @@ func (f *fakeRepo) TypeHighWater(context.Context, string) (time.Time, error) {
 	return f.highWater, nil
 }
 
+// RuntimeHighWaters is the newest sighting of each runtime scope among the rows.
+func (f *fakeRepo) RuntimeHighWaters(context.Context) (map[RuntimeScope]time.Time, error) {
+	out := map[RuntimeScope]time.Time{}
+	for _, a := range f.assets {
+		if at := out[ScopeOf(a)]; a.LastSeen.After(at) {
+			out[ScopeOf(a)] = a.LastSeen
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeRepo) TableStats(context.Context, string) (TableStats, error) {
 	return TableStats{}, nil
 }

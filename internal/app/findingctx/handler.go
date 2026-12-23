@@ -168,6 +168,10 @@ type repositoryLineageResp struct {
 	WorkloadRead respond.LineageRead `json:"workload_read"`
 	Repositories int                 `json:"repositories_observed"`
 	Workloads    int                 `json:"workloads_observed"`
+	// DeployState is deployed, absent or unknown; absent only when every
+	// container runtime has a workload inventory. InventoryGap says which does not.
+	DeployState  string `json:"deploy_state"`
+	InventoryGap string `json:"inventory_gap,omitempty"`
 	// WithoutSBOM counts repositories whose dependency graph is off: they can
 	// never be read, so a dependency on the package there is not covered. It is
 	// omitted when the coverage read failed or was skipped, because the count is
@@ -386,6 +390,7 @@ func toResponse(fc FindingContext) response {
 		out.RepositoryLineage = &repositoryLineageResp{
 			RepoRead: sc.RepoRead, WorkloadRead: sc.WorkloadRead,
 			Repositories: len(sc.RepoIDs), Workloads: len(sc.Workloads),
+			DeployState: string(sc.State()), InventoryGap: sc.InventoryGap,
 		}
 		if sc.SBOMKnown {
 			n := int(sc.SBOM.NotEnabled)

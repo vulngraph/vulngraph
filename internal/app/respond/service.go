@@ -123,6 +123,7 @@ type Service struct {
 	factors     FactorsReader     // per-source score breakdown from signals table
 	epss        EPSSScorer        // live EPSS probability from in-memory cache
 	repoLineage RepositoryLineage // bounded repository dependency and deployment endpoints
+	inventory   InventoryReader   // workload-inventory coverage behind a package's deploy state
 
 	// ownerTagKeys are the owner tag keys the provenance owner reads; nil means
 	// asset.DefaultOwnerTagKeys. Set via WithOwnerTagKeys.
@@ -172,6 +173,10 @@ func (s *Service) WithEPSS(e EPSSScorer) *Service { s.epss = e; return s }
 
 // WithRepositoryLineage wires bounded endpoint reads for supply-chain findings.
 func (s *Service) WithRepositoryLineage(r RepositoryLineage) *Service { s.repoLineage = r; return s }
+
+// WithWorkloadInventory wires the coverage that lets a package's deploy state be
+// absent; without it a package no workload runs is deploy-unknown, never absent.
+func (s *Service) WithWorkloadInventory(r InventoryReader) *Service { s.inventory = r; return s }
 
 // WithOwnerTagKeys sets the owner tag keys (asset.OwnerTagKeys), the same list
 // enrich routes by, so the context pack names the owner alerts go to.

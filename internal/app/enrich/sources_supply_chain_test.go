@@ -122,7 +122,7 @@ func TestSupplyChainExposure_DeployedButNotExposed(t *testing.T) {
 func TestSupplyChainExposure_NoLineage(t *testing.T) {
 	_, applied, err := SupplyChainExposure{Graph: fakeLineage{}}.Evaluate(context.Background(), pkgFinding())
 	require.NoError(t, err)
-	require.False(t, applied)
+	require.False(t, applied, "no image lineage: scored on what was observed, as before deploy state")
 }
 
 func TestSupplyChainExposure_NotAPackageFinding(t *testing.T) {

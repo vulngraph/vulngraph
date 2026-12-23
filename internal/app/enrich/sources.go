@@ -63,21 +63,50 @@ func (BaseSeverity) Evaluate(_ context.Context, f finding.Finding) (Factor, bool
 
 // KEV contributes when a finding is flagged known-exploited (set on the finding
 // by the KEV refresh job — no second catalog lifecycle here). A KEV hit
-// floors the score so it always pages.
-type KEV struct{}
+// floors the score so it always pages, with one exception: a package that
+// PROVABLY runs nowhere (asset.DeployAbsent — every container runtime Vulngraph
+// collects has a workload inventory and none runs it) floors to the high band
+// instead. Known exploited, but nothing to exploit yet: fix it, do not wake
+// anyone. Deployed and unknown deploy state both keep the page floor — a package
+// nothing was reading the runtime of must not be read as undeployed.
+type KEV struct {
+	// Deploy decides a supply-chain package's deploy state. Optional: nil keeps
+	// the page floor for every KEV finding.
+	Deploy DeployStateProvider
+}
+
+// DeployStateProvider reports a package's tri-state deploy state.
+// SupplyChainExposure satisfies it.
+type DeployStateProvider interface {
+	PackageDeployState(ctx context.Context, packageID string) (asset.DeployState, asset.WorkloadInventory, error)
+}
 
 func (KEV) Name() string { return sourceKEV }
 
-func (KEV) Evaluate(_ context.Context, f finding.Finding) (Factor, bool, error) {
+func (k KEV) Evaluate(ctx context.Context, f finding.Finding) (Factor, bool, error) {
 	if !f.KnownExploited {
 		return Factor{}, false, nil
 	}
-	return Factor{
+	factor := Factor{
 		Source: sourceKEV,
 		Points: 30,
 		Floor:  ThresholdPage,
 		Detail: "known exploited (CISA KEV)",
-	}, true, nil
+	}
+	if k.Deploy == nil || !isSupplyChainPackage(f) || isMaliciousPackage(f) {
+		return factor, true, nil
+	}
+	state, _, err := k.Deploy.PackageDeployState(ctx, f.ResourceID)
+	if err != nil {
+		// An unreadable deploy state is unknown, and unknown pages. Returning the
+		// factor with the error keeps the floor while the source is reported unmeasured.
+		return factor, true, fmt.Errorf("kev deploy state: %w", err)
+	}
+	if state == asset.DeployAbsent {
+		factor.Floor = ThresholdHigh
+		factor.Detail = "known exploited (CISA KEV), but absent from every inventoried runtime: no workload runs the package and every container runtime has a workload inventory"
+	}
+	return factor, true, nil
 }
 
 // ── exposure type boost ─────────────────────────────────────────────────────

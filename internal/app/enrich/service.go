@@ -382,6 +382,7 @@ func (s *Service) Factors(ctx context.Context, findingID string) ([]Factor, erro
 // (a fail-safe ceiling; see Source.Evaluate).
 func (s *Service) gather(ctx context.Context, f finding.Finding, sources []Source) (factors []Factor, unmeasured []string) {
 	logger := log.FromContext(ctx)
+	ctx = withDeployMemo(ctx)
 	var (
 		mu sync.Mutex
 		wg sync.WaitGroup

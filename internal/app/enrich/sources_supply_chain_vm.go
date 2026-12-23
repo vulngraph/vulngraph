@@ -14,7 +14,7 @@ import (
 // the image one: a base-OS package (openssl, glibc) is installed on every host in
 // the estate, and one exposed host is all "runs on an exposed VM" needs. Beyond
 // the cap the walk is a sample, never exhaustive.
-const maxSupplyChainVMs = 200
+const maxSupplyChainVMs = asset.MaxLineageVMs
 
 // splitVMSources partitions a package's runs_package edges by what runs it. A
 // source with no src_type stays on the image side, which is what every

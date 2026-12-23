@@ -37,6 +37,8 @@ type Repo interface {
 	ListExternal(ctx context.Context, limit int) ([]Asset, error)
 	List(ctx context.Context, f Filter) ([]Asset, error)
 	ListByType(ctx context.Context, assetType string, limit int) ([]Asset, error)
+	ListRuntimeAssets(ctx context.Context, limit int) ([]Asset, bool, error)
+	RuntimeHighWaters(ctx context.Context) (map[RuntimeScope]time.Time, error)
 	LivePackageIDs(ctx context.Context) (map[string]bool, error)
 	PackageCoordsAfter(ctx context.Context, after string) ([]PackageCoord, string, error)
 	PackageRunners(ctx context.Context, packageIDs []string) ([]PackageRunner, error)
@@ -85,6 +87,7 @@ type Service struct {
 	repo           Repo
 	deletionProofs DeletionProofs
 	loadSet        LoadSetMarker // nil = load-set writes are not recorded
+	inventory      inventoryCache
 }
 
 type DeletionProofs interface {

@@ -171,6 +171,7 @@ type Handler struct {
 	knowledge  note.KnowledgeSource  // declared knowledge; nil => knowledge known=false and no ground-rules resource or search_knowledge
 	gaps       note.GapSink          // where a fix-location lookup that found nothing is counted; nil => not counted
 	skills     SkillSource           // investigation skills; nil => no skill tools and no skills hint
+	locations  LocationsReader       // package/image install locations; nil => locations known=false
 }
 
 func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingContextReader, comp ComplianceComputer, graph GraphExplorer, cypher GraphCypher, stats GraphStats, suppress SuppressionWriter, liveAWS LiveAWSCaller, connectors ConnectorLister, exec ActionExecutor) *Handler {
@@ -214,7 +215,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 		Description: "Asset details plus its blast radius: blast_radius counts the OTHER assets reachable from it " +
 			"(never the asset itself). blast_radius_truncated true means the walk hit its node budget, so the count is " +
 			"a lower bound; blast_radius_known false means NOT MEASURED, never 'none'. " + fixLocationDescription +
-			" " + knowledgeDescription + " " + precedentsDescription + " The integration point for external triage tools.",
+			" " + knowledgeDescription + " " + precedentsDescription + " " + locationsDescription + " The integration point for external triage tools.",
 		InputSchema: objSchema(map[string]any{"asset_id": strProp("the asset id")}, "asset_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			id, _ := args["asset_id"].(string)
@@ -234,6 +235,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			repos, reposKnown := h.addFixLocation(ctx, out, a)
 			h.addKnowledge(ctx, out, a, repos, reposKnown)
 			h.addPrecedents(ctx, out, a, findings)
+			h.addLocations(ctx, out, a)
 			if scopeAccounts(ctx) != nil {
 				// The walk crosses accounts and lists what it reaches.
 				out["blast_radius_known"], out["blast_radius_reason"] = false,

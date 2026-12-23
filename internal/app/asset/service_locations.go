@@ -1,0 +1,234 @@
+package asset
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+)
+
+// Locations reads where a package is installed (the container images with a
+// fresh runs_package edge to it) or, for a container image, the image itself,
+// each with the workloads running it and the repositories linked to it. Any
+// failed read fails the call: a partial answer would read as "not installed",
+// "not running" or "no owner".
+func (s *Service) Locations(ctx context.Context, id string, f LocationsFilter) (Locations, error) {
+	a, err := s.GetInventory(ctx, id)
+	if err != nil {
+		return Locations{}, fmt.Errorf("Locations: %w", err)
+	}
+	if len(f.AccountIn) > 0 && a.AccountID != "" && !slices.Contains(f.AccountIn, a.AccountID) {
+		return Locations{}, fmt.Errorf("Locations: %w", ErrNotFound)
+	}
+	limit := f.Limit
+	if limit <= 0 {
+		limit = DefaultLocationImages
+	}
+	limit = min(limit, MaxLocationImages)
+
+	scoped := len(f.AccountIn) > 0
+	out := Locations{AssetID: id, OwnersWithheld: scoped}
+	var imageIDs []string
+	switch a.Type {
+	case "container_image":
+		imageIDs = []string{id}
+	case "package":
+		// A scoped caller's images are picked after the read, so read the
+		// widest page: the limit applies to what is in scope, and a cut read
+		// stays truncated because the unread images may be in scope.
+		readLimit := limit
+		if scoped {
+			readLimit = MaxLocationImages
+		}
+		var truncated bool
+		imageIDs, truncated, err = s.repo.ImagesOfPackage(ctx, id, readLimit)
+		if err != nil {
+			return Locations{}, fmt.Errorf("Locations: images of %s: %w", id, err)
+		}
+		out.Truncated = truncated
+		if !scoped {
+			out.OtherRunners, out.OtherRunnersAtLeast, err = s.repo.OtherRunnersOfPackage(ctx, id, maxOtherRunners)
+			if err != nil {
+				return Locations{}, fmt.Errorf("Locations: other runners of %s: %w", id, err)
+			}
+			out.OtherRunnersKnown = true
+		}
+	default:
+		return Locations{}, fmt.Errorf("Locations: %w", ErrNoLocations)
+	}
+	if len(imageIDs) == 0 {
+		return out, nil
+	}
+
+	rows, err := s.repo.ByIDs(ctx, imageIDs)
+	if err != nil {
+		return Locations{}, fmt.Errorf("Locations: hydrate %d images: %w", len(imageIDs), err)
+	}
+	byID := make(map[string]Asset, len(rows))
+	for _, r := range rows {
+		byID[r.ID] = r
+	}
+	for _, imageID := range imageIDs {
+		im := installedImage(imageID, byID[imageID])
+		// An image whose row is missing has no account to prove it in scope.
+		if len(f.AccountIn) > 0 && !slices.Contains(f.AccountIn, im.AccountID) {
+			continue
+		}
+		out.Images = append(out.Images, im)
+	}
+	if len(out.Images) > limit {
+		out.Images, out.Truncated = out.Images[:limit], true
+	}
+	if len(out.Images) == 0 {
+		return out, nil
+	}
+	if err := s.attachRunning(ctx, &out, f.AccountIn); err != nil {
+		return Locations{}, err
+	}
+	if !scoped {
+		if err := s.attachOwners(ctx, &out); err != nil {
+			return Locations{}, err
+		}
+	}
+	sort.SliceStable(out.Images, func(i, j int) bool {
+		a, b := out.Images[i], out.Images[j]
+		if (a.RunningCount > 0) != (b.RunningCount > 0) {
+			return a.RunningCount > 0
+		}
+		if a.Repository != b.Repository {
+			return a.Repository < b.Repository
+		}
+		return a.ID < b.ID
+	})
+	return out, nil
+}
+
+func installedImage(id string, row Asset) InstalledImage {
+	im := InstalledImage{
+		ID:         id,
+		Digest:     row.Metadata["image_id"],
+		AccountID:  row.AccountID,
+		Region:     row.Region,
+		Provider:   row.Provider,
+		InRegistry: row.Metadata["in_registry"] == "true",
+		PushedAt:   row.Metadata["pushed_at"],
+	}
+	// An image id is "image/<digest>", so the digest survives a missing row or
+	// a collector that did not record image_id.
+	if im.Digest == "" {
+		im.Digest = strings.TrimPrefix(id, "image/")
+	}
+	name := row.Name
+	if name == "" {
+		name = row.Metadata["image_ref"]
+	}
+	im.Repository, im.Tag = splitImageName(name)
+	return im
+}
+
+// attachRunning fills each image's running workloads from its fresh runs_image
+// edges, keeping only workloads that are live and, for a scoped caller, in scope.
+func (s *Service) attachRunning(ctx context.Context, out *Locations, accountIn []string) error {
+	ids := make([]string, len(out.Images))
+	for i, im := range out.Images {
+		ids[i] = im.ID
+	}
+	edges, truncated, err := s.repo.RunnersOfImages(ctx, ids, locationRunnerEdges)
+	if err != nil {
+		return fmt.Errorf("Locations: workloads running %d images: %w", len(ids), err)
+	}
+	out.RunningTruncated = truncated
+
+	var workloadIDs []string
+	for _, e := range edges {
+		workloadIDs = append(workloadIDs, e.SrcID)
+	}
+	workloads, err := s.liveAssets(ctx, workloadIDs)
+	if err != nil {
+		return fmt.Errorf("Locations: hydrate workloads: %w", err)
+	}
+	byImage := map[string][]RunningWorkload{}
+	for _, e := range edges {
+		w, ok := workloads[e.SrcID]
+		if !ok || (len(accountIn) > 0 && !slices.Contains(accountIn, w.AccountID)) {
+			continue
+		}
+		byImage[e.DstID] = append(byImage[e.DstID], RunningWorkload{
+			ID: w.ID, Type: w.Type, Name: w.Name, Cluster: w.Region,
+			Namespace: w.Metadata["namespace"], AccountID: w.AccountID,
+		})
+	}
+	for i := range out.Images {
+		running := byImage[out.Images[i].ID]
+		sort.Slice(running, func(a, b int) bool { return running[a].ID < running[b].ID })
+		out.Images[i].RunningCount = len(running)
+		out.Images[i].RunningKnown = len(running) > 0 || !truncated
+		out.Images[i].Running = running[:min(len(running), maxRunningShown)]
+	}
+	return nil
+}
+
+// attachOwners fills each image's linked repositories from its fresh defined_in
+// edges. An image with none stays ownerless-by-evidence, never "unowned".
+func (s *Service) attachOwners(ctx context.Context, out *Locations) error {
+	ids := make([]string, len(out.Images))
+	for i, im := range out.Images {
+		ids[i] = im.ID
+	}
+	edges, err := s.repo.EdgesOutBatch(ctx, ids, EdgeTypeDefinedIn)
+	if err != nil {
+		return fmt.Errorf("Locations: owners of %d images: %w", len(ids), err)
+	}
+	var repoIDs []string
+	for _, e := range edges {
+		if e.DstType == "github_repo" {
+			repoIDs = append(repoIDs, e.DstID)
+		}
+	}
+	repos, err := s.liveAssets(ctx, repoIDs)
+	if err != nil {
+		return fmt.Errorf("Locations: hydrate owners: %w", err)
+	}
+	owners := map[string][]ImageOwner{}
+	for _, e := range edges {
+		repo, ok := repos[e.DstID]
+		if e.DstType != "github_repo" || !ok {
+			continue
+		}
+		provenance := e.Properties["provenance"]
+		if provenance == "" {
+			provenance = EdgeTypeDefinedIn
+		}
+		owners[e.SrcID] = append(owners[e.SrcID], ImageOwner{
+			ID: repo.ID, Name: repo.Name, Provenance: provenance, Confidence: e.Properties["confidence"],
+		})
+	}
+	for i := range out.Images {
+		o := owners[out.Images[i].ID]
+		sort.Slice(o, func(a, b int) bool { return o[a].ID < o[b].ID })
+		out.Images[i].Owners = o
+	}
+	return nil
+}
+
+// liveAssets returns the current rows of the ids that are live inventory.
+func (s *Service) liveAssets(ctx context.Context, ids []string) (map[string]Asset, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	ids = slices.Compact(slices.Sorted(slices.Values(ids)))
+	live, err := s.repo.LiveIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("liveness: %w", err)
+	}
+	rows, err := s.repo.ByIDs(ctx, live)
+	if err != nil {
+		return nil, fmt.Errorf("rows: %w", err)
+	}
+	out := make(map[string]Asset, len(rows))
+	for _, r := range rows {
+		out[r.ID] = r
+	}
+	return out, nil
+}

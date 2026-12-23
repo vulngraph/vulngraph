@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { useAsset, useBlastRadius, useFinding, useFindings, useAssetChanges } from "../lib/queries";
+import { useAsset, useAssetLocations, useBlastRadius, useFinding, useFindings, useAssetChanges } from "../lib/queries";
 import type { Finding } from "../lib/api";
 import { BackLink, Card, Empty, ErrorNote, KevBadge, Loading, ScoreBadge, SeverityBadge } from "../components/ui";
 import { GraphView } from "../components/GraphView";
@@ -14,10 +14,11 @@ import { AssetClaims } from "../components/AssetClaims";
 import { RuntimeEvents, canReceiveRuntimeEvents } from "../components/RuntimeEvents";
 import { AssetChangeRows } from "../components/AssetChangeRows";
 import { DiskScanPanel, isDiskScanVM } from "../components/DiskScanPanel";
+import { InstalledIn } from "../components/InstalledIn";
+import { emptyBlastNotice, installProbe, installedSummary, isPackageId, type BlastDir, type Probe } from "../lib/locations";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 
-type BlastDir = "out" | "in" | "both";
 const BLAST_DIRS: { value: BlastDir; label: string }[] = [
   { value: "out", label: "Can reach" },
   { value: "in", label: "Reached by" },
@@ -28,7 +29,11 @@ export function AssetDetail() {
   const { id } = useParams({ from: "/investigate/assets/$id" });
   const navigate = useNavigate();
   const asset = useAsset(id);
-  const [blastDir, setBlastDir] = useState<BlastDir>("out");
+  // A package is shared by every image that ships it, so what matters is what
+  // reaches it: its default walk is incoming. A chosen direction wins.
+  const [blastChoice, setBlastChoice] = useState<BlastDir | null>(null);
+  const isPackage = asset.data?.type === "package" || isPackageId(id);
+  const blastDir: BlastDir = blastChoice ?? (isPackage ? "in" : "out");
   const blastRef = useRef<HTMLDivElement>(null);
 
   // Scroll to blast-radius section when linked from a finding's "N reachable" link
@@ -39,6 +44,11 @@ export function AssetDetail() {
     }
   }, [id]);
   const blast = useBlastRadius(id, blastDir);
+  const locations = useAssetLocations(id, isPackage);
+  // An empty outgoing walk says nothing about what reaches the asset, so
+  // "Isolated" waits for the incoming walk.
+  const outboundEmpty = blastDir === "out" && blast.data !== undefined && blast.data.assets.length <= 1;
+  const incomingWalk = useBlastRadius(id, "in", outboundEmpty);
   const findings = useFindings({ resource_id: id });
   const findingItems = findings.data?.pages.flatMap((p) => p.items) ?? [];
   // findingItems is a single ~200-row page of an infinite query never advanced
@@ -49,6 +59,9 @@ export function AssetDetail() {
   const findingTotal = asset.data?.finding_count ?? findingItems.length;
   const classification = useAssetClassification(id);
   const classes = (classification.data?.classes ?? []).filter(Boolean);
+  const contextEntries = Object.entries(asset.data?.metadata ?? {}).filter(
+    ([k, v]) => v && !(isPackage && PACKAGE_HIDDEN_METADATA.has(k)),
+  );
 
   function openChat() {
     const a = asset.data;
@@ -89,9 +102,11 @@ export function AssetDetail() {
                 <div className="min-w-0">
                   <h1 className="truncate font-display text-lg text-text">{asset.data.name || asset.data.id}</h1>
                   <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px]">
-                    <span className={`inline-flex rounded border px-1.5 py-0.5 font-medium uppercase ${providerClass(asset.data.provider)}`}>
-                      {asset.data.provider}
-                    </span>
+                    {!isPackage && (
+                      <span className={`inline-flex rounded border px-1.5 py-0.5 font-medium uppercase ${providerClass(asset.data.provider)}`}>
+                        {asset.data.provider}
+                      </span>
+                    )}
                     <span className="text-text-3">{headerTypeLabel(asset.data.type)}</span>
                     {internetFacing && (
                       <span className="inline-flex items-center gap-1 rounded border border-teal/30 bg-teal/10 px-1.5 py-0.5 font-medium uppercase text-teal">
@@ -115,18 +130,29 @@ export function AssetDetail() {
               <span className="mb-2 block text-[11px] uppercase text-text-3">Details</span>
               <dl className="space-y-1.5 text-xs">
                 <Row label="Resource ID" value={asset.data.id} mono />
-                {/* For Kubernetes the "region" IS the cluster name — label it so. */}
-                <Row label={asset.data.provider === "kubernetes" ? "Cluster" : "Region"} value={asset.data.region ?? "—"} />
-                <Row label="Account" value={asset.data.account_id ?? "—"} mono />
+                {isPackage ? (
+                  // One package asset serves every image that ships it, so its own
+                  // provider, region and account describe whichever scan wrote it last.
+                  <Row label="Installed in" value={
+                    locations.isError ? "unknown — could not be read"
+                      : locations.data ? installedSummary(locations.data) : "…"
+                  } />
+                ) : (
+                  <>
+                    {/* For Kubernetes the "region" IS the cluster name — label it so. */}
+                    <Row label={asset.data.provider === "kubernetes" ? "Cluster" : "Region"} value={asset.data.region ?? "—"} />
+                    <Row label="Account" value={asset.data.account_id ?? "—"} mono />
+                  </>
+                )}
                 <Row label="Environment" value={environmentLabel(asset.data.environment, asset.data.environment_source)} />
                 <Row label="Last seen" value={`${timeAgo(asset.data.last_seen)} (${new Date(asset.data.last_seen).toLocaleString()})`} />
               </dl>
             </Card>
-            {asset.data.metadata && Object.keys(asset.data.metadata).length > 0 && (
+            {contextEntries.length > 0 && (
               <Card>
                 <span className="mb-2 block text-[11px] uppercase text-text-3">Context</span>
                 <dl className="space-y-1.5 text-xs">
-                  {Object.entries(asset.data.metadata).map(([k, v]) =>
+                  {contextEntries.map(([k, v]) =>
                     v ? <Row key={k} label={k.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase())} value={cleanMetaValue(k, v)} mono={/ip|selector|arn|url|link/i.test(k)} /> : null,
                   )}
                 </dl>
@@ -159,6 +185,12 @@ export function AssetDetail() {
               <Card>
                 <span className="mb-2 block text-[11px] uppercase text-text-3">Data classification</span>
                 <ClassificationBadges row={classification.data} />
+              </Card>
+            )}
+            {isPackage && (
+              <Card className="md:col-span-2">
+                <span className="mb-2 block text-[11px] uppercase text-text-3">Installed in</span>
+                <InstalledIn assetId={id} />
               </Card>
             )}
             <Card className="md:col-span-2">
@@ -209,7 +241,7 @@ export function AssetDetail() {
             {!isIdentityAsset(asset.data?.type) && (
               <div className="ml-auto flex items-center gap-1">
                 {BLAST_DIRS.map((d) => (
-                  <button key={d.value} onClick={() => setBlastDir(d.value)}
+                  <button key={d.value} onClick={() => setBlastChoice(d.value)}
                     className={`rounded px-1.5 py-0.5 text-[11px] ${blastDir === d.value ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"}`}>
                     {d.label}
                   </button>
@@ -237,11 +269,11 @@ export function AssetDetail() {
                 — privilege-escalation paths shown above.
               </div>
             ) : (
-              <Empty message={
-                blastDir === "in" ? "Isolated — nothing can reach this asset."
-                  : blastDir === "both" ? "Isolated — no connections to this asset."
-                  : "Isolated — nothing reachable from this asset."
-              } />
+              <Empty message={emptyBlastNotice(
+                blastDir,
+                blastDir === "out" ? probeOf(incomingWalk, (d) => d.assets.length - 1) : probeOf(blast, (d) => d.assets.length - 1),
+                isPackage ? installProbe(locations) : undefined,
+              ).message} />
             )
           )}
           {blast.data && blast.data.assets.length > 1 && (
@@ -264,6 +296,17 @@ export function AssetDetail() {
       )}
     </div>
   );
+}
+
+// Image coordinates the single package asset cannot honestly carry: they belong
+// to whichever image wrote the asset last. Each image's own page and the
+// Installed-in table show them per image.
+const PACKAGE_HIDDEN_METADATA = new Set(["image_ref", "image_id", "in_registry", "pushed_at", "cluster"]);
+
+function probeOf<T>(q: { isError: boolean; data?: T }, count: (d: T) => number): Probe {
+  if (q.isError) return { status: "error", count: 0 };
+  if (q.data === undefined) return { status: "loading", count: 0 };
+  return { status: "ready", count: count(q.data) };
 }
 
 // AssetFindingRow renders one finding on an asset's detail page with inline

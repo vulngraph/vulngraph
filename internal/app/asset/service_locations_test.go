@@ -1,0 +1,196 @@
+package asset
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+const testPkgID = "pkg:pypi/example-lib@1.2.0"
+
+// locationsFixture is a package installed in two images (one running in two
+// pods, one registry-only), the first with a repository linked.
+func locationsFixture() *fakeRepo {
+	f := newFakeRepo()
+	f.assets[testPkgID] = Asset{ID: testPkgID, Name: "example-lib", Type: "package"}
+	f.assets["image/sha256:aaa"] = Asset{
+		ID: "image/sha256:aaa", Name: "111122223333.dkr.ecr.eu-west-1.amazonaws.com/example/app:1.0", Type: "container_image",
+		Provider: ProviderAWS, Region: "eu-west-1", AccountID: "111122223333",
+		Metadata: map[string]string{"image_id": "sha256:aaa", "in_registry": "true", "pushed_at": "2026-01-02T03:04:05Z"},
+	}
+	f.assets["image/sha256:bbb"] = Asset{
+		ID: "image/sha256:bbb", Name: "444455556666.dkr.ecr.eu-west-1.amazonaws.com/example/other", Type: "container_image",
+		Provider: ProviderAWS, Region: "eu-west-1", AccountID: "444455556666",
+		Metadata: map[string]string{"image_id": "sha256:bbb", "in_registry": "true"},
+	}
+	f.assets["pod/1"] = Asset{ID: "pod/1", Name: "app-1", Type: "k8s_pod", Provider: ProviderKubernetes, Region: "prod-cluster", AccountID: "111122223333", Metadata: map[string]string{"namespace": "web"}}
+	f.assets["pod/2"] = Asset{ID: "pod/2", Name: "app-2", Type: "k8s_pod", Provider: ProviderKubernetes, Region: "prod-cluster", AccountID: "111122223333", Metadata: map[string]string{"namespace": "web"}}
+	f.assets["repo/example/app"] = Asset{ID: "repo/example/app", Name: "example/app", Type: "github_repo"}
+	f.addEdge(Edge{SrcID: "image/sha256:aaa", SrcType: "container_image", DstID: testPkgID, DstType: "package", EdgeType: "runs_package"})
+	f.addEdge(Edge{SrcID: "image/sha256:bbb", SrcType: "container_image", DstID: testPkgID, DstType: "package", EdgeType: "runs_package"})
+	f.addEdge(Edge{SrcID: "pod/1", SrcType: "k8s_pod", DstID: "image/sha256:aaa", DstType: "container_image", EdgeType: "runs_image"})
+	f.addEdge(Edge{SrcID: "pod/2", SrcType: "k8s_pod", DstID: "image/sha256:aaa", DstType: "container_image", EdgeType: "runs_image"})
+	f.addEdge(Edge{SrcID: "image/sha256:aaa", SrcType: "container_image", DstID: "repo/example/app", DstType: "github_repo", EdgeType: "defined_in",
+		Properties: map[string]string{"provenance": "image_ref", "confidence": "medium"}})
+	return f
+}
+
+func (f *fakeRepo) addEdge(e Edge) { f.edges[e.SrcID] = append(f.edges[e.SrcID], e) }
+
+func imageByID(t *testing.T, l Locations, id string) InstalledImage {
+	t.Helper()
+	for _, im := range l.Images {
+		if im.ID == id {
+			return im
+		}
+	}
+	require.FailNow(t, "image not in locations", id)
+	return InstalledImage{}
+}
+
+func TestLocations_PackageImagesWorkloadsAndOwner(t *testing.T) {
+	svc := NewService(locationsFixture())
+	l, err := svc.Locations(context.Background(), testPkgID, LocationsFilter{})
+	require.NoError(t, err)
+
+	require.Len(t, l.Images, 2)
+	require.False(t, l.Truncated)
+	require.Equal(t, 1, l.RunningImageCount())
+	require.Equal(t, []string{"111122223333", "444455556666"}, l.AccountIDs())
+	require.Equal(t, "image/sha256:aaa", l.Images[0].ID, "running images sort first")
+
+	running := imageByID(t, l, "image/sha256:aaa")
+	require.Equal(t, "111122223333.dkr.ecr.eu-west-1.amazonaws.com/example/app", running.Repository)
+	require.Equal(t, "1.0", running.Tag)
+	require.Equal(t, "sha256:aaa", running.Digest)
+	require.True(t, running.InRegistry)
+	require.Equal(t, "2026-01-02T03:04:05Z", running.PushedAt)
+	require.Equal(t, 2, running.RunningCount)
+	require.True(t, running.RunningKnown)
+	require.Equal(t, RunningWorkload{ID: "pod/1", Type: "k8s_pod", Name: "app-1", Cluster: "prod-cluster", Namespace: "web", AccountID: "111122223333"}, running.Running[0])
+	require.Equal(t, []ImageOwner{{ID: "repo/example/app", Name: "example/app", Provenance: "image_ref", Confidence: "medium"}}, running.Owners)
+
+	registryOnly := imageByID(t, l, "image/sha256:bbb")
+	require.Zero(t, registryOnly.RunningCount)
+	require.True(t, registryOnly.RunningKnown, "a complete workload read that found none is a measurement")
+	require.Empty(t, registryOnly.Running)
+	require.Empty(t, registryOnly.Owners, "no linking evidence is unknown, not unowned")
+	require.Empty(t, registryOnly.Tag)
+}
+
+func TestLocations_NoImages(t *testing.T) {
+	f := newFakeRepo()
+	f.assets[testPkgID] = Asset{ID: testPkgID, Type: "package"}
+	l, err := NewService(f).Locations(context.Background(), testPkgID, LocationsFilter{})
+	require.NoError(t, err)
+	require.Empty(t, l.Images)
+	require.Zero(t, l.OtherRunners)
+}
+
+func TestLocations_NonImageRunnersAreCountedNotListed(t *testing.T) {
+	f := locationsFixture()
+	f.addEdge(Edge{SrcID: "vm/1", SrcType: "ec2_instance", DstID: testPkgID, DstType: "package", EdgeType: "runs_package"})
+	l, err := NewService(f).Locations(context.Background(), testPkgID, LocationsFilter{})
+	require.NoError(t, err)
+	require.Len(t, l.Images, 2)
+	require.Equal(t, 1, l.OtherRunners)
+}
+
+func TestLocations_MissingImageRowKeepsDigestFromID(t *testing.T) {
+	f := locationsFixture()
+	delete(f.assets, "image/sha256:bbb")
+	l, err := NewService(f).Locations(context.Background(), testPkgID, LocationsFilter{})
+	require.NoError(t, err)
+	im := imageByID(t, l, "image/sha256:bbb")
+	require.Equal(t, "sha256:bbb", im.Digest)
+	require.Empty(t, im.AccountID)
+}
+
+func TestLocations_ReadErrorsAreErrors(t *testing.T) {
+	t.Run("hydration", func(t *testing.T) {
+		f := locationsFixture()
+		svc := NewService(f)
+		f.byIDsErr = errors.New("clickhouse down")
+		_, err := svc.Locations(context.Background(), testPkgID, LocationsFilter{})
+		require.Error(t, err)
+	})
+	t.Run("running workloads", func(t *testing.T) {
+		f := locationsFixture()
+		f.runnersErr = errors.New("clickhouse down")
+		_, err := NewService(f).Locations(context.Background(), testPkgID, LocationsFilter{})
+		require.ErrorIs(t, err, f.runnersErr)
+	})
+}
+
+func TestLocations_UnknownAssetAndWrongType(t *testing.T) {
+	f := locationsFixture()
+	f.assets["bucket"] = Asset{ID: "bucket", Type: "s3_bucket"}
+	svc := NewService(f)
+	_, err := svc.Locations(context.Background(), "nope", LocationsFilter{})
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = svc.Locations(context.Background(), "bucket", LocationsFilter{})
+	require.ErrorIs(t, err, ErrNoLocations)
+}
+
+func TestLocations_TruncatesImages(t *testing.T) {
+	f := newFakeRepo()
+	f.assets[testPkgID] = Asset{ID: testPkgID, Type: "package"}
+	for i := range 5 {
+		id := fmt.Sprintf("image/sha256:%03d", i)
+		f.assets[id] = Asset{ID: id, Name: "example/app", Type: "container_image", AccountID: "111122223333"}
+		f.addEdge(Edge{SrcID: id, SrcType: "container_image", DstID: testPkgID, DstType: "package", EdgeType: "runs_package"})
+	}
+	l, err := NewService(f).Locations(context.Background(), testPkgID, LocationsFilter{Limit: 3})
+	require.NoError(t, err)
+	require.Len(t, l.Images, 3)
+	require.True(t, l.Truncated)
+}
+
+func TestLocations_RunningCutShortIsUnknownForImagesWithNone(t *testing.T) {
+	f := locationsFixture()
+	// A cap of one edge: image aaa shows one workload, image bbb is unmeasured.
+	svc := NewService(&cappedRunners{fakeRepo: f, cap: 1})
+	l, err := svc.Locations(context.Background(), testPkgID, LocationsFilter{})
+	require.NoError(t, err)
+	require.True(t, l.RunningTruncated)
+	require.Equal(t, 1, imageByID(t, l, "image/sha256:aaa").RunningCount)
+	require.False(t, imageByID(t, l, "image/sha256:bbb").RunningKnown)
+}
+
+type cappedRunners struct {
+	*fakeRepo
+	cap int
+}
+
+func (c *cappedRunners) RunnersOfImages(ctx context.Context, ids []string, _ int) ([]Edge, bool, error) {
+	return c.fakeRepo.RunnersOfImages(ctx, ids, c.cap)
+}
+
+func TestLocations_ContainerImageListsItself(t *testing.T) {
+	l, err := NewService(locationsFixture()).Locations(context.Background(), "image/sha256:aaa", LocationsFilter{})
+	require.NoError(t, err)
+	require.Len(t, l.Images, 1)
+	require.Equal(t, 2, l.Images[0].RunningCount)
+	require.Len(t, l.Images[0].Owners, 1)
+}
+
+func TestLocations_AccountScope(t *testing.T) {
+	svc := NewService(locationsFixture())
+	l, err := svc.Locations(context.Background(), testPkgID, LocationsFilter{AccountIn: []string{"444455556666"}})
+	require.NoError(t, err)
+	require.Len(t, l.Images, 1)
+	require.Equal(t, "image/sha256:bbb", l.Images[0].ID)
+
+	// Out-of-scope workloads of an in-scope image are not counted.
+	l, err = svc.Locations(context.Background(), testPkgID, LocationsFilter{AccountIn: []string{"111122223333"}})
+	require.NoError(t, err)
+	require.Len(t, l.Images, 1)
+	require.Equal(t, 2, l.Images[0].RunningCount)
+
+	// An image outside the scope reads as absent.
+	_, err = svc.Locations(context.Background(), "image/sha256:aaa", LocationsFilter{AccountIn: []string{"444455556666"}})
+	require.ErrorIs(t, err, ErrNotFound)
+}

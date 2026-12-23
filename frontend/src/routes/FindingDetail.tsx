@@ -14,6 +14,8 @@ import {
 } from "../components/FindingDetailPanel";
 import { Notes } from "../components/Notes";
 import { CodeFixLinks } from "../components/CodeFixLinks";
+import { PackageInstallSummary } from "../components/InstalledIn";
+import { isPackageId } from "../lib/locations";
 import { openVerify } from "../lib/verify";
 import { bandLabel, scoreToBand, shortenId } from "../lib/format";
 import type { FindingContext } from "../lib/api";
@@ -162,6 +164,10 @@ export function FindingDetail() {
       {/* Safe to fix — how risky the fix is, what to look for, and where to apply
           it. Pairs with "Why score" above; shared with the slide-over panel. */}
       <SafeToFixSection finding={f} className="mb-4" />
+
+      {f.resource_id && (f.resource_type === "package" || isPackageId(f.resource_id)) && (
+        <PackageInstallSummary packageId={f.resource_id} />
+      )}
 
       <CodeFixLinks findingId={f.id} />
 

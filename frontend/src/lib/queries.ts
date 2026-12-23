@@ -23,6 +23,7 @@ import {
   type RuntimeEventExpected,
   type AssetPage,
   type AssetSummary,
+  type AssetLocations,
   type BlastRadius,
   type ComplianceCoverage,
   type ComplianceFramework,
@@ -689,11 +690,22 @@ export function useAsset(id: string) {
 
 // useBlastRadius fetches the reachability graph for an asset. direction picks
 // "out" (what this asset can reach — default), "in" (what can reach it), or "both".
-export function useBlastRadius(id: string, direction: "out" | "in" | "both" = "out") {
+export function useBlastRadius(id: string, direction: "out" | "in" | "both" = "out", enabled = true) {
   return useQuery({
     queryKey: ["blast-radius", id, direction],
     queryFn: () => api.get<BlastRadius>(`/api/assets/${encodeURIComponent(id)}/blast-radius?direction=${direction}`),
-    enabled: !!id,
+    enabled: !!id && enabled,
+  });
+}
+
+// useAssetLocations reads where a package or container image is installed
+// (GET /api/assets/{id}/locations). A failed read is an error state, never an
+// empty list — callers must show it as unknown.
+export function useAssetLocations(id: string, enabled = true) {
+  return useQuery({
+    queryKey: ["asset-locations", id],
+    queryFn: () => api.get<AssetLocations>(`/api/assets/${encodeURIComponent(id)}/locations`),
+    enabled: !!id && enabled,
   });
 }
 

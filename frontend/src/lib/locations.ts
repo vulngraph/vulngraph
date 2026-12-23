@@ -1,0 +1,128 @@
+import type { AssetLocations, InstalledImage } from "./api";
+
+export type BlastDir = "out" | "in" | "both";
+
+// A package's id is "pkg:<ecosystem>/<name>@<version>".
+export function isPackageId(id: string): boolean {
+  return id.startsWith("pkg:");
+}
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+function otherRunnersText(loc: AssetLocations): string {
+  const at = loc.other_runners_at_least ? "at least " : "";
+  return `${at}${plural(loc.other_runner_count, "other runner")} (not container images)`;
+}
+
+// installedSummary says where a package is installed. A truncated list is a
+// prefix, so every count in it is a lower bound ("at least"), and an empty
+// truncated list is unknown, never "none".
+export function installedSummary(loc: AssetLocations): string {
+  const n = loc.image_count;
+  const hasOthers = loc.other_runners_known && loc.other_runner_count > 0;
+  if (n === 0) {
+    if (loc.truncated) return "Unknown — no image was found in the part of the list that was read; more may exist";
+    return hasOthers
+      ? `Not installed in any container image; ${otherRunnersText(loc)} ship it`
+      : "No container image ships this package";
+  }
+  const atLeast = loc.truncated ? "at least " : "";
+  const accounts = loc.accounts.length;
+  const across = accounts > 0 ? ` across ${atLeast}${plural(accounts, "account")}` : "";
+  const running = `${loc.truncated || loc.running_truncated ? "at least " : ""}${loc.running_image_count} running`;
+  const others = hasOthers ? `; also ${otherRunnersText(loc)}` : "";
+  return `Installed in ${atLeast}${plural(n, "image")}${across} (${running})${others}`;
+}
+
+// digest12 shortens "sha256:<hex>" to its first twelve hex digits.
+export function digest12(digest: string): string {
+  const hex = digest.replace(/^sha256:/, "");
+  return hex.length > 12 ? hex.slice(0, 12) : hex;
+}
+
+// imageLabel is repository:tag, falling back to the short digest so a link is never blank.
+export function imageLabel(im: InstalledImage): string {
+  if (!im.repository) return digest12(im.digest) || im.id;
+  return im.tag ? `${im.repository}:${im.tag}` : im.repository;
+}
+
+// runningLabel is the running state of an image: a count, "registry only" for
+// an image seen only in a registry listing, "unknown" when the workload read
+// was cut short.
+export function runningLabel(im: InstalledImage, runningTruncated = false): string {
+  if (im.running_count > 0) {
+    const atLeast = runningTruncated ? "at least " : "";
+    return `running: ${atLeast}${im.running_count} workload${im.running_count === 1 ? "" : "s"}`;
+  }
+  if (!im.running_known) return "unknown";
+  return im.in_registry ? "registry only" : "no running workload seen";
+}
+
+export type ProbeStatus = "loading" | "error" | "ready";
+export interface Probe {
+  status: ProbeStatus;
+  count: number;
+}
+// InstallProbe is a package's install locations as evidence: container images
+// and other runners (VMs) are counted apart.
+export interface InstallProbe extends Probe {
+  others: number;
+  // atLeast: the image list or the other-runner count stopped at its cap, so
+  // the counts are lower bounds.
+  atLeast?: boolean;
+}
+
+// installProbe turns a locations read into evidence. A truncated read that
+// found no image proves nothing, so it is "error", not absence.
+export function installProbe(q: { isError: boolean; data?: AssetLocations }): InstallProbe {
+  if (q.isError) return { status: "error", count: 0, others: 0 };
+  if (q.data === undefined) return { status: "loading", count: 0, others: 0 };
+  const d = q.data;
+  const others = d.other_runners_known ? d.other_runner_count : 0;
+  if (d.truncated && d.image_count === 0) return { status: "error", count: 0, others };
+  return { status: "ready", count: d.image_count, others, atLeast: d.truncated || d.other_runners_at_least };
+}
+
+export type EmptyBlast =
+  | { kind: "isolated"; message: string }
+  | { kind: "incoming"; message: string }
+  | { kind: "unknown"; message: string }
+  | { kind: "pending"; message: string };
+
+// emptyBlastNotice decides what an empty blast-radius walk says. "Isolated" is
+// a claim that nothing connects to the asset, so it needs evidence of absence
+// on the incoming side: the reached-by walk (the current walk when dir is in
+// or both, a probe otherwise) and, for a package, its install locations. A
+// read that failed or is pending is never absence.
+export function emptyBlastNotice(dir: BlastDir, incoming: Probe, installs?: InstallProbe): EmptyBlast {
+  const probes: Probe[] = installs ? [incoming, installs] : [incoming];
+  const installed = installs !== undefined && installs.status === "ready" && (installs.count > 0 || installs.others > 0);
+  const found = installed || (incoming.status === "ready" && incoming.count > 0);
+  if (found) {
+    const what = installed
+      ? installs.count > 0
+        ? `Installed in ${installs.atLeast ? "at least " : ""}${plural(installs.count, "image")} (listed above)`
+        : `${installs.atLeast ? "at least " : ""}${plural(installs.others, "other runner")} (not container images) ship this package`
+      : `${plural(incoming.count, "asset")} reach${incoming.count === 1 ? "es" : ""} this asset`;
+    return {
+      kind: "incoming",
+      message: dir === "out"
+        ? `Nothing is reachable from this asset, but it is not isolated: ${what}. Switch to “Reached by”.`
+        : `${what}, but the walk drew no graph.`,
+    };
+  }
+  if (probes.some((p) => p.status === "error")) {
+    return { kind: "unknown", message: "Unknown — what reaches this asset could not be read, so it is not shown as isolated." };
+  }
+  if (probes.some((p) => p.status === "loading")) {
+    return { kind: "pending", message: "Checking what reaches this asset…" };
+  }
+  return {
+    kind: "isolated",
+    message: dir === "in" ? "Isolated — nothing can reach this asset."
+      : dir === "both" ? "Isolated — no connections to this asset."
+      : "Isolated — nothing reachable from this asset.",
+  };
+}

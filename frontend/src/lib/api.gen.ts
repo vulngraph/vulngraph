@@ -218,6 +218,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assets/{id}/locations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where a package or container image is installed and running
+         * @description For a package, the container images with a fresh runs_package edge to it; for a container image, the image itself. Each image carries the workloads running it (fresh runs_image edges) and the repositories linked to it (fresh defined_in edges). A read that fails is a 503, never an empty list.
+         */
+        get: operations["getAssetLocations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assets/{id}/changes": {
         parameters: {
             query?: never;
@@ -2701,6 +2721,67 @@ export interface components {
             via_pods?: number;
             assets: components["schemas"]["Asset"][];
             edges: components["schemas"]["Edge"][];
+        };
+        RunningWorkload: {
+            id: string;
+            type: string;
+            name: string;
+            cluster?: string;
+            namespace?: string;
+            account_id?: string;
+        };
+        ImageOwner: {
+            id: string;
+            name: string;
+            /** @description How the link was derived (the defined_in edge's provenance), e.g. image_ref. */
+            provenance: string;
+            confidence?: string;
+        };
+        /** @description One row per image digest; several tags of the same digest are one image and show one tag. */
+        InstalledImage: {
+            id: string;
+            /** @description Image name without tag or digest. */
+            repository: string;
+            tag?: string;
+            digest: string;
+            account_id?: string;
+            region?: string;
+            provider?: string;
+            /** @description The image was read from a registry listing. */
+            in_registry: boolean;
+            /** @description When the registry recorded the push (RFC 3339). */
+            pushed_at?: string;
+            /** @description Live workloads running the image. */
+            running_count: number;
+            /** @description False when the workload read was cut short and found none for this image; running_count 0 is then not a measurement. */
+            running_known: boolean;
+            /** @description The first workloads running the image. */
+            running: components["schemas"]["RunningWorkload"][];
+            /** @description True when a repository is linked to the image. False means no evidence links one, not that it has no owner. */
+            owner_known: boolean;
+            owners: components["schemas"]["ImageOwner"][];
+        };
+        AssetLocations: {
+            asset_id: string;
+            /** @description Images in this response; with truncated true a lower bound, and zero then means none was found in the part read, not none exists. */
+            image_count: number;
+            /** @description Images with at least one running workload; a lower bound when truncated or running_truncated. */
+            running_image_count: number;
+            /** @description Distinct accounts of the returned images; a lower bound when truncated. */
+            accounts: string[];
+            /** @description The image list stopped at the limit (or, for an account-limited caller, the read stopped before every image could be checked), so counts and accounts cover only the returned images and are lower bounds. */
+            truncated: boolean;
+            /** @description The workload read stopped at its cap; an image with running_known false has no measurement. */
+            running_truncated: boolean;
+            /** @description Runners of the package that are not container images (virtual machines, repositories); not listed here. Meaningful only when other_runners_known. */
+            other_runner_count: number;
+            /** @description False when the count was not read; an account-limited caller cannot have it limited to their accounts. */
+            other_runners_known: boolean;
+            /** @description The count stopped at its cap. */
+            other_runners_at_least: boolean;
+            /** @description Present when owners are not shown (an account-limited credential): every image then has owner_known false. */
+            owners_reason?: string;
+            images: components["schemas"]["InstalledImage"][];
         };
         AssetChange: {
             /** @description Which asset field changed. */
@@ -6058,6 +6139,43 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             /** @description A workload's pods could not be read, or walking them failed, so its reach was not measured. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getAssetLocations: {
+        parameters: {
+            query?: {
+                /** @description Max images to return (default 50, capped at 200). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The install locations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetLocations"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description The locations could not be read, so nothing is known about where the asset is installed. */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -188,6 +188,7 @@ func newMux(h Handlers) *http.ServeMux {
 	mux.HandleFunc("GET /api/assets/summary", authH.RequireAuth(h.Asset.Summary))
 	mux.HandleFunc("GET /api/assets/{id}", authH.RequireAuth(h.Asset.Get))
 	mux.HandleFunc("GET /api/assets/{id}/blast-radius", authH.RequireAuth(h.Asset.BlastRadius))
+	mux.HandleFunc("GET /api/assets/{id}/locations", authH.RequireAuth(h.Asset.Locations))
 	mux.HandleFunc("GET /api/assets/{id}/changes", authH.RequireAuth(h.Asset.Changes))
 	mux.HandleFunc("GET /api/drift/events", authH.RequireAuth(h.DriftData.Events))
 	// Advisory LLM verdicts on drift batches: read-only for any role, and no

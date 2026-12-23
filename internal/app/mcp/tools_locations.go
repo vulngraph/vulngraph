@@ -1,0 +1,54 @@
+package mcp
+
+import (
+	"context"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/pkg/log"
+)
+
+const locationsDescription = "For a package or container image, locations says where it is installed: the container images " +
+	"that ship it (repository, tag, digest, account, region, in_registry, pushed_at), the workloads running each image " +
+	"(running_count; running lists the first few) and the repositories linked to it (owners, with provenance and confidence). " +
+	"known false means NOT READ, never 'not installed'. owner_known false means no evidence links a repository, NOT that the " +
+	"image has no owner. running_known false means the workload read was cut short for that image. truncated true means " +
+	"the image list is a prefix, so counts are lower bounds. other_runner_count counts every runner that is not a container image (VMs and any other kind), a lower bound when other_runners_at_least. " +
+	"For an account-limited credential, truncated and running_truncated can reflect images or workloads in other accounts (one bit, no ids). An account-limited credential gets only its accounts' images, no owners (owners_reason says so) and no other_runner_count (other_runners_known false)."
+
+// LocationsReader reads where a package or container image is installed.
+type LocationsReader interface {
+	Locations(ctx context.Context, id string, f asset.LocationsFilter) (asset.Locations, error)
+}
+
+// WithLocations sets the source of the locations block on get_asset_context.
+// Without it the block says it was not read.
+func (h *Handler) WithLocations(r LocationsReader) *Handler { h.locations = r; return h }
+
+// locationsView is the locations block: the wire shape of the REST endpoint
+// plus a known flag, so a failed read is never a list with no images.
+type locationsView struct {
+	Known  bool   `json:"known"`
+	Reason string `json:"reason,omitempty"`
+	*asset.LocationsResponse
+}
+
+// addLocations puts the locations block on a get_asset_context response for a
+// package or container image. An account-limited caller sees only the images
+// of its accounts.
+func (h *Handler) addLocations(ctx context.Context, out map[string]any, a asset.Asset) {
+	if a.Type != "package" && a.Type != "container_image" {
+		return
+	}
+	if h.locations == nil {
+		out["locations"] = locationsView{Reason: "install locations are not wired"}
+		return
+	}
+	loc, err := h.locations.Locations(ctx, a.ID, asset.LocationsFilter{AccountIn: scopeAccounts(ctx)})
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("asset_id", a.ID).Msg("mcp: get_asset_context locations unavailable")
+		out["locations"] = locationsView{Reason: "where this asset is installed could not be read"}
+		return
+	}
+	resp := asset.ToLocationsResponse(loc)
+	out["locations"] = locationsView{Known: true, LocationsResponse: &resp}
+}

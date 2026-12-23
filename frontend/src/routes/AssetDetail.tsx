@@ -5,7 +5,8 @@ import type { Finding } from "../lib/api";
 import { BackLink, Card, Empty, ErrorNote, KevBadge, Loading, ScoreBadge, SeverityBadge } from "../components/ui";
 import { GraphView } from "../components/GraphView";
 import { GlobeIcon, headerTypeLabel, providerClass, providerLabel, providerTitle, typeMetaFor } from "../lib/assetMeta";
-import { timeAgo as timeAgoBase, stripVersionSuffix } from "../lib/format";
+import { timeAgo as timeAgoBase } from "../lib/format";
+import { presentMetadata } from "../lib/assetMetadata";
 import { environmentLabel } from "../lib/environment";
 import { openAssistant } from "../lib/assistant";
 import { useAssetClassification, ClassificationBadges } from "../components/DataClassification";
@@ -60,11 +61,9 @@ export function AssetDetail() {
   const findingTotal = asset.data?.finding_count ?? findingItems.length;
   const classification = useAssetClassification(id);
   const classes = (classification.data?.classes ?? []).filter(Boolean);
-  const contextEntries = Object.entries(asset.data?.metadata ?? {}).filter(
-    ([k, v]) =>
-      v &&
-      !(isPackage && PACKAGE_HIDDEN_METADATA.has(k)) &&
-      !(asset.data?.type === "container_image" && IMAGE_HIDDEN_METADATA.has(k)),
+  const context = presentMetadata(
+    asset.data?.metadata,
+    isPackage ? PACKAGE_HIDDEN_METADATA : asset.data?.type === "container_image" ? IMAGE_HIDDEN_METADATA : undefined,
   );
 
   function openChat() {
@@ -99,7 +98,7 @@ export function AssetDetail() {
             const internetFacing = Boolean(asset.data.public_ip || asset.data.domain);
             return (
               <div className="mb-4 flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3">
+              <div className="flex min-w-0 flex-1 items-center gap-3">
                 <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${meta.bg}`}>
                   <Icon className={`h-5 w-5 ${meta.color}`} />
                 </span>
@@ -152,14 +151,13 @@ export function AssetDetail() {
                 <Row label="Last seen" value={`${timeAgo(asset.data.last_seen)} (${new Date(asset.data.last_seen).toLocaleString()})`} />
               </dl>
             </Card>
-            {contextEntries.length > 0 && (
+            {(context.rows.length > 0 || context.raw.length > 0) && (
               <Card>
                 <span className="mb-2 block text-[11px] uppercase text-text-3">Context</span>
                 <dl className="space-y-1.5 text-xs">
-                  {contextEntries.map(([k, v]) =>
-                    v ? <Row key={k} label={k.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase())} value={cleanMetaValue(k, v)} mono={/ip|selector|arn|url|link/i.test(k)} /> : null,
-                  )}
+                  {context.rows.map((r) => <Row key={r.key} label={r.label} value={r.value} mono={r.mono} />)}
                 </dl>
+                {context.raw.length > 0 && <RawMetadata entries={context.raw} />}
               </Card>
             )}
             {(asset.data.public_ip || asset.data.private_ip || asset.data.domain || asset.data.endpoint) && (
@@ -385,40 +383,6 @@ function AssetFindingRow({ finding: f }: { finding: Finding }) {
   );
 }
 
-// cleanMetaValue makes known metadata fields human-readable.
-function cleanMetaValue(key: string, value: string): string {
-  if (key === "version" || key === "Version") {
-    return stripVersionSuffix(value);
-  }
-  // IAM user/role fields
-  if (key === "password_last_used_days") {
-    const n = parseInt(value, 10);
-    if (n < 0) return "never logged in";
-    if (n === 0) return "today";
-    if (n === 1) return "yesterday";
-    return `${n} days ago`;
-  }
-  if (key === "access_key_age_days") {
-    const n = parseInt(value, 10);
-    if (n === 0) return "< 1 day";
-    return `${n} days old`;
-  }
-  if (key === "active_key_count") {
-    const n = parseInt(value, 10);
-    if (n === 0) return "none";
-    return `${n} active`;
-  }
-  // Decode policies JSON to a comma-separated name list.
-  if (key === "policies" && value.startsWith("[")) {
-    try {
-      const arr = JSON.parse(value) as Array<{ name?: string; arn?: string }>;
-      const names = arr.map((p) => p.name ?? p.arn ?? "?").join(", ");
-      return names || value;
-    } catch { return value; }
-  }
-  return value;
-}
-
 // Identity assets (IAM users, roles, service accounts) get their own empty
 // blast-radius state: the walk follows identity edges too, so an identity with
 // assume-role or secret-access edges has a non-zero radius, but one with none
@@ -426,6 +390,24 @@ function cleanMetaValue(key: string, value: string): string {
 function isIdentityAsset(type?: string): boolean {
   if (!type) return false;
   return ["iam_user", "iam_role", "gcp_service_account", "service_account"].includes(type);
+}
+
+// RawMetadata keeps the internal metadata (provenance stamps, snapshots, JSON
+// documents) reachable for debugging without presenting it as context.
+function RawMetadata({ entries }: { entries: [string, string][] }) {
+  return (
+    <details className="mt-2 border-t border-border-subtle pt-2 text-[11px]">
+      <summary className="cursor-pointer select-none text-text-3 hover:text-text-2">Raw metadata ({entries.length})</summary>
+      <dl className="mt-1.5 space-y-1.5">
+        {entries.map(([k, v]) => (
+          <div key={k}>
+            <dt className="font-mono text-text-3">{k}</dt>
+            <dd className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded bg-surface-2 px-1.5 py-1 font-mono text-text-2">{v}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
 }
 
 function Row({ label, value, mono, accent }: { label: string; value: string; mono?: boolean; accent?: boolean }) {

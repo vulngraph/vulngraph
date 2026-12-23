@@ -342,3 +342,27 @@ test("the banner says when the queue could not be read", async () => {
   expect(await screen.findByText(/Could not load the verdict queue/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /verdicts? awaits? you/ })).not.toBeInTheDocument();
 });
+
+// At 390 px a long resource id beside the title widened the page to 571 px:
+// the row wraps, and the id truncates instead of holding its full width.
+test("a repeated-escalation row wraps and truncates its resource id", async () => {
+  const arn = "arn:aws:iam::640168457429:role/a-very-long-role-name-that-does-not-fit-on-a-phone";
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/decisions", () => HttpResponse.json({ items: [decision], next_cursor: "" })),
+    http.get("/api/decisions/summary", () =>
+      HttpResponse.json({
+        total: 2, observed: 0, escalated: 2, parked_for_approval: 0, quick_wins: 0, unique_resources: 1,
+        action_classes: {}, confidence_bands: {}, suppressed_by_verdict: 0, escalation_reasons: {},
+        hotspots: [{ target_id: "f9", target_title: "Role can escalate", target_resource: arn, count: 2, latest: "2026-06-14T00:00:00Z" }],
+      }),
+    ),
+  );
+
+  renderApp("/decisions");
+
+  const id = await screen.findByTitle(arn);
+  expect(id).toHaveClass("truncate", "min-w-0");
+  expect(id).not.toHaveClass("shrink-0");
+  expect(id.parentElement).toHaveClass("flex-wrap");
+});

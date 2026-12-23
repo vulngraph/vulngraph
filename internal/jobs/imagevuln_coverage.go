@@ -111,7 +111,9 @@ func (w *ImageVulnWorker) coverUnscanned(ctx context.Context, failed []imageFail
 
 // resolveSkipped closes the scan-failure finding an older sweep opened on a
 // digest that is now known not to be a container image: it was never unreadable,
-// so the finding is wrong. Best-effort, on a detached context like the other
+// so the finding is wrong. No reason means "not applicable", so it closes as
+// provider_closed: neither a fix nor a human dismissal, and excluded from the
+// junk ratio so it grades no check. Best-effort, on a detached context like the other
 // post-scan writes; the next sweep retries it.
 func (w *ImageVulnWorker) resolveSkipped(ctx context.Context, digests []string) {
 	if len(digests) == 0 {
@@ -134,7 +136,7 @@ func (w *ImageVulnWorker) resolveSkipped(ctx context.Context, digests []string) 
 			open = append(open, f)
 		}
 	}
-	if err := w.findings.Resolve(ctx, open, finding.ReasonFixed); err != nil {
+	if err := w.findings.Resolve(ctx, open, finding.ReasonProviderClosed); err != nil {
 		logger.Warn().Err(err).Msg("imagevuln: could not resolve scan-failure findings of skipped artifacts")
 	}
 }

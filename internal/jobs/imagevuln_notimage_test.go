@@ -37,6 +37,7 @@ func TestImageVulnWorker_NonImageArtifactIsSkippedNotFailed(t *testing.T) {
 	require.Equal(t, []string{"sha256:att"}, cursor.marked, "settled in the cursor so it is not re-pulled every sweep")
 	require.Len(t, findings.resolved, 1)
 	require.Equal(t, stale.ID, findings.resolved[0].ID)
+	require.Equal(t, finding.ReasonProviderClosed, findings.reasons[stale.ID], "it was never fixed")
 }
 
 // The skip is for positively identified artifacts only: any other scan error,

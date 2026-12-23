@@ -495,9 +495,10 @@ func (w *ImageVulnWorker) scanImage(ctx context.Context, target scanTarget) (int
 		}
 		enqueueEnrich(ctx, res.Findings)
 	}
-	// Recorded last and as part of the scan: a digest the cursor marks scanned
-	// always has an identity row, so a missing row means "not scanned yet",
-	// never "scanned and lost".
+	// Recorded last and as part of the scan: a scanned image always has an
+	// identity row, so a missing row means "not scanned yet", never "scanned and
+	// lost". A skipped non-image is marked scanned in the cursor without one: it
+	// has no base to identify.
 	if w.bases != nil {
 		if err := w.bases.RecordImageBases(ctx, []asset.ImageBase{imageBaseOf(target.digest, res.Base)}); err != nil {
 			return 0, false, fmt.Errorf("scanImage: record base: %w", err)

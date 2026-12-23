@@ -119,14 +119,13 @@ func isNonImageMediaType(mt string) bool {
 }
 
 // nonImageReason says why m is not a container image, or "" when it may be one.
-// The config type is decisive; otherwise every layer must be a known non-image
-// type, so a manifest with an unknown or filesystem layer is still scanned.
+// Only the layers decide: every one must be a known non-image type. The config
+// type is attacker-controlled and says nothing about whether the layers unpack,
+// so a relabelled config over filesystem layers is still scanned, as is any
+// manifest with an unknown layer type.
 func nonImageReason(m *v1.Manifest) string {
 	if m == nil {
 		return ""
-	}
-	if isNonImageMediaType(string(m.Config.MediaType)) {
-		return "config media type " + string(m.Config.MediaType)
 	}
 	if len(m.Layers) == 0 {
 		return ""

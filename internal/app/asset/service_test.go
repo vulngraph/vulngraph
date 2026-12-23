@@ -45,6 +45,9 @@ type fakeRepo struct {
 	// sweep and sweepErr back LatestSweep.
 	sweep    Sweep
 	sweepErr error
+	// written and writtenErr back AssetWrittenAt.
+	written    map[string]time.Time
+	writtenErr error
 }
 
 func newFakeRepo() *fakeRepo {
@@ -215,6 +218,10 @@ func (f *fakeRepo) FindByExactName(_ context.Context, name string, limit int) ([
 func (f *fakeRepo) IsExposedEdge(_ context.Context, _ string) (bool, error) { return false, nil }
 
 func (f *fakeRepo) RecordSweep(context.Context, string, time.Time) error { return f.sweepErr }
+
+func (f *fakeRepo) AssetWrittenAt(_ context.Context, id string) (time.Time, error) {
+	return f.written[id], f.writtenErr
+}
 
 func (f *fakeRepo) LatestSweep(context.Context, string) (Sweep, error) {
 	return f.sweep, f.sweepErr

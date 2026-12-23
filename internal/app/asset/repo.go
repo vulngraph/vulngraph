@@ -1402,7 +1402,7 @@ func (r *CHRepo) EdgesOut(ctx context.Context, srcID, edgeType string) ([]Edge, 
 			edges = append(edges, e)
 		}
 		return nil
-	}, outgoingEdgesByType, srcID, edgeType)
+	}, outgoingEdgesByType+readOwnWrites, srcID, edgeType)
 	if err != nil {
 		return nil, fmt.Errorf("EdgesOut: %w", err)
 	}

@@ -8,14 +8,19 @@ import (
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
+// exposureClockSkew separates the writer's clock, which stamps a row's
+// synced_at, from the database clock that stamps a sweep's view version. A row
+// written within it of the view is treated as possibly missing from the view.
+const exposureClockSkew = 2 * time.Minute
+
 // ExposureTier is the strongest internet-exposure tier of one asset over its
 // fresh exposed_to_internet edges: confirmed, possible, none, or unknown.
 //
 // none is an answer, not an absence: it needs an asset of a type the exposure
 // rules evaluate, no sign in its own metadata that exposure was claimed or
 // could not be graded, and a completed full sweep, within the freshness window,
-// whose inventory view was taken after the asset's last write. Anything less is
-// unknown.
+// whose inventory view was taken, with a clock-skew margin, after the asset's
+// row was written. Anything less is unknown.
 func (s *Service) ExposureTier(ctx context.Context, a Asset) (string, error) {
 	edges, err := s.repo.EdgesOut(ctx, a.ID, "exposed_to_internet")
 	if err != nil {
@@ -40,7 +45,17 @@ func (s *Service) ExposureTier(ctx context.Context, a Asset) (string, error) {
 	if err != nil {
 		return ExposureTierUnknown, fmt.Errorf("ExposureTier: %w", err)
 	}
-	if sweep.CompletedAt.IsZero() || s.now().Sub(sweep.CompletedAt) > graphschema.EdgeFreshnessWindow || !a.LastSeen.Before(sweep.ViewVersion) {
+	if sweep.CompletedAt.IsZero() || s.now().Sub(sweep.CompletedAt) > graphschema.EdgeFreshnessWindow {
+		return ExposureTierUnknown, nil
+	}
+	// The collector's LastSeen is stamped when collection starts and the row can
+	// be inserted minutes later, so it says nothing about whether the sweep's
+	// view contained the row. The row's write time does.
+	written, err := s.repo.AssetWrittenAt(ctx, a.ID)
+	if err != nil {
+		return ExposureTierUnknown, fmt.Errorf("ExposureTier: %w", err)
+	}
+	if written.IsZero() || !written.Before(sweep.ViewVersion.Add(-exposureClockSkew)) {
 		return ExposureTierUnknown, nil
 	}
 	return PublicAccessNone, nil

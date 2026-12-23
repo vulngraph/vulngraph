@@ -9,8 +9,9 @@ import (
 )
 
 const (
-	insertSweep = `INSERT INTO correlate_sweeps (rule,view_version)`
-	latestSweep = `SELECT view_version, completed_at FROM correlate_sweeps WHERE rule = ?
+	insertSweep    = `INSERT INTO correlate_sweeps (rule,view_version)`
+	assetWrittenAt = `SELECT max(synced_at) FROM assets WHERE id = ?` + readOwnWrites
+	latestSweep    = `SELECT view_version, completed_at FROM correlate_sweeps WHERE rule = ?
  ORDER BY completed_at DESC LIMIT 1` + readOwnWrites
 )
 
@@ -46,4 +47,27 @@ func (r *CHRepo) LatestSweep(ctx context.Context, rule string) (Sweep, error) {
 		return Sweep{}, fmt.Errorf("LatestSweep: %w", err)
 	}
 	return out, nil
+}
+
+// AssetWrittenAt is the newest write time of the asset's rows, the writer's
+// clock at insert. The zero time means no row is visible.
+func (r *CHRepo) AssetWrittenAt(ctx context.Context, id string) (time.Time, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var written time.Time
+	err := r.ch.Select(ctx, func(rows driver.Rows) error {
+		for rows.Next() {
+			if err := rows.Scan(&written); err != nil {
+				return fmt.Errorf("scan: %w", err)
+			}
+		}
+		return rows.Err()
+	}, assetWrittenAt, id)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("AssetWrittenAt: %w", err)
+	}
+	if written.Unix() <= 0 {
+		return time.Time{}, nil
+	}
+	return written, nil
 }

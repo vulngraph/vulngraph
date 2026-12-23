@@ -192,11 +192,21 @@ const MetaAccessorsKnown = "accessors_known"
 
 // DependentsUnread reports whether a's inbound dependent edges are incomplete,
 // because the collector could not read them or because the dependents are
-// invisible to us by construction (an AWS service-linked role). A dependents
+// invisible to us by construction (an AWS service-linked role, or an IAM
+// Identity Center role that people assume through the IdP). A dependents
 // count taken from the graph for such an asset is a lower bound, not a
 // measurement: it must never support "nothing relies on this".
 func DependentsUnread(a Asset) bool {
-	return a.Metadata[MetaAccessorsKnown] == "false" || IsAWSServiceLinkedRole(a)
+	return a.Metadata[MetaAccessorsKnown] == "false" || IsAWSServiceLinkedRole(a) || IsAWSReservedSSORole(a)
+}
+
+// IsAWSReservedSSORole reports whether a is an IAM role IAM Identity Center
+// created under /aws-reserved/sso.amazonaws.com/. Its users assume it through
+// the IdP, which leaves no can_assume edge in our graph, so zero inbound edges
+// says nothing about who relies on it.
+func IsAWSReservedSSORole(a Asset) bool {
+	return a.Type == "iam_role" &&
+		(strings.Contains(a.ID, ":role/aws-reserved/sso.amazonaws.com/") || strings.HasPrefix(a.Metadata["path"], "/aws-reserved/sso.amazonaws.com/"))
 }
 
 // IsAWSServiceLinkedRole reports whether a is an IAM role under the reserved

@@ -7,6 +7,8 @@ contain breaking changes; they are called out in its entry.
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-23
+
 ### Added
 - MCP: an agent can now reproduce the numbers the Findings and Assets pages show. `list_findings` takes `resource_id`, `check_id`, `owner`, `environment`, `min_score`, `must_fix`, `safe`, `include_resolved`, `sort`, `limit` and `cursor`, validated by the parser `GET /api/findings` uses, and `search_assets` takes `provider`, `region`, `account_id`, `exposed`, `min_score` and `cursor`; both return `next_cursor` on a full page. New read-only tools `get_findings_summary` and `get_asset_summary` return the same counts as `GET /api/findings/summary` and `GET /api/assets/summary`. They cover the whole estate, so a credential limited to some accounts cannot call them. `GET /api/findings/summary` also returns `unenriched`, the open findings with no score band yet, and Home reads it instead of subtracting the bands in the browser.
 - MCP: read-only tools for the remaining summary pages, so an agent sees what the UI shows: `get_identity_summary`, `get_dspm_summary`, `get_cost_summary`, `get_llm_usage` (admin only), `get_decisions_summary`, `list_decisions`, `get_review_queue`, `list_drift_events` and `list_suppressions`, each returning the shape of its REST endpoint. `get_graph_stats` adds the `GET /api/graph/status` fields (`state`, `stale_seconds`, `worker_capacity`), and `get_compliance` returns the `GET /api/compliance` shape with a per-framework rollup. See [agent access](docs/agent-access.md).

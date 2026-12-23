@@ -59,7 +59,7 @@ func TestHits_UbuntuNotice(t *testing.T) {
 	got, _, err := newTestClient(f.server(t)).Query(context.Background(), []Package{openssl})
 	require.NoError(t, err)
 	require.Len(t, Hits(openssl, got[openssl]), 4)
-	require.Equal(t, "CVE-2023-2975", got[openssl][0].CVE(), "CVE() is still the first, for a MAL-* alias")
+	require.Equal(t, "CVE-2023-2975", got[openssl][0].CVE(openssl), "CVE() is still the first, for a MAL-* alias")
 }
 
 func TestCheckIDs(t *testing.T) {
@@ -84,6 +84,14 @@ func TestCheckIDs(t *testing.T) {
 		// upstream: the finding keeps its own advisory id, so KEV and EPSS for
 		// the C library do not land on the Go port.
 		{"language upstream is not identity", golang, Vuln{ID: "GO-2026-9999", Upstream: []string{"CVE-2026-111497"}}, []string{"GO-2026-9999"}},
+		// Fail safe: an ecosystem not known to be a language registry keeps its
+		// upstream CVE, so a distribution no list names yet still matches KEV.
+		{"unknown ecosystem keeps upstream", Package{Ecosystem: "Photon OS:5.0", Name: "brotli"},
+			Vuln{ID: "PHSA-2026-1", Upstream: []string{"CVE-2026-111497"}}, []string{"CVE-2026-111497"}},
+		{"unlisted distro keeps upstream", Package{Ecosystem: "Azure Linux:3", Name: "brotli"},
+			Vuln{ID: "AZL-1", Upstream: []string{"CVE-2026-111497"}}, []string{"CVE-2026-111497"}},
+		{"qualified language ecosystem drops upstream", Package{Ecosystem: "Maven:central", Name: "x"},
+			Vuln{ID: "GHSA-z", Upstream: []string{"CVE-2026-111497"}}, []string{"GHSA-z"}},
 		{"language alias is still identity", golang, Vuln{ID: "GO-2026-9999", Aliases: []string{"CVE-2026-2"}, Upstream: []string{"CVE-2026-111497"}}, []string{"CVE-2026-2"}},
 	}
 	for _, tt := range tests {

@@ -36,8 +36,8 @@ const sourceThreatFloor = "threat_floor"
 // "DomainRequest" covers the whole DNS-reputation family in one entry —
 // PhishingDomainRequest, DGADomainRequest, SuspiciousDomainRequest,
 // AbusedDomainRequest. Naming only PhishingDomainRequest would leave the
-// siblings matching threatHighMarkers instead ("DGADomainRequest" is literally
-// one of them, and the Reputation variants match "Impact:"), floating findings
+// siblings matching threatFamilies instead (the Reputation variants match
+// "Impact:"), floating findings
 // that are the SAME single-DNS-lookup mechanism to actionable while
 // PhishingDomainRequest is held back.
 //

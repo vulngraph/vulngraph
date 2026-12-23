@@ -524,7 +524,7 @@ func supplyChainFinding(p osv.Package, purl, name string, h osv.Hit, now time.Ti
 			"Remove %s at the affected version and block its use in builds. Identify hosts and CI jobs that installed it. "+
 				"On affected systems, investigate execution, rotate exposed credentials and audit outbound traffic.",
 			name)
-		if cve := v.CVE(); cve != "" {
+		if cve := v.CVE(p); cve != "" {
 			// Preserved even though it lost the CheckID slot above, so KEV
 			// (internal/intel/kev) and EPSS (internal/app/enrich/sources_epss.go)
 			// can still match this finding by its CVE alias via their

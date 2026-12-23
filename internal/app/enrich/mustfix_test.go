@@ -422,7 +422,7 @@ func TestAssessMustFix_DownratedAdvisoryNeverElevates(t *testing.T) {
 		{"debian unimportant", withMeta(false, map[string]string{finding.DistroSeverityKey: "unimportant"}), MustFixRoutine},
 		{"ubuntu negligible", withMeta(false, map[string]string{finding.DistroSeverityKey: "negligible"}), MustFixRoutine},
 		{"disputed", withMeta(false, map[string]string{finding.DisputedKey: "true"}), MustFixRoutine},
-		{"disputed even when known-exploited", withMeta(true, map[string]string{finding.DisputedKey: "true"}), MustFixRoutine},
+		{"known-exploited outranks DISPUTED", withMeta(true, map[string]string{finding.DisputedKey: "true"}), MustFixElevated},
 		{"known-exploited outranks a negligible rating", withMeta(true, map[string]string{finding.DistroSeverityKey: "unimportant"}), MustFixElevated},
 		{"a low rating is not negligible", withMeta(false, map[string]string{finding.DistroSeverityKey: "low"}), MustFixElevated},
 		{"no rating", withMeta(false, nil), MustFixElevated},
@@ -432,6 +432,51 @@ func TestAssessMustFix_DownratedAdvisoryNeverElevates(t *testing.T) {
 			require.Equal(t, tc.want, class)
 		})
 	}
+}
+
+// The per-fleet vm_vuln copy of a package finding carries the same rating
+// metadata and must agree with the package copy: KEV wins over both
+// downrates, and a downrated CVE is never promoted on the host either.
+func TestAssessMustFix_FleetCopyAgreesOnDownratedAdvisory(t *testing.T) {
+	seed := asset.Asset{ID: "i-1", Type: "ec2_instance", LastSeen: time.Now()}
+	reachable := fakeReach{hops: 1, ok: true}
+	fleet := func(kev bool, meta map[string]string) finding.Finding {
+		return finding.Finding{Source: "vm_vuln", Type: "vulnerable_package", CheckID: "CVE-2023-4039",
+			ResourceType: "ec2_instance", ResourceID: "i-1", KnownExploited: kev, Metadata: meta}
+	}
+	pkg := func(kev bool, meta map[string]string) finding.Finding {
+		f := pkgFindingForMustFix()
+		f.KnownExploited, f.Metadata = kev, meta
+		return f
+	}
+	exposed := fakeSupplyChainReach{anyDeployed: true, anyExposed: true}
+	for _, tc := range []struct {
+		name     string
+		kev      bool
+		meta     map[string]string
+		promoted bool
+	}{
+		{"disputed and known-exploited", true, map[string]string{finding.DisputedKey: "true"}, true},
+		{"unimportant and known-exploited", true, map[string]string{finding.DistroSeverityKey: "unimportant"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fc, _ := assessMustFix(context.Background(), fleet(tc.kev, tc.meta), seed, reachable, fakeCounter{count: 50}, nil, nil, nil, time.Now())
+			pc, _ := assessMustFix(context.Background(), pkg(tc.kev, tc.meta), asset.Asset{}, nil, nil, exposed, nil, nil, time.Now())
+			promoted := func(c string) bool { return c == MustFix || c == MustFixElevated }
+			require.Equal(t, tc.promoted, promoted(fc), "fleet copy: %s", fc)
+			require.Equal(t, tc.promoted, promoted(pc), "package copy: %s", pc)
+		})
+	}
+	t.Run("the downrate demotes a promoted host verdict", func(t *testing.T) {
+		// A reachable, exploitable (privesc-keyed) host finding with a real
+		// blast radius would be must_fix; its DISPUTED advisory demotes it, as
+		// it does the package copy.
+		f := fleet(false, map[string]string{finding.DisputedKey: "true"})
+		f.CheckID = "privesc-fixture"
+		class, reason := assessMustFix(context.Background(), f, seed, reachable, fakeCounter{count: 50}, nil, nil, nil, time.Now())
+		require.Equal(t, MustFixRoutine, class)
+		require.Contains(t, reason, "DISPUTED")
+	})
 }
 
 func ghasSecretFinding(checkID string) finding.Finding {

@@ -72,11 +72,12 @@ type Vuln struct {
 	withdrawn bool
 }
 
-// CVE returns the advisory's first CVE identifier (see CVEs), or "" if it has
-// none. A finding takes one CHECK id per CVE (CheckIDs); this one is the alias a
-// MAL-* finding keeps in its metadata for KEV and EPSS.
-func (v Vuln) CVE() string {
-	if cves := v.CVEs(); len(cves) > 0 {
+// CVE returns the advisory's first identity CVE for p (identityCVEs), or "" if
+// it has none. A finding takes one CHECK id per CVE (CheckIDs); this one is the
+// alias a MAL-* finding keeps in its metadata for KEV and EPSS, so it follows
+// the same rule: a language package never takes an upstream CVE.
+func (v Vuln) CVE(p Package) string {
+	if cves := v.identityCVEs(p); len(cves) > 0 {
 		return cves[0]
 	}
 	return ""

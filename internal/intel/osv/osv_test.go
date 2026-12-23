@@ -97,7 +97,7 @@ func TestQuery_ResolvesAndHydrates(t *testing.T) {
 	require.Empty(t, got[clean])
 	v := got[lodash][0]
 	require.Equal(t, "GHSA-35jh-r3h4-6jhm", v.ID)
-	require.Equal(t, "CVE-2021-23337", v.CVE())
+	require.Equal(t, "CVE-2021-23337", v.CVE(lodash))
 	require.Equal(t, finding.SeverityHigh, v.Severity)
 	require.Equal(t, "4.17.21", v.FixedVersion(lodash))
 	require.Empty(t, v.FixedVersion(clean), "fix is per affected package")
@@ -242,7 +242,7 @@ func TestQuery_DistroAdvisory_UsesUpstreamCVEAndCVSS(t *testing.T) {
 	require.Len(t, got[pkg], 1)
 
 	v := got[pkg][0]
-	require.Equal(t, "CVE-2024-2511", v.CVE(),
+	require.Equal(t, "CVE-2024-2511", v.CVE(pkg),
 		"the CVE lives in upstream on distro records; aliases is empty")
 	require.Equal(t, finding.SeverityMedium, v.Severity,
 		"CVSS:3.1 base 5.9 is genuinely medium — derived, not defaulted (see the alpine case)")
@@ -272,16 +272,19 @@ func TestQuery_DistroAdvisory_EscalatesOnCVSS(t *testing.T) {
 	got, _, err := newTestClient(fake.server(t)).Query(context.Background(), []Package{pkg})
 	require.NoError(t, err)
 	require.Len(t, got[pkg], 1)
-	require.Equal(t, "CVE-2023-5363", got[pkg][0].CVE())
+	require.Equal(t, "CVE-2023-5363", got[pkg][0].CVE(pkg))
 	require.Equal(t, finding.SeverityHigh, got[pkg][0].Severity,
 		"CVSS:3.1 base 7.5 is high; database_specific is null on every distro record")
 }
 
 func TestCVE_PrefersAliasOverUpstream(t *testing.T) {
+	debian := Package{Ecosystem: "Debian:12", Name: "x"}
+	npm := Package{Ecosystem: "npm", Name: "x"}
 	v := Vuln{Aliases: []string{"GHSA-x", "CVE-2021-1"}, Upstream: []string{"CVE-2020-9"}}
-	require.Equal(t, "CVE-2021-1", v.CVE())
-	require.Equal(t, "CVE-2020-9", Vuln{Upstream: []string{"CVE-2020-9"}}.CVE())
-	require.Empty(t, Vuln{Aliases: []string{"GHSA-x"}}.CVE())
+	require.Equal(t, "CVE-2021-1", v.CVE(debian))
+	require.Equal(t, "CVE-2020-9", Vuln{Upstream: []string{"CVE-2020-9"}}.CVE(debian))
+	require.Empty(t, Vuln{Upstream: []string{"CVE-2020-9"}}.CVE(npm), "a language package never takes an upstream CVE")
+	require.Empty(t, Vuln{Aliases: []string{"GHSA-x"}}.CVE(npm))
 }
 
 // The CVSS v3.1 base-score formula, pinned against vectors whose published base

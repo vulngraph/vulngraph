@@ -250,6 +250,12 @@ func assessMustFix(ctx context.Context, f finding.Finding, seed asset.Asset, rea
 	if class == MustFixRoutine && isThreatFinding(f) {
 		return threatNotRoutine(f)
 	}
+	// The per-fleet vm_vuln copy of a package finding carries the same
+	// advisory rating (jobs.fleetFinding) and must reach the same verdict as
+	// the package copy (assessSupplyChainMustFix).
+	if downReason, ok := advisoryDownrated(f); ok && (class == MustFix || class == MustFixElevated) {
+		return MustFixRoutine, downReason
+	}
 	return class, reason
 }
 
@@ -310,7 +316,8 @@ func assessSupplyChainMustFix(ctx context.Context, f finding.Finding, scReach Su
 	}
 	// Exposure says an attacker could reach the package, not that the CVE is a
 	// vulnerability in what it ships. A DISPUTED CVE, or one the distribution
-	// rates unimportant/negligible, is never elevated on exposure.
+	// rates unimportant/negligible, is never elevated on exposure unless it is
+	// known-exploited.
 	if reason, ok := advisoryDownrated(f); ok {
 		return MustFixRoutine, reason
 	}
@@ -366,14 +373,17 @@ func assessSupplyChainMustFix(ctx context.Context, f finding.Finding, scReach Su
 // advisoryDownrated reports a package finding whose advisory itself says the
 // CVE is not a vulnerability worth fixing urgently (osv.Hit.Metadata): the CVE
 // is DISPUTED, or the distribution rates it unimportant/negligible for its
-// build. A known-exploited CVE keeps its urgency over a distribution's
-// negligible rating — exploitation in the wild outranks a triage note — but
-// not over DISPUTED.
+// build. A known-exploited CVE keeps its urgency over both: exploitation in
+// the wild outranks a vendor's dispute or a triage note, and the KEV floor
+// pages it anyway, so a routine badge would contradict its band.
 func advisoryDownrated(f finding.Finding) (reason string, ok bool) {
+	if f.KnownExploited {
+		return "", false
+	}
 	if f.Metadata[finding.DisputedKey] == "true" {
 		return "the CVE is DISPUTED — its vendor rejects that it is a vulnerability — so exposure does not make it urgent", true
 	}
-	if r := f.Metadata[finding.DistroSeverityKey]; (r == "unimportant" || r == "negligible") && !f.KnownExploited {
+	if r := f.Metadata[finding.DistroSeverityKey]; r == "unimportant" || r == "negligible" {
 		return "the distribution rates this CVE " + r + " for the package it ships, so exposure does not make it urgent", true
 	}
 	return "", false

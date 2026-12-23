@@ -7,14 +7,11 @@ import (
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
-	"github.com/vulngraph/vulngraph/internal/distro"
 )
 
-// CVEs returns every CVE the advisory names — aliases first (GHSA and the
-// language ecosystems put it there), then upstream (the distro databases) — in
-// order and without repeats.
-func (v Vuln) CVEs() []string { return cveIDs(v.Aliases, v.Upstream) }
-
+// cveIDs returns every CVE in lists — aliases first (GHSA and the language
+// ecosystems put it there), then upstream (the distro databases) — in order
+// and without repeats.
 func cveIDs(lists ...[]string) []string {
 	var out []string
 	for _, list := range lists {
@@ -37,14 +34,33 @@ func cveIDs(lists ...[]string) []string {
 // databases put the CVE nowhere else. For a language ecosystem, upstream points
 // at a different implementation, such as a pure-Go port of a C library, whose
 // bug, exploitation and EPSS are not this package's. There it stays context
-// (relatedCVEs), not identity. related[] is never read as either. The rule is
-// decided by the queried package's ecosystem: a distribution family
-// (internal/distro) is same-code.
+// (relatedCVEs), not identity. related[] is never read as either.
+//
+// The rule fails safe: upstream is dropped only for an ecosystem positively
+// known to be a language package registry (languageRegistries). Any other
+// ecosystem, including a distribution family no list here names yet (Photon,
+// openEuler, Azure Linux, Echo, …), keeps its upstream CVE, so KEV and EPSS
+// still match it.
 func (v Vuln) identityCVEs(p Package) []string {
-	if _, sameCode := distro.FamilyOf(p.Ecosystem); sameCode {
-		return cveIDs(v.Aliases, v.Upstream)
+	if isLanguageRegistry(p.Ecosystem) {
+		return cveIDs(v.Aliases)
 	}
-	return cveIDs(v.Aliases)
+	return cveIDs(v.Aliases, v.Upstream)
+}
+
+// languageRegistries are the OSV ecosystems that are language package
+// registries (https://ossf.github.io/osv-schema/#defined-ecosystems), by
+// family before any ':' qualifier.
+var languageRegistries = map[string]bool{
+	"npm": true, "PyPI": true, "Go": true, "Maven": true, "crates.io": true,
+	"RubyGems": true, "NuGet": true, "Packagist": true, "Hex": true, "Pub": true,
+	"CRAN": true, "Hackage": true, "GHC": true, "opam": true, "Julia": true,
+	"SwiftURL": true, "GitHub Actions": true, "VSCode": true, "Bioconductor": true,
+}
+
+func isLanguageRegistry(ecosystem string) bool {
+	family, _, _ := strings.Cut(ecosystem, ":")
+	return languageRegistries[family]
 }
 
 // relatedCVEs are upstream CVEs that are context, not identity, for p (see

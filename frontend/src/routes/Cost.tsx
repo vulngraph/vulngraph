@@ -40,15 +40,57 @@ function outcomeCopy(outcome: string, requiredPermission: string): string {
     case "config_error":
       return "the connector config could not build an AWS session, so no billing call was made";
     case "credential_error":
-      return "the connector's AWS credentials could not be obtained, so Cost Explorer was never called with them (check the role trust, see the serve log)";
+      return "the connector's AWS credentials could not be obtained, so Cost Explorer was never called (check that the connector role trusts the worker identity, see the worker log)";
     case "api_error":
-      return "the Cost Explorer call failed (see the serve log for the AWS error)";
+      return "the Cost Explorer call failed (see the worker log for the AWS error)";
     case "store_error":
       return "billing data was fetched but could not be written to Postgres";
     case "":
-      return "no collection attempt recorded since this process started";
+      return "no collection attempt recorded yet";
     default:
       return outcome;
+  }
+}
+
+const COST_DOCS_URL = "https://github.com/vulngraph/vulngraph/blob/main/docs/iam/cost-explorer-permission.md";
+
+// sharedOutcome is the one failure outcome every failing connector shares,
+// "mixed" when they differ, or null when no failure is recorded. The headline
+// names the cause the attempts actually show, never a guessed one.
+function sharedOutcome(outcomes: string[]): string | null {
+  if (outcomes.length === 0) return null;
+  return outcomes.every((o) => o === outcomes[0]) ? outcomes[0] : "mixed";
+}
+
+function CollectionHeadline({ outcome, requiredPermission }: { outcome: string | null; requiredPermission: string }) {
+  const docs = (
+    <a href={COST_DOCS_URL} target="_blank" rel="noreferrer" style={{ color: "var(--graph-teal)" }}>
+      Cost Explorer setup guide
+    </a>
+  );
+  const p = { fontSize: 12, color: "var(--graph-text-2)", margin: "0 0 10px" } as const;
+  switch (outcome) {
+    case null:
+      return null;
+    case "permission_denied":
+      return (
+        <p style={p}>
+          AWS denied the Cost Explorer call: the connector role needs{" "}
+          <code style={{ fontFamily: "var(--font-mono)" }}>{requiredPermission}</code>. See the {docs}.
+        </p>
+      );
+    case "credential_error":
+      return (
+        <p style={p}>
+          Cost Explorer was never called: the connector&apos;s AWS credentials could not be obtained. The connector
+          role&apos;s trust policy must allow the Vulngraph worker identity to assume it, as it does for the sync. See
+          the {docs}.
+        </p>
+      );
+    case "mixed":
+      return <p style={p}>Collection is failing for more than one reason; each connector&apos;s cause is listed below.</p>;
+    default:
+      return <p style={p}>Every failing connector reports the same cause: {outcomeCopy(outcome, requiredPermission)}.</p>;
   }
 }
 
@@ -175,7 +217,7 @@ export function Cost() {
           icon={<DollarSign style={{ width: 14, height: 14 }} />}
           label="Billing data collected"
           value={status ? (status.collected ? formatCount(status.snapshots_total) : "none") : "—"}
-          accent="teal"
+          accent={status?.collected ? "teal" : "orange"}
           note={
             !status
               ? "collection status unavailable"
@@ -228,11 +270,10 @@ export function Cost() {
           <p style={{ fontSize: 12, color: "var(--graph-text-2)", margin: "0 0 10px" }}>
             {`Zero cost snapshots are stored, so no dollar amount and no spend anomaly can be shown for any account — this is an absence of data, not an absence of waste.`}
           </p>
-          <p style={{ fontSize: 12, color: "var(--graph-text-2)", margin: "0 0 10px" }}>
-            The most likely cause is a missing IAM permission: the connector role needs{" "}
-            <code style={{ fontFamily: "var(--font-mono)" }}>{status.required_iam_permission}</code>. See{" "}
-            <span style={{ fontFamily: "var(--font-mono)", fontSize: 11 }}>docs/iam/cost-explorer-permission.md</span>.
-          </p>
+          <CollectionHeadline
+            outcome={sharedOutcome(notCollecting.map((c) => c.outcome))}
+            requiredPermission={status.required_iam_permission}
+          />
           {notCollecting.length > 0 && (
             <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 6 }}>
               {notCollecting.slice(0, 10).map((c) => (
@@ -253,8 +294,8 @@ export function Cost() {
           )}
           {notCollecting.length === 0 && (
             <div style={{ fontSize: 11, color: "var(--graph-text-3)" }}>
-              No collection attempt has been recorded yet in this server process. The loop runs on startup and every 6h;
-              outcomes appear here and in <span style={{ fontFamily: "var(--font-mono)" }}>graph_cost_collect_total</span>.
+              No collection attempt has been recorded yet. The worker collects on startup and every 6h; outcomes
+              appear here and in <span style={{ fontFamily: "var(--font-mono)" }}>graph_cost_collect_total</span>.
             </div>
           )}
         </div>

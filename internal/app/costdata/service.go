@@ -3,6 +3,7 @@ package costdata
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -20,25 +21,26 @@ type Repo interface {
 	ListRecent(ctx context.Context, connectorID string, days int) ([]CostSnapshot, error)
 	DetectAnomalies(ctx context.Context, connectorID string) ([]CostAnomaly, error)
 	SnapshotCounts(ctx context.Context) (map[string]SnapshotCount, error)
+	SaveStatus(ctx context.Context, st CollectStatus) error
+	ListStatuses(ctx context.Context) ([]CollectStatus, error)
 }
 
 // Service provides cost data collection and anomaly detection.
 type Service struct {
-	repo   Repo
-	status *statusStore
-	now    func() time.Time
+	repo Repo
+	now  func() time.Time
 }
 
 func NewService(repo Repo) *Service {
-	return &Service{repo: repo, status: newStatusStore(), now: time.Now}
+	return &Service{repo: repo, now: time.Now}
 }
 
 // Collect fetches the last 30 days of daily cost data from AWS Cost Explorer and
 // persists them as snapshots for the given connector/account.
 //
-// It returns the classified CollectStatus as well as the error, and records that
-// status internally, so a caller cannot accidentally reduce a permission denial
-// to "nothing happened". A nil error with Outcome == OutcomeEmpty is a real
+// It returns the classified CollectStatus as well as the error, and stores that
+// status, so a caller cannot accidentally reduce a permission denial to "nothing
+// happened". A status that cannot be stored is part of the returned error. A nil error with Outcome == OutcomeEmpty is a real
 // outcome, not a success: SaveSnapshots is a no-op on an empty batch, so before
 // this the "the API returned nothing" case was indistinguishable from a healthy
 // collection.
@@ -52,9 +54,7 @@ func (s *Service) Collect(ctx context.Context, connectorID, accountID string, aw
 	entries, err := collectaws.FetchCostByService(ctx, awsCfg, 30)
 	if err != nil {
 		st.Outcome = ClassifyCollectError(err)
-		st.Detail = err.Error()
-		s.status.record(st)
-		return st, fmt.Errorf("Collect: %w", err)
+		return st, fmt.Errorf("Collect: %w", errors.Join(err, s.saveStatus(ctx, st)))
 	}
 	st.Fetched = len(entries)
 
@@ -71,28 +71,37 @@ func (s *Service) Collect(ctx context.Context, connectorID, accountID string, aw
 
 	if err := s.repo.SaveSnapshots(ctx, snaps); err != nil {
 		st.Outcome = OutcomeStoreError
-		st.Detail = err.Error()
-		s.status.record(st)
-		return st, fmt.Errorf("Collect: %w", err)
+		return st, fmt.Errorf("Collect: %w", errors.Join(err, s.saveStatus(ctx, st)))
 	}
 
 	st.Outcome = OutcomeOK
 	if len(snaps) == 0 {
 		st.Outcome = OutcomeEmpty
-		st.Detail = "Cost Explorer returned no cost entries for the last 30 days"
 	}
-	s.status.record(st)
+	if err := s.saveStatus(ctx, st); err != nil {
+		return st, fmt.Errorf("Collect: %w", err)
+	}
 	return st, nil
 }
 
 // RecordStatus stores a collection outcome the Service could not observe itself
 // — a connector whose config never produced an AWS config, so Collect was never
 // reached. Without this the config-error skip left no trace anywhere.
-func (s *Service) RecordStatus(st CollectStatus) {
+func (s *Service) RecordStatus(ctx context.Context, st CollectStatus) error {
 	if st.AttemptAt.IsZero() {
 		st.AttemptAt = s.now()
 	}
-	s.status.record(st)
+	if err := s.saveStatus(ctx, st); err != nil {
+		return fmt.Errorf("RecordStatus: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) saveStatus(ctx context.Context, st CollectStatus) error {
+	if err := s.repo.SaveStatus(ctx, st); err != nil {
+		return fmt.Errorf("save collection status: %w", err)
+	}
+	return nil
 }
 
 // GetSnapshots returns recent cost snapshots for a connector.

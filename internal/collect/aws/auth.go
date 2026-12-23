@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +20,20 @@ import (
 // BaseConfig is the exported form of baseConfig for use outside the collector package.
 func BaseConfig(ctx context.Context, cfg map[string]string) (awssdk.Config, error) {
 	return baseConfig(ctx, cfg)
+}
+
+// ConnectorAccount is the AWS account an AWS connector reads: an explicit
+// account_id, else the account of the role it assumes
+// ("arn:aws:iam::<account>:role/<name>"), else "" (unknown).
+func ConnectorAccount(cfg map[string]string) string {
+	if a := strings.TrimSpace(cfg["account_id"]); a != "" {
+		return a
+	}
+	parts := strings.Split(cfg["role_arn"], ":")
+	if len(parts) >= 6 && parts[0] == "arn" && parts[2] == "iam" {
+		return parts[4]
+	}
+	return ""
 }
 
 // baseConfig builds the AWS SDK config for a connector.

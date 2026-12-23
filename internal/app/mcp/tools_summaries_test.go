@@ -220,7 +220,7 @@ func (f *fakeCostAtRisk) CostAtRisk(_ context.Context, minScore, limit int) (fin
 
 func TestGetCostSummary_MatchesRESTAndUsesTheRESTDefaults(t *testing.T) {
 	statuses := []costdata.CollectStatus{
-		{ConnectorID: "c1", AccountID: "111", Outcome: "access_denied", Detail: "ce:GetCostAndUsage denied"},
+		{ConnectorID: "c1", AccountID: "111", Outcome: "access_denied"},
 		{ConnectorID: "c2", AccountID: "222", Outcome: "ok", SnapshotsStored: 12, AttemptAt: time.Date(2026, 12, 8, 1, 0, 0, 0, time.UTC)},
 	}
 	risk := &fakeCostAtRisk{log: &reads{}, res: finding.CostAtRisk{

@@ -2,9 +2,9 @@ package costdata
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/costexplorer"
@@ -34,43 +34,44 @@ type CollectStatus struct {
 	ConnectorID     string
 	AccountID       string
 	Outcome         string
-	Detail          string
 	AttemptAt       time.Time
 	Fetched         int // snapshots returned by the API on the last attempt
 	SnapshotsStored int // rows currently in cost_snapshots for this connector
 	LastCollectedAt time.Time
 }
 
+// AccountKnown reports whether AccountID is a real AWS account. A connector
+// that names none has "", and a connector UUID (what collection once fell
+// back to) is never an account.
+func (s CollectStatus) AccountKnown() bool {
+	return s.AccountID != "" && s.AccountID != s.ConnectorID
+}
+
+// OutcomeDetail is the sentence shown for an outcome. It is fixed per class on
+// purpose: the raw AWS error names role ARNs, account ids and authorization
+// ids, so it goes to the worker log and never to the UI or MCP.
+func OutcomeDetail(outcome string) string {
+	switch outcome {
+	case OutcomeOK:
+		return "Cost Explorer data was fetched and stored."
+	case OutcomeEmpty:
+		return "Cost Explorer returned no cost entries for the last 30 days."
+	case OutcomePermissionDenied:
+		return "AWS denied the Cost Explorer call: the connector role lacks " + RequiredIAMPermission + " or Cost Explorer is not enabled for the account."
+	case OutcomeConfigError:
+		return "The connector config could not build an AWS session, so no AWS call was made."
+	case OutcomeCredentialError:
+		return "The connector's AWS credentials could not be obtained, so Cost Explorer was never called: check that the connector role trusts the worker identity."
+	case OutcomeAPIError:
+		return "The Cost Explorer call failed; the worker log has the AWS error."
+	case OutcomeStoreError:
+		return "Cost data was fetched but could not be written to Postgres."
+	}
+	return ""
+}
+
 // Collected reports whether this connector has any stored cost data at all.
 func (s CollectStatus) Collected() bool { return s.SnapshotsStored > 0 }
-
-// statusStore is the in-process record of the last attempt per connector. It is
-// deliberately memory-only: the durable half of the answer is the row count in
-// cost_snapshots, and the collect loop runs on startup, so a fresh process
-// repopulates this within one pass. Persisting attempt outcomes would need a
-// migration for a signal that is also emitted as a log line and a metric.
-type statusStore struct {
-	mu sync.Mutex
-	by map[string]CollectStatus
-}
-
-func newStatusStore() *statusStore { return &statusStore{by: map[string]CollectStatus{}} }
-
-func (s *statusStore) record(st CollectStatus) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.by[st.ConnectorID] = st
-}
-
-func (s *statusStore) snapshot() map[string]CollectStatus {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make(map[string]CollectStatus, len(s.by))
-	for k, v := range s.by {
-		out[k] = v
-	}
-	return out
-}
 
 // credentialRefreshMarker is what the AWS SDK's credential cache prefixes onto
 // a failed refresh. It is a plain fmt.Errorf there, with no type to match, so
@@ -170,19 +171,22 @@ func IsPermissionDenied(err error) bool {
 const RequiredIAMPermission = "ce:GetCostAndUsage"
 
 // Statuses returns the per-connector collection status, newest attempt first,
-// merging the in-process attempt outcomes with what is stored in Postgres. A
-// connector that has never been attempted this process lifetime still appears if
-// it has stored rows.
+// merging the last stored attempt outcome with the stored snapshot counts. The
+// worker collects and serve reads, so both halves come from Postgres. A
+// connector with no recorded attempt still appears if it has stored rows.
 func (s *Service) Statuses(ctx context.Context) ([]CollectStatus, error) {
 	stored, err := s.repo.SnapshotCounts(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("Statuses: %w", err)
 	}
-	attempts := s.status.snapshot()
+	attempts, err := s.repo.ListStatuses(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("Statuses: %w", err)
+	}
 
 	merged := map[string]CollectStatus{}
-	for id, st := range attempts {
-		merged[id] = st
+	for _, st := range attempts {
+		merged[st.ConnectorID] = st
 	}
 	for id, c := range stored {
 		st := merged[id]

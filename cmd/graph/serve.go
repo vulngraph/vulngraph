@@ -75,10 +75,6 @@ func graphStatsSource(graphRepo *explore.EngineRPCRepo) explore.NodeStatsProvide
 }
 
 func serve(ctx context.Context, getenv func(string) string) error {
-	costCollectOn, err := costCollectEnabled(getenv)
-	if err != nil {
-		return fmt.Errorf("serve: %w", err)
-	}
 	pool, err := db.NewPool(ctx, pgDSN(getenv), int32(envInt(getenv, "PG_MAX_CONNS_SERVE", db.MaxConnsServe)))
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
@@ -454,19 +450,9 @@ func serve(ctx context.Context, getenv func(string) string) error {
 
 	policySvc := policy.NewService(policy.NewPGRepo(pool)).WithAudit(adminAudit)
 
-	// Cost data — snapshots from AWS Cost Explorer + anomaly detection.
+	// Cost data — snapshots from AWS Cost Explorer + anomaly detection. The
+	// worker collects (jobs.CostCollectWorker); serve only reads.
 	costdataSvc := costdata.NewService(costdata.NewPGRepo(pool))
-	// Background collect: pull cost data for every AWS connector every 6h.
-	// The loop body lives in serve_costcollect.go; the panic recovery stays
-	// here at the `go` call site alongside every other spawned goroutine.
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				log.FromContext(ctx).Error().Any("panic", r).Msg("cost collect loop: panic")
-			}
-		}()
-		startCostCollectLoop(ctx, costCollectOn, connectorSvc, costdataSvc, metrics)
-	}()
 	governSvc.WithPolicy(&governPolicyAdapter{svc: policySvc})
 
 	// liveAWS is shared between MCP and chat — both can make real-time cloud calls.

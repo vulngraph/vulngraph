@@ -541,26 +541,26 @@ var mutations = []Mutation{
 	{
 		Guard: "TestNoUnrecoveredGoroutines", Pkg: "./cmd/graph",
 		File: "cmd/graph/serve.go",
-		Old:  "\tgo func() {\n\t\tdefer func() {\n\t\t\tif r := recover(); r != nil {\n\t\t\t\tlog.FromContext(ctx).Error().Any(\"panic\", r).Msg(\"cost collect loop: panic\")",
-		New:  "\tgo func() {\n\t\t_ = ctx\n\t\tdefer func() {\n\t\t\tif r := recover(); r != nil {\n\t\t\t\tlog.FromContext(ctx).Error().Any(\"panic\", r).Msg(\"cost collect loop: panic\")",
+		Old:  "\tgo func() {\n\t\tdefer func() {\n\t\t\tif rec := recover(); rec != nil {\n\t\t\t\tlog.FromContext(ctx).Error().Any(\"panic\", rec).Msg(\"serve goroutine panicked\")",
+		New:  "\tgo func() {\n\t\t_ = ctx\n\t\tdefer func() {\n\t\t\tif rec := recover(); rec != nil {\n\t\t\t\tlog.FromContext(ctx).Error().Any(\"panic\", rec).Msg(\"serve goroutine panicked\")",
 		Why:  "cmd/graph's stricter form: the recover must be the FIRST statement, so a panic in the statement above it kills the pod",
 	},
 
 	// ── cost-collection observability ───────────────────────────────────
 	{
-		Guard: "TestCostCollectLoopHasNoSilentExit", Pkg: "./cmd/graph",
-		File: "cmd/graph/serve_costcollect.go",
-		Old: "\t\t\tmetrics.ObserveCostCollect(\"connector_list_error\")\n" +
-			"\t\t\tlog.FromContext(ctx).Error().Err(err).Msg(\"cost collect: connector list failed; no cost data will be collected this cycle\")\n",
-		New: "\t\t\tlog.FromContext(ctx).Error().Err(err).Msg(\"cost collect: connector list failed; no cost data will be collected this cycle\")\n",
+		Guard: "TestCostCollectWorker_ListFailureIsCountedAndReturned", Pkg: "./internal/jobs",
+		File: "internal/jobs/cost_collect.go",
+		Old: "\t\tw.metrics.ObserveCostCollect(\"connector_list_error\")\n" +
+			"\t\tlog.FromContext(ctx).Error().Err(err).Msg(\"cost collect: connector list failed; no cost data will be collected this cycle\")\n",
+		New: "\t\tlog.FromContext(ctx).Error().Err(err).Msg(\"cost collect: connector list failed; no cost data will be collected this cycle\")\n",
 		Why: "dropping the metric from an early return keeps this integration dark: cost data is silently " +
 			"empty when the role lacks ce:GetCostAndUsage while the UI renders \"No cost anomalies\", " +
 			"because a bare return leaves no counter and no log to contradict it",
 	},
 	{
-		Guard: "TestCostCollectLoopLogsEveryOutcome", Pkg: "./cmd/graph",
-		File: "cmd/graph/serve_costcollect.go",
-		Old:  "\t\t\t\t\tStr(\"required_permission\", costdata.RequiredIAMPermission).\n",
+		Guard: "TestCostCollectWorker_LogsNameTheFix", Pkg: "./internal/jobs",
+		File: "internal/jobs/cost_collect.go",
+		Old:  "\t\t\tStr(\"required_permission\", costdata.RequiredIAMPermission).\n",
 		New:  "",
 		Why: "a denial logged without naming ce:GetCostAndUsage is not actionable — the permission is granted " +
 			"nowhere in the repo, so the operator cannot derive the fix from \"AccessDenied\" alone",
@@ -4251,10 +4251,10 @@ var mutations = []Mutation{
 
 	// ── cost collection must decrypt connector config ─────
 	{
-		Guard: "TestCostCollectLoopDecryptsConfigBeforeUse", Pkg: "./cmd/graph",
-		File: "cmd/graph/serve_costcollect.go",
-		Old:  "\t\t\tfull, getErr := connectorSvc.Get(ctx, c.ID)",
-		New:  "\t\t\tfull, getErr := connector.Connector{}, error(nil)",
+		Guard: "TestCostCollectWorker_DecryptsConfigBeforeUse", Pkg: "./internal/jobs",
+		File: "internal/jobs/cost_collect.go",
+		Old:  "\tfull, err := w.deps.Connectors.Get(ctx, connectorID)",
+		New:  "\tfull, err := connector.Connector{}, error(nil)",
 		Why: "reverts the loop to never decrypting the connector's config: connectorSvc.List returns connectors " +
 			"with Config == nil by design, so every field this loop reads off it (region, account_id) is " +
 			"always empty, baseConfig's \"region is required\" check fails for every AWS connector, and cost " +

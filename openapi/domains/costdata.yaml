@@ -66,9 +66,9 @@ components:
           Explains why the cost panels are empty, distinguishing a permission
           denial, a connector-config skip and a genuine zero (which would otherwise
           all look like "no cost anomalies", since an empty snapshot batch is a
-          valid save). `outcome` is the last
-          attempt in this server process (empty string = no attempt yet);
-          `snapshots_stored` is the durable answer to "did it ever work".
+          valid save). `outcome` is the last recorded attempt, made by the
+          worker (empty string = no attempt yet); `snapshots_stored` is the
+          durable answer to "did it ever work".
         responses:
           '200':
             description: Cost collection status.
@@ -92,14 +92,15 @@ components:
           description: 'The IAM action collection needs (ce:GetCostAndUsage). See docs/iam/cost-explorer-permission.md.'
     CostCollectStatus:
       type: object
-      required: [connector_id, outcome, snapshots_stored]
+      required: [connector_id, account_known, outcome, snapshots_stored]
       properties:
         connector_id: { type: string }
-        account_id: { type: string }
+        account_id: { type: string, description: 'The AWS account collected for. Absent when account_known is false.' }
+        account_known: { type: boolean, description: 'False when the connector names no AWS account (no account_id and no role ARN).' }
         outcome:
           type: string
-          description: 'ok | empty | permission_denied | config_error | credential_error | api_error | store_error. Empty string = no attempt recorded in this process.'
-        detail: { type: string, description: 'The underlying error, when there was one.' }
+          description: 'ok | empty | permission_denied | config_error | credential_error | api_error | store_error. Empty string = no attempt recorded yet.'
+        detail: { type: string, description: 'A fixed sentence for the outcome. Never the raw AWS error, which is in the worker log.' }
         attempt_at: { type: string, format: date-time }
         snapshots_stored: { type: integer }
         last_collected_at: { type: string, format: date-time }

@@ -27,12 +27,12 @@ function costAtRiskHandler(total = 7000, returned = 2) {
   );
 }
 
-function costStatusHandler(collected: boolean) {
+function costStatusHandler(collected: boolean, failure = "permission_denied") {
   return http.get("/api/cost/status", () =>
     HttpResponse.json({
       connectors: collected
-        ? [{ connector_id: "c-1", account_id: "1234", outcome: "ok", snapshots_stored: 120, last_collected_at: "2026-08-21T00:00:00Z" }]
-        : [{ connector_id: "c-1", account_id: "1234", outcome: "permission_denied", detail: "AccessDeniedException", snapshots_stored: 0, attempt_at: "2026-08-21T00:00:00Z" }],
+        ? [{ connector_id: "c-1", account_id: "1234", account_known: true, outcome: "ok", snapshots_stored: 120, last_collected_at: "2026-08-21T00:00:00Z" }]
+        : [{ connector_id: "c-1", account_known: false, outcome: failure, snapshots_stored: 0, attempt_at: "2026-08-21T00:00:00Z" }],
       snapshots_total: collected ? 120 : 0,
       collected,
       required_iam_permission: "ce:GetCostAndUsage",
@@ -73,10 +73,27 @@ test("a permission denial is reported as a denial, never as 'no anomalies'", asy
 
   expect(await screen.findByText("No billing data collected")).toBeInTheDocument();
   expect(screen.getAllByText(/ce:GetCostAndUsage/).length).toBeGreaterThan(0);
-  expect(screen.getByText(/AWS denied the Cost Explorer call/)).toBeInTheDocument();
+  expect(screen.getAllByText(/AWS denied the Cost Explorer call/).length).toBeGreaterThan(0);
+  expect(screen.getByRole("link", { name: "Cost Explorer setup guide" })).toHaveAttribute(
+    "href",
+    expect.stringContaining("docs/iam/cost-explorer-permission.md"),
+  );
   // The old copy claimed health, and the old advice could not be acted on.
   expect(screen.queryByText(/No cost anomalies/)).not.toBeInTheDocument();
   expect(screen.queryByText(/Run a CSPM scan/)).not.toBeInTheDocument();
+});
+
+// The live failure: every connector failed AssumeRole, while the headline
+// blamed a missing IAM permission. The headline names the recorded cause.
+test("a credential failure is headlined as a credential failure, not a missing permission", async () => {
+  server.use(meHandler("viewer"), costAtRiskHandler(), costStatusHandler(false, "credential_error"), connectorsHandler);
+
+  renderApp("/investigate/cost");
+
+  expect(await screen.findByText("No billing data collected")).toBeInTheDocument();
+  expect(screen.getByText(/Cost Explorer was never called: the connector's AWS credentials could not be obtained/)).toBeInTheDocument();
+  expect(screen.queryByText(/missing IAM permission/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/AWS denied the Cost Explorer call/)).not.toBeInTheDocument();
 });
 
 test("the dead waste estimator and the stale-asset tautology are gone", async () => {

@@ -261,3 +261,11 @@ func TestBaseConfig_PooledConnectionKeepsHalfTheWindow(t *testing.T) {
 	time.Sleep(350 * time.Millisecond) // idle past half the window: 350+300 ms of silence > 500 ms on a reused connection
 	require.NoError(t, get(), "the idle connection was dropped, so the slow answer arrives on a fresh one within its window")
 }
+
+func TestConnectorAccount(t *testing.T) {
+	require.Equal(t, "111111111111", ConnectorAccount(map[string]string{"account_id": "111111111111", "role_arn": "arn:aws:iam::222222222222:role/x"}))
+	require.Equal(t, "222222222222", ConnectorAccount(map[string]string{"role_arn": "arn:aws:iam::222222222222:role/GraphReadOnly"}))
+	require.Equal(t, "333333333333", ConnectorAccount(map[string]string{"role_arn": "arn:aws-cn:iam::333333333333:role/r"}))
+	require.Empty(t, ConnectorAccount(map[string]string{"aws_access_key_id": "AKIA"}))
+	require.Empty(t, ConnectorAccount(map[string]string{"role_arn": "not-an-arn"}))
+}

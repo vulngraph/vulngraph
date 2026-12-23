@@ -8,7 +8,6 @@
 package costdata
 
 import (
-	"context"
 	"errors"
 	"time"
 )
@@ -40,14 +39,6 @@ type CostAnomaly struct {
 type SnapshotCount struct {
 	Rows            int
 	LastCollectedAt time.Time
-}
-
-// Repository is the storage interface costdata.Service depends on.
-type Repository interface {
-	SaveSnapshots(ctx context.Context, snaps []CostSnapshot) error
-	ListRecent(ctx context.Context, connectorID string, days int) ([]CostSnapshot, error)
-	DetectAnomalies(ctx context.Context, connectorID string) ([]CostAnomaly, error)
-	SnapshotCounts(ctx context.Context) (map[string]SnapshotCount, error)
 }
 
 var ErrNotFound = errors.New("costdata: not found")

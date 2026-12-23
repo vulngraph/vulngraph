@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// PGRepo implements Repository on Postgres using raw pgx queries.
+// PGRepo implements Repo on Postgres using raw pgx queries.
 // costdata is too thin to warrant sqlcgen scaffolding; direct pgx is fine.
 type PGRepo struct {
 	pool *pgxpool.Pool
@@ -72,6 +72,53 @@ GROUP BY connector_id`
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("SnapshotCounts: rows: %w", err)
+	}
+	return out, nil
+}
+
+// SaveStatus upserts the outcome of a connector's latest collection attempt.
+func (r *PGRepo) SaveStatus(ctx context.Context, st CollectStatus) error {
+	const q = `
+INSERT INTO cost_collect_status (connector_id, account_id, outcome, fetched, attempt_at)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (connector_id)
+DO UPDATE SET account_id = EXCLUDED.account_id, outcome = EXCLUDED.outcome,
+              fetched = EXCLUDED.fetched, attempt_at = EXCLUDED.attempt_at`
+
+	if _, err := r.pool.Exec(ctx, q,
+		st.ConnectorID, st.AccountID, st.Outcome, st.Fetched, st.AttemptAt,
+	); err != nil {
+		return fmt.Errorf("SaveStatus: %w", err)
+	}
+	return nil
+}
+
+// ListStatuses returns every connector's latest stored collection attempt.
+func (r *PGRepo) ListStatuses(ctx context.Context) ([]CollectStatus, error) {
+	const q = `
+SELECT connector_id, account_id, outcome, fetched, attempt_at
+FROM cost_collect_status`
+
+	rows, err := r.pool.Query(ctx, q)
+	if err != nil {
+		return nil, fmt.Errorf("ListStatuses: %w", err)
+	}
+	defer rows.Close()
+
+	var out []CollectStatus
+	for rows.Next() {
+		var (
+			st      CollectStatus
+			fetched int32
+		)
+		if err := rows.Scan(&st.ConnectorID, &st.AccountID, &st.Outcome, &fetched, &st.AttemptAt); err != nil {
+			return nil, fmt.Errorf("ListStatuses: scan: %w", err)
+		}
+		st.Fetched = int(fetched)
+		out = append(out, st)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("ListStatuses: rows: %w", err)
 	}
 	return out, nil
 }

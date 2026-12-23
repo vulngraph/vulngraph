@@ -115,6 +115,7 @@ func (h *Handler) Anomalies(w http.ResponseWriter, r *http.Request) {
 type collectStatusResponse struct {
 	ConnectorID     string `json:"connector_id"`
 	AccountID       string `json:"account_id,omitempty"`
+	AccountKnown    bool   `json:"account_known"`
 	Outcome         string `json:"outcome"`
 	Detail          string `json:"detail,omitempty"`
 	AttemptAt       string `json:"attempt_at,omitempty"`
@@ -156,10 +157,12 @@ func NewStatusResponse(statuses []CollectStatus) StatusResponse {
 		resp.SnapshotsTotal += s.SnapshotsStored
 		row := collectStatusResponse{
 			ConnectorID:     s.ConnectorID,
-			AccountID:       s.AccountID,
 			Outcome:         s.Outcome,
-			Detail:          s.Detail,
+			Detail:          OutcomeDetail(s.Outcome),
 			SnapshotsStored: s.SnapshotsStored,
+		}
+		if s.AccountKnown() {
+			row.AccountID, row.AccountKnown = s.AccountID, true
 		}
 		if !s.AttemptAt.IsZero() {
 			row.AttemptAt = s.AttemptAt.UTC().Format(time.RFC3339)

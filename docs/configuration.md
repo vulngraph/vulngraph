@@ -214,7 +214,7 @@ serve-to-worker graph RPC, ignore them and never go through the proxy.
 | `INTEL_ELSA_DISABLED` | worker, scanner (schedule) | off (feed on) | switch | No | Stops reading Oracle Linux errata (ELSA) from the Oracle Linux 7 to 10 repositories' `updateinfo.xml` on `yum.oracle.com`. Oracle Linux VM packages then get no CVE findings and their VMs are stamped `package_cve_gap=advisory_source_disabled`. |
 | `DOMAIN_MONITOR_DISABLED` | worker, scanner (schedule) | off (monitor on) | switch | No | Stops the domain-monitor job, which sends every monitored domain name to crt.sh. Domains and existing candidates stay visible; no new candidates are found. |
 | `TAKEOVER_PROBE_DISABLED` | worker | off (probe on) | switch | No | Stops the subdomain-takeover HTTP probe, which sends GET requests to hostnames from your collected DNS records to fingerprint unclaimed services. Takeover candidates are then scored on DNS evidence only. |
-| `COST_COLLECT_DISABLED` | serve | off (cost collection on) | switch | No | Stops the AWS Cost Explorer pull, which runs at serve startup and every 6 hours for each AWS connector. AWS bills each Cost Explorer request ($0.01). A connector collected in the last 5 hours (by any replica) is skipped, but replicas starting at the same moment can still both collect. Cost panels stay empty while this is set. Implied by `OFFLINE_MODE`. |
+| `COST_COLLECT_DISABLED` | worker | off (cost collection on) | switch | No | Stops the AWS Cost Explorer pull, a River job that runs at worker startup and every 6 hours for each AWS connector, as the worker identity the connector roles already trust. AWS bills each Cost Explorer request ($0.01). One copy runs at a time, and a connector collected in the last 5 hours is skipped, so restarts do not re-bill. Cost panels stay empty while this is set. Implied by `OFFLINE_MODE`. |
 | `SCC_ORG_ID` | worker, scanner (schedule) | unset (feed off) | GCP organization ID | No | Enables the GCP Security Command Center threat-finding feed. |
 | `SCC_QUOTA_PROJECT` | worker | ADC default project | GCP project ID | No | Project the SCC API call bills to; it must have the SCC API enabled. |
 | `FORGET_MODE` | worker | `shadow` | `shadow` \| `enforce` | No | `shadow` only records what would be forgotten. `enforce` writes tombstones (still no deletion). An unrecognized value logs an error and runs `shadow`. |
@@ -328,7 +328,7 @@ Every outbound destination Vulngraph can contact, what it sends, and how to turn
 it off. The first table runs with no configuration at all; the second only
 happens once you configure the integration. Set `OFFLINE_MODE=true` to turn
 off everything in the first table that has a switch, plus one call in the
-second: serve's AWS Cost Explorer pull over your AWS connectors
+second: the worker's AWS Cost Explorer pull over your AWS connectors
 (`COST_COLLECT_DISABLED`). The takeover check's DNS lookups, which go to whatever
 resolver the worker uses, have no switch. `OFFLINE_MODE` does not touch the other integrations
 you configured (connector syncs, LLM, notifications, sign-in): to stop those,
@@ -361,7 +361,7 @@ The web UI makes no third-party requests: its fonts are bundled and served local
 | Destination | Process | What is sent | Enabled by |
 |---|---|---|---|
 | AWS APIs (STS, Organizations, EC2, IAM, S3 and others) | worker, serve | Signed read-only API calls with the connector's credentials; write calls only for approved remediation | An AWS connector; remediation actions |
-| AWS Cost Explorer (`ce:GetCostAndUsage`) | serve | Signed Cost Explorer queries with each AWS connector's credentials, at serve startup and every 6 hours; AWS bills each request | An AWS connector. Off with `COST_COLLECT_DISABLED` or `OFFLINE_MODE` |
+| AWS Cost Explorer (`ce:GetCostAndUsage`) | worker | Signed Cost Explorer queries with each AWS connector's credentials, at worker startup and every 6 hours; AWS bills each request | An AWS connector. Off with `COST_COLLECT_DISABLED` or `OFFLINE_MODE` |
 | Google Cloud APIs (`*.googleapis.com`, including Security Command Center and GKE) | worker | Signed API calls with the connector's credentials | A GCP connector; `SCC_ORG_ID` |
 | Azure APIs (`management.azure.com` and related) | worker | Signed API calls with the connector's credentials | An Azure connector |
 | Microsoft Graph (`graph.microsoft.com`) and Key Vault data planes (`*.vault.azure.net`) | worker | Read-only GETs with the connector's credentials: Entra tenant settings, and key rotation policies (never secret values) — see [docs/iam/azure-permissions.md](iam/azure-permissions.md) | An Azure connector |

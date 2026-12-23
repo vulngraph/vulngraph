@@ -2571,7 +2571,7 @@ export interface paths {
         };
         /**
          * Per-connector cost-collection outcome and the IAM permission it needs
-         * @description Explains why the cost panels are empty, distinguishing a permission denial, a connector-config skip and a genuine zero (which would otherwise all look like "no cost anomalies", since an empty snapshot batch is a valid save). `outcome` is the last attempt in this server process (empty string = no attempt yet); `snapshots_stored` is the durable answer to "did it ever work".
+         * @description Explains why the cost panels are empty, distinguishing a permission denial, a connector-config skip and a genuine zero (which would otherwise all look like "no cost anomalies", since an empty snapshot batch is a valid save). `outcome` is the last recorded attempt, made by the worker (empty string = no attempt yet); `snapshots_stored` is the durable answer to "did it ever work".
          */
         get: operations["getCostCollectionStatus"];
         put?: never;
@@ -5859,10 +5859,13 @@ export interface components {
         };
         CostCollectStatus: {
             connector_id: string;
+            /** @description The AWS account collected for. Absent when account_known is false. */
             account_id?: string;
-            /** @description ok | empty | permission_denied | config_error | credential_error | api_error | store_error. Empty string = no attempt recorded in this process. */
+            /** @description False when the connector names no AWS account (no account_id and no role ARN). */
+            account_known: boolean;
+            /** @description ok | empty | permission_denied | config_error | credential_error | api_error | store_error. Empty string = no attempt recorded yet. */
             outcome: string;
-            /** @description The underlying error, when there was one. */
+            /** @description A fixed sentence for the outcome. Never the raw AWS error, which is in the worker log. */
             detail?: string;
             /** Format: date-time */
             attempt_at?: string;

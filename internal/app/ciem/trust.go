@@ -314,6 +314,9 @@ func (s trustStatement) openOIDCSubject(denies []trustStatement) bool {
 	if subjectPinned(s.conditions(), key, false) {
 		return false
 	}
+	if key == googleSubjectKey && googleServiceAccountPinned(s.conditions()) {
+		return false
+	}
 	for _, d := range denies {
 		// Only a Deny whose sole test is the subject confines: with a second
 		// test it denies only when both hold.
@@ -322,6 +325,50 @@ func (s trustStatement) openOIDCSubject(denies []trustStatement) bool {
 		}
 	}
 	return true
+}
+
+const (
+	googleSubjectKey  = "accounts.google.com:sub"
+	googleAudienceKey = "accounts.google.com:aud"
+)
+
+// googleServiceAccountPinned reports whether an Allow's conditions pin Google
+// web identity to one Google service account through accounts.google.com:aud:
+// a StringEquals whose every value is a literal all-digit id.
+//
+// AWS documents (https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html#condition-keys-wif)
+// that for Google, accounts.google.com:aud holds the token's azp claim when
+// azp is set, and its aud claim (an OAuth client id) otherwise;
+// accounts.google.com:oaud always holds the aud claim, and :sub the sub claim.
+// A Google-minted service-account ID token sets azp to that service account's
+// numeric unique id, which no other identity can obtain. aud on such a token is
+// whatever audience the requester asked for, so :oaud never pins anyone. An
+// OAuth client id (<digits>-<hash>.apps.googleusercontent.com) pins an app
+// that any Google user can sign in to, so only an all-digit value counts. :sub
+// is handled by subjectPinned.
+func googleServiceAccountPinned(conds map[string]map[string]any) bool {
+	for op, kv := range conds {
+		matching, _ := awspolicy.PresentKeyOperator(op)
+		if !matching || !strings.Contains(strings.ToLower(op), "stringequals") {
+			continue
+		}
+		for k, v := range kv {
+			if !strings.EqualFold(k, googleAudienceKey) {
+				continue
+			}
+			values := anyStrings(v)
+			pinned := len(values) > 0
+			for _, value := range values {
+				if value == "" || strings.Trim(value, "0123456789") != "" {
+					pinned = false
+				}
+			}
+			if pinned {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // subjectPinned reports whether conds test key with a string operator whose

@@ -299,6 +299,38 @@ func TestEntryClass_GitHubOIDCWithoutSubIsPublic(t *testing.T) {
 	}
 }
 
+// The live shape: Federated accounts.google.com pinned by StringEquals
+// accounts.google.com:aud to a Google service account's numeric unique id.
+// For a service-account token that key holds azp, which only that service
+// account can carry, so the trust is vetted federation, not public. :oaud
+// (the requester-chosen audience), an OAuth client id and any pattern stay public.
+func TestEntryClass_GoogleAudiencePinnedToServiceAccount(t *testing.T) {
+	const saID = "112233445566778899001"
+	tests := []struct {
+		name, principal, condition string
+		want                       string
+	}{
+		{"aud pinned to a service account id", "accounts.google.com", `{"StringEquals":{"accounts.google.com:aud":"` + saID + `"}}`, TrustEntryFederated},
+		{"aud pinned, oidc-provider ARN form", "arn:aws:iam::111122223333:oidc-provider/accounts.google.com", `{"StringEquals":{"accounts.google.com:aud":"` + saID + `"}}`, TrustEntryFederated},
+		{"aud pinned to two service accounts", "accounts.google.com", `{"StringEquals":{"accounts.google.com:aud":["` + saID + `","998877665544332211009"]}}`, TrustEntryFederated},
+		{"aud pinned with IfExists", "accounts.google.com", `{"StringEqualsIfExists":{"accounts.google.com:aud":"` + saID + `"}}`, TrustEntryFederated},
+		{"aud is an OAuth client id", "accounts.google.com", `{"StringEquals":{"accounts.google.com:aud":"123-abc.apps.googleusercontent.com"}}`, TrustEntryPublic},
+		{"aud by StringLike pattern", "accounts.google.com", `{"StringLike":{"accounts.google.com:aud":"1122*"}}`, TrustEntryPublic},
+		{"aud one value open", "accounts.google.com", `{"StringEquals":{"accounts.google.com:aud":["` + saID + `","*"]}}`, TrustEntryPublic},
+		{"aud negated", "accounts.google.com", `{"StringNotEquals":{"accounts.google.com:aud":"` + saID + `"}}`, TrustEntryPublic},
+		{"oaud only", "accounts.google.com", `{"StringEquals":{"accounts.google.com:oaud":"` + saID + `"}}`, TrustEntryPublic},
+		{"aud empty", "accounts.google.com", `{"StringEquals":{"accounts.google.com:aud":""}}`, TrustEntryPublic},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			eval := EvaluateTrustPolicy(`{"Statement":[{"Effect":"Allow","Principal":{"Federated":"` + tt.principal + `"},
+				"Action":"sts:AssumeRoleWithWebIdentity","Condition":` + tt.condition + `}]}`)
+			require.Equal(t, tt.want == TrustEntryPublic, eval.PublicEntry)
+			require.Equal(t, tt.want, eval.EntryClass(selfAccount))
+		})
+	}
+}
+
 // A trust policy with no Allow at all grants no entry, and a Deny-only document
 // must not be read as granting anything.
 func TestTrust_NoAllowMeansNoEntry(t *testing.T) {

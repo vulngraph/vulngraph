@@ -9766,6 +9766,20 @@ var mutations = []Mutation{
 		New:  "if m == nil || m[1] == a.AccountID {",
 		Why:  "a trusted service-linked role, whose credentials only its AWS service holds, is reported as a confused-deputy third party",
 	},
+	{
+		Guard: "TestEntryClass_GoogleAudiencePinnedToServiceAccount", Pkg: "./internal/app/ciem",
+		File: "internal/app/ciem/trust.go",
+		Old:  "if key == googleSubjectKey && googleServiceAccountPinned(s.conditions()) {",
+		New:  "if false && key == googleSubjectKey && googleServiceAccountPinned(s.conditions()) {",
+		Why:  "Google federation pinned to one service account by accounts.google.com:aud is graded publicly assumable, a critical false positive",
+	},
+	{
+		Guard: "TestEntryClass_GoogleAudiencePinnedToServiceAccount", Pkg: "./internal/app/ciem",
+		File: "internal/app/ciem/trust.go",
+		Old:  "if value == \"\" || strings.Trim(value, \"0123456789\") != \"\" {",
+		New:  "if value == \"\" {",
+		Why:  "an OAuth client id or wildcard audience, which any Google user or pattern satisfies, is read as pinning one identity",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

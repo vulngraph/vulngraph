@@ -5761,6 +5761,7 @@
         "module:internal/app/ciem/privesc_aws.go",
         "module:internal/app/ciem/privesc_azure.go",
         "module:internal/app/ciem/privesc_gcp.go",
+        "module:internal/app/ciem/privesc_proof.go",
         "module:internal/app/ciem/privilege_delta.go",
         "module:internal/app/ciem/privilege_tier.go",
         "module:internal/app/ciem/service.go",

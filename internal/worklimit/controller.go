@@ -82,17 +82,23 @@ func (c *Controller) Monitor(ctx context.Context) {
 		case <-ticker.C:
 			c.Refresh()
 			c.reclaimIdle(ctx)
-			s := c.Status()
-			key := s.State + ":" + s.Reason
-			if key != previous {
-				log.FromContext(ctx).Info().Str("state", s.State).Str("reason", s.Reason).
-					Int64("memory_limit_bytes", s.MemoryLimitBytes).Int64("memory_used_bytes", s.MemoryUsedBytes).
-					Int64("required_free_bytes", s.RequiredFreeBytes).Int("sync_concurrency", s.SyncConcurrency).
-					Int("enrich_concurrency", s.EnrichConcurrency).Msg("worker capacity changed")
-				previous = key
-			}
+			previous = logCapacityChange(ctx, c.Status(), previous)
 		}
 	}
+}
+
+// logCapacityChange logs when the state changes and returns the state to
+// compare against next. The reason is not part of the comparison: while heavy
+// phases wait on each other it alternates between drain messages every sample.
+func logCapacityChange(ctx context.Context, s Status, previous string) string {
+	if s.State == previous {
+		return previous
+	}
+	log.FromContext(ctx).Info().Str("state", s.State).Str("reason", s.Reason).
+		Int64("memory_limit_bytes", s.MemoryLimitBytes).Int64("memory_used_bytes", s.MemoryUsedBytes).
+		Int64("required_free_bytes", s.RequiredFreeBytes).Int("sync_concurrency", s.SyncConcurrency).
+		Int("enrich_concurrency", s.EnrichConcurrency).Msg("worker capacity changed")
+	return s.State
 }
 
 func (c *Controller) Refresh() {

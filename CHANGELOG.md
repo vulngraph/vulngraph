@@ -30,6 +30,7 @@ contain breaking changes; they are called out in its entry.
 - `GET /api/assets` returns 400 for an invalid `exposed` (not a boolean), `sort` (not `risk`), `limit` or `min_score` (not a non-negative integer) instead of ignoring it and returning an unfiltered page, matching `GET /api/findings`.
 - CloudFront distributions now get an `exposed_to_internet` edge. `cloudfront_distribution` was missing from the internet-reachability rule and the correlation view, so enabled distributions never appeared in exposed lists or named queries such as all-exposed. An enabled distribution is a possible-tier entry point (WAF and origin access are not graded); a disabled one is recorded `public=false`, `public_access=none` and gets no edge.
 - Lambda function URLs configured on an alias are now collected. The collector read only the unqualified URL (`$LATEST`), so a function whose public (`AuthType` NONE) URL lives on an alias was recorded as having no URL and read as not exposed. It now lists every URL with `lambda:ListFunctionUrlConfigs`, treats any NONE URL as public, and records `url_qualifiers`. A list that fails for another reason, such as a missing permission, leaves `url_auth_type` unknown instead of empty.
+- The worker logs `worker capacity changed` only when the capacity state changes, not on every change of its reason. While a graph phase and a correlation both waited for admission the reason alternated about once a second and flooded the log.
 
 ## [0.1.4] - 2026-12-22
 

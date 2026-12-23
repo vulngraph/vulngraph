@@ -549,7 +549,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithResourceResolver(alertCtxSvc, assetCtxSvc).WithFindingAnnotator(assetCtxSvc).WithNotes(noteSvc).WithKnowledge(noteSvc).WithProposals(noteSvc).WithGaps(knowledgeGaps).WithRuntimeExpected(runtimeExpectSvc).
 		WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).WithEstateOverview(overviewSvc).WithFindingSummary(findingSvc).WithAssetSummary(assetSvc).
 		WithResourceRefresh(enqueuer, assetSvc, connectorSvc, auth.NewKeyedLimiter(1, 2)).
-		WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}).WithGraphExamples(graphstore.AgentExamples()).
+		WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc, scans: diskScanSvc}).WithGraphExamples(graphstore.AgentExamples()).
 		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithPrecedents(codeFixSvc).WithLocations(assetSvc).WithAssetDetail(assetSvc, httpsrv.AssetRiskProvider(findingSvc)).WithPackageFindings(packageRollupSvc).WithSkills(skillSvc).
 		WithIdentitySummary(identitySvc).WithDSPMSummary(cypherRunner).WithCostSummary(costdataSvc, findingSvc).WithLLMUsage(llmUsage).
 		WithDecisions(respondHandler, governSvc).WithDriftEvents(asset.NewDriftSource(assetCHRepo, pool)).WithSuppressionList(suppressSvc).

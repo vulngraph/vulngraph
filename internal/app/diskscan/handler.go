@@ -170,9 +170,11 @@ type volumeResponse struct {
 // none; none and not_enabled both mean the disk was not read, never that the
 // VM is clean. Volumes is empty unless a disk scan has results to show.
 type AssetResponse struct {
-	AssetID string           `json:"asset_id"`
-	State   string           `json:"state"`
-	Gap     string           `json:"gap,omitempty"`
+	AssetID string `json:"asset_id"`
+	State   string `json:"state"`
+	Gap     string `json:"gap,omitempty"`
+	// Reason says, in a sentence, why the disk was not read; absent when scanned.
+	Reason  string           `json:"reason,omitempty"`
 	Volumes []volumeResponse `json:"volumes"`
 }
 
@@ -185,7 +187,7 @@ func BuildAsset(assetID, state, gap string, vols []VolumeResult) AssetResponse {
 	default:
 		state = AssetNone
 	}
-	out := AssetResponse{AssetID: assetID, State: state, Gap: gap, Volumes: []volumeResponse{}}
+	out := AssetResponse{AssetID: assetID, State: state, Gap: gap, Reason: GapReason(state, gap), Volumes: []volumeResponse{}}
 	if state == AssetNotEnabled {
 		return out
 	}

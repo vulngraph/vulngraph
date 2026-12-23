@@ -11,6 +11,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/diskscan"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
 // serveDiskScan builds the serve pod's disk-scan service. It only reads runs
@@ -73,8 +74,12 @@ func mapConnectorErr(err error) error {
 	return err
 }
 
-// diskScanStamps reads the disk_scan state the sync overlay stamped on a VM.
-type diskScanStamps struct{ assets *asset.Service }
+// diskScanStamps reads the disk_scan state the sync overlay stamped on a VM,
+// against whether its connector has disk scanning on now.
+type diskScanStamps struct {
+	assets *asset.Service
+	scans  *diskscan.Service
+}
 
 var _ diskscan.AssetStamps = diskScanStamps{}
 
@@ -86,12 +91,16 @@ func (a diskScanStamps) DiskScanStamp(ctx context.Context, id string) (state, ga
 		}
 		return "", "", fmt.Errorf("DiskScanStamp: %w", err)
 	}
-	return as.Metadata[asset.MetaDiskScan], as.Metadata[asset.MetaDiskScanGap], nil
+	state, gap, err = a.scans.AssetState(ctx, as.Metadata[finding.ProvenanceConnectorKey], as.Metadata[asset.MetaDiskScan], as.Metadata[asset.MetaDiskScanGap])
+	if err != nil {
+		return "", "", fmt.Errorf("DiskScanStamp: %w", err)
+	}
+	return state, gap, nil
 }
 
 // newDiskScanHandler wires the disk-scan HTTP handler for the serve pod.
 func newDiskScanHandler(svc *diskscan.Service, connectors *connector.Service, assets *asset.Service) *diskscan.Handler {
-	return diskscan.NewHandler(svc, diskScanStamps{assets: assets}, diskScanControl{svc: connectors}, diskScanActor)
+	return diskscan.NewHandler(svc, diskScanStamps{assets: assets, scans: svc}, diskScanControl{svc: connectors}, diskScanActor)
 }
 
 // diskScanActor builds the actor from what RequireAuth attached. A request with

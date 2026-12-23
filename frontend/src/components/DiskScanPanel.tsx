@@ -11,6 +11,8 @@ export function isDiskScanVM(type?: string): boolean {
 
 const GAP_TEXT: Record<string, string> = {
   not_enabled: "Disk scanning is not enabled for this VM's connector, so its disk was not read.",
+  not_recorded: "Disk scanning is on for this VM's connector, but no sync has recorded a result for it yet.",
+  no_connector: "This VM names no connector, so whether disk scanning covers it is unknown.",
   no_snapshot_available: "No snapshot of this volume exists to read. Create one, or let Vulngraph create short-lived snapshots.",
   snapshot_pending: "A snapshot was requested but was not ready yet. The next run tries again.",
   encrypted_no_key: "The volume is encrypted and no key is available to read it.",

@@ -9962,6 +9962,27 @@ var mutations = []Mutation{
 		New:  "\"total\": len(events),",
 		Why:  "list_drift_events calls the number of events it returned the total, so a list the limit cut reads as every change in the window",
 	},
+	{
+		Guard: "TestResolveAssetState", Pkg: "./internal/app/diskscan",
+		File: "internal/app/diskscan/asset_state.go",
+		Old:  "\tcase !on:\n\t\treturn AssetNotEnabled, GapNotEnabled\n",
+		New:  "",
+		Why:  "a VM of a connector with disk scanning off reads as none with no reason, or as scanned from before it was turned off",
+	},
+	{
+		Guard: "TestBuildAsset_ReasonForAnUnreadDisk", Pkg: "./internal/app/diskscan",
+		File: "internal/app/diskscan/handler.go",
+		Old:  "Reason: GapReason(state, gap), ",
+		New:  "",
+		Why:  "a VM whose disk was not read says not_enabled or none without saying why",
+	},
+	{
+		Guard: "TestAssetState_ReadsTheConnectorsModeNow", Pkg: "./internal/app/diskscan",
+		File: "internal/app/diskscan/asset_state.go",
+		Old:  "on = set.Mode.Enabled()",
+		New:  "on = set.Mode.Enabled() || true",
+		Why:  "the VM's state ignores its connector's disk-scan mode, so a connector with it off reports its VMs as merely not scanned yet",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

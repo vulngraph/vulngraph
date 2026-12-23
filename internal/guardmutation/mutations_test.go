@@ -10305,6 +10305,13 @@ var mutations = []Mutation{
 		New:  "\\b(optional",
 		Why:  "a property named like a keyword (n.where) opens a clause, so a dropped exposure filter is not warned",
 	},
+	{
+		Guard: "TestLiveTools_MissingParamsAndUnknownActionAreInvalidParams", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_cloud.go",
+		Old:  "describe_bucket\", errInvalidParams, action)",
+		New:  "describe_bucket\", errGraphQueryUnavailable, action)",
+		Why:  "an unknown live_aws_describe action reads as a failed AWS read instead of the caller's invalid params",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

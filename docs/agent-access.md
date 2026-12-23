@@ -297,7 +297,7 @@ Every tool the endpoint registers:
 | `list_drift_analyses` | The advisory LLM analyses of inventory drift batches, newest first. |
 | `get_drift_analysis` | One drift batch analysis: summary, per-asset changes, exposure judgement and scan recommendation. |
 | `live_aws_describe` | Admin only by default. Reads an AWS resource live through a connector's credentials. Audited. The minimum role is set with [`LIVE_CLOUD_TOOLS_ROLE`](configuration.md). See [Live AWS reads](#live-aws-reads). |
-| `get_cloudtrail_events` | Admin only by default. Recent CloudTrail events for a resource or principal. Audited. The minimum role is set with `LIVE_CLOUD_TOOLS_ROLE`. See [Live AWS reads](#live-aws-reads). |
+| `get_cloudtrail_events` | Admin only by default. Recent CloudTrail events for a resource or principal. Audited. The minimum role is set with `LIVE_CLOUD_TOOLS_ROLE`. See [Live AWS reads](#live-aws-reads). For both live tools, a missing parameter or an unknown `action` is invalid params. |
 | `search_knowledge` | Searches the claims a person declared (see [Declared knowledge](#declared-knowledge)) by `relation`, `subject_kind`, `subject_id` and `text`, at most 20, each with `use`. |
 | `propose_knowledge` | Admin only. Proposes a claim with evidence for a person to review (see [Proposing knowledge](#proposing-knowledge)). Only the proposing credential reads it back, as a lead. |
 | `add_note` | Admin only. Leaves a [note](notes.md) on an asset or a finding. |

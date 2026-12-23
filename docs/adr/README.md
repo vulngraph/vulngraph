@@ -17,7 +17,7 @@ For a small fix, begin with the row for the behavior you are changing. Read the 
 | Which actions require a person | [087](087-no-autonomous-remediation.md) first, then [030](030-agentic-first-decision-pipeline.md) for the decision pipeline | In `internal/policy`, see `TestAutoExecuteGateRequiresKnownEvidence` and `TestGate_NoStateChangingInputIsAutonomous`. |
 | Which scanners a worker may start | [097](097-retire-external-scanning.md) for the retirement decision, [096](096-opt-in-vm-disk-scanning.md) for opt-in disk inventory | The embedded external scanning engine in [009](009-embedded-nuclei-sdk.md) is historical. VM disk inventory has a separate authorization path. |
 
-For compliance reporting ([019](019-compliance-reporting-and-evidence.md)), forcing a connector resync ([073](073-connector-force-resync.md)), and the agent runtime and first-party agents ([085](085-agent-runtime.md), [086](086-first-party-agents.md)), check implementation status before depending on an interface. The full index also records retired numbers so old references remain traceable.
+For compliance reporting ([019](019-compliance-reporting-and-evidence.md); [110](110-compliance-is-a-findings-view.md) proposes folding compliance into Findings), forcing a connector resync ([073](073-connector-force-resync.md)), and the agent runtime and first-party agents ([085](085-agent-runtime.md), [086](086-first-party-agents.md)), check implementation status before depending on an interface. The full index also records retired numbers so old references remain traceable.
 
 ## Start here
 
@@ -40,7 +40,7 @@ New to the codebase? These explain most of how the system is shaped:
 Status key: **accepted** · **amended** (accepted, then extended in place; see the ADR's status
 line and tail) · **superseded in part by NNN** (the named part no longer holds; the ADR's header
 says which) · **partially implemented** · **not implemented** · **proposed** · **retired** (number
-unused). Each ADR's own status line carries the dates and detail.
+unused). A trailing "(NNN proposed: …)" is the change proposed ADR NNN would make on acceptance. Each ADR's own status line carries the dates and detail.
 
 | # | Title | Status |
 |---|---|---|
@@ -50,7 +50,7 @@ unused). Each ADR's own status line carries the dates and detail.
 | [004](004-anthropic-direct.md) | Anthropic Go SDK called directly | amended by 084 |
 | [005](005-decaying-memory-not-a-neural-model.md) | Decaying outcome memory replaces a per-tenant neural model | superseded in part by 087 |
 | [006](006-embedded-opa.md) | OPA embedded as a Go library | superseded (the gate is the Go function `policy.Decide`; OPA is no longer a dependency) |
-| [007](007-clouds-and-cis-scope.md) | AWS + GCP + GitHub only; focused CIS check set | amended |
+| [007](007-clouds-and-cis-scope.md) | AWS + GCP + GitHub only; focused CIS check set | amended (110 proposed: superseded in part) |
 | [008](008-no-monitoring-stack.md) | No monitoring/error-tracking stack | superseded in part by 037 |
 | [009](009-embedded-nuclei-sdk.md) | Nuclei embedded via its official Go SDK | superseded by [097](097-retire-external-scanning.md) |
 | [010](010-enforced-layering.md) | Layering: import bans lint-enforced, the rest in review | accepted |
@@ -62,7 +62,7 @@ unused). Each ADR's own status line carries the dates and detail.
 | [016](016-oidc-cloud-auth.md) | Cloud auth is OIDC / workload-identity federation | amended |
 | [017](017-openapi-spec.md) | OpenAPI spec as the API contract | amended |
 | [018](018-findings-pagination.md) | Keyset pagination for findings | amended |
-| [019](019-compliance-reporting-and-evidence.md) | Compliance reporting with frozen evidence | not implemented |
+| [019](019-compliance-reporting-and-evidence.md) | Compliance reporting with frozen evidence | not implemented (110 proposed: superseded by 110) |
 | [020](020-context-aware-active-scanning.md) | Context-aware active scanning | active external scanning superseded by [097](097-retire-external-scanning.md) |
 | [021](021-change-driven-context-aware-reasoning.md) | Change-driven, context-aware reasoning | accepted |
 | [022](022-incremental-diff-sync.md) | Incremental, diff-based sync | amended |
@@ -72,7 +72,7 @@ unused). Each ADR's own status line carries the dates and detail.
 | [026](026-ciem-and-ladybug-graph-schema.md) | CIEM privilege escalation in Ladybug | amended |
 | [027](027-detection-as-code.md) | Detection-as-code (scheduled Cypher) | accepted |
 | [028](028-drift-change-history.md) | Per-field drift change history | amended |
-| [029](029-multi-framework-compliance.md) | Multi-framework compliance mapping | accepted |
+| [029](029-multi-framework-compliance.md) | Multi-framework compliance mapping (extends 019) | accepted (110 proposed: superseded in part) |
 | [030](030-agentic-first-decision-pipeline.md) | Decision → govern → execute pipeline (autonomous path withdrawn by 087) | superseded in part by 087 |
 | [031](031-unified-identity-graph.md) | Unified identity graph (human identities) | accepted |
 | [032](032-dspm-data-classification.md) | DSPM: heuristic data classification | amended |
@@ -130,13 +130,13 @@ unused). Each ADR's own status line carries the dates and detail.
 | [084](084-provider-neutral-llm-seam.md) | Provider-neutral LLM seam (`internal/llm`) | accepted |
 | [085](085-agent-runtime.md) | Agent runtime: declarative, budgeted, audited agents | proposed (runtime not implemented); superseded in part by 087 |
 | [086](086-first-party-agents.md) | First-party agents and the closed loop | proposed (design only) |
-| [087](087-no-autonomous-remediation.md) | No autonomous remediation: Vulngraph proposes, a person says yes | amended |
+| [087](087-no-autonomous-remediation.md) | No autonomous remediation: Vulngraph proposes, a person says yes | amended (110 proposed: amended, a suppression rule is the human approval) |
 | [088](088-container-base-image-root-cause.md) | Container base images: identify, grade, group, recommend | amended |
 | [089](089-ownership-and-routing.md) | Ownership and routing: one owner per asset, routed by channel scope | amended |
 | [090](090-cspm-benchmark-matrix.md) | CSPM coverage is measured control by control against public benchmarks | accepted |
 | [091](091-aws-org-onboarding.md) | AWS Organization onboarding: one StackSet, one org connector | accepted |
 | [092](092-benchmark-freshness.md) | Benchmark matrices are checked against their upstream lists | accepted |
-| [093](093-requirement-level-compliance-frameworks.md) | Compliance frameworks are rolled up per requirement | accepted |
+| [093](093-requirement-level-compliance-frameworks.md) | Compliance frameworks are rolled up per requirement | accepted (110 proposed: superseded in part) |
 | [094](094-node-posture-reader.md) | Kubernetes control-plane and node posture without new privileges | accepted |
 | [095](095-upstream-ladybugdb.md) | Run upstream LadybugDB, unmodified | superseded by [101](101-native-graph-engine.md) |
 | [096](096-opt-in-vm-disk-scanning.md) | Opt-in VM disk scanning, and the one cloud write it needs | accepted |
@@ -153,3 +153,4 @@ unused). Each ADR's own status line carries the dates and detail.
 | [107](107-code-fix-pull-requests.md) | Code fixes go through pull requests the agent opens; Vulngraph reads them and tracks them to done | accepted |
 | [108](108-code-fix-tags-and-precedents.md) | Agents tag their pull requests so Vulngraph finds them, and earlier fixes become leads | accepted |
 | [109](109-per-purpose-llm-model-routing.md) | Per-purpose model routing in the metering client | accepted |
+| [110](110-compliance-is-a-findings-view.md) | Compliance is a view of Findings; control exceptions are suppression rules | proposed |

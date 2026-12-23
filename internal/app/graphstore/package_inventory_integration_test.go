@@ -32,7 +32,7 @@ func TestPackageInventory_ResidentCoreAndOnDemandQueries(t *testing.T) {
 	}
 	assets[1].RiskScore = 10
 	assets[2].RiskScore = 80
-	edges = append(edges, asset.Edge{SrcID: "pod-1", SrcType: "k8s_pod", DstID: InternetNodeID, DstType: "internet", EdgeType: "exposed_to_internet"})
+	edges = append(edges, asset.Edge{SrcID: "pod-1", SrcType: "k8s_pod", DstID: InternetNodeID, DstType: "internet", EdgeType: "exposed_to_internet", Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}})
 	t.Cleanup(func() {
 		for _, a := range assets {
 			_ = ch.Exec(ctx, "ALTER TABLE assets DELETE WHERE id=? SETTINGS mutations_sync=1", a.ID)

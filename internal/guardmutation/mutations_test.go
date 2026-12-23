@@ -6881,9 +6881,9 @@ var mutations = []Mutation{
 	{
 		Guard: "TestNamedDirectExposureRequiresConfirmedEntry", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/named_queries.go",
-		Old:  "MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(net:Asset {id: 'internet'})\nWHERE a.score >= 61",
-		New:  "MATCH (a:Asset)-[e:ExposedToInternet]->(net:Asset {id: 'internet'})\nWHERE a.score >= 61",
-		Why:  "a possible-only internet edge would put a high-risk function in the confirmed direct-exposure results",
+		Old:  "MATCH (a:Asset)-[e:ExposedToInternet]->(net:Asset {id: 'internet'})\nWHERE a.score >= 61",
+		New:  "MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(net:Asset {id: 'internet'})\nWHERE a.score >= 61",
+		Why:  "requiring the confirmed-only exposed flag makes the entry-point query empty for every possible-tier asset (load balancers, ECS, API gateways)",
 	},
 	{
 		Guard: "TestRequireAuth_AgentTokenRefusedWhenFederationIsOff", Pkg: "./internal/app/auth",

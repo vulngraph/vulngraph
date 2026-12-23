@@ -44,8 +44,8 @@ func TestCollect_ScansEveryEnabledRegion(t *testing.T) {
 		"security groups collected from both enabled regions, labeled per region")
 }
 
-// An explicit "regions" config overrides enumeration (and DescribeRegions is
-// not consulted).
+// An explicit "regions" config overrides enumeration (DescribeRegions is
+// consulted only for opt-in status, see TestWithoutDisabled).
 func TestRegionsFor_ExplicitOverride(t *testing.T) {
 	c := &Collector{newClient: func(context.Context, map[string]string) (ec2API, string, error) {
 		return &fakeEC2{}, "eu-west-1", nil

@@ -400,6 +400,33 @@ func (r *PGRepo) ListProvenCapabilities(ctx context.Context, connectorID string)
 	return out, nil
 }
 
+// SetUnreadScopes stores the scopes a connector's last sweep left unread, in
+// the order its next sweep should read them; an empty list clears them.
+func (r *PGRepo) SetUnreadScopes(ctx context.Context, connectorID string, scopes []string, at time.Time) error {
+	if scopes == nil {
+		scopes = []string{}
+	}
+	err := r.q.SetConnectorUnreadScopes(ctx, sqlcgen.SetConnectorUnreadScopesParams{
+		ConnectorID: connectorID, Scopes: scopes, RecordedAt: at,
+	})
+	if err != nil {
+		return fmt.Errorf("SetUnreadScopes: %w", err)
+	}
+	return nil
+}
+
+// UnreadScopes returns what SetUnreadScopes last stored; nil when nothing was.
+func (r *PGRepo) UnreadScopes(ctx context.Context, connectorID string) ([]string, error) {
+	scopes, err := r.q.GetConnectorUnreadScopes(ctx, connectorID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("UnreadScopes: %w", err)
+	}
+	return scopes, nil
+}
+
 // SetEnabled enables or disables a connector. Discovery uses it on org
 // children; disabling never deletes the child or its collected data.
 func (r *PGRepo) SetEnabled(ctx context.Context, id string, enabled bool) error {

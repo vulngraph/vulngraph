@@ -292,3 +292,63 @@ type partialCollector struct{}
 func (partialCollector) Collect(context.Context, map[string]string) (collect.Result, error) {
 	return collect.Result{Partial: true}, nil
 }
+
+// fakeUnreadStore is the connector service's unread-scope store.
+type fakeUnreadStore struct {
+	stored          map[string][]string
+	writes          int
+	readErr, setErr error
+}
+
+func (f *fakeUnreadStore) UnreadScopes(_ context.Context, id string) ([]string, error) {
+	return f.stored[id], f.readErr
+}
+
+func (f *fakeUnreadStore) RecordUnreadScopes(_ context.Context, id string, scopes []string, _ time.Time) error {
+	f.writes++
+	if f.setErr != nil {
+		return f.setErr
+	}
+	if f.stored == nil {
+		f.stored = map[string][]string{}
+	}
+	f.stored[id] = scopes
+	return nil
+}
+
+// The scopes one sweep leaves unread reach the next sweep's cfg in order, and a
+// sweep that reads everything clears them.
+func TestUnreadScopes_CarryToTheNextSweep(t *testing.T) {
+	ctx := t.Context()
+	store := &fakeUnreadStore{}
+	base := map[string]string{"region": "eu-west-1"}
+
+	cfg := withUnreadScopes(ctx, store, "conn", base)
+	assert.NotContains(t, cfg, collect.UnreadScopesConfigKey, "nothing stored, nothing handed on")
+	recordUnreadScopes(ctx, store, "conn", cfg, nil)
+	assert.Zero(t, store.writes, "a sweep that read everything after one that did writes nothing")
+
+	recordUnreadScopes(ctx, store, "conn", cfg, []string{"sa-east-1", "global services", "me-south-1"})
+	cfg = withUnreadScopes(ctx, store, "conn", base)
+	assert.Equal(t, "sa-east-1,global services,me-south-1", cfg[collect.UnreadScopesConfigKey])
+	assert.NotContains(t, base, collect.UnreadScopesConfigKey, "the connector's own config map is never written")
+	assert.Equal(t, "eu-west-1", cfg["region"])
+	assert.NotContains(t, withUnreadScopes(ctx, store, "other", base), collect.UnreadScopesConfigKey,
+		"one connector's unread scopes never reorder another's sweep")
+
+	recordUnreadScopes(ctx, store, "conn", cfg, nil)
+	assert.Empty(t, store.stored["conn"], "a sweep that read everything clears the list")
+	assert.Equal(t, 2, store.writes)
+}
+
+// A store that cannot be read or written costs only the order: the sweep runs
+// in its plain order and nothing fails.
+func TestUnreadScopes_StoreFailuresFallBackToThePlainOrder(t *testing.T) {
+	ctx := t.Context()
+	base := map[string]string{"region": "eu-west-1"}
+	assert.Equal(t, base, withUnreadScopes(ctx, &fakeUnreadStore{readErr: errors.New("connection refused")}, "conn", base))
+
+	store := &fakeUnreadStore{setErr: errors.New("connection refused")}
+	recordUnreadScopes(ctx, store, "conn", base, []string{"r1"})
+	assert.Equal(t, 1, store.writes)
+}

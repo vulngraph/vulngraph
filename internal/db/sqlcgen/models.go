@@ -298,6 +298,12 @@ type ConnectorProvenCapability struct {
 	FirstProvenAt time.Time
 }
 
+type ConnectorUnreadScope struct {
+	ConnectorID string
+	Scopes      []string
+	RecordedAt  time.Time
+}
+
 type CostSnapshot struct {
 	ID          string
 	ConnectorID string

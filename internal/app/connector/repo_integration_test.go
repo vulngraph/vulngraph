@@ -368,3 +368,37 @@ func TestPGRepo_DiskScanMode(t *testing.T) {
 	err = svc.SetDiskScanMode(ctx, "00000000-0000-0000-0000-000000000000", diskscan.DiskScanModeOff, "", admin)
 	require.ErrorIs(t, err, ErrNotFound)
 }
+
+// Unread scopes keep their order (the next sweep reads them in it), replace
+// the previous sweep's, and an empty list clears them.
+func TestPGRepo_UnreadScopes_RoundTrip(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, "postgres://graph:graph@localhost:5432/graph?sslmode=disable", db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	cipher, err := NewCipher(testKey(t))
+	require.NoError(t, err)
+	svc := NewService(NewPGRepo(pool), cipher)
+
+	created, err := svc.Create(ctx, TypeAWS, "it-unread-"+time.Now().Format("150405.000000"),
+		map[string]string{"role_arn": "arn:aws:iam::1:role/x", "region": "eu-west-1"}, "")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := pool.Exec(ctx, "DELETE FROM connectors WHERE id = $1", created.ID)
+		require.NoError(t, err)
+	})
+
+	got, err := svc.UnreadScopes(ctx, created.ID)
+	require.NoError(t, err)
+	require.Nil(t, got, "a connector that never recorded any has none")
+
+	require.NoError(t, svc.RecordUnreadScopes(ctx, created.ID, []string{"us-west-2", "global services", "me-south-1"}, time.Now()))
+	got, err = svc.UnreadScopes(ctx, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, []string{"us-west-2", "global services", "me-south-1"}, got)
+
+	require.NoError(t, svc.RecordUnreadScopes(ctx, created.ID, nil, time.Now()))
+	got, err = svc.UnreadScopes(ctx, created.ID)
+	require.NoError(t, err)
+	require.Empty(t, got)
+}

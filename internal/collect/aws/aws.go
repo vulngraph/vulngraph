@@ -61,7 +61,6 @@ type Collector struct {
 	// it: instances then carry no package_inventory key, which reads as unknown.
 	newSSM    func(ctx context.Context, cfg map[string]string) (ssmInventoryAPI, error)
 	inventory *inventoryCache
-	unread    unreadMemory
 	// advisory is the advisory sources this deployment queries: a VM whose
 	// distribution's source is switched off is stamped unmatchable.
 	advisory distro.Sources
@@ -141,8 +140,8 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// resultMu guards every write to result/eksListedRegions from here on: the
 	// region loop below fans its per-region collector calls out across
 	// goroutines (see regionConcurrency), so skip() and every task that
-	// mutates result must take the lock. The global-services block after the
-	// region loop stays sequential and pays the same lock for consistency —
+	// mutates result must take the lock. The global-services scope in the same
+	// loop stays sequential and pays the same lock for consistency —
 	// negligible cost, one code path to reason about instead of two.
 	var resultMu sync.Mutex
 
@@ -236,29 +235,27 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	regionalStarted := time.Now()
 	// unread: scopes the ctx deadline cut off (regions not started or failed
 	// mid-fan-out, global services). Absent, not gone: never marked complete.
-	var unread []string
+	var unread sweepUnread
 	scopeDurations := map[string]time.Duration{}
-	connectorID, regions, globalFirst := c.unread.plan(cfg, regions)
-	runGlobals := func() {
-		if !hasCreds {
-			return
-		}
-		cutOff, took := runScope(ctx, skip, func(skip skipFunc) {
-			collectGlobalServices(ctx, cfg, accountID, now, skip, tally, &resultMu, &result)
-		})
-		scopeDurations[globalServicesScope] = took
-		if cutOff {
-			unread = append(unread, globalServicesScope)
-		}
-	}
-	if globalFirst {
-		runGlobals()
-	}
-	for i, region := range regions {
+	// Global services are one scope among the regions, run in turn, and only
+	// with credentials (collectGlobalServices needs them).
+	scopes := sweepScopes(cfg, regions, hasCreds)
+	for i, scope := range scopes {
 		if ctx.Err() != nil {
-			unread = append(unread, regions[i:]...)
+			unread.notStarted = append(unread.notStarted, scopes[i:]...)
 			break
 		}
+		if scope == globalServicesScope {
+			cutOff, took := runScope(ctx, skip, func(skip skipFunc) {
+				collectGlobalServices(ctx, cfg, accountID, now, skip, tally, &resultMu, &result)
+			})
+			scopeDurations[globalServicesScope] = took
+			if cutOff {
+				unread.cut = append(unread.cut, globalServicesScope)
+			}
+			continue
+		}
+		region := scope
 		regionStarted := time.Now()
 		rcfg := withRegion(cfg, region)
 		client, _, err := c.newClient(ctx, rcfg)
@@ -608,7 +605,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 
 		scopeDurations[region] = time.Since(regionStarted)
 		if regionCut.hit.Load() {
-			unread = append(unread, region)
+			unread.cut = append(unread.cut, region)
 		}
 
 		denied, failures := ledger.settle(len(tasks), regionFailures, tally)
@@ -633,14 +630,9 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	if regionalElapsed := time.Since(regionalStarted); regionalElapsed > slowCollectorThreshold {
 		log.FromContext(ctx).Warn().Str("account_id", accountID).Int("regions", len(regions)).
 			Dur("elapsed", regionalElapsed).
-			Msg("all-regions collection took longer than expected — global services run after the regions, with whatever is left of the collection deadline, unless the last sweep left them unread and they ran first")
+			Msg("all-regions collection took longer than expected (global services included) — scopes the last sweep left unread ran first, then the regions, then global services")
 	}
-
-	// Global services are best-effort per service (collectGlobalServices).
-	if !globalFirst {
-		runGlobals()
-	}
-	c.unread.finish(ctx, connectorID, accountID, unread, scopeDurations, &result)
+	recordUnread(ctx, accountID, unread, scopeDurations, &result)
 
 	// Every call AWS refused, none failing for any other reason: the connector
 	// cannot read this account at all, which is an error to fix, not a sweep
@@ -667,9 +659,11 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 }
 
 // regionsFor returns the regions to scan. An explicit "regions" config (CSV)
-// wins; otherwise it enumerates the account's enabled regions via
-// DescribeRegions, falling back to the single base "region" if enumeration
-// returns nothing (e.g. unit tests, or a transient failure).
+// wins, less the ones the account has not opted in to (withoutDisabled);
+// otherwise it enumerates the account's enabled regions via DescribeRegions,
+// which without AllRegions lists only those, falling back to the single base
+// "region" if enumeration returns nothing (e.g. unit tests, or a transient
+// failure).
 //
 // The second return value reports whether the returned list is a FALLBACK —
 // not a real enumeration — rather than the account's true enabled-region
@@ -685,7 +679,7 @@ func (c *Collector) regionsFor(ctx context.Context, cfg map[string]string) ([]st
 			}
 		}
 		if len(out) > 0 {
-			return out, false, nil
+			return c.withoutDisabled(ctx, cfg, out), false, nil
 		}
 	}
 

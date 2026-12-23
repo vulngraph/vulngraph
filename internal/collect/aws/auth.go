@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
@@ -115,7 +117,10 @@ func buildConfig(ctx context.Context, cfg map[string]string) (awssdk.Config, err
 // static keys if present, else the default chain (OIDC), and the hub hop when
 // hub_role_arn is set.
 func identityConfig(ctx context.Context, cfg map[string]string) (awssdk.Config, error) {
-	opts := []func(*config.LoadOptions) error{config.WithRegion(cfg["region"])}
+	opts := []func(*config.LoadOptions) error{
+		config.WithRegion(cfg["region"]),
+		config.WithHTTPClient(awshttp.NewBuildableClient().WithReadTimeout(awsReadTimeout)),
+	}
 	if keyID := cfg["aws_access_key_id"]; keyID != "" {
 		secret := cfg["aws_secret_access_key"]
 		if secret == "" {
@@ -134,6 +139,17 @@ func identityConfig(ctx context.Context, cfg map[string]string) (awssdk.Config, 
 	}
 	return awsCfg, nil
 }
+
+// awsReadTimeout is how long an AWS call's connection may go silent before the
+// attempt fails. The SDK sets no such bound for these services, so a region
+// whose endpoint accepts a request and never answers held its call, its
+// region's fan-out and the whole sweep until the collection deadline, leaving
+// every scope after it unread. The window resets on every byte received, so a
+// large page that is still arriving is unaffected; a timed-out attempt is
+// retried within the SDK's bounded attempts (three by default), so one silent
+// endpoint costs a call a few minutes at most, not the sweep. A var, not a
+// const, so tests can lower it.
+var awsReadTimeout = time.Minute
 
 // keyHubRoleARN is the hub role an aws_org connector names when its hub trusts
 // a principal (TrustType=principal) rather than handing graph a hub session

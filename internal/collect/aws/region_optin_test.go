@@ -1,0 +1,95 @@
+package aws
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+
+	awssdk "github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	"github.com/stretchr/testify/require"
+)
+
+// optInEC2 answers DescribeRegions with per-region opt-in statuses, and only
+// when asked for every region: without AllRegions, AWS leaves the disabled
+// ones out, so their status could not be read.
+type optInEC2 struct {
+	*fakeEC2
+	status map[string]string
+	err    error
+}
+
+func (o optInEC2) DescribeRegions(_ context.Context, in *ec2.DescribeRegionsInput, _ ...func(*ec2.Options)) (*ec2.DescribeRegionsOutput, error) {
+	if o.err != nil {
+		return nil, o.err
+	}
+	out := &ec2.DescribeRegionsOutput{}
+	for name, st := range o.status {
+		if st == notOptedIn && !awssdk.ToBool(in.AllRegions) {
+			continue
+		}
+		out.Regions = append(out.Regions, ec2types.Region{RegionName: awssdk.String(name), OptInStatus: awssdk.String(st)})
+	}
+	return out, nil
+}
+
+func TestWithoutDisabled(t *testing.T) {
+	configured := []string{"eu-west-1", "me-south-1", "ap-east-1", "typo-1"}
+	status := map[string]string{
+		"eu-west-1":  "opt-in-not-required",
+		"me-south-1": notOptedIn,
+		"ap-east-1":  "opted-in",
+	}
+	tests := []struct {
+		name string
+		ec2  optInEC2
+		want []string
+	}{
+		{"a not-opted-in region is dropped, an unreported one kept", optInEC2{fakeEC2: &fakeEC2{}, status: status}, []string{"eu-west-1", "ap-east-1", "typo-1"}},
+		{"every region enabled", optInEC2{fakeEC2: &fakeEC2{}, status: map[string]string{"me-south-1": "opted-in"}}, configured},
+		{"the lookup failing sweeps every configured region", optInEC2{fakeEC2: &fakeEC2{}, err: errors.New("UnauthorizedOperation")}, configured},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &Collector{newClient: regionClient("eu-west-1", tt.ec2)}
+			require.Equal(t, tt.want, c.withoutDisabled(context.Background(), map[string]string{}, configured))
+		})
+	}
+
+	t.Run("no client sweeps every configured region", func(t *testing.T) {
+		c := &Collector{newClient: func(context.Context, map[string]string) (ec2API, string, error) {
+			return nil, "", errors.New("no credentials")
+		}}
+		require.Equal(t, configured, c.withoutDisabled(context.Background(), map[string]string{}, configured))
+	})
+}
+
+// A configured region the account has not opted in to is not swept, claims
+// nothing complete, and is not named unread (no deadline left it unread).
+func TestCollect_NotOptedInRegionIsNotSwept(t *testing.T) {
+	var mu sync.Mutex
+	var swept []string
+	c := &Collector{newClient: func(_ context.Context, cfg map[string]string) (ec2API, string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		swept = append(swept, cfg["region"])
+		return optInEC2{fakeEC2: fakeRegion(), status: map[string]string{"eu-west-1": "opt-in-not-required", "me-south-1": notOptedIn}}, cfg["region"], nil
+	}}
+
+	res, err := c.Collect(context.Background(), map[string]string{"region": "eu-west-1", "regions": "eu-west-1,me-south-1"})
+
+	require.NoError(t, err)
+	require.NotContains(t, swept, "me-south-1")
+	require.Empty(t, res.UnreadScopes)
+	require.NotContains(t, res.ScopeDurations, "me-south-1")
+	var scopes []string
+	for _, se := range res.CompletedEnumerations {
+		scopes = append(scopes, se.Scope)
+	}
+	require.Contains(t, scopes, "eu-west-1/ec2:security-groups")
+	for _, s := range scopes {
+		require.NotContains(t, s, "me-south-1", "nothing in a region that was not read may be marked complete")
+	}
+}

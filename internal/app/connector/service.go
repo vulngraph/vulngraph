@@ -61,6 +61,8 @@ type Repo interface {
 	AssetDeletions(ctx context.Context, ids []string) (map[string]time.Time, error)
 	RecordProvenCapability(ctx context.Context, connectorID string, capability ProvenCapability, at time.Time) error
 	ListProvenCapabilities(ctx context.Context, connectorID string) ([]ProvenCapability, error)
+	SetUnreadScopes(ctx context.Context, connectorID string, scopes []string, at time.Time) error
+	UnreadScopes(ctx context.Context, connectorID string) ([]string, error)
 	SetEnabled(ctx context.Context, id string, enabled bool) error
 	// DeleteOrg deletes an aws_org connector and disables its children
 	// atomically.
@@ -700,6 +702,25 @@ func (s *Service) ListProvenCapabilities(ctx context.Context, connectorID string
 		return nil, fmt.Errorf("ListProvenCapabilities: %w", err)
 	}
 	return caps, nil
+}
+
+// RecordUnreadScopes stores the scopes connectorID's sweep left unread, in the
+// order its next sweep should read them, replacing the last sweep's; an empty
+// list clears them.
+func (s *Service) RecordUnreadScopes(ctx context.Context, connectorID string, scopes []string, at time.Time) error {
+	if err := s.repo.SetUnreadScopes(ctx, connectorID, scopes, at); err != nil {
+		return fmt.Errorf("RecordUnreadScopes: %w", err)
+	}
+	return nil
+}
+
+// UnreadScopes returns the scopes connectorID's last sweep left unread.
+func (s *Service) UnreadScopes(ctx context.Context, connectorID string) ([]string, error) {
+	scopes, err := s.repo.UnreadScopes(ctx, connectorID)
+	if err != nil {
+		return nil, fmt.Errorf("UnreadScopes: %w", err)
+	}
+	return scopes, nil
 }
 
 // SetMode upgrades or downgrades a connector between read_only and read_write.

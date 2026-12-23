@@ -2,8 +2,13 @@ package aws
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/stretchr/testify/require"
 )
 
@@ -89,4 +94,32 @@ func TestBaseConfig_CacheDoesNotKeepFailures(t *testing.T) {
 	require.Error(t, err)
 	_, err = baseConfig(ctx, map[string]string{"region": "eu-west-1", "aws_access_key_id": "AKIA", "aws_secret_access_key": "s"})
 	require.NoError(t, err)
+}
+
+// An endpoint that takes the request and never answers fails the attempt once
+// the connection has been silent for awsReadTimeout, instead of holding the
+// call (and the region, and the sweep) until the collection deadline.
+func TestBaseConfig_SilentEndpointFailsFast(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	noNetworkCfg(t)
+	t.Setenv("AWS_ENDPOINT_URL", srv.URL)
+	prev := awsReadTimeout
+	awsReadTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { awsReadTimeout = prev })
+
+	cfg, err := buildConfig(context.Background(), map[string]string{
+		"region": "eu-west-1", "aws_access_key_id": "AKIA", "aws_secret_access_key": "secret",
+	})
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	started := time.Now()
+	_, err = ec2.NewFromConfig(cfg).DescribeRegions(ctx, &ec2.DescribeRegionsInput{})
+
+	var timeout *awshttp.ResponseTimeoutError
+	require.ErrorAs(t, err, &timeout)
+	require.Less(t, time.Since(started), 5*time.Second, "the attempt gave up on the silent connection, not at the caller's deadline")
 }

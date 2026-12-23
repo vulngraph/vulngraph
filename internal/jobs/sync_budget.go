@@ -6,12 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
 	"github.com/rs/zerolog"
 
 	"github.com/vulngraph/vulngraph/internal/collect"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // syncJobTimeout is the River timeout of one sync. River starts it inside the
@@ -67,6 +69,50 @@ func collectWithinBudget(ctx context.Context, deadline time.Time, phases *syncPh
 	}
 	res.Partial = true
 	return res, streamed, budgetNote(budget, res.UnreadScopes), nil
+}
+
+// unreadScopeStore keeps the scopes each connector's last sweep left unread
+// (connector.Service).
+type unreadScopeStore interface {
+	UnreadScopes(ctx context.Context, connectorID string) ([]string, error)
+	RecordUnreadScopes(ctx context.Context, connectorID string, scopes []string, at time.Time) error
+}
+
+// withUnreadScopes returns a copy of cfg carrying the scopes the connector's
+// last sweep left unread (collect.UnreadScopesConfigKey), so the collector
+// starts with them. Kept across worker restarts, unlike anything the
+// collector could hold itself. A read failure only loses that order: the
+// sweep runs in its plain order, and what it leaves unread is reported as
+// ever.
+func withUnreadScopes(ctx context.Context, store unreadScopeStore, connectorID string, cfg map[string]string) map[string]string {
+	scopes, err := store.UnreadScopes(ctx, connectorID)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("connector_id", connectorID).
+			Msg("sync: last sweep's unread scopes unreadable — collecting in the plain order")
+		return cfg
+	}
+	if len(scopes) == 0 {
+		return cfg
+	}
+	out := maps.Clone(cfg)
+	out[collect.UnreadScopesConfigKey] = strings.Join(scopes, ",")
+	return out
+}
+
+// recordUnreadScopes stores what this sweep left unread for the next one,
+// clearing the last sweep's when this one read everything. It writes only when
+// there is something to store or clear, so a connector whose sweeps finish
+// costs no write. A failure leaves the last sweep's list, which the next
+// sweep reads first instead: a scheduling order, not a claim about the
+// inventory.
+func recordUnreadScopes(ctx context.Context, store unreadScopeStore, connectorID string, cfg map[string]string, unread []string) {
+	if len(unread) == 0 && cfg[collect.UnreadScopesConfigKey] == "" {
+		return
+	}
+	if err := store.RecordUnreadScopes(ctx, connectorID, unread, time.Now()); err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("connector_id", connectorID).
+			Msg("sync: recording unread scopes failed — the next sweep starts with the previous sweep's")
+	}
 }
 
 func budgetNote(budget time.Duration, unread []string) string {

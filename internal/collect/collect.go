@@ -82,7 +82,8 @@ type Result struct {
 	// collection deadline stopped the collector from fully reading. Set only
 	// together with Partial, and only to explain it: sync records the count and
 	// names on the connector so an operator can tell a slow account from a
-	// permission gap.
+	// permission gap. The order is the one the next sweep should read them in:
+	// sync stores the list and hands it back through UnreadScopesConfigKey.
 	UnreadScopes []string
 
 	// ScopeDurations is the wall clock each scope took to collect (AWS: per
@@ -156,6 +157,12 @@ const ProvenCapabilitiesConfigKey = "proven_capabilities"
 // the connector being collected, for a collector that keeps state between
 // sweeps keyed by connector. Absent when Collect is called outside a sync.
 const ConnectorIDConfigKey = "connector_id"
+
+// UnreadScopesConfigKey is the cfg key internal/jobs/sync.go sets to the
+// comma-separated Result.UnreadScopes of the connector's previous sweep, so a
+// collector can start with what that sweep's deadline left unread. Absent when
+// the previous sweep read everything, or outside a sync.
+const UnreadScopesConfigKey = "unread_scopes"
 
 // ScopeEnumeration is one proven-complete listing: the collector read every
 // page of Types within Scope and swallowed no error, and Count is what it

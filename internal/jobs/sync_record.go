@@ -70,6 +70,16 @@ func cleanNoOp(runErr error, skipped, partial, needBackfill bool) bool {
 	return runErr == nil && skipped && !partial && !needBackfill
 }
 
+// backfilledChecksFP is the check-registry fingerprint to store after a sweep.
+// A partial sweep ran the new checks only on the assets it read, so it keeps the
+// stored one: the backfill stays pending until a complete sweep runs it on all.
+func backfilledChecksFP(stored, current string, partial bool) string {
+	if partial {
+		return stored
+	}
+	return current
+}
+
 // checksFPSep separates the asset fingerprint from the check-registry
 // fingerprint inside the stored connector sync_fingerprint. Storing the check
 // identity per connector (not in worker memory) is what makes the new-check

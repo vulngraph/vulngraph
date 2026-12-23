@@ -11,6 +11,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/collect"
 )
 
@@ -18,6 +19,9 @@ import (
 // collector stuck in a slow account does, and returns what it has.
 type blockingCollector struct {
 	err error
+	// unaware: the collector returns at the deadline claiming a complete
+	// sweep (nil error, Partial false), as one that does not watch its context.
+	unaware bool
 }
 
 func (b blockingCollector) Collect(ctx context.Context, _ map[string]string) (collect.Result, error) {
@@ -26,6 +30,10 @@ func (b blockingCollector) Collect(ctx context.Context, _ map[string]string) (co
 	select {
 	case <-ctx.Done():
 	case <-time.After(2 * time.Second): // a missing deadline fails the test instead of hanging it
+	}
+	res.ProvenCapabilities = []string{"sso_admin"}
+	if b.unaware {
+		return res, nil
 	}
 	res.Partial = true
 	res.UnreadScopes = []string{"r2", "r3", "global services"}
@@ -98,6 +106,7 @@ func TestCollectWithinBudget_CutWithErrorFailsNamingTheBudget(t *testing.T) {
 	require.ErrorIs(t, err, errCollectionBudget)
 	require.ErrorIs(t, err, boom)
 	assert.Empty(t, res.Assets, "a failed collection writes nothing")
+	assert.Equal(t, []string{"sso_admin"}, res.ProvenCapabilities, "what the sweep proved survives the failure")
 	assert.Empty(t, note)
 }
 
@@ -143,4 +152,85 @@ func mustDeadline(t *testing.T, ctx context.Context) time.Time {
 	d, ok := ctx.Deadline()
 	require.True(t, ok)
 	return d
+}
+
+// A collector that does not watch its context returns at the deadline with a
+// nil error and Partial false. The sync must not take that for a complete sweep.
+func TestCollectWithinBudget_UnawareCollectorCutAtDeadlineIsForcedPartial(t *testing.T) {
+	ctx, deadline := jobCtx(t, 20*time.Millisecond)
+	var recorded recordedFindings
+
+	res, _, note, err := collectWithinBudget(ctx, deadline, &syncPhases{}, blockingCollector{unaware: true}, nil, &recorded, nil, nil, "conn")
+
+	require.NoError(t, err)
+	assert.True(t, res.Partial, "a deadline-cut collection is never complete, whatever the collector claims")
+	assert.Contains(t, note, "the inventory is incomplete")
+}
+
+// delStore records every write deletion reconciliation could make.
+type delStore struct {
+	observed [][]string
+	recorded []string
+	deleted  []string
+}
+
+func (d *delStore) ObserveDeletionCandidates(_ context.Context, _ string, ids []string, _, _ time.Time, _ int) ([]string, error) {
+	d.observed = append(d.observed, ids)
+	return ids, nil
+}
+
+func (d *delStore) RecordAssetDeletions(_ context.Context, _ string, ids []string, _ time.Time) ([]string, error) {
+	d.recorded = append(d.recorded, ids...)
+	return ids, nil
+}
+
+func (d *delStore) DeleteAssetHashes(_ context.Context, _ string, ids []string) error {
+	d.deleted = append(d.deleted, ids...)
+	return nil
+}
+
+type resolveRecorder struct{ resolved int }
+
+func (r *resolveRecorder) ByResourceIDs(context.Context, []string) ([]finding.Finding, error) {
+	return []finding.Finding{{ID: "f1"}}, nil
+}
+
+func (r *resolveRecorder) Resolve(_ context.Context, fs []finding.Finding, _ finding.ResolutionReason) error {
+	r.resolved += len(fs)
+	return nil
+}
+
+// A partial result must not delete or resolve anything, even for an asset in a
+// region whose scope completed; the same sweep complete deletes it.
+func TestReconcileDeletions_PartialResultRetiresNothing(t *testing.T) {
+	stored := map[string]connector.StoredAssetHash{
+		"sg-gone": {AssetType: "security_group", Region: "r1"},
+	}
+	res := collect.Result{}
+	res.MarkComplete("r1/ec2:security-groups", []string{"security_group"}, 0)
+
+	for _, tc := range []struct {
+		name    string
+		partial bool
+		retired bool
+	}{{"partial", true, false}, {"complete", false, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			res.Partial = tc.partial
+			store, findings := &delStore{}, &resolveRecorder{}
+
+			out := reconcileDeletions(t.Context(), store, findings, "conn", connector.TypeAWS, res, stored, time.Now(), false)
+
+			assert.Equal(t, tc.retired, len(store.recorded) > 0 && len(store.deleted) > 0)
+			assert.Equal(t, tc.retired, findings.resolved > 0)
+			assert.True(t, out.known)
+			for _, ids := range store.observed {
+				assert.Equal(t, tc.retired, len(ids) > 0, "a partial sweep offers no deletion candidate for confirmation")
+			}
+		})
+	}
+}
+
+func TestBackfilledChecksFP(t *testing.T) {
+	assert.Equal(t, "old", backfilledChecksFP("old", "new", true), "a partial sweep leaves the backfill pending")
+	assert.Equal(t, "new", backfilledChecksFP("old", "new", false))
 }

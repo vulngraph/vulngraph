@@ -61,6 +61,7 @@ type Collector struct {
 	// it: instances then carry no package_inventory key, which reads as unknown.
 	newSSM    func(ctx context.Context, cfg map[string]string) (ssmInventoryAPI, error)
 	inventory *inventoryCache
+	unread    unreadMemory
 	// advisory is the advisory sources this deployment queries: a VM whose
 	// distribution's source is switched off is stamped unmatchable.
 	advisory distro.Sources
@@ -237,6 +238,22 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// mid-fan-out, global services). Absent, not gone: never marked complete.
 	var unread []string
 	scopeDurations := map[string]time.Duration{}
+	connectorID, regions, globalFirst := c.unread.plan(cfg, regions)
+	runGlobals := func() {
+		if !hasCreds {
+			return
+		}
+		cutOff, took := runScope(ctx, skip, func(skip skipFunc) {
+			collectGlobalServices(ctx, cfg, accountID, now, skip, tally, &resultMu, &result)
+		})
+		scopeDurations[globalServicesScope] = took
+		if cutOff {
+			unread = append(unread, globalServicesScope)
+		}
+	}
+	if globalFirst {
+		runGlobals()
+	}
 	for i, region := range regions {
 		if ctx.Err() != nil {
 			unread = append(unread, regions[i:]...)
@@ -266,7 +283,9 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		if hasCreds {
 			inventory = c.startRegionInventory(ctx, rcfg, accountID, region, invBudget, now)
 		}
+		var regionCut deadlineCut
 		regionSkip := func(err error, _, what string) {
+			regionCut.observe(ctx)
 			tally.failed(err)
 			failuresMu.Lock()
 			regionFailures = append(regionFailures, regionFailure{err: err, what: what})
@@ -588,7 +607,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		result.Edges = append(result.Edges, pkgEdges...)
 
 		scopeDurations[region] = time.Since(regionStarted)
-		if ctx.Err() != nil && len(regionFailures) > 0 {
+		if regionCut.hit.Load() {
 			unread = append(unread, region)
 		}
 
@@ -617,27 +636,11 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 			Msg("all-regions collection took longer than expected — global services (S3/IAM/Route53/SSO/SCP/CloudTrail) get whatever is left of the shared sync deadline, though they now run concurrently rather than queued behind each other")
 	}
 
-	// Global services — IAM, Route53, S3, SSO, SCPs and CloudTrail are not regional.
-	// Each is best-effort: a permission gap or transient error on one must not
-	// discard the entire account inventory or cancel the connector. See
-	// collectGlobalServices (globalservices.go).
-	if hasCreds {
-		globalStarted := time.Now()
-		if ctx.Err() == nil {
-			collectGlobalServices(ctx, cfg, accountID, now, skip, tally, &resultMu, &result)
-		}
-		scopeDurations[globalServicesScope] = time.Since(globalStarted)
-		if ctx.Err() != nil {
-			unread = append(unread, globalServicesScope)
-		}
+	// Global services are best-effort per service (collectGlobalServices).
+	if !globalFirst {
+		runGlobals()
 	}
-	if len(unread) > 0 {
-		log.FromContext(ctx).Warn().Str("account_id", accountID).Strs("unread", unread).
-			Msg("collection stopped by its deadline; these scopes were not fully read — sweep flagged partial")
-		result.Partial = true
-		result.UnreadScopes = unread
-	}
-	result.ScopeDurations = scopeDurations
+	c.unread.finish(ctx, connectorID, accountID, unread, scopeDurations, &result)
 
 	// Every call AWS refused, none failing for any other reason: the connector
 	// cannot read this account at all, which is an error to fix, not a sweep

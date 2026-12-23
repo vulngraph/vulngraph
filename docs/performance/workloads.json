@@ -1396,6 +1396,7 @@
         "collection:internal/collect/aws:collectSQSQueues",
         "collector:TypeAWS",
         "module:internal/collect/aws/aws.go",
+        "module:internal/collect/aws/unread.go",
         "module:internal/collect/aws/localstack_fixture_integration.go",
         "module:internal/collect/aws/crossasset.go",
         "module:internal/collect/aws/each_bounded.go",
@@ -5259,6 +5260,7 @@
         "module:internal/jobs/sync_provider.go",
         "module:internal/jobs/sync_recheck.go",
         "module:internal/jobs/sync_record.go",
+        "module:internal/jobs/sync_reconcile.go",
         "module:internal/jobs/sync_resolution_candidates.go",
         "module:internal/jobs/sync_stream.go",
         "module:internal/jobs/sync_supersede.go"

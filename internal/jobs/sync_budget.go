@@ -58,7 +58,7 @@ func collectWithinBudget(ctx context.Context, deadline time.Time, phases *syncPh
 		return res, streamed, "", err
 	}
 	if err != nil {
-		return collect.Result{}, streamed, "", fmt.Errorf("%w (%s): %w", errCollectionBudget, budget, err)
+		return collect.Result{ProvenCapabilities: res.ProvenCapabilities}, streamed, "", fmt.Errorf("%w (%s): %w", errCollectionBudget, budget, err)
 	}
 	res.Partial = true
 	return res, streamed, budgetNote(budget, res.UnreadScopes), nil

@@ -6,6 +6,7 @@ package asset
 
 import (
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -547,6 +548,25 @@ var (
 var CredentialMetadataKeys = []string{
 	MetaUserDataSecrets, MetaPlaintextEnv, MetaMetadataSecrets, MetaConfigSecrets, MetaDiskSecrets,
 }
+
+// Alert-read coverage a GitHub sweep stamps on a github_repo: whether its
+// code-scanning and secret-scanning alerts were read, and why not.
+const (
+	MetaCodeScanningAlerts         = "code_scanning_alerts"
+	MetaCodeScanningAlertsReason   = "code_scanning_alerts_reason"
+	MetaSecretScanningAlerts       = "secret_scanning_alerts"
+	MetaSecretScanningAlertsReason = "secret_scanning_alerts_reason"
+)
+
+// unloggedMetadataKeys are never written to the change log: the credential
+// keys (the 7-year asset_change_log must not hold what no response serves) and
+// the alert-read coverage, which describes a sweep, not a change to the
+// resource.
+var unloggedMetadataKeys = append(slices.Clone(CredentialMetadataKeys),
+	MetaCodeScanningAlerts, MetaCodeScanningAlertsReason, MetaSecretScanningAlerts, MetaSecretScanningAlertsReason)
+
+// loggedMetadataKey reports whether a metadata key's changes belong in the change log.
+func loggedMetadataKey(k string) bool { return !slices.Contains(unloggedMetadataKeys, k) }
 
 // WireMetadata is m without the credential keys, for any response that serves
 // an asset's metadata. m itself is not changed.

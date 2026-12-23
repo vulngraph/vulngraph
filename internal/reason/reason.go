@@ -318,7 +318,16 @@ func exposureLine(e respond.ExposureFlags) string {
 		return "- Exposure: unknown (exposure-edge or peer-findings evidence unavailable or incomplete)\n"
 	}
 	facing, privileged := e.Observations()
-	return fmt.Sprintf("- Exposure: internet_facing=%s, privileged=%s\n", facing, privileged)
+	return fmt.Sprintf("- Exposure: internet_facing=%s, privileged=%s%s\n", facing, privileged, publicRepositoryNote(e))
+}
+
+// publicRepositoryNote is the public-repository observation: source
+// disclosure, its own signal, never read as internet exposure.
+func publicRepositoryNote(e respond.ExposureFlags) string {
+	if !e.PublicRepository {
+		return ""
+	}
+	return ", public_repository=true (the source is disclosed; a public repository is not a runtime the internet can reach)"
 }
 
 // blastLine renders the blast-radius count. An unmeasured walk renders as

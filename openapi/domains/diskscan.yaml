@@ -105,6 +105,7 @@ components:
         - not_enabled
         - not_recorded
         - no_connector
+        - connector_removed
         - no_snapshot_available
         - snapshot_pending
         - encrypted_no_key

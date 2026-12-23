@@ -432,6 +432,18 @@ func TestProvenanceOwner_UsesConfiguredTagKeys(t *testing.T) {
 	}
 }
 
+// A public repository is a reasoning input of its own: it moves the change
+// fingerprint, and leaves every other finding's fingerprint as it was.
+func TestFingerprintExtra_PublicRepositoryOnlyWhenSet(t *testing.T) {
+	var p ContextPack
+	before := p.fingerprintExtra()
+	for _, e := range before {
+		require.NotContains(t, e, "public_repo", "an unset flag adds nothing, so no other finding re-reasons")
+	}
+	p.Exposure.PublicRepository = true
+	require.Contains(t, p.fingerprintExtra(), "exp:public_repo=true")
+}
+
 // A public repository discloses source: the github-public-repo finding, on
 // the finding itself or as a peer, is the public_repository signal and never
 // internet exposure, so an IaC finding in a public repo is not internet-facing.

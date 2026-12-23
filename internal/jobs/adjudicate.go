@@ -321,6 +321,9 @@ func renderAdjudicationContext(f finding.Finding, pack respond.ContextPack, expo
 	} else {
 		fmt.Fprintf(&b, "Exposure: internet_facing=%s, privileged=%s\n", facing, privileged)
 	}
+	if pack.Exposure.PublicRepository {
+		b.WriteString("Public repository: true (the source is disclosed; this is not internet exposure of a running resource)\n")
+	}
 	// Independent exposed-edge witness (fresh graph re-query, different lineage than
 	// the cached reachability signal). A must-fix reachability claim with NO live
 	// exposed edge and no other exposure witness is a STRUCTURAL CONTRADICTION the

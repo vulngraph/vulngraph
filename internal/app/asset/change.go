@@ -3,7 +3,9 @@ package asset
 import (
 	"crypto/sha256"
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -44,7 +46,7 @@ func DiffFields(old, next Asset) []FieldChange {
 		add("tag:"+k, ov[0], ov[1])
 	}
 	for k, ov := range diffMaps(old.Metadata, next.Metadata) {
-		if carriedUnknown(k, next) {
+		if carriedUnknown(k, next) || !loggedMetadataKey(k) {
 			continue
 		}
 		add("meta:"+k, ov[0], ov[1])
@@ -53,6 +55,16 @@ func DiffFields(old, next Asset) []FieldChange {
 	// Stable order so a multi-field change always logs the same way.
 	sort.Slice(out, func(i, j int) bool { return out[i].Field < out[j].Field })
 	return out
+}
+
+// servedChanges leaves out the rows of an unlogged metadata key (credentials)
+// an earlier version wrote: they stay in storage until the TTL drops them, and
+// are never served.
+func servedChanges(rows []FieldChange) []FieldChange {
+	return slices.DeleteFunc(rows, func(c FieldChange) bool {
+		k, isMeta := strings.CutPrefix(c.Field, "meta:")
+		return isMeta && !loggedMetadataKey(k)
+	})
 }
 
 // changeValueCap bounds a stored old/new value in the change log.

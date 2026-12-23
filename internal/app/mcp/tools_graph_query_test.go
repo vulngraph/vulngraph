@@ -7,25 +7,72 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 func TestFilterWarnings(t *testing.T) {
+	const (
+		exposedQ = "MATCH (a:Asset {exposed: 1})-[r:ExposedToInternet]->(:Asset {id: 'internet'}) WHERE a.type = 'ec2_instance' RETURN a, r"
+		bare     = "MATCH (n:Asset) WHERE n.type = 'ec2_instance' RETURN n"
+	)
 	for _, tc := range []struct {
 		name, question, query string
 		want                  int
 	}{
 		{"no filter in the question", "which ec2 instances exist", `{"seed":{"types":["ec2_instance"]}}`, 0},
-		{"exposure dropped", "Which EC2 instances are directly exposed to the internet?", `{"seed":{"types":["ec2_instance"]}}`, 1},
-		{"exposure applied in cypher", "which EC2 instances are exposed to the internet",
-			"MATCH (a:Asset {exposed: 1})-[r:ExposedToInternet]->(:Asset {id: 'internet'}) WHERE a.type = 'ec2_instance' RETURN a, r", 0},
-		{"internet sentinel counts", "assets reachable from the internet", "MATCH (i:Asset {id: 'internet'})<-[r]-(a) RETURN a", 0},
+
+		// Exposure: the exposed flag, the exposure rels and the internet sentinel apply it.
+		{"exposure dropped from a spec", "Which EC2 instances are directly exposed to the internet?", `{"seed":{"types":["ec2_instance"]}}`, 1},
+		{"exposure dropped from cypher", "which EC2 instances are exposed to the internet", bare, 1},
+		{"exposure applied by flag and rel", "which EC2 instances are exposed to the internet", exposedQ, 0},
+		{"exposure applied by the flag alone", "internet-facing assets", "MATCH (a:Asset) WHERE a.exposed = 1 RETURN a", 0},
+		{"exposure applied by the sentinel", "assets reachable from the internet", "MATCH (i:Asset {id: 'internet'})<-[r]-(a) RETURN a", 0},
+		{"exposure applied by a k8s rel", "exposed workloads", "MATCH (w)-[:ExposedToInternetK8sWorkload]->(i) RETURN w", 0},
+		{"exposure applied in a spec traversal", "exposed instances", `{"seed":{"types":["ec2_instance"]},"traverse":[{"edge_types":["ExposedToInternet"]}]}`, 0},
+		{"exposed_secret is not the exposed flag", "which EC2 instances are exposed to the internet",
+			"MATCH (a:Asset)-[:HoldsSecret]->(s:Asset {type: 'exposed_secret'}) RETURN a", 1},
+		{"internet_gateway is not the internet sentinel", "assets exposed to the internet",
+			"MATCH (a:Asset {type: 'internet_gateway'}) RETURN a", 1},
+		{"an internet gateway question states no exposure filter", "which VPCs have an internet gateway",
+			"MATCH (g:Asset {type: 'internet_gateway'}) RETURN g", 0},
+		{"an exposed-secrets question states no exposure filter", "which workloads hold exposed secrets",
+			"MATCH (a:Asset)-[:HoldsSecret]->(s:Asset) RETURN a, s", 0},
+
+		// KEV: the has_kev flag applies it.
 		{"kev dropped", "show KEV assets", "MATCH (n:Asset) RETURN n", 1},
 		{"kev applied", "show known exploited assets", "MATCH (n:Asset) WHERE n.has_kev = 1 RETURN n", 0},
+		{"kev in a type name is not the flag", "actively exploited packages", "MATCH (n:Asset {type: 'has_kev_report'}) RETURN n", 1},
+
+		// Encryption: the encrypted property applies it.
+		{"encryption dropped", "unencrypted databases", "MATCH (n:Asset) WHERE n.type = 'rds_instance' RETURN n", 1},
+		{"encryption applied", "unencrypted databases", "MATCH (n:Asset) WHERE n.encrypted = 0 AND n.type = 'rds_instance' RETURN n", 0},
+		{"encryption applied, any spelling", "which buckets are not encrypted", "MATCH (b:Asset {encrypted: 0}) RETURN b", 0},
+
 		{"two dropped", "unencrypted buckets exposed to the internet", "MATCH (n:Asset) WHERE n.type = 's3_bucket' RETURN n", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Len(t, filterWarnings(tc.question, tc.query), tc.want)
 		})
+	}
+}
+
+// Every evidence identifier is one the query language has: an Asset property
+// or a loaded rel table from the graphschema registry, or the internet sentinel.
+func TestFilterEvidenceIsTheSchemasOwn(t *testing.T) {
+	assetLabel, ok := graphschema.NodeLabelByName(graphschema.NodeAsset)
+	require.True(t, ok)
+	props := map[string]bool{}
+	for _, p := range assetLabel.Props {
+		props[p.Name] = true
+	}
+	loaded := map[string]bool{}
+	for _, r := range graphschema.LoadedRels() {
+		loaded[r.Name] = true
+	}
+	for _, f := range queryFilters {
+		for _, e := range f.evidence {
+			require.Truef(t, props[e] || loaded[e] || e == "'internet'", "%s evidence %q is neither an Asset property nor a loaded rel", f.name, e)
+		}
 	}
 }
 

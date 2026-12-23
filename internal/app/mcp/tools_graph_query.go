@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/explore"
@@ -33,42 +35,62 @@ type graphQueryResponse struct {
 	Warnings []string `json:"warnings,omitempty"`
 }
 
-// queryFilter is a condition a question can state and the tokens a query that
-// applies it must contain. A spec cannot filter on node properties at all, so a
-// question naming one through the spec path is always warned about.
+// queryFilter is a condition a question can state, and the identifiers of
+// the query language that apply it: Asset properties and rel tables from the
+// graphschema registry, or a quoted literal. terms match whole words in the
+// question; evidence matches whole identifiers in the query, so exposed_secret
+// is not exposed and internet_gateway is not 'internet'.
 type queryFilter struct {
 	name     string
-	terms    []string
+	terms    *regexp.Regexp
 	evidence []string
 }
 
+// Phrases that name a thing rather than state a filter: an exposed secret is a
+// credential node, an internet gateway a resource type.
+var nonFilterPhrases = regexp.MustCompile(`(?i)\bexposed[ _-]secrets?\b|\binternet[ _-]gateways?\b`)
+
 var queryFilters = []queryFilter{
-	{"internet exposure", []string{"exposed", "internet", "public-facing"}, []string{"exposedtointernet", "exposed", "'internet'"}},
-	{"known exploited (KEV)", []string{"kev", "known exploited", "known-exploited"}, []string{"has_kev"}},
-	{"encryption", []string{"encrypt"}, []string{"encryption"}},
+	{"internet exposure",
+		regexp.MustCompile(`(?i)\b(exposed|exposure|internet[ -]facing|public[ -]facing|publicly accessible|(from|to|on) the internet)\b`),
+		[]string{"exposed", "public", "ExposedToInternet", "ExposedToInternetK8sWorkload", "'internet'"}},
+	{"known exploited (KEV)",
+		regexp.MustCompile(`(?i)\b(kev|known[ -]exploited|actively exploited)\b`),
+		[]string{"has_kev"}},
+	{"encryption",
+		regexp.MustCompile(`(?i)\b(encrypted|unencrypted|encryption|not encrypted)\b`),
+		[]string{"encrypted"}},
+}
+
+// queryToken is one identifier or quoted literal of a query or spec.
+var queryToken = regexp.MustCompile(`'[^']*'|"[^"]*"|[A-Za-z_][A-Za-z0-9_]*`)
+
+// queryTokens is the set of whole identifiers and literals in query. A JSON
+// string ("ExposedToInternet" in a spec) counts as the identifier it holds.
+func queryTokens(query string) map[string]bool {
+	out := map[string]bool{}
+	for _, t := range queryToken.FindAllString(query, -1) {
+		if strings.HasPrefix(t, `"`) {
+			t = strings.Trim(t, `"`)
+		}
+		out[t] = true
+	}
+	return out
 }
 
 // filterWarnings names each filter the question states that query does not
-// mention. query is the Cypher text or the spec's JSON.
+// apply. query is the Cypher text or the spec's JSON.
 func filterWarnings(question, query string) []string {
-	q, text := strings.ToLower(question), strings.ToLower(query)
+	q := nonFilterPhrases.ReplaceAllString(question, " ")
+	tokens := queryTokens(query)
 	var out []string
 	for _, f := range queryFilters {
-		if !containsAny(q, f.terms) || containsAny(text, f.evidence) {
+		if !f.terms.MatchString(q) || slices.ContainsFunc(f.evidence, func(e string) bool { return tokens[e] }) {
 			continue
 		}
 		out = append(out, fmt.Sprintf("the question asks about %s but the query does not filter on it: the result may answer a broader question; check spec or cypher, or ask with run_cypher", f.name))
 	}
 	return out
-}
-
-func containsAny(s string, subs []string) bool {
-	for _, sub := range subs {
-		if strings.Contains(s, sub) {
-			return true
-		}
-	}
-	return false
 }
 
 // specWarnings is filterWarnings for a spec: a spec only seeds by id, type

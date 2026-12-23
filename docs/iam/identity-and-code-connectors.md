@@ -56,12 +56,17 @@ installation, so each would be refused the same way. Grant the permission in the
 App's settings and accept the new permission request on the installation; the
 next sweep clears the note.
 
-Each repository also says what this sweep read for it: `code_scanning_alerts` and
-`secret_scanning_alerts` on the `github_repo` asset are `read`, `not_enabled` (the
-feature is off or Advanced Security is not licensed for it) or `unknown`, with
+Each repository also says whether its alerts were read: `code_scanning_alerts` and
+`secret_scanning_alerts` on the `github_repo` asset are `read` (a listing answered for
+the repository, which is also the answer when the feature is off for it: there is
+nothing to list), `not_enabled` (Advanced Security is not licensed, or the
+repository's `secret_scanning` setting is `disabled`) or `unknown`, with
 `code_scanning_alerts_reason` / `secret_scanning_alerts_reason` saying why (the
-missing App permission, rate limits, a failed read, or an archived repository,
-whose code-scanning alerts are not read). The repository's `secret_scanning:
+missing App permission, a failed read, or an archived repository, whose
+code-scanning alerts are not read). The org listing and the per-repository fallback
+give the same answer for the same repository. A sweep a rate limit cut, or that
+never reached a repository, keeps the stored answer, so the coverage changes only
+when the repository's standing does; it is never written to the change log. The repository's `secret_scanning:
 enabled` setting says what GitHub scans; it does not mean Vulngraph read the
 alerts, and a repository whose alerts are `unknown` is not clean.
 

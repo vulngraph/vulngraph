@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
@@ -618,13 +619,26 @@ func (s *Service) toolGetAsset(ctx context.Context, inputJSON string) (string, b
 		return "id is required", true
 	}
 
-	asset, err := s.assets.GetInventory(ctx, in.ID)
+	a, err := s.assets.GetInventory(ctx, in.ID)
 	if err != nil {
 		return fmt.Sprintf("get_asset error: %v", err), true
 	}
 
-	out, _ := json.Marshal(asset)
+	out, _ := json.Marshal(newChatAsset(a))
 	return string(out), false
+}
+
+// chatAsset is get_asset's answer: the single-asset read of GET /api/assets/{id}
+// (asset.NewDetailResponse, credential metadata dropped), never the domain
+// struct. The chat reads no finding risk, so risk_known is false: finding_count,
+// max_score and risk_band are then unmeasured, never 0.
+type chatAsset struct {
+	asset.AssetResponse
+	RiskKnown bool `json:"risk_known"`
+}
+
+func newChatAsset(a asset.Asset) chatAsset {
+	return chatAsset{AssetResponse: asset.NewDetailResponse(a, asset.AssetRisk{}, nil, "")}
 }
 
 func (s *Service) toolGetCompliance(ctx context.Context) (string, bool) {

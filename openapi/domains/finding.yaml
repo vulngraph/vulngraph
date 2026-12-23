@@ -468,8 +468,9 @@ components:
             "live" only for `active`). The same credential in a private or
             `internal` repository is `elevated`; a test-mode credential, or one
             GitHub reports `inactive`, is `contained`. `routine` is the verdict
-            for "weighed, no urgency evidence" — not exploitable and not provably
-            contained — typically most findings; it is also the class of a
+            for "weighed, no urgency evidence" — no exploitability evidence (no
+            KEV, no privilege-escalation path) and not provably contained —
+            typically most findings; it is also the class of a
             privilege-escalation path that is neither internet-reachable nor has a
             measured blast radius of 5+ assets, and of a package
             that runs only on inventoried VMs, whose urgency is carried by its

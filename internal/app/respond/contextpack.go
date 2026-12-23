@@ -658,6 +658,11 @@ func (p ContextPack) fingerprintExtra() []string {
 		fmt.Sprintf("exp:priv=%t", p.Exposure.Privileged),
 		fmt.Sprintf("blast:truncated=%t", p.Blast.Truncated),
 	}
+	if p.Exposure.PublicRepository {
+		// Only when set: the prompt shows it only then, and every other
+		// finding's fingerprint must not move.
+		extra = append(extra, "exp:public_repo=true")
+	}
 	if p.CVE != nil {
 		extra = append(extra, "cve:fix:v1:package="+p.CVE.FixedPackage, "cve:fix:v1:version="+p.CVE.FixedVersion)
 	}

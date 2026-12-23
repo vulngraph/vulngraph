@@ -245,7 +245,9 @@ func (s *Service) toolGetFindingContext(ctx context.Context, inputJSON string) (
 	case err != nil:
 		return fmt.Sprintf("get_finding_context error: %v", err), true
 	}
-	out, _ := json.Marshal(fc)
+	// The response of GET /api/findings/{id}, never the domain context with its
+	// Go field names.
+	out, _ := json.Marshal(findingctx.ToResponse(fc))
 	return string(out), false
 }
 

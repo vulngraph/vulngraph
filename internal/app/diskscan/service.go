@@ -77,6 +77,8 @@ type ConnectorSettings struct {
 	Mode        DiskScanMode
 	Role        string
 	OtherRoles  []string
+	// Missing says the connector no longer exists; its mode then reads as off.
+	Missing bool
 }
 
 // ConnectorSource reads connector opt-ins. The connector service is adapted to

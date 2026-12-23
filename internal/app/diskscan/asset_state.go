@@ -2,6 +2,7 @@ package diskscan
 
 import (
 	"context"
+	"errors"
 	"fmt"
 )
 
@@ -10,6 +11,9 @@ const (
 	// GapNotRecorded: the VM's connector has disk scanning on, but no sync has
 	// stamped a disk scan state on the VM yet.
 	GapNotRecorded = "not_recorded"
+	// GapConnectorRemoved: the connector the VM names no longer exists, so
+	// nothing scans it.
+	GapConnectorRemoved = "connector_removed"
 	// GapNoConnector: the VM names no connector, so whether disk scanning is
 	// on for it is unknown.
 	GapNoConnector = "no_connector"
@@ -21,6 +25,7 @@ var gapReasons = map[string]string{
 	GapNotEnabled:           "disk scanning is off for this VM's connector, so its disk was not read; an admin turns it on in the UI",
 	GapNotRecorded:          "disk scanning is on for this VM's connector, but no sync has recorded a disk scan result for it yet",
 	GapNoConnector:          "the VM names no connector, so whether disk scanning covers it is unknown",
+	GapConnectorRemoved:     "the connector that collected this VM no longer exists, so its disk is not read",
 	GapNoSnapshotAvailable:  "no snapshot of this volume exists to read",
 	GapSnapshotPending:      "a snapshot was requested but was not ready yet; the next run tries again",
 	GapEncryptedNoKey:       "the volume is encrypted and no key is available to read it",
@@ -52,12 +57,14 @@ func GapReason(state, gap string) string {
 // turning disk scanning off hides what it found even before the next sync
 // re-stamps the VM, and an unstamped VM of a connector with it off is
 // not_enabled, never a bare none. connectorID is empty when the VM names none.
-func resolveAssetState(stamp, gap, connectorID string, on bool) (string, string) {
+func resolveAssetState(stamp, gap, connectorID string, on, removed bool) (string, string) {
 	switch {
 	case connectorID == "" && stamp == "":
 		return AssetNone, GapNoConnector
 	case connectorID == "":
 		return stamp, gap
+	case removed:
+		return AssetNotEnabled, GapConnectorRemoved
 	case !on:
 		return AssetNotEnabled, GapNotEnabled
 	case stamp == "":
@@ -70,14 +77,18 @@ func resolveAssetState(stamp, gap, connectorID string, on bool) (string, string)
 // connector has disk scanning on now. A failed opt-in read is an error, never
 // a state.
 func (s *Service) AssetState(ctx context.Context, connectorID, stamp, gap string) (state, stateGap string, err error) {
-	on := false
+	on, removed := false, false
 	if connectorID != "" {
 		set, err := s.conns.DiskScanSettings(ctx, connectorID)
-		if err != nil {
+		switch {
+		case errors.Is(err, ErrNotFound):
+			removed = true
+		case err != nil:
 			return "", "", fmt.Errorf("AssetState: %w", err)
+		default:
+			on, removed = set.Mode.Enabled(), set.Missing
 		}
-		on = set.Mode.Enabled()
 	}
-	state, stateGap = resolveAssetState(stamp, gap, connectorID, on)
+	state, stateGap = resolveAssetState(stamp, gap, connectorID, on, removed)
 	return state, stateGap, nil
 }

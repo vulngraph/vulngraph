@@ -3145,7 +3145,7 @@ export interface components {
          * @description Why a volume has no trustworthy package inventory.
          * @enum {string}
          */
-        DiskScanGap: "not_enabled" | "no_snapshot_available" | "snapshot_pending" | "encrypted_no_key" | "unsupported_fs" | "unsupported_partition" | "read_error" | "over_cap" | "permission_denied" | "stale";
+        DiskScanGap: "not_enabled" | "not_recorded" | "no_connector" | "connector_removed" | "no_snapshot_available" | "snapshot_pending" | "encrypted_no_key" | "unsupported_fs" | "unsupported_partition" | "read_error" | "over_cap" | "permission_denied" | "stale";
         DiskScanVolume: {
             volume_ref: string;
             snapshot_id?: string;
@@ -3168,6 +3168,8 @@ export interface components {
             /** @enum {string} */
             state: "scanned" | "not_enabled" | "none";
             gap?: components["schemas"]["DiskScanGap"];
+            /** @description Why the disk was not read, in a sentence; absent when state is scanned. not_enabled is read from the connector's current mode. */
+            reason?: string;
             volumes: components["schemas"]["DiskScanVolume"][];
         };
         /** @enum {string} */
@@ -3569,7 +3571,7 @@ export interface components {
             /** @description Compact "where to fix" hint, e.g. "repo:org/name" or "console:acct:region". */
             fix_target?: string;
             /**
-             * @description Evidence-backed urgency, computed at enrich from reachability + exploitability + blast + compensating controls (not the score). Always present. `must_fix` = internet-reachable, exploitable (KEV, an active threat, or a privilege-escalation path), blast radius of 5+ assets, on a resource that still exists, and not gated by a compensating control (a control makes a non-KEV, non-active-threat finding `controlled`); or a non-test-mode credential leaked in a public repository whose GitHub secret-scanning validity is `active` or unknown (the reason says which: "live" only for `active`). The same credential in a private or `internal` repository is `elevated`; a test-mode credential, or one GitHub reports `inactive`, is `contained`. `routine` is the verdict for "weighed, no urgency evidence" — not exploitable and not provably contained — typically most findings; it is also the class of a privilege-escalation path that is neither internet-reachable nor has a measured blast radius of 5+ assets, and of a package that runs only on inventoried VMs, whose urgency is carried by its per-fleet vm_vuln finding. "" means enrichment has not run (check enrichment_state) or the classifier failed open on missing evidence (for example no resource, unknown repo visibility, a truncated supply-chain walk, a package or code-scanning alert with no deployment lineage, or no RBAC subject evidence). `routine` is a deliberate scope boundary rather than a gap: outside the leaked-secret, supply-chain, code-scanning and Kubernetes RBAC paths, must_fix and elevated require KEV, an active threat or a privesc path, which a plain reachable misconfiguration does not have. Distinguish a weighed `routine` from "never looked" via enrichment_state.
+             * @description Evidence-backed urgency, computed at enrich from reachability + exploitability + blast + compensating controls (not the score). Always present. `must_fix` = internet-reachable, exploitable (KEV, an active threat, or a privilege-escalation path), blast radius of 5+ assets, on a resource that still exists, and not gated by a compensating control (a control makes a non-KEV, non-active-threat finding `controlled`); or a non-test-mode credential leaked in a public repository whose GitHub secret-scanning validity is `active` or unknown (the reason says which: "live" only for `active`). The same credential in a private or `internal` repository is `elevated`; a test-mode credential, or one GitHub reports `inactive`, is `contained`. `routine` is the verdict for "weighed, no urgency evidence" — no exploitability evidence (no KEV, no privilege-escalation path) and not provably contained — typically most findings; it is also the class of a privilege-escalation path that is neither internet-reachable nor has a measured blast radius of 5+ assets, and of a package that runs only on inventoried VMs, whose urgency is carried by its per-fleet vm_vuln finding. "" means enrichment has not run (check enrichment_state) or the classifier failed open on missing evidence (for example no resource, unknown repo visibility, a truncated supply-chain walk, a package or code-scanning alert with no deployment lineage, or no RBAC subject evidence). `routine` is a deliberate scope boundary rather than a gap: outside the leaked-secret, supply-chain, code-scanning and Kubernetes RBAC paths, must_fix and elevated require KEV, an active threat or a privesc path, which a plain reachable misconfiguration does not have. Distinguish a weighed `routine` from "never looked" via enrichment_state.
              * @enum {string}
              */
             must_fix_class: "" | "must_fix" | "elevated" | "contained" | "controlled" | "routine";

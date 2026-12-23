@@ -562,6 +562,11 @@ var (
 	// an asset of its type (graphschema.BlastUnwalkedReason), so its blast
 	// radius is unmeasured. It is never a radius of zero.
 	ErrBlastUnwalkable = errors.New("asset: the graph does not walk this asset type")
+
+	// ErrDeleted: the asset has a deletion proof no later observation
+	// contradicts. Always returned together with ErrNotFound, so a reader
+	// that only asks "is it there?" keeps its answer.
+	ErrDeleted = errors.New("asset: deleted")
 )
 
 // CredentialMetadataKeys are the metadata keys that list a workload's

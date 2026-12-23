@@ -3571,15 +3571,15 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastRadiusFor_SentinelOnlyWalkCarriesItsReason", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/service.go",
-		Old:  "\t\tbr.UnmeasuredReason = asset.BlastUnwalkableReason(err)\n\t\treturn br, false\n\t}\n\twalkErr",
-		New:  "\t\treturn br, false\n\t}\n\twalkErr",
+		Old:  "\t\tbr.UnmeasuredReason = asset.BlastUnwalkableReason(err)\n\t\treturn br, false\n\t}\n\tif errors.Is(err, asset.ErrDeleted)",
+		New:  "\t\treturn br, false\n\t}\n\tif errors.Is(err, asset.ErrDeleted)",
 		Why:  "a walkable role reaching only secret:* is unmeasured with no reason, so the prompt and page never say why",
 	},
 	{
 		Guard: "TestContext_SentinelOnlyWalkWithdrawsARecordedZero", Pkg: "./internal/app/findingctx",
 		File: "internal/app/respond/service.go",
-		Old:  "\t\tbr.UnmeasuredReason = asset.BlastUnwalkableReason(err)\n\t\treturn br, false\n\t}\n\twalkErr",
-		New:  "\t\treturn br, false\n\t}\n\twalkErr",
+		Old:  "\t\tbr.UnmeasuredReason = asset.BlastUnwalkableReason(err)\n\t\treturn br, false\n\t}\n\tif errors.Is(err, asset.ErrDeleted)",
+		New:  "\t\treturn br, false\n\t}\n\tif errors.Is(err, asset.ErrDeleted)",
 		Why:  "a cached blast radius 0 for a role reaching only sentinels survives, and the Reasoning panel says it touches nothing",
 	},
 	{
@@ -3639,11 +3639,32 @@ var mutations = []Mutation{
 		Why:  "a name-keyed finding whose resolved seed reaches only sentinels is unmeasured with no reason",
 	},
 	{
-		Guard: "TestBlastRadiusFor_ResourceNotInTheGraphYet", Pkg: "./internal/app/respond",
+		Guard: "TestBlastRadiusFor_MissingSeedSaysWhy", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/service.go",
-		Old:  "\tif err == nil && resolved == resourceID && errors.Is(walkErr, asset.ErrNotFound) {",
-		New:  "\tif false && err == nil && resolved == resourceID && errors.Is(walkErr, asset.ErrNotFound) {",
+		Old:  "\tif errors.Is(err, asset.ErrNotFound) && errors.Is(walkErr, asset.ErrNotFound) {",
+		New:  "\tif false && errors.Is(err, asset.ErrNotFound) && errors.Is(walkErr, asset.ErrNotFound) {",
 		Why:  "a finding on a resource not yet collected reads as a failed blast walk, so its recorded zero is withdrawn as a failure",
+	},
+	{
+		Guard: "TestBlastRadiusFor_MissingSeedSaysWhy", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/service.go",
+		Old:  "\tif errors.Is(err, asset.ErrDeleted) {\n\t\t// A proven deletion",
+		New:  "\tif false && errors.Is(err, asset.ErrDeleted) {\n\t\t// A proven deletion",
+		Why:  "a proven-deleted resource reads as a failed blast walk, or as one not collected yet",
+	},
+	{
+		Guard: "TestBlastRadiusFor_MissingSeedSaysWhy", Pkg: "./internal/app/respond",
+		File: "internal/app/asset/service_blast.go",
+		Old:  "fmt.Errorf(\"BlastRadius: seed: %w: %w\", ErrNotFound, ErrDeleted)",
+		New:  "fmt.Errorf(\"BlastRadius: seed: %w\", ErrNotFound)",
+		Why:  "the walk cannot tell a deleted seed from a missing one, so the finding page cannot say it was deleted",
+	},
+	{
+		Guard: "TestAttackDirection_IdentityCapabilityIsForwardAndPoliciesAreNotReached", Pkg: "./internal/graphschema",
+		File: "internal/graphschema/attack_direction.go",
+		Old:  "case dir == DirNone || IsClaimEdge(edgeType) || attackDescriptorTypes[edgeType] || attackInertTypes[edgeType]:",
+		New:  "case dir == DirNone || IsClaimEdge(edgeType) || attackInertTypes[edgeType]:",
+		Why:  "a policy document attached by has_policy or allows_action is walked as an asset the principal reaches",
 	},
 	// ── CT log blackout ─────────────────────────
 	{

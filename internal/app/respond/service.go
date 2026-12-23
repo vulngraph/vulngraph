@@ -231,11 +231,15 @@ func (s *Service) blastRadiusFor(ctx context.Context, resourceID string) (radius
 		br.UnmeasuredReason = asset.BlastUnwalkableReason(err)
 		return br, false
 	}
+	if errors.Is(err, asset.ErrDeleted) {
+		// A proven deletion: its reach is gone, not unmeasured for want of data.
+		return asset.BlastRadius{UnmeasuredReason: "the resource was deleted"}, false
+	}
 	walkErr := err
 	resolved, err := s.blast.ResolveID(ctx, resourceID)
-	if err == nil && resolved == resourceID && errors.Is(walkErr, asset.ErrNotFound) {
-		// Nothing else names it either: the resource is not an asset yet
-		// (not collected or correlated), which is no failed walk.
+	if errors.Is(err, asset.ErrNotFound) && errors.Is(walkErr, asset.ErrNotFound) {
+		// Neither its id nor its name names an asset: the resource is not
+		// collected or correlated yet, which is no failed walk.
 		return asset.BlastRadius{UnmeasuredReason: "the resource is not in the graph yet"}, false
 	}
 	if err != nil || resolved == resourceID {

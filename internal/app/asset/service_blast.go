@@ -139,7 +139,7 @@ func (s *Service) walkBlastRadius(ctx context.Context, seedID string, maxDepth i
 		return result, fmt.Errorf("BlastRadius: seed deletion proof: %w", err)
 	}
 	if deleted[seedID] {
-		return result, fmt.Errorf("BlastRadius: seed: %w", ErrNotFound)
+		return result, fmt.Errorf("BlastRadius: seed: %w: %w", ErrNotFound, ErrDeleted)
 	}
 	seen := map[string]bool{seedID: true}
 	seenEdge := map[string]bool{}

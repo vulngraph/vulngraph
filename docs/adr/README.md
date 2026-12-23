@@ -17,7 +17,7 @@ For a small fix, begin with the row for the behavior you are changing. Read the 
 | Which actions require a person | [087](087-no-autonomous-remediation.md) first, then [030](030-agentic-first-decision-pipeline.md) for the decision pipeline | In `internal/policy`, see `TestAutoExecuteGateRequiresKnownEvidence` and `TestGate_NoStateChangingInputIsAutonomous`. |
 | Which scanners a worker may start | [097](097-retire-external-scanning.md) for the retirement decision, [096](096-opt-in-vm-disk-scanning.md) for opt-in disk inventory | The embedded external scanning engine in [009](009-embedded-nuclei-sdk.md) is historical. VM disk inventory has a separate authorization path. |
 
-For compliance reporting ([019](019-compliance-reporting-and-evidence.md)), forcing a connector resync ([073](073-connector-force-resync.md)), and the agent runtime and first-party agents ([085](085-agent-runtime.md), [086](086-first-party-agents.md)), check implementation status before depending on an interface. The full index also records retired numbers so old references remain traceable.
+For compliance reporting ([019](019-compliance-reporting-and-evidence.md); [110](110-compliance-is-a-findings-view.md) proposes folding compliance into Findings), forcing a connector resync ([073](073-connector-force-resync.md)), and the agent runtime and first-party agents ([085](085-agent-runtime.md), [086](086-first-party-agents.md)), check implementation status before depending on an interface. The full index also records retired numbers so old references remain traceable.
 
 ## Start here
 
@@ -62,7 +62,7 @@ unused). Each ADR's own status line carries the dates and detail.
 | [016](016-oidc-cloud-auth.md) | Cloud auth is OIDC / workload-identity federation | amended |
 | [017](017-openapi-spec.md) | OpenAPI spec as the API contract | amended |
 | [018](018-findings-pagination.md) | Keyset pagination for findings | amended |
-| [019](019-compliance-reporting-and-evidence.md) | Compliance reporting with frozen evidence | not implemented |
+| [019](019-compliance-reporting-and-evidence.md) | Compliance reporting with frozen evidence | not implemented (withdrawal proposed in 110) |
 | [020](020-context-aware-active-scanning.md) | Context-aware active scanning | active external scanning superseded by [097](097-retire-external-scanning.md) |
 | [021](021-change-driven-context-aware-reasoning.md) | Change-driven, context-aware reasoning | accepted |
 | [022](022-incremental-diff-sync.md) | Incremental, diff-based sync | amended |
@@ -153,3 +153,4 @@ unused). Each ADR's own status line carries the dates and detail.
 | [107](107-code-fix-pull-requests.md) | Code fixes go through pull requests the agent opens; Vulngraph reads them and tracks them to done | accepted |
 | [108](108-code-fix-tags-and-precedents.md) | Agents tag their pull requests so Vulngraph finds them, and earlier fixes become leads | accepted |
 | [109](109-per-purpose-llm-model-routing.md) | Per-purpose model routing in the metering client | accepted |
+| [110](110-compliance-is-a-findings-view.md) | Compliance is a view of Findings; control exceptions are suppression rules | proposed |

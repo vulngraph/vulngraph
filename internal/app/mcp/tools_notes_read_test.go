@@ -189,8 +189,9 @@ func TestListNoteSuggestions_AdminOnlyAndRefusedWhenScoped(t *testing.T) {
 	f := newFakeNotes()
 	h := notesHandler(f)
 	for name, ctx := range map[string]context.Context{"viewer": viewerCtx(), "analyst": analystCtx(), "anonymous": context.Background()} {
-		requireRPCError(t, callTool(t, ctx, h, "list_note_suggestions", nil), codeForbidden)
-		_ = name
+		resp := callTool(t, ctx, h, "list_note_suggestions", nil)
+		require.NotNil(t, resp.Error, name)
+		require.Equal(t, codeForbidden, resp.Error.Code, name)
 	}
 	require.Empty(t, *f.called, "a refused caller must not reach the service")
 	requireRefusedWhenScoped(t, h, scopedAdmin(), "list_note_suggestions", nil)
@@ -234,9 +235,12 @@ func TestGetNoteGaps_AdminSessionOnly(t *testing.T) {
 	h := notesHandler(f)
 	asKey := auth.ContextWithAPIKey(adminCtx(), auth.APIKeyRecord{ID: "k1", UserID: "u1", Scope: "read"})
 	for name, ctx := range map[string]context.Context{"viewer": viewerCtx(), "analyst": analystCtx(), "anonymous": context.Background(), "admin api key": asKey} {
-		requireRPCError(t, callTool(t, ctx, h, "get_note_gaps", nil), codeForbidden)
-		_ = name
+		resp := callTool(t, ctx, h, "get_note_gaps", nil)
+		require.NotNil(t, resp.Error, name)
+		require.Equal(t, codeForbidden, resp.Error.Code, name)
 	}
+	keyed := callTool(t, asKey, h, "get_note_gaps", nil)
+	require.Contains(t, keyed.Error.Message, "signed-in session", "an admin API key is told why, not that it lacks the admin role")
 	require.Empty(t, *f.called, "a refused caller must not reach the service")
 	requireRefusedWhenScoped(t, h, scopedAdmin(), "get_note_gaps", nil)
 }

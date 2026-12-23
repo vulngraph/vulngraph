@@ -147,7 +147,7 @@ func (h *Handler) registerNoteGaps(r NoteReader) {
 				return nil, errForbidden
 			}
 			if _, viaKey := auth.APIKeyFromContext(ctx); viaKey {
-				return nil, fmt.Errorf("get_note_gaps: %w: gaps can only be read from a signed-in session", errForbidden)
+				return nil, fmt.Errorf("%w (get_note_gaps needs a signed-in session, not an API key)", errNeedsHuman)
 			}
 			listing, err := r.Gaps(ctx)
 			if err != nil {

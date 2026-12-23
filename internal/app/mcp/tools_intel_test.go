@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -96,6 +97,37 @@ func TestListPhishingCandidates_FailureIsAnErrorNotAnEmptyList(t *testing.T) {
 	f := sampleIntel()
 	f.candErr = errors.New("clickhouse down")
 	requireToolError(t, callTool(t, viewerCtx(), newHandler().WithIntel(f), "list_phishing_candidates", nil))
+}
+
+func TestListPhishingCandidates_LargeResultKeepsItsTotalUnderTheCap(t *testing.T) {
+	f := sampleIntel()
+	one := f.cands[0]
+	one.AIReasoning = strings.Repeat("r", 1500)
+	f.cands = make([]intel.PhishingCandidate, 500)
+	for i := range f.cands {
+		f.cands[i] = one
+	}
+	f.total = 4000
+	h := newHandler().WithIntel(f)
+
+	resp := callTool(t, viewerCtx(), h, "list_phishing_candidates", nil)
+	require.Len(t, resp.Result.(map[string]any)["content"], 1, "no truncation notice")
+	text := resultText(t, resp)
+	require.Less(t, strings.Index(text, `"total"`), strings.Index(text, `"candidates"`), "the total comes first")
+	got := fencedBody(t, resp)
+	require.Len(t, got["candidates"], defaultRowLimit)
+	require.EqualValues(t, 4000, got["total"])
+	got = fencedBody(t, callTool(t, viewerCtx(), h, "list_phishing_candidates", map[string]any{"limit": 7}))
+	require.Len(t, got["candidates"], 7)
+}
+
+func TestListPhishingCandidates_InvalidLimit(t *testing.T) {
+	f := sampleIntel()
+	h := newHandler().WithIntel(f)
+	for _, limit := range []any{0, maxRowLimit + 1, "ten"} {
+		requireRPCError(t, callTool(t, viewerCtx(), h, "list_phishing_candidates", map[string]any{"limit": limit}), codeInvalidParams)
+	}
+	require.Empty(t, f.log.got())
 }
 
 func TestIntelTools_RefusedToAccountLimitedCallers(t *testing.T) {

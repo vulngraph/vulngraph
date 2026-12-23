@@ -24,6 +24,14 @@ type FindingClusterReader interface {
 	Clusters(ctx context.Context, f finding.Filter) ([]finding.Cluster, int, error)
 }
 
+// clustersResult is finding.ClustersResponse with the counts first, so a cut
+// of an oversize result never takes them.
+type clustersResult struct {
+	TotalChecks int                       `json:"total_checks"`
+	Truncated   bool                      `json:"truncated"`
+	Items       []finding.ClusterResponse `json:"items"`
+}
+
 // WithFindingClusters registers the read-only list_finding_clusters tool.
 func (h *Handler) WithFindingClusters(r FindingClusterReader) *Handler {
 	h.register(tool{
@@ -31,11 +39,18 @@ func (h *Handler) WithFindingClusters(r FindingClusterReader) *Handler {
 		Description: "Findings grouped by check, worst score first, as GET /api/findings/clusters (the grouped Findings view): " +
 			"per check its title, severity, source, remediation, worst score and band, how many findings (instances) on how many resources, " +
 			"whether it is known exploited, and when it was last detected. total_checks is the true number of checks; " +
-			"truncated true means the list was cut at the server's limit, so more checks exist than items. " +
+			"truncated true means more checks exist than items (cut by the server or by limit). The counts come first. " +
 			"Optional source narrows it. Not available to a credential limited to some accounts: the groups cover the whole estate.",
-		InputSchema: objSchema(map[string]any{"source": strProp("only checks of this source (cspm, supply_chain; nuclei is historical)")}),
+		InputSchema: objSchema(map[string]any{
+			"source": strProp("only checks of this source (cspm, supply_chain; nuclei is historical)"),
+			"limit":  intProp(fmt.Sprintf("max checks returned (1-%d, default %d)", maxRowLimit, defaultRowLimit)),
+		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			source, err := optionalString(args, "source")
+			if err != nil {
+				return nil, fmt.Errorf("list_finding_clusters: %w", err)
+			}
+			limit, err := rowLimit(args)
 			if err != nil {
 				return nil, fmt.Errorf("list_finding_clusters: %w", err)
 			}
@@ -43,7 +58,9 @@ func (h *Handler) WithFindingClusters(r FindingClusterReader) *Handler {
 			if err != nil {
 				return nil, fmt.Errorf("list_finding_clusters: %w", err)
 			}
-			return finding.NewClustersResponse(clusters, total), nil
+			items := finding.NewClustersResponse(clusters, total).Items
+			items = items[:min(limit, len(items))]
+			return clustersResult{TotalChecks: total, Truncated: total > len(items), Items: items}, nil
 		},
 	})
 	return h

@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,6 +74,40 @@ func TestListFindingClusters_RefusedToAccountLimitedCallers(t *testing.T) {
 	var source string
 	h := newHandler().WithFindingClusters(fakeClusters{gotSource: &source, log: &reads{}})
 	requireRefusedWhenScoped(t, h, scopedViewer(), "list_finding_clusters", nil)
+}
+
+func TestListFindingClusters_LargeResultKeepsItsCountsUnderTheCap(t *testing.T) {
+	clusters := make([]finding.Cluster, 500)
+	for i := range clusters {
+		clusters[i] = finding.Cluster{CheckID: fmt.Sprintf("check-%d", i), Title: strings.Repeat("t", 150), Remediation: strings.Repeat("r", 400), Severity: finding.Severity("high"), Source: "cspm", Instances: 2, Resources: 2}
+	}
+	var source string
+	h := newHandler().WithFindingClusters(fakeClusters{clusters: clusters, total: 900, gotSource: &source, log: &reads{}})
+
+	for _, args := range []map[string]any{nil, {"limit": 500}} {
+		resp := callTool(t, viewerCtx(), h, "list_finding_clusters", args)
+		if args == nil {
+			require.Len(t, resp.Result.(map[string]any)["content"], 1, "no truncation notice")
+		}
+		text := resultText(t, resp)
+		require.Less(t, strings.Index(text, "total_checks"), strings.Index(text, "items"), "counts come first")
+	}
+	got := fencedBody(t, callTool(t, viewerCtx(), h, "list_finding_clusters", nil))
+	require.Len(t, got["items"], defaultRowLimit)
+	require.EqualValues(t, 900, got["total_checks"])
+	require.Equal(t, true, got["truncated"])
+	got = fencedBody(t, callTool(t, viewerCtx(), h, "list_finding_clusters", map[string]any{"limit": 3}))
+	require.Len(t, got["items"], 3)
+}
+
+func TestListFindingClusters_InvalidLimit(t *testing.T) {
+	var source string
+	f := fakeClusters{gotSource: &source, log: &reads{}}
+	h := newHandler().WithFindingClusters(f)
+	for _, limit := range []any{0, -1, maxRowLimit + 1, "ten"} {
+		requireRPCError(t, callTool(t, viewerCtx(), h, "list_finding_clusters", map[string]any{"limit": limit}), codeInvalidParams)
+	}
+	require.Empty(t, f.log.got())
 }
 
 // ── get_finding_belief ───────────────────────────────────────────────────────

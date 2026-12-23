@@ -154,6 +154,13 @@ type tool struct {
 	handler     func(ctx context.Context, args map[string]any) (any, error)
 	limit       limitClass // per-user budget the tool spends from (limits.go)
 	pages       string     // the result list its cursor pages; set exactly when the tool takes a cursor
+	// pageUnit is the entry key whose distinct values limit counts, when limit
+	// does not count entries (list_note_suggestions counts accounts).
+	pageUnit string
+	// pagedWhen reports whether a call's form takes cursor and limit; nil means
+	// every form does. unpagedHint is the truncation advice for the other forms.
+	pagedWhen   func(args map[string]any) bool
+	unpagedHint string
 }
 
 // Handler is the MCP JSON-RPC endpoint.
@@ -274,7 +281,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			"It carries the finding's lifecycle (first_detected_at, last_observed_at, resolved_at, resolution_reason) and metadata (scanner-native context such as a secret's validity). " +
 			"notes holds at most " + fmt.Sprint(maxContextNotes) + " and code_links at most " + fmt.Sprint(maxContextCodeLinks) +
 			" (notes_truncated and code_links_truncated say more exist; list_notes reads every note), and the blast graph at most " +
-			fmt.Sprint(maxContextGraphAssets) + " assets and " + fmt.Sprint(maxContextGraphEdges) + " edges among them (blast.graph_*_truncated; the totals cover the whole walk). " +
+			fmt.Sprint(maxContextGraphAssets) + " assets (the seed, then highest risk first) and " + fmt.Sprint(maxContextGraphEdges) + " edges among them (blast.graph_*_truncated; the totals cover the whole walk). " +
 			"exposure.edge_known false means the exposed_to_internet read failed, so internet_facing false is then NOT MEASURED; edge_tier is present only when it is true. " +
 			"cve carries EPSS, KEV and the fixed version for a CVE finding (cve.epss_known false means no EPSS score, never a 0% probability); identity the role a workload executes as; supply_chain the repositories and workloads behind repository_lineage, at most " +
 			fmt.Sprint(maxContextLineage) + " of each (repo_ids_truncated and workloads_truncated say more exist); and a skills hint (names of investigation skills that may fit; skills_known false means not read). Use this to judge whether a finding is real and what it can reach.",
@@ -574,7 +581,7 @@ func (h *Handler) call(ctx context.Context, params json.RawMessage) (any, *rpcEr
 			"content": []map[string]any{{"type": "text", "text": "tool execution failed"}},
 		}, nil
 	}
-	text, notice := capResult(payload, shapeOf(t))
+	text, notice := capResult(payload, shapeOf(t, p.Arguments))
 	content := []map[string]any{{"type": "text", "text": promptfence.Fence(text)}}
 	if notice != "" {
 		// Outside the fence, so data inside it cannot fake or suppress it.

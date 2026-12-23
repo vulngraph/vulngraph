@@ -3855,7 +3855,7 @@ export interface components {
                 };
                 graph_assets_truncated?: boolean;
                 graph_edges_truncated?: boolean;
-                /** @description The highest-risk reachable assets, at most 10. */
+                /** @description The highest-risk reachable assets, at most 5. Present only when the graph engine served the walk. */
                 top_reachable?: {
                     id?: string;
                     name?: string;

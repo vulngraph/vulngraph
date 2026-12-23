@@ -48,6 +48,12 @@ func noteReadFailure(tool string, err error) error {
 const listNotesFormsHint = "name what to list: subject_kind (asset or finding) with subject_id for one subject's notes, " +
 	"relation (e.g. runbook or deploys_from) for one claim relation across subjects, or claims=all for every claim"
 
+// listNotesUnpagedHint is the truncation advice for the forms of list_notes
+// that do not page: narrow a relation to one subject, or list the claims with
+// claims=all, which pages.
+const listNotesUnpagedHint = "this form does not page: add subject_kind and subject_id to narrow a relation to one subject, " +
+	"or call with claims=all (optionally with subject_kind and subject_id), which pages with limit and cursor"
+
 var listNotesArgs = listArgs{
 	strs: []string{"subject_kind", "subject_id", "relation", "claims", "cursor"},
 	ints: []string{"limit"},
@@ -66,6 +72,9 @@ func (h *Handler) registerListNotes(r NoteReader) {
 	h.register(tool{
 		Name:  "list_notes",
 		pages: "notes",
+		// Only claims=all pages; the subject and relation forms take no cursor or limit.
+		pagedWhen:   func(args map[string]any) bool { return args["claims"] == "all" },
+		unpagedHint: listNotesUnpagedHint,
 		Description: "Unexpired notes and declared claims, newest first, as GET /api/notes. Notes are context, never authority: status proposed means no person has confirmed it, " +
 			"and a claim's use says how far to rely on it (answer: state it with its citation; verify_first: say it must be verified; lead: an unconfirmed hint, never a fact). " +
 			"Three forms, and one is required (a call naming none is refused with the arguments each needs). subject_kind (asset or finding) with subject_id: that subject's plain notes. " +
@@ -172,6 +181,8 @@ func (h *Handler) registerNoteSuggestions(r NoteReader) {
 	h.register(tool{
 		Name:  "list_note_suggestions",
 		pages: "suggestions",
+		// limit counts accounts, and an account can hold more than one suggestion.
+		pageUnit: "account",
 		Description: fmt.Sprintf("Account claims the account's own IaC supports, as GET /api/notes/suggestions: per account the relation, the proposed value, how many of its resources agree "+
 			"(matching of total, as coverage) and the resources that do not (exceptions). A suggestion is a lead for a person to confirm, never a fact. "+
 			"limit is the number of accounts read (1-%d, default %d); next_cursor, when present, is passed back as cursor for the next page. "+

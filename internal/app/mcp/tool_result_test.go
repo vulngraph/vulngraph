@@ -249,7 +249,7 @@ func TestCapResult_AdviceMatchesTheTool(t *testing.T) {
 		},
 		"a tool with no arguments": {
 			result: map[string]any{"items": rows(200)}, shape: shapeWith(""),
-			want: []string{"takes no argument"}, wantNot: []string{"cursor", "limit", "max_nodes"},
+			want: []string{"takes no further argument"}, wantNot: []string{"cursor", "limit", "max_nodes"},
 		},
 		"cypher nodes": {
 			result: map[string]any{"nodes": rows(200), "edges": []any{}}, shape: shapeWith("", "query", "max_nodes", "max_edges"),
@@ -324,7 +324,7 @@ func TestCapResult_KeepsTheLongestPrefixThatFits(t *testing.T) {
 	require.True(t, ok)
 	tr := out.Truncated
 	tr.Lists[0].Kept = kept + 1
-	tr.HowToPage = howToPage(tr, shape)
+	tr.HowToPage = howToPage(fields, tr, shape)
 	fields[1].list = fields[1].list[:kept+1]
 	require.Greater(t, len(encodeFields(fields, tr)), maxResultBytes, "one more entry would not fit")
 }

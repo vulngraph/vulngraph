@@ -258,8 +258,8 @@ type blastResp struct {
 	TopReachable []blastAssetResp `json:"top_reachable,omitempty"`
 }
 
-// maxTopReachable bounds blast.top_reachable.
-const maxTopReachable = 10
+// maxTopReachable bounds blast.top_reachable: the pack reads the top 5 reachable assets.
+const maxTopReachable = 5
 
 type blastAssetResp struct {
 	ID    string `json:"id"`

@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"sort"
+
 	"github.com/vulngraph/vulngraph/internal/app/findingctx"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 )
@@ -111,12 +113,21 @@ func newFindingContextResult(fc findingctx.FindingContext) findingContextResult 
 	return out
 }
 
-// boundBlastGraph keeps the first maxContextGraphAssets graph assets (the seed
-// and the highest-risk, as the finding page orders them) and at most
-// maxContextGraphEdges of the edges between them, setting the truncated flags;
-// the totals still cover the whole walk.
+// boundBlastGraph keeps the seed and the highest-risk of the other graph
+// assets, maxContextGraphAssets in all, and at most maxContextGraphEdges of the
+// edges between them, setting the truncated flags; the totals still cover the
+// whole walk.
 func boundBlastGraph(out *findingContextResult) {
 	b := &out.Blast
+	listed := make(map[string]bool, len(b.GraphAssets))
+	for _, a := range b.GraphAssets {
+		listed[a.ID] = true
+	}
+	if len(b.GraphAssets) > 1 {
+		// The seed is first; the rest go highest risk first, whatever the walk's size.
+		rest := b.GraphAssets[1:]
+		sort.SliceStable(rest, func(i, j int) bool { return rest[i].Score > rest[j].Score })
+	}
 	if len(b.GraphAssets) > maxContextGraphAssets {
 		b.GraphAssets, b.GraphAssetsTruncated = b.GraphAssets[:maxContextGraphAssets], true
 	}
@@ -129,11 +140,16 @@ func boundBlastGraph(out *findingContextResult) {
 	}
 	edges := b.GraphEdges[:0:0]
 	for _, e := range b.GraphEdges {
-		if !kept[e.SrcID] || !kept[e.DstID] || len(edges) == maxContextGraphEdges {
+		switch {
+		case (listed[e.SrcID] && !kept[e.SrcID]) || (listed[e.DstID] && !kept[e.DstID]):
+			// This bound removed an end. An edge to an asset the walk never
+			// listed is passed on as the finding page has it, and is no cut.
 			b.GraphEdgesTruncated = true
-			continue
+		case len(edges) == maxContextGraphEdges:
+			b.GraphEdgesTruncated = true
+		default:
+			edges = append(edges, e)
 		}
-		edges = append(edges, e)
 	}
 	b.GraphEdges = edges
 }

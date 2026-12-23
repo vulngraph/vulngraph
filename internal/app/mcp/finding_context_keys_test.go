@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"sort"
 	"testing"
@@ -12,78 +13,88 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/findingctx"
 )
 
-// fillAll sets every exported field reachable from v to a non-zero value, so a
-// marshalled value carries every key it can.
-func fillAll(v reflect.Value) {
+// sentinels fills every exported field reachable from a value with a value
+// no other field of its kind holds, so a field copied from the wrong source
+// carries the wrong value. Map keys are always "x", which keeps leaf paths
+// stable; booleans can only be true.
+type sentinels struct{ n int }
+
+func (s *sentinels) next() int { s.n++; return s.n }
+
+func (s *sentinels) fill(v reflect.Value) {
 	switch v.Kind() {
 	case reflect.Pointer:
 		if v.IsNil() {
 			v.Set(reflect.New(v.Type().Elem()))
 		}
-		fillAll(v.Elem())
+		s.fill(v.Elem())
 	case reflect.Struct:
 		if v.Type() == reflect.TypeOf(time.Time{}) {
-			v.Set(reflect.ValueOf(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)))
+			v.Set(reflect.ValueOf(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(s.next()) * time.Minute)))
 			return
 		}
 		for i := range v.NumField() {
 			if v.Type().Field(i).IsExported() {
-				fillAll(v.Field(i))
+				s.fill(v.Field(i))
 			}
 		}
 	case reflect.Slice:
 		if v.Type().Elem().Kind() == reflect.Uint8 {
-			v.SetBytes([]byte(`{"k":"v"}`))
+			v.SetBytes([]byte(fmt.Sprintf(`{"k":"v%d"}`, s.next())))
 			return
 		}
-		s := reflect.MakeSlice(v.Type(), 1, 1)
-		fillAll(s.Index(0))
-		v.Set(s)
+		sl := reflect.MakeSlice(v.Type(), 1, 1)
+		s.fill(sl.Index(0))
+		v.Set(sl)
 	case reflect.Map:
 		m := reflect.MakeMap(v.Type())
 		k, e := reflect.New(v.Type().Key()).Elem(), reflect.New(v.Type().Elem()).Elem()
-		fillAll(k)
-		fillAll(e)
+		if k.Kind() == reflect.String {
+			k.SetString("x")
+		} else {
+			s.fill(k)
+		}
+		s.fill(e)
 		m.SetMapIndex(k, e)
 		v.Set(m)
 	case reflect.String:
-		v.SetString("x")
+		v.SetString(fmt.Sprintf("v%d", s.next()))
 	case reflect.Bool:
 		v.SetBool(true)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		v.SetInt(1)
+		v.SetInt(int64(s.next()))
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		v.SetUint(1)
+		v.SetUint(uint64(s.next() % 250))
 	case reflect.Float32, reflect.Float64:
-		v.SetFloat(0.5)
+		v.SetFloat(float64(s.next()) + 0.5)
 	}
 }
 
-// leafPaths lists the paths of a decoded JSON value's leaves; arrays read as
-// [] and an object's own keys are not walked below a map-valued field.
-func leafPaths(v any, path string, out map[string]bool) {
+// leafValues records the leaves of a decoded JSON value by path; arrays read
+// as [] and a map-valued field's keys are part of the path.
+func leafValues(v any, path string, out map[string]any) {
 	switch v := v.(type) {
 	case map[string]any:
 		for k, c := range v {
-			leafPaths(c, path+"."+k, out)
+			leafValues(c, path+"."+k, out)
 		}
 	case []any:
 		for _, c := range v {
-			leafPaths(c, path+"[]", out)
+			leafValues(c, path+"[]", out)
 		}
 	default:
-		out[path] = true
+		out[path] = v
 	}
 }
 
-func jsonLeaves(t *testing.T, v any) map[string]bool {
+func jsonLeafValues(t *testing.T, v any) map[string]any {
 	t.Helper()
 	raw, err := json.Marshal(v)
 	require.NoError(t, err)
 	var decoded any
 	require.NoError(t, json.Unmarshal(raw, &decoded))
-	out := map[string]bool{}
-	leafPaths(decoded, "$", out)
+	out := map[string]any{}
+	leafValues(decoded, "$", out)
 	return out
 }
 
@@ -253,31 +264,51 @@ var oldFindingContextKeys = map[string]string{
 	"$.SuppressionKnown":                       "$.suppression_known",
 }
 
+// derivedFromOtherSources are the old leaves whose new leaf is computed, or
+// read from a fresher source, rather than copied, so their values differ by
+// design: only the presence of the new leaf is checked.
+var derivedFromOtherSources = map[string]string{
+	"$.Finding.Dependents":                "the live dependents read supersedes enrich's stamp",
+	"$.Finding.Unused":                    "the live liveness read supersedes enrich's stamp",
+	"$.SupplyChain.DeployState":           "deploy_state is computed from the lineage (SupplyChainPath.State)",
+	"$.SupplyChain.SBOMKnown":             "the SBOM counts are present exactly when it is true",
+	"$.Suppression.Suppression.FindingID": "the suppression's finding is this one",
+}
+
 // get_finding_context dropped nothing when it moved off the domain struct:
-// every leaf the old verbatim FindingContext carried, for a context with every
-// field set, has a leaf in the new result.
+// every leaf the old verbatim FindingContext carried, for a context whose
+// every field holds its own sentinel, has a leaf in the new result holding
+// the same value.
 func TestGetFindingContext_KeepsEveryOldField(t *testing.T) {
 	var fc findingctx.FindingContext
-	fillAll(reflect.ValueOf(&fc).Elem())
-	old := jsonLeaves(t, fc)
+	(&sentinels{}).fill(reflect.ValueOf(&fc).Elem())
+	old := jsonLeafValues(t, fc)
 
 	h := NewHandler(fakeAssets{}, fakeFindings{}, fixedFindingCtx{fc}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil)
-	out := fencedBody(t, rpc(t, h, toolCall(t, "get_finding_context", map[string]any{"finding_id": "x"})))
-	got := map[string]bool{}
-	leafPaths(out, "$", got)
+	got := map[string]any{}
+	leafValues(fencedBody(t, rpc(t, h, toolCall(t, "get_finding_context", map[string]any{"finding_id": "x"}))), "$", got)
 
-	var unmapped, missing []string
-	for path := range old {
+	var unmapped, missing, wrong []string
+	for path, want := range old {
 		to, ok := oldFindingContextKeys[path]
+		v, present := got[to]
+		_, derived := derivedFromOtherSources[path]
 		switch {
 		case !ok:
 			unmapped = append(unmapped, path)
-		case !got[to]:
+		case !present:
 			missing = append(missing, path+" -> "+to)
+		case !derived && v != want:
+			wrong = append(wrong, fmt.Sprintf("%s -> %s: %v, want %v", path, to, v, want))
 		}
+	}
+	for path := range derivedFromOtherSources {
+		require.Contains(t, old, path, "derivedFromOtherSources names %s, which the domain context no longer carries", path)
 	}
 	sort.Strings(unmapped)
 	sort.Strings(missing)
+	sort.Strings(wrong)
 	require.Empty(t, unmapped, "a FindingContext field with no place in get_finding_context: add it to the result and to oldFindingContextKeys")
 	require.Empty(t, missing, "a field get_finding_context used to carry is gone")
+	require.Empty(t, wrong, "a field is carried from the wrong source")
 }

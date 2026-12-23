@@ -181,6 +181,10 @@ const (
 	RecordSeverityKey = "cvss_severity"
 	// DisputedKey is "true" when the CVE description carries the DISPUTED marker.
 	DisputedKey = "disputed"
+	// RelatedCVEsKey lists, comma-separated, upstream CVEs that are context,
+	// not identity: a different implementation's vulnerability. Deliberately
+	// not "cve", which KEV and EPSS match on.
+	RelatedCVEsKey = "related_upstream_cves"
 )
 
 // OpenKey is the narrow identity of an open finding: enough for a caller to

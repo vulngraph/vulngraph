@@ -4629,8 +4629,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestOSVWorker_OneFindingPerCVE", Pkg: "./internal/jobs",
 		File: "internal/intel/osv/hits.go",
-		Old:  "	if cves := v.CVEs(); len(cves) > 0 && !IsMalicious(v.ID) {\n		return cves\n",
-		New:  "	if cves := v.CVEs(); len(cves) > 0 && !IsMalicious(v.ID) {\n		return cves[:1]\n",
+		Old:  "	if cves := v.identityCVEs(p); len(cves) > 0 && !IsMalicious(v.ID) {\n		return cves\n",
+		New:  "	if cves := v.identityCVEs(p); len(cves) > 0 && !IsMalicious(v.ID) {\n		return cves[:1]\n",
 		Why: "a distro advisory bundling several CVEs becomes one finding keyed on its first CVE, so KEV and " +
 			"EPSS never see a known-exploited CVE listed second",
 	},
@@ -9149,6 +9149,20 @@ var mutations = []Mutation{
 		Old:  "\tmeta := h.Metadata()\n",
 		New:  "\tmeta := map[string]string{\"advisory\": h.Advisory()}\n",
 		Why:  "the finding loses the distribution rating and NVD's severity, so must-fix cannot see an unimportant CVE",
+	},
+	{
+		Guard: "TestCheckIDs", Pkg: "./internal/intel/osv",
+		File: "internal/intel/osv/hits.go",
+		Old:  "\tif _, sameCode := distro.FamilyOf(p.Ecosystem); sameCode {\n",
+		New:  "\tif _, sameCode := distro.FamilyOf(p.Ecosystem); sameCode || !sameCode {\n",
+		Why:  "a language port takes a different implementation's upstream CVE as its identity, and inherits its KEV and EPSS",
+	},
+	{
+		Guard: "TestHits_LanguageUpstreamIsRelatedContext", Pkg: "./internal/intel/osv",
+		File: "internal/intel/osv/hits.go",
+		Old:  "\tif len(h.RelatedCVEs) > 0 {\n\t\tmeta[finding.RelatedCVEsKey] = strings.Join(h.RelatedCVEs, \",\")\n\t}\n",
+		New:  "",
+		Why:  "a related upstream CVE dropped from identity is dropped from the finding entirely, so the context is lost",
 	},
 }
 

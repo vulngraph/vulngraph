@@ -7,14 +7,17 @@ import (
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/distro"
 )
 
 // CVEs returns every CVE the advisory names — aliases first (GHSA and the
 // language ecosystems put it there), then upstream (the distro databases) — in
 // order and without repeats.
-func (v Vuln) CVEs() []string {
+func (v Vuln) CVEs() []string { return cveIDs(v.Aliases, v.Upstream) }
+
+func cveIDs(lists ...[]string) []string {
 	var out []string
-	for _, list := range [][]string{v.Aliases, v.Upstream} {
+	for _, list := range lists {
 		for _, a := range list {
 			if strings.HasPrefix(a, "CVE-") && !slices.Contains(out, a) {
 				out = append(out, a)
@@ -24,14 +27,48 @@ func (v Vuln) CVEs() []string {
 	return out
 }
 
-// CheckIDs is what one advisory becomes as findings: one per CVE it names. A
-// distro advisory (DSA, USN, RHSA, SUSE-SU) bundles several CVEs, and KEV and
-// EPSS match one CVE per finding — keying the finding on the first CVE alone
-// would hide a known-exploited CVE listed second. An advisory naming no CVE keeps its
-// own id, and so does a MAL-* advisory whatever it aliases: isMaliciousPackage
+// identityCVEs are the CVEs that ARE this advisory for p: the ones a finding
+// on p may take as its check id, and so inherit KEV and EPSS through.
+//
+// OSV's two link fields mean different things. aliases is "the same
+// vulnerability in another database". upstream is "the vulnerability this
+// one was derived from". For a distribution package, upstream is the same
+// code: Debian's libbrotli1 is Google's C library repackaged, and the distro
+// databases put the CVE nowhere else. For a language ecosystem, upstream points
+// at a different implementation, such as a pure-Go port of a C library, whose
+// bug, exploitation and EPSS are not this package's. There it stays context
+// (relatedCVEs), not identity. related[] is never read as either. The rule is
+// decided by the queried package's ecosystem: a distribution family
+// (internal/distro) is same-code.
+func (v Vuln) identityCVEs(p Package) []string {
+	if _, sameCode := distro.FamilyOf(p.Ecosystem); sameCode {
+		return cveIDs(v.Aliases, v.Upstream)
+	}
+	return cveIDs(v.Aliases)
+}
+
+// relatedCVEs are upstream CVEs that are context, not identity, for p (see
+// identityCVEs).
+func (v Vuln) relatedCVEs(p Package) []string {
+	identity := v.identityCVEs(p)
+	var out []string
+	for _, c := range cveIDs(v.Upstream) {
+		if !slices.Contains(identity, c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// CheckIDs is what one advisory becomes as findings on p: one per identity CVE
+// (identityCVEs). A distro advisory (DSA, USN, RHSA, SUSE-SU) bundles several
+// CVEs, and KEV and EPSS match one CVE per finding — keying the finding on the
+// first CVE alone would hide a known-exploited CVE listed second. An advisory
+// naming no identity CVE keeps its own id, and so does a MAL-* advisory
+// whatever it aliases: isMaliciousPackage
 // (internal/app/enrich/sources_supply_chain.go) gates on the "MAL-" prefix.
-func (v Vuln) CheckIDs() []string {
-	if cves := v.CVEs(); len(cves) > 0 && !IsMalicious(v.ID) {
+func (v Vuln) CheckIDs(p Package) []string {
+	if cves := v.identityCVEs(p); len(cves) > 0 && !IsMalicious(v.ID) {
 		return cves
 	}
 	return []string{v.ID}
@@ -64,9 +101,15 @@ type Hit struct {
 	Disputed bool
 	// Advisories lists every merged advisory id, sorted.
 	Advisories []string
+	// RelatedCVEs are upstream CVEs of the merged advisories that are context,
+	// not identity, for this package (identityCVEs): a different implementation's
+	// vulnerability, so neither the check id nor KEV/EPSS comes from them.
+	RelatedCVEs []string
 	// Additional affected-package records for the same check. Keep even an
 	// empty record: that advisory could not independently verify a fix.
 	otherAffected [][]affectedPkg
+	// pkg is the package the hit was matched on.
+	pkg Package
 }
 
 // FixedVersion recommends an exact release only when every advisory naming
@@ -94,14 +137,14 @@ func Hits(p Package, vulns []Vuln) []Hit {
 	byCheck := map[string]*Hit{}
 	for _, v := range vulns {
 		rating := v.distroRating(p)
-		for _, check := range v.CheckIDs() {
+		for _, check := range v.CheckIDs(p) {
 			h := byCheck[check]
 			if h == nil {
-				h = &Hit{CheckID: check, Vuln: v, RecordSeverity: v.Severity}
+				h = &Hit{CheckID: check, Vuln: v, RecordSeverity: v.Severity, pkg: p}
 				byCheck[check] = h
 			} else {
 				other := v.affected
-				if moreSpecific(v, h.Vuln) {
+				if moreSpecific(p, v, h.Vuln) {
 					other = h.Vuln.affected
 					h.Vuln = v
 				}
@@ -117,11 +160,17 @@ func Hits(p Package, vulns []Vuln) []Hit {
 				h.DistroRating = rating
 			}
 			h.Disputed = h.Disputed || v.Disputed
+			for _, c := range v.relatedCVEs(p) {
+				if !slices.Contains(h.RelatedCVEs, c) {
+					h.RelatedCVEs = append(h.RelatedCVEs, c)
+				}
+			}
 		}
 	}
 	out := make([]Hit, 0, len(byCheck))
 	for _, h := range byCheck {
 		sort.Strings(h.Advisories)
+		sort.Strings(h.RelatedCVEs)
 		h.Severity = h.RecordSeverity
 		if h.DistroRating != "" {
 			h.Severity = ratedSeverity(h.DistroRating, h.RecordSeverity)
@@ -136,12 +185,16 @@ func Hits(p Package, vulns []Vuln) []Hit {
 // advisory was asked about (the source package for source-keyed families), so
 // every producer writing the same finding id writes the same text. An advisory
 // bundling several CVEs is summarised for the bundle ("openssl - security
-// update"), so its findings are titled per CVE and say what else it fixes.
+// update"), so its findings are titled per CVE and say what else it fixes. A
+// related upstream CVE is named as context.
 func (h Hit) Describe(name string) (title, description string) {
 	title, description = h.Vuln.Summary, h.Vuln.Details
-	if bundled := h.Vuln.CheckIDs(); len(bundled) > 1 {
+	if bundled := h.Vuln.CheckIDs(h.pkg); len(bundled) > 1 {
 		title = fmt.Sprintf("%s in %s (%s)", h.CheckID, name, h.Vuln.ID)
 		description = strings.TrimSpace(description + "\n\n" + h.Vuln.ID + " also fixes: " + strings.Join(bundled, ", ") + ".")
+	}
+	if len(h.RelatedCVEs) > 0 {
+		description = strings.TrimSpace(description + "\n\nRelated upstream CVE (a different implementation's vulnerability): " + strings.Join(h.RelatedCVEs, ", ") + ".")
 	}
 	if title == "" {
 		title = h.CheckID + " in " + name
@@ -167,11 +220,14 @@ func (h Hit) Metadata() map[string]string {
 	if h.Disputed {
 		meta[finding.DisputedKey] = "true"
 	}
+	if len(h.RelatedCVEs) > 0 {
+		meta[finding.RelatedCVEsKey] = strings.Join(h.RelatedCVEs, ",")
+	}
 	return meta
 }
 
-func moreSpecific(a, b Vuln) bool {
-	if na, nb := len(a.CheckIDs()), len(b.CheckIDs()); na != nb {
+func moreSpecific(p Package, a, b Vuln) bool {
+	if na, nb := len(a.CheckIDs(p)), len(b.CheckIDs(p)); na != nb {
 		return na < nb
 	}
 	return a.ID < b.ID

@@ -63,19 +63,53 @@ func TestHits_UbuntuNotice(t *testing.T) {
 }
 
 func TestCheckIDs(t *testing.T) {
+	npm := Package{Ecosystem: "npm", Name: "x", Version: "1"}
+	rhel := Package{Ecosystem: "Red Hat:9", Name: "x", Version: "1"}
+	golang := Package{Ecosystem: "Go", Name: "github.com/andybalholm/brotli", Version: "1.2.2"}
+	debian := Package{Ecosystem: "Debian:13", Name: "brotli", Version: "1.1.0-2"}
 	tests := []struct {
 		name string
+		p    Package
 		v    Vuln
 		want []string
 	}{
-		{"GHSA with one CVE alias", Vuln{ID: "GHSA-x", Aliases: []string{"CVE-2021-23337"}}, []string{"CVE-2021-23337"}},
-		{"no CVE: the advisory id", Vuln{ID: "GHSA-y"}, []string{"GHSA-y"}},
-		{"malicious keeps its own id", Vuln{ID: "MAL-2025-41443", Aliases: []string{"CVE-2025-10894"}}, []string{"MAL-2025-41443"}},
-		{"aliases then upstream, no repeats", Vuln{ID: "RHSA-1", Aliases: []string{"CVE-1"}, Upstream: []string{"CVE-2", "CVE-1"}}, []string{"CVE-1", "CVE-2"}},
+		{"GHSA with one CVE alias", npm, Vuln{ID: "GHSA-x", Aliases: []string{"CVE-2021-23337"}}, []string{"CVE-2021-23337"}},
+		{"no CVE: the advisory id", npm, Vuln{ID: "GHSA-y"}, []string{"GHSA-y"}},
+		{"malicious keeps its own id", npm, Vuln{ID: "MAL-2025-41443", Aliases: []string{"CVE-2025-10894"}}, []string{"MAL-2025-41443"}},
+		{"distro: aliases then upstream, no repeats", rhel, Vuln{ID: "RHSA-1", Aliases: []string{"CVE-1"}, Upstream: []string{"CVE-2", "CVE-1"}}, []string{"CVE-1", "CVE-2"}},
+		// A distribution repackages the upstream code: its upstream CVE is this
+		// package's vulnerability.
+		{"distro upstream is identity", debian, Vuln{ID: "DEBIAN-CVE-2026-111497", Upstream: []string{"CVE-2026-111497"}}, []string{"CVE-2026-111497"}},
+		// A language-ecosystem port links a different implementation's CVE as
+		// upstream: the finding keeps its own advisory id, so KEV and EPSS for
+		// the C library do not land on the Go port.
+		{"language upstream is not identity", golang, Vuln{ID: "GO-2026-9999", Upstream: []string{"CVE-2026-111497"}}, []string{"GO-2026-9999"}},
+		{"language alias is still identity", golang, Vuln{ID: "GO-2026-9999", Aliases: []string{"CVE-2026-2"}, Upstream: []string{"CVE-2026-111497"}}, []string{"CVE-2026-2"}},
 	}
 	for _, tt := range tests {
-		require.Equal(t, tt.want, tt.v.CheckIDs(), tt.name)
+		require.Equal(t, tt.want, tt.v.CheckIDs(tt.p), tt.name)
 	}
+}
+
+// An upstream CVE that is not identity stays visible as context: in the
+// description and in metadata, never under the "cve" key KEV and EPSS read.
+func TestHits_LanguageUpstreamIsRelatedContext(t *testing.T) {
+	golang := Package{Ecosystem: "Go", Name: "github.com/andybalholm/brotli", Version: "1.2.2"}
+	hits := Hits(golang, []Vuln{{ID: "GO-2026-9999", Summary: "Excessive allocation", Details: "A DoS.", Upstream: []string{"CVE-2026-111497"}}})
+	require.Len(t, hits, 1)
+	h := hits[0]
+	require.Equal(t, "GO-2026-9999", h.CheckID)
+	require.Equal(t, []string{"CVE-2026-111497"}, h.RelatedCVEs)
+	_, description := h.Describe(golang.Name)
+	require.Contains(t, description, "Related upstream CVE (a different implementation's vulnerability): CVE-2026-111497.")
+	meta := h.Metadata()
+	require.Equal(t, "CVE-2026-111497", meta[finding.RelatedCVEsKey])
+	require.NotContains(t, meta, "cve")
+
+	debian := Package{Ecosystem: "Debian:13", Name: "brotli", Version: "1.1.0-2"}
+	hits = Hits(debian, []Vuln{{ID: "DEBIAN-CVE-2026-111497", Upstream: []string{"CVE-2026-111497"}}})
+	require.Equal(t, "CVE-2026-111497", hits[0].CheckID)
+	require.Empty(t, hits[0].RelatedCVEs)
 }
 
 func TestHits_HighestSeverityWins(t *testing.T) {

@@ -751,7 +751,6 @@ func intProp(desc string) map[string]any {
 	return map[string]any{"type": "integer", "description": desc}
 }
 
-// intArg extracts an integer argument from args, falling back to def.
 // optionalInt reads an optional integer argument: 0 when absent, an
 // invalid-params error when present but not a number, so a mistyped limit is
 // refused rather than silently replaced by the default.
@@ -767,6 +766,7 @@ func optionalInt(args map[string]any, key string) (int, error) {
 	return 0, fmt.Errorf("%w: %s must be a number", errInvalidParams, key)
 }
 
+// intArg extracts an integer argument from args, falling back to def.
 func intArg(args map[string]any, key string, def int) int {
 	switch v := args[key].(type) {
 	case float64:

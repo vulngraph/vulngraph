@@ -19,7 +19,7 @@ contain breaking changes; they are called out in its entry.
 - MCP `list_findings` and `investigate_resource` rows carry `enrichment_state`, and `enriched_at` is `null` for a finding that was never enriched. Before, an unenriched finding showed `"Score":0` and `"EnrichedAt":"1970-01-01T00:00:00Z"` with nothing saying it was never scored.
 
 ### Changed
-- MCP: finding rows in `list_findings` and `investigate_resource` now use the snake_case keys of `GET /api/findings` (`id`, `check_id`, `resource_id`, `score`, `score_band`, `detected_at` and so on) instead of the Go field names (`ID`, `CheckID`, `ResourceID`, `Score`, ...). A client that read the old capitalised keys must switch. The suppression keys are unchanged.
+- MCP: finding rows in `list_findings` and `investigate_resource` now use the snake_case keys of `GET /api/findings` (`id`, `check_id`, `resource_id`, `score`, `score_band`, `detected_at` and so on) instead of the Go field names (`ID`, `CheckID`, `ResourceID`, `Score`, ...). Timestamps that are unset or hold the epoch are `null`, and each row carries `enrichment_state`. A client that read the old capitalised keys must switch. The suppression keys are unchanged. `get_finding_context` and `get_asset_context` still use the Go field names; that is a separate change.
 
 ## [0.1.4] - 2026-12-22
 

@@ -1111,7 +1111,8 @@ func (r *CHRepo) ListExternal(ctx context.Context, limit int) ([]Asset, error) {
 }
 
 // IsExposedEdge checks the latest fresh version of each exposure edge for the
-// asset. A newer possible tier supersedes an older confirmation before merges.
+// asset and reports whether one is confirmed. A newer possible tier supersedes an
+// older confirmation before merges.
 func (r *CHRepo) IsExposedEdge(ctx context.Context, assetID string) (bool, error) {
 	exposed, err := r.AnyConfirmedExposure(ctx, []string{assetID})
 	if err != nil {

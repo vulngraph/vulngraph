@@ -26,7 +26,7 @@ type fakeDriftExposure struct {
 	failOn  string
 }
 
-func (f fakeDriftExposure) IsExposedEdge(_ context.Context, id string) (bool, error) {
+func (f fakeDriftExposure) HasExposureEdge(_ context.Context, id string) (bool, error) {
 	if id == f.failOn {
 		return false, errors.New("clickhouse down")
 	}

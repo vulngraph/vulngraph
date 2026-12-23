@@ -40,7 +40,7 @@ type driftFindings interface {
 }
 
 type driftExposure interface {
-	IsExposedEdge(ctx context.Context, assetID string) (bool, error)
+	HasExposureEdge(ctx context.Context, assetID string) (bool, error)
 }
 
 // driftFacts adapts the finding and asset services to the facts the
@@ -73,7 +73,7 @@ func (d driftFacts) Findings(ctx context.Context, assetIDs []string) (map[string
 func (d driftFacts) Exposure(ctx context.Context, assetIDs []string) (map[string]bool, error) {
 	out := make(map[string]bool, len(assetIDs))
 	for _, id := range assetIDs {
-		exposed, err := d.assets.IsExposedEdge(ctx, id)
+		exposed, err := d.assets.HasExposureEdge(ctx, id)
 		if err != nil {
 			return nil, fmt.Errorf("Exposure: %s: %w", id, err)
 		}

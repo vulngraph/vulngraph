@@ -124,7 +124,7 @@ func (f fakeSafetyProvider) EdgesIntoTypes(_ context.Context, _ string, types []
 	return out, nil
 }
 
-func (f fakeSafetyProvider) IsExposedEdge(context.Context, string) (bool, error) {
+func (f fakeSafetyProvider) HasExposureEdge(context.Context, string) (bool, error) {
 	return f.exposed, f.exposeErr
 }
 
@@ -203,7 +203,7 @@ func TestAssessSafety(t *testing.T) {
 		}
 	})
 
-	// An IsExposedEdge error must not be discarded (exposed, _ := ...) and
+	// A HasExposureEdge error must not be discarded (exposed, _ := ...) and
 	// silently default to exposed=false — which classifySafety could read as a confirmed "not
 	// internet-facing" and promote an ACTUALLY-exposed, present, no-dependent
 	// resource to SafetySafe. present=true + prod=false + dependents=0 is

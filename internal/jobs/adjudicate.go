@@ -78,14 +78,15 @@ type assetGetter interface {
 }
 
 // ExposedEdgeLookup reports whether a resource has a live exposed_to_internet
-// edge — a FRESH graph re-query of a DIFFERENT lineage than the cached
+// edge of any tier but none (a possible-tier load balancer is an entry point
+// too, so the reachability veto must still fire for it) — a FRESH graph re-query of a DIFFERENT lineage than the cached
 // internet-hops reachability signal. This is the independent witness the
 // corroboration gate needs so a reachability veto does not rest on the same
 // (poisonable) signal the verdict already reasoned over. *asset.Service satisfies
-// it via IsExposedEdge. Nil disables the witness (the gate then relies on
+// it via HasExposureEdge. Nil disables the witness (the gate then relies on
 // public-access / co-located exposure only).
 type ExposedEdgeLookup interface {
-	IsExposedEdge(ctx context.Context, assetID string) (bool, error)
+	HasExposureEdge(ctx context.Context, assetID string) (bool, error)
 }
 
 // assetPublicAccess adapts the asset service to PublicAccessLookup by reading the
@@ -221,7 +222,7 @@ func (w *AdjudicateWorker) Work(ctx context.Context, _ *river.Job[AdjudicateArgs
 		var observedEdge *bool
 		facts.ExposedEdgeKnown = true
 		if w.exposedEdge != nil && f.ResourceID != "" {
-			if present, err := w.exposedEdge.IsExposedEdge(ctx, f.ResourceID); err == nil {
+			if present, err := w.exposedEdge.HasExposureEdge(ctx, f.ResourceID); err == nil {
 				facts.ExposedEdgePresent = present
 				observedEdge = &present
 			} else {

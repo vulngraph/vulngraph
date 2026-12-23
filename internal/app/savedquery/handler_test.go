@@ -29,13 +29,13 @@ func (h *historyRepo) List(context.Context) ([]SavedQuery, error) {
 	return []SavedQuery{q}, nil
 }
 
-func listResponse(t *testing.T, svc *Service) queryResponse {
+func listResponse(t *testing.T, svc *Service) Response {
 	t.Helper()
 	rec := httptest.NewRecorder()
 	NewHandler(svc).List(rec, httptest.NewRequest(http.MethodGet, "/api/saved-queries", nil))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var body struct {
-		Queries []queryResponse `json:"queries"`
+		Queries []Response `json:"queries"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	require.Len(t, body.Queries, 1)
@@ -113,7 +113,7 @@ func TestLegacyMultiHopIncompleteMatchesStoredRuns(t *testing.T) {
 
 func TestToResponse_LegacyIncompleteRunIsOK(t *testing.T) {
 	ranAt := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
-	resp := toResponse(SavedQuery{ID: "q1", LastAttempt: &Run{RanAt: ranAt, Trigger: TriggerSchedule, Error: legacyMultiHopIncomplete}})
+	resp := NewResponse(SavedQuery{ID: "q1", LastAttempt: &Run{RanAt: ranAt, Trigger: TriggerSchedule, Error: legacyMultiHopIncomplete}})
 	require.Equal(t, RunStatusOK, resp.LastAttemptStatus)
 	require.Empty(t, resp.LastAttemptError)
 }

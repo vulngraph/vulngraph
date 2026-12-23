@@ -11,24 +11,27 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-type suggestionResponse struct {
+// SuggestionResponse is one claim an account's own IaC supports.
+type SuggestionResponse struct {
 	Account    string              `json:"account"`
 	Relation   string              `json:"relation"`
 	Value      json.RawMessage     `json:"value"`
 	Coverage   string              `json:"coverage"`
 	Matching   int                 `json:"matching"`
 	Total      int                 `json:"total"`
-	Exceptions []exceptionResponse `json:"exceptions"`
+	Exceptions []ExceptionResponse `json:"exceptions"`
 }
 
-type exceptionResponse struct {
+// ExceptionResponse is an asset that does not match a suggestion.
+type ExceptionResponse struct {
 	AssetID string `json:"asset_id"`
 	Repo    string `json:"repo"`
 	Team    string `json:"team,omitempty"`
 }
 
-type suggestionsResponse struct {
-	Suggestions    []suggestionResponse `json:"suggestions"`
+// SuggestionsResponse is GET /api/notes/suggestions.
+type SuggestionsResponse struct {
+	Suggestions    []SuggestionResponse `json:"suggestions"`
 	NextCursor     string               `json:"next_cursor,omitempty"`
 	UnreadAccounts []string             `json:"unread_accounts"`
 }
@@ -68,23 +71,28 @@ func (h *Handler) Suggestions(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to compute suggestions"))
 		return
 	}
-	out := suggestionsResponse{
-		Suggestions: make([]suggestionResponse, len(page.Items)), NextCursor: page.Next,
+	writeJSON(r.Context(), w, http.StatusOK, NewSuggestionsResponse(page))
+}
+
+// NewSuggestionsResponse shapes a page of suggestions for the wire.
+func NewSuggestionsResponse(page SuggestionPage) SuggestionsResponse {
+	out := SuggestionsResponse{
+		Suggestions: make([]SuggestionResponse, len(page.Items)), NextCursor: page.Next,
 		UnreadAccounts: append([]string{}, page.Unread...),
 	}
 	for i, s := range page.Items {
 		out.Suggestions[i] = toSuggestionResponse(s)
 	}
-	writeJSON(r.Context(), w, http.StatusOK, out)
+	return out
 }
 
-func toSuggestionResponse(s Suggestion) suggestionResponse {
-	resp := suggestionResponse{
+func toSuggestionResponse(s Suggestion) SuggestionResponse {
+	resp := SuggestionResponse{
 		Account: s.Account, Relation: s.Relation, Value: s.Value, Coverage: s.Coverage(),
-		Matching: s.Matching, Total: s.Total, Exceptions: make([]exceptionResponse, len(s.Exceptions)),
+		Matching: s.Matching, Total: s.Total, Exceptions: make([]ExceptionResponse, len(s.Exceptions)),
 	}
 	for i, e := range s.Exceptions {
-		resp.Exceptions[i] = exceptionResponse(e)
+		resp.Exceptions[i] = ExceptionResponse(e)
 	}
 	return resp
 }

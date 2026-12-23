@@ -8,7 +8,8 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-type clusterResponse struct {
+// ClusterResponse is one check's cluster on the wire.
+type ClusterResponse struct {
 	CheckID        string    `json:"check_id"`
 	Title          string    `json:"title"`
 	Severity       string    `json:"severity"`
@@ -22,6 +23,29 @@ type clusterResponse struct {
 	LastDetected   time.Time `json:"last_detected"`
 }
 
+// ClustersResponse is GET /api/findings/clusters. TotalChecks is the true
+// cluster population before the server-side LIMIT, so a reader discloses
+// truncation instead of presenting len(items) as a total.
+type ClustersResponse struct {
+	Items       []ClusterResponse `json:"items"`
+	TotalChecks int               `json:"total_checks"`
+	Truncated   bool              `json:"truncated"`
+}
+
+// NewClustersResponse shapes clusters and their true population for the wire.
+func NewClustersResponse(clusters []Cluster, totalChecks int) ClustersResponse {
+	out := make([]ClusterResponse, len(clusters))
+	for i, c := range clusters {
+		out[i] = ClusterResponse{
+			CheckID: c.CheckID, Title: c.Title, Severity: string(c.Severity), Source: c.Source,
+			Remediation: c.Remediation,
+			MaxScore:    c.MaxScore, WorstBand: c.WorstBand, Instances: c.Instances,
+			Resources: c.Resources, KnownExploited: c.KnownExploited, LastDetected: c.LastDetected,
+		}
+	}
+	return ClustersResponse{Items: out, TotalChecks: totalChecks, Truncated: totalChecks > len(out)}
+}
+
 // Clusters returns findings grouped by check (the triage view), worst-score
 // first, optionally scoped by ?source=. Route: GET /api/findings/clusters.
 func (h *Handler) Clusters(w http.ResponseWriter, r *http.Request) {
@@ -31,21 +55,5 @@ func (h *Handler) Clusters(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to cluster findings"))
 		return
 	}
-
-	out := make([]clusterResponse, len(clusters))
-	for i, c := range clusters {
-		out[i] = clusterResponse{
-			CheckID: c.CheckID, Title: c.Title, Severity: string(c.Severity), Source: c.Source,
-			Remediation: c.Remediation,
-			MaxScore:    c.MaxScore, WorstBand: c.WorstBand, Instances: c.Instances,
-			Resources: c.Resources, KnownExploited: c.KnownExploited, LastDetected: c.LastDetected,
-		}
-	}
-	// total_checks is the true cluster population before the server-side LIMIT —
-	// the UI must disclose truncation rather than present len(items) as a total.
-	writeJSON(r.Context(), w, http.StatusOK, map[string]any{
-		"items":        out,
-		"total_checks": totalChecks,
-		"truncated":    totalChecks > len(out),
-	})
+	writeJSON(r.Context(), w, http.StatusOK, NewClustersResponse(clusters, totalChecks))
 }

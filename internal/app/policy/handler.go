@@ -26,9 +26,9 @@ type Handler struct {
 // NewHandler returns a Handler backed by svc.
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 
-// policyResponse is the wire shape for the policy — keeps internal types off
-// the API surface.
-type policyResponse struct {
+// Response is the wire shape for the policy, keeping internal types off the
+// API surface.
+type Response struct {
 	ID               string                `json:"id"`
 	SuggestThreshold int                   `json:"suggest_threshold"`
 	ActionRules      map[string]ActionMode `json:"action_rules"`
@@ -36,12 +36,13 @@ type policyResponse struct {
 	UpdatedBy        string                `json:"updated_by"`
 }
 
-func toResponse(p Policy) policyResponse {
+// NewResponse shapes the policy for the wire.
+func NewResponse(p Policy) Response {
 	rules := p.ActionRules
 	if rules == nil {
 		rules = map[string]ActionMode{}
 	}
-	return policyResponse{
+	return Response{
 		ID:               p.ID,
 		SuggestThreshold: p.SuggestThreshold,
 		ActionRules:      rules,
@@ -60,7 +61,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		log.FromContext(r.Context()).Error().Err(err).Msg("policy get failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to load remediation policy"))
 	default:
-		writeJSON(r.Context(), w, http.StatusOK, toResponse(p))
+		writeJSON(r.Context(), w, http.StatusOK, NewResponse(p))
 	}
 }
 

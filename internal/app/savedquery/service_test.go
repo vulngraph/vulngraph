@@ -375,9 +375,9 @@ func TestRunScheduled_InvalidScheduleNeverRuns(t *testing.T) {
 	assert.Equal(t, 1, n)
 	assert.Equal(t, []string{"* * * * *"}, asked, "an invalid schedule is never evaluated as due")
 
-	assert.Contains(t, toResponse(SavedQuery{Schedule: "0 2 * *"}).ScheduleError, "invalid schedule")
-	assert.Empty(t, toResponse(SavedQuery{Schedule: "0 2 * * *"}).ScheduleError)
-	assert.Empty(t, toResponse(SavedQuery{}).ScheduleError)
+	assert.Contains(t, NewResponse(SavedQuery{Schedule: "0 2 * *"}).ScheduleError, "invalid schedule")
+	assert.Empty(t, NewResponse(SavedQuery{Schedule: "0 2 * * *"}).ScheduleError)
+	assert.Empty(t, NewResponse(SavedQuery{}).ScheduleError)
 }
 
 func TestHandler_CreateInvalidSchedule400(t *testing.T) {

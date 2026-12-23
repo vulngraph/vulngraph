@@ -27,6 +27,27 @@ func writeJSON(ctx context.Context, w http.ResponseWriter, status int, v any) {
 	}
 }
 
+// DomainResponse is one monitored domain on the wire.
+type DomainResponse struct {
+	ID        string `json:"id"`
+	Domain    string `json:"domain"`
+	CreatedAt string `json:"created_at"`
+}
+
+// DomainsResponse is GET /api/intel/domains.
+type DomainsResponse struct {
+	Domains []DomainResponse `json:"domains"`
+}
+
+// NewDomainsResponse shapes the monitored domains for the wire.
+func NewDomainsResponse(domains []MonitoredDomain) DomainsResponse {
+	out := make([]DomainResponse, len(domains))
+	for i, d := range domains {
+		out[i] = DomainResponse{ID: d.ID, Domain: d.Domain, CreatedAt: d.CreatedAt.Format("2006-01-02T15:04:05Z")}
+	}
+	return DomainsResponse{Domains: out}
+}
+
 // GET /api/intel/domains
 func (h *Handler) ListDomains(w http.ResponseWriter, r *http.Request) {
 	domains, err := h.svc.ListDomains(r.Context())
@@ -34,16 +55,7 @@ func (h *Handler) ListDomains(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("list domains failed"))
 		return
 	}
-	type row struct {
-		ID        string `json:"id"`
-		Domain    string `json:"domain"`
-		CreatedAt string `json:"created_at"`
-	}
-	out := make([]row, len(domains))
-	for i, d := range domains {
-		out[i] = row{ID: d.ID, Domain: d.Domain, CreatedAt: d.CreatedAt.Format("2006-01-02T15:04:05Z")}
-	}
-	writeJSON(r.Context(), w, http.StatusOK, map[string]any{"domains": out})
+	writeJSON(r.Context(), w, http.StatusOK, NewDomainsResponse(domains))
 }
 
 // POST /api/intel/domains  body: {"domain":"example.com"}
@@ -95,6 +107,60 @@ func (h *Handler) RemoveDomain(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// CandidateResponse is one phishing candidate on the wire.
+type CandidateResponse struct {
+	ID              string  `json:"id"`
+	Domain          string  `json:"domain"`
+	MonitoredDomain string  `json:"monitored_domain"`
+	Source          string  `json:"source"`
+	SimilarityScore float32 `json:"similarity_score"`
+	Issuer          string  `json:"issuer"`
+	NotBefore       string  `json:"not_before"`
+	NotAfter        string  `json:"not_after"`
+	Status          string  `json:"status"`
+	AIIsPhishing    bool    `json:"ai_is_phishing"`
+	AIConfidence    float32 `json:"ai_confidence"`
+	AIReasoning     string  `json:"ai_reasoning"`
+	TriageSource    string  `json:"triage_source"`
+	ClearedBy       string  `json:"cleared_by"`
+	DetectedAt      string  `json:"detected_at"`
+	ConfirmedBy     string  `json:"confirmed_by,omitempty"`
+	ConfirmedAt     string  `json:"confirmed_at,omitempty"`
+}
+
+// CandidatesResponse is GET /api/intel/phishing. Total is the true population
+// for the status: the list is capped at 500, so len(candidates) would silently
+// freeze once a bucket outgrows the cap.
+type CandidatesResponse struct {
+	Candidates []CandidateResponse `json:"candidates"`
+	Total      int                 `json:"total"`
+}
+
+// NewCandidatesResponse shapes phishing candidates and the true population for the wire.
+func NewCandidatesResponse(candidates []PhishingCandidate, total int) CandidatesResponse {
+	out := make([]CandidateResponse, len(candidates))
+	for i, c := range candidates {
+		var confirmedAt string
+		if c.ConfirmedAt != nil {
+			confirmedAt = c.ConfirmedAt.Format("2006-01-02T15:04:05Z")
+		}
+		out[i] = CandidateResponse{
+			ID: c.ID, Domain: c.Domain, MonitoredDomain: c.MonitoredDomain,
+			Source: c.Source, SimilarityScore: c.SimilarityScore, Issuer: c.Issuer,
+			NotBefore:    c.NotBefore.Format("2006-01-02"),
+			NotAfter:     c.NotAfter.Format("2006-01-02"),
+			Status:       string(c.Status),
+			AIIsPhishing: c.AIIsPhishing,
+			AIConfidence: c.AIConfidence, AIReasoning: c.AIReasoning,
+			TriageSource: string(c.TriageSource),
+			ClearedBy:    string(c.ClearedBy()),
+			DetectedAt:   c.DetectedAt.Format("2006-01-02T15:04:05Z"),
+			ConfirmedBy:  c.ConfirmedBy, ConfirmedAt: confirmedAt,
+		}
+	}
+	return CandidatesResponse{Candidates: out, Total: total}
+}
+
 // GET /api/intel/phishing?status=pending|confirmed|dismissed|auto_dismissed
 //
 // "pending" (the default) is the human queue and means GENUINELY SUSPECTED:
@@ -114,48 +180,7 @@ func (h *Handler) ListCandidates(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("list candidates failed"))
 		return
 	}
-	type row struct {
-		ID              string  `json:"id"`
-		Domain          string  `json:"domain"`
-		MonitoredDomain string  `json:"monitored_domain"`
-		Source          string  `json:"source"`
-		SimilarityScore float32 `json:"similarity_score"`
-		Issuer          string  `json:"issuer"`
-		NotBefore       string  `json:"not_before"`
-		NotAfter        string  `json:"not_after"`
-		Status          string  `json:"status"`
-		AIIsPhishing    bool    `json:"ai_is_phishing"`
-		AIConfidence    float32 `json:"ai_confidence"`
-		AIReasoning     string  `json:"ai_reasoning"`
-		TriageSource    string  `json:"triage_source"`
-		ClearedBy       string  `json:"cleared_by"`
-		DetectedAt      string  `json:"detected_at"`
-		ConfirmedBy     string  `json:"confirmed_by,omitempty"`
-		ConfirmedAt     string  `json:"confirmed_at,omitempty"`
-	}
-	out := make([]row, len(candidates))
-	for i, c := range candidates {
-		var confirmedAt string
-		if c.ConfirmedAt != nil {
-			confirmedAt = c.ConfirmedAt.Format("2006-01-02T15:04:05Z")
-		}
-		out[i] = row{
-			ID: c.ID, Domain: c.Domain, MonitoredDomain: c.MonitoredDomain,
-			Source: c.Source, SimilarityScore: c.SimilarityScore, Issuer: c.Issuer,
-			NotBefore:    c.NotBefore.Format("2006-01-02"),
-			NotAfter:     c.NotAfter.Format("2006-01-02"),
-			Status:       string(c.Status),
-			AIIsPhishing: c.AIIsPhishing,
-			AIConfidence: c.AIConfidence, AIReasoning: c.AIReasoning,
-			TriageSource: string(c.TriageSource),
-			ClearedBy:    string(c.ClearedBy()),
-			DetectedAt:   c.DetectedAt.Format("2006-01-02T15:04:05Z"),
-			ConfirmedBy:  c.ConfirmedBy, ConfirmedAt: confirmedAt,
-		}
-	}
-	// total is the true population for the status — the list is capped at 500,
-	// so len(out) would silently freeze once a bucket outgrows the cap.
-	writeJSON(r.Context(), w, http.StatusOK, map[string]any{"candidates": out, "total": total})
+	writeJSON(r.Context(), w, http.StatusOK, NewCandidatesResponse(candidates, total))
 }
 
 // POST /api/intel/phishing/{id}/confirm

@@ -199,6 +199,27 @@ func TestCollectLambda_UnreadablePolicyOmitsTheKey(t *testing.T) {
 	require.NotContains(t, assets[0].Metadata, "public_access")
 }
 
+// lambdaOpenURLDenied has an unauthenticated Function URL and an unreadable policy.
+type lambdaOpenURLDenied struct{ lambdaDeniedListing }
+
+func (lambdaOpenURLDenied) GetFunctionUrlConfig(context.Context, *lambda.GetFunctionUrlConfigInput, ...func(*lambda.Options)) (*lambda.GetFunctionUrlConfigOutput, error) {
+	return &lambda.GetFunctionUrlConfigOutput{
+		FunctionUrl: awssdk.String("https://abc.lambda-url.eu-west-1.on.aws/"),
+		AuthType:    lambdatypes.FunctionUrlAuthTypeNone,
+	}, nil
+}
+
+// An open URL whose policy was refused is a candidate, not a proven exposure:
+// an absent tier would be graded confirmed downstream.
+func TestCollectLambda_OpenURLWithUnreadablePolicyIsPossible(t *testing.T) {
+	client := lambdaOpenURLDenied{lambdaDeniedListing{names: []string{"fn-a"}}}
+	assets, err := collectLambdaFunctions(context.Background(), client, "eu-west-1", "123456789012", time.Now())
+	require.NoError(t, err)
+	require.Len(t, assets, 1)
+	require.Equal(t, "true", assets[0].Metadata["public"])
+	require.Equal(t, asset.PublicAccessPossible, assets[0].Metadata["public_access"])
+}
+
 // lambdaListing lists the named functions and serves one fixed policy for each.
 type lambdaListing struct {
 	lambdaWithPolicy

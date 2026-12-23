@@ -176,6 +176,8 @@ func TestAlertCoverage_CarriedReadExpires(t *testing.T) {
 		{"read four days ago", "2026-12-19", alertsUnknown, "last read 2026-12-19, not re-read since"},
 		{"no recorded day", "", alertsUnknown, "no recorded date"},
 		{"unparseable day", "yesterday", alertsUnknown, "no recorded date"},
+		{"today is not the future", "2026-12-23", alertsRead, ""},
+		{"a day ahead of the clock never expires, so it is unknown", "2026-12-24", alertsUnknown, "is in the future"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stored := map[string]string{metaSecretScanningAlerts: alertsRead}

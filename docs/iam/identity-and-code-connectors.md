@@ -69,7 +69,7 @@ it was read (`code_scanning_alerts_read_at` / `secret_scanning_alerts_read_at`).
 sweep a rate limit cut, or that never reached a repository, keeps the stored
 answer and its day, so the coverage changes only when the repository's standing
 does; a kept `read` expires to `unknown` ("last read <day>, not re-read since")
-once more than 72 hours have passed since the start of that day. A read that
+once more than 72 hours have passed since the start of that day, or at once when that day lies ahead of the clock. A read that
 failed or panicked is `unknown` at once. None of these keys is written to the
 change log. The repository's `secret_scanning:
 enabled` setting says what GitHub scans; it does not mean Vulngraph read the

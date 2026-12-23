@@ -102,6 +102,17 @@ func TestCypherFilterText_OnlyMatchAndWhereFilter(t *testing.T) {
 		{"flag in the pattern", "MATCH (a:Asset {exposed: 1}) RETURN a", false},
 		{"rel in an OPTIONAL MATCH", "MATCH (a:Asset) OPTIONAL MATCH (a)-[:ExposedToInternet]->(i) RETURN a", false},
 		{"WHERE after WITH filters", "MATCH (a:Asset) WITH a WHERE a.exposed = 1 RETURN a", false},
+		{"a string literal is not a clause", "MATCH (n:Asset) RETURN n, 'where n.exposed' AS s", true},
+		{"a double-quoted literal is not a clause", `MATCH (n:Asset) RETURN n, "where n.exposed = 1" AS s`, true},
+		{"a backtick name is not a clause", "MATCH (n:Asset) RETURN n.`where exposed` AS s", true},
+		{"a line comment is not a clause", "MATCH (n:Asset) RETURN n // where n.exposed = 1", true},
+		{"a block comment is not a clause", "MATCH (n:Asset) /* where n.exposed = 1 */ RETURN n", true},
+		{"a subquery in RETURN is projection", "MATCH (n:Asset) RETURN n, EXISTS { MATCH (n)-[:ExposedToInternet]->() } AS e", true},
+		{"a subquery in WITH is projection", "MATCH (n:Asset) WITH n, COUNT { MATCH (n)-[:ExposedToInternet]->() } AS c RETURN n", true},
+		{"a subquery in WHERE filters", "MATCH (n:Asset) WHERE EXISTS { MATCH (n)-[:ExposedToInternet]->() } RETURN n", false},
+		{"a comment beside a real filter", "MATCH (n:Asset) // just the exposed ones\nWHERE n.exposed = 1 RETURN n", false},
+		{"the internet literal in a pattern survives masking", "MATCH (n:Asset)-[r]->(:Asset {id: 'internet'}) RETURN n", false},
+		{"an escaped quote does not end the literal", `MATCH (n:Asset) RETURN n, 'it\'s where n.exposed' AS s`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := filterWarnings("exposed instances", cypherFilterText(tc.query))

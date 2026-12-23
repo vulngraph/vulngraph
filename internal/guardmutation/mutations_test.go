@@ -10256,6 +10256,41 @@ var mutations = []Mutation{
 		New:  "\t\tcase \"match\", \"optional match\", \"where\", \"return\", \"with\", \"order by\":",
 		Why:  "a property the query only returns or sorts on counts as applying the filter",
 	},
+	{
+		Guard: "TestCypherFilterText_OnlyMatchAndWhereFilter", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_graph_query.go",
+		Old:  "\tmasked, literals := maskCypher(query)\n",
+		New:  "\tmasked, literals := query, []string(nil)\n",
+		Why:  "a string literal or a comment holding 'where n.exposed' opens a clause, so a query that filters nothing reads as applying the exposure filter",
+	},
+	{
+		Guard: "TestCypherFilterText_OnlyMatchAndWhereFilter", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_graph_query.go",
+		Old:  "\t\tif depth[c[0]] == 0 {\n",
+		New:  "\t\tif depth[c[0]] >= 0 {\n",
+		Why:  "an EXISTS { MATCH ... } subquery inside RETURN counts as a filter",
+	},
+	{
+		Guard: "TestCypherFilterText_OnlyMatchAndWhereFilter", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_graph_query.go",
+		Old:  "\t\tcase s[i] == '\\\\' && q != '`':\n\t\t\ti++\n",
+		New:  "",
+		Why:  "an escaped quote ends the literal early, and the rest of the string is read as query text",
+	},
+	{
+		Guard: "TestCypherFilterText_OnlyMatchAndWhereFilter", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_graph_query.go",
+		Old:  "\t\treturn literals[n]\n",
+		New:  "\t\treturn literals[n][:0] + \"''\"\n",
+		Why:  "the 'internet' node in a kept pattern is masked away, so a query that matches it is warned about",
+	},
+	{
+		Guard: "TestAlertCoverage_CarriedReadExpires", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas_coverage.go",
+		Old:  "\tcase day.After(now):\n",
+		New:  "\tcase false:\n",
+		Why:  "a read_at day ahead of the clock never expires, so a skewed writer's read stays read forever",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

@@ -138,6 +138,9 @@ func carryRead(prior map[string]string, stateKey, whyKey, atKey string, now time
 	switch {
 	case err != nil:
 		out[stateKey], out[whyKey] = alertsUnknown, "not re-read, and the last read has no recorded date"
+	case day.After(now):
+		// A day ahead of this clock (skew between writers) would never expire.
+		out[stateKey], out[whyKey] = alertsUnknown, "not re-read, and the last read's date "+at+" is in the future"
 	case now.Sub(day) > asset.CarriedFactHorizon:
 		out[stateKey], out[whyKey] = alertsUnknown, "last read "+at+", not re-read since"
 	}

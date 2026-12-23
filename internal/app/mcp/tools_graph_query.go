@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/explore"
@@ -68,24 +69,122 @@ var queryFilters = []queryFilter{
 // cypherClause splits a Cypher query at its clause keywords.
 var cypherClause = regexp.MustCompile(`(?i)\b(optional\s+match|match|where|return|with|order\s+by|skip|limit|unwind)\b`)
 
-// cypherFilterText is the part of a Cypher query that filters: its MATCH
-// patterns (labels, property maps, rel types) and WHERE conditions. A name in
-// RETURN, WITH, ORDER BY or LIMIT selects or sorts; it filters nothing.
+// cypherFilterText is the part of a Cypher query that filters: its top-level
+// MATCH patterns (labels, property maps, rel types) and WHERE conditions. A
+// name in RETURN, WITH, ORDER BY or LIMIT selects or sorts; it filters
+// nothing, and neither does a subquery block inside a projection. Comments are
+// dropped and literals masked before the clauses are found, so neither a
+// comment nor a string can open a clause; a literal inside a kept clause (the
+// 'internet' node) is put back.
 func cypherFilterText(query string) string {
+	masked, literals := maskCypher(query)
+	depth := nestingDepths(masked)
+	var cuts [][]int
+	for _, c := range cypherClause.FindAllStringIndex(masked, -1) {
+		if depth[c[0]] == 0 {
+			cuts = append(cuts, c)
+		}
+	}
 	var b strings.Builder
-	cuts := cypherClause.FindAllStringIndex(query, -1)
 	for i, c := range cuts {
-		end := len(query)
+		end := len(masked)
 		if i+1 < len(cuts) {
 			end = cuts[i+1][0]
 		}
-		switch kw := strings.ToLower(strings.Join(strings.Fields(query[c[0]:c[1]]), " ")); kw {
+		switch kw := strings.ToLower(strings.Join(strings.Fields(masked[c[0]:c[1]]), " ")); kw {
 		case "match", "optional match", "where":
-			b.WriteString(query[c[1]:end])
+			b.WriteString(masked[c[1]:end])
 			b.WriteByte(' ')
 		}
 	}
-	return b.String()
+	return unmaskCypher(b.String(), literals)
+}
+
+// maskCypher drops comments (// to the end of the line, /* */) and replaces
+// each string literal ('…', "…") and backtick-quoted name with a placeholder
+// that holds no letter, keyword or bracket, returning what each placeholder
+// stands for: a literal as written, a quoted name as the bare name.
+func maskCypher(query string) (string, []string) {
+	var b strings.Builder
+	var literals []string
+	for i := 0; i < len(query); {
+		switch {
+		case strings.HasPrefix(query[i:], "//"):
+			nl := strings.IndexByte(query[i:], '\n')
+			if nl < 0 {
+				return b.String(), literals
+			}
+			i += nl
+		case strings.HasPrefix(query[i:], "/*"):
+			stop := strings.Index(query[i+2:], "*/")
+			if stop < 0 {
+				return b.String(), literals
+			}
+			i += stop + 4
+			b.WriteByte(' ')
+		case query[i] == '\'' || query[i] == '"' || query[i] == '`':
+			n := quotedLen(query[i:])
+			lit := query[i : i+n]
+			if query[i] == '`' {
+				lit = strings.Trim(lit, "`")
+			}
+			fmt.Fprintf(&b, "\x01%d\x02", len(literals))
+			literals = append(literals, lit)
+			i += n
+		default:
+			b.WriteByte(query[i])
+			i++
+		}
+	}
+	return b.String(), literals
+}
+
+// quotedLen is the length of the quoted run s starts with, its closing quote
+// included: a backslash escapes the next byte and a doubled quote is one quote.
+// An unclosed quote runs to the end.
+func quotedLen(s string) int {
+	q := s[0]
+	for i := 1; i < len(s); i++ {
+		switch {
+		case s[i] == '\\' && q != '`':
+			i++
+		case s[i] == q && i+1 < len(s) && s[i+1] == q:
+			i++
+		case s[i] == q:
+			return i + 1
+		}
+	}
+	return len(s)
+}
+
+var cypherPlaceholder = regexp.MustCompile("\x01([0-9]+)\x02")
+
+func unmaskCypher(s string, literals []string) string {
+	return cypherPlaceholder.ReplaceAllStringFunc(s, func(m string) string {
+		n, _ := strconv.Atoi(m[1 : len(m)-1])
+		return literals[n]
+	})
+}
+
+// nestingDepths is the bracket depth ((), [] and {}) at each byte of a masked
+// query: a clause keyword counts only at depth 0, so EXISTS { MATCH … } inside
+// a projection stays part of the projection.
+func nestingDepths(masked string) []int {
+	depth := make([]int, len(masked)+1)
+	d := 0
+	for i := 0; i < len(masked); i++ {
+		depth[i] = d
+		switch masked[i] {
+		case '(', '[', '{':
+			d++
+		case ')', ']', '}':
+			if d > 0 {
+				d--
+			}
+		}
+	}
+	depth[len(masked)] = d
+	return depth
 }
 
 // queryToken is one identifier or quoted literal of a query or spec.

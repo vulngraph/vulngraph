@@ -115,3 +115,65 @@ func TestRollupOpenOnPackages_TopQuerySkippedForBatchesThatCannotContribute(t *t
 	}
 	require.Equal(t, []string{"c1", "a1"}, ids)
 }
+
+func refIDs(c RollupCounts) []string {
+	var ids []string
+	for _, r := range c.TopRefs {
+		ids = append(ids, r.ID)
+	}
+	return ids
+}
+
+// A batch whose best score only ties the current worst top score can still
+// win the tie with a known-exploited finding, so its top query must run.
+func TestRollupOpenOnPackages_TieWithKEVStillReadsTheTop(t *testing.T) {
+	sel := &scriptedSelector{
+		counts: map[int][][]any{
+			0: {{"high", uint8(0), uint64(2), uint8(90), uint64(0)}},
+			1: {{"high", uint8(1), uint64(1), uint8(80), uint64(0)}},
+		},
+		top: map[int][][]any{
+			0: {{"a1", uint8(90), uint8(0)}, {"a2", uint8(80), uint8(0)}},
+			1: {{"k1", uint8(80), uint8(1)}},
+		},
+	}
+	got, err := rollupOpenOnPackages(context.Background(), sel, manyIDs(600), 2)
+	require.NoError(t, err)
+	require.Equal(t, 2, sel.topCalls)
+	require.Equal(t, []string{"a1", "k1"}, refIDs(got), "the KEV wins the tie at 80")
+}
+
+// While fewer than top refs are held, every batch is read: nothing is yet
+// worse than the list's missing places.
+func TestRollupOpenOnPackages_UnfilledTopReadsEveryBatch(t *testing.T) {
+	sel := &scriptedSelector{
+		counts: map[int][][]any{
+			0: {{"high", uint8(0), uint64(2), uint8(90), uint64(0)}},
+			1: {{"low", uint8(0), uint64(1), uint8(10), uint64(0)}},
+		},
+		top: map[int][][]any{
+			0: {{"a1", uint8(90), uint8(0)}, {"a2", uint8(80), uint8(0)}},
+			1: {{"b1", uint8(10), uint8(0)}},
+		},
+	}
+	got, err := rollupOpenOnPackages(context.Background(), sel, manyIDs(600), 3)
+	require.NoError(t, err)
+	require.Equal(t, []string{"a1", "a2", "b1"}, refIDs(got))
+}
+
+// The bar a batch must clear is the list's worst place, not its best.
+func TestRollupOpenOnPackages_BatchBetweenWorstAndBestIsRead(t *testing.T) {
+	sel := &scriptedSelector{
+		counts: map[int][][]any{
+			0: {{"high", uint8(0), uint64(2), uint8(90), uint64(0)}},
+			1: {{"high", uint8(0), uint64(1), uint8(85), uint64(0)}},
+		},
+		top: map[int][][]any{
+			0: {{"a1", uint8(90), uint8(0)}, {"a2", uint8(80), uint8(0)}},
+			1: {{"b1", uint8(85), uint8(0)}},
+		},
+	}
+	got, err := rollupOpenOnPackages(context.Background(), sel, manyIDs(600), 2)
+	require.NoError(t, err)
+	require.Equal(t, []string{"a1", "b1"}, refIDs(got))
+}

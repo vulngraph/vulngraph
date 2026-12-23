@@ -59,6 +59,32 @@ func TestCypher_WorkerWaitingForMigrationsIs503WithTheReason(t *testing.T) {
 	require.Contains(t, rec.Body.String(), WaitingForMigrationsMessage)
 }
 
+// On Helm the query URL lists ready pods only, so a waiting worker is
+// unreachable there while the status URL still answers. A failed call then
+// carries the migration reason, not a connection error.
+func TestRPC_SplitURLsMapAnUnreachableWorkerToTheMigrationWait(t *testing.T) {
+	dead := httptest.NewServer(http.NotFoundHandler())
+	deadURL := dead.URL
+	dead.Close()
+
+	waiting := NewEngineRPCRepo(deadURL, "").WithHealthURL(fakeWorker(t, waitingHealth).URL)
+	_, err := waiting.RunCypher(context.Background(), "MATCH (n) RETURN n", 10, 10)
+	require.ErrorIs(t, err, ErrWaitingForMigrations)
+	_, _, _, err = waiting.Neighbors(context.Background(), []string{"a"}, nil, DirectionOut)
+	require.ErrorIs(t, err, ErrWaitingForMigrations)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/graph/cypher", strings.NewReader(`{"query":"MATCH (n) RETURN n"}`))
+	NewHandler(NewService(graph()), waiting).Cypher(rec, req)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	require.Contains(t, rec.Body.String(), WaitingForMigrationsMessage)
+
+	notWaiting := NewEngineRPCRepo(deadURL, "").WithHealthURL(fakeWorker(t, `{"ready":true,"node_count":5}`).URL)
+	_, err = notWaiting.RunCypher(context.Background(), "MATCH (n) RETURN n", 10, 10)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrWaitingForMigrations, "a worker that is not waiting keeps its own failure")
+}
+
 // Another 503 from the worker keeps its generic classification: only the fixed
 // migration reason is carried back.
 func TestCypher_OtherWorker503StaysGeneric(t *testing.T) {

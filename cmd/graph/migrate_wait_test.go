@@ -148,7 +148,7 @@ func TestStartMigrationWaitStatus_ServesHealthThenFreesThePort(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, resp.StatusCode)
 
 	stop()
-	ln, err := net.Listen("tcp", "127.0.0.1:"+port)
+	ln, err := net.Listen("tcp", ":"+port)
 	require.NoError(t, err, "stop must leave the port free for the real RPC server")
 	require.NoError(t, ln.Close())
 }

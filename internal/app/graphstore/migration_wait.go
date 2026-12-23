@@ -88,5 +88,9 @@ func (h *MigrationWaitHandler) health(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (h *MigrationWaitHandler) refuse(w http.ResponseWriter, _ *http.Request) {
+	if !h.wait.Waiting() {
+		errs.WriteHTTPError(w, errs.Unavailable("worker is starting"))
+		return
+	}
 	errs.WriteHTTPError(w, errs.Unavailable(explore.WaitingForMigrationsMessage))
 }

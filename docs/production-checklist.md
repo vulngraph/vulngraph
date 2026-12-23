@@ -405,7 +405,8 @@ upgrade that skipped it looks like this:
   `pending_migrations`, the UI shows "The worker is waiting for database
   migrations", and `/api/graph/stats`, Cypher and the MCP graph tools fail
   with `graph unavailable: worker is waiting for database migrations; run the
-  migrate job`;
+  migrate job` (with separate `GRAPH_RPC_URL` and `GRAPH_HEALTH_URL`, as in
+  the chart, a query that cannot reach the worker reads its status to say so);
 - `graph_worker_waiting_for_migrations` is 1, and `GraphWorkerWaitingForMigrations`
   fires after 10 minutes.
 

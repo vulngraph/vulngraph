@@ -114,7 +114,32 @@ func (r *EngineRPCRepo) Neighbors(ctx context.Context, ids, edgeTypes []string, 
 	return resp.Edges, resp.Nodes, resp.Truncated, nil
 }
 
+// post calls the worker's query service. On a Helm install that service lists
+// ready pods only, so a worker waiting for migrations is unreachable here and
+// only the status service sees it. When a call fails without a classified
+// answer, the worker's health says whether it is waiting, so the caller gets
+// that reason instead of a connection error.
 func (r *EngineRPCRepo) post(ctx context.Context, client *http.Client, path string, body []byte, out any) error {
+	err := r.doPost(ctx, client, path, body, out)
+	if err == nil || r.healthURL == "" || !unclassifiedRPCFailure(ctx, err) {
+		return err
+	}
+	if hl, herr := r.GraphHealth(ctx); herr == nil && hl.WaitingForMigrations != nil {
+		return fmt.Errorf("RPC %s: %w", path, ErrWaitingForMigrations)
+	}
+	return err
+}
+
+// unclassifiedRPCFailure is a failure that says nothing about the query: the
+// worker was unreachable or answered a bare 5xx, and the caller is still there.
+func unclassifiedRPCFailure(ctx context.Context, err error) bool {
+	var rej *QueryRejection
+	var lim *QueryResourceLimit
+	return ctx.Err() == nil && !errors.As(err, &rej) && !errors.As(err, &lim) &&
+		!errors.Is(err, ErrQueryTimeout) && !errors.Is(err, ErrWaitingForMigrations) && !errors.Is(err, ErrScopeNotApplied)
+}
+
+func (r *EngineRPCRepo) doPost(ctx context.Context, client *http.Client, path string, body []byte, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.baseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return err

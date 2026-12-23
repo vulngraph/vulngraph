@@ -207,7 +207,7 @@ func (r Result) NonNil() Result {
 // Ready, NodeCount and LastBuiltAt then say nothing about one.
 type GraphHealth struct {
 	WorkerCapacity       *worklimit.Status
-	WaitingForMigrations *MigrationWait `json:",omitempty"`
+	WaitingForMigrations *MigrationWait `json:",omitempty"` // omitted when nil so the graph regression goldens, which serialize this struct, stay unchanged
 	Ready                bool
 	NodeCount            int64
 	LastBuiltAt          time.Time

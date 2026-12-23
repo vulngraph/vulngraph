@@ -54,6 +54,15 @@ func TestMigrationWaitHandler_RefusesEveryOtherRouteWithTheReason(t *testing.T) 
 	require.ErrorIs(t, err, explore.ErrWaitingForMigrations)
 }
 
+// Before the migration status is read the worker does not know why it is idle,
+// so it must not tell the caller to run the migrate job.
+func TestMigrationWaitHandler_RefusalNamesMigrationsOnlyWhileWaiting(t *testing.T) {
+	rpc := waitServer(t, NewMigrationWait())
+	_, err := rpc.RunCypher(t.Context(), "MATCH (n) RETURN n", 10, 10)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, explore.ErrWaitingForMigrations)
+}
+
 func TestMigrationWait_SinceSpansTheWholeWait(t *testing.T) {
 	wait := NewMigrationWait()
 	require.False(t, wait.Waiting())

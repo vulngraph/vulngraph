@@ -34,6 +34,8 @@ func latestLifecycleOracle(current []finding.Finding, enrichment map[string]find
 		s.ByEnvironment[e.Environment]++
 		if e.ScoreBand != "" {
 			s.ByBand[e.ScoreBand]++
+		} else {
+			s.Unenriched++
 		}
 		clusters = append(clusters, finding.Cluster{CheckID: f.CheckID, Title: f.Title, Severity: f.Severity, Source: f.Source, Remediation: f.Remediation, MaxScore: e.Score, WorstBand: e.ScoreBand, Instances: 1, Resources: 1, KnownExploited: e.KnownExploited, LastDetected: f.DetectedAt})
 	}

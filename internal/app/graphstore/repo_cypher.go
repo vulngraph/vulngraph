@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 )
@@ -47,7 +46,7 @@ func (s *Service) runBlastRadiusNamedQuery(ctx context.Context, name string, par
 // It handles Node and Relationship columns (graph shape) AND scalar/tabular
 // columns (aggregates like count/sum, or bare-property RETURNs) — the latter are
 // collected into Result.Rows/Columns so "how many …?" queries return a value
-// instead of an empty graph. Column order is the sorted union of scalar keys.
+// instead of an empty graph. Columns keep the engine's RETURN order.
 //
 // QueryUntrusted refuses the query unless the engine itself plans it as
 // read-only. graphquery.IsReadOnly stays the primary gate (it also blocks IO
@@ -160,10 +159,11 @@ func execCypher(q GraphQuerier, query string, budget QueryBudget) (explore.Resul
 	}
 
 	columns := make([]string, 0, len(scalarCols))
-	for c := range scalarCols {
-		columns = append(columns, c)
+	for _, c := range cols {
+		if scalarCols[c] {
+			columns = append(columns, c)
+		}
 	}
-	sort.Strings(columns)
 
 	return explore.Result{Nodes: nodes, Edges: dedupeEdges(edges), Rows: rows, Columns: columns, Truncated: truncated}, nil
 }

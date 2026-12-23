@@ -5635,6 +5635,7 @@
         "module:internal/app/assetctx/domain.go",
         "module:internal/app/assetctx/findings.go",
         "module:internal/app/assetctx/runtime_impact.go",
+        "module:internal/app/assetctx/wire.go",
         "module:internal/app/assetctx/service.go",
         "module:internal/app/assetctx/workload.go",
         "module:internal/app/assetctx/workload_exposure.go",

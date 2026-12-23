@@ -10,8 +10,8 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
-// FindingView is a finding together with its suppression standing. The
-// embedded finding keeps its own JSON keys.
+// FindingView is a finding together with its suppression standing. On the
+// wire it is the snake_case shape in wire.go, never the domain struct.
 //
 // SuppressionKnown false means the suppression read failed or no source is
 // wired: IsSuppressed and ExceptionExpired are then nil (absent from the JSON),

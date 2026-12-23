@@ -5,6 +5,7 @@ package finding
 
 import (
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -36,6 +37,17 @@ const (
 	SeverityLow      Severity = "low"
 	SeverityInfo     Severity = "info"
 )
+
+// ParseSeverity reads a caller-supplied severity: case-insensitive, and false
+// for anything that is not one of the Severity constants, so a filter on an
+// unknown value is refused instead of matching nothing.
+func ParseSeverity(s string) (Severity, bool) {
+	switch sev := Severity(strings.ToLower(strings.TrimSpace(s))); sev {
+	case SeverityCritical, SeverityHigh, SeverityMedium, SeverityLow, SeverityInfo:
+		return sev, true
+	}
+	return "", false
+}
 
 // Finding is one detected issue against one resource. ID is deterministic
 // (derived from source + check + resource) so re-scans upsert the same row via

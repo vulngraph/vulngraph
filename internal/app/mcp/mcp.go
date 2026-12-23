@@ -67,6 +67,11 @@ func runCypherDescription() string {
 		"Example: MATCH (r:IamRole)-[:CanAssume]->(b:IamRole) WHERE r.privesc_count>0 RETURN r,b LIMIT 20"
 }
 
+// errGraphQueryUnavailable is graph_query's failure when no LLM provider is
+// configured. Its text is the one message a failed tool shows verbatim: the
+// agent can act on it by switching to run_cypher.
+var errGraphQueryUnavailable = errors.New("graph_query unavailable: no LLM provider configured; use run_cypher")
+
 // errForbidden is returned by a write tool when the caller lacks admin role.
 var errForbidden = errors.New("forbidden: admin role required")
 
@@ -175,6 +180,9 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 		limit:       limitLLM,
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			q, _ := args["question"].(string)
+			if strings.TrimSpace(q) == "" {
+				return nil, fmt.Errorf("graph_query: %w: question is required", errInvalidParams)
+			}
 			// Try structured BFS traversal first (fast, precise).
 			spec, err := graph.Translate(ctx, q)
 			if err == nil {
@@ -193,6 +201,9 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 				return nil, errors.New("graph_query: graph engine not available")
 			}
 			result, _, nlErr := graph.TranslateAndRunCypher(ctx, cypher, q, 0, 0)
+			if errors.Is(nlErr, explore.ErrTranslateUnavailable) {
+				return nil, errGraphQueryUnavailable
+			}
 			return result, nlErr
 		},
 	})
@@ -210,6 +221,9 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 				// Absent and out of reach read the same, so a limited agent
 				// cannot tell that another account holds the id.
 				return nil, errOutOfScope("asset", id)
+			}
+			if errors.Is(err, asset.ErrNotFound) {
+				return nil, errNotFound("asset", id)
 			}
 			if err != nil {
 				return nil, err
@@ -250,8 +264,13 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			f := finding.Filter{ResourceAccountIn: scopeAccounts(ctx)}
 			f.Source, _ = args["source"].(string)
-			if s, ok := args["severity"].(string); ok {
-				f.Severity = finding.Severity(s)
+			if raw := args["severity"]; raw != nil {
+				s, _ := raw.(string)
+				sev, ok := finding.ParseSeverity(s)
+				if !ok {
+					return nil, fmt.Errorf("list_findings: %w: severity must be one of critical, high, medium, low, info", errInvalidParams)
+				}
+				f.Severity = sev
 			}
 			fs, err := findings.List(ctx, f)
 			if err != nil {
@@ -270,6 +289,9 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			id, _ := args["finding_id"].(string)
 			fc, err := findingCtx.Context(ctx, id)
+			if errors.Is(err, finding.ErrNotFound) {
+				return nil, errNotFound("finding", id)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -343,7 +365,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			handler: func(ctx context.Context, args map[string]any) (any, error) {
 				q, _ := args["query"].(string)
 				if q == "" {
-					return nil, errors.New("run_cypher: query is required")
+					return nil, fmt.Errorf("run_cypher: %w: query is required", errInvalidParams)
 				}
 				// The parser's length cap, before the guard lexes the text.
 				if msg := cypherparse.LengthRefusal(q); msg != "" {
@@ -352,14 +374,15 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 				if !graphquery.IsReadOnly(q) {
 					return nil, errCypherReadOnly
 				}
-				maxNodes := intArg(args, "max_nodes", 500)
-				maxEdges := intArg(args, "max_edges", 2000)
-				if maxNodes > 2000 {
-					maxNodes = 2000
+				reqNodes, err := optionalInt(args, "max_nodes")
+				if err != nil {
+					return nil, fmt.Errorf("run_cypher: %w", err)
 				}
-				if maxEdges > 5000 {
-					maxEdges = 5000
+				reqEdges, err := optionalInt(args, "max_edges")
+				if err != nil {
+					return nil, fmt.Errorf("run_cypher: %w", err)
 				}
+				maxNodes, maxEdges := explore.CypherCaps(reqNodes, reqEdges)
 				res, err := cypher.RunCypher(ctx, q, maxNodes, maxEdges)
 				if err != nil {
 					return nil, err
@@ -397,13 +420,14 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			q, _ := args["query"].(string)
 			if q == "" {
-				return nil, errors.New("search_assets: query is required")
+				return nil, fmt.Errorf("search_assets: %w: query is required", errInvalidParams)
 			}
 			typ, _ := args["type"].(string)
-			limit := intArg(args, "limit", 10)
-			if limit > 50 {
-				limit = 50
+			requested, err := optionalInt(args, "limit")
+			if err != nil {
+				return nil, fmt.Errorf("search_assets: %w", err)
 			}
+			limit := clamp(requested, 10, 1, 50)
 			results, err := assets.List(ctx, asset.Filter{
 				Search:    q,
 				Type:      typ,
@@ -611,9 +635,13 @@ func (h *Handler) call(ctx context.Context, params json.RawMessage) (any, *rpcEr
 		// MCP seam. The MCP specification reports a tool that ran and failed as
 		// a successful response with isError set, so the model can see it.
 		log.FromContext(ctx).Error().Err(err).Str("tool", p.Name).Msg("mcp tool failed")
+		text := "tool execution failed"
+		if errors.Is(err, errGraphQueryUnavailable) {
+			text = errGraphQueryUnavailable.Error()
+		}
 		return map[string]any{
 			"isError": true,
-			"content": []map[string]any{{"type": "text", "text": "tool execution failed"}},
+			"content": []map[string]any{{"type": "text", "text": text}},
 		}, nil
 	}
 	// MCP tool results are content blocks; serialize the payload as JSON text.
@@ -721,6 +749,21 @@ func strProp(desc string) map[string]any {
 
 func intProp(desc string) map[string]any {
 	return map[string]any{"type": "integer", "description": desc}
+}
+
+// optionalInt reads an optional integer argument: 0 when absent, an
+// invalid-params error when present but not a number, so a mistyped limit is
+// refused rather than silently replaced by the default.
+func optionalInt(args map[string]any, key string) (int, error) {
+	switch v := args[key].(type) {
+	case nil:
+		return 0, nil
+	case float64:
+		return int(v), nil
+	case int:
+		return v, nil
+	}
+	return 0, fmt.Errorf("%w: %s must be a number", errInvalidParams, key)
 }
 
 // intArg extracts an integer argument from args, falling back to def.

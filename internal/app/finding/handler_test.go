@@ -109,6 +109,39 @@ func TestListHandler_PassesFilters(t *testing.T) {
 	require.Equal(t, "abc", repo.filter.Cursor)
 }
 
+func TestListHandler_Severity(t *testing.T) {
+	for name, tc := range map[string]struct {
+		query  string
+		status int
+		want   Severity
+	}{
+		"lowercase":      {"severity=high", http.StatusOK, SeverityHigh},
+		"uppercase":      {"severity=CRITICAL", http.StatusOK, SeverityCritical},
+		"absent":         {"", http.StatusOK, ""},
+		"unknown":        {"severity=bogus", http.StatusBadRequest, ""},
+		"unlisted level": {"severity=moderate", http.StatusBadRequest, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, repo := newTestHandler(nil)
+			rec := httptest.NewRecorder()
+			h.List(rec, httptest.NewRequest(http.MethodGet, "/api/findings?"+tc.query, nil))
+			require.Equal(t, tc.status, rec.Code)
+			require.Equal(t, tc.want, repo.filter.Severity)
+		})
+	}
+}
+
+func TestParseSeverity(t *testing.T) {
+	for in, want := range map[string]Severity{
+		"critical": SeverityCritical, "High": SeverityHigh, " MEDIUM ": SeverityMedium,
+		"low": SeverityLow, "INFO": SeverityInfo, "": "", "bogus": "", "high,low": "",
+	} {
+		got, ok := ParseSeverity(in)
+		require.Equal(t, want != "", ok, in)
+		require.Equal(t, want, got, in)
+	}
+}
+
 // A full page (len == DefaultLimit) carries a next_cursor to seek past it; a
 // short page does not.
 func TestListHandler_NextCursorOnFullPage(t *testing.T) {

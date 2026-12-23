@@ -97,7 +97,7 @@ func (s *Service) TranslateAndRunCypher(ctx context.Context, runner CypherRunner
 	if !graphquery.IsReadOnly(cypher) {
 		return Result{}, cypher, fmt.Errorf("TranslateAndRunCypher: generated query is not a permitted read-only query")
 	}
-	maxNodes, maxEdges = cypherCaps(maxNodes, maxEdges)
+	maxNodes, maxEdges = CypherCaps(maxNodes, maxEdges)
 	res, err := runner.RunCypher(ctx, cypher, maxNodes, maxEdges)
 	if err != nil {
 		return Result{}, cypher, fmt.Errorf("TranslateAndRunCypher: execute: %w", err)
@@ -242,9 +242,9 @@ func indexNodes(nodes []Node) map[string]Node {
 	return m
 }
 
-// cypherCaps applies the documented Cypher result caps: <=0 is the default,
+// CypherCaps applies the documented Cypher result caps: <=0 is the default,
 // anything above the hard cap is clamped to it.
-func cypherCaps(maxNodes, maxEdges int) (int, int) {
+func CypherCaps(maxNodes, maxEdges int) (int, int) {
 	return clamp(maxNodes, defaultMaxNodes, hardMaxNodes), clamp(maxEdges, defaultMaxEdges, hardMaxEdges)
 }
 

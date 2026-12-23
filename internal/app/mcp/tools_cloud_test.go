@@ -170,7 +170,6 @@ func TestLiveTools_AdminOnlyByDefault(t *testing.T) {
 		for _, call := range []string{
 			toolCall(t, "live_aws_describe", describeArgs),
 			toolCall(t, "get_cloudtrail_events", map[string]any{"connector_id": "c1", "resource_id": "i-1"}),
-			toolCall(t, "list_connectors", map[string]any{}),
 		} {
 			resp := rpcCtx(t, ctx, h, call)
 			require.NotNil(t, resp.Error, name)

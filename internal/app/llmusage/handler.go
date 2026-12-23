@@ -64,6 +64,11 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to summarize LLM usage"))
 		return
 	}
+	writeJSON(r.Context(), w, http.StatusOK, NewSummaryResponse(sum))
+}
+
+// NewSummaryResponse shapes a usage summary as GET /api/llm/usage returns it.
+func NewSummaryResponse(sum Summary) SummaryResponse {
 	resp := SummaryResponse{
 		Month:                     sum.Month,
 		Since:                     sum.Since,
@@ -94,7 +99,7 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 			CostUSD:          usd(l.CostMicroUSD),
 		}
 	}
-	writeJSON(r.Context(), w, http.StatusOK, resp)
+	return resp
 }
 
 func usd(micro int64) float64 { return float64(micro) / 1e6 }

@@ -19,7 +19,7 @@ func TestCoverageResponse_MapsEveryFieldAndKeepsListsLists(t *testing.T) {
 		Frameworks: []FrameworkCoverage{{Framework: FrameworkCIS, Total: 2, Passing: 1, Failing: 1}},
 	}
 
-	raw, err := json.Marshal(coverageResponse(cov))
+	raw, err := json.Marshal(NewCoverageResponse(cov))
 	require.NoError(t, err)
 	require.JSONEq(t, `{
 		"total": 2, "passing": 1, "failing": 1, "partial": 0, "not_assessed": 0,
@@ -30,7 +30,7 @@ func TestCoverageResponse_MapsEveryFieldAndKeepsListsLists(t *testing.T) {
 		"frameworks": [{"framework": "CIS", "total": 2, "passing": 1, "failing": 1, "partial": 0, "not_assessed": 0}]
 	}`, string(raw))
 
-	raw, err = json.Marshal(coverageResponse(Coverage{}))
+	raw, err = json.Marshal(NewCoverageResponse(Coverage{}))
 	require.NoError(t, err)
 	require.JSONEq(t, `{"total":0,"passing":0,"failing":0,"partial":0,"not_assessed":0,"controls":[],"frameworks":[]}`, string(raw))
 }

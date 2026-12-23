@@ -19,7 +19,8 @@ type Handler struct {
 
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 
-type suppressionResponse struct {
+// Response is one suppression on the wire.
+type Response struct {
 	FindingID    string    `json:"finding_id"`
 	Reason       string    `json:"reason"`
 	SuppressedBy string    `json:"suppressed_by"`
@@ -210,7 +211,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to list suppressions"))
 		return
 	}
-	out := make([]suppressionResponse, len(sups))
+	out := make([]Response, len(sups))
 	for i, s := range sups {
 		out[i] = h.toResponse(s)
 	}
@@ -228,14 +229,20 @@ func actor(r *http.Request) string {
 	return ""
 }
 
-func (h *Handler) toResponse(s Suppression) suppressionResponse {
-	resp := suppressionResponse{
+func (h *Handler) toResponse(s Suppression) Response {
+	return NewResponse(s, h.svc.ExpiredNow(s))
+}
+
+// NewResponse shapes a suppression as the REST API returns it; expired is the
+// service's verdict for the moment of the read.
+func NewResponse(s Suppression, expired bool) Response {
+	resp := Response{
 		FindingID:    s.FindingID,
 		Reason:       s.Reason,
 		SuppressedBy: s.SuppressedBy,
 		SuppressedAt: s.SuppressedAt,
 		ExpiresAt:    s.ExpiresAt,
-		Expired:      h.svc.ExpiredNow(s),
+		Expired:      expired,
 		ReviewedBy:   s.ReviewedBy,
 	}
 	if !s.LastReviewedAt.IsZero() {

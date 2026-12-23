@@ -163,15 +163,15 @@ func TestListDecisions_FiltersThreadThroughToTheRepo(t *testing.T) {
 }
 
 // clampingDecisionLister mimics CHRepo.ListDecisions' own clamp to
-// decisionsPageLimit (repo.go), independent of whatever limit the handler
+// DecisionsPageLimit (repo.go), independent of whatever limit the handler
 // asks for — the real repo does this too. Used to prove the handler clamps
 // BEFORE comparing len(events) == limit, not just before calling the repo.
 type clampingDecisionLister struct{ requestedLimit int }
 
 func (f *clampingDecisionLister) ListDecisions(_ context.Context, _ time.Time, _ string, limit int, _ DecisionFilter) ([]AuditEvent, error) {
 	f.requestedLimit = limit
-	if limit > decisionsPageLimit {
-		limit = decisionsPageLimit
+	if limit > DecisionsPageLimit {
+		limit = DecisionsPageLimit
 	}
 	out := make([]AuditEvent, limit)
 	for i := range out {
@@ -184,8 +184,8 @@ func (f clampingDecisionLister) DecisionsSummary(context.Context) (DecisionsSumm
 	return DecisionsSummary{}, nil
 }
 
-// A ?limit over decisionsPageLimit must not silently look "exhausted": the
-// repo clamps the row count to decisionsPageLimit, and comparing that against
+// A ?limit over DecisionsPageLimit must not silently look "exhausted": the
+// repo clamps the row count to DecisionsPageLimit, and comparing that against
 // the UNCLAMPED requested limit (500 != 100) meant next_cursor was never
 // emitted — a truncated page presented as the complete answer.
 func TestListDecisions_LimitOverPageLimitStillEmitsNextCursor(t *testing.T) {
@@ -196,10 +196,10 @@ func TestListDecisions_LimitOverPageLimitStillEmitsNextCursor(t *testing.T) {
 	h.ListDecisions(rec, httptest.NewRequest(http.MethodGet, "/api/decisions?limit=500", nil))
 
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.Equal(t, decisionsPageLimit, lister.requestedLimit, "the repo must be asked for the clamped limit")
-	var page decisionsPage
+	require.Equal(t, DecisionsPageLimit, lister.requestedLimit, "the repo must be asked for the clamped limit")
+	var page DecisionsPage
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &page))
-	require.Len(t, page.Items, decisionsPageLimit)
+	require.Len(t, page.Items, DecisionsPageLimit)
 	require.NotEmpty(t, page.NextCursor, "a full clamped page must still say more may exist")
 }
 

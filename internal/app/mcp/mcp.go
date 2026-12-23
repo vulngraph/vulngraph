@@ -94,6 +94,8 @@ type (
 	}
 	ComplianceComputer interface {
 		Compute(ctx context.Context) (compliance.Coverage, error)
+		Frameworks(ctx context.Context) ([]compliance.FrameworkSummary, error)
+		Framework(ctx context.Context, id string) (compliance.FrameworkStatus, error)
 	}
 	GraphExplorer interface {
 		Translate(ctx context.Context, nl string) (explore.GraphQuerySpec, error)
@@ -269,45 +271,10 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			return h.withSkillHints(ctx, fc), nil
 		},
 	})
-	h.register(tool{
-		Name:        "get_compliance",
-		Description: "Current CIS control coverage.",
-		InputSchema: objSchema(nil),
-		handler: func(ctx context.Context, _ map[string]any) (any, error) {
-			return comp.Compute(ctx)
-		},
-	})
+	h.registerCompliance(comp)
 	// get_graph_stats — only registered when a GraphStats provider is available.
 	if stats != nil {
-		h.register(tool{
-			Name:        "get_graph_stats",
-			Description: "Returns node counts (assets, IAM roles, repos) in the security knowledge graph, whether the graph engine has a completed, non-empty build loaded (ready), and when it was last built (last_built_at, null if never built). Use to gauge graph coverage before running Cypher queries.",
-			InputSchema: objSchema(nil),
-			handler: func(ctx context.Context, _ map[string]any) (any, error) {
-				hl, err := stats.GraphHealth(ctx)
-				if err != nil {
-					return nil, fmt.Errorf("get_graph_stats: %w", err)
-				}
-				assets, roles, repos, err := stats.NodeCounts(ctx)
-				if err != nil {
-					return nil, fmt.Errorf("get_graph_stats: %w", err)
-				}
-				var lastBuilt *time.Time
-				if !hl.LastBuiltAt.IsZero() {
-					t := hl.LastBuiltAt.UTC()
-					lastBuilt = &t
-				}
-				return map[string]any{
-					"nodes": map[string]int64{
-						"assets": assets,
-						"roles":  roles,
-						"repos":  repos,
-					},
-					"ready":         hl.Ready,
-					"last_built_at": lastBuilt,
-				}, nil
-			},
-		})
+		h.registerGraphStats(stats)
 	}
 
 	// suppress_finding silences a low-urgency finding (tools_suppress.go).

@@ -27,6 +27,8 @@ var accountScopedTools = map[string]bool{
 	"search_assets":     true,
 	"list_findings":     true,
 	"get_asset_context": true,
+	// Events are filtered to the accounts' assets.
+	"list_drift_events": true,
 	// Every claim it returns passed note.Visible for the caller; one outside the
 	// accounts is neither listed nor counted nor hinted at.
 	toolSearchKnowledge: true,

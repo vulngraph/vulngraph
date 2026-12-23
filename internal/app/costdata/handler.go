@@ -122,10 +122,10 @@ type collectStatusResponse struct {
 	LastCollectedAt string `json:"last_collected_at,omitempty"`
 }
 
-// costStatusResponse tells a client WHY the cost panels are empty. Without it,
+// StatusResponse tells a client WHY the cost panels are empty. Without it,
 // "no anomalies" was the rendering of a permission denial, a config skip, and a
 // genuine zero alike.
-type costStatusResponse struct {
+type StatusResponse struct {
 	Connectors            []collectStatusResponse `json:"connectors"`
 	SnapshotsTotal        int                     `json:"snapshots_total"`
 	Collected             bool                    `json:"collected"`
@@ -143,7 +143,12 @@ func (h *Handler) Status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := costStatusResponse{
+	writeJSON(r.Context(), w, http.StatusOK, NewStatusResponse(statuses))
+}
+
+// NewStatusResponse shapes the collection statuses as GET /api/cost/status returns them.
+func NewStatusResponse(statuses []CollectStatus) StatusResponse {
+	resp := StatusResponse{
 		Connectors:            make([]collectStatusResponse, len(statuses)),
 		RequiredIAMPermission: RequiredIAMPermission,
 	}
@@ -165,7 +170,7 @@ func (h *Handler) Status(w http.ResponseWriter, r *http.Request) {
 		resp.Connectors[i] = row
 	}
 	resp.Collected = resp.SnapshotsTotal > 0
-	writeJSON(r.Context(), w, http.StatusOK, resp)
+	return resp
 }
 
 func writeJSON(ctx context.Context, w http.ResponseWriter, status int, v any) {

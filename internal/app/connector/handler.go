@@ -28,8 +28,9 @@ func NewHandler(svc *Service, syncer Syncer) *Handler {
 	return &Handler{svc: svc, syncer: syncer}
 }
 
-// connectorResponse never includes Config — credentials never leave the server.
-type connectorResponse struct {
+// ConnectorResponse never includes Config — credentials never leave the server.
+// ConnectorResponse is a connector's metadata on the wire: never its config or credentials.
+type ConnectorResponse struct {
 	ID            string     `json:"id"`
 	Type          string     `json:"type"`
 	Name          string     `json:"name"`
@@ -93,7 +94,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to create connector"))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusCreated, toResponse(c))
+	writeJSON(r.Context(), w, http.StatusCreated, ToResponse(c))
 }
 
 // List returns connector metadata (no credentials).
@@ -104,9 +105,9 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to list connectors"))
 		return
 	}
-	out := make([]connectorResponse, len(cs))
+	out := make([]ConnectorResponse, len(cs))
 	for i, c := range cs {
-		out[i] = toResponse(c)
+		out[i] = ToResponse(c)
 	}
 	writeJSON(r.Context(), w, http.StatusOK, out)
 }
@@ -242,8 +243,9 @@ func (h *Handler) SetMode(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func toResponse(c Connector) connectorResponse {
-	return connectorResponse{
+// ToResponse is the metadata-only view of a connector.
+func ToResponse(c Connector) ConnectorResponse {
+	return ConnectorResponse{
 		ID: c.ID, Type: string(c.Type), Name: c.Name, Enabled: c.Enabled,
 		EventSource: c.EventSource, SyncStatus: string(c.SyncStatus),
 		SyncError: c.SyncError, LastSyncedAt: c.LastSyncedAt, LastSuccessAt: c.LastSuccessAt,

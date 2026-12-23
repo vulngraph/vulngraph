@@ -95,6 +95,17 @@ func (fakeCompliance) Compute(context.Context) (compliance.Coverage, error) {
 	return compliance.Coverage{Total: 3, Passing: 2}, nil
 }
 
+func (fakeCompliance) Frameworks(context.Context) ([]compliance.FrameworkSummary, error) {
+	return []compliance.FrameworkSummary{testFramework().FrameworkSummary}, nil
+}
+
+func (fakeCompliance) Framework(_ context.Context, id string) (compliance.FrameworkStatus, error) {
+	if id != testFramework().ID {
+		return compliance.FrameworkStatus{}, compliance.ErrFrameworkNotFound
+	}
+	return testFramework(), nil
+}
+
 type fakeGraph struct{}
 
 func (fakeGraph) Translate(_ context.Context, nl string) (explore.GraphQuerySpec, error) {

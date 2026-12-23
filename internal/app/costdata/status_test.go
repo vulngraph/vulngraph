@@ -133,7 +133,7 @@ func TestStatusHandler_ReportsDenialAndRequiredPermission(t *testing.T) {
 	NewHandler(svc).Status(rec, httptest.NewRequest(http.MethodGet, "/api/cost/status", nil))
 	require.Equal(t, http.StatusOK, rec.Code)
 
-	var got costStatusResponse
+	var got StatusResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	require.False(t, got.Collected)
 	require.Equal(t, 0, got.SnapshotsTotal)

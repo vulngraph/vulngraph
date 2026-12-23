@@ -551,13 +551,19 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		Pool: pool, Assets: assetSvc, Findings: findingSvc, Knowledge: noteSvc, Proposals: agentWorkSvc, Approvers: authRepo,
 		Connectors: connectorSvc, SyncInterval: parseDuration(getenv("SYNC_INTERVAL")), TagKeys: ownerTagKeys(getenv),
 	})
+	respondHandler := respond.NewHandler(respond.NewCHRepo(ch), findingSvc).
+		WithRepeatHotspots(repeatHotspotsAdapter(reasonCacheSvc)).
+		WithRemediationGuide(respond.RemediationGuideFunc(remediationGuide))
+	identitySvc := identity.NewService(identity.NewCHRepo(ch))
 	mcpHandler := mcp.NewHandler(assetSvc, findingSvc, findingCtxSvc, complianceSvc, exploreSvc, cypherRunner, graphStats, suppressSvc, liveAWS, connectorSvc, executorSvc).
 		WithOwnerTagKeys(ownerTagKeys(getenv)).WithLiveRole(liveRole).WithAudit(liveAudit).WithAlertContext(alertCtxSvc).
 		WithResourceResolver(alertCtxSvc, assetCtxSvc).WithFindingAnnotator(assetCtxSvc).WithNotes(noteSvc).WithKnowledge(noteSvc).WithProposals(noteSvc).WithGaps(knowledgeGaps).WithRuntimeExpected(runtimeExpectSvc).
 		WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).WithEstateOverview(overviewSvc).WithFindingSummary(findingSvc).WithAssetSummary(assetSvc).
 		WithResourceRefresh(enqueuer, assetSvc, connectorSvc, auth.NewKeyedLimiter(1, 2)).
 		WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}).WithGraphExamples(graphstore.AgentExamples()).
-		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithPrecedents(codeFixSvc).WithSkills(skillSvc)
+		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithPrecedents(codeFixSvc).WithSkills(skillSvc).
+		WithIdentitySummary(identitySvc).WithDSPMSummary(cypherRunner).WithCostSummary(costdataSvc, findingSvc).WithLLMUsage(llmUsage).
+		WithDecisions(respondHandler, governSvc).WithDriftEvents(asset.NewDriftSource(assetCHRepo, pool)).WithSuppressionList(suppressSvc)
 	// A credential's tool limit may name only the tools MCP serves, and a skill may need only those.
 	skillSvc.WithKnownTools(mcpHandler.IsTool)
 	apiKeySvc.WithKnownTools(mcpHandler.IsTool)
@@ -570,16 +576,14 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		Auth:     authHandler,
 		Asset: asset.NewHandler(assetSvc, httpsrv.AssetRiskProvider(findingSvc)).WithOwnerTagKeys(ownerTagKeys(getenv)).
 			WithWorkloadReach(assetctx.NewWorkloadReach(assetSvc)),
-		Connector:  connector.NewHandler(connectorSvc, enqueuer),
-		Finding:    finding.NewHandler(findingSvc, suppressSvc),
-		FindingCtx: findingctx.NewHandler(findingCtxSvc),
-		Belief:     belief.NewHandler(belief.NewService(belief.NewCHRepo(ch))),
-		Suppress:   suppress.NewHandler(suppressSvc),
-		Note:       note.NewHandler(noteSvc),
-		Skill:      skill.NewHandler(skillSvc),
-		Respond: respond.NewHandler(respond.NewCHRepo(ch), findingSvc).
-			WithRepeatHotspots(repeatHotspotsAdapter(reasonCacheSvc)).
-			WithRemediationGuide(respond.RemediationGuideFunc(remediationGuide)),
+		Connector:     connector.NewHandler(connectorSvc, enqueuer),
+		Finding:       finding.NewHandler(findingSvc, suppressSvc),
+		FindingCtx:    findingctx.NewHandler(findingCtxSvc),
+		Belief:        belief.NewHandler(belief.NewService(belief.NewCHRepo(ch))),
+		Suppress:      suppress.NewHandler(suppressSvc),
+		Note:          note.NewHandler(noteSvc),
+		Skill:         skill.NewHandler(skillSvc),
+		Respond:       respondHandler,
 		Refine:        respond.NewRefineHandler(respond.NewCHRepo(ch), findingSvc, llmUsage.Client(llmClient, llmusage.PurposeRefine)),
 		Compliance:    compliance.NewHandler(complianceSvc),
 		Govern:        governHandler,
@@ -616,7 +620,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 				WithNotifier(notifySvc),
 		),
 		Alert:      notify.NewHandler(notifySvc),
-		Identity:   identity.NewHandler(identity.NewService(identity.NewCHRepo(ch))),
+		Identity:   identity.NewHandler(identitySvc),
 		SavedQuery: savedquery.NewHandler(savedQuerySvc),
 		LLMUsage:   llmusage.NewHandler(llmUsage),
 		KEV:        kevwatch.NewHandler(kevwatch.NewService(kevwatch.NewPGRepo(pool))),

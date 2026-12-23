@@ -28,7 +28,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to compute compliance"))
 		return
 	}
-	writeJSON(w, r, coverageResponse(cov))
+	writeJSON(w, r, NewCoverageResponse(cov))
 }
 
 // ControlResponse is one control and the checks that evidence it.
@@ -67,7 +67,8 @@ type CoverageResponse struct {
 	Frameworks  []FrameworkCoverageResponse `json:"frameworks"`
 }
 
-func coverageResponse(c Coverage) CoverageResponse {
+// NewCoverageResponse shapes coverage as GET /api/compliance returns it.
+func NewCoverageResponse(c Coverage) CoverageResponse {
 	resp := CoverageResponse{
 		Total: c.Total, Passing: c.Passing, Failing: c.Failing, Partial: c.Partial, NotAssessed: c.NotAssessed,
 		Controls:   make([]ControlStatusResponse, 0, len(c.Controls)),
@@ -171,11 +172,17 @@ func (h *Handler) ListFrameworks(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to compute compliance frameworks"))
 		return
 	}
+	writeJSON(w, r, NewFrameworkListResponse(fws))
+}
+
+// NewFrameworkListResponse shapes the framework summaries as
+// GET /api/compliance/frameworks returns them.
+func NewFrameworkListResponse(fws []FrameworkSummary) FrameworkListResponse {
 	resp := FrameworkListResponse{Frameworks: make([]FrameworkSummaryResponse, 0, len(fws))}
 	for _, f := range fws {
 		resp.Frameworks = append(resp.Frameworks, summaryResponse(f))
 	}
-	writeJSON(w, r, resp)
+	return resp
 }
 
 // GetFramework returns one framework's requirement-level status. Route:
@@ -186,6 +193,12 @@ func (h *Handler) GetFramework(w http.ResponseWriter, r *http.Request) {
 		writeFrameworkError(w, r, err)
 		return
 	}
+	writeJSON(w, r, NewFrameworkResponse(fs))
+}
+
+// NewFrameworkResponse shapes one framework as GET /api/compliance/frameworks/{id}
+// returns it.
+func NewFrameworkResponse(fs FrameworkStatus) FrameworkResponse {
 	resp := FrameworkResponse{FrameworkSummaryResponse: summaryResponse(fs.FrameworkSummary),
 		Clouds:       make([]CloudResponse, 0, len(fs.Clouds)),
 		Requirements: make([]RequirementResponse, 0, len(fs.Requirements))}
@@ -202,7 +215,7 @@ func (h *Handler) GetFramework(w http.ResponseWriter, r *http.Request) {
 			EvidenceGaps: orEmpty(q.EvidenceGaps), EvidenceAsOf: timeOrNil(q.EvidenceAsOf),
 		})
 	}
-	writeJSON(w, r, resp)
+	return resp
 }
 
 // exportHeader is the auditor CSV's columns.

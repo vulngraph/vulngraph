@@ -1,0 +1,206 @@
+package mcp
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/govern"
+	"github.com/vulngraph/vulngraph/internal/app/respond"
+)
+
+// fakeTrail is the decision trail behind the real respond.Handler, so MCP and
+// REST are driven by one source.
+type fakeTrail struct {
+	events  []respond.AuditEvent
+	summary respond.DecisionsSummary
+	err     error
+	log     *reads
+	gotLim  *int
+}
+
+func (f fakeTrail) ListDecisions(_ context.Context, _ time.Time, _ string, limit int, _ respond.DecisionFilter) ([]respond.AuditEvent, error) {
+	f.log.add("ListDecisions")
+	*f.gotLim = limit
+	return f.events, f.err
+}
+
+func (f fakeTrail) DecisionsSummary(context.Context) (respond.DecisionsSummary, error) {
+	f.log.add("DecisionsSummary")
+	return f.summary, f.err
+}
+
+type trailFindings struct{}
+
+func (trailFindings) ByIDs(_ context.Context, ids []string) ([]finding.Finding, error) {
+	out := make([]finding.Finding, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, finding.Finding{ID: id, Title: "Public bucket", ResourceID: "bucket-1"})
+	}
+	return out, nil
+}
+
+type fakeQueue struct {
+	items    []govern.QueueItem
+	err      error
+	gotClass *string
+	log      *reads
+}
+
+func (f fakeQueue) Queue(_ context.Context, class string) ([]govern.QueueItem, error) {
+	f.log.add("Queue")
+	*f.gotClass = class
+	return f.items, f.err
+}
+
+type decisionFixture struct {
+	h      *Handler
+	rest   *respond.Handler
+	log    *reads
+	gotLim *int
+	class  *string
+}
+
+func newDecisionFixture(trail fakeTrail, queue fakeQueue) decisionFixture {
+	log := &reads{}
+	lim := 0
+	class := ""
+	trail.log, trail.gotLim = log, &lim
+	queue.log, queue.gotClass = log, &class
+	rest := respond.NewHandler(trail, trailFindings{})
+	return decisionFixture{h: newHandler().WithDecisions(rest, queue), rest: rest, log: log, gotLim: &lim, class: &class}
+}
+
+func trailEvents(n int) []respond.AuditEvent {
+	base := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	out := make([]respond.AuditEvent, n)
+	for i := range out {
+		out[i] = respond.AuditEvent{
+			ID: "d" + string(rune('a'+i)), TS: base.Add(-time.Duration(i) * time.Minute), Actor: "agent", Action: "decision",
+			TargetType: "finding", TargetID: "f" + string(rune('a'+i)), Details: `{"action_class":"observe"}`,
+		}
+	}
+	return out
+}
+
+func queueItems() []govern.QueueItem {
+	return []govern.QueueItem{
+		{ClusterKey: "aws_open_sg|sg_rule_remove", Title: "Open security group", ActionClass: "sg_rule_remove", Outcome: "parked_for_approval",
+			WorstScore: 90, BlastRadius: 12, BlastRadiusKnown: false, Count: 3, Resources: 2, FindingIDs: []string{"f1", "f2", "f3"}},
+		{ClusterKey: "aws_key|iam_key_disable", Title: "Old key", ActionClass: "iam_key_disable", Outcome: "escalated", WorstScore: 60},
+	}
+}
+
+func TestListDecisions_MatchesREST(t *testing.T) {
+	fx := newDecisionFixture(fakeTrail{events: trailEvents(2)}, fakeQueue{})
+
+	got := fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", nil))
+	rest := restBody(t, fx.rest.ListDecisions, "/api/decisions")
+	require.Equal(t, rest, any(got))
+	require.Len(t, got["items"], 2)
+	require.Equal(t, "Public bucket", got["items"].([]any)[0].(map[string]any)["target_title"], "targets are resolved to findings")
+	require.Equal(t, respond.DecisionsPageLimit, *fx.gotLim, "the default page is the REST default")
+}
+
+func TestListDecisions_PagesWithTheCursor(t *testing.T) {
+	events := trailEvents(2)
+	fx := newDecisionFixture(fakeTrail{events: events}, fakeQueue{})
+
+	page := fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"limit": 2}))
+	require.Equal(t, 2, *fx.gotLim)
+	cursor, ok := page["next_cursor"].(string)
+	require.True(t, ok, "a full page carries next_cursor")
+	rest := restBody(t, fx.rest.ListDecisions, "/api/decisions?limit=2")
+	require.Equal(t, rest, any(page))
+
+	next := fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"limit": 5, "cursor": cursor}))
+	require.NotContains(t, next, "next_cursor", "a short page is the last one")
+}
+
+func TestListDecisions_InvalidParams(t *testing.T) {
+	fx := newDecisionFixture(fakeTrail{events: trailEvents(1)}, fakeQueue{})
+	for name, args := range map[string]map[string]any{
+		"negative limit":      {"limit": -1},
+		"limit over the page": {"limit": respond.DecisionsPageLimit + 1},
+		"limit not a number":  {"limit": "ten"},
+		"cursor not a string": {"cursor": 5},
+		"foreign cursor":      {"cursor": "not-a-cursor!"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			requireRPCError(t, callTool(t, viewerCtx(), fx.h, "list_decisions", args), codeInvalidParams)
+		})
+	}
+	require.Empty(t, fx.log.got(), "invalid params never reach the trail")
+}
+
+func TestGetDecisionsSummary_MatchesREST(t *testing.T) {
+	summary := respond.DecisionsSummary{
+		Total: 10, Observed: 6, Escalated: 3, Parked: 1, QuickWins: 2, UniqueResources: 4,
+		ActionClasses: map[string]int{"observe": 6}, ConfidenceBands: map[string]int{"high": 7},
+		Hotspots: []respond.EscalationHotspot{{TargetID: "fa", Count: 4, Latest: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}},
+	}
+	fx := newDecisionFixture(fakeTrail{summary: summary}, fakeQueue{})
+
+	got := fencedBody(t, callTool(t, viewerCtx(), fx.h, "get_decisions_summary", nil))
+	rest := restBody(t, fx.rest.DecisionsSummary, "/api/decisions/summary")
+	require.Equal(t, rest, any(got))
+	require.EqualValues(t, 10, got["total"])
+	require.Equal(t, "Public bucket", got["hotspots"].([]any)[0].(map[string]any)["target_title"])
+}
+
+func TestDecisionTools_TrailFailureIsAnError(t *testing.T) {
+	fx := newDecisionFixture(fakeTrail{err: errors.New("clickhouse down")}, fakeQueue{})
+	requireToolError(t, callTool(t, viewerCtx(), fx.h, "list_decisions", nil))
+	requireToolError(t, callTool(t, viewerCtx(), fx.h, "get_decisions_summary", nil))
+}
+
+func TestGetReviewQueue_MatchesTheRESTShapeAndKeepsBlastRadiusKnownness(t *testing.T) {
+	fx := newDecisionFixture(fakeTrail{}, fakeQueue{items: queueItems()})
+
+	got := fencedBody(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", nil))
+	require.Equal(t, asMap(t, govern.NewQueueResponse(queueItems())), got)
+	first := got["items"].([]any)[0].(map[string]any)
+	require.Equal(t, false, first["blast_radius_known"], "an unmeasured blast radius is not small")
+	require.Equal(t, "", *fx.class)
+
+	fencedBody(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", map[string]any{"action_class": "modify"}))
+	require.Equal(t, "modify", *fx.class, "the filter reaches the service")
+}
+
+func TestGetReviewQueue_InvalidParamsAndFailure(t *testing.T) {
+	fx := newDecisionFixture(fakeTrail{}, fakeQueue{items: queueItems()})
+	requireRPCError(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", map[string]any{"action_class": "format_disk"}), codeInvalidParams)
+	requireRPCError(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", map[string]any{"action_class": 3}), codeInvalidParams)
+	require.Empty(t, fx.log.got())
+
+	failing := newDecisionFixture(fakeTrail{}, fakeQueue{err: errors.New("pg down")})
+	requireToolError(t, callTool(t, viewerCtx(), failing.h, "get_review_queue", nil))
+}
+
+// The queue is read only: the tools reach the trail and the queue by read
+// methods alone, and no tool resolves, approves or denies.
+func TestDecisionTools_NeverMutate(t *testing.T) {
+	fx := newDecisionFixture(fakeTrail{events: trailEvents(1)}, fakeQueue{items: queueItems()})
+	for _, name := range []string{"get_decisions_summary", "list_decisions", "get_review_queue"} {
+		for _, ctx := range []context.Context{viewerCtx(), adminCtx()} {
+			require.Nil(t, callTool(t, ctx, fx.h, name, nil).Error, name)
+		}
+	}
+	for _, called := range fx.log.got() {
+		require.Contains(t, []string{"ListDecisions", "DecisionsSummary", "Queue"}, called)
+	}
+	for _, tl := range listedTools(t, adminCtx(), fx.h) {
+		require.NotContains(t, []string{"resolve_queue", "approve_decision", "deny_decision", "resolve_decision"}, tl)
+	}
+}
+
+func TestDecisionTools_RefusedToAccountLimitedCallers(t *testing.T) {
+	fx := newDecisionFixture(fakeTrail{events: trailEvents(1)}, fakeQueue{items: queueItems()})
+	for _, name := range []string{"get_decisions_summary", "list_decisions", "get_review_queue"} {
+		requireRefusedWhenScoped(t, fx.h, scopedViewer(), name, nil)
+	}
+}

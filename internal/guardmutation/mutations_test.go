@@ -260,7 +260,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestEveryMCPToolIsDocumented", Pkg: "./internal/app/mcp",
 		File: "docs/agent-access.md",
-		Old:  "| `get_compliance` | Current CIS control coverage. |", New: "| `get_compliance_removed` | Current CIS control coverage. |",
+		Old:  "| `list_drift_analyses` | The advisory LLM analyses", New: "| `list_drift_analyses_removed` | The advisory LLM analyses",
 		Why: "the agent-access guide's tool table loses a registered MCP tool and keeps a name that is not one, so the guide is wrong in both directions",
 	},
 	{

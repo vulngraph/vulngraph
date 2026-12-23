@@ -48,7 +48,7 @@ func TestCostAtRisk_TotalIsNotThePageSize(t *testing.T) {
 	h.CostAtRisk(rec, httptest.NewRequest(http.MethodGet, "/api/findings/cost-at-risk", nil))
 	require.Equal(t, http.StatusOK, rec.Code)
 
-	var got costAtRiskResponse
+	var got CostAtRiskResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	require.Equal(t, 8727, got.Total, "total must be the server-side count")
 	require.Equal(t, 2, got.Returned, "returned is the page size, distinct from total")
@@ -60,7 +60,7 @@ func TestCostAtRisk_TotalIsNotThePageSize(t *testing.T) {
 	require.Contains(t, got.CostBearingTypes, "ec2_instance")
 	// Defaults: score >= 60, bounded page.
 	require.Equal(t, 60, repo.gotMin)
-	require.Equal(t, costAtRiskDefaultLimit, repo.gotLimit)
+	require.Equal(t, CostAtRiskDefaultLimit, repo.gotLimit)
 }
 
 func TestCostAtRisk_ParamValidation(t *testing.T) {

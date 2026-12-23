@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
+	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/executor"
 )
 
@@ -252,31 +253,24 @@ func (h *Handler) registerLiveTools(liveAWS LiveAWSCaller, connectors ConnectorL
 
 	if connectors != nil {
 		h.register(tool{
-			Name:        "list_connectors",
-			Description: "List every connector (any provider, enabled or disabled) with its ID, type, enabled flag and sync status (admin by default). Use to find the right connector_id for live_aws_describe or get_cloudtrail_events.",
+			Name: "list_connectors",
+			Description: "List every connector (any provider, enabled or disabled), as GET /api/connectors: ID, type, name, enabled flag, mode, sync status and error, " +
+				"last_synced_at (the last attempt) and last_success_at (RFC 3339), stale (an enabled connector with no success in the stale window) and partially_stale. " +
+				"Metadata only: never configuration or credentials. Open to any signed-in role, not just the live-cloud role, and not audited; " +
+				"use it to find the connector_id for live_aws_describe or get_cloudtrail_events. " +
+				"Not available to a credential limited to some accounts.",
 			InputSchema: objSchema(nil),
 			handler: func(ctx context.Context, _ map[string]any) (any, error) {
-				if err := h.liveGate(ctx, "list_connectors", "", nil); err != nil {
-					return nil, err
+				if u, ok := auth.UserFromContext(ctx); !ok || !u.Role.Valid() {
+					return nil, errForbidden
 				}
 				all, err := connectors.List(ctx, false)
 				if err != nil {
 					return nil, fmt.Errorf("list_connectors: %w", err)
 				}
-				out := make([]map[string]any, 0, len(all))
+				out := make([]connector.ConnectorResponse, 0, len(all))
 				for _, c := range all {
-					lastSynced := ""
-					if c.LastSyncedAt != nil {
-						lastSynced = c.LastSyncedAt.String()
-					}
-					out = append(out, map[string]any{
-						"id":             c.ID,
-						"name":           c.Name,
-						"type":           string(c.Type),
-						"enabled":        c.Enabled,
-						"sync_status":    string(c.SyncStatus),
-						"last_synced_at": lastSynced,
-					})
+					out = append(out, connector.ToResponse(c))
 				}
 				return map[string]any{"connectors": out, "count": len(out)}, nil
 			},

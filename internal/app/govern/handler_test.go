@@ -54,7 +54,7 @@ func TestQueue_FiltersByActionClass(t *testing.T) {
 	h.Queue(rec, httptest.NewRequest(http.MethodGet, "/api/queue?action_class=modify", nil))
 
 	require.Equal(t, http.StatusOK, rec.Code)
-	var resp queueResponse
+	var resp QueueResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	require.Len(t, resp.Items, 1)
 	require.Equal(t, "modify", resp.Items[0].ActionClass)

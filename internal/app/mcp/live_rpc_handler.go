@@ -12,6 +12,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -40,11 +41,24 @@ const (
 	liveMaxResourceLen    = 2048
 )
 
+// LiveAWSReader is everything the worker route can ask AWS for: five reads.
+// It is declared apart from LiveAWSCaller so that it is the route's own
+// surface, pinned by TestLiveAWSReader_IsExactlyTheReads: the worker passes a
+// LiveAWSCallerImpl, which also has GetObject and GetRole, and neither may be
+// reachable over the RPC.
+type LiveAWSReader interface {
+	DescribeEC2Instance(ctx context.Context, connectorID, instanceID string) (map[string]any, error)
+	DescribeSecurityGroup(ctx context.Context, connectorID, sgID string) (map[string]any, error)
+	ListRolePolicies(ctx context.Context, connectorID, roleName string) (map[string]any, error)
+	DescribeBucket(ctx context.Context, connectorID, bucketName string) (map[string]any, error)
+	LookupCloudTrailEvents(ctx context.Context, connectorID, resourceID string, hours, limit int) ([]map[string]any, error)
+}
+
 // liveRPCAction is one allow-listed live read: the AWS API operations it
 // performs, all read-only, and how it runs.
 type liveRPCAction struct {
 	awsOperations []string
-	run           func(ctx context.Context, live LiveAWSCaller, req liveRPCRequest) (liveRPCResponse, error)
+	run           func(ctx context.Context, live LiveAWSReader, req liveRPCRequest) (liveRPCResponse, error)
 }
 
 // liveRPCActions is the complete set of reads the worker performs for serve.
@@ -54,35 +68,35 @@ type liveRPCAction struct {
 var liveRPCActions = map[string]liveRPCAction{
 	"describe_instance": {
 		awsOperations: []string{"ec2:DescribeInstances"},
-		run: func(ctx context.Context, live LiveAWSCaller, req liveRPCRequest) (liveRPCResponse, error) {
+		run: func(ctx context.Context, live LiveAWSReader, req liveRPCRequest) (liveRPCResponse, error) {
 			res, err := live.DescribeEC2Instance(ctx, req.ConnectorID, req.Resource)
 			return liveRPCResponse{Result: res}, err
 		},
 	},
 	"describe_security_group": {
 		awsOperations: []string{"ec2:DescribeSecurityGroups"},
-		run: func(ctx context.Context, live LiveAWSCaller, req liveRPCRequest) (liveRPCResponse, error) {
+		run: func(ctx context.Context, live LiveAWSReader, req liveRPCRequest) (liveRPCResponse, error) {
 			res, err := live.DescribeSecurityGroup(ctx, req.ConnectorID, req.Resource)
 			return liveRPCResponse{Result: res}, err
 		},
 	},
 	"list_role_policies": {
 		awsOperations: []string{"iam:ListRolePolicies", "iam:ListAttachedRolePolicies"},
-		run: func(ctx context.Context, live LiveAWSCaller, req liveRPCRequest) (liveRPCResponse, error) {
+		run: func(ctx context.Context, live LiveAWSReader, req liveRPCRequest) (liveRPCResponse, error) {
 			res, err := live.ListRolePolicies(ctx, req.ConnectorID, req.Resource)
 			return liveRPCResponse{Result: res}, err
 		},
 	},
 	"describe_bucket": {
 		awsOperations: []string{"s3:GetBucketLocation", "s3:GetBucketPolicy"},
-		run: func(ctx context.Context, live LiveAWSCaller, req liveRPCRequest) (liveRPCResponse, error) {
+		run: func(ctx context.Context, live LiveAWSReader, req liveRPCRequest) (liveRPCResponse, error) {
 			res, err := live.DescribeBucket(ctx, req.ConnectorID, req.Resource)
 			return liveRPCResponse{Result: res}, err
 		},
 	},
 	"lookup_cloudtrail_events": {
 		awsOperations: []string{"cloudtrail:LookupEvents"},
-		run: func(ctx context.Context, live LiveAWSCaller, req liveRPCRequest) (liveRPCResponse, error) {
+		run: func(ctx context.Context, live LiveAWSReader, req liveRPCRequest) (liveRPCResponse, error) {
 			hours := clamp(req.Hours, defaultTrailHours, 1, maxTrailHours)
 			limit := clamp(req.Limit, defaultTrailLimit, 1, maxTrailLimit)
 			events, err := live.LookupCloudTrailEvents(ctx, req.ConnectorID, req.Resource, hours, limit)
@@ -116,7 +130,7 @@ type liveConnectorGetter interface {
 
 // LiveRPCHandler serves the live AWS reads on the worker's internal RPC.
 type LiveRPCHandler struct {
-	live       LiveAWSCaller
+	live       LiveAWSReader
 	connectors liveConnectorGetter
 	secret     string
 }
@@ -126,7 +140,7 @@ type LiveRPCHandler struct {
 // serves unauthenticated under GRAPH_RPC_INSECURE=true, and an unauthenticated
 // route here would be an open proxy into every connected AWS account. With no
 // secret the route refuses every request.
-func NewLiveRPCHandler(live LiveAWSCaller, connectors liveConnectorGetter, secret string) *LiveRPCHandler {
+func NewLiveRPCHandler(live LiveAWSReader, connectors liveConnectorGetter, secret string) *LiveRPCHandler {
 	return &LiveRPCHandler{live: live, connectors: connectors, secret: secret}
 }
 
@@ -139,6 +153,13 @@ func (h *LiveRPCHandler) Register(mux *http.ServeMux) {
 func (h *LiveRPCHandler) Read(w http.ResponseWriter, r *http.Request) {
 	if h.secret == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get(explore.EngineRPCAuthHeader)), []byte(h.secret)) != 1 {
 		errs.WriteHTTPError(w, errs.Forbidden("internal RPC: invalid or missing auth"))
+		return
+	}
+	// Live reads are not account-scoped: an account-limited caller is refused
+	// in serve before it gets here. A scope reaching the worker means serve
+	// changed, and answering it from the whole connector would widen the read.
+	if _, scoped := estatescope.From(r.Context()); scoped {
+		errs.WriteHTTPError(w, errs.Forbidden("live reads take no account scope"))
 		return
 	}
 	var req liveRPCRequest
@@ -189,6 +210,9 @@ func (h *LiveRPCHandler) read(ctx context.Context, action liveRPCAction, req liv
 	}
 	if c.Type != connector.TypeAWS && c.Type != connector.TypeAWSOrg {
 		return liveRPCResponse{}, fmt.Errorf("connector %q is %s, not AWS: %w", req.ConnectorID, c.Type, errLiveInvalidArgument)
+	}
+	if !c.Enabled {
+		return liveRPCResponse{}, fmt.Errorf("connector %q is disabled: %w", req.ConnectorID, errLiveInvalidArgument)
 	}
 	return action.run(ctx, h.live, req)
 }

@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -677,7 +678,7 @@ func (s *Service) toolLiveAWSDescribe(ctx context.Context, inputJSON string) (st
 		return fmt.Sprintf("unknown action %q; valid: describe_instance, describe_security_group, list_role_policies, describe_bucket", in.Action), true
 	}
 	if err != nil {
-		return fmt.Sprintf("live_aws_describe error: %v", err), true
+		return liveErrorText(ctx, "live_aws_describe", err), true
 	}
 	out, _ := json.Marshal(result)
 	return string(out), false
@@ -700,8 +701,27 @@ func (s *Service) toolGetCloudTrailEvents(ctx context.Context, inputJSON string)
 	in.Limit = clamp(in.Limit, defaultTrailLimit, 1, maxTrailLimit)
 	events, err := s.live.LookupCloudTrailEvents(ctx, in.ConnectorID, in.ResourceID, in.Hours, in.Limit)
 	if err != nil {
-		return fmt.Sprintf("get_cloudtrail_events error: %v", err), true
+		return liveErrorText(ctx, "get_cloudtrail_events", err), true
 	}
 	out, _ := json.Marshal(map[string]any{"events": events, "count": len(events)})
 	return string(out), false
+}
+
+// liveSafeError is a live-read failure whose text is fixed and safe to show
+// the model and the user (mcp.LiveAWSError and the RPC failures implement it).
+type liveSafeError interface {
+	error
+	LiveSafeText() string
+}
+
+// liveErrorText is what the model sees for a failed live read. Any other
+// error text can carry a worker address or AWS account detail, so it goes to
+// the log and the model gets a fixed line.
+func liveErrorText(ctx context.Context, tool string, err error) string {
+	log.FromContext(ctx).Warn().Err(err).Str("tool", tool).Msg("chat: live read failed")
+	var safe liveSafeError
+	if errors.As(err, &safe) {
+		return tool + " error: " + safe.LiveSafeText()
+	}
+	return tool + " error: the live read failed"
 }

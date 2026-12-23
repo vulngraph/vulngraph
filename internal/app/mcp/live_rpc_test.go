@@ -26,6 +26,7 @@ const liveTestSecret = "rpc-secret"
 // recordingLive is a LiveAWSCaller that records what the worker route asked
 // for and answers with a fixed result or error.
 type recordingLive struct {
+	LiveAWSReader
 	calls        []string
 	hours, limit int
 	deadline     time.Duration
@@ -81,10 +82,10 @@ func (f fakeLiveConnectors) Get(_ context.Context, id string) (connector.Connect
 
 func liveConnectors() fakeLiveConnectors {
 	return fakeLiveConnectors{
-		"c1":     {ID: "c1", Type: connector.TypeAWS},
-		"org":    {ID: "org", Type: connector.TypeAWSOrg},
-		"gh":     {ID: "gh", Type: connector.TypeGitHub},
-		"reader": {ID: "reader", Type: connector.TypeAWS},
+		"c1":  {ID: "c1", Type: connector.TypeAWS, Enabled: true},
+		"org": {ID: "org", Type: connector.TypeAWSOrg, Enabled: true},
+		"gh":  {ID: "gh", Type: connector.TypeGitHub, Enabled: true},
+		"off": {ID: "off", Type: connector.TypeAWS},
 	}
 }
 
@@ -189,6 +190,7 @@ func TestLiveRPC_ChecksTheConnector(t *testing.T) {
 	}{
 		"unknown":    {id: "nope", status: http.StatusNotFound, class: LiveErrNotFound},
 		"not AWS":    {id: "gh", status: http.StatusBadRequest, class: LiveErrInvalidArgument},
+		"disabled":   {id: "off", status: http.StatusBadRequest, class: LiveErrInvalidArgument},
 		"empty":      {id: "", status: http.StatusBadRequest, class: LiveErrInvalidArgument},
 		"overlong":   {id: strings.Repeat("c", liveMaxConnectorIDLen+1), status: http.StatusBadRequest, class: LiveErrInvalidArgument},
 		"control ch": {id: "c1\n", status: http.StatusBadRequest, class: LiveErrInvalidArgument},
@@ -355,7 +357,7 @@ func TestLiveRPC_UnauthorizedReadIsPermissionDenied(t *testing.T) {
 
 // fakeWorker serves the real worker route over HTTP and returns a serve-side
 // client pointed at it.
-func fakeWorker(t *testing.T, live LiveAWSCaller) *LiveAWSRPCClient {
+func fakeWorker(t *testing.T, live LiveAWSReader) *LiveAWSRPCClient {
 	t.Helper()
 	mux := http.NewServeMux()
 	NewLiveRPCHandler(live, liveConnectors(), liveTestSecret).Register(mux)
@@ -416,12 +418,17 @@ func TestLiveAWSRPCClient_ClassifiesTheWorkersAnswer(t *testing.T) {
 	NewLiveRPCHandler(&recordingLive{}, liveConnectors(), liveTestSecret).Register(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	for name, c := range map[string]*LiveAWSRPCClient{
-		"wrong secret":  NewLiveAWSRPCClient(srv.URL, "guess"),
-		"missing route": NewLiveAWSRPCClient(srv.URL+"/elsewhere", liveTestSecret),
+	for name, tc := range map[string]struct {
+		c    *LiveAWSRPCClient
+		want liveRPCError
+	}{
+		"wrong secret":  {NewLiveAWSRPCClient(srv.URL, "guess"), errLiveRPCUnclassified},
+		"missing route": {NewLiveAWSRPCClient(srv.URL+"/elsewhere", liveTestSecret), errLiveRPCNotServed},
+		"unreachable":   {NewLiveAWSRPCClient("http://127.0.0.1:1", liveTestSecret), errLiveRPCUnclassified},
 	} {
-		_, err := c.DescribeEC2Instance(context.Background(), "c1", "i-1")
-		require.ErrorIs(t, err, errLiveRPCUnclassified, name)
+		_, err := tc.c.DescribeEC2Instance(context.Background(), "c1", "i-1")
+		require.ErrorIs(t, err, tc.want, name)
 		require.False(t, errors.As(err, &le), name)
+		require.NotContains(t, err.Error(), "127.0.0.1", "the worker's address never reaches the caller: %s", name)
 	}
 }

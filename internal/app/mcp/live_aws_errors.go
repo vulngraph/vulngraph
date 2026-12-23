@@ -56,6 +56,35 @@ func (e *LiveAWSError) Error() string {
 	return e.Op + ": " + string(e.Class) + ": " + liveClassMessages[e.Class]
 }
 
+// LiveSafeText is the text to show an agent or a person: fixed per class.
+func (e *LiveAWSError) LiveSafeText() string { return e.Error() }
+
+// liveSafeError is a live-read failure whose text may be shown as is.
+// chat.Service matches the same method.
+type liveSafeError interface {
+	error
+	LiveSafeText() string
+}
+
+// liveRPCError is a fixed-text failure of the RPC itself, not of the AWS
+// read. Its detail (a worker URL, a pod address) goes to the log only.
+type liveRPCError string
+
+func (e liveRPCError) Error() string { return string(e) }
+
+// LiveSafeText is the text to show an agent or a person.
+func (e liveRPCError) LiveSafeText() string { return string(e) }
+
+const (
+	// errLiveRPCUnclassified: the worker was unreachable, refused the RPC
+	// secret, or answered without a class.
+	errLiveRPCUnclassified liveRPCError = "live aws: the worker did not answer the live read"
+	// errLiveRPCNotServed: the worker answered, but has no live read route:
+	// it is waiting for migrations or is older than serve.
+	errLiveRPCNotServed liveRPCError = "live aws: the worker does not serve live reads " +
+		"(it is waiting for migrations or is older than serve)"
+)
+
 // liveErrorClassFor parses a class received over the RPC; ok is false for a
 // value this build does not know.
 func liveErrorClassFor(s string) (LiveErrorClass, bool) {
@@ -91,6 +120,7 @@ var (
 		"InvalidParameter": true, "InvalidParameterCombination": true, "InvalidParameterValueException": true,
 		"InvalidInput": true, "MissingParameter": true, "InvalidBucketName": true,
 		"InvalidLookupAttributesException": true, "InvalidTimeRangeException": true,
+		"InvalidMaxResultsException": true, "InvalidNextTokenException": true,
 	}
 )
 

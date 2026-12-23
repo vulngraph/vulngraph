@@ -760,7 +760,8 @@ llm:
 # APIs. With it:
 #   - the bundled Postgres and ClickHouse accept their client ports only from
 #     serve (and its migrate init container), the worker and the scanner;
-#   - the worker's graph RPC (8090) accepts serve only;
+#   - the worker's graph RPC (8090), which also carries the live AWS reads,
+#     accepts serve only;
 #   - the scanner accepts nothing but its metrics port (metrics.enabled);
 #   - serve's API port accepts every source, as without a policy, until
 #     ingressNamespace narrows it.

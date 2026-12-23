@@ -334,16 +334,24 @@ authenticated with `GRAPH_RPC_SECRET`). No role needs to trust `serve` for these
 
 The worker route runs only the listed read-only calls (EC2 `DescribeInstances` and
 `DescribeSecurityGroups`, IAM `ListRolePolicies` and `ListAttachedRolePolicies`, S3 `GetBucketLocation`
-and `GetBucketPolicy`, CloudTrail `LookupEvents`) for an AWS connector. Each read has 20 seconds and
-a 2 MiB answer; a larger answer is refused, not cut short. The route refuses every request without
-the RPC secret, including on a worker run with `GRAPH_RPC_INSECURE=true`.
+and `GetBucketPolicy`, CloudTrail `LookupEvents`) for an enabled AWS connector; a disabled connector is
+refused. Each read has 20 seconds and a 2 MiB answer; a larger answer is refused, not cut short. The
+route refuses every request without the RPC secret, including on a worker run with
+`GRAPH_RPC_INSECURE=true`, and refuses a request limited to some accounts.
+
+`describe_bucket` returns `policy_status`: `present` (with `policy`), `none` (the bucket has no policy)
+or `unknown` (the policy could not be read; `policy_error` names the class). `unknown` is not "no
+policy". `get_cloudtrail_events` pages through `LookupEvents`, which returns at most 50 events a call,
+up to `limit`.
 
 A failed read names its class and never the AWS error text: `credential_error` (the role could not
 be assumed or the connector's config is unusable), `permission_denied` (the role was assumed but
 does not allow the read), `not_found`, `throttled`, `invalid_argument`, `result_too_large` or
-`upstream_error` (an AWS fault or a timeout). `live aws: worker RPC failed` means the worker did not
-answer the route: it is unreachable, still waiting for migrations, older than `serve`, or holds a
-different secret.
+`upstream_error` (an AWS fault or a timeout). Two failures are the RPC's, not the read's:
+`live aws: the worker does not serve live reads` (the worker answered without the route: it is waiting
+for migrations or is older than `serve`) and `live aws: the worker did not answer the live read` (it is
+unreachable, its graph engine is off, or it holds a different secret). The detail of either is in
+`serve`'s log, never in the tool result.
 
 ### Tool results and errors
 

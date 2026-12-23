@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,13 +11,9 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/pkg/errs"
+	"github.com/vulngraph/vulngraph/pkg/log"
 	"github.com/vulngraph/vulngraph/pkg/safenet"
 )
-
-// errLiveRPCUnclassified is a worker answer that carries no known class: the
-// route is missing (an older worker, or one still waiting for migrations), the
-// RPC secret is wrong, or the worker is unreachable.
-var errLiveRPCUnclassified = errors.New("live aws: worker RPC failed")
 
 // LiveAWSRPCClient implements LiveAWSCaller for serve by asking the worker,
 // whose identity is the one every connector role trusts, to make the read.
@@ -31,10 +26,14 @@ type LiveAWSRPCClient struct {
 // NewLiveAWSRPCClient dials the worker's internal RPC at baseURL
 // (GRAPH_RPC_URL) with the shared secret (GRAPH_RPC_SECRET).
 func NewLiveAWSRPCClient(baseURL, secret string) *LiveAWSRPCClient {
+	client := safenet.NewInternal(liveRPCClientTimeout)
+	// The secret rides in a custom header, which net/http copies onto a
+	// redirect to any host. The worker never redirects; a 3xx is a failure.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &LiveAWSRPCClient{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		secret:  secret,
-		client:  safenet.NewInternal(liveRPCClientTimeout),
+		client:  client,
 	}
 }
 
@@ -90,34 +89,47 @@ func (c *LiveAWSRPCClient) call(ctx context.Context, in liveRPCRequest) (liveRPC
 	req.Header.Set(explore.EngineRPCAuthHeader, c.secret)
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return liveRPCResponse{}, fmt.Errorf("%w: %w", errLiveRPCUnclassified, err)
+		return liveRPCResponse{}, rpcFailure(ctx, in.Action, errLiveRPCUnclassified, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return liveRPCResponse{}, liveRPCError(in.Action, resp)
+		return liveRPCResponse{}, liveRPCFailure(ctx, in.Action, resp)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, liveRPCMaxResultBytes+1))
 	if err != nil {
-		return liveRPCResponse{}, fmt.Errorf("%w: read: %w", errLiveRPCUnclassified, err)
+		return liveRPCResponse{}, rpcFailure(ctx, in.Action, errLiveRPCUnclassified, fmt.Errorf("read: %w", err))
 	}
 	if len(raw) > liveRPCMaxResultBytes {
 		return liveRPCResponse{}, &LiveAWSError{Op: "live_aws." + in.Action, Class: LiveErrResultTooLarge}
 	}
 	var out liveRPCResponse
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return liveRPCResponse{}, fmt.Errorf("%w: decode: %w", errLiveRPCUnclassified, err)
+		return liveRPCResponse{}, rpcFailure(ctx, in.Action, errLiveRPCUnclassified, fmt.Errorf("decode: %w", err))
 	}
 	return out, nil
 }
 
-// liveRPCError decodes the worker's class back into a LiveAWSError. Any
+// liveRPCFailure decodes the worker's class back into a LiveAWSError. Any
 // other failure stays unclassified: the caller must not read a missing route
-// or a refused secret as an answer about the AWS resource.
-func liveRPCError(action string, resp *http.Response) error {
+// or a refused secret as an answer about the AWS resource. A 404 is the
+// route missing (the mux answers it before any handler runs).
+func liveRPCFailure(ctx context.Context, action string, resp *http.Response) error {
 	var p errs.ErrorResponse
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&p)
 	if class, ok := liveErrorClassFor(p.Detail); ok {
 		return &LiveAWSError{Op: "live_aws." + action, Class: class}
 	}
-	return fmt.Errorf("%w: HTTP %d", errLiveRPCUnclassified, resp.StatusCode)
+	sentinel := errLiveRPCUnclassified
+	if resp.StatusCode == http.StatusNotFound {
+		sentinel = errLiveRPCNotServed
+	}
+	return rpcFailure(ctx, action, sentinel, fmt.Errorf("HTTP %d", resp.StatusCode))
+}
+
+// rpcFailure logs the detail of an RPC failure and returns only the fixed
+// sentinel: the detail can carry the worker's in-cluster URL or address,
+// which an agent or a chat user must not see.
+func rpcFailure(ctx context.Context, action string, sentinel liveRPCError, detail error) error {
+	log.FromContext(ctx).Warn().Err(detail).Str("action", action).Msg(sentinel.Error())
+	return sentinel
 }

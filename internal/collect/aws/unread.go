@@ -3,7 +3,6 @@ package aws
 import (
 	"context"
 	"slices"
-	"sync/atomic"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/collect"
@@ -13,13 +12,14 @@ import (
 type skipFunc = func(err error, region, what string)
 
 // sweepScopes is the order one sweep reads its scopes in: least recently read
-// in full first (cfg's collect.ScopeReadsConfigKey, which sync keeps between
-// sweeps), a scope never read in full before all others, ties in the plain
-// order — the regions as listed, then global services (withGlobal). Each sweep
-// reads at least the oldest scopes it has time for, so a sweep that always
-// ends at the deadline still reads every scope in turn, none left unread for
-// more than about N/k sweeps (N scopes, k read per sweep). A scope that stalls
-// stays oldest and leads every sweep, but awsReadTimeout bounds what it costs.
+// first (cfg's collect.ScopeReadsConfigKey, which sync keeps between sweeps),
+// a scope never read before all others, ties in the plain order — the regions
+// as listed, then global services (withGlobal). Each sweep reads at least the
+// oldest scopes it has time for, so a sweep that always ends at the deadline
+// still reads every scope in turn, none left unread for more than about N/k
+// sweeps (N scopes, k read per sweep). A scope too big for the whole budget is
+// stamped when it leads a sweep (sweepLedger.finish), so it waits its turn
+// instead of leading, and starving, every sweep after.
 func sweepScopes(cfg map[string]string, regions []string, withGlobal bool) []string {
 	out := slices.Clone(regions)
 	if withGlobal {
@@ -30,38 +30,52 @@ func sweepScopes(cfg map[string]string, regions []string, withGlobal bool) []str
 	return out
 }
 
-// deadlineCut records whether any failure arrived after ctx had ended, i.e.
-// whether the scope was cut off rather than merely failing.
-type deadlineCut struct{ hit atomic.Bool }
-
-func (d *deadlineCut) observe(ctx context.Context) {
-	if ctx.Err() != nil {
-		d.hit.Store(true)
-	}
-}
-
 // runScope runs one scope's collection and reports whether the deadline cut it
-// off midway: it failed after ctx had ended. fn gets a skip that notes that.
-// The caller does not start a scope once ctx has ended.
+// off: ctx ended before it was done. That is read from ctx, not from failures
+// reported through skip, because many collectors swallow an error or return a
+// partial result without one. A scope that finished right at the deadline is
+// then read again first next sweep, which costs nothing. The caller does not
+// start a scope once ctx has ended.
 func runScope(ctx context.Context, skip skipFunc, fn func(skip skipFunc)) (cutOff bool, took time.Duration) {
 	started := time.Now()
-	var cut deadlineCut
-	fn(func(err error, region, what string) {
-		cut.observe(ctx)
-		skip(err, region, what)
-	})
-	return cut.hit.Load(), time.Since(started)
+	fn(skip)
+	return ctx.Err() != nil, time.Since(started)
 }
 
-// recordScopes records which scopes the sweep read in full and which its
-// deadline left unread; any unread scope makes the sweep partial.
-func recordScopes(ctx context.Context, accountID string, read, unread []string, durations map[string]time.Duration, result *collect.Result) {
-	if len(unread) > 0 {
-		log.FromContext(ctx).Warn().Str("account_id", accountID).Strs("unread", unread).
+// sweepLedger is what one sweep did with its scopes: unread names the ones the
+// deadline cut off or never let start, for the connector note and the partial
+// flag; read the ones sync stamps as read, which order the next sweep.
+type sweepLedger struct {
+	read, unread []string
+}
+
+// notStarted records scopes the deadline never let start.
+func (l *sweepLedger) notStarted(scopes []string) {
+	l.unread = append(l.unread, scopes...)
+}
+
+// finish records one scope that ran. A scope the deadline cut off is unread;
+// one that led the sweep is stamped read all the same: it had the whole budget
+// and still did not finish, and leaving its old stamp would put it first again
+// every sweep, so no scope after it would ever be read.
+func (l *sweepLedger) finish(scope string, cutOff, led bool) {
+	if cutOff {
+		l.unread = append(l.unread, scope)
+	}
+	if !cutOff || led {
+		l.read = append(l.read, scope)
+	}
+}
+
+// record puts the sweep's scopes in result; any unread scope makes the sweep
+// partial.
+func (l *sweepLedger) record(ctx context.Context, accountID string, durations map[string]time.Duration, result *collect.Result) {
+	if len(l.unread) > 0 {
+		log.FromContext(ctx).Warn().Str("account_id", accountID).Strs("unread", l.unread).
 			Msg("collection stopped by its deadline; these scopes were not fully read — sweep flagged partial")
 		result.Partial = true
-		result.UnreadScopes = unread
+		result.UnreadScopes = l.unread
 	}
-	result.ReadScopes = read
+	result.ReadScopes = l.read
 	result.ScopeDurations = durations
 }

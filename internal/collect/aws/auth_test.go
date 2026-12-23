@@ -9,8 +9,10 @@ import (
 	"testing"
 	"time"
 
+	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/stretchr/testify/require"
 )
 
@@ -124,6 +126,29 @@ func TestBaseConfig_SilentEndpointFailsFast(t *testing.T) {
 	var timeout *awshttp.ResponseTimeoutError
 	require.ErrorAs(t, err, &timeout)
 	require.Less(t, time.Since(started), 5*time.Second, "the attempt gave up on the silent connection, not at the caller's deadline")
+}
+
+// The calls that compute before they answer get the long window; every other
+// client keeps the minute. A client the collector did not build (a protocol
+// fixture's) is left alone.
+func TestSlowReads(t *testing.T) {
+	cfg, err := buildConfig(t.Context(), map[string]string{
+		"region": "eu-west-1", "aws_access_key_id": "AKIA", "aws_secret_access_key": "secret",
+	})
+	require.NoError(t, err)
+	window := func(c awssdk.HTTPClient) time.Duration {
+		b, ok := c.(*awshttp.BuildableClient)
+		require.True(t, ok, "%T", c)
+		d, set := b.GetReadTimeout()
+		require.True(t, set)
+		return d
+	}
+	require.Equal(t, awsReadTimeout, window(cfg.HTTPClient))
+	require.Equal(t, slowReadTimeout, window(iam.NewFromConfig(cfg, slowIAMReads).Options().HTTPClient))
+	require.Equal(t, awsReadTimeout, window(iam.NewFromConfig(cfg).Options().HTTPClient))
+
+	fixture := &http.Client{}
+	require.Same(t, fixture, withSlowReads(fixture))
 }
 
 // The idle-read window starts when a connection goes back to the pool, so a

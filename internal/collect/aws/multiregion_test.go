@@ -114,7 +114,8 @@ func TestCollect_DeadlineStopsTheSweepButKeepsWhatWasRead(t *testing.T) {
 
 	require.NoError(t, err, "a deadline-cut sweep keeps its result")
 	require.True(t, res.Partial)
-	require.ElementsMatch(t, []string{"r2", "r3"}, res.UnreadScopes, "r1 finished before the deadline, so it is not unread")
+	require.Equal(t, []string{"r1", "r2", "r3"}, res.UnreadScopes,
+		"the deadline passed while r1 ran, so r1 is unread too, though its listings here all returned")
 	require.Contains(t, res.ScopeDurations, "r1", "the region that ran is timed")
 	for _, se := range res.CompletedEnumerations {
 		require.NotRegexp(t, `^r[23]/`, se.Scope, "an unread region must not claim a complete scope")

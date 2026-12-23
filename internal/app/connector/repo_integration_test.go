@@ -403,6 +403,16 @@ func TestPGRepo_ScopeReads_RoundTrip(t *testing.T) {
 	require.True(t, got["global services"].Equal(second), "a scope read again is restamped")
 	require.True(t, got["me-south-1"].Equal(second))
 
+	// A scope named twice is one row, not a refused statement.
+	third := second.Add(time.Hour)
+	require.NoError(t, svc.RecordScopeReads(ctx, created.ID, []string{"eu-west-1", "eu-west-1"}, third))
+	// A sweep that started earlier but finished later never moves a read back.
+	require.NoError(t, svc.RecordScopeReads(ctx, created.ID, []string{"eu-west-1", "us-west-2"}, second))
+	got, err = svc.ScopeReads(ctx, created.ID)
+	require.NoError(t, err)
+	require.True(t, got["eu-west-1"].Equal(third), "an older stamp does not overwrite a newer one")
+	require.True(t, got["us-west-2"].Equal(second), "a newer stamp still moves an older one forward")
+
 	_, err = pool.Exec(ctx, "DELETE FROM connectors WHERE id = $1", created.ID)
 	require.NoError(t, err)
 	var left int

@@ -89,11 +89,14 @@ type Result struct {
 	// permission gap.
 	UnreadScopes []string
 
-	// ReadScopes names the scopes this sweep read in full: the collection
-	// deadline did not cut them off (a scope whose calls failed for any other
-	// reason still counts). Sync stamps them as read now and hands every
-	// scope's last full read back through ScopeReadsConfigKey, so the next
-	// sweep reads the least recently read scopes first.
+	// ReadScopes names the scopes this sweep read: the collection deadline did
+	// not cut them off (a scope whose calls failed for any other reason still
+	// counts), plus a scope it cut that led the sweep, which had the whole
+	// budget and would otherwise lead every sweep. Sync stamps them as read
+	// now and hands every scope's last read back through ScopeReadsConfigKey,
+	// so the next sweep reads the least recently read scopes first. A
+	// scheduling order only: completeness is UnreadScopes and
+	// CompletedEnumerations.
 	ReadScopes []string
 
 	// ScopeDurations is the wall clock each scope took to collect (AWS: per

@@ -2,6 +2,7 @@ package aws
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"sync"
@@ -51,7 +52,89 @@ func TestCollect_RegionCutMidwayIsNamedUnread(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, res.Partial)
 	require.Equal(t, []string{"r1", "r2"}, res.UnreadScopes)
-	require.Empty(t, res.ReadScopes, "a scope cut midway was not read in full")
+	require.Equal(t, []string{"r1"}, res.ReadScopes, "r1 led the sweep, so it is stamped read though cut, and waits its turn next time")
+}
+
+// A region whose calls all return without an error after the deadline (a
+// swallowed failure, a partial listing) is still cut: the deadline is read
+// from the context, not from reported failures.
+func TestCollect_SilentlyCutRegionIsUnread(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c := &Collector{newClient: func(_ context.Context, cfg map[string]string) (ec2API, string, error) {
+		if cfg["region"] == "r2" {
+			return cancelingEC2{fakeEC2: fakeRegion(), cancel: cancel}, "r2", nil
+		}
+		return fakeRegion(), cfg["region"], nil
+	}}
+
+	res, err := c.Collect(ctx, map[string]string{"region": "base", "regions": "r1,r2,r3"})
+
+	require.NoError(t, err)
+	require.True(t, res.Partial)
+	require.Equal(t, []string{"r2", "r3"}, res.UnreadScopes)
+	require.Equal(t, []string{"r1"}, res.ReadScopes)
+}
+
+func TestRunScope_CutWhenTheDeadlinePassedWithoutAFailure(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cutOff, _ := runScope(ctx, func(error, string, string) {}, func(skipFunc) { cancel() })
+	require.True(t, cutOff, "a scope that returned nil after the deadline is cut")
+
+	cutOff, _ = runScope(t.Context(), func(error, string, string) {}, func(skip skipFunc) { skip(errors.New("AccessDenied"), "", "iam") })
+	require.False(t, cutOff, "a failure before the deadline is not a cut")
+}
+
+func TestSweepLedger(t *testing.T) {
+	tests := []struct {
+		name         string
+		cutOff, led  bool
+		read, unread []string
+	}{
+		{"read in full", false, false, []string{"s"}, nil},
+		{"read in full, leading", false, true, []string{"s"}, nil},
+		{"cut behind another scope", true, false, nil, []string{"s"}},
+		{"cut while leading: unread, and stamped so it waits its turn", true, true, []string{"s"}, []string{"s"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var l sweepLedger
+			l.finish("s", tt.cutOff, tt.led)
+			require.Equal(t, tt.read, l.read)
+			require.Equal(t, tt.unread, l.unread)
+		})
+	}
+}
+
+// A scope too big for the whole budget is cut every time it runs. Were it to
+// keep its old stamp it would lead every sweep and no other scope would be
+// read again; stamped when it leads, it waits its turn, and every scope that
+// fits is read within N sweeps.
+func TestCollect_OverBudgetScopeDoesNotStarveTheOthers(t *testing.T) {
+	regions := []string{"a", "big", "b", "c", "d"}
+	s := &budgetedSweeps{cost: map[string]float64{"a": 1, "big": 10, "b": 1, "c": 1, "d": 1}, budget: 2.5}
+	c := s.collector()
+
+	readIn := map[string][]int{}
+	const sweeps = 15
+	for sweep := 1; sweep <= sweeps; sweep++ {
+		_, read := s.sweep(t, c, "a,big,b,c,d")
+		for _, r := range read {
+			readIn[r] = append(readIn[r], sweep)
+		}
+	}
+	for _, r := range regions {
+		if r == "big" {
+			continue
+		}
+		last := 0
+		for _, sweep := range readIn[r] {
+			require.LessOrEqual(t, sweep-last, len(regions), "%s waited %d sweeps: %v", r, sweep-last, readIn[r])
+			last = sweep
+		}
+		require.Less(t, sweeps-last, len(regions), "%s unread since sweep %d: %v", r, last, readIn[r])
+	}
 }
 
 // Global services are unread only when they did not run or were cut off. Ones

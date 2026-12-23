@@ -77,7 +77,7 @@ func collectIAM(ctx context.Context, cfg map[string]string, accountID string, no
 	}
 	// IAM is a global service; pin to the partition's home region.
 	awsCfg.Region = globalRegionFor(awsCfg.Region)
-	client := iam.NewFromConfig(awsCfg)
+	client := iam.NewFromConfig(awsCfg, slowIAMReads)
 	cache := newManagedPolicyCache(client)
 
 	// Root first: one GetAccountSummary call carrying the highest-severity IAM

@@ -107,3 +107,50 @@ func TestCollect_NoEnabledConfiguredRegionIsPartial(t *testing.T) {
 	require.Contains(t, res.PartialReasons, noEnabledRegionReason)
 	require.Empty(t, res.CompletedEnumerations)
 }
+
+// A region named twice, in config or by DescribeRegions, is swept once, in its
+// first position: twice would repeat its work, and name the scope twice in the
+// sweep's reads.
+func TestRegionsFor_EachRegionOnce(t *testing.T) {
+	t.Run("configured", func(t *testing.T) {
+		c := &Collector{newClient: regionClient("eu-west-1", &fakeEC2{})}
+		got, _, err := c.regionsFor(t.Context(), map[string]string{"regions": "eu-west-1, us-east-1,eu-west-1 ,ap-south-1,us-east-1"})
+		require.NoError(t, err)
+		require.Equal(t, []string{"eu-west-1", "us-east-1", "ap-south-1"}, got)
+	})
+	t.Run("enumerated", func(t *testing.T) {
+		out := &ec2.DescribeRegionsOutput{Regions: []ec2types.Region{
+			{RegionName: awssdk.String("eu-west-1")}, {RegionName: awssdk.String("us-east-1")}, {RegionName: awssdk.String("eu-west-1")},
+		}}
+		c := &Collector{newClient: regionClient("eu-west-1", &fakeEC2{regionsOut: out})}
+		got, _, err := c.regionsFor(t.Context(), map[string]string{"region": "eu-west-1"})
+		require.NoError(t, err)
+		require.Equal(t, []string{"eu-west-1", "us-east-1"}, got)
+	})
+	t.Run("a sweep names each scope read once", func(t *testing.T) {
+		c := &Collector{newClient: regionClient("eu-west-1", fakeRegion())}
+		res, err := c.Collect(t.Context(), map[string]string{"region": "eu-west-1", "regions": "eu-west-1,eu-west-1"})
+		require.NoError(t, err)
+		require.Equal(t, []string{"eu-west-1"}, res.ReadScopes)
+	})
+}
+
+// With no base region the opt-in lookup asks us-east-1, never a configured
+// region, which may be one the account has not enabled.
+func TestWithoutDisabled_LooksUpFromTheHomeRegion(t *testing.T) {
+	var lookedUpIn []string
+	c := &Collector{newClient: func(_ context.Context, cfg map[string]string) (ec2API, string, error) {
+		lookedUpIn = append(lookedUpIn, cfg["region"])
+		return optInEC2{fakeEC2: &fakeEC2{}, status: map[string]string{"me-south-1": notOptedIn}}, cfg["region"], nil
+	}}
+
+	got := c.withoutDisabled(t.Context(), map[string]string{}, []string{"me-south-1", "eu-west-1"})
+
+	require.Equal(t, []string{"eu-west-1"}, got)
+	require.Equal(t, []string{optInLookupRegion}, lookedUpIn)
+	require.Equal(t, "us-east-1", optInLookupRegion)
+
+	lookedUpIn = nil
+	c.withoutDisabled(t.Context(), map[string]string{"region": "eu-central-1"}, []string{"me-south-1"})
+	require.Equal(t, []string{"eu-central-1"}, lookedUpIn, "a configured base region is used as is")
+}

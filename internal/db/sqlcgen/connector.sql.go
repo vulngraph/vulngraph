@@ -627,18 +627,23 @@ func (q *Queries) RecordAssetDeletions(ctx context.Context, arg RecordAssetDelet
 
 const recordConnectorScopeReads = `-- name: RecordConnectorScopeReads :exec
 INSERT INTO connector_scope_reads (connector_id, scope, read_at)
-SELECT $1::uuid, unnest($2::text[]), $3::timestamptz
-ON CONFLICT (connector_id, scope) DO UPDATE SET read_at = EXCLUDED.read_at
+SELECT DISTINCT $1::uuid, s.scope, $2::timestamptz
+FROM unnest($3::text[]) AS s(scope)
+ON CONFLICT (connector_id, scope) DO UPDATE
+SET read_at = GREATEST(connector_scope_reads.read_at, EXCLUDED.read_at)
 `
 
 type RecordConnectorScopeReadsParams struct {
 	ConnectorID string
-	Scopes      []string
 	ReadAt      time.Time
+	Scopes      []string
 }
 
+// DISTINCT: a scope named twice would make ON CONFLICT DO UPDATE touch its row
+// twice, which Postgres refuses for the whole statement. GREATEST: a sweep
+// that started earlier but finished later never moves a scope's read back.
 func (q *Queries) RecordConnectorScopeReads(ctx context.Context, arg RecordConnectorScopeReadsParams) error {
-	_, err := q.db.Exec(ctx, recordConnectorScopeReads, arg.ConnectorID, arg.Scopes, arg.ReadAt)
+	_, err := q.db.Exec(ctx, recordConnectorScopeReads, arg.ConnectorID, arg.ReadAt, arg.Scopes)
 	return err
 }
 

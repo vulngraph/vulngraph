@@ -55,29 +55,31 @@ import (
 // Handlers carries the per-domain HTTP handlers New wires together. A struct
 // (rather than positional args) keeps the signature stable as domains are added.
 type Handlers struct {
-	Auth          *auth.Handler
-	Asset         *asset.Handler
-	Connector     *connector.Handler
-	Finding       *finding.Handler
-	FindingCtx    *findingctx.Handler
-	AlertCtx      *alertctx.Handler // POST /api/context/alert; nil skips registration
-	Belief        *belief.Handler
-	Suppress      *suppress.Handler
-	Note          *note.Handler
-	Skill         *skill.Handler
-	AgentWork     *agentwork.Handler // nil skips registration
-	CodeFix       *codefix.Handler   // nil skips registration
-	Respond       *respond.Handler
-	Refine        *respond.RefineHandler
-	Compliance    *compliance.Handler
-	Govern        *govern.Handler
-	MCP           *mcp.Handler
-	Explore       *explore.Handler
-	ChangeWebhook *webhook.ChangeHandler
-	Webhook       *webhook.Handler
-	Executor      *executor.Handler
-	Policy        *policy.Handler
-	APIKey        *apikey.Handler
+	Auth      *auth.Handler
+	Asset     *asset.Handler
+	Connector *connector.Handler
+	Finding   *finding.Handler
+	// PackageFindings serves GET /api/assets/{id}/package-findings; nil skips registration.
+	PackageFindings *finding.PackageRollupHandler
+	FindingCtx      *findingctx.Handler
+	AlertCtx        *alertctx.Handler // POST /api/context/alert; nil skips registration
+	Belief          *belief.Handler
+	Suppress        *suppress.Handler
+	Note            *note.Handler
+	Skill           *skill.Handler
+	AgentWork       *agentwork.Handler // nil skips registration
+	CodeFix         *codefix.Handler   // nil skips registration
+	Respond         *respond.Handler
+	Refine          *respond.RefineHandler
+	Compliance      *compliance.Handler
+	Govern          *govern.Handler
+	MCP             *mcp.Handler
+	Explore         *explore.Handler
+	ChangeWebhook   *webhook.ChangeHandler
+	Webhook         *webhook.Handler
+	Executor        *executor.Handler
+	Policy          *policy.Handler
+	APIKey          *apikey.Handler
 	// AgentIdentity serves agent identity admin and the workload token
 	// exchange; nil skips registration.
 	AgentIdentity *agentidentity.Handler
@@ -317,6 +319,9 @@ func newMux(h Handlers) *http.ServeMux {
 	mux.HandleFunc("POST /api/skills", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Skill.Install))))
 	mux.HandleFunc("PATCH /api/skills/{name}", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Skill.SetFlags))))
 	mux.HandleFunc("DELETE /api/skills/{name}", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Skill.Delete))))
+	if h.PackageFindings != nil {
+		mux.HandleFunc("GET /api/assets/{id}/package-findings", authH.RequireAuth(h.PackageFindings.PackageFindings))
+	}
 	if h.CodeFix != nil {
 		mux.HandleFunc("GET /api/findings/{id}/code-fix", authH.RequireAuth(h.CodeFix.FindingLinks))
 	}

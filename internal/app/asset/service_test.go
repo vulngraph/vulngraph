@@ -28,6 +28,8 @@ type fakeRepo struct {
 	byIDsErr error
 	// runnersErr fails the runs_image read of a locations walk.
 	runnersErr error
+	// packagesErr fails the runs_package read of PackagesOf.
+	packagesErr error
 	// imageBases backs UpsertImageBases/ImageBases.
 	imageBases []ImageBase
 	// searchCalls counts List calls carrying a free-text Search filter — the
@@ -468,6 +470,22 @@ func (f *fakeRepo) ImagesOfPackage(ctx context.Context, packageID string, limit 
 		if e.SrcType == "container_image" {
 			ids = append(ids, e.SrcID)
 		}
+	}
+	return ids[:min(len(ids), limit)], len(ids) > limit, nil
+}
+
+// PackagesOfRunner serves a runner's runs_package edges from the fake's edge map.
+func (f *fakeRepo) PackagesOfRunner(ctx context.Context, runnerID string, limit int) ([]string, bool, error) {
+	if f.packagesErr != nil {
+		return nil, false, f.packagesErr
+	}
+	edges, err := f.EdgesOut(ctx, runnerID, "runs_package")
+	if err != nil {
+		return nil, false, err
+	}
+	var ids []string
+	for _, e := range edges {
+		ids = append(ids, e.DstID)
 	}
 	return ids[:min(len(ids), limit)], len(ids) > limit, nil
 }

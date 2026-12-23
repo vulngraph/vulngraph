@@ -156,6 +156,16 @@ and redeploy the workloads listed. A finding on a package shows the same summary
 repository reads "unknown", which is not proof that nobody owns it, and a list cut at its limit says so, with its counts as lower bounds. One row is one image digest, so several tags of the same digest show one tag. The
 same read is `GET /api/assets/{id}/locations`, and the MCP `get_asset_context` returns it as `locations`.
 
+### Findings on an image's or host's packages
+
+Findings are keyed to the shared package asset, so a container image's or VM's own findings never include the
+vulnerable packages it runs. Its page shows **Findings on its packages**: the open findings on the packages with a
+fresh `runs_package` edge from it (total, counts by severity, how many are known-exploited, the highest score and
+the top findings with package, version and fixed version). A package list cut at 2000 packages says so, and a VM with
+no recorded package inventory or an image with no recorded packages reads "unknown", never "0 findings". The same
+read is `GET /api/assets/{id}/package-findings`; MCP `get_asset_context` returns it as `package_findings` and
+`investigate_resource` says "N findings on its packages (K KEV)".
+
 ### VM disk scanning
 
 Disk scanning reads a VM's boot disk from a cloud snapshot, finds its OS package database

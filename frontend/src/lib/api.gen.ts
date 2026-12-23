@@ -238,6 +238,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assets/{id}/package-findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open findings on the packages a container image or VM runs
+         * @description Findings are keyed to the shared package asset, so an image's or host's own findings never include them. This rolls up the open findings on the packages with a fresh runs_package edge from the asset: total, by severity, known-exploited count, highest score and the top findings. count_at_least true means a lower bound (the package list was cut short, or is not a complete inventory, so total 0 is not "clean"). An account-limited credential reads only an image or VM of its accounts. A read that fails is a 503, never a zero count.
+         */
+        get: operations["getAssetPackageFindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assets/{id}/changes": {
         parameters: {
             query?: never;
@@ -2782,6 +2802,43 @@ export interface components {
             /** @description Present when owners are not shown (an account-limited credential): every image then has owner_known false. */
             owners_reason?: string;
             images: components["schemas"]["InstalledImage"][];
+        };
+        PackageFindingEntry: {
+            id: string;
+            title: string;
+            /** @description The package asset the finding is keyed to. */
+            package_id: string;
+            package?: string;
+            version?: string;
+            fixed_version?: string;
+            severity: string;
+            score: number;
+            score_band?: string;
+            known_exploited: boolean;
+        };
+        PackageFindingsRollup: {
+            asset_id: string;
+            asset_type: string;
+            /** @description Packages looked up for the asset. */
+            packages_count: number;
+            /** @description The asset runs more packages than were read, so every count is a lower bound. */
+            packages_truncated: boolean;
+            /** @description The package list is a complete observation. False for a VM with no recorded inventory and for an image with no recorded packages. */
+            inventory_known: boolean;
+            /** @description The counts are a lower bound (packages_truncated or not inventory_known); total 0 is then not "no findings". */
+            count_at_least: boolean;
+            /** @description Open findings on the asset's packages, suppressed ones included. */
+            total: number;
+            by_severity: {
+                [key: string]: number;
+            };
+            known_exploited_count: number;
+            /** @description Open findings enrichment has not scored yet; max_score ignores them. */
+            unscored_count: number;
+            max_score: number;
+            max_score_band?: string;
+            /** @description The highest-scoring findings, known-exploited first on a tie. */
+            top: components["schemas"]["PackageFindingEntry"][];
         };
         AssetChange: {
             /** @description Which asset field changed. */
@@ -6195,6 +6252,43 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             /** @description The locations could not be read, so nothing is known about where the asset is installed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getAssetPackageFindings: {
+        parameters: {
+            query?: {
+                /** @description Findings to list (default 5, capped at 20). */
+                top?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rollup. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageFindingsRollup"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description The findings on the asset's packages could not be read, so nothing is known about them. */
             503: {
                 headers: {
                     [name: string]: unknown;

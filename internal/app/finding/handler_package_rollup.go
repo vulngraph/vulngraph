@@ -1,0 +1,123 @@
+package finding
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
+	"github.com/vulngraph/vulngraph/pkg/errs"
+	"github.com/vulngraph/vulngraph/pkg/log"
+)
+
+// PackageRollupReader reads the findings on the packages of an image or host.
+// PackageRollupService implements it.
+type PackageRollupReader interface {
+	OnPackagesOf(ctx context.Context, assetID string, accountIn []string, top int) (PackageRollup, error)
+}
+
+// PackageRollupResponse is the wire shape of GET /api/assets/{id}/package-findings,
+// shared with the MCP tools. count_at_least true means the counts are a lower
+// bound: the package list was cut short or is not a complete inventory, so
+// total 0 is then not "no findings".
+type PackageRollupResponse struct {
+	AssetID           string               `json:"asset_id"`
+	AssetType         string               `json:"asset_type"`
+	PackagesCount     int                  `json:"packages_count"`
+	PackagesTruncated bool                 `json:"packages_truncated"`
+	InventoryKnown    bool                 `json:"inventory_known"`
+	CountAtLeast      bool                 `json:"count_at_least"`
+	Total             int                  `json:"total"`
+	BySeverity        map[string]int       `json:"by_severity"`
+	KnownExploited    int                  `json:"known_exploited_count"`
+	Unscored          int                  `json:"unscored_count"`
+	MaxScore          int                  `json:"max_score"`
+	MaxScoreBand      string               `json:"max_score_band,omitempty"`
+	Top               []packageRollupEntry `json:"top"`
+}
+
+type packageRollupEntry struct {
+	ID             string `json:"id"`
+	Title          string `json:"title"`
+	PackageID      string `json:"package_id"`
+	Package        string `json:"package,omitempty"`
+	Version        string `json:"version,omitempty"`
+	FixedVersion   string `json:"fixed_version,omitempty"`
+	Severity       string `json:"severity"`
+	Score          int    `json:"score"`
+	ScoreBand      string `json:"score_band,omitempty"`
+	KnownExploited bool   `json:"known_exploited"`
+}
+
+// ToPackageRollupResponse shapes a rollup for the wire.
+func ToPackageRollupResponse(r PackageRollup) PackageRollupResponse {
+	resp := PackageRollupResponse{
+		AssetID: r.AssetID, AssetType: r.AssetType, PackagesCount: r.PackagesRead,
+		PackagesTruncated: r.PackagesTruncated, InventoryKnown: r.InventoryKnown, CountAtLeast: r.AtLeast(),
+		Total: r.Total, BySeverity: make(map[string]int, len(r.BySeverity)), KnownExploited: r.KEV,
+		Unscored: r.Unscored, MaxScore: int(r.MaxScore), MaxScoreBand: r.MaxScoreBand,
+		Top: make([]packageRollupEntry, 0, len(r.Top)),
+	}
+	for sev, n := range r.BySeverity {
+		resp.BySeverity[string(sev)] = n
+	}
+	for _, f := range r.Top {
+		resp.Top = append(resp.Top, packageRollupEntry{
+			ID: f.ID, Title: f.Title, PackageID: f.ResourceID, Package: f.Metadata["package"],
+			Version: f.Metadata["version"], FixedVersion: f.Metadata["fixed_version"],
+			Severity: string(f.Severity), Score: int(f.Score), ScoreBand: f.ScoreBand, KnownExploited: f.KnownExploited,
+		})
+	}
+	return resp
+}
+
+// PackageRollupHandler serves the package-findings rollup.
+type PackageRollupHandler struct {
+	svc PackageRollupReader
+}
+
+func NewPackageRollupHandler(svc PackageRollupReader) *PackageRollupHandler {
+	return &PackageRollupHandler{svc: svc}
+}
+
+// PackageFindings returns the open findings on the packages of a container image
+// or VM. Route: GET /api/assets/{id}/package-findings?top=N. A read that fails is
+// a 503, never a zero count; an account-limited caller is counted only the
+// findings of an image or host in its accounts.
+func (h *PackageRollupHandler) PackageFindings(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	top := 0
+	if raw := r.URL.Query().Get("top"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			errs.WriteHTTPError(w, errs.InvalidInput("top must be a positive integer"))
+			return
+		}
+		top = n
+	}
+	var accountIn []string
+	if scope, ok := estatescope.From(r.Context()); ok {
+		accountIn = scope.Accounts()
+		if len(accountIn) == 0 {
+			// A filter of no accounts would read as no filter at all.
+			errs.WriteHTTPError(w, errs.NotFound("asset not found"))
+			return
+		}
+	}
+	rollup, err := h.svc.OnPackagesOf(r.Context(), id, accountIn, top)
+	switch {
+	case errors.Is(err, asset.ErrNotFound):
+		errs.WriteHTTPError(w, errs.NotFound("asset not found"))
+		return
+	case errors.Is(err, asset.ErrNoPackages):
+		errs.WriteHTTPError(w, errs.InvalidInput("package findings are defined for container images and virtual machines only"))
+		return
+	case err != nil:
+		log.FromContext(r.Context()).Error().Err(err).Str("asset_id", id).Msg("package findings rollup failed")
+		errs.WriteHTTPError(w, errs.Unavailable("the findings on this asset's packages could not be read"))
+		return
+	}
+	writeJSON(r.Context(), w, http.StatusOK, ToPackageRollupResponse(rollup))
+}

@@ -62,16 +62,17 @@ const maxBundleRuntimeRules = 20
 
 // Service assembles asset context.
 type Service struct {
-	assets       BlastReader
-	findings     FindingLister
-	suppressions Suppressions // nil => suppression standing unknown
-	notes        Notes        // nil => notes unknown
-	knowledge    Knowledge    // nil => declared knowledge unknown
-	fixes        FixLocations // nil => the repos' own claims are not in the knowledge block
-	tagKeys      []string
-	events       RuntimeEvents // nil => runtime events unknown
-	workloads    *workloadReader
-	impact       ImpactAssets // nil => runtime impact unknown (runtime_impact.go)
+	assets          BlastReader
+	findings        FindingLister
+	suppressions    Suppressions // nil => suppression standing unknown
+	notes           Notes        // nil => notes unknown
+	knowledge       Knowledge    // nil => declared knowledge unknown
+	fixes           FixLocations // nil => the repos' own claims are not in the knowledge block
+	tagKeys         []string
+	events          RuntimeEvents // nil => runtime events unknown
+	workloads       *workloadReader
+	impact          ImpactAssets    // nil => runtime impact unknown (runtime_impact.go)
+	packageFindings PackageFindings // nil => findings on an image's or VM's packages unknown
 }
 
 func NewService(assets BlastReader, findings FindingLister) *Service {
@@ -229,6 +230,13 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 			out["suppression_reason"] = "the suppression read failed; no finding's suppression standing is asserted"
 		}
 		findingsPart += ")"
+	}
+
+	if asset.HasPackageList(a.Type) {
+		if findingsErr == nil && len(raw) == 0 {
+			findingsPart = "no findings on the asset itself"
+		}
+		findingsPart += "; " + s.addPackageFindings(ctx, out, a)
 	}
 
 	s.addNotes(ctx, out, a.ID)

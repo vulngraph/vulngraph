@@ -17,11 +17,22 @@ const beginDerivedUpdate = `SELECT now64(9)`
 const insertFindingRisk = `INSERT INTO asset_finding_risk (generation,digest,id,risk_score)`
 const commitFindingRisk = `INSERT INTO asset_finding_risk (generation,digest,id,risk_score,pinned)`
 const publishFindingRisk = `INSERT INTO asset_risk_publications (generation,digest)`
+
+// readOwnWrites is appended to the reads that must see rows this publish
+// inserted moments earlier on another pooled connection. On ClickHouse Cloud
+// those connections reach different replicas, and a replica serves a plain
+// read from the parts it already knows: rows acknowledged by another replica
+// can be missing, so the pin copied nothing and its count failed closed with
+// "pinned 0 rows". select_sequential_consistency makes a SharedMergeTree
+// replica catch up with every acknowledged insert before it reads. A plain
+// MergeTree table (single-node ClickHouse) ignores it.
+const readOwnWrites = ` SETTINGS select_sequential_consistency=1`
+
 const pinFindingRisk = `INSERT INTO asset_finding_risk (generation,digest,id,risk_score,pinned)
  SELECT generation,digest,id,max(risk_score),toUInt8(1) FROM asset_finding_risk
- WHERE generation=parseDateTime64BestEffort(?,9) AND digest=? AND id!='' GROUP BY generation,digest,id`
+ WHERE generation=parseDateTime64BestEffort(?,9) AND digest=? AND id!='' GROUP BY generation,digest,id` + readOwnWrites
 const pinnedFindingRiskCount = `SELECT count() FROM (
- SELECT id FROM asset_finding_risk WHERE generation=parseDateTime64BestEffort(?,9) AND digest=? AND id!='' GROUP BY id HAVING max(pinned)=1)`
+ SELECT id FROM asset_finding_risk WHERE generation=parseDateTime64BestEffort(?,9) AND digest=? AND id!='' GROUP BY id HAVING max(pinned)=1)` + readOwnWrites
 const retainedRiskGenerations = `SELECT DISTINCT generation,digest FROM asset_finding_risk WHERE id='' AND pinned=1 ORDER BY generation DESC,digest DESC LIMIT 2`
 const activeFindingRisk = `SELECT generation,digest FROM asset_finding_risk WHERE id='' AND pinned=1 ORDER BY generation DESC,digest DESC LIMIT 1`
 const retireRiskPublications = `INSERT INTO asset_risk_publications (generation,digest,updated_at,retired,retired_at)

@@ -9829,6 +9829,13 @@ var mutations = []Mutation{
 		New:  "\t\tconfidence, status = ConfidenceHigh, StatusConfirmed\n",
 		Why:  "a must-fix resting on a modeled internet path is stamped confirmed at high confidence, as if the path had been observed",
 	},
+	{
+		Guard: "TestAnalyze_TierSourceNamesUnreadOrganizationPolicy", Pkg: "./internal/app/ciem",
+		File: "internal/app/ciem/privilege_tier.go",
+		Old:  "\t\tcase evaluated && awsOrganizationCoverageUnread(a):\n\t\t\tout[a.ID] = TierVerdict{TierUnknown, TierSourceOrgPolicyUnread}\n",
+		New:  "",
+		Why:  "a principal whose permissions CIEM read and raised privesc candidates from is stamped no_permission_data because its SCP coverage was unread",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

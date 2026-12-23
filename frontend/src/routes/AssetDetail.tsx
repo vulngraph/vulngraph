@@ -59,7 +59,8 @@ export function AssetDetail() {
   // AssetDetailPanel.tsx does), falling back to the page length only if that
   // aggregate is unavailable, so a busy asset's true count is never silently
   // clamped to the page size.
-  const findingTotal = asset.data?.finding_count ?? findingItems.length;
+  // finding_count is the rollup's; an unread rollup's 0 is not a count.
+  const findingTotal = asset.data?.risk_known ? asset.data.finding_count : findingItems.length;
   const classification = useAssetClassification(id);
   const classes = (classification.data?.classes ?? []).filter(Boolean);
   const context = presentMetadata(

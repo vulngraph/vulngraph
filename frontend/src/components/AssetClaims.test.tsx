@@ -19,7 +19,7 @@ test("asset page shows its claims with use and check state", async () => {
   };
   server.use(
     meHandler("viewer"),
-    http.get("/api/assets/a-1", () => HttpResponse.json({ id: "a-1", name: "web-1", type: "ec2_instance", provider: "aws", region: "eu-west-1", risk_score: 10, environment: "prod", environment_source: "tag:env", last_seen: "2026-06-10T00:00:00Z" })),
+    http.get("/api/assets/a-1", () => HttpResponse.json({ id: "a-1", name: "web-1", type: "ec2_instance", provider: "aws", region: "eu-west-1", graph_base_score: 10, risk_known: true, finding_count: 0, max_score: 0, environment: "prod", environment_source: "tag:env", last_seen: "2026-06-10T00:00:00Z" })),
     http.get("/api/assets/a-1/blast-radius", () => HttpResponse.json({ seed_id: "a-1", max_depth: 2, truncated: false, assets: [], edges: [] })),
     http.get("/api/notes", ({ request }) => {
       const u = new URL(request.url);

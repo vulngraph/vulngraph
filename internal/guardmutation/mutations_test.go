@@ -9449,8 +9449,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestGetAssetContext_AssetBlockIsTheRESTDetail", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_asset_context.go",
-		Old:  "RiskKnown: riskKnown,",
-		New:  "RiskKnown: riskKnown || true,",
+		Old:  "NewDetailResponse(a, risk, riskKnown, owner, tier)",
+		New:  "NewDetailResponse(a, risk, riskKnown || true, owner, tier)",
 		Why:  "a failed finding-risk read serves finding_count 0 as a measurement, which reads as an asset with no findings",
 	},
 	{
@@ -10488,6 +10488,27 @@ var mutations = []Mutation{
 		Old:  "describe_bucket\", errInvalidParams, action)",
 		New:  "describe_bucket\", errGraphQueryUnavailable, action)",
 		Why:  "an unknown live_aws_describe action reads as a failed AWS read instead of the caller's invalid params",
+	},
+	{
+		Guard: "TestGet_RiskIsTheFindingRollup", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/handler.go",
+		Old:  "\t\tlog.FromContext(ctx).Warn().Err(err).Msg(\"asset risk lookup failed; listing with risk unmeasured\")\n\t\treturn map[string]AssetRisk{}, false\n",
+		New:  "\t\tlog.FromContext(ctx).Warn().Err(err).Msg(\"asset risk lookup failed; listing with risk unmeasured\")\n\t\treturn map[string]AssetRisk{}, true\n",
+		Why:  "a failed finding rollup is served as risk_known with max_score 0, so an asset with findings reads as carrying no risk",
+	},
+	{
+		Guard: "TestSearchAssets_RowsCarryAccountAndNoFindingCount", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_assets.go",
+		Old:  "\t\t\t\t\t\"graph_base_score\": a.RiskScore,\n",
+		New:  "\t\t\t\t\t\"risk_score\":       a.RiskScore,\n",
+		Why:  "search_assets serves the graph's severity floor as risk_score, which reads 0 for an asset whose worst finding is medium",
+	},
+	{
+		Guard: "TestInvestigate_SummaryRiskIsTheWorstFindingScore", Pkg: "./internal/app/assetctx",
+		File: "internal/app/assetctx/service.go",
+		Old:  "\t\ta.Type, a.Name, riskPart, findingsPart, blastPart, eventsPart)\n",
+		New:  "\t\ta.Type, a.Name, fmt.Sprintf(\"risk score %d/100\", a.RiskScore), findingsPart, blastPart, eventsPart)\n",
+		Why:  "the investigation summary prints the severity floor as \"risk score 0/100\" beside a scored medium finding",
 	},
 }
 

@@ -24,7 +24,7 @@ const asset = {
   type: "ec2_instance",
   provider: "aws",
   region: "eu-west-1",
-  risk_score: 0,
+  graph_base_score: 0, risk_known: true, finding_count: 0, max_score: 0,
   last_seen: "2026-06-14T00:00:00Z",
   environment: "unknown",
   environment_source: "",

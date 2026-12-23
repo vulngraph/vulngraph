@@ -211,14 +211,14 @@ func (s *Service) toolSearchAssets(ctx context.Context, inputJSON string) (strin
 	rows := make([]map[string]any, 0, len(results))
 	for _, a := range results {
 		rows = append(rows, map[string]any{
-			"id":         a.ID,
-			"name":       a.Name,
-			"type":       a.Type,
-			"provider":   a.Provider,
-			"region":     a.Region,
-			"risk_score": a.RiskScore,
-			"public_ip":  a.PublicIP,
-			"private_ip": a.PrivateIP,
+			"id":               a.ID,
+			"name":             a.Name,
+			"type":             a.Type,
+			"provider":         a.Provider,
+			"region":           a.Region,
+			"graph_base_score": a.RiskScore, // graph base score (80 critical, 60 high, CIEM privesc, else 0), not risk
+			"public_ip":        a.PublicIP,
+			"private_ip":       a.PrivateIP,
 		})
 	}
 	out, _ := json.Marshal(map[string]any{"assets": rows, "count": len(rows)})
@@ -476,7 +476,7 @@ type compactAsset struct {
 	Domain            string
 	Tags              map[string]string
 	Metadata          map[string]string
-	RiskScore         uint8
+	GraphBaseScore    uint8 // Asset.RiskScore: the graph base score, 0 below high — not "no risk"
 	DiscoveredAt      time.Time
 	LastSeen          time.Time
 	FirstDiscoveredAt time.Time
@@ -489,7 +489,7 @@ func compactSeedAsset(a asset.Asset) (c compactAsset, truncated bool) {
 	c = compactAsset{
 		ID: a.ID, Name: a.Name, Type: a.Type, Provider: a.Provider, Region: a.Region,
 		AccountID: a.AccountID, Endpoint: a.Endpoint, PublicIP: a.PublicIP, PrivateIP: a.PrivateIP,
-		Domain: a.Domain, RiskScore: a.RiskScore,
+		Domain: a.Domain, GraphBaseScore: a.RiskScore,
 		DiscoveredAt: a.DiscoveredAt, LastSeen: a.LastSeen, FirstDiscoveredAt: a.FirstDiscoveredAt,
 	}
 	var tagsCut, metaCut bool

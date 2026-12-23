@@ -167,7 +167,9 @@ func TestGetAssetContext_KeysAreSnakeCase(t *testing.T) {
 			requireSnakeCaseKeys(t, out, "$")
 			a := out["asset"].(map[string]any)
 			require.Equal(t, "i-1", a["id"])
-			require.Contains(t, a, "risk_score")
+			require.Contains(t, a, "graph_base_score")
+			require.NotContains(t, a, "risk_score", "the severity floor must not read as the asset's risk")
+			require.Contains(t, a, "risk_known")
 			require.Contains(t, a, "environment")
 		})
 	}

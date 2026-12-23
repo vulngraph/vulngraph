@@ -622,7 +622,7 @@ export interface AssetFilter {
   q?: string;
   sort?: "risk";
   exposed?: boolean;   // only internet-facing assets
-  minScore?: number;   // only assets with risk_score >= minScore
+  minScore?: number;   // only assets with graph_base_score >= minScore (not the finding risk)
 }
 
 // isClientError is a 4xx answer: the request itself is wrong, so sending it

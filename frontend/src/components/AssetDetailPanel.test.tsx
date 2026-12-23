@@ -27,7 +27,7 @@ describe("TypedAssetSection RDS encryption chip", () => {
 
 const panelAsset = {
   id: "i-1", name: "web-server", type: "ec2_instance", provider: "aws", region: "eu-west-1",
-  risk_score: 10, last_seen: "2026-06-10T00:00:00Z", environment: "prod", environment_source: "tag:env",
+  graph_base_score: 10, risk_known: true, finding_count: 0, max_score: 0, last_seen: "2026-06-10T00:00:00Z", environment: "prod", environment_source: "tag:env",
 };
 
 function renderPanel() {
@@ -145,5 +145,23 @@ describe("TypedAssetSection exposure chips", () => {
   test("a confirmed instance is shown as confirmed", () => {
     render(<TypedAssetSection type="ec2_instance" meta={{ state: "running" }} exposureTier="confirmed" />);
     expect(screen.getByText("Internet-exposed (confirmed)")).toBeInTheDocument();
+  });
+});
+
+describe("AssetDetailPanel risk score", () => {
+  test("an unread finding rollup reads as unmeasured, never as no risk", async () => {
+    panelHandlers(isolatedBlast, okFindings);
+    server.use(http.get("/api/assets/i-1", () => HttpResponse.json({ ...panelAsset, risk_known: false })));
+    renderPanel();
+    expect(await screen.findByText(/unmeasured — the finding rollup could not be read/)).toBeInTheDocument();
+  });
+
+  test("the risk score is max_score, not the graph base score", async () => {
+    panelHandlers(isolatedBlast, okFindings);
+    server.use(http.get("/api/assets/i-1", () =>
+      HttpResponse.json({ ...panelAsset, graph_base_score: 0, finding_count: 2, max_score: 50, risk_band: "monitor" })));
+    renderPanel();
+    expect(await screen.findAllByText("50")).not.toHaveLength(0);
+    expect(screen.queryByText(/unmeasured — the finding rollup/)).not.toBeInTheDocument();
   });
 });

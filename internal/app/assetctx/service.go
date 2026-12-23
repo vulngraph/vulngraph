@@ -196,6 +196,7 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 	}
 
 	findingsPart := "findings unavailable"
+	riskPart := "finding risk unmeasured"
 	raw, atLeast, findingsErr := s.assetFindings(ctx, a)
 	if findingsErr != nil {
 		log.FromContext(ctx).Warn().Err(findingsErr).Str("asset_id", a.ID).Msg("assetctx: investigate findings unavailable")
@@ -231,6 +232,7 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 			out["suppression_reason"] = "the suppression read failed; no finding's suppression standing is asserted"
 		}
 		findingsPart += ")"
+		riskPart = findingRiskPart(raw, atLeast)
 	}
 
 	if asset.HasPackageList(a.Type) {
@@ -248,9 +250,35 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 
 	blastPart := s.addBlast(ctx, out, a, maxBR)
 
-	out["investigation_summary"] = fmt.Sprintf("%s %s (risk score %d/100) — %s, %s%s",
-		a.Type, a.Name, a.RiskScore, findingsPart, blastPart, eventsPart)
+	out["investigation_summary"] = fmt.Sprintf("%s %s (%s) — %s, %s%s",
+		a.Type, a.Name, riskPart, findingsPart, blastPart, eventsPart)
 	return out
+}
+
+// findingRiskPart names the asset's risk the way the asset page does: its
+// worst enriched finding score (max_score). The stored Asset.RiskScore is the
+// graph's severity floor, 0 below high, so printing it as "risk score 0/100"
+// beside a scored medium finding reads as "no risk". An unenriched finding
+// (score 0) is not a measured 0 either.
+func findingRiskPart(fs []finding.Finding, atLeast bool) string {
+	if len(fs) == 0 {
+		return "no findings on the asset"
+	}
+	var worst uint8
+	enriched := false
+	for _, f := range fs {
+		if f.Score > 0 {
+			enriched = true
+			worst = max(worst, f.Score)
+		}
+	}
+	if !enriched {
+		return "finding risk unmeasured: no finding is scored yet"
+	}
+	if atLeast {
+		return fmt.Sprintf("worst finding score at least %d/100", worst)
+	}
+	return fmt.Sprintf("worst finding score %d/100", worst)
 }
 
 // knowledgeBlock reads the declared knowledge about an asset, with what the repos

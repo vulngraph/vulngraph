@@ -49,13 +49,10 @@ func (h *Handler) WithAssetDetail(d AssetDetailSource, r AssetRiskReader) *Handl
 }
 
 // assetDetail is the asset block of get_asset_context: GET /api/assets/{id}
-// (asset.NewDetailResponse), plus whether its finding risk was read and its
-// first observation (null when unknown).
+// (asset.NewDetailResponse, whose risk_known says whether its finding risk was
+// read), plus its first observation (null when unknown).
 type assetDetail struct {
 	asset.AssetResponse
-	// RiskKnown is false when the finding risk could not be read:
-	// finding_count, max_score and risk_band are then unmeasured, never 0.
-	RiskKnown         bool       `json:"risk_known"`
 	FirstDiscoveredAt *time.Time `json:"first_discovered_at"`
 }
 
@@ -92,7 +89,7 @@ func (h *Handler) assetDetail(ctx context.Context, a asset.Asset) assetDetail {
 	if !a.FirstDiscoveredAt.IsZero() && a.FirstDiscoveredAt.Year() > 2000 {
 		first = &a.FirstDiscoveredAt
 	}
-	return assetDetail{AssetResponse: asset.NewDetailResponse(a, risk, owner, tier), RiskKnown: riskKnown, FirstDiscoveredAt: first}
+	return assetDetail{AssetResponse: asset.NewDetailResponse(a, risk, riskKnown, owner, tier), FirstDiscoveredAt: first}
 }
 
 // reachableAsset is one entry of the reachable list: enough to name the asset

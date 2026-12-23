@@ -24,9 +24,10 @@ func (h *Handler) registerSearchAssets(assets AssetReader) {
 		Name:  "search_assets",
 		pages: "assets",
 		Description: "Search for assets by any identifier: IP address, hostname, EC2 instance ID, ARN, resource type, or free text, " +
-			"with the filters of the Assets page. Returns matching assets with their risk scores, one page at a time: " +
+			"with the filters of the Assets page. Returns matching assets, one page at a time: " +
 			"pass next_cursor back as cursor for the next page (absent on the last page). " +
-			"Rows carry no finding counts; use list_findings with resource_id for those. " +
+			"Rows carry no finding counts or finding risk; use list_findings with resource_id or get_asset_context for those. " +
+			"graph_base_score is only the graph's base score (80 for an open critical finding, 60 for high, a CIEM privilege-escalation score, otherwise 0): a 0 is not \"no risk\". " +
 			"Use when you need to find what asset an IP or identifier belongs to.",
 		InputSchema: objSchema(map[string]any{
 			"query":      strProp("search query: IP, hostname, ARN, instance ID, or free text"),
@@ -35,7 +36,7 @@ func (h *Handler) registerSearchAssets(assets AssetReader) {
 			"region":     strProp("optional: filter by region"),
 			"account_id": strProp("optional: filter by cloud account id"),
 			"exposed":    boolProp("optional: only assets exposed to the internet"),
-			"min_score":  intProp("optional: only assets with a risk score of at least this"),
+			"min_score":  intProp("optional: only assets with a graph_base_score of at least this (60 = an open high or critical finding)"),
 			"limit":      intProp("max results to return (default 10, max 50)"),
 			"cursor":     strProp("next_cursor of the previous page"),
 		}, "query"),
@@ -70,15 +71,15 @@ func (h *Handler) registerSearchAssets(assets AssetReader) {
 			out := make([]map[string]any, 0, len(results))
 			for _, a := range results {
 				out = append(out, map[string]any{
-					"id":         a.ID,
-					"name":       a.Name,
-					"type":       a.Type,
-					"provider":   a.Provider,
-					"region":     a.Region,
-					"account_id": a.AccountID,
-					"risk_score": a.RiskScore,
-					"public_ip":  a.PublicIP,
-					"private_ip": a.PrivateIP,
+					"id":               a.ID,
+					"name":             a.Name,
+					"type":             a.Type,
+					"provider":         a.Provider,
+					"region":           a.Region,
+					"account_id":       a.AccountID,
+					"graph_base_score": a.RiskScore,
+					"public_ip":        a.PublicIP,
+					"private_ip":       a.PrivateIP,
 				})
 			}
 			page := map[string]any{"assets": out, "count": len(out)}

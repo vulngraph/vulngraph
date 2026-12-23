@@ -13,7 +13,7 @@ components:
           - { name: account_id, in: query, schema: { type: string } }
           - { name: q, in: query, description: case-insensitive substring on name or id, schema: { type: string } }
           - { name: exposed, in: query, description: '`true` restricts to assets with a fresh exposed_to_internet edge.', schema: { type: boolean } }
-          - { name: min_score, in: query, description: Minimum asset risk score. Not supported with sort=risk (400)., schema: { type: integer, minimum: 0 } }
+          - { name: min_score, in: query, description: Minimum graph_base_score (60 = an open high or critical finding). Not supported with sort=risk (400)., schema: { type: integer, minimum: 0 } }
           - { name: sort, in: query, description: '`risk` returns assets with findings, worst-score first (a single ranked page, no cursor); otherwise the keyset inventory. It ranks the whole estate, so combining it with any inventory filter (provider, type, region, account_id, q, exposed, min_score, cursor) is a 400 rather than a silently unfiltered result.', schema: { type: string, enum: [risk] } }
           - { name: limit, in: query, schema: { type: integer, minimum: 0 } }
           - { name: cursor, in: query, description: opaque keyset cursor from a prior page's next_cursor, schema: { type: string } }
@@ -179,7 +179,7 @@ components:
           additionalProperties: { type: integer }
     Asset:
       type: object
-      required: [id, name, type, provider, region, risk_score, last_seen, environment, environment_source]
+      required: [id, name, type, provider, region, graph_base_score, risk_known, finding_count, max_score, last_seen, environment, environment_source]
       properties:
         id: { type: string }
         name: { type: string }
@@ -191,9 +191,10 @@ components:
         public_ip: { type: string }
         private_ip: { type: string }
         domain: { type: string }
-        risk_score: { type: integer, minimum: 0, maximum: 100, deprecated: true, description: "Stored base score before graph propagation: the correlate sweep raises it to 80 (critical) or 60 (high) from the asset's worst finding, and CIEM raises it from privilege-escalation paths. The latest asset write wins, so a sync re-ingest can reset it to 0 until those run again; 0 is not a measurement of safety. Use finding_count/max_score." }
-        finding_count: { type: integer, description: Number of findings on this asset (its real risk). }
-        max_score: { type: integer, minimum: 0, maximum: 100, description: Highest enriched finding score on this asset. }
+        graph_base_score: { type: integer, minimum: 0, maximum: 100, description: "The graph's stored base score before propagation, not the asset's risk: the correlate sweep raises it to 80 (critical) or 60 (high) from the asset's worst open finding, and CIEM raises it from privilege-escalation paths; otherwise it is 0, including for an asset whose worst finding is medium. The asset's risk is max_score." }
+        risk_known: { type: boolean, description: "False when the finding rollup could not be read; finding_count, max_score and risk_band are then unmeasured, never 0." }
+        finding_count: { type: integer, description: Number of open findings on this asset. Meaningful only when risk_known is true. }
+        max_score: { type: integer, minimum: 0, maximum: 100, description: 'The asset''s risk: its highest enriched finding score (0 with finding_count 0 = no open findings). Meaningful only when risk_known is true.' }
         risk_band: { type: string, description: Score band of the worst finding on this asset. }
         tags:
           type: object

@@ -17,7 +17,7 @@ const pkgAsset = {
   type: "package",
   provider: "kubernetes",
   region: "global",
-  risk_score: 90,
+  graph_base_score: 90, risk_known: true, finding_count: 0, max_score: 0,
   last_seen: "2026-06-10T00:00:00Z",
   environment: "unknown",
   environment_source: "",
@@ -177,7 +177,7 @@ test("a package no image ships, with the incoming walk also empty, is Isolated",
 });
 
 test("a non-package asset with an empty outgoing walk is not Isolated when other assets reach it", async () => {
-  const asset = { id: "i-9", name: "db", type: "ec2_instance", provider: "aws", region: "eu-west-1", risk_score: 1, last_seen: "2026-06-10T00:00:00Z", environment: "prod", environment_source: "tag:env" };
+  const asset = { id: "i-9", name: "db", type: "ec2_instance", provider: "aws", region: "eu-west-1", graph_base_score: 1, risk_known: true, finding_count: 0, max_score: 0, last_seen: "2026-06-10T00:00:00Z", environment: "prod", environment_source: "tag:env" };
   server.use(
     meHandler("viewer"),
     http.get("/api/assets/i-9", () => HttpResponse.json(asset)),

@@ -129,7 +129,10 @@ func (h *Handler) WithLLMUsage(r LLMUsageReader) *Handler {
 	h.register(tool{
 		Name: "get_llm_usage",
 		Description: "This month's LLM spend and budgets, as GET /api/llm/usage (admin only): spend by purpose and model, the interactive/background split, " +
-			"the monthly, interactive and per-user budgets, and unrecorded spend. A budget of 0 means unlimited; monthly_budget_configured says whether one is set.",
+			"the monthly, interactive and per-user budgets, and unrecorded spend. A budget of 0 means unlimited; monthly_budget_configured says whether one is set. " +
+			"default_price_used_for_models lists the models whose recorded calls were charged at the high fallback price, from what each call stored; " +
+			"price_source_known false means some calls were recorded before that was stored, so the list is partial (unknown for earlier calls), never complete. " +
+			"unpriced_models lists the models the current LLM_PRICES leaves at the fallback.",
 		InputSchema: objSchema(nil),
 		handler: func(ctx context.Context, _ map[string]any) (any, error) {
 			if u, ok := auth.UserFromContext(ctx); !ok || u.Role != auth.RoleAdmin {

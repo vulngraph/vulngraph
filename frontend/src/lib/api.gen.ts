@@ -4473,6 +4473,16 @@ export interface components {
             /** @description The finding source's own fix advice. */
             target_remediation?: string;
             remediation?: components["schemas"]["DecisionRemediation"];
+            /**
+             * @description What the decision's confidence band rested on. cold_start: no
+             *     outcome history yet for the action class and resource type, so an
+             *     insufficient band is the starting state, not a judgment of the
+             *     plan. Outcomes come only from governor denials (failures) and
+             *     fixes the executor ran (successes), so denials alone move the
+             *     band to low at most. unknown: the details do not say.
+             * @enum {string}
+             */
+            confidence_reason: "cold_start" | "thin_history" | "measured" | "unknown";
             details?: string;
         };
         DecisionPage: {
@@ -4518,6 +4528,18 @@ export interface components {
             escalation_reasons: {
                 [key: string]: number;
             };
+            /**
+             * @description Decisions by what their confidence band rested on: cold_start (no
+             *     outcome history yet for the action class and resource type),
+             *     thin_history (some outcomes, too few), measured, or unknown (the
+             *     row does not say). A cold start is the starting state, not a
+             *     judgment of the plan.
+             */
+            confidence_reasons: {
+                [key: string]: number;
+            };
+            /** @description insufficient_confidence escalations made in cold start (no outcome history yet for their key). */
+            cold_start_escalations: number;
             hotspots: components["schemas"]["EscalationHotspot"][];
         };
         /** @description A follow-up question about the decision named in the path. */
@@ -4665,6 +4687,10 @@ export interface components {
             cache_read_tokens: number;
             cache_write_tokens: number;
             cost_usd: number;
+            /** @description Calls charged at the fallback price. */
+            default_priced_calls: number;
+            /** @description Calls recorded before the price source was stored. */
+            price_source_unknown_calls: number;
         };
         LLMUsageSummary: {
             /** @description The month reported (YYYY-MM). */
@@ -4690,8 +4716,20 @@ export interface components {
             background_spent_usd: number;
             /** @description Spend this process could not write to the ledger. It still counts against the budgets; non-zero means the ledger is understating. */
             unrecorded_usd: number;
-            /** @description Models this month that LLM_PRICES does not name, priced at the deliberately high fallback. Add them to LLM_PRICES for accurate figures. */
+            /** @description Models with calls this month that were charged at the deliberately high fallback price, from what each call stored, so calls made before a model was added to LLM_PRICES are included. Partial when price_source_known is false: calls recorded before the price source was stored are not in it. */
             default_price_used_for_models: string[];
+            /** @description Spend this month charged at the fallback price. */
+            default_priced_usd: number;
+            /** @description False when some calls this month were recorded before the price source was stored; whether those used the fallback is unknown. */
+            price_source_known: boolean;
+            /** @description Present when price_source_known is false, saying the price source is unknown for those earlier calls. */
+            price_source_note?: string;
+            /** @description Models with calls this month whose price source is unknown. */
+            price_source_unknown_for_models: string[];
+            price_source_unknown_calls: number;
+            price_source_unknown_usd: number;
+            /** @description Models seen this month that the current LLM_PRICES leaves at the fallback price. Add them to LLM_PRICES for accurate figures. */
+            unpriced_models: string[];
             lines: components["schemas"]["LLMUsageLine"][];
         };
         KEVAddition: {
@@ -4748,6 +4786,11 @@ export interface components {
             unlocks?: number;
             /** @description False when the confidence lookup for this cluster's key failed or no reader is wired — the teaching-value fields above carry no signal and this item sorts after every item with known confidence. */
             confidence_known?: boolean;
+            /**
+             * @description What the current confidence for this cluster's key rests on. cold_start: no outcome history yet, so the insufficient band is the starting state, not a judgment of the plan. unknown when confidence_known is false.
+             * @enum {string}
+             */
+            confidence_reason: "cold_start" | "thin_history" | "measured" | "unknown";
         };
         /** @description Pending agent decisions awaiting human authorization. */
         Queue: {

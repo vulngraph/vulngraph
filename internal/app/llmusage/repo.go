@@ -31,6 +31,7 @@ func (r *PGRepo) Insert(ctx context.Context, rec Record) error {
 		Failed:           rec.Failed,
 		CostMicroUsd:     rec.CostMicroUSD,
 		UserID:           rec.UserID,
+		DefaultPriced:    rec.DefaultPriced,
 	})
 	if err != nil {
 		return fmt.Errorf("Insert: %w", err)
@@ -75,6 +76,11 @@ func (r *PGRepo) Summarize(ctx context.Context, since, until time.Time) ([]Line,
 			CacheReadTokens:  row.CacheReadTokens,
 			CacheWriteTokens: row.CacheWriteTokens,
 			CostMicroUSD:     row.CostMicroUsd,
+
+			DefaultPricedCalls:         row.DefaultPricedCalls,
+			DefaultPricedMicroUSD:      row.DefaultPricedMicroUsd,
+			PriceSourceUnknownCalls:    row.PriceSourceUnknownCalls,
+			PriceSourceUnknownMicroUSD: row.PriceSourceUnknownMicroUsd,
 		}
 	}
 	return out, nil

@@ -31,6 +31,28 @@ func TestHandlerSummary(t *testing.T) {
 	require.Equal(t, "chat", got.Lines[0].Purpose)
 	require.EqualValues(t, 1, got.Lines[1].UnreportedCalls)
 	require.NotNil(t, got.DefaultPriceUsedForModels)
+	require.True(t, got.PriceSourceKnown)
+	require.Empty(t, got.PriceSourceNote)
+}
+
+// Calls recorded before the price source was stored make the default-price
+// list partial, and the response says so instead of an unqualified [].
+func TestHandlerSummary_PriceSourceUnknownForEarlierCalls(t *testing.T) {
+	repo := &fakeRepo{lines: []Line{
+		{Purpose: PurposeReason, Model: "m", Calls: 4, CostMicroUSD: 3_000_000, PriceSourceUnknownCalls: 4, PriceSourceUnknownMicroUSD: 3_000_000},
+	}}
+	h := NewHandler(newSvc(repo, Budget{}))
+	rec := httptest.NewRecorder()
+	h.Summary(rec, httptest.NewRequest(http.MethodGet, "/api/llm/usage", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var got SummaryResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.False(t, got.PriceSourceKnown)
+	require.Contains(t, got.PriceSourceNote, "unknown for earlier calls")
+	require.Equal(t, []string{"m"}, got.PriceSourceUnknownForModels)
+	require.EqualValues(t, 4, got.PriceSourceUnknownCalls)
+	require.InDelta(t, 3.0, got.PriceSourceUnknownUSD, 1e-9)
+	require.EqualValues(t, 4, got.Lines[0].PriceSourceUnknownCalls)
 }
 
 func TestHandlerSummary_BadMonthIs400(t *testing.T) {

@@ -16,6 +16,12 @@ const summary = {
   background_spent_usd: 40,
   unrecorded_usd: 0,
   default_price_used_for_models: ["llama3"],
+  default_priced_usd: 12,
+  price_source_known: true,
+  price_source_unknown_for_models: [],
+  price_source_unknown_calls: 0,
+  price_source_unknown_usd: 0,
+  unpriced_models: [],
   lines: [
     {
       purpose: "reason",
@@ -29,6 +35,8 @@ const summary = {
       cache_read_tokens: 10,
       cache_write_tokens: 5,
       cost_usd: 40,
+      default_priced_calls: 0,
+      price_source_unknown_calls: 0,
     },
   ],
 };
@@ -43,6 +51,23 @@ test("admins see spend against each monthly budget", async () => {
   expect(screen.getByText("/ unlimited")).toBeInTheDocument();
   expect(screen.getByText("(3 est.)")).toBeInTheDocument();
   expect(screen.getByText("llama3")).toBeInTheDocument();
+});
+
+test("calls recorded before the price source was stored read as unknown, not as table-priced", async () => {
+  const earlier = {
+    ...summary,
+    default_price_used_for_models: [],
+    default_priced_usd: 0,
+    price_source_known: false,
+    price_source_unknown_for_models: ["claude-opus-4-8"],
+    price_source_unknown_calls: 1200,
+    price_source_unknown_usd: 40,
+  };
+  server.use(meHandler("admin"), http.get("/api/llm/usage", () => HttpResponse.json(earlier)));
+  renderApp("/settings?sub=llmusage");
+
+  expect(await screen.findByText(/Price source unknown for earlier calls/)).toBeInTheDocument();
+  expect(screen.queryByText(/charged at the high fallback rate/)).not.toBeInTheDocument();
 });
 
 test("non-admins are not shown LLM usage", async () => {

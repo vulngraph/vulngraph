@@ -184,6 +184,21 @@ The result carries its own evidence: a score, the effective sample size, the raw
 (over the most recent 500 outcomes) and a band (`high`, `medium`, `low` or `insufficient`)
 (`internal/app/memory`, `internal/app/govern`).
 
+**Cold start.** The ledger learns only from governor denials (failures) and from fixes the executor ran (successes);
+an approval alone records nothing. A new install, or an action class and resource type that
+has never been denied or executed, therefore has no outcome history, and every decision on it
+is `insufficient` and escalated. That is the starting state, not a judgment of the plan. The
+decision trail (`GET /api/decisions`), its summary, the review queue and the matching MCP
+tools say so with `confidence_reason`: `cold_start` (no outcome history yet), `thin_history`
+(some outcomes, below the threshold), `measured`, or `unknown` (the record or the lookup does
+not say). The summary also counts `cold_start_escalations`. For a resource type with no
+executor action (an IAM role, say), the only evidence today is denials, and a denial is
+recorded as a failure: denials move the band from `insufficient` to `low`, never to `medium`
+or `high`, so denying such proposals does not make the escalations stop. A fix a person
+applies outside the executor records no success. Until a confirmed out-of-band fix can be
+recorded (a follow-up; there is no path yet where a person confirms one), confidence for
+those resource types cannot rise above `low`.
+
 > **Code:** `internal/app/memory`
 
 ---

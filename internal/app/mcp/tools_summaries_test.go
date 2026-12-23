@@ -296,6 +296,19 @@ func TestGetLLMUsage_AdminOnlyAndStatesWhenNoBudgetIsSet(t *testing.T) {
 	require.NotContains(t, got, "budget_note")
 }
 
+// Calls recorded before the price source was stored leave the default-price
+// list partial; the tool says so instead of an unqualified [].
+func TestGetLLMUsage_SaysPriceSourceIsUnknownForEarlierCalls(t *testing.T) {
+	var month string
+	sum := llmSummary(llmusage.Budget{})
+	sum.PriceSourceUnknownForModels, sum.PriceSourceUnknownCalls = []string{"m"}, 3
+	h := newHandler().WithLLMUsage(fakeLLMUsage{sum: sum, gotMonth: &month, log: &reads{}})
+	got := fencedBody(t, callTool(t, adminCtx(), h, "get_llm_usage", nil))
+	require.Equal(t, false, got["price_source_known"])
+	require.Contains(t, got["price_source_note"], "unknown for earlier calls")
+	require.Equal(t, []any{"m"}, got["price_source_unknown_for_models"])
+}
+
 func TestGetLLMUsage_NonAdminAndScopedCallersAreRefused(t *testing.T) {
 	var month string
 	log := &reads{}

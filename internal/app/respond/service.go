@@ -400,7 +400,7 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 		case gateEscalated && (plan.ActionClass == ClassDestroy || plan.ActionClass == ClassIsolate):
 			escalationReason = "policy_blocked"
 		case gateEscalated:
-			escalationReason = "insufficient_confidence"
+			escalationReason = EscalationInsufficientConfidence
 		default:
 			escalationReason = "verification_concern"
 		}

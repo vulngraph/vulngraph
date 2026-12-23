@@ -103,3 +103,13 @@ func TestLongJobRescueWindowsRetainOriginalExecutionTimeouts(t *testing.T) {
 		require.Equal(t, tc.execution+5*time.Minute, reg.timeout, tc.kind)
 	}
 }
+
+// A decision is LLM-bound and small: it has its own admission class, so the
+// enrichment-class kinds do not take its slots.
+func TestDecideHasItsOwnAdmissionClass(t *testing.T) {
+	class, managed := capacityClass(DecideArgs{}.Kind())
+	require.True(t, managed, "decide is admitted, never unmanaged")
+	require.Equal(t, worklimit.Decide, class)
+	class, _ = capacityClass(EnrichArgs{}.Kind())
+	require.Equal(t, worklimit.Enrich, class)
+}

@@ -25,12 +25,21 @@ type ReviewQueueReader interface {
 	Queue(ctx context.Context, actionClass string) ([]govern.QueueItem, error)
 }
 
+// coldStartNote explains confidence_reason in the decision tool descriptions,
+// so an agent does not read a cold start as a warning about the plan.
+const coldStartNote = "confidence_reason cold_start means cold start (no outcome history yet) for the action class and resource type: " +
+	"the insufficient band is the starting state, not a judgment of the plan. Evidence accrues from governor denials, recorded as failures, and from fixes the executor ran, recorded as successes. " +
+	"Denials alone can move the band only to low, so for a resource type with no executor action (an IAM role, say) confidence cannot rise above low: denying its proposals does not make the escalations stop. " +
+	"thin_history means some outcomes but too few, measured means the band rests on enough evidence, unknown means the record or lookup does not say."
+
 // WithDecisions registers the read-only decision trail and review queue tools.
 func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler {
 	h.register(tool{
 		Name: "get_decisions_summary",
 		Description: "Whole-trail aggregates of the agent decision trail, as GET /api/decisions/summary: totals by outcome (observed, escalated, parked for approval, " +
-			"suppressed by verdict), quick wins, unique resources, counts by action class, confidence band and escalation reason, and the findings escalated over and over (hotspots).",
+			"suppressed by verdict), quick wins, unique resources, counts by action class, confidence band and escalation reason, and the findings escalated over and over (hotspots). " +
+			"confidence_reasons counts what each band rested on and cold_start_escalations the insufficient_confidence escalations made in cold start: " +
+			coldStartNote,
 		InputSchema: objSchema(nil),
 		handler: func(ctx context.Context, _ map[string]any) (any, error) {
 			sum, err := d.DecisionsSummaryReport(ctx)
@@ -43,7 +52,7 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 	h.register(tool{
 		Name: "list_decisions",
 		Description: "One page of the agent decision trail, newest first, as GET /api/decisions: each decision's action, actor, target finding (title and resource), " +
-			"the fix guidance if one fits, and its details. next_cursor is present when more remain; pass it as cursor for the next page. Read only.",
+			"the fix guidance if one fits, its confidence_reason and its details. " + coldStartNote + " next_cursor is present when more remain; pass it as cursor for the next page. Read only.",
 		InputSchema: objSchema(map[string]any{
 			"limit":  intProp("page size (1-100, default 100)"),
 			"cursor": strProp("next_cursor from the previous page"),
@@ -73,7 +82,7 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 	h.register(tool{
 		Name: "get_review_queue",
 		Description: "The decisions awaiting a person's verdict, as GET /api/queue: clusters of findings with the proposed action class, outcome, worst score, " +
-			"blast radius (blast_radius_known false means not measured, never small) and confidence. READ ONLY: this tool cannot approve, deny or resolve anything; " +
+			"blast radius (blast_radius_known false means not measured, never small) and confidence with its confidence_reason. " + coldStartNote + " READ ONLY: this tool cannot approve, deny or resolve anything; " +
 			"only a signed-in person does that.",
 		InputSchema: objSchema(map[string]any{
 			"action_class": strProp("optional: only clusters of this action class (observe, remediate, modify, isolate or destroy)"),

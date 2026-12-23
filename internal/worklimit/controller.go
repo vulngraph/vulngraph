@@ -313,7 +313,7 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 		c.heavyProjected = c.heavyBase + c.lightPending + c.reserveFor(class)
 		c.heavyPeak, c.heavyChecked, c.heavyDraining, c.heavyLost = 0, false, false, false
 	} else {
-		if reason, cause := c.lightBlockedLocked(ticket); reason != "" {
+		if reason, cause := c.lightBlockedLocked(class, ticket); reason != "" {
 			return deferWork(reason, true, cause)
 		}
 		limit := c.status.EnrichConcurrency
@@ -342,7 +342,7 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 				return deferWork("large syncs are running; waiting for their results to be released", true, causeResource)
 			}
 		}
-		c.lightPending += lightAllowance
+		c.lightPending += allowanceFor(class)
 	}
 	delete(c.waiting, ticket)
 	c.next++

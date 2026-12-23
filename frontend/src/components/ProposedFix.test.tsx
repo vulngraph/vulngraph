@@ -13,6 +13,7 @@ const base: Decision = {
   target_resource: "arn:aws:s3:::data-lake",
   target_must_fix_reason: "internet-reachable · blast 4",
   target_remediation: "Enable S3 Block Public Access.",
+  confidence_reason: "measured",
 };
 
 test("a proposed fix shows what changes, why, its reach, how to undo it and how to run it by hand", () => {

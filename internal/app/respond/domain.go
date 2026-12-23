@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/vulngraph/vulngraph/internal/app/memory"
 )
 
 // ActionClass is the kind of remediation an action performs — the axis the
@@ -67,10 +69,14 @@ func (d Decision) Notifiable() bool {
 }
 
 // DecisionDetails is the part of a decision's audit details other code reads:
-// the plan's action class and the outcome.
+// the plan's action class, the outcome and the confidence it was decided at.
 type DecisionDetails struct {
-	ActionClass string  `json:"action_class"`
-	Outcome     Outcome `json:"outcome"`
+	ActionClass    string  `json:"action_class"`
+	Outcome        Outcome `json:"outcome"`
+	ConfidenceBand string  `json:"confidence_band"`
+	// SampleCount is nil when the row does not carry it, which leaves its
+	// confidence reason unknown rather than a cold start.
+	SampleCount *int `json:"sample_count"`
 }
 
 // ParseDecisionDetails reads a decision audit row's details JSON.
@@ -188,11 +194,60 @@ type DecisionsSummary struct {
 	UniqueResources     int // distinct resources behind the targeted findings
 	ActionClasses       map[string]int
 	ConfidenceBands     map[string]int
+	// ConfidenceReasons tallies what each decision's band rested on
+	// (memory.ConfidenceReason): cold_start, thin_history, measured, or
+	// unknown for a row that does not say.
+	ConfidenceReasons map[string]int
+	// ColdStartEscalations counts insufficient_confidence escalations made
+	// with no outcome history at all for their key.
+	ColdStartEscalations int
 	// EscalationReasons tallies Decision.EscalationReason over the trail,
 	// excluding empty (a row without a reason is not counted as any reason
 	// rather than miscounted as one).
 	EscalationReasons map[string]int
 	Hotspots          []EscalationHotspot
+}
+
+// ClassCount is one group of the decision trail by action class, confidence
+// band, escalation reason and what the row says about its outcome history.
+type ClassCount struct {
+	ActionClass, ConfidenceBand, EscalationReason string
+	// SamplesKnown is false for a row with no sample_count; AnySamples is
+	// whether it counted at least one outcome.
+	SamplesKnown, AnySamples bool
+	N                        int
+}
+
+// Add tallies one group. Empty classes, bands and escalation reasons are not
+// counted as any value; a row that does not say what its band rested on is
+// counted as an unknown reason, never as a cold start.
+func (s *DecisionsSummary) Add(c ClassCount) {
+	if c.ActionClass != "" {
+		s.ActionClasses[c.ActionClass] += c.N
+	}
+	if c.ConfidenceBand != "" {
+		s.ConfidenceBands[c.ConfidenceBand] += c.N
+	}
+	if c.EscalationReason != "" {
+		s.EscalationReasons[c.EscalationReason] += c.N
+	}
+	reason := memory.ReasonUnknown
+	if c.SamplesKnown {
+		reason = memory.ReasonFor(memory.Band(c.ConfidenceBand), c.AnySamples)
+	}
+	s.ConfidenceReasons[string(reason)] += c.N
+	if reason == memory.ReasonColdStart && c.EscalationReason == EscalationInsufficientConfidence {
+		s.ColdStartEscalations += c.N
+	}
+}
+
+// ConfidenceReason is what a decision's band rested on, read from its audit
+// details. Details that do not parse or carry no sample count are unknown.
+func (d DecisionDetails) ConfidenceReason() memory.ConfidenceReason {
+	if d.SampleCount == nil {
+		return memory.ReasonUnknown
+	}
+	return memory.ReasonFor(memory.Band(d.ConfidenceBand), *d.SampleCount > 0)
 }
 
 // EscalationHotspot is a finding escalated repeatedly (>=3 times) — a signal
@@ -202,6 +257,10 @@ type EscalationHotspot struct {
 	Count    int
 	Latest   time.Time
 }
+
+// EscalationInsufficientConfidence is the escalation reason when the gate
+// escalated for want of confidence.
+const EscalationInsufficientConfidence = "insufficient_confidence"
 
 // OutcomeNeedsAction and OutcomeSafeToFix are UI-derived filter values for
 // ListDecisions' outcome param — not raw Outcome values written to the audit

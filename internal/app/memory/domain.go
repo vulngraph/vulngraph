@@ -49,3 +49,43 @@ type Confidence struct {
 	SampleCount int     // raw number of outcomes considered
 	Band        Band
 }
+
+// ConfidenceReason says what a band rests on. It is not a band and changes
+// no routing: a cold-start key escalates exactly as any insufficient one does.
+// It lets a reader tell "nothing has been learned yet" from "what was learned
+// is thin" and from "measured".
+type ConfidenceReason string
+
+const (
+	// ReasonColdStart: no outcome has been recorded for the key yet. Outcomes
+	// come only from governor denials (failures) and fixes the executor ran
+	// (successes), so a key whose resource type has no executor action stays
+	// here until a denial, and denials alone can lift it only to BandLow.
+	ReasonColdStart ConfidenceReason = "cold_start"
+	// ReasonThinHistory: outcomes exist, but less than MinEffectiveN of
+	// decay-weighted evidence.
+	ReasonThinHistory ConfidenceReason = "thin_history"
+	// ReasonMeasured: the band is computed from enough evidence.
+	ReasonMeasured ConfidenceReason = "measured"
+	// ReasonUnknown: the record does not say, or the lookup failed.
+	ReasonUnknown ConfidenceReason = "unknown"
+)
+
+// ReasonFor derives the reason from a band and whether any outcome was
+// considered. A band that is not one this package produces is unknown.
+func ReasonFor(band Band, anyOutcomes bool) ConfidenceReason {
+	switch band {
+	case BandInsufficient:
+		if anyOutcomes {
+			return ReasonThinHistory
+		}
+		return ReasonColdStart
+	case BandLow, BandMedium, BandHigh:
+		return ReasonMeasured
+	default:
+		return ReasonUnknown
+	}
+}
+
+// Reason is ReasonFor this assessment.
+func (c Confidence) Reason() ConfidenceReason { return ReasonFor(c.Band, c.SampleCount > 0) }

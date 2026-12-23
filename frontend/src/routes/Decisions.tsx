@@ -13,7 +13,7 @@ import {
   ActionIcon, PatternGroupCard, QueueCard, TIER_META, TONE_CLASSES, actionTone, labelAction, tierQueue,
 } from "../components/queue";
 import { timeAgo as timeAgoBase, shortenId } from "../lib/format";
-import { OUTCOME_META } from "../lib/actions";
+import { CONFIDENCE_BAND_TITLE, CONFIDENCE_REASON_META, OUTCOME_META, confidenceText } from "../lib/actions";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "ago");
 
@@ -105,10 +105,19 @@ export function Decisions() {
   const escalationReasons = Object.entries(summary?.escalation_reasons ?? {})
     .filter(([key, n]) => n > 0 && key !== "pattern_denied")
     .sort((a, b) => b[1] - a[1]);
+  // Most insufficient_confidence escalations on a new install are a cold
+  // start: the ledger has no outcome yet for their key. Say so, so the count
+  // does not read as an alarm about the plans.
+  const coldStart = summary?.cold_start_escalations ?? 0;
   const escalationReasonParts = escalationReasons.map(([key, n]) => ({
     key,
-    text: `${n} ${ESCALATION_REASON_META[key]?.label ?? key.replace(/_/g, " ")}`,
-    title: ESCALATION_REASON_META[key]?.title,
+    text:
+      `${n} ${ESCALATION_REASON_META[key]?.label ?? key.replace(/_/g, " ")}` +
+      (key === "insufficient_confidence" && coldStart > 0 ? ` (${coldStart} ${CONFIDENCE_REASON_META.cold_start.label})` : ""),
+    title:
+      key === "insufficient_confidence" && coldStart > 0
+        ? `${CONFIDENCE_REASON_META.cold_start.title} ${ESCALATION_REASON_META[key]?.title ?? ""}`.trim()
+        : ESCALATION_REASON_META[key]?.title,
   }));
   // Say how many escalations the reasons cover — if any escalation lacks a
   // reason, the counts would otherwise read as a breakdown of all N and
@@ -403,10 +412,14 @@ function DecisionCard({ decision: d, onSelect }: { decision: Decision; onSelect:
               {labelAction(detail.action_class, d.action)}
             </span>
 
-            {/* Confidence band badge */}
+            {/* Confidence band badge, labelled with what it rests on: a cold
+                start is the ledger's starting state, not an alarm. */}
             {detail.confidence_band && (
-              <span className="rounded border border-border-subtle bg-surface-3 px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-text-3">
-                {detail.confidence_band}
+              <span
+                className="rounded border border-border-subtle bg-surface-3 px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-text-3"
+                title={CONFIDENCE_REASON_META[d.confidence_reason]?.title ?? CONFIDENCE_BAND_TITLE[detail.confidence_band]}
+              >
+                {confidenceText(detail.confidence_band, d.confidence_reason)}
               </span>
             )}
 

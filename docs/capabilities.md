@@ -153,7 +153,7 @@ account and region), whether any workload runs that image or it only sits in a r
 repository an ownership edge links to the image (`provenance` says how: a repository that names the
 image in its deploy config is `image_ref`, medium confidence). Rebuild the image from that repository
 and redeploy the workloads listed. A finding on a package shows the same summary. An image with no linked
-repository reads "unknown", which is not proof that nobody owns it, and a list cut at its limit says so. The
+repository reads "unknown", which is not proof that nobody owns it, and a list cut at its limit says so, with its counts as lower bounds. One row is one image digest, so several tags of the same digest show one tag. The
 same read is `GET /api/assets/{id}/locations`, and the MCP `get_asset_context` returns it as `locations`.
 
 ### VM disk scanning

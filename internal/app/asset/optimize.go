@@ -177,28 +177,30 @@ const (
 // high-water mark. Ids not returned are gone — either the row never existed or
 // the resource stopped being collected long enough ago that absence means deletion.
 func (r *CHRepo) LiveIDs(ctx context.Context, ids []string) ([]string, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-
-	placeholders, args := dbutil.CHIn(ids)
-	query := fmt.Sprintf(liveAssetIDs, placeholders)
-
-	var out []string
-	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return fmt.Errorf("scan: %w", err)
-			}
-			out = append(out, id)
-		}
-		return rows.Err()
-	}, query, args...)
+	// Ids can be long (EKS pod paths), and the IN list is substituted into the
+	// query text, so one unchunked list exceeds max_query_size.
+	batches, err := dbutil.CHStringBatches(ids)
 	if err != nil {
 		return nil, fmt.Errorf("LiveIDs: %w", err)
+	}
+	var out []string
+	for _, batch := range batches {
+		qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		placeholders, args := dbutil.CHIn(batch)
+		err := r.ch.Select(qCtx, func(rows driver.Rows) error {
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					return fmt.Errorf("scan: %w", err)
+				}
+				out = append(out, id)
+			}
+			return rows.Err()
+		}, fmt.Sprintf(liveAssetIDs, placeholders), args...)
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("LiveIDs: %w", err)
+		}
 	}
 	return out, nil
 }

@@ -10,11 +10,65 @@ import (
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
-// imageRunners pairs each workload with the image it runs. DISTINCT LIMIT stops
-// while streaming, so the read costs at most limit+1 pairs however many
-// workloads run the images; the extra pair proves truncation.
-const imageRunners = `SELECT DISTINCT src_id, src_type, dst_id FROM graph_edges
+// A package's runners are read by kind, so the image list is never spent on
+// virtual machines. DISTINCT LIMIT stops while streaming, so each read costs at
+// most limit+1 rows however many runners exist; the extra row proves truncation.
+const (
+	imagesOfPackage = `SELECT DISTINCT src_id FROM graph_edges
+	WHERE dst_id = ? AND edge_type = 'runs_package' AND src_type = 'container_image' AND ` + graphschema.EdgeFreshnessCond + ` LIMIT ?`
+	otherRunnersOfPackage = `SELECT count() FROM (SELECT DISTINCT src_id FROM graph_edges
+	WHERE dst_id = ? AND edge_type = 'runs_package' AND src_type != 'container_image' AND ` + graphschema.EdgeFreshnessCond + ` LIMIT ?)`
+
+	// imageRunners pairs each workload with the image it runs.
+	imageRunners = `SELECT DISTINCT src_id, src_type, dst_id FROM graph_edges
 	WHERE dst_id IN (%s) AND edge_type = 'runs_image' AND ` + graphschema.EdgeFreshnessCond + ` LIMIT ?`
+)
+
+// ImagesOfPackage returns up to limit container images with a fresh
+// runs_package edge to the package; truncated is true when more exist.
+func (r *CHRepo) ImagesOfPackage(ctx context.Context, packageID string, limit int) ([]string, bool, error) {
+	if limit < 1 || limit > MaxLocationImages {
+		return nil, false, fmt.Errorf("ImagesOfPackage: invalid read bounds")
+	}
+	ctx, cancel := r.lineageContext(ctx)
+	defer cancel()
+	var ids []string
+	err := r.ch.Select(ctx, func(rows driver.Rows) error {
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return fmt.Errorf("scan: %w", err)
+			}
+			ids = append(ids, id)
+		}
+		return rows.Err()
+	}, imagesOfPackage, packageID, limit+1)
+	if err != nil {
+		return nil, false, fmt.Errorf("ImagesOfPackage: %w", err)
+	}
+	return ids[:min(len(ids), limit)], len(ids) > limit, nil
+}
+
+// OtherRunnersOfPackage counts, up to limit, the fresh runners of the package
+// that are not container images. atLeast is true when the count stopped at limit.
+func (r *CHRepo) OtherRunnersOfPackage(ctx context.Context, packageID string, limit int) (n int, atLeast bool, err error) {
+	if limit < 1 {
+		return 0, false, fmt.Errorf("OtherRunnersOfPackage: invalid read bounds")
+	}
+	ctx, cancel := r.lineageContext(ctx)
+	defer cancel()
+	var count uint64
+	err = r.ch.Select(ctx, func(rows driver.Rows) error {
+		if !rows.Next() {
+			return fmt.Errorf("no count row")
+		}
+		return rows.Scan(&count)
+	}, otherRunnersOfPackage, packageID, limit+1)
+	if err != nil {
+		return 0, false, fmt.Errorf("OtherRunnersOfPackage: %w", err)
+	}
+	return min(int(count), limit), int(count) > limit, nil
+}
 
 // RunnersOfImages returns the fresh runs_image edges into the images, with
 // SrcID, SrcType and DstID set. truncated is true when more than limit exist.

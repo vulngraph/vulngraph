@@ -15,7 +15,7 @@ import { RuntimeEvents, canReceiveRuntimeEvents } from "../components/RuntimeEve
 import { AssetChangeRows } from "../components/AssetChangeRows";
 import { DiskScanPanel, isDiskScanVM } from "../components/DiskScanPanel";
 import { InstalledIn } from "../components/InstalledIn";
-import { emptyBlastNotice, installedSummary, isPackageId, type BlastDir, type Probe } from "../lib/locations";
+import { emptyBlastNotice, installProbe, installedSummary, isPackageId, type BlastDir, type Probe } from "../lib/locations";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 
@@ -272,7 +272,7 @@ export function AssetDetail() {
               <Empty message={emptyBlastNotice(
                 blastDir,
                 blastDir === "out" ? probeOf(incomingWalk, (d) => d.assets.length - 1) : probeOf(blast, (d) => d.assets.length - 1),
-                isPackage ? probeOf(locations, (d) => d.image_count + d.other_runner_count) : undefined,
+                isPackage ? installProbe(locations) : undefined,
               ).message} />
             )
           )}

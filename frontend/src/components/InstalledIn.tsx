@@ -51,15 +51,12 @@ export function InstalledIn({ assetId }: { assetId: string }) {
   return (
     <div>
       {loc.truncated && (
-        <p className="mb-2 text-[11px] text-text-3">Showing the first {loc.image_count} images; more ship this package.</p>
+        <p className="mb-2 text-[11px] text-text-3">Showing {loc.image_count} images; more may ship this package, so the counts are lower bounds.</p>
       )}
       {loc.running_truncated && (
         <p className="mb-2 text-[11px] text-text-3">The workload read was cut short: running counts are lower bounds and “unknown” images were not measured.</p>
       )}
-      {loc.other_runner_count > 0 && (
-        <p className="mb-2 text-[11px] text-text-3">{loc.other_runner_count} other runner{loc.other_runner_count === 1 ? "" : "s"} (not container images) also ship it.</p>
-      )}
-      {loc.images.length === 0 && <p className="text-[12px] text-text-3">No container image is recorded for this package.</p>}
+      {loc.images.length === 0 && <p className="text-[12px] text-text-3">{loc.truncated ? "No image was found in the part of the list that was read; more may exist." : "No container image is recorded for this package."}</p>}
       {loc.images.length > 0 && (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-[11px]">

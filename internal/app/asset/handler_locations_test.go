@@ -99,6 +99,8 @@ func TestLocationsHandler_AccountScope(t *testing.T) {
 	require.Equal(t, "image/sha256:bbb", body.Images[0].ID)
 	require.Equal(t, []string{"444455556666"}, body.Accounts)
 	require.NotContains(t, rec.Body.String(), "111122223333")
+	require.False(t, body.OtherRunnersKnown)
+	require.Contains(t, body.OwnersReason, "account-limited")
 
 	require.Equal(t, http.StatusNotFound, getLocations(t, repo, "image/sha256:aaa", "", []string{"444455556666"}).Code)
 }

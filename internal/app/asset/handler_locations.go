@@ -14,14 +14,19 @@ import (
 // with the MCP get_asset_context tool. image_count, running_image_count and
 // accounts describe the returned images; truncated says the list is a prefix.
 type LocationsResponse struct {
-	AssetID           string          `json:"asset_id"`
-	ImageCount        int             `json:"image_count"`
-	RunningImageCount int             `json:"running_image_count"`
-	Accounts          []string        `json:"accounts"`
-	Truncated         bool            `json:"truncated"`
-	RunningTruncated  bool            `json:"running_truncated"`
-	OtherRunnerCount  int             `json:"other_runner_count"`
-	Images            []locationImage `json:"images"`
+	AssetID           string   `json:"asset_id"`
+	ImageCount        int      `json:"image_count"`
+	RunningImageCount int      `json:"running_image_count"`
+	Accounts          []string `json:"accounts"`
+	Truncated         bool     `json:"truncated"`
+	RunningTruncated  bool     `json:"running_truncated"`
+	OtherRunnerCount  int      `json:"other_runner_count"`
+	// OtherRunnersKnown false means the count was not read (an account-limited
+	// caller); OtherRunnersAtLeast means it stopped at its cap.
+	OtherRunnersKnown   bool            `json:"other_runners_known"`
+	OtherRunnersAtLeast bool            `json:"other_runners_at_least"`
+	OwnersReason        string          `json:"owners_reason,omitempty"`
+	Images              []locationImage `json:"images"`
 }
 
 type locationImage struct {
@@ -66,7 +71,11 @@ func ToLocationsResponse(l Locations) LocationsResponse {
 	resp := LocationsResponse{
 		AssetID: l.AssetID, ImageCount: len(l.Images), RunningImageCount: l.RunningImageCount(),
 		Accounts: append([]string{}, l.AccountIDs()...), Truncated: l.Truncated, RunningTruncated: l.RunningTruncated,
-		OtherRunnerCount: l.OtherRunners, Images: make([]locationImage, 0, len(l.Images)),
+		OtherRunnerCount: l.OtherRunners, OtherRunnersKnown: l.OtherRunnersKnown, OtherRunnersAtLeast: l.OtherRunnersAtLeast,
+		Images: make([]locationImage, 0, len(l.Images)),
+	}
+	if l.OwnersWithheld {
+		resp.OwnersReason = "not shown to an account-limited credential: repositories belong to no account"
 	}
 	for _, im := range l.Images {
 		out := locationImage{

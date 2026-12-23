@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
-import { emptyBlastNotice, installedSummary } from "../lib/locations";
+import { emptyBlastNotice, imageLabel, installProbe, installedSummary, runningLabel } from "../lib/locations";
 
 const PKG = "pkg:pypi/example-lib@1.2.0";
 const pkgPath = `/api/assets/${encodeURIComponent(PKG)}`;
@@ -63,6 +63,8 @@ const locations = {
   truncated: false,
   running_truncated: false,
   other_runner_count: 0,
+  other_runners_known: true,
+  other_runners_at_least: false,
   images: [runningImage, registryImage],
 };
 
@@ -256,23 +258,65 @@ test("a finding on a non-package resource has no install summary", async () => {
 // The guard: incoming evidence of any kind forbids "Isolated".
 test("emptyBlastNotice is Isolated only when no read found, or failed to find, an incoming edge", () => {
   const ready = (count: number) => ({ status: "ready" as const, count });
+  const installs = (count: number, others = 0) => ({ status: "ready" as const, count, others });
+  const failed = { status: "error" as const, count: 0 };
   for (const dir of ["out", "in", "both"] as const) {
     expect(emptyBlastNotice(dir, ready(0)).kind).toBe("isolated");
     expect(emptyBlastNotice(dir, ready(3)).kind).toBe("incoming");
-    expect(emptyBlastNotice(dir, ready(0), ready(5)).kind).toBe("incoming");
-    expect(emptyBlastNotice(dir, { status: "error", count: 0 }).kind).toBe("unknown");
-    expect(emptyBlastNotice(dir, ready(0), { status: "error", count: 0 }).kind).toBe("unknown");
+    expect(emptyBlastNotice(dir, ready(0), installs(5)).kind).toBe("incoming");
+    expect(emptyBlastNotice(dir, failed).kind).toBe("unknown");
+    expect(emptyBlastNotice(dir, ready(0), { ...failed, others: 0 }).kind).toBe("unknown");
     expect(emptyBlastNotice(dir, { status: "loading", count: 0 }).kind).toBe("pending");
-    expect(emptyBlastNotice(dir, { status: "error", count: 0 }, ready(2)).kind).toBe("incoming");
+    expect(emptyBlastNotice(dir, failed, installs(2)).kind).toBe("incoming");
   }
 });
 
-test("installedSummary treats a truncated list as a lower bound", () => {
-  expect(installedSummary({ ...locations, truncated: true, running_truncated: true })).toBe(
-    "Installed in at least 2 images across 2 accounts (1+ running)",
+test("VMs that ship a package are counted apart from images and still forbid Isolated", () => {
+  const n = emptyBlastNotice("out", { status: "ready", count: 0 }, { status: "ready", count: 0, others: 3 });
+  expect(n.kind).toBe("incoming");
+  expect(n.message).toContain("3 other runners (not container images)");
+  expect(n.message).not.toMatch(/Installed in \d+ image/);
+});
+
+test("a truncated read that found no image is not absence", () => {
+  expect(installProbe({ isError: false, data: { ...locations, image_count: 0, images: [], accounts: [], truncated: true } }).status).toBe("error");
+  expect(installProbe({ isError: false, data: { ...locations, image_count: 0, images: [], accounts: [] } }).status).toBe("ready");
+});
+
+test("installedSummary treats a truncated list as a lower bound in every count", () => {
+  expect(installedSummary({ ...locations, truncated: true })).toBe(
+    "Installed in at least 2 images across at least 2 accounts (at least 1 running)",
   );
+  expect(installedSummary({ ...locations, running_truncated: true })).toBe("Installed in 2 images across 2 accounts (at least 1 running)");
   expect(installedSummary({ ...locations, image_count: 1, accounts: ["111122223333"], running_image_count: 0 })).toBe(
     "Installed in 1 image across 1 account (0 running)",
   );
-  expect(installedSummary({ ...locations, image_count: 0, images: [], other_runner_count: 2, accounts: [] })).toContain("2 other runners");
+});
+
+test("an empty truncated list is unknown, never none", () => {
+  const empty = { ...locations, image_count: 0, images: [], accounts: [], running_image_count: 0 };
+  expect(installedSummary({ ...empty, truncated: true })).toMatch(/^Unknown/);
+  expect(installedSummary(empty)).toBe("No container image ships this package");
+});
+
+test("other runners are labelled apart from images and bounded", () => {
+  const empty = { ...locations, image_count: 0, images: [], accounts: [], running_image_count: 0 };
+  expect(installedSummary({ ...empty, other_runner_count: 2 })).toBe(
+    "Not installed in any container image; 2 other runners (not container images) ship it",
+  );
+  expect(installedSummary({ ...locations, other_runner_count: 1000, other_runners_at_least: true })).toContain(
+    "also at least 1000 other runners (not container images)",
+  );
+  expect(installedSummary({ ...locations, other_runner_count: 4, other_runners_known: false })).not.toContain("other runner");
+});
+
+test("a registry image whose workload read was cut short is unknown, not registry only", () => {
+  expect(runningLabel({ ...registryImage, in_registry: true, running_known: false })).toBe("unknown");
+  expect(runningLabel(registryImage)).toBe("registry only");
+  expect(runningLabel({ ...registryImage, in_registry: false })).toBe("no running workload seen");
+});
+
+test("an image with no repository is labelled by its digest, never blank", () => {
+  expect(imageLabel({ ...registryImage, repository: "", tag: "" })).toBe("bbbbbbbbbbbb");
+  expect(imageLabel(runningImage)).toContain("example/app:1.0");
 });

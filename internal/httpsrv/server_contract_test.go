@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -51,6 +52,7 @@ func TestOpenAPIContract(t *testing.T) {
 	// A finding carrying routing context, and a channel scoped by it, so the
 	// owner/environment/suppression fields validate populated, not only empty.
 	routedFinding, routedAsset := seedRoutedFinding(t)
+	locationsPkg := seedLocationsPackage(t)
 	channelName := "contract-routing-" + time.Now().Format("150405.000000")
 	channelBody := `{"type":"webhook","name":"` + channelName + `","webhook_url":"https://example.com/h","enabled":true,` +
 		`"event_types":["finding"],"severities":[],"owner_teams":["@acme/Payments"],"environments":["prod"],"route_unowned":true}`
@@ -93,6 +95,11 @@ func TestOpenAPIContract(t *testing.T) {
 		{"note on routed finding", http.MethodPost, "/api/notes", admin,
 			`{"subject_kind":"finding","subject_id":"` + routedFinding + `","body":"accepted by the owning team","expires_at":"` + time.Now().Add(30*24*time.Hour).UTC().Format(time.RFC3339) + `"}`, http.StatusCreated},
 		{"finding detail suppressed", http.MethodGet, "/api/findings/" + routedFinding, admin, "", http.StatusOK},
+		{"asset locations of a package", http.MethodGet, "/api/assets/" + locationsPkg + "/locations", viewer, "", http.StatusOK},
+		{"asset locations unknown asset", http.MethodGet, "/api/assets/nope/locations", viewer, "", http.StatusNotFound},
+		{"asset locations of a non-package", http.MethodGet, "/api/assets/" + routedAsset + "/locations", viewer, "", http.StatusBadRequest},
+		{"asset locations bad limit", http.MethodGet, "/api/assets/" + locationsPkg + "/locations?limit=0", viewer, "", http.StatusBadRequest},
+		{"asset locations unauthenticated", http.MethodGet, "/api/assets/" + locationsPkg + "/locations", nil, "", http.StatusUnauthorized},
 		{"asset detail with owner", http.MethodGet, "/api/assets/" + routedAsset, admin, "", http.StatusOK},
 		{"create scoped channel", http.MethodPost, "/api/alerts/channels", admin, channelBody, http.StatusCreated},
 		{"create channel bad environment", http.MethodPost, "/api/alerts/channels", admin,
@@ -485,4 +492,37 @@ func seedRoutedFinding(t *testing.T) (findingID, assetID string) {
 		_ = ch.Exec(ctx, "ALTER TABLE findings DELETE WHERE id = ?", findingID)
 	})
 	return findingID, assetID
+}
+
+// seedLocationsPackage seeds a package shipped by one image that a pod runs and
+// a repository claims, so the locations response validates populated.
+func seedLocationsPackage(t *testing.T) string {
+	t.Helper()
+	ctx := context.Background()
+	ch, err := db.NewCH(ctx, chDSN, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+
+	p := "it-contract-loc-" + time.Now().Format("150405.000000")
+	pkg, img, pod, repoID := "pkg:pypi/"+p+"@1.0", p+"-image", p+"-pod", p+"-repo"
+	now := time.Now().Truncate(time.Second)
+	repo := asset.NewCHRepo(ch)
+	require.NoError(t, repo.UpsertAssets(ctx, []asset.Asset{
+		{ID: pkg, Name: p, Type: "package", DiscoveredAt: now, LastSeen: now},
+		{ID: img, Name: "registry.example/app:1.0", Type: "container_image", Provider: asset.ProviderAWS, AccountID: "111122223333",
+			Metadata: map[string]string{"image_id": "sha256:abc", "in_registry": "true"}, DiscoveredAt: now, LastSeen: now},
+		{ID: pod, Name: "app-0", Type: "k8s_pod", Provider: asset.ProviderKubernetes, Region: "cluster", DiscoveredAt: now, LastSeen: now},
+		{ID: repoID, Name: "example/app", Type: "github_repo", DiscoveredAt: now, LastSeen: now},
+	}))
+	require.NoError(t, repo.UpsertEdges(ctx, []asset.Edge{
+		{SrcID: img, SrcType: "container_image", DstID: pkg, DstType: "package", EdgeType: "runs_package"},
+		{SrcID: pod, SrcType: "k8s_pod", DstID: img, DstType: "container_image", EdgeType: "runs_image"},
+		{SrcID: img, SrcType: "container_image", DstID: repoID, DstType: "github_repo", EdgeType: "defined_in",
+			Properties: map[string]string{"provenance": "image_ref", "confidence": "medium"}},
+	}))
+	t.Cleanup(func() {
+		_ = ch.Exec(ctx, "ALTER TABLE assets DELETE WHERE startsWith(id, ?) OR id = ?", p, pkg)
+		_ = ch.Exec(ctx, "ALTER TABLE graph_edges DELETE WHERE startsWith(src_id, ?)", p)
+	})
+	return url.PathEscape(pkg)
 }

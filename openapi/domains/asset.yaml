@@ -274,24 +274,28 @@ components:
           items: { $ref: '#/components/schemas/Edge' }
     AssetLocations:
       type: object
-      required: [asset_id, image_count, running_image_count, accounts, truncated, running_truncated, other_runner_count, images]
+      required: [asset_id, image_count, running_image_count, accounts, truncated, running_truncated, other_runner_count, other_runners_known, other_runners_at_least, images]
       properties:
         asset_id: { type: string }
-        image_count: { type: integer, description: 'Images in this response; a lower bound when truncated.' }
-        running_image_count: { type: integer, description: 'Images with at least one running workload.' }
+        image_count: { type: integer, description: 'Images in this response; with truncated true a lower bound, and zero then means none was found in the part read, not none exists.' }
+        running_image_count: { type: integer, description: 'Images with at least one running workload; a lower bound when truncated or running_truncated.' }
         accounts:
           type: array
-          description: Distinct accounts of the returned images.
+          description: Distinct accounts of the returned images; a lower bound when truncated.
           items: { type: string }
-        truncated: { type: boolean, description: 'The image list stopped at the limit, so counts and accounts cover only the returned images.' }
+        truncated: { type: boolean, description: 'The image list stopped at the limit (or, for an account-limited caller, the read stopped before every image could be checked), so counts and accounts cover only the returned images and are lower bounds.' }
         running_truncated: { type: boolean, description: 'The workload read stopped at its cap; an image with running_known false has no measurement.' }
         other_runner_count:
           type: integer
-          description: Runners of the package that are not container images (virtual machines, repositories); not listed here.
+          description: Runners of the package that are not container images (virtual machines, repositories); not listed here. Meaningful only when other_runners_known.
+        other_runners_known: { type: boolean, description: 'False when the count was not read; an account-limited caller cannot have it limited to their accounts.' }
+        other_runners_at_least: { type: boolean, description: 'The count stopped at its cap.' }
+        owners_reason: { type: string, description: 'Present when owners are not shown (an account-limited credential): every image then has owner_known false.' }
         images:
           type: array
           items: { $ref: '#/components/schemas/InstalledImage' }
     InstalledImage:
+      description: One row per image digest; several tags of the same digest are one image and show one tag.
       type: object
       required: [id, repository, digest, in_registry, running_count, running_known, running, owner_known, owners]
       properties:

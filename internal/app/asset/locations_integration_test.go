@@ -4,7 +4,9 @@ package asset
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,6 +67,11 @@ func TestLocations_AgainstClickHouse(t *testing.T) {
 			if err := b.Append(imgStale, "container_image", pkg, "package", "runs_package", "{}", now.Add(-72*time.Hour)); err != nil {
 				return err
 			}
+			for i := range 5 {
+				if err := b.Append(fmt.Sprintf("%s-vm-%d", p, i), "ec2_instance", pkg, "package", "runs_package", "{}", now); err != nil {
+					return err
+				}
+			}
 			return b.Append(p+"-pod-gone", "k8s_pod", imgRunning, "container_image", "runs_image", "{}", now.Add(-72*time.Hour))
 		}))
 
@@ -85,15 +92,54 @@ func TestLocations_AgainstClickHouse(t *testing.T) {
 	require.Zero(t, loc.Images[1].RunningCount)
 	require.Empty(t, loc.Images[1].Owners)
 	require.Equal(t, []string{"111122223333", "444455556666"}, loc.AccountIDs())
+	require.Equal(t, 5, loc.OtherRunners, "VMs are counted apart from images")
+	require.True(t, loc.OtherRunnersKnown)
+	require.False(t, loc.OtherRunnersAtLeast)
 
 	capped, err := NewService(repo).Locations(ctx, pkg, LocationsFilter{Limit: 1})
 	require.NoError(t, err)
 	require.Len(t, capped.Images, 1)
 	require.True(t, capped.Truncated)
+	require.Equal(t, 5, capped.OtherRunners, "five VM runners did not use up the image limit")
 
 	scoped, err := NewService(repo).Locations(ctx, pkg, LocationsFilter{AccountIn: []string{"444455556666"}})
 	require.NoError(t, err)
 	require.Len(t, scoped.Images, 1)
 	require.Equal(t, imgRegistry, scoped.Images[0].ID)
+	require.False(t, scoped.OtherRunnersKnown)
+	require.True(t, scoped.OwnersWithheld)
 
+}
+
+// TestLiveIDs_LongIDsAreChunked sends more id bytes than one query can carry
+// (EKS pod ids run to ~160 bytes): the read must be chunked, not fail with
+// max_query_size, and still return exactly the live ids.
+func TestLiveIDs_LongIDsAreChunked(t *testing.T) {
+	if os.Getenv("TEST_CLICKHOUSE_URL") == "" {
+		t.Skip("requires isolated migrated ClickHouse")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	ch, err := db.NewCH(ctx, os.Getenv("TEST_CLICKHOUSE_URL"), 4)
+	require.NoError(t, err)
+	defer ch.Close()
+	p := "liveids-" + uuid.NewString()
+	t.Cleanup(func() {
+		_ = ch.Exec(context.Background(), "DELETE FROM assets WHERE startsWith(id,?) SETTINGS mutations_sync=1", p)
+	})
+	pad := strings.Repeat("x", 150)
+	var ids []string
+	var rows []Asset
+	for i := range 2500 {
+		id := fmt.Sprintf("%s/%s/%05d", p, pad, i)
+		ids = append(ids, id)
+		if i%50 == 0 {
+			rows = append(rows, Asset{ID: id, Name: "pod", Type: "k8s_pod", LastSeen: time.Now()})
+		}
+	}
+	repo := NewCHRepo(ch)
+	require.NoError(t, repo.UpsertAssets(ctx, rows))
+	live, err := repo.LiveIDs(ctx, ids)
+	require.NoError(t, err)
+	require.Len(t, live, len(rows))
 }

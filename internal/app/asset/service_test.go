@@ -456,6 +456,36 @@ func (f *fakeRepo) LineageSources(ctx context.Context, ids []string, typ string,
 	return edges[:min(len(edges), limit)], len(edges) > limit, nil
 }
 
+// ImagesOfPackage and OtherRunnersOfPackage split a package's runs_package
+// edges by runner type, as the real reads do.
+func (f *fakeRepo) ImagesOfPackage(ctx context.Context, packageID string, limit int) ([]string, bool, error) {
+	edges, err := f.EdgesInto(ctx, packageID, "runs_package")
+	if err != nil {
+		return nil, false, err
+	}
+	var ids []string
+	for _, e := range edges {
+		if e.SrcType == "container_image" {
+			ids = append(ids, e.SrcID)
+		}
+	}
+	return ids[:min(len(ids), limit)], len(ids) > limit, nil
+}
+
+func (f *fakeRepo) OtherRunnersOfPackage(ctx context.Context, packageID string, limit int) (int, bool, error) {
+	edges, err := f.EdgesInto(ctx, packageID, "runs_package")
+	if err != nil {
+		return 0, false, err
+	}
+	n := 0
+	for _, e := range edges {
+		if e.SrcType != "container_image" {
+			n++
+		}
+	}
+	return min(n, limit), n > limit, nil
+}
+
 // RunnersOfImages serves runs_image edges from the fake's edge map; the cap
 // makes truncation testable.
 func (f *fakeRepo) RunnersOfImages(_ context.Context, imageIDs []string, limit int) ([]Edge, bool, error) {

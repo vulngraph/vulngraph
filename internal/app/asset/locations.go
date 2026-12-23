@@ -20,6 +20,7 @@ const (
 	// images, and maxRunningShown the workloads listed per image.
 	locationRunnerEdges = 2000
 	maxRunningShown     = 10
+	maxOtherRunners     = 1000
 )
 
 // LocationsFilter bounds one locations read. Limit 0 means DefaultLocationImages.
@@ -41,10 +42,17 @@ type Locations struct {
 	// RunningTruncated means the workload read stopped at its cap: an image
 	// without workloads is then unknown, and running counts are lower bounds.
 	RunningTruncated bool
-	// OtherRunners counts runners of the package that are not container
-	// images (virtual machines, repositories), so the image list is not read
-	// as the whole footprint.
-	OtherRunners int
+	// OtherRunners counts runners of the package that are not container images
+	// (virtual machines, repositories), so the image list is not read as the
+	// whole footprint. It is a count up to a cap (OtherRunnersAtLeast says it
+	// stopped there) and is not read for an account-limited caller, because it
+	// cannot be limited to their accounts (OtherRunnersKnown false).
+	OtherRunners        int
+	OtherRunnersKnown   bool
+	OtherRunnersAtLeast bool
+	// OwnersWithheld means repositories belong to no account, so an
+	// account-limited caller is not shown them: owners are unread, not absent.
+	OwnersWithheld bool
 }
 
 // AccountIDs returns the distinct accounts of the images, sorted.

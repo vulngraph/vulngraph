@@ -27,23 +27,32 @@ func (s *Service) Locations(ctx context.Context, id string, f LocationsFilter) (
 	}
 	limit = min(limit, MaxLocationImages)
 
-	out := Locations{AssetID: id}
+	scoped := len(f.AccountIn) > 0
+	out := Locations{AssetID: id, OwnersWithheld: scoped}
 	var imageIDs []string
 	switch a.Type {
 	case "container_image":
 		imageIDs = []string{id}
 	case "package":
-		edges, truncated, err := s.repo.LineageSources(ctx, []string{id}, "runs_package", limit)
+		// A scoped caller's images are picked after the read, so read the
+		// widest page: the limit applies to what is in scope, and a cut read
+		// stays truncated because the unread images may be in scope.
+		readLimit := limit
+		if scoped {
+			readLimit = MaxLocationImages
+		}
+		var truncated bool
+		imageIDs, truncated, err = s.repo.ImagesOfPackage(ctx, id, readLimit)
 		if err != nil {
-			return Locations{}, fmt.Errorf("Locations: runners of %s: %w", id, err)
+			return Locations{}, fmt.Errorf("Locations: images of %s: %w", id, err)
 		}
 		out.Truncated = truncated
-		for _, e := range edges {
-			if e.SrcType == "container_image" {
-				imageIDs = append(imageIDs, e.SrcID)
-			} else {
-				out.OtherRunners++
+		if !scoped {
+			out.OtherRunners, out.OtherRunnersAtLeast, err = s.repo.OtherRunnersOfPackage(ctx, id, maxOtherRunners)
+			if err != nil {
+				return Locations{}, fmt.Errorf("Locations: other runners of %s: %w", id, err)
 			}
+			out.OtherRunnersKnown = true
 		}
 	default:
 		return Locations{}, fmt.Errorf("Locations: %w", ErrNoLocations)
@@ -68,14 +77,19 @@ func (s *Service) Locations(ctx context.Context, id string, f LocationsFilter) (
 		}
 		out.Images = append(out.Images, im)
 	}
+	if len(out.Images) > limit {
+		out.Images, out.Truncated = out.Images[:limit], true
+	}
 	if len(out.Images) == 0 {
 		return out, nil
 	}
 	if err := s.attachRunning(ctx, &out, f.AccountIn); err != nil {
 		return Locations{}, err
 	}
-	if err := s.attachOwners(ctx, &out); err != nil {
-		return Locations{}, err
+	if !scoped {
+		if err := s.attachOwners(ctx, &out); err != nil {
+			return Locations{}, err
+		}
 	}
 	sort.SliceStable(out.Images, func(i, j int) bool {
 		a, b := out.Images[i], out.Images[j]

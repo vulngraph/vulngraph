@@ -2737,6 +2737,7 @@ export interface components {
             provenance: string;
             confidence?: string;
         };
+        /** @description One row per image digest; several tags of the same digest are one image and show one tag. */
         InstalledImage: {
             id: string;
             /** @description Image name without tag or digest. */
@@ -2762,18 +2763,24 @@ export interface components {
         };
         AssetLocations: {
             asset_id: string;
-            /** @description Images in this response; a lower bound when truncated. */
+            /** @description Images in this response; with truncated true a lower bound, and zero then means none was found in the part read, not none exists. */
             image_count: number;
-            /** @description Images with at least one running workload. */
+            /** @description Images with at least one running workload; a lower bound when truncated or running_truncated. */
             running_image_count: number;
-            /** @description Distinct accounts of the returned images. */
+            /** @description Distinct accounts of the returned images; a lower bound when truncated. */
             accounts: string[];
-            /** @description The image list stopped at the limit, so counts and accounts cover only the returned images. */
+            /** @description The image list stopped at the limit (or, for an account-limited caller, the read stopped before every image could be checked), so counts and accounts cover only the returned images and are lower bounds. */
             truncated: boolean;
             /** @description The workload read stopped at its cap; an image with running_known false has no measurement. */
             running_truncated: boolean;
-            /** @description Runners of the package that are not container images (virtual machines, repositories); not listed here. */
+            /** @description Runners of the package that are not container images (virtual machines, repositories); not listed here. Meaningful only when other_runners_known. */
             other_runner_count: number;
+            /** @description False when the count was not read; an account-limited caller cannot have it limited to their accounts. */
+            other_runners_known: boolean;
+            /** @description The count stopped at its cap. */
+            other_runners_at_least: boolean;
+            /** @description Present when owners are not shown (an account-limited credential): every image then has owner_known false. */
+            owners_reason?: string;
             images: components["schemas"]["InstalledImage"][];
         };
         AssetChange: {

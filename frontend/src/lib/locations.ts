@@ -11,20 +11,29 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
+function otherRunnersText(loc: AssetLocations): string {
+  const at = loc.other_runners_at_least ? "at least " : "";
+  return `${at}${plural(loc.other_runner_count, "other runner")} (not container images)`;
+}
+
 // installedSummary says where a package is installed. A truncated list is a
-// prefix, so its counts are lower bounds ("at least").
+// prefix, so every count in it is a lower bound ("at least"), and an empty
+// truncated list is unknown, never "none".
 export function installedSummary(loc: AssetLocations): string {
   const n = loc.image_count;
+  const hasOthers = loc.other_runners_known && loc.other_runner_count > 0;
   if (n === 0) {
-    return loc.other_runner_count > 0
-      ? `Not installed in any container image; ${plural(loc.other_runner_count, "other runner")} ship it`
+    if (loc.truncated) return "Unknown — no image was found in the part of the list that was read; more may exist";
+    return hasOthers
+      ? `Not installed in any container image; ${otherRunnersText(loc)} ship it`
       : "No container image ships this package";
   }
   const atLeast = loc.truncated ? "at least " : "";
   const accounts = loc.accounts.length;
-  const running = loc.running_truncated ? `${loc.running_image_count}+ running` : `${loc.running_image_count} running`;
-  const across = accounts > 0 ? ` across ${plural(accounts, "account")}` : "";
-  return `Installed in ${atLeast}${plural(n, "image")}${across} (${running})`;
+  const across = accounts > 0 ? ` across ${atLeast}${plural(accounts, "account")}` : "";
+  const running = `${loc.truncated || loc.running_truncated ? "at least " : ""}${loc.running_image_count} running`;
+  const others = hasOthers ? `; also ${otherRunnersText(loc)}` : "";
+  return `Installed in ${atLeast}${plural(n, "image")}${across} (${running})${others}`;
 }
 
 // digest12 shortens "sha256:<hex>" to its first twelve hex digits.
@@ -33,7 +42,9 @@ export function digest12(digest: string): string {
   return hex.length > 12 ? hex.slice(0, 12) : hex;
 }
 
+// imageLabel is repository:tag, falling back to the short digest so a link is never blank.
 export function imageLabel(im: InstalledImage): string {
+  if (!im.repository) return digest12(im.digest) || im.id;
   return im.tag ? `${im.repository}:${im.tag}` : im.repository;
 }
 
@@ -51,6 +62,22 @@ export interface Probe {
   status: ProbeStatus;
   count: number;
 }
+// InstallProbe is a package's install locations as evidence: container images
+// and other runners (VMs) are counted apart.
+export interface InstallProbe extends Probe {
+  others: number;
+}
+
+// installProbe turns a locations read into evidence. A truncated read that
+// found no image proves nothing, so it is "error", not absence.
+export function installProbe(q: { isError: boolean; data?: AssetLocations }): InstallProbe {
+  if (q.isError) return { status: "error", count: 0, others: 0 };
+  if (q.data === undefined) return { status: "loading", count: 0, others: 0 };
+  const d = q.data;
+  const others = d.other_runners_known ? d.other_runner_count : 0;
+  if (d.truncated && d.image_count === 0) return { status: "error", count: 0, others };
+  return { status: "ready", count: d.image_count, others };
+}
 
 export type EmptyBlast =
   | { kind: "isolated"; message: string }
@@ -63,12 +90,15 @@ export type EmptyBlast =
 // on the incoming side: the reached-by walk (the current walk when dir is in
 // or both, a probe otherwise) and, for a package, its install locations. A
 // read that failed or is pending is never absence.
-export function emptyBlastNotice(dir: BlastDir, incoming: Probe, installs?: Probe): EmptyBlast {
-  const probes = installs ? [incoming, installs] : [incoming];
-  const found = probes.find((p) => p.status === "ready" && p.count > 0);
+export function emptyBlastNotice(dir: BlastDir, incoming: Probe, installs?: InstallProbe): EmptyBlast {
+  const probes: Probe[] = installs ? [incoming, installs] : [incoming];
+  const installed = installs !== undefined && installs.status === "ready" && (installs.count > 0 || installs.others > 0);
+  const found = installed || (incoming.status === "ready" && incoming.count > 0);
   if (found) {
-    const what = installs && installs.status === "ready" && installs.count > 0
-      ? `Installed in ${plural(installs.count, "image")} (listed above)`
+    const what = installed
+      ? installs.count > 0
+        ? `Installed in ${plural(installs.count, "image")} (listed above)`
+        : `${plural(installs.others, "other runner")} (not container images) ship this package`
       : `${plural(incoming.count, "asset")} reach${incoming.count === 1 ? "es" : ""} this asset`;
     return {
       kind: "incoming",

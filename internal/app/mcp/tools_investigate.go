@@ -85,17 +85,11 @@ type edgeWire struct {
 // toWire replaces the domain values in an investigation bundle with the
 // response shapes get_asset_context serves: the asset block of
 // GET /api/assets/{id} (credential metadata dropped, risk_known beside the
-// risk), reachable assets as reachable rows and edges as edge rows. A domain
-// struct would serve its Go field names and its raw metadata.
+// risk) and edges as edge rows; the reachable assets are already reachable
+// rows (assetctx.ReachableRow). A domain struct would serve its Go field names
+// and its raw metadata.
 func (h *Handler) toWire(ctx context.Context, out map[string]any, a asset.Asset) {
 	out["asset"] = h.assetDetail(ctx, a)
-	if reach, ok := out["blast_radius_assets"].([]asset.Asset); ok {
-		rows := make([]reachableAsset, len(reach))
-		for i, r := range reach {
-			rows[i] = reachableAsset{ID: r.ID, Name: r.Name, Type: r.Type, Provider: string(r.Provider), AccountID: r.AccountID, RiskScore: r.RiskScore}
-		}
-		out["blast_radius_assets"] = rows
-	}
 	if edges, ok := out["blast_radius_edges"].([]asset.Edge); ok {
 		rows := make([]edgeWire, len(edges))
 		for i, e := range edges {

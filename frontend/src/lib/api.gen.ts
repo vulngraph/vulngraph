@@ -2755,8 +2755,14 @@ export interface components {
         };
         BlastRadius: {
             seed_id: string;
+            /** @description The depth walked: the requested depth, or by default the seed's own (2, or 3 for a Kubernetes workload, whose pods reach their role through a service account). */
             max_depth: number;
             truncated: boolean;
+            /** @description Concept nodes the edges end at (the internet, the secret:* wildcard, data classes). They are drawn with the graph but are not assets, so no count includes them. */
+            sentinels: {
+                id: string;
+                type: string;
+            }[];
             /** @description Present only for a Kubernetes workload's outward walk: the number of its pods the reach was taken through. The assets are the workload, those pods and what they reach; 0 means the workload has no pods in the inventory. */
             via_pods?: number;
             assets: components["schemas"]["Asset"][];
@@ -3358,12 +3364,16 @@ export interface components {
                 by_type: {
                     [key: string]: number;
                 };
+                /** @description The reachable assets with the worst open finding scores, at most 5. Empty when risk_known is false. */
                 top_reachable: {
                     id: string;
                     name: string;
                     type: string;
-                    risk_score: number;
+                    /** @description The asset's worst open finding score. */
+                    max_score: number;
                 }[];
+                /** @description The reachable assets' finding rollup was read; false leaves top_reachable empty. */
+                risk_known: boolean;
                 truncated: boolean;
             };
             findings: {
@@ -3875,6 +3885,8 @@ export interface components {
                 known?: boolean;
                 /** @description Present only when known is false and the cause is structural: the graph does not walk the resource's type (a package, an Elastic IP, a subnet, an account), so its blast radius is unmeasured. For a package it also names the repository_lineage reach when there is any. */
                 unmeasured_reason?: string;
+                /** @description The walk's assets had their finding rollup read, so max_score in graph_assets and top_reachable is each asset's worst open finding score. False means it was not read: every max_score there is an unread 0, and top_reachable is empty. */
+                risk_known?: boolean;
                 by_type?: {
                     [key: string]: number;
                 };
@@ -3890,7 +3902,7 @@ export interface components {
                 };
                 graph_assets_truncated?: boolean;
                 graph_edges_truncated?: boolean;
-                /** @description The highest-risk reachable assets, at most 5. Present only when the graph engine served the walk. */
+                /** @description The reachable assets with the worst open finding scores (max_score), at most 5. Empty when risk_known is false. */
                 top_reachable?: {
                     id?: string;
                     name?: string;
@@ -6401,10 +6413,10 @@ export interface operations {
     getBlastRadius: {
         parameters: {
             query?: {
-                /** @description Max traversal hops (default 3). */
+                /** @description Max traversal hops. Default is the seed's own blast depth, 2, or 3 for a Kubernetes workload. */
                 depth?: number;
-                /** @description Traversal direction: out (what this asset can reach, default), in (what can reach it), or both. For a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job), out is the reach of its pods (up to 5, found by owner in its namespace), taken through derived has_pod edges, and the response carries via_pods. truncated is then also set when the workload has more pods than are walked. */
-                direction?: "out" | "in" | "both";
+                /** @description Traversal direction: out (what this asset can reach, default), in (what can reach it), both, or attack (each edge the way an attacker moves along it, as the blast radius tools walk). An attack walk from a type the graph does not walk out of (a package, an Elastic IP, a subnet, a cloud account) is a 422 that says why: its blast radius is unmeasured, not empty. For a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job), out is the reach of its pods (up to 5, found by owner in its namespace), taken through derived has_pod edges, and the response carries via_pods. truncated is then also set when the workload has more pods than are walked. */
+                direction?: "out" | "in" | "both" | "attack";
             };
             header?: never;
             path: {
@@ -6425,6 +6437,15 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            /** @description An attack walk was asked of a type the graph does not walk out of; the detail says why. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description A workload's pods could not be read, or walking them failed, so its reach was not measured. */
             503: {
                 headers: {

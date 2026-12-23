@@ -3265,7 +3265,7 @@ var mutations = []Mutation{
 			"(dns_record findings in the page/high bands) as zero-blast — the exact " +
 			"failure the blastRadiusFor comment says it exists to stop",
 	},
-	// ── Unwalkable blast seeds and sentinel nodes ─────────────────────────
+	// ── Unwalkable blast seeds, seed depth, sentinel nodes, reach risk ─────
 	{
 		Guard: "TestBlastRadius_UnwalkableSeedIsUnmeasured", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_blast.go",
@@ -3282,18 +3282,53 @@ var mutations = []Mutation{
 		Why:  "secret:* and dataclass:* stubs are counted as reachable assets, so one tool's blast radius exceeds another's for the same asset",
 	},
 	{
+		Guard: "TestBlastRadius_DepthIsTheSeedsOwn", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_blast.go",
+		Old:  "\t\tmaxDepth = graphschema.BlastDepthFor(seed.Type)\n\t}\n\tresult := BlastRadius{",
+		New:  "\t\tmaxDepth = graphschema.BlastDepth\n\t}\n\tresult := BlastRadius{",
+		Why:  "a pod walks two hops like a VM, so pod → service account → role → bucket (IRSA) is cut before the data it reaches",
+	},
+	{
+		Guard: "TestBlastDepthFor", Pkg: "./internal/graphschema",
+		File: "internal/graphschema/blast.go",
+		Old:  "\t\treturn BlastDepthK8sWorkload\n",
+		New:  "\t\treturn BlastDepth\n",
+		Why:  "a Kubernetes workload seed walks one hop short of its cloud identity's reach",
+	},
+	{
 		Guard: "TestBlastUnwalkedReason", Pkg: "./internal/graphschema",
 		File: "internal/graphschema/blast.go",
-		Old:  "\t\"elastic_ip\": \"no edge records the instance or network interface an Elastic IP is associated with\",\n",
+		Old:  "\t\"elastic_ip\":                \"no edge records the instance or network interface an Elastic IP is associated with\",\n",
 		New:  "",
 		Why:  "an Elastic IP loads as Asset, so without the declaration its walk (only the DNS records pointing at it) reads as its reach",
 	},
 	{
 		Guard: "TestBlastUnwalkedReason", Pkg: "./internal/graphschema",
 		File: "internal/graphschema/blast.go",
-		Old:  "\tif !attackExitLabels[label] {",
-		New:  "\tif false && !attackExitLabels[label] {",
-		Why:  "a Package, Subnet or CloudAccount seed, which no loaded relationship leads out of, reads as walkable",
+		Old:  "\tif !engine && !walkExitLabels[label] {",
+		New:  "\tif false && !engine && !walkExitLabels[label] {",
+		Why:  "a Package, Subnet or CloudAccount seed, which no relationship leads out of, reads as walkable by ClickHouse",
+	},
+	{
+		Guard: "TestOwnsIsNotAnAttackEdge", Pkg: "./internal/graphschema",
+		File: "internal/graphschema/attack_direction.go",
+		Old:  "\t\t\"owns\": true,\n",
+		New:  "",
+		Why:  "owns is walked as an attack step: an account-level finding reads walkable and a walk through an account fans out to every resource it owns",
+	},
+	{
+		Guard: "TestBlastRadius_OwnsIsNotFollowed", Pkg: "./internal/app/asset",
+		File: "internal/graphschema/attack_direction.go",
+		Old:  "\t\t\"owns\": true,\n",
+		New:  "",
+		Why:  "a walk that reaches an account fans out along owns to every resource in it",
+	},
+	{
+		Guard: "TestBlastSinkTypesMatchProducers", Pkg: "./internal/app/graphstore",
+		File: "internal/graphschema/blast.go",
+		Old:  "\t\"iam_policy\":                \"a policy is only the destination of has_policy and allows_action; its reach is that of the principals holding it\",\n",
+		New:  "",
+		Why:  "an IAM policy, only ever a destination, reports a measured blast radius of 0",
 	},
 	{
 		Guard: "TestSentinelDestinationsAreDeclared", Pkg: "./internal/app/correlate",
@@ -3315,6 +3350,13 @@ var mutations = []Mutation{
 		Old:  "\t\t\ts.UnmeasuredReason = asset.BlastUnwalkableReason(asset.BlastUnwalkable(br.Assets[0].Type))",
 		New:  "\t\t\ts.UnmeasuredReason = \"\"",
 		Why:  "the reasoner and the finding page see a bare \"unmeasured\" with no reason the graph cannot walk the type",
+	},
+	{
+		Guard: "TestSummarizeBlast_ReachableRiskIsTheFindingRollup", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/blast_graph.go",
+		Old:  "AssetRef{ID: a.ID, Name: a.Name, Type: a.Type, Score: risk.score(a.ID)})\n\t\tinGraph[a.ID] = true",
+		New:  "AssetRef{ID: a.ID, Name: a.Name, Type: a.Type, Score: a.RiskScore})\n\t\tinGraph[a.ID] = true",
+		Why:  "the finding page's graph shows the stored base score as max_score, 80 for an asset with no finding",
 	},
 	{
 		Guard: "TestBlastLine", Pkg: "./internal/reason",
@@ -3354,7 +3396,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestEngineBlastProvider_UnwalkableSeedDefersToClickHouse", Pkg: "./cmd/graph",
 		File: "cmd/graph/engine_blast.go",
-		Old:  "\tif asset.BlastUnwalkable(seed.Type) != nil {",
+		Old:  "\tif graphschema.EngineBlastUnwalkedReason(seed.Type) != \"\" {",
 		New:  "\tif false {",
 		Why:  "an Elastic IP's DNS-record neighbours in the retained adjacency are reported as its blast radius",
 	},
@@ -3368,16 +3410,30 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastRadiusCount_UnwalkableSeedIsUnmeasured", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/service_query.go",
-		Old:  "\t\tif err := asset.BlastUnwalkable(m.typ); err != nil {",
-		New:  "\t\tif err := asset.BlastUnwalkable(m.typ); false && err != nil {",
+		Old:  "\t\tif err := engineBlastSeed(m.typ); err != nil {",
+		New:  "\t\tif err := engineBlastSeed(m.typ); false && err != nil {",
 		Why:  "the engine count scores a loaded subnet or Elastic IP as a measured blast radius of 0",
 	},
 	{
 		Guard: "TestBlastRadiusCount_UnwalkableSeedIsUnmeasured", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/repo_cypher.go",
-		Old:  "\tif why := graphschema.BlastUnwalkedLabelReason(label); why != \"\" {",
-		New:  "\tif why := graphschema.BlastUnwalkedLabelReason(label); false && why != \"\" {",
-		Why:  "before the first adjacency build the Cypher count scores a Subnet seed as a measured 0",
+		Old:  "\tif err := asset.BlastUnwalkable(assetType); err != nil {\n\t\treturn err\n\t}",
+		New:  "\tif err := asset.BlastUnwalkable(assetType); false && err != nil {\n\t\treturn err\n\t}",
+		Why:  "a seed no walk can leave is deferred to ClickHouse as merely unloaded instead of reported unmeasured",
+	},
+	{
+		Guard: "TestBlastRadiusCount_SentinelsAreNotCounted", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/repo_cypher.go",
+		Old:  "\t\tif id != seedID && !isSentinelID(id) {",
+		New:  "\t\tif id != seedID {",
+		Why:  "the Cypher count includes the seeded secret:* sentinel, so the engine count exceeds the ClickHouse one",
+	},
+	{
+		Guard: "TestBlastRadiusCount_SentinelsAreNotCounted", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/blast_adjacency.go",
+		Old:  "\t\tif id != seed && !isSentinelID(id) && !graphschema.IsSentinelNodeType(a.meta[id].typ) {",
+		New:  "\t\tif id != seed && !isSentinelID(id) {",
+		Why:  "a sentinel-typed asset row in the adjacency is counted as a reachable asset",
 	},
 	{
 		Guard: "TestContext_UnwalkableBlastSaysWhy", Pkg: "./internal/app/alertctx",
@@ -3389,16 +3445,23 @@ var mutations = []Mutation{
 	{
 		Guard: "TestContext_BlastUsesSharedDepth", Pkg: "./internal/app/alertctx",
 		File: "internal/app/alertctx/domain.go",
-		Old:  "\tblastDepth           = graphschema.BlastDepth\n",
-		New:  "\tblastDepth           = graphschema.BlastDepth + 1\n",
-		Why:  "get_alert_context walks one hop deeper than the other tools, so one instance shows 10 in one tool and 13 in another",
+		Old:  "\tblastDepth           = graphschema.BlastDepthBySeed\n",
+		New:  "\tblastDepth           = graphschema.BlastDepthBySeed + 3\n",
+		Why:  "get_alert_context walks to its own depth, so one instance shows 10 in one tool and 13 in another",
+	},
+	{
+		Guard: "TestContext_UnreadRiskLeavesTopReachableEmpty", Pkg: "./internal/app/alertctx",
+		File: "internal/app/alertctx/sections.go",
+		Old:  "\tif risk == nil {\n\t\treturn b\n\t}\n\tsort.Slice(reach",
+		New:  "\tsort.Slice(reach",
+		Why:  "an unread finding rollup still ranks top_reachable, every asset at an unread 0",
 	},
 	{
 		Guard: "TestInvestigate_BlastUsesSharedDepth", Pkg: "./internal/app/assetctx",
 		File: "internal/app/assetctx/service.go",
-		Old:  "s.assets.BlastRadius(ctx, a.ID, graphschema.BlastDepth)",
-		New:  "s.assets.BlastRadius(ctx, a.ID, graphschema.BlastDepth+1)",
-		Why:  "investigate walks one hop deeper than the other tools, so the same asset shows two blast radii",
+		Old:  "s.assets.BlastRadius(ctx, a.ID, graphschema.BlastDepthBySeed)",
+		New:  "s.assets.BlastRadius(ctx, a.ID, graphschema.BlastDepthBySeed+3)",
+		Why:  "investigate walks to its own depth, so the same asset shows two blast radii",
 	},
 	{
 		Guard: "TestInvestigate_UnwalkableBlastSaysWhy", Pkg: "./internal/app/assetctx",
@@ -3408,10 +3471,17 @@ var mutations = []Mutation{
 		Why:  "investigate reports an unwalkable seed as a failed walk instead of saying the graph does not walk it",
 	},
 	{
+		Guard: "TestRankReachable", Pkg: "./internal/app/assetctx",
+		File: "internal/app/assetctx/reach_rank.go",
+		Old:  "return cmp.Compare(risk[b.ID].MaxScore, risk[a.ID].MaxScore)",
+		New:  "return cmp.Compare(b.RiskScore, a.RiskScore)",
+		Why:  "the reachable lists rank by the stored graph base score, which reads 0 for an asset whose worst finding is medium",
+	},
+	{
 		Guard: "TestToolsCall_GetAssetContext_BlastUsesSharedDepth", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/mcp.go",
-		Old:  "assets.BlastRadius(ctx, id, graphschema.BlastDepth)",
-		New:  "assets.BlastRadius(ctx, id, graphschema.BlastDepth+1)",
+		Old:  "assets.BlastRadius(ctx, id, graphschema.BlastDepthBySeed)",
+		New:  "assets.BlastRadius(ctx, id, graphschema.BlastDepthBySeed+3)",
 		Why:  "get_asset_context walks to a different depth than the other tools, so the same asset shows two blast radii",
 	},
 	{
@@ -3420,6 +3490,20 @@ var mutations = []Mutation{
 		Old:  "\t\t\tif reason := asset.BlastUnwalkableReason(err); reason != \"\" {\n\t\t\t\tout[\"blast_radius_known\"], out[\"blast_radius_reason\"] = false, reason\n\t\t\t\treturn out, nil\n\t\t\t}\n",
 		New:  "",
 		Why:  "get_asset_context reports an unwalkable seed as a failed walk instead of saying the graph does not walk it",
+	},
+	{
+		Guard: "TestBlastRadius_SentinelsAreAField", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/handler.go",
+		Old:  "\t\tresp.Sentinels = append(resp.Sentinels, sentinelResponse{ID: a.ID, Type: a.Type})",
+		New:  "\t\tresp.Assets = append(resp.Assets, AssetResponse{ID: a.ID, Type: a.Type})",
+		Why:  "the asset page counts the internet and secret:* sentinels as connected assets",
+	},
+	{
+		Guard: "TestBlastRadius_AttackWalkOfUnwalkableSeedIs422", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/handler.go",
+		Old:  "\tif reason := BlastUnwalkableReason(err); reason != \"\" {\n\t\terrs.WriteHTTPError(w, errs.Unprocessable(reason))",
+		New:  "\tif reason := BlastUnwalkableReason(err); false && reason != \"\" {\n\t\terrs.WriteHTTPError(w, errs.Unprocessable(reason))",
+		Why:  "an attack walk of a package answers 500, hiding that its blast radius is structurally unmeasured",
 	},
 	// ── CT log blackout ─────────────────────────
 	{
@@ -9106,8 +9190,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestGetAssetContext_ContainerImageFitsTheCap", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/mcp.go",
-		Old:  "\t\t\tout[\"reachable\"], out[\"reachable_truncated\"] = shown, cut\n",
-		New:  "\t\t\t_ = shown\n\t\t\tout[\"reachable\"], out[\"reachable_truncated\"] = reachable, false\n",
+		Old:  "\t\t\tout[\"reachable\"], out[\"reachable_risk_known\"], out[\"reachable_truncated\"] = shown, riskKnown, cut\n",
+		New:  "\t\t\t_ = shown\n\t\t\tout[\"reachable\"], out[\"reachable_risk_known\"], out[\"reachable_truncated\"] = reachable, riskKnown, false\n",
 		Why:  "a container image's context lists every package it reaches, so get_asset_context overflows the response cap",
 	},
 	{

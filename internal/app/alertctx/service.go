@@ -48,6 +48,21 @@ type Service struct {
 	blast    BlastWalker
 	findings FindingLister
 	scores   PropagatedScores // nil: every asset reports its stored score
+	risk     RiskReader       // nil: top_reachable is unranked and risk_known false
+}
+
+// RiskReader reads the finding rollup of resources, the one measure the
+// reachable assets are ranked and scored by. The asset API's risk provider
+// implements it.
+type RiskReader interface {
+	RiskByResource(ctx context.Context, ids []string) (map[string]asset.AssetRisk, error)
+}
+
+// WithRisk ranks each blast radius's top_reachable by its assets' worst
+// finding score; without it the list is empty and risk_known is false.
+func (s *Service) WithRisk(r RiskReader) *Service {
+	s.risk = r
+	return s
 }
 
 func NewService(index AssetIndex, assets Assets, blast BlastWalker, findings FindingLister) *Service {

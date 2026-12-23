@@ -1,9 +1,7 @@
 package mcp
 
 import (
-	"cmp"
 	"context"
-	"slices"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -24,7 +22,7 @@ const (
 )
 
 // reachableRestHint says where to read the reachable assets the bounded list left out.
-const reachableRestHint = "the rest are read with run_cypher (a variable-length MATCH from this asset's id, filtered by label or risk_score) " +
+const reachableRestHint = "the rest are read with run_cypher (a variable-length MATCH from this asset's id, filtered by label or max_score) " +
 	"or, for a resource under investigation, investigate_resource"
 
 // AssetDetailSource reads what the single-asset read adds to an asset: its
@@ -90,28 +88,4 @@ func (h *Handler) assetDetail(ctx context.Context, a asset.Asset) assetDetail {
 		first = &a.FirstDiscoveredAt
 	}
 	return assetDetail{AssetResponse: asset.NewDetailResponse(a, risk, riskKnown, owner, tier), FirstDiscoveredAt: first}
-}
-
-// reachableAsset is one entry of the reachable list: enough to name the asset
-// and ask get_asset_context for the rest.
-type reachableAsset struct {
-	ID        string `json:"id"`
-	Name      string `json:"name,omitempty"`
-	Type      string `json:"type,omitempty"`
-	Provider  string `json:"provider,omitempty"`
-	AccountID string `json:"account_id,omitempty"`
-	RiskScore uint8  `json:"risk_score"`
-}
-
-// boundReachable returns the highest-risk reachable assets, at most
-// maxContextReachable, and whether any were left out. The walk order breaks ties.
-func boundReachable(reachable []asset.Asset) ([]reachableAsset, bool) {
-	sorted := slices.Clone(reachable)
-	slices.SortStableFunc(sorted, func(a, b asset.Asset) int { return cmp.Compare(b.RiskScore, a.RiskScore) })
-	shown := sorted[:min(len(sorted), maxContextReachable)]
-	out := make([]reachableAsset, len(shown))
-	for i, a := range shown {
-		out[i] = reachableAsset{ID: a.ID, Name: a.Name, Type: a.Type, Provider: string(a.Provider), AccountID: a.AccountID, RiskScore: a.RiskScore}
-	}
-	return out, len(reachable) > len(shown)
 }

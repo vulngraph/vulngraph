@@ -36,7 +36,7 @@ test("clicking a drift row opens the asset slide-over instead of navigating away
     http.get("/api/drift/events", () => HttpResponse.json({ events: [ev] })),
     http.get("/api/assets/i-1", () => HttpResponse.json(asset)),
     http.get("/api/assets/i-1/blast-radius", () =>
-      HttpResponse.json({ seed_id: "i-1", max_depth: 2, truncated: false, assets: [asset], edges: [] }),
+      HttpResponse.json({ seed_id: "i-1", max_depth: 2, truncated: false, sentinels: [], assets: [asset], edges: [] }),
     ),
     http.get("/api/assets/i-1/changes", () => HttpResponse.json({ changes: [] })),
     http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),

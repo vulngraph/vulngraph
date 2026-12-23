@@ -69,16 +69,19 @@ components:
           - { $ref: '../openapi.yaml#/components/parameters/IdPath' }
           - name: depth
             in: query
-            description: Max traversal hops (default 3).
+            description: Max traversal hops. Default is the seed's own blast depth, 2, or 3 for a Kubernetes workload.
             schema: { type: integer }
           - name: direction
             in: query
             description: >
-              Traversal direction: out (what this asset can reach, default), in (what can reach it), or both.
+              Traversal direction: out (what this asset can reach, default), in (what can reach it), both, or
+              attack (each edge the way an attacker moves along it, as the blast radius tools walk). An attack walk
+              from a type the graph does not walk out of (a package, an Elastic IP, a subnet, a cloud account) is a
+              422 that says why: its blast radius is unmeasured, not empty.
               For a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job), out is the reach of its pods
               (up to 5, found by owner in its namespace), taken through derived has_pod edges, and the response
               carries via_pods. truncated is then also set when the workload has more pods than are walked.
-            schema: { type: string, enum: [out, in, both] }
+            schema: { type: string, enum: [out, in, both, attack] }
         responses:
           '200':
             description: The blast radius.
@@ -87,6 +90,11 @@ components:
                 schema: { $ref: '#/components/schemas/BlastRadius' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+          '422':
+            description: An attack walk was asked of a type the graph does not walk out of; the detail says why.
+            content:
+              application/problem+json:
+                schema: { $ref: '../openapi.yaml#/components/schemas/Problem' }
           '503':
             description: A workload's pods could not be read, or walking them failed, so its reach was not measured.
             content:
@@ -257,11 +265,22 @@ components:
         edge_type: { type: string }
     BlastRadius:
       type: object
-      required: [seed_id, max_depth, truncated, assets, edges]
+      required: [seed_id, max_depth, truncated, assets, sentinels, edges]
       properties:
         seed_id: { type: string }
-        max_depth: { type: integer }
+        max_depth: { type: integer, description: "The depth walked: the requested depth, or by default the seed's own (2, or 3 for a Kubernetes workload, whose pods reach their role through a service account)." }
         truncated: { type: boolean }
+        sentinels:
+          type: array
+          description: >
+            Concept nodes the edges end at (the internet, the secret:* wildcard, data classes). They are drawn
+            with the graph but are not assets, so no count includes them.
+          items:
+            type: object
+            required: [id, type]
+            properties:
+              id: { type: string }
+              type: { type: string }
         via_pods:
           type: integer
           description: >

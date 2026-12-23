@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/cypher"
 	"github.com/vulngraph/vulngraph/internal/estatescope"
 	"github.com/vulngraph/vulngraph/internal/graphquery"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // ─── Query timeouts ───────────────────────────────────────────────────────────
@@ -112,23 +112,34 @@ func (s *Service) BlastRadiusCount(ctx context.Context, seedID string, depth int
 		if !loaded {
 			return 0, ErrBlastSeedMissing
 		}
-		// A type the graph cannot walk out of counts zero by construction,
+		// A type the engine cannot walk out of counts zero by construction,
 		// and zero reads as "touches nothing".
-		if err := asset.BlastUnwalkable(m.typ); err != nil {
+		if err := engineBlastSeed(m.typ); err != nil {
 			return 0, fmt.Errorf("BlastRadiusCount: %w", err)
 		}
-		return adj.count(ctx, seedID, depth)
+		return adj.count(ctx, seedID, seedDepth(depth, m.typ))
 	}
 	var count int
 	err := s.withRead(ctx, blastRadiusTimeout, func(q GraphQuerier) error {
-		if err := blastSeedWalkable(q, seedID); err != nil {
+		typ, err := blastSeedType(q, seedID)
+		if err != nil {
 			return err
 		}
-		var err error
-		count, err = blastRadiusCount(q, seedID, depth)
+		if err := engineBlastSeed(typ); err != nil {
+			return err
+		}
+		count, err = blastRadiusCount(q, seedID, seedDepth(depth, typ))
 		return err
 	})
 	return count, err
+}
+
+// seedDepth resolves graphschema.BlastDepthBySeed to the seed's own depth.
+func seedDepth(depth int, assetType string) int {
+	if depth <= 0 {
+		return graphschema.BlastDepthFor(assetType)
+	}
+	return depth
 }
 
 // RunCypher implements explore.CypherRunner: executes raw Cypher with simple

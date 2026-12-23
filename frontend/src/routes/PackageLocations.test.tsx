@@ -71,7 +71,7 @@ const locations = {
 };
 
 function blastEmpty() {
-  return HttpResponse.json({ seed_id: PKG, max_depth: 3, truncated: false, assets: [pkgAsset], edges: [] });
+  return HttpResponse.json({ seed_id: PKG, max_depth: 3, truncated: false, sentinels: [], assets: [pkgAsset], edges: [] });
 }
 
 function packagePage(opts: { locations: () => Response | Promise<Response>; blast?: () => Response | Promise<Response> }) {
@@ -130,7 +130,7 @@ test("a package's blast radius defaults to Reached by and is never Isolated whil
   packagePage({
     locations: () => HttpResponse.json(locations),
     blast: () => HttpResponse.json({
-      seed_id: PKG, max_depth: 3, truncated: false,
+      seed_id: PKG, max_depth: 3, truncated: false, sentinels: [],
       assets: [pkgAsset, { ...pkgAsset, id: runningImage.id, name: "app", type: "container_image" }],
       edges: [{ src_id: runningImage.id, dst_id: PKG, edge_type: "runs_package" }],
     }),
@@ -184,8 +184,8 @@ test("a non-package asset with an empty outgoing walk is not Isolated when other
     http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
     http.get("/api/assets/i-9/blast-radius", ({ request }) =>
       new URL(request.url).searchParams.get("direction") === "in"
-        ? HttpResponse.json({ seed_id: "i-9", max_depth: 3, truncated: false, assets: [asset, { ...asset, id: "i-8" }], edges: [{ src_id: "i-8", dst_id: "i-9", edge_type: "runs_in" }] })
-        : HttpResponse.json({ seed_id: "i-9", max_depth: 3, truncated: false, assets: [asset], edges: [] }),
+        ? HttpResponse.json({ seed_id: "i-9", max_depth: 3, truncated: false, sentinels: [], assets: [asset, { ...asset, id: "i-8" }], edges: [{ src_id: "i-8", dst_id: "i-9", edge_type: "runs_in" }] })
+        : HttpResponse.json({ seed_id: "i-9", max_depth: 3, truncated: false, sentinels: [], assets: [asset], edges: [] }),
     ),
   );
   renderApp("/investigate/assets/i-9");

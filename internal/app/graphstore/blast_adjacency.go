@@ -256,5 +256,11 @@ func (a *blastAdjacency) count(ctx context.Context, seed string, depth int) (int
 		}
 		frontier = next
 	}
-	return len(seen) - 1, ctx.Err()
+	n := 0
+	for id := range seen {
+		if id != seed && !isSentinelID(id) && !graphschema.IsSentinelNodeType(a.meta[id].typ) {
+			n++
+		}
+	}
+	return n, ctx.Err()
 }

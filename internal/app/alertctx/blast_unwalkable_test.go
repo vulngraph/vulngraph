@@ -26,6 +26,37 @@ func TestContext_UnwalkableBlastSaysWhy(t *testing.T) {
 	assert.NotEqual(t, failBlast, b.Reason)
 }
 
+type fakeRisk map[string]asset.AssetRisk
+
+func (f fakeRisk) RiskByResource(context.Context, []string) (map[string]asset.AssetRisk, error) {
+	return f, nil
+}
+
+type failedRisk struct{}
+
+func (failedRisk) RiskByResource(context.Context, []string) (map[string]asset.AssetRisk, error) {
+	return nil, fmt.Errorf("ch down")
+}
+
+// Without a read finding rollup top_reachable is not ranked at all: the stored
+// base score is never served as the asset's risk.
+func TestContext_UnreadRiskLeavesTopReachableEmpty(t *testing.T) {
+	for name, svc := range map[string]*Service{
+		"no reader":   newSvc(standardStore(), standardBlast(), fakeFindings{}),
+		"read failed": newSvc(standardStore(), standardBlast(), fakeFindings{}).WithRisk(failedRisk{}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			res, err := svc.Context(context.Background(), []string{instance.ID})
+			require.NoError(t, err)
+			b := res.Assets[0].Blast
+			assert.True(t, b.Known)
+			assert.Equal(t, 3, b.Count)
+			assert.False(t, b.RiskKnown)
+			assert.Empty(t, b.TopReachable)
+		})
+	}
+}
+
 type depthBlast struct {
 	fakeBlast
 	depths chan int
@@ -42,5 +73,5 @@ func TestContext_BlastUsesSharedDepth(t *testing.T) {
 	store := standardStore()
 	_, err := NewService(store, store, blast, fakeFindings{}).Context(context.Background(), []string{instance.ID})
 	require.NoError(t, err)
-	assert.Equal(t, graphschema.BlastDepth, <-blast.depths)
+	assert.Equal(t, graphschema.BlastDepthBySeed, <-blast.depths)
 }

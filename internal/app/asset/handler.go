@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -439,7 +440,15 @@ type blastRadiusResponse struct {
 	// absent for every other asset.
 	ViaPods *int            `json:"via_pods,omitempty"`
 	Assets  []AssetResponse `json:"assets"`
-	Edges   []edgeResponse  `json:"edges"`
+	// Sentinels are the concept nodes the walk's edges end at (the internet,
+	// the wildcard secret, data classes): drawn, never counted as assets.
+	Sentinels []sentinelResponse `json:"sentinels"`
+	Edges     []edgeResponse     `json:"edges"`
+}
+
+type sentinelResponse struct {
+	ID   string `json:"id"`
+	Type string `json:"type"`
 }
 
 type edgeResponse struct {
@@ -488,16 +497,14 @@ func (h *Handler) BlastRadius(w http.ResponseWriter, r *http.Request) {
 
 	resp := blastRadiusResponse{
 		ViaPods: viaPods, SeedID: br.SeedID, MaxDepth: br.MaxDepth, Truncated: br.Truncated,
-		Assets: []AssetResponse{}, Edges: []edgeResponse{},
+		Assets: []AssetResponse{}, Sentinels: []sentinelResponse{}, Edges: []edgeResponse{},
 	}
 	risk, riskKnown := h.riskFor(r.Context(), idsOf(br.Assets))
 	for _, a := range br.Assets {
 		resp.Assets = append(resp.Assets, toAssetResponse(a, risk[a.ID], riskKnown))
 	}
-	// The graph view draws the sentinels its edges end at; counts never include
-	// them. A sentinel carries no findings, so its risk is not read.
 	for _, a := range br.Sentinels {
-		resp.Assets = append(resp.Assets, toAssetResponse(a, AssetRisk{}, false))
+		resp.Sentinels = append(resp.Sentinels, sentinelResponse{ID: a.ID, Type: a.Type})
 	}
 	for _, e := range br.Edges {
 		resp.Edges = append(resp.Edges, edgeResponse{SrcID: e.SrcID, DstID: e.DstID, EdgeType: e.EdgeType})
@@ -523,7 +530,7 @@ func (h *Handler) throughPods(ctx context.Context, br BlastRadius, depth int, di
 		return br, nil, nil
 	}
 	if depth <= 0 {
-		depth = defaultMaxDepth
+		depth = graphschema.BlastDepthFor("k8s_pod") // each pod is walked as a pod seed
 	}
 	out, pods, ok, err := h.workloads.WorkloadReach(ctx, br.Assets[0], depth)
 	if err != nil {

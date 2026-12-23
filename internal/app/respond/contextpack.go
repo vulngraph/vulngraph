@@ -121,10 +121,13 @@ type BlastSummary struct {
 	// measured when the cause is structural: the graph does not walk the
 	// seed's type (asset.ErrBlastUnwalkable). Empty for a failed walk.
 	UnmeasuredReason string
-	ByType           map[string]int
-	CanAssume        []string   // "src -> dst" can_assume / can_escalate_to edges, capped
-	TopReachable     []AssetRef // top-5 reachable assets by risk score (from the graph engine signal; empty on CH walk)
-	Truncated        bool
+	// RiskKnown says the walk's assets had their finding rollup read: false
+	// leaves TopReachable empty and every AssetRef.Score at an unread 0.
+	RiskKnown    bool
+	ByType       map[string]int
+	CanAssume    []string   // "src -> dst" can_assume / can_escalate_to edges, capped
+	TopReachable []AssetRef // top-5 reachable assets by their worst finding score
+	Truncated    bool
 
 	// GraphAssets and GraphEdges are the raw BFS result — populated only when
 	// assembled for the finding-detail UI (findingctx). Nil in the reasoning path
@@ -149,8 +152,9 @@ type EdgeRef struct {
 	EdgeType string
 }
 
-// AssetRef is a lightweight reference to a reachable asset with its risk score.
-// Populated from the graph engine's MaxScore signal column when the graph engine blast provider is used.
+// AssetRef is a lightweight reference to a reachable asset. Score is its worst
+// open finding score (the finding rollup), meaningful only when the summary's
+// RiskKnown is true; never the stored graph base score.
 type AssetRef struct {
 	ID    string
 	Name  string
@@ -264,7 +268,7 @@ type EPSSScorer interface {
 // prompt, the finding-detail UI), can distinguish "0 reachable assets" from
 // "the walk failed" instead of only ever seeing br's zero value either way.
 func (s *Service) buildContextPack(ctx context.Context, f finding.Finding, br asset.BlastRadius, blastKnown bool, prefetchedPeers []finding.Finding, prefetchedPeersKnown bool) ContextPack {
-	pack := ContextPack{Finding: f, Blast: summarizeBlast(br, blastKnown)}
+	pack := ContextPack{Finding: f, Blast: summarizeBlast(br, blastKnown, s.reachRiskFor(ctx, br))}
 
 	// The seed asset (depth 0 of the blast radius) carries the provenance — it's
 	// already fetched, so no extra read. Absent (no resource / failed walk) leaves

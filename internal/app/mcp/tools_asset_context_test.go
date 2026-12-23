@@ -69,7 +69,23 @@ func (l oneImageLocations) Locations(_ context.Context, id string, f asset.Locat
 
 func imageContextHandler(packages int, got *asset.LocationsFilter) *Handler {
 	return NewHandler(imageAssets{packages: packages}, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
-		WithPackageFindings(rollupFindings{}).WithLocations(oneImageLocations{got: got})
+		WithPackageFindings(rollupFindings{}).WithLocations(oneImageLocations{got: got}).
+		WithAssetDetail(nil, packageRisk{})
+}
+
+// packageRisk gives package n of imageAssets a worst finding score of
+// (n*7)%97, unrelated to its stored base score n%97.
+type packageRisk struct{}
+
+func (packageRisk) RiskByResource(_ context.Context, ids []string) (map[string]asset.AssetRisk, error) {
+	out := map[string]asset.AssetRisk{}
+	for _, id := range ids {
+		var n int
+		if _, err := fmt.Sscanf(id, "pkg:deb/debian/libexample-%d@", &n); err == nil {
+			out[id] = asset.AssetRisk{Count: 1, MaxScore: uint8((n * 7) % 97)}
+		}
+	}
+	return out, nil
 }
 
 // A container image reaches every package it runs. Its context still fits
@@ -88,7 +104,12 @@ func TestGetAssetContext_ContainerImageFitsTheCap(t *testing.T) {
 	require.Equal(t, true, out["reachable_truncated"])
 	reachable := out["reachable"].([]any)
 	require.Len(t, reachable, maxContextReachable)
-	require.EqualValues(t, 96, reachable[0].(map[string]any)["risk_score"], "highest risk first")
+	require.Equal(t, true, out["reachable_risk_known"])
+	require.EqualValues(t, 96, reachable[0].(map[string]any)["max_score"], "worst finding first")
+	require.NotContains(t, reachable[0], "risk_score", "the stored base score is not served as a risk")
+	for i := 1; i < len(reachable); i++ {
+		require.GreaterOrEqual(t, reachable[i-1].(map[string]any)["max_score"], reachable[i].(map[string]any)["max_score"])
+	}
 	require.Equal(t, maxContextLocationImages, got.Limit, "the locations read is bounded")
 	pf := out["package_findings"].(map[string]any)
 	require.Equal(t, true, pf["known"])
@@ -99,37 +120,6 @@ func TestGetAssetContext_ContainerImageFitsTheCap(t *testing.T) {
 	full, err := json.Marshal(br.Assets)
 	require.NoError(t, err)
 	require.Greater(t, len(full), maxResultBytes)
-}
-
-func TestBoundReachable(t *testing.T) {
-	many := make([]asset.Asset, maxContextReachable+5)
-	for i := range many {
-		many[i] = asset.Asset{ID: fmt.Sprintf("a%02d", i), RiskScore: uint8(i % 3)}
-	}
-	for name, tc := range map[string]struct {
-		in            []asset.Asset
-		wantIDs       []string
-		wantLen       int
-		wantTruncated bool
-	}{
-		"none":                     {in: nil, wantLen: 0},
-		"fewer than the bound":     {in: []asset.Asset{{ID: "low", RiskScore: 1}, {ID: "high", RiskScore: 9}}, wantIDs: []string{"high", "low"}, wantLen: 2},
-		"ties keep the walk order": {in: []asset.Asset{{ID: "x", RiskScore: 5}, {ID: "y", RiskScore: 5}}, wantIDs: []string{"x", "y"}, wantLen: 2},
-		"more than the bound":      {in: many, wantLen: maxContextReachable, wantTruncated: true},
-		"exactly the bound":        {in: many[:maxContextReachable], wantLen: maxContextReachable},
-	} {
-		t.Run(name, func(t *testing.T) {
-			got, truncated := boundReachable(tc.in)
-			require.Len(t, got, tc.wantLen)
-			require.Equal(t, tc.wantTruncated, truncated)
-			for i, id := range tc.wantIDs {
-				require.Equal(t, id, got[i].ID)
-			}
-			for i := 1; i < len(got); i++ {
-				require.GreaterOrEqual(t, got[i-1].RiskScore, got[i].RiskScore, "highest risk first")
-			}
-		})
-	}
 }
 
 var snakeKey = regexp.MustCompile(`^[a-z0-9_]+$`)

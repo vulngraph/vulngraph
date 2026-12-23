@@ -54,7 +54,7 @@ func TestBlastRadiusFor_UnwalkableSeedIsUnmeasuredWithReason(t *testing.T) {
 			require.NotEmpty(t, br.Assets, "the seed is kept: it carries the provenance")
 			assert.Zero(t, blast.resolved, "an unwalkable seed was found, so there is nothing to resolve")
 
-			s := summarizeBlast(br, known)
+			s := summarizeBlast(br, known, reachRisk{})
 			assert.Equal(t, c.count, s.Count)
 			if c.known {
 				assert.Empty(t, s.UnmeasuredReason)
@@ -68,7 +68,7 @@ func TestBlastRadiusFor_UnwalkableSeedIsUnmeasuredWithReason(t *testing.T) {
 // A failed walk carries no seed and so no structural reason: it stays the
 // plain "lookup failed" unknown.
 func TestSummarizeBlast_FailedWalkHasNoReason(t *testing.T) {
-	s := summarizeBlast(asset.BlastRadius{}, false)
+	s := summarizeBlast(asset.BlastRadius{}, false, reachRisk{})
 	assert.False(t, s.Known)
 	assert.Empty(t, s.UnmeasuredReason)
 }

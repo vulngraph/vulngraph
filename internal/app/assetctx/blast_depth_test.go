@@ -27,7 +27,7 @@ func TestInvestigate_BlastUsesSharedDepth(t *testing.T) {
 	var depths []int
 	NewService(depthBlast{fakeBlast: fakeBlast{a: testAsset}, depths: &depths}, assetFindingsByID()).
 		Investigate(context.Background(), testAsset, match, 20)
-	require.Equal(t, []int{graphschema.BlastDepth}, depths)
+	require.Equal(t, []int{graphschema.BlastDepthBySeed}, depths)
 }
 
 // A seed the graph cannot walk out of is unmeasured, with the reason.

@@ -15,29 +15,38 @@ const (
 	blastSeedTypeQuery  = `MATCH (n:Asset) WHERE n.id = $id RETURN n.type LIMIT 1`
 )
 
-// blastSeedWalkable proves the seed is a loaded node of a type the graph can
-// walk out of: ErrBlastSeedMissing when it is absent, a
-// *asset.BlastUnwalkableError when its label (or, on Asset, its type) has no
-// walkable exit.
-func blastSeedWalkable(q GraphQuerier, seedID string) error {
+// blastSeedType reads the asset type of a loaded seed: its Asset type column,
+// or for a label of its own the label's first asset type (every type on a
+// label walks alike). ErrBlastSeedMissing when the seed is not loaded.
+func blastSeedType(q GraphQuerier, seedID string) (string, error) {
 	label, present, err := firstString(q, blastSeedLabelQuery, seedID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !present {
-		return ErrBlastSeedMissing
-	}
-	if why := graphschema.BlastUnwalkedLabelReason(label); why != "" {
-		return &asset.BlastUnwalkableError{Type: label, Why: why}
+		return "", ErrBlastSeedMissing
 	}
 	if label != NodeAsset {
-		return nil
+		if n, ok := graphschema.NodeLabelByName(label); ok && len(n.AssetTypes) > 0 {
+			return n.AssetTypes[0], nil
+		}
+		return "", nil
 	}
 	typ, _, err := firstString(q, blastSeedTypeQuery, seedID)
-	if err != nil {
+	return typ, err
+}
+
+// engineBlastSeed says whether the engine can measure a seed of this type:
+// a *asset.BlastUnwalkableError when no walk can, ErrBlastSeedMissing when
+// only the ClickHouse walk can (it follows edges the engine does not load).
+func engineBlastSeed(assetType string) error {
+	if err := asset.BlastUnwalkable(assetType); err != nil {
 		return err
 	}
-	return asset.BlastUnwalkable(typ)
+	if why := graphschema.EngineBlastUnwalkedReason(assetType); why != "" {
+		return fmt.Errorf("%w: %s: %s", ErrBlastSeedMissing, assetType, why)
+	}
+	return nil
 }
 
 // firstString reads the first column of the first row, if there is one.
@@ -288,7 +297,13 @@ func blastRadiusCount(q GraphQuerier, seedID string, depth int) (int, error) {
 		}
 		frontier = next
 	}
-	return len(seen) - 1, nil
+	n := 0
+	for id := range seen {
+		if id != seedID && !isSentinelID(id) {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // blastRadiusGraph is the Go-orchestrated implementation of the blast_radius and

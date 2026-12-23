@@ -30,11 +30,9 @@ const (
 	sourceTakeoverProbe   = "takeover_probe"
 )
 
-// blastDepth is how far the blast-radius walk reaches when sizing a finding's
-// impact. Aliases graphschema.BlastDepth (the single source of truth shared
-// with respond's decision-time walk) rather than redeclaring the literal —
-// see that constant's doc for why the two must never drift independently.
-const blastDepth = graphschema.BlastDepth
+// blastDepth lets the walk size a finding's reach at its seed's own depth
+// (graphschema.BlastDepthFor), the one every other blast-radius reader uses.
+const blastDepth = graphschema.BlastDepthBySeed
 
 // ── base severity ───────────────────────────────────────────────────────────
 

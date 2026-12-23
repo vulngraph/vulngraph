@@ -126,6 +126,7 @@ var oldFindingContextKeys = map[string]string{
 	"$.Blast.TopReachable[].Type":              "$.blast.top_reachable[].type",
 	"$.Blast.Truncated":                        "$.blast.truncated",
 	"$.Blast.UnmeasuredReason":                 "$.blast.unmeasured_reason",
+	"$.Blast.RiskKnown":                        "$.blast.risk_known",
 	"$.CVE.Advisory":                           "$.cve.advisory",
 	"$.CVE.CVEID":                              "$.cve.cve_id",
 	"$.CVE.EPSS":                               "$.cve.epss",

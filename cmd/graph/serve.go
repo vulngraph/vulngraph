@@ -302,9 +302,11 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	}
 	signalRepo := enrich.NewSignalCHRepo(ch)
 	var findingCtxBlast respond.BlastRadiusProvider = assetSvc
+	// The finding rollup is the one risk every reachable-asset list ranks by.
+	assetRisk := httpsrv.AssetRiskProvider(findingSvc)
 	findingCtxSvc := findingctx.NewService(
 		findingSvc,
-		newFindingReadService(findingCtxBlast, findingSvc, assetSvc, signalRepo, serveEPSS(ctx, feeds), ownerTagKeys(getenv)),
+		newFindingReadService(findingCtxBlast, findingSvc, assetSvc, signalRepo, serveEPSS(ctx, feeds), ownerTagKeys(getenv)).WithRisk(assetRisk),
 		reasonCacheSvc,
 		signalRepo,
 	).WithSuppressions(suppressSvc) // detail toggle reflects the real suppression standing
@@ -312,7 +314,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// Alert context: resolves SIEM alert identifiers to assets and summarizes their
 	// graph context. Same blast provider as finding detail (graph engine when available).
 	// Risk score is the graph-engine-served post-BFS one where a graph engine tier holds the asset.
-	alertCtxSvc := alertctx.NewService(alertctx.NewCHRepo(ch), assetSvc, findingCtxBlast, findingSvc)
+	alertCtxSvc := alertctx.NewService(alertctx.NewCHRepo(ch), assetSvc, findingCtxBlast, findingSvc).WithRisk(assetRisk)
 	// Asset context for the assistants (MCP and chat): findings with their
 	// suppression standing, plus the blast radius.
 	runtimeEventRepo := runtimeevent.NewCHRepo(ch)
@@ -321,7 +323,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	packageRollupSvc := finding.NewPackageRollupService(assetSvc, findingRepo).WithSuppressions(suppressSvc)
 	assetCtxSvc := assetctx.NewService(assetSvc, findingSvc).WithSuppressions(suppressSvc).WithNotes(noteSvc).WithKnowledge(noteSvc).
 		WithRuntimeEvents(runtimeEventReader).WithWorkloads(assetSvc, findingSvc).WithRuntimeImpact(assetSvc).
-		WithFixLocations(assetSvc, ownerTagKeys(getenv)).WithPackageFindings(packageRollupSvc)
+		WithFixLocations(assetSvc, ownerTagKeys(getenv)).WithPackageFindings(packageRollupSvc).WithRisk(assetRisk)
 	var riskTiers []explore.Repo
 	if engineRepo != nil {
 		riskTiers = append(riskTiers, engineRepo)
@@ -550,7 +552,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).WithEstateOverview(overviewSvc).WithFindingSummary(findingSvc).WithAssetSummary(assetSvc).
 		WithResourceRefresh(enqueuer, assetSvc, connectorSvc, auth.NewKeyedLimiter(1, 2)).
 		WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc, scans: diskScanSvc}).WithGraphExamples(graphstore.AgentExamples()).
-		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithPrecedents(codeFixSvc).WithLocations(assetSvc).WithAssetDetail(assetSvc, httpsrv.AssetRiskProvider(findingSvc)).WithPackageFindings(packageRollupSvc).WithSkills(skillSvc).
+		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithPrecedents(codeFixSvc).WithLocations(assetSvc).WithAssetDetail(assetSvc, assetRisk).WithPackageFindings(packageRollupSvc).WithSkills(skillSvc).
 		WithIdentitySummary(identitySvc).WithDSPMSummary(cypherRunner).WithCostSummary(costdataSvc, findingSvc).WithLLMUsage(llmUsage).
 		WithDecisions(respondHandler, governSvc).WithDriftEvents(asset.NewDriftSource(assetCHRepo, pool)).WithSuppressionList(suppressSvc).
 		WithFindingClusters(findingSvc).WithBeliefs(beliefSvc).WithSavedQueries(savedQuerySvc).WithPolicy(policySvc).WithIntel(intelSvc).WithNoteReads(noteSvc)
@@ -564,7 +566,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	srv := httpsrv.New(addr, httpsrv.Handlers{
 		Security: security,
 		Auth:     authHandler,
-		Asset: asset.NewHandler(assetSvc, httpsrv.AssetRiskProvider(findingSvc)).WithOwnerTagKeys(ownerTagKeys(getenv)).
+		Asset: asset.NewHandler(assetSvc, assetRisk).WithOwnerTagKeys(ownerTagKeys(getenv)).
 			WithWorkloadReach(assetctx.NewWorkloadReach(assetSvc)),
 		Connector:       connector.NewHandler(connectorSvc, enqueuer),
 		Finding:         finding.NewHandler(findingSvc, suppressSvc),

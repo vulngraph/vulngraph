@@ -52,7 +52,7 @@ function panelHandlers(blast: () => Response, findings: () => Response) {
 
 const okFindings = () => HttpResponse.json({ items: [], next_cursor: "" });
 const isolatedBlast = () =>
-  HttpResponse.json({ seed_id: "i-1", max_depth: 2, truncated: false, assets: [panelAsset], edges: [] });
+  HttpResponse.json({ seed_id: "i-1", max_depth: 2, truncated: false, sentinels: [], assets: [panelAsset], edges: [] });
 
 describe("AssetDetailPanel reach and findings states", () => {
   test("a successful empty walk reads as no outbound reach, whatever the graph engine says", async () => {

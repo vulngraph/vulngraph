@@ -21,12 +21,12 @@ type blastWalk struct {
 // a *BlastUnwalkableError, because its empty reach would read as "touches
 // nothing". Sentinel nodes the walk reaches go to Sentinels, never Assets.
 func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth int, dir Direction) (BlastRadius, error) {
-	if maxDepth <= 0 {
-		maxDepth = defaultMaxDepth
-	}
 	seed, err := s.repo.GetAsset(ctx, seedID)
 	if err != nil {
 		return BlastRadius{}, fmt.Errorf("BlastRadius: seed: %w", err)
+	}
+	if maxDepth <= 0 {
+		maxDepth = graphschema.BlastDepthFor(seed.Type)
 	}
 	result := BlastRadius{SeedID: seedID, Assets: []Asset{seed}, MaxDepth: maxDepth}
 	if dir == DirAttack {
@@ -70,12 +70,12 @@ func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth in
 // walk, but reads only account IDs. Full asset metadata is unnecessary to count
 // independent accounts and can be much wider than the graph itself.
 func (s *Service) BlastRadiusAccounts(ctx context.Context, seedID string, maxDepth int) (BlastAccountCounts, error) {
-	if maxDepth <= 0 {
-		maxDepth = defaultMaxDepth
-	}
 	seed, err := s.repo.GetAsset(ctx, seedID)
 	if err != nil {
 		return BlastAccountCounts{}, fmt.Errorf("BlastRadiusAccounts: seed: %w", err)
+	}
+	if maxDepth <= 0 {
+		maxDepth = graphschema.BlastDepthFor(seed.Type)
 	}
 	if err := BlastUnwalkable(seed.Type); err != nil {
 		return BlastAccountCounts{}, fmt.Errorf("BlastRadiusAccounts: %w", err)

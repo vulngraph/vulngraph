@@ -74,10 +74,18 @@ type Service struct {
 	workloads       *workloadReader
 	impact          ImpactAssets    // nil => runtime impact unknown (runtime_impact.go)
 	packageFindings PackageFindings // nil => findings on an image's or VM's packages unknown
+	risk            RiskReader      // nil => the reachable assets' risk is unknown
 }
 
 func NewService(assets BlastReader, findings FindingLister) *Service {
 	return &Service{assets: assets, findings: findings}
+}
+
+// WithRisk wires the finding rollup the reachable assets are ranked by.
+// Without it they are listed unranked with blast_radius_risk_known=false.
+func (s *Service) WithRisk(r RiskReader) *Service {
+	s.risk = r
+	return s
 }
 
 // WithSuppressions wires the suppression read. Without it every finding
@@ -395,7 +403,7 @@ func (s *Service) addBlast(ctx context.Context, out map[string]any, a asset.Asse
 	if s.workloads != nil && isWorkload(a) {
 		return s.addWorkloadBlast(ctx, out, a, maxBR)
 	}
-	br, err := s.assets.BlastRadius(ctx, a.ID, graphschema.BlastDepth)
+	br, err := s.assets.BlastRadius(ctx, a.ID, graphschema.BlastDepthBySeed)
 	if reason := asset.BlastUnwalkableReason(err); reason != "" {
 		out["blast_radius_known"], out["blast_radius_reason"] = false, reason
 		return "blast radius unmeasured (" + reason + ")"
@@ -405,19 +413,19 @@ func (s *Service) addBlast(ctx context.Context, out map[string]any, a asset.Asse
 		out["blast_radius_known"], out["blast_radius_reason"] = false, "the blast-radius walk failed"
 		return "blast radius unavailable"
 	}
-	return setBlast(out, ReachableFrom(br, a.ID), br.Truncated, br.Edges, maxBR)
+	out["blast_radius_depth"] = br.MaxDepth
+	return s.setBlast(ctx, out, ReachableFrom(br, a.ID), br.Truncated, br.Edges, maxBR)
 }
 
-// setBlast writes the reach fields for a list of reachable assets.
-func setBlast(out map[string]any, reachable []asset.Asset, truncated bool, edges []asset.Edge, maxBR int) string {
-	shown := reachable
-	if maxBR > 0 && len(shown) > maxBR {
-		shown = shown[:maxBR]
-	}
+// setBlast writes the reach fields for a list of reachable assets, the
+// listed ones worst finding first (RankReachable).
+func (s *Service) setBlast(ctx context.Context, out map[string]any, reachable []asset.Asset, truncated bool, edges []asset.Edge, maxBR int) string {
+	rows, riskKnown, _ := RankReachable(ctx, s.risk, reachable, maxBR)
 	out["blast_radius_known"] = true
 	out["blast_radius_count"] = len(reachable)
 	out["blast_radius_truncated"] = truncated
-	out["blast_radius_assets"] = shown
+	out["blast_radius_assets"] = rows
+	out["blast_radius_risk_known"] = riskKnown
 	out["blast_radius_edges"] = edges
 	atLeast := ""
 	if truncated {

@@ -206,11 +206,14 @@ func (k *engineBlastProvider) BlastRadius(ctx context.Context, seedID string, ma
 			Msg("engine_blast: seed not in the retained adjacency (pruned, unknown, or not yet built), falling back to CH BFS")
 		return k.assets.BlastRadius(ctx, seedID, maxDepth)
 	}
-	// A seed type the graph cannot walk has no reach to measure here. The
-	// ClickHouse walk owns that answer (asset.ErrBlastUnwalkable), so the two
-	// paths cannot disagree about it.
-	if asset.BlastUnwalkable(seed.Type) != nil {
+	// A seed type the engine cannot walk out of has no reach to measure here:
+	// ClickHouse owns that answer, either a walk along edges the engine does
+	// not load or asset.ErrBlastUnwalkable, so the two paths cannot disagree.
+	if graphschema.EngineBlastUnwalkedReason(seed.Type) != "" {
 		return k.assets.BlastRadius(ctx, seedID, maxDepth)
+	}
+	if maxDepth <= 0 {
+		maxDepth = graphschema.BlastDepthFor(seed.Type)
 	}
 
 	// Iterative expansion at depth maxDepth over the retained in-memory

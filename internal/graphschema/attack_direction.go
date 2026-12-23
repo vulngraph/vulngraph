@@ -37,7 +37,7 @@ package graphschema
 func AttackDirection(edgeType string) Direction {
 	dir := DirectionFor(edgeType)
 	switch {
-	case dir == DirNone || IsClaimEdge(edgeType) || attackDescriptorTypes[edgeType]:
+	case dir == DirNone || IsClaimEdge(edgeType) || attackDescriptorTypes[edgeType] || attackInertTypes[edgeType]:
 		return DirNone
 	case attackReverseTypes[edgeType]:
 		return DirReverse
@@ -60,6 +60,13 @@ func IsIdentityCapabilityEdge(edgeType string) bool {
 const DirNone Direction = "none"
 
 var (
+	// attackInertTypes carry risk in the BFS but are not a step an attacker
+	// takes. owns records who owns a resource (an account, or a person):
+	// owning is not reaching, and following it would fan a walk out to every
+	// resource in the account. Its rel is bfs_only for the same reason.
+	attackInertTypes = map[string]bool{
+		"owns": true,
+	}
 	attackReverseTypes = map[string]bool{
 		"exposed_to_internet": true,
 		"sg_allows_from":      true,

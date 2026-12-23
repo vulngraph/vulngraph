@@ -77,11 +77,9 @@ type Repo interface {
 	AttributedAccounts(ctx context.Context, after string, minResources, limit int) ([]string, error)
 }
 
-// Blast-radius traversal budgets.
-const (
-	defaultMaxDepth = 3
-	maxNodeBudget   = 500
-)
+// maxNodeBudget bounds a blast-radius traversal. A depth of zero or less
+// walks to the seed's own depth (graphschema.BlastDepthFor).
+const maxNodeBudget = 500
 
 type Service struct {
 	now            func() time.Time

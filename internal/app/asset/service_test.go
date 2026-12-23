@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // fakeRepo is an in-memory asset graph for service tests.
@@ -754,8 +755,8 @@ func TestBlastRadius_DefaultDepthWhenZero(t *testing.T) {
 
 	br, err := svc.BlastRadius(context.Background(), "a", 0)
 	require.NoError(t, err)
-	require.Equal(t, defaultMaxDepth, br.MaxDepth)
-	require.ElementsMatch(t, []string{"a", "b", "c", "d"}, assetIDs(br), "default depth 3 stops before e")
+	require.Equal(t, graphschema.BlastDepth, br.MaxDepth)
+	require.ElementsMatch(t, []string{"a", "b", "c"}, assetIDs(br), "an Asset-labelled seed's default depth 2 stops before d")
 }
 
 func TestBlastRadius_HandlesCycle(t *testing.T) {

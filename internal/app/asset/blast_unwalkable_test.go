@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // A seed the graph cannot walk out of has an unmeasured blast radius, never a
@@ -15,9 +16,12 @@ func TestBlastRadius_UnwalkableSeedIsUnmeasured(t *testing.T) {
 		unwalked  bool
 		reasonHas string
 	}{
-		{"package", true, "Package"},
+		{"package", true, "destination of runs_package"},
 		{"elastic_ip", true, "Elastic IP"},
 		{"subnet", true, "Subnet"},
+		{"cloud_account", true, "CloudAccount"},
+		{"iam_policy", true, "destination of has_policy"},
+		{"dns_zone", true, "destination of member_of_zone"},
 		{"ec2_instance", false, ""},
 		{"iam_role", false, ""},
 	}
@@ -47,6 +51,62 @@ func TestBlastRadius_UnwalkableSeedIsUnmeasured(t *testing.T) {
 			assert.Equal(t, "seed", br.Assets[0].ID)
 		})
 	}
+}
+
+// A pod reaches its cloud identity's data through its service account: pod →
+// service account → role → secret is three hops, and a pod seed walks at its
+// own depth (graphschema.BlastDepthFor), while a VM seed stays at two.
+func TestBlastRadius_DepthIsTheSeedsOwn(t *testing.T) {
+	repo := newFakeRepo()
+	repo.assets["pod"] = Asset{ID: "pod", Type: "k8s_pod"}
+	repo.assets["sa"] = Asset{ID: "sa", Type: "k8s_service_account"}
+	repo.assets["role"] = Asset{ID: "role", Type: "iam_role"}
+	repo.assets["secret"] = Asset{ID: "secret", Type: "secretsmanager_secret"}
+	repo.edges["pod"] = []Edge{{SrcID: "pod", SrcType: "k8s_pod", DstID: "sa", DstType: "k8s_service_account", EdgeType: "executes_as"}}
+	repo.edges["sa"] = []Edge{{SrcID: "sa", SrcType: "k8s_service_account", DstID: "role", DstType: "iam_role", EdgeType: "executes_as"}}
+	repo.edges["role"] = []Edge{{SrcID: "role", SrcType: "iam_role", DstID: "secret", DstType: "secretsmanager_secret", EdgeType: "accesses_secret"}}
+	repo.assets["vm"] = Asset{ID: "vm", Type: "ec2_instance"}
+	repo.edges["vm"] = []Edge{{SrcID: "vm", SrcType: "ec2_instance", DstID: "sa", DstType: "k8s_service_account", EdgeType: "executes_as"}}
+	svc := NewService(repo)
+
+	ids := func(br BlastRadius) []string {
+		out := make([]string, 0, len(br.Assets))
+		for _, a := range br.Assets {
+			out = append(out, a.ID)
+		}
+		return out
+	}
+	pod, err := svc.BlastRadius(t.Context(), "pod", graphschema.BlastDepthBySeed)
+	require.NoError(t, err)
+	assert.Equal(t, graphschema.BlastDepthK8sWorkload, pod.MaxDepth)
+	assert.ElementsMatch(t, []string{"pod", "sa", "role", "secret"}, ids(pod), "the IRSA data reach is counted")
+
+	vm, err := svc.BlastRadius(t.Context(), "vm", graphschema.BlastDepthBySeed)
+	require.NoError(t, err)
+	assert.Equal(t, graphschema.BlastDepth, vm.MaxDepth)
+	assert.ElementsMatch(t, []string{"vm", "sa", "role"}, ids(vm))
+
+	counts, err := svc.BlastRadiusAccounts(t.Context(), "pod", graphschema.BlastDepthBySeed)
+	require.NoError(t, err)
+	assert.Equal(t, 3, counts.Total, "the account summary walks to the same depth")
+}
+
+// Owning is not reaching: a walk that arrives at an account does not fan out
+// along owns to every resource in it.
+func TestBlastRadius_OwnsIsNotFollowed(t *testing.T) {
+	repo := newFakeRepo()
+	repo.assets["ps"] = Asset{ID: "ps", Type: "sso_permission_set"}
+	repo.assets["acct"] = Asset{ID: "acct", Type: "cloud_account"}
+	repo.assets["i-1"] = Asset{ID: "i-1", Type: "ec2_instance"}
+	repo.edges["ps"] = []Edge{{SrcID: "ps", SrcType: "sso_permission_set", DstID: "acct", DstType: "cloud_account", EdgeType: "grants_access_to"}}
+	repo.edges["acct"] = []Edge{{SrcID: "acct", SrcType: "cloud_account", DstID: "i-1", DstType: "ec2_instance", EdgeType: "owns"}}
+	br, err := NewService(repo).BlastRadius(t.Context(), "ps", 3)
+	require.NoError(t, err)
+	ids := make([]string, 0, len(br.Assets))
+	for _, a := range br.Assets {
+		ids = append(ids, a.ID)
+	}
+	assert.ElementsMatch(t, []string{"ps", "acct"}, ids)
 }
 
 // Structural walks (the graph view) are not gated: only the attacker-direction

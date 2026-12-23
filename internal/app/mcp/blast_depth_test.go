@@ -32,7 +32,7 @@ func getAssetContextText(t *testing.T, assets AssetReader) string {
 func TestToolsCall_GetAssetContext_BlastUsesSharedDepth(t *testing.T) {
 	var depths []int
 	getAssetContextText(t, depthAssets{depths: &depths})
-	require.Equal(t, []int{graphschema.BlastDepth}, depths)
+	require.Equal(t, []int{graphschema.BlastDepthBySeed}, depths)
 }
 
 func TestToolsCall_GetAssetContext_UnwalkableBlastSaysWhy(t *testing.T) {

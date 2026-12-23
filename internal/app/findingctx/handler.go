@@ -248,10 +248,14 @@ type blastResp struct {
 	Known bool `json:"known"`
 	// UnmeasuredReason, only when known is false, says why the radius was not
 	// measured when the graph does not walk the resource's type.
-	UnmeasuredReason string         `json:"unmeasured_reason,omitempty"`
-	ByType           map[string]int `json:"by_type,omitempty"`
-	CanAssume        []string       `json:"can_assume,omitempty"`
-	Truncated        bool           `json:"truncated"`
+	UnmeasuredReason string `json:"unmeasured_reason,omitempty"`
+	// RiskKnown says graph_assets and top_reachable carry each asset's worst
+	// finding score (max_score); false means it was not read, so every
+	// max_score there is an unread 0 and top_reachable is empty.
+	RiskKnown bool           `json:"risk_known"`
+	ByType    map[string]int `json:"by_type,omitempty"`
+	CanAssume []string       `json:"can_assume,omitempty"`
+	Truncated bool           `json:"truncated"`
 	// GraphAssets and GraphEdges carry the raw BFS result so the finding-detail
 	// page can render the blast-radius graph without a second API call.
 	GraphAssets []blastAssetResp `json:"graph_assets,omitempty"`
@@ -393,6 +397,7 @@ func ToResponse(fc FindingContext) Response {
 			Count:            fc.Blast.Count,
 			Known:            fc.Blast.Known,
 			UnmeasuredReason: fc.Blast.UnmeasuredReason,
+			RiskKnown:        fc.Blast.RiskKnown,
 			ByType:           fc.Blast.ByType,
 			CanAssume:        fc.Blast.CanAssume,
 			Truncated:        fc.Blast.Truncated,

@@ -5688,6 +5688,7 @@
         "module:internal/app/assetctx/domain.go",
         "module:internal/app/assetctx/findings.go",
         "module:internal/app/assetctx/package_findings.go",
+        "module:internal/app/assetctx/reach_rank.go",
         "module:internal/app/assetctx/runtime_impact.go",
         "module:internal/app/assetctx/service.go",
         "module:internal/app/assetctx/wire.go",

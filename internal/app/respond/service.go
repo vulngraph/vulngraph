@@ -20,11 +20,9 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// blastDepth is how deep the blast-radius walk goes when sizing an action.
-// Aliases graphschema.BlastDepth (the single source of truth shared with
-// enrich's must-fix/scoring walk) rather than redeclaring the literal — see
-// that constant's doc for why the two must never drift independently.
-const blastDepth = graphschema.BlastDepth
+// blastDepth lets the walk size an action at its seed's own depth
+// (graphschema.BlastDepthFor), the one every other blast-radius reader uses.
+const blastDepth = graphschema.BlastDepthBySeed
 
 // maxCacheAge re-reasons a finding regardless of fingerprint once its cached
 // decision is older than this — a belt-and-suspenders against a fingerprint that
@@ -125,6 +123,7 @@ type Service struct {
 	epss        EPSSScorer        // live EPSS probability from in-memory cache
 	repoLineage RepositoryLineage // bounded repository dependency and deployment endpoints
 	inventory   InventoryReader   // workload-inventory coverage behind a package's deploy state
+	risk        RiskReader        // finding rollup the reachable assets are ranked by
 
 	// ownerTagKeys are the owner tag keys the provenance owner reads; nil means
 	// asset.DefaultOwnerTagKeys. Set via WithOwnerTagKeys.

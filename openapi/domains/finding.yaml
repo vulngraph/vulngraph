@@ -705,6 +705,12 @@ components:
                 Elastic IP, a subnet, an account), so its blast radius is
                 unmeasured. For a package it also names the repository_lineage
                 reach when there is any.
+            risk_known:
+              type: boolean
+              description: >-
+                The walk's assets had their finding rollup read, so max_score in graph_assets and
+                top_reachable is each asset's worst open finding score. False means it was not read:
+                every max_score there is an unread 0, and top_reachable is empty.
             by_type: { type: object, additionalProperties: { type: integer } }
             can_assume: { type: array, items: { type: string } }
             truncated: { type: boolean }
@@ -715,7 +721,7 @@ components:
             graph_edges_truncated: { type: boolean }
             top_reachable:
               type: array
-              description: The highest-risk reachable assets, at most 5. Present only when the graph engine served the walk.
+              description: The reachable assets with the worst open finding scores (max_score), at most 5. Empty when risk_known is false.
               items:
                 type: object
                 properties:

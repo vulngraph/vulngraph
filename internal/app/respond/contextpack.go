@@ -118,7 +118,7 @@ type BlastSummary struct {
 	// measured "0 reachable assets". See summarizeBlast.
 	Known        bool
 	ByType       map[string]int
-	CanAssume    []string   // "src -> dst" can_assume / can_escalate edges, capped
+	CanAssume    []string   // "src -> dst" can_assume / can_escalate_to edges, capped
 	TopReachable []AssetRef // top-5 reachable assets by risk score (from the graph engine signal; empty on CH walk)
 	Truncated    bool
 
@@ -659,7 +659,7 @@ func summarizeBlast(br asset.BlastRadius, known bool) BlastSummary {
 		}
 	}
 	for _, e := range br.Edges {
-		if e.EdgeType == "can_assume" || e.EdgeType == "can_escalate" {
+		if isPrivilegeEdge(e.EdgeType) {
 			if len(s.CanAssume) < maxPathHops {
 				s.CanAssume = append(s.CanAssume, e.SrcID+" -> "+e.DstID)
 			}

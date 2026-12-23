@@ -52,6 +52,11 @@ type FingerprintInput struct {
 	// hashed — for every other finding.
 	SecretValidity      string
 	GKEEndpointEvidence string
+	// Escalation is a CIEM privesc finding's escalation proof
+	// (finding.EscalationKey). It moves the must-fix class (only a proven
+	// escalation is exploitable) and lives in metadata the other inputs never
+	// see. Empty — and then not hashed — for every other finding.
+	Escalation string
 	// PeerInputs captures measured peer evidence used by the scorer.
 	PeerInputs string
 }
@@ -139,6 +144,11 @@ func writeFingerprintBody(b *strings.Builder, in FingerprintInput) {
 	if in.SecretValidity != "" {
 		b.WriteString("secret_validity:")
 		b.WriteString(in.SecretValidity)
+		b.WriteByte('\n')
+	}
+	if in.Escalation != "" {
+		b.WriteString("escalation:")
+		b.WriteString(in.Escalation)
 		b.WriteByte('\n')
 	}
 }

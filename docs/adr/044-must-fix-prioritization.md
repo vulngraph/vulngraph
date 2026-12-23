@@ -48,7 +48,11 @@ Two orthogonal, fail-open mechanisms, both mirroring the existing additive-score
    at enrich by a pure classifier: **`must_fix` = internet-reachable AND exploitable
    (KEV or active privesc) AND real blast radius AND present AND uncontrolled**;
    `contained` (unreachable), `controlled` (compensating control), `elevated`
-   (high-signal but not all conditions). A leaked secret (`ghas_secrets`) is graded
+   (high-signal but not all conditions). For an assume-chain privesc
+   (aws-privesc-15/-16), "active" means proven: a principal it reaches is known
+   to be admin and its trust admits the holder without a condition. A path whose
+   target's privilege cannot be decided is unknown and is held at `elevated`,
+   never promoted to `must_fix` and never demoted to `routine` for being unknown. A leaked secret (`ghas_secrets`) is graded
    on its own axis instead, since a working key works from anywhere once read. The
    only evidence that a key works is GitHub's validity check (the alert's
    `validity`: `active`, `inactive` or `unknown`, absent where validity checks are

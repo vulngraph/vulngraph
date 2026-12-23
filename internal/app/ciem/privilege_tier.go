@@ -39,6 +39,12 @@ const (
 	// policy in it could not be parsed or evaluated. The principal's grants are
 	// unknown, never read as "holds nothing".
 	TierSourcePolicyUnevaluable = "policy_unevaluable"
+	// TierSourceOrgPolicyUnread: the AWS principal's own policies were read
+	// and evaluated, but the organization policies (SCPs) that may cap them
+	// were not established, so the grants are an upper bound and no tier can
+	// be stated. Distinct from no_permission_data: CIEM did read the
+	// permissions, and its privesc candidates come from them.
+	TierSourceOrgPolicyUnread = "organization_policy_unread"
 )
 
 // TierVerdict is one principal's tier and the evidence it rests on.
@@ -104,6 +110,16 @@ func permissionDataObserved(a asset.Asset) bool {
 	}
 }
 
+// awsOrganizationCoverageUnread reports an AWS principal whose own policy set
+// was collected but whose organization-policy coverage was not established.
+func awsOrganizationCoverageUnread(a asset.Asset) bool {
+	if a.Provider == asset.ProviderGCP || a.Provider == asset.ProviderAzure {
+		return false
+	}
+	_, read := a.Metadata["policies"]
+	return read && a.Metadata[MetaAWSOrganizationComplete] != "true"
+}
+
 // Graded reports whether CIEM evaluated the principal's permissions: a tier
 // other than unknown is stamped AND the permission set it grades is present.
 // A collector-flagged admin (source "collector") whose permissions were never
@@ -140,6 +156,8 @@ func classifyTiers(assets []asset.Asset, tierByAsset map[string]privilegeTier, p
 			out[a.ID] = TierVerdict{TierAdmin, TierSourceCIEM}
 		case unevaluable[a.ID]:
 			out[a.ID] = TierVerdict{TierUnknown, TierSourcePolicyUnevaluable}
+		case evaluated && awsOrganizationCoverageUnread(a):
+			out[a.ID] = TierVerdict{TierUnknown, TierSourceOrgPolicyUnread}
 		case !evaluated || !permissionDataObserved(a):
 			out[a.ID] = TierVerdict{TierUnknown, TierSourceNoPermData}
 		case tier == tierSelfGrant:

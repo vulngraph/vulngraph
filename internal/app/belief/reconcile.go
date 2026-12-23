@@ -51,8 +51,10 @@ func bandToSeverity(band string) finding.Severity {
 
 // Reconcile derives a grounded true-severity Belief from a finding's enrich score
 // and must-fix classification. must-fix is strong evidence and can cap the raw
-// score band — closing the "score 92 but not urgent" incoherence. Deterministic
-// beliefs are self-confirmed at high confidence; every branch cites its fact.
+// score band — closing the "score 92 but not urgent" incoherence. Every branch
+// cites its fact. A belief is confirmed at high confidence only when its
+// decisive evidence was observed; one resting on a modeled internet path is
+// proposed at medium confidence.
 func Reconcile(in SeverityInputs, now time.Time) Belief {
 	ev := []Evidence{{
 		Clause: fmt.Sprintf("enriched risk score %d (band %q)", in.Score, in.Band),
@@ -86,7 +88,7 @@ func Reconcile(in SeverityInputs, now time.Time) Belief {
 		ev = append(ev, Evidence{Clause: "no reachable path from the internet", Source: "must_fix", Fact: "contained"})
 	case "must_fix":
 		sev = finding.SeverityCritical
-		claim = "must-fix — the full must-fix evidence is present"
+		claim = "must-fix — the deterministic must-fix rule is met"
 		// Cite the same accurate, already-computed reason string every other
 		// must-fix-derived branch uses (mustFixReason in enrich/mustfix.go) —
 		// not a synthesized "reachable=%t hops=%d" clause, whose inputs
@@ -130,13 +132,25 @@ func Reconcile(in SeverityInputs, now time.Time) Belief {
 		ev = append(ev, Evidence{Clause: "a reach-independent enrich source floored this finding to the high band", Source: "enrich_score", Fact: "high_floor"})
 	}
 
+	// Deterministic is how the verdict was formed, not how well it is
+	// evidenced. A must-fix or elevated verdict that rests on a modeled
+	// internet path (a graph walk, not an observed connection) is the rule's
+	// answer pending confirmation: proposed at medium confidence. A page floor
+	// (KEV, active compromise) is observed exploitation and confirms it.
+	confidence, status := ConfidenceHigh, StatusConfirmed
+	if (in.MustFixClass == "must_fix" || in.MustFixClass == "elevated") && enrich.ReachModeled(in.MustFixReason) && !in.PageFloor {
+		confidence, status = ConfidenceMedium, StatusProposed
+		claim += " — the internet path is modeled from the graph, not observed, so the verdict is not confirmed"
+		ev = append(ev, Evidence{Clause: "internet reachability is a modeled graph path, not an observed connection", Source: "reachability", Fact: "modeled"})
+	}
+
 	return Belief{
 		FindingID:  in.FindingID,
 		ResourceID: in.ResourceID,
 		Claim:      claim,
 		Severity:   sev,
-		Confidence: ConfidenceHigh,
-		Status:     StatusConfirmed,
+		Confidence: confidence,
+		Status:     status,
 		Evidence:   ev,
 		Provenance: "deterministic",
 		CreatedAt:  now,

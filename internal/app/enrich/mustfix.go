@@ -43,6 +43,12 @@ const (
 // assets — a reachable, exploitable, but dead-end resource isn't top priority.
 const mustFixBlastThreshold = 5
 
+// unknownEscalationDetail is the must-fix reason fragment for an assume-chain
+// path whose target privilege was not read. It is weighed as exploitable but
+// held at elevated: promoting it would claim an escalation nobody measured,
+// and routine would claim there is none.
+const unknownEscalationDetail = "privilege-escalation path whose target privilege was not read (held at elevated)"
+
 // maxMustFixHops: reachable-for-must-fix means within the attacker-movement depth
 // the graph computes (0 = direct .. maxReachDepth transitive).
 const maxMustFixHops = 3
@@ -91,6 +97,10 @@ type mustFixInputs struct {
 	// exploited, so no reachability or compensating-control demotion applies.
 	activeThreat bool
 	identity     bool // the resource is a principal (IAM user/role, GCP SA), not a network endpoint
+	// escalationUnknown: a privesc path whose target privilege was not read
+	// (privescEscalation). Exploitable, but never promoted past elevated
+	// unless KEV or an active threat says it is already being exploited.
+	escalationUnknown bool
 }
 
 // IsIdentityResource reports whether a resource is a principal rather than a
@@ -143,6 +153,13 @@ func ReachabilityEvidenced(class, reason string) bool {
 		return false
 	}
 	return strings.Contains(reason, modeledInternetPath) || strings.Contains(reason, "internet-exposed") || strings.Contains(reason, "internet-reachable")
+}
+
+// ReachModeled reports whether a must-fix reason rests on a modeled internet
+// path (the graph's reach walk) rather than an observed one. Kept next to the
+// phrasing (modeledReachDetail) so the two cannot drift apart.
+func ReachModeled(reason string) bool {
+	return strings.Contains(reason, modeledInternetPath)
 }
 
 // assessMustFix gathers the evidence (cheap, cached graph reads) and classifies a
@@ -204,13 +221,15 @@ func assessMustFix(ctx context.Context, f finding.Finding, seed asset.Asset, rea
 		return assessK8sRBACMustFix(ctx, f, seed, rbac)
 	}
 	activeThreat := isThreatFinding(f) && threatFloor(f) >= ThresholdPage
+	escalation := privescEscalation(f)
 	in := mustFixInputs{
-		kev:          f.KnownExploited,
-		activeThreat: activeThreat,
-		exploitable:  f.KnownExploited || isPrivesc(f) || activeThreat,
-		present:      isPresent(seed, now),
-		controlled:   isControlled(ctx, seed, f, sso),
-		identity:     IsIdentityResource(f.ResourceType),
+		kev:               f.KnownExploited,
+		activeThreat:      activeThreat,
+		exploitable:       f.KnownExploited || escalation != "" || activeThreat,
+		present:           isPresent(seed, now),
+		controlled:        isControlled(ctx, seed, f, sso),
+		identity:          IsIdentityResource(f.ResourceType),
+		escalationUnknown: escalation == finding.EscalationUnknown,
 	}
 	// Only ask the network-reachability BFS about a resource type where that
 	// question is meaningful (IsNetworkReachableResource) or an identity (its
@@ -613,7 +632,10 @@ func classifyMustFix(in mustFixInputs) (class, reason string) {
 	// unmeasured walk), and it documents the intent explicitly rather than
 	// relying on an implicit "threshold happens to be positive" invariant
 	// a future edit could break without noticing.
-	if in.reachKnown && in.reachable && in.exploitable && in.blastKnown && in.blast >= mustFixBlastThreshold && in.present {
+	// An escalation whose target privilege was not read is weighed, but only
+	// observed exploitation (KEV, an active threat) promotes it past elevated.
+	promotable := in.exploitable && (!in.escalationUnknown || exploited)
+	if in.reachKnown && in.reachable && promotable && in.blastKnown && in.blast >= mustFixBlastThreshold && in.present {
 		return MustFix, mustFixReason(in)
 	}
 	// High-signal but not the full must-fix picture.
@@ -672,6 +694,8 @@ func mustFixReason(in mustFixInputs) string {
 		parts = append(parts, "known-exploited (KEV)")
 	} else if in.activeThreat {
 		parts = append(parts, "active compromise detected")
+	} else if in.escalationUnknown {
+		parts = append(parts, unknownEscalationDetail)
 	} else if in.exploitable {
 		parts = append(parts, "active privilege-escalation path")
 	}

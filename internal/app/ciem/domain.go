@@ -14,7 +14,12 @@ import "time"
 // none of this logic. Bump it whenever a change here would add, remove or
 // re-grade a finding on an asset that itself has not changed.
 // v2: service-linked roles that only their service can assume raise no paths.
-const LogicVersion = "v2"
+// v3: re-offers every principal so the v2 skip resolves the findings partial
+// sweeps withheld (the lifecycle now resolves a skipped principal's findings),
+// so every finding carries its escalation proof (assumeChainRules), and so a
+// principal with read policies but unread SCP coverage is stamped
+// organization_policy_unread instead of no_permission_data.
+const LogicVersion = "v3"
 
 // Principal types.
 const (

@@ -26,6 +26,11 @@ type AnalysisResult struct {
 	// Tiers is the privilege tier of every IAM asset in the input, keyed by
 	// asset id; StampTiers writes them onto the assets.
 	Tiers map[string]TierVerdict
+
+	// pending are the assume-chain findings, kept so ResolveExternalTargets
+	// can re-decide the unknown ones against other connectors' principals.
+	pending []pendingProof
+	proof   *proofIndex
 }
 
 // PrivescFinding is the engine's finding-shaped output for one detected path.
@@ -41,6 +46,14 @@ type PrivescFinding struct {
 	Severity      string // rule severity, capped by inbound assumability
 	Steps         []string
 	Resources     []string
+	// Escalation is EscalationProven or EscalationUnknown. Every technique but
+	// an assume-chain one (assumeChainRules) is proven by construction. An
+	// assume-chain path is proven when a principal it reaches is known to be
+	// more privileged than the holder (and, for sts:AssumeRole, its trust
+	// admits the holder), and unknown otherwise. The finding keeps its
+	// detection and severity in every case.
+	Escalation       string
+	EscalationDetail string // why an assume-chain verdict was reached; "" otherwise
 }
 
 // AnalyzeIAMAssets runs CIEM privilege escalation detection across all IAM
@@ -113,6 +126,7 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 			scopeMax[a.AccountID] = tier
 		}
 	}
+	result.proof = newProofIndex(assets, tierByAsset)
 
 	pathsByAsset := map[string][]PrivescResult{}
 	for _, a := range assets {
@@ -170,6 +184,12 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 				pathTier, pathMax = tierNormal, tierNormal
 			}
 			sev := capToPrivilegeDelta(capSeverity(p.Rule.Severity, a), pathTier, pathMax)
+			if assumeChainRules[p.Rule.ID] != "" {
+				result.pending = append(result.pending, pendingProof{
+					finding: len(result.Findings), rule: p.Rule.ID, source: a.ID, sourceTier: tier,
+					targets: result.proof.reached(p.Rule.ID, a.ID, perms),
+				})
+			}
 			result.Findings = append(result.Findings, PrivescFinding{
 				PrincipalID:   a.ID,
 				PrincipalType: a.Type,
@@ -180,6 +200,7 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 				Severity:      sev,
 				Steps:         p.Steps,
 				Resources:     p.Resources,
+				Escalation:    EscalationProven,
 			})
 		}
 
@@ -193,6 +214,11 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 		logger.Debug().Str("asset_id", a.ID).Int("paths", len(paths)).
 			Str("trust_entry", a.Metadata["trust_entry"]).
 			Uint8("score", bumped.RiskScore).Msg("ciem: privilege escalation paths detected")
+	}
+
+	for _, pp := range result.pending {
+		f := &result.Findings[pp.finding]
+		f.Escalation, f.EscalationDetail = pp.verdict(result.proof, nil)
 	}
 
 	result.Tiers = classifyTiers(assets, tierByAsset, pathsByAsset, adminEscalationProven, unevaluable)
@@ -320,6 +346,15 @@ func entryCap(a asset.Asset) uint8 {
 // compromised workload does yield.
 func isServiceOnlyLinkedRole(a asset.Asset) bool {
 	return isAWSServiceLinkedRole(a) && a.Metadata["trust_entry"] == TrustEntryServiceOnly
+}
+
+// PrivescNotApplicable reports a principal AnalyzeIAMAssets never raises a
+// path for, whatever its permissions and whatever else the sweep read: the
+// verdict rests on the principal's own ARN and trust entry alone. Its absence
+// of findings is a definite "not applicable", so the lifecycle may resolve its
+// old findings even on a partial sweep.
+func PrivescNotApplicable(a asset.Asset) bool {
+	return isServiceOnlyLinkedRole(a)
 }
 
 // severityRank orders the bands so a cap can be applied by comparison.

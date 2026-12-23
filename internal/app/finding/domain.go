@@ -163,6 +163,20 @@ const ProvenanceConnectorKey = "prov_connector_id"
 // unknown, never "not live".
 const SecretValidityKey = "secret_validity"
 
+// EscalationKey is the Metadata key on a ciem_privesc finding giving the
+// engine's escalation verdict: EscalationProven, or EscalationUnknown for an
+// assume-chain path (sts:AssumeRole, a trust-policy rewrite) that reaches no
+// principal known to be more privileged. There is no "disproven": proving a
+// path reaches nothing new needs data the collectors do not read. Absent — a
+// finding the CIEM engine wrote before it stamped this — reads as the earlier
+// behaviour, an escalation. EscalationDetailKey says why.
+const (
+	EscalationKey       = "escalation"
+	EscalationDetailKey = "escalation_detail"
+	EscalationProven    = "proven"
+	EscalationUnknown   = "unknown"
+)
+
 // The validity values GitHub reports on a secret-scanning alert.
 const (
 	SecretValidityActive   = "active"   // the provider accepted the credential

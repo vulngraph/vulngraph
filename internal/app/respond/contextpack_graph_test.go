@@ -68,10 +68,10 @@ func TestBoundedGraphEdges_PrivilegeEscalationFirst(t *testing.T) {
 	in := map[string]bool{"a": true, "b": true, "c": true}
 	edges := []asset.Edge{
 		{SrcID: "a", DstID: "b", EdgeType: "runs_package"},
-		{SrcID: "a", DstID: "c", EdgeType: "can_escalate"},
+		{SrcID: "a", DstID: "c", EdgeType: "can_escalate_to"},
 	}
 	got, truncated := boundedGraphEdges(edges, in, 1, false)
-	require.Equal(t, []EdgeRef{{SrcID: "a", DstID: "c", EdgeType: "can_escalate"}}, got)
+	require.Equal(t, []EdgeRef{{SrcID: "a", DstID: "c", EdgeType: "can_escalate_to"}}, got)
 	require.True(t, truncated)
 }
 

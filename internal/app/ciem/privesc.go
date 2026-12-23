@@ -79,7 +79,7 @@ func resolveTargetPrincipals(rule PrivescRule, permissions []EffectivePermission
 // a partial pattern ("arn:aws:iam::123:role/prod-*") names a set whose members
 // this layer cannot enumerate.
 func isConcretePrincipalARN(scope string) bool {
-	if scope == "" || strings.ContainsAny(scope, "*?") {
+	if scope == "" || strings.ContainsAny(scope, "*?") || strings.Contains(scope, "${") {
 		return false
 	}
 	if !strings.HasPrefix(scope, "arn:") {

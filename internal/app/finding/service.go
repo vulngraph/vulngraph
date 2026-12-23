@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -238,7 +239,7 @@ func (s *Service) resolve(ctx context.Context, findings []Finding, reason Resolu
 			ids[i] = f.ID
 			byID[f.ID] = f
 		}
-		stored, err := s.repo.ByIDs(ctx, ids)
+		stored, err := s.repo.ByIDs(dbutil.ReadOwnWrites(ctx), ids)
 		if err != nil {
 			return 0, fmt.Errorf("Resolve: re-read: %w", err)
 		}

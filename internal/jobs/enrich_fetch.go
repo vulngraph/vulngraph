@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
 const enrichFetchBatchSize = enrichWorkers
@@ -123,7 +124,10 @@ func (g *enrichFindingFetcher) flush() {
 
 func (g *enrichFindingFetcher) read(ctx context.Context, ids []string) (values map[string]finding.Finding, err error) {
 	// Preserve the ordinary finding Get's deadline for grouped reads too.
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	// Consistent: callers treat a missing row as a deleted finding (Work) or as
+	// "not resolved" (the pre-alert recheck), and the row was inserted by an
+	// ingest on another connection.
+	ctx, cancel := context.WithTimeout(dbutil.ReadOwnWrites(ctx), 10*time.Second)
 	defer cancel()
 	defer func() {
 		if p := recover(); p != nil {

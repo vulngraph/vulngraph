@@ -14,6 +14,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/enrichcache"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/jobs/enrichwork"
+	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -101,7 +102,7 @@ func (b *batchEnrichmentProcessor) ProcessEnrichment(ctx context.Context, inputs
 	}
 	current := map[string]finding.Finding{}
 	if len(recheck) > 0 {
-		fresh, err := b.findings.ByIDs(ctx, recheck)
+		fresh, err := b.findings.ByIDs(dbutil.ReadOwnWrites(ctx), recheck)
 		if err != nil {
 			return fmt.Errorf("ProcessEnrichment: resolution recheck: %w", err)
 		}
@@ -159,6 +160,9 @@ func (b *batchEnrichmentProcessor) fetch(ctx context.Context, inputs []enrichwor
 		sources = append(sources, source)
 	}
 	sort.Strings(sources)
+	// A row missing here is dropped from the batch as deleted, so the read must
+	// see findings the ingest inserted on another connection.
+	ctx = dbutil.ReadOwnWrites(ctx)
 	byID := make(map[string]finding.Finding, len(inputs))
 	for _, source := range sources {
 		var rows []finding.Finding

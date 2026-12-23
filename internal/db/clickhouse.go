@@ -11,6 +11,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/google/uuid"
 
+	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 	"github.com/vulngraph/vulngraph/pkg/querybudget"
 )
 
@@ -127,6 +128,15 @@ func (*CH) WithQuerySettings(ctx context.Context, settings map[string]any) conte
 
 type querySettingsKey struct{}
 
+// withConsistency applies select_sequential_consistency when the caller marked
+// ctx with dbutil.ReadOwnWrites.
+func (c *CH) withConsistency(ctx context.Context) context.Context {
+	if !dbutil.WantsReadOwnWrites(ctx) {
+		return ctx
+	}
+	return c.WithQuerySettings(ctx, map[string]any{"select_sequential_consistency": 1})
+}
+
 // applyBudget bounds a read by the querybudget the request carries (an LLM
 // tool call, for one): a client deadline that cancels the query server-side,
 // ClickHouse's own max_execution_time so the server stops it too, and a
@@ -193,6 +203,7 @@ func (c *CH) Select(ctx context.Context, scan func(driver.Rows) error, query str
 	// their rows. Every reference must use that table's one query snapshot;
 	// a DSN, server profile or caller override must not disable this invariant.
 	ctx = c.WithQuerySettings(ctx, map[string]any{"enable_shared_storage_snapshot_in_query": 1})
+	ctx = c.withConsistency(ctx)
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, defaultSelectTimeout)
@@ -243,6 +254,7 @@ func WithWriteBudget(ctx context.Context, budget time.Duration) (context.Context
 
 // Exec runs a statement that returns no rows (DDL, mutations) under the semaphore.
 func (c *CH) Exec(ctx context.Context, query string, args ...any) error {
+	ctx = c.withConsistency(ctx)
 	if err := c.acquire(ctx); err != nil {
 		return fmt.Errorf("Exec: %w", err)
 	}

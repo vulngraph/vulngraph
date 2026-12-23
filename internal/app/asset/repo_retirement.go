@@ -43,7 +43,9 @@ func (r *CHRepo) RetireAssets(ctx context.Context, deletions map[string]time.Tim
 		cutoffs = append(cutoffs, at.UTC().Format(time.RFC3339Nano))
 	}
 	in, args := dbutil.CHIn(ids)
-	qctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	// A stale replica that misses a fresh sighting would mark a live resource
+	// eligible and the caller would resolve its findings as resource_gone.
+	qctx, cancel := context.WithTimeout(dbutil.ReadOwnWrites(ctx), 30*time.Second)
 	defer cancel()
 	eligible := make(map[string]bool, len(ids))
 	for _, id := range ids {

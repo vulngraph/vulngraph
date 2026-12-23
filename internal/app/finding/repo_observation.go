@@ -192,7 +192,8 @@ func (r *CHRepo) RecordPeerChanges(ctx context.Context, batch string, resources 
 	if batch == "" {
 		return fmt.Errorf("RecordPeerChanges: batch required")
 	}
-	ctx = r.ch.WithQuerySettings(ctx, map[string]any{"enable_shared_storage_snapshot_in_query": 1})
+	// Consistent: the peers include findings the same ingest just inserted.
+	ctx = r.ch.WithQuerySettings(dbutil.ReadOwnWrites(ctx), map[string]any{"enable_shared_storage_snapshot_in_query": 1})
 	chunks, err := dbutil.CHStringBatches(resources)
 	if err != nil {
 		return fmt.Errorf("RecordPeerChanges: %w", err)
@@ -217,7 +218,9 @@ func (r *CHRepo) ChangesPage(ctx context.Context, batch, after string, limit int
 	if batch == "" || limit < 1 || limit > 1024 {
 		return nil, fmt.Errorf("ChangesPage: batch required, limit 1..1024")
 	}
-	ctx, cancel := context.WithTimeout(ctx, batchReadTimeout)
+	// Consistent: the batch was written by RecordChanges on another connection,
+	// and the caller treats a short page as the end of the batch.
+	ctx, cancel := context.WithTimeout(dbutil.ReadOwnWrites(ctx), batchReadTimeout)
 	defer cancel()
 	ctx = r.ch.WithQuerySettings(ctx, map[string]any{"optimize_aggregation_in_order": 1, "aggregation_in_order_max_block_bytes": 4 << 20, "max_block_size": 4096})
 	var page []ObservedRef

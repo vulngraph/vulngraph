@@ -5248,6 +5248,7 @@
         "module:internal/jobs/sync.go",
         "module:internal/jobs/sync_capabilities.go",
         "module:internal/jobs/sync_ciem.go",
+        "module:internal/jobs/sync_budget.go",
         "module:internal/jobs/sync_correlate.go",
         "module:internal/jobs/sync_deletion_scope.go",
         "module:internal/jobs/sync_diskscan.go",

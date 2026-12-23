@@ -73,7 +73,7 @@ func TestCollectInventory_RecordsAndReleasesStreamedBatches(t *testing.T) {
 	rec := &diffRecorder{}
 	var recorded recordedFindings
 
-	res, stream, err := collectInventory(t.Context(), streamer, nil, &recorded, rec, nil, "conn-a")
+	res, stream, err := collectInventory(t.Context(), t.Context(), streamer, nil, &recorded, rec, nil, "conn-a")
 	require.NoError(t, err)
 	require.Equal(t, streamer.res, res)
 	require.Empty(t, res.Findings, "streamed findings are not in the Result")
@@ -111,7 +111,7 @@ func TestCollectInventory_CarriesSuppressionsOfStreamedFindings(t *testing.T) {
 	batch := []finding.Finding{{ID: "new", CheckID: "aws-s3-public-read", ResourceID: "site"}}
 	carrier := &recordingCarrier{}
 	var recorded recordedFindings
-	_, _, err := collectInventory(t.Context(), &scriptedStreamer{batches: [][]finding.Finding{batch}}, nil, &recorded, &chunkRecorder{}, carrier, "conn-a")
+	_, _, err := collectInventory(t.Context(), t.Context(), &scriptedStreamer{batches: [][]finding.Finding{batch}}, nil, &recorded, &chunkRecorder{}, carrier, "conn-a")
 	require.NoError(t, err)
 	require.Len(t, carrier.calls, 1)
 	require.Equal(t, "new", carrier.calls[0][0])
@@ -124,7 +124,7 @@ func TestCollectInventory_WholeResultCollectorRecordsNothing(t *testing.T) {
 	rec := &chunkRecorder{}
 	var recorded recordedFindings
 
-	res, stream, err := collectInventory(t.Context(), wholeResultCollector{res: want}, nil, &recorded, rec, nil, "conn-a")
+	res, stream, err := collectInventory(t.Context(), t.Context(), wholeResultCollector{res: want}, nil, &recorded, rec, nil, "conn-a")
 	require.NoError(t, err)
 	require.Equal(t, want, res)
 	require.Equal(t, streamedFindings{}, stream)
@@ -146,7 +146,7 @@ func TestCollectInventory_FailedBatchStopsTheCollection(t *testing.T) {
 			rec := &chunkRecorder{failAt: 2}
 			var recorded recordedFindings
 
-			_, stream, err := collectInventory(t.Context(), streamer, nil, &recorded, rec, nil, "conn-a")
+			_, stream, err := collectInventory(t.Context(), t.Context(), streamer, nil, &recorded, rec, nil, "conn-a")
 			require.ErrorIs(t, err, errChunkFailed, "a sync whose findings were not all stored must not read as collected")
 			require.Len(t, rec.batches, 2, "nothing is recorded after the failure, even when the collector carries on")
 			if !swallow {
@@ -168,7 +168,7 @@ func TestCollectInventory_CollectorErrorAfterBatchesKeepsWhatWasStored(t *testin
 	rec := &chunkRecorder{}
 	var recorded recordedFindings
 
-	_, stream, err := collectInventory(t.Context(), streamer, nil, &recorded, rec, nil, "conn-a")
+	_, stream, err := collectInventory(t.Context(), t.Context(), streamer, nil, &recorded, rec, nil, "conn-a")
 	require.Equal(t, denied, err)
 	require.True(t, stream.used)
 	require.Len(t, rec.all(), 2)
@@ -256,7 +256,7 @@ func TestKubernetesIdentityMissingFromCollectionPreventsPublication(t *testing.T
 	for _, producer := range []collect.Collector{wholeResultCollector{res: want}, &scriptedStreamer{batches: [][]finding.Finding{batch}, res: want, swallow: true}} {
 		var recorded recordedFindings
 		rec := new(chunkRecorder)
-		_, _, err := collectInventory(ctx, producer, nil, &recorded, rec, nil, "wrong-cluster")
+		_, _, err := collectInventory(ctx, ctx, producer, nil, &recorded, rec, nil, "wrong-cluster")
 		require.ErrorContains(t, err, "before verifying cluster identity")
 		require.Empty(t, rec.all())
 	}

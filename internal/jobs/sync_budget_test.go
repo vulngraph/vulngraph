@@ -1,0 +1,146 @@
+package jobs
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/connector"
+	"github.com/vulngraph/vulngraph/internal/collect"
+)
+
+// blockingCollector reads one region, then waits for its context to end, as a
+// collector stuck in a slow account does, and returns what it has.
+type blockingCollector struct {
+	err error
+}
+
+func (b blockingCollector) Collect(ctx context.Context, _ map[string]string) (collect.Result, error) {
+	res := collect.Result{Assets: []asset.Asset{{ID: "sg-read", Type: "security_group", Region: "r1"}}}
+	res.MarkComplete("r1/ec2:security-groups", []string{"security_group"}, 1)
+	select {
+	case <-ctx.Done():
+	case <-time.After(2 * time.Second): // a missing deadline fails the test instead of hanging it
+	}
+	res.Partial = true
+	res.UnreadScopes = []string{"r2", "r3", "global services"}
+	return res, b.err
+}
+
+// jobCtx is a job context whose deadline leaves exactly the write reserve plus
+// collect for collection.
+func jobCtx(t *testing.T, window time.Duration) (context.Context, time.Time) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), syncWriteReserve+window)
+	t.Cleanup(cancel)
+	return ctx, collectionDeadline(ctx, time.Now())
+}
+
+func TestCollectionDeadline_LeavesWriteReserve(t *testing.T) {
+	now := time.Now()
+	ctx, cancel := context.WithDeadline(t.Context(), now.Add(syncJobTimeout))
+	defer cancel()
+	assert.Equal(t, now.Add(syncJobTimeout-syncWriteReserve), collectionDeadline(ctx, now))
+	assert.Equal(t, now.Add(syncJobTimeout-syncWriteReserve), collectionDeadline(t.Context(), now),
+		"a context with no deadline is measured from now, not from an assumed job start")
+}
+
+// The write phase must still have its whole reserve after collection ran into
+// its deadline, and what was collected must be kept, flagged partial.
+func TestCollectWithinBudget_DeadlineLeavesWritePhaseItsBudget(t *testing.T) {
+	ctx, deadline := jobCtx(t, 50*time.Millisecond)
+	var phases syncPhases
+	var recorded recordedFindings
+
+	res, _, note, err := collectWithinBudget(ctx, deadline, &phases, blockingCollector{}, nil, &recorded, nil, nil, "conn")
+
+	require.NoError(t, err)
+	require.NoError(t, ctx.Err(), "the job context must outlive collection")
+	remaining := time.Until(mustDeadline(t, ctx))
+	assert.GreaterOrEqual(t, remaining, syncWriteReserve-time.Second, "write phase budget")
+	assert.True(t, res.Partial, "a deadline-cut collection must not claim completeness")
+	require.Len(t, res.Assets, 1, "what was collected is kept")
+	assert.Contains(t, note, "collection exceeded its time budget")
+	assert.Contains(t, note, "3 scopes not read: r2, r3, global services")
+	assert.GreaterOrEqual(t, phases.collect, 50*time.Millisecond-time.Millisecond)
+}
+
+// A cut-off collection retires nothing outside the scope it finished: the
+// partial flag stops reconciliation outright, and even the scope gate alone
+// offers only assets of the region that completed.
+func TestCollectWithinBudget_NothingOutsideCollectedScopeIsRetirable(t *testing.T) {
+	ctx, deadline := jobCtx(t, 20*time.Millisecond)
+	var recorded recordedFindings
+	res, _, _, err := collectWithinBudget(ctx, deadline, &syncPhases{}, blockingCollector{}, nil, &recorded, nil, nil, "conn")
+	require.NoError(t, err)
+	require.True(t, res.Partial, "Work skips deletion reconciliation on a partial result")
+
+	stored := map[string]connector.StoredAssetHash{
+		"sg-gone-in-r1": {AssetType: "security_group", Region: "r1"},
+		"sg-unread-r2":  {AssetType: "security_group", Region: "r2"},
+	}
+	decision := findDeletedAssets(stored, res.Assets, coveredScopes(res.CompletedEnumerations))
+	assert.NotContains(t, decision.Candidates, "sg-unread-r2")
+}
+
+func TestCollectWithinBudget_CutWithErrorFailsNamingTheBudget(t *testing.T) {
+	ctx, deadline := jobCtx(t, 20*time.Millisecond)
+	var recorded recordedFindings
+	boom := errors.New("context deadline exceeded")
+
+	res, _, note, err := collectWithinBudget(ctx, deadline, &syncPhases{}, blockingCollector{err: boom}, nil, &recorded, nil, nil, "conn")
+
+	require.ErrorIs(t, err, errCollectionBudget)
+	require.ErrorIs(t, err, boom)
+	assert.Empty(t, res.Assets, "a failed collection writes nothing")
+	assert.Empty(t, note)
+}
+
+func TestCollectWithinBudget_JobCancellationIsNotABudgetCut(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	deadline := time.Now().Add(time.Hour)
+	time.AfterFunc(20*time.Millisecond, cancel)
+	var recorded recordedFindings
+
+	_, _, note, err := collectWithinBudget(ctx, deadline, &syncPhases{}, blockingCollector{err: context.Canceled}, nil, &recorded, nil, nil, "conn")
+
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotErrorIs(t, err, errCollectionBudget)
+	assert.Empty(t, note)
+}
+
+func TestBudgetNote(t *testing.T) {
+	tests := []struct {
+		name   string
+		unread []string
+		want   string
+	}{
+		{"none named", nil, "collection exceeded its time budget (20m0s); the inventory is incomplete"},
+		{"few", []string{"a", "b"}, "collection exceeded its time budget (20m0s); 2 scopes not read: a, b"},
+		{"many", []string{"a", "b", "c", "d", "e", "f", "g"}, "collection exceeded its time budget (20m0s); 7 scopes not read: a, b, c, d, e, ..."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, budgetNote(20*time.Minute, tt.unread))
+		})
+	}
+}
+
+func TestRecordSyncNoted_CarriesThePartialReason(t *testing.T) {
+	rec := &fakeSyncRecorder{}
+	require.NoError(t, recordSyncNoted(t.Context(), rec, "conn", nil, "collection exceeded its time budget (20m0s)", false, true))
+	assert.Equal(t, "collection exceeded its time budget (20m0s)", rec.note)
+	assert.True(t, rec.partial)
+}
+
+func mustDeadline(t *testing.T, ctx context.Context) time.Time {
+	t.Helper()
+	d, ok := ctx.Deadline()
+	require.True(t, ok)
+	return d
+}

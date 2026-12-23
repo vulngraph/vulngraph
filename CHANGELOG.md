@@ -7,6 +7,9 @@ contain breaking changes; they are called out in its entry.
 
 ## [Unreleased]
 
+### Fixed
+- A connector for a large AWS account could never sync. Collection ran for the whole 30 minute job timeout, so every step after it failed at once with `context deadline exceeded` (`load-set marker: Begin: ...`) and everything collected was thrown away on every run. Collection now has its own deadline, the job deadline less a 10 minute reserve for the write phase, measured from when the job starts running (after capacity admission). A collection that reaches it keeps what it read and writes it as a partial sweep, handled like an explicit skip: regions and global services it did not read are named in the connector's `sync_error` ("collection exceeded its time budget (20m0s); 3 scopes not read: ..."), none of their scopes counts as complete, so no asset or finding in them is retired or resolved as `resource_gone`, and repeated cut-offs turn `partially_stale` on. A collector that returns an error at the deadline fails the sync with an error naming the budget instead. Each sync now logs one `connector sync phases` line with the collect, diff and write durations and the time each region took.
+
 ## [0.1.6] - 2026-12-23
 
 ### Added

@@ -387,6 +387,28 @@ func TestRecordSync_PartialStreak(t *testing.T) {
 	require.Zero(t, repo.rows[created.ID].PartialStreak, "a non-Partial sync resets the streak even though nothing else changed")
 }
 
+// A partial sync is still OK, but carries the reason it was partial; an error
+// keeps its own text over the note, and a later clean sync clears it.
+func TestRecordSyncNoted(t *testing.T) {
+	svc, repo := newTestService(t)
+	created, err := svc.Create(context.Background(), TypeAWS, "prod", awsConfig, "")
+	require.NoError(t, err)
+	at := time.Now()
+	const note = "collection exceeded its time budget (20m0s); 2 scopes not read: r2, r3"
+
+	require.NoError(t, svc.RecordSyncNoted(context.Background(), created.ID, nil, note, at, false, true))
+	require.Equal(t, SyncOK, repo.rows[created.ID].SyncStatus)
+	require.Equal(t, note, repo.rows[created.ID].SyncError)
+	require.EqualValues(t, 1, repo.rows[created.ID].PartialStreak)
+
+	require.NoError(t, svc.RecordSyncNoted(context.Background(), created.ID, errors.New("boom"), note, at, false, false))
+	require.Equal(t, SyncError, repo.rows[created.ID].SyncStatus)
+	require.Equal(t, "boom", repo.rows[created.ID].SyncError)
+
+	require.NoError(t, svc.RecordSync(context.Background(), created.ID, nil, at, false, false))
+	require.Empty(t, repo.rows[created.ID].SyncError)
+}
+
 // ---- envelope migration ----
 
 // End-to-end version of the replay guard: two connectors, one privileged. The

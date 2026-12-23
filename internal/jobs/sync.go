@@ -88,9 +88,10 @@ type SyncWorker struct {
 
 // Timeout overrides River's default 1-minute timeout. Large AWS accounts with
 // thousands of resources take 5-10 min to collect; GCP with many projects
-// similarly. 30 minutes gives headroom without risking indefinitely stuck jobs.
+// similarly. The last syncWriteReserve of it is kept for the write phase:
+// collection stops earlier (see collectWithinBudget).
 func (SyncWorker) Timeout(_ *river.Job[SyncConnectorArgs]) time.Duration {
-	return 30 * time.Minute
+	return syncJobTimeout
 }
 
 func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]) error {
@@ -193,7 +194,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// payloads are released (sync_findings.go).
 	var recorded recordedFindings
 	cfg := withConnectorID(configWithProvenCapabilities(ctx, w.connectors, c), c.ID)
-	res, streamed, runErr := collectInventory(ctx, collector, cfg, &recorded, w.findings, w.suppressions, c.ID)
+	var phases syncPhases
+	defer phases.log(logger, c.ID, start)
+	res, streamed, partialNote, runErr := collectWithinBudget(ctx, collectionDeadline(ctx, start), &phases, collector, cfg, &recorded, w.findings, w.suppressions, c.ID)
 	// What the collector returned is in memory from here: its findings until
 	// they are recorded (sync_findings.go), the rest until this job returns.
 	// Tell admission the peak, so it does not start more large syncs than the
@@ -296,7 +299,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			// assets from the graph. The asset service leaves it out only while
 			// the identical rows it wrote last are younger than
 			// asset.RestampWriteInterval, and reports that as stamped == false.
+			stopWrite := phases.time(&phases.write)
 			stamped, runErr = w.assets.IngestStamped(connectorLoadSet(ctx, c.ID), restampLastSeen(res.Assets, time.Now()), res.Edges)
+			stopWrite()
 			msg := "connector sync: no changes — skipped enrich, re-stamped assets + edges"
 			if runErr == nil && !stamped {
 				msg = "connector sync: no changes — skipped enrich; assets + edges were written recently and keep those stamps"
@@ -309,6 +314,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			// Load current hashes from Postgres (indexed read, O(connector size))
 			// instead of from ClickHouse (full table scan, O(total assets)).
 			var diffErr error
+			stopDiff := phases.time(&phases.diff)
 			currentHashes, diffErr = w.connectors.GetAssetHashes(ctx, c.ID)
 			if diffErr != nil {
 				// Diff query failed — fall back to full write (all assets changed).
@@ -333,6 +339,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 				// the drift timeline can show exactly what changed. Best-effort.
 				w.writeAssetChangeLog(ctx, c.ID, res.Assets, changedExistingIDs)
 			}
+			stopDiff()
 			changedAssets = len(toIngest)
 			logger.Debug().Str("connector_id", c.ID).
 				Int("total", len(res.Assets)).Int("changed", changedAssets).
@@ -343,7 +350,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			// (changedAssetIDs below) — that is the expensive half the diff exists
 			// to skip. It must not also decide what gets re-OBSERVED: see
 			// restampLastSeen.
+			stopWrite := phases.time(&phases.write)
 			stamped, runErr = w.assets.IngestStamped(connectorLoadSet(ctx, c.ID), restampLastSeen(res.Assets, time.Now()), res.Edges)
+			stopWrite()
 		}
 	}
 
@@ -654,7 +663,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	}
 
 	runErr = syncOutcome(ctx, runErr)
-	if recErr := recordSync(ctx, w.connectors, c.ID, runErr, cleanNoOp(runErr, skipped, partial, needBackfill) && !deletionWork, partial); recErr != nil {
+	if recErr := recordSyncNoted(ctx, w.connectors, c.ID, runErr, partialNote, cleanNoOp(runErr, skipped, partial, needBackfill) && !deletionWork, partial); recErr != nil {
 		logger.Error().Err(recErr).Msg("record sync failed")
 		if job.Args.ConnectorReceipt {
 			return errors.Join(runErr, recErr)

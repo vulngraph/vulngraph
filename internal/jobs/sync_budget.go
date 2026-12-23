@@ -1,0 +1,102 @@
+// Sync time budget: collection gets its own deadline so the write phase
+// (diff, overlay, load-set marker, upserts, reconcile) always has time left.
+package jobs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/rs/zerolog"
+
+	"github.com/vulngraph/vulngraph/internal/collect"
+)
+
+// syncJobTimeout is the River timeout of one sync. River starts it inside the
+// capacity middleware, after admission, so it runs from the moment Work starts.
+const syncJobTimeout = 30 * time.Minute
+
+// syncWriteReserve is held back from collection for everything after it: two
+// inventory write budgets (asset.assetWriteBudget, 5m each: the asset upsert and
+// the edge/overlay writes) of headroom for the diff, load-set marker,
+// findings record and reconcile.
+const syncWriteReserve = 10 * time.Minute
+
+// errCollectionBudget is the cause of a collection context that ran out of its
+// own budget, as opposed to the job being cancelled or timing out.
+var errCollectionBudget = errors.New("collection exceeded its time budget")
+
+// maxUnreadNamed bounds how many unread scopes the connector's note names.
+const maxUnreadNamed = 5
+
+// collectionDeadline is when collection must stop: the job's deadline less the
+// write reserve. A ctx without a deadline (a direct call, not River) is given
+// syncJobTimeout from now.
+func collectionDeadline(ctx context.Context, now time.Time) time.Time {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		deadline = now.Add(syncJobTimeout)
+	}
+	return deadline.Add(-syncWriteReserve)
+}
+
+// collectWithinBudget runs the collector until deadline. A collection cut off
+// by the deadline that still returned a result is flagged Partial, exactly as
+// if the collector had skipped the unread scopes itself, and note says why. One
+// that returned an error is a failure naming the budget, written nowhere.
+func collectWithinBudget(ctx context.Context, deadline time.Time, phases *syncPhases, collector collect.Collector, cfg map[string]string, recorded *recordedFindings, rec findingRecorder, carrier SuppressionCarrier, connectorID string) (res collect.Result, streamed streamedFindings, note string, err error) {
+	collectCtx, cancel := context.WithDeadlineCause(ctx, deadline, errCollectionBudget)
+	defer cancel()
+	started := time.Now()
+	budget := time.Until(deadline).Round(time.Second)
+	res, streamed, err = collectInventory(ctx, collectCtx, collector, cfg, recorded, rec, carrier, connectorID)
+	phases.collect = time.Since(started)
+	phases.scopes = res.ScopeDurations
+	if !errors.Is(context.Cause(collectCtx), errCollectionBudget) {
+		return res, streamed, "", err
+	}
+	if err != nil {
+		return collect.Result{}, streamed, "", fmt.Errorf("%w (%s): %w", errCollectionBudget, budget, err)
+	}
+	res.Partial = true
+	return res, streamed, budgetNote(budget, res.UnreadScopes), nil
+}
+
+func budgetNote(budget time.Duration, unread []string) string {
+	note := fmt.Sprintf("collection exceeded its time budget (%s)", budget)
+	if len(unread) == 0 {
+		return note + "; the inventory is incomplete"
+	}
+	named := unread[:min(len(unread), maxUnreadNamed)]
+	note += fmt.Sprintf("; %d scopes not read: %s", len(unread), strings.Join(named, ", "))
+	if len(unread) > len(named) {
+		note += ", ..."
+	}
+	return note
+}
+
+// syncPhases is how long each phase of one sync took, logged once when the sync
+// ends, successful or not, so a slow account can be diagnosed.
+type syncPhases struct {
+	collect, diff, write time.Duration
+	scopes               map[string]time.Duration
+}
+
+// time adds the time until the returned func is called to *d.
+func (p *syncPhases) time(d *time.Duration) func() {
+	started := time.Now()
+	return func() { *d += time.Since(started) }
+}
+
+func (p *syncPhases) log(logger *zerolog.Logger, connectorID string, started time.Time) {
+	scopes := zerolog.Dict()
+	for name, d := range p.scopes {
+		scopes.Dur(name, d)
+	}
+	logger.Info().Str("connector_id", connectorID).
+		Dur("collect", p.collect).Dur("diff", p.diff).Dur("write", p.write).
+		Dur("total", time.Since(started)).Dict("collect_scopes", scopes).
+		Msg("connector sync phases")
+}

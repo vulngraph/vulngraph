@@ -66,6 +66,10 @@ type Collector struct {
 	advisory distro.Sources
 }
 
+// globalServicesScope names the non-regional services (IAM, Route53, S3, SSO,
+// SCPs, CloudTrail) in Result.UnreadScopes and Result.ScopeDurations.
+const globalServicesScope = "global services"
+
 // New builds the collector. advisory names the switched-on advisory feeds
 // (jobs.Feeds.AdvisorySources).
 func New(advisory distro.Sources) *Collector {
@@ -229,7 +233,15 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// a region denied to the connector as a whole stays in it, saying so.
 	gdUnread := &guardDutyUnread{regions: map[string]string{}}
 	regionalStarted := time.Now()
-	for _, region := range regions {
+	// unread: scopes the ctx deadline cut off (regions not started or failed
+	// mid-fan-out, global services). Absent, not gone: never marked complete.
+	var unread []string
+	scopeDurations := map[string]time.Duration{}
+	for i, region := range regions {
+		if ctx.Err() != nil {
+			unread = append(unread, regions[i:]...)
+			break
+		}
 		regionStarted := time.Now()
 		rcfg := withRegion(cfg, region)
 		client, _, err := c.newClient(ctx, rcfg)
@@ -575,6 +587,11 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		result.Assets = append(result.Assets, pkgAssets...)
 		result.Edges = append(result.Edges, pkgEdges...)
 
+		scopeDurations[region] = time.Since(regionStarted)
+		if ctx.Err() != nil && len(regionFailures) > 0 {
+			unread = append(unread, region)
+		}
+
 		denied, failures := ledger.settle(len(tasks), regionFailures, tally)
 		ledger.warnWithdrawn(ctx, region)
 		if denied {
@@ -605,8 +622,22 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// discard the entire account inventory or cancel the connector. See
 	// collectGlobalServices (globalservices.go).
 	if hasCreds {
-		collectGlobalServices(ctx, cfg, accountID, now, skip, tally, &resultMu, &result)
+		globalStarted := time.Now()
+		if ctx.Err() == nil {
+			collectGlobalServices(ctx, cfg, accountID, now, skip, tally, &resultMu, &result)
+		}
+		scopeDurations[globalServicesScope] = time.Since(globalStarted)
+		if ctx.Err() != nil {
+			unread = append(unread, globalServicesScope)
+		}
 	}
+	if len(unread) > 0 {
+		log.FromContext(ctx).Warn().Str("account_id", accountID).Strs("unread", unread).
+			Msg("collection stopped by its deadline; these scopes were not fully read — sweep flagged partial")
+		result.Partial = true
+		result.UnreadScopes = unread
+	}
+	result.ScopeDurations = scopeDurations
 
 	// Every call AWS refused, none failing for any other reason: the connector
 	// cannot read this account at all, which is an error to fix, not a sweep

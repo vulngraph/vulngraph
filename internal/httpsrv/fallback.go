@@ -2,7 +2,6 @@ package httpsrv
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/vulngraph/vulngraph/pkg/errs"
 )
@@ -31,8 +30,7 @@ func apiFallback(mux *http.ServeMux) http.Handler {
 			}
 		}
 		if len(allowed) > 0 {
-			w.Header().Set("Allow", strings.Join(allowed, ", "))
-			errs.WriteHTTPErrorCtx(r.Context(), w, "method not allowed", http.StatusMethodNotAllowed)
+			errs.WriteHTTPMethodNotAllowed(r.Context(), w, allowed)
 			return
 		}
 		errs.WriteHTTPErrorCtx(r.Context(), w, "no such API endpoint", http.StatusNotFound)

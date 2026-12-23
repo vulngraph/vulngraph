@@ -270,7 +270,13 @@ func collectRoles(ctx context.Context, c iamAPI, cache *managedPolicyCache, acco
 				// Whether SAML is the ONLY way in: federated_trust is "saml"
 				// when any statement trusts SAML, which a pipeline's OIDC
 				// statement beside it does not make people-gated.
-				meta["federated_saml_only"] = strconv.FormatBool(ciem.EvaluateTrustPolicy(trustDoc).SAMLOnly)
+				eval := ciem.EvaluateTrustPolicy(trustDoc)
+				meta["federated_saml_only"] = strconv.FormatBool(eval.SAMLOnly)
+				// Every SAML provider, not only federated_provider's first one:
+				// people from each must be named before the census counts them.
+				if len(eval.SAMLProviders) > 0 {
+					meta["federated_saml_providers"] = strings.Join(eval.SAMLProviders, ",")
+				}
 			}
 			// Inbound assumability class + concrete entry principals — lets scoring
 			// and narratives reason about who can actually reach this role (a

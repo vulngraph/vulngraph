@@ -8901,15 +8901,15 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead", Pkg: "./internal/app/identity",
 		File: "internal/app/identity/census.go",
-		Old:  "\t\tif r.FederatedTrust == \"saml\" && !IsSSORole(r.Name) && !read[in.SAMLDirectories[r.FederatedProvider]] {\n",
+		Old:  "\t\tif r.FederatedTrust == \"saml\" && !IsSSORole(r.Name) && !samlProvidersNamed(r, in.SAMLDirectories, read) {\n",
 		New:  "\t\tif r.FederatedTrust == \"saml\" && !IsSSORole(r.Name) && len(in.DirectoryIdentities) == 0 {\n",
 		Why:  "any collected directory names the people a different SAML provider signs in",
 	},
 	{
 		Guard: "TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead", Pkg: "./internal/app/identity",
 		File: "internal/app/identity/census.go",
-		Old:  "!read[in.SAMLDirectories[r.FederatedProvider]]",
-		New:  "!read[\"okta\"]",
+		Old:  "\t\tif !read[mapping[p]] {\n",
+		New:  "\t\tif !read[\"okta\"] {\n",
 		Why:  "any collected Okta directory names the people every SAML provider signs in, a second tenant or an okta-legacy provider included",
 	},
 	{
@@ -8918,6 +8918,27 @@ var mutations = []Mutation{
 		Old:  "\tin.SAMLDirectories = s.samlDirectories\n",
 		New:  "",
 		Why:  "IDENTITY_SAML_DIRECTORIES is parsed and then ignored, so a mapped SAML provider's people never count as named",
+	},
+	{
+		Guard: "TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead", Pkg: "./internal/app/identity",
+		File: "internal/app/identity/census.go",
+		Old:  "\tproviders := r.SAMLProviders\n\tif len(providers) == 0 {\n",
+		New:  "\tproviders := r.SAMLProviders\n\tif true {\n",
+		Why:  "only federated_provider, the first SAML provider, is checked, so a mapped provider beside an unmapped one reads as named",
+	},
+	{
+		Guard: "TestTrust_FederationAndServiceClassification", Pkg: "./internal/app/ciem",
+		File: "internal/app/ciem/trust.go",
+		Old:  "\t\t\t\t\teval.SAMLProviders = append(eval.SAMLProviders, f)\n",
+		New:  "\t\t\t\t\tif len(eval.SAMLProviders) == 0 {\n\t\t\t\t\t\teval.SAMLProviders = append(eval.SAMLProviders, f)\n\t\t\t\t\t}\n",
+		Why:  "a role trusting two SAML providers records only the first, so the census never sees the second door",
+	},
+	{
+		Guard: "TestParseSAMLDirectories", Pkg: "./internal/app/identity",
+		File: "internal/app/identity/saml_directories.go",
+		Old:  "\t\tif prev, dup := out[arn]; dup && prev != dir {\n",
+		New:  "\t\tif prev, dup := out[arn]; false && dup && prev != dir {\n",
+		Why:  "a provider mapped to two directories silently takes the last one",
 	},
 	{
 		Guard: "TestParseSAMLDirectories", Pkg: "./internal/app/identity",

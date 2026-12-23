@@ -209,6 +209,14 @@ func TestTrust_FederationAndServiceClassification(t *testing.T) {
 	samlOnly := EvaluateTrustPolicy(`{"Statement":[
 		{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::1:saml-provider/AWSSSO_x"},"Action":["sts:AssumeRoleWithSAML","sts:TagSession"]}]}`)
 	require.True(t, samlOnly.SAMLOnly)
+	require.Equal(t, []string{"arn:aws:iam::1:saml-provider/AWSSSO_x"}, samlOnly.SAMLProviders)
+
+	// Every SAML provider is listed, sorted and once each, not only the first.
+	twoIdPs := EvaluateTrustPolicy(`{"Statement":[
+		{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::1:saml-provider/Okta"},"Action":"sts:AssumeRoleWithSAML"},
+		{"Effect":"Allow","Principal":{"Federated":["arn:aws:iam::1:saml-provider/GWS","arn:aws:iam::1:saml-provider/Okta"]},"Action":"sts:AssumeRoleWithSAML"}]}`)
+	require.Equal(t, "arn:aws:iam::1:saml-provider/Okta", twoIdPs.FederationProvider)
+	require.Equal(t, []string{"arn:aws:iam::1:saml-provider/GWS", "arn:aws:iam::1:saml-provider/Okta"}, twoIdPs.SAMLProviders)
 	samlAndAccount := EvaluateTrustPolicy(`{"Statement":[
 		{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::1:saml-provider/AWSSSO_x"},"Action":"sts:AssumeRoleWithSAML"},
 		{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::2:root"},"Action":"sts:AssumeRole"}]}`)

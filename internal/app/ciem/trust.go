@@ -2,6 +2,7 @@ package ciem
 
 import (
 	"encoding/json"
+	"sort"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/awspolicy"
@@ -69,6 +70,10 @@ type TrustEvaluation struct {
 	// through the IdP; a pipeline's OIDC statement beside the SAML one is a path
 	// around it.
 	SAMLOnly bool
+
+	// SAMLProviders is every SAML provider a surviving entry path trusts,
+	// sorted and deduplicated. FederationProvider names only one of them.
+	SAMLProviders []string
 
 	// ConfinedBy lists the identity-scoping condition keys a Deny used to narrow a
 	// wildcard Allow (e.g. "aws:PrincipalOrgID"). Non-empty means the trust looked
@@ -231,6 +236,7 @@ func EvaluateTrustPolicy(doc string) TrustEvaluation {
 				kind := FederationKind(f)
 				if kind == "saml" {
 					samlEntry = true
+					eval.SAMLProviders = append(eval.SAMLProviders, f)
 				} else {
 					otherEntry = true
 				}
@@ -253,6 +259,8 @@ func EvaluateTrustPolicy(doc string) TrustEvaluation {
 		eval.AWSPrincipals = nil
 	}
 	eval.SAMLOnly = samlEntry && !otherEntry && !eval.PublicEntry && !allEntryBlocked
+	eval.SAMLProviders = dedupeStrings(eval.SAMLProviders)
+	sort.Strings(eval.SAMLProviders)
 	return eval
 }
 

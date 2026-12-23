@@ -387,7 +387,7 @@ func humanFederationPath(in censusInput) string {
 	}
 	unnamed := 0
 	for _, r := range in.Roles {
-		if r.FederatedTrust == "saml" && !IsSSORole(r.Name) && !read[in.SAMLDirectories[r.FederatedProvider]] {
+		if r.FederatedTrust == "saml" && !IsSSORole(r.Name) && !samlProvidersNamed(r, in.SAMLDirectories, read) {
 			unnamed++
 		}
 	}
@@ -400,6 +400,22 @@ func humanFederationPath(in censusInput) string {
 // identityCenterDirectory is the human_identity provider of Identity Center
 // users (the AWS collector's ssoGrantGraph).
 const identityCenterDirectory = "aws"
+
+// samlProvidersNamed reports whether every SAML provider a role trusts is
+// mapped to a directory that was collected. One unmapped provider is a door
+// whose people nobody named.
+func samlProvidersNamed(r Role, mapping map[string]string, read map[string]bool) bool {
+	providers := r.SAMLProviders
+	if len(providers) == 0 {
+		providers = []string{r.FederatedProvider}
+	}
+	for _, p := range providers {
+		if !read[mapping[p]] {
+			return false
+		}
+	}
+	return true
+}
 
 // samlFederationRoles counts the roles outside Identity Center whose trust
 // admits a SAML provider. AWSReservedSSO_* roles trust SAML too; they are

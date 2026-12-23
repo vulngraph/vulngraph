@@ -140,7 +140,10 @@ type Role struct {
 	FederatedTrust string
 	// FederatedProvider is the IdP the trust names (for SAML the provider ARN).
 	FederatedProvider string
-	LastSeen          time.Time
+	// SAMLProviders is every SAML provider ARN the trust admits; empty on rows
+	// collected before it was recorded, where FederatedProvider stands in.
+	SAMLProviders []string
+	LastSeen      time.Time
 }
 
 // ClassifyRole sorts one role. assumedByWorkload comes from the graph

@@ -137,6 +137,13 @@ func TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead(t *testing.T) {
 	adfsRole := role("1", "adfs-admin", fresh())
 	adfsRole.FederatedTrust, adfsRole.FederatedProvider = "saml", "arn:aws:iam::1:saml-provider/ADFS"
 	oktaMapped := map[string]string{"arn:aws:iam::1:saml-provider/Okta": "okta"}
+	bothMapped := map[string]string{"arn:aws:iam::1:saml-provider/Okta": "okta", "arn:aws:iam::1:saml-provider/GWS": "google"}
+	// federated_provider names the mapped provider first; the unmapped one is
+	// only in the full list.
+	twoIdPRole := role("1", "two-idps", fresh())
+	twoIdPRole.FederatedTrust, twoIdPRole.FederatedProvider = "saml", "arn:aws:iam::1:saml-provider/Okta"
+	twoIdPRole.SAMLProviders = []string{"arn:aws:iam::1:saml-provider/GWS", "arn:aws:iam::1:saml-provider/Okta"}
+	google := directoryIdentity{ID: "google:p@example.com", Name: "p@example.com", Provider: "google"}
 	icUser := directoryIdentity{ID: "sso_user:alex", Name: "alex", Provider: "aws", Email: "alex@example.com"}
 	ciRole := role("1", "github-deploy", fresh())
 	ciRole.FederatedTrust = "oidc"
@@ -204,6 +211,14 @@ func TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead(t *testing.T) {
 		// not the collected Okta tenant (a second tenant, okta-legacy, NotOkta).
 		"Okta-named SAML provider, not mapped": {
 			in: censusInput{Roles: []Role{oktaRole}, DirectoryIdentities: []directoryIdentity{okta}}, wantReason: "not mapped to a collected directory", wantDistinct: 1,
+		},
+		// Every provider the trust admits must be named: mapped A beside
+		// unmapped B is a door nobody named.
+		"two SAML providers, only one mapped": {
+			in: censusInput{Roles: []Role{twoIdPRole}, DirectoryIdentities: []directoryIdentity{okta}, SAMLDirectories: oktaMapped}, wantReason: "not mapped to a collected directory", wantDistinct: 1,
+		},
+		"two SAML providers, both mapped and collected": {
+			in: censusInput{Roles: []Role{twoIdPRole}, DirectoryIdentities: []directoryIdentity{okta, google}, SAMLDirectories: bothMapped}, wantKnown: true,
 		},
 		"mapped to a directory that is not collected": {
 			in: censusInput{Roles: []Role{oktaRole}, DirectoryIdentities: []directoryIdentity{icUser}, SAMLDirectories: oktaMapped}, wantReason: "not mapped to a collected directory", wantDistinct: 1,
@@ -456,6 +471,12 @@ func TestParseSAMLDirectories(t *testing.T) {
 	got, err := ParseSAMLDirectories(" arn:aws:iam::1:saml-provider/Okta=okta, arn:aws:iam::2:saml-provider/GWS=google ,")
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"arn:aws:iam::1:saml-provider/Okta": "okta", "arn:aws:iam::2:saml-provider/GWS": "google"}, got)
+
+	same, err := ParseSAMLDirectories("arn:aws:iam::1:saml-provider/Okta=okta,arn:aws:iam::1:saml-provider/Okta=okta")
+	require.NoError(t, err, "the same mapping twice is not a conflict")
+	assert.Equal(t, map[string]string{"arn:aws:iam::1:saml-provider/Okta": "okta"}, same)
+	_, err = ParseSAMLDirectories("arn:aws:iam::1:saml-provider/Okta=okta,arn:aws:iam::1:saml-provider/Okta=google")
+	require.ErrorContains(t, err, "mapped to both okta and google")
 
 	empty, err := ParseSAMLDirectories("")
 	require.NoError(t, err)

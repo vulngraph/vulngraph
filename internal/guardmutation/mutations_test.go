@@ -813,6 +813,14 @@ var mutations = []Mutation{
 			"(edges are never deleted, only left un-restamped until TTL)",
 	},
 	{
+		Guard: "TestFrontendVMTypesMatch", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/packages_of.go",
+		Old:  "\"azure_vm\": true, \"oci_instance\": true,",
+		New:  "\"azure_vm\": true,",
+		Why: "a VM type the backend rolls package findings up for but the page does not ask about shows no " +
+			"findings card for that host, so its package findings are never shown",
+	},
+	{
 		Guard: "TestPublicManagedProducersAreListed", Pkg: "./internal/app/correlate",
 		File: "internal/app/correlate/domain.go",
 		Old:  "\t\tcase \"oci_instance\":\n",

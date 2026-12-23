@@ -59,28 +59,34 @@ func collectLoadBalancers(ctx context.Context, client elbv2API, region, accountI
 				})
 			}
 
+			internetFacing := lb.Scheme == elbv2types.LoadBalancerSchemeEnumInternetFacing
+			meta := map[string]string{
+				"scheme":          string(lb.Scheme),
+				"type":            string(lb.Type),
+				"state":           lbState(lb.State),
+				"vpc_id":          awssdk.ToString(lb.VpcId),
+				"security_groups": strings.Join(sgIDs, ","),
+				// public=true triggers exposed_to_internet edge in InternetReachability.
+				"public": fmt.Sprintf("%t", internetFacing),
+				// DescribeLoadBalancers lists every enabled zone, so the count is an
+				// observation (FSBP ELB.13 wants at least two).
+				"availability_zone_count": strconv.Itoa(len(lb.AvailabilityZones)),
+			}
+			if internetFacing {
+				// The scheme is configuration; security groups, listeners and
+				// routes have not been evaluated, so this is never confirmed.
+				meta["public_access"] = asset.PublicAccessPossible
+			}
 			assets = append(assets, asset.Asset{
-				ID:        arn,
-				Name:      name,
-				Type:      "load_balancer",
-				Provider:  asset.ProviderAWS,
-				Region:    region,
-				AccountID: accountID,
-				Domain:    dns,
-				Endpoint:  fmt.Sprintf("https://%s", dns),
-				Metadata: map[string]string{
-					"scheme":          string(lb.Scheme),
-					"type":            string(lb.Type),
-					"state":           lbState(lb.State),
-					"vpc_id":          awssdk.ToString(lb.VpcId),
-					"security_groups": strings.Join(sgIDs, ","),
-					// public=true triggers exposed_to_internet edge in InternetReachability.
-					// Internet-facing ALBs/NLBs are the primary public entry point for AWS workloads.
-					"public": fmt.Sprintf("%t", lb.Scheme == elbv2types.LoadBalancerSchemeEnumInternetFacing),
-					// DescribeLoadBalancers lists every enabled zone, so the count is an
-					// observation (FSBP ELB.13 wants at least two).
-					"availability_zone_count": strconv.Itoa(len(lb.AvailabilityZones)),
-				},
+				ID:           arn,
+				Name:         name,
+				Type:         "load_balancer",
+				Provider:     asset.ProviderAWS,
+				Region:       region,
+				AccountID:    accountID,
+				Domain:       dns,
+				Endpoint:     fmt.Sprintf("https://%s", dns),
+				Metadata:     meta,
 				DiscoveredAt: now,
 				LastSeen:     now,
 			})

@@ -251,3 +251,34 @@ func TestBlastRadius_WorkloadReachThroughPods(t *testing.T) {
 		require.Equal(t, http.StatusNotFound, rec.Code)
 	})
 }
+
+func exposureTierOf(t *testing.T, repo Repo, id string) string {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/assets/"+id, nil)
+	req.SetPathValue("id", id)
+	rec := httptest.NewRecorder()
+	NewHandler(NewService(repo), nil).Get(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var body struct {
+		ExposureTier string `json:"exposure_tier"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	return body.ExposureTier
+}
+
+// The single-asset read serves the service's verdict; the branches are pinned
+// in TestExposureTier.
+func TestGet_ExposureTier(t *testing.T) {
+	repo := newFakeRepo()
+	repo.assets["a"] = Asset{ID: "a", Name: "a", Type: "load_balancer"}
+	repo.edges["a"] = []Edge{{SrcID: "a", EdgeType: "exposed_to_internet", DstID: "internet",
+		Properties: map[string]string{EdgePropPublicAccess: PublicAccessPossible}}}
+	require.Equal(t, PublicAccessPossible, exposureTierOf(t, repo, "a"))
+}
+
+// A failed edge read is unknown, never none.
+func TestGet_ExposureTierUnreadableIsUnknown(t *testing.T) {
+	repo := newFakeRepo()
+	repo.addAsset("a")
+	require.Equal(t, ExposureTierUnknown, exposureTierOf(t, edgeErrRepo{fakeRepo: repo, edgesErr: errors.New("clickhouse down")}, "a"))
+}

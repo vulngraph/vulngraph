@@ -110,6 +110,7 @@ func TestListClassicELBs(t *testing.T) {
 	md := web.Metadata
 	require.Equal(t, lbTypeClassic, md["type"])
 	require.Equal(t, "true", md["public"])
+	require.Equal(t, "possible", md["public_access"], "scheme alone never proves a path")
 	require.Equal(t, "1", md["availability_zone_count"])
 	require.Equal(t, "HTTP:80", md["plaintext_listeners"])
 	require.Equal(t, "HTTPS:443", md["non_acm_certificate_listeners"])
@@ -121,6 +122,7 @@ func TestListClassicELBs(t *testing.T) {
 
 	tcp := got[1].Metadata
 	require.Equal(t, "false", tcp["public"])
+	require.NotContains(t, tcp, "public_access")
 	require.Equal(t, "TCP:5432", tcp["plaintext_listeners"])
 	require.Equal(t, "", tcp["tls_listener_policies"], "no TLS listener is an observation")
 	require.NotContains(t, tcp, "desync_mitigation_mode")

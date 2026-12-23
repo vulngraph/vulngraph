@@ -72,8 +72,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCypherLintCorpusIsClean", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/named_queries.go",
-		Old:  "MATCH (app {exposed: 1})-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})",
-		New:  "MATCH (app {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})",
+		Old:  "MATCH (app)-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})",
+		New:  "MATCH (app)-[:ExposedToInternet]->(:Asset {id: 'internet'})",
 		Why: "a K8sWorkload matched over the Asset-sourced ExposedToInternet table returns zero rows with no error; " +
 			"the corpus lint is what catches a shipped query typed against the wrong rel table",
 	},
@@ -649,6 +649,30 @@ var mutations = []Mutation{
 		New:  "WHERE e.edge_type = 'runs_package'\n",
 		Why: "a graph_edges reader that drops the freshness filter resurrects topology that no longer exists " +
 			"(edges are never deleted, only left un-restamped until TTL)",
+	},
+	{
+		Guard: "TestPublicManagedProducersAreListed", Pkg: "./internal/app/correlate",
+		File: "internal/app/correlate/domain.go",
+		Old:  "\t\tcase \"oci_instance\":\n",
+		New:  "\t\tcase \"oci_instance\", \"oci_load_balancer\":\n",
+		Why: "a new publicManaged producer type that the tier test does not list can emit an exposure " +
+			"with no explicit tier and nothing would notice",
+	},
+	{
+		Guard: "TestExposureProducerTypesAreDeclaredEvaluated", Pkg: "./internal/app/correlate",
+		File: "internal/graphschema/exposure.go",
+		Old:  "\t\"azure_sql_database\", \"azure_function\",\n",
+		New:  "\n",
+		Why: "a type an exposure producer reads but the evaluated set omits is never recomputed by a targeted " +
+			"sync, and the asset API would report it exposure-free after a sweep that never looked",
+	},
+	{
+		Guard: "TestWriteStampIsTakenInsideTheBatchCallback", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo.go",
+		Old:  "\t\t\tnow := r.writeStamp()\n\t\t\tfor _, e := range chunk {",
+		New:  "\t\t\tfor _, e := range chunk {",
+		Why: "an edge chunk stamped before it waits for the ClickHouse semaphore can be minutes older than its insert, " +
+			"and the exposure none answer reads that stamp as written before the sweep's view",
 	},
 	{
 		Guard: "TestRegistryConsistency", Pkg: "./internal/graphschema",
@@ -6863,11 +6887,11 @@ var mutations = []Mutation{
 			"input reports every such workflow as an exposed credential path",
 	},
 	{
-		Guard: "TestNamedDirectExposureRequiresConfirmedEntry", Pkg: "./internal/app/graphstore",
+		Guard: "TestNamedEntryQueriesCoverEveryTier", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/named_queries.go",
-		Old:  "MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(net:Asset {id: 'internet'})\nWHERE a.score >= 61",
-		New:  "MATCH (a:Asset)-[e:ExposedToInternet]->(net:Asset {id: 'internet'})\nWHERE a.score >= 61",
-		Why:  "a possible-only internet edge would put a high-risk function in the confirmed direct-exposure results",
+		Old:  "MATCH (a:Asset)-[e:ExposedToInternet]->(net:Asset {id: 'internet'})\nWHERE a.score >= 61",
+		New:  "MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(net:Asset {id: 'internet'})\nWHERE a.score >= 61",
+		Why:  "requiring the confirmed-only exposed flag makes the entry-point query empty for every possible-tier asset (load balancers, ECS, API gateways)",
 	},
 	{
 		Guard: "TestRequireAuth_AgentTokenRefusedWhenFederationIsOff", Pkg: "./internal/app/auth",

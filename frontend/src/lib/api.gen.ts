@@ -2667,6 +2667,11 @@ export interface components {
             /** @description The evidence for environment, e.g. "tag:env", "metadata:environment", "namespace", "account_id", "conflict:tag". Empty when nothing matched. */
             environment_source: string;
             owner?: components["schemas"]["AssetOwner"];
+            /**
+             * @description Internet exposure from the asset's fresh exposed_to_internet edges, served on the single-asset read only. `none` is a positive answer: the type is one the exposure rules evaluate, the asset's own metadata claims no exposure, and a completed full sweep, inside the freshness window, whose inventory view was taken after the asset's row was written found no edge. Anything less is `unknown`: an unreadable edge or sweep record, a type no rule evaluates, a resource the collector could not grade, or a stale or missing sweep. An edge with no tier counts as possible.
+             * @enum {string}
+             */
+            exposure_tier?: "confirmed" | "possible" | "none" | "unknown";
         };
         /** @description A page of assets. next_cursor is present only when more may follow. */
         AssetPage: {
@@ -3160,7 +3165,13 @@ export interface components {
             exposure: {
                 known: boolean;
                 unavailable_reason?: string;
+                /** @description True for a confirmed or possible exposure. Meaningful only when known is true. */
                 exposed_to_internet: boolean;
+                /**
+                 * @description The graded exposure; absent when known is false.
+                 * @enum {string}
+                 */
+                exposure_tier?: "confirmed" | "possible" | "none";
             };
             blast_radius: {
                 known: boolean;

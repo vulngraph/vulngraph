@@ -12,7 +12,11 @@ import (
 )
 
 func pathEdge(src, srcType, dst, dstType, typ string) asset.Edge {
-	return asset.Edge{SrcID: src, SrcType: srcType, DstID: dst, DstType: dstType, EdgeType: typ}
+	e := asset.Edge{SrcID: src, SrcType: srcType, DstID: dst, DstType: dstType, EdgeType: typ}
+	if typ == "exposed_to_internet" {
+		e.Properties = map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}
+	}
+	return e
 }
 
 func runNamedQueryIDs(t *testing.T, svc *Service, name string) map[string]bool {
@@ -137,7 +141,7 @@ func TestNamedQueries_SGReachabilityFollowsAllowRules(t *testing.T) {
 // A function URL whose authentication was not verified still has a topology
 // edge and a positive reach distance. Direct-exposure queries must keep it
 // distinct from a function whose URL is confirmed public.
-func TestNamedDirectExposureRequiresConfirmedEntry(t *testing.T) {
+func TestNamedEntryQueriesCoverEveryTier(t *testing.T) {
 	ctx := t.Context()
 	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
@@ -151,6 +155,7 @@ func TestNamedDirectExposureRequiresConfirmedEntry(t *testing.T) {
 		}
 		assets = append(assets, asset.Asset{ID: id, Name: id, Type: "lambda_function", Provider: "aws", RiskScore: 80})
 		e := pathEdge(id, "lambda_function", "internet", "internet", "exposed_to_internet")
+		e.Properties = nil
 		if access != "" {
 			e.Properties = map[string]string{asset.EdgePropPublicAccess: access}
 		}
@@ -165,10 +170,21 @@ func TestNamedDirectExposureRequiresConfirmedEntry(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, nodeIDs(ui.Nodes), "fn-"+asset.PublicAccessConfirmed)
 	require.NotContains(t, nodeIDs(ui.Nodes), "fn-"+asset.PublicAccessPossible)
+	// The entry-point queries match the edge at every tier; the node's exposed
+	// flag is what says which one it is.
 	ids := runNamedQueryIDs(t, svc, "internet_exposed_high_risk")
 	require.Contains(t, ids, "fn-"+asset.PublicAccessConfirmed)
-	require.Contains(t, ids, "fn-legacy", "legacy bare direct-exposure edges retain their established meaning")
-	require.NotContains(t, ids, "fn-"+asset.PublicAccessPossible)
+	require.Contains(t, ids, "fn-"+asset.PublicAccessPossible)
+	require.Contains(t, ids, "fn-legacy", "an untiered edge is possible, still an entry point")
+	res, err := svc.RunNamedQuery(ctx, "internet_exposed_high_risk", nil)
+	require.NoError(t, err)
+	exposed := map[string]bool{}
+	for _, n := range res.Nodes {
+		exposed[n.ID] = n.Exposed
+	}
+	require.True(t, exposed["fn-"+asset.PublicAccessConfirmed])
+	require.False(t, exposed["fn-"+asset.PublicAccessPossible])
+	require.False(t, exposed["fn-legacy"])
 }
 
 func TestNamedPackageExposureUsesDirectEvidence(t *testing.T) {

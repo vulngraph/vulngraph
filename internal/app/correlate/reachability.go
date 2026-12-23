@@ -9,6 +9,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/cidrset"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // InternetReachability computes which assets are actually reachable from the
@@ -36,30 +37,11 @@ type InternetReachability struct{}
 
 func (InternetReachability) Name() string { return "internet_reachability" }
 
+// InterestedIn is every type the rule evaluates plus the inputs it reads. A type
+// missing here is never re-evaluated by PartialCorrelate on a targeted sync, so
+// only the next full sweep would catch it: the set is declared in graphschema.
 func (InternetReachability) InterestedIn() []string {
-	return []string{
-		"ec2_instance", "security_group", "gce_instance", "gcp_firewall", "gcp_effective_firewalls",
-		"oci_instance", "azure_vm", "azure_public_ip",
-		"cloudsql_instance", "cloudrun_service", "cloud_function",
-		"gcp_forwarding_rule", "api_gateway", "ecs_service", "lambda_function", "cloudfront_distribution",
-		"azure_webapp", "azure_app_gateway", "azure_storage_account", "azure_sql_server",
-		"load_balancer", "k8s_ingress",
-		// eks_cluster/gke_cluster/s3_bucket/gcs_bucket/rds_instance: these are all
-		// producers in Correlate() below and must appear here too, or
-		// PartialCorrelate (gated by InterestedIn) never recomputes reachability
-		// for them on a targeted sync — only the next full sweep would catch it.
-		"eks_cluster", "gke_cluster", "s3_bucket", "gcs_bucket", "rds_instance",
-		// kms_key/ecr_repository/sqs_queue/sns_topic: a leaked resource policy
-		// (public_access=confirmed) is direct unauthenticated access — see the
-		// PublicResourcePolicies case comment in NewGraph. Must stay in sync with
-		// asset.NeverSyncTypes.
-		"kms_key", "ecr_repository", "sqs_queue", "sns_topic",
-		// ebs_snapshot/rds_snapshot/ami/gcp_image/gcp_disk_snapshot/azure_disk: a
-		// public snapshot/image/disk is directly copyable by anyone with no
-		// credential — same confirmed-tier exposure as a public bucket. See the
-		// PublicSnapshots case comment in NewGraph.
-		"ebs_snapshot", "rds_snapshot", "ami", "gcp_image", "gcp_disk_snapshot", "azure_disk",
-	}
+	return slices.Concat(graphschema.ExposureEvaluatedTypes, graphschema.ExposureInputTypes)
 }
 
 func (r InternetReachability) Correlate(g Graph) []asset.Edge { return slices.Collect(r.Edges(g)) }
@@ -171,9 +153,8 @@ func (InternetReachability) visit(g Graph, emitEdge func(asset.Edge) bool, emitD
 
 	// A publicly-accessible RDS instance is network-reachable from the internet
 	// but never unauthenticated — always the possible tier, by definition, which
-	// is why this reads asset.PublicAccessPossible directly rather than through
-	// ExposureEdgeTier (whose untiered default is Confirmed, correct for other types,
-	// wrong here).
+	// is why this reads asset.PublicAccessPossible directly rather than the
+	// asset's own metadata.
 	//
 	// A publicly-accessible instance whose every subnet is observed private
 	// has a public DNS name that resolves to an address no internet client can

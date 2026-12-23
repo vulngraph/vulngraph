@@ -122,7 +122,8 @@ func TestNodeRowValuesLandOnTheRightColumns(t *testing.T) {
 	// asset-1 is internet-exposed and runs as role-1, whose privesc count makes
 	// asset-1 a toxic combo; pod-1 and role-1 are one hop behind it.
 	edges := []asset.Edge{
-		{SrcID: "asset-1", SrcType: "s3_bucket", DstID: InternetNodeID, EdgeType: "exposed_to_internet"},
+		{SrcID: "asset-1", SrcType: "s3_bucket", DstID: InternetNodeID, EdgeType: "exposed_to_internet",
+			Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
 		{SrcID: "asset-1", SrcType: "s3_bucket", DstID: "pod-1", DstType: "k8s_pod", EdgeType: "targets"},
 		{SrcID: "asset-1", SrcType: "s3_bucket", DstID: "role-1", DstType: "iam_role", EdgeType: "executes_as"},
 	}
@@ -309,7 +310,7 @@ func TestNodeRowsExposedIsConfirmedOnly(t *testing.T) {
 
 	assert.False(t, got["fn-possible"], "a possible-tier edge must not assert observed exposure")
 	assert.True(t, got["fn-confirmed"])
-	assert.True(t, got["lb-untiered"], "an untiered legacy edge must keep asserting exposure")
+	assert.False(t, got["lb-untiered"], "an untiered edge is possible, never an assertion of exposure")
 }
 
 func TestAppendCertValuesDaysUntilExpiry(t *testing.T) {

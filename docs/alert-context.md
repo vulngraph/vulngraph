@@ -46,9 +46,19 @@ response.
 ### Known-ness
 
 Every section has `known`. `known: false` plus `unavailable_reason` means the
-section was not measured because its lookup failed. Its other fields are zero
-values and are not evidence of safety. The `summary` says "unmeasured" for such
-sections. Treat `blast_radius.count: 0` as meaningful only when
+section was not measured because its lookup failed, or, for `exposure`, because
+internet exposure could not be established (the asset's type is not evaluated for
+exposure, its collector could not grade it, or no completed correlation sweep
+has covered it). Its other fields are zero values and are not evidence of safety. The `summary` says "unmeasured" for such
+sections.
+
+`exposure` carries `exposure_tier` when it is known: `confirmed` (an observed
+open path), `possible` (configuration that permits exposure, such as an
+internet-facing load balancer whose security groups, listeners and routes have
+not been evaluated as a path) or `none` (a completed sweep covered the asset and
+found no exposure). `exposed_to_internet` is true for `confirmed` and `possible`;
+the `summary` says "possibly exposed to the internet (not confirmed)" for the
+latter. Treat `blast_radius.count: 0` as meaningful only when
 `known: true`.
 
 ### Bounds
@@ -93,7 +103,7 @@ Abridged response:
   ],
   "assets": [
     {"asset": {"id": "i-0123456789abcdef0", "type": "ec2_instance", "environment": "prod", "risk_score": 71},
-     "exposure": {"known": true, "exposed_to_internet": true},
+     "exposure": {"known": true, "exposed_to_internet": true, "exposure_tier": "confirmed"},
      "blast_radius": {"known": true, "count": 14, "by_type": {"rds_instance": 2}, "top_reachable": [], "truncated": false},
      "findings": {"known": true, "total": 5, "by_severity": {"critical": 1, "high": 2}, "must_fix": [], "top": [], "truncated": false},
      "summary": "ec2_instance web-1 (aws, 123456789012, eu-west-1, env prod); risk score 71/100; directly exposed to the internet; blast radius 14 assets; 5 open findings (1 critical, 2 high)."}

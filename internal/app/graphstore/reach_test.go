@@ -11,7 +11,11 @@ import (
 )
 
 func edge(src, typ, dst string) asset.Edge {
-	return asset.Edge{SrcID: src, EdgeType: typ, DstID: dst}
+	e := asset.Edge{SrcID: src, EdgeType: typ, DstID: dst}
+	if typ == "exposed_to_internet" {
+		e.Properties = map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}
+	}
+	return e
 }
 
 func TestInternetHops(t *testing.T) {
@@ -118,7 +122,8 @@ func TestInternetHops(t *testing.T) {
 			// dropped exactly like a principal, not treated as a 0-hop seed.
 			{SrcID: "perm-set", SrcType: "sso_permission_set", EdgeType: "exposed_to_internet", DstID: InternetNodeID},
 			// A legitimate compute seed, for contrast.
-			{SrcID: "ec2", SrcType: "ec2_instance", EdgeType: "exposed_to_internet", DstID: InternetNodeID},
+			{SrcID: "ec2", SrcType: "ec2_instance", EdgeType: "exposed_to_internet", DstID: InternetNodeID,
+				Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
 		}
 		hops, dropped := internetHops(edges)
 		if dropped != 2 {
@@ -394,9 +399,28 @@ func TestInternetHopsSeedTier(t *testing.T) {
 				t.Errorf("hops[%s] = %d, want %d", id, hops[id], w)
 			}
 		}
-		if _, ok := hops["secret"]; ok {
-			t.Errorf("the tail of a possible-seeded chain must truncate at maxReachDepth, got %d", hops["secret"])
+		if hops["secret"] != beyondReach {
+			t.Errorf("the tail of a possible-seeded chain is reached but unmeasured, got %d want %d", hops["secret"], beyondReach)
 		}
+	})
+
+	// A chain maxReachDepth moves long behind a possible seed ends past the
+	// measured scale. It must be served as unknown, never as definitively
+	// unreachable: ReachNone costs the finding its reach weight and marks it
+	// "contained" for a path that exists.
+	t.Run("a possible seed's full-length chain is unknown, not unreachable", func(t *testing.T) {
+		edges := []asset.Edge{
+			exposureEdge("fn", asset.PublicAccessPossible),
+			edge("fn", "executes_as", "r1"),
+			edge("r1", "can_assume", "r2"),
+			edge("r2", "can_assume", "r3"),
+			edge("r3", "can_assume", "r4"), // a fourth move: not reached from a possible seed
+		}
+		ov := newReachOverlay(edges)
+		require.Equal(t, 1, ov.signalsFor("fn", NewNodeSignals(), nil, ReachNone).InternetHops)
+		require.Equal(t, 3, ov.signalsFor("r2", NewNodeSignals(), nil, ReachNone).InternetHops)
+		require.Equal(t, ReachUnknown, ov.signalsFor("r3", NewNodeSignals(), nil, ReachNone).InternetHops)
+		require.Equal(t, ReachNone, ov.signalsFor("r4", NewNodeSignals(), nil, ReachNone).InternetHops)
 	})
 
 	t.Run("confirmed and an absent tier both seed at zero", func(t *testing.T) {

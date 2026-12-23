@@ -28,7 +28,7 @@ func refusedClaimGraph(roleHop string) ([]asset.Asset, []asset.Edge) {
 	}
 	edges := []asset.Edge{
 		{SrcID: pod, SrcType: "k8s_pod", DstID: InternetNodeID, DstType: "internet",
-			EdgeType: "exposed_to_internet", Properties: map[string]string{}},
+			EdgeType: "exposed_to_internet", Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
 		{SrcID: pod, SrcType: "k8s_pod", DstID: sa, DstType: "k8s_service_account", EdgeType: "executes_as"},
 		{SrcID: pod, SrcType: "k8s_pod", DstID: role, DstType: "iam_role", EdgeType: roleHop},
 		{SrcID: sa, SrcType: "k8s_service_account", DstID: role, DstType: "iam_role", EdgeType: roleHop},

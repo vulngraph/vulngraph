@@ -9,6 +9,8 @@ import { MustFixBadge } from "./MustFixBadge";
 import { providerClass, typeMetaFor } from "../lib/assetMeta";
 import { SlideOver } from "./SlideOver";
 import { bandTone } from "../lib/format";
+import { exposureView } from "../lib/exposure";
+import type { Asset } from "../lib/api";
 import { environmentLabel } from "../lib/environment";
 import { useAssetClassification, ClassificationBadges } from "./DataClassification";
 import { AssetChangeRows } from "./AssetChangeRows";
@@ -44,6 +46,13 @@ function chip(label: string, color: ChipColor = "muted") {
   );
 }
 
+// exposureChip is the one place an exposure verdict becomes a chip; the tier is
+// the backend's graded answer, never inferred from an address or a scheme.
+function exposureChip(tier: Asset["exposure_tier"]) {
+  const v = exposureView(tier);
+  return chip(v.label, v.tone);
+}
+
 function field(label: string, value: React.ReactNode, mono = false) {
   if (!value && value !== 0) return null;
   return (
@@ -66,7 +75,29 @@ function expiryUrgency(days: number | null): { color: ChipColor; label: string }
 // Inline code chip used across the typed sections.
 const CODE_CLS = "rounded bg-surface-2 px-1.5 py-[1px] text-[11px] text-text-2";
 
-export function TypedAssetSection({ type, meta, publicIp }: { type: string; meta: Record<string,string> | undefined; publicIp?: string; domain?: string }) {
+const EXPOSURE_STATUS_CLASSES: Record<"red" | "amber" | "muted", string> = {
+  red: "border-red/40 bg-red/10 text-red",
+  amber: "border-amber/40 bg-amber/10 text-amber",
+  muted: "border-border-subtle bg-surface-2 text-text-3",
+};
+
+// ExposureStatus states the asset's graded internet exposure. The address is
+// shown only beside an exposure claim: having one proves nothing by itself.
+export function ExposureStatus({ tier, address }: { tier: Asset["exposure_tier"]; address?: string }) {
+  const v = exposureView(tier);
+  return (
+    <div className="flex items-center gap-1.5">
+      <span className={`rounded border px-2 py-[2px] text-[11px] font-semibold uppercase tracking-[0.04em] ${EXPOSURE_STATUS_CLASSES[v.tone]}`}>
+        {v.label}
+      </span>
+      {address && (tier === "confirmed" || tier === "possible") && (
+        <span className="font-mono text-[11px] text-text-3">{address}</span>
+      )}
+    </div>
+  );
+}
+
+export function TypedAssetSection({ type, meta, exposureTier }: { type: string; meta: Record<string,string> | undefined; exposureTier?: Asset["exposure_tier"] }) {
   const m = meta ?? {};
 
   // ── TLS / ACM certificates ────────────────────────────────────────────────
@@ -119,7 +150,7 @@ export function TypedAssetSection({ type, meta, publicIp }: { type: string; meta
           <div className="flex flex-wrap gap-1.5">
             {chip(state, stateColor)}
             {m.instance_type && chip(m.instance_type, "muted")}
-            {publicIp && chip("Internet-facing", "red")}
+            {exposureChip(exposureTier)}
           </div>
           {field("Instance ID", m.instance_id, true)}
           {field("VPC", m.vpc_id, true)}
@@ -132,7 +163,10 @@ export function TypedAssetSection({ type, meta, publicIp }: { type: string; meta
 
   // ── RDS instances ──────────────────────────────────────────────────────────
   if (type === "rds_instance") {
-    const pubAccess = m.publicly_accessible === "true";
+    // Only an observed "false" is private; an absent key is unknown.
+    const accessChip = m.publicly_accessible === "true" ? chip("Publicly accessible ⚠", "red")
+      : m.publicly_accessible === "false" ? chip("Private", "green")
+      : chip("Exposure unknown", "muted");
     // storage_encrypted can be absent (an IaC-declared row, or a describe that did
     // not report it): that is unknown, not the alarm, so only an observed "false" is badged unencrypted.
     const encChip = m.storage_encrypted === "true" ? chip("Encrypted ✓", "green")
@@ -144,7 +178,7 @@ export function TypedAssetSection({ type, meta, publicIp }: { type: string; meta
       <Section label="Database">
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap gap-1.5">
-            {pubAccess  ? chip("Publicly accessible ⚠", "red")   : chip("Private", "green")}
+            {accessChip}
             {encChip}
             {multiAZ    ? chip("Multi-AZ", "teal")                : chip("Single-AZ", "amber")}
             {delProt    ? chip("Deletion protected", "green")      : chip("No deletion protect ⚠", "amber")}
@@ -160,12 +194,12 @@ export function TypedAssetSection({ type, meta, publicIp }: { type: string; meta
 
   // ── Load balancers ─────────────────────────────────────────────────────────
   if (type === "load_balancer" || type === "gcp_forwarding_rule") {
-    const internetFacing = m.scheme === "internet-facing" || m.scheme === "EXTERNAL";
     return (
       <Section label="Load Balancer">
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap gap-1.5">
-            {internetFacing ? chip("Internet-facing", "red") : chip("Internal", "green")}
+            {m.scheme && chip(`${m.scheme} scheme`, "muted")}
+            {exposureChip(exposureTier)}
             {m.type && chip(m.type.toUpperCase(), "muted")}
             {m.state && chip(m.state, m.state === "active" ? "green" : "amber")}
           </div>
@@ -410,20 +444,7 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
             {/* Status: exposed + risk bar */}
             <Section label="Status">
               <div className="flex flex-col gap-2">
-                {(a.public_ip || a.domain) ? (
-                  <div className="flex items-center gap-1.5">
-                    <span className="rounded border border-red/40 bg-red/10 px-2 py-[2px] text-[11px] font-semibold uppercase tracking-[0.04em] text-red">
-                      Internet-exposed
-                    </span>
-                    <span className="font-mono text-[11px] text-text-3">
-                      {a.public_ip || a.domain}
-                    </span>
-                  </div>
-                ) : (
-                  <span className="text-[11px] text-text-3">
-                    Private — not internet-exposed
-                  </span>
-                )}
+                <ExposureStatus tier={a.exposure_tier} address={a.public_ip || a.domain} />
 
                 {/* Risk score bar */}
                 {a.max_score != null && a.max_score > 0 && (
@@ -449,8 +470,7 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
             <TypedAssetSection
               type={a.type}
               meta={a.metadata as Record<string,string> | undefined}
-              publicIp={a.public_ip}
-              domain={a.domain}
+              exposureTier={a.exposure_tier}
             />
 
             {/* DSPM data classification (only for classified data stores) */}

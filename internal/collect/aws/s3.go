@@ -274,7 +274,8 @@ func collectS3Buckets(ctx context.Context, client s3API, acct accountBPA, accoun
 				edges = append(edges, asset.Edge{
 					SrcID: name, SrcType: "s3_bucket",
 					DstID: "internet", DstType: "internet",
-					EdgeType: "exposed_to_internet",
+					EdgeType:   "exposed_to_internet",
+					Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed},
 				})
 			}
 			if regionErr != nil {

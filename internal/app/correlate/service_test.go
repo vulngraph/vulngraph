@@ -40,6 +40,22 @@ type fakeWriter struct {
 	stale     []string
 	staleErr  error
 	retracted [][]string
+	// sweeps records each RecordSweep call as rule@viewVersion; sweepErr fails it.
+	sweeps   []sweepCall
+	sweepErr error
+}
+
+type sweepCall struct {
+	rule    string
+	version time.Time
+}
+
+func (f *fakeWriter) RecordSweep(_ context.Context, rule string, version time.Time) error {
+	if f.sweepErr != nil {
+		return f.sweepErr
+	}
+	f.sweeps = append(f.sweeps, sweepCall{rule, version})
+	return nil
 }
 
 func (f *fakeWriter) StaleExposureSources(_ context.Context, _ time.Time, candidates []string) ([]string, error) {

@@ -55,15 +55,30 @@ const (
 	EdgePropPublicAccess = "public_access"
 )
 
-// ExposureEdgeTier grades an already established exposure candidate. Legacy
-// network edges omit the property. An explicit unrecognized value provides
-// at most possible reach, while an observed none supplies no seed.
+// Sweep is the completion marker of one full correlation sweep. ViewVersion is
+// the derivation version taken before the sweep loaded its inventory view, so an
+// asset last seen at or after it was not evaluated.
+type Sweep struct {
+	ViewVersion time.Time
+	CompletedAt time.Time
+}
+
+// ExposureReachabilityRule is the correlation rule whose full sweep decides
+// "no exposure edge" for an asset.
+const ExposureReachabilityRule = "internet_reachability"
+
+// ExposureTierUnknown is the exposure answer when it could not be established:
+// the edge read failed, or the collector could not grade the resource.
+const ExposureTierUnknown = "unknown"
+
+// ExposureEdgeTier grades an already established exposure candidate.
+// Confirmation is something a producer has to say: an absent or unrecognized
+// value is possible, and an observed none supplies no seed.
 func ExposureEdgeTier(properties map[string]string) string {
-	tier, present := properties[EdgePropPublicAccess]
-	switch {
-	case !present || tier == PublicAccessConfirmed:
+	switch properties[EdgePropPublicAccess] {
+	case PublicAccessConfirmed:
 		return PublicAccessConfirmed
-	case tier == PublicAccessNone:
+	case PublicAccessNone:
 		return PublicAccessNone
 	default:
 		return PublicAccessPossible

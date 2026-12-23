@@ -69,6 +69,8 @@ type ExposureResponse struct {
 	Known             bool   `json:"known"`
 	UnavailableReason string `json:"unavailable_reason,omitempty"`
 	ExposedToInternet bool   `json:"exposed_to_internet"`
+	// Tier is confirmed, possible or none; absent when Known is false.
+	Tier string `json:"exposure_tier,omitempty"`
 }
 
 type ReachableAssetResponse struct {
@@ -151,7 +153,7 @@ func assetResponse(a AssetContext) AssetResponse {
 		},
 		MatchedBy: make([]IdentifierMatchResp, 0, len(a.MatchedBy)),
 		Exposure: ExposureResponse{
-			Known: a.Exposure.Known, UnavailableReason: a.Exposure.Reason, ExposedToInternet: a.Exposure.ExposedToInternet,
+			Known: a.Exposure.Known, UnavailableReason: a.Exposure.Reason, ExposedToInternet: a.Exposure.ExposedToInternet, Tier: a.Exposure.Tier,
 		},
 		Summary: a.Summary,
 	}

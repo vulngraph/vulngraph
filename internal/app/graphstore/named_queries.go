@@ -19,8 +19,24 @@ type NamedQuery struct {
 //
 // Conventions every entry follows:
 //   - Boolean signal fields (exposed, has_kev, exploitable, toxic_combo) are INT32;
-//     compare with = 1, not = true. For confirmed direct exposure, require
-//     exposed = 1 on the entry: possible public access also produces a topology edge.
+//     compare with = 1, not = true. `exposed` is the CONFIRMED-tier flag; possible
+//     public access also produces an ExposedToInternet edge, with the node at
+//     internet_hops = 1. A query about internet-facing assets matches the edge
+//     (every tier) and leaves the tier on the returned node (exposed = 1 means
+//     confirmed): load balancers, ECS services and API gateways are possible-tier
+//     until a path evaluator proves them, so requiring exposed = 1 would return
+//     nothing for them. Only a query that asserts observed exposure filters on it.
+//     The exceptions keep exposed = 1 on purpose: the k8s Service queries
+//     (k8s_internet_exposed_services, k8s_exposed_service_to_workload,
+//     github_to_k8s_to_exposed), because a public LoadBalancer Service is graded
+//     confirmed unless a source range limits it, so confirmed is the common case
+//     there; and sensitive_data_exposed, whose `a.public = 1` arm already admits
+//     possible-tier public data stores. The three package inventory queries
+//     (supply_chain_exposure, high_risk_package_dependents,
+//     kev_packages_on_exposed_assets) are Go-orchestrated, not run from this
+//     text, and deliberately list confirmed direct exposure only
+//     (TestNamedPackageExposureUsesDirectEvidence). K8s workload queries match
+//     the ExposedToInternetK8sWorkload edge at every tier.
 //   - Labels that are Cypher reserved words (Group) must be backtick-quoted.
 //   - RETURN node/relationship objects, not scalar projections — named queries
 //     render as a graph via RunNamedQuery, which keeps only nodes/edges. (execCypher
@@ -45,10 +61,10 @@ type NamedQuery struct {
 var NamedQueries = append([]NamedQuery{
 	{
 		Name:        "internet_exposed_high_risk",
-		Description: "Internet-exposed assets with a risk score in the high band or above (>= 61)",
+		Description: "Internet-exposed assets with a risk score in the high band or above (>= 61), at every exposure tier: exposed = 1 on a returned asset is confirmed, otherwise it is possible",
 		Params:      []string{},
 		Query: `
-MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(net:Asset {id: 'internet'})
+MATCH (a:Asset)-[e:ExposedToInternet]->(net:Asset {id: 'internet'})
 WHERE a.score >= 61
 RETURN a, e, net
 ORDER BY a.score DESC
@@ -56,10 +72,10 @@ LIMIT 50`,
 	},
 	{
 		Name:        "attack_path_internet_to_iam",
-		Description: "Full attack path: internet entry -> workload -> IAM role -> assumed target role",
+		Description: "Full attack path: internet entry (any exposure tier; exposed = 1 is confirmed) -> workload -> IAM role -> assumed target role",
 		Params:      []string{},
 		Query: `
-MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (entry)-[:ExecutesAs|HasRole]->(role:IamRole)
 MATCH (role)-[:CanAssume]->(target:IamRole)
 WHERE entry.score >= 40
@@ -88,7 +104,7 @@ LIMIT 100`,
 		Description: "Internet-exposed assets and the assets they can reach because a security group on the target admits the entry's security group (self-references included). Only security-group-referencing rules are modelled: a CIDR rule covering the entry's private address is not, and sharing a security group alone is not a path.",
 		Params:      []string{},
 		Query: `
-MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (entry)-[:ConnectedViaSG]->(src:Asset)
 MATCH (dst:Asset)-[a:AllowsFrom]->(src)
 MATCH (pivot:Asset)-[:ConnectedViaSG]->(dst)
@@ -116,7 +132,7 @@ LIMIT 50`,
 		Description: "Full CIEM attack chain: internet-exposed workload → IAM role → CIEM or trust-policy escalation → high-risk role (risk score >= 70). Risk score ranks findings and reachability, not the permissions a role holds.",
 		Params:      []string{},
 		Query: `
-MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (entry)-[r1:ExecutesAs|HasRole]->(role:IamRole)
 MATCH (role)-[r2:CanEscalateTo|CanAssume]->(target:IamRole)
 WHERE target.score >= 70
@@ -170,7 +186,7 @@ LIMIT 50`,
 		Params:      []string{},
 		Query: `
 MATCH (record:Asset)-[d:DnsPointsTo]->(target:Asset)
-MATCH (target {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (target)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 RETURN record, d, target
 ORDER BY target.score DESC
 LIMIT 40`,
@@ -181,7 +197,7 @@ LIMIT 40`,
 		Params:      []string{},
 		Query: `
 MATCH (repo:Repo)-[d:DeploysTo]->(app:K8sWorkload)
-MATCH (app {exposed: 1})-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
+MATCH (app)-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
 WHERE app.score >= 61
 RETURN repo, d, app
 ORDER BY app.score DESC
@@ -228,7 +244,7 @@ LIMIT 30`,
 		Query: `
 MATCH (repo:Repo)-[f:FederatedAccess]->(role:IamRole)
 MATCH (role)<-[x:ExecutesAs|HasRole]-(workload:Asset)
-MATCH (workload {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (workload)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 RETURN repo, f, role, x, workload
 ORDER BY workload.score DESC
 LIMIT 30`,
@@ -420,7 +436,7 @@ LIMIT 50`,
 		Description: "Databases and caches whose security group admits an internet-exposed asset's security group (self-references included) — lateral movement into datastores. Only security-group-referencing rules are modelled: a CIDR rule covering the entry's private address is not.",
 		Params:      []string{},
 		Query: `
-MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (entry)-[:ConnectedViaSG]->(src:Asset)
 MATCH (dst:Asset)-[a:AllowsFrom]->(src)
 MATCH (db:Asset)-[:ConnectedViaSG]->(dst)
@@ -452,7 +468,7 @@ LIMIT 50`,
 		// DeploysTo is FROM Repo TO K8sWorkload (schema.go), not generic Asset.
 		Query: `
 MATCH (r:Repo)-[:DeploysTo]->(w:K8sWorkload)
-WHERE w.exposed = 1
+MATCH (w)-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
 RETURN r, w
 LIMIT 25`,
 	},
@@ -465,8 +481,8 @@ LIMIT 25`,
 		// exposed is INT32 — use = 1 not = true.
 		Query: `
 MATCH (r:Repo)-[:DeploysTo]->(w:K8sWorkload)
+MATCH (w)-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
 WHERE r.id STARTS WITH $org
-  AND w.exposed = 1
 RETURN r, w
 ORDER BY w.score DESC
 LIMIT 50`,
@@ -480,7 +496,7 @@ LIMIT 50`,
 		// either a forgotten LB (cost + attack surface) or one managed outside of tracked IaC.
 		// NOT patterns use typed :Asset / :Repo endpoints so each names exactly one rel table.
 		Query: `
-MATCH (lb:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (lb:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE lb.type IN ['load_balancer', 'gcp_forwarding_rule', 'network_load_balancer']
   AND NOT (:Repo)-[:DeploysToService]->(lb)
 RETURN lb
@@ -506,7 +522,8 @@ LIMIT 25`,
 		// exposed (INT32). ExecutesAs and HasRole are Asset->IamRole.
 		Query: `
 MATCH (a:Asset)-[:ExecutesAs|HasRole]->(r:IamRole)
-WHERE a.exposed = 1 AND r.score >= 70
+MATCH (a)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+WHERE r.score >= 70
 RETURN a, r
 LIMIT 30`,
 	},
@@ -517,7 +534,7 @@ LIMIT 30`,
 		// Three explicit MATCH hops. No variable-length paths — each hop is a
 		// separate MATCH statement.
 		Query: `
-MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (entry)-[:ExecutesAs|HasRole]->(role:IamRole)
 MATCH (role)-[:CanAssume]->(target:IamRole)
 WHERE target.score >= 70
@@ -538,7 +555,7 @@ LIMIT 25`,
 		// KEV-affected, publicly-exploited assets get scanned first, rather than
 		// scanning all exposed assets in flat per-account lists.
 		Query: `
-MATCH (a:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE a.score > 0
 RETURN a
 ORDER BY a.score DESC
@@ -552,7 +569,7 @@ LIMIT 100`,
 		// works for both AWS (SG) and GCP (firewall tag) in one query.
 		// NOT patterns use a typed :Asset destination so each names exactly one rel table.
 		Query: `
-MATCH (lb:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (lb:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE lb.type IN ['load_balancer', 'gcp_forwarding_rule']
   AND NOT (lb)-[:ConnectedViaSG]->(:Asset)
   AND NOT (lb)-[:ProtectedBy]->(:Asset)
@@ -574,7 +591,7 @@ LIMIT 50`,
 		// NOT patterns use typed :Asset/:Repo endpoints so each names exactly one rel table.
 		Query: `
 MATCH (dns:Asset)-[:DnsPointsTo]->(lb:Asset)
-MATCH (lb {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (lb)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE lb.type IN ['load_balancer', 'gcp_forwarding_rule', 'network_load_balancer']
   AND NOT (:Repo)-[:DeploysToService]->(lb)
   AND NOT (lb)-[:ConnectedViaSG]->(:Asset)
@@ -673,7 +690,7 @@ LIMIT 100`,
 		Params:      []string{},
 		// Three explicit MATCH hops: internet → exposed entry → its execution role → target.
 		Query: `
-MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (entry)-[r1:ExecutesAs|HasRole]->(role:IamRole)
 MATCH (role)-[r2:CanAssume]->(target:IamRole)
 WHERE target.score >= 70
@@ -685,13 +702,12 @@ LIMIT 25`,
 		Name:        "supply_chain_risk",
 		Description: "Repos that deploy to internet-exposed k8s workloads (supply chain compromise path)",
 		Params:      []string{},
-		// Repo → DeploysTo → K8sWorkload WHERE exposed = 1.
-		// exposed is INT32 — use = 1 not = true.
+		// Repo → DeploysTo → K8sWorkload, exposed at any tier.
 		// DeploysTo is Repo→K8sWorkload; no multi-hop variable-length path needed.
 		// Returns the repo and the exposed workload for graph rendering.
 		Query: `
 MATCH (repo:Repo)-[d:DeploysTo]->(asset:K8sWorkload)
-WHERE asset.exposed = 1
+MATCH (asset)-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
 RETURN repo, d, asset
 ORDER BY asset.score DESC
 LIMIT 30`,
@@ -729,7 +745,7 @@ LIMIT 30`,
 		// bind against `reached:Asset`.
 		// ORDER BY uses the entry's score directly, not a per-entry blast count.
 		Query: `
-MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (entry)-[:ExecutesAs|HasRole|Accesses|DnsPointsTo|ProtectedBy|Binds]->(reached:Asset)
 RETURN entry, reached
 ORDER BY entry.score DESC
@@ -745,8 +761,7 @@ LIMIT 30`,
 		// InVPC, which is never loaded, and AllowsFrom, which an attacker moves
 		// against (a one-direction path cannot follow it).
 		Query: `
-MATCH (n:Asset)
-WHERE n.exposed = 1
+MATCH (n:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (n)-[:ExecutesAs|HasRole|ConnectedViaSG|DnsPointsTo|ProtectedBy|RunsImage|Binds|Accesses|CanAssume|CanEscalateTo|AccessesSecret*1..3]->(m)
 WITH n, count(DISTINCT m) AS reach
 RETURN n
@@ -767,8 +782,7 @@ RETURN p`,
 		Params:      []string{},
 		// exposed (INT32) — use = 1 not = true.
 		Query: `
-MATCH (n:Asset)
-WHERE n.exposed = 1
+MATCH (n:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 RETURN n
 ORDER BY n.score DESC
 LIMIT 30`,

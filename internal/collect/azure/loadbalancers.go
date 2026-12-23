@@ -102,6 +102,10 @@ func lbMetadata(lb *armnetwork.LoadBalancer) map[string]string {
 	if public || complete {
 		meta["public"] = boolStr(public)
 	}
+	if public {
+		// A public frontend IP; rules, NSGs and backends are not evaluated.
+		meta["public_access"] = asset.PublicAccessPossible
+	}
 	return meta
 }
 
@@ -110,6 +114,8 @@ func lbMetadata(lb *armnetwork.LoadBalancer) map[string]string {
 func appGatewayMetadata(ag *armnetwork.ApplicationGateway) map[string]string {
 	meta := map[string]string{
 		"public": "true", // App Gateways have a public frontend by design
+		// Listeners, rules and WAF mode are not evaluated as a path.
+		"public_access": asset.PublicAccessPossible,
 	}
 	p := ag.Properties
 	if p == nil {

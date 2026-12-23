@@ -150,10 +150,14 @@ const (
 	RiskSourceStored RiskScoreSource = "stored"
 )
 
-// Exposure is whether the asset is directly internet-exposed.
+// Exposure is whether the asset is directly internet-exposed. Tier is the
+// graded answer (confirmed, possible or none); ExposedToInternet is true for
+// confirmed and possible. An exposure that could not be established is not
+// Known, never "not exposed".
 type Exposure struct {
 	Availability
 	ExposedToInternet bool
+	Tier              string
 }
 
 // ReachableAsset is one high-value asset in a blast radius.

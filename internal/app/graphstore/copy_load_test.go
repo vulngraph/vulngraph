@@ -94,7 +94,7 @@ func copyFixture() ([]asset.Asset, []asset.Edge, map[string]NodeSignals) {
 		{ID: "ec2-1", Name: "bastion", Type: "ec2_instance", Provider: "aws"},
 	}
 	edges := []asset.Edge{
-		{SrcID: "lb-1", SrcType: "load_balancer", DstID: "internet", DstType: "internet", EdgeType: "exposed_to_internet", Properties: map[string]string{"via": "sg-1"}},
+		{SrcID: "lb-1", SrcType: "load_balancer", DstID: "internet", DstType: "internet", EdgeType: "exposed_to_internet", Properties: map[string]string{"via": "sg-1", asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
 		{SrcID: "lb-1", SrcType: "load_balancer", DstID: "role-1", DstType: "iam_role", EdgeType: "has_role"},
 		{SrcID: "role-1", SrcType: "iam_role", DstID: "role-2", DstType: "iam_role", EdgeType: "can_assume"},
 		{SrcID: "lb-1", SrcType: "load_balancer", DstID: "pkg-1", DstType: "package", EdgeType: "runs_package"},

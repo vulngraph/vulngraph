@@ -258,9 +258,8 @@ func TestInternetReachability_GCPFirewallWrongTagDoesNotApply(t *testing.T) {
 // at infinite distance from the internet together with everything downstream.
 func TestInternetReachability_ManagedPublic(t *testing.T) {
 	g := NewGraph([]asset.Asset{
-		// Legacy public=true with no tier — an open network entry point. Absent
-		// grade must read as confirmed, or every pre-tier collector silently
-		// demotes to a 1-hop seed.
+		// Legacy public=true with no tier. Confirmation is something a producer
+		// must say, so an absent grade reads as possible.
 		{ID: "p/lb", Type: "load_balancer", Metadata: map[string]string{"public": "true"}},
 		// Possible tier: network-reachable but credential/IAM-gated.
 		{ID: "p/cloudsql/db", Type: "cloudsql_instance", Metadata: map[string]string{"public": "true", "public_access": asset.PublicAccessPossible}},
@@ -282,7 +281,7 @@ func TestInternetReachability_ManagedPublic(t *testing.T) {
 	}
 	require.Equal(t, "managed_public", via["p/lb"])
 	require.Equal(t, "managed_public", via["p/fn"])
-	require.Equal(t, asset.PublicAccessConfirmed, tier["p/lb"], "an untiered legacy public flag must default to confirmed")
+	require.Equal(t, asset.PublicAccessPossible, tier["p/lb"], "an untiered public flag must default to possible")
 	require.Equal(t, asset.PublicAccessConfirmed, tier["p/fn"])
 
 	require.NotContains(t, via, "p/none")
@@ -412,10 +411,8 @@ func TestInternetReachability_PublicBuckets(t *testing.T) {
 		{ID: "b/s3-unblocked", Type: "s3_bucket", Metadata: map[string]string{
 			"public": "true", "public_access": asset.PublicAccessPossible}},
 		{ID: "b/s3-private", Type: "s3_bucket", Metadata: map[string]string{"public": "false"}},
-		// GCS carries only the plain boolean, no tier key — ExposureEdgeTier's
-		// no-tier-key-means-confirmed fallback must still apply here exactly as
-		// it does for the legacy load_balancer case above.
-		{ID: "b/gcs-open", Type: "gcs_bucket", Metadata: map[string]string{"public": "true"}},
+		{ID: "b/gcs-open", Type: "gcs_bucket", Metadata: map[string]string{"public": "true", "public_access": asset.PublicAccessConfirmed}},
+		{ID: "b/gcs-untiered", Type: "gcs_bucket", Metadata: map[string]string{"public": "true"}},
 		{ID: "b/gcs-private", Type: "gcs_bucket", Metadata: map[string]string{"public": "false"}},
 	})
 
@@ -426,8 +423,9 @@ func TestInternetReachability_PublicBuckets(t *testing.T) {
 
 	require.Equal(t, asset.PublicAccessConfirmed, tier["b/s3-open"])
 	require.Equal(t, asset.PublicAccessPossible, tier["b/s3-unblocked"])
-	require.Equal(t, asset.PublicAccessConfirmed, tier["b/gcs-open"],
-		"a bucket with no tier key at all must default to confirmed, like the legacy load_balancer case")
+	require.Equal(t, asset.PublicAccessConfirmed, tier["b/gcs-open"])
+	require.Equal(t, asset.PublicAccessPossible, tier["b/gcs-untiered"],
+		"a bucket with no tier key at all must default to possible")
 	require.NotContains(t, tier, "b/s3-private")
 	require.NotContains(t, tier, "b/gcs-private")
 }

@@ -66,7 +66,9 @@ func collectWebAppsWith(ctx context.Context, lister webAppLister, cfgClient webA
 				Tags:      azTags(app.Tags),
 				Metadata: func() map[string]string {
 					m := map[string]string{
-						"public":              "true", // azurewebsites.net is always internet-reachable
+						"public": "true", // azurewebsites.net resolves publicly
+						// Access restrictions and private endpoints are not read.
+						"public_access":       asset.PublicAccessPossible,
 						"state":               appState(app),
 						"client_cert_enabled": appClientCertEnabled(app),
 					}

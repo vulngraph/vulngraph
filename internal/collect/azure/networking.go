@@ -154,7 +154,13 @@ func publicIPMetadata(pip *armnetwork.PublicIPAddress) map[string]string {
 	if pip.Properties == nil {
 		return map[string]string{}
 	}
-	return map[string]string{"public": boolStr(strVal(pip.Properties.IPAddress) != "")}
+	allocated := strVal(pip.Properties.IPAddress) != ""
+	meta := map[string]string{"public": boolStr(allocated)}
+	if allocated {
+		// An allocated address is not a proven path to whatever it fronts.
+		meta["public_access"] = asset.PublicAccessPossible
+	}
+	return meta
 }
 
 // vnetMetadata maps one VNet. ddos_protection is written only when the

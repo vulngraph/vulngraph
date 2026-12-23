@@ -124,26 +124,32 @@ func classicAsset(lb elbtypes.LoadBalancerDescription, region, accountID string,
 			nonACM = append(nonACM, ref)
 		}
 	}
+	internetFacing := scheme == "internet-facing"
+	meta := map[string]string{
+		"scheme":                        scheme,
+		"type":                          lbTypeClassic,
+		"vpc_id":                        awssdk.ToString(lb.VPCId),
+		"security_groups":               strings.Join(lb.SecurityGroups, ","),
+		"public":                        strconv.FormatBool(internetFacing),
+		"availability_zone_count":       strconv.Itoa(len(lb.AvailabilityZones)),
+		"listener_count":                strconv.Itoa(len(lb.ListenerDescriptions)),
+		"plaintext_listeners":           strings.Join(plaintext, ","),
+		"non_acm_certificate_listeners": strings.Join(nonACM, ","),
+	}
+	if internetFacing {
+		// Scheme alone: security groups and listeners are not evaluated.
+		meta["public_access"] = asset.PublicAccessPossible
+	}
 	return asset.Asset{
-		ID:        "arn:" + partitionFor(region) + ":elasticloadbalancing:" + region + ":" + accountID + ":loadbalancer/" + name,
-		Name:      name,
-		Type:      "load_balancer",
-		Provider:  asset.ProviderAWS,
-		Region:    region,
-		AccountID: accountID,
-		Domain:    dns,
-		Endpoint:  "https://" + dns,
-		Metadata: map[string]string{
-			"scheme":                        scheme,
-			"type":                          lbTypeClassic,
-			"vpc_id":                        awssdk.ToString(lb.VPCId),
-			"security_groups":               strings.Join(lb.SecurityGroups, ","),
-			"public":                        strconv.FormatBool(scheme == "internet-facing"),
-			"availability_zone_count":       strconv.Itoa(len(lb.AvailabilityZones)),
-			"listener_count":                strconv.Itoa(len(lb.ListenerDescriptions)),
-			"plaintext_listeners":           strings.Join(plaintext, ","),
-			"non_acm_certificate_listeners": strings.Join(nonACM, ","),
-		},
+		ID:           "arn:" + partitionFor(region) + ":elasticloadbalancing:" + region + ":" + accountID + ":loadbalancer/" + name,
+		Name:         name,
+		Type:         "load_balancer",
+		Provider:     asset.ProviderAWS,
+		Region:       region,
+		AccountID:    accountID,
+		Domain:       dns,
+		Endpoint:     "https://" + dns,
+		Metadata:     meta,
 		DiscoveredAt: now,
 		LastSeen:     now,
 	}

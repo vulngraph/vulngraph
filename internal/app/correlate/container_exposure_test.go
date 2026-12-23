@@ -17,12 +17,12 @@ import (
 // the must-fix image path reach the image's packages.
 func TestInternetReachability_ContainerWorkloads(t *testing.T) {
 	g := NewGraph([]asset.Asset{
-		// assignPublicIp=ENABLED on an awsvpc service: a direct entry point.
-		{ID: "ecs/public", Type: "ecs_service", Metadata: map[string]string{"public": "true", "assign_public_ip": "ENABLED"}},
+		// assignPublicIp=ENABLED on an awsvpc service: an address, not a proven path.
+		{ID: "ecs/public", Type: "ecs_service", Metadata: map[string]string{"public": "true", "public_access": asset.PublicAccessPossible, "assign_public_ip": "ENABLED"}},
 		// Private tasks: reachable only through the ALB in front of them, which
 		// the ECS collector links with load_balancer -routes_to-> ecs_service.
 		{ID: "ecs/private", Type: "ecs_service", Metadata: map[string]string{"public": "false", "assign_public_ip": "DISABLED"}},
-		{ID: "alb", Type: "load_balancer", Metadata: map[string]string{"public": "true"}},
+		{ID: "alb", Type: "load_balancer", Metadata: map[string]string{"public": "true", "public_access": asset.PublicAccessPossible}},
 		// ingress=all + allUsers run.invoker: unauthenticated, confirmed.
 		{ID: "p/cloudrun/open", Type: "cloudrun_service", Metadata: map[string]string{"public": "true", "public_access": asset.PublicAccessConfirmed, "invoker_public": "true"}},
 		// ingress=all, invoker IAM requires auth (or was unreadable): possible.
@@ -41,8 +41,8 @@ func TestInternetReachability_ContainerWorkloads(t *testing.T) {
 	}
 
 	require.Equal(t, map[string]string{
-		"ecs/public":        asset.PublicAccessConfirmed,
-		"alb":               asset.PublicAccessConfirmed,
+		"ecs/public":        asset.PublicAccessPossible,
+		"alb":               asset.PublicAccessPossible,
 		"p/cloudrun/open":   asset.PublicAccessConfirmed,
 		"p/cloudrun/authed": asset.PublicAccessPossible,
 	}, tier, "exactly the reachable entry points seed, each at its proven tier")

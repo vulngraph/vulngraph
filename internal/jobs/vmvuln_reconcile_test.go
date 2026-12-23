@@ -196,7 +196,7 @@ func TestVMVuln_RepresentativeIsSticky(t *testing.T) {
 	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshVMVulnArgs]{}))
 	require.Equal(t, "i-c", fs.recorded[0].ResourceID, "the previous member is kept while eligible")
 
-	inv.edges = append(inv.edges, asset.Edge{SrcID: "i-b", SrcType: "ec2_instance", DstID: "internet", EdgeType: "exposed_to_internet"})
+	inv.edges = append(inv.edges, asset.Edge{SrcID: "i-b", SrcType: "ec2_instance", DstID: "internet", EdgeType: "exposed_to_internet", Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}})
 	fs.recorded = nil
 	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshVMVulnArgs]{}))
 	require.Equal(t, "i-b", fs.recorded[0].ResourceID, "an exposed member takes precedence")

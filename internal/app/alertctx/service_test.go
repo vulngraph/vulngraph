@@ -18,8 +18,10 @@ import (
 
 // fakeStore is an in-memory index + asset reader.
 type fakeStore struct {
-	assets    []asset.Asset
-	exposed   map[string]bool
+	assets  []asset.Asset
+	exposed map[string]bool
+	// tiers overrides the tier derived from exposed.
+	tiers     map[string]string
 	idErr     error
 	attrErr   error
 	hydrErr   error
@@ -67,8 +69,17 @@ func (f *fakeStore) ByIDs(_ context.Context, ids []string) ([]asset.Asset, error
 	return out, nil
 }
 
-func (f *fakeStore) IsExposedEdge(_ context.Context, id string) (bool, error) {
-	return f.exposed[id], f.exposeErr
+func (f *fakeStore) ExposureTier(_ context.Context, a asset.Asset) (string, error) {
+	if f.exposeErr != nil {
+		return asset.ExposureTierUnknown, f.exposeErr
+	}
+	if tier, ok := f.tiers[a.ID]; ok {
+		return tier, nil
+	}
+	if f.exposed[a.ID] {
+		return asset.PublicAccessConfirmed, nil
+	}
+	return asset.PublicAccessNone, nil
 }
 
 type fakeBlast struct {
@@ -498,6 +509,41 @@ func TestContext_RiskScoreSource(t *testing.T) {
 			assert.Equal(t, tc.wantScore, a.Asset.RiskScore)
 			assert.Equal(t, tc.wantSource, a.Asset.RiskScoreSource)
 			assert.Contains(t, a.Summary, tc.wantText)
+		})
+	}
+}
+
+// A possible-tier exposure is reported as exposed, with its tier and a summary
+// that does not call it confirmed. An exposure that could not be established is
+// unknown, never "not exposed".
+func TestContext_ExposureTiers(t *testing.T) {
+	for _, tc := range []struct {
+		tier    string
+		known   bool
+		exposed bool
+		summary string
+	}{
+		{asset.PublicAccessConfirmed, true, true, "directly exposed to the internet"},
+		{asset.PublicAccessPossible, true, true, "possibly exposed to the internet (not confirmed)"},
+		{asset.PublicAccessNone, true, false, "no direct internet exposure"},
+		{asset.ExposureTierUnknown, false, false, "internet exposure unmeasured"},
+	} {
+		t.Run(tc.tier, func(t *testing.T) {
+			store := standardStore()
+			store.tiers = map[string]string{instance.ID: tc.tier}
+			res, err := newSvc(store, fakeBlast{}, fakeFindings{}).Context(context.Background(), []string{instance.ID})
+			require.NoError(t, err)
+			require.Len(t, res.Assets, 1)
+			a := res.Assets[0]
+			assert.Equal(t, tc.known, a.Exposure.Known)
+			assert.Equal(t, tc.exposed, a.Exposure.ExposedToInternet)
+			assert.Contains(t, a.Summary, tc.summary)
+			if tc.known {
+				assert.Equal(t, tc.tier, a.Exposure.Tier)
+			} else {
+				assert.Empty(t, a.Exposure.Tier)
+				assert.Equal(t, failExposureNot, a.Exposure.Reason)
+			}
 		})
 	}
 }

@@ -122,7 +122,7 @@ func baseFixture() (*fakeBaseInventory, *fakeVMVulnFindings) {
 			runsImage("pod-a", "image/sha256:a"), runsImage("pod-b", "image/sha256:b"), runsImage("pod-c", "image/sha256:c"),
 			runsImage("pod-u", "image/sha256:unknown"), runsImage("pod-n", "image/sha256:unscanned"),
 			runsImage("pod-s", "image/sha256:stale"),
-			{SrcID: "pod-a", SrcType: "k8s_pod", DstID: "internet", EdgeType: "exposed_to_internet"},
+			{SrcID: "pod-a", SrcType: "k8s_pod", DstID: "internet", EdgeType: "exposed_to_internet", Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
 			imgPkg("image/sha256:a", debOpenSSL), imgPkg("image/sha256:a", pyRequests),
 			imgPkg("image/sha256:b", debOpenSSL), imgPkg("image/sha256:b", debBash),
 			imgPkg("image/sha256:c", debLibc),

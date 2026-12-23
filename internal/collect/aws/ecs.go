@@ -301,6 +301,11 @@ func (sw *ecsSweep) addService(s ecstypes.Service, clusterARN string, taskDef *e
 	// stays absent rather than reading as a confirmed "not public".
 	if pubIP != "" {
 		meta["public"] = fmt.Sprintf("%t", pubIP == "ENABLED")
+		if pubIP == "ENABLED" {
+			// A public IP is an address, not a path: the task's security groups
+			// and routes are not evaluated, so this is never confirmed.
+			meta["public_access"] = asset.PublicAccessPossible
+		}
 	}
 	var images []collect.RunningImage
 	if tasks != nil {

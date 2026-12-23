@@ -49,6 +49,9 @@ type Repo interface {
 	ProviderDimensionCounts(ctx context.Context) ([]ProviderDimensions, error)
 	Summary(ctx context.Context) (Summary, error)
 	IsExposedEdge(ctx context.Context, assetID string) (bool, error)
+	RecordSweep(ctx context.Context, rule string, viewVersion time.Time) error
+	LatestSweep(ctx context.Context, rule string) (Sweep, error)
+	AssetWrittenAt(ctx context.Context, id string) (time.Time, error)
 	AllEdgesForSync(ctx context.Context, proj SyncProjection) (EdgeSyncResult, error)
 	ListAllForSync(ctx context.Context, proj SyncProjection) (AssetSyncResult, error)
 	WriteChangeLog(ctx context.Context, connectorID string, changes []FieldChange) error
@@ -412,13 +415,33 @@ func (s *Service) AllEdges(ctx context.Context, proj SyncProjection) (EdgeSyncRe
 	return out, nil
 }
 
-// IsExposedEdge reports whether assetID has an exposed_to_internet edge.
+// IsExposedEdge reports whether assetID has a confirmed exposed_to_internet
+// edge. It is the confirmed-only witness the enrichment fingerprint caches on,
+// matching the graph engine's exposed flag; use HasExposureEdge to ask whether
+// the resource is an internet entry point at any tier.
 func (s *Service) IsExposedEdge(ctx context.Context, assetID string) (bool, error) {
 	ok, err := s.repo.IsExposedEdge(ctx, assetID)
 	if err != nil {
 		return false, fmt.Errorf("IsExposedEdge: %w", err)
 	}
 	return ok, nil
+}
+
+// HasExposureEdge reports whether assetID has a fresh exposed_to_internet edge
+// of any tier but none: confirmed, possible, or untiered. It answers "is this
+// resource an internet entry point at all", so a possible-tier load balancer is
+// present. A read error is an error, never false.
+func (s *Service) HasExposureEdge(ctx context.Context, assetID string) (bool, error) {
+	edges, err := s.repo.EdgesOut(ctx, assetID, "exposed_to_internet")
+	if err != nil {
+		return false, fmt.Errorf("HasExposureEdge: %w", err)
+	}
+	for _, e := range edges {
+		if ExposureEdgeTier(e.Properties) != PublicAccessNone {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // ListByType returns every asset of one type, newest first.

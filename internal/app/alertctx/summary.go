@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
 // finish sets the deterministic one-paragraph summary of an asset context. An
@@ -31,6 +33,8 @@ func finish(ac *AssetContext) {
 	switch {
 	case !ac.Exposure.Known:
 		parts = append(parts, "internet exposure unmeasured")
+	case ac.Exposure.Tier == asset.PublicAccessPossible:
+		parts = append(parts, "possibly exposed to the internet (not confirmed)")
 	case ac.Exposure.ExposedToInternet:
 		parts = append(parts, "directly exposed to the internet")
 	default:

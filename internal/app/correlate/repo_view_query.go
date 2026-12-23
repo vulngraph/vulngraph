@@ -54,7 +54,9 @@ func loadViewForTypesQuery(types []string) string {
 	return loadViewWithoutAnnotations
 }
 
-const loadViewSettings = ` SETTINGS query_plan_join_swap_table='false'`
+// select_sequential_consistency makes the view see every row acknowledged before
+// the sweep's version was taken, which the exposure "none" answer relies on.
+const loadViewSettings = ` SETTINGS query_plan_join_swap_table='false', select_sequential_consistency=1`
 const loadStagedView = loadViewSource + loadViewSettings
 
 func loadStagedForTypesQuery(types []string) string {

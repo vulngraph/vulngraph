@@ -18,7 +18,8 @@ func TestBuildNodeRows_IncompleteReachDegradesToUnknown(t *testing.T) {
 		{ID: "db-1", Name: "db", Type: "rds_instance", Provider: "aws", RiskScore: 70},
 	}
 	edges := []asset.Edge{
-		{SrcID: "web-1", DstID: "internet", EdgeType: "exposed_to_internet"},
+		{SrcID: "web-1", DstID: "internet", EdgeType: "exposed_to_internet",
+			Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
 	}
 
 	hopsOf := func(reachComplete bool) map[string]any {

@@ -108,13 +108,13 @@ var safetyUnassessableTypes = map[string]bool{
 
 // FixSafetyProvider supplies the graph-structural inputs for the advisory
 // safe-to-fix signal. asset.Service implements it (Get, EdgesIntoTypes,
-// IsExposedEdge). Optional on the enrich Service (see WithSafetyProvider): a nil
+// EdgesOut, HasExposureEdge). Optional on the enrich Service (see WithSafetyProvider): a nil
 // provider leaves SafetyClass empty, exactly like a not-yet-enriched finding.
 type FixSafetyProvider interface {
 	Get(ctx context.Context, id string) (asset.Asset, error)
 	EdgesIntoTypes(ctx context.Context, dstID string, edgeTypes []string) ([]asset.Edge, error)
 	EdgesOut(ctx context.Context, srcID, edgeType string) ([]asset.Edge, error)
-	IsExposedEdge(ctx context.Context, id string) (bool, error)
+	HasExposureEdge(ctx context.Context, id string) (bool, error)
 }
 
 // fixSafety is the structural safety signal enrich persists onto a finding.
@@ -154,8 +154,9 @@ func assessSafety(ctx context.Context, p FixSafetyProvider, f finding.Finding, s
 	// Same fail-open discipline as the deps read above: an exposed-edge lookup
 	// error must never silently default to exposed=false, which classifySafety
 	// would then read as a confirmed "not internet-facing" and could promote
-	// an actually-exposed resource to SafetySafe.
-	exposed, err := p.IsExposedEdge(ctx, f.ResourceID)
+	// an actually-exposed resource to SafetySafe. Any tier counts: a possible
+	// exposure is still an internet-facing resource.
+	exposed, err := p.HasExposureEdge(ctx, f.ResourceID)
 	if err != nil {
 		return fixSafety{}
 	}

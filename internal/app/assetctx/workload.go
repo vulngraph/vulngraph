@@ -17,6 +17,9 @@ type WorkloadGraph interface {
 	BlastRadius(ctx context.Context, seedID string, maxDepth int) (asset.BlastRadius, error)
 	BlastRadiusDir(ctx context.Context, seedID string, maxDepth int, dir asset.Direction) (asset.BlastRadius, error)
 	List(ctx context.Context, f asset.Filter) ([]asset.Asset, error)
+	// ExposureTier is the asset's graded exposure; none only when a completed
+	// sweep covered the asset.
+	ExposureTier(ctx context.Context, a asset.Asset) (string, error)
 }
 
 // ResourceFindings reads the findings on a set of resources. finding.Service

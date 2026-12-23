@@ -225,8 +225,12 @@ func (s *Service) correlateStaged(ctx context.Context, rules []Rule, version tim
 	if err != nil {
 		return 0, err
 	}
-	if err := withdrawn.retract(ctx, s.assets); err != nil && s.requireWithdrawals {
-		return 0, err
+	if err := withdrawn.retract(ctx, s.assets); err != nil {
+		if s.requireWithdrawals {
+			return 0, err
+		}
+	} else if changed == nil {
+		s.recordFullSweep(ctx, version)
 	}
 	for original, staged := range pending {
 		original.mu.Lock()

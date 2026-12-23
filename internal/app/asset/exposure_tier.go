@@ -3,6 +3,7 @@ package asset
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/graphschema"
@@ -13,6 +14,14 @@ import (
 // written within it of the view is treated as possibly missing from the view.
 const exposureClockSkew = 2 * time.Minute
 
+// ephemeralLivenessWindow and ephemeralTypes mirror EphemeralLivenessCond: a
+// pod, container or job last seen longer ago than the window before the sweep's
+// view is dead, which the correlation view leaves out, so no sweep evaluated it.
+// TestEphemeralLivenessMatchesCondition keeps the pair in step with the SQL.
+const ephemeralLivenessWindow = 72 * time.Hour
+
+var ephemeralTypes = []string{"k8s_pod", "container", "k8s_job"}
+
 // ExposureTier is the strongest internet-exposure tier of one asset over its
 // fresh exposed_to_internet edges: confirmed, possible, none, or unknown.
 //
@@ -20,7 +29,13 @@ const exposureClockSkew = 2 * time.Minute
 // rules evaluate, no sign in its own metadata that exposure was claimed or
 // could not be graded, and a completed full sweep, within the freshness window,
 // whose inventory view was taken, with a clock-skew margin, after the asset's
-// row was written. Anything less is unknown.
+// row was written. Anything less is unknown, including a dead ephemeral asset
+// the view excluded.
+//
+// The row's write time comes from the writer's clock and the view version from
+// the database's. A writer clock ahead of the database makes a row look newer
+// than it is, which reads unknown: the skew fails safe, and the margin absorbs
+// ordinary drift.
 func (s *Service) ExposureTier(ctx context.Context, a Asset) (string, error) {
 	edges, err := s.repo.EdgesOut(ctx, a.ID, "exposed_to_internet")
 	if err != nil {
@@ -51,6 +66,9 @@ func (s *Service) ExposureTier(ctx context.Context, a Asset) (string, error) {
 	// The collector's LastSeen is stamped when collection starts and the row can
 	// be inserted minutes later, so it says nothing about whether the sweep's
 	// view contained the row. The row's write time does.
+	if slices.Contains(ephemeralTypes, a.Type) && a.LastSeen.Before(sweep.ViewVersion.Add(-ephemeralLivenessWindow)) {
+		return ExposureTierUnknown, nil
+	}
 	written, err := s.repo.AssetWrittenAt(ctx, a.ID)
 	if err != nil {
 		return ExposureTierUnknown, fmt.Errorf("ExposureTier: %w", err)

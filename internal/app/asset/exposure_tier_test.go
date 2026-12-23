@@ -3,6 +3,7 @@ package asset
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -45,6 +46,9 @@ func TestExposureTier(t *testing.T) {
 		// The collector stamped LastSeen when collection began, minutes before the
 		// row was inserted after the view was taken. LastSeen is not the evidence.
 		{"inserted after the view with an older LastSeen", Asset{Type: "load_balancer", LastSeen: sweep.ViewVersion.Add(-10 * time.Minute)}, nil, sweep, sweep.ViewVersion.Add(time.Minute), ExposureTierUnknown},
+		{"dead pod the view excluded", Asset{Type: "k8s_pod", LastSeen: sweep.ViewVersion.Add(-ephemeralLivenessWindow - time.Hour)}, nil, sweep, wellBefore, ExposureTierUnknown},
+		{"live pod", Asset{Type: "k8s_pod", LastSeen: sweep.ViewVersion.Add(-time.Hour)}, nil, sweep, wellBefore, PublicAccessNone},
+		{"old load balancer is not ephemeral", Asset{Type: "load_balancer", LastSeen: sweep.ViewVersion.Add(-30 * 24 * time.Hour)}, nil, sweep, wellBefore, PublicAccessNone},
 		{"no row write on record", lb, nil, sweep, time.Time{}, ExposureTierUnknown},
 		{"no sweep on record", lb, nil, Sweep{}, wellBefore, ExposureTierUnknown},
 		{"sweep older than the freshness window", lb, nil,
@@ -91,4 +95,12 @@ func TestExposureTier_ReadErrorsAreUnknown(t *testing.T) {
 		require.Error(t, err)
 		require.Equal(t, ExposureTierUnknown, got)
 	})
+}
+
+// The in-Go liveness rule must be the SQL one: the same window and types.
+func TestEphemeralLivenessMatchesCondition(t *testing.T) {
+	require.Contains(t, EphemeralLivenessCond, fmt.Sprintf("INTERVAL %d HOUR", int(ephemeralLivenessWindow.Hours())))
+	for _, typ := range ephemeralTypes {
+		require.Contains(t, EphemeralLivenessCond, "'"+typ+"'")
+	}
 }

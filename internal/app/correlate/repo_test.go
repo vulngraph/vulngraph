@@ -97,3 +97,16 @@ func TestLoadViewHasNoRecencyFilter(t *testing.T) {
 				"need to correlate against, silently dropping edges. See test comment.", q.name)
 	}
 }
+
+// The sweep's view must see every row acknowledged before the sweep's version
+// was taken, or the exposure "none" answer can cover an asset the view missed.
+func TestLoadViewReadsItsOwnWrites(t *testing.T) {
+	for name, query := range map[string]string{
+		"loadView":                  loadView,
+		"loadStagedView":            loadStagedView,
+		"loadStagedForTypesQuery":   loadStagedForTypesQuery([]string{"ec2_instance"}),
+		"loadViewWithoutAnnotation": loadViewWithoutAnnotations,
+	} {
+		require.Contains(t, query, "select_sequential_consistency=1", name)
+	}
+}

@@ -366,6 +366,9 @@ func TestListQueryCursorBindsEpochNanoseconds(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, q, "(last_seen < fromUnixTimestamp64Nano(toInt64(?)) OR (last_seen = fromUnixTimestamp64Nano(toInt64(?)) AND id > ?))")
 	require.Contains(t, q, "ORDER BY last_seen DESC, id ASC LIMIT ?")
+	// The hydrated page is re-sorted after the key select: it must keep the
+	// same order, or a page reads reverse-alphabetically within a sync batch.
+	require.True(t, strings.HasSuffix(q, " ORDER BY last_seen DESC,a.id ASC"), "hydration order: %s", q)
 
 	require.Len(t, args, 4)
 	for _, i := range []int{0, 1} {

@@ -780,8 +780,6 @@ const selectHydratedAssets = `SELECT a.id, a.current.1, a.type, a.current.2, a.c
   GROUP BY id
  ) AS r ON a.id=r.id`
 
-// Newest first; a sync batch shares one last_seen, so within it rows read
-// alphabetically by id.
 const selectAssetPage = selectHydratedAssets + ` ORDER BY last_seen DESC,a.id ASC`
 
 // listQuery builds the inventory page SQL and its args. It is separate from List

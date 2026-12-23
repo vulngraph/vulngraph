@@ -155,7 +155,11 @@ export function AssetDetail() {
               <Card>
                 <span className="mb-2 block text-[11px] uppercase text-text-3">Context</span>
                 <dl className="space-y-1.5 text-xs">
-                  {context.rows.map((r) => <Row key={r.key} label={r.label} value={r.value} mono={r.mono} />)}
+                  {context.rows.map((r) =>
+                    r.items && r.items.length > 0
+                      ? <ListRow key={r.key} label={r.label} items={r.items} />
+                      : <Row key={r.key} label={r.label} value={r.value} mono={r.mono} />,
+                  )}
                 </dl>
                 {context.raw.length > 0 && <RawMetadata entries={context.raw} />}
               </Card>
@@ -407,6 +411,28 @@ function RawMetadata({ entries }: { entries: [string, string][] }) {
         ))}
       </dl>
     </details>
+  );
+}
+
+// ListRow shows structured metadata (firewall rules, interfaces) one entry per
+// line; past the first few the rest open on demand.
+const LIST_ROW_SHOWN = 20;
+
+function ListRow({ label, items }: { label: string; items: string[] }) {
+  const line = (it: string, i: number) => <li key={i} className="wrap-anywhere">{it}</li>;
+  return (
+    <div>
+      <dt className="text-text-3">{label} ({items.length})</dt>
+      <dd>
+        <ul className="mt-1 space-y-0.5 font-mono text-[11px] text-text-2">{items.slice(0, LIST_ROW_SHOWN).map(line)}</ul>
+        {items.length > LIST_ROW_SHOWN && (
+          <details className="mt-1 text-[11px]">
+            <summary className="cursor-pointer select-none text-text-3 hover:text-text-2">{items.length - LIST_ROW_SHOWN} more</summary>
+            <ul className="mt-1 space-y-0.5 font-mono text-text-2">{items.slice(LIST_ROW_SHOWN).map(line)}</ul>
+          </details>
+        )}
+      </dd>
+    </div>
   );
 }
 

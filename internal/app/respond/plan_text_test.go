@@ -93,9 +93,16 @@ func TestCleanPlanText(t *testing.T) {
 		{"3 assets depend on it.”}<br>", "3 assets depend on it."},
 		{"line one<br>line two", "line one line two"},
 		{"line one <br/> line two</p>", "line one line two"},
-		{"<b>bold</b> claim", "bold claim"},
+		{"line one<br>\nline two", "line one\nline two"},
+		{"<p>first</p><div>second</div>", "first second"},
 		{`restrict the policy"}<|end|>`, "restrict the policy"},
-		// Text that is not markup survives.
+		// Text that is not markup survives, including a plan that ends quoting
+		// JSON or code whose brackets balance.
+		{`set the policy to {"Effect": "Deny"}`, `set the policy to {"Effect": "Deny"}`},
+		{`read os.environ["DB_PASSWORD"]`, `read os.environ["DB_PASSWORD"]`},
+		{`add annotation {"k": ["v"]}`, `add annotation {"k": ["v"]}`},
+		{`add annotation {"k": ["v"]}<br>`, `add annotation {"k": ["v"]}`},
+		{"return Array<i> from <b>", "return Array<i> from <b>"},
 		{`upgrade to "1.2.3"`, `upgrade to "1.2.3"`},
 		{"pin the tag [v2]", "pin the tag [v2]"},
 		{"versions <2.0 and <none> are affected", "versions <2.0 and <none> are affected"},

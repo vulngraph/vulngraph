@@ -81,7 +81,7 @@ func TestFixedVersion_PyPIAcrossAdvisories(t *testing.T) {
 	brotli := Package{Ecosystem: "PyPI", Name: "Brotli", Version: "1.2.0"}
 	got, _, err := newTestClient(f.server(t)).Query(context.Background(), []Package{brotli})
 	require.NoError(t, err)
-	hits := Hits(got[brotli])
+	hits := Hits(brotli, got[brotli])
 	require.Len(t, hits, 1)
 	require.Equal(t, "CVE-2026-111497", hits[0].CheckID)
 	require.Equal(t, "1.2.1", hits[0].FixedVersion(brotli))

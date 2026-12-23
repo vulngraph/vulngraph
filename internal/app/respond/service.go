@@ -609,15 +609,17 @@ func (s *Service) Context(ctx context.Context, f finding.Finding) (ContextPack, 
 // real measurements a moment ago, independent of whether this call reasons
 // fresh.
 //
-// A cached plan is reused only when it still passes CheckPlanText: an entry
-// written before a rule existed ("x", "placeholder", a leaked control token)
-// is deleted and reasoned again, never replayed for up to maxCacheAge.
+// A cached plan is cleaned (CleanPlanText) and then reused only when it
+// passes CheckPlanText, the order parsePlan applies to a fresh one: an entry
+// written before a rule existed ("x", "placeholder", "none.”}<br>") is
+// deleted and reasoned again, never replayed for up to maxCacheAge.
 func (s *Service) planFor(ctx context.Context, pack *ContextPack, fp string) (Plan, bool, reasoncache.Entry, error) {
 	var prior reasoncache.Entry
 	if s.cache != nil {
 		if cached, err := s.cache.Get(ctx, pack.Finding.ID); err == nil {
 			prior = cached
-			if textErr := CheckPlanText(cached.Summary, cached.Rationale); textErr != nil {
+			summary, rationale := CleanPlanText(cached.Summary), CleanPlanText(cached.Rationale)
+			if textErr := CheckPlanText(summary, rationale); textErr != nil {
 				log.FromContext(ctx).Warn().Err(textErr).Str("finding_id", pack.Finding.ID).
 					Msg("respond: cached plan is unusable; invalidating it and reasoning again")
 				if delErr := s.cache.DeleteForFindings(ctx, []string{pack.Finding.ID}); delErr != nil {
@@ -628,8 +630,8 @@ func (s *Service) planFor(ctx context.Context, pack *ContextPack, fp string) (Pl
 				s.observeReasonCacheLookup(true)
 				return Plan{
 					ActionClass: ActionClass(cached.ActionClass),
-					Summary:     CleanPlanText(cached.Summary),
-					Rationale:   CleanPlanText(cached.Rationale),
+					Summary:     summary,
+					Rationale:   rationale,
 				}, true, cached, nil
 			}
 		}

@@ -53,10 +53,13 @@ func StripControlTokens(text string) string {
 	return strings.TrimRight(jsonCloserResidue.ReplaceAllString(head, ""), " \t\r\n")
 }
 
-// htmlTag matches the HTML line and inline formatting tags a model writes
-// into plain text (<br>, <br/>, </p>, <b>). Only these: a "<tag>" in prose
-// that is not HTML formatting survives.
-var htmlTag = regexp.MustCompile(`(?i)\s*</?(br|p|div|span|b|i|em|strong|u|code|ul|ol|li)\s*/?>\s*`)
+// lineBreak is a leaked <br>, with the newline written after it, if any.
+var lineBreak = regexp.MustCompile(`(?i)[ \t]*<br\s*/?>[ \t]*(\r?\n)?`)
+
+// leakedContainer is the other HTML a model leaks into plain text: block and
+// span containers. Only these: <i>, <b> and other short tags stay, since in
+// code-like text (Array<i>) they are content.
+var leakedContainer = regexp.MustCompile(`(?i)[ \t]*(?:</?(?:p|div|span)\s*/?>[ \t]*)+`)
 
 // trailingJSONResidue is the end of a JSON reply the model copied into the
 // field itself: the closing quote, ASCII or typographic, and the object or
@@ -64,14 +67,29 @@ var htmlTag = regexp.MustCompile(`(?i)\s*</?(br|p|div|span|b|i|em|strong|u|code|
 var trailingJSONResidue = regexp.MustCompile(`["”]\s*[}\]][\s}\]]*$`)
 
 // CleanPlanText is the text a plan's summary or rationale is recorded and
-// shown with: cut at a leaked control token, HTML formatting tags dropped,
-// and JSON closer residue at the end removed ("…on it.”}<br>" reads
-// "…on it."). The reasoner applies it to every fresh plan; the decision and
-// queue responses apply it to rows recorded before it existed.
+// shown with: cut at a leaked control token, leaked <br>, <p>, <div> and
+// <span> tags dropped (a <br> before a newline keeps the newline), and JSON
+// closer residue at the end removed ("…on it.”}<br>" reads "…on it."). The
+// residue is removed only when the text then has more closers than openers:
+// a plan that ends quoting {"Effect": "Deny"} or os.environ["X"] keeps it.
+// The reasoner applies it to every fresh plan and Decide to every cached one;
+// the decision and queue responses apply it to rows recorded before it.
 func CleanPlanText(text string) string {
-	text = htmlTag.ReplaceAllString(StripControlTokens(text), " ")
-	text = strings.TrimRight(text, " \t\r\n")
-	return strings.TrimSpace(trailingJSONResidue.ReplaceAllString(text, ""))
+	text = lineBreak.ReplaceAllStringFunc(StripControlTokens(text), func(m string) string {
+		if strings.HasSuffix(m, "\n") {
+			return "\n"
+		}
+		return " "
+	})
+	text = strings.TrimSpace(leakedContainer.ReplaceAllString(text, " "))
+	if loc := trailingJSONResidue.FindStringIndex(text); loc != nil && moreClosersThanOpeners(text) {
+		text = strings.TrimSpace(text[:loc[0]])
+	}
+	return text
+}
+
+func moreClosersThanOpeners(s string) bool {
+	return strings.Count(s, "}")+strings.Count(s, "]") > strings.Count(s, "{")+strings.Count(s, "[")
 }
 
 // CheckPlanText reports, as ErrUnusablePlanText, a plan whose summary or

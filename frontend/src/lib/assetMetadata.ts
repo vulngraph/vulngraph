@@ -1,21 +1,26 @@
 // Presentation of an asset's free-form metadata map: a curated, labelled set
-// for people, and the internal bookkeeping (provenance stamps, snapshots, raw
-// JSON documents) kept apart so the asset page can tuck it behind a
+// for people, and the internal bookkeeping (provenance stamps, snapshots,
+// whole recorded documents) kept apart so the asset page can tuck it behind a
 // disclosure instead of printing it as if it were a fact about the resource.
 
 import { formatDateTime, stripVersionSuffix } from "./format";
 import { humanize } from "./labels";
 
-export type MetaRow = { key: string; label: string; value: string; mono: boolean };
+// A row is one value, or, for structured metadata (firewall rules, network
+// interfaces, tunnel routes), one readable line per entry in items.
+export type MetaRow = { key: string; label: string; value: string; mono: boolean; items?: string[] };
 
 const LABELS: Record<string, string> = {
   access_key_age_days: "Access key age",
   active_key_count: "Active access keys",
   created_days: "Created (days ago)",
   deploy_keys_write: "Deploy keys with write access",
+  egress: "Egress rules",
   exec_role: "Execution role",
   image_id: "Image digest",
+  ingress: "Ingress rules",
   last_used_days: "Last used (days ago)",
+  network_interfaces: "Network interfaces",
   password_last_used_days: "Password last used",
   permission_boundary_arn: "Permission boundary",
   privilege_tier_source: "Privilege tier evidence",
@@ -23,16 +28,77 @@ const LABELS: Record<string, string> = {
   url_qualifiers: "Function URL qualifiers",
 };
 
-// Keys that are bookkeeping rather than facts about the resource.
+// Keys that are bookkeeping, or whole recorded documents, rather than facts a
+// row can show.
 const INTERNAL_KEYS = new Set(["context_repo_id", "organization_membership", "trust_policy"]);
 
-function isInternal(key: string, value: string): boolean {
-  if (key.startsWith("prov_") || key.endsWith("_snapshot") || INTERNAL_KEYS.has(key)) return true;
-  // A JSON document is not readable as a row; policies is decoded below.
-  return key !== "policies" && /^\s*[[{]/.test(value);
+function isInternal(key: string): boolean {
+  return key.startsWith("prov_") || key.endsWith("_snapshot") || INTERNAL_KEYS.has(key);
 }
 
+// Firewall rules (security group, NSG, NACL) read as "tcp 22 from
+// 0.0.0.0/0". Other entries (Cloudflare tunnel routes, GCP network
+// interfaces) read as their labelled fields.
+const RULE_KEYS = new Set(["ingress", "egress"]);
+
 const MONO_WORDS = new Set(["arn", "digest", "id", "ip", "link", "ref", "selector", "url"]);
+
+function scalar(v: unknown): string {
+  if (v === null || v === undefined || v === "") return "";
+  if (Array.isArray(v)) return v.map(scalar).filter(Boolean).join(", ");
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+
+function ruleLine(r: Record<string, unknown>): string | null {
+  if (!("protocol" in r) && !("from_port" in r)) return null;
+  const from = scalar(r.from_port);
+  const to = scalar(r.to_port);
+  const ports = from && to && from !== to ? `${from}-${to}` : from || to;
+  const peers = scalar(r.cidrs ?? r.sources ?? r.source ?? r.cidr ?? r.ranges);
+  const parts = [scalar(r.access), scalar(r.protocol) || "any", ports, peers && `from ${peers}`];
+  if (r.priority !== undefined) parts.push(`priority ${scalar(r.priority)}`);
+  return parts.filter(Boolean).join(" ");
+}
+
+// fieldWord names a field inside a line: lower case, acronyms kept
+// ("external_ip" -> "external IP", "ip_range" -> "IP range").
+function fieldWord(k: string): string {
+  const h = humanize(k);
+  return /^[A-Z][a-z]/.test(h) ? h.charAt(0).toLowerCase() + h.slice(1) : h;
+}
+
+function entryLine(e: unknown): string {
+  if (e === null || typeof e !== "object" || Array.isArray(e)) return scalar(e);
+  return Object.entries(e as Record<string, unknown>)
+    .map(([k, v]) => [fieldWord(k), scalar(v)] as const)
+    .filter(([, v]) => v !== "")
+    .map(([k, v]) => `${k} ${v}`)
+    .join(" · ");
+}
+
+// structuredItems reads a JSON metadata value as one line per entry, or null
+// when the value is not JSON.
+export function structuredItems(key: string, value: string): string[] | null {
+  if (!/^\s*[[{]/.test(value)) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return null;
+  }
+  const entries: unknown[] = Array.isArray(parsed)
+    ? parsed
+    : Object.entries(parsed as Record<string, unknown>).map(([k, v]) => ({ [k]: v }));
+  return entries
+    .map((e) => {
+      const rule = RULE_KEYS.has(key) && e && typeof e === "object" && !Array.isArray(e)
+        ? ruleLine(e as Record<string, unknown>)
+        : null;
+      return rule ?? entryLine(e);
+    })
+    .filter(Boolean);
+}
 
 // metaLabel names a metadata key ("mfa_required_to_assume" -> "MFA required to assume").
 export function metaLabel(key: string): string {
@@ -89,16 +155,17 @@ export function presentMetadata(
   const raw: [string, string][] = [];
   for (const [key, value] of Object.entries(meta ?? {})) {
     if (!value || hidden.has(key)) continue;
-    if (isInternal(key, value)) {
+    if (isInternal(key)) {
       raw.push([key, value]);
       continue;
     }
-    rows.push({
-      key,
-      label: metaLabel(key),
-      value: metaValue(key, value),
-      mono: key.split("_").some((w) => MONO_WORDS.has(w)),
-    });
+    const mono = key.split("_").some((w) => MONO_WORDS.has(w));
+    const items = key === "policies" ? null : structuredItems(key, value);
+    if (items) {
+      rows.push({ key, label: metaLabel(key), value: items.length === 0 ? "none" : "", mono, items });
+      continue;
+    }
+    rows.push({ key, label: metaLabel(key), value: metaValue(key, value), mono });
   }
   return { rows, raw };
 }

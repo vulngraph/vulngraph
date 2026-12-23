@@ -100,6 +100,7 @@ test("context shows labelled facts and keeps bookkeeping behind the raw metadata
       organization_membership: '{"account_id":"1"}',
       privilege_tier_source: "no_permission_data",
       mfa_required_to_assume: "false",
+      ingress: '[{"protocol":"tcp","from_port":22,"to_port":22,"cidrs":["0.0.0.0/0"]}]',
     },
   };
   server.use(
@@ -117,6 +118,9 @@ test("context shows labelled facts and keeps bookkeeping behind the raw metadata
   expect(await screen.findByText("Privilege tier evidence")).toBeInTheDocument();
   expect(screen.getByText("no permission data")).toBeInTheDocument();
   expect(screen.getByText("MFA required to assume")).toBeInTheDocument();
+  // A firewall rule is a fact about the resource: shown, read as a rule.
+  expect(screen.getByText("Ingress rules (1)")).toBeInTheDocument();
+  expect(screen.getByText("tcp 22 from 0.0.0.0/0")).toBeInTheDocument();
   expect(screen.queryByText("Prov connector id")).not.toBeInTheDocument();
   expect(screen.queryByText("Organization membership")).not.toBeInTheDocument();
   const raw = screen.getByText("Raw metadata (2)").closest("details")!;

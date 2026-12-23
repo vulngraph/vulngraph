@@ -130,3 +130,31 @@ test("Riskiest mode disables the provider pills instead of leaving them clickabl
   expect(screen.getByRole("button", { name: "github (1)" })).toBeDisabled();
   expect(screen.getByText(/provider filter doesn't apply to Riskiest/)).toBeInTheDocument();
 });
+
+// Image-scanner packages carry no provider. The chip and the column name them
+// "unattributed" with the reason, never a blank "(1474)", and the chip filters
+// with the value the API lists them by.
+test("assets with no provider read as unattributed, not a blank chip", async () => {
+  const seen: string[] = [];
+  const pkg = { id: "pkg:npm/lodash@4.17.20", name: "lodash", type: "package", provider: "", region: "", risk_score: 0, finding_count: 0, max_score: 0, last_seen: "2026-06-14T00:00:00Z" };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/summary", () => HttpResponse.json({ total: 3, by_provider: { aws: 2, unattributed: 1 }, by_type: { ec2_instance: 2, package: 1 } })),
+    http.get("/api/assets", ({ request }) => {
+      const p = new URL(request.url).searchParams.get("provider") ?? "";
+      seen.push(p);
+      return HttpResponse.json({ items: p === "unattributed" ? [pkg] : [ec2, pkg], next_cursor: "" });
+    }),
+  );
+
+  renderApp("/investigate/assets");
+
+  const chip = await screen.findByRole("button", { name: "unattributed (1)" });
+  expect(chip).toHaveAttribute("title", expect.stringContaining("scanned container images"));
+  expect(screen.queryByRole("button", { name: " (1)" })).not.toBeInTheDocument();
+  expect(await screen.findByText("lodash")).toBeInTheDocument();
+  expect(screen.getByText("unattributed")).toHaveAttribute("title", expect.stringContaining("each image's provider"));
+
+  fireEvent.click(chip);
+  await waitFor(() => expect(seen).toContain("unattributed"));
+});

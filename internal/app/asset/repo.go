@@ -793,7 +793,11 @@ func listQuery(f Filter) (string, []any, error) {
 	// never empty and the cursor predicate is always an AND.
 	conds := []string{inventoryReadCond}
 	var args []any
-	if f.Provider != "" {
+	switch f.Provider {
+	case "":
+	case ProviderUnattributed:
+		conds = append(conds, "provider = ''")
+	default:
 		conds = append(conds, "provider = ?")
 		args = append(args, f.Provider)
 	}

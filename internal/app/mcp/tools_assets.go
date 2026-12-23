@@ -95,6 +95,7 @@ func (h *Handler) WithAssetSummary(s AssetSummarizer) *Handler {
 	h.register(tool{
 		Name: "get_asset_summary",
 		Description: "The inventory counts the Assets page shows: total assets, by provider and by type. " +
+			"Provider 'unattributed' is assets with no provider of their own (packages found in scanned container images; each location names its image's provider). " +
 			"Not available to a credential limited to some accounts: the counts cover the whole estate.",
 		InputSchema: objSchema(nil),
 		handler: func(ctx context.Context, _ map[string]any) (any, error) {
@@ -102,7 +103,7 @@ func (h *Handler) WithAssetSummary(s AssetSummarizer) *Handler {
 			if err != nil {
 				return nil, fmt.Errorf("get_asset_summary: %w", err)
 			}
-			return asset.SummaryResponse(sum), nil
+			return asset.NewSummaryResponse(sum), nil
 		},
 	})
 	return h

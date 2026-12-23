@@ -7,7 +7,7 @@ components:
         tags: [assets]
         summary: List assets, filtered + paginated
         parameters:
-          - { name: provider, in: query, schema: { type: string } }
+          - { name: provider, in: query, description: "A provider, or 'unattributed' for assets with no provider (packages found in scanned container images).", schema: { type: string } }
           - { name: type, in: query, schema: { type: string } }
           - { name: region, in: query, schema: { type: string } }
           - { name: account_id, in: query, schema: { type: string } }
@@ -173,6 +173,7 @@ components:
         by_provider:
           type: object
           additionalProperties: { type: integer }
+          description: "Keyed by provider. Assets with no provider (packages found in scanned container images) are under 'unattributed', never an empty key; ?provider=unattributed lists them."
         by_type:
           type: object
           additionalProperties: { type: integer }

@@ -2721,6 +2721,7 @@ export interface components {
         /** @description Inventory counts total, by provider, and by type (drives the filter UI). */
         AssetSummary: {
             total: number;
+            /** @description Keyed by provider. Assets with no provider (packages found in scanned container images) are under 'unattributed', never an empty key; ?provider=unattributed lists them. */
             by_provider: {
                 [key: string]: number;
             };
@@ -6274,6 +6275,7 @@ export interface operations {
     listAssets: {
         parameters: {
             query?: {
+                /** @description A provider, or 'unattributed' for assets with no provider (packages found in scanned container images). */
                 provider?: string;
                 type?: string;
                 region?: string;

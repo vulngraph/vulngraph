@@ -8913,6 +8913,20 @@ var mutations = []Mutation{
 		Why:  "a sync that finished partial on a missing permission reads as ok until three in a row, so the connectors page says ok while its own card says partial",
 	},
 	{
+		Guard: "TestUnattributedProviderIsLabelledAndFilterable", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/handler.go",
+		Old:  "\t\tif p == \"\" {\n\t\t\tp = ProviderUnattributed\n\t\t}\n",
+		New:  "",
+		Why:  "the image scanner's providerless packages reach the facet under an empty key, which the Assets page renders as a blank chip",
+	},
+	{
+		Guard: "TestUnattributedProviderIsLabelledAndFilterable", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo.go",
+		Old:  "\tcase ProviderUnattributed:\n\t\tconds = append(conds, \"provider = ''\")\n",
+		New:  "",
+		Why:  "?provider=unattributed matches no row, so the facet's own label lists nothing",
+	},
+	{
 		Guard: "TestBudgetNote", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_budget.go",
 		Old:  "const maxUnreadNamed = 100\n",

@@ -14,6 +14,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/internal/reason"
+	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
 type fakeDecider struct {
@@ -63,6 +64,28 @@ func TestRespondWorker_Decides(t *testing.T) {
 
 	require.NoError(t, w.Work(context.Background(), decideJob(finding.Finding{ID: "f1"})))
 	require.Equal(t, "f1", d.got.ID, "the job's finding is passed to Decide")
+}
+
+// laggingReplica serves the enriched row only to a consistent read; any other
+// read lands on a replica that has not seen the enrichment insert yet.
+type laggingReplica struct{ enriched finding.Finding }
+
+func (r laggingReplica) Get(ctx context.Context, id string) (finding.Finding, error) {
+	if dbutil.WantsReadOwnWrites(ctx) {
+		return r.enriched, nil
+	}
+	return finding.Finding{ID: id}, nil
+}
+
+// Decide is enqueued right after the enrichment insert. A stale replica would
+// show the pre-enrichment score of 0 and cancel the decision for good.
+func TestRespondWorker_ReRead_SeesTheEnrichmentItWasQueuedFor(t *testing.T) {
+	d := &fakeDecider{decision: respond.Decision{FindingID: "f1", Outcome: respond.OutcomeParked}}
+	w := respondWorker(d)
+	w.findings = laggingReplica{enriched: pipelineFinding("f1")}
+
+	require.NoError(t, w.Work(context.Background(), decideJob(finding.Finding{ID: "f1"})))
+	require.Equal(t, 1, d.calls, "decided on the enriched row, not a stale replica's")
 }
 
 // The queued snapshot is days old when a backlog drains; a fresher enqueue is

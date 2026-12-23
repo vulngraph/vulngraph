@@ -7807,6 +7807,13 @@ var mutations = []Mutation{
 		Why:  "a failed re-read of the finding reads as a known answer instead of an error River retries",
 	},
 	{
+		Guard: "TestRespondWorker_ReRead_SeesTheEnrichmentItWasQueuedFor", Pkg: "./internal/jobs",
+		File: "internal/jobs/respond.go",
+		Old:  "f, err := w.findings.Get(dbutil.ReadOwnWrites(ctx), id)\n",
+		New:  "f, err := w.findings.Get(ctx, id)\n\t_ = dbutil.ReadOwnWrites\n",
+		Why:  "the re-read lands on a replica without the enrichment insert, sees score 0 and cancels the decision for good",
+	},
+	{
 		Guard: "TestDecide_CacheHit_UnusablePlanTextReReasons", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/service.go",
 		Old:  "if textErr := CheckPlanText(cached.Summary, cached.Rationale); textErr != nil {",
@@ -7826,6 +7833,13 @@ var mutations = []Mutation{
 		Old:  "summary, rationale := respond.StripControlTokens(p.Summary), respond.StripControlTokens(p.Rationale)",
 		New:  "summary, rationale := p.Summary, p.Rationale",
 		Why:  "a leaked model control token such as <|end|> is kept in the recorded summary or rationale",
+	},
+	{
+		Guard: "TestStripControlTokens", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/plan_text.go",
+		Old:  "return strings.TrimRight(jsonCloserResidue.ReplaceAllString(head, \"\"), \" \\t\\r\\n\")",
+		New:  "return strings.TrimRight(head, \" \\t\\r\\n\\\"'}]\")",
+		Why:  "cutting a control token also strips a closing quote or bracket that belongs to the text, so \"1.2.3\" reads as \"1.2.3",
 	},
 	{
 		Guard: "TestCheckPlanText", Pkg: "./internal/app/respond",

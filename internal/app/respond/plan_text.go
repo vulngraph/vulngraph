@@ -34,16 +34,23 @@ var placeholderTexts = map[string]bool{
 // form some templates use (<｜end▁of▁sentence｜>).
 var controlToken = regexp.MustCompile(`<[|｜][^<>|｜\s]{1,64}[|｜]>`)
 
+// jsonCloserResidue is the end of a JSON reply the model wrote before a
+// control token: the field's closing quote followed by object or array
+// closers ("} or "}]). A quote or bracket with no closer after it belongs to
+// the text.
+var jsonCloserResidue = regexp.MustCompile(`"\s*[}\]][\s}\]]*$`)
+
 // StripControlTokens cuts text at the first leaked control token. A control
-// token ends the model's turn, so nothing after it is part of the answer, and
-// the JSON closers the model wrote just before it ("}) are residue of the
-// reply, not of the field. Text without a control token is returned as is.
+// token ends the model's turn, so nothing after it is part of the answer, nor
+// is the JSON closer residue just before it. Text without a control token is
+// returned as is.
 func StripControlTokens(text string) string {
 	loc := controlToken.FindStringIndex(text)
 	if loc == nil {
 		return text
 	}
-	return strings.TrimRight(text[:loc[0]], " \t\r\n\"'}]")
+	head := strings.TrimRight(text[:loc[0]], " \t\r\n")
+	return strings.TrimRight(jsonCloserResidue.ReplaceAllString(head, ""), " \t\r\n")
 }
 
 // CheckPlanText reports, as ErrUnusablePlanText, a plan whose summary or

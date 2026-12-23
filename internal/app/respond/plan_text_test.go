@@ -68,6 +68,10 @@ func TestStripControlTokens(t *testing.T) {
 		{"no action <|im_end|>\n<|im_start|>assistant more", "no action"},
 		{"no action<｜end▁of▁sentence｜>", "no action"},
 		{"<|endoftext|>", ""},
+		{"restrict the policy\"}]\n<|end|>", "restrict the policy"},
+		// Quotes and brackets that belong to the text survive the cut.
+		{`upgrade to "1.2.3"<|end|>`, `upgrade to "1.2.3"`},
+		{"pin the tag [v2]<|eot_id|>", "pin the tag [v2]"},
 		// Not a control token: a bare pipe or angle brackets in prose survive.
 		{"a | b and <tag>", "a | b and <tag>"},
 		{"keep {braces} in prose", "keep {braces} in prose"},

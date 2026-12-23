@@ -14,6 +14,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 	"github.com/vulngraph/vulngraph/internal/reason"
+	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -138,12 +139,14 @@ func (w *RespondWorker) Work(ctx context.Context, job *river.Job[DecideArgs]) er
 // longer qualifies for a decision ("" when it does). A failed read, or no
 // reader wired, is an error so River retries: the queued snapshot is never
 // decided on in its place. A finding that no longer exists is a known answer
-// and cancels.
+// and cancels. The read is consistent: decide is enqueued right after the
+// enrichment insert, and a replica that has not seen it returns the old score,
+// which would cancel the decision for good.
 func (w *RespondWorker) current(ctx context.Context, id string) (finding.Finding, string, error) {
 	if w.findings == nil || w.suppress == nil {
 		return finding.Finding{}, "", fmt.Errorf("current %s: no finding or suppression reader wired", id)
 	}
-	f, err := w.findings.Get(ctx, id)
+	f, err := w.findings.Get(dbutil.ReadOwnWrites(ctx), id)
 	if errors.Is(err, finding.ErrNotFound) {
 		return finding.Finding{ID: id}, "finding no longer exists", nil
 	}

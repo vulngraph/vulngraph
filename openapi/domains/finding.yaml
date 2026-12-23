@@ -702,7 +702,7 @@ components:
             An unknown repository read means some repository SBOMs were never
             read (or none exist), so an empty or short list is not a clean answer.
             Runtime package presence needs independent evidence.
-          required: [repo_read, workload_read, repositories_observed, workloads_observed, repositories_without_sbom]
+          required: [repo_read, workload_read, repositories_observed, workloads_observed]
           properties:
             repo_read: { type: string, enum: [complete, truncated, unknown, unavailable] }
             workload_read: { type: string, enum: [complete, truncated, unavailable] }
@@ -714,7 +714,9 @@ components:
               description: >-
                 Repositories whose dependency graph is disabled. They cannot be read,
                 so a dependency on the package there is not covered; this is not a
-                clean answer for them.
+                clean answer for them. Omitted when the repository coverage was not
+                read (the read failed, or the lookup was truncated), because the
+                count is then unknown, not zero.
         provenance:
           type: object
           properties:

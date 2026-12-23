@@ -109,6 +109,14 @@ func (s *Service) buildSupplyChainPath(ctx context.Context, packageID string) *S
 // sbomUnreadTolerance is the share of readable repository SBOMs, as 1 in N, that
 // may be unread before the reasoning fingerprint treats the repository read as
 // unknown. See fingerprintRepoRead.
+//
+// The tolerance has no time limit and does not tell a deferred repository from
+// one that fails every sweep: coverage records only that a repository is
+// unread, not why or for how long. A stable group of failing repositories at or
+// under the tolerance therefore keeps a verdict reasoned at full coverage
+// cached, while the narrative, which reads RepoRead and not this bucket, says
+// unknown. The trade-off is deliberate: telling the two apart would need a
+// per-repository failure age in the coverage read.
 const sbomUnreadTolerance = 10
 
 // fingerprintRepoRead is the repository read the reasoning fingerprint carries.

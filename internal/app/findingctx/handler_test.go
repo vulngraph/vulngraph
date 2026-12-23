@@ -88,8 +88,25 @@ func TestRepositoryDeploymentEvidenceInResponse(t *testing.T) {
 	require.NotContains(t, out.Narrative, "No workload")
 	encoded, err := json.Marshal(out.RepositoryLineage)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"repo_read":"truncated","workload_read":"unavailable","repositories_observed":1,"workloads_observed":0,"repositories_without_sbom":0}`, string(encoded))
+	require.JSONEq(t, `{"repo_read":"truncated","workload_read":"unavailable","repositories_observed":1,"workloads_observed":0}`, string(encoded),
+		"the coverage read was skipped, so the count of repositories without an SBOM is unknown and omitted, never 0")
 	require.Nil(t, toResponse(FindingContext{}).RepositoryLineage)
+}
+
+func TestRepositoryLineageResponseReportsWithoutSBOMOnlyWhenKnown(t *testing.T) {
+	lineage := func(sc respond.SupplyChainPath) string {
+		pack := respond.ContextPack{Finding: finding.Finding{Source: "supply_chain"}, SupplyChain: &sc}
+		encoded, err := json.Marshal(toResponse(FindingContext{ContextPack: pack}).RepositoryLineage)
+		require.NoError(t, err)
+		return string(encoded)
+	}
+	require.JSONEq(t, `{"repo_read":"unknown","workload_read":"complete","repositories_observed":0,"workloads_observed":0}`,
+		lineage(respond.SupplyChainPath{RepoRead: respond.LineageUnknown, WorkloadRead: respond.LineageComplete}),
+		"a failed coverage read leaves the count unknown")
+	require.JSONEq(t, `{"repo_read":"complete","workload_read":"complete","repositories_observed":0,"workloads_observed":0,"repositories_without_sbom":0}`,
+		lineage(respond.SupplyChainPath{RepoRead: respond.LineageComplete, WorkloadRead: respond.LineageComplete, SBOMKnown: true, SBOM: asset.RepoSBOMCoverage{Read: 4}}))
+	require.JSONEq(t, `{"repo_read":"complete","workload_read":"complete","repositories_observed":0,"workloads_observed":0,"repositories_without_sbom":3}`,
+		lineage(respond.SupplyChainPath{RepoRead: respond.LineageComplete, WorkloadRead: respond.LineageComplete, SBOMKnown: true, SBOM: asset.RepoSBOMCoverage{Read: 4, NotEnabled: 3}}))
 }
 
 func TestToResponse_NotesKeepTheirWireShape(t *testing.T) {
@@ -126,6 +143,7 @@ func TestRepositoryLineageResponseCarriesTheRepositoriesWithoutAnSBOM(t *testing
 		},
 	}
 	out := toResponse(FindingContext{ContextPack: pack, Narrative: buildNarrative(pack)})
-	require.Equal(t, 3, out.RepositoryLineage.WithoutSBOM)
+	require.NotNil(t, out.RepositoryLineage.WithoutSBOM)
+	require.Equal(t, 3, *out.RepositoryLineage.WithoutSBOM)
 	require.Contains(t, out.Narrative, "3 repositories have no dependency graph and are not covered")
 }

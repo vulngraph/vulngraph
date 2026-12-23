@@ -163,4 +163,28 @@ func TestSupplyChainFingerprintIgnoresOneDeferredRepository(t *testing.T) {
 	require.NotEqual(t, complete.fingerprintExtra(), nothingRead.fingerprintExtra())
 	unreadable := pack(LineageUnknown, asset.RepoSBOMCoverage{}, false)
 	require.NotEqual(t, complete.fingerprintExtra(), unreadable.fingerprintExtra())
+
+	// A repository turning its dependency graph off adds a sentence to the
+	// narrative, so it must reach the fingerprint too.
+	dependencyGraphOff := pack(LineageComplete, asset.RepoSBOMCoverage{Read: 950, NotEnabled: 1}, true)
+	require.NotEqual(t, complete.fingerprintExtra(), dependencyGraphOff.fingerprintExtra())
+}
+
+func TestFingerprintRepoRead(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cov   asset.RepoSBOMCoverage
+		known bool
+		want  LineageRead
+	}{
+		{"exactly one in ten unread", asset.RepoSBOMCoverage{Read: 9, Unread: 1}, true, LineageComplete},
+		{"more than one in ten unread", asset.RepoSBOMCoverage{Read: 8, Unread: 2}, true, LineageUnknown},
+		{"no coverage at all, every repository without a dependency graph", asset.RepoSBOMCoverage{NotEnabled: 5}, true, LineageUnknown},
+		{"coverage unreadable", asset.RepoSBOMCoverage{}, false, LineageUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &SupplyChainPath{RepoRead: LineageUnknown, SBOM: tc.cov, SBOMKnown: tc.known}
+			require.Equal(t, tc.want, p.fingerprintRepoRead())
+		})
+	}
 }

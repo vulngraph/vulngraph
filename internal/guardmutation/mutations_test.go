@@ -7934,6 +7934,61 @@ var mutations = []Mutation{
 			"nothing",
 	},
 	{
+		Guard: "TestFingerprintRepoRead", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "p.SBOMKnown && p.SBOM.Read > 0 && p.SBOM.Unread*sbomUnreadTolerance",
+		New:  "p.SBOMKnown && p.SBOM.Unread*sbomUnreadTolerance",
+		Why: "an estate with no SBOM coverage at all, every repository without a dependency graph, fingerprints as a " +
+			"complete read, so a verdict reasoned with coverage stays cached after coverage disappears",
+	},
+	{
+		Guard: "TestFingerprintRepoRead", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "p.SBOM.Unread*sbomUnreadTolerance <= p.SBOM.Total()",
+		New:  "p.SBOM.Unread*sbomUnreadTolerance < p.SBOM.Total()",
+		Why:  "exactly one unread SBOM in sbomUnreadTolerance leaves the tolerated bucket and re-reasons every supply-chain finding",
+	},
+	{
+		Guard: "TestSupplyChainFingerprintIgnoresOneDeferredRepository", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/contextpack.go",
+		Old:  "fmt.Sprintf(\"sc:sbom_not_enabled=%t\", sc.SBOMKnown && sc.SBOM.NotEnabled > 0)",
+		New:  "fmt.Sprintf(\"sc:sbom_not_enabled=%t\", false)",
+		Why: "a repository turning its dependency graph off changes the narrative but never the fingerprint, so the " +
+			"cached verdict is not re-reasoned",
+	},
+	{
+		Guard: "TestRepoSBOMCoverageCountsQueryShape", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo_lineage.go",
+		Old:  "`SELECT if(seen > now() - INTERVAL ` + strconv.Itoa(int(graphschema.EdgeFreshnessWindow.Seconds())) + ` SECOND, cov, '') AS bucket",
+		New:  "`SELECT cov AS bucket",
+		Why: "a dead connector's 'complete' stamps vouch until the table's TTL after its depends_on edges have aged " +
+			"out, so every package reads as depended on by no repository with the read complete",
+	},
+	{
+		Guard: "TestRepoSBOMCoverageCountsQueryShape", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo_lineage.go",
+		Old:  "max(seen) OVER (PARTITION BY splitByChar('/', id)[1]) AS owner_seen",
+		New:  "max(seen) OVER () AS owner_seen",
+		Why: "the listing window follows the newest repository of any connector, so a live second connector pushes a " +
+			"dead one's unread repositories out of the count and the read reads complete",
+	},
+	{
+		Guard: "TestAddCoverageBucket", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo_lineage.go",
+		Old:  "\tcase SBOMCoverageNotEnabled:\n\t\tout.NotEnabled += n\n",
+		New:  "",
+		Why: "a repository without a dependency graph counts as unread, so an estate holding a single one keeps the " +
+			"repository read unknown for good",
+	},
+	{
+		Guard: "TestRepositoryLineageResponseReportsWithoutSBOMOnlyWhenKnown", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/handler.go",
+		Old:  "\t\tif sc.SBOMKnown {\n\t\t\tn := int(sc.SBOM.NotEnabled)\n",
+		New:  "\t\tif true {\n\t\t\tn := int(sc.SBOM.NotEnabled)\n",
+		Why: "a failed or skipped coverage read reports 0 repositories without an SBOM, an unknown count standing in " +
+			"for a measurement",
+	},
+	{
 		Guard: "TestSyncNote", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_record.go",
 		Old:  "\tparts = append(parts, reasons...)\n",

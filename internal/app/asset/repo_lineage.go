@@ -28,24 +28,36 @@ const (
         JSONHas(props, 'public_access') AND JSONExtractString(arrayLast(kv -> kv.1 = 'public_access', JSONExtractKeysAndValuesRaw(props)).2) = 'confirmed'`
 )
 
-// repoListingWindow is how far behind the newest repository row a repository's
-// last_seen may be and still count as listed by the latest sweep: an unchanged
-// repository is re-stamped at most every RestampWriteInterval, a connector in
-// back-off syncs up to 12 hours apart, and the default sync interval is 2
-// hours. A repository deleted from the installation stops being stamped and
-// leaves the count after this window instead of lingering for the table's TTL.
+// repoListingWindow is how far behind its owner's newest repository row a
+// repository's last_seen may be and still count as listed by that owner's
+// latest sweep. A sweep stamps every repository it lists, an unchanged one at
+// most every RestampWriteInterval, so a listed repository trails the newest
+// row by at most that much; the rest of the window is slack for a connector in
+// back-off (up to 12 hours apart) whose listing broke partway. A repository
+// deleted from the installation stops being stamped and leaves the count after
+// this window instead of lingering for the table's TTL. The window does not
+// follow SYNC_INTERVAL: a sync interval longer than about 14 hours only matters
+// when a listing breaks partway, and the staleness arm below still holds.
 const repoListingWindow = RestampWriteInterval + 14*time.Hour
 
-// repoSBOMCoverageCounts counts repositories of the latest listing by the
-// sbom_coverage their newest row carries. uniqExact(id): the table's dedup key
-// is (type, id), so count() could count one repository twice.
-var repoSBOMCoverageCounts = `SELECT cov, uniqExact(id) FROM (
-	SELECT id, argMax(JSONExtractString(metadata, '` + MetaSBOMCoverage + `'), synced_at) AS cov, max(last_seen) AS seen
-	FROM assets
-	WHERE type = 'github_repo' AND ` + inventoryReadCond + `
-	GROUP BY id
-) WHERE seen > (SELECT max(last_seen) FROM assets WHERE type = 'github_repo') - INTERVAL ` + strconv.Itoa(int(repoListingWindow.Seconds())) + ` SECOND
-GROUP BY cov`
+// repoSBOMCoverageCounts counts repositories of each owner's latest listing by
+// the sbom_coverage their newest row carries. The listing window is anchored
+// per owner (a github_repo id is owner/name), so one live connector cannot
+// push another connector's repositories out of the count. A repository not
+// seen within graphschema.EdgeFreshnessWindow counts as unread whatever it
+// says: its depends_on edges have aged out of every reader, so a dead
+// connector, or a whole dead estate, reads unknown rather than complete.
+// uniqExact(id): the table's dedup key is (type, id), so count() could count
+// one repository twice.
+var repoSBOMCoverageCounts = `SELECT if(seen > now() - INTERVAL ` + strconv.Itoa(int(graphschema.EdgeFreshnessWindow.Seconds())) + ` SECOND, cov, '') AS bucket, uniqExact(id) FROM (
+	SELECT id, cov, seen, max(seen) OVER (PARTITION BY splitByChar('/', id)[1]) AS owner_seen FROM (
+		SELECT id, argMax(JSONExtractString(metadata, '` + MetaSBOMCoverage + `'), synced_at) AS cov, max(last_seen) AS seen
+		FROM assets
+		WHERE type = 'github_repo' AND ` + inventoryReadCond + `
+		GROUP BY id
+	)
+) WHERE seen > owner_seen - INTERVAL ` + strconv.Itoa(int(repoListingWindow.Seconds())) + ` SECOND
+GROUP BY bucket`
 
 // RepoSBOMCoverage counts repositories whose SBOM was read and those whose was
 // not, and those without a dependency graph apart. A repository stamped archived
@@ -61,15 +73,7 @@ func (r *CHRepo) RepoSBOMCoverage(ctx context.Context) (RepoSBOMCoverage, error)
 			if err := rows.Scan(&coverage, &n); err != nil {
 				return err
 			}
-			switch coverage {
-			case SBOMCoverageComplete:
-				out.Read += n
-			case SBOMCoverageNotEnabled:
-				out.NotEnabled += n
-			case SBOMCoverageArchived:
-			default:
-				out.Unread += n
-			}
+			addCoverageBucket(&out, coverage, n)
 		}
 		return nil
 	}, repoSBOMCoverageCounts)
@@ -77,6 +81,20 @@ func (r *CHRepo) RepoSBOMCoverage(ctx context.Context) (RepoSBOMCoverage, error)
 		return RepoSBOMCoverage{}, fmt.Errorf("RepoSBOMCoverage: %w", err)
 	}
 	return out, nil
+}
+
+// addCoverageBucket adds n repositories carrying coverage to out. Anything but
+// a known value, an empty one included, is unread.
+func addCoverageBucket(out *RepoSBOMCoverage, coverage string, n uint64) {
+	switch coverage {
+	case SBOMCoverageComplete:
+		out.Read += n
+	case SBOMCoverageNotEnabled:
+		out.NotEnabled += n
+	case SBOMCoverageArchived:
+	default:
+		out.Unread += n
+	}
 }
 
 func (r *CHRepo) lineageContext(ctx context.Context) (context.Context, context.CancelFunc) {

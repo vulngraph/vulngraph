@@ -61,7 +61,13 @@ func (h *Handler) registerSuppressFinding(findingCtx FindingContextReader, sup S
 			if by == "" {
 				by = user.ID
 			}
-			return sup.SuppressUntil(ctx, id, reason, "mcp:"+by, time.Now().Add(time.Duration(days)*24*time.Hour))
+			s, err := sup.SuppressUntil(ctx, id, reason, "mcp:"+by, time.Now().Add(time.Duration(days)*24*time.Hour))
+			if err != nil {
+				return nil, fmt.Errorf("suppress_finding: %w", err)
+			}
+			// GET /api/suppressions' row: the domain struct has no json tags. A
+			// suppression written now ends days from now, so it has not expired.
+			return suppress.NewResponse(s, false), nil
 		},
 	})
 }

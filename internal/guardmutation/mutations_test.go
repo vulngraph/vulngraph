@@ -9990,6 +9990,13 @@ var mutations = []Mutation{
 		New:  "const NoExploitabilityEvidence = \"no urgency evidence: not exploitable (no KEV, no privilege escalation path)\"",
 		Why:  "a routine finding with no KEV and no privesc path is labelled not exploitable, a verdict on an unauthenticated public function that nothing measured",
 	},
+	{
+		Guard: "TestToolsCall_SuppressFinding_Admin", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_suppress.go",
+		Old:  "\t\t\treturn suppress.NewResponse(s, false), nil\n",
+		New:  "\t\t\treturn s, nil\n",
+		Why:  "suppress_finding serves the domain suppression with its Go field names and a zero-time last_reviewed_at",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

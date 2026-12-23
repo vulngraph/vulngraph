@@ -254,7 +254,7 @@ func (h *Handler) registerLiveTools(liveAWS LiveAWSCaller, connectors ConnectorL
 	if connectors != nil {
 		h.register(tool{
 			Name: "list_connectors",
-			Description: "List every connector (any provider, enabled or disabled), as GET /api/connectors: ID, type, name, enabled flag, mode, sync status and error, " +
+			Description: "List every connector (any provider, enabled or disabled), as GET /api/connectors: ID, type, name, enabled flag, mode, sync status and error (beside status ok, sync_error is a partial-sync note, not a failure), " +
 				"last_synced_at (the last attempt) and last_success_at (RFC 3339), stale (an enabled connector with no success in the stale window) and partially_stale. " +
 				"Metadata only: never configuration or credentials. Open to any signed-in role, not just the live-cloud role, and not audited; " +
 				"use it to find the connector_id for live_aws_describe or get_cloudtrail_events. " +

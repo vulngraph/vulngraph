@@ -5031,6 +5031,7 @@ export interface components {
             enabled: boolean;
             event_source?: string;
             sync_status: components["schemas"]["SyncStatus"];
+            /** @description Why the last sync failed. Beside sync_status ok it is instead a partial-sync note (for example the collection time budget ran out and some regions were not read): the sync succeeded and stored what it read, and clients must not present it as a failure. */
             sync_error?: string;
             /**
              * Format: date-time
@@ -5099,6 +5100,7 @@ export interface components {
         OrgChildHealth: {
             enabled: boolean;
             sync_status: components["schemas"]["SyncStatus"];
+            /** @description Why the last sync failed; beside sync_status ok, a partial-sync note. */
             sync_error?: string;
             /** Format: date-time */
             last_success_at?: string;
@@ -5556,7 +5558,7 @@ export interface components {
         CostCollectStatus: {
             connector_id: string;
             account_id?: string;
-            /** @description ok | empty | permission_denied | config_error | api_error | store_error. Empty string = no attempt recorded in this process. */
+            /** @description ok | empty | permission_denied | config_error | credential_error | api_error | store_error. Empty string = no attempt recorded in this process. */
             outcome: string;
             /** @description The underlying error, when there was one. */
             detail?: string;

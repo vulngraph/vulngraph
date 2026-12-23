@@ -17,6 +17,9 @@ const exposureClockSkew = 2 * time.Minute
 // ephemeralLivenessWindow and ephemeralTypes mirror EphemeralLivenessCond: a
 // pod, container or job last seen longer ago than the window before the sweep's
 // view is dead, which the correlation view leaves out, so no sweep evaluated it.
+// The SQL anchors the window at the newest pod last_seen when the view loads,
+// which is no later than the view version, so the check moves the edge of the
+// window in by the clock-skew margin to stay conservative.
 // TestEphemeralLivenessMatchesCondition keeps the pair in step with the SQL.
 const ephemeralLivenessWindow = 72 * time.Hour
 
@@ -66,7 +69,7 @@ func (s *Service) ExposureTier(ctx context.Context, a Asset) (string, error) {
 	// The collector's LastSeen is stamped when collection starts and the row can
 	// be inserted minutes later, so it says nothing about whether the sweep's
 	// view contained the row. The row's write time does.
-	if slices.Contains(ephemeralTypes, a.Type) && a.LastSeen.Before(sweep.ViewVersion.Add(-ephemeralLivenessWindow)) {
+	if slices.Contains(ephemeralTypes, a.Type) && a.LastSeen.Before(sweep.ViewVersion.Add(-ephemeralLivenessWindow+exposureClockSkew)) {
 		return ExposureTierUnknown, nil
 	}
 	written, err := s.repo.AssetWrittenAt(ctx, a.ID)

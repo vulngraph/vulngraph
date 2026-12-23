@@ -104,3 +104,63 @@ func TestEphemeralLivenessMatchesCondition(t *testing.T) {
 		require.Contains(t, EphemeralLivenessCond, "'"+typ+"'")
 	}
 }
+
+// HasExposureEdge is the any-tier entry-point check: confirmed, possible and
+// untiered edges count, an observed none does not, and a read error is an error.
+func TestHasExposureEdge(t *testing.T) {
+	edge := func(props map[string]string) Edge {
+		return Edge{SrcID: "a", EdgeType: "exposed_to_internet", DstID: "internet", Properties: props}
+	}
+	for name, tc := range map[string]struct {
+		edges []Edge
+		want  bool
+	}{
+		"confirmed": {[]Edge{edge(map[string]string{EdgePropPublicAccess: PublicAccessConfirmed})}, true},
+		"possible":  {[]Edge{edge(map[string]string{EdgePropPublicAccess: PublicAccessPossible})}, true},
+		"untiered":  {[]Edge{edge(nil)}, true},
+		"none only": {[]Edge{edge(map[string]string{EdgePropPublicAccess: PublicAccessNone})}, false},
+		"no edges":  {nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := newFakeRepo()
+			repo.edges["a"] = tc.edges
+			got, err := NewService(repo).HasExposureEdge(context.Background(), "a")
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+	t.Run("read error", func(t *testing.T) {
+		got, err := NewService(edgeErrRepo{fakeRepo: newFakeRepo(), edgesErr: errors.New("down")}).HasExposureEdge(context.Background(), "a")
+		require.Error(t, err)
+		require.False(t, got)
+	})
+}
+
+// The ephemeral check anchors conservatively: the SQL anchors the window at the
+// newest pod last_seen when the view loads, which is no later than the sweep's
+// view version, so a pod near the edge of the window reads unknown here.
+func TestEphemeralAnchorIsConservative(t *testing.T) {
+	now := time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
+	sweep := Sweep{ViewVersion: now.Add(-time.Hour), CompletedAt: now.Add(-50 * time.Minute)}
+	anchor := sweep.ViewVersion.Add(-ephemeralLivenessWindow + exposureClockSkew)
+	for name, tc := range map[string]struct {
+		lastSeen time.Time
+		want     string
+	}{
+		"just inside the conservative anchor": {anchor.Add(time.Minute), PublicAccessNone},
+		"just outside it":                     {anchor.Add(-time.Minute), ExposureTierUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := newFakeRepo()
+			a := Asset{ID: "p", Type: "k8s_pod", LastSeen: tc.lastSeen}
+			repo.assets["p"] = a
+			repo.sweep = sweep
+			repo.written = map[string]time.Time{"p": sweep.ViewVersion.Add(-time.Hour)}
+			svc := NewService(repo)
+			svc.now = func() time.Time { return now }
+			got, err := svc.ExposureTier(context.Background(), a)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}

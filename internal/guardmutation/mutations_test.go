@@ -667,6 +667,14 @@ var mutations = []Mutation{
 			"sync, and the asset API would report it exposure-free after a sweep that never looked",
 	},
 	{
+		Guard: "TestWriteStampIsTakenInsideTheBatchCallback", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo.go",
+		Old:  "\t\t\tnow := r.writeStamp()\n\t\t\tfor _, e := range chunk {",
+		New:  "\t\t\tfor _, e := range chunk {",
+		Why: "an edge chunk stamped before it waits for the ClickHouse semaphore can be minutes older than its insert, " +
+			"and the exposure none answer reads that stamp as written before the sweep's view",
+	},
+	{
 		Guard: "TestRegistryConsistency", Pkg: "./internal/graphschema",
 		File: "internal/graphschema/graphschema.go",
 		Old:  "{Name: \"ContainsData\", From: NodeAsset, To: NodeDataClass, Loaded: true,",

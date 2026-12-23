@@ -68,6 +68,8 @@ func TestListRejectsInvalidParams(t *testing.T) {
 		"limit=-1",
 		"min_score=abc",
 		"min_score=-5",
+		"sort=risk&limit=abc",
+		"sort=risk&limit=-1",
 	} {
 		w := httptest.NewRecorder()
 		h.List(w, httptest.NewRequest(http.MethodGet, "/api/assets?"+q, nil))
@@ -82,6 +84,25 @@ func TestListAcceptsValidParams(t *testing.T) {
 		w := httptest.NewRecorder()
 		h.List(w, httptest.NewRequest(http.MethodGet, "/api/assets?"+q, nil))
 		require.Equal(t, http.StatusOK, w.Code, "?%s", q)
+	}
+}
+
+func TestParseListFilter(t *testing.T) {
+	for q, want := range map[string]Filter{
+		"":                          {},
+		"limit=0":                   {Limit: 0},
+		"limit=25":                  {Limit: 25},
+		"min_score=0":               {MinScore: 0},
+		"min_score=70":              {MinScore: 70},
+		"exposed=false":             {Exposed: false},
+		"exposed=true":              {Exposed: true},
+		"type=iam_role&q=x&limit=5": {Type: "iam_role", Search: "x", Limit: 5},
+	} {
+		v, err := url.ParseQuery(q)
+		require.NoError(t, err)
+		got, err := parseListFilter(v)
+		require.NoError(t, err, "?%s must be accepted", q)
+		require.Equal(t, want, got, "?%s", q)
 	}
 }
 

@@ -69,9 +69,11 @@ var trailingJSONResidue = regexp.MustCompile(`["”]\s*[}\]][\s}\]]*$`)
 // CleanPlanText is the text a plan's summary or rationale is recorded and
 // shown with: cut at a leaked control token, leaked <br>, <p>, <div> and
 // <span> tags dropped (a <br> before a newline keeps the newline), and JSON
-// closer residue at the end removed ("…on it.”}<br>" reads "…on it."). The
-// residue is removed only when the text then has more closers than openers:
-// a plan that ends quoting {"Effect": "Deny"} or os.environ["X"] keeps it.
+// closer residue at the end removed ("…on it.”}<br>" reads "…on it.").
+// The residue is the close of a JSON string whose opening quote was never in
+// the field, so it is removed only when its quote has no partner: an odd
+// number of unescaped straight quotes, or a ” with no “ for it. A plan that
+// ends quoting {"Effect": "Deny"} or os.environ["X"] keeps its quotes.
 // The reasoner applies it to every fresh plan and Decide to every cached one;
 // the decision and queue responses apply it to rows recorded before it.
 func CleanPlanText(text string) string {
@@ -82,14 +84,36 @@ func CleanPlanText(text string) string {
 		return " "
 	})
 	text = strings.TrimSpace(leakedContainer.ReplaceAllString(text, " "))
-	if loc := trailingJSONResidue.FindStringIndex(text); loc != nil && moreClosersThanOpeners(text) {
+	if loc := trailingJSONResidue.FindStringIndex(text); loc != nil && unpairedQuote(text, text[loc[0]:]) {
 		text = strings.TrimSpace(text[:loc[0]])
 	}
 	return text
 }
 
-func moreClosersThanOpeners(s string) bool {
-	return strings.Count(s, "}")+strings.Count(s, "]") > strings.Count(s, "{")+strings.Count(s, "[")
+// unpairedQuote reports whether the quote opening residue closes a string
+// that never opened in text.
+func unpairedQuote(text, residue string) bool {
+	if strings.HasPrefix(residue, "”") {
+		return strings.Count(text, "”") > strings.Count(text, "“")
+	}
+	return unescapedQuotes(text)%2 == 1
+}
+
+// unescapedQuotes counts the straight double quotes not escaped by a
+// backslash.
+func unescapedQuotes(s string) int {
+	n, backslashes := 0, 0
+	for _, r := range s {
+		switch {
+		case r == '\\':
+			backslashes++
+			continue
+		case r == '"' && backslashes%2 == 0:
+			n++
+		}
+		backslashes = 0
+	}
+	return n
 }
 
 // CheckPlanText reports, as ErrUnusablePlanText, a plan whose summary or

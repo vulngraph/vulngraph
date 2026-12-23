@@ -1,5 +1,6 @@
 // TanStack Query hooks + mutations over the typed api client. queryOptions-style
 // factories keep keys and fetchers colocated.
+import { useEffect } from "react";
 import { queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { clearChatStorage } from "./chatStorage";
 import {
@@ -624,11 +625,24 @@ export interface AssetFilter {
   minScore?: number;   // only assets with risk_score >= minScore
 }
 
+// isClientError is a 4xx answer: the request itself is wrong, so sending it
+// again returns the same refusal.
+function isClientError(e: unknown): boolean {
+  return e instanceof APIError && e.status >= 400 && e.status < 500;
+}
+
 // useAssets pages through the inventory with keyset pagination, filtered by
 // provider/type/region/search — so the list is navigable, not a 50k-row dump.
+//
+// A next page refused with a 4xx means the cursor no longer resumes the list
+// (one cut before a server upgrade changed the order is refused with 400), so
+// the list restarts from the first page instead of resending it.
 export function useAssets(filter: AssetFilter = {}) {
-  return useInfiniteQuery({
-    queryKey: ["assets", filter],
+  const qc = useQueryClient();
+  const queryKey = ["assets", filter];
+  const q = useInfiniteQuery({
+    queryKey,
+    retry: (count, e) => !isClientError(e) && count < 3,
     initialPageParam: "",
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams();
@@ -645,6 +659,12 @@ export function useAssets(filter: AssetFilter = {}) {
     },
     getNextPageParam: (last) => last.next_cursor || undefined,
   });
+  const staleCursor = q.isFetchNextPageError && isClientError(q.error);
+  const keyHash = JSON.stringify(queryKey);
+  useEffect(() => {
+    if (staleCursor) void qc.resetQueries({ queryKey: JSON.parse(keyHash), exact: true });
+  }, [staleCursor, keyHash, qc]);
+  return q;
 }
 
 // useAssetSummary fetches inventory counts by provider/type — drives the filters.

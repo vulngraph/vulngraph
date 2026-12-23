@@ -15,7 +15,8 @@ import (
 // cursorVersion names the order a cursor was cut in. Version 2 is id ASC;
 // the unversioned cursor before it was cut in id DESC order, and resuming one
 // under the new order would skip or repeat rows, so it is refused as
-// ErrBadCursor (400) and the client starts from the first page.
+// ErrBadCursor: a 400 from GET /api/assets, on which the web list restarts
+// from its first page (useAssets), and invalid params from MCP search_assets.
 const cursorVersion = "2"
 
 // EncodeCursor returns a resume token for the last asset on a page.

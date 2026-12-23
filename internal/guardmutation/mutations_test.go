@@ -8510,9 +8510,23 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCleanPlanText", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/plan_text.go",
-		Old:  "loc != nil && moreClosersThanOpeners(text) {",
+		Old:  "loc != nil && unpairedQuote(text, text[loc[0]:]) {",
 		New:  "loc != nil {",
 		Why:  "a plan that ends quoting {\"Effect\": \"Deny\"} or os.environ[\"X\"] loses its closing quote and bracket",
+	},
+	{
+		Guard: "TestCleanPlanText", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/plan_text.go",
+		Old:  "\t\treturn strings.Count(text, \"\u201d\") > strings.Count(text, \"\u201c\")\n",
+		New:  "\t\treturn true\n",
+		Why:  "a plan ending in a paired typographic quote ([\u201cprod\u201d]) loses it as if it were JSON residue",
+	},
+	{
+		Guard: "TestCleanPlanText", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/plan_text.go",
+		Old:  "\t\tcase r == '\"' && backslashes%2 == 0:\n",
+		New:  "\t\tcase r == '\"':\n",
+		Why:  "an escaped quote inside a quoted value is counted, so the value's real closing quote reads as residue and is cut",
 	},
 	{
 		Guard: "TestCleanDetailsText", Pkg: "./internal/app/respond",

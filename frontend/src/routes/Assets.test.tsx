@@ -68,6 +68,32 @@ test("a row shows the whole name on a phone and the monitor band by name", async
   expect(screen.getByText("GitHub workflow")).toBeInTheDocument();
 });
 
+// A cursor the server refuses (one cut before an upgrade changed the list
+// order) is not resent: the list restarts from its first page.
+test("a refused cursor restarts the list instead of resending it", async () => {
+  const cursors: string[] = [];
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
+    http.get("/api/assets", ({ request }) => {
+      const c = new URL(request.url).searchParams.get("cursor") ?? "";
+      cursors.push(c);
+      if (c === "old") {
+        return HttpResponse.json({ title: "Bad Request", status: 400, detail: "invalid cursor" }, { status: 400 });
+      }
+      return HttpResponse.json({ items: [ec2], next_cursor: "old" });
+    }),
+  );
+
+  renderApp("/investigate/assets");
+
+  fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+  await waitFor(() => expect(cursors).toEqual(["", "old", ""]));
+  expect(await screen.findByText("web")).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Load more" })).toBeInTheDocument();
+  expect(cursors.filter((c) => c === "old")).toHaveLength(1);
+});
+
 test("the searchable type dropdown scopes the list", async () => {
   const seen: string[] = [];
   server.use(

@@ -102,6 +102,14 @@ func TestCleanPlanText(t *testing.T) {
 		{`read os.environ["DB_PASSWORD"]`, `read os.environ["DB_PASSWORD"]`},
 		{`add annotation {"k": ["v"]}`, `add annotation {"k": ["v"]}`},
 		{`add annotation {"k": ["v"]}<br>`, `add annotation {"k": ["v"]}`},
+		{`Step a] then set os.environ["DB_PASSWORD"]`, `Step a] then set os.environ["DB_PASSWORD"]`},
+		{`(a) b] use {"Effect": "Deny"}`, `(a) b] use {"Effect": "Deny"}`},
+		{`set it to "a \"b"}`, `set it to "a \"b"}`},
+		{"tag set to [“prod”]", "tag set to [“prod”]"},
+		// A residue whose quote has no partner is cleaned whatever brackets
+		// the text holds.
+		{"Rotate the key (see [1). Done.”}", "Rotate the key (see [1). Done."},
+		{"quote “this” then stop.”}", "quote “this” then stop."},
 		{"return Array<i> from <b>", "return Array<i> from <b>"},
 		{`upgrade to "1.2.3"`, `upgrade to "1.2.3"`},
 		{"pin the tag [v2]", "pin the tag [v2]"},

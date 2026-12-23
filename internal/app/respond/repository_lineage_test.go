@@ -193,3 +193,33 @@ func TestFingerprintRepoRead(t *testing.T) {
 		})
 	}
 }
+
+// The same tolerance holds through the real context build: exposure rolled up
+// from the package's workloads is honestly unknown while an SBOM is unread, but
+// the fingerprint judges it with the tolerant repository read, so one deferred
+// repository does not re-reason the finding through its exposure either.
+func TestSupplyChainExposureFingerprintIgnoresOneDeferredRepository(t *testing.T) {
+	pkg := finding.Finding{Source: "supply_chain", ResourceType: "package", ResourceID: "pkg:a"}
+	blast := fakeBlastRadius{br: asset.BlastRadius{Assets: []asset.Asset{{ID: pkg.ResourceID, Type: "package"}}}}
+	build := func(cov asset.RepoSBOMCoverage) ContextPack {
+		reader := &repositoryReads{
+			repos:    []asset.Edge{{SrcID: "org/a", SrcType: "github_repo"}, {SrcID: "org/b", SrcType: "github_repo"}},
+			targets:  []asset.Edge{{DstID: "prod/api", DstType: "k8s_deployment"}},
+			coverage: &cov, require: require.New(t),
+		}
+		pack, err := NewReadService(blast, nil, fakeLineage{}).WithRepositoryLineage(reader).Context(t.Context(), pkg)
+		require.NoError(t, err)
+		return pack
+	}
+	complete := build(asset.RepoSBOMCoverage{Read: 950})
+	oneDeferred := build(asset.RepoSBOMCoverage{Read: 949, Unread: 1})
+	mostlyUnread := build(asset.RepoSBOMCoverage{Read: 800, Unread: 150})
+
+	require.True(t, complete.Exposure.EdgeKnown)
+	require.False(t, oneDeferred.Exposure.EdgeKnown, "the displayed exposure stays unknown while any SBOM is unread")
+	require.Equal(t, complete.fingerprintExtra(), oneDeferred.fingerprintExtra())
+	require.NotEqual(t, complete.fingerprintExtra(), mostlyUnread.fingerprintExtra())
+	require.Contains(t, mostlyUnread.fingerprintExtra(), "exp:edge:unknown")
+	require.Contains(t, complete.SupplyChain.Summary(), "deployed (through a repository deployment link; no runtime evidence)",
+		"a repository deployment is not a count of runtime workloads")
+}

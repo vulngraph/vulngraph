@@ -8283,6 +8283,14 @@ var mutations = []Mutation{
 			"sends each back to the LLM",
 	},
 	{
+		Guard: "TestSupplyChainExposureFingerprintIgnoresOneDeferredRepository", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/contextpack.go",
+		Old:  "edgeKnown = sc.fingerprintExposureKnown",
+		New:  "edgeKnown = sc.ExposureKnown",
+		Why: "one repository SBOM deferred for a sweep makes every package finding's exposure unknown in the " +
+			"fingerprint and sends each back to the LLM",
+	},
+	{
 		Guard: "TestRepositoryLineageSkipsTheCoverageReadWhenTruncated", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/repository_lineage.go",
 		Old:  "\tif path.RepoRead == LineageComplete {\n\t\tcoverage, coverageErr :=",

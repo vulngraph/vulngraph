@@ -145,6 +145,17 @@ a package is in the SBOM; `runs_package` means it is running on a workload. Cont
 pulled and scanned for their OS and language packages (`IMAGE_SCAN_DISABLED` turns that off). A VM
 with no SSM or OS Config inventory can get one from its disk (below).
 
+### Tracing a package to its image and repository
+
+One package asset is shared by every image that ships it, so the package has no single location. Its
+page shows **Installed in**: each container image that carries it (repository and tag, short digest,
+account and region), whether any workload runs that image or it only sits in a registry, and the
+repository an ownership edge links to the image (`provenance` says how: a repository that names the
+image in its deploy config is `image_ref`, medium confidence). Rebuild the image from that repository
+and redeploy the workloads listed. A finding on a package shows the same summary. An image with no linked
+repository reads "unknown", which is not proof that nobody owns it, and a list cut at its limit says so. The
+same read is `GET /api/assets/{id}/locations`, and the MCP `get_asset_context` returns it as `locations`.
+
 ### VM disk scanning
 
 Disk scanning reads a VM's boot disk from a cloud snapshot, finds its OS package database

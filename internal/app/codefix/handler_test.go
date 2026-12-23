@@ -65,6 +65,16 @@ func TestFindingLinks_AccountLimitedGets403(t *testing.T) {
 	assert.NotContains(t, rec.Body.String(), "acme-corp")
 }
 
+// The scope check runs before the finding lookup, so a scoped caller cannot
+// tell an absent finding from one outside its accounts.
+func TestFindingLinks_AccountLimitedUnknownFindingGets403(t *testing.T) {
+	w := newWorld()
+	delete(w.findings.byID, findingID)
+	scope, _ := estatescope.New([]string{"111122223333"})
+	rec := get(t, w.svc, estatescope.With(context.Background(), scope))
+	require.Equal(t, http.StatusForbidden, rec.Code)
+}
+
 func TestFindingLinks_ShowNoEmailAndNoRawPollError(t *testing.T) {
 	w, id := linked(t)
 	l := w.store.at(id)

@@ -98,6 +98,8 @@ func readJoinSummaryCandidate(ctx context.Context, ch *db.CH, source, experiment
 			out.ByEnvironment[env] += int(n)
 			if band != "" {
 				out.ByBand[band] += int(n)
+			} else {
+				out.Unenriched += int(n)
 			}
 		}
 		return rows.Err()

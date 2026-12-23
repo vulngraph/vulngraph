@@ -71,8 +71,12 @@ whose SBOM was not read reports `sbom_coverage: unknown`, so a missing dependenc
 is never read as an absent one. A repository whose dependency graph is off reports
 `sbom_coverage: not_enabled` instead: nothing later will read it, so it does not
 keep the sweep partial, but it is counted apart (`repositories_without_sbom` in a
-finding's repository lineage) and never read as clean. The coverage report counts repositories with a
-complete SBOM read beside those with a `depends_on` edge.
+finding's repository lineage, omitted when the coverage could not be read) and never
+read as clean. A repository that has not been seen for 48 hours counts as unread
+whatever its last sweep recorded, because its `depends_on` edges have aged out, so a
+connector that stopped syncing reads `repo_read: unknown`, not `complete`. The
+coverage report counts repositories with a complete SBOM read beside those with a
+`depends_on` edge.
 
 ### Optional organization permissions: settings, secrets and fine-grained tokens
 

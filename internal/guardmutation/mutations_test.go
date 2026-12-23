@@ -8887,6 +8887,13 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead", Pkg: "./internal/app/identity",
 		File: "internal/app/identity/census.go",
+		Old:  "\tcase in.SSOGroups > 0:\n",
+		New:  "\tcase false:\n",
+		Why:  "Identity Center groups holding cloud access stop marking the people count unknown when no permission set or landing role was collected",
+	},
+	{
+		Guard: "TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead", Pkg: "./internal/app/identity",
+		File: "internal/app/identity/census.go",
 		Old:  "\tif saml := samlFederationRoles(in.Roles); saml > 0 {\n",
 		New:  "\tif saml := samlFederationRoles(in.Roles); saml < 0 {\n",
 		Why:  "people signing in through an outside SAML IdP stop marking the people count unknown",

@@ -176,6 +176,9 @@ func TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead(t *testing.T) {
 		"permission sets without landing roles": {
 			in: censusInput{Principals: []Principal{principal("1", "ci-runner", false)}, SSOPermissionSets: 3}, wantReason: "SSO (3 Identity Center permission sets)",
 		},
+		"Identity Center groups alone": {
+			in: censusInput{Principals: []Principal{principal("1", "ci-runner", false)}, SSOGroups: 2}, wantReason: "SSO (2 Identity Center groups)",
+		},
 		"a SAML-trusting role": {
 			in: censusInput{Principals: []Principal{principal("1", "ci-runner", false)}, Roles: []Role{oktaRole}}, wantReason: "SAML federation (1 roles trust a SAML provider)",
 		},

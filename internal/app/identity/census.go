@@ -373,6 +373,8 @@ func humanFederationPath(in censusInput) string {
 		parts = append(parts, fmt.Sprintf("SSO (%d AWSReservedSSO_* roles)", sso))
 	case in.SSOPermissionSets > 0:
 		parts = append(parts, fmt.Sprintf("SSO (%d Identity Center permission sets)", in.SSOPermissionSets))
+	case in.SSOGroups > 0:
+		parts = append(parts, fmt.Sprintf("SSO (%d Identity Center groups)", in.SSOGroups))
 	}
 	if saml := samlFederationRoles(in.Roles); saml > 0 {
 		parts = append(parts, fmt.Sprintf("SAML federation (%d roles trust a SAML provider)", saml))

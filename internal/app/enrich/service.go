@@ -63,10 +63,14 @@ type BeliefInput struct {
 	HighFloor bool
 }
 
-// BeliefFormer forms and persists a grounded true-severity belief from the enrich
-// outputs. Optional and fail-open — a nil former or an error never fails enrich.
+// BeliefFormer forms and persists grounded true-severity beliefs from the enrich
+// outputs, all of one batch in one write. Optional: a nil former forms nothing.
+// An error fails the enrichment like any other enrich write, so the work is
+// retried and its cache entry stays unfinished: a finding whose belief was not
+// written is re-enriched, and its belief re-formed, even when it is unchanged
+// and fresh.
 type BeliefFormer interface {
-	FormBelief(ctx context.Context, in BeliefInput) error
+	FormBeliefs(ctx context.Context, ins []BeliefInput) error
 }
 
 type Service struct {

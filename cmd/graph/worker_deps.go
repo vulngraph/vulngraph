@@ -156,14 +156,20 @@ func refreshEngineAfterWarmStart(ctx context.Context, syncFn jobs.EngineSyncer) 
 // primitive inputs to belief.SeverityInputs (keeps enrich independent of belief).
 type beliefFormer struct{ svc *belief.Service }
 
-func (b beliefFormer) FormBelief(ctx context.Context, in enrich.BeliefInput) error {
-	_, err := b.svc.Form(ctx, belief.SeverityInputs{
-		FindingID: in.FindingID, ResourceID: in.ResourceID,
-		Score: in.Score, Band: in.Band,
-		MustFixClass: in.MustFixClass, MustFixReason: in.MustFixReason,
-		TrustEntry: in.TrustEntry, PageFloor: in.PageFloor, HighFloor: in.HighFloor,
-	})
-	return err
+func (b beliefFormer) FormBeliefs(ctx context.Context, ins []enrich.BeliefInput) error {
+	out := make([]belief.SeverityInputs, len(ins))
+	for i, in := range ins {
+		out[i] = belief.SeverityInputs{
+			FindingID: in.FindingID, ResourceID: in.ResourceID,
+			Score: in.Score, Band: in.Band,
+			MustFixClass: in.MustFixClass, MustFixReason: in.MustFixReason,
+			TrustEntry: in.TrustEntry, PageFloor: in.PageFloor, HighFloor: in.HighFloor,
+		}
+	}
+	if _, err := b.svc.FormBatch(ctx, out); err != nil {
+		return fmt.Errorf("FormBeliefs: %w", err)
+	}
+	return nil
 }
 
 // engineSyncFn wraps a graphstore.Service as a jobs.EngineSyncer closure.

@@ -45,6 +45,33 @@ func TestCHRepo_RoundTrip(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 }
 
+// The enrich path writes beliefs after the batch's reads have spent most of its
+// deadline. Inheriting that deadline is what timed belief writes out waiting
+// for a ClickHouse slot; Upsert has its own budget (beliefWriteBudget).
+func TestCHRepo_UpsertOutlivesSpentCallerDeadline(t *testing.T) {
+	ctx := context.Background()
+	ch, err := db.NewCH(ctx, "clickhouse://graph:graph@localhost:9000/graph", 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+
+	r := NewCHRepo(ch)
+	fid := "budget-" + time.Now().Format("150405.000000")
+	t.Cleanup(func() { _ = ch.Exec(ctx, "ALTER TABLE beliefs DELETE WHERE finding_id = ?", fid) })
+
+	spent, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+	defer cancel()
+	require.NoError(t, r.Upsert(spent, []Belief{{
+		FindingID: fid, ResourceID: "r", Claim: "score-derived", Severity: finding.SeverityHigh,
+		Confidence: ConfidenceHigh, Status: StatusConfirmed, Provenance: "deterministic",
+		Evidence:  []Evidence{{Clause: "score", Source: "enrich_score", Fact: "70/high"}},
+		CreatedAt: time.Now().Truncate(time.Second),
+	}}), "a caller deadline already spent must not lose the belief")
+
+	got, err := r.GetByFinding(ctx, fid)
+	require.NoError(t, err)
+	require.Equal(t, finding.SeverityHigh, got.Severity)
+}
+
 // TestCHRepo_AdjudicationCandidates proves the coverage cursor over real
 // ClickHouse: an eligible, never-adjudicated finding is returned; once it has a
 // fresh adjudicator belief it is excluded; re-enriching it (bumping enriched_at

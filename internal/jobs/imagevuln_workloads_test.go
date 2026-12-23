@@ -55,30 +55,3 @@ func TestImageVulnWorker_ScansECSAndCloudRunImages(t *testing.T) {
 		run:    {gar.Ref},
 	}, scanner.refs)
 }
-
-// The live bug: packages found in ECR/ECS images read provider "kubernetes".
-// A scan's package nodes carry the provider of the image they were found in.
-func TestImageVulnWorker_PackagesTakeTheScannedImagesProvider(t *testing.T) {
-	now := time.Now()
-	cases := []struct {
-		name     string
-		provider asset.Provider
-	}{
-		{"ECR or ECS image", asset.ProviderAWS},
-		{"image only a cluster reported", asset.ProviderKubernetes},
-		{"image row without a provider", ""},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			const digest = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
-			img := collect.ImageAsset(collect.RunningImage{Ref: "reg.example/app:1", Digest: digest}, c.provider, "r", "1", now)
-			pkg := asset.Asset{ID: "pkg:deb/debian/openssl@1", Type: "package", Metadata: map[string]string{}}
-			scanner := &fakeImageScanner{byDigest: map[string]imagevuln.Result{digest: {Assets: []asset.Asset{pkg}}}}
-			ing := &fakeIngester{}
-			w := &ImageVulnWorker{scanner: scanner, images: &fakeImageStore{imgs: []asset.Asset{img}}, assets: ing, findings: &fakeFindingStore{}}
-			require.NoError(t, w.Work(context.Background(), &river.Job[RefreshImageVulnArgs]{}))
-			require.Len(t, ing.assets, 1)
-			require.Equal(t, c.provider, ing.assets[0].Provider)
-		})
-	}
-}

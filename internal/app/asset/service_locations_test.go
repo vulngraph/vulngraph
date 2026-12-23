@@ -256,8 +256,8 @@ func TestLocations_RegistryVerdictKeepsUnknownApartFromFalse(t *testing.T) {
 		wantKnown bool
 	}{
 		{"listed by a registry", "true", true, true},
-		{"proven absent from a fully listed repository", "false", false, true},
 		{"seen only running", "", false, false},
+		{"a stray false is not a proof of absence", "false", false, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

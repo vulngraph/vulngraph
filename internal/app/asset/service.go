@@ -23,6 +23,7 @@ type Repo interface {
 	AnyConfirmedExposure(context.Context, []string) (bool, error)
 	ConfirmedExposureIDs(context.Context, []string) ([]string, error)
 	UpsertAssets(ctx context.Context, assets []Asset) error
+	CarriedFacts(ctx context.Context, ids []string) (map[string]CarriedFacts, error)
 	UpsertEdges(ctx context.Context, edges []Edge) error
 	GetAsset(ctx context.Context, id string) (Asset, error)
 	FindByExactName(ctx context.Context, name string, limit int) ([]Asset, error)
@@ -127,9 +128,8 @@ func (s *Service) IngestStamped(ctx context.Context, assets []Asset, edges []Edg
 }
 
 func (s *Service) ingest(ctx context.Context, assets []Asset, edges []Edge) error {
-	s.pinFirstDiscoveredAt(ctx, assets)
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("Ingest: observation interrupted: %w", err)
+	if err := s.prepareWrite(ctx, assets); err != nil {
+		return fmt.Errorf("Ingest: %w", err)
 	}
 	if err := s.repo.UpsertAssets(ctx, assets); err != nil {
 		return fmt.Errorf("Ingest: %w", err)
@@ -157,9 +157,8 @@ func (s *Service) IngestAssets(ctx context.Context, assets []Asset) error {
 }
 
 func (s *Service) ingestAssets(ctx context.Context, assets []Asset) error {
-	s.pinFirstDiscoveredAt(ctx, assets)
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("IngestAssets: observation interrupted: %w", err)
+	if err := s.prepareWrite(ctx, assets); err != nil {
+		return fmt.Errorf("IngestAssets: %w", err)
 	}
 	if err := s.repo.UpsertAssets(ctx, assets); err != nil {
 		return fmt.Errorf("IngestAssets: %w", err)

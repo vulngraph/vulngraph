@@ -490,9 +490,9 @@ var mutations = []Mutation{
 
 	{
 		Guard: "TestCancelledInventoryCannotOverwriteHistory", Pkg: "./internal/app/asset",
-		File: "internal/app/asset/service.go",
-		Old:  "if err := ctx.Err(); err != nil {\n\t\treturn fmt.Errorf(\"Ingest: observation interrupted: %w\", err)",
-		New:  "if err := ctx.Err(); false {\n\t\treturn fmt.Errorf(\"Ingest: observation interrupted: %w\", err)",
+		File: "internal/app/asset/service_carried.go",
+		Old:  "if err := ctx.Err(); err != nil {\n\t\treturn fmt.Errorf(\"observation interrupted: %w\", err)",
+		New:  "if err := ctx.Err(); false {\n\t\treturn fmt.Errorf(\"observation interrupted: %w\", err)",
 		Why:  "lets an interrupted history lookup publish an inventory version with a replacement first-observed timestamp",
 	},
 	{
@@ -8343,20 +8343,6 @@ var mutations = []Mutation{
 			"in_registry and pushed_at",
 	},
 	{
-		Guard: "TestStampRegistryAbsence", Pkg: "./internal/collect/aws",
-		File: "internal/collect/aws/ecr_images.go",
-		Old:  "\t\tif complete[asset.NormalizeImageRef(a.Metadata[\"image_ref\"])] {\n",
-		New:  "\t\tif true {\n",
-		Why:  "an image whose repository ECR did not list in full reads as proven absent from the registry",
-	},
-	{
-		Guard: "TestCollectECRImageList_BoundsPerRepo", Pkg: "./internal/collect/aws",
-		File: "internal/collect/aws/ecr_images.go",
-		Old:  "\t\treturn images[:limit], false, nil\n",
-		New:  "\t\treturn images[:limit], true, nil\n",
-		Why:  "a repository cut at the per-repository bound counts as listed in full, so its older images read as not in the registry",
-	},
-	{
 		Guard: "TestLocations_WorkloadClusterIsNeverARegion", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_locations.go",
 		Old:  "Cluster: workloadCluster(w),",
@@ -8366,7 +8352,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestLocations_RegistryVerdictKeepsUnknownApartFromFalse", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_locations.go",
-		Old:  "\t\tInRegistryKnown: verdict == \"true\" || verdict == \"false\",\n",
+		Old:  "\t\tInRegistryKnown: listed,\n",
 		New:  "\t\tInRegistryKnown: true,\n",
 		Why:  "an image only seen running reads as known not to be in any registry",
 	},
@@ -8378,11 +8364,40 @@ var mutations = []Mutation{
 		Why:  "every package found in an image is attributed to Kubernetes, including those in ECR and ECS images",
 	},
 	{
-		Guard: "TestImageVulnWorker_PackagesTakeTheScannedImagesProvider", Pkg: "./internal/jobs",
-		File: "internal/jobs/imagevuln.go",
-		Old:  "\tstampPackageProvider(res.Assets, target.provider)\n",
+		Guard: "TestMergeImageAssets_TieBreakIsTotal", Pkg: "./internal/collect",
+		File: "internal/collect/image_merge.go",
+		Old:  "\tif ma, mb := canonicalMap(a.Metadata), canonicalMap(b.Metadata); ma != mb {\n\t\treturn ma < mb\n\t}\n",
 		New:  "",
-		Why:  "an image scan's packages carry no provider of the image they were found in",
+		Why:  "two rows of a digest that tie on every named field merge to whichever was collected first",
+	},
+	{
+		Guard: "TestIngest_CarriesForwardFactsTheWriterDoesNotKnow", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_carried.go",
+		Old:  "\treturn s.carryForward(ctx, assets)\n",
+		New:  "\treturn nil\n",
+		Why: "a Kubernetes or other-account workload's image row replaces the stored row whole and erases the ECR " +
+			"listing's in_registry and pushed_at; an image scan erases a package's SBOM provider",
+	},
+	{
+		Guard: "TestIngest_CarriesForwardFactsTheWriterDoesNotKnow", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_carried.go",
+		Old:  " || now.Sub(prev.RegistryListedAt) > registryFactHorizon",
+		New:  "",
+		Why:  "a registry listing of any age keeps vouching that the image is in the registry",
+	},
+	{
+		Guard: "TestIngest_CarriedFactsKeepTheirListingTime", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_carried.go",
+		Old:  "a.Metadata[MetaInRegistryAsOf] = prev.RegistryListedAt.UTC().Format(time.RFC3339)",
+		New:  "a.Metadata[MetaInRegistryAsOf] = now.UTC().Format(time.RFC3339)",
+		Why:  "every carry refreshes the listing time, so an image deleted from the registry reads as listed for as long as a workload runs it",
+	},
+	{
+		Guard: "TestIngest_FailedStoredFactsReadFailsTheWrite", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_carried.go",
+		Old:  "\t\treturn fmt.Errorf(\"carryForward: %w\", err)\n",
+		New:  "\t\t_ = fmt.Sprint(err)\n\t\treturn nil\n",
+		Why:  "a failed read of the stored facts writes the row without them, silently turning in-registry into unknown",
 	},
 }
 

@@ -73,3 +73,67 @@ func TestSyncWorker_ImageRegistryFactsSurviveAWorkloadRow(t *testing.T) {
 	require.True(t, im.InRegistry, "the ECS row must not erase the ECR listing's verdict")
 	require.Equal(t, "2026-12-01T00:00:00Z", im.PushedAt)
 }
+
+// podImageCollector is a Kubernetes-like connector: it runs the digest and
+// knows nothing about the registry.
+type podImageCollector struct{ digest string }
+
+func (s podImageCollector) Collect(context.Context, map[string]string) (collect.Result, error) {
+	now := time.Now()
+	return collect.Result{Assets: []asset.Asset{{
+		ID: collect.ImageAssetID(s.digest), Name: "web", Type: "container_image", Provider: asset.ProviderKubernetes,
+		Region: "prod-cluster", Metadata: map[string]string{"image_id": s.digest, "image_ref": "web:1.2.3", "cluster": "prod-cluster"},
+		DiscoveredAt: now, LastSeen: now,
+	}}}, nil
+}
+
+// Two connectors: the AWS-like one records the registry facts, then a
+// Kubernetes-like one writes its own row for the same digest. The second row
+// replaces the first whole in ClickHouse, so the facts survive only if the
+// write carries them forward.
+func TestSyncWorker_ImageRegistryFactsSurviveAnotherConnector(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	pool, err := db.NewPool(ctx, pgDSN, db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	ch, err := db.NewCH(ctx, chDSN, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+
+	cipher, err := connector.NewCipher(testKey(t))
+	require.NoError(t, err)
+	connSvc := connector.NewService(connector.NewPGRepo(pool), cipher)
+	assetSvc := asset.NewService(asset.NewCHRepo(ch))
+	findingSvc := finding.NewService(finding.NewCHRepo(ch))
+
+	suffix := time.Now().Format("150405.000000")
+	digest := "sha256:twoconn" + suffix
+	imageID := collect.ImageAssetID(digest)
+	t.Cleanup(func() {
+		_ = ch.Exec(context.Background(), "ALTER TABLE assets DELETE WHERE id = ?", imageID)
+	})
+	sync := func(name string, c collect.Collector) {
+		created, err := connSvc.Create(ctx, connector.TypeGitHub, name+suffix,
+			map[string]string{"app_id": "1", "installation_id": "2", "private_key_pem": "k"}, "")
+		require.NoError(t, err)
+		t.Cleanup(func() { _, _ = pool.Exec(context.Background(), "DELETE FROM connectors WHERE id = $1", created.ID) })
+		registry := collect.NewRegistry()
+		registry.Register(connector.TypeGitHub, c)
+		w := &SyncWorker{connectors: connSvc, registry: registry, assets: assetSvc, findings: findingSvc, checks: checks.Default()}
+		require.NoError(t, w.Work(ctx, &river.Job[SyncConnectorArgs]{Args: SyncConnectorArgs{ConnectorID: created.ID}}))
+	}
+	sync("it-ecr-", ecsAfterECRCollector{digest: digest})
+	time.Sleep(1100 * time.Millisecond) // a later write version than the ECR row's
+	sync("it-k8s-", podImageCollector{digest: digest})
+
+	got, err := assetSvc.Get(ctx, imageID)
+	require.NoError(t, err)
+	require.Equal(t, asset.ProviderKubernetes, got.Provider, "the Kubernetes row is the stored one")
+	loc, err := assetSvc.Locations(ctx, imageID, asset.LocationsFilter{})
+	require.NoError(t, err)
+	require.Len(t, loc.Images, 1)
+	require.True(t, loc.Images[0].InRegistryKnown, "the Kubernetes row must not erase the ECR listing's verdict")
+	require.True(t, loc.Images[0].InRegistry)
+	require.Equal(t, "2026-12-01T00:00:00Z", loc.Images[0].PushedAt)
+}

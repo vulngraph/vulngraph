@@ -78,15 +78,8 @@ func TestMergeImageAssets(t *testing.T) {
 			wantLen: 2,
 		},
 		{
-			name:         "a proven absence beats no verdict",
-			in:           []asset.Asset{row("image/a", asset.ProviderAWS, "", early), row("image/a", asset.ProviderAWS, "false", late)},
-			wantLen:      1,
-			wantVerdict:  "false",
-			wantProvider: asset.ProviderAWS,
-		},
-		{
-			name:         "a listing that saw it beats another that proved it absent",
-			in:           []asset.Asset{row("image/a", asset.ProviderAWS, "false", early), row("image/a", asset.ProviderGCP, "true", late)},
+			name:         "a listing's row is the base whatever its provider",
+			in:           []asset.Asset{row("image/a", asset.ProviderAWS, "", early), row("image/a", asset.ProviderGCP, "true", late)},
 			wantLen:      1,
 			wantVerdict:  "true",
 			wantProvider: asset.ProviderGCP,
@@ -112,4 +105,17 @@ func TestMergeImageAssets(t *testing.T) {
 			assert.Equal(t, late, got[0].LastSeen, "latest sighting kept")
 		})
 	}
+}
+
+// Two rows that tie on provider, region, account and name but differ in
+// metadata still merge to the same row in either order.
+func TestMergeImageAssets_TieBreakIsTotal(t *testing.T) {
+	now := time.Now()
+	a := asset.Asset{ID: "image/a", Type: "container_image", Name: "app", Metadata: map[string]string{"image_ref": "app:1"}, LastSeen: now}
+	b := asset.Asset{ID: "image/a", Type: "container_image", Name: "app", Metadata: map[string]string{"image_ref": "app:2"}, LastSeen: now}
+	ab := MergeImageAssets([]asset.Asset{a, b})
+	ba := MergeImageAssets([]asset.Asset{b, a})
+	require.Len(t, ab, 1)
+	assert.Equal(t, ab, ba)
+	assert.Equal(t, "app:1", ab[0].Metadata["image_ref"])
 }

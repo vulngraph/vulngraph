@@ -37,8 +37,8 @@ type locationImage struct {
 	AccountID  string `json:"account_id,omitempty"`
 	Region     string `json:"region,omitempty"`
 	Provider   string `json:"provider,omitempty"`
-	// InRegistryKnown false means no registry listing that could have returned
-	// the image was read: in_registry false is then not a measurement.
+	// InRegistryKnown false means no registry listing returned the image: the
+	// registry state is unknown, and in_registry false is not a measurement.
 	InRegistry      bool   `json:"in_registry"`
 	InRegistryKnown bool   `json:"in_registry_known"`
 	PushedAt        string `json:"pushed_at,omitempty"`

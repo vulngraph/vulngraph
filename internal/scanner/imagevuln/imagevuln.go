@@ -517,8 +517,9 @@ func advisoryQueries(installed []pkginventory.InstalledPackage) ([]binary, []Pac
 // The node carries no image reference and no provider: it is shared by every
 // image that ships the purl, so one image's ref would describe the package as
 // whichever image was scanned last. The images are its runs_package edges
-// (GET /api/assets/{id}/locations lists every one); the provider is stamped by
-// the caller from the scanned image's own row (see jobs.ImageVulnWorker).
+// (GET /api/assets/{id}/locations lists every one, with each image's own
+// provider). The asset write keeps a provider another writer recorded
+// (asset.Service.carryForward).
 func packageAsset(p pkginventory.InstalledPackage, purl string, now time.Time) asset.Asset {
 	a := asset.Asset{
 		ID:     purl,
@@ -529,7 +530,6 @@ func packageAsset(p pkginventory.InstalledPackage, purl string, now time.Time) a
 			"ecosystem": p.Ecosystem,
 			"package":   p.Name,
 			"version":   p.Version,
-			"origin":    "container_image",
 		},
 		DiscoveredAt: now,
 		LastSeen:     now,

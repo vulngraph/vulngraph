@@ -105,16 +105,16 @@ func (s *Service) Locations(ctx context.Context, id string, f LocationsFilter) (
 }
 
 func installedImage(id string, row Asset) InstalledImage {
-	verdict := row.Metadata[MetaInRegistry]
+	listed := row.Metadata[MetaInRegistry] == "true"
 	im := InstalledImage{
 		ID:              id,
 		Digest:          row.Metadata["image_id"],
 		AccountID:       row.AccountID,
 		Region:          row.Region,
 		Provider:        row.Provider,
-		InRegistry:      verdict == "true",
-		InRegistryKnown: verdict == "true" || verdict == "false",
-		PushedAt:        row.Metadata["pushed_at"],
+		InRegistry:      listed,
+		InRegistryKnown: listed,
+		PushedAt:        row.Metadata[MetaPushedAt],
 	}
 	// An image id is "image/<digest>", so the digest survives a missing row or
 	// a collector that did not record image_id.

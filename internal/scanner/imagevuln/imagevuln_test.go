@@ -84,8 +84,7 @@ func TestScanImage_EmitsFindingsAssetsEdges(t *testing.T) {
 	// or a provider guessed for all of them, would misdescribe it.
 	for _, a := range res.Assets {
 		require.NotContains(t, a.Metadata, "image_ref", a.ID)
-		require.Empty(t, a.Provider, "the caller stamps the scanned image's provider")
-		require.Equal(t, "container_image", a.Metadata["origin"])
+		require.Empty(t, a.Provider, "no one provider describes a package every image ships")
 	}
 	for _, e := range res.Edges {
 		require.Equal(t, "runs_package", e.EdgeType)

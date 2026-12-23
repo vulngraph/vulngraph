@@ -26,6 +26,8 @@ type fakeRepo struct {
 	// byIDsErr fails the batch node hydration mid-walk, the way a ClickHouse
 	// memory or timeout error does. See TestBlastRadius_HydrationFailureErrors.
 	byIDsErr error
+	// carriedErr fails the stored-facts read a write carries forward.
+	carriedErr error
 	// runnersErr fails the runs_image read of a locations walk.
 	runnersErr error
 	// packagesErr fails the runs_package read of PackagesOf.
@@ -77,6 +79,29 @@ func (f *fakeRepo) CountAssetsWrittenSince(_ context.Context, ids []string, sinc
 		}
 	}
 	return n, nil
+}
+
+// CarriedFacts mirrors carriedFactsByIDs over the one stored row per id.
+func (f *fakeRepo) CarriedFacts(_ context.Context, ids []string) (map[string]CarriedFacts, error) {
+	if f.carriedErr != nil {
+		return nil, f.carriedErr
+	}
+	out := map[string]CarriedFacts{}
+	for _, id := range ids {
+		a, ok := f.assets[id]
+		if !ok {
+			continue
+		}
+		c := CarriedFacts{Provider: a.Provider}
+		if a.Metadata[MetaInRegistry] == "true" {
+			c.RegistryListedAt, c.PushedAt = a.LastSeen, a.Metadata[MetaPushedAt]
+			if asOf, err := time.Parse(time.RFC3339, a.Metadata[MetaInRegistryAsOf]); err == nil {
+				c.RegistryListedAt = asOf
+			}
+		}
+		out[id] = c
+	}
+	return out, nil
 }
 
 func (f *fakeRepo) UpsertAssets(_ context.Context, assets []Asset) error {

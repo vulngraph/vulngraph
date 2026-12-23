@@ -2770,7 +2770,7 @@ export interface components {
             provider?: string;
             /** @description A registry listing returned the image. Meaningful only when in_registry_known. */
             in_registry: boolean;
-            /** @description True when a registry listing returned the image, or read its repository in full without it. False means no such listing was read: in_registry false is then unknown, not "not in a registry". */
+            /** @description True when a registry listing returned the image. False means the registry state is unknown: in_registry false is then not "not in a registry". No read proves an image absent from a registry. */
             in_registry_known: boolean;
             /** @description When the registry recorded the push (RFC 3339). */
             pushed_at?: string;

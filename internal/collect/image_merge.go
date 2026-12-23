@@ -2,7 +2,9 @@ package collect
 
 import (
 	"maps"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
@@ -13,9 +15,10 @@ import (
 // last would erase the other's facts: an ECS task's row would turn an image
 // that is in ECR into one with no registry verdict and no push time.
 //
-// The merged row is built from the row that knows most about the registry
-// (registryRank); provider, region, account and name break ties, so the result
-// never depends on collection order. Metadata keys and tags it lacks are
+// The merged row is built from a row a registry listing returned, if any
+// (registryRank), with a total tie-break (imageRowLess), so the result never
+// depends on collection order. Rows written by other connectors or earlier
+// sweeps are asset.Service's to carry forward, not this sweep's. Metadata keys and tags it lacks are
 // filled from the other rows in the same order. Other asset types pass through
 // untouched, and the merged row takes the first row's position.
 func MergeImageAssets(assets []asset.Asset) []asset.Asset {
@@ -52,18 +55,17 @@ func MergeImageAssets(assets []asset.Asset) []asset.Asset {
 	return out
 }
 
-// registryRank orders rows by what they know about the registry: a listing
-// that returned the digest, then one that proved it absent, then none.
+// registryRank puts a row a registry listing returned before any other.
 func registryRank(a asset.Asset) int {
-	switch a.Metadata[asset.MetaInRegistry] {
-	case "true":
+	if a.Metadata[asset.MetaInRegistry] == "true" {
 		return 0
-	case "false":
-		return 1
 	}
-	return 2
+	return 1
 }
 
+// imageRowLess is a total order: rows that tie on every named field are
+// ordered by their metadata and tags, so no two distinct rows compare equal
+// and the merge never depends on the order they were collected in.
 func imageRowLess(a, b asset.Asset) bool {
 	if ra, rb := registryRank(a), registryRank(b); ra != rb {
 		return ra < rb
@@ -77,7 +79,32 @@ func imageRowLess(a, b asset.Asset) bool {
 	if a.AccountID != b.AccountID {
 		return a.AccountID < b.AccountID
 	}
-	return a.Name < b.Name
+	if a.Name != b.Name {
+		return a.Name < b.Name
+	}
+	if ma, mb := canonicalMap(a.Metadata), canonicalMap(b.Metadata); ma != mb {
+		return ma < mb
+	}
+	if ta, tb := canonicalMap(a.Tags), canonicalMap(b.Tags); ta != tb {
+		return ta < tb
+	}
+	if !a.LastSeen.Equal(b.LastSeen) {
+		return a.LastSeen.Before(b.LastSeen)
+	}
+	return a.DiscoveredAt.Before(b.DiscoveredAt)
+}
+
+// canonicalMap serializes m with its keys sorted, so equal maps give equal
+// strings whatever their iteration order.
+func canonicalMap(m map[string]string) string {
+	var b strings.Builder
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		b.WriteString(k)
+		b.WriteByte(0)
+		b.WriteString(m[k])
+		b.WriteByte(0)
+	}
+	return b.String()
 }
 
 // mergeImageRows folds ordered rows into the first.

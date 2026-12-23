@@ -8,8 +8,8 @@ import (
 )
 
 const locationsDescription = "For a package or container image, locations says where it is installed: the container images " +
-	"that ship it (repository, tag, digest, account, region, in_registry, pushed_at; in_registry_known false means the " +
-	"registry was not read, so in_registry false is unknown), the workloads running each image " +
+	"that ship it (repository, tag, digest, account, region, in_registry, pushed_at; in_registry_known false means no " +
+	"registry listing returned the image, so in_registry false is unknown), the workloads running each image " +
 	"(running_count; running lists the first few) and the repositories linked to it (owners, with provenance and confidence). " +
 	"known false means NOT READ, never 'not installed'. owner_known false means no evidence links a repository, NOT that the " +
 	"image has no owner. running_known false means the workload read was cut short for that image. truncated true means " +

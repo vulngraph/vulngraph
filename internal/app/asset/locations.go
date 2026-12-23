@@ -10,11 +10,17 @@ import (
 // defined: only packages and container images have them.
 var ErrNoLocations = errors.New("asset: locations are defined for packages and container images only")
 
-// MetaInRegistry is a container_image row's registry verdict: "true" when a
-// registry listing returned the digest, "false" when a listing that would have
-// returned it (its repository read in full) did not. Absent is unknown: a
-// workload running an image says nothing about the registry it came from.
-const MetaInRegistry = "in_registry"
+// MetaInRegistry is "true" on a container_image row a registry listing
+// returned. Absent is unknown, never "not in a registry": a workload running an
+// image says nothing about the registry it came from, and a listing that did
+// not return a digest does not prove it absent (the listing and the workload
+// are read at different moments, and a multi-arch image's platform digest may
+// not be listed as its own image). MetaPushedAt is the push time that listing
+// reported.
+const (
+	MetaInRegistry = "in_registry"
+	MetaPushedAt   = "pushed_at"
+)
 
 const (
 	// DefaultLocationImages and MaxLocationImages bound how many images one
@@ -93,9 +99,9 @@ type InstalledImage struct {
 	AccountID  string
 	Region     string
 	Provider   Provider
-	// InRegistry is the registry verdict; InRegistryKnown false means no
-	// registry listing that could have returned the image was read, so
-	// InRegistry false is then not a measurement.
+	// InRegistry and InRegistryKnown are true when a registry listing returned
+	// the image. Otherwise both are false and the registry state is unknown:
+	// nothing here proves an image absent from a registry.
 	InRegistry      bool
 	InRegistryKnown bool
 	PushedAt        string

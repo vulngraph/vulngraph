@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { ChevronDown, PanelLeft, X } from "lucide-react";
 import { VLogomark } from "../VLogomark";
@@ -38,21 +38,44 @@ export function Sidebar({
   const current = activeEntry(location.pathname, search);
   const [closed, setClosed] = useState(readClosedGroups);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
 
-  // The drawer closes itself on navigation and on Escape, and takes focus so a
-  // keyboard user lands inside it.
+  // The open phone drawer is a modal dialog: it closes on navigation and on
+  // Escape, takes focus, keeps Tab inside, and hands focus back to whatever
+  // opened it (the top bar's menu button) when it closes.
   useEffect(() => {
     onCloseMobile();
   }, [location.pathname, location.searchStr, onCloseMobile]);
   useEffect(() => {
     if (!mobileOpen) return;
+    const opener = document.activeElement as HTMLElement | null;
     closeRef.current?.focus();
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") onCloseMobile();
     }
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      if (opener && opener.isConnected) opener.focus();
+    };
   }, [mobileOpen, onCloseMobile]);
+
+  function trapTab(e: ReactKeyboardEvent<HTMLDivElement>) {
+    if (!mobileOpen || e.key !== "Tab" || !drawerRef.current) return;
+    const items = Array.from(
+      drawerRef.current.querySelectorAll<HTMLElement>("a[href], button:not([disabled])"),
+    ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+    if (items.length === 0) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
 
   function toggleGroup(label: string) {
     setClosed((prev) => {
@@ -72,9 +95,13 @@ export function Sidebar({
       {mobileOpen && (
         <div aria-hidden="true" onClick={onCloseMobile} className="vg-scrim fixed inset-0 z-40 md:hidden" />
       )}
-      <nav
+      <div
+        ref={drawerRef}
         id="app-sidebar"
-        aria-label="Main"
+        role={mobileOpen ? "dialog" : undefined}
+        aria-modal={mobileOpen ? true : undefined}
+        aria-label={mobileOpen ? "Navigation" : undefined}
+        onKeyDown={trapTab}
         data-open={mobileOpen ? "true" : "false"}
         data-rail={rail ? "true" : "false"}
         className={[
@@ -102,7 +129,7 @@ export function Sidebar({
           </button>
         </div>
 
-        <div className={`min-h-0 flex-1 overflow-y-auto px-3 py-2 ${rail ? "md:px-2.5" : ""}`}>
+        <nav aria-label="Main" className={`min-h-0 flex-1 overflow-y-auto px-3 py-2 ${rail ? "md:px-2.5" : ""}`}>
           {NAV_GROUPS.map((group) => {
             const items = visibleItems(group);
             if (items.length === 0) return null;
@@ -159,7 +186,7 @@ export function Sidebar({
               </div>
             );
           })}
-        </div>
+        </nav>
 
         <div className="shrink-0 border-t border-border-subtle px-3 py-2">
           <div className="py-1 md:hidden">
@@ -178,7 +205,7 @@ export function Sidebar({
             <span className={hideText}>{rail ? "Expand sidebar" : "Collapse sidebar"}</span>
           </button>
         </div>
-      </nav>
+      </div>
     </>
   );
 }

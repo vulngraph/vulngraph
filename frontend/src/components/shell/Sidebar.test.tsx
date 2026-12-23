@@ -17,32 +17,65 @@ async function mainNav() {
   return screen.findByRole("navigation", { name: "Main" });
 }
 
+// The sidebar's outer element: the drawer on a phone, the column on desktop.
+async function sidebar() {
+  await mainNav();
+  return document.getElementById("app-sidebar")!;
+}
+
 describe("mobile drawer", () => {
   test("the menu button opens the drawer; the close button, Escape and navigating close it", async () => {
     server.use(meHandler("viewer"));
     const { router } = renderApp(QUIET_PAGE);
-    const nav = await mainNav();
+    const drawer = await sidebar();
     const open = screen.getByRole("button", { name: "Open navigation" });
-    expect(nav).toHaveAttribute("data-open", "false");
+    expect(drawer).toHaveAttribute("data-open", "false");
     expect(open).toHaveAttribute("aria-expanded", "false");
+    // Closed, it is plain navigation, not a dialog.
+    expect(screen.queryByRole("dialog", { name: "Navigation" })).not.toBeInTheDocument();
 
+    open.focus();
     fireEvent.click(open);
-    expect(nav).toHaveAttribute("data-open", "true");
+    expect(drawer).toHaveAttribute("data-open", "true");
     expect(open).toHaveAttribute("aria-expanded", "true");
-    // Focus moves into the drawer.
-    expect(within(nav).getByRole("button", { name: "Close navigation" })).toHaveFocus();
-
-    fireEvent.click(within(nav).getByRole("button", { name: "Close navigation" }));
-    expect(nav).toHaveAttribute("data-open", "false");
+    expect(screen.getByRole("dialog", { name: "Navigation" })).toBe(drawer);
+    expect(drawer).toHaveAttribute("aria-modal", "true");
+    // Focus moves into the drawer, and goes back to the menu button on close.
+    const close = within(drawer).getByRole("button", { name: "Close navigation" });
+    expect(close).toHaveFocus();
+    fireEvent.click(close);
+    expect(drawer).toHaveAttribute("data-open", "false");
+    expect(open).toHaveFocus();
 
     fireEvent.click(open);
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(nav).toHaveAttribute("data-open", "false");
+    expect(drawer).toHaveAttribute("data-open", "false");
+    expect(open).toHaveFocus();
 
     fireEvent.click(open);
-    fireEvent.click(within(nav).getByRole("link", { name: "Alerts" }));
+    fireEvent.click(within(drawer).getByRole("link", { name: "Alerts" }));
     await waitFor(() => expect(router.state.location.search).toMatchObject({ sub: "alerts" }));
-    expect(nav).toHaveAttribute("data-open", "false");
+    expect(drawer).toHaveAttribute("data-open", "false");
+  });
+
+  test("Tab stays inside the open drawer", async () => {
+    server.use(meHandler("viewer"));
+    renderApp(QUIET_PAGE);
+    const drawer = await sidebar();
+    // jsdom has no layout, so give every control an offsetParent.
+    Object.defineProperty(HTMLElement.prototype, "offsetParent", { configurable: true, get() { return document.body; } });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
+      const focusable = Array.from(drawer.querySelectorAll<HTMLElement>("a[href], button:not([disabled])"));
+      const [first, last] = [focusable[0], focusable[focusable.length - 1]];
+      last.focus();
+      fireEvent.keyDown(last, { key: "Tab" });
+      expect(first).toHaveFocus();
+      fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
+      expect(last).toHaveFocus();
+    } finally {
+      delete (HTMLElement.prototype as { offsetParent?: unknown }).offsetParent;
+    }
   });
 });
 
@@ -50,19 +83,19 @@ describe("desktop sidebar", () => {
   test("collapses to an icon rail and remembers it", async () => {
     server.use(meHandler("viewer"));
     const first = renderApp(QUIET_PAGE);
-    const nav = await mainNav();
-    fireEvent.click(within(nav).getByRole("button", { name: "Collapse sidebar" }));
-    expect(nav).toHaveAttribute("data-rail", "true");
+    const side = await sidebar();
+    fireEvent.click(within(side).getByRole("button", { name: "Collapse sidebar" }));
+    expect(side).toHaveAttribute("data-rail", "true");
     // Labels stay in the accessibility tree, and each icon gets a tooltip.
-    expect(within(nav).getByRole("link", { name: "Findings" })).toHaveAttribute("title", "Findings");
+    expect(within(side).getByRole("link", { name: "Findings" })).toHaveAttribute("title", "Findings");
     first.unmount();
 
     renderApp(QUIET_PAGE);
-    expect(await mainNav()).toHaveAttribute("data-rail", "true");
+    expect(await sidebar()).toHaveAttribute("data-rail", "true");
     act(() => {
       fireEvent.keyDown(window, { key: "[" });
     });
-    expect(await mainNav()).toHaveAttribute("data-rail", "false");
+    expect(await sidebar()).toHaveAttribute("data-rail", "false");
   });
 
   test("a group folds away and stays folded, but the current page's group can't be folded", async () => {

@@ -75,7 +75,8 @@ func (*MalFeedWorker) Timeout(_ *river.Job[RefreshMalFeedArgs]) time.Duration {
 // MalFeedQuerier) and cross-references any new advisories against the current
 // package inventory, independent of the daily per-package refresh_osv sweep.
 // A file the feed ships unusable is skipped, counted and logged, never retried
-// (see FetchSince); the daily sweep still covers its MAL-* advisory. A GitHub
+// (see FetchSince); refresh_osv may surface its advisory after up to 7 days
+// (osvRescanAfter), or never if OSV also rejects the record. A GitHub
 // rate limit snoozes the job to the reset time instead of failing an attempt.
 // It only ever ADDS findings — resolution stays owned entirely by refresh_osv's
 // own reconcile pass (osv.go), so the two jobs' responsibilities never
@@ -93,8 +94,8 @@ type MalFeedWorker struct {
 }
 
 // recordSkipped counts the files a run gave up on. They are not retried: the
-// watermark moves past them, and only the daily refresh_osv sweep can still
-// find their advisories.
+// watermark moves past them, and only refresh_osv can still find their
+// advisories, after up to osvRescanAfter (7 days) or never if OSV rejects them.
 func (w *MalFeedWorker) recordSkipped(logger *zerolog.Logger, skipped []osv.MalSkip) {
 	if len(skipped) == 0 {
 		return
@@ -107,7 +108,7 @@ func (w *MalFeedWorker) recordSkipped(logger *zerolog.Logger, skipped []osv.MalS
 		w.metrics.ObserveMalFeedSkipped(reason, n)
 	}
 	logger.Error().Int("skipped_files", len(skipped)).
-		Msg("osv malfeed: advisory files skipped and not retried; refresh_osv's daily sweep is the only path left for them")
+		Msg("osv malfeed: advisory files skipped and not retried; refresh_osv may surface them after up to 7 days, or never if OSV also rejects them")
 }
 
 func (w *MalFeedWorker) Work(ctx context.Context, _ *river.Job[RefreshMalFeedArgs]) error {

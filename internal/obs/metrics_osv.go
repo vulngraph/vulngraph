@@ -40,7 +40,7 @@ func (c *liveCollector) describeOSVScanStaleness(ch chan<- *prometheus.Desc) {
 func newMalFeedSkipped() *prometheus.CounterVec {
 	return prometheus.NewCounterVec(prometheus.CounterOpts{
 		Namespace: namespace, Subsystem: "osv_malfeed", Name: "skipped_files_total",
-		Help: "Advisory files the OSV malicious-packages feed job skipped without retrying, by reason (invalid = not a JSON MAL-* advisory, not_found = 404 at the pinned commit, e.g. added and removed within one batch). A skipped file never reaches the hourly fast path; only the daily refresh_osv sweep can still find its advisory. A steady nonzero rate means the upstream feed is shipping bad records.",
+		Help: "Advisory files the OSV malicious-packages feed job skipped without retrying, by reason (invalid = a JSON object that is not a MAL-* advisory, not_found = 404 at the pinned commit for a path the batch removed or renamed away). A skipped file never reaches the hourly fast path; refresh_osv may surface its advisory after up to 7 days (osvRescanAfter), or never if OSV also rejects the record. A steady nonzero rate means the upstream feed is shipping bad records.",
 	}, []string{"reason"})
 }
 

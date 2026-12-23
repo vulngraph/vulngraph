@@ -36,6 +36,11 @@ type fakeGitHub struct {
 	// apiStatusRef, when that is set) with this status and rawHeader instead.
 	apiStatus    int
 	apiStatusRef string
+	// listStatus, when set, answers the commits listing with this status and
+	// rawHeader.
+	listStatus int
+	// rawContentType, when set, is the Content-Type of every served raw file.
+	rawContentType string
 	// rawTruncated lists paths whose body is cut short of its Content-Length.
 	rawTruncated map[string]bool
 	rawHeader    http.Header
@@ -49,6 +54,7 @@ type commitFixture struct {
 type compareFileFixture struct {
 	Filename string
 	Status   string
+	Previous string // previous_filename of a rename
 }
 
 func (f *fakeGitHub) server(t *testing.T) *httptest.Server {
@@ -57,6 +63,13 @@ func (f *fakeGitHub) server(t *testing.T) *httptest.Server {
 
 	// Listing endpoint: GET /repos/.../commits?path=...&since=...&per_page=...&page=...
 	mux.HandleFunc("GET /repos/ossf/malicious-packages/commits", func(w http.ResponseWriter, r *http.Request) {
+		if f.listStatus != 0 {
+			for k, v := range f.rawHeader {
+				w.Header()[k] = v
+			}
+			w.WriteHeader(f.listStatus)
+			return
+		}
 		sinceStr := r.URL.Query().Get("since")
 		since, err := time.Parse(time.RFC3339, sinceStr)
 		require.NoError(t, err)
@@ -152,7 +165,11 @@ func (f *fakeGitHub) server(t *testing.T) *httptest.Server {
 		}
 		body.Commit.Committer.Date = cf.Date
 		for _, cff := range cf.Files[start:end] {
-			body.Files = append(body.Files, map[string]string{"filename": cff.Filename, "status": cff.Status})
+			file := map[string]string{"filename": cff.Filename, "status": cff.Status}
+			if cff.Previous != "" {
+				file["previous_filename"] = cff.Previous
+			}
+			body.Files = append(body.Files, file)
 		}
 		_ = json.NewEncoder(w).Encode(body)
 	})
@@ -183,6 +200,9 @@ func (f *fakeGitHub) server(t *testing.T) *httptest.Server {
 		if !ok {
 			http.NotFound(w, r)
 			return
+		}
+		if f.rawContentType != "" {
+			w.Header().Set("Content-Type", f.rawContentType)
 		}
 		fmt.Fprint(w, content)
 	})
@@ -419,6 +439,160 @@ func TestMalFeedClient_FetchSince_TransientFailuresFailTheRun(t *testing.T) {
 			require.Empty(t, records)
 			require.Empty(t, skipped)
 		})
+	}
+}
+
+// A file renamed away later in the batch is gone at the pinned commit too.
+func TestMalFeedClient_FetchSince_RenamedAwayInBatchIsSkipped(t *testing.T) {
+	const oldPath, newPath = "osv/malicious/npm/keyv/MAL-2026-11524.json", "osv/malicious/npm/keyv2/MAL-2026-11524.json"
+	gh := &fakeGitHub{
+		commits: map[string]commitFixture{
+			"old": {Date: t0},
+			"c1":  {Date: t0.Add(1 * time.Hour), Files: []compareFileFixture{{Filename: oldPath, Status: "added"}}},
+			"c2":  {Date: t0.Add(2 * time.Hour), Files: []compareFileFixture{{Filename: newPath, Status: "renamed", Previous: oldPath}}},
+		},
+		raw: map[string]string{newPath: keyvMalRecord},
+	}
+	c := newTestMalFeedClient(t, gh.server(t))
+
+	records, head, skipped, err := c.FetchSince(context.Background(), "old")
+	require.NoError(t, err)
+	require.Equal(t, "c2", head)
+	require.Len(t, records, 1)
+	require.Equal(t, []MalSkip{{Path: oldPath, Reason: MalSkipNotFound}}, skipped)
+}
+
+// A 404 nothing in the batch explains (CDN lag on a fresh commit, a revoked
+// token) may succeed on retry, so it fails the run.
+func TestMalFeedClient_FetchSince_UnexplainedNotFoundFailsTheRun(t *testing.T) {
+	gh := &fakeGitHub{
+		commits: map[string]commitFixture{
+			"old": {Date: t0},
+			"head": {Date: t0.Add(time.Hour), Files: []compareFileFixture{
+				{Filename: "osv/malicious/npm/keyv/MAL-2026-11524.json", Status: "added"},
+				{Filename: "osv/malicious/npm/cacheable/MAL-2026-11963.json", Status: "added"},
+			}},
+		},
+		raw: map[string]string{"osv/malicious/npm/cacheable/MAL-2026-11963.json": cacheableMalRecord},
+	}
+	c := newTestMalFeedClient(t, gh.server(t))
+
+	records, head, skipped, err := c.FetchSince(context.Background(), "old")
+	require.Error(t, err)
+	require.Equal(t, "old", head)
+	require.Empty(t, records)
+	require.Empty(t, skipped)
+}
+
+// An empty or non-JSON 200 (a proxy page, a cut-off response) is transient;
+// only a JSON object that is not a MAL advisory is a permanent bad record.
+func TestMalFeedClient_FetchSince_NonJSONBodyFailsTheRun(t *testing.T) {
+	for name, tc := range map[string]struct{ body, contentType string }{
+		"empty body":         {body: ""},
+		"html body":          {body: "<html><body>blocked</body></html>"},
+		"html content type":  {body: keyvMalRecord, contentType: "text/html; charset=utf-8"},
+		"json array":         {body: `[{"id": "MAL-1"}]`},
+		"whitespace only":    {body: " \n"},
+		"plain text message": {body: "rate limited"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gh := &fakeGitHub{
+				commits: map[string]commitFixture{
+					"old": {Date: t0},
+					"head": {Date: t0.Add(time.Hour), Files: []compareFileFixture{
+						{Filename: "osv/malicious/npm/keyv/MAL-2026-11524.json", Status: "added"},
+					}},
+				},
+				raw:            map[string]string{"osv/malicious/npm/keyv/MAL-2026-11524.json": tc.body},
+				rawContentType: tc.contentType,
+			}
+			c := newTestMalFeedClient(t, gh.server(t))
+
+			_, head, skipped, err := c.FetchSince(context.Background(), "old")
+			require.Error(t, err)
+			require.Equal(t, "old", head)
+			require.Empty(t, skipped)
+		})
+	}
+}
+
+// Every file of a multi-file batch being invalid points at a broken response
+// path, so the run fails; one bad file among several is still just skipped.
+func TestMalFeedClient_FetchSince_AllInvalidBatchFailsTheRun(t *testing.T) {
+	gh := &fakeGitHub{
+		commits: map[string]commitFixture{
+			"old": {Date: t0},
+			"head": {Date: t0.Add(time.Hour), Files: []compareFileFixture{
+				{Filename: "osv/malicious/npm/a/MAL-2026-1.json", Status: "added"},
+				{Filename: "osv/malicious/npm/b/MAL-2026-2.json", Status: "added"},
+			}},
+		},
+		raw: map[string]string{
+			"osv/malicious/npm/a/MAL-2026-1.json": `{"id": "GHSA-aaaa"}`,
+			"osv/malicious/npm/b/MAL-2026-2.json": `{"summary": "no id"}`,
+		},
+	}
+	c := newTestMalFeedClient(t, gh.server(t))
+
+	_, head, skipped, err := c.FetchSince(context.Background(), "old")
+	require.Error(t, err)
+	require.Equal(t, "old", head)
+	require.Empty(t, skipped)
+}
+
+func TestMalFeedClient_FetchSince_RateLimitOnColdStartAndListing(t *testing.T) {
+	header := http.Header{"Retry-After": {"60"}}
+	for name, tc := range map[string]struct {
+		gh   *fakeGitHub
+		last string
+	}{
+		"head lookup": {
+			gh:   &fakeGitHub{apiStatus: http.StatusTooManyRequests, apiStatusRef: "main", rawHeader: header},
+			last: "",
+		},
+		"commit listing": {
+			gh: &fakeGitHub{
+				commits:    map[string]commitFixture{"old": {Date: t0}},
+				listStatus: http.StatusForbidden,
+				rawHeader:  http.Header{"X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)}},
+			},
+			last: "old",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newTestMalFeedClient(t, tc.gh.server(t))
+			_, _, _, err := c.FetchSince(context.Background(), tc.last)
+			var limited *RateLimitedError
+			require.ErrorAs(t, err, &limited)
+		})
+	}
+}
+
+// One file rate limited and another failing otherwise must still surface the
+// rate limit, so the job snoozes instead of burning an attempt.
+func TestMalFeedClient_FetchSince_MixedFailuresKeepRateLimitFindable(t *testing.T) {
+	gh := &fakeGitHub{
+		commits: map[string]commitFixture{
+			"old": {Date: t0},
+			"head": {Date: t0.Add(time.Hour), Files: []compareFileFixture{
+				{Filename: "osv/malicious/npm/a/MAL-2026-1.json", Status: "added"},
+				{Filename: "osv/malicious/npm/b/MAL-2026-2.json", Status: "added"},
+				{Filename: "osv/malicious/npm/c/MAL-2026-3.json", Status: "added"},
+			}},
+		},
+		rawStatus: map[string]int{
+			"osv/malicious/npm/a/MAL-2026-1.json": http.StatusTooManyRequests,
+			"osv/malicious/npm/b/MAL-2026-2.json": http.StatusInternalServerError,
+			"osv/malicious/npm/c/MAL-2026-3.json": http.StatusBadGateway,
+		},
+		rawHeader: http.Header{"Retry-After": {"60"}},
+	}
+	c := newTestMalFeedClient(t, gh.server(t))
+
+	for range 20 { // goroutine completion order varies
+		_, _, _, err := c.FetchSince(context.Background(), "old")
+		var limited *RateLimitedError
+		require.ErrorAs(t, err, &limited)
 	}
 }
 

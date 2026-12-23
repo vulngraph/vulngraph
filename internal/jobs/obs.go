@@ -28,9 +28,12 @@ func (mw *obsMiddleware) Work(ctx context.Context, job *rivertype.JobRow, doInne
 	defer end()
 	start := time.Now()
 	err := doInner(ctx)
+	var snooze *rivertype.JobSnoozeError
 	status := "ok"
 	if errors.Is(err, worklimit.ErrDeferred) || errors.Is(context.Cause(ctx), worklimit.ErrDeferred) {
 		status = "deferred"
+	} else if errors.As(err, &snooze) {
+		status = "snoozed"
 	} else if err != nil {
 		status = "error"
 	}

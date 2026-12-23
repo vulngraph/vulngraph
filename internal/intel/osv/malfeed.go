@@ -1,6 +1,7 @@
 package osv
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -99,8 +100,8 @@ type MalRecord struct {
 
 // Reasons a feed file is skipped, the label values of the skipped-files metric.
 const (
-	MalSkipInvalid  = "invalid"   // body is not a JSON advisory, or its id is missing or not MAL-*
-	MalSkipNotFound = "not_found" // 404 at the pinned commit, e.g. added and removed within one batch
+	MalSkipInvalid  = "invalid"   // a JSON object whose id is missing or not MAL-*, or that does not parse
+	MalSkipNotFound = "not_found" // 404 at the pinned commit for a path the batch removed or renamed away
 )
 
 // MalSkip is one advisory file FetchSince could not use and will not retry.
@@ -190,15 +191,18 @@ func NewMalFeedClient(token string) *MalFeedClient {
 // slower daily sweep already covers.
 //
 // Every selected commit must be listed and every advisory file fetched before
-// the watermark advances, so a transport error, a 5xx or a rate limit fails
-// the run and the next run retries from lastSHA. A file whose content is
-// permanently unusable (not a MAL-* JSON advisory, or 404 at the pinned commit
-// because a later commit in the batch removed it) is the exception: retrying
-// it can never succeed and would hold the watermark forever, so it is
-// returned in skipped and the watermark advances. A skipped file is lost to
-// this fast path only; the daily refresh_osv sweep still finds its MAL-*
-// advisory through /v1/querybatch like any other OSV record. A rate-limited
-// run fails with a *RateLimitedError the caller can wait out.
+// the watermark advances, so a transport error, a 5xx, a rate limit, an empty
+// or non-JSON body, or a 404 nothing in the batch explains fails the run and
+// the next run retries from lastSHA. Two kinds of file are the exception,
+// because retrying them can never succeed and would hold the watermark
+// forever: a JSON object that is not a MAL-* advisory, and a 404 for a path
+// the batch itself removed or renamed away. They are returned in skipped and
+// the watermark advances. A batch of two or more files that are all invalid
+// still fails the run. A skipped file is lost to this fast path, not
+// necessarily recovered: the daily refresh_osv sweep skips packages scanned
+// within osvRescanAfter (7 days), so the advisory may take up to 7 days to
+// surface through /v1/querybatch, or never if OSV also rejects the record. A
+// rate-limited run fails with a *RateLimitedError the caller can wait out.
 func (c *MalFeedClient) FetchSince(ctx context.Context, lastSHA string) (records []MalRecord, watermark string, skipped []MalSkip, err error) {
 	if lastSHA == "" {
 		head, err := c.headSHA(ctx)
@@ -230,11 +234,15 @@ func (c *MalFeedClient) FetchSince(ctx context.Context, lastSHA string) (records
 	newWatermark := commits[len(commits)-1]
 
 	seen := map[string]bool{}
+	removedInBatch := map[string]bool{}
 	var files []string
 	for _, sha := range commits {
-		fs, err := c.commitFiles(ctx, sha)
+		fs, gone, err := c.commitFiles(ctx, sha)
 		if err != nil {
 			return nil, lastSHA, nil, fmt.Errorf("FetchSince: commit %s: %w", sha, err)
+		}
+		for _, g := range gone {
+			removedInBatch[g] = true
 		}
 		for _, f := range fs {
 			if !seen[f] {
@@ -283,9 +291,9 @@ func (c *MalFeedClient) FetchSince(ctx context.Context, lastSHA string) (records
 			case errors.Is(err, errMalInvalid):
 				skipped = append(skipped, MalSkip{Path: path, Reason: MalSkipInvalid})
 				logger.Error().Err(err).Str("mal_feed_entry", path).Msg("osv malfeed: advisory file unusable; skipped, not retried")
-			case errors.Is(err, errMalNotFound):
+			case errors.Is(err, errMalNotFound) && removedInBatch[path]:
 				skipped = append(skipped, MalSkip{Path: path, Reason: MalSkipNotFound})
-				logger.Error().Err(err).Str("mal_feed_entry", path).Msg("osv malfeed: advisory file missing at pinned commit; skipped, not retried")
+				logger.Error().Err(err).Str("mal_feed_entry", path).Msg("osv malfeed: advisory file removed later in the batch; skipped, not retried")
 			default:
 				fetchErr = errors.Join(fetchErr, fmt.Errorf("FetchSince: advisory %s: %w", path, err))
 			}
@@ -295,8 +303,23 @@ func (c *MalFeedClient) FetchSince(ctx context.Context, lastSHA string) (records
 	if fetchErr != nil {
 		return nil, lastSHA, nil, fetchErr
 	}
+	// Every file of a multi-file batch unusable looks like a broken response
+	// path, not a run of bad records.
+	if invalid := countSkips(skipped, MalSkipInvalid); len(files) > 1 && invalid == len(files) {
+		return nil, lastSHA, nil, fmt.Errorf("FetchSince: all %d advisory files in the batch are invalid; retrying", invalid)
+	}
 	sort.Slice(skipped, func(i, j int) bool { return skipped[i].Path < skipped[j].Path })
 	return out, newWatermark, skipped, nil
+}
+
+func countSkips(skipped []MalSkip, reason string) int {
+	n := 0
+	for _, s := range skipped {
+		if s.Reason == reason {
+			n++
+		}
+	}
+	return n
 }
 
 func (c *MalFeedClient) authedRequest(ctx context.Context, url string) (*http.Request, error) {
@@ -443,45 +466,53 @@ func (c *MalFeedClient) listCommitsSince(ctx context.Context, since time.Time, e
 // continuing up to 3000 files; malFeedMaxCommitFilePages bounds this at that
 // same ceiling (10 pages × 300). Exhausting it fails the read so the
 // watermark cannot skip files that were never enumerated.
-func (c *MalFeedClient) commitFiles(ctx context.Context, sha string) ([]string, error) {
+//
+// gone lists the paths this commit removed or renamed away: the only
+// evidence that a later 404 at a pinned commit is permanent.
+func (c *MalFeedClient) commitFiles(ctx context.Context, sha string) (out, gone []string, err error) {
 	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/commits/%s", malFeedOwner, malFeedRepo, sha)
-	var out []string
 	for page := 1; url != ""; page++ {
 		if page > malFeedMaxCommitFilePages {
-			return nil, fmt.Errorf("commitFiles %s: pagination exceeds %d pages", sha, malFeedMaxCommitFilePages)
+			return nil, nil, fmt.Errorf("commitFiles %s: pagination exceeds %d pages", sha, malFeedMaxCommitFilePages)
 		}
 		req, err := c.authedRequest(ctx, url)
 		if err != nil {
-			return nil, fmt.Errorf("commitFiles: %w", err)
+			return nil, nil, fmt.Errorf("commitFiles: %w", err)
 		}
 		resp, err := c.client.Do(req)
 		if err != nil {
-			return nil, fmt.Errorf("commitFiles: %w", err)
+			return nil, nil, fmt.Errorf("commitFiles: %w", err)
 		}
 		var body struct {
 			Files []struct {
-				Filename string `json:"filename"`
-				Status   string `json:"status"`
+				Filename         string `json:"filename"`
+				PreviousFilename string `json:"previous_filename"`
+				Status           string `json:"status"`
 			} `json:"files"`
 		}
 		decodeErr := json.NewDecoder(resp.Body).Decode(&body)
 		next := nextPageLink(resp.Header.Get("Link"))
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			return nil, statusError(fmt.Sprintf("commitFiles %s (page %d)", sha, page), resp)
+			return nil, nil, statusError(fmt.Sprintf("commitFiles %s (page %d)", sha, page), resp)
 		}
 		if decodeErr != nil {
-			return nil, fmt.Errorf("commitFiles %s: decode (page %d): %w", sha, page, decodeErr)
+			return nil, nil, fmt.Errorf("commitFiles %s: decode (page %d): %w", sha, page, decodeErr)
 		}
 		if body.Files == nil {
-			return nil, fmt.Errorf("commitFiles %s: missing files (page %d)", sha, page)
+			return nil, nil, fmt.Errorf("commitFiles %s: missing files (page %d)", sha, page)
 		}
 		for _, f := range body.Files {
 			if f.Filename == "" || f.Status == "" {
-				return nil, fmt.Errorf("commitFiles %s: file missing identity or status (page %d)", sha, page)
+				return nil, nil, fmt.Errorf("commitFiles %s: file missing identity or status (page %d)", sha, page)
+			}
+			if f.Status == "renamed" && f.PreviousFilename != "" {
+				gone = append(gone, f.PreviousFilename)
 			}
 			if f.Status == "removed" {
-				continue // a withdrawn/renamed record — resolution is refresh_osv's job, not this one's
+				// A withdrawn record — resolution is refresh_osv's job, not this one's.
+				gone = append(gone, f.Filename)
+				continue
 			}
 			if malFeedRecordPath.MatchString(f.Filename) {
 				out = append(out, f.Filename)
@@ -489,7 +520,7 @@ func (c *MalFeedClient) commitFiles(ctx context.Context, sha string) ([]string, 
 		}
 		url = next
 	}
-	return out, nil
+	return out, gone, nil
 }
 
 // nextPageLink extracts the rel="next" URL from an RFC 5988 Link header, or
@@ -531,6 +562,9 @@ func (c *MalFeedClient) fetchRecord(ctx context.Context, path, atSHA string) (Ma
 	if resp.StatusCode != http.StatusOK {
 		return MalRecord{}, statusError("fetchRecord "+path, resp)
 	}
+	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+		return MalRecord{}, fmt.Errorf("fetchRecord %s: HTML response, likely an intercepting proxy", path)
+	}
 	return decodeMalRecord(path, resp.Body)
 }
 
@@ -539,8 +573,9 @@ func (c *MalFeedClient) fetchRecord(ctx context.Context, path, atSHA string) (Ma
 // need that field (a query is already scoped to one package), but this diff
 // has no query to scope it, so it needs the exact version list itself.
 //
-// A body that cannot be read is a transport failure and is returned bare so
-// the run retries; a body that was read but is not a MAL-* advisory wraps
+// A body that cannot be read, is empty, or does not start with a JSON object
+// is a transport-class failure and is returned without errMalInvalid so the
+// run retries; only a JSON object that is not a MAL-* advisory wraps
 // errMalInvalid, which FetchSince skips instead of retrying.
 func decodeMalRecord(path string, body io.Reader) (MalRecord, error) {
 	var raw struct {
@@ -564,6 +599,11 @@ func decodeMalRecord(path string, body io.Reader) (MalRecord, error) {
 	data, err := io.ReadAll(body)
 	if err != nil {
 		return MalRecord{}, fmt.Errorf("read %s: %w", path, err)
+	}
+	if trimmed := bytes.TrimSpace(data); len(trimmed) == 0 || trimmed[0] != '{' {
+		// Not even shaped like an advisory: a proxy page or a cut-off
+		// response, which a retry may fix.
+		return MalRecord{}, fmt.Errorf("%s: response is empty or not a JSON object", path)
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return MalRecord{}, fmt.Errorf("decode %s: %w: %w", path, errMalInvalid, err)

@@ -44,7 +44,21 @@ type migrationStatusFunc func(ctx context.Context) ([]migrate.DBStatus, error)
 //
 // wait mirrors the loop for the worker's status endpoint and gauge: set while
 // migrations are pending, cleared when they are applied.
-func waitForMigrations(ctx context.Context, status migrationStatusFunc, timing migrationWaitTiming, wait *graphstore.MigrationWait) error {
+// migrationWaitRecorder is what the wait loop reports to: the worker's status
+// endpoint (graphstore.MigrationWait) or nothing, for the scanner.
+type migrationWaitRecorder interface {
+	Set(pending []string)
+	Clear()
+}
+
+// noMigrationWait records nothing. The scanner serves no graph status, and must
+// not reach graphstore code (internal/migrate checks what the scanner reaches).
+type noMigrationWait struct{}
+
+func (noMigrationWait) Set([]string) {}
+func (noMigrationWait) Clear()       {}
+
+func waitForMigrations(ctx context.Context, status migrationStatusFunc, timing migrationWaitTiming, wait migrationWaitRecorder) error {
 	logger := log.FromContext(ctx)
 	backoff := timing.minBackoff
 	waited := false

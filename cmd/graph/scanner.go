@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/vulngraph/vulngraph/internal/app/graphstore"
 	"github.com/vulngraph/vulngraph/internal/db"
 	"github.com/vulngraph/vulngraph/internal/jobs"
 	"github.com/vulngraph/vulngraph/internal/obs"
@@ -13,7 +12,7 @@ import (
 
 // scanner runs opt-in VM disk-volume jobs with isolated credentials.
 func scanner(ctx context.Context, getenv func(string) string) error {
-	if err := waitForMigrations(ctx, migrateStatus(getenv), defaultMigrationWaitTiming, graphstore.NewMigrationWait()); err != nil {
+	if err := waitForMigrations(ctx, migrateStatus(getenv), defaultMigrationWaitTiming, noMigrationWait{}); err != nil {
 		return fmt.Errorf("scanner: %w", err)
 	}
 	pool, err := db.NewPool(ctx, pgDSN(getenv), int32(envInt(getenv, "PG_MAX_CONNS_SCANNER", db.MaxConnsScanner)))

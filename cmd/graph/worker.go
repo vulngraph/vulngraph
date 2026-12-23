@@ -517,6 +517,10 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	if err != nil {
 		return fmt.Errorf("worker: %w", err)
 	}
+	costCollect, err := costCollectDeps(getenv, pool, connectorSvc)
+	if err != nil {
+		return fmt.Errorf("worker: %w", err)
+	}
 
 	if graphDB != nil {
 		graphDB.WithWorkCapacity(capacity)
@@ -526,6 +530,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	client, err := jobs.NewClient(pool, jobs.Deps{
 		Capacity:           capacity,
 		Metrics:            metrics,
+		CostCollect:        costCollect,
 		ImageVuln:          imageVulnScanner,
 		ImageExecutables:   runtimeevent.NewCHRepo(ch),
 		BaseImageCatalogue: baseCatalogue,

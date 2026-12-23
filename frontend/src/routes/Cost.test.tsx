@@ -27,15 +27,16 @@ function costAtRiskHandler(total = 7000, returned = 2) {
   );
 }
 
-function costStatusHandler(collected: boolean) {
+function costStatusHandler(collected: boolean, failure = "permission_denied", collectionState = "enabled") {
   return http.get("/api/cost/status", () =>
     HttpResponse.json({
       connectors: collected
-        ? [{ connector_id: "c-1", account_id: "1234", outcome: "ok", snapshots_stored: 120, last_collected_at: "2026-08-21T00:00:00Z" }]
-        : [{ connector_id: "c-1", account_id: "1234", outcome: "permission_denied", detail: "AccessDeniedException", snapshots_stored: 0, attempt_at: "2026-08-21T00:00:00Z" }],
+        ? [{ connector_id: "c-1", account_id: "1234", account_known: true, outcome: "ok", snapshots_stored: 120, last_collected_at: "2026-08-21T00:00:00Z" }]
+        : [{ connector_id: "c-1", account_known: false, outcome: failure, snapshots_stored: 0, attempt_at: "2026-08-21T00:00:00Z" }],
       snapshots_total: collected ? 120 : 0,
       collected,
       required_iam_permission: "ce:GetCostAndUsage",
+      collection_state: collectionState,
     }),
   );
 }
@@ -73,10 +74,78 @@ test("a permission denial is reported as a denial, never as 'no anomalies'", asy
 
   expect(await screen.findByText("No billing data collected")).toBeInTheDocument();
   expect(screen.getAllByText(/ce:GetCostAndUsage/).length).toBeGreaterThan(0);
-  expect(screen.getByText(/AWS denied the Cost Explorer call/)).toBeInTheDocument();
+  expect(screen.getAllByText(/AWS denied the Cost Explorer call/).length).toBeGreaterThan(0);
+  expect(screen.getByRole("link", { name: "Cost Explorer setup guide" })).toHaveAttribute(
+    "href",
+    expect.stringContaining("docs/iam/cost-explorer-permission.md"),
+  );
   // The old copy claimed health, and the old advice could not be acted on.
   expect(screen.queryByText(/No cost anomalies/)).not.toBeInTheDocument();
   expect(screen.queryByText(/Run a CSPM scan/)).not.toBeInTheDocument();
+});
+
+// The live failure: every connector failed AssumeRole, while the headline
+// blamed a missing IAM permission. The headline names the recorded cause.
+test("a credential failure is headlined as a credential failure, not a missing permission", async () => {
+  server.use(meHandler("viewer"), costAtRiskHandler(), costStatusHandler(false, "credential_error"), connectorsHandler);
+
+  renderApp("/investigate/cost");
+
+  expect(await screen.findByText("No billing data collected")).toBeInTheDocument();
+  expect(screen.getByText(/Cost Explorer was never called: the connector's AWS credentials could not be obtained/)).toBeInTheDocument();
+  expect(screen.queryByText(/missing IAM permission/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/AWS denied the Cost Explorer call/)).not.toBeInTheDocument();
+});
+
+// A switched-off worker is named as the cause, instead of promising a run
+// every 6 hours that will never come.
+test("switched-off collection says so", async () => {
+  server.use(
+    meHandler("viewer"),
+    costAtRiskHandler(),
+    http.get("/api/cost/status", () =>
+      HttpResponse.json({
+        connectors: [],
+        snapshots_total: 0,
+        collected: false,
+        required_iam_permission: "ce:GetCostAndUsage",
+        collection_state: "disabled",
+      }),
+    ),
+    connectorsHandler,
+  );
+
+  renderApp("/investigate/cost");
+
+  expect(await screen.findByText("Cost collection is switched off")).toBeInTheDocument();
+  expect(screen.queryByText(/No collection attempt has been recorded yet/)).not.toBeInTheDocument();
+});
+
+// One connector collecting must not hide another's failure.
+test("a failing connector is shown even when others have billing data", async () => {
+  server.use(
+    meHandler("viewer"),
+    costAtRiskHandler(),
+    http.get("/api/cost/status", () =>
+      HttpResponse.json({
+        connectors: [
+          { connector_id: "c-1", account_id: "1234", account_known: true, outcome: "ok", snapshots_stored: 120 },
+          { connector_id: "c-2", account_known: false, outcome: "credential_error", snapshots_stored: 0 },
+        ],
+        snapshots_total: 120,
+        collected: true,
+        required_iam_permission: "ce:GetCostAndUsage",
+        collection_state: "enabled",
+      }),
+    ),
+    http.get("/api/cost/anomalies", () => HttpResponse.json({ items: [] })),
+    connectorsHandler,
+  );
+
+  renderApp("/investigate/cost");
+
+  expect(await screen.findByText("Some connectors are not collecting")).toBeInTheDocument();
+  expect(screen.getAllByText(/AWS credentials could not be obtained/).length).toBeGreaterThan(0);
 });
 
 test("the dead waste estimator and the stale-asset tautology are gone", async () => {

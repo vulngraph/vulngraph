@@ -15,7 +15,7 @@ import (
 type Svc interface {
 	GetSnapshots(ctx context.Context, connectorID string, days int) ([]CostSnapshot, error)
 	GetAnomalies(ctx context.Context, connectorID string) ([]CostAnomaly, error)
-	Statuses(ctx context.Context) ([]CollectStatus, error)
+	Report(ctx context.Context) (StatusReport, error)
 }
 
 // Handler serves cost data endpoints.
@@ -115,6 +115,7 @@ func (h *Handler) Anomalies(w http.ResponseWriter, r *http.Request) {
 type collectStatusResponse struct {
 	ConnectorID     string `json:"connector_id"`
 	AccountID       string `json:"account_id,omitempty"`
+	AccountKnown    bool   `json:"account_known"`
 	Outcome         string `json:"outcome"`
 	Detail          string `json:"detail,omitempty"`
 	AttemptAt       string `json:"attempt_at,omitempty"`
@@ -130,36 +131,59 @@ type StatusResponse struct {
 	SnapshotsTotal        int                     `json:"snapshots_total"`
 	Collected             bool                    `json:"collected"`
 	RequiredIAMPermission string                  `json:"required_iam_permission"`
+	// CollectionState is the worker's switch at its last run: enabled,
+	// disabled (COST_COLLECT_DISABLED or OFFLINE_MODE), or unknown when no run
+	// has been recorded.
+	CollectionState string `json:"collection_state"`
+	LastRunAt       string `json:"last_run_at,omitempty"`
 }
+
+// Collection states.
+const (
+	CollectionEnabled  = "enabled"
+	CollectionDisabled = "disabled"
+	CollectionUnknown  = "unknown"
+)
 
 // Status handles GET /api/cost/status: per-connector collection outcomes plus the
 // IAM permission collection needs, so an operator sees the cause instead of an
 // empty list.
 func (h *Handler) Status(w http.ResponseWriter, r *http.Request) {
-	statuses, err := h.svc.Statuses(r.Context())
+	report, err := h.svc.Report(r.Context())
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Msg("cost collection status failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to read cost collection status"))
 		return
 	}
 
-	writeJSON(r.Context(), w, http.StatusOK, NewStatusResponse(statuses))
+	writeJSON(r.Context(), w, http.StatusOK, NewStatusResponse(report))
 }
 
-// NewStatusResponse shapes the collection statuses as GET /api/cost/status returns them.
-func NewStatusResponse(statuses []CollectStatus) StatusResponse {
+// NewStatusResponse shapes the collection report as GET /api/cost/status returns it.
+func NewStatusResponse(report StatusReport) StatusResponse {
+	statuses := report.Connectors
 	resp := StatusResponse{
 		Connectors:            make([]collectStatusResponse, len(statuses)),
 		RequiredIAMPermission: RequiredIAMPermission,
+		CollectionState:       CollectionUnknown,
+	}
+	if report.Run.Known {
+		resp.CollectionState = CollectionDisabled
+		if report.Run.Enabled {
+			resp.CollectionState = CollectionEnabled
+		}
+		resp.LastRunAt = report.Run.RanAt.UTC().Format(time.RFC3339)
 	}
 	for i, s := range statuses {
 		resp.SnapshotsTotal += s.SnapshotsStored
 		row := collectStatusResponse{
 			ConnectorID:     s.ConnectorID,
-			AccountID:       s.AccountID,
 			Outcome:         s.Outcome,
-			Detail:          s.Detail,
+			Detail:          OutcomeDetail(s.Outcome),
 			SnapshotsStored: s.SnapshotsStored,
+		}
+		if s.AccountKnown() {
+			row.AccountID, row.AccountKnown = s.AccountID, true
 		}
 		if !s.AttemptAt.IsZero() {
 			row.AttemptAt = s.AttemptAt.UTC().Format(time.RFC3339)

@@ -74,7 +74,7 @@ func (h *Handler) WithDSPMSummary(runner GraphCypher) *Handler {
 
 // CostStatusReader reads the cost collection outcomes. *costdata.Service implements it.
 type CostStatusReader interface {
-	Statuses(ctx context.Context) ([]costdata.CollectStatus, error)
+	Report(ctx context.Context) (costdata.StatusReport, error)
 }
 
 // CostAtRiskReader reads the cost-bearing resources carrying findings.
@@ -93,7 +93,7 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 			"its composition by type and provider, and a ranked page of returned resources. total is the population; returned is only the page size.",
 		InputSchema: objSchema(nil),
 		handler: func(ctx context.Context, _ map[string]any) (any, error) {
-			statuses, err := status.Statuses(ctx)
+			report, err := status.Report(ctx)
 			if err != nil {
 				return nil, fmt.Errorf("get_cost_summary: %w", err)
 			}
@@ -102,7 +102,7 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 				return nil, fmt.Errorf("get_cost_summary: %w", err)
 			}
 			return map[string]any{
-				"collection":   costdata.NewStatusResponse(statuses),
+				"collection":   costdata.NewStatusResponse(report),
 				"cost_at_risk": finding.NewCostAtRiskResponse(risk),
 			}, nil
 		},

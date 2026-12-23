@@ -36,20 +36,112 @@ function outcomeCopy(outcome: string, requiredPermission: string): string {
     case "empty":
       return "AWS Cost Explorer answered with no cost entries for the last 30 days";
     case "permission_denied":
-      return `AWS denied the Cost Explorer call — the connector role is missing ${requiredPermission}`;
+      return `AWS denied the Cost Explorer call — the connector role is missing ${requiredPermission}, or Cost Explorer is not enabled for the account`;
     case "config_error":
       return "the connector config could not build an AWS session, so no billing call was made";
     case "credential_error":
-      return "the connector's AWS credentials could not be obtained, so Cost Explorer was never called with them (check the role trust, see the serve log)";
+      return "the connector's AWS credentials could not be obtained, so Cost Explorer was never called (check that the connector role trusts the worker identity, see the worker log)";
     case "api_error":
-      return "the Cost Explorer call failed (see the serve log for the AWS error)";
+      return "the Cost Explorer call failed (see the worker log for the AWS error)";
     case "store_error":
       return "billing data was fetched but could not be written to Postgres";
+    case "not_attempted":
+      return "not attempted in the last run: its time budget ran out first (it goes first in the next run)";
     case "":
-      return "no collection attempt recorded since this process started";
+      return "no collection attempt recorded yet";
     default:
       return outcome;
   }
+}
+
+const COST_DOCS_URL = "https://github.com/vulngraph/vulngraph/blob/main/docs/iam/cost-explorer-permission.md";
+
+// sharedOutcome is the one failure outcome every failing connector shares,
+// "mixed" when they differ, or null when no failure is recorded. The headline
+// names the cause the attempts actually show, never a guessed one.
+function sharedOutcome(outcomes: string[]): string | null {
+  if (outcomes.length === 0) return null;
+  return outcomes.every((o) => o === outcomes[0]) ? outcomes[0] : "mixed";
+}
+
+function CollectionHeadline({ outcome, requiredPermission }: { outcome: string | null; requiredPermission: string }) {
+  const docs = (
+    <a href={COST_DOCS_URL} target="_blank" rel="noreferrer" style={{ color: "var(--graph-teal)" }}>
+      Cost Explorer setup guide
+    </a>
+  );
+  const p = { fontSize: 12, color: "var(--graph-text-2)", margin: "0 0 10px" } as const;
+  switch (outcome) {
+    case null:
+      return null;
+    case "permission_denied":
+      return (
+        <p style={p}>
+          AWS denied the Cost Explorer call: the connector role needs{" "}
+          <code style={{ fontFamily: "var(--font-mono)" }}>{requiredPermission}</code>, or Cost Explorer is not enabled
+          for the account (in an AWS Organization, the payer must also turn on linked-account access). See the {docs}.
+        </p>
+      );
+    case "credential_error":
+      return (
+        <p style={p}>
+          Cost Explorer was never called: the connector&apos;s AWS credentials could not be obtained. The connector
+          role&apos;s trust policy must allow the Vulngraph worker identity to assume it, as it does for the sync. See
+          the {docs}.
+        </p>
+      );
+    case "mixed":
+      return <p style={p}>Collection is failing for more than one reason; each connector&apos;s cause is listed below.</p>;
+    default:
+      return <p style={p}>Every failing connector reports the same cause: {outcomeCopy(outcome, requiredPermission)}.</p>;
+  }
+}
+
+type CollectRow = CostStatusResponse["connectors"][number];
+
+function FailureList({
+  rows,
+  names,
+  requiredPermission,
+}: {
+  rows: CollectRow[];
+  names: Map<string, string>;
+  requiredPermission: string;
+}) {
+  if (rows.length === 0) return null;
+  return (
+    <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 6 }}>
+      {rows.slice(0, 10).map((c) => (
+        <div key={c.connector_id} style={{ fontSize: 11, color: "var(--graph-text-3)" }}>
+          <span style={{ fontFamily: "var(--font-mono)", color: "var(--graph-text-2)" }}>
+            {names.get(c.connector_id) ?? c.account_id ?? c.connector_id}
+          </span>
+          {" — "}
+          {outcomeCopy(c.outcome, requiredPermission)}
+        </div>
+      ))}
+      {rows.length > 10 && (
+        <div style={{ fontSize: 11, color: "var(--graph-text-3)" }}>+{rows.length - 10} more failing connector(s)</div>
+      )}
+    </div>
+  );
+}
+
+const warningBox = {
+  background: "rgba(249,115,22,0.06)",
+  border: "1px solid rgba(249,115,22,0.25)",
+  borderRadius: 12,
+  padding: "16px 18px",
+  marginBottom: 28,
+} as const;
+
+function WarningTitle({ children }: { children: string }) {
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, color: "var(--graph-orange)" }}>
+      <ShieldAlert style={{ width: 14, height: 14 }} />
+      <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase" }}>{children}</span>
+    </div>
+  );
 }
 
 function formatUsd(n: number): string {
@@ -175,7 +267,7 @@ export function Cost() {
           icon={<DollarSign style={{ width: 14, height: 14 }} />}
           label="Billing data collected"
           value={status ? (status.collected ? formatCount(status.snapshots_total) : "none") : "—"}
-          accent="teal"
+          accent={status?.collected ? "teal" : "orange"}
           note={
             !status
               ? "collection status unavailable"
@@ -201,8 +293,31 @@ export function Cost() {
       <SectionLabel>AWS billing collection</SectionLabel>
       <p style={{ fontSize: 11, color: "var(--graph-text-3)", marginBottom: 16, marginTop: 4 }}>
         Cost figures on this page come from AWS Cost Explorer (<code>{status?.required_iam_permission ?? "ce:GetCostAndUsage"}</code>),
-        collected per connector every 6 hours. This panel reports whether that is actually happening.
+        collected per connector by the worker about 30 minutes after it starts and then every 6 hours. This panel reports
+        whether that is actually happening.
       </p>
+
+      {status?.collection_state === "disabled" && (
+        <div style={warningBox}>
+          <WarningTitle>Cost collection is switched off</WarningTitle>
+          <p style={{ fontSize: 12, color: "var(--graph-text-2)", margin: 0 }}>
+            The worker has <code style={{ fontFamily: "var(--font-mono)" }}>COST_COLLECT_DISABLED</code> or{" "}
+            <code style={{ fontFamily: "var(--font-mono)" }}>OFFLINE_MODE</code> set, so it makes no Cost Explorer call and
+            no new billing data arrives.
+          </p>
+        </div>
+      )}
+
+      {status?.collected && notCollecting.length > 0 && (
+        <div style={warningBox}>
+          <WarningTitle>Some connectors are not collecting</WarningTitle>
+          <CollectionHeadline
+            outcome={sharedOutcome(notCollecting.map((c) => c.outcome))}
+            requiredPermission={status.required_iam_permission}
+          />
+          <FailureList rows={notCollecting} names={connectorName} requiredPermission={status.required_iam_permission} />
+        </div>
+      )}
 
       {statusQ.isError ? (
         <EmptyState
@@ -210,51 +325,21 @@ export function Cost() {
           message="Collection status endpoint unavailable — cannot say whether billing data is being collected."
         />
       ) : status && !status.collected ? (
-        <div
-          style={{
-            background: "rgba(249,115,22,0.06)",
-            border: "1px solid rgba(249,115,22,0.25)",
-            borderRadius: 12,
-            padding: "16px 18px",
-            marginBottom: 28,
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, color: "var(--graph-orange)" }}>
-            <ShieldAlert style={{ width: 14, height: 14 }} />
-            <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase" }}>
-              No billing data collected
-            </span>
-          </div>
+        <div style={warningBox}>
+          <WarningTitle>No billing data collected</WarningTitle>
           <p style={{ fontSize: 12, color: "var(--graph-text-2)", margin: "0 0 10px" }}>
             {`Zero cost snapshots are stored, so no dollar amount and no spend anomaly can be shown for any account — this is an absence of data, not an absence of waste.`}
           </p>
-          <p style={{ fontSize: 12, color: "var(--graph-text-2)", margin: "0 0 10px" }}>
-            The most likely cause is a missing IAM permission: the connector role needs{" "}
-            <code style={{ fontFamily: "var(--font-mono)" }}>{status.required_iam_permission}</code>. See{" "}
-            <span style={{ fontFamily: "var(--font-mono)", fontSize: 11 }}>docs/iam/cost-explorer-permission.md</span>.
-          </p>
-          {notCollecting.length > 0 && (
-            <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 6 }}>
-              {notCollecting.slice(0, 10).map((c) => (
-                <div key={c.connector_id} style={{ fontSize: 11, color: "var(--graph-text-3)" }}>
-                  <span style={{ fontFamily: "var(--font-mono)", color: "var(--graph-text-2)" }}>
-                    {connectorName.get(c.connector_id) ?? c.account_id ?? c.connector_id}
-                  </span>
-                  {" — "}
-                  {outcomeCopy(c.outcome, status.required_iam_permission)}
-                </div>
-              ))}
-              {notCollecting.length > 10 && (
-                <div style={{ fontSize: 11, color: "var(--graph-text-3)" }}>
-                  +{notCollecting.length - 10} more connector(s) with the same class of failure
-                </div>
-              )}
-            </div>
-          )}
-          {notCollecting.length === 0 && (
+          <CollectionHeadline
+            outcome={sharedOutcome(notCollecting.map((c) => c.outcome))}
+            requiredPermission={status.required_iam_permission}
+          />
+          <FailureList rows={notCollecting} names={connectorName} requiredPermission={status.required_iam_permission} />
+          {notCollecting.length === 0 && status.collection_state !== "disabled" && (
             <div style={{ fontSize: 11, color: "var(--graph-text-3)" }}>
-              No collection attempt has been recorded yet in this server process. The loop runs on startup and every 6h;
-              outcomes appear here and in <span style={{ fontFamily: "var(--font-mono)" }}>graph_cost_collect_total</span>.
+              No collection attempt has been recorded yet. The first run begins about 30 minutes after the worker
+              starts, then every 6 hours; outcomes appear here and in{" "}
+              <span style={{ fontFamily: "var(--font-mono)" }}>graph_cost_collect_total</span>.
             </div>
           )}
         </div>

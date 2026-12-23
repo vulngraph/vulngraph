@@ -1,8 +1,12 @@
 # Granting Vulngraph AWS Cost Explorer read access (`ce:GetCostAndUsage`)
 
 Vulngraph's Cost surface collects daily per-service spend from **AWS Cost Explorer**
-(`internal/collect/aws/costexplorer.go`, called every 6h and on startup by the
-cost collect loop in `cmd/graph/serve.go`) and stores it in `cost_snapshots`.
+(`internal/collect/aws/costexplorer.go`, called about 30 minutes after the worker
+starts and then every 6h by
+the `cost_collect` job in `internal/jobs/cost_collect.go`) and stores it in
+`cost_snapshots`. The job runs in the worker, as the same identity that assumes
+each connector's `role_arn` for the sync, so the role's trust policy needs no
+change for it; serve only reads the results.
 Anomaly detection, and every dollar figure on the Cost page, is derived from
 those rows.
 
@@ -41,7 +45,7 @@ resource ARNs, so the statement cannot be resource-scoped:
 Read-only and non-mutating. Add it to the role Vulngraph already assumes per account
 (`GraphReadOnly`) via whatever mechanism provisions that role, as described in
 [README.md](./README.md). No Vulngraph code, config, or connector
-change is needed: the collect loop already runs, it just gets denied until the
+change is needed: the collect job already runs, it just gets denied until the
 grant lands.
 
 Two account-level prerequisites beyond IAM, both one-time:
@@ -55,24 +59,25 @@ Two account-level prerequisites beyond IAM, both one-time:
 
 ## How to tell whether it worked
 
-The collect loop never fails silently — every outcome is logged and counted:
+The collect job never fails silently — every outcome is logged and counted:
 
 - Metric `graph_cost_collect_total{outcome="permission_denied"}` (also
-  `config_error`, `credential_error`, `api_error`, `empty`, `store_error`, `connector_list_error`,
+  `config_error`, `credential_error`, `api_error`, `empty`, `store_error`, `not_attempted`, `connector_list_error`,
   `no_aws_connectors`, `ok`), and `graph_cost_last_success_timestamp_seconds`
   per connector (`internal/obs/metrics.go`).
 - Log line `cost collect: AWS denied Cost Explorer; grant the permission to the
   connector role or cost panels stay empty`, carrying `connector_id`,
   `account_id` and `required_permission`. It is logged only when Cost Explorer
   itself refused the call. If the connector's credentials could not be obtained
-  or refreshed (a role trust problem, an unreachable metadata endpoint), the log
-  says so and the outcome is `credential_error`: granting the Cost Explorer
+  or refreshed (the role does not trust the worker identity, an unreachable
+  metadata endpoint), the worker log says so and the outcome is `credential_error`: granting the Cost Explorer
   permission does not fix that.
-- API `GET /api/cost/status` — per-connector outcome, stored row count, and the
-  required permission string. The Cost page renders this verbatim, so a denial
+- API `GET /api/cost/status` — per-connector outcome of the last attempt (stored
+  in `cost_collect_status`), stored row count, and the required permission string. The Cost page renders this verbatim, so a denial
   reads as a denial instead of "no cost anomalies".
 
-After the grant lands, the next collect cycle (≤6h, or a pod restart) should show
+After the grant lands, the next run (within 6h, or about 30 minutes after a worker
+restart: a denied attempt is not billed, so it is not skipped as recent) should show
 `outcome="ok"` and a rising `graph_cost_snapshot_rows_written_total`.
 
 ## Why this matters beyond the panel

@@ -541,26 +541,26 @@ var mutations = []Mutation{
 	{
 		Guard: "TestNoUnrecoveredGoroutines", Pkg: "./cmd/graph",
 		File: "cmd/graph/serve.go",
-		Old:  "\tgo func() {\n\t\tdefer func() {\n\t\t\tif r := recover(); r != nil {\n\t\t\t\tlog.FromContext(ctx).Error().Any(\"panic\", r).Msg(\"cost collect loop: panic\")",
-		New:  "\tgo func() {\n\t\t_ = ctx\n\t\tdefer func() {\n\t\t\tif r := recover(); r != nil {\n\t\t\t\tlog.FromContext(ctx).Error().Any(\"panic\", r).Msg(\"cost collect loop: panic\")",
+		Old:  "\tgo func() {\n\t\tdefer func() {\n\t\t\tif rec := recover(); rec != nil {\n\t\t\t\tlog.FromContext(ctx).Error().Any(\"panic\", rec).Msg(\"serve goroutine panicked\")",
+		New:  "\tgo func() {\n\t\t_ = ctx\n\t\tdefer func() {\n\t\t\tif rec := recover(); rec != nil {\n\t\t\t\tlog.FromContext(ctx).Error().Any(\"panic\", rec).Msg(\"serve goroutine panicked\")",
 		Why:  "cmd/graph's stricter form: the recover must be the FIRST statement, so a panic in the statement above it kills the pod",
 	},
 
 	// ── cost-collection observability ───────────────────────────────────
 	{
-		Guard: "TestCostCollectLoopHasNoSilentExit", Pkg: "./cmd/graph",
-		File: "cmd/graph/serve_costcollect.go",
-		Old: "\t\t\tmetrics.ObserveCostCollect(\"connector_list_error\")\n" +
-			"\t\t\tlog.FromContext(ctx).Error().Err(err).Msg(\"cost collect: connector list failed; no cost data will be collected this cycle\")\n",
-		New: "\t\t\tlog.FromContext(ctx).Error().Err(err).Msg(\"cost collect: connector list failed; no cost data will be collected this cycle\")\n",
+		Guard: "TestCostCollectWorker_ListFailureIsCountedAndReturned", Pkg: "./internal/jobs",
+		File: "internal/jobs/cost_collect.go",
+		Old: "\t\tw.metrics.ObserveCostCollect(\"connector_list_error\")\n" +
+			"\t\tlog.FromContext(ctx).Error().Err(err).Msg(\"cost collect: connector list failed; no cost data will be collected this cycle\")\n",
+		New: "\t\tlog.FromContext(ctx).Error().Err(err).Msg(\"cost collect: connector list failed; no cost data will be collected this cycle\")\n",
 		Why: "dropping the metric from an early return keeps this integration dark: cost data is silently " +
 			"empty when the role lacks ce:GetCostAndUsage while the UI renders \"No cost anomalies\", " +
 			"because a bare return leaves no counter and no log to contradict it",
 	},
 	{
-		Guard: "TestCostCollectLoopLogsEveryOutcome", Pkg: "./cmd/graph",
-		File: "cmd/graph/serve_costcollect.go",
-		Old:  "\t\t\t\t\tStr(\"required_permission\", costdata.RequiredIAMPermission).\n",
+		Guard: "TestCostCollectWorker_LogsNameTheFix", Pkg: "./internal/jobs",
+		File: "internal/jobs/cost_collect.go",
+		Old:  "\t\t\tStr(\"required_permission\", costdata.RequiredIAMPermission).\n",
 		New:  "",
 		Why: "a denial logged without naming ce:GetCostAndUsage is not actionable — the permission is granted " +
 			"nowhere in the repo, so the operator cannot derive the fix from \"AccessDenied\" alone",
@@ -4251,14 +4251,77 @@ var mutations = []Mutation{
 
 	// ── cost collection must decrypt connector config ─────
 	{
-		Guard: "TestCostCollectLoopDecryptsConfigBeforeUse", Pkg: "./cmd/graph",
-		File: "cmd/graph/serve_costcollect.go",
-		Old:  "\t\t\tfull, getErr := connectorSvc.Get(ctx, c.ID)",
-		New:  "\t\t\tfull, getErr := connector.Connector{}, error(nil)",
+		Guard: "TestCostCollectWorker_DecryptsConfigBeforeUse", Pkg: "./internal/jobs",
+		File: "internal/jobs/cost_collect.go",
+		Old:  "\tfull, err := w.deps.Connectors.Get(ctx, connectorID)",
+		New:  "\tfull, err := connector.Connector{}, error(nil)",
 		Why: "reverts the loop to never decrypting the connector's config: connectorSvc.List returns connectors " +
 			"with Config == nil by design, so every field this loop reads off it (region, account_id) is " +
 			"always empty, baseConfig's \"region is required\" check fails for every AWS connector, and cost " +
 			"collection never succeeds on any connector",
+	},
+	{
+		Guard: "TestCollect_StatusIsWrittenAfterTheAttemptTimedOut", Pkg: "./internal/app/costdata",
+		File: "internal/app/costdata/service.go",
+		Old:  "\treturn context.WithTimeout(context.WithoutCancel(ctx), statusWriteTimeout)",
+		New:  "\treturn context.WithTimeout(ctx, statusWriteTimeout)",
+		Why: "the status write inherits the attempt's deadline, so a Cost Explorer call that timed out is never " +
+			"recorded and the Cost page keeps the previous outcome (an old \"ok\") for a connector that is failing",
+	},
+	{
+		Guard: "TestCostCollectWorker_SpentBudgetRecordsTheRestAsNotAttempted", Pkg: "./internal/jobs",
+		File: "internal/jobs/cost_collect.go",
+		Old:  "\t\tif hasDeadline && time.Until(deadline) < costCollectPerConnector {",
+		New:  "\t\tif hasDeadline && time.Until(deadline) < 0 {",
+		Why: "connectors past the run's budget start on a dying context, so their config read fails and each is " +
+			"recorded as config_error (\"connector config unusable\") instead of not attempted",
+	},
+	{
+		Guard: "TestCostCollectWorker_SkipsRecentlyBilledAttempts", Pkg: "./internal/jobs",
+		File: "internal/jobs/cost_collect.go",
+		Old:  "\tif costdata.Billed(st.Outcome) && !st.AttemptAt.IsZero()",
+		New:  "\tif st.Outcome == \"\" && costdata.Billed(st.Outcome) && !st.AttemptAt.IsZero()",
+		Why: "only stored snapshots count as fresh again, so an empty answer, a failed page or a failed write is " +
+			"pulled and billed again on every run and every leader election",
+	},
+	{
+		Guard: "TestCostCollectWorker_CancelledRunLeavesTheRestUntouched", Pkg: "./internal/jobs",
+		File: "internal/jobs/cost_collect.go",
+		Old:  "\t\tif err := ctx.Err(); err != nil {\n",
+		New:  "\t\tif err := ctx.Err(); err != nil && false {\n",
+		Why: "a deploy's cancel does not stop the run, so every remaining connector is started on the dead " +
+			"context, its config read fails, and each is reported as a config error until the next run",
+	},
+	{
+		Guard: "TestCostCollectWorker_ContextErrorIsNeverAConfigError", Pkg: "./internal/jobs",
+		File: "internal/jobs/cost_collect.go",
+		Old:  "\tif errors.Is(ctx.Err(), context.Canceled) {\n\t\tlog.FromContext(ctx).Warn().Err(cause)",
+		New:  "\tif errors.Is(ctx.Err(), context.Canceled) && false {\n\t\tlog.FromContext(ctx).Warn().Err(cause)",
+		Why:  "a config read cut off by cancellation is recorded as config_error (\"connector config unusable\")",
+	},
+	{
+		Guard: "TestCollect_CancelledStoresNothing", Pkg: "./internal/app/costdata",
+		File: "internal/app/costdata/service.go",
+		Old:  "\t\tif errors.Is(ctx.Err(), context.Canceled) {\n",
+		New:  "\t\tif false {\n",
+		Why: "a Cost Explorer call cancelled by shutdown is stored as api_error, which counts as billed, so the " +
+			"connector is skipped as recently collected for 5 hours",
+	},
+	{
+		Guard: "TestCostCollectWorker_LeastRecentlyAttemptedFirst", Pkg: "./internal/jobs",
+		File: "internal/jobs/cost_collect.go",
+		Old:  "\tleastRecentlyAttemptedFirst(due, statuses)\n",
+		New:  "",
+		Why: "the run follows the connector list's fixed (type, name) order, so when the budget runs out the same " +
+			"tail of connectors is never collected",
+	},
+	{
+		Guard: "TestCostCollectWorker_OKWithUnrecordedStatusStillCountsRows", Pkg: "./internal/jobs",
+		File: "internal/jobs/cost_collect.go",
+		Old:  "\t\tw.metrics.ObserveCostCollectSuccess(connectorID, float64(time.Now().Unix()), st.Fetched)\n",
+		New:  "\t\tif err == nil {\n\t\t\tw.metrics.ObserveCostCollectSuccess(connectorID, float64(time.Now().Unix()), st.Fetched)\n\t\t}\n",
+		Why: "stored snapshots whose status write failed are not counted as rows written, so the stores-nothing " +
+			"alert fires on a collection that stored data",
 	},
 	{
 		Guard: "TestPoolSizesFitPostgresConnectionLimit", Pkg: "./internal/db",
@@ -9198,6 +9261,13 @@ var mutations = []Mutation{
 		Old:  "\tif len(h.RelatedCVEs) > 0 {\n\t\tmeta[finding.RelatedCVEsKey] = strings.Join(h.RelatedCVEs, \",\")\n\t}\n",
 		New:  "",
 		Why:  "a related upstream CVE dropped from identity is dropped from the finding entirely, so the context is lost",
+	},
+	{
+		Guard: "TestCostCollectWorker_ConfigReadTimeoutIsRecorded", Pkg: "./internal/jobs",
+		File: "internal/jobs/cost_collect.go",
+		Old:  "if errors.Is(ctx.Err(), context.Canceled) {",
+		New:  "if errors.Is(ctx.Err(), context.Canceled) || ctx.Err() != nil {",
+		Why:  "a config read that ran out the connector's budget leaves the previous outcome on the Cost page as if it were current",
 	},
 }
 

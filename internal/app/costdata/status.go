@@ -2,9 +2,9 @@ package costdata
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/costexplorer"
@@ -24,7 +24,36 @@ const (
 	OutcomeCredentialError  = "credential_error"  // the connector's credentials could not be obtained or refreshed
 	OutcomeAPIError         = "api_error"         // Cost Explorer call failed for another reason
 	OutcomeStoreError       = "store_error"       // fetch worked, the write did not
+	OutcomeNotAttempted     = "not_attempted"     // the run's time budget ran out before this connector
 )
+
+// Billed reports whether an outcome means Cost Explorer answered, which AWS
+// bills ($0.01 per request) whatever the answer held. A billed attempt counts
+// toward the freshness skip, so a restart or a leader election does not pay
+// for the same pull again; a credential, config or permission failure never
+// reached a billed call and is retried on the next run.
+func Billed(outcome string) bool {
+	switch outcome {
+	case OutcomeOK, OutcomeEmpty, OutcomeAPIError, OutcomeStoreError:
+		return true
+	}
+	return false
+}
+
+// RunState is whether the worker's cost collection was switched on at its
+// last run. Known is false when no run has been recorded.
+type RunState struct {
+	Known   bool
+	Enabled bool
+	RanAt   time.Time
+}
+
+// StatusReport is what GET /api/cost/status reports: every enabled
+// connector's status and whether collection is switched on.
+type StatusReport struct {
+	Connectors []CollectStatus
+	Run        RunState
+}
 
 // CollectStatus is the outcome of the most recent collection attempt for one
 // connector, plus what is actually stored for it. Both halves matter: the
@@ -34,43 +63,46 @@ type CollectStatus struct {
 	ConnectorID     string
 	AccountID       string
 	Outcome         string
-	Detail          string
 	AttemptAt       time.Time
 	Fetched         int // snapshots returned by the API on the last attempt
 	SnapshotsStored int // rows currently in cost_snapshots for this connector
 	LastCollectedAt time.Time
 }
 
+// AccountKnown reports whether AccountID is a real AWS account. A connector
+// that names none has "", and a connector UUID (what collection once fell
+// back to) is never an account.
+func (s CollectStatus) AccountKnown() bool {
+	return s.AccountID != "" && s.AccountID != s.ConnectorID
+}
+
+// OutcomeDetail is the sentence shown for an outcome. It is fixed per class on
+// purpose: the raw AWS error names role ARNs, account ids and authorization
+// ids, so it goes to the worker log and never to the UI or MCP.
+func OutcomeDetail(outcome string) string {
+	switch outcome {
+	case OutcomeOK:
+		return "Cost Explorer data was fetched and stored."
+	case OutcomeEmpty:
+		return "Cost Explorer returned no cost entries for the last 30 days."
+	case OutcomePermissionDenied:
+		return "AWS denied the Cost Explorer call: the connector role lacks " + RequiredIAMPermission + " or Cost Explorer is not enabled for the account."
+	case OutcomeConfigError:
+		return "The connector config could not build an AWS session, so no AWS call was made."
+	case OutcomeCredentialError:
+		return "The connector's AWS credentials could not be obtained, so Cost Explorer was never called: check that the connector role trusts the worker identity."
+	case OutcomeAPIError:
+		return "The Cost Explorer call failed; the worker log has the AWS error."
+	case OutcomeStoreError:
+		return "Cost data was fetched but could not be written to Postgres."
+	case OutcomeNotAttempted:
+		return "Not attempted in the last run: its time budget ran out first. It goes first in the next run."
+	}
+	return ""
+}
+
 // Collected reports whether this connector has any stored cost data at all.
 func (s CollectStatus) Collected() bool { return s.SnapshotsStored > 0 }
-
-// statusStore is the in-process record of the last attempt per connector. It is
-// deliberately memory-only: the durable half of the answer is the row count in
-// cost_snapshots, and the collect loop runs on startup, so a fresh process
-// repopulates this within one pass. Persisting attempt outcomes would need a
-// migration for a signal that is also emitted as a log line and a metric.
-type statusStore struct {
-	mu sync.Mutex
-	by map[string]CollectStatus
-}
-
-func newStatusStore() *statusStore { return &statusStore{by: map[string]CollectStatus{}} }
-
-func (s *statusStore) record(st CollectStatus) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.by[st.ConnectorID] = st
-}
-
-func (s *statusStore) snapshot() map[string]CollectStatus {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make(map[string]CollectStatus, len(s.by))
-	for k, v := range s.by {
-		out[k] = v
-	}
-	return out
-}
 
 // credentialRefreshMarker is what the AWS SDK's credential cache prefixes onto
 // a failed refresh. It is a plain fmt.Errorf there, with no type to match, so
@@ -169,20 +201,37 @@ func IsPermissionDenied(err error) bool {
 // showing them an empty panel.
 const RequiredIAMPermission = "ce:GetCostAndUsage"
 
+// Report returns every enabled connector's status and whether collection is
+// switched on.
+func (s *Service) Report(ctx context.Context) (StatusReport, error) {
+	statuses, err := s.Statuses(ctx)
+	if err != nil {
+		return StatusReport{}, fmt.Errorf("Report: %w", err)
+	}
+	run, err := s.repo.LoadRun(ctx)
+	if err != nil {
+		return StatusReport{}, fmt.Errorf("Report: %w", err)
+	}
+	return StatusReport{Connectors: statuses, Run: run}, nil
+}
+
 // Statuses returns the per-connector collection status, newest attempt first,
-// merging the in-process attempt outcomes with what is stored in Postgres. A
-// connector that has never been attempted this process lifetime still appears if
-// it has stored rows.
+// merging the last stored attempt outcome with the stored snapshot counts. The
+// worker collects and serve reads, so both halves come from Postgres. A
+// connector with no recorded attempt still appears if it has stored rows.
 func (s *Service) Statuses(ctx context.Context) ([]CollectStatus, error) {
 	stored, err := s.repo.SnapshotCounts(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("Statuses: %w", err)
 	}
-	attempts := s.status.snapshot()
+	attempts, err := s.repo.ListStatuses(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("Statuses: %w", err)
+	}
 
 	merged := map[string]CollectStatus{}
-	for id, st := range attempts {
-		merged[id] = st
+	for _, st := range attempts {
+		merged[st.ConnectorID] = st
 	}
 	for id, c := range stored {
 		st := merged[id]

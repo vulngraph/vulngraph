@@ -31,14 +31,6 @@ func (f fakeConnectorLister) Get(_ context.Context, id string) (connector.Connec
 	return f.conns[id], nil
 }
 
-func TestConnectorAccount(t *testing.T) {
-	assert.Equal(t, "111111111111", connectorAccount(map[string]string{"account_id": "111111111111", "role_arn": "arn:aws:iam::222222222222:role/x"}))
-	assert.Equal(t, "222222222222", connectorAccount(map[string]string{"role_arn": "arn:aws:iam::222222222222:role/GraphReadOnly"}))
-	assert.Equal(t, "333333333333", connectorAccount(map[string]string{"role_arn": "arn:aws-cn:iam::333333333333:role/r"}))
-	assert.Empty(t, connectorAccount(map[string]string{"aws_access_key_id": "AKIA"}))
-	assert.Empty(t, connectorAccount(map[string]string{"role_arn": "not-an-arn"}))
-}
-
 func TestECRTokenSource(t *testing.T) {
 	lister := fakeConnectorLister{
 		order: []string{"gh", "a", "b"},

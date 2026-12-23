@@ -189,9 +189,9 @@ type fakeCostStatus struct {
 	log      *reads
 }
 
-func (f fakeCostStatus) Statuses(context.Context) ([]costdata.CollectStatus, error) {
-	f.log.add("Statuses")
-	return f.statuses, f.err
+func (f fakeCostStatus) Report(context.Context) (costdata.StatusReport, error) {
+	f.log.add("Report")
+	return costdata.StatusReport{Connectors: f.statuses, Run: costdata.RunState{Known: true, Enabled: true}}, f.err
 }
 
 // costSvc adapts fakeCostStatus to the costdata handler's wider interface.
@@ -220,7 +220,7 @@ func (f *fakeCostAtRisk) CostAtRisk(_ context.Context, minScore, limit int) (fin
 
 func TestGetCostSummary_MatchesRESTAndUsesTheRESTDefaults(t *testing.T) {
 	statuses := []costdata.CollectStatus{
-		{ConnectorID: "c1", AccountID: "111", Outcome: "access_denied", Detail: "ce:GetCostAndUsage denied"},
+		{ConnectorID: "c1", AccountID: "111", Outcome: costdata.OutcomePermissionDenied},
 		{ConnectorID: "c2", AccountID: "222", Outcome: "ok", SnapshotsStored: 12, AttemptAt: time.Date(2026, 12, 8, 1, 0, 0, 0, time.UTC)},
 	}
 	risk := &fakeCostAtRisk{log: &reads{}, res: finding.CostAtRisk{
@@ -238,7 +238,7 @@ func TestGetCostSummary_MatchesRESTAndUsesTheRESTDefaults(t *testing.T) {
 	require.Equal(t, finding.CostAtRiskDefaultMinScore, risk.gotMinScore)
 	require.Equal(t, finding.CostAtRiskDefaultLimit, risk.gotLim)
 	require.EqualValues(t, 250, got["cost_at_risk"].(map[string]any)["total"], "the total is the population, not the page")
-	require.Equal(t, []string{"Statuses"}, log.got())
+	require.Equal(t, []string{"Report"}, log.got())
 	require.Equal(t, []string{"CostAtRisk"}, risk.log.got())
 }
 

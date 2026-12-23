@@ -24,6 +24,13 @@ type fakeRepo struct {
 	recent    []CostSnapshot
 	recentErr error
 	anomalies []CostAnomaly
+	statuses  map[string]CollectStatus
+	statusErr error
+	// statusCtxErr is the context error SaveStatus saw, so a test can tell a
+	// write that ran on a cancelled context.
+	statusCtxErr error
+	run          RunState
+	runSaved     []RunState
 }
 
 func (f *fakeRepo) SaveSnapshots(_ context.Context, snaps []CostSnapshot) error {
@@ -47,6 +54,45 @@ func (f *fakeRepo) SnapshotCounts(context.Context) (map[string]SnapshotCount, er
 		return map[string]SnapshotCount{}, nil
 	}
 	return f.counts, nil
+}
+
+func (f *fakeRepo) SaveStatus(ctx context.Context, st CollectStatus) error {
+	f.statusCtxErr = ctx.Err()
+	if f.statusErr != nil {
+		return f.statusErr
+	}
+	if f.statuses == nil {
+		f.statuses = map[string]CollectStatus{}
+	}
+	f.statuses[st.ConnectorID] = st
+	return nil
+}
+
+func (f *fakeRepo) MarkNotAttempted(_ context.Context, ids []string) error {
+	if f.statuses == nil {
+		f.statuses = map[string]CollectStatus{}
+	}
+	for _, id := range ids {
+		st := f.statuses[id]
+		st.ConnectorID, st.Outcome = id, OutcomeNotAttempted
+		f.statuses[id] = st
+	}
+	return nil
+}
+
+func (f *fakeRepo) SaveRun(_ context.Context, run RunState) error {
+	f.runSaved = append(f.runSaved, run)
+	return nil
+}
+
+func (f *fakeRepo) LoadRun(context.Context) (RunState, error) { return f.run, nil }
+
+func (f *fakeRepo) ListStatuses(context.Context) ([]CollectStatus, error) {
+	out := make([]CollectStatus, 0, len(f.statuses))
+	for _, st := range f.statuses {
+		out = append(out, st)
+	}
+	return out, nil
 }
 
 // apiErr is a smithy APIError with a chosen code — how AWS actually expresses an
@@ -114,7 +160,7 @@ func TestCollect_RecordsStatusForEveryOutcome(t *testing.T) {
 
 	// A config-error skip never reaches Collect, so the loop reports it directly;
 	// without this the skip left no trace anywhere at all.
-	svc.RecordStatus(CollectStatus{ConnectorID: "c-cfg", Outcome: OutcomeConfigError, Detail: "bad role arn"})
+	require.NoError(t, svc.RecordStatus(context.Background(), CollectStatus{ConnectorID: "c-cfg", Outcome: OutcomeConfigError}))
 
 	statuses, err := svc.Statuses(context.Background())
 	require.NoError(t, err)
@@ -124,8 +170,8 @@ func TestCollect_RecordsStatusForEveryOutcome(t *testing.T) {
 	require.False(t, statuses[0].AttemptAt.IsZero(), "an attempt with no timestamp is unreadable")
 }
 
-// The durable half: stored rows come from Postgres, so "has it ever worked" is
-// answerable after a restart, when the in-memory attempt log is empty.
+// The durable half: stored rows count even for a connector with no recorded
+// attempt, so "has it ever worked" is answerable on its own.
 func TestStatuses_MergesStoredCounts(t *testing.T) {
 	collected := time.Date(2026, 8, 20, 10, 0, 0, 0, time.UTC)
 	repo := &fakeRepo{counts: map[string]SnapshotCount{
@@ -139,7 +185,7 @@ func TestStatuses_MergesStoredCounts(t *testing.T) {
 	require.Equal(t, 120, statuses[0].SnapshotsStored)
 	require.True(t, statuses[0].Collected())
 	require.Equal(t, collected, statuses[0].LastCollectedAt)
-	// No attempt in this process lifetime: outcome is empty string, NOT "ok".
+	// No recorded attempt: outcome is empty string, NOT "ok".
 	require.Equal(t, "", statuses[0].Outcome)
 }
 
@@ -148,10 +194,10 @@ func TestStatuses_MergesStoredCounts(t *testing.T) {
 func TestStatusHandler_ReportsDenialAndRequiredPermission(t *testing.T) {
 	repo := &fakeRepo{}
 	svc := NewService(repo)
-	svc.RecordStatus(CollectStatus{
+	require.NoError(t, svc.RecordStatus(context.Background(), CollectStatus{
 		ConnectorID: "c-1", AccountID: "210987654321",
-		Outcome: OutcomePermissionDenied, Detail: "AccessDeniedException: denied",
-	})
+		Outcome: OutcomePermissionDenied,
+	}))
 
 	rec := httptest.NewRecorder()
 	NewHandler(svc).Status(rec, httptest.NewRequest(http.MethodGet, "/api/cost/status", nil))
@@ -175,7 +221,7 @@ func TestCollect_EmptyResultIsNotSuccess(t *testing.T) {
 	// FetchCostByService is not injectable, so drive the classification directly
 	// through the same statuses path the loop reads.
 	svc := NewService(&fakeRepo{})
-	svc.RecordStatus(CollectStatus{ConnectorID: "c-1", Outcome: OutcomeEmpty, Fetched: 0})
+	require.NoError(t, svc.RecordStatus(context.Background(), CollectStatus{ConnectorID: "c-1", Outcome: OutcomeEmpty, Fetched: 0}))
 
 	statuses, err := svc.Statuses(context.Background())
 	require.NoError(t, err)
@@ -189,17 +235,137 @@ func TestCollect_EmptyResultIsNotSuccess(t *testing.T) {
 // wrapped, never swallowed.
 func TestCollect_ErrorIsClassifiedAndRecorded(t *testing.T) {
 	svc := NewService(&fakeRepo{})
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // force the SDK call to fail fast without network access
+	ctx := expiredCtx(t) // the SDK call fails fast without network access
 
 	st, err := svc.Collect(ctx, "c-1", "1234567890", awssdk.Config{Region: "us-east-1"})
 	require.Error(t, err)
 	require.Equal(t, "c-1", st.ConnectorID)
 	require.NotEqual(t, OutcomeOK, st.Outcome)
-	require.NotEmpty(t, st.Detail)
 
 	statuses, sErr := svc.Statuses(context.Background())
 	require.NoError(t, sErr)
 	require.Len(t, statuses, 1)
 	require.Equal(t, st.Outcome, statuses[0].Outcome)
+}
+
+// The attempt outcome is written by the worker and read by serve, so a status
+// that cannot be stored must fail the call rather than vanish: a lost
+// credential failure would read on the Cost page as "no attempt recorded".
+func TestRecordStatus_StoreFailureIsReturned(t *testing.T) {
+	svc := NewService(&fakeRepo{statusErr: errors.New("pg down")})
+	err := svc.RecordStatus(context.Background(), CollectStatus{ConnectorID: "c-1", Outcome: OutcomeConfigError})
+	require.ErrorContains(t, err, "pg down")
+
+	ctx := expiredCtx(t)
+	_, err = svc.Collect(ctx, "c-1", "", awssdk.Config{Region: "us-east-1"})
+	require.ErrorContains(t, err, "pg down", "the Cost Explorer error and the lost status are both reported")
+}
+
+// Statuses reads the attempt from the store, so another process's attempt (the
+// worker's) is what serve reports.
+func TestStatuses_ReadsStoredAttempts(t *testing.T) {
+	attempt := time.Date(2026, 12, 23, 19, 48, 0, 0, time.UTC)
+	repo := &fakeRepo{
+		statuses: map[string]CollectStatus{"c-1": {ConnectorID: "c-1", Outcome: OutcomeCredentialError, AttemptAt: attempt}},
+		counts:   map[string]SnapshotCount{"c-1": {Rows: 7}},
+	}
+	statuses, err := NewService(repo).Statuses(context.Background())
+	require.NoError(t, err)
+	require.Len(t, statuses, 1)
+	require.Equal(t, OutcomeCredentialError, statuses[0].Outcome)
+	require.Equal(t, attempt, statuses[0].AttemptAt)
+	require.Equal(t, 7, statuses[0].SnapshotsStored)
+}
+
+// The wire never carries a connector UUID as an account, nor raw AWS error
+// text: the live failure put the connector UUID in account_id, and the raw
+// error names role ARNs, account ids and authorization ids.
+func TestNewStatusResponse_ClassifiesAndHidesRawErrors(t *testing.T) {
+	resp := NewStatusResponse(StatusReport{Connectors: []CollectStatus{
+		{ConnectorID: "b4876c7d-3760-42af-906b-4b0484a18a0e", AccountID: "b4876c7d-3760-42af-906b-4b0484a18a0e", Outcome: OutcomeCredentialError},
+		{ConnectorID: "c-2", AccountID: "463754717262", Outcome: OutcomePermissionDenied},
+		{ConnectorID: "c-3", Outcome: OutcomeConfigError},
+	}})
+	require.Len(t, resp.Connectors, 3)
+
+	uuidRow := resp.Connectors[0]
+	require.False(t, uuidRow.AccountKnown, "a connector UUID is not an AWS account")
+	require.Empty(t, uuidRow.AccountID)
+	require.Contains(t, uuidRow.Detail, "trusts the worker identity")
+
+	require.True(t, resp.Connectors[1].AccountKnown)
+	require.Equal(t, "463754717262", resp.Connectors[1].AccountID)
+	require.Contains(t, resp.Connectors[1].Detail, RequiredIAMPermission)
+
+	require.False(t, resp.Connectors[2].AccountKnown)
+	require.Equal(t, CollectionUnknown, resp.CollectionState, "no recorded run is unknown, never enabled")
+	for _, outcome := range []string{OutcomeOK, OutcomeEmpty, OutcomePermissionDenied, OutcomeConfigError,
+		OutcomeCredentialError, OutcomeAPIError, OutcomeStoreError, OutcomeNotAttempted} {
+		d := OutcomeDetail(outcome)
+		require.NotEmptyf(t, d, "outcome %q has no sentence", outcome)
+		require.NotContains(t, d, "arn:")
+	}
+}
+
+// A switched-off worker says so: the Cost page must not promise a collection
+// every 6 hours that will never happen.
+func TestNewStatusResponse_CollectionState(t *testing.T) {
+	ran := time.Date(2026, 12, 23, 20, 0, 0, 0, time.UTC)
+	off := NewStatusResponse(StatusReport{Run: RunState{Known: true, Enabled: false, RanAt: ran}})
+	require.Equal(t, CollectionDisabled, off.CollectionState)
+	require.Equal(t, "2026-12-23T20:00:00Z", off.LastRunAt)
+	on := NewStatusResponse(StatusReport{Run: RunState{Known: true, Enabled: true, RanAt: ran}})
+	require.Equal(t, CollectionEnabled, on.CollectionState)
+
+	repo := &fakeRepo{}
+	require.NoError(t, NewService(repo).RecordRun(context.Background(), false))
+	require.Len(t, repo.runSaved, 1)
+	require.False(t, repo.runSaved[0].Enabled)
+	require.False(t, repo.runSaved[0].RanAt.IsZero())
+}
+
+// The attempt being recorded is often the one that just ran out of time, so
+// the status write must not inherit the caller's cancellation: an unrecorded
+// timeout leaves an old "ok" on the Cost page.
+func TestCollect_StatusIsWrittenAfterTheAttemptTimedOut(t *testing.T) {
+	repo := &fakeRepo{}
+	ctx := expiredCtx(t)
+	st, err := NewService(repo).Collect(ctx, "c-1", "", awssdk.Config{Region: "us-east-1"})
+	require.Error(t, err)
+	require.NoError(t, repo.statusCtxErr, "the status write ran on the cancelled context")
+	require.Equal(t, st.Outcome, repo.statuses["c-1"].Outcome)
+}
+
+// Only an answered Cost Explorer call is billed, so only that counts toward
+// the freshness skip.
+func TestBilled(t *testing.T) {
+	for outcome, want := range map[string]bool{
+		OutcomeOK: true, OutcomeEmpty: true, OutcomeAPIError: true, OutcomeStoreError: true,
+		OutcomePermissionDenied: false, OutcomeCredentialError: false, OutcomeConfigError: false,
+		OutcomeNotAttempted: false, "": false,
+	} {
+		require.Equalf(t, want, Billed(outcome), "outcome %q", outcome)
+	}
+}
+
+// expiredCtx is a context whose deadline has passed: the timed-out attempt,
+// which is recorded.
+func expiredCtx(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	t.Cleanup(cancel)
+	return ctx
+}
+
+// A cancelled call (a deploy's shutdown) is not a Cost Explorer failure: it
+// returns no outcome and stores none, so the connector keeps its last status
+// instead of a billed-looking api_error that the next run would skip for 5h.
+func TestCollect_CancelledStoresNothing(t *testing.T) {
+	repo := &fakeRepo{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	st, err := NewService(repo).Collect(ctx, "c-1", "", awssdk.Config{Region: "us-east-1"})
+	require.Error(t, err)
+	require.Empty(t, st.Outcome)
+	require.Empty(t, repo.statuses)
 }

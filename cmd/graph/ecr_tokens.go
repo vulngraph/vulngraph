@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/connector"
@@ -64,23 +63,9 @@ func (s *ecrTokenSource) configFor(ctx context.Context, accountID string) (map[s
 		if err != nil {
 			return nil, fmt.Errorf("configFor: connector %s: %w", c.ID, err)
 		}
-		if connectorAccount(full.Config) == accountID {
+		if awscollect.ConnectorAccount(full.Config) == accountID {
 			return full.Config, nil
 		}
 	}
 	return nil, fmt.Errorf("configFor: no enabled AWS connector for account %s — the image's ECR registry cannot be authenticated", accountID)
-}
-
-// connectorAccount is the AWS account an AWS connector reads: an explicit
-// account_id, else the account of the role it assumes
-// ("arn:aws:iam::<account>:role/<name>").
-func connectorAccount(cfg map[string]string) string {
-	if a := strings.TrimSpace(cfg["account_id"]); a != "" {
-		return a
-	}
-	parts := strings.Split(cfg["role_arn"], ":")
-	if len(parts) >= 6 && parts[0] == "arn" && parts[2] == "iam" {
-		return parts[4]
-	}
-	return ""
 }

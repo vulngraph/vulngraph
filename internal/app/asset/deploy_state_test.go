@@ -68,8 +68,6 @@ func TestBuildWorkloadInventory(t *testing.T) {
 		return a
 	}
 	const issuer = "https://oidc.eks.eu-west-1.amazonaws.com/id/ABC"
-	hw := map[string]time.Time{"eks_cluster": now, "lambda_function": now, "ecs_cluster": now, "azure_aks_cluster": now}
-
 	tests := []struct {
 		name        string
 		byType      map[string][]Asset
@@ -102,13 +100,28 @@ func TestBuildWorkloadInventory(t *testing.T) {
 			map[string][]Asset{"ecs_cluster": {ecs("ecs", fresh, "0")}, "eks_cluster": {eks("gone", issuer, lapsed)}}, map[string]bool{"gone": true}, false, 1, nil, true},
 		{"a cluster merely behind a stale connector stays unread",
 			map[string][]Asset{"ecs_cluster": {ecs("ecs", fresh, "0")}, "eks_cluster": {eks("eks-a", issuer, lapsed)}}, nil, false, 1, []string{"eks-a"}, false},
-		{"a dead connector no longer vouches for the cluster",
-			map[string][]Asset{"eks_cluster": {eks("eks-a", issuer, fresh)}, "k8s_cluster": {k8s(issuer, "", lapsed)}}, nil, false, 0, []string{"eks-a"}, false},
+		{"a dead connector no longer vouches for the cluster, and is itself unread",
+			map[string][]Asset{"eks_cluster": {eks("eks-a", issuer, fresh)}, "k8s_cluster": {k8s(issuer, "", lapsed)}}, nil, false, 0, []string{"c/cluster", "eks-a"}, false},
+		{"a long-dead connector next to a live peer is gone",
+			map[string][]Asset{"ecs_cluster": {ecs("ecs", fresh, "0")}, "k8s_cluster": {k8s(issuer, "", gonelong)}}, nil, false, 1, nil, true},
+		{"a stale Cloud Run service cannot vouch and stays unread",
+			map[string][]Asset{"ecs_cluster": {ecs("ecs", fresh, "0")}, "cloudrun_service": {{ID: "run", Type: "cloudrun_service", LastSeen: lapsed}}}, nil, false, 1, []string{"run"}, false},
+		{"a fresh Cloud Run service is a source",
+			map[string][]Asset{"cloudrun_service": {{ID: "run", Type: "cloudrun_service", LastSeen: fresh}}}, nil, false, 1, nil, true},
+		{"a deleted Cloud Run service is ignored",
+			map[string][]Asset{"ecs_cluster": {ecs("ecs", fresh, "0")}, "cloudrun_service": {{ID: "run", Type: "cloudrun_service", LastSeen: lapsed}}}, map[string]bool{"run": true}, false, 1, nil, true},
 		{"a read cut at its cap is incomplete", map[string][]Asset{"ecs_cluster": {ecs("ecs", fresh, "0")}}, nil, true, 1, nil, false},
 		{"empty estate observes nothing", map[string][]Asset{}, nil, false, 0, nil, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			// Every scope has a live peer: the newest sighting of each is now.
+			hw := map[RuntimeScope]time.Time{}
+			for _, as := range tc.byType {
+				for _, a := range as {
+					hw[ScopeOf(a)] = now
+				}
+			}
 			inv := BuildWorkloadInventory(tc.byType, now, hw, tc.deleted, tc.truncated)
 			require.Equal(t, tc.wantSources, inv.Sources)
 			var unread []string

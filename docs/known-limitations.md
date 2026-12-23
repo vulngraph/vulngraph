@@ -13,7 +13,7 @@ limits are in [capabilities](capabilities.md).
   estate-wide because an image can be pulled from any account. A cluster is matched to its
   Kubernetes connector by OIDC issuer (EKS) or cloud cluster ID (GKE). An inventory source counts
   only while seen in the last 48 hours, the life of the edges it vouches for. A runtime is
-  treated as deleted only when it fell more than 7 days behind the newest of its type or a
+  treated as deleted only when it fell more than 7 days behind the newest of its type, connector and account or a
   deletion proof exists, so a connector that is down never hides a live cluster. Runtimes no
   collector reads cannot be counted as unread: containers on EC2 hosts (Docker), App Runner and
   AWS Batch. An estate running images there can still see `absent` for a package they run. The

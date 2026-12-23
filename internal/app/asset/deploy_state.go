@@ -89,10 +89,11 @@ var (
 )
 
 const (
-	// inventoryGoneAfter is how far behind its type's newest sighting a runtime
-	// may fall before it is treated as deleted. It is relative: when a whole
-	// connector is down every cluster ages together and none is gone, so a dead
-	// connector cannot drop a live, uninventoried cluster from the gap.
+	// inventoryGoneAfter is how far behind its scope's newest sighting (see
+	// RuntimeScope) a runtime may fall before it is treated as deleted. It is
+	// relative: when a connector is down or an account's role is revoked every
+	// runtime of that scope ages together and none is gone, so a dead scope
+	// cannot drop a live, uninventoried cluster from the gap.
 	inventoryGoneAfter = 7 * 24 * time.Hour
 	// inventoryCacheTTL bounds how often scoring re-reads the runtime assets;
 	// inventoryFailureTTL how long a failed read is remembered, so an outage does
@@ -103,6 +104,19 @@ const (
 	// incomplete: a runtime past the cap is unread.
 	inventoryLimit = 5000
 )
+
+// RuntimeScope is the population a runtime is judged stale against: one type
+// as one connector collected it from one account. A connector that dies, or an
+// account whose role is revoked, ages only its own scope, so its runtimes stay
+// "not gone" while another connector or account keeps the same type fresh.
+type RuntimeScope struct {
+	Type, ConnectorID, AccountID string
+}
+
+// ScopeOf is the scope a runtime asset belongs to.
+func ScopeOf(a Asset) RuntimeScope {
+	return RuntimeScope{Type: a.Type, ConnectorID: a.Metadata["prov_connector_id"], AccountID: a.AccountID}
+}
 
 // UnreadRuntime is a container runtime with no workload inventory.
 type UnreadRuntime struct {
@@ -166,13 +180,14 @@ func pluralVerb(n int, one, many string) string {
 
 // BuildWorkloadInventory derives the coverage from the runtime assets by type.
 // Pure, so the matrix of cases is table-testable. highWater is each type's
-// newest last_seen and deleted the ids with a deletion proof; together they
-// decide which stale runtimes are gone. A source counts only while fresh by the
+// newest last_seen per scope and deleted the ids with a deletion proof that
+// no later observation contradicts; together they decide which stale runtimes
+// are gone. A source counts only while fresh by the
 // edge freshness window, because the runs_image edges it vouches for expire then.
-func BuildWorkloadInventory(byType map[string][]Asset, now time.Time, highWater map[string]time.Time, deleted map[string]bool, truncated bool) WorkloadInventory {
+func BuildWorkloadInventory(byType map[string][]Asset, now time.Time, highWater map[RuntimeScope]time.Time, deleted map[string]bool, truncated bool) WorkloadInventory {
 	fresh := func(a Asset) bool { return a.LastSeen.After(now.Add(-graphschema.EdgeFreshnessWindow)) }
 	gone := func(a Asset) bool {
-		hw := highWater[a.Type]
+		hw := highWater[ScopeOf(a)]
 		return deleted[a.ID] || (!hw.IsZero() && a.LastSeen.Before(hw.Add(-inventoryGoneAfter)))
 	}
 	unread := func(a Asset) UnreadRuntime {
@@ -184,6 +199,10 @@ func BuildWorkloadInventory(byType map[string][]Asset, now time.Time, highWater 
 	clusterIDs := map[string]bool{}
 	for _, a := range byType[k8sType] {
 		if !fresh(a) {
+			// A connector gone quiet no longer vouches for the pods it read.
+			if !gone(a) {
+				inv.Unread = append(inv.Unread, unread(a))
+			}
 			continue
 		}
 		inv.Sources++
@@ -293,29 +312,33 @@ func (s *Service) readWorkloadInventory(ctx context.Context) (WorkloadInventory,
 	now := s.now()
 	byType := map[string][]Asset{}
 	var stale []string
+	lastSeen := map[string]time.Time{}
 	for _, a := range assets {
 		byType[a.Type] = append(byType[a.Type], a)
+		lastSeen[a.ID] = a.LastSeen
 		if !a.LastSeen.After(now.Add(-graphschema.EdgeFreshnessWindow)) {
 			stale = append(stale, a.ID)
 		}
 	}
-	highWater := map[string]time.Time{}
+	var highWater map[RuntimeScope]time.Time
 	deleted := map[string]bool{}
 	if len(stale) > 0 {
-		for t := range byType {
-			hw, err := s.repo.TypeHighWater(ctx, t)
-			if err != nil {
-				return WorkloadInventory{}, fmt.Errorf("WorkloadInventory: high water of %s: %w", t, err)
-			}
-			highWater[t] = hw
+		var err error
+		if highWater, err = s.repo.RuntimeHighWaters(ctx); err != nil {
+			return WorkloadInventory{}, fmt.Errorf("WorkloadInventory: %w", err)
 		}
 		if s.deletionProofs != nil {
-			proofs, err := s.deletionProofs.AssetDeletions(ctx, stale)
-			if err != nil {
-				return WorkloadInventory{}, fmt.Errorf("WorkloadInventory: deletion proofs: %w", err)
-			}
-			for id := range proofs {
-				deleted[id] = true
+			for start := 0; start < len(stale); start += 500 {
+				proofs, err := s.deletionProofs.AssetDeletions(ctx, stale[start:min(start+500, len(stale))])
+				if err != nil {
+					return WorkloadInventory{}, fmt.Errorf("WorkloadInventory: deletion proofs: %w", err)
+				}
+				for id, at := range proofs {
+					// A sighting at or after the proof means the id came back.
+					if observedBeforeDeletion(lastSeen[id], at) {
+						deleted[id] = true
+					}
+				}
 			}
 		}
 	}

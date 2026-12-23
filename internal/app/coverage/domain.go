@@ -197,7 +197,7 @@ var LineageStages = []LineageStage{
 	},
 	{
 		Name: "Kubernetes clusters with a workload inventory", Kind: StageAssets, Types: []string{"k8s_cluster"},
-		Question: "does a Kubernetes connector read the pods of each managed cluster; below 100% the clusters left over have no workload inventory, so a package no pod runs is deploy-unknown, never undeployed",
+		Question: "does a Kubernetes connector read the pods of each managed cluster; below 100% the clusters left over have no workload inventory, so a package no pod runs is deploy-unknown, never undeployed (OKE clusters count toward the inventory gap but not here: no registered check targets them)",
 		OfStage:  "managed Kubernetes clusters",
 	},
 }

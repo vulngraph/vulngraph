@@ -202,11 +202,12 @@ func TestCollectLambda_UnreadablePolicyOmitsTheKey(t *testing.T) {
 // lambdaOpenURLDenied has an unauthenticated Function URL and an unreadable policy.
 type lambdaOpenURLDenied struct{ lambdaDeniedListing }
 
-func (lambdaOpenURLDenied) GetFunctionUrlConfig(context.Context, *lambda.GetFunctionUrlConfigInput, ...func(*lambda.Options)) (*lambda.GetFunctionUrlConfigOutput, error) {
-	return &lambda.GetFunctionUrlConfigOutput{
+func (lambdaOpenURLDenied) ListFunctionUrlConfigs(context.Context, *lambda.ListFunctionUrlConfigsInput, ...func(*lambda.Options)) (*lambda.ListFunctionUrlConfigsOutput, error) {
+	return &lambda.ListFunctionUrlConfigsOutput{FunctionUrlConfigs: []lambdatypes.FunctionUrlConfig{{
+		FunctionArn: awssdk.String("arn:aws:lambda:eu-west-1:123456789012:function:fn-a"),
 		FunctionUrl: awssdk.String("https://abc.lambda-url.eu-west-1.on.aws/"),
 		AuthType:    lambdatypes.FunctionUrlAuthTypeNone,
-	}, nil
+	}}}, nil
 }
 
 // An open URL whose policy was refused is a candidate, not a proven exposure:

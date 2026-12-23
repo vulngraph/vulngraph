@@ -106,8 +106,8 @@ func collectLambdaFunctions(ctx context.Context, client lambdaAPI, region, accou
 				a.Metadata["public_access"] = asset.PublicAccessNone
 			case lambdaPolicyUnreadable:
 				unreadable++
-				// An unauthenticated URL whose policy could not be read is still an
-				// exposure candidate; an absent tier would grade it confirmed.
+				// An unauthenticated URL whose policy could not be read is a
+				// candidate, not a proven exposure.
 				if a.Metadata["public"] == "true" {
 					a.Metadata["public_access"] = asset.PublicAccessPossible
 				}

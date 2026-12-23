@@ -170,3 +170,29 @@ func (f fakeSuppressions) ByFindingIDs(context.Context, []string) ([]suppress.Su
 	return f.rows, f.err
 }
 func (fakeSuppressions) ExpiredNow(s suppress.Suppression) bool { return s.Expired(time.Now()) }
+
+// investigate_resource is shaped by snake_case response structs: the asset is
+// the get_asset_context block, never the domain struct with its Go field names,
+// and the credentials a collector stamped on it stay off the wire.
+func TestInvestigateResource_WireShapeIsSnakeCaseWithoutCredentials(t *testing.T) {
+	a := asset.Asset{ID: "i-abc123", Name: "web", Type: "ec2_instance", Metadata: map[string]string{
+		"instance_id": "i-abc123", asset.MetaUserDataSecrets: "private-key:aaaa", asset.MetaPlaintextEnv: "DB_PASSWORD",
+	}}
+	h := investigateHandler(fakeResolver{a: a, id: "i-abc123"}, fixedAsset{a: a}, &filterAwareFindings{})
+	out := fencedBody(t, callTool(t, viewerCtx(), h, "investigate_resource", map[string]any{"identifier": "i-abc123"}))
+	requireSnakeCaseKeys(t, out, "$")
+
+	block := out["asset"].(map[string]any)
+	require.Equal(t, "i-abc123", block["id"])
+	require.Equal(t, false, block["risk_known"], "no risk source is wired: finding_count is unmeasured, never 0")
+	meta := block["metadata"].(map[string]any)
+	require.Equal(t, "i-abc123", meta["instance_id"])
+	for _, k := range asset.CredentialMetadataKeys {
+		require.NotContains(t, meta, k)
+	}
+	reach := out["blast_radius_assets"].([]any)
+	require.Len(t, reach, 1)
+	require.Equal(t, "reach-1", reach[0].(map[string]any)["id"])
+	require.NotContains(t, reach[0], "metadata")
+	require.NotContains(t, reach[0], "Metadata")
+}

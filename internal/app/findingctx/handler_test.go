@@ -74,7 +74,22 @@ func TestExposureJSONKeepsIncompleteEvidenceAndModeledReach(t *testing.T) {
 	pack := respond.ContextPack{Finding: f}
 	data, err := json.Marshal(ToResponse(FindingContext{ContextPack: pack}).Exposure)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"peers_known":false,"internet_facing":false,"privileged":false,"internet_reachable":true,"edge_known":false}`, string(data))
+	require.JSONEq(t, `{"peers_known":false,"internet_facing":false,"privileged":false,"public_repository":false,"internet_reachable":true,"edge_known":false}`, string(data))
+}
+
+// A public repository discloses source; it is not public access to a running
+// resource, so its findings never read as internet-facing.
+func TestPublicRepositoryIsNotInternetFacing(t *testing.T) {
+	repoID := "org/zmij"
+	iac := finding.Finding{ID: "iac-1", Source: "iac", ResourceType: "github_repo", ResourceID: repoID, Title: "privileged container"}
+	pack := respond.ContextPack{Finding: iac}
+	pack.Exposure.PublicRepository, pack.Exposure.PeersKnown, pack.Exposure.EdgeKnown = true, true, true
+	out := ToResponse(FindingContext{ContextPack: pack, Narrative: buildNarrative(pack)})
+	require.False(t, out.Exposure.InternetFacing)
+	require.False(t, out.Exposure.InternetReachable)
+	require.True(t, out.Exposure.PublicRepository)
+	require.NotContains(t, out.Narrative, "evidence of public access")
+	require.Contains(t, out.Narrative, "source is disclosed")
 }
 
 func TestRepositoryDeploymentEvidenceInResponse(t *testing.T) {

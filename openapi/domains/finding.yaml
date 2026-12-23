@@ -39,6 +39,10 @@ components:
             in: query
             description: '`true` returns only evidence-backed must-fix findings (internet-reachable + exploitable + real blast on a present resource, or a non-test-mode credential leaked in a public repository that GitHub''s validity check reports active or has not checked) — the "must fix now" worklist.'
             schema: { type: string, enum: ['true'] }
+          - name: must_fix_class
+            in: query
+            description: 'Only findings of this urgency class. `must_fix` is the same set as `must_fix=true`; combining `must_fix=true` with another class is a 400. A finding enrichment has not classified matches no class.'
+            schema: { type: string, enum: [must_fix, elevated, contained, routine] }
           - name: include_resolved
             in: query
             description: '`true` includes auto-resolved findings (no longer observed by their emitting check, or resource deleted). Default excludes them.'
@@ -464,8 +468,9 @@ components:
             "live" only for `active`). The same credential in a private or
             `internal` repository is `elevated`; a test-mode credential, or one
             GitHub reports `inactive`, is `contained`. `routine` is the verdict
-            for "weighed, no urgency evidence" — not exploitable and not provably
-            contained — typically most findings; it is also the class of a
+            for "weighed, no urgency evidence" — no exploitability evidence (no
+            KEV, no privilege-escalation path) and not provably contained —
+            typically most findings; it is also the class of a
             privilege-escalation path that is neither internet-reachable nor has a
             measured blast radius of 5+ assets, and of a package
             that runs only on inventoried VMs, whose urgency is carried by its
@@ -667,6 +672,7 @@ components:
             internet_reachable: { type: boolean, description: "Public access evidence or a modeled path in the stored urgency assessment." }
             peers_known: { type: boolean, description: "The resource peer read completed below its cap or no resource applies. When false, a missing flag is unmeasured." }
             privileged: { type: boolean }
+            public_repository: { type: boolean, description: "A current github-public-repo finding: the repository's source is disclosed. Never counted as internet_facing, since a public repository is not a reachable runtime." }
             edge_known: { type: boolean, description: "The resource's exposed_to_internet edges were read. When false, internet_facing false is unmeasured, not 'not exposed'." }
             edge_tier: { type: string, enum: [confirmed, possible, none], description: "Strongest exposed_to_internet tier the edge read found. Present only when edge_known is true." }
         blast:

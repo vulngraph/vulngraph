@@ -30,9 +30,11 @@ const (
 	insertChangeLog = `INSERT INTO asset_change_log
 		(asset_id, field, old_value, new_value, connector_id)`
 
-	// selectChangeLog reads an asset's field-change history, newest first.
+	// selectChangeLog reads an asset's field-change history, newest first,
+	// without the unlogged fields (%s, unloggedChangeFields) an earlier version
+	// wrote: left out in the query, so a page stays full.
 	selectChangeLog = `SELECT asset_id, field, old_value, new_value, connector_id, changed_at
-		FROM asset_change_log WHERE asset_id = ? ORDER BY changed_at DESC LIMIT ?`
+		FROM asset_change_log WHERE asset_id = ? AND field NOT IN (%s) ORDER BY changed_at DESC LIMIT ?`
 
 	// assetArgMaxSelect is the id-lookup form of the asset row select. assets is
 	// ORDER BY (type, id), so id-only lookups can't use the
@@ -606,6 +608,7 @@ func (r *CHRepo) ChangeLog(ctx context.Context, assetID string, limit int) ([]Fi
 	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var out []FieldChange
+	hidden, hiddenArgs := dbutil.CHIn(unloggedChangeFields())
 	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {
 			var c FieldChange
@@ -615,7 +618,7 @@ func (r *CHRepo) ChangeLog(ctx context.Context, assetID string, limit int) ([]Fi
 			out = append(out, c)
 		}
 		return rows.Err()
-	}, selectChangeLog, assetID, limit)
+	}, fmt.Sprintf(selectChangeLog, hidden), append(append([]any{assetID}, hiddenArgs...), limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("ChangeLog: %w", err)
 	}

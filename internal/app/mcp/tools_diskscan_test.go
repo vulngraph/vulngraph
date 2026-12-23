@@ -43,6 +43,7 @@ func TestGetDiskScanStatus_ViewerSeesUnreadDiskAsUnknown(t *testing.T) {
 	out := fencedBody(t, rpcCtx(t, viewerCtx(), h, toolCall(t, "get_disk_scan_status", map[string]any{"asset_id": "i-1"})))
 	require.Equal(t, "not_enabled", out["state"])
 	require.Equal(t, "not_enabled", out["gap"])
+	require.Contains(t, out["reason"], "disk scanning is off", "an unread disk says why")
 	require.Empty(t, out["volumes"])
 }
 

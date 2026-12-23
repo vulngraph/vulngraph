@@ -203,16 +203,35 @@ func internetReachCovers(f finding.Finding, hops int, hopsOK bool) bool {
 
 // ConfirmsResourceExposure reports whether a current finding provides direct
 // public-access evidence for the resource whose context is being assembled.
+//
+// A public repository is not one: its visibility discloses source, but nothing
+// in it is a runtime the internet can reach (ConfirmsPublicRepository).
 func ConfirmsResourceExposure(f finding.Finding, resourceID string) bool {
 	return resourceID != "" && f.ResourceID == resourceID && !f.Resolved() && isExposure(f)
+}
+
+// ConfirmsPublicRepository reports whether a current finding says the
+// repository whose context is being assembled is public: source disclosure, a
+// signal of its own, never internet exposure.
+func ConfirmsPublicRepository(f finding.Finding, resourceID string) bool {
+	return resourceID != "" && f.ResourceID == resourceID && !f.Resolved() && isSourceDisclosure(f)
+}
+
+// isSourceDisclosure identifies the public-repository check.
+func isSourceDisclosure(f finding.Finding) bool {
+	return f.Source == "cspm" && f.CheckID == "github-public-repo"
 }
 
 // isExposure identifies CSPM checks whose observed configuration establishes a
 // public endpoint or public grant on this resource. A policy gap, outbound
 // rule, or public IP assignment alone cannot establish inbound exposure.
 // These decisions use fields also present in the latest-version peer query.
+//
+// A public repository is not exposure (isSourceDisclosure): its visibility
+// discloses source, and nothing in it is a runtime the internet reaches, so it
+// neither exempts a finding from age decay nor makes a toxic combination.
 func isExposure(f finding.Finding) bool {
-	if f.Source != "cspm" || f.Type != "exposure" {
+	if f.Source != "cspm" || f.Type != "exposure" || isSourceDisclosure(f) {
 		return false
 	}
 	switch f.CheckID {
@@ -232,7 +251,7 @@ func isExposure(f finding.Finding) bool {
 		"aws-ssm-document-public", "aws-lambda-public-access",
 		"aws-backup-vault-policy-public", "aws-dynamodb-table-policy-public",
 		"aws-efs-policy-public", "aws-eventbridge-bus-policy-public",
-		"github-public-repo", "aws-kms-key-policy-public", "aws-sqs-queue-policy-public",
+		"aws-kms-key-policy-public", "aws-sqs-queue-policy-public",
 		"aws-sns-topic-policy-public", "aws-ecr-repository-policy-public",
 		"aws-secretsmanager-resource-policy-public", "gcp-cloudrun-unauthenticated",
 		"gcp-kms-key-public", "gcp-artifact-registry-public", "gcp-bigquery-dataset-public",

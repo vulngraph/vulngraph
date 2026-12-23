@@ -332,8 +332,10 @@ func TestToolsCall_SuppressFinding_Admin(t *testing.T) {
 	h := NewHandler(fakeAssets{}, fakeFindings{}, fakeFindingCtx{f: routineFinding}, fakeCompliance{}, fakeGraph{}, nil, nil, sup, nil, nil, nil)
 	resp := rpcCtx(t, adminCtx(), h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"suppress_finding","arguments":{"finding_id":"f1","reason":"false positive","expires_in_days":30}}}`)
 	require.Nil(t, resp.Error)
-	text := resp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	require.Contains(t, text, "f1")
+	out := fencedBody(t, resp)
+	requireSnakeCaseKeys(t, out, "$")
+	require.Equal(t, "f1", out["finding_id"], "the GET /api/suppressions row, never the domain struct's FindingID")
+	require.Equal(t, "false positive", out["reason"])
 	require.Equal(t, "f1", sup.gotID)
 	require.Equal(t, "false positive", sup.gotReason)
 	require.Equal(t, "mcp:a@b.example", sup.gotBy) // actor from session, marked as the MCP seam

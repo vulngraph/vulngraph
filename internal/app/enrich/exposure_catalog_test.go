@@ -44,7 +44,7 @@ func TestExposureScoringUsesCatalogEvidence(t *testing.T) {
 		{"unauthenticated public brokers", "aws-msk-public-access", bucket(asset.ProviderAWS, "msk_cluster", map[string]string{"public_access_type": "SERVICE_PROVIDED_EIPS", "public_access": "confirmed"}), true},
 		{"open control plane", "gcp-gke-public-endpoint", bucket(asset.ProviderGCP, "gke_cluster", map[string]string{"public_endpoint": "true", "authorized_networks": "false"}), true},
 		{"allowlisted control plane", "gcp-gke-private-endpoint-disabled", bucket(asset.ProviderGCP, "gke_cluster", map[string]string{"public_endpoint": "true", "authorized_networks": "true", "authorized_networks_world": "false"}), false},
-		{"public repo visibility", "github-public-repo", bucket(asset.ProviderGitHub, "github_repo", map[string]string{"visibility": "public"}), true},
+		{"public repo visibility is source disclosure", "github-public-repo", bucket(asset.ProviderGitHub, "github_repo", map[string]string{"visibility": "public"}), false},
 		{"redshift public listener", "aws-redshift-port-world-open", bucket(asset.ProviderAWS, "redshift_cluster", map[string]string{"port_world_open": "true", "publicly_accessible": "true"}), true},
 		{"redshift private listener", "aws-redshift-port-world-open", bucket(asset.ProviderAWS, "redshift_cluster", map[string]string{"port_world_open": "true", "publicly_accessible": "false"}), false},
 		{"Cloud Run public ingress alone", "gcp-cloudrun-public", bucket(asset.ProviderGCP, "cloudrun_service", map[string]string{"public": "true", "public_access": "possible"}), false},

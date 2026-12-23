@@ -200,7 +200,7 @@ func (h *Handler) registerLiveTools(liveAWS LiveAWSCaller, connectors ConnectorL
 				resource, _ := args["resource"].(string)
 				action, _ := args["action"].(string)
 				if connectorID == "" || resource == "" || action == "" {
-					return nil, errors.New("live_aws_describe: connector_id, resource, and action are required")
+					return nil, fmt.Errorf("live_aws_describe: %w: connector_id, resource, and action are required", errInvalidParams)
 				}
 				var call func(context.Context, string, string) (map[string]any, error)
 				switch action {
@@ -213,7 +213,7 @@ func (h *Handler) registerLiveTools(liveAWS LiveAWSCaller, connectors ConnectorL
 				case "describe_bucket":
 					call = liveAWS.DescribeBucket
 				default:
-					return nil, fmt.Errorf("live_aws_describe: unknown action %q; valid: describe_instance, describe_security_group, list_role_policies, list_attached_role_policies, describe_bucket", action)
+					return nil, fmt.Errorf("live_aws_describe: %w: unknown action %q; valid: describe_instance, describe_security_group, list_role_policies, list_attached_role_policies, describe_bucket", errInvalidParams, action)
 				}
 				if err := h.liveGate(ctx, "live_aws_describe", connectorID, args); err != nil {
 					return nil, err
@@ -235,7 +235,7 @@ func (h *Handler) registerLiveTools(liveAWS LiveAWSCaller, connectors ConnectorL
 				connectorID, _ := args["connector_id"].(string)
 				resourceID, _ := args["resource_id"].(string)
 				if connectorID == "" || resourceID == "" {
-					return nil, errors.New("get_cloudtrail_events: connector_id and resource_id are required")
+					return nil, fmt.Errorf("get_cloudtrail_events: %w: connector_id and resource_id are required", errInvalidParams)
 				}
 				hours := clamp(intArg(args, "hours", 0), defaultTrailHours, 1, maxTrailHours)
 				limit := clamp(intArg(args, "limit", 0), defaultTrailLimit, 1, maxTrailLimit)

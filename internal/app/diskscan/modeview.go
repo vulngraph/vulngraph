@@ -30,7 +30,7 @@ func (v *ModeView) DiskScanSettings(ctx context.Context, connectorID string) (Co
 	mode, err := v.q.GetDiskScanConnectorMode(ctx, connectorID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ConnectorSettings{ConnectorID: connectorID}, nil
+			return ConnectorSettings{ConnectorID: connectorID, Missing: true}, nil
 		}
 		return ConnectorSettings{}, fmt.Errorf("DiskScanSettings: %w", err)
 	}

@@ -188,40 +188,7 @@ type Handler struct {
 
 func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingContextReader, comp ComplianceComputer, graph GraphExplorer, cypher GraphCypher, stats GraphStats, suppress SuppressionWriter, liveAWS LiveAWSCaller, connectors ConnectorLister, exec ActionExecutor) *Handler {
 	h := &Handler{tools: map[string]tool{}, liveRole: auth.RoleAdmin, assets: assets}
-	h.register(tool{
-		Name:        "graph_query",
-		Description: "Answer a natural-language question about the asset graph: translates it to a query and runs it, returning matching assets + relationships.",
-		InputSchema: objSchema(map[string]any{"question": strProp("the natural-language question")}, "question"),
-		limit:       limitLLM,
-		handler: func(ctx context.Context, args map[string]any) (any, error) {
-			q, _ := args["question"].(string)
-			if strings.TrimSpace(q) == "" {
-				return nil, fmt.Errorf("graph_query: %w: question is required", errInvalidParams)
-			}
-			// Try structured BFS traversal first (fast, precise).
-			spec, err := graph.Translate(ctx, q)
-			if err == nil {
-				result, runErr := graph.Run(ctx, spec)
-				if runErr == nil {
-					return result, nil
-				}
-				if !errors.Is(runErr, explore.ErrNoSeed) {
-					return nil, runErr
-				}
-				// ErrNoSeed: The graph engine has no matching seed node — fall through to NL Cypher.
-			}
-			// Fallback: NL → Cypher via the configured LLM provider (handles open-ended questions,
-			// multi-hop patterns, and queries that don't fit the BFS seed model).
-			if cypher == nil {
-				return nil, errors.New("graph_query: graph engine not available")
-			}
-			result, _, nlErr := graph.TranslateAndRunCypher(ctx, cypher, q, 0, 0)
-			if errors.Is(nlErr, explore.ErrTranslateUnavailable) {
-				return nil, errGraphQueryUnavailable
-			}
-			return result, nlErr
-		},
-	})
+	h.registerGraphQuery(graph, cypher)
 	h.register(tool{
 		Name: "get_asset_context",
 		Description: "Asset details plus its blast radius: blast_radius counts the OTHER assets reachable from it " +

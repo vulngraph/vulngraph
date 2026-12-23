@@ -506,6 +506,17 @@ func TestCompactInvestigation_RuntimeEventsUnknownHasNoKey(t *testing.T) {
 	require.NotContains(t, out, "runtime_events_truncated")
 }
 
+// The seed asset's credential keys never reach the model: they are a
+// finding's detail, served by the finding, not the asset.
+func TestCompactInvestigation_SeedAssetDropsCredentialMetadata(t *testing.T) {
+	out := compactInvestigation(map[string]any{"asset": asset.Asset{ID: "i-1", Metadata: map[string]string{
+		"instance_id": "i-1", asset.MetaUserDataSecrets: "private-key:aaaa",
+	}}})
+	meta := out["asset"].(compactAsset).Metadata
+	require.Equal(t, "i-1", meta["instance_id"])
+	require.NotContains(t, meta, asset.MetaUserDataSecrets)
+}
+
 func TestCompactInvestigation_WorkloadSectionKeepsItsFlags(t *testing.T) {
 	workload := map[string]any{
 		"exposure_known": false, "internet_exposure": "possible", "pods_truncated": true,

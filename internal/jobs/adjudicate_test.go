@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/belief"
+	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 )
@@ -495,15 +496,28 @@ func TestRenderAdjudicationContext_NonReachReasonIsNotLabelledAsReachability(t *
 	f := finding.Finding{
 		ResourceType: "iam_role", Score: 78, ScoreBand: "high",
 		MustFixClass:  "routine",
-		MustFixReason: "no urgency evidence: not exploitable (no KEV, no privilege escalation path)",
+		MustFixReason: enrich.NoExploitabilityEvidence,
 	}
 	got := renderAdjudicationContext(f, respond.ContextPack{}, new(false))
 	require.Contains(t, got, "Must-fix class: routine")
-	require.Contains(t, got, "no urgency evidence: not exploitable")
+	require.Contains(t, got, enrich.NoExploitabilityEvidence)
 	require.NotContains(t, got, "reachability claim")
 	require.NotContains(t, got, "SOURCE asset")
 	// The identity exposure framing itself is unconditional and stays.
 	require.Contains(t, got, "identity_itself_internet_facing=unknown")
+}
+
+// The adjudicator sees a public repository as source disclosure, beside an
+// internet_facing that stays false.
+func TestRenderAdjudicationContext_PublicRepository(t *testing.T) {
+	f := finding.Finding{Source: "iac", ResourceType: "github_repo", Score: 60, ScoreBand: "high"}
+	pack := respond.ContextPack{}
+	pack.Exposure.PeersKnown, pack.Exposure.EdgeKnown = true, true
+	require.NotContains(t, renderAdjudicationContext(f, pack, new(false)), "Public repository")
+	pack.Exposure.PublicRepository = true
+	got := renderAdjudicationContext(f, pack, new(false))
+	require.Contains(t, got, "Exposure: internet_facing=false")
+	require.Contains(t, got, "Public repository: true")
 }
 
 // A failed blast walk is not a measurement: the prompt must say "unknown",

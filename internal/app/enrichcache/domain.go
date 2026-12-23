@@ -74,7 +74,14 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // finding re-enriches once. The blast walk also follows
 // can_assume/can_escalate_to forward only and no longer reaches policy
 // documents, which moves blast counts on identities without moving any input.
-const LogicVersion = "v12"
+// v13: the routine reason for a finding with no exploitability evidence says
+// that ("no exploitability evidence"), not "not exploitable"; and a public
+// repository (github-public-repo) is source disclosure, not exposure, so it no
+// longer exempts its repository's findings from age decay or makes a toxic
+// combination with a privesc path. Findings on public repositories re-score;
+// for the rest only the stored reason text changes, and the version-only pass
+// skips decide and alert where the band does not move.
+const LogicVersion = "v13"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

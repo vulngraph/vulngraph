@@ -13,11 +13,11 @@ import (
 // workload carries, and where they live. An entry is a variable name
 // (environment) or "rule:fingerprint" (a scanned script); never a value.
 var secretSources = []struct{ key, location string }{
-	{"plaintext_secret_env", "environment"},
-	{"userdata_secrets", "user_data"},
-	{"metadata_secrets", "instance_metadata"},
-	{"config_secrets", "build_config"},
-	{"disk_secrets", "disk"},
+	{asset.MetaPlaintextEnv, "environment"},
+	{asset.MetaUserDataSecrets, "user_data"},
+	{asset.MetaMetadataSecrets, "instance_metadata"},
+	{asset.MetaConfigSecrets, "build_config"},
+	{asset.MetaDiskSecrets, "disk"},
 }
 
 // AddExposedSecrets turns every workload that carries credentials into graph

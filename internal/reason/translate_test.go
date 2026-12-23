@@ -32,6 +32,17 @@ func TestParseSpec_NoSeedFieldsIsErrNoSeed(t *testing.T) {
 	require.ErrorIs(t, err, explore.ErrNoSeed)
 }
 
+// A property question goes to the Cypher path: the spec prompt tells the model
+// a spec cannot filter, and the empty seed it asks for is ErrNoSeed, which
+// graph_query and the explore API read as "not a spec question".
+func TestGraphPrompt_PropertyQuestionsLeaveTheSpecPath(t *testing.T) {
+	require.Contains(t, graphSystemPrompt, specCannotFilter)
+	require.Contains(t, specCannotFilter, "internet exposure")
+	require.Contains(t, specCannotFilter, `{"seed":{}}`)
+	_, err := parseSpec(`{"seed":{}}`)
+	require.ErrorIs(t, err, explore.ErrNoSeed)
+}
+
 func TestParseSpec_InvalidJSONIsAnError(t *testing.T) {
 	_, err := parseSpec(`not json at all`)
 	require.Error(t, err)

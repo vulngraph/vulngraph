@@ -103,6 +103,9 @@ components:
       description: Why a volume has no trustworthy package inventory.
       enum:
         - not_enabled
+        - not_recorded
+        - no_connector
+        - connector_removed
         - no_snapshot_available
         - snapshot_pending
         - encrypted_no_key
@@ -162,6 +165,7 @@ components:
           type: string
           enum: [scanned, not_enabled, none]
         gap: { $ref: '#/components/schemas/DiskScanGap' }
+        reason: { type: string, description: 'Why the disk was not read, in a sentence; absent when state is scanned. not_enabled is read from the connector''s current mode.' }
         volumes:
           type: array
           items: { $ref: '#/components/schemas/DiskScanVolume' }

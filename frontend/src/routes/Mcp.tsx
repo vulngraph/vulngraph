@@ -68,7 +68,7 @@ const MCP_TOOLS = [
   { name: "get_decisions_summary", description: "Whole-trail aggregates of the agent decision trail: outcomes, quick wins, action classes, confidence bands and repeatedly escalated findings." },
   { name: "list_decisions", description: "One page of the agent decision trail, newest first, with each decision's target finding resolved; pass next_cursor back as cursor for the next page. Read only." },
   { name: "get_review_queue", description: "The decisions awaiting a person's verdict, with blast radius and confidence. Read only: it cannot approve, deny or resolve anything." },
-  { name: "list_drift_events", description: "Inventory changes within a lookback window, newest first, with total and a truncated flag so a cut list is never read as the whole window." },
+  { name: "list_drift_events", description: "Inventory changes within a lookback window, newest first, with returned (the events listed) and truncated/count_at_least flags so a cut list is never read as the whole window." },
   { name: "list_suppressions", description: "Suppressions with who, why and expiry, optionally only active, expiring (within 14 days) or expired ones. Read only." },
   { name: "list_finding_clusters", description: "Findings grouped by check, worst score first (the grouped Findings view), with the true number of checks and a truncated flag. Optional source. Read only." },
   { name: "get_finding_belief", description: "The adjudicator's current belief on one finding: claim, severity, confidence, status, provenance and cited evidence. A finding with no belief is an error, never a clean verdict." },

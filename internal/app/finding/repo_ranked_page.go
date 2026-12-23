@@ -77,6 +77,10 @@ func rankedMatch(f Filter) (string, []any) {
 	if f.MustFixOnly {
 		conds = append(conds, "must_fix_class = 'must_fix'")
 	}
+	if f.MustFixClass != "" {
+		conds = append(conds, "must_fix_class = ?")
+		args = append(args, f.MustFixClass)
+	}
 	switch {
 	case f.Owner == OwnerUnowned:
 		conds = append(conds, "owner_source = 'none'")
@@ -104,7 +108,7 @@ func rankedMatch(f Filter) (string, []any) {
 // for a page.
 func rankedPagePlan(f Filter) (rankedPlan, bool) {
 	unfiltered := f
-	unfiltered.MinScore, unfiltered.SafeOnly, unfiltered.MustFixOnly = 0, false, false
+	unfiltered.MinScore, unfiltered.SafeOnly, unfiltered.MustFixOnly, unfiltered.MustFixClass = 0, false, false, ""
 	unfiltered.Owner, unfiltered.Environment = "", ""
 	if !unfilteredScorePage(unfiltered) {
 		return rankedPlan{}, false

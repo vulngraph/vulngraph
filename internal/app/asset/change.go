@@ -44,7 +44,7 @@ func DiffFields(old, next Asset) []FieldChange {
 		add("tag:"+k, ov[0], ov[1])
 	}
 	for k, ov := range diffMaps(old.Metadata, next.Metadata) {
-		if carriedUnknown(k, next) {
+		if carriedUnknown(k, next) || !loggedMetadataKey(k) {
 			continue
 		}
 		add("meta:"+k, ov[0], ov[1])
@@ -52,6 +52,17 @@ func DiffFields(old, next Asset) []FieldChange {
 
 	// Stable order so a multi-field change always logs the same way.
 	sort.Slice(out, func(i, j int) bool { return out[i].Field < out[j].Field })
+	return out
+}
+
+// unloggedChangeFields are the change-log fields of the unlogged metadata
+// keys. Rows an earlier version wrote for them (credentials) stay in storage
+// until the TTL drops them; the change-log read leaves them out.
+func unloggedChangeFields() []string {
+	out := make([]string, len(unloggedMetadataKeys))
+	for i, k := range unloggedMetadataKeys {
+		out[i] = "meta:" + k
+	}
 	return out
 }
 

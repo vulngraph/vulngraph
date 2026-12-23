@@ -7,6 +7,38 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// The change log never stores a credential key (it is kept 7 years and no
+// response serves the key) nor the alert-read coverage, which describes a
+// sweep, not the resource; every other metadata change is logged.
+func TestDiffFields_SkipsUnloggedMetadata(t *testing.T) {
+	old := Asset{ID: "i-1", Metadata: map[string]string{}}
+	next := Asset{ID: "i-1", Metadata: map[string]string{"instance_type": "t3.micro"}}
+	for _, k := range unloggedMetadataKeys {
+		old.Metadata[k] = "before"
+		next.Metadata[k] = "after"
+	}
+	changes := DiffFields(old, next)
+	require.Len(t, changes, 1)
+	require.Equal(t, "meta:instance_type", changes[0].Field)
+	for _, k := range CredentialMetadataKeys {
+		require.Contains(t, unloggedMetadataKeys, k)
+	}
+	require.Contains(t, unloggedMetadataKeys, MetaSecretScanningAlerts)
+}
+
+// Rows an earlier version wrote for a credential key are left out by the
+// change-log query itself, so a page of 100 is 100 served rows; a tag of the
+// same name is the operator's own and stays.
+func TestUnloggedChangeFields_AreTheMetadataKeysOnly(t *testing.T) {
+	fields := unloggedChangeFields()
+	require.Contains(t, fields, "meta:"+MetaUserDataSecrets)
+	require.Contains(t, fields, "meta:"+MetaDiskSecrets)
+	require.Contains(t, fields, "meta:"+MetaSecretScanningAlertsReadAt)
+	require.NotContains(t, fields, "tag:"+MetaDiskSecrets)
+	require.NotContains(t, fields, "meta:instance_type")
+	require.Len(t, fields, len(unloggedMetadataKeys))
+}
+
 // TestCapChangeValue covers the truncation contract: values at or under the cap are
 // byte-identical, and oversized ones keep a readable prefix plus their true length and
 // a digest.

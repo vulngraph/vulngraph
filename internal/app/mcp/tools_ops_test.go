@@ -37,22 +37,25 @@ func driftEvents() []asset.DriftEvent {
 	}
 }
 
-func TestListDriftEvents_DefaultsTotalAndTruncated(t *testing.T) {
+func TestListDriftEvents_DefaultsReturnedAndTruncated(t *testing.T) {
 	f := &fakeDrift{read: asset.DriftRead{Events: driftEvents(), Truncated: true}}
 	h := newHandler().WithDriftEvents(f)
 
 	got := fencedBody(t, callTool(t, viewerCtx(), h, "list_drift_events", nil))
 	require.Equal(t, 24*time.Hour, f.gotSince)
 	require.Equal(t, 200, f.gotLimit)
-	require.EqualValues(t, 3, got["total"])
+	require.EqualValues(t, 3, got["returned"])
+	require.NotContains(t, got, "total", "a cut read has no total: returned is what is shown")
 	require.Equal(t, true, got["truncated"], "a cut list says so")
+	require.Equal(t, true, got["count_at_least"], "returned is a lower bound")
 	require.Len(t, got["events"], 3)
 	require.Equal(t, "a1", got["events"].([]any)[0].(map[string]any)["asset_id"])
 
 	f.read = asset.DriftRead{}
 	got = fencedBody(t, callTool(t, viewerCtx(), h, "list_drift_events", nil))
-	require.EqualValues(t, 0, got["total"])
+	require.EqualValues(t, 0, got["returned"])
 	require.Equal(t, false, got["truncated"])
+	require.Equal(t, false, got["count_at_least"])
 	require.Equal(t, []any{}, got["events"], "no events is an empty list, never null")
 }
 
@@ -98,8 +101,9 @@ func TestListDriftEvents_AccountLimitedCallersSeeOnlyTheirAccounts(t *testing.T)
 	events := got["events"].([]any)
 	require.Len(t, events, 1, "an event of another account, or of none, is left out")
 	require.Equal(t, "a1", events[0].(map[string]any)["asset_id"])
-	require.EqualValues(t, 1, got["total"])
+	require.EqualValues(t, 1, got["returned"])
 	require.Equal(t, true, got["truncated"])
+	require.Equal(t, true, got["count_at_least"])
 }
 
 // ── list_suppressions ────────────────────────────────────────────────────────

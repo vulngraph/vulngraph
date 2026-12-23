@@ -265,3 +265,21 @@ func TestExecuteAction_OutcomeUnknownIsExplicit(t *testing.T) {
 	require.NotNil(t, resp.Error)
 	require.Contains(t, resp.Error.Message, "verify in the cloud console")
 }
+
+// A missing parameter or an unknown action is the caller's error, answered as
+// invalid params before any audit or AWS read, never a failed live call.
+func TestLiveTools_MissingParamsAndUnknownActionAreInvalidParams(t *testing.T) {
+	live, audit := &fakeLive{}, &fakeAuditSink{}
+	h := liveHandler(live, &fakeConnectorLister{}, audit)
+	for name, call := range map[string]string{
+		"describe without a resource":   toolCall(t, "live_aws_describe", map[string]any{"connector_id": "c1", "action": "describe_instance"}),
+		"describe an unknown action":    toolCall(t, "live_aws_describe", map[string]any{"connector_id": "c1", "resource": "i-1", "action": "nope"}),
+		"cloudtrail without a resource": toolCall(t, "get_cloudtrail_events", map[string]any{"connector_id": "c1"}),
+	} {
+		resp := rpcCtx(t, adminCtx(), h, call)
+		require.NotNil(t, resp.Error, name)
+		require.Equal(t, codeInvalidParams, resp.Error.Code, name)
+	}
+	require.Zero(t, live.calls)
+	require.Empty(t, audit.events)
+}

@@ -348,7 +348,10 @@ type Filter struct {
 	SortByScore bool   // sort by enriched score desc instead of detected_at desc
 	SafeOnly    bool   // only findings classed structurally safe to fix (safety_class = 'safe')
 	MustFixOnly bool   // only findings classed evidence-backed must-fix (must_fix_class = 'must_fix')
-	Unenriched  bool   // only never-enriched findings (enriched_at unset) — the score-0 backlog
+	// MustFixClass narrows to one urgency class (must_fix, elevated, contained
+	// or routine, see MustFixClasses); must_fix is the Must fix tab, as MustFixOnly.
+	MustFixClass string
+	Unenriched   bool // only never-enriched findings (enriched_at unset) — the score-0 backlog
 	// Owner narrows to one owner team (as stored: asset.NormalizeOwner form), or
 	// OwnerUnowned for findings whose owner resolved to nobody. Environment
 	// narrows to one classified environment (prod|staging|dev|unknown). Both read

@@ -245,7 +245,9 @@ func (s *Service) toolGetFindingContext(ctx context.Context, inputJSON string) (
 	case err != nil:
 		return fmt.Sprintf("get_finding_context error: %v", err), true
 	}
-	out, _ := json.Marshal(fc)
+	// The response of GET /api/findings/{id}, never the domain context with its
+	// Go field names.
+	out, _ := json.Marshal(findingctx.ToResponse(fc))
 	return string(out), false
 }
 
@@ -492,7 +494,7 @@ func compactSeedAsset(a asset.Asset) (c compactAsset, truncated bool) {
 	}
 	var tagsCut, metaCut bool
 	c.Tags, tagsCut = capStringMap(a.Tags)
-	c.Metadata, metaCut = capStringMap(a.Metadata)
+	c.Metadata, metaCut = capStringMap(asset.WireMetadata(a.Metadata))
 	return c, tagsCut || metaCut
 }
 

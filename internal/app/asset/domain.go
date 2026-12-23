@@ -6,6 +6,7 @@ package asset
 
 import (
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -172,6 +173,15 @@ const (
 	// (DiskContentsIncomplete: built locally, over the cap, or unreadable).
 	// Absent: the files were not read.
 	MetaDiskContainerImages = "disk_container_images"
+
+	// MetaUserDataSecrets and its siblings list the credentials a collector
+	// found on a workload, as variable names or "rule:fingerprint" pairs. They
+	// feed exposed_secret nodes and the secret checks; CredentialMetadataKeys
+	// keeps them off the wire.
+	MetaUserDataSecrets = "userdata_secrets"
+	MetaPlaintextEnv    = "plaintext_secret_env"
+	MetaMetadataSecrets = "metadata_secrets"
+	MetaConfigSecrets   = "config_secrets"
 
 	DiskContentsComplete   = "complete"
 	DiskContentsIncomplete = "incomplete"
@@ -531,3 +541,50 @@ var (
 	ErrWorkloadPods = errors.New("asset: workload pods unreadable")
 	ErrWorkloadWalk = errors.New("asset: workload pod walk failed")
 )
+
+// CredentialMetadataKeys are the metadata keys that list a workload's
+// credentials. Each one is a finding's detail, read by the secret checks and
+// turned into exposed_secret nodes; none belongs in an asset response.
+var CredentialMetadataKeys = []string{
+	MetaUserDataSecrets, MetaPlaintextEnv, MetaMetadataSecrets, MetaConfigSecrets, MetaDiskSecrets,
+}
+
+// Alert-read coverage a GitHub sweep stamps on a github_repo: whether its
+// code-scanning and secret-scanning alerts were read, and why not.
+const (
+	MetaCodeScanningAlerts         = "code_scanning_alerts"
+	MetaCodeScanningAlertsReason   = "code_scanning_alerts_reason"
+	MetaSecretScanningAlerts       = "secret_scanning_alerts"
+	MetaSecretScanningAlertsReason = "secret_scanning_alerts_reason"
+	// MetaCodeScanningAlertsReadAt and MetaSecretScanningAlertsReadAt are the
+	// day (YYYY-MM-DD) the alerts were last read, beside a read state.
+	MetaCodeScanningAlertsReadAt   = "code_scanning_alerts_read_at"
+	MetaSecretScanningAlertsReadAt = "secret_scanning_alerts_read_at"
+)
+
+// unloggedMetadataKeys are never written to the change log: the credential
+// keys (the 7-year asset_change_log must not hold what no response serves) and
+// the alert-read coverage, which describes a sweep, not a change to the
+// resource.
+var unloggedMetadataKeys = append(slices.Clone(CredentialMetadataKeys),
+	MetaCodeScanningAlerts, MetaCodeScanningAlertsReason, MetaCodeScanningAlertsReadAt,
+	MetaSecretScanningAlerts, MetaSecretScanningAlertsReason, MetaSecretScanningAlertsReadAt)
+
+// loggedMetadataKey reports whether a metadata key's changes belong in the change log.
+func loggedMetadataKey(k string) bool { return !slices.Contains(unloggedMetadataKeys, k) }
+
+// WireMetadata is m without the credential keys, for any response that serves
+// an asset's metadata. m itself is not changed.
+func WireMetadata(m map[string]string) map[string]string {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	for _, k := range CredentialMetadataKeys {
+		delete(out, k)
+	}
+	return out
+}

@@ -56,6 +56,25 @@ installation, so each would be refused the same way. Grant the permission in the
 App's settings and accept the new permission request on the installation; the
 next sweep clears the note.
 
+Each repository also says whether its alerts were read: `code_scanning_alerts` and
+`secret_scanning_alerts` on the `github_repo` asset are `read` (a listing answered for
+the repository, which is also the answer when the feature is off for it: there is
+nothing to list), `not_enabled` (Advanced Security is not licensed, or the
+repository's `secret_scanning` setting is `disabled`) or `unknown`, with
+`code_scanning_alerts_reason` / `secret_scanning_alerts_reason` saying why (the
+missing App permission, a failed read, or an archived repository, whose
+code-scanning alerts are not read). The org listing and the per-repository fallback
+give the same answer for the same repository. A `read` is stamped with the day
+it was read (`code_scanning_alerts_read_at` / `secret_scanning_alerts_read_at`). A
+sweep a rate limit cut, or that never reached a repository, keeps the stored
+answer and its day, so the coverage changes only when the repository's standing
+does; a kept `read` expires to `unknown` ("last read <day>, not re-read since")
+once more than 72 hours have passed since the start of that day, or at once when that day lies ahead of the clock. A read that
+failed or panicked is `unknown` at once. None of these keys is written to the
+change log. The repository's `secret_scanning:
+enabled` setting says what GitHub scans; it does not mean Vulngraph read the
+alerts, and a repository whose alerts are `unknown` is not clean.
+
 ### SBOM reads and the rate budget
 
 Each repository's SBOM costs a generate request plus up to six polls against the

@@ -164,64 +164,6 @@ type PeerSummary struct {
 	Title     string
 }
 
-// ExposureFlags are crisp signals derived (in code, not by the LLM) from the
-// resource's exposed_to_internet edges and its peer findings — the toxic-combo
-// axes the model keys on.
-type ExposureFlags struct {
-	// InternetFacing is confirmed exposure: a confirmed-tier exposed_to_internet
-	// edge, or a current exposure finding on the resource. Possible-tier
-	// exposure is EdgeTier, never folded in here.
-	InternetFacing bool
-	Privileged     bool
-	// PeersKnown means the peer read completed below its result cap, or
-	// the finding has no resource to query. Positive flags still stand when
-	// another peer might have gone unobserved.
-	PeersKnown bool
-	// EdgeTier is the strongest tier on the resource's exposed_to_internet
-	// edges (asset.PublicAccessConfirmed, PublicAccessPossible), or
-	// asset.PublicAccessNone when the read found none. Meaningful only when
-	// EdgeKnown.
-	EdgeTier string
-	// EdgeKnown means the edge read completed, or the finding has no resource
-	// to query. False (read failed, no lineage seam) is exposure unmeasured.
-	EdgeKnown bool
-}
-
-// Measured reports whether both evidence sources were read, so that the absence
-// of exposure is an observation and not a gap.
-func (e ExposureFlags) Measured() bool { return e.PeersKnown && e.EdgeKnown }
-
-// PossiblyExposed reports possible-tier exposure: configuration that permits
-// reach from the internet without proving it.
-func (e ExposureFlags) PossiblyExposed() bool {
-	return e.EdgeKnown && e.EdgeTier == asset.PublicAccessPossible
-}
-
-// Observations renders affirmative evidence even if the evidence was
-// incomplete. A missing flag with an unread source has no measured value, and
-// possible-tier exposure is "possible", never "false".
-func (e ExposureFlags) Observations() (internetFacing, privileged string) {
-	switch {
-	case e.InternetFacing:
-		internetFacing = "true"
-	case e.PossiblyExposed():
-		internetFacing = "possible"
-	case e.Measured():
-		internetFacing = "false"
-	default:
-		internetFacing = "unknown"
-	}
-	switch {
-	case e.Privileged:
-		privileged = "true"
-	case e.PeersKnown:
-		privileged = "false"
-	default:
-		privileged = "unknown"
-	}
-	return internetFacing, privileged
-}
-
 // CVEContext carries CVE-specific intel for findings whose CheckID is a CVE.
 // EPSS is the live exploit probability from FIRST.org (in-memory, not stored).
 // Fix fields identify the release named by the package advisory.
@@ -357,6 +299,7 @@ func (s *Service) buildContextPack(ctx context.Context, f finding.Finding, br as
 		return peers
 	}
 	pack.Exposure.InternetFacing = enrich.ConfirmsResourceExposure(f, f.ResourceID)
+	pack.Exposure.PublicRepository = enrich.ConfirmsPublicRepository(f, f.ResourceID)
 	// A package purl never carries an exposed_to_internet edge of its own; its
 	// exposure is rolled up from the workloads running it, below.
 	isPackage := f.Source == "supply_chain" && f.ResourceType == "package"
@@ -392,6 +335,8 @@ func (s *Service) buildContextPack(ctx context.Context, f finding.Finding, br as
 			switch {
 			case enrich.ConfirmsResourceExposure(p, f.ResourceID):
 				pack.Exposure.InternetFacing = true
+			case enrich.ConfirmsPublicRepository(p, f.ResourceID):
+				pack.Exposure.PublicRepository = true
 			case p.Type == "ciem_privesc":
 				pack.Exposure.Privileged = true
 			}
@@ -712,6 +657,11 @@ func (p ContextPack) fingerprintExtra() []string {
 		fmt.Sprintf("exp:internet=%t", p.Exposure.InternetFacing),
 		fmt.Sprintf("exp:priv=%t", p.Exposure.Privileged),
 		fmt.Sprintf("blast:truncated=%t", p.Blast.Truncated),
+	}
+	if p.Exposure.PublicRepository {
+		// Only when set: the prompt shows it only then, and every other
+		// finding's fingerprint must not move.
+		extra = append(extra, "exp:public_repo=true")
 	}
 	if p.CVE != nil {
 		extra = append(extra, "cve:fix:v1:package="+p.CVE.FixedPackage, "cve:fix:v1:version="+p.CVE.FixedVersion)

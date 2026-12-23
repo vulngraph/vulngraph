@@ -388,6 +388,14 @@ func TestCHRepo_List_FiltersMatchLatestVersion(t *testing.T) {
 	require.NoError(t, err)
 	_, ok = find(byMustFix)
 	require.True(t, ok, "must_fix_class must reflect the latest version")
+	byClass, err := repo.List(ctx, Filter{ResourceID: res, MustFixClass: "must_fix", IncludeResolved: true})
+	require.NoError(t, err)
+	_, ok = find(byClass)
+	require.True(t, ok, "must_fix_class=must_fix is the same set as MustFixOnly")
+	byOtherClass, err := repo.List(ctx, Filter{ResourceID: res, MustFixClass: "routine", IncludeResolved: true})
+	require.NoError(t, err)
+	_, ok = find(byOtherClass)
+	require.False(t, ok, "another class does not match the latest version")
 
 	// IncludeResolved default (false) must hide it now that v2 resolved it;
 	// IncludeResolved:true must surface it.

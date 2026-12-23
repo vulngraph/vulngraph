@@ -186,7 +186,14 @@ func (s *ghasStats) deniedTotal() int {
 // warn line, and the returned reasons are non-empty exactly when some alerts
 // are unknown (a missing App permission, starvation or a failed read).
 func (c *Collector) collectGHAS(ctx context.Context, baseURL, token string, repos []repo) ([]finding.Finding, []collect.FindingClosure, []string) {
+	fs, closed, reasons, _ := c.collectGHASCovered(ctx, baseURL, token, repos)
+	return fs, closed, reasons
+}
+
+// collectGHASCovered is collectGHAS with each repository's alert-read coverage.
+func (c *Collector) collectGHASCovered(ctx context.Context, baseURL, token string, repos []repo) ([]finding.Finding, []collect.FindingClosure, []string, *alertCoverage) {
 	logger := log.FromContext(ctx)
+	cov := newAlertCoverage()
 	// Two repo sets, because archival means different things to the two alert
 	// kinds. Archiving freezes commits, so a code-scanning alert on an archived
 	// repo describes code that can no longer ship — but it does NOT revoke a
@@ -226,10 +233,14 @@ func (c *Collector) collectGHAS(ctx context.Context, baseURL, token string, repo
 			kind ghasKind
 			err  error
 		}{{kindCodeScanning, csErr}, {kindSecretScanning, ssErr}} {
-			if read.err == nil || errors.Is(read.err, errOrgAlertsUnsupported) {
-				continue
+			if errors.Is(read.err, errOrgAlertsUnsupported) {
+				continue // the per-repo fallback records each repository
 			}
 			skip := classifyGHASErr(read.err)
+			cov.setOrg(orgRepos[org], read.kind, readFromSkip(skip, read.kind))
+			if read.err == nil {
+				continue
+			}
 			if skip == skipOther {
 				logger.Warn().Err(read.err).Str("org", org).Msg("ghas: org alert fetch failed")
 			}
@@ -239,7 +250,7 @@ func (c *Collector) collectGHAS(ctx context.Context, baseURL, token string, repo
 		fallbackCS := errors.Is(csErr, errOrgAlertsUnsupported)
 		fallbackSS := errors.Is(ssErr, errOrgAlertsUnsupported)
 		if fallbackCS || fallbackSS {
-			fs, cl := c.collectGHASPerRepo(ctx, baseURL, token, orgRepos[org], fallbackCS, fallbackSS, cutoff, &st)
+			fs, cl := c.collectGHASPerRepo(ctx, baseURL, token, orgRepos[org], fallbackCS, fallbackSS, cutoff, &st, cov)
 			all = append(all, fs...)
 			closed = append(closed, cl...)
 		}
@@ -256,7 +267,7 @@ func (c *Collector) collectGHAS(ctx context.Context, baseURL, token string, repo
 			Strs("unknown_because", reasons).
 			Msg("ghas: repo reads skipped this sweep")
 	}
-	return all, closed, reasons
+	return all, closed, reasons, cov
 }
 
 // readableRepos counts the repos a kind's alerts are read for: every repo for
@@ -281,7 +292,7 @@ func readableRepos(repos []repo, kind ghasKind) int {
 // one repo answers that the App lacks a kind's permission the rest are not
 // asked: each would be refused the same way, at the cost of a request apiece
 // from a budget the rest of the sweep needs.
-func (c *Collector) collectGHASPerRepo(ctx context.Context, baseURL, token string, repos []repo, doCS, doSS bool, cutoff time.Time, st *ghasStats) ([]finding.Finding, []collect.FindingClosure) {
+func (c *Collector) collectGHASPerRepo(ctx context.Context, baseURL, token string, repos []repo, doCS, doSS bool, cutoff time.Time, st *ghasStats, cov *alertCoverage) ([]finding.Finding, []collect.FindingClosure) {
 	sem := make(chan struct{}, ghasConcurrency)
 	var mu sync.Mutex
 	var all []finding.Finding
@@ -313,6 +324,7 @@ func (c *Collector) collectGHASPerRepo(ctx context.Context, baseURL, token strin
 			if doCS && !r.Archived {
 				if csDenied.Load() {
 					st.add(skipPermission, kindCodeScanning, 1)
+					cov.set(r.FullName, kindCodeScanning, readFromSkip(skipPermission, kindCodeScanning))
 				} else {
 					cs, s := c.repoCodeScanningAlerts(ctx, baseURL, token, r)
 					fs = append(fs, cs...)
@@ -320,6 +332,7 @@ func (c *Collector) collectGHASPerRepo(ctx context.Context, baseURL, token strin
 						csDenied.Store(true)
 					}
 					st.add(s, kindCodeScanning, 1)
+					cov.set(r.FullName, kindCodeScanning, readFromSkip(s, kindCodeScanning))
 					if s == skipNone {
 						cl = append(cl, c.repoClosedCodeScanning(ctx, baseURL, token, r, cutoff)...)
 					}
@@ -328,6 +341,7 @@ func (c *Collector) collectGHASPerRepo(ctx context.Context, baseURL, token strin
 			if doSS {
 				if ssDenied.Load() {
 					st.add(skipPermission, kindSecretScanning, 1)
+					cov.set(r.FullName, kindSecretScanning, readFromSkip(skipPermission, kindSecretScanning))
 				} else {
 					ss, s := c.repoSecretScanningAlerts(ctx, baseURL, token, r)
 					fs = append(fs, ss...)
@@ -335,6 +349,7 @@ func (c *Collector) collectGHASPerRepo(ctx context.Context, baseURL, token strin
 						ssDenied.Store(true)
 					}
 					st.add(s, kindSecretScanning, 1)
+					cov.set(r.FullName, kindSecretScanning, readFromSkip(s, kindSecretScanning))
 					if s == skipNone {
 						cl = append(cl, c.repoClosedSecretScanning(ctx, baseURL, token, r, cutoff)...)
 					}

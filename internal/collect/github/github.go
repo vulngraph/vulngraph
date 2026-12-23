@@ -204,7 +204,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	// GHAS: code-scanning + secret-scanning alerts become findings that flow
 	// through the enrichment → reasoning pipeline. Org-level list endpoints
 	// with a per-repo fallback; skipped repos are counted and summarised.
-	ghasFindings, ghasClosed, ghasReasons := c.collectGHAS(ctx, baseURL, instToken, repos)
+	ghasFindings, ghasClosed, ghasReasons, alertCov := c.collectGHASCovered(ctx, baseURL, instToken, repos)
 
 	// Branch protection: check whether each repo's default branch is protected.
 	// Without Administration: read a silent null is indistinguishable from "no
@@ -318,6 +318,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 			meta[metaAllowForking] = strconv.FormatBool(*r.AllowForking)
 		}
 		maps.Copy(meta, repoSettings[r.FullName])
+		maps.Copy(meta, alertCov.metadata(r))
 		if co, ok := codeowners[r.FullName]; ok {
 			meta[asset.MetaCodeowners] = co
 		}

@@ -56,6 +56,15 @@ installation, so each would be refused the same way. Grant the permission in the
 App's settings and accept the new permission request on the installation; the
 next sweep clears the note.
 
+Each repository also says what this sweep read for it: `code_scanning_alerts` and
+`secret_scanning_alerts` on the `github_repo` asset are `read`, `not_enabled` (the
+feature is off or Advanced Security is not licensed for it) or `unknown`, with
+`code_scanning_alerts_reason` / `secret_scanning_alerts_reason` saying why (the
+missing App permission, rate limits, a failed read, or an archived repository,
+whose code-scanning alerts are not read). The repository's `secret_scanning:
+enabled` setting says what GitHub scans; it does not mean Vulngraph read the
+alerts, and a repository whose alerts are `unknown` is not clean.
+
 ### SBOM reads and the rate budget
 
 Each repository's SBOM costs a generate request plus up to six polls against the

@@ -10025,6 +10025,48 @@ var mutations = []Mutation{
 		New:  "\"environment\", \"sort\"",
 		Why:  "list_findings cannot filter by urgency class, so the Must fix tab's set cannot be enumerated through MCP",
 	},
+	{
+		Guard: "TestAlertCoverage_MissingPermissionIsUnknownPerRepo", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas_coverage.go",
+		Old:  "\tcase skipPermission:\n\t\treturn alertRead{state: alertsUnknown,",
+		New:  "\tcase skipPermission:\n\t\treturn alertRead{state: alertsRead,",
+		Why:  "a repository whose alerts the App may not read reports them read, so its few findings look like all there are",
+	},
+	{
+		Guard: "TestReadFromSkip", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas_coverage.go",
+		Old:  "\tcase skipRateLimit:\n\t\treturn alertRead{state: alertsUnknown,",
+		New:  "\tcase skipRateLimit:\n\t\treturn alertRead{state: alertsNotEnabled,",
+		Why:  "a rate-limited alert read reads as the feature being off, a finished answer",
+	},
+	{
+		Guard: "TestAlertCoverage_UnrecordedRepoIsUnknown", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas_coverage.go",
+		Old:  "\t\t\tread = notRead\n",
+		New:  "\t\t\tread = alertRead{state: alertsRead}\n",
+		Why:  "a repository no alert read reached reports its alerts read",
+	},
+	{
+		Guard: "TestCollect_RepoAssetsCarryAlertCoverage", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/github.go",
+		Old:  "\t\tmaps.Copy(meta, alertCov.metadata(r))\n",
+		New:  "\t\t_ = alertCov\n",
+		Why:  "the repo asset never says whether its alerts were read, so the API, MCP and UI cannot tell an unread repository from a clean one",
+	},
+	{
+		Guard: "TestAlertCoverage_AnsweredListingIsRead", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas.go",
+		Old:  "\t\t\tcov.setOrg(orgRepos[org], read.kind, readFromSkip(skip, read.kind))\n",
+		New:  "",
+		Why:  "an org listing that answered or failed is never recorded on its repositories",
+	},
+	{
+		Guard: "TestAlertCoverage_PerRepoFallbackRecordsEachRepo", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas.go",
+		Old:  "\t\t\t\t\tcov.set(r.FullName, kindSecretScanning, readFromSkip(s, kindSecretScanning))\n",
+		New:  "",
+		Why:  "the per-repo fallback never records what each repository's secret-scanning read answered",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

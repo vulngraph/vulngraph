@@ -17,6 +17,7 @@ import { AssetChangeRows } from "../components/AssetChangeRows";
 import { DiskScanPanel, isDiskScanVM } from "../components/DiskScanPanel";
 import { InstalledIn } from "../components/InstalledIn";
 import { PackageFindings } from "../components/PackageFindings";
+import { AlertCoverageNote } from "../components/AlertCoverageNote";
 import { emptyBlastNotice, hasPackageList, installProbe, installedSummary, isPackageId, type BlastDir, type Probe } from "../lib/locations";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
@@ -128,6 +129,7 @@ export function AssetDetail() {
               </div>
             );
           })()}
+          {asset.data.type === "github_repo" && <AlertCoverageNote metadata={asset.data.metadata} />}
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <Card>
               <span className="mb-2 block text-[11px] uppercase text-text-3">Details</span>

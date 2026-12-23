@@ -9,7 +9,7 @@ import { ApproveAndRun } from "./ApproveAndRun";
 import { renderMarkdown } from "../lib/markdown";
 import { readEventStream } from "../lib/sse";
 import { SlideOver } from "./SlideOver";
-import { OUTCOME_META, TONE_CLASSES, actionTone, describeAction, labelAction } from "../lib/actions";
+import { CONFIDENCE_REASON_META, OUTCOME_META, TONE_CLASSES, actionTone, describeAction, labelAction } from "../lib/actions";
 import { timeAgo as timeAgoBase, shortenId } from "../lib/format";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "ago");
@@ -162,9 +162,13 @@ export function DecisionDetailPanel({ decision, onClose }: DecisionDetailPanelPr
 
   function confidenceLabel(): string | null {
     if (!detail.confidence_band) return null;
+    const band = detail.confidence_band.charAt(0).toUpperCase() + detail.confidence_band.slice(1);
+    // A cold start has nothing to count yet: say so rather than "0.0 samples".
+    if (decision?.confidence_reason === "cold_start") {
+      return `${band} — ${CONFIDENCE_REASON_META.cold_start.label}`;
+    }
     const n = detail.effective_n ?? detail.sample_count;
     if (n === undefined) return detail.confidence_band;
-    const band = detail.confidence_band.charAt(0).toUpperCase() + detail.confidence_band.slice(1);
     if (detail.confidence_band === "insufficient") {
       return `${band} (${n.toFixed(1)} samples, need 3.0)`;
     }
@@ -336,7 +340,9 @@ export function DecisionDetailPanel({ decision, onClose }: DecisionDetailPanelPr
               {detail.confidence_band && (
                 <div className="col-span-2">
                   <span className="block text-[11px] text-text-3">Confidence</span>
-                  <span className="text-text-2 capitalize">{confidenceLabel()}</span>
+                  <span className="text-text-2" title={decision.confidence_reason ? CONFIDENCE_REASON_META[decision.confidence_reason]?.title : undefined}>
+                    {confidenceLabel()}
+                  </span>
                 </div>
               )}
               <div>

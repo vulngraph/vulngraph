@@ -4473,6 +4473,15 @@ export interface components {
             /** @description The finding source's own fix advice. */
             target_remediation?: string;
             remediation?: components["schemas"]["DecisionRemediation"];
+            /**
+             * @description What the decision's confidence band rested on. cold_start: no
+             *     outcome history yet for the action class and resource type, so an
+             *     insufficient band is the starting state, not a judgment of the
+             *     plan. Outcomes come only from governor denials and fixes the
+             *     executor ran. unknown: the details do not say.
+             * @enum {string}
+             */
+            confidence_reason: "cold_start" | "thin_history" | "measured" | "unknown";
             details?: string;
         };
         DecisionPage: {
@@ -4518,6 +4527,18 @@ export interface components {
             escalation_reasons: {
                 [key: string]: number;
             };
+            /**
+             * @description Decisions by what their confidence band rested on: cold_start (no
+             *     outcome history yet for the action class and resource type),
+             *     thin_history (some outcomes, too few), measured, or unknown (the
+             *     row does not say). A cold start is the starting state, not a
+             *     judgment of the plan.
+             */
+            confidence_reasons: {
+                [key: string]: number;
+            };
+            /** @description insufficient_confidence escalations made in cold start (no outcome history yet for their key). */
+            cold_start_escalations: number;
             hotspots: components["schemas"]["EscalationHotspot"][];
         };
         /** @description A follow-up question about the decision named in the path. */
@@ -4748,6 +4769,11 @@ export interface components {
             unlocks?: number;
             /** @description False when the confidence lookup for this cluster's key failed or no reader is wired — the teaching-value fields above carry no signal and this item sorts after every item with known confidence. */
             confidence_known?: boolean;
+            /**
+             * @description What the current confidence for this cluster's key rests on. cold_start: no outcome history yet, so the insufficient band is the starting state, not a judgment of the plan. unknown when confidence_known is false.
+             * @enum {string}
+             */
+            confidence_reason: "cold_start" | "thin_history" | "measured" | "unknown";
         };
         /** @description Pending agent decisions awaiting human authorization. */
         Queue: {

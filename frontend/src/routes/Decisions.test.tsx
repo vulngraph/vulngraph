@@ -243,6 +243,40 @@ test("splits the escalation-reasons banner honestly and renders an unknown reaso
   expect(screen.queryByText(/Most escalations:/)).not.toBeInTheDocument();
 });
 
+test("a cold start is labelled as one on the card and in the banner, not as a bare insufficient band", async () => {
+  const coldStart = {
+    ...decision,
+    confidence_reason: "cold_start",
+    details: JSON.stringify({ action_class: "modify", summary: "trim the role", confidence_band: "insufficient", sample_count: 0, outcome: "escalated" }),
+  };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/decisions", () => HttpResponse.json({ items: [coldStart], next_cursor: "" })),
+    http.get("/api/decisions/summary", () =>
+      HttpResponse.json({
+        total: 258,
+        observed: 0,
+        escalated: 258,
+        parked_for_approval: 0,
+        quick_wins: 0,
+        unique_resources: 40,
+        action_classes: {},
+        confidence_bands: { insufficient: 258 },
+        suppressed_by_verdict: 0,
+        escalation_reasons: { insufficient_confidence: 258 },
+        confidence_reasons: { cold_start: 258 },
+        cold_start_escalations: 258,
+        hotspots: [],
+      }),
+    ),
+  );
+
+  renderApp("/decisions");
+
+  expect(await screen.findByText("insufficient · cold start (no outcome history yet)")).toBeInTheDocument();
+  expect(screen.getByText(/258 need more evidence \(258 cold start \(no outcome history yet\)\)/)).toBeInTheDocument();
+});
+
 test("a failed queue shows an error, not 'No decisions waiting'", async () => {
   server.use(
     meHandler("viewer"),

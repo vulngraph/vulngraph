@@ -99,7 +99,7 @@ components:
         message: { type: string, minLength: 1 }
     DecisionsSummary:
       type: object
-      required: [total, observed, escalated, parked_for_approval, suppressed_by_verdict, quick_wins, unique_resources, action_classes, confidence_bands, escalation_reasons, hotspots]
+      required: [total, observed, escalated, parked_for_approval, suppressed_by_verdict, quick_wins, unique_resources, action_classes, confidence_bands, escalation_reasons, confidence_reasons, cold_start_escalations, hotspots]
       properties:
         total: { type: integer }
         observed: { type: integer, description: 'Read-only observe decisions: nothing to approve, nothing executed.' }
@@ -127,6 +127,18 @@ components:
             (the gate escalated a destroy/isolate action), verification_concern (CoVe forced it), insufficient_confidence, or
             pattern_denied (suppressed_by_verdict decisions).
             A decision with no escalation reason is not counted in any bucket.
+        confidence_reasons:
+          type: object
+          additionalProperties: { type: integer }
+          description: |
+            Decisions by what their confidence band rested on: cold_start (no
+            outcome history yet for the action class and resource type),
+            thin_history (some outcomes, too few), measured, or unknown (the
+            row does not say). A cold start is the starting state, not a
+            judgment of the plan.
+        cold_start_escalations:
+          type: integer
+          description: insufficient_confidence escalations made in cold start (no outcome history yet for their key).
         hotspots:
           type: array
           items: { $ref: '#/components/schemas/EscalationHotspot' }
@@ -149,7 +161,7 @@ components:
         next_cursor: { type: string }
     Decision:
       type: object
-      required: [id, ts, actor, action]
+      required: [id, ts, actor, action, confidence_reason]
       properties:
         id: { type: string }
         ts: { type: string, format: date-time }
@@ -162,6 +174,15 @@ components:
         target_must_fix_reason: { type: string, description: 'Compact evidence for why the finding matters, e.g. "internet-reachable (2 hops) · KEV · blast 42".' }
         target_remediation: { type: string, description: The finding source's own fix advice. }
         remediation: { $ref: '#/components/schemas/DecisionRemediation' }
+        confidence_reason:
+          type: string
+          enum: [cold_start, thin_history, measured, unknown]
+          description: |
+            What the decision's confidence band rested on. cold_start: no
+            outcome history yet for the action class and resource type, so an
+            insufficient band is the starting state, not a judgment of the
+            plan. Outcomes come only from governor denials and fixes the
+            executor ran. unknown: the details do not say.
         details: { type: string }
     DecisionRemediation:
       type: object

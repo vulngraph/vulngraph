@@ -100,6 +100,12 @@ type QueueItem struct {
 	// confidence. Clusters with ConfidenceKnown=false carry no teaching signal
 	// and sort after every cluster with a known confidence.
 	ConfidenceKnown bool
+	// ConfidenceReason is what the ledger's current confidence for this
+	// cluster's key rests on (memory.ConfidenceReason). cold_start means no
+	// outcome has been recorded for it yet, so the insufficient band is the
+	// starting state, not a warning about the plan. Empty when
+	// ConfidenceKnown is false.
+	ConfidenceReason string
 	// Urgent is true when any finding in the cluster is page/high-band or
 	// must_fix (respond.UrgentEvidence). The "disabled" policy rule never
 	// hides an urgent cluster.

@@ -77,6 +77,34 @@ test("confidence_known=false renders no numeric gap — a failed lookup is not a
   expect(screen.queryByText(/advances \d+ similar decision/)).not.toBeInTheDocument();
 });
 
+test("a cold-start cluster says no outcome history yet instead of a bare insufficient band", async () => {
+  server.use(
+    meHandler("admin"),
+    emptySummaryHandler,
+    http.get("/api/queue", () =>
+      HttpResponse.json({
+        items: [
+          item({
+            cluster_key: "cold-1",
+            title: "Cold-start cluster",
+            confidence_band: "insufficient",
+            confidence_known: true,
+            confidence_reason: "cold_start",
+            confidence_gap: 3,
+            confidence_effective_n: 0,
+            unlocks: 0,
+          }),
+        ],
+      }),
+    ),
+  );
+
+  renderApp("/decisions");
+  await openQueueTab();
+
+  expect(await screen.findByText("insufficient · cold start (no outcome history yet)")).toBeInTheDocument();
+});
+
 // blast_radius is a MAX across a cluster's findings while blast_radius_known
 // is an AND (govern's clusterQueue) — a cluster with one measured finding and
 // one failed walk reads as a nonzero blast_radius with known=false. The card

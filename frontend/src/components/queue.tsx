@@ -11,9 +11,11 @@ import {
   ACTION_LABELS,
   BORDER_COLORS,
   CONFIDENCE_BAND_TITLE,
+  CONFIDENCE_REASON_META,
   OUTCOME_META,
   TONE_CLASSES,
   actionTone,
+  confidenceText,
   describeAction,
   labelAction,
   type ActionTone,
@@ -404,7 +406,7 @@ export function QueueCard({ item: q, isAdmin }: { item: QueueItem; isAdmin: bool
           {/* Meta row */}
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-text-3">
             {q.confidence_band && (
-              <span>confidence: <span className="text-text-2" title={CONFIDENCE_BAND_TITLE[q.confidence_band]}>{q.confidence_band}</span></span>
+              <span>confidence: <span className="text-text-2" title={CONFIDENCE_REASON_META[q.confidence_reason]?.title ?? CONFIDENCE_BAND_TITLE[q.confidence_band]}>{confidenceText(q.confidence_band, q.confidence_reason)}</span></span>
             )}
             {(q.unused_count ?? 0) > 0 && (
               <span className="rounded border border-emerald/30 bg-emerald/10 px-1.5 py-0.5 font-medium text-emerald">

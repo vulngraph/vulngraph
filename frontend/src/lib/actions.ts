@@ -129,3 +129,31 @@ export const CONFIDENCE_BAND_TITLE: Record<string, string> = {
   low: "Thin evidence — few or inconsistent past verdicts",
   insufficient: "Not enough past verdicts yet to have a confidence read",
 };
+
+// Copy for confidence_reason: what a band rests on. A cold start is the
+// starting state of the outcome ledger, not a warning about the plan, so it is
+// labelled as such wherever an "insufficient" band would otherwise read as an
+// alarm. "measured" needs no label.
+export const CONFIDENCE_REASON_META: Record<string, { label: string; title: string }> = {
+  cold_start: {
+    label: "cold start (no outcome history yet)",
+    title:
+      "Nothing has been learned yet for this action class and resource type. Confidence rises only when a person denies a proposal or a fix runs through the executor; this is the starting state, not a judgment of the plan.",
+  },
+  thin_history: {
+    label: "thin history",
+    title: "Some denials or executed fixes are recorded for this action class and resource type, but not enough to trust a rate yet.",
+  },
+  unknown: {
+    label: "basis unknown",
+    title: "The record or the confidence lookup does not say what this band rests on.",
+  },
+};
+
+// confidenceText labels a band with what it rests on, e.g.
+// "insufficient · cold start (no outcome history yet)".
+export function confidenceText(band?: string, reason?: string): string | undefined {
+  if (!band) return undefined;
+  const meta = reason ? CONFIDENCE_REASON_META[reason] : undefined;
+  return meta ? `${band} · ${meta.label}` : band;
+}

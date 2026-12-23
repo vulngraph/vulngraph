@@ -314,6 +314,7 @@ func (s *Service) annotateTeachingValue(ctx context.Context, items []QueueItem, 
 			continue
 		}
 		items[i].ConfidenceKnown = true
+		items[i].ConfidenceReason = string(cached.conf.Reason())
 		items[i].ConfidenceEffectiveN = cached.conf.EffectiveN
 		if cached.conf.EffectiveN < memory.MinEffectiveN {
 			items[i].ConfidenceGap = memory.MinEffectiveN - cached.conf.EffectiveN

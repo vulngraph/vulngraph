@@ -1247,6 +1247,11 @@ export type DecisionsSummary = {
   // Treat as an open set — an unrecognized key must still render, never be
   // silently dropped.
   escalation_reasons: Record<string, number>;
+  // Decisions by what their band rested on (cold_start, thin_history,
+  // measured, unknown), and the insufficient_confidence escalations made in
+  // cold start: no outcome history yet for their key.
+  confidence_reasons: Record<string, number>;
+  cold_start_escalations: number;
   hotspots: {
     target_id: string;
     target_title?: string;

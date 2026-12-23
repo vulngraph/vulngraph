@@ -58,7 +58,13 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // every container runtime has a workload inventory. Unknown earns a pipeline-sized
 // factor, and the KEV floor drops from page to high only for a proven-absent
 // package, so supply-chain findings re-enrich once.
-const LogicVersion = "v9"
+// v10: GuardDuty ResourceCredentialExfiltration pages like its Instance sibling,
+// and a threat detection is never must-fix routine (elevated when floored, else
+// blank), so threat findings stored as routine re-enrich once. In the same
+// version, a package finding whose CVE is DISPUTED or rated
+// unimportant/negligible by its distribution is never elevated and its
+// exposure earns no pipeline floor.
+const LogicVersion = "v10"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

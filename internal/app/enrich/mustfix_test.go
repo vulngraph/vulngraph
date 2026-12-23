@@ -403,6 +403,82 @@ func TestAssessMustFix_SupplyChainRoutesAroundSeedPath(t *testing.T) {
 	}
 }
 
+// An exposed package whose CVE is DISPUTED, or which the distribution rates
+// unimportant/negligible, is never elevated on exposure. The live case:
+// CVE-2019-1010022 on libc6, Debian "unimportant", was elevated at band high.
+func TestAssessMustFix_DownratedAdvisoryNeverElevates(t *testing.T) {
+	exposed := fakeSupplyChainReach{anyDeployed: true, anyExposed: true}
+	withMeta := func(kev bool, meta map[string]string) finding.Finding {
+		f := pkgFindingForMustFix()
+		f.KnownExploited = kev
+		f.Metadata = meta
+		return f
+	}
+	for _, tc := range []struct {
+		name string
+		f    finding.Finding
+		want string
+	}{
+		{"debian unimportant", withMeta(false, map[string]string{finding.DistroSeverityKey: "unimportant"}), MustFixRoutine},
+		{"ubuntu negligible", withMeta(false, map[string]string{finding.DistroSeverityKey: "negligible"}), MustFixRoutine},
+		{"disputed", withMeta(false, map[string]string{finding.DisputedKey: "true"}), MustFixRoutine},
+		{"known-exploited outranks DISPUTED", withMeta(true, map[string]string{finding.DisputedKey: "true"}), MustFixElevated},
+		{"known-exploited outranks a negligible rating", withMeta(true, map[string]string{finding.DistroSeverityKey: "unimportant"}), MustFixElevated},
+		{"a low rating is not negligible", withMeta(false, map[string]string{finding.DistroSeverityKey: "low"}), MustFixElevated},
+		{"no rating", withMeta(false, nil), MustFixElevated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			class, _ := assessMustFix(context.Background(), tc.f, asset.Asset{}, nil, nil, exposed, nil, nil, time.Now())
+			require.Equal(t, tc.want, class)
+		})
+	}
+}
+
+// The per-fleet vm_vuln copy of a package finding carries the same rating
+// metadata and must agree with the package copy: KEV wins over both
+// downrates, and a downrated CVE is never promoted on the host either.
+func TestAssessMustFix_FleetCopyAgreesOnDownratedAdvisory(t *testing.T) {
+	seed := asset.Asset{ID: "i-1", Type: "ec2_instance", LastSeen: time.Now()}
+	reachable := fakeReach{hops: 1, ok: true}
+	fleet := func(kev bool, meta map[string]string) finding.Finding {
+		return finding.Finding{Source: "vm_vuln", Type: "vulnerable_package", CheckID: "CVE-2023-4039",
+			ResourceType: "ec2_instance", ResourceID: "i-1", KnownExploited: kev, Metadata: meta}
+	}
+	pkg := func(kev bool, meta map[string]string) finding.Finding {
+		f := pkgFindingForMustFix()
+		f.KnownExploited, f.Metadata = kev, meta
+		return f
+	}
+	exposed := fakeSupplyChainReach{anyDeployed: true, anyExposed: true}
+	for _, tc := range []struct {
+		name     string
+		kev      bool
+		meta     map[string]string
+		promoted bool
+	}{
+		{"disputed and known-exploited", true, map[string]string{finding.DisputedKey: "true"}, true},
+		{"unimportant and known-exploited", true, map[string]string{finding.DistroSeverityKey: "unimportant"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fc, _ := assessMustFix(context.Background(), fleet(tc.kev, tc.meta), seed, reachable, fakeCounter{count: 50}, nil, nil, nil, time.Now())
+			pc, _ := assessMustFix(context.Background(), pkg(tc.kev, tc.meta), asset.Asset{}, nil, nil, exposed, nil, nil, time.Now())
+			promoted := func(c string) bool { return c == MustFix || c == MustFixElevated }
+			require.Equal(t, tc.promoted, promoted(fc), "fleet copy: %s", fc)
+			require.Equal(t, tc.promoted, promoted(pc), "package copy: %s", pc)
+		})
+	}
+	t.Run("the downrate demotes a promoted host verdict", func(t *testing.T) {
+		// A reachable, exploitable (privesc-keyed) host finding with a real
+		// blast radius would be must_fix; its DISPUTED advisory demotes it, as
+		// it does the package copy.
+		f := fleet(false, map[string]string{finding.DisputedKey: "true"})
+		f.CheckID = "privesc-fixture"
+		class, reason := assessMustFix(context.Background(), f, seed, reachable, fakeCounter{count: 50}, nil, nil, nil, time.Now())
+		require.Equal(t, MustFixRoutine, class)
+		require.Contains(t, reason, "DISPUTED")
+	})
+}
+
 func ghasSecretFinding(checkID string) finding.Finding {
 	return finding.Finding{
 		Source: "ghas_secrets", ResourceType: "github_repo",
@@ -925,4 +1001,39 @@ func TestClassifyMustFix_IdentityCarveOutAppliesRegardlessOfType(t *testing.T) {
 	})
 	require.NotEqual(t, MustFixContained, class,
 		"a principal or grant object must not be demoted for lacking a network-reachable path")
+}
+
+// A behavioral threat detection is never "routine": that verdict reads as "no
+// active threat" (MustFixBadge), which the detection contradicts. The stolen
+// credential case is the live one — ResourceCredentialExfiltration was classed
+// routine, "not exploitable".
+func TestAssessMustFix_ThreatFindingIsNeverRoutine(t *testing.T) {
+	seed := asset.Asset{ID: "i-1", Type: "ec2_instance", LastSeen: time.Now()}
+	unknownReach := fakeReach{ok: false}
+	gd := func(id string, sev finding.Severity) finding.Finding {
+		return finding.Finding{Source: "aws_guardduty", Type: "threat", CheckID: id, Severity: sev, ResourceType: "ec2_instance", ResourceID: "i-1"}
+	}
+	for _, tc := range []struct {
+		name string
+		f    finding.Finding
+		want string
+	}{
+		{"resource credential exfiltration is an active threat", gd("UnauthorizedAccess:IAMUser/ResourceCredentialExfiltration.OutsideAWS", finding.SeverityHigh), MustFixElevated},
+		{"actionable family is elevated", gd("Backdoor:EC2/C&CActivity.B", finding.SeverityMedium), MustFixElevated},
+		{"high-severity marker-less detection is elevated", gd("Execution:Runtime/ReverseShell", finding.SeverityHigh), MustFixElevated},
+		{"unfloored detection has no verdict", gd("Recon:EC2/PortProbeUnprotectedPort", finding.SeverityLow), ""},
+		{"uncorroborated DNS lookup has no verdict", gd("Trojan:EC2/PhishingDomainRequest!DNS", finding.SeverityHigh), ""},
+		{"threat by type alone", finding.Finding{Source: "falco", Type: "threat", CheckID: "x", Severity: finding.SeverityLow, ResourceType: "ec2_instance", ResourceID: "i-1"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			class, _ := assessMustFix(context.Background(), tc.f, seed, unknownReach, fakeCounter{count: 1}, nil, nil, nil, time.Now())
+			require.NotEqual(t, MustFixRoutine, class)
+			require.Equal(t, tc.want, class)
+		})
+	}
+	t.Run("a non-threat finding with no evidence is still routine", func(t *testing.T) {
+		f := finding.Finding{Source: "cspm", CheckID: "aws-ec2-public-ip", ResourceType: "ec2_instance", ResourceID: "i-1"}
+		class, _ := assessMustFix(context.Background(), f, seed, unknownReach, fakeCounter{count: 1}, nil, nil, nil, time.Now())
+		require.Equal(t, MustFixRoutine, class)
+	})
 }

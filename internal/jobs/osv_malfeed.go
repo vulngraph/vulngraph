@@ -193,7 +193,7 @@ func (w *MalFeedWorker) Work(ctx context.Context, _ *river.Job[RefreshMalFeedArg
 				Name:      a.Metadata["package"],
 				Version:   a.Metadata["version"],
 			}
-			for _, h := range osv.Hits(byPkg[p]) {
+			for _, h := range osv.Hits(p, byPkg[p]) {
 				// Same helpers osv.go uses, so a record this job and the daily
 				// sweep both see produces the SAME deterministic finding ID —
 				// an idempotent upsert, never a duplicate row.

@@ -143,6 +143,11 @@ func (s SupplyChainExposure) Evaluate(ctx context.Context, f finding.Finding) (F
 		}, true, nil
 	}
 	if de.exposed {
+		if reason, downrated := advisoryDownrated(f); downrated {
+			// Same rule as must-fix: exposure earns its points, not the
+			// pipeline floor, for a CVE its own advisory calls a non-issue.
+			return Factor{Source: s.Name(), Points: 20, Detail: "vulnerable package runs on a workload with a modeled internet path; not floored: " + reason}, true, nil
+		}
 		return Factor{
 			Source: s.Name(),
 			Points: 20,

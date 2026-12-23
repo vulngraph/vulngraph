@@ -1967,7 +1967,7 @@ var derivedLogicDigests = map[string]string{
 	"aws-agentcore-gateway-no-inbound-auth":                           "78156b18515e38d1",
 	"aws-agentcore-runtime-public-network":                            "efb36d833cb7b466",
 	"aws-alb-access-logs-disabled":                                    "b6f63fa9165dd703",
-	"aws-alb-internet-facing":                                         "571aa4afbaef12ac",
+	"aws-alb-internet-facing":                                         "39f82f9a6751f358",
 	"aws-ami-public":                                                  "4c012ad456499d1d",
 	"aws-apigateway-access-logging-off":                               "adc4091bbb21c5cc",
 	"aws-apigateway-domain-weak-tls-policy":                           "cbe0745959ee9719",

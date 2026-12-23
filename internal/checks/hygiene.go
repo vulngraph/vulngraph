@@ -36,11 +36,15 @@ var awsEIPUnassociated = Check{
 
 // --- Load balancer hygiene ---
 
+// awsLBInternetFacing covers every load_balancer the AWS collector emits —
+// Application, Network and Classic — so its text names no one type. The "alb"
+// in its id predates that: the id is kept because finding ids, the CIS-AWS-5.3
+// mapping and the IaC translation are keyed on it.
 var awsLBInternetFacing = Check{
 	ID:          "aws-alb-internet-facing",
-	Title:       "Application Load Balancer is internet-facing",
-	Description: "The ALB has scheme 'internet-facing', making it reachable from the public internet. Confirm this is intentional for external-facing services.",
-	Remediation: "If the ALB only serves internal traffic, change its scheme to 'internal'.",
+	Title:       "Load balancer is internet-facing",
+	Description: "The load balancer has scheme 'internet-facing', making it reachable from the public internet. Confirm this is intentional for external-facing services.",
+	Remediation: "If the load balancer only serves internal traffic, recreate it with scheme 'internal' (the scheme cannot be changed in place).",
 	Type:        "exposure",
 	Severity:    finding.SeverityMedium,
 	Provider:    asset.ProviderAWS,

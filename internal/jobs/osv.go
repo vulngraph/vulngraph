@@ -296,7 +296,7 @@ func (w *OSVWorker) Work(ctx context.Context, _ *river.Job[RefreshOSVArgs]) erro
 	now := time.Now()
 	var found []finding.Finding
 	for p, vulns := range affected {
-		for _, h := range osv.Hits(vulns) {
+		for _, h := range osv.Hits(p, vulns) {
 			for _, purl := range purlFor[p] {
 				found = append(found, supplyChainFinding(p, purl, binaryName[purl], h, now))
 			}
@@ -508,7 +508,7 @@ func supplyChainFinding(p osv.Package, purl, name string, h osv.Hit, now time.Ti
 	v := h.Vuln
 	malicious := osv.IsMalicious(v.ID)
 	title, description := h.Describe(p.Name)
-	meta := map[string]string{"advisory": h.Advisory()}
+	meta := h.Metadata()
 	remediation := "No fixed version identified for this package release; review the advisory."
 	if fixed := h.FixedVersion(p); !malicious && fixed != "" {
 		meta["fixed_package"] = p.Name
@@ -524,7 +524,7 @@ func supplyChainFinding(p osv.Package, purl, name string, h osv.Hit, now time.Ti
 			"Remove %s at the affected version and block its use in builds. Identify hosts and CI jobs that installed it. "+
 				"On affected systems, investigate execution, rotate exposed credentials and audit outbound traffic.",
 			name)
-		if cve := v.CVE(); cve != "" {
+		if cve := v.CVE(p); cve != "" {
 			// Preserved even though it lost the CheckID slot above, so KEV
 			// (internal/intel/kev) and EPSS (internal/app/enrich/sources_epss.go)
 			// can still match this finding by its CVE alias via their

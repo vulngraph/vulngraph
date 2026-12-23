@@ -45,7 +45,7 @@ func TestQuery_RedHat_KeepsOnlyTheHostsRelease(t *testing.T) {
 	require.Len(t, got[vulnerable], 1, "RHBA-2025:6314 fixes RHEL 10 only")
 	v := got[vulnerable][0]
 	require.Equal(t, "RHSA-2024:2447", v.ID)
-	require.Equal(t, "CVE-2023-2975", v.CVE())
+	require.Equal(t, "CVE-2023-2975", v.CVE(vulnerable))
 	require.Equal(t, "1:3.0.7-27.el9", v.FixedVersion(vulnerable), "the RHEL 9 fix, not RHEL 10's")
 
 	require.Empty(t, got[patched], "at the fixed version, the RHEL 9 entry no longer holds it")
@@ -74,7 +74,7 @@ func TestQuery_SUSE_MatchesServicePack(t *testing.T) {
 	got, _, err := c.Query(context.Background(), []Package{sp5, sp4, leap})
 	require.NoError(t, err)
 	require.Len(t, got[sp5], 1)
-	require.Equal(t, "CVE-2023-1255", got[sp5][0].CVE())
+	require.Equal(t, "CVE-2023-1255", got[sp5][0].CVE(sp5))
 	require.Equal(t, "3.0.8-150500.5.3.1", got[sp5][0].FixedVersion(sp5))
 	require.Empty(t, got[sp4], "the advisory lists no 15 SP4 product")
 	require.Len(t, got[leap], 1, "openSUSE Leap is a real OSV ecosystem, matched verbatim")

@@ -36,8 +36,8 @@ const sourceThreatFloor = "threat_floor"
 // "DomainRequest" covers the whole DNS-reputation family in one entry —
 // PhishingDomainRequest, DGADomainRequest, SuspiciousDomainRequest,
 // AbusedDomainRequest. Naming only PhishingDomainRequest would leave the
-// siblings matching threatHighMarkers instead ("DGADomainRequest" is literally
-// one of them, and the Reputation variants match "Impact:"), floating findings
+// siblings matching threatFamilies instead (the Reputation variants match
+// "Impact:"), floating findings
 // that are the SAME single-DNS-lookup mechanism to actionable while
 // PhishingDomainRequest is held back.
 //
@@ -49,25 +49,64 @@ var threatDNSObservationFamilies = []string{
 	"DriveBySourceTraffic",
 }
 
-// threatPageMarkers: highest-fidelity active-compromise families — a live host is
-// executing malware, mining, or its stolen credentials are being used. Low volume,
-// genuinely page-worthy.
-var threatPageMarkers = []string{
-	"InstanceCredentialExfiltration", // stolen instance-role creds used
-	"MaliciousFile",                  // malware executed on the host
-	"CryptoCurrency", "BitcoinTool",  // active mining = compromised host
+// threatFamily is one threat-family marker (a substring of the detection's
+// check id) and the band floor it earns.
+type threatFamily struct {
+	marker string
+	floor  int
 }
 
-// threatHighMarkers: actionable active-threat families — command-and-control,
-// exfiltration, malware domain-generation, credential-theft attempts, impact.
-// Investigate promptly, but not necessarily wake-someone.
-var threatHighMarkers = []string{
-	"C&CActivity", "Backdoor",
-	"DataExfiltration", "Exfiltration",
-	"DGADomainRequest",
-	"MetadataDNSRebind",
-	"PrivilegeEscalation", "Persistence",
-	"Impact:", "Impact/",
+// threatFamilies is the one table both the score floor (threatFloor) and the
+// must-fix activeThreat test (threatFloor >= ThresholdPage, mustfix.go) read.
+// A check id takes the HIGHEST floor of every marker it contains, so a broad
+// marker ("Exfiltration") can never shadow a narrower page-level one
+// ("ResourceCredentialExfiltration") whatever the row order.
+//
+// Page: highest-fidelity active compromise — a live host is executing malware,
+// mining, or credentials taken from a resource are being used. GuardDuty's
+// UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.{InsideAWS,OutsideAWS}
+// covers EC2 instance-role credentials; ResourceCredentialExfiltration.OutsideAWS
+// is the same detection for credentials of other compute (ECS tasks, Lambda,
+// EKS pods). Missing the second left a stolen-credential use classed routine.
+//
+// High: actionable active-threat families — command-and-control, exfiltration,
+// privilege escalation, persistence, impact. Investigate promptly, but not
+// necessarily wake someone. (DGADomainRequest is a DNS-observation family:
+// isDNSObservationFamily gates it before this table is read.)
+//
+// Deliberately absent: CredentialAccess:* and AttackSequence:* span GuardDuty's
+// own severities (CredentialAccess:IAMUser/AnomalousBehavior is a medium
+// anomaly score), so they take the severity fallback in threatFloor — high is
+// actionable, critical pages — rather than a family floor that would lift
+// every medium anomaly into the actionable band.
+var threatFamilies = []threatFamily{
+	{"InstanceCredentialExfiltration", ThresholdPage},
+	{"ResourceCredentialExfiltration", ThresholdPage},
+	{"MaliciousFile", ThresholdPage},
+	{"CryptoCurrency", ThresholdPage},
+	{"BitcoinTool", ThresholdPage},
+
+	{"C&CActivity", ThresholdHigh},
+	{"Backdoor", ThresholdHigh},
+	{"DataExfiltration", ThresholdHigh},
+	{"Exfiltration", ThresholdHigh},
+	{"MetadataDNSRebind", ThresholdHigh},
+	{"PrivilegeEscalation", ThresholdHigh},
+	{"Persistence", ThresholdHigh},
+	{"Impact:", ThresholdHigh},
+	{"Impact/", ThresholdHigh},
+}
+
+// familyFloor is the highest floor any threatFamilies marker in id earns, 0 for
+// none.
+func familyFloor(id string) int {
+	floor := 0
+	for _, fam := range threatFamilies {
+		if fam.floor > floor && strings.Contains(id, fam.marker) {
+			floor = fam.floor
+		}
+	}
+	return floor
 }
 
 // isThreatFinding reports whether a finding is a behavioral threat detection.
@@ -92,26 +131,18 @@ func threatFloor(f finding.Finding) int {
 	// host carries other signals and escalates via corroboration; an isolated
 	// lookup stays at its graph-scored band.
 	//
-	// Order matters: this gate must run BEFORE the page-marker loop below.
+	// Order matters: this gate must run BEFORE the family table below.
 	// CryptoCurrency:EC2/BitcoinTool.B!DNS matches "CryptoCurrency"/"BitcoinTool"
-	// and would floor straight to PAGE despite ending in '!DNS' if the page-marker
-	// loop ran first — precisely the single-lookup class this gate exists to hold
+	// and would floor straight to PAGE despite ending in '!DNS' if the table
+	// ran first — precisely the single-lookup class this gate exists to hold
 	// back. A host genuinely mining crypto emits other signals and still reaches
 	// page through corroboration; the lookup on its own does not.
 	if isDNSObservationFamily(id) {
 		return 0
 	}
-	for _, m := range threatPageMarkers {
-		if strings.Contains(id, m) {
-			return ThresholdPage
-		}
-	}
-	floor := 0
-	for _, m := range threatHighMarkers {
-		if strings.Contains(id, m) {
-			floor = ThresholdHigh
-			break
-		}
+	floor := familyFloor(id)
+	if floor >= ThresholdPage {
+		return floor
 	}
 	// GuardDuty's own severity is the fallback for every family no marker
 	// names (AttackSequence:*, Trojan:*, UnauthorizedAccess:*/AnomalousBehavior,

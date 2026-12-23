@@ -33,18 +33,19 @@ func (a OSVAdapter) VulnsFor(ctx context.Context, pkgs []Package) (map[Package][
 	out := make(map[Package][]Vuln, len(res))
 	for op, vulns := range res {
 		ip := Package{Ecosystem: op.Ecosystem, Name: op.Name, Version: op.Version}
-		for _, h := range osv.Hits(vulns) {
+		for _, h := range osv.Hits(op, vulns) {
 			title, description := h.Describe(op.Name)
 			v := Vuln{
 				CheckID:      h.CheckID,
 				Advisory:     h.Advisory(),
+				AdvisoryMeta: h.Metadata(),
 				Title:        title,
 				Description:  description,
 				Severity:     h.Severity,
 				FixedVersion: h.FixedVersion(op),
 			}
 			if osv.IsMalicious(h.CheckID) {
-				v.CVE = h.Vuln.CVE()
+				v.CVE = h.Vuln.CVE(op)
 			}
 			out[ip] = append(out[ip], v)
 		}

@@ -56,8 +56,10 @@ func (f *fakePackageStore) ScanLivePackages(_ context.Context, fn func([]asset.P
 	return asset.PackageScan{ListedAt: listedAt, LiveIDs: live}, nil
 }
 
-// hitOf is the single hit of a one-CVE (or CVE-less) advisory.
-func hitOf(v osv.Vuln) osv.Hit { return osv.Hits([]osv.Vuln{v})[0] }
+// hitOf is the single hit of a one-CVE (or CVE-less) advisory matched on p.
+// The package matters: whether an upstream CVE is the hit's identity depends
+// on p's ecosystem (osv identityCVEs).
+func hitOf(p osv.Package, v osv.Vuln) osv.Hit { return osv.Hits(p, []osv.Vuln{v})[0] }
 
 func pkgAsset(purl, eco, name, version string) asset.Asset {
 	return asset.Asset{
@@ -335,9 +337,23 @@ func TestOSVWorker_QueryError(t *testing.T) {
 
 func TestSupplyChainFinding_Remediation(t *testing.T) {
 	pkg := osv.Package{Ecosystem: "npm", Name: "lodash", Version: "4.17.20"}
-	noFix := supplyChainFinding(pkg, "pkg:npm/lodash@4.17.20", pkg.Name, hitOf(osv.Vuln{ID: "GHSA-x"}), time.Now())
+	noFix := supplyChainFinding(pkg, "pkg:npm/lodash@4.17.20", pkg.Name, hitOf(pkg, osv.Vuln{ID: "GHSA-x"}), time.Now())
 	require.Contains(t, noFix.Remediation, "No fixed version")
 	require.Equal(t, "GHSA-x in lodash", noFix.Title, "title falls back to check id")
+}
+
+// The finding wears the distribution's rating, keeps NVD's as a secondary
+// field, and carries the DISPUTED marker must-fix reads.
+func TestSupplyChainFinding_CarriesAdvisoryRating(t *testing.T) {
+	pkg := osv.Package{Ecosystem: "Debian:13", Name: "glibc", Version: "2.41-12+deb13u3"}
+	h := osv.Hit{CheckID: "CVE-2019-1010022", Vuln: osv.Vuln{ID: "DEBIAN-CVE-2019-1010022"}, Advisories: []string{"DEBIAN-CVE-2019-1010022"},
+		Severity: finding.SeverityLow, RecordSeverity: finding.SeverityCritical, DistroRating: "unimportant", Disputed: true}
+	f := supplyChainFinding(pkg, "pkg:deb/debian/libc6@2.41-12+deb13u3", "libc6", h, time.Now())
+	require.Equal(t, finding.SeverityLow, f.Severity)
+	require.Equal(t, "unimportant", f.Metadata[finding.DistroSeverityKey])
+	require.Equal(t, "critical", f.Metadata[finding.RecordSeverityKey])
+	require.Equal(t, "true", f.Metadata[finding.DisputedKey])
+	require.Equal(t, "DEBIAN-CVE-2019-1010022", f.Metadata["advisory"])
 }
 
 // The fixed version of a source-keyed advisory is the SOURCE package's; the
@@ -353,7 +369,7 @@ func TestUpgradeRemediation(t *testing.T) {
 func TestSupplyChainFinding_MaliciousPackageRemediationIsContainment(t *testing.T) {
 	pkg := osv.Package{Name: "fs", Ecosystem: "npm"}
 	f := supplyChainFinding(pkg, "pkg:npm/fs@1.0.0", pkg.Name,
-		hitOf(osv.Vuln{ID: "MAL-2025-21003", Summary: "Malicious code in fs (npm)"}), time.Now())
+		hitOf(pkg, osv.Vuln{ID: "MAL-2025-21003", Summary: "Malicious code in fs (npm)"}), time.Now())
 
 	require.Contains(t, f.Remediation, "Remove fs")
 	require.Contains(t, f.Remediation, "rotate")
@@ -375,7 +391,7 @@ func TestSupplyChainFinding_MaliciousPackageRemediationIsContainment(t *testing.
 func TestSupplyChainFinding_MaliciousPackageKeepsOwnIDEvenWithCVEAlias(t *testing.T) {
 	pkg := osv.Package{Name: "nx", Ecosystem: "npm"}
 	f := supplyChainFinding(pkg, "pkg:npm/nx@21.5.2", pkg.Name,
-		hitOf(osv.Vuln{ID: "MAL-2025-41443", Aliases: []string{"GHSA-cxm3-wv7p-598c", "CVE-2025-10894"}}), time.Now())
+		hitOf(pkg, osv.Vuln{ID: "MAL-2025-41443", Aliases: []string{"GHSA-cxm3-wv7p-598c", "CVE-2025-10894"}}), time.Now())
 
 	require.Equal(t, "MAL-2025-41443", f.CheckID,
 		"a MAL advisory must keep its own ID as CheckID even when it also carries a CVE alias")
@@ -390,9 +406,28 @@ func TestSupplyChainFinding_MaliciousPackageKeepsOwnIDEvenWithCVEAlias(t *testin
 func TestSupplyChainFinding_OrdinaryCVEStillPrefersAlias(t *testing.T) {
 	pkg := osv.Package{Name: "lodash", Ecosystem: "npm"}
 	f := supplyChainFinding(pkg, "pkg:npm/lodash@4.17.20", pkg.Name,
-		hitOf(osv.Vuln{ID: "GHSA-35jh-r3h4-6jhm", Aliases: []string{"CVE-2021-23337"}}), time.Now())
+		hitOf(pkg, osv.Vuln{ID: "GHSA-35jh-r3h4-6jhm", Aliases: []string{"CVE-2021-23337"}}), time.Now())
 
 	require.Equal(t, "CVE-2021-23337", f.CheckID, "an ordinary advisory still prefers its CVE alias, unchanged")
+}
+
+// A distro record links its CVE only through upstream, and the distro package
+// is the same code, so the CVE is the check id KEV matches. The same link on a
+// language package names another implementation's CVE: the finding keeps the
+// advisory id and carries the CVE as context, never under "cve".
+func TestSupplyChainFinding_UpstreamIdentityByEcosystem(t *testing.T) {
+	debian := osv.Package{Ecosystem: "Debian:13", Name: "brotli", Version: "1.1.0-2"}
+	f := supplyChainFinding(debian, "pkg:deb/debian/libbrotli1@1.1.0-2", "libbrotli1",
+		hitOf(debian, osv.Vuln{ID: "DEBIAN-CVE-2026-111497", Upstream: []string{"CVE-2026-111497"}}), time.Now())
+	require.Equal(t, "CVE-2026-111497", f.CheckID)
+	require.NotContains(t, f.Metadata, finding.RelatedCVEsKey)
+
+	golang := osv.Package{Ecosystem: "Go", Name: "github.com/andybalholm/brotli", Version: "1.2.2"}
+	f = supplyChainFinding(golang, "pkg:golang/github.com/andybalholm/brotli@1.2.2", golang.Name,
+		hitOf(golang, osv.Vuln{ID: "GO-2026-9999", Upstream: []string{"CVE-2026-111497"}}), time.Now())
+	require.Equal(t, "GO-2026-9999", f.CheckID)
+	require.Equal(t, "CVE-2026-111497", f.Metadata[finding.RelatedCVEsKey])
+	require.NotContains(t, f.Metadata, "cve")
 }
 
 // Amazon Linux, Oracle Linux and CentOS coordinates are never sent to OSV: one

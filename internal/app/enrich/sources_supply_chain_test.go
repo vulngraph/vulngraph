@@ -100,6 +100,16 @@ func TestSupplyChainExposure_InternetExposedPath(t *testing.T) {
 	require.True(t, applied)
 	require.Equal(t, 20, factor.Points)
 	require.Equal(t, ThresholdPipeline, factor.Floor)
+
+	// A CVE the distribution rates unimportant keeps the exposure points but
+	// not the pipeline floor.
+	f := pkgFinding()
+	f.Metadata = map[string]string{finding.DistroSeverityKey: "unimportant"}
+	factor, applied, err = SupplyChainExposure{Graph: g}.Evaluate(context.Background(), f)
+	require.NoError(t, err)
+	require.True(t, applied)
+	require.Equal(t, 20, factor.Points)
+	require.Zero(t, factor.Floor)
 }
 
 func TestSupplyChainExposure_DeployedButNotExposed(t *testing.T) {

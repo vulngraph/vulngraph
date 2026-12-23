@@ -33,6 +33,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"strings"
 	"time"
@@ -113,6 +114,10 @@ type Vuln struct {
 	CheckID string
 	// Advisory is every advisory naming CheckID, comma-separated, as a reference.
 	Advisory string
+	// AdvisoryMeta is osv.Hit.Metadata: the advisory reference plus the
+	// distribution rating, record severity and DISPUTED marker, copied onto the
+	// finding so it matches the SBOM feed's finding for the same id.
+	AdvisoryMeta map[string]string
 	// CVE is a MAL-* advisory's CVE alias, kept for KEV/EPSS; "" otherwise.
 	CVE          string
 	Title        string
@@ -562,13 +567,15 @@ func imageVulnFinding(p pkginventory.InstalledPackage, purl, advisoryPackage str
 			"Rebuild without %s immediately. Investigate whether installs or running workloads executed the malicious code, audit outbound activity, and rotate credentials that may have been exposed.",
 			p.Name)
 	}
-	metadata := map[string]string{
+	metadata := map[string]string{}
+	maps.Copy(metadata, v.AdvisoryMeta)
+	maps.Copy(metadata, map[string]string{
 		"ecosystem": p.Ecosystem,
 		"package":   p.Name,
 		"version":   p.Version,
 		"origin":    "container_image",
 		"advisory":  v.Advisory,
-	}
+	})
 	if !malicious && v.FixedVersion != "" {
 		metadata["fixed_version"] = v.FixedVersion
 		metadata["fixed_package"] = advisoryPackage

@@ -674,8 +674,14 @@ func classifyMustFix(in mustFixInputs) (class, reason string) {
 		// exploitable" would be false.
 		return MustFixRoutine, "privilege escalation path without the reach or blast radius to promote it"
 	}
-	return MustFixRoutine, "no urgency evidence: not exploitable (no KEV, no privilege escalation path)"
+	return MustFixRoutine, NoExploitabilityEvidence
 }
+
+// NoExploitabilityEvidence is the routine reason for a finding with no
+// exploitability evidence. It names what was not found, never a verdict: an
+// unauthenticated public function with no KEV and no privesc path is not
+// "not exploitable", it is a finding whose exploitability nothing evidenced.
+const NoExploitabilityEvidence = "no exploitability evidence (no KEV, no privilege-escalation path)"
 
 // mustFixReason renders the compact evidence string shown on the finding.
 func mustFixReason(in mustFixInputs) string {

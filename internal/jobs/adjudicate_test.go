@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/belief"
+	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 )
@@ -495,11 +496,11 @@ func TestRenderAdjudicationContext_NonReachReasonIsNotLabelledAsReachability(t *
 	f := finding.Finding{
 		ResourceType: "iam_role", Score: 78, ScoreBand: "high",
 		MustFixClass:  "routine",
-		MustFixReason: "no urgency evidence: not exploitable (no KEV, no privilege escalation path)",
+		MustFixReason: enrich.NoExploitabilityEvidence,
 	}
 	got := renderAdjudicationContext(f, respond.ContextPack{}, new(false))
 	require.Contains(t, got, "Must-fix class: routine")
-	require.Contains(t, got, "no urgency evidence: not exploitable")
+	require.Contains(t, got, enrich.NoExploitabilityEvidence)
 	require.NotContains(t, got, "reachability claim")
 	require.NotContains(t, got, "SOURCE asset")
 	// The identity exposure framing itself is unconditional and stays.

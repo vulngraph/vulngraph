@@ -74,7 +74,10 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // finding re-enriches once. The blast walk also follows
 // can_assume/can_escalate_to forward only and no longer reaches policy
 // documents, which moves blast counts on identities without moving any input.
-const LogicVersion = "v12"
+// v13: the routine reason for a finding with no exploitability evidence says
+// that ("no exploitability evidence"), not "not exploitable". Only the stored
+// text changes: no class or band moves, so the pass skips decide and alert.
+const LogicVersion = "v13"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

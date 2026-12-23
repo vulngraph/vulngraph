@@ -9983,6 +9983,13 @@ var mutations = []Mutation{
 		New:  "on = set.Mode.Enabled() || true",
 		Why:  "the VM's state ignores its connector's disk-scan mode, so a connector with it off reports its VMs as merely not scanned yet",
 	},
+	{
+		Guard: "TestClassifyMustFix_MissingExploitabilityIsNotAVerdict", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/mustfix.go",
+		Old:  "const NoExploitabilityEvidence = \"no exploitability evidence (no KEV, no privilege-escalation path)\"",
+		New:  "const NoExploitabilityEvidence = \"no urgency evidence: not exploitable (no KEV, no privilege escalation path)\"",
+		Why:  "a routine finding with no KEV and no privesc path is labelled not exploitable, a verdict on an unauthenticated public function that nothing measured",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

@@ -4477,8 +4477,9 @@ export interface components {
              * @description What the decision's confidence band rested on. cold_start: no
              *     outcome history yet for the action class and resource type, so an
              *     insufficient band is the starting state, not a judgment of the
-             *     plan. Outcomes come only from governor denials and fixes the
-             *     executor ran. unknown: the details do not say.
+             *     plan. Outcomes come only from governor denials (failures) and
+             *     fixes the executor ran (successes), so denials alone move the
+             *     band to low at most. unknown: the details do not say.
              * @enum {string}
              */
             confidence_reason: "cold_start" | "thin_history" | "measured" | "unknown";

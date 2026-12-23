@@ -46,3 +46,38 @@ func TestQueueResponse_ConfidenceReasonUnknownWithoutLookup(t *testing.T) {
 	resp := NewQueueResponse([]QueueItem{{ClusterKey: "c|modify", ConfidenceBand: "insufficient"}})
 	require.Equal(t, "unknown", resp.Items[0].ConfidenceReason)
 }
+
+// A cluster whose findings did not resolve (gone from the store) or carry no
+// resource type has no confidence key. The ledger would answer cold start for
+// ("modify", ""), as memory.Service does for any key with no outcomes, but the
+// resource type is unknown, so the confidence must be too.
+func TestQueue_UnresolvedResourceTypeIsUnknownNotColdStart(t *testing.T) {
+	pending := fakePending{entries: []reasoncache.Entry{
+		{FindingID: "gone", ActionClass: "modify", Outcome: "escalated"},
+		{FindingID: "f-untyped", ActionClass: "isolate", Outcome: "escalated"},
+	}}
+	finds := fakeFindings{byID: map[string]finding.Finding{
+		"f-untyped": {ID: "f-untyped", CheckID: "check-untyped"},
+	}}
+	reader := erroringConfidenceReader{byKey: map[string]memory.Confidence{
+		"modify|":  {Band: memory.BandInsufficient},
+		"isolate|": {Band: memory.BandInsufficient},
+	}}
+	s := svc(&fakeVerdicts{}, pending, finds, &fakeOutcomes{}, &fakeAudit{}).WithConfidence(reader)
+
+	items, err := s.Queue(context.Background(), "")
+	require.NoError(t, err)
+	require.Len(t, items, 2)
+	for _, it := range items {
+		require.False(t, it.ConfidenceKnown, "cluster %s", it.ClusterKey)
+	}
+	for _, it := range NewQueueResponse(items).Items {
+		require.Equal(t, "unknown", it.ConfidenceReason, "cluster %s", it.ClusterKey)
+	}
+}
+
+// A reason on an item whose lookup is not known is not trusted.
+func TestQueueResponse_ReasonWithoutKnownConfidenceIsUnknown(t *testing.T) {
+	resp := NewQueueResponse([]QueueItem{{ClusterKey: "c|modify", ConfidenceBand: "insufficient", ConfidenceReason: "cold_start"}})
+	require.Equal(t, "unknown", resp.Items[0].ConfidenceReason)
+}

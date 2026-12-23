@@ -297,16 +297,23 @@ func (s *Service) annotateTeachingValue(ctx context.Context, items []QueueItem, 
 	isHigh := make(map[confKey]bool, len(items))
 	for i := range items {
 		k := keyOf(items[i])
+		// Unlocks is derived purely from key grouping above — it needs no
+		// confidence lookup, so it is a real measurement even when the lookup
+		// failed. Set it before the guards rather than discarding it.
+		items[i].Unlocks = counts[k] - 1
+		if k.resourceType == "" {
+			// No finding in the cluster resolved to a resource type, so the
+			// key describes nothing. The ledger holds no outcome under it and
+			// would answer cold start, which is a claim about a real key:
+			// skip the lookup and leave the confidence unknown.
+			continue
+		}
 		cached, hit := cache[k]
 		if !hit {
 			conf, err := s.confidence.Confidence(ctx, k.actionClass, k.resourceType)
 			cached = cachedConfidence{conf: conf, ok: err == nil}
 			cache[k] = cached
 		}
-		// Unlocks is derived purely from key grouping above — it needs no
-		// confidence lookup, so it is a real measurement even when the lookup
-		// failed. Set it before the guard rather than discarding it.
-		items[i].Unlocks = counts[k] - 1
 		if !cached.ok {
 			// Best-effort: leave the CONFIDENCE fields at zero and leave
 			// ConfidenceKnown false, so neither the sort below nor the UI reads

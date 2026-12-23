@@ -58,8 +58,9 @@ type ConfidenceReason string
 
 const (
 	// ReasonColdStart: no outcome has been recorded for the key yet. Outcomes
-	// come only from governor denials and fixes the executor ran, so a key
-	// whose resource type has no executor action stays here until a denial.
+	// come only from governor denials (failures) and fixes the executor ran
+	// (successes), so a key whose resource type has no executor action stays
+	// here until a denial, and denials alone can lift it only to BandLow.
 	ReasonColdStart ConfidenceReason = "cold_start"
 	// ReasonThinHistory: outcomes exist, but less than MinEffectiveN of
 	// decay-weighted evidence.

@@ -138,7 +138,7 @@ export const CONFIDENCE_REASON_META: Record<string, { label: string; title: stri
   cold_start: {
     label: "cold start (no outcome history yet)",
     title:
-      "Nothing has been learned yet for this action class and resource type. Confidence rises only when a person denies a proposal or a fix runs through the executor; this is the starting state, not a judgment of the plan.",
+      "Nothing has been learned yet for this action class and resource type. This is the starting state, not a judgment of the plan. Evidence accrues from denials (recorded as failures) and from fixes the executor ran (recorded as successes). Denials alone can move the band only to low, so for a resource type with no executor action confidence cannot rise above low.",
   },
   thin_history: {
     label: "thin history",

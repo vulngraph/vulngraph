@@ -28,7 +28,8 @@ type ReviewQueueReader interface {
 // coldStartNote explains confidence_reason in the decision tool descriptions,
 // so an agent does not read a cold start as a warning about the plan.
 const coldStartNote = "confidence_reason cold_start means cold start (no outcome history yet) for the action class and resource type: " +
-	"the insufficient band is the starting state, not a judgment of the plan, and it rises only from governor denials and fixes the executor ran. " +
+	"the insufficient band is the starting state, not a judgment of the plan. Evidence accrues from governor denials, recorded as failures, and from fixes the executor ran, recorded as successes. " +
+	"Denials alone can move the band only to low, so for a resource type with no executor action (an IAM role, say) confidence cannot rise above low: denying its proposals does not make the escalations stop. " +
 	"thin_history means some outcomes but too few, measured means the band rests on enough evidence, unknown means the record or lookup does not say."
 
 // WithDecisions registers the read-only decision trail and review queue tools.

@@ -8239,15 +8239,15 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCollect_RegionCutMidwayIsNamedUnread", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/aws.go",
-		Old:  "swept.finish(region, ctx.Err(), i == 0)",
-		New:  "swept.finish(region, nil, i == 0)",
+		Old:  "swept.finish(region, ctx.Err(), leads)",
+		New:  "swept.finish(region, nil, leads)",
 		Why:  "a region cut off mid-fan-out is reported read, so the connector note undercounts what was not read and the region goes to the back of the next sweep",
 	},
 	{
 		Guard: "TestCollect_SilentlyCutRegionIsUnread", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/aws.go",
-		Old:  "swept.finish(region, ctx.Err(), i == 0)",
-		New:  "swept.finish(region, nil, i == 0)",
+		Old:  "swept.finish(region, ctx.Err(), leads)",
+		New:  "swept.finish(region, nil, leads)",
 		Why:  "a region whose calls return nothing wrong after the deadline is reported read, so its partial inventory is taken as a full read",
 	},
 	{

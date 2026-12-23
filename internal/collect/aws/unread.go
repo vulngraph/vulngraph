@@ -55,11 +55,21 @@ func (l *sweepLedger) notStarted(scopes []string) {
 	l.unread = append(l.unread, scopes...)
 }
 
+// unreachable records a region whose endpoint the collector could not connect
+// to (probeRegion): unread, and never stamped read, so it keeps its place at
+// the front. That costs each sweep one probe (two connect timeouts at most),
+// and it does not count as leading: the first scope that does run is the one
+// finish may stamp for leading.
+func (l *sweepLedger) unreachable(scope string) {
+	l.unread = append(l.unread, scope)
+}
+
 // finish records one scope that ran; cut is ctx's error when it was done (nil
 // if ctx had not ended). A cut scope is unread. One the collection deadline cut
-// while it led the sweep is stamped read all the same: it had the whole budget
-// and still did not finish, and leaving its old stamp would put it first again
-// every sweep, so no scope after it would ever be read. A cancellation (a
+// while it led the sweep (the first scope that ran, unreachable regions aside)
+// is stamped read all the same: it had the whole budget and still did not
+// finish, and leaving its old stamp would put it first again every sweep, so
+// no scope after it would ever be read. A cancellation (a
 // shutdown, a cancelled job) says nothing about the scope's size, so a scope
 // cancelled while leading keeps its stamp and leads again.
 func (l *sweepLedger) finish(scope string, cut error, led bool) {
@@ -76,7 +86,7 @@ func (l *sweepLedger) finish(scope string, cut error, led bool) {
 func (l *sweepLedger) record(ctx context.Context, accountID string, durations map[string]time.Duration, result *collect.Result) {
 	if len(l.unread) > 0 {
 		log.FromContext(ctx).Warn().Str("account_id", accountID).Strs("unread", l.unread).
-			Msg("collection stopped by its deadline; these scopes were not fully read — sweep flagged partial")
+			Msg("these scopes were not fully read (the collection deadline, or an endpoint the collector could not reach) — sweep flagged partial")
 		result.Partial = true
 		result.UnreadScopes = l.unread
 	}

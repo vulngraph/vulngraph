@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"syscall"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -62,6 +63,44 @@ func endpointNotFound(err error, host string) bool {
 	var dnsErr *net.DNSError
 	return errors.As(err, &dnsErr) && dnsErr.IsNotFound &&
 		strings.EqualFold(strings.TrimSuffix(dnsErr.Name, "."), host)
+}
+
+// connectFailure names how a call failed to connect to its endpoint: the
+// name did not resolve, or no TCP or TLS connection could be made to it. It
+// is "" for every other outcome, an AWS API error or a connection that
+// failed after it was made (a read timeout, a reset) among them: those
+// reached the endpoint. It lives here because this file is the one place a
+// DNS failure is judged (TestNoCollectorJudgesNXDOMAIN); it never reads one
+// as "not offered", only as "not reached".
+//
+// A dial bounded by the caller's own context reads the same as one bounded
+// by the dial timeout, so a caller must not take a verdict made after its
+// context ended.
+func connectFailure(err error) string {
+	if err == nil {
+		return ""
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return "DNS lookup failed"
+	}
+	// net/http's TLS handshake timeout has no exported type, only this text.
+	if strings.Contains(err.Error(), "net/http: TLS handshake timeout") {
+		return "TLS handshake timed out"
+	}
+	var opErr *net.OpError
+	if !errors.As(err, &opErr) || opErr.Op != "dial" {
+		return ""
+	}
+	switch {
+	case errors.Is(opErr.Err, syscall.ECONNREFUSED):
+		return "connection refused"
+	case errors.Is(opErr.Err, syscall.EHOSTUNREACH), errors.Is(opErr.Err, syscall.ENETUNREACH):
+		return "no route to host"
+	case opErr.Timeout():
+		return "connection timed out"
+	}
+	return "connection failed"
 }
 
 // endpointsOverridden reports whether the sweep's AWS config can send a client

@@ -32,7 +32,20 @@ func TestLogCapacityChange_LogsStateTransitionsNotReasonChanges(t *testing.T) {
 	require.Equal(t, 2, strings.Count(buf.String(), "worker capacity changed"))
 }
 
+// testController is a worker whose heavy reservations never fit beside other
+// work, so every heavy phase drains and runs alone: the exclusive rule that
+// applies whenever headroom is short. ampleController keeps the default
+// reservations against a mostly idle 4 GiB worker.
 func testController(t *testing.T) (*Controller, *Sample) {
+	t.Helper()
+	c, sample := ampleController(t)
+	for _, class := range []Class{Graph, Correlate, Bulk} {
+		c.SetReserve(class, 8<<30)
+	}
+	return c, sample
+}
+
+func ampleController(t *testing.T) (*Controller, *Sample) {
 	t.Helper()
 	sample := &Sample{At: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), MemoryKnown: true,
 		MemoryLimit: 4 << 30, MemoryUsed: 256 << 20, CPUQuota: 1, CPUKnown: true}

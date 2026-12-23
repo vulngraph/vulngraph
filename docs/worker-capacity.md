@@ -9,10 +9,53 @@ River remains the durable queue.
 
 Admission happens before a sync calls its collector. Each execution keeps a live
 place while waiting for a slot within its caller's context, without allocating a
-collector Result. Earlier light waiters may run within the existing class limits
-before a later heavy job. Once that heavy job is waiting, later light arrivals
-cannot extend the earlier cohort. This orders work across heavy barriers; light
-jobs within a cohort can run concurrently.
+collector Result.
+
+Graph, correlation and bulk feed phases are "heavy"; everything else is "light".
+At most one heavy phase runs at a time. Whether it runs beside light work depends
+on memory, not on a fixed rule:
+
+- Each heavy class has a reservation: the largest of its configured default, what
+  it has measurably added while building a graph, and (for the graph) the size of
+  the graph now being served. The graph's default is `GRAPH_MEMORY_MB`;
+  correlation and bulk refreshes default to 512 MiB. The measured figure only
+  rises while the process runs, and phases that build nothing (a signal refresh,
+  or a rebuild skipped because nothing changed) do not record one.
+- Headroom is the memory left below the 80% pause mark, counting a running heavy
+  phase at its reservation until measured usage passes it, counting light work
+  admitted since the last reading at a small allowance (64 MiB each), and
+  counting the results that running syncs are expected to hold in full. Once a
+  sync has allocated them they are counted twice, which errs towards waiting.
+- A heavy phase starts beside light work when headroom covers its reservation plus
+  one allowance. A light job starts beside a running heavy phase when headroom
+  covers one allowance. While a heavy phase waits for another heavy phase, light
+  work is not held up.
+- When headroom does not cover a heavy phase, the old rule applies: the worker
+  stops admitting later light arrivals, lets the earlier cohort finish, and runs
+  the heavy phase alone. While a heavy phase waits this way, a later light job
+  starts only if it leaves room for that phase. Earlier light waiters still run
+  first and a heavy phase never overtakes them, so neither side is starved.
+- A graph build that started beside light work can still find, when it checks the
+  size of the replacement graph, that it does not fit. It then stops admitting
+  light work and waits for what is running to finish, without failing, spending a
+  retry or reporting `capacity_blocked`, and checks again. The wait lasts at most
+  five minutes, and ends five minutes before the build's own deadline so the build
+  keeps time to run. If light work is still running then, the build goes back to
+  the queue without spending a retry and light work resumes. The worker remembers
+  how much that build needed, so its next admission does not start beside the same
+  light work: it waits at admission, where no new light work is admitted, until
+  enough memory is free or it runs alone. A build that then passes its check
+  clears the memory of that loss. Only a build that is alone and still lacks headroom is
+  refused. If memory reaches the 90% cancel mark while a build runs beside light
+  work, the light work is cancelled first and the build is spared for that one
+  sample. If pressure persists at the next sample the build is cancelled too, even
+  when a cancelled light job has not returned yet.
+- Without a fresh memory reading, or without a finite memory limit, headroom is
+  unknown and is never treated as plenty: nothing new is admitted on a missing or
+  stale reading, and without a limit heavy phases keep running alone.
+
+A job waiting for its turn waits in the worker, not in the queue. It goes back to
+the queue only for the memory, telemetry and deadline reasons below.
 
 Resource changes and cancellation wake waiters. Memory/telemetry refusals use
 River snoozes in Postgres without consuming failed attempts. Restarting the worker
@@ -23,7 +66,9 @@ errors still follow their normal failure policy.
 
 | Condition | Behavior |
 | --- | --- |
-| A graph, correlation or bulk phase is waiting | Admit only its finite cohort of earlier light waiters within the class limits, drain admitted work, then run the heavy phase alone. Later work cannot bypass an earlier heavy ticket. |
+| A graph, correlation or bulk phase is waiting and memory headroom covers it | Start it beside running light work. Report `ready`; nothing is limited. |
+| A graph, correlation or bulk phase is waiting and headroom is short | Admit only its finite cohort of earlier light waiters within the class limits, drain admitted work, then run the heavy phase alone. Later light work starts only if it leaves room for that phase. Report `throttled` with the memory reason. |
+| A heavy phase waits for another heavy phase, or for earlier work | Wait in the worker. Report `ready` with a reason that work is waiting its turn, because memory and CPU are not limiting. |
 | Container memory reaches 80% of its limit | Stop new managed work. Resume below 70% to avoid oscillation. |
 | Container memory reaches 90% | Also request cancellation of admitted work. Keep its admission slot until the actual operation returns. |
 | Connector syncs whose last results together exceed 25% of the memory limit | Admit only as many as fit; the rest wait for a running sync to release its result. A connector never synced by this process counts as zero until its collector returns. One sync is always admitted when no other holds a claim. |
@@ -56,8 +101,9 @@ delay admission indefinitely; ticket order is not a maximum-latency guarantee.
 These are conservative policies, not benchmark-derived minimum hardware sizes.
 They trade freshness and throughput for less overlapping memory. Larger CPU
 quotas allow higher light concurrency; larger memory limits provide more
-headroom. Increasing resources does not enable concurrent heavy phases in this
-first implementation.
+headroom. More memory lets heavy phases run beside light work more of the time.
+Reservations are estimates: work that holds more than it reserved is still
+stopped by the pause and cancel marks, not by admission.
 
 ## Idle memory recovery
 
@@ -81,7 +127,8 @@ difference is not a measurement of bytes freed solely by Go.
 ## What operators see
 
 Home and Graph display the graph-owning worker's current constraint and guidance
-from `GET /api/graph/status`. A serving graph can be capacity-blocked: its last
+from `GET /api/graph/status`. `throttled` means memory or CPU is limiting work;
+a worker whose jobs only wait for earlier work reports `ready`. A serving graph can be capacity-blocked: its last
 build time still matters. A ready graph is not a statement that all queued
 observations, correlations or scores are current.
 
@@ -92,8 +139,9 @@ Worker metrics expose:
 - `graph_worker_capacity_bytes{measurement}`: total container limit, current
   charged usage and additional native headroom requested.
 - `graph_worker_admission_concurrency{class}`: current sync/enrichment limits.
-- `graph_worker_admission_deferred_total`: refused admission checks, including
-  checks during a live slot wait; not unique jobs, snoozes or completed work.
+- `graph_worker_admission_deferred_total`: admissions returned to the queue for a
+  later retry. Waiting in the worker for a slot or a turn is not counted, so a
+  steady rate here means work really is being sent back.
 
 Capacity changes also produce structured worker logs. Optional chart alerts warn
 about sustained throttling, blocked replacement or unavailable telemetry. Use the

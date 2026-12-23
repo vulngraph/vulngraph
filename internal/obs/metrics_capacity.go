@@ -10,7 +10,7 @@ var (
 	capacityState       = prometheus.NewDesc(namespace+"_worker_capacity_state", "Worker admission state; unknown is not unconstrained. Does not measure result freshness.", []string{"state"}, nil)
 	capacityBytes       = prometheus.NewDesc(namespace+"_worker_capacity_bytes", "Observed worker container memory and requested additional native headroom.", []string{"measurement"}, nil)
 	capacityConcurrency = prometheus.NewDesc(namespace+"_worker_admission_concurrency", "Current light-job admission concurrency, within the queue's fixed ceiling.", []string{"class"}, nil)
-	capacityDeferred    = prometheus.NewDesc(namespace+"_worker_admission_deferred_total", "Refused admission checks, including short slot waits; not unique jobs, durable snoozes or completed work.", nil, nil)
+	capacityDeferred    = prometheus.NewDesc(namespace+"_worker_admission_deferred_total", "Admissions returned to the queue for a later retry. Waiting in process for a slot or a turn is not counted.", nil, nil)
 )
 
 type capacityCollector struct{ read func() worklimit.Status }

@@ -80,12 +80,22 @@ func capacityFairnessPool(t *testing.T, ctx context.Context) (*pgxpool.Pool, str
 // Use real River admission middleware and default fetch timing. The short
 // execution timeout starts after admission; waiting owns no work transaction.
 func TestCapacityFairAdmissionPreservesWaitingRiverJob(t *testing.T) {
+	t.Run("exclusive when headroom is short", func(t *testing.T) { fairAdmission(t, true) })
+	t.Run("overlapping when headroom is ample", func(t *testing.T) { fairAdmission(t, false) })
+}
+
+func fairAdmission(t *testing.T, exclusive bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	pool, schema := capacityFairnessPool(t, ctx)
 	controller := worklimit.New(func() (worklimit.Sample, error) {
 		return worklimit.Sample{At: time.Now(), MemoryKnown: true, MemoryLimit: 4 << 30, MemoryUsed: 256 << 20}, nil
 	})
+	if exclusive {
+		for _, class := range []worklimit.Class{worklimit.Graph, worklimit.Correlate, worklimit.Bulk} {
+			controller.SetReserve(class, 8<<30)
+		}
+	}
 	controller.Refresh()
 	monitorCtx, stopMonitor := context.WithCancel(ctx)
 	monitorDone := make(chan struct{})
@@ -127,17 +137,28 @@ func TestCapacityFairAdmissionPreservesWaitingRiverJob(t *testing.T) {
 		defer done()
 		require.NoError(t, client.StopAndCancel(stop))
 	}()
-	waiting := func(id int64, after uint64) {
+	running := func(id int64) {
 		require.Eventually(t, func() bool {
 			row, e := client.JobGet(ctx, id)
-			return e == nil && row.State == rivertype.JobStateRunning && controller.Status().Deferred > after
+			return e == nil && row.State == rivertype.JobStateRunning
 		}, 5*time.Second, 10*time.Millisecond)
 	}
-	waiting(light.Job.ID, 0)
-	beforeHeavy := controller.Status().Deferred
+	if exclusive {
+		running(light.Job.ID)
+		require.Eventually(t, func() bool {
+			return controller.Status().State == "throttled"
+		}, 5*time.Second, 10*time.Millisecond, "the waiting light job is limited by the held heavy phase")
+	} else {
+		// Headroom covers the light job beside the held graph phase.
+		require.Equal(t, "enrich", <-started)
+		require.Eventually(t, func() bool {
+			row, e := client.JobGet(ctx, light.Job.ID)
+			return e == nil && row.State == rivertype.JobStateCompleted
+		}, 5*time.Second, 10*time.Millisecond)
+	}
 	heavy, err := client.Insert(ctx, CorrelateArgs{}, &river.InsertOpts{MaxAttempts: 1})
 	require.NoError(t, err)
-	waiting(heavy.Job.ID, beforeHeavy)
+	running(heavy.Job.ID)
 	// This crosses the former five-second light admission timer without
 	// expiring the worker's 250ms execution timeout or entering Work early.
 	select {
@@ -145,12 +166,14 @@ func TestCapacityFairAdmissionPreservesWaitingRiverJob(t *testing.T) {
 		t.Fatal(ctx.Err())
 	case <-time.After(5200 * time.Millisecond):
 	}
-	require.Empty(t, started)
-	row, err := client.JobGet(ctx, light.Job.ID)
-	require.NoError(t, err)
-	require.Equal(t, rivertype.JobStateRunning, row.State, "live admission must not lose its place through a durable snooze")
-	require.Empty(t, row.Errors)
-	require.NotContains(t, string(row.Metadata), "snoozes")
+	require.Empty(t, started, "nothing else enters Work while the graph phase is held")
+	for _, id := range []int64{light.Job.ID, heavy.Job.ID} {
+		row, e := client.JobGet(ctx, id)
+		require.NoError(t, e)
+		require.Empty(t, row.Errors)
+		require.NotContains(t, string(row.Metadata), "snoozes", "live admission must not lose its place through a durable snooze")
+	}
+	require.Zero(t, controller.Status().Deferred, "waiting in process is not a deferral")
 	release()
 	require.NoError(t, <-held)
 	for _, id := range []int64{light.Job.ID, heavy.Job.ID} {
@@ -159,6 +182,8 @@ func TestCapacityFairAdmissionPreservesWaitingRiverJob(t *testing.T) {
 			return e == nil && job.State == rivertype.JobStateCompleted && job.Attempt == 1 && len(job.Errors) == 0
 		}, 5*time.Second, 10*time.Millisecond)
 	}
-	require.Equal(t, "enrich", <-started)
+	if exclusive {
+		require.Equal(t, "enrich", <-started)
+	}
 	require.Equal(t, "correlate", <-started)
 }

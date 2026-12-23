@@ -45,7 +45,17 @@ func (c *Controller) finishWait(class Class, ticket *waitTicket) {
 	c.notifyLocked()
 }
 
+// awaitAdmission counts each admission returned to the queue once. A refusal
+// that waits in process is not a deferral, however often it is retried.
 func (c *Controller) awaitAdmission(waitCtx, ctx context.Context, class Class, key string) (context.Context, func(), error) {
+	workCtx, release, err := c.waitForAdmission(waitCtx, ctx, class, key)
+	if errors.Is(err, ErrDeferred) {
+		c.countDeferral()
+	}
+	return workCtx, release, err
+}
+
+func (c *Controller) waitForAdmission(waitCtx, ctx context.Context, class Class, key string) (context.Context, func(), error) {
 	ticket := &waitTicket{key: key, priority: class == Graph && AdmissionPriority(ctx)}
 	defer c.finishWait(class, ticket)
 	// Keep each execution's place until its caller cancels, resources refuse
@@ -79,6 +89,16 @@ func (c *Controller) awaitAdmission(waitCtx, ctx context.Context, class Class, k
 		case <-changed:
 		}
 	}
+}
+
+// countedAdmissionError is admissionError for a refusal that is returned to the
+// queue, which counts as one deferral.
+func (c *Controller) countedAdmissionError(err error) error {
+	err = admissionError(err)
+	if errors.Is(err, ErrDeferred) {
+		c.countDeferral()
+	}
+	return err
 }
 
 // A deadline spent waiting did not execute the job. Preserve deadline identity

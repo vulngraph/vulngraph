@@ -508,16 +508,22 @@ function FederationNote({ federation, distinct }: {
   distinct: number | null;
 }) {
   const f = federation;
-  if (f.sso_permission_sets === 0 && f.sso_groups === 0) return null;
-  const blind = f.directory_identities === 0 && f.sso_groups > 0;
+  // Landing roles and SAML-trusting roles are federation evidence on their
+  // own: an estate whose Identity Center is not read still shows its
+  // AWSReservedSSO_* roles in every account.
+  const paths = f.sso_permission_sets + f.sso_groups + f.sso_federation_roles + f.saml_federation_roles;
+  if (paths === 0) return null;
+  const blind = f.directory_identities === 0;
   return (
     <div className={`rounded-lg border px-3 py-2 text-[11px] ${blind ? "border-red/30 bg-red/5 text-red" : "border-border-subtle bg-surface text-text-3"}`}>
       {blind ? (
         <>
           <span className="font-medium">Federated humans are not collected.</span>{" "}
-          {f.sso_permission_sets} SSO permission sets are granted to {f.sso_groups} groups
-          ({f.sso_group_assignments} assignments, {f.sso_user_assignments} direct to a user),
-          materialising {f.sso_federation_roles} AWSReservedSSO_* roles — but 0 people were
+          {f.sso_permission_sets > 0 || f.sso_groups > 0
+            ? `${f.sso_permission_sets} SSO permission sets are granted to ${f.sso_groups} groups (${f.sso_group_assignments} assignments, ${f.sso_user_assignments} direct to a user), materialising `
+            : "People land through "}
+          {f.sso_federation_roles} AWSReservedSSO_* roles
+          {f.saml_federation_roles > 0 && ` and ${f.saml_federation_roles} roles trusting a SAML provider`} — but 0 people were
           collected from them{distinct === null ? ", and the people count above is not measured." : `, so the ${distinct} above are IAM console users only.`}
         </>
       ) : (

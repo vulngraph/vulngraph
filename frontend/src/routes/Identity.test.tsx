@@ -280,3 +280,24 @@ test("Identity people tile is unknown when people sign in through SSO", async ()
   expect(screen.getByText(/connect the identity provider/)).toBeInTheDocument();
   expect(screen.getByText(/at least 3 named as IAM console users/)).toBeInTheDocument();
 });
+
+// Identity Center itself unread: no permission sets or groups, but 40 landing
+// roles in the accounts. The note must still say federated people are missing.
+test("Identity flags uncollected federated humans from landing roles alone", async () => {
+  server.use(
+    meHandler("viewer"),
+    censusHandler({
+      humans: {
+        ...censusHumans, distinct_known: false, unknown_reason: "people sign in through SSO",
+        federation: { ...censusHumans.federation, sso_permission_sets: 0, sso_groups: 0, sso_group_assignments: 0, sso_federation_roles: 40 },
+      },
+    }),
+    emptyAssetsHandler(),
+  );
+
+  renderApp("/investigate/identity");
+
+  expect(await screen.findByText(/Federated humans are not collected/)).toBeInTheDocument();
+  expect(screen.getByText(/People land through/)).toBeInTheDocument();
+  expect(screen.getByText(/40 AWSReservedSSO_\* roles/)).toBeInTheDocument();
+});

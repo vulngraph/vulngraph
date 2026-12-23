@@ -41,6 +41,12 @@ type PrivescFinding struct {
 	Severity      string // rule severity, capped by inbound assumability
 	Steps         []string
 	Resources     []string
+	// EscalationProven: the path reaches authority the principal does not
+	// already hold. False for an assume-chain technique (assumeChainRules)
+	// when no principal it reaches is known to be more privileged: the
+	// finding keeps its severity but is not an active escalation path.
+	EscalationProven bool
+	EscalationDetail string // why an assume-chain path is or is not proven; "" otherwise
 }
 
 // AnalyzeIAMAssets runs CIEM privilege escalation detection across all IAM
@@ -79,6 +85,10 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 	unevaluable := map[string]bool{}
 	adminEscalationProven := map[string]bool{}
 	scopeMax := map[string]privilegeTier{}
+	// knownTier/knownScopeMax hold only principals whose permission data was
+	// fully observed: what an assume-chain path can be proven against.
+	knownTier := map[string]privilegeTier{}
+	knownScopeMax := map[string]privilegeTier{}
 	// aws-privesc-19/-28's scope names an EC2 instance, not a principal, so
 	// resolveTargetPrincipals can never resolve it; see resolveSSMInstanceTargets.
 	ec2Roles := ec2InstanceRoleByID(assets)
@@ -112,6 +122,16 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 		if tier > scopeMax[a.AccountID] {
 			scopeMax[a.AccountID] = tier
 		}
+		if permissionDataObserved(a) {
+			knownTier[a.ID] = tier
+			if tier > knownScopeMax[a.AccountID] {
+				knownScopeMax[a.AccountID] = tier
+			}
+		}
+	}
+	tierOf := func(id string) (privilegeTier, bool) {
+		tier, ok := knownTier[id]
+		return tier, ok
 	}
 
 	pathsByAsset := map[string][]PrivescResult{}
@@ -170,16 +190,19 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 				pathTier, pathMax = tierNormal, tierNormal
 			}
 			sev := capToPrivilegeDelta(capSeverity(p.Rule.Severity, a), pathTier, pathMax)
+			proven, proof := escalationProof(p, tier, knownScopeMax[a.AccountID], tierOf)
 			result.Findings = append(result.Findings, PrivescFinding{
-				PrincipalID:   a.ID,
-				PrincipalType: a.Type,
-				PrincipalName: a.Name,
-				RuleID:        p.Rule.ID,
-				Technique:     p.Rule.Technique,
-				Description:   p.Rule.Description,
-				Severity:      sev,
-				Steps:         p.Steps,
-				Resources:     p.Resources,
+				PrincipalID:      a.ID,
+				PrincipalType:    a.Type,
+				PrincipalName:    a.Name,
+				RuleID:           p.Rule.ID,
+				Technique:        p.Rule.Technique,
+				Description:      p.Rule.Description,
+				Severity:         sev,
+				Steps:            p.Steps,
+				Resources:        p.Resources,
+				EscalationProven: proven,
+				EscalationDetail: proof,
 			})
 		}
 

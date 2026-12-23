@@ -886,7 +886,7 @@ func TestClassifyMustFix_IdentityNotDemotedByNetworkUnreachability(t *testing.T)
 //   - intended semantics change → bump enrichcache.LogicVersion AND update this
 //     constant;
 //   - unintended → you just changed the classifier by accident; fix the code.
-const classifyMustFixPin = "0e38575b00fa03013644817fcff1a78147c7fc67e9809f21c52cd66648538220"
+const classifyMustFixPin = "9e47a5b888e385bf0112e626cb1056a141b5875e29221a214a0da4fd489b7ed6"
 
 func TestClassifyMustFixDecisionTableIsPinned(t *testing.T) {
 	bools := []bool{false, true}
@@ -908,16 +908,18 @@ func TestClassifyMustFixDecisionTableIsPinned(t *testing.T) {
 									for _, blastKnown := range bools {
 										for _, hops := range hopsSet {
 											for _, blast := range blastSet {
-												in := mustFixInputs{
-													present: present, reachKnown: reachKnown, hops: hops,
-													reachable: reachable, exploitable: exploitable, blast: blast,
-													blastKnown: blastKnown,
-													controlled: controlled, kev: kev, identity: identity,
-													activeThreat: activeThreat,
+												for _, unproven := range bools {
+													in := mustFixInputs{
+														present: present, reachKnown: reachKnown, hops: hops,
+														reachable: reachable, exploitable: exploitable, blast: blast,
+														blastKnown: blastKnown,
+														controlled: controlled, kev: kev, identity: identity,
+														activeThreat: activeThreat, unprovenPrivesc: unproven,
+													}
+													class, reason := classifyMustFix(in)
+													fmt.Fprintf(&b, "%v|%s|%s\n", in, class, reason)
+													cases++
 												}
-												class, reason := classifyMustFix(in)
-												fmt.Fprintf(&b, "%v|%s|%s\n", in, class, reason)
-												cases++
 											}
 										}
 									}
@@ -932,7 +934,7 @@ func TestClassifyMustFixDecisionTableIsPinned(t *testing.T) {
 	sum := sha256.Sum256([]byte(b.String()))
 	got := hex.EncodeToString(sum[:])
 
-	require.Equal(t, 12288, cases, "decision-table coverage changed — did mustFixInputs gain a field?")
+	require.Equal(t, 24576, cases, "decision-table coverage changed — did mustFixInputs gain a field?")
 	require.Equal(t, classifyMustFixPin, got,
 		"classifyMustFix's decision table changed.\n"+
 			"If that was INTENDED: bump the version prefix in enrichcache.Fingerprint (with a changelog\n"+

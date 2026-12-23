@@ -86,6 +86,13 @@ func ciemFindings(fs []ciem.PrivescFinding, targets map[string]bool, now time.Ti
 		if targets != nil && !targets[f.PrincipalID] {
 			continue
 		}
+		meta := map[string]string{finding.EscalationKey: finding.EscalationUnproven}
+		if f.EscalationProven {
+			meta[finding.EscalationKey] = finding.EscalationProven
+		}
+		if f.EscalationDetail != "" {
+			meta[finding.EscalationDetailKey] = f.EscalationDetail
+		}
 		out = append(out, finding.Finding{
 			ID:           dbutil.DeterministicID(f.RuleID, f.PrincipalID),
 			Source:       "cspm",
@@ -99,6 +106,7 @@ func ciemFindings(fs []ciem.PrivescFinding, targets map[string]bool, now time.Ti
 			CheckID:      f.RuleID,
 			Remediation:  "Remove or scope the permissions enabling " + f.Technique + "; apply least privilege and a permissions boundary.",
 			DetectedAt:   now,
+			Metadata:     meta,
 		})
 	}
 	return out

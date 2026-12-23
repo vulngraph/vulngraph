@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -72,6 +73,26 @@ func TestReconcileResolvedFindings_PartialResolvesNotApplicablePrincipals(t *tes
 		reconcileResolvedFindings(context.Background(), svc, checks.Default(), []asset.Asset{other}, nil, true)
 		require.Empty(t, svc.resolved)
 	})
+}
+
+// Every CIEM finding states whether its path is a proven escalation, and a
+// change in that verdict is a change enrichment re-reads: must-fix counts only
+// a proven escalation as exploitable.
+func TestCIEMFindings_StampEscalationProof(t *testing.T) {
+	got := ciemFindings([]ciem.PrivescFinding{
+		{PrincipalID: "r1", RuleID: "aws-privesc-15", EscalationProven: false, EscalationDetail: "target tier unknown"},
+		{PrincipalID: "r2", RuleID: "aws-privesc-06", EscalationProven: true},
+	}, nil, time.Now())
+	require.Len(t, got, 2)
+	require.Equal(t, finding.EscalationUnproven, got[0].Metadata[finding.EscalationKey])
+	require.Equal(t, "target tier unknown", got[0].Metadata[finding.EscalationDetailKey])
+	require.Equal(t, finding.EscalationProven, got[1].Metadata[finding.EscalationKey])
+	require.NotContains(t, got[1].Metadata, finding.EscalationDetailKey)
+
+	require.Contains(t, observationMetadataKeys(), finding.EscalationKey)
+	before, after := got[0], got[0]
+	after.Metadata = map[string]string{finding.EscalationKey: finding.EscalationProven}
+	require.False(t, observationUnchanged(before, after), "a proof change re-enriches the finding")
 }
 
 // The predicate the lifecycle trusts is the same one the engine skips on: a

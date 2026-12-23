@@ -9780,6 +9780,27 @@ var mutations = []Mutation{
 		New:  "if value == \"\" {",
 		Why:  "an OAuth client id or wildcard audience, which any Google user or pattern satisfies, is read as pinning one identity",
 	},
+	{
+		Guard: "TestAnalyze_AssumeChainEscalationNeedsAKnownHigherTarget", Pkg: "./internal/app/ciem",
+		File: "internal/app/ciem/privesc_proof.go",
+		Old:  "\tif !assumeChainRules[p.Rule.ID] {\n",
+		New:  "\tif true || !assumeChainRules[p.Rule.ID] {\n",
+		Why:  "any sts:AssumeRole grant reads as a proven escalation, though the role it reaches has unknown or no higher privilege",
+	},
+	{
+		Guard: "TestAssessMustFix_OnlyAProvenEscalationIsExploitable", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/mustfix.go",
+		Old:  "exploitable:     f.KnownExploited || isProvenPrivesc(f) || activeThreat,",
+		New:  "exploitable:     f.KnownExploited || isPrivesc(f) || activeThreat,",
+		Why:  "an unproven assume-chain candidate counts as an active privilege-escalation path and promotes to must_fix",
+	},
+	{
+		Guard: "TestCIEMFindings_StampEscalationProof", Pkg: "./internal/jobs",
+		File: "internal/jobs/enrich_fingerprint.go",
+		Old:  "keys := []string{finding.SecretValidityKey, finding.GKEOpenEndpointKey, finding.EscalationKey}",
+		New:  "keys := []string{finding.SecretValidityKey, finding.GKEOpenEndpointKey}",
+		Why:  "a privesc finding whose escalation proof changed is read as unchanged and keeps its stale must-fix class",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

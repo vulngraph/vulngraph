@@ -21,6 +21,10 @@ func fingerprintInput(f finding.Finding) enrichcache.FingerprintInput {
 			gkeExposure = "verified"
 		}
 	}
+	var escalation string
+	if f.Type == "ciem_privesc" {
+		escalation = f.Metadata[finding.EscalationKey]
+	}
 	return enrichcache.FingerprintInput{
 		FindingID:           f.ID,
 		Source:              f.Source,
@@ -32,6 +36,7 @@ func fingerprintInput(f finding.Finding) enrichcache.FingerprintInput {
 		RootCause:           rootCauseCounts(f),
 		SecretValidity:      f.Metadata[finding.SecretValidityKey],
 		GKEEndpointEvidence: gkeExposure,
+		Escalation:          escalation,
 	}
 }
 
@@ -57,7 +62,7 @@ func rootCauseCounts(f finding.Finding) string {
 // observationMetadataKeys are the finding metadata keys any source's static
 // fingerprint reads; a producer loads only these from the stored version.
 func observationMetadataKeys() []string {
-	keys := []string{finding.SecretValidityKey, finding.GKEOpenEndpointKey}
+	keys := []string{finding.SecretValidityKey, finding.GKEOpenEndpointKey, finding.EscalationKey}
 	for _, source := range []string{"base_image", "vm_vuln"} {
 		keys = append(keys, rootCauseMetaKeys[source]...)
 	}

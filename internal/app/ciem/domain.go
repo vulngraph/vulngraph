@@ -15,7 +15,8 @@ import "time"
 // re-grade a finding on an asset that itself has not changed.
 // v2: service-linked roles that only their service can assume raise no paths.
 // v3: re-offers every principal so the v2 skip resolves the findings partial
-// sweeps withheld (the lifecycle now resolves a skipped principal's findings).
+// sweeps withheld (the lifecycle now resolves a skipped principal's findings),
+// and so every finding carries its escalation proof (assumeChainRules).
 const LogicVersion = "v3"
 
 // Principal types.

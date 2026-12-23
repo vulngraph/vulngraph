@@ -68,7 +68,13 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // trust admits SAML alone, on the path AWS reserves for Identity Center, so
 // roles demoted on a mixed SAML and OIDC trust or an AWSReservedSSO_* name
 // re-enrich once.
-const LogicVersion = "v11"
+// v12: must-fix weighs the CIEM escalation verdict: an assume-chain path
+// (sts:AssumeRole, a trust-policy rewrite) whose target is not known to be
+// more privileged is exploitable but held at elevated, so every privesc
+// finding re-enriches once. The blast walk also follows
+// can_assume/can_escalate_to forward only and no longer reaches policy
+// documents, which moves blast counts on identities without moving any input.
+const LogicVersion = "v12"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

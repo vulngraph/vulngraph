@@ -374,10 +374,17 @@ func abstainPlan(p Plan, reason string) Plan {
 }
 
 // LinksFor returns the pull requests linked to a finding, newest first. Never
-// for an account-limited credential: a link names a repo.
+// for an account-limited credential: a link names a repo. A finding that does
+// not exist is ErrNotFound, not an empty list.
 func (s *Service) LinksFor(ctx context.Context, findingID string) ([]Link, error) {
 	if _, scoped := estatescope.From(ctx); scoped {
 		return nil, fmt.Errorf("LinksFor: %w", ErrForbidden)
+	}
+	if _, err := s.findings.Get(ctx, findingID); err != nil {
+		if errors.Is(err, finding.ErrNotFound) {
+			return nil, fmt.Errorf("LinksFor: finding: %w", ErrNotFound)
+		}
+		return nil, fmt.Errorf("LinksFor: finding: %w", err)
 	}
 	links, err := s.store.LinksForFinding(ctx, findingID)
 	if err != nil {

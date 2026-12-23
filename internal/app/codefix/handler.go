@@ -107,6 +107,9 @@ func (h *Handler) FindingLinks(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, ErrForbidden):
 		errs.WriteHTTPError(w, errs.Forbidden("code fixes are not available to a credential limited to some accounts"))
 		return
+	case errors.Is(err, ErrNotFound):
+		errs.WriteHTTPError(w, errs.NotFound("finding not found"))
+		return
 	case err != nil:
 		log.FromContext(r.Context()).Error().Err(err).Msg("list code-fix links failed")
 		errs.WriteHTTPError(w, errs.Internal("list code-fix links failed"))

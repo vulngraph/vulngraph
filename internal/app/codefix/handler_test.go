@@ -48,6 +48,15 @@ func TestFindingLinks_NoLinksIsAnEmptyList(t *testing.T) {
 	assert.JSONEq(t, `{"links":[]}`, rec.Body.String())
 }
 
+func TestFindingLinks_UnknownFindingIs404(t *testing.T) {
+	w := newWorld()
+	delete(w.findings.byID, findingID)
+	rec := get(t, w.svc, context.Background())
+	require.Equal(t, http.StatusNotFound, rec.Code)
+	assert.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
+	assert.NotContains(t, rec.Body.String(), `"links"`)
+}
+
 func TestFindingLinks_AccountLimitedGets403(t *testing.T) {
 	w, _ := linked(t)
 	scope, _ := estatescope.New([]string{"111122223333"})

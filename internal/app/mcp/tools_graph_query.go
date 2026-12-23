@@ -67,7 +67,7 @@ var queryFilters = []queryFilter{
 }
 
 // cypherClause splits a Cypher query at its clause keywords.
-var cypherClause = regexp.MustCompile(`(?i)\b(optional\s+match|match|where|return|with|order\s+by|skip|limit|unwind)\b`)
+var cypherClause = regexp.MustCompile(`(?i)(?:^|[^.\w])(optional\s+match|match|where|return|with|order\s+by|skip|limit|unwind)\b`)
 
 // cypherFilterText is the part of a Cypher query that filters: its top-level
 // MATCH patterns (labels, property maps, rel types) and WHERE conditions. A
@@ -80,8 +80,10 @@ func cypherFilterText(query string) string {
 	masked, literals := maskCypher(query)
 	depth := nestingDepths(masked)
 	var cuts [][]int
-	for _, c := range cypherClause.FindAllStringIndex(masked, -1) {
-		if depth[c[0]] == 0 {
+	// Group 1 is the keyword itself; the match may begin one byte earlier, on
+	// the character that shows it is not part of a property name (n.where).
+	for _, m := range cypherClause.FindAllStringSubmatchIndex(masked, -1) {
+		if c := m[2:4]; depth[c[0]] == 0 {
 			cuts = append(cuts, c)
 		}
 	}
@@ -131,6 +133,11 @@ func maskCypher(query string) (string, []string) {
 			fmt.Fprintf(&b, "\x01%d\x02", len(literals))
 			literals = append(literals, lit)
 			i += n
+		case query[i] == '\x01' || query[i] == '\x02':
+			// The placeholder delimiters never come from the query: a raw one
+			// would be read back as a placeholder.
+			b.WriteByte(' ')
+			i++
 		default:
 			b.WriteByte(query[i])
 			i++
@@ -161,7 +168,10 @@ var cypherPlaceholder = regexp.MustCompile("\x01([0-9]+)\x02")
 
 func unmaskCypher(s string, literals []string) string {
 	return cypherPlaceholder.ReplaceAllStringFunc(s, func(m string) string {
-		n, _ := strconv.Atoi(m[1 : len(m)-1])
+		n, err := strconv.Atoi(m[1 : len(m)-1])
+		if err != nil || n < 0 || n >= len(literals) {
+			return " "
+		}
 		return literals[n]
 	})
 }

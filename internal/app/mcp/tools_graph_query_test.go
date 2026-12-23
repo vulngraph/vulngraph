@@ -223,3 +223,19 @@ func TestGraphQuery_ReturnsWhatRan(t *testing.T) {
 	dropped := call(pathGraph{specErr: explore.ErrNoSeed, cypher: "MATCH (a:Asset) WHERE a.type = 'ec2_instance' RETURN a"})
 	require.Len(t, dropped["warnings"], 1)
 }
+
+// A query carrying the placeholder delimiters itself cannot index past the
+// literal table, and a keyword after a dot is a property, not a clause.
+func TestCypherFilterText_HostileInput(t *testing.T) {
+	require.NotPanics(t, func() { cypherFilterText("MATCH (n) WHERE n.x = 1 \x0199\x02") })
+	require.NotPanics(t, func() { cypherFilterText("MATCH (n) WHERE n.x = '\x0199999999999999999999999\x02'") })
+	require.NotContains(t, cypherFilterText("MATCH (n:Host) RETURN n.where, n.exposed"), "exposed",
+		"n.where is a property in RETURN, not a WHERE clause")
+	require.Contains(t, cypherFilterText("MATCH (n:Host) WHERE n.exposed = true RETURN n"), "exposed")
+}
+
+// unmaskCypher never indexes past its table, whatever placeholder it meets.
+func TestUnmaskCypher_OutOfRangePlaceholder(t *testing.T) {
+	require.NotPanics(t, func() { unmaskCypher("a \x0199\x02 b", nil) })
+	require.NotPanics(t, func() { unmaskCypher("\x0199999999999999999999999\x02", []string{"x"}) })
+}

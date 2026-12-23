@@ -10266,8 +10266,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCypherFilterText_OnlyMatchAndWhereFilter", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_graph_query.go",
-		Old:  "\t\tif depth[c[0]] == 0 {\n",
-		New:  "\t\tif depth[c[0]] >= 0 {\n",
+		Old:  "if c := m[2:4]; depth[c[0]] == 0 {",
+		New:  "if c := m[2:4]; depth[c[0]] >= 0 {",
 		Why:  "an EXISTS { MATCH ... } subquery inside RETURN counts as a filter",
 	},
 	{
@@ -10290,6 +10290,20 @@ var mutations = []Mutation{
 		Old:  "\tcase day.After(now):\n",
 		New:  "\tcase false:\n",
 		Why:  "a read_at day ahead of the clock never expires, so a skewed writer's read stays read forever",
+	},
+	{
+		Guard: "TestUnmaskCypher_OutOfRangePlaceholder", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_graph_query.go",
+		Old:  "if err != nil || n < 0 || n >= len(literals) {",
+		New:  "if err != nil {",
+		Why:  "a query carrying the placeholder delimiters itself indexes past the literal table and panics",
+	},
+	{
+		Guard: "TestCypherFilterText_HostileInput", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_graph_query.go",
+		Old:  "(?:^|[^.\\w])(optional",
+		New:  "\\b(optional",
+		Why:  "a property named like a keyword (n.where) opens a clause, so a dropped exposure filter is not warned",
 	},
 }
 

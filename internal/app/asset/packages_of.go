@@ -11,7 +11,8 @@ var ErrNoPackages = errors.New("asset: package lists are defined for container i
 const MaxPackagesRead = 2000
 
 // packageHostTypes are the virtual machines whose runs_package edges are their
-// OS package inventory.
+// OS package inventory. frontend/src/lib/locations.ts mirrors the list as
+// VM_TYPES; TestFrontendVMTypesMatch keeps the two equal.
 var packageHostTypes = map[string]bool{
 	"ec2_instance": true, "gce_instance": true, "azure_vm": true, "oci_instance": true,
 }
@@ -42,4 +43,9 @@ type InstalledPackages struct {
 	// with no recorded packages was either never scanned or holds none, which
 	// the graph cannot tell apart, so it is unknown.
 	InventoryKnown bool
+	// CVEMatchable is false for a VM whose OS no advisory feed fully covers
+	// (MetaPackageCVEMatchable not "true"): a complete package list on it still
+	// cannot support a "no CVEs" verdict. Images carry their own gap as a
+	// coverage finding, so it is true for them.
+	CVEMatchable bool
 }

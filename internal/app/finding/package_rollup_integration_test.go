@@ -53,7 +53,7 @@ func TestPackageRollup_AgainstClickHouse(t *testing.T) {
 		{ID: image, Name: "registry.example/app:1.0", Type: "container_image", AccountID: "111122223333", LastSeen: now},
 		{ID: otherImage, Name: "registry.example/other:1.0", Type: "container_image", AccountID: "444455556666", LastSeen: now},
 		{ID: vm, Name: "web-1", Type: "ec2_instance", AccountID: "111122223333", LastSeen: now,
-			Metadata: map[string]string{asset.MetaPackageInventory: asset.PackageInventorySSM}},
+			Metadata: map[string]string{asset.MetaPackageInventory: asset.PackageInventorySSM, asset.MetaPackageCVEMatchable: "true"}},
 		{ID: p1, Name: "one", Type: "package", LastSeen: now},
 		{ID: p2, Name: "two", Type: "package", LastSeen: now},
 		{ID: p3, Name: "stale", Type: "package", LastSeen: now},
@@ -117,12 +117,31 @@ func TestPackageRollup_AgainstClickHouse(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, vmRollup.Total, "f1 and f2 are on the one package the VM runs")
 	require.True(t, vmRollup.InventoryKnown)
+	require.False(t, vmRollup.AtLeast())
 
 	_, err = svc.OnPackagesOf(ctx, image, []string{"444455556666"}, 5)
 	require.ErrorIs(t, err, asset.ErrNotFound, "package findings are shared, so an image outside the scope reads like an absent one")
 	scoped, err := svc.OnPackagesOf(ctx, image, []string{"111122223333"}, 5)
 	require.NoError(t, err)
 	require.Equal(t, 4, scoped.Total)
+
+	// A partly matched image keeps its runs_package edges: its coverage finding
+	// makes the counts a lower bound, and a resolved one does not.
+	cov := mk("cov", image, finding.SeverityLow)
+	cov.ResourceType, cov.Type, cov.CheckID = "container_image", "coverage", finding.OSCoverageCheckID
+	require.NoError(t, repo.Upsert(ctx, []finding.Finding{cov}))
+	gapped, err := svc.OnPackagesOf(ctx, image, nil, 5)
+	require.NoError(t, err)
+	require.Equal(t, []string{finding.OSCoverageCheckID}, gapped.CoverageGaps)
+	require.Equal(t, []string{finding.BoundCoverageGap}, gapped.LowerBounds())
+	require.Equal(t, 4, gapped.Total, "the coverage finding is on the image, not a package, so it is not counted")
+	clock = now.Add(2 * time.Second)
+	cov.ResolvedAt = clock
+	require.NoError(t, repo.Upsert(ctx, []finding.Finding{cov}))
+	healed, err := svc.OnPackagesOf(ctx, image, nil, 5)
+	require.NoError(t, err)
+	require.Empty(t, healed.CoverageGaps)
+	require.False(t, healed.AtLeast())
 
 	empty, err := svc.OnPackagesOf(ctx, otherImage, nil, 5)
 	require.NoError(t, err)

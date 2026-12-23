@@ -322,7 +322,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	runtimeEventRepo := runtimeevent.NewCHRepo(ch)
 	runtimeExpectRepo := runtimeevent.NewExpectationPGRepo(pool)
 	runtimeEventReader := runtimeevent.NewReader(runtimeEventRepo, assetSvc).WithExpectations(runtimeExpectRepo)
-	packageRollupSvc := finding.NewPackageRollupService(assetSvc, findingRepo)
+	packageRollupSvc := finding.NewPackageRollupService(assetSvc, findingRepo).WithSuppressions(suppressSvc)
 	assetCtxSvc := assetctx.NewService(assetSvc, findingSvc).WithSuppressions(suppressSvc).WithNotes(noteSvc).WithKnowledge(noteSvc).
 		WithRuntimeEvents(runtimeEventReader).WithWorkloads(assetSvc, findingSvc).WithRuntimeImpact(assetSvc).
 		WithFixLocations(assetSvc, ownerTagKeys(getenv)).WithPackageFindings(packageRollupSvc)

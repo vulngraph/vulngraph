@@ -29,7 +29,10 @@ const rollup: PackageFindingsRollup = {
   packages_count: 312,
   packages_truncated: false,
   inventory_known: true,
+  cve_matchable: true,
   count_at_least: false,
+  lower_bound_reasons: [],
+  top_suppressed_count: 0,
   total: 14,
   by_severity: { critical: 2, high: 5, medium: 7 },
   known_exploited_count: 3,
@@ -48,6 +51,9 @@ const rollup: PackageFindingsRollup = {
       score: 92,
       score_band: "page",
       known_exploited: true,
+      suppression_known: true,
+      is_suppressed: false,
+      exception_expired: false,
     },
   ],
 };
@@ -69,6 +75,7 @@ test("an image page shows the findings on its packages, with the top list linked
 
   expect(await screen.findByText("14 findings on its packages (3 KEV)")).toBeInTheDocument();
   const link = await screen.findByRole("link", { name: "CVE-2026-0001 in example-lib" });
+  expect(screen.queryByText("suppressed")).not.toBeInTheDocument();
   expect(link).toHaveAttribute("href", "/investigate/findings/f-1");
   expect(screen.getByText(/fixed in 1\.2\.5/)).toBeInTheDocument();
   expect(screen.getByText("Findings on its packages")).toBeInTheDocument();
@@ -83,7 +90,7 @@ test("a failed package-findings read is unknown, never 0 findings", async () => 
 });
 
 test("a truncated read says at least", async () => {
-  imagePage(() => HttpResponse.json({ ...rollup, packages_truncated: true, count_at_least: true }));
+  imagePage(() => HttpResponse.json({ ...rollup, packages_truncated: true, count_at_least: true, lower_bound_reasons: ["packages_truncated"] }));
   renderApp(`/investigate/assets/${encodeURIComponent(IMAGE)}`);
 
   expect(await screen.findByText("at least 14 findings on its packages (3 KEV)")).toBeInTheDocument();
@@ -97,8 +104,30 @@ test("a package page does not ask for package findings", async () => {
   expect(hasPackageList(undefined)).toBe(false);
 });
 
-test("zero findings over an unknown inventory is unknown, and over a known one is a real zero", () => {
-  const empty = { ...rollup, total: 0, known_exploited_count: 0, by_severity: {}, max_score: 0, top: [] };
-  expect(packageFindingsSummary({ ...empty, inventory_known: false, count_at_least: true })).toMatch(/^Unknown/);
-  expect(packageFindingsSummary({ ...empty, inventory_known: true })).toBe("0 findings on its packages (0 KEV)");
+test("a suppressed top finding is marked, and an unknown standing says so", async () => {
+  const top = rollup.top[0];
+  imagePage(() => HttpResponse.json({ ...rollup, top: [{ ...top, is_suppressed: true }, { ...top, id: "f-2", title: "CVE-2026-0002", suppression_known: false }] }));
+  renderApp(`/investigate/assets/${encodeURIComponent(IMAGE)}`);
+
+  expect(await screen.findByText("suppressed")).toBeInTheDocument();
+  expect(screen.getByText("suppression unknown")).toBeInTheDocument();
+});
+
+const empty: PackageFindingsRollup = { ...rollup, total: 0, known_exploited_count: 0, by_severity: {}, max_score: 0, top: [] };
+
+test("zero findings with any reason for a lower bound is unknown, never 0 findings", () => {
+  for (const reason of ["inventory_unknown", "cve_not_matchable", "coverage_gap", "packages_truncated"] as const) {
+    const text = packageFindingsSummary({ ...empty, count_at_least: true, lower_bound_reasons: [reason] });
+    expect(text).toMatch(/^Unknown/);
+    expect(text).not.toMatch(/0 findings/);
+  }
+  expect(packageFindingsSummary({ ...empty, count_at_least: true, lower_bound_reasons: ["coverage_gap"] })).toContain("some of its packages were not matched");
+  expect(packageFindingsSummary(empty)).toBe("0 findings on its packages (0 KEV)");
+});
+
+test("a failed-to-match image shows unknown on the page, not a zero", async () => {
+  imagePage(() => HttpResponse.json({ ...empty, count_at_least: true, lower_bound_reasons: ["coverage_gap"] }));
+  renderApp(`/investigate/assets/${encodeURIComponent(IMAGE)}`);
+  expect(await screen.findByText(/Unknown — the findings on its packages were not measured/)).toBeInTheDocument();
+  expect(screen.queryByText(/0 findings/)).not.toBeInTheDocument();
 });

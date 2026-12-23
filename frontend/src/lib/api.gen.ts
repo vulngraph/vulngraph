@@ -2815,6 +2815,10 @@ export interface components {
             score: number;
             score_band?: string;
             known_exploited: boolean;
+            /** @description False when the suppression lookup failed or is not wired: is_suppressed and exception_expired are then unmeasured. */
+            suppression_known: boolean;
+            is_suppressed: boolean;
+            exception_expired: boolean;
         };
         PackageFindingsRollup: {
             asset_id: string;
@@ -2825,8 +2829,14 @@ export interface components {
             packages_truncated: boolean;
             /** @description The package list is a complete observation. False for a VM with no recorded inventory and for an image with no recorded packages. */
             inventory_known: boolean;
-            /** @description The counts are a lower bound (packages_truncated or not inventory_known); total 0 is then not "no findings". */
+            /** @description False for a VM whose OS no advisory feed fully covers: its complete package list still cannot support a "no CVEs" verdict. Images carry the same gap as a coverage finding (coverage_gap). */
+            cve_matchable: boolean;
+            /** @description The counts are a lower bound (see lower_bound_reasons); total 0 is then unmeasured, not "no findings". */
             count_at_least: boolean;
+            /** @description Why count_at_least is true. packages_truncated: the package list was cut; inventory_unknown: not a complete observation; cve_not_matchable: the OS has no advisory feed; coverage_gap: the image has an open coverage finding (some packages were not matched or inventoried). */
+            lower_bound_reasons: ("packages_truncated" | "inventory_unknown" | "cve_not_matchable" | "coverage_gap")[];
+            /** @description Suppressed findings among top; meaningful only when every top row has suppression_known. total includes suppressed findings. */
+            top_suppressed_count: number;
             /** @description Open findings on the asset's packages, suppressed ones included. */
             total: number;
             by_severity: {

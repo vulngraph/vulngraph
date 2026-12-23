@@ -161,8 +161,9 @@ same read is `GET /api/assets/{id}/locations`, and the MCP `get_asset_context` r
 Findings are keyed to the shared package asset, so a container image's or VM's own findings never include the
 vulnerable packages it runs. Its page shows **Findings on its packages**: the open findings on the packages with a
 fresh `runs_package` edge from it (total, counts by severity, how many are known-exploited, the highest score and
-the top findings with package, version and fixed version). A package list cut at 2000 packages says so, and a VM with
-no recorded package inventory or an image with no recorded packages reads "unknown", never "0 findings". The same
+the top findings with package, version and fixed version). A package list cut at 2000 packages says so. A VM with
+no recorded package inventory or on an OS no advisory feed covers, and an image with no recorded packages or an open
+coverage finding (some of its packages were not matched), read "unknown" when nothing was found, never "0 findings". The same
 read is `GET /api/assets/{id}/package-findings`; MCP `get_asset_context` returns it as `package_findings` and
 `investigate_resource` says "N findings on its packages (K KEV)".
 

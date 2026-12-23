@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -38,8 +39,11 @@ type fakeRollupRepo struct {
 	rows     map[string]Finding
 	rollErr  error
 	byIDsErr error
-	rolled   int
-	gotTop   int
+	// byResource and byResErr back the coverage-finding read of an image.
+	byResource map[string][]Finding
+	byResErr   error
+	rolled     int
+	gotTop     int
 }
 
 func (f *fakeRollupRepo) RollupOpenOnPackages(_ context.Context, _ []string, top int) (RollupCounts, error) {
@@ -61,11 +65,31 @@ func (f *fakeRollupRepo) ByIDs(_ context.Context, ids []string) ([]Finding, erro
 	return out, nil
 }
 
+func (f *fakeRollupRepo) ByResourceIDs(_ context.Context, ids []string) ([]Finding, error) {
+	if f.byResErr != nil {
+		return nil, f.byResErr
+	}
+	var out []Finding
+	for _, id := range ids {
+		out = append(out, f.byResource[id]...)
+	}
+	return out, nil
+}
+
+type rollupSuppressions struct {
+	active, expired map[string]struct{}
+	err             error
+}
+
+func (f rollupSuppressions) SuppressionStates(context.Context) (map[string]struct{}, map[string]struct{}, error) {
+	return f.active, f.expired, f.err
+}
+
 func rollupFixture() (*fakePackageSource, *fakeRollupRepo) {
 	pkgs := &fakePackageSource{
 		account: "111122223333",
 		pkgs: asset.InstalledPackages{
-			Type: "container_image", PackageIDs: []string{"pkg:deb/d/openssl@3.0.1", "pkg:deb/d/zlib@1.2.0"}, InventoryKnown: true,
+			Type: "container_image", PackageIDs: []string{"pkg:deb/d/openssl@3.0.1", "pkg:deb/d/zlib@1.2.0"}, InventoryKnown: true, CVEMatchable: true,
 		},
 	}
 	repo := &fakeRollupRepo{
@@ -144,6 +168,7 @@ func TestOnPackagesOf_ReadErrorsAreErrors(t *testing.T) {
 		"package list": func(p *fakePackageSource, _ *fakeRollupRepo) { p.err = boom },
 		"counts":       func(_ *fakePackageSource, r *fakeRollupRepo) { r.rollErr = boom },
 		"hydration":    func(_ *fakePackageSource, r *fakeRollupRepo) { r.byIDsErr = boom },
+		"coverage":     func(_ *fakePackageSource, r *fakeRollupRepo) { r.byResErr = boom },
 	} {
 		t.Run(name, func(t *testing.T) {
 			pkgs, repo := rollupFixture()
@@ -188,4 +213,85 @@ func TestRollupCountsMerge(t *testing.T) {
 		ids = append(ids, r.ID)
 	}
 	require.Equal(t, []string{"b1", "a1", "b0"}, ids, "score first, known-exploited before a tie, then id")
+}
+
+func coverageFinding(check string, resolved bool) Finding {
+	f := Finding{ID: "cov-" + check, CheckID: check, ResourceID: "image/sha256:aaa", Type: "coverage"}
+	if resolved {
+		f.ResolvedAt = time.Now()
+	}
+	return f
+}
+
+// A partly scanned image still has runs_package edges, so its zero is not clean.
+func TestOnPackagesOf_ImageCoverageGapMakesTheCountALowerBound(t *testing.T) {
+	for _, check := range []string{OSCoverageCheckID, LanguageCoverageCheckID} {
+		t.Run(check, func(t *testing.T) {
+			pkgs, repo := rollupFixture()
+			repo.counts = RollupCounts{}
+			repo.byResource = map[string][]Finding{"image/sha256:aaa": {coverageFinding(check, false)}}
+			got, err := NewPackageRollupService(pkgs, repo).OnPackagesOf(context.Background(), "image/sha256:aaa", nil, 5)
+			require.NoError(t, err)
+			require.Equal(t, []string{check}, got.CoverageGaps)
+			require.Equal(t, []string{BoundCoverageGap}, got.LowerBounds())
+			require.True(t, got.AtLeast())
+			require.True(t, got.Unmeasured(), "0 findings over a partly matched image is unknown, not clean")
+		})
+	}
+	t.Run("resolved or unrelated findings are no gap", func(t *testing.T) {
+		pkgs, repo := rollupFixture()
+		repo.byResource = map[string][]Finding{"image/sha256:aaa": {
+			coverageFinding(OSCoverageCheckID, true), {ID: "other", CheckID: "CVE-2026-1", ResourceID: "image/sha256:aaa"}}}
+		got, err := NewPackageRollupService(pkgs, repo).OnPackagesOf(context.Background(), "image/sha256:aaa", nil, 5)
+		require.NoError(t, err)
+		require.Empty(t, got.CoverageGaps)
+		require.False(t, got.AtLeast())
+	})
+	t.Run("a VM has no coverage finding read", func(t *testing.T) {
+		pkgs, repo := rollupFixture()
+		pkgs.pkgs.Type = "ec2_instance"
+		repo.byResErr = errors.New("must not be read")
+		_, err := NewPackageRollupService(pkgs, repo).OnPackagesOf(context.Background(), "vm/1", nil, 5)
+		require.NoError(t, err)
+	})
+}
+
+// A complete inventory on an OS with no advisory feed cannot say "no CVEs".
+func TestOnPackagesOf_VMWithoutAFeedIsNotClean(t *testing.T) {
+	pkgs, repo := rollupFixture()
+	pkgs.pkgs.Type, pkgs.pkgs.CVEMatchable = "ec2_instance", false
+	repo.counts = RollupCounts{}
+	got, err := NewPackageRollupService(pkgs, repo).OnPackagesOf(context.Background(), "vm/1", nil, 5)
+	require.NoError(t, err)
+	require.True(t, got.InventoryKnown)
+	require.Equal(t, []string{BoundCVENotMatchable}, got.LowerBounds())
+	require.True(t, got.Unmeasured())
+
+	pkgs.pkgs.CVEMatchable = true
+	got, err = NewPackageRollupService(pkgs, repo).OnPackagesOf(context.Background(), "vm/1", nil, 5)
+	require.NoError(t, err)
+	require.False(t, got.Unmeasured(), "a matchable, complete VM with none is a real zero")
+}
+
+func TestOnPackagesOf_TopCarriesSuppressionStanding(t *testing.T) {
+	pkgs, repo := rollupFixture()
+	sup := rollupSuppressions{active: map[string]struct{}{"f1": {}}, expired: map[string]struct{}{"f2": {}}}
+	got, err := NewPackageRollupService(pkgs, repo).WithSuppressions(sup).OnPackagesOf(context.Background(), "image/sha256:aaa", nil, 5)
+	require.NoError(t, err)
+	require.True(t, got.StandingKnown)
+	require.Equal(t, Standing{Suppressed: true}, got.Standing["f1"])
+	require.Equal(t, Standing{ExceptionExpired: true}, got.Standing["f2"])
+
+	for name, svc := range map[string]*PackageRollupService{
+		"lookup failed": NewPackageRollupService(pkgs, repo).WithSuppressions(rollupSuppressions{err: errors.New("pg down")}),
+		"not wired":     NewPackageRollupService(pkgs, repo),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := svc.OnPackagesOf(context.Background(), "image/sha256:aaa", nil, 5)
+			require.NoError(t, err, "the counts do not depend on the standing")
+			require.False(t, got.StandingKnown)
+			require.Empty(t, got.Standing)
+			require.Equal(t, 14, got.Total)
+		})
+	}
 }

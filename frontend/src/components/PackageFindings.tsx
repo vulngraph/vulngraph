@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { useAssetPackageFindings } from "../lib/queries";
-import { packageFindingsSummary } from "../lib/locations";
+import { boundReasons, packageFindingsSummary } from "../lib/locations";
 import { ErrorNote, KevBadge, Loading, ScoreBadge, SeverityBadge } from "./ui";
 
 const SEVERITIES = ["critical", "high", "medium", "low", "info"];
@@ -18,7 +18,7 @@ export function PackageFindings({ assetId }: { assetId: string }) {
   }
   const r = q.data;
   if (!r) return null;
-  const known = r.total > 0 || r.inventory_known;
+  const known = !(r.total === 0 && r.count_at_least);
   return (
     <div data-testid="package-findings">
       <p className="text-[12px] text-text-2">{packageFindingsSummary(r)}</p>
@@ -42,8 +42,8 @@ export function PackageFindings({ assetId }: { assetId: string }) {
           Only the first {r.packages_count} packages were read; more may carry findings, so these counts are lower bounds.
         </p>
       )}
-      {known && r.total > 0 && !r.inventory_known && (
-        <p className="mt-1.5 text-[11px] text-text-3">The package inventory is not a complete observation, so there may be more.</p>
+      {known && r.total > 0 && r.count_at_least && !r.packages_truncated && (
+        <p className="mt-1.5 text-[11px] text-text-3">There may be more: {boundReasons(r).join("; ")}.</p>
       )}
       {r.top.length > 0 && (
         <ul className="mt-2 space-y-1">
@@ -59,6 +59,9 @@ export function PackageFindings({ assetId }: { assetId: string }) {
               </span>
               {f.fixed_version && <span className="text-text-3">fixed in {f.fixed_version}</span>}
               {f.known_exploited && <KevBadge />}
+              {f.suppression_known && f.is_suppressed && <span className="text-text-3">suppressed</span>}
+              {f.suppression_known && f.exception_expired && <span className="text-amber">exception expired</span>}
+              {!f.suppression_known && <span className="text-text-3">suppression unknown</span>}
             </li>
           ))}
         </ul>

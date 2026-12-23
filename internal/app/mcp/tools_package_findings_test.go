@@ -37,7 +37,7 @@ func packageFindingsHandler(assets AssetReader, p *fakePackageFindings) *Handler
 
 func kevRollup() finding.PackageRollup {
 	return finding.PackageRollup{
-		AssetType: "container_image", PackagesRead: 300, InventoryKnown: true,
+		AssetType: "container_image", PackagesRead: 300, InventoryKnown: true, CVEMatchable: true,
 		RollupCounts: finding.RollupCounts{Total: 14, KEV: 3, MaxScore: 92, BySeverity: map[finding.Severity]int{finding.SeverityCritical: 2}},
 		Top: []finding.Finding{{ID: "f1", Title: "CVE-2026-0001", ResourceID: "pkg:deb/d/openssl@3.0.1", Severity: finding.SeverityCritical,
 			Score: 92, KnownExploited: true, Metadata: map[string]string{"version": "3.0.1", "fixed_version": "3.0.9"}}},
@@ -83,5 +83,5 @@ func TestGetAssetContext_PackageFindingsCarryTheCallersAccounts(t *testing.T) {
 
 func TestPackageFindingsDescriptionStatesTheUnknowns(t *testing.T) {
 	assert.Contains(t, packageFindingsDescription, "known false means NOT READ")
-	assert.Contains(t, packageFindingsDescription, "total 0 is then not 'clean'")
+	assert.Contains(t, packageFindingsDescription, "UNMEASURED, not clean")
 }

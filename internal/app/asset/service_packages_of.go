@@ -25,9 +25,10 @@ func (s *Service) PackagesOf(ctx context.Context, id string, f PackagesFilter) (
 	if err != nil {
 		return InstalledPackages{}, fmt.Errorf("PackagesOf: packages of %s: %w", id, err)
 	}
-	known := len(ids) > 0
+	out := InstalledPackages{AssetID: id, Type: a.Type, PackageIDs: ids, Truncated: truncated, InventoryKnown: len(ids) > 0, CVEMatchable: true}
 	if packageHostTypes[a.Type] {
-		known = PackageInventoryKnown(a.Metadata)
+		out.InventoryKnown = PackageInventoryKnown(a.Metadata)
+		out.CVEMatchable = a.Metadata[MetaPackageCVEMatchable] == "true"
 	}
-	return InstalledPackages{AssetID: id, Type: a.Type, PackageIDs: ids, Truncated: truncated, InventoryKnown: known}, nil
+	return out, nil
 }

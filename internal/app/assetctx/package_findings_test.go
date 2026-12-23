@@ -31,7 +31,7 @@ var imageAsset = asset.Asset{ID: "image/sha256:aaa", Name: "registry.example/app
 
 func keyedRollup() finding.PackageRollup {
 	return finding.PackageRollup{
-		AssetType: "container_image", PackagesRead: 300, InventoryKnown: true,
+		AssetType: "container_image", PackagesRead: 300, InventoryKnown: true, CVEMatchable: true,
 		RollupCounts: finding.RollupCounts{Total: 14, KEV: 3, MaxScore: 92, BySeverity: map[finding.Severity]int{finding.SeverityCritical: 2}},
 		Top:          []finding.Finding{{ID: "f1", Title: "CVE-2026-0001", Severity: finding.SeverityCritical, Score: 92, KnownExploited: true}},
 	}
@@ -70,7 +70,7 @@ func TestInvestigate_PackageFindingsLowerBounds(t *testing.T) {
 	vm := asset.Asset{ID: "i-1", Type: "ec2_instance"}
 	svc = NewService(fakeBlast{a: vm}, &fakeFindings{}).WithPackageFindings(&fakePackageFindings{rollup: empty})
 	summary = svc.Investigate(context.Background(), vm, match, 20)["investigation_summary"].(string)
-	require.Contains(t, summary, "no package inventory is recorded")
+	require.Contains(t, summary, "findings on its packages not measured (no complete package inventory is recorded")
 	require.NotContains(t, summary, "0 findings")
 }
 
@@ -114,4 +114,45 @@ func TestViewPackageFindings_PassesTheCallersAccounts(t *testing.T) {
 	require.False(t, ok, "a scope of no accounts must not become no scope")
 	require.False(t, v.Known)
 	require.Empty(t, pf.gotAssets)
+}
+
+// A partly scanned image has packages and reads zero: that is unknown, not clean.
+func TestInvestigate_ImageCoverageGapIsUnmeasuredNotZero(t *testing.T) {
+	r := keyedRollup()
+	r.RollupCounts = finding.RollupCounts{}
+	r.Top = nil
+	r.CoverageGaps = []string{finding.OSCoverageCheckID}
+	svc := NewService(fakeBlast{a: imageAsset}, &fakeFindings{}).WithPackageFindings(&fakePackageFindings{rollup: r})
+	summary := svc.Investigate(context.Background(), imageAsset, match, 20)["investigation_summary"].(string)
+	require.Contains(t, summary, "findings on its packages not measured (some of its packages were not matched or inventoried)")
+	require.NotContains(t, summary, "0 findings")
+
+	r.Total = 3
+	svc = NewService(fakeBlast{a: imageAsset}, &fakeFindings{}).WithPackageFindings(&fakePackageFindings{rollup: r})
+	summary = svc.Investigate(context.Background(), imageAsset, match, 20)["investigation_summary"].(string)
+	require.Contains(t, summary, "at least 3 findings on its packages")
+}
+
+// A complete inventory on an OS with no advisory feed is not clean either.
+func TestInvestigate_VMWithoutAFeedIsUnmeasuredNotZero(t *testing.T) {
+	r := finding.PackageRollup{AssetType: "ec2_instance", InventoryKnown: true, CVEMatchable: false}
+	vm := asset.Asset{ID: "i-1", Type: "ec2_instance"}
+	svc := NewService(fakeBlast{a: vm}, &fakeFindings{}).WithPackageFindings(&fakePackageFindings{rollup: r})
+	summary := svc.Investigate(context.Background(), vm, match, 20)["investigation_summary"].(string)
+	require.Contains(t, summary, "not measured (its OS has no advisory feed that matches its packages)")
+	require.NotContains(t, summary, "0 findings")
+}
+
+func TestInvestigate_SuppressedTopFindingsAreCounted(t *testing.T) {
+	r := keyedRollup()
+	r.Standing, r.StandingKnown = map[string]finding.Standing{"f1": {Suppressed: true}}, true
+	svc := NewService(fakeBlast{a: imageAsset}, &fakeFindings{}).WithPackageFindings(&fakePackageFindings{rollup: r})
+	out := svc.Investigate(context.Background(), imageAsset, match, 20)
+	require.Contains(t, out["investigation_summary"], "14 findings on its packages (3 KEV, 1 of the top 1 suppressed)")
+	require.True(t, out["package_findings"].(PackageFindingsView).Top[0].IsSuppressed)
+
+	r.StandingKnown = false
+	svc = NewService(fakeBlast{a: imageAsset}, &fakeFindings{}).WithPackageFindings(&fakePackageFindings{rollup: r})
+	out = svc.Investigate(context.Background(), imageAsset, match, 20)
+	require.Contains(t, out["investigation_summary"], "14 findings on its packages (3 KEV)", "unknown standing asserts nothing")
 }

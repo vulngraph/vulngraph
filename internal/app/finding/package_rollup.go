@@ -23,16 +23,70 @@ type PackageRollup struct {
 	// observation (a VM without inventory, an image with no recorded packages):
 	// Total 0 is then not "clean", and any count is a lower bound.
 	InventoryKnown bool
+	// CVEMatchable is false for a VM on an OS no advisory feed fully covers.
+	CVEMatchable bool
+	// CoverageGaps are the check ids of the open coverage findings on the asset
+	// (an image whose OS or language packages were not matched or inventoried in
+	// full): packages it does run were not judged, so its counts are lower bounds.
+	CoverageGaps []string
 
 	RollupCounts
 	MaxScoreBand string
 	// Top is the highest-scoring findings, KEV first on a tie, at most the
 	// requested count.
 	Top []Finding
+	// Standing is the suppression standing of each Top finding by id, valid
+	// only when StandingKnown; the counts include suppressed findings.
+	Standing      map[string]Standing
+	StandingKnown bool
+}
+
+// Standing is whether a finding is currently suppressed, or had a suppression
+// that expired.
+type Standing struct{ Suppressed, ExceptionExpired bool }
+
+// Reasons the counts of a rollup are only a lower bound.
+const (
+	BoundPackagesTruncated = "packages_truncated"
+	BoundInventoryUnknown  = "inventory_unknown"
+	BoundCVENotMatchable   = "cve_not_matchable"
+	BoundCoverageGap       = "coverage_gap"
+)
+
+// Check ids of the image coverage findings the image scanner raises when an
+// image's packages were not matched or inventoried in full. They are
+// internal/scanner/imagevuln's osCoverageCheckID and languageCoverageCheckID;
+// TestCoverageCheckIDsMatchTheScanner pins them.
+const (
+	OSCoverageCheckID       = "imagevuln-os-packages-unmatchable"
+	LanguageCoverageCheckID = "imagevuln-language-packages-incomplete"
+)
+
+// LowerBounds says why the counts are a lower bound, if they are. A zero total
+// with any reason is unknown, never "clean".
+func (r PackageRollup) LowerBounds() []string {
+	var out []string
+	if r.PackagesTruncated {
+		out = append(out, BoundPackagesTruncated)
+	}
+	if !r.InventoryKnown {
+		out = append(out, BoundInventoryUnknown)
+	}
+	if !r.CVEMatchable {
+		out = append(out, BoundCVENotMatchable)
+	}
+	if len(r.CoverageGaps) > 0 {
+		out = append(out, BoundCoverageGap)
+	}
+	return out
 }
 
 // AtLeast reports that the counts are a lower bound.
-func (r PackageRollup) AtLeast() bool { return r.PackagesTruncated || !r.InventoryKnown }
+func (r PackageRollup) AtLeast() bool { return len(r.LowerBounds()) > 0 }
+
+// Unmeasured reports that nothing was found but the asset could not be judged,
+// so the zero is not a measurement.
+func (r PackageRollup) Unmeasured() bool { return r.Total == 0 && r.AtLeast() }
 
 // RollupCounts are the open findings on a set of packages, aggregated in
 // storage so the findings themselves never travel.

@@ -47,11 +47,22 @@ const (
 		ORDER BY score DESC, known_exploited DESC, id ASC LIMIT ?`
 )
 
+// rollupSelector is the part of the ClickHouse client a rollup reads through.
+// *db.CH implements it; a test substitutes one whose second read fails.
+type rollupSelector interface {
+	Select(ctx context.Context, scan func(driver.Rows) error, query string, args ...any) error
+	WithQuerySettings(ctx context.Context, settings map[string]any) context.Context
+}
+
 // RollupOpenOnPackages counts the open findings on the packages and picks the
 // top best of them. The ids are read in bounded batches, each its own query
 // with its own timeout, and any batch failing fails the call: a partial sum
 // would read as a smaller estate-wide problem than there is.
 func (r *CHRepo) RollupOpenOnPackages(ctx context.Context, packageIDs []string, top int) (RollupCounts, error) {
+	return rollupOpenOnPackages(ctx, r.ch, packageIDs, top)
+}
+
+func rollupOpenOnPackages(ctx context.Context, sel rollupSelector, packageIDs []string, top int) (RollupCounts, error) {
 	if top < 1 || top > MaxRollupTop {
 		return RollupCounts{}, fmt.Errorf("RollupOpenOnPackages: invalid read bounds")
 	}
@@ -61,7 +72,7 @@ func (r *CHRepo) RollupOpenOnPackages(ctx context.Context, packageIDs []string, 
 	}
 	out := RollupCounts{BySeverity: map[Severity]int{}}
 	for _, batch := range batches {
-		chunk, err := r.rollupBatch(ctx, batch, top)
+		chunk, err := rollupBatch(ctx, sel, batch, top, out)
 		if err != nil {
 			return RollupCounts{}, fmt.Errorf("RollupOpenOnPackages: %w", err)
 		}
@@ -70,10 +81,13 @@ func (r *CHRepo) RollupOpenOnPackages(ctx context.Context, packageIDs []string, 
 	return out, nil
 }
 
-func (r *CHRepo) rollupBatch(ctx context.Context, ids []string, top int) (RollupCounts, error) {
+// rollupBatch reads one batch's counts and, only when the batch can change the
+// top list, its best findings. so is what the earlier batches already hold: a
+// batch whose highest score is below the current top's lowest cannot enter it.
+func rollupBatch(ctx context.Context, sel rollupSelector, ids []string, top int, so RollupCounts) (RollupCounts, error) {
 	ctx, cancel := context.WithTimeout(ctx, packageRollupTimeout)
 	defer cancel()
-	ctx = r.ch.WithQuerySettings(ctx, map[string]any{
+	ctx = sel.WithQuerySettings(ctx, map[string]any{
 		"max_execution_time": int(packageRollupTimeout / time.Second), "max_memory_usage": 512 << 20,
 		"max_bytes_before_external_group_by": 128 << 20,
 	})
@@ -81,7 +95,7 @@ func (r *CHRepo) rollupBatch(ctx context.Context, ids []string, top int) (Rollup
 	args := append(append(append([]any{}, idArgs...), idArgs...), idArgs...)
 
 	chunk := RollupCounts{BySeverity: map[Severity]int{}}
-	err := r.ch.Select(ctx, func(rows driver.Rows) error {
+	err := sel.Select(ctx, func(rows driver.Rows) error {
 		for rows.Next() {
 			var (
 				severity string
@@ -105,11 +119,11 @@ func (r *CHRepo) rollupBatch(ctx context.Context, ids []string, top int) (Rollup
 	if err != nil {
 		return RollupCounts{}, fmt.Errorf("counts: %w", err)
 	}
-	if chunk.Total == 0 {
+	if chunk.Total == 0 || (len(so.TopRefs) >= top && chunk.MaxScore < so.TopRefs[top-1].Score) {
 		return chunk, nil
 	}
 
-	err = r.ch.Select(ctx, func(rows driver.Rows) error {
+	err = sel.Select(ctx, func(rows driver.Rows) error {
 		for rows.Next() {
 			var (
 				ref RollupRef

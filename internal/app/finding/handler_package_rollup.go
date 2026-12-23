@@ -23,19 +23,28 @@ type PackageRollupReader interface {
 // bound: the package list was cut short or is not a complete inventory, so
 // total 0 is then not "no findings".
 type PackageRollupResponse struct {
-	AssetID           string               `json:"asset_id"`
-	AssetType         string               `json:"asset_type"`
-	PackagesCount     int                  `json:"packages_count"`
-	PackagesTruncated bool                 `json:"packages_truncated"`
-	InventoryKnown    bool                 `json:"inventory_known"`
-	CountAtLeast      bool                 `json:"count_at_least"`
-	Total             int                  `json:"total"`
-	BySeverity        map[string]int       `json:"by_severity"`
-	KnownExploited    int                  `json:"known_exploited_count"`
-	Unscored          int                  `json:"unscored_count"`
-	MaxScore          int                  `json:"max_score"`
-	MaxScoreBand      string               `json:"max_score_band,omitempty"`
-	Top               []packageRollupEntry `json:"top"`
+	AssetID           string `json:"asset_id"`
+	AssetType         string `json:"asset_type"`
+	PackagesCount     int    `json:"packages_count"`
+	PackagesTruncated bool   `json:"packages_truncated"`
+	InventoryKnown    bool   `json:"inventory_known"`
+	CVEMatchable      bool   `json:"cve_matchable"`
+	CountAtLeast      bool   `json:"count_at_least"`
+	// LowerBoundReasons says why count_at_least is true: packages_truncated,
+	// inventory_unknown, cve_not_matchable or coverage_gap (the image has an
+	// open coverage finding: some of its packages were not matched or
+	// inventoried). A total of 0 with any reason is unmeasured, not clean.
+	LowerBoundReasons []string       `json:"lower_bound_reasons"`
+	Total             int            `json:"total"`
+	BySeverity        map[string]int `json:"by_severity"`
+	KnownExploited    int            `json:"known_exploited_count"`
+	// TopSuppressedCount counts the suppressed findings among top; only
+	// meaningful when every row has suppression_known. Totals include suppressed findings.
+	TopSuppressedCount int                  `json:"top_suppressed_count"`
+	Unscored           int                  `json:"unscored_count"`
+	MaxScore           int                  `json:"max_score"`
+	MaxScoreBand       string               `json:"max_score_band,omitempty"`
+	Top                []packageRollupEntry `json:"top"`
 }
 
 type packageRollupEntry struct {
@@ -49,13 +58,19 @@ type packageRollupEntry struct {
 	Score          int    `json:"score"`
 	ScoreBand      string `json:"score_band,omitempty"`
 	KnownExploited bool   `json:"known_exploited"`
+	// SuppressionKnown false means the suppression lookup failed or is not
+	// wired: is_suppressed and exception_expired are then unmeasured.
+	SuppressionKnown bool `json:"suppression_known"`
+	IsSuppressed     bool `json:"is_suppressed"`
+	ExceptionExpired bool `json:"exception_expired"`
 }
 
 // ToPackageRollupResponse shapes a rollup for the wire.
 func ToPackageRollupResponse(r PackageRollup) PackageRollupResponse {
 	resp := PackageRollupResponse{
 		AssetID: r.AssetID, AssetType: r.AssetType, PackagesCount: r.PackagesRead,
-		PackagesTruncated: r.PackagesTruncated, InventoryKnown: r.InventoryKnown, CountAtLeast: r.AtLeast(),
+		PackagesTruncated: r.PackagesTruncated, InventoryKnown: r.InventoryKnown, CVEMatchable: r.CVEMatchable,
+		CountAtLeast: r.AtLeast(), LowerBoundReasons: append([]string{}, r.LowerBounds()...),
 		Total: r.Total, BySeverity: make(map[string]int, len(r.BySeverity)), KnownExploited: r.KEV,
 		Unscored: r.Unscored, MaxScore: int(r.MaxScore), MaxScoreBand: r.MaxScoreBand,
 		Top: make([]packageRollupEntry, 0, len(r.Top)),
@@ -64,10 +79,15 @@ func ToPackageRollupResponse(r PackageRollup) PackageRollupResponse {
 		resp.BySeverity[string(sev)] = n
 	}
 	for _, f := range r.Top {
+		st := r.Standing[f.ID]
+		if r.StandingKnown && st.Suppressed {
+			resp.TopSuppressedCount++
+		}
 		resp.Top = append(resp.Top, packageRollupEntry{
 			ID: f.ID, Title: f.Title, PackageID: f.ResourceID, Package: f.Metadata["package"],
 			Version: f.Metadata["version"], FixedVersion: f.Metadata["fixed_version"],
 			Severity: string(f.Severity), Score: int(f.Score), ScoreBand: f.ScoreBand, KnownExploited: f.KnownExploited,
+			SuppressionKnown: r.StandingKnown, IsSuppressed: st.Suppressed, ExceptionExpired: st.ExceptionExpired,
 		})
 	}
 	return resp

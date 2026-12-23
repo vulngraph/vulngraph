@@ -3,6 +3,7 @@ package assetctx
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -29,6 +30,20 @@ type PackageFindingsView struct {
 	Known  bool   `json:"known"`
 	Reason string `json:"reason,omitempty"`
 	*finding.PackageRollupResponse
+}
+
+// StandingKnownTop reports that every listed finding carries its suppression
+// standing, so top_suppressed_count is a measurement.
+func (v PackageFindingsView) StandingKnownTop() bool {
+	if v.PackageRollupResponse == nil {
+		return false
+	}
+	for _, f := range v.Top {
+		if !f.SuppressionKnown {
+			return false
+		}
+	}
+	return true
 }
 
 // ViewPackageFindings reads the rollup for the block of get_asset_context and
@@ -62,12 +77,31 @@ func (s *Service) addPackageFindings(ctx context.Context, out map[string]any, a 
 	if !ok {
 		return "findings on its packages not measured"
 	}
-	if r.Total == 0 && !r.InventoryKnown {
-		return "no package inventory is recorded for it, so findings on its packages are not measured"
+	if r.Unmeasured() {
+		return "findings on its packages not measured (" + strings.Join(boundPhrases(r), "; ") + ")"
 	}
 	atLeast := ""
 	if r.AtLeast() {
 		atLeast = "at least "
 	}
-	return fmt.Sprintf("%s%d findings on its packages (%d KEV)", atLeast, r.Total, r.KEV)
+	clause := fmt.Sprintf("%s%d findings on its packages (%d KEV", atLeast, r.Total, r.KEV)
+	if n := v.TopSuppressedCount; v.StandingKnownTop() && n > 0 {
+		clause += fmt.Sprintf(", %d of the top %d suppressed", n, len(r.Top))
+	}
+	return clause + ")"
+}
+
+// boundPhrases says in words why a rollup's counts are only a lower bound.
+func boundPhrases(r finding.PackageRollup) []string {
+	words := map[string]string{
+		finding.BoundPackagesTruncated: "its package list was cut short",
+		finding.BoundInventoryUnknown:  "no complete package inventory is recorded",
+		finding.BoundCVENotMatchable:   "its OS has no advisory feed that matches its packages",
+		finding.BoundCoverageGap:       "some of its packages were not matched or inventoried",
+	}
+	var out []string
+	for _, b := range r.LowerBounds() {
+		out = append(out, words[b])
+	}
+	return out
 }

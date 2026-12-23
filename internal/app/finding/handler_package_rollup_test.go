@@ -106,3 +106,24 @@ func TestPackageFindingsHandler_Scope(t *testing.T) {
 	NewPackageRollupHandler(svc).PackageFindings(rec, req)
 	require.Equal(t, http.StatusNotFound, rec.Code)
 }
+
+func TestPackageFindingsHandler_ReasonsAndSuppressionStanding(t *testing.T) {
+	pkgs, repo := rollupFixture()
+	pkgs.pkgs.Type, pkgs.pkgs.CVEMatchable = "ec2_instance", false
+	svc := NewPackageRollupService(pkgs, repo).WithSuppressions(rollupSuppressions{active: map[string]struct{}{"f1": {}}})
+	rec := getPackageFindings(t, svc, "", nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var body PackageRollupResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.False(t, body.CVEMatchable)
+	require.True(t, body.CountAtLeast)
+	require.Equal(t, []string{BoundCVENotMatchable}, body.LowerBoundReasons)
+	require.Equal(t, 1, body.TopSuppressedCount)
+	require.True(t, body.Top[0].SuppressionKnown)
+	require.True(t, body.Top[0].IsSuppressed)
+	require.False(t, body.Top[1].IsSuppressed)
+
+	rec = getPackageFindings(t, NewPackageRollupService(pkgs, repo), "", nil)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.False(t, body.Top[0].SuppressionKnown, "no standing source: unmeasured, not 'not suppressed'")
+}

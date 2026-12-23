@@ -9,7 +9,7 @@ import { MustFixBadge } from "./MustFixBadge";
 import { providerClass, typeMetaFor } from "../lib/assetMeta";
 import { SlideOver } from "./SlideOver";
 import { bandTone } from "../lib/format";
-import { exposureView } from "../lib/exposure";
+import { exposureView, type ExposureTone } from "../lib/exposure";
 import type { Asset } from "../lib/api";
 import { environmentLabel } from "../lib/environment";
 import { useAssetClassification, ClassificationBadges } from "./DataClassification";
@@ -25,21 +25,22 @@ import { AssetChangeRows } from "./AssetChangeRows";
 // dump, but synthesized context: urgency signals, relationships, security-relevant
 // state. The data all lives in a.metadata; this component makes it readable.
 
-type ChipColor = "red" | "amber" | "green" | "teal" | "muted" | "blue";
+type ChipColor = "red" | "amber" | "green" | "teal" | "muted" | "blue" | "unknown";
 
 const CHIP_CLASSES: Record<ChipColor, string> = {
-  red:   "border-red/30 bg-red/10 text-red",
-  amber: "border-amber/30 bg-amber/10 text-amber",
-  green: "border-emerald/30 bg-emerald/10 text-emerald",
-  teal:  "border-teal/30 bg-teal/10 text-teal",
-  blue:  "border-sky/30 bg-sky/10 text-sky",
-  muted: "border-border-subtle bg-surface-2 text-text-3",
+  red:     "chip-crit",
+  amber:   "chip-med",
+  green:   "chip-ok",
+  teal:    "border-teal/30 bg-teal/10 text-teal",
+  blue:    "chip-info",
+  muted:   "chip-none",
+  unknown: "chip-unk",
 };
 
 function chip(label: string, color: ChipColor = "muted") {
   return (
     <span
-      className={`inline-flex rounded border px-2 py-[2px] text-[11px] font-semibold uppercase tracking-[0.03em] ${CHIP_CLASSES[color]}`}
+      className={`chip ${CHIP_CLASSES[color]}`}
     >
       {label}
     </span>
@@ -75,10 +76,11 @@ function expiryUrgency(days: number | null): { color: ChipColor; label: string }
 // Inline code chip used across the typed sections.
 const CODE_CLS = "rounded bg-surface-2 px-1.5 py-[1px] text-[11px] text-text-2";
 
-const EXPOSURE_STATUS_CLASSES: Record<"red" | "amber" | "muted", string> = {
-  red: "border-red/40 bg-red/10 text-red",
-  amber: "border-amber/40 bg-amber/10 text-amber",
-  muted: "border-border-subtle bg-surface-2 text-text-3",
+const EXPOSURE_STATUS_CLASSES: Record<ExposureTone, string> = {
+  red: "chip-crit",
+  amber: "chip-med",
+  muted: "chip-none",
+  unknown: "chip-unk",
 };
 
 // ExposureStatus states the asset's graded internet exposure. The address is
@@ -87,7 +89,7 @@ export function ExposureStatus({ tier, address }: { tier: Asset["exposure_tier"]
   const v = exposureView(tier);
   return (
     <div className="flex items-center gap-1.5">
-      <span className={`rounded border px-2 py-[2px] text-[11px] font-semibold uppercase tracking-[0.04em] ${EXPOSURE_STATUS_CLASSES[v.tone]}`}>
+      <span className={`chip ${EXPOSURE_STATUS_CLASSES[v.tone]}`}>
         {v.label}
       </span>
       {address && (tier === "confirmed" || tier === "possible") && (

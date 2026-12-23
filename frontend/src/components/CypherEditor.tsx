@@ -97,7 +97,7 @@ export function CypherEditor({
             <History className="h-3 w-3" /> History{history.length > 0 ? ` (${history.length})` : ""}
           </button>
           {showHistory && history.length > 0 && (
-            <div className="absolute left-0 top-full z-20 mt-1 w-80 rounded-lg border border-border-subtle bg-surface shadow-lg">
+            <div className="vg-popover vg-overlay-text absolute left-0 top-full z-20 mt-1 w-80">
               <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2">
                 <span className="text-[11px] uppercase tracking-wide text-text-3">Recent queries</span>
                 <button onClick={() => setShowHistory(false)} className="text-[11px] text-text-3 hover:text-text-2">✕</button>

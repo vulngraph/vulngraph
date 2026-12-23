@@ -206,7 +206,7 @@ function MonitoredDomainsTab() {
         <button
           type="submit"
           disabled={add.isPending || !input.trim()}
-          className="flex h-9 items-center gap-1.5 rounded bg-teal px-3 text-[13px] font-medium text-black transition-opacity hover:opacity-90 disabled:opacity-50"
+          className="btn-teal flex h-9 items-center gap-1.5 rounded px-3 text-[13px] font-medium"
         >
           <Plus className="h-4 w-4" /> Monitor
         </button>

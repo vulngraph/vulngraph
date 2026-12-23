@@ -5,7 +5,8 @@ import type { Asset } from "./api";
 // and a missing answer is "unknown", never "not exposed".
 export type ExposureTier = NonNullable<Asset["exposure_tier"]>;
 
-export type ExposureTone = "red" | "amber" | "muted";
+// "unknown" has its own tone so a missing answer never looks like "none".
+export type ExposureTone = "red" | "amber" | "muted" | "unknown";
 
 export function exposureView(tier: Asset["exposure_tier"]): { label: string; tone: ExposureTone } {
   switch (tier) {
@@ -16,6 +17,6 @@ export function exposureView(tier: Asset["exposure_tier"]): { label: string; ton
     case "none":
       return { label: "Not internet-exposed", tone: "muted" };
     default:
-      return { label: "Exposure unknown", tone: "muted" };
+      return { label: "Exposure unknown", tone: "unknown" };
   }
 }

@@ -57,11 +57,11 @@ export type DropdownMenuProps = {
 
 const triggerCls: Record<Variant, string> = {
   field:
-    "flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[12px] transition-colors outline-none focus-visible:border-teal",
+    "flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[12px] transition-colors focus-visible:border-teal",
   ghost:
-    "flex items-center gap-1 rounded px-2 py-1 text-[12px] transition-colors outline-none focus-visible:ring-1 focus-visible:ring-teal/60",
+    "flex items-center gap-1 rounded px-2 py-1 text-[12px] transition-colors focus-visible:ring-1 focus-visible:ring-teal/60",
   icon:
-    "flex items-center justify-center rounded border border-border-subtle p-1 text-text-3 transition-colors hover:border-teal/40 hover:text-teal outline-none focus-visible:border-teal focus-visible:text-teal",
+    "flex items-center justify-center rounded border border-border-subtle p-1 text-text-3 transition-colors hover:border-teal/40 hover:text-teal focus-visible:border-teal focus-visible:text-teal",
 };
 
 export function DropdownMenu({
@@ -233,7 +233,7 @@ export function DropdownMenu({
           id={menuId}
           role="menu"
           onKeyDown={onPanelKeyDown}
-          className={`absolute top-full z-40 mt-1 ${align === "right" ? "right-0" : "left-0"} ${panelWidth} overflow-hidden rounded-lg border border-border-subtle bg-surface shadow-lg`}
+          className={`vg-popover vg-overlay-text absolute top-full z-40 mt-1 ${align === "right" ? "right-0" : "left-0"} ${panelWidth}`}
         >
           {searchable && (
             <div className="border-b border-border-subtle p-1.5">
@@ -243,7 +243,7 @@ export function DropdownMenu({
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={searchPlaceholder}
                 aria-label={searchPlaceholder}
-                className="w-full rounded border border-border-subtle bg-bg px-2 py-1 text-[12px] text-text outline-none focus:border-teal"
+                className="graph-input w-full px-2 py-1 text-[12px]"
               />
             </div>
           )}

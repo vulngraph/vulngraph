@@ -113,7 +113,7 @@ export function SaveQueryDialog({
             if (e.key === "Escape") close();
             if (e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT") confirm();
           }}
-          className="absolute left-0 top-full z-30 mt-1 w-80 space-y-3 rounded-lg border border-border-subtle bg-surface p-3 shadow-lg"
+          className="vg-popover vg-overlay-text absolute left-0 top-full z-30 mt-1 w-80 space-y-3 p-3"
         >
           <div className="flex items-center justify-between">
             <span className="text-[11px] uppercase tracking-wide text-text-3">Save query</span>

@@ -10,7 +10,7 @@ import { SafetyBadge, FixLocationLine, type FixLocation } from "../components/Sa
 import {
   ACTION_CLASSES,
   ActionClassLegend,
-  ActionIcon, PatternGroupCard, QueueCard, TIER_META, TONE_CLASSES, actionTone, labelAction, tierQueue,
+  ActionIcon, PatternGroupCard, QueueCard, TIER_META, TONE_CLASSES, actionTone, labelAction, queueVerdicts, tierQueue,
 } from "../components/queue";
 import { timeAgo as timeAgoBase, shortenId } from "../lib/format";
 import { CONFIDENCE_BAND_TITLE, CONFIDENCE_REASON_META, OUTCOME_META, confidenceText } from "../lib/actions";
@@ -63,6 +63,10 @@ export function Decisions() {
   const isAdmin = useIsAdmin();
   const queue = useQueue(actionClass);
   const queueItems = queue.data?.items ?? [];
+  // The unfiltered queue for the banner, so it matches Home whatever action
+  // class the list below is narrowed to.
+  const allQueue = useQueue();
+  const queued = queueVerdicts(allQueue.data?.items ?? []);
   // outcome/actionClass are passed straight to the backend — needs_action and
   // safe_to_fix are not raw outcome values, but the backend accepts both as
   // derived groupings. They must not be computed client-side over whatever
@@ -141,14 +145,23 @@ export function Decisions() {
               {quickWins} safe to fix — start here →
             </button>
           )}
+          {/* The live queue: the same numbers Home's verdicts card shows. */}
+          {queued.proposals > 0 && (
+            <button onClick={() => setOutcome("needs_action")} className="font-medium text-red hover:underline">
+              {queued.verdicts} {queued.verdicts === 1 ? "verdict awaits" : "verdicts await"} you, covering {queued.proposals}{" "}
+              {queued.proposals === 1 ? "proposal" : "proposals"} — review &amp; approve →
+            </button>
+          )}
+          {/* The trail: every decision ever logged, re-decisions and answered
+              ones included. History, not a to-do count. */}
           {counts.escalated > 0 && (
-            <button onClick={() => setOutcome("escalated")} className="font-medium text-red hover:underline">
-              {counts.escalated} escalated — review &amp; approve →
+            <button onClick={() => setOutcome("escalated")} className="text-text-2 hover:underline">
+              {counts.escalated} escalations logged, all time →
             </button>
           )}
           {counts.parked_for_approval > 0 && (
             <button onClick={() => setOutcome("parked_for_approval")} className="text-amber hover:underline">
-              {counts.parked_for_approval} parked for approval →
+              {counts.parked_for_approval} parked for approval, all time →
             </button>
           )}
           {uniqueResources > 0 && (

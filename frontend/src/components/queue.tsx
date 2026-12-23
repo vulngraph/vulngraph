@@ -158,6 +158,18 @@ export function tierQueue(items: QueueItem[]): QueueTier[] {
     .map((t) => ({ tier: t, ...groupQueue(byTier.get(t)!) }));
 }
 
+// queueVerdicts is what the open queue asks of a person, counted one way for
+// Home and Decisions: proposals are the queued clusters (one proposed action
+// per check and action class), verdicts the decisions they need once pattern
+// groups count as one. verdicts <= proposals always. This is the live queue,
+// not the decision trail: /api/decisions/summary's escalated and
+// parked_for_approval count every decision ever logged, re-decisions and
+// answered ones included, so they are history, never "awaiting you".
+export function queueVerdicts(items: QueueItem[]): { verdicts: number; proposals: number } {
+  const verdicts = tierQueue(items).reduce((n, t) => n + t.grouped.length + t.singles.length, 0);
+  return { verdicts, proposals: items.length };
+}
+
 // Plain-language section headers per tier — the sub line states the graph
 // evidence in the words a human governor actually thinks in.
 export const TIER_META: Record<SafetyTier, { label: string; sub: string; dot: string; text: string }> = {

@@ -6,7 +6,7 @@ import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
 
 const summaryData = { total: 100, by_severity: { critical: 7, high: 31 }, by_band: { page: 4, high: 20, pipeline: 50, monitor: 26 }, unenriched: 0 };
-const complianceData = { total: 28, passing: 10, controls: [] };
+const complianceData = { total: 28, passing: 10, failing: 14, partial: 0, not_assessed: 4, controls: [] };
 const connectorData = [
   { id: "c1", type: "aws", name: "aws-1", sync_status: "ok", health: "ok", last_synced_at: "2026-06-15T00:00:00Z" },
   { id: "c2", type: "aws", name: "aws-2", sync_status: "pending", health: "pending", last_synced_at: null },
@@ -65,8 +65,10 @@ test("action cards lead with the page-band count and a quiet decide state", asyn
   server.use(...baseHandlers());
   renderApp("/");
 
-  // The hero headline is the page band (4), not the page+high aggregate (24).
-  expect(await screen.findByText("findings need a fix now")).toBeInTheDocument();
+  // The hero headline is the page band (4), not the page+high aggregate (24),
+  // and it says so: it is the score band, not the Must-fix class.
+  expect(await screen.findByText("findings in the top risk band")).toBeInTheDocument();
+  expect(screen.queryByText(/need a fix now/)).not.toBeInTheDocument();
   expect(await screen.findByText("4")).toBeInTheDocument();
   expect(screen.queryByText("24")).not.toBeInTheDocument();
   // Empty queue → the verdicts card is in its quiet zero state.
@@ -76,7 +78,46 @@ test("action cards lead with the page-band count and a quiet decide state", asyn
 test("shows compliance failing count", async () => {
   server.use(...baseHandlers());
   renderApp("/");
-  expect(await screen.findByText("18 failing")).toBeInTheDocument();
+  // total - passing (18) folded the 4 unassessed controls into "failing".
+  expect(await screen.findByText("14 failing · 4 not assessed")).toBeInTheDocument();
+  expect(screen.queryByText(/18 failing/)).not.toBeInTheDocument();
+});
+
+// The card's link opens the set its number counts: the page band on All, not
+// the Must-fix class tab.
+test("the top-band card links to the page band filter", async () => {
+  server.use(...baseHandlers());
+  renderApp("/");
+
+  const link = (await screen.findByText("findings in the top risk band")).closest("a");
+  expect(link).toHaveAttribute("href", "/investigate/findings?view=all&band=page");
+});
+
+// Home's verdict card counts the open queue; the footer counts the decision
+// trail. The two are labelled apart, and the trail is never "awaiting".
+test("the verdict card counts the queue and the trail reads as history", async () => {
+  const item = (key: string, check: string) => ({
+    cluster_key: key, title: check, check_id: check, action_class: "rotate", summary: "", outcome: "escalated",
+    confidence_band: "low", worst_score: 50, worst_band: "high", blast_radius: 1, blast_radius_known: true,
+    cove_concerns: [], safety_band: "review", unused_count: 0, count: 1, resources: [], finding_ids: [key],
+    confidence_reason: "unknown",
+  });
+  server.use(
+    http.get("/api/queue", () => HttpResponse.json({ items: [item("a", "c1"), item("b", "c1"), item("c", "c2")] })),
+    http.get("/api/decisions/summary", () => HttpResponse.json({
+      total: 2000, observed: 0, escalated: 1258, parked_for_approval: 30, suppressed_by_verdict: 0, quick_wins: 0,
+      unique_resources: 0, action_classes: {}, confidence_bands: {}, escalation_reasons: {}, confidence_reasons: {},
+      cold_start_escalations: 0, hotspots: [],
+    })),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+
+  // 3 proposals, two of one pattern: 2 verdicts.
+  expect(await screen.findByText("verdicts await you")).toBeInTheDocument();
+  expect(screen.getByText(/Covering 3 agent proposals/)).toBeInTheDocument();
+  expect(await screen.findByText(/1,258 escalated · 30 parked, all time/)).toBeInTheDocument();
+  expect(screen.queryByText(/awaiting approval/)).not.toBeInTheDocument();
 });
 
 test("shows connectors with pending count", async () => {

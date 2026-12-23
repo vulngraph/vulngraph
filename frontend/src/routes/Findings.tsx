@@ -91,7 +91,7 @@ function isCVE(checkID: string): boolean {
 type FindingView = "mustFix" | "startHere" | "all";
 
 const FINDING_VIEWS: { id: FindingView; label: string }[] = [
-  { id: "mustFix",   label: "Must fix" },
+  { id: "mustFix",   label: "Must-fix class" },
   { id: "startHere", label: "Start here" },
   { id: "all",       label: "All" },
 ];

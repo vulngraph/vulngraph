@@ -38,7 +38,8 @@ export function MustFixView({ search }: { search?: string }) {
       accent="red"
       banner={
         <div className="mb-3 rounded border border-red/20 bg-red/5 px-3 py-2 text-[11px] text-red">
-          <span className="font-medium">Must fix now.</span> Findings with a real, <span className="font-medium">internet-reachable</span> attack
+          <span className="font-medium">Must-fix class.</span> Not the score band Home counts: a finding can score in
+          the top band and not be here, or be here with a lower score. Findings with a real, <span className="font-medium">internet-reachable</span> attack
           path that is <span className="font-medium">exploitable</span> (known-exploited, an active threat, or privilege escalation) with a
           blast radius of 5+ assets on a resource that still exists, and <span className="font-medium">credentials</span> leaked in a
           public repository that are not test-mode keys and that GitHub has not found revoked (its validity check reports them
@@ -65,7 +66,7 @@ export function MustFixView({ search }: { search?: string }) {
       }
       footer={(n) => (
         <>
-          <Zap className="h-3 w-3 text-red" /> {n} must-fix finding{n === 1 ? "" : "s"}
+          <Zap className="h-3 w-3 text-red" /> {n} must-fix-class finding{n === 1 ? "" : "s"}
         </>
       )}
     />

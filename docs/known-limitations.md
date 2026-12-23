@@ -55,6 +55,8 @@ limits are in [capabilities](capabilities.md).
   balancers and public IPs, and GCP forwarding rules mark exposure from configuration alone, so
   they carry `public_access=possible`: their security groups, listeners and routes are not
   evaluated as a path. An edge or asset with no tier is also possible, never confirmed.
+  The asset list filter `exposed=true` is unchanged and matches an exposed_to_internet edge of
+  any tier, while the graph `exposed` flag and `exposure_tier = confirmed` mean confirmed only.
 - **EKS Pod Identity associations are not collected.** A workload's IAM role is read from
   IRSA (the `eks.amazonaws.com/role-arn` ServiceAccount annotation) and GKE Workload Identity
   only. A pod whose role comes from an EKS Pod Identity association gets no `ExecutesAs` edge

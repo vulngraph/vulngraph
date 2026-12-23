@@ -163,7 +163,10 @@ export function TypedAssetSection({ type, meta, exposureTier }: { type: string; 
 
   // ── RDS instances ──────────────────────────────────────────────────────────
   if (type === "rds_instance") {
-    const pubAccess = m.publicly_accessible === "true";
+    // Only an observed "false" is private; an absent key is unknown.
+    const accessChip = m.publicly_accessible === "true" ? chip("Publicly accessible ⚠", "red")
+      : m.publicly_accessible === "false" ? chip("Private", "green")
+      : chip("Exposure unknown", "muted");
     // storage_encrypted can be absent (an IaC-declared row, or a describe that did
     // not report it): that is unknown, not the alarm, so only an observed "false" is badged unencrypted.
     const encChip = m.storage_encrypted === "true" ? chip("Encrypted ✓", "green")
@@ -175,7 +178,7 @@ export function TypedAssetSection({ type, meta, exposureTier }: { type: string; 
       <Section label="Database">
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap gap-1.5">
-            {pubAccess  ? chip("Publicly accessible ⚠", "red")   : chip("Private", "green")}
+            {accessChip}
             {encChip}
             {multiAZ    ? chip("Multi-AZ", "teal")                : chip("Single-AZ", "amber")}
             {delProt    ? chip("Deletion protected", "green")      : chip("No deletion protect ⚠", "amber")}

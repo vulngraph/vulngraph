@@ -88,6 +88,21 @@ describe("AssetDetailPanel reach and findings states", () => {
   });
 });
 
+// An RDS row without publicly_accessible is unknown, not private.
+describe("TypedAssetSection RDS exposure chip", () => {
+  test.each([
+    { publicly_accessible: "true", text: "Publicly accessible ⚠" },
+    { publicly_accessible: "false", text: "Private" },
+    { publicly_accessible: undefined, text: "Exposure unknown" },
+  ])("publicly_accessible=$publicly_accessible renders $text", ({ publicly_accessible, text }) => {
+    const meta: Record<string, string> = { engine: "postgres" };
+    if (publicly_accessible !== undefined) meta.publicly_accessible = publicly_accessible;
+    render(<TypedAssetSection type="rds_instance" meta={meta} />);
+    expect(screen.getByText(text)).toBeInTheDocument();
+    if (publicly_accessible === undefined) expect(screen.queryByText("Private")).toBeNull();
+  });
+});
+
 // The exposure verdict is the backend's graded tier. An address or a scheme is
 // not evidence, and a missing answer is unknown rather than private.
 describe("ExposureStatus", () => {

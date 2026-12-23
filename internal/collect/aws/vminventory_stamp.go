@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws/ratelimit"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -63,7 +65,28 @@ func defaultSSM(ctx context.Context, cfg map[string]string) (ssmInventoryAPI, er
 	if err != nil {
 		return nil, fmt.Errorf("defaultSSM: %w", err)
 	}
-	return ssm.NewFromConfig(awsCfg), nil
+	return ssm.NewFromConfig(awsCfg, ssmInventoryRetryer), nil
+}
+
+// ssmInventoryRetryer widens the SDK's default 3 attempts for the inventory
+// and compliance reads. They run paced at 20 TPS across 4 workers per region,
+// which SSM's per-account limits still throttle; three attempts gave up and
+// left the instance with a stale cache entry or inventory_pending.
+//
+// The default client-side retry quota (500 tokens, 5 per throttle retry) is
+// disabled: one client serves a whole region's read, so a throttle burst would
+// drain it and every later retry would fail with "retry quota exceeded"
+// regardless of MaxAttempts. Attempts stay bounded by MaxAttempts and the pacing.
+//
+// RetryMaxAttempts is cleared first: NewFromConfig wraps any Retryer in the
+// ambient AWS_MAX_ATTEMPTS when it is non-zero (see route53Retryer).
+func ssmInventoryRetryer(o *ssm.Options) {
+	o.RetryMaxAttempts = 0
+	o.Retryer = retry.NewStandard(func(so *retry.StandardOptions) {
+		so.MaxAttempts = 8
+		so.MaxBackoff = 30 * time.Second
+		so.RateLimiter = ratelimit.None
+	})
 }
 
 // apply waits for the read and stamps every instance of the region with its

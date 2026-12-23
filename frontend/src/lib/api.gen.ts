@@ -2746,6 +2746,7 @@ export interface components {
             id: string;
             type: string;
             name: string;
+            /** @description The ECS or Kubernetes cluster the workload runs in; absent when it runs in none or none is recorded. Never a region. */
             cluster?: string;
             namespace?: string;
             account_id?: string;
@@ -2767,8 +2768,10 @@ export interface components {
             account_id?: string;
             region?: string;
             provider?: string;
-            /** @description The image was read from a registry listing. */
+            /** @description A registry listing returned the image. Meaningful only when in_registry_known. */
             in_registry: boolean;
+            /** @description True when a registry listing returned the image, or read its repository in full without it. False means no such listing was read: in_registry false is then unknown, not "not in a registry". */
+            in_registry_known: boolean;
             /** @description When the registry recorded the push (RFC 3339). */
             pushed_at?: string;
             /** @description Live workloads running the image. */

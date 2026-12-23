@@ -105,14 +105,16 @@ func (s *Service) Locations(ctx context.Context, id string, f LocationsFilter) (
 }
 
 func installedImage(id string, row Asset) InstalledImage {
+	verdict := row.Metadata[MetaInRegistry]
 	im := InstalledImage{
-		ID:         id,
-		Digest:     row.Metadata["image_id"],
-		AccountID:  row.AccountID,
-		Region:     row.Region,
-		Provider:   row.Provider,
-		InRegistry: row.Metadata["in_registry"] == "true",
-		PushedAt:   row.Metadata["pushed_at"],
+		ID:              id,
+		Digest:          row.Metadata["image_id"],
+		AccountID:       row.AccountID,
+		Region:          row.Region,
+		Provider:        row.Provider,
+		InRegistry:      verdict == "true",
+		InRegistryKnown: verdict == "true" || verdict == "false",
+		PushedAt:        row.Metadata["pushed_at"],
 	}
 	// An image id is "image/<digest>", so the digest survives a missing row or
 	// a collector that did not record image_id.
@@ -155,7 +157,7 @@ func (s *Service) attachRunning(ctx context.Context, out *Locations, accountIn [
 			continue
 		}
 		byImage[e.DstID] = append(byImage[e.DstID], RunningWorkload{
-			ID: w.ID, Type: w.Type, Name: w.Name, Cluster: w.Region,
+			ID: w.ID, Type: w.Type, Name: w.Name, Cluster: workloadCluster(w),
 			Namespace: w.Metadata["namespace"], AccountID: w.AccountID,
 		})
 	}
@@ -167,6 +169,23 @@ func (s *Service) attachRunning(ctx context.Context, out *Locations, accountIn [
 		out.Images[i].Running = running[:min(len(running), maxRunningShown)]
 	}
 	return nil
+}
+
+// workloadCluster names the cluster a workload runs in: an ECS service's
+// cluster (the name in its recorded cluster ARN), or a Kubernetes workload's
+// cluster, which the Kubernetes collector records as the asset's region. Any
+// other workload has no cluster, and its region is never reported as one.
+func workloadCluster(w Asset) string {
+	if c := w.Metadata["cluster"]; c != "" {
+		if _, name, ok := strings.Cut(c, ":cluster/"); ok && name != "" {
+			return name
+		}
+		return c
+	}
+	if w.Provider == ProviderKubernetes {
+		return w.Region
+	}
+	return ""
 }
 
 // attachOwners fills each image's linked repositories from its fresh defined_in

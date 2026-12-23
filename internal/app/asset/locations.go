@@ -10,6 +10,12 @@ import (
 // defined: only packages and container images have them.
 var ErrNoLocations = errors.New("asset: locations are defined for packages and container images only")
 
+// MetaInRegistry is a container_image row's registry verdict: "true" when a
+// registry listing returned the digest, "false" when a listing that would have
+// returned it (its repository read in full) did not. Absent is unknown: a
+// workload running an image says nothing about the registry it came from.
+const MetaInRegistry = "in_registry"
+
 const (
 	// DefaultLocationImages and MaxLocationImages bound how many images one
 	// locations read returns; a package shipped in more is reported truncated.
@@ -87,8 +93,12 @@ type InstalledImage struct {
 	AccountID  string
 	Region     string
 	Provider   Provider
-	InRegistry bool
-	PushedAt   string
+	// InRegistry is the registry verdict; InRegistryKnown false means no
+	// registry listing that could have returned the image was read, so
+	// InRegistry false is then not a measurement.
+	InRegistry      bool
+	InRegistryKnown bool
+	PushedAt        string
 	// RunningCount is the number of live workloads with a fresh runs_image
 	// edge to the image; Running lists the first few. RunningKnown is false
 	// when the workload read was cut short and found none for this image.
@@ -101,6 +111,8 @@ type InstalledImage struct {
 }
 
 // RunningWorkload is a workload (pod, ECS service, ...) running an image.
+// Cluster is the ECS or Kubernetes cluster it runs in, empty when it runs in
+// none or none is recorded; it is never a region.
 type RunningWorkload struct {
 	ID        string
 	Type      string

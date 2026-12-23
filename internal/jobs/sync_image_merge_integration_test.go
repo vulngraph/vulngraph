@@ -1,0 +1,75 @@
+//go:build integration
+
+package jobs
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/riverqueue/river"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/connector"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/checks"
+	"github.com/vulngraph/vulngraph/internal/collect"
+	"github.com/vulngraph/vulngraph/internal/db"
+)
+
+// ecsAfterECRCollector returns one digest twice, the ECR listing's row first
+// and the ECS task's row last: the order that, written as two rows with the
+// same version, left the stored image with no registry verdict.
+type ecsAfterECRCollector struct{ digest string }
+
+func (s ecsAfterECRCollector) Collect(context.Context, map[string]string) (collect.Result, error) {
+	now := time.Now()
+	ref := "111122223333.dkr.ecr.eu-west-1.amazonaws.com/web:1.2.3"
+	ecr := collect.ImageAsset(collect.RunningImage{Ref: ref, Digest: s.digest}, asset.ProviderAWS, "eu-west-1", "111122223333", now)
+	ecr.Metadata[asset.MetaInRegistry] = "true"
+	ecr.Metadata["pushed_at"] = "2026-12-01T00:00:00Z"
+	ecs := collect.ImageAsset(collect.RunningImage{Ref: ref, Digest: s.digest}, asset.ProviderAWS, "eu-west-1", "111122223333", now)
+	return collect.Result{Assets: []asset.Asset{ecr, ecs}}, nil
+}
+
+func TestSyncWorker_ImageRegistryFactsSurviveAWorkloadRow(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	pool, err := db.NewPool(ctx, pgDSN, db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	ch, err := db.NewCH(ctx, chDSN, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+
+	cipher, err := connector.NewCipher(testKey(t))
+	require.NoError(t, err)
+	connSvc := connector.NewService(connector.NewPGRepo(pool), cipher)
+	assetSvc := asset.NewService(asset.NewCHRepo(ch))
+
+	suffix := time.Now().Format("150405.000000")
+	digest := "sha256:merge" + suffix
+	imageID := collect.ImageAssetID(digest)
+	created, err := connSvc.Create(ctx, connector.TypeGitHub, "it-image-merge-"+suffix,
+		map[string]string{"app_id": "1", "installation_id": "2", "private_key_pem": "k"}, "")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM connectors WHERE id = $1", created.ID)
+		_ = ch.Exec(context.Background(), "ALTER TABLE assets DELETE WHERE id = ?", imageID)
+	})
+
+	registry := collect.NewRegistry()
+	registry.Register(connector.TypeGitHub, ecsAfterECRCollector{digest: digest})
+	w := &SyncWorker{connectors: connSvc, registry: registry, assets: assetSvc,
+		findings: finding.NewService(finding.NewCHRepo(ch)), checks: checks.Default()}
+	require.NoError(t, w.Work(ctx, &river.Job[SyncConnectorArgs]{Args: SyncConnectorArgs{ConnectorID: created.ID}}))
+
+	loc, err := assetSvc.Locations(ctx, imageID, asset.LocationsFilter{})
+	require.NoError(t, err)
+	require.Len(t, loc.Images, 1)
+	im := loc.Images[0]
+	require.True(t, im.InRegistryKnown)
+	require.True(t, im.InRegistry, "the ECS row must not erase the ECR listing's verdict")
+	require.Equal(t, "2026-12-01T00:00:00Z", im.PushedAt)
+}

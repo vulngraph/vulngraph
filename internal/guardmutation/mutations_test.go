@@ -8334,6 +8334,42 @@ var mutations = []Mutation{
 		Why: "the count of repositories without a dependency graph never reaches the API, so a client cannot tell " +
 			"uncovered repositories from clean ones",
 	},
+	{
+		Guard: "TestMergeImageAssets_RegistryFactsSurviveAnyOrder", Pkg: "./internal/collect",
+		File: "internal/collect/image_merge.go",
+		Old:  "\t\tassets[idx[0]] = mergeImageRows(rows)\n",
+		New:  "\t\tassets[idx[0]] = assets[idx[len(idx)-1]]\n",
+		Why: "the last collected row for a digest replaces the others, so an ECS task's row erases the ECR listing's " +
+			"in_registry and pushed_at",
+	},
+	{
+		Guard: "TestStampRegistryAbsence", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/ecr_images.go",
+		Old:  "\t\tif complete[asset.NormalizeImageRef(a.Metadata[\"image_ref\"])] {\n",
+		New:  "\t\tif true {\n",
+		Why:  "an image whose repository ECR did not list in full reads as proven absent from the registry",
+	},
+	{
+		Guard: "TestCollectECRImageList_BoundsPerRepo", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/ecr_images.go",
+		Old:  "\t\treturn images[:limit], false, nil\n",
+		New:  "\t\treturn images[:limit], true, nil\n",
+		Why:  "a repository cut at the per-repository bound counts as listed in full, so its older images read as not in the registry",
+	},
+	{
+		Guard: "TestLocations_WorkloadClusterIsNeverARegion", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_locations.go",
+		Old:  "Cluster: workloadCluster(w),",
+		New:  "Cluster: w.Region,",
+		Why:  "an ECS service's or Cloud Run service's region is reported as the cluster it runs in",
+	},
+	{
+		Guard: "TestLocations_RegistryVerdictKeepsUnknownApartFromFalse", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_locations.go",
+		Old:  "\t\tInRegistryKnown: verdict == \"true\" || verdict == \"false\",\n",
+		New:  "\t\tInRegistryKnown: true,\n",
+		Why:  "an image only seen running reads as known not to be in any registry",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

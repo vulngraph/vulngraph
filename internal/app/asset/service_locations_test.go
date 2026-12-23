@@ -194,3 +194,86 @@ func TestLocations_AccountScope(t *testing.T) {
 	_, err = svc.Locations(context.Background(), "image/sha256:aaa", LocationsFilter{AccountIn: []string{"444455556666"}})
 	require.ErrorIs(t, err, ErrNotFound)
 }
+
+// The live bug: an ECS service's region was reported as its cluster.
+func TestLocations_WorkloadClusterIsNeverARegion(t *testing.T) {
+	cases := []struct {
+		name     string
+		workload Asset
+		want     string
+	}{
+		{
+			name: "ECS service names its cluster",
+			workload: Asset{Type: "ecs_service", Provider: ProviderAWS, Region: "eu-west-1",
+				Metadata: map[string]string{"cluster": "arn:aws:ecs:eu-west-1:111122223333:cluster/prod"}},
+			want: "prod",
+		},
+		{
+			name: "a cluster recorded by name is kept",
+			workload: Asset{Type: "ecs_service", Provider: ProviderAWS, Region: "eu-west-1",
+				Metadata: map[string]string{"cluster": "prod"}},
+			want: "prod",
+		},
+		{
+			name:     "Kubernetes workload: the collector records the cluster as its region",
+			workload: Asset{Type: "k8s_pod", Provider: ProviderKubernetes, Region: "prod-cluster", Metadata: map[string]string{}},
+			want:     "prod-cluster",
+		},
+		{
+			name:     "a workload in no cluster has none, not its region",
+			workload: Asset{Type: "cloud_run_service", Provider: ProviderGCP, Region: "us-central1", Metadata: map[string]string{}},
+			want:     "",
+		},
+		{
+			name:     "an ECS service with no recorded cluster has none, not its region",
+			workload: Asset{Type: "ecs_service", Provider: ProviderAWS, Region: "eu-west-1", Metadata: map[string]string{}},
+			want:     "",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFakeRepo()
+			f.assets["image/sha256:aaa"] = Asset{ID: "image/sha256:aaa", Type: "container_image", Metadata: map[string]string{"image_id": "sha256:aaa"}}
+			w := c.workload
+			w.ID, w.Name = "workload/1", "w"
+			f.assets[w.ID] = w
+			f.addEdge(Edge{SrcID: w.ID, SrcType: w.Type, DstID: "image/sha256:aaa", DstType: "container_image", EdgeType: "runs_image"})
+			l, err := NewService(f).Locations(context.Background(), "image/sha256:aaa", LocationsFilter{})
+			require.NoError(t, err)
+			im := imageByID(t, l, "image/sha256:aaa")
+			require.Len(t, im.Running, 1)
+			require.Equal(t, c.want, im.Running[0].Cluster)
+		})
+	}
+}
+
+// An image row without a registry verdict is unknown, not "not in a registry".
+func TestLocations_RegistryVerdictKeepsUnknownApartFromFalse(t *testing.T) {
+	cases := []struct {
+		name      string
+		verdict   string
+		wantIn    bool
+		wantKnown bool
+	}{
+		{"listed by a registry", "true", true, true},
+		{"proven absent from a fully listed repository", "false", false, true},
+		{"seen only running", "", false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFakeRepo()
+			meta := map[string]string{"image_id": "sha256:aaa"}
+			if c.verdict != "" {
+				meta[MetaInRegistry] = c.verdict
+			}
+			f.assets["image/sha256:aaa"] = Asset{ID: "image/sha256:aaa", Type: "container_image", Metadata: meta}
+			l, err := NewService(f).Locations(context.Background(), "image/sha256:aaa", LocationsFilter{})
+			require.NoError(t, err)
+			im := imageByID(t, l, "image/sha256:aaa")
+			require.Equal(t, c.wantIn, im.InRegistry)
+			require.Equal(t, c.wantKnown, im.InRegistryKnown)
+			resp := ToLocationsResponse(l)
+			require.Equal(t, c.wantKnown, resp.Images[0].InRegistryKnown, "the wire carries the known flag")
+		})
+	}
+}

@@ -114,6 +114,11 @@ var reachRels = graphschema.ReachRels()
 // graph had refused to draw.
 const possibleSeedDepth = 1
 
+// beyondReach is the stored distance of a node reached only past the measured
+// scale (a possible seed's maxReachDepth-th move): reachable, but how far is
+// not measured, so it is served as ReachUnknown rather than ReachNone.
+const beyondReach = maxReachDepth + 1
+
 // seedDepthFor returns the BFS start depth for an exposed_to_internet edge.
 // An edge with no tier property is possible, like any unproven exposure.
 func seedDepthFor(e asset.Edge) int {
@@ -168,6 +173,9 @@ func (o reachOverlay) signalsFor(id string, s NodeSignals, rollup map[string]Nod
 	s.ToxicCombo = o.toxicCombo(id, rollup)
 	if h, ok := o.hops[id]; ok {
 		s.InternetHops = h
+		if h == beyondReach {
+			s.InternetHops = ReachUnknown
+		}
 	} else {
 		s.InternetHops = notReached
 	}
@@ -221,44 +229,42 @@ func internetHops(edges []asset.Edge) (map[string]int, int) {
 		}
 	}
 
-	// Seeds enter the frontier at their own depth, so a possible-tier entry point
-	// starts one hop in rather than at the origin. Sorted, because the frontier
-	// order at a given depth must not depend on map iteration.
-	byDepth := make(map[int][]string, 2)
-	for id, d := range seedDepth {
-		byDepth[d] = append(byDepth[d], id)
-	}
-	for d := range byDepth {
-		sort.Strings(byDepth[d])
-	}
-
+	// Each tier is walked for maxReachDepth moves of its own and enters at its
+	// own distance. A chain maxReachDepth moves long behind a possible seed
+	// therefore ends past the scale (possibleSeedDepth + maxReachDepth): it is
+	// reached but not measured, stored as beyondReach and served as
+	// ReachUnknown. Dropping it would read as "definitively not reachable" for
+	// a path that exists.
 	hops := make(map[string]int)
-	var frontier []string
-	for depth := 0; depth <= maxReachDepth; depth++ {
-		for _, s := range byDepth[depth] {
-			if _, ok := hops[s]; ok {
-				continue // already reached at an equal-or-shorter distance
-			}
-			hops[s] = depth
-			frontier = append(frontier, s)
+	seedsAt := make(map[int][]string, 2)
+	for id, d := range seedDepth {
+		seedsAt[d] = append(seedsAt[d], id)
+	}
+	for base, seeds := range seedsAt {
+		sort.Strings(seeds)
+		dist := make(map[string]int, len(seeds))
+		frontier := seeds
+		for _, id := range seeds {
+			dist[id] = 0
 		}
-		if depth == maxReachDepth || len(frontier) == 0 {
-			continue // at the cap we still admit seeds, we just stop expanding
-		}
-		var next []string
-		for _, id := range frontier {
-			for _, dst := range adj[id] {
-				if dst == "" {
-					continue
+		for moves := 1; moves <= maxReachDepth && len(frontier) > 0; moves++ {
+			var next []string
+			for _, id := range frontier {
+				for _, dst := range adj[id] {
+					if _, seen := dist[dst]; dst == "" || seen {
+						continue
+					}
+					dist[dst] = moves
+					next = append(next, dst)
 				}
-				if _, seen := hops[dst]; seen {
-					continue // already reached at an equal-or-shorter distance
-				}
-				hops[dst] = depth + 1
-				next = append(next, dst)
+			}
+			frontier = next
+		}
+		for id, moves := range dist {
+			if cur, ok := hops[id]; !ok || min(base+moves, beyondReach) < cur {
+				hops[id] = min(base+moves, beyondReach)
 			}
 		}
-		frontier = next
 	}
 
 	// Containment closure: everything inside a reached node is reachable AT that

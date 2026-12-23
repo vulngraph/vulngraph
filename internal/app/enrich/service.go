@@ -139,8 +139,9 @@ func WithRBACBindings(r RBACBindingResolver) Option {
 }
 
 // WithBeliefFormer enables forming a grounded true-severity belief on
-// every enrich, from the score + must-fix outputs. Fail-open — nil, or a form
-// error, never fails enrichment.
+// every enrich, from the score + must-fix outputs. A nil former forms nothing;
+// a form error fails the enrichment, so the job retries and the belief is
+// re-formed.
 func WithBeliefFormer(b BeliefFormer) Option {
 	return func(s *Service) { s.beliefs = b }
 }

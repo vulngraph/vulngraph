@@ -205,11 +205,11 @@ func TestEnrich_BeliefFormerErrorFailsEnrich(t *testing.T) {
 	require.True(t, bf.called)
 }
 
-// A panic inside any of Enrich's concurrent stages must fail the one finding
-// (or fail open, per that stage's contract) — never crash the worker pod. The
+// A panic inside any of Enrich's write goroutines must surface as an error that
+// fails the enrichment (the job retries) — never crash the worker pod. The
 // write goroutines run without River's job-level recover, so an unguarded
 // panic there took the whole pod down.
-func TestEnrich_PanicsAreConfinedToTheFinding(t *testing.T) {
+func TestEnrich_WritePanicsSurfaceAsErrors(t *testing.T) {
 	t.Run("record panic surfaces as error", func(t *testing.T) {
 		svc := NewService(&panickyFindingWriter{}, &fakeSignalRepo{}, nil)
 		_, err := svc.Enrich(context.Background(), sampleFinding())

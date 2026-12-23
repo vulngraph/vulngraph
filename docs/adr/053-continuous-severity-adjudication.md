@@ -63,7 +63,9 @@ accuracy → explainability → autonomy, with slices 1–3 as the shippable cor
   (Belief + grounding-contract `Validate`, deterministic `Reconcile` closing the
   score↔must-fix incoherence), ClickHouse persistence (the `beliefs` table,
   RMT + 90d TTL), read API `GET /api/beliefs/{finding_id}`, and enrich-time
-  population via the fail-open `BeliefFormer` seam. No LLM in this slice.
+  population via the `BeliefFormer` seam. No LLM in this slice. (The seam was
+  first fail-open; forming beliefs now fails the enrichment so the work is
+  retried and the belief re-formed, see the CHANGELOG.)
 - **Slice 2 (adversarial adjudication + real LLM) — implemented, off by default.**
   `NeedsAdjudication` (attention-by-disagreement gate), `Adjudicate` (N-sample
   convergence over a `Sampler` seam), and the cost-bounded `Adjudicator.Run`

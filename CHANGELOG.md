@@ -11,6 +11,13 @@ contain breaking changes; they are called out in its entry.
 - On ClickHouse Cloud, where each pooled connection can reach a different replica, a read could miss rows another connection had just inserted and act on that. The graph worker could read the load set from a lagging replica, see an unchanged digest, skip the rebuild and keep a stale graph until the 2 hour safety interval; partial correlation could find none of the assets it was triggered for and do nothing; the finding-change page and enrichment hydration could end a batch early or drop findings as deleted; asset retirement could miss a fresh sighting and resolve findings as `resource_gone`; and resolving a finding could write back a stale row over a newer sync. These reads now run with `select_sequential_consistency` (one Keeper round trip each, a no-op on single-node MergeTree), through `dbutil.ReadOwnWrites` in `pkg/db`.
 
 ## [0.1.5] - 2026-12-23
+### Added
+- MCP: an agent can now reproduce the numbers the Findings and Assets pages show. `list_findings` takes `resource_id`, `check_id`, `owner`, `environment`, `min_score`, `must_fix`, `safe`, `include_resolved`, `sort`, `limit` and `cursor`, validated by the parser `GET /api/findings` uses, and `search_assets` takes `provider`, `region`, `account_id`, `exposed`, `min_score` and `cursor`; both return `next_cursor` on a full page. New read-only tools `get_findings_summary` and `get_asset_summary` return the same counts as `GET /api/findings/summary` and `GET /api/assets/summary`. They cover the whole estate, so a credential limited to some accounts cannot call them. `GET /api/findings/summary` also returns `unenriched`, the open findings with no score band yet, and Home reads it instead of subtracting the bands in the browser.
+
+### Changed
+- **Breaking:** MCP: `list_findings` now returns `{findings, count, next_cursor}` instead of a bare array and sorts by score, highest first, like `GET /api/findings` (it listed newest first); pass `sort: detected` for the old order. `search_assets` no longer claims finding counts in its description: its rows never carried them. Use `list_findings` with `resource_id`.
+
+## [0.1.5] - 2026-12-23
 
 ### Fixed
 - On ClickHouse Cloud, every full correlation sweep could fail with `PublishFindingRisk: pinned 0 rows, expected N`. The pooled connections reach different replicas, and the pin and its count read the rows the same publish had just inserted on another connection; a replica that had not yet caught up saw none of them. Both reads now use `select_sequential_consistency=1`, which makes a SharedMergeTree replica catch up with every acknowledged insert first and is ignored by a single-node MergeTree. The count check still fails the publish when rows are missing.

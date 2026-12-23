@@ -252,36 +252,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			return out, nil
 		},
 	})
-	h.register(tool{
-		Name: "list_findings",
-		Description: "List security findings, optionally filtered by source and severity. Each row carries its suppression " +
-			"standing: is_suppressed / exception_expired are only present when suppression_known is true; " +
-			"suppression_known false means NOT MEASURED, never 'not suppressed'.",
-		InputSchema: objSchema(map[string]any{
-			"source":   strProp("filter by source (cspm, supply_chain; nuclei is historical)"),
-			"severity": strProp("filter by severity"),
-		}),
-		handler: func(ctx context.Context, args map[string]any) (any, error) {
-			f := finding.Filter{ResourceAccountIn: scopeAccounts(ctx)}
-			f.Source, _ = args["source"].(string)
-			if raw := args["severity"]; raw != nil {
-				s, _ := raw.(string)
-				sev, ok := finding.ParseSeverity(s)
-				if !ok {
-					return nil, fmt.Errorf("list_findings: %w: severity must be one of critical, high, medium, low, info", errInvalidParams)
-				}
-				f.Severity = sev
-			}
-			fs, err := findings.List(ctx, f)
-			if err != nil {
-				return nil, fmt.Errorf("list_findings: %w", err)
-			}
-			if h.annotate == nil {
-				return assetctx.Unmeasured(fs), nil
-			}
-			return h.annotate.Annotate(ctx, fs), nil
-		},
-	})
+	h.registerListFindings(findings)
 	h.register(tool{
 		Name:        "get_finding_context",
 		Description: "Full context for one finding: the reasoning decision (action + rationale), blast radius, provenance (who owns it, where it was deployed from), the score-factor breakdown, its notes (context only; status proposed means no person has confirmed it; NotesKnown false means not read, never 'no notes'), CodeLinks (the same check's IaC finding in the repository whose Terraform state owns the resource, or for an IaC finding the live findings on the resources it declares; CodeLinksKnown false means not read), and peer findings on the same resource, and a skills hint (names of investigation skills that may fit; skills_known false means not read). Use this to judge whether a finding is real and what it can reach.",
@@ -409,51 +380,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 
 	// ── Investigation tools (investigate_resource: tools_investigate.go) ─────
 
-	h.register(tool{
-		Name:        "search_assets",
-		Description: "Search for assets by any identifier: IP address, hostname, EC2 instance ID, ARN, resource type, or free text. Returns matching assets with their risk scores and finding counts. Use when you need to find what asset an IP or identifier belongs to.",
-		InputSchema: objSchema(map[string]any{
-			"query": strProp("search query: IP, hostname, ARN, instance ID, or free text"),
-			"type":  strProp("optional: filter by asset type (ec2_instance, s3_bucket, iam_role, etc.)"),
-			"limit": intProp("max results to return (default 10, max 50)"),
-		}, "query"),
-		handler: func(ctx context.Context, args map[string]any) (any, error) {
-			q, _ := args["query"].(string)
-			if q == "" {
-				return nil, fmt.Errorf("search_assets: %w: query is required", errInvalidParams)
-			}
-			typ, _ := args["type"].(string)
-			requested, err := optionalInt(args, "limit")
-			if err != nil {
-				return nil, fmt.Errorf("search_assets: %w", err)
-			}
-			limit := clamp(requested, 10, 1, 50)
-			results, err := assets.List(ctx, asset.Filter{
-				Search:    q,
-				Type:      typ,
-				Limit:     limit,
-				AccountIn: scopeAccounts(ctx),
-			})
-			if err != nil {
-				return nil, fmt.Errorf("search_assets: %w", err)
-			}
-			// Return a lightweight summary view.
-			out := make([]map[string]any, 0, len(results))
-			for _, a := range results {
-				out = append(out, map[string]any{
-					"id":         a.ID,
-					"name":       a.Name,
-					"type":       a.Type,
-					"provider":   a.Provider,
-					"region":     a.Region,
-					"risk_score": a.RiskScore,
-					"public_ip":  a.PublicIP,
-					"private_ip": a.PrivateIP,
-				})
-			}
-			return map[string]any{"assets": out, "count": len(out)}, nil
-		},
-	})
+	h.registerSearchAssets(assets)
 
 	// Live cloud reads (and connector listing) — role-gated and audited (tools_cloud.go).
 	h.registerLiveTools(liveAWS, connectors)

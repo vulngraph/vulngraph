@@ -5,7 +5,7 @@ import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
 
-const summaryData = { total: 100, by_severity: { critical: 7, high: 31 }, by_band: { page: 4, high: 20, pipeline: 50, monitor: 26 } };
+const summaryData = { total: 100, by_severity: { critical: 7, high: 31 }, by_band: { page: 4, high: 20, pipeline: 50, monitor: 26 }, unenriched: 0 };
 const complianceData = { total: 28, passing: 10, controls: [] };
 const connectorData = [
   { id: "c1", type: "aws", name: "aws-1", sync_status: "ok", last_synced_at: "2026-06-15T00:00:00Z" },
@@ -252,7 +252,7 @@ test("an empty queue that loaded still reads as no verdicts waiting", async () =
 
 test("unscored findings with an empty page band say not scored yet, never nothing needs a fix", async () => {
   server.use(
-    http.get("/api/findings/summary", () => HttpResponse.json({ total: 40, by_severity: {}, by_band: {} })),
+    http.get("/api/findings/summary", () => HttpResponse.json({ total: 40, by_severity: {}, by_band: {}, unenriched: 40 })),
     ...baseHandlers(),
   );
   renderApp("/");
@@ -267,7 +267,7 @@ test("unscored findings with an empty page band say not scored yet, never nothin
 test("a fully scored account with an empty page band keeps the all-clear card", async () => {
   server.use(
     http.get("/api/findings/summary", () =>
-      HttpResponse.json({ total: 10, by_severity: {}, by_band: { high: 4, pipeline: 3, monitor: 3 } })),
+      HttpResponse.json({ total: 10, by_severity: {}, by_band: { high: 4, pipeline: 3, monitor: 3 }, unenriched: 0 })),
     ...baseHandlers(),
   );
   renderApp("/");

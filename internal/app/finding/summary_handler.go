@@ -8,10 +8,14 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-type summaryResponse struct {
+// SummaryResponse is the wire shape of GET /api/findings/summary, shared with
+// the MCP get_findings_summary tool.
+type SummaryResponse struct {
 	Total      int            `json:"total"`
 	BySeverity map[string]int `json:"by_severity"`
 	ByBand     map[string]int `json:"by_band"`
+	// Unenriched counts findings with no band yet: total minus every band.
+	Unenriched int `json:"unenriched"`
 	// Owner/environment facets: "" is the not-yet-resolved bucket, "unowned"
 	// the resolved-to-nobody one (see finding.Summary).
 	ByOwner       map[string]int `json:"by_owner"`
@@ -23,6 +27,19 @@ type summaryResponse struct {
 	ComputedAt time.Time `json:"computed_at"`
 }
 
+// NewSummaryResponse shapes a Summary for the wire.
+func NewSummaryResponse(sum Summary) SummaryResponse {
+	resp := SummaryResponse{
+		Total: sum.Total, BySeverity: map[string]int{}, ByBand: sum.ByBand, Unenriched: sum.Unenriched,
+		ByOwner: countsOrEmpty(sum.ByOwner), ByEnvironment: countsOrEmpty(sum.ByEnvironment),
+		RuntimeAlerts: sum.RuntimeAlerts, ComputedAt: sum.ComputedAt.UTC(),
+	}
+	for sev, n := range sum.BySeverity {
+		resp.BySeverity[string(sev)] = n
+	}
+	return resp
+}
+
 // Summary returns aggregate finding counts for the overview dashboard, optionally
 // scoped by ?source=. Route: GET /api/findings/summary.
 func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
@@ -32,16 +49,7 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to summarise findings"))
 		return
 	}
-
-	resp := summaryResponse{
-		Total: sum.Total, BySeverity: map[string]int{}, ByBand: sum.ByBand,
-		ByOwner: countsOrEmpty(sum.ByOwner), ByEnvironment: countsOrEmpty(sum.ByEnvironment),
-		RuntimeAlerts: sum.RuntimeAlerts, ComputedAt: sum.ComputedAt.UTC(),
-	}
-	for sev, n := range sum.BySeverity {
-		resp.BySeverity[string(sev)] = n
-	}
-	writeJSON(r.Context(), w, http.StatusOK, resp)
+	writeJSON(r.Context(), w, http.StatusOK, NewSummaryResponse(sum))
 }
 
 // countsOrEmpty keeps a facet an object on the wire even when nothing was

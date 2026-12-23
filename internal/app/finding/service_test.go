@@ -73,6 +73,8 @@ func (f *fakeRepo) Summary(_ context.Context, filter Filter) (Summary, error) {
 		out.BySeverity[fnd.Severity]++
 		if fnd.ScoreBand != "" {
 			out.ByBand[fnd.ScoreBand]++
+		} else {
+			out.Unenriched++
 		}
 	}
 	return out, nil

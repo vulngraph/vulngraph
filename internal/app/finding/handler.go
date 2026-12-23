@@ -5,10 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 	"time"
 
-	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -101,10 +99,6 @@ type findingResponse struct {
 	Environment     string `json:"environment"`
 }
 
-// validEnvironments are the values ?environment= accepts — the classifier's
-// closed set (asset.Environment).
-var validEnvironments = map[string]bool{"prod": true, "staging": true, "dev": true, "unknown": true}
-
 // lifecycleTime maps the zero/sentinel DateTime to nil so JSON omits it.
 func lifecycleTime(t time.Time) *time.Time {
 	if t.IsZero() || t.Year() <= 2000 {
@@ -125,48 +119,10 @@ type findingPage struct {
 // default; ?sort=detected reverts to newest-first. Pass ?cursor= (from a prior
 // response's next_cursor) to page forward.
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	f := Filter{
-		Source:          q.Get("source"),
-		ResourceID:      q.Get("resource_id"),
-		CheckID:         q.Get("check_id"),
-		SortByScore:     q.Get("sort") != "detected",
-		SafeOnly:        q.Get("safe") == "true",
-		MustFixOnly:     q.Get("must_fix") == "true",
-		IncludeResolved: q.Get("include_resolved") == "true",
-		Cursor:          q.Get("cursor"),
-		// Owners are stored normalised, so "@acme/Payments" and "payments"
-		// select the same team.
-		Owner:       asset.NormalizeOwner(q.Get("owner")),
-		Environment: q.Get("environment"),
-	}
-	if raw := q.Get("severity"); raw != "" {
-		sev, ok := ParseSeverity(raw)
-		if !ok {
-			errs.WriteHTTPError(w, errs.InvalidInput("severity must be one of critical, high, medium, low, info"))
-			return
-		}
-		f.Severity = sev
-	}
-	if f.Environment != "" && !validEnvironments[f.Environment] {
-		errs.WriteHTTPError(w, errs.InvalidInput("environment must be one of prod, staging, dev, unknown"))
+	f, err := ParseListFilter(r.URL.Query())
+	if err != nil {
+		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
 		return
-	}
-	if raw := q.Get("limit"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 0 {
-			errs.WriteHTTPError(w, errs.InvalidInput("limit must be a non-negative integer"))
-			return
-		}
-		f.Limit = n
-	}
-	if raw := q.Get("min_score"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 0 || n > 100 {
-			errs.WriteHTTPError(w, errs.InvalidInput("min_score must be between 0 and 100"))
-			return
-		}
-		f.MinScore = uint8(n)
 	}
 
 	findings, err := h.svc.List(r.Context(), f)
@@ -203,12 +159,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// A full page may have more behind it — hand back a cursor to seek past the
-	// last row. A short page is the end, so no cursor.
-	page := findingPage{Items: out}
-	if len(findings) == effectiveLimit(f.Limit) {
-		page.NextCursor = EncodeCursor(findings[len(findings)-1], f.SortByScore)
-	}
+	page := findingPage{Items: out, NextCursor: NextCursor(findings, f)}
 	writeJSON(r.Context(), w, http.StatusOK, page)
 }
 

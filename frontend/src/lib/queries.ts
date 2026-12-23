@@ -24,6 +24,7 @@ import {
   type AssetPage,
   type AssetSummary,
   type AssetLocations,
+  type PackageFindingsRollup,
   type BlastRadius,
   type ComplianceCoverage,
   type ComplianceFramework,
@@ -705,6 +706,17 @@ export function useAssetLocations(id: string, enabled = true) {
   return useQuery({
     queryKey: ["asset-locations", id],
     queryFn: () => api.get<AssetLocations>(`/api/assets/${encodeURIComponent(id)}/locations`),
+    enabled: !!id && enabled,
+  });
+}
+
+// useAssetPackageFindings reads the open findings on the packages a container
+// image or VM runs (GET /api/assets/{id}/package-findings). A failed read is an
+// error state, never a zero count — callers must show it as unknown.
+export function useAssetPackageFindings(id: string, enabled = true) {
+  return useQuery({
+    queryKey: ["asset-package-findings", id],
+    queryFn: () => api.get<PackageFindingsRollup>(`/api/assets/${encodeURIComponent(id)}/package-findings`),
     enabled: !!id && enabled,
   });
 }

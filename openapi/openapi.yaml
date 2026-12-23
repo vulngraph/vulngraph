@@ -83,6 +83,8 @@ paths:
     $ref: './domains/asset.yaml#/components/pathItems/getBlastRadius'
   /api/assets/{id}/locations:
     $ref: './domains/asset.yaml#/components/pathItems/getAssetLocations'
+  /api/assets/{id}/package-findings:
+    $ref: './domains/finding.yaml#/components/pathItems/getAssetPackageFindings'
   /api/assets/{id}/changes:
     $ref: './domains/asset.yaml#/components/pathItems/getAssetChanges'
   /api/assets/{id}/package-inventory:

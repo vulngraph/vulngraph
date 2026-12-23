@@ -52,7 +52,7 @@ func TestOpenAPIContract(t *testing.T) {
 	// A finding carrying routing context, and a channel scoped by it, so the
 	// owner/environment/suppression fields validate populated, not only empty.
 	routedFinding, routedAsset := seedRoutedFinding(t)
-	locationsPkg := seedLocationsPackage(t)
+	locationsPkg, locationsImage := seedLocationsPackage(t)
 	channelName := "contract-routing-" + time.Now().Format("150405.000000")
 	channelBody := `{"type":"webhook","name":"` + channelName + `","webhook_url":"https://example.com/h","enabled":true,` +
 		`"event_types":["finding"],"severities":[],"owner_teams":["@acme/Payments"],"environments":["prod"],"route_unowned":true}`
@@ -100,6 +100,12 @@ func TestOpenAPIContract(t *testing.T) {
 		{"asset locations of a non-package", http.MethodGet, "/api/assets/" + routedAsset + "/locations", viewer, "", http.StatusBadRequest},
 		{"asset locations bad limit", http.MethodGet, "/api/assets/" + locationsPkg + "/locations?limit=0", viewer, "", http.StatusBadRequest},
 		{"asset locations unauthenticated", http.MethodGet, "/api/assets/" + locationsPkg + "/locations", nil, "", http.StatusUnauthorized},
+		{"package findings of an image", http.MethodGet, "/api/assets/" + locationsImage + "/package-findings", viewer, "", http.StatusOK},
+		{"package findings top", http.MethodGet, "/api/assets/" + locationsImage + "/package-findings?top=1", viewer, "", http.StatusOK},
+		{"package findings unknown asset", http.MethodGet, "/api/assets/nope/package-findings", viewer, "", http.StatusNotFound},
+		{"package findings of a package", http.MethodGet, "/api/assets/" + locationsPkg + "/package-findings", viewer, "", http.StatusBadRequest},
+		{"package findings bad top", http.MethodGet, "/api/assets/" + locationsImage + "/package-findings?top=0", viewer, "", http.StatusBadRequest},
+		{"package findings unauthenticated", http.MethodGet, "/api/assets/" + locationsImage + "/package-findings", nil, "", http.StatusUnauthorized},
 		{"asset detail with owner", http.MethodGet, "/api/assets/" + routedAsset, admin, "", http.StatusOK},
 		{"create scoped channel", http.MethodPost, "/api/alerts/channels", admin, channelBody, http.StatusCreated},
 		{"create channel bad environment", http.MethodPost, "/api/alerts/channels", admin,
@@ -496,7 +502,7 @@ func seedRoutedFinding(t *testing.T) (findingID, assetID string) {
 
 // seedLocationsPackage seeds a package shipped by one image that a pod runs and
 // a repository claims, so the locations response validates populated.
-func seedLocationsPackage(t *testing.T) string {
+func seedLocationsPackage(t *testing.T) (pkgPath, imagePath string) {
 	t.Helper()
 	ctx := context.Background()
 	ch, err := db.NewCH(ctx, chDSN, 0)
@@ -520,9 +526,18 @@ func seedLocationsPackage(t *testing.T) string {
 		{SrcID: img, SrcType: "container_image", DstID: repoID, DstType: "github_repo", EdgeType: "defined_in",
 			Properties: map[string]string{"provenance": "image_ref", "confidence": "medium"}},
 	}))
+	findings := finding.NewCHRepo(ch)
+	pkgFinding := finding.Finding{ID: p + "-f", Source: "supply_chain", Type: "vulnerability", Severity: finding.SeverityCritical,
+		Title: "CVE-2026-0001 in lib", ResourceType: "package", ResourceID: pkg, CheckID: "CVE-2026-0001", DetectedAt: now,
+		Score: 92, ScoreBand: "page", EnrichedAt: now, KnownExploited: true,
+		Metadata: map[string]string{"package": "lib", "version": "1.0", "fixed_version": "1.1"}}
+	require.NoError(t, findings.Upsert(ctx, []finding.Finding{pkgFinding}))
+	require.NoError(t, findings.UpsertEnrichment(ctx, []finding.Enrichment{finding.EnrichmentOf(pkgFinding)}))
 	t.Cleanup(func() {
 		_ = ch.Exec(ctx, "ALTER TABLE assets DELETE WHERE startsWith(id, ?) OR id = ?", p, pkg)
+		_ = ch.Exec(ctx, "ALTER TABLE findings DELETE WHERE id = ?", pkgFinding.ID)
+		_ = ch.Exec(ctx, "ALTER TABLE finding_enrichment DELETE WHERE id = ?", pkgFinding.ID)
 		_ = ch.Exec(ctx, "ALTER TABLE graph_edges DELETE WHERE startsWith(src_id, ?)", p)
 	})
-	return url.PathEscape(pkg)
+	return url.PathEscape(pkg), url.PathEscape(img)
 }

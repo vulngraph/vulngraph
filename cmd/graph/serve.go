@@ -193,7 +193,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	connectorSvc := connector.NewService(connector.NewPGRepo(pool), cipher).WithOrgDiscoverer(newAWSOrgDiscoverer()).
 		WithAudit(adminAudit)
 	assetSvc.WithDeletionProofs(connectorSvc)
-	findingSvc := finding.NewService(finding.NewCHRepo(ch)).
+	findingRepo := finding.NewCHRepo(ch)
+	findingSvc := finding.NewService(findingRepo).
 		// A resolve ends the finding's alert episode, so a regression re-alerts.
 		WithResolveObserver(enrichcache.NewService(enrichcache.NewPGRepo(pool))).
 		// A manual resolve is audited; on an API key it must pass the same
@@ -321,9 +322,10 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	runtimeEventRepo := runtimeevent.NewCHRepo(ch)
 	runtimeExpectRepo := runtimeevent.NewExpectationPGRepo(pool)
 	runtimeEventReader := runtimeevent.NewReader(runtimeEventRepo, assetSvc).WithExpectations(runtimeExpectRepo)
+	packageRollupSvc := finding.NewPackageRollupService(assetSvc, findingRepo).WithSuppressions(suppressSvc)
 	assetCtxSvc := assetctx.NewService(assetSvc, findingSvc).WithSuppressions(suppressSvc).WithNotes(noteSvc).WithKnowledge(noteSvc).
 		WithRuntimeEvents(runtimeEventReader).WithWorkloads(assetSvc, findingSvc).WithRuntimeImpact(assetSvc).
-		WithFixLocations(assetSvc, ownerTagKeys(getenv))
+		WithFixLocations(assetSvc, ownerTagKeys(getenv)).WithPackageFindings(packageRollupSvc)
 	var riskTiers []explore.Repo
 	if engineRepo != nil {
 		riskTiers = append(riskTiers, engineRepo)
@@ -561,7 +563,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).WithEstateOverview(overviewSvc).WithFindingSummary(findingSvc).WithAssetSummary(assetSvc).
 		WithResourceRefresh(enqueuer, assetSvc, connectorSvc, auth.NewKeyedLimiter(1, 2)).
 		WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc}).WithGraphExamples(graphstore.AgentExamples()).
-		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithPrecedents(codeFixSvc).WithLocations(assetSvc).WithSkills(skillSvc).
+		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithPrecedents(codeFixSvc).WithLocations(assetSvc).WithPackageFindings(packageRollupSvc).WithSkills(skillSvc).
 		WithIdentitySummary(identitySvc).WithDSPMSummary(cypherRunner).WithCostSummary(costdataSvc, findingSvc).WithLLMUsage(llmUsage).
 		WithDecisions(respondHandler, governSvc).WithDriftEvents(asset.NewDriftSource(assetCHRepo, pool)).WithSuppressionList(suppressSvc).
 		WithFindingClusters(findingSvc).WithBeliefs(beliefSvc).WithSavedQueries(savedQuerySvc).WithPolicy(policySvc).WithIntel(intelSvc).WithNoteReads(noteSvc)
@@ -577,22 +579,23 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		Auth:     authHandler,
 		Asset: asset.NewHandler(assetSvc, httpsrv.AssetRiskProvider(findingSvc)).WithOwnerTagKeys(ownerTagKeys(getenv)).
 			WithWorkloadReach(assetctx.NewWorkloadReach(assetSvc)),
-		Connector:     connector.NewHandler(connectorSvc, enqueuer),
-		Finding:       finding.NewHandler(findingSvc, suppressSvc),
-		FindingCtx:    findingctx.NewHandler(findingCtxSvc),
-		Belief:        belief.NewHandler(beliefSvc),
-		Suppress:      suppress.NewHandler(suppressSvc),
-		Note:          note.NewHandler(noteSvc),
-		Skill:         skill.NewHandler(skillSvc),
-		Respond:       respondHandler,
-		Refine:        respond.NewRefineHandler(respond.NewCHRepo(ch), findingSvc, llmUsage.Client(llmClient, llmusage.PurposeRefine)),
-		Compliance:    compliance.NewHandler(complianceSvc),
-		Govern:        governHandler,
-		MCP:           mcpHandler,
-		AgentWork:     agentwork.NewHandler(agentWorkSvc),
-		CodeFix:       codefix.NewHandler(codeFixSvc),
-		DriftAnalysis: driftanalysis.NewHandler(driftAnalyses),
-		PkgInv:        pkginv.NewHandler(pkgInvSvc),
+		Connector:       connector.NewHandler(connectorSvc, enqueuer),
+		Finding:         finding.NewHandler(findingSvc, suppressSvc),
+		PackageFindings: finding.NewPackageRollupHandler(packageRollupSvc),
+		FindingCtx:      findingctx.NewHandler(findingCtxSvc),
+		Belief:          belief.NewHandler(beliefSvc),
+		Suppress:        suppress.NewHandler(suppressSvc),
+		Note:            note.NewHandler(noteSvc),
+		Skill:           skill.NewHandler(skillSvc),
+		Respond:         respondHandler,
+		Refine:          respond.NewRefineHandler(respond.NewCHRepo(ch), findingSvc, llmUsage.Client(llmClient, llmusage.PurposeRefine)),
+		Compliance:      compliance.NewHandler(complianceSvc),
+		Govern:          governHandler,
+		MCP:             mcpHandler,
+		AgentWork:       agentwork.NewHandler(agentWorkSvc),
+		CodeFix:         codefix.NewHandler(codeFixSvc),
+		DriftAnalysis:   driftanalysis.NewHandler(driftAnalyses),
+		PkgInv:          pkginv.NewHandler(pkgInvSvc),
 		// 30 plans a minute per key, bursting 5, charged before the body is read.
 		IaCPlan:       iacplan.NewHandler(iacplan.NewService(adminAudit, auth.NewKeyedLimiter(30, 5))),
 		RuntimeEvents: runtimeevent.NewHandler(runtimeEventSvc, runtimeEventReader.WithImpact(assetCtxSvc)).WithExpectations(runtimeExpectSvc),

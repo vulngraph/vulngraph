@@ -18,6 +18,7 @@ type Repo interface {
 	ImagesOfPackage(ctx context.Context, packageID string, limit int) ([]string, bool, error)
 	OtherRunnersOfPackage(ctx context.Context, packageID string, limit int) (int, bool, error)
 	RunnersOfImages(ctx context.Context, imageIDs []string, limit int) ([]Edge, bool, error)
+	PackagesOfRunner(ctx context.Context, runnerID string, limit int) ([]string, bool, error)
 	AnyConfirmedExposure(context.Context, []string) (bool, error)
 	ConfirmedExposureIDs(context.Context, []string) ([]string, error)
 	UpsertAssets(ctx context.Context, assets []Asset) error

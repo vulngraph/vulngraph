@@ -156,6 +156,39 @@ components:
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
 
+    getAssetPackageFindings:
+      get:
+        operationId: getAssetPackageFindings
+        tags: [findings]
+        summary: Open findings on the packages a container image or VM runs
+        description: >
+          Findings are keyed to the shared package asset, so an image's or host's own findings never include them.
+          This rolls up the open findings on the packages with a fresh runs_package edge from the asset: total,
+          by severity, known-exploited count, highest score and the top findings. count_at_least true means a lower
+          bound (the package list was cut short, or is not a complete inventory, so total 0 is not "clean"). An
+          account-limited credential reads only an image or VM of its accounts. A read that fails is a 503, never a
+          zero count.
+        parameters:
+          - { $ref: '../openapi.yaml#/components/parameters/IdPath' }
+          - name: top
+            in: query
+            description: Findings to list (default 5, capped at 20).
+            schema: { type: integer, minimum: 1 }
+        responses:
+          '200':
+            description: The rollup.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/PackageFindingsRollup' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+          '503':
+            description: The findings on the asset's packages could not be read, so nothing is known about them.
+            content:
+              application/problem+json:
+                schema: { $ref: '../openapi.yaml#/components/schemas/Problem' }
+
     resolveFinding:
       post:
         operationId: resolveFinding
@@ -187,6 +220,51 @@ components:
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
 
   schemas:
+    PackageFindingsRollup:
+      type: object
+      required: [asset_id, asset_type, packages_count, packages_truncated, inventory_known, cve_matchable, count_at_least, lower_bound_reasons, total, top_suppressed_count, by_severity, known_exploited_count, unscored_count, max_score, top]
+      properties:
+        asset_id: { type: string }
+        asset_type: { type: string }
+        packages_count: { type: integer, description: Packages looked up for the asset. }
+        packages_truncated: { type: boolean, description: 'The asset runs more packages than were read, so every count is a lower bound.' }
+        inventory_known: { type: boolean, description: 'The package list is a complete observation. False for a VM with no recorded inventory and for an image with no recorded packages.' }
+        cve_matchable: { type: boolean, description: 'False for a VM whose OS no advisory feed fully covers: its complete package list still cannot support a "no CVEs" verdict. Images carry the same gap as a coverage finding (coverage_gap).' }
+        count_at_least: { type: boolean, description: 'The counts are a lower bound (see lower_bound_reasons); total 0 is then unmeasured, not "no findings".' }
+        lower_bound_reasons:
+          type: array
+          description: 'Why count_at_least is true. packages_truncated: the package list was cut; inventory_unknown: not a complete observation; cve_not_matchable: the OS has no advisory feed; coverage_gap: the image has an open coverage finding (some packages were not matched or inventoried).'
+          items: { type: string, enum: [packages_truncated, inventory_unknown, cve_not_matchable, coverage_gap] }
+        top_suppressed_count: { type: integer, description: 'Suppressed findings among top; meaningful only when every top row has suppression_known. total includes suppressed findings.' }
+        total: { type: integer, description: 'Open findings on the asset''s packages, suppressed ones included.' }
+        by_severity:
+          type: object
+          additionalProperties: { type: integer }
+        known_exploited_count: { type: integer }
+        unscored_count: { type: integer, description: 'Open findings enrichment has not scored yet; max_score ignores them.' }
+        max_score: { type: integer }
+        max_score_band: { type: string }
+        top:
+          type: array
+          description: The highest-scoring findings, known-exploited first on a tie.
+          items: { $ref: '#/components/schemas/PackageFindingEntry' }
+    PackageFindingEntry:
+      type: object
+      required: [id, title, package_id, severity, score, known_exploited, suppression_known, is_suppressed, exception_expired]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        package_id: { type: string, description: The package asset the finding is keyed to. }
+        package: { type: string }
+        version: { type: string }
+        fixed_version: { type: string }
+        severity: { type: string }
+        score: { type: integer }
+        score_band: { type: string }
+        known_exploited: { type: boolean }
+        suppression_known: { type: boolean, description: 'False when the suppression lookup failed or is not wired: is_suppressed and exception_expired are then unmeasured.' }
+        is_suppressed: { type: boolean }
+        exception_expired: { type: boolean }
     CostAtRisk:
       type: object
       required: [min_score, total, returned, by_type, by_provider, cost_bearing_types, items]

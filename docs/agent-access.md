@@ -252,14 +252,14 @@ Every tool the endpoint registers:
 | `graph_query` | Answers a natural-language question about the graph with matching assets and relationships, using the configured server-side model. |
 | `get_graph_schema` | The graph schema to read before writing Cypher: query rules, queryable labels and their properties, traversable relationships with their direction, and ten worked examples. `label` returns one label in full; `format: json` returns the machine-readable schema. |
 | `list_graph_examples` | Worked Cypher examples to adapt (the console catalogue and the named queries), filtered by `category` or `text`. |
-| `run_cypher` | Runs a read-only Cypher query against the graph. Write statements are rejected. A query the engine refuses comes back as invalid params with the reason and the schema check's hints. |
+| `run_cypher` | Runs a read-only Cypher query against the graph. Write statements are rejected. `max_nodes` and `max_edges` default to 500 and 2000 and are capped at 2000 and 5000, like `POST /api/graph/cypher`; a value of 0 or less means the default. A query the engine refuses comes back as invalid params with the reason and the schema check's hints. |
 | `validate_cypher` | Checks a Cypher query against the read-only guard and the graph schema without running it: unknown labels, relationships and properties, unloaded or reversed relationships, an unescaped `Group`, and flags compared to true/false, each with a hint. |
 | `get_graph_stats` | Node counts and whether the graph engine is ready. |
-| `search_assets` | Finds assets by IP, hostname, instance ID, ARN, resource type or free text. |
+| `search_assets` | Finds assets by IP, hostname, instance ID, ARN, resource type or free text. `query` is required. `limit` defaults to 10 and is clamped to 1 to 50; a `limit` that is not a number is invalid params. |
 | `get_asset_context` | Asset details, blast radius and `fix_location` (see below). |
 | `investigate_resource` | Full context for a resource given as an asset ID, IP, instance ID, ARN or hostname: details, findings with their suppression state, blast radius and notes. |
 | `get_alert_context` | Graph context for a SIEM alert from IPs, ARNs, instance IDs, hostnames, emails or namespace/name identifiers. Unresolved identifiers are reported. |
-| `list_findings` | Lists findings by source and severity, each with its suppression state. |
+| `list_findings` | Lists findings by source and severity, each with its suppression state. `severity` is one of `critical`, `high`, `medium`, `low` or `info` (any letter case); any other value, including a non-string, is invalid params rather than an empty list. |
 | `get_finding_context` | One finding with its reasoning decision, blast radius, provenance, score factors and peer findings. |
 | `list_skills` | The enabled [investigation skills](#investigation-skills) the credential may load: name, description, source, version, digest, what each applies to and whether its tools are available. |
 | `get_skill` | One skill's procedure as markdown, by name (and optionally pinned by `digest`). Guidance only: it grants no permission. |
@@ -308,12 +308,13 @@ to about 1.9 times the cap.
 
 A tool that ran and failed returns a normal response with `isError: true` and one text block, as the MCP
 specification says, so the model sees the failure and can adjust. That block is neither fenced nor JSON: the
-text is the fixed string `tool execution failed`, and the detail is in the server log. Earlier versions
+text is the fixed string `tool execution failed`, and the detail is in the server log. The one exception is
+`graph_query` on a deployment with no LLM provider, whose text is `graph_query unavailable: no LLM provider configured; use run_cypher`. Earlier versions
 answered these failures with a JSON-RPC `-32603` error, so a client that treated every `-32603` as a tool
 failure must also check `isError`. `-32603` is still sent in two cases: an execution cut off with its outcome
 unknown (the client must check the cloud console and must not retry it) and a `run_cypher` resource-limit or
 timeout error. The other refusals keep their JSON-RPC errors: `-32001` for a refusal such as a missing role,
-grant, approval or tool allowlist, an inventory-scoped key calling another tool, or an unauthenticated caller, `-32602` for invalid params, `-32601` for an unknown tool and `-32029` for the rate and budget
+grant, approval or tool allowlist, an inventory-scoped key calling another tool, or an unauthenticated caller, `-32602` for invalid params (a missing or mistyped required argument, an unknown `severity`, and an asset or finding id that does not exist), `-32601` for an unknown tool and `-32029` for the rate and budget
 limits.
 
 Write Cypher in three steps: read the schema with `get_graph_schema`, check the query with

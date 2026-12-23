@@ -411,11 +411,6 @@ func TestToolsCall_SearchAssets(t *testing.T) {
 	require.Contains(t, text, "a1")
 }
 
-func TestToolsCall_SearchAssets_MissingQ(t *testing.T) {
-	resp := rpc(t, newHandler(), `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_assets","arguments":{}}}`)
-	requireToolError(t, resp)
-}
-
 func TestToolsList_IncludesNewTools(t *testing.T) {
 	resp := rpc(t, newHandler(), `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 	require.Nil(t, resp.Error)

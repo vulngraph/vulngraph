@@ -100,6 +100,11 @@ func errOutOfScope(kind, id string) error {
 	return fmt.Errorf("%w: no %s %q among this credential's accounts", errInvalidParams, kind, id)
 }
 
+// errNotFound answers a read of an id that does not exist.
+func errNotFound(kind, id string) error {
+	return fmt.Errorf("%w: no %s %q", errInvalidParams, kind, id)
+}
+
 // IsTool reports whether name is a registered tool: what a credential's
 // tool limit may list.
 func (h *Handler) IsTool(name string) bool {

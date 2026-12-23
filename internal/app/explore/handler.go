@@ -418,7 +418,7 @@ func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPErrorViolations(w, errs.InvalidInput(msg), lintViolations(req.Query))
 		return
 	}
-	maxNodes, maxEdges := cypherCaps(req.MaxNodes, req.MaxEdges)
+	maxNodes, maxEdges := CypherCaps(req.MaxNodes, req.MaxEdges)
 	res, err := h.cypher.RunCypher(r.Context(), req.Query, maxNodes, maxEdges)
 	var rej *QueryRejection
 	var lim *QueryResourceLimit

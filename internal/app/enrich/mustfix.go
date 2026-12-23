@@ -153,6 +153,13 @@ func ReachabilityEvidenced(class, reason string) bool {
 	return strings.Contains(reason, modeledInternetPath) || strings.Contains(reason, "internet-exposed") || strings.Contains(reason, "internet-reachable")
 }
 
+// ReachModeled reports whether a must-fix reason rests on a modeled internet
+// path (the graph's reach walk) rather than an observed one. Kept next to the
+// phrasing (modeledReachDetail) so the two cannot drift apart.
+func ReachModeled(reason string) bool {
+	return strings.Contains(reason, modeledInternetPath)
+}
+
 // assessMustFix gathers the evidence (cheap, cached graph reads) and classifies a
 // finding's urgency. seed is the finding's asset, fetched once by the caller and
 // shared with assessSafety — a zero asset reads as not-present/not-controlled.

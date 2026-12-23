@@ -9822,6 +9822,13 @@ var mutations = []Mutation{
 		New:  "case dir == DirNone || IsClaimEdge(edgeType):",
 		Why:  "the ClickHouse attacker walk counts policy documents as assets reachable from the principal they are attached to",
 	},
+	{
+		Guard: "TestReconcile_ModeledPathIsNotConfirmed", Pkg: "./internal/app/belief",
+		File: "internal/app/belief/reconcile.go",
+		Old:  "\t\tconfidence, status = ConfidenceMedium, StatusProposed\n",
+		New:  "\t\tconfidence, status = ConfidenceHigh, StatusConfirmed\n",
+		Why:  "a must-fix resting on a modeled internet path is stamped confirmed at high confidence, as if the path had been observed",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

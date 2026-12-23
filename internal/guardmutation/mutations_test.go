@@ -10602,6 +10602,27 @@ var mutations = []Mutation{
 		Why:  "an image in a registry reads as running on nothing while container runtimes have no workload inventory, contradicting the same package's deploy_state unknown",
 	},
 	{
+		Guard: "TestLocations_RunningCoverageIsScopedToTheCallersAccounts", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_locations.go",
+		Old:  "\tinv = inv.In(accountIn)\n",
+		New:  "",
+		Why:  "an account-limited caller is told of other accounts' unread runtimes, and its images read unknown because of clusters it can never be shown",
+	},
+	{
+		Guard: "TestWorkloadInventoryIn", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/deploy_state.go",
+		Old:  "\t\tif slices.Contains(accounts, u.AccountID) {",
+		New:  "\t\tif u.AccountID == \"\" || slices.Contains(accounts, u.AccountID) {",
+		Why:  "an accountless runtime, whose workloads an account-limited caller is never shown, is named to it and keeps its images unknown",
+	},
+	{
+		Guard: "TestCloudEvidence", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service_evidence.go",
+		Old:  "\tconnector.TypeGoogleWorkspace: {\"google\"},\n",
+		New:  "",
+		Why:  "a synced Google Workspace connector cannot vouch for its human identities, so CIS GCP 1.3 (google-user-no-2sv) is never assessed",
+	},
+	{
 		Guard: "TestContext_FactorsCarryTheirAsOfTime", Pkg: "./internal/app/findingctx",
 		File: "internal/app/findingctx/handler.go",
 		Old:  "\tout.FactorsAsOf = enrichedTime(fc.FactorsAsOf)\n",

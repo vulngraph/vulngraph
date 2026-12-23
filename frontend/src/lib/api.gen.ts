@@ -2824,7 +2824,7 @@ export interface components {
             truncated: boolean;
             /** @description The workload read stopped at its cap; an image with running_known false has no measurement. */
             running_truncated: boolean;
-            /** @description Present when an image with no workload is not known to run on nothing because container runtimes lack a workload inventory (the same gap repository_lineage reports) or the inventory could not be read. */
+            /** @description Present when an image with no workload is not known to run on nothing because container runtimes lack a workload inventory (the same gap repository_lineage reports) or the inventory could not be read. Estate-wide for an unscoped caller, since an image can run from any account; an account-limited caller is judged by, and told of, only its accounts' runtimes, as it is shown only their workloads. */
             running_gap?: string;
             /** @description Runners of the package that are not container images (virtual machines, repositories); not listed here. Meaningful only when other_runners_known. */
             other_runner_count: number;

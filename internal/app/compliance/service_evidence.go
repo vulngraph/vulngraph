@@ -20,18 +20,21 @@ type Connectors interface {
 
 // collectorProviders maps a collecting connector type to the providers whose
 // inventory it refreshes. aws_org is absent: it lists accounts and manages
-// one aws connector per account, which carry the collection. Okta and Google
-// Workspace collect human identities, which no check reads. A provider
-// missing here reads as inventory no connector refreshes, so its checks can
-// never count as evaluated.
+// one aws connector per account, which carry the collection. Google Workspace
+// collects human identities as provider "google", which google-user-no-2sv
+// reads (CIS GCP 1.3); Okta collects groups and human identities as "okta".
+// A provider missing here reads as inventory no connector refreshes, so its
+// checks can never count as evaluated and its cloud reads stale.
 var collectorProviders = map[connector.Type][]string{
-	connector.TypeAWS:        {"aws"},
-	connector.TypeGCP:        {"gcp"},
-	connector.TypeAzure:      {"azure"},
-	connector.TypeOCI:        {"oci"},
-	connector.TypeKubernetes: {"kubernetes"},
-	connector.TypeGitHub:     {"github"},
-	connector.TypeCloudflare: {"cloudflare"},
+	connector.TypeAWS:             {"aws"},
+	connector.TypeGCP:             {"gcp"},
+	connector.TypeAzure:           {"azure"},
+	connector.TypeOCI:             {"oci"},
+	connector.TypeKubernetes:      {"kubernetes"},
+	connector.TypeGitHub:          {"github"},
+	connector.TypeCloudflare:      {"cloudflare"},
+	connector.TypeGoogleWorkspace: {"google"},
+	connector.TypeOkta:            {"okta"},
 	// The demo connector collects a fictional AWS account and its GitHub org.
 	connector.TypeDemo: {"aws", "github"},
 }

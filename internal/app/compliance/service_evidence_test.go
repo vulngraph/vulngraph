@@ -93,6 +93,14 @@ func TestCloudEvidence(t *testing.T) {
 		map[string]bool{"github": true, "cloudflare": true}, now)
 	require.False(t, gh["github"].Stale, "a synced GitHub connector vouches for its inventory")
 	require.False(t, gh["cloudflare"].Stale, "a synced Cloudflare connector vouches for its inventory")
+	idp := cloudEvidence([]connector.Connector{conn(connector.TypeGoogleWorkspace, &syncedAt), conn(connector.TypeOkta, &syncedAt)},
+		map[string]bool{"google": true, "okta": true}, now)
+	require.Equal(t, CloudEvidence{Provider: "google", Connectors: 1, HasInventory: true, EvidenceAsOf: syncedAt}, idp["google"],
+		"a synced Google Workspace connector vouches for the human identities google-user-no-2sv reads")
+	require.Equal(t, CloudEvidence{Provider: "okta", Connectors: 1, HasInventory: true, EvidenceAsOf: syncedAt}, idp["okta"],
+		"a synced Okta connector vouches for its inventory")
+	require.True(t, cloudEvidence([]connector.Connector{conn(connector.TypeGoogleWorkspace, nil)}, map[string]bool{"google": true}, now)["google"].Stale,
+		"a never-synced Google Workspace connector is stale")
 	demo := cloudEvidence([]connector.Connector{conn(connector.TypeDemo, &syncedAt)}, map[string]bool{"aws": true, "github": true}, now)
 	require.Equal(t, CloudEvidence{Provider: "aws", Connectors: 1, HasInventory: true, EvidenceAsOf: syncedAt}, demo["aws"])
 	require.Equal(t, CloudEvidence{Provider: "github", Connectors: 1, HasInventory: true, EvidenceAsOf: syncedAt}, demo["github"],

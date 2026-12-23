@@ -3,6 +3,7 @@ package asset
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -146,6 +147,24 @@ type WorkloadInventory struct {
 // lacks an inventory. With no source at all nothing was observing anything.
 func (w WorkloadInventory) Complete() bool {
 	return w.Sources > 0 && !w.Truncated && len(w.Unread) == 0
+}
+
+// In is the coverage as an account-limited caller may see it: only the unread
+// runtimes of its accounts. Such a caller is shown only the workloads of its
+// accounts, so a runtime elsewhere (or one with no account) can neither hide
+// a workload it would be shown nor be named to it. Sources and Truncated are
+// estate-wide and name nothing. No accounts means the whole estate.
+func (w WorkloadInventory) In(accounts []string) WorkloadInventory {
+	if len(accounts) == 0 {
+		return w
+	}
+	out := WorkloadInventory{Sources: w.Sources, Truncated: w.Truncated}
+	for _, u := range w.Unread {
+		if slices.Contains(accounts, u.AccountID) {
+			out.Unread = append(out.Unread, u)
+		}
+	}
+	return out
 }
 
 // Gap is the operator-readable coverage statement, empty when Complete.

@@ -178,7 +178,7 @@ func (s *Service) attachRunning(ctx context.Context, out *Locations, accountIn [
 			Namespace: w.Metadata["namespace"], AccountID: w.AccountID,
 		})
 	}
-	inv, gap := s.runningCoverage(ctx, byImage, out.Images)
+	inv, gap := s.runningCoverage(ctx, byImage, out.Images, accountIn)
 	out.RunningGap = gap
 	for i := range out.Images {
 		running := byImage[out.Images[i].ID]
@@ -202,7 +202,13 @@ func runningKnown(running int, truncated bool, inv WorkloadInventory) bool {
 // runningCoverage reads the workload inventory only when some image has no
 // running workload, the one case it decides. A failed read leaves the
 // inventory empty, which is never Complete, so those images stay unknown.
-func (s *Service) runningCoverage(ctx context.Context, byImage map[string][]RunningWorkload, images []InstalledImage) (WorkloadInventory, string) {
+//
+// For an unscoped caller the coverage is estate-wide: an image is
+// digest-addressed, so a runtime in another account can pull and run it, and
+// its being unread keeps "runs on nothing" unknown. An account-limited caller
+// is shown only its accounts' workloads, so it is judged, and told, only by
+// its accounts' runtimes (WorkloadInventory.In).
+func (s *Service) runningCoverage(ctx context.Context, byImage map[string][]RunningWorkload, images []InstalledImage, accountIn []string) (WorkloadInventory, string) {
 	needed := false
 	for _, im := range images {
 		if len(byImage[im.ID]) == 0 {
@@ -218,6 +224,7 @@ func (s *Service) runningCoverage(ctx context.Context, byImage map[string][]Runn
 		log.FromContext(ctx).Warn().Err(err).Msg("Locations: workload inventory unreadable, running state unknown")
 		return WorkloadInventory{}, "the workload inventory could not be read"
 	}
+	inv = inv.In(accountIn)
 	return inv, inv.Gap()
 }
 

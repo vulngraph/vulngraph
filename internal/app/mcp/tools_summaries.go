@@ -29,6 +29,8 @@ func (h *Handler) WithIdentitySummary(c IdentityCensus) *Handler {
 		Name: "get_identity_summary",
 		Description: "The identity census, as GET /api/identity/summary: distinct people (deduplicated across accounts, not raw principal rows), " +
 			"workload identities, roles split by purpose, and staleness, with the populations each figure excludes. " +
+			"humans.distinct_known false means the people count was NOT MEASURED (no IAM user whose console access was read and no directory identity is collected; " +
+			"humans.unknown_reason says which), so distinct 0 is then unknown, never 'no people'. " +
 			"Use it for headline identity numbers instead of counting asset rows.",
 		InputSchema: objSchema(nil),
 		handler: func(ctx context.Context, _ map[string]any) (any, error) {

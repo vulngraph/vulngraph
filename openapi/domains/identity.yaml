@@ -47,11 +47,21 @@ components:
         The people census. `distinct` is the honest headcount; every other field
         is either the raw population it came from or a population deliberately
         excluded from it.
-      required: [distinct, with_corporate_email, console_principals, by_provider, excluded, federation]
+      required: [distinct, distinct_known, with_corporate_email, console_principals, by_provider, excluded, federation]
       properties:
         distinct:
           type: integer
           description: Console-capable, non-root principals deduplicated across accounts and sources — one person counts once.
+        distinct_known:
+          type: boolean
+          description: >
+            False when no source that could name a person was read: no IAM user
+            whose console access is known and no directory identity is
+            collected. `distinct` (and `with_corporate_email`) is then not
+            measured, and 0 must read as unknown, never as no people.
+        unknown_reason:
+          type: string
+          description: Why `distinct` is not measured. Present only when `distinct_known` is false.
         with_corporate_email:
           type: integer
           description: How many of `distinct` were identified by an email-shaped name (tie-able to a directory account).

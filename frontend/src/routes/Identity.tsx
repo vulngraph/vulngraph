@@ -386,9 +386,10 @@ function CensusTiles({ census }: { census: IdentityCensus }) {
         {/* People, not principal rows. */}
         <Tile
           title="People with cloud access"
-          value={humans.distinct}
+          value={humans.distinct_known ? humans.distinct : null}
           cls="text-teal border-teal/20 bg-teal/5"
           detail={[
+            ...(!humans.distinct_known && humans.unknown_reason ? [`not measured: ${humans.unknown_reason}`] : []),
             `${humans.console_principals} IAM principals across accounts`,
             `${humans.with_corporate_email} with a corporate email`,
             ...nonZeroEntries(humans.by_provider).map(([p, n]) => `${n} via ${providerLabel(p)}`),
@@ -435,7 +436,8 @@ function CensusTiles({ census }: { census: IdentityCensus }) {
 
 function Tile({ title, value, cls, detail, excluded }: {
   title: string;
-  value: number;
+  // null is a count that was not measured: shown as unknown, never 0.
+  value: number | null;
   cls: string;
   detail: string[];
   excluded?: string[];
@@ -443,7 +445,7 @@ function Tile({ title, value, cls, detail, excluded }: {
   return (
     <div className={`rounded-lg border px-3 py-2 ${cls}`}>
       <div className="flex items-baseline gap-2">
-        <span className="text-[22px] font-bold tabular-nums leading-none">{value.toLocaleString()}</span>
+        <span className="text-[22px] font-bold tabular-nums leading-none">{value === null ? "unknown" : value.toLocaleString()}</span>
         <span className="text-[11px] leading-tight text-text-2">{title}</span>
       </div>
       {detail.length > 0 && (

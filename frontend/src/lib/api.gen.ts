@@ -3409,6 +3409,10 @@ export interface components {
         IdentityHumans: {
             /** @description Console-capable, non-root principals deduplicated across accounts and sources — one person counts once. */
             distinct: number;
+            /** @description False when no source that could name a person was read: no IAM user whose console access is known and no directory identity is collected. `distinct` (and `with_corporate_email`) is then not measured, and 0 must read as unknown, never as no people. */
+            distinct_known: boolean;
+            /** @description Why `distinct` is not measured. Present only when `distinct_known` is false. */
+            unknown_reason?: string;
             /** @description How many of `distinct` were identified by an email-shaped name (tie-able to a directory account). */
             with_corporate_email: number;
             /** @description The un-deduplicated row count behind `distinct` — one per (person, AWS account). */

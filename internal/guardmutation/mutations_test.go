@@ -8576,6 +8576,13 @@ var mutations = []Mutation{
 		New:  "\t\t\tif false {\n",
 		Why:  "list_notes with no arguments answers with the service's bare 'invalid subject kind', which names none of the arguments the call needs",
 	},
+	{
+		Guard: "TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead", Pkg: "./internal/app/identity",
+		File: "internal/app/identity/census.go",
+		Old:  "\tc.Humans.DistinctKnown, c.Humans.UnknownReason = humansMeasured(in)\n",
+		New:  "\tc.Humans.DistinctKnown = true\n",
+		Why:  "an estate with no identity source reports 0 people as a measurement, which reads as nobody having cloud access",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

@@ -101,7 +101,7 @@ func (f fakeIdentity) Census(context.Context) (identity.Census, error) {
 
 func TestGetIdentitySummary(t *testing.T) {
 	census := identity.Census{
-		Humans:      identity.Humans{Distinct: 4, ConsolePrincipals: 9, ByProvider: map[string]int{"aws": 9}},
+		Humans:      identity.Humans{Distinct: 4, DistinctKnown: true, ConsolePrincipals: 9, ByProvider: map[string]int{"aws": 9}},
 		GeneratedAt: time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC),
 	}
 	log := &reads{}
@@ -110,6 +110,13 @@ func TestGetIdentitySummary(t *testing.T) {
 	got := fencedBody(t, callTool(t, viewerCtx(), h, "get_identity_summary", nil))
 	require.Equal(t, asMap(t, census), got, "MCP returns the census GET /api/identity/summary serves")
 	require.Equal(t, []string{"Census"}, log.got())
+
+	// An estate with no identity source says the people count is unknown.
+	unmeasured := identity.Census{Humans: identity.Humans{UnknownReason: "no identity source is collected"}}
+	got = fencedBody(t, callTool(t, viewerCtx(), newHandler().WithIdentitySummary(fakeIdentity{census: unmeasured, log: &reads{}}), "get_identity_summary", nil))
+	humans := got["humans"].(map[string]any)
+	require.Equal(t, false, humans["distinct_known"], "0 people unmeasured is not 0 people")
+	require.Equal(t, "no identity source is collected", humans["unknown_reason"])
 
 	failing := newHandler().WithIdentitySummary(fakeIdentity{err: errors.New("clickhouse down"), log: &reads{}})
 	requireToolError(t, callTool(t, viewerCtx(), failing, "get_identity_summary", nil))

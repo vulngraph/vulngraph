@@ -125,6 +125,49 @@ func TestBuildCensus_FederatedHumansUnionWithIAMUsers(t *testing.T) {
 		"an org that grants access only to groups has no user assignments to enumerate")
 }
 
+// A people count of 0 is a measurement only when a source that could name a
+// person was read; otherwise distinct_known is false and the reason says why.
+func TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead(t *testing.T) {
+	unread := principal("210000000008", "unread-user", false)
+	unread.ConsoleAccessKnown = false
+	for name, tc := range map[string]struct {
+		in         censusInput
+		wantKnown  bool
+		wantReason string
+	}{
+		"nothing collected": {in: censusInput{}, wantReason: "no identity source is collected"},
+		"only roles and workloads": {
+			in:         censusInput{Roles: []Role{role("111122223333", "app", fresh())}, NativeWorkloads: []nativeWorkloadGroup{{Type: "gcp_service_account", Provider: "gcp", Count: 4}}},
+			wantReason: "no identity source is collected",
+		},
+		"every IAM user's console access unread": {
+			in: censusInput{Principals: []Principal{unread}}, wantReason: "console access of every collected IAM user is unread",
+		},
+		"IAM read, only key-only users":   {in: censusInput{Principals: []Principal{principal("1", "ci-runner", false)}}, wantKnown: true},
+		"IAM read, only the root":         {in: censusInput{Principals: []Principal{principal("1", "root", true)}}, wantKnown: true},
+		"IAM read with people":            {in: censusInput{Principals: []Principal{unread, principal("1", "alex", true)}}, wantKnown: true},
+		"directory identities alone":      {in: censusInput{DirectoryIdentities: []directoryIdentity{{ID: "okta:j", Name: "j@example.com", Provider: "okta"}}}, wantKnown: true},
+		"directory identity, no email":    {in: censusInput{DirectoryIdentities: []directoryIdentity{{ID: "gh:x", Provider: "github"}}}, wantKnown: true},
+		"unread IAM users plus directory": {in: censusInput{Principals: []Principal{unread}, DirectoryIdentities: []directoryIdentity{{ID: "okta:j", Name: "j", Provider: "okta"}}}, wantKnown: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.in.WorkloadRoleIDs = map[string]bool{}
+			c := buildCensus(tc.in, censusNow)
+			assert.Equal(t, tc.wantKnown, c.Humans.DistinctKnown)
+			if tc.wantKnown {
+				assert.Empty(t, c.Humans.UnknownReason)
+				return
+			}
+			assert.Zero(t, c.Humans.Distinct)
+			assert.Contains(t, c.Humans.UnknownReason, tc.wantReason)
+
+			raw, err := json.Marshal(c.Humans)
+			require.NoError(t, err)
+			assert.Contains(t, string(raw), `"distinct_known":false`, "the flag is on the wire, never omitted")
+		})
+	}
+}
+
 // Roles split by purpose, with the SSO roles landing on the human side and the
 // stale account's roles flagged rather than silently counted as current.
 func TestBuildCensus_RolesSplitByPurpose(t *testing.T) {

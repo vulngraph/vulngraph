@@ -26,11 +26,17 @@ type NamedQuery struct {
 //     confirmed): load balancers, ECS services and API gateways are possible-tier
 //     until a path evaluator proves them, so requiring exposed = 1 would return
 //     nothing for them. Only a query that asserts observed exposure filters on it.
-//     The exceptions keep exposed = 1 on purpose: the k8s service and workload
-//     queries (a public LoadBalancer Service is graded confirmed unless a source
-//     range limits it, so confirmed is the common case there and the confirmed
-//     attack surface is what they list) and sensitive_data_exposed, whose
-//     `a.public = 1` arm already admits possible-tier public data stores.
+//     The exceptions keep exposed = 1 on purpose: the k8s Service queries
+//     (k8s_internet_exposed_services, k8s_exposed_service_to_workload,
+//     github_to_k8s_to_exposed), because a public LoadBalancer Service is graded
+//     confirmed unless a source range limits it, so confirmed is the common case
+//     there; and sensitive_data_exposed, whose `a.public = 1` arm already admits
+//     possible-tier public data stores. The three package inventory queries
+//     (supply_chain_exposure, high_risk_package_dependents,
+//     kev_packages_on_exposed_assets) are Go-orchestrated, not run from this
+//     text, and deliberately list confirmed direct exposure only
+//     (TestNamedPackageExposureUsesDirectEvidence). K8s workload queries match
+//     the ExposedToInternetK8sWorkload edge at every tier.
 //   - Labels that are Cypher reserved words (Group) must be backtick-quoted.
 //   - RETURN node/relationship objects, not scalar projections — named queries
 //     render as a graph via RunNamedQuery, which keeps only nodes/edges. (execCypher
@@ -168,7 +174,7 @@ LIMIT 30`,
 		// Traverse Asset->Package via RunsPackage and filter on exposed assets.
 		Query: `
 MATCH (app:Asset)-[rp:RunsPackage]->(pkg:Package)
-MATCH (app)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (app {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE app.score >= 40
 RETURN app, rp, pkg
 ORDER BY app.score DESC
@@ -191,7 +197,7 @@ LIMIT 40`,
 		Params:      []string{},
 		Query: `
 MATCH (repo:Repo)-[d:DeploysTo]->(app:K8sWorkload)
-MATCH (app {exposed: 1})-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
+MATCH (app)-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
 WHERE app.score >= 61
 RETURN repo, d, app
 ORDER BY app.score DESC
@@ -302,8 +308,7 @@ LIMIT 100`,
 		Query: `
 MATCH (repo:Repo)-[:DependsOn]->(pkg:Package)
 MATCH (app:Asset)-[:RunsPackage]->(pkg)
-MATCH (app)-[:ExposedToInternet]->(:Asset {id: 'internet'})
-WHERE app.score >= 61
+WHERE app.score >= 61 AND app.exposed = 1
 RETURN repo, pkg, app
 ORDER BY app.score DESC
 LIMIT 30`,
@@ -476,8 +481,8 @@ LIMIT 25`,
 		// exposed is INT32 — use = 1 not = true.
 		Query: `
 MATCH (r:Repo)-[:DeploysTo]->(w:K8sWorkload)
+MATCH (w)-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
 WHERE r.id STARTS WITH $org
-  AND w.exposed = 1
 RETURN r, w
 ORDER BY w.score DESC
 LIMIT 50`,
@@ -605,7 +610,7 @@ LIMIT 50`,
 		// Package.has_kev (INT32) is populated by supply-chain feeds.
 		Query: `
 MATCH (app:Asset)-[:RunsPackage]->(pkg:Package)
-MATCH (app)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (app {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE pkg.has_kev = 1
 RETURN app, pkg
 ORDER BY app.score DESC
@@ -697,13 +702,12 @@ LIMIT 25`,
 		Name:        "supply_chain_risk",
 		Description: "Repos that deploy to internet-exposed k8s workloads (supply chain compromise path)",
 		Params:      []string{},
-		// Repo → DeploysTo → K8sWorkload WHERE exposed = 1.
-		// exposed is INT32 — use = 1 not = true.
+		// Repo → DeploysTo → K8sWorkload, exposed at any tier.
 		// DeploysTo is Repo→K8sWorkload; no multi-hop variable-length path needed.
 		// Returns the repo and the exposed workload for graph rendering.
 		Query: `
 MATCH (repo:Repo)-[d:DeploysTo]->(asset:K8sWorkload)
-WHERE asset.exposed = 1
+MATCH (asset)-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
 RETURN repo, d, asset
 ORDER BY asset.score DESC
 LIMIT 30`,

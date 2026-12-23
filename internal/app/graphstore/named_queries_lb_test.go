@@ -73,3 +73,34 @@ func TestNamedAttackPathQueriesCoverPossibleTier(t *testing.T) {
 		require.Contains(t, runNamedQueryIDs(t, svc, name), "fn-possible", name)
 	}
 }
+
+// A workload exposed at the possible tier is still an exposed workload: the
+// K8s workload queries match the workload exposure edge at every tier.
+func TestNamedK8sWorkloadQueriesCoverPossibleTier(t *testing.T) {
+	ctx := t.Context()
+	svc, err := Open(64, 0, "")
+	require.NoError(t, err)
+	defer svc.Close()
+
+	assets := []asset.Asset{
+		{ID: "dep-possible", Name: "dep-possible", Type: "k8s_deployment", Provider: "kubernetes", RiskScore: 80},
+		{ID: "org/app", Name: "app", Type: "github_repo", Provider: "github"},
+	}
+	possible := pathEdge("dep-possible", "k8s_deployment", "internet", "internet", "exposed_to_internet")
+	possible.Properties = map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessPossible}
+	edges := []asset.Edge{
+		possible,
+		pathEdge("org/app", "github_repo", "dep-possible", "k8s_deployment", "deploys_to"),
+	}
+	require.NoError(t, svc.SyncFromSources(ctx, 0, stubAssets{assets}, stubEdges{edges}, nil))
+
+	for _, name := range []string{"repos_deploying_to_exposed", "supply_chain_risk", "repos_deploying_to_exposed_assets", "org_exposed_assets"} {
+		params := map[string]string(nil)
+		if name == "org_exposed_assets" {
+			params = map[string]string{"org": "org/"}
+		}
+		res, err := svc.RunNamedQuery(ctx, name, params)
+		require.NoError(t, err, name)
+		require.Contains(t, nodeIDs(res.Nodes), "dep-possible", name)
+	}
+}

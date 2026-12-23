@@ -2,11 +2,13 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/riverqueue/river"
 
+	"github.com/vulngraph/vulngraph/internal/worklimit"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -73,6 +75,11 @@ func (w *EngineRebuildWorker) Work(ctx context.Context, job *river.Job[EngineReb
 	start := time.Now()
 	logger := log.FromContext(ctx)
 	if err := w.engine.Sync(ctx); err != nil {
+		if errors.Is(err, worklimit.ErrDeferred) {
+			// The graph phase waits for admission inside Sync, outside the capacity
+			// middleware, so a deferral must snooze here or it spends an attempt.
+			return river.JobSnooze(worklimit.RetryAfter)
+		}
 		return fmt.Errorf("EngineRebuildWorker: %w", err)
 	}
 	logger.Info().Dur("elapsed", time.Since(start)).Msg("in-memory graph rebuilt after correlation")

@@ -64,7 +64,8 @@ func (h *Handler) WithNoteReads(r NoteReader) *Handler {
 
 func (h *Handler) registerListNotes(r NoteReader) {
 	h.register(tool{
-		Name: "list_notes",
+		Name:  "list_notes",
+		pages: "notes",
 		Description: "Unexpired notes and declared claims, newest first, as GET /api/notes. Notes are context, never authority: status proposed means no person has confirmed it, " +
 			"and a claim's use says how far to rely on it (answer: state it with its citation; verify_first: say it must be verified; lead: an unconfirmed hint, never a fact). " +
 			"Three forms, and one is required (a call naming none is refused with the arguments each needs). subject_kind (asset or finding) with subject_id: that subject's plain notes. " +
@@ -169,7 +170,8 @@ func (h *Handler) registerNoteGaps(r NoteReader) {
 
 func (h *Handler) registerNoteSuggestions(r NoteReader) {
 	h.register(tool{
-		Name: "list_note_suggestions",
+		Name:  "list_note_suggestions",
+		pages: "suggestions",
 		Description: fmt.Sprintf("Account claims the account's own IaC supports, as GET /api/notes/suggestions: per account the relation, the proposed value, how many of its resources agree "+
 			"(matching of total, as coverage) and the resources that do not (exceptions). A suggestion is a lead for a person to confirm, never a fact. "+
 			"limit is the number of accounts read (1-%d, default %d); next_cursor, when present, is passed back as cursor for the next page. "+

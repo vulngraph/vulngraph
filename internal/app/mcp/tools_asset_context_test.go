@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
@@ -167,6 +169,81 @@ func TestGetAssetContext_KeysAreSnakeCase(t *testing.T) {
 			require.Equal(t, "i-1", a["id"])
 			require.Contains(t, a, "risk_score")
 			require.Contains(t, a, "environment")
+		})
+	}
+}
+
+type fakeAssetDetail struct {
+	ownerErr, tierErr error
+}
+
+func (f fakeAssetDetail) ResolveOwner(context.Context, asset.Asset, []string) (asset.Ownership, error) {
+	return asset.Ownership{Team: "payments", Source: asset.OwnerSourceCodeowners, Confidence: "high"}, f.ownerErr
+}
+
+func (f fakeAssetDetail) ExposureTier(context.Context, asset.Asset) (string, error) {
+	if f.tierErr != nil {
+		return "unknown", f.tierErr
+	}
+	return asset.PublicAccessPossible, nil
+}
+
+type fakeAssetRisk struct{ err error }
+
+func (f fakeAssetRisk) RiskByResource(_ context.Context, ids []string) (map[string]asset.AssetRisk, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return map[string]asset.AssetRisk{ids[0]: {Count: 7, MaxScore: 91, Band: "page"}}, nil
+}
+
+// An account-limited credential gets no owner: resolving it reads
+// repositories, which belong to no account.
+func TestGetAssetContext_ScopedCallerGetsNoOwner(t *testing.T) {
+	h := NewHandler(scopedAssets{got: &asset.Filter{}}, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
+		WithAssetDetail(fakeAssetDetail{}, fakeAssetRisk{})
+	ctx := limitedCtx(auth.CredentialLimits{Accounts: []string{"111"}})
+	a := fencedBody(t, callTool(t, ctx, h, "get_asset_context", map[string]any{"asset_id": "in-111"}))["asset"].(map[string]any)
+	require.NotContains(t, a, "owner")
+	require.Equal(t, true, a["risk_known"])
+}
+
+// The asset block is GET /api/assets/{id}: owner, exposure tier and finding
+// risk beside the row, each reading as unmeasured when its read failed.
+func TestGetAssetContext_AssetBlockIsTheRESTDetail(t *testing.T) {
+	call := func(ctx context.Context, d AssetDetailSource, r AssetRiskReader) map[string]any {
+		t.Helper()
+		h := newHandler()
+		if d != nil || r != nil {
+			h.WithAssetDetail(d, r)
+		}
+		return fencedBody(t, callTool(t, ctx, h, "get_asset_context", map[string]any{"asset_id": "i-1"}))["asset"].(map[string]any)
+	}
+	for name, tc := range map[string]struct {
+		ctx       context.Context
+		detail    AssetDetailSource
+		risk      AssetRiskReader
+		wantOwner bool
+		wantTier  string
+		wantRisk  bool
+	}{
+		"every read succeeds": {ctx: viewerCtx(), detail: fakeAssetDetail{}, risk: fakeAssetRisk{}, wantOwner: true, wantTier: "possible", wantRisk: true},
+		"reads failed":        {ctx: viewerCtx(), detail: fakeAssetDetail{ownerErr: errors.New("x"), tierErr: errors.New("x")}, risk: fakeAssetRisk{err: errors.New("x")}, wantTier: "unknown"},
+		"not wired":           {ctx: viewerCtx()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := call(tc.ctx, tc.detail, tc.risk)
+			require.Equal(t, tc.wantOwner, a["owner"] != nil)
+			if tc.wantTier == "" {
+				require.NotContains(t, a, "exposure_tier", "not read is absent, never none")
+			} else {
+				require.Equal(t, tc.wantTier, a["exposure_tier"])
+			}
+			require.Equal(t, tc.wantRisk, a["risk_known"])
+			if tc.wantRisk {
+				require.EqualValues(t, 7, a["finding_count"])
+				require.Equal(t, "page", a["risk_band"])
+			}
 		})
 	}
 }

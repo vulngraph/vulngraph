@@ -63,7 +63,9 @@ func NewHandler(svc *Service, risk RiskProvider) *Handler { return &Handler{svc:
 // name the same owner.
 func (h *Handler) WithOwnerTagKeys(keys []string) *Handler { h.ownerTagKeys = keys; return h }
 
-type assetResponse struct {
+// AssetResponse is an asset on the wire: list rows, the single-asset read and
+// the blast-radius assets.
+type AssetResponse struct {
 	ID           string            `json:"id"`
 	Name         string            `json:"name"`
 	Type         string            `json:"type"`
@@ -105,7 +107,7 @@ type ownerResponse struct {
 }
 
 type assetPage struct {
-	Items      []assetResponse `json:"items"`
+	Items      []AssetResponse `json:"items"`
 	NextCursor string          `json:"next_cursor,omitempty"`
 }
 
@@ -157,7 +159,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	}
 
 	risk := h.riskFor(r.Context(), idsOf(assets))
-	page := assetPage{Items: make([]assetResponse, len(assets))}
+	page := assetPage{Items: make([]AssetResponse, len(assets))}
 	for i, a := range assets {
 		page.Items[i] = toAssetResponse(a, risk[a.ID])
 	}
@@ -246,7 +248,7 @@ func unsupportedRiskParams(q url.Values) []string {
 // ago outranks live infrastructure, and every asset row still exists to back it.
 func (h *Handler) listByRisk(w http.ResponseWriter, r *http.Request) {
 	if h.risk == nil {
-		writeJSON(r.Context(), w, http.StatusOK, assetPage{Items: []assetResponse{}})
+		writeJSON(r.Context(), w, http.StatusOK, assetPage{Items: []AssetResponse{}})
 		return
 	}
 	ranked, err := h.risk.RiskiestResources(r.Context(), assetPageLimit)
@@ -290,7 +292,7 @@ func (h *Handler) listByRisk(w http.ResponseWriter, r *http.Request) {
 	}
 	// Emit in the ranked order; skip ids that have findings but no asset row
 	// (e.g. a resource collected only as a finding target).
-	page := assetPage{Items: make([]assetResponse, 0, len(ranked))}
+	page := assetPage{Items: make([]AssetResponse, 0, len(ranked))}
 	for _, rr := range ranked {
 		a, ok := byID[rr.ResourceID]
 		if !ok {
@@ -350,18 +352,30 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to load asset"))
 		return
 	}
-	resp := toAssetResponse(a, h.riskFor(r.Context(), []string{id})[id])
+	var owner *Ownership
 	if o, err := h.svc.ResolveOwner(r.Context(), a, h.ownerTagKeys); err != nil {
 		log.FromContext(r.Context()).Warn().Err(err).Str("asset_id", id).Msg("owner resolution failed; owner omitted")
 	} else {
-		resp.Owner = &ownerResponse{Team: o.Team, Source: o.Source, Confidence: o.Confidence, Evidence: o.Evidence}
+		owner = &o
 	}
 	tier, err := h.svc.ExposureTier(r.Context(), a)
 	if err != nil {
 		log.FromContext(r.Context()).Warn().Err(err).Str("asset_id", id).Msg("exposure tier lookup failed; reported unknown")
 	}
-	resp.ExposureTier = tier
-	writeJSON(r.Context(), w, http.StatusOK, resp)
+	writeJSON(r.Context(), w, http.StatusOK, NewDetailResponse(a, h.riskFor(r.Context(), []string{id})[id], owner, tier))
+}
+
+// NewDetailResponse is the single-asset read, GET /api/assets/{id}, shared
+// with the MCP get_asset_context tool: a with its finding risk, its resolved
+// owner (nil when resolution failed, which leaves owner out) and its exposure
+// tier.
+func NewDetailResponse(a Asset, risk AssetRisk, owner *Ownership, exposureTier string) AssetResponse {
+	resp := toAssetResponse(a, risk)
+	if owner != nil {
+		resp.Owner = &ownerResponse{Team: owner.Team, Source: owner.Source, Confidence: owner.Confidence, Evidence: owner.Evidence}
+	}
+	resp.ExposureTier = exposureTier
+	return resp
 }
 
 type changeResponse struct {
@@ -398,7 +412,7 @@ type blastRadiusResponse struct {
 	// ViaPods is the number of pods a workload's reach was taken through;
 	// absent for every other asset.
 	ViaPods *int            `json:"via_pods,omitempty"`
-	Assets  []assetResponse `json:"assets"`
+	Assets  []AssetResponse `json:"assets"`
 	Edges   []edgeResponse  `json:"edges"`
 }
 
@@ -444,7 +458,7 @@ func (h *Handler) BlastRadius(w http.ResponseWriter, r *http.Request) {
 
 	resp := blastRadiusResponse{
 		ViaPods: viaPods, SeedID: br.SeedID, MaxDepth: br.MaxDepth, Truncated: br.Truncated,
-		Assets: []assetResponse{}, Edges: []edgeResponse{},
+		Assets: []AssetResponse{}, Edges: []edgeResponse{},
 	}
 	risk := h.riskFor(r.Context(), idsOf(br.Assets))
 	for _, a := range br.Assets {
@@ -486,9 +500,9 @@ func (h *Handler) throughPods(ctx context.Context, br BlastRadius, depth int, di
 	return out, &pods, nil
 }
 
-func toAssetResponse(a Asset, risk AssetRisk) assetResponse {
+func toAssetResponse(a Asset, risk AssetRisk) AssetResponse {
 	env := ClassifyEnvironment(a)
-	return assetResponse{
+	return AssetResponse{
 		Environment: env.Env, EnvironmentSource: env.Source,
 		ID: a.ID, Name: a.Name, Type: a.Type, Provider: string(a.Provider),
 		Region: a.Region, AccountID: a.AccountID, Endpoint: a.Endpoint,

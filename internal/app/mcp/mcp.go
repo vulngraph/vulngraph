@@ -153,6 +153,7 @@ type tool struct {
 	InputSchema map[string]any `json:"inputSchema"`
 	handler     func(ctx context.Context, args map[string]any) (any, error)
 	limit       limitClass // per-user budget the tool spends from (limits.go)
+	pages       string     // the result list its cursor pages; set exactly when the tool takes a cursor
 }
 
 // Handler is the MCP JSON-RPC endpoint.
@@ -172,6 +173,8 @@ type Handler struct {
 	skills          SkillSource              // investigation skills; nil => no skill tools and no skills hint
 	locations       LocationsReader          // package/image install locations; nil => locations known=false
 	packageFindings assetctx.PackageFindings // findings on an image's or VM's packages; nil => package_findings known=false
+	assetDetails    AssetDetailSource        // owner and exposure tier on get_asset_context; nil => both left out
+	assetRisk       AssetRiskReader          // finding risk on get_asset_context; nil => risk_known=false
 }
 
 func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingContextReader, comp ComplianceComputer, graph GraphExplorer, cypher GraphCypher, stats GraphStats, suppress SuppressionWriter, liveAWS LiveAWSCaller, connectors ConnectorLister, exec ActionExecutor) *Handler {
@@ -215,7 +218,9 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 		Description: "Asset details plus its blast radius: blast_radius counts the OTHER assets reachable from it " +
 			"(never the asset itself). blast_radius_truncated true means the walk hit its node budget, so the count is " +
 			"a lower bound; blast_radius_known false means NOT MEASURED, never 'none'. reachable lists the highest-risk of them, at most " +
-			fmt.Sprint(maxContextReachable) + " (reachable_truncated true means more were left out; blast_radius still counts them all). " + fixLocationDescription +
+			fmt.Sprint(maxContextReachable) + " (reachable_truncated true means more were left out; blast_radius still counts them all, and " + reachableRestHint + "). " +
+			"asset is the shape of GET /api/assets/{id}: owner is absent when it could not be resolved (and for an account-limited credential), exposure_tier unknown when its read failed, " +
+			"and risk_known false means finding_count, max_score and risk_band were NOT MEASURED. " + fixLocationDescription +
 			" " + knowledgeDescription + " " + precedentsDescription + " " + locationsDescription + " " + packageFindingsDescription + " The integration point for external triage tools.",
 		InputSchema: objSchema(map[string]any{"asset_id": strProp("the asset id")}, "asset_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
@@ -232,7 +237,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			if err != nil {
 				return nil, err
 			}
-			out := map[string]any{"asset": newAssetDetail(a)}
+			out := map[string]any{"asset": h.assetDetail(ctx, a)}
 			repos, reposKnown := h.addFixLocation(ctx, out, a)
 			h.addKnowledge(ctx, out, a, repos, reposKnown)
 			h.addPrecedents(ctx, out, a, findings)
@@ -254,7 +259,11 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			out["blast_radius_known"] = true
 			out["blast_radius"] = len(reachable)
 			out["blast_radius_truncated"] = br.Truncated
-			out["reachable"], out["reachable_truncated"] = boundReachable(reachable)
+			shown, cut := boundReachable(reachable)
+			out["reachable"], out["reachable_truncated"] = shown, cut
+			if cut {
+				out["reachable_rest"] = reachableRestHint
+			}
 			return out, nil
 		},
 	})
@@ -263,6 +272,9 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 		Name: "get_finding_context",
 		Description: "Full context for one finding, in the snake_case shape of GET /api/findings/{id}: the reasoning decision (action + rationale), blast radius, provenance (who owns it, where it was deployed from), the score-factor breakdown, its notes (context only; status proposed means no person has confirmed it; notes_known false means not read, never 'no notes'), code_links (the same check's IaC finding in the repository whose Terraform state owns the resource, or for an IaC finding the live findings on the resources it declares; code_links_known false means not read), and peer findings on the same resource, and factors_known and reasoning_known (false means that read failed: absent factors or reasoning is then not 'no breakdown' or 'never reasoned'). " +
 			"It carries the finding's lifecycle (first_detected_at, last_observed_at, resolved_at, resolution_reason) and metadata (scanner-native context such as a secret's validity). " +
+			"notes holds at most " + fmt.Sprint(maxContextNotes) + " and code_links at most " + fmt.Sprint(maxContextCodeLinks) +
+			" (notes_truncated and code_links_truncated say more exist; list_notes reads every note), and the blast graph at most " +
+			fmt.Sprint(maxContextGraphAssets) + " assets and " + fmt.Sprint(maxContextGraphEdges) + " edges among them (blast.graph_*_truncated; the totals cover the whole walk). " +
 			"exposure.edge_known false means the exposed_to_internet read failed, so internet_facing false is then NOT MEASURED; edge_tier is present only when it is true. " +
 			"cve carries EPSS, KEV and the fixed version for a CVE finding (cve.epss_known false means no EPSS score, never a 0% probability); identity the role a workload executes as; supply_chain the repositories and workloads behind repository_lineage, at most " +
 			fmt.Sprint(maxContextLineage) + " of each (repo_ids_truncated and workloads_truncated say more exist); and a skills hint (names of investigation skills that may fit; skills_known false means not read). Use this to judge whether a finding is real and what it can reach.",
@@ -562,7 +574,7 @@ func (h *Handler) call(ctx context.Context, params json.RawMessage) (any, *rpcEr
 			"content": []map[string]any{{"type": "text", "text": "tool execution failed"}},
 		}, nil
 	}
-	text, notice := capResult(payload)
+	text, notice := capResult(payload, shapeOf(t))
 	content := []map[string]any{{"type": "text", "text": promptfence.Fence(text)}}
 	if notice != "" {
 		// Outside the fence, so data inside it cannot fake or suppress it.

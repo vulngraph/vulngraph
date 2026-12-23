@@ -177,6 +177,7 @@ func TestListFindings_Params(t *testing.T) {
 		"include_resolved":                         {map[string]any{"include_resolved": true}, []string{"f1", "f2", "f3", "f5", "f4"}},
 		"filters combine":                          {map[string]any{"include_resolved": true, "check_id": "c1", "owner": "payments"}, []string{"f1", "f5"}},
 		"limit":                                    {map[string]any{"limit": 2}, []string{"f1", "f2"}},
+		"limit 0 is the default":                   {map[string]any{"limit": 0}, []string{"f1", "f2", "f3", "f4"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := callListFindings(t, viewerCtx(), h, tc.args)
@@ -194,6 +195,9 @@ func TestListFindings_PassesTheFilterTheRESTHandlerBuilds(t *testing.T) {
 	assert.True(t, got.SortByScore, "score desc is the default, as on GET /api/findings")
 	assert.False(t, got.IncludeResolved)
 	assert.Equal(t, defaultFindingsLimit, got.Limit, "the default page fits under the response cap")
+	got = finding.Filter{}
+	require.Nil(t, rpc(t, h, toolCall(t, "list_findings", map[string]any{"limit": 0})).Error)
+	assert.Equal(t, defaultFindingsLimit, got.Limit, "limit 0 is the default page")
 
 	rpc(t, h, toolCall(t, "list_findings", map[string]any{
 		"owner": "@acme/Payments", "min_score": 40, "must_fix": true, "safe": true, "limit": 5, "cursor": "c", "sort": "detected",
@@ -214,7 +218,6 @@ func TestListFindings_InvalidParams(t *testing.T) {
 		"min_score negative":      {"min_score": -1},
 		"min_score string":        {"min_score": "high"},
 		"limit negative":          {"limit": -1},
-		"limit zero":              {"limit": 0},
 		"limit over the maximum":  {"limit": maxFindingsLimit + 1},
 		"limit string":            {"limit": "5"},
 		"must_fix string":         {"must_fix": "yes"},

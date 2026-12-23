@@ -55,7 +55,8 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 		},
 	})
 	h.register(tool{
-		Name: "list_decisions",
+		Name:  "list_decisions",
+		pages: "items",
 		Description: "One page of the agent decision trail, newest first, as GET /api/decisions: each decision's action, actor, target finding (title and resource), " +
 			"the fix guidance if one fits and its confidence_reason. details (the decision's raw audit record: rationale, concerns, plan notes) and target_remediation " +
 			"are left out unless include_details is true; get_finding_context carries the full reasoning of one finding. " + coldStartNote +
@@ -70,10 +71,10 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 			if err != nil {
 				return nil, fmt.Errorf("list_decisions: %w", err)
 			}
-			if args["limit"] == nil {
+			if limit == 0 { // absent or 0 means the default
 				limit = defaultDecisionsLimit
 			}
-			if limit < 1 || limit > respond.DecisionsPageLimit {
+			if limit < 0 || limit > respond.DecisionsPageLimit {
 				return nil, fmt.Errorf("list_decisions: %w: limit must be between 1 and %d", errInvalidParams, respond.DecisionsPageLimit)
 			}
 			cursor, err := optionalString(args, "cursor")

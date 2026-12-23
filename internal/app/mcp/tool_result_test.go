@@ -105,23 +105,19 @@ func TestToolsCall_ResultCapKeepsTheFenceValid(t *testing.T) {
 	}
 }
 
+// shapeWith is the resultShape of a tool taking args, whose cursor pages pages.
+func shapeWith(pages string, args ...string) resultShape {
+	s := resultShape{args: map[string]bool{}, pages: pages}
+	for _, a := range args {
+		s.args[a] = true
+	}
+	return s
+}
+
 // An over-cap result is still one valid JSON value, at most maxResultBytes,
 // that says what was cut and how to read the rest: never a byte-cut body.
 func TestCapResult(t *testing.T) {
 	row := map[string]any{"id": strings.Repeat("r", 40), "title": strings.Repeat("t", 900)}
-	page := func(n int, extra map[string]any) []byte {
-		items := make([]any, n)
-		for i := range items {
-			items[i] = row
-		}
-		obj := map[string]any{"items": items, "count": n}
-		for k, v := range extra {
-			obj[k] = v
-		}
-		b, err := json.Marshal(obj)
-		require.NoError(t, err)
-		return b
-	}
 	bigList := func(n int) []any {
 		out := make([]any, n)
 		for i := range out {
@@ -134,8 +130,10 @@ func TestCapResult(t *testing.T) {
 		require.NoError(t, err)
 		return b
 	}
+	paged := shapeWith("items", "cursor", "limit", "source")
 	for name, tc := range map[string]struct {
 		in          []byte
+		shape       resultShape
 		wantCut     bool
 		wantLists   map[string]bool // field -> kept > 0
 		wantCursor  bool            // next_cursor survives
@@ -144,14 +142,18 @@ func TestCapResult(t *testing.T) {
 		"empty object":            {in: []byte(`{}`)},
 		"at the cap is untouched": {in: []byte(`"` + strings.Repeat("a", maxResultBytes-2) + `"`)},
 		"small page keeps its cursor": {
-			in: page(10, map[string]any{"next_cursor": "c1"}), wantCursor: true,
+			in: mustJSON(map[string]any{"items": bigList(10), "next_cursor": "c1"}), shape: paged, wantCursor: true,
 		},
 		"over-cap page is shortened": {
-			in: page(200, nil), wantCut: true, wantLists: map[string]bool{"items": true},
+			in: mustJSON(map[string]any{"items": bigList(200), "count": 200}), shape: paged, wantCut: true, wantLists: map[string]bool{"items": true},
 		},
 		"over-cap page drops a cursor that would skip rows": {
-			in: page(200, map[string]any{"next_cursor": "c1"}), wantCut: true,
+			in: mustJSON(map[string]any{"items": bigList(200), "next_cursor": "c1"}), shape: paged, wantCut: true,
 			wantLists: map[string]bool{"items": true}, wantDropped: true,
+		},
+		"a list the cursor does not page keeps the cursor": {
+			in:    mustJSON(map[string]any{"suggestions": []any{"s1"}, "unread_accounts": bigList(200), "next_cursor": "c1"}),
+			shape: shapeWith("suggestions", "cursor", "limit"), wantCut: true, wantLists: map[string]bool{"unread_accounts": true}, wantCursor: true,
 		},
 		"top-level array becomes items": {
 			in: mustJSON(bigList(200)), wantCut: true, wantLists: map[string]bool{"items": true},
@@ -170,7 +172,7 @@ func TestCapResult(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			text, notice := capResult(tc.in)
+			text, notice := capResult(tc.in, tc.shape)
 			require.LessOrEqual(t, len(text), maxResultBytes)
 			require.True(t, json.Valid([]byte(text)), "the result stays valid JSON")
 			if !tc.wantCut {
@@ -190,7 +192,7 @@ func TestCapResult(t *testing.T) {
 			require.EqualValues(t, maxResultBytes, tr["max_bytes"])
 			require.NotEmpty(t, tr["how_to_page"])
 			require.Contains(t, notice, tr["how_to_page"])
-			require.NotContains(t, out, "next_cursor")
+			require.Equal(t, tc.wantCursor, out["next_cursor"] == "c1")
 			require.Equal(t, tc.wantDropped, tr["next_cursor_dropped"] == true)
 			lists, _ := tr["lists"].([]any)
 			if len(tc.wantLists) == 0 {
@@ -208,11 +210,91 @@ func TestCapResult(t *testing.T) {
 				require.Equal(t, keptSome, kept > 0, field)
 				require.Len(t, out[field], kept, "kept says how many entries are shown")
 				require.Less(t, kept, int(c["total"].(float64)))
-				if keptSome {
-					require.Contains(t, tr["how_to_page"], fmt.Sprintf("limit=%d", kept))
-				}
+				require.Contains(t, tr["how_to_page"], fmt.Sprintf("%s keeps %d of", field, kept))
+				require.NotContains(t, tr["how_to_page"], "limit=0")
 			}
 		})
+	}
+}
+
+// The advice names only arguments the tool takes, pages the list the cursor
+// pages, and never sends an agent round a limit=0 loop.
+func TestCapResult_AdviceMatchesTheTool(t *testing.T) {
+	row := map[string]any{"id": strings.Repeat("r", 40), "body": strings.Repeat("b", 900)}
+	rows := func(n int) []any {
+		out := make([]any, n)
+		for i := range out {
+			out[i] = row
+		}
+		return out
+	}
+	huge := []any{map[string]any{"id": "f1", "body": strings.Repeat("x", 2*maxResultBytes)}}
+	for name, tc := range map[string]struct {
+		result  map[string]any
+		shape   resultShape
+		want    []string
+		wantNot []string
+	}{
+		"paged list with a cursor": {
+			result: map[string]any{"findings": rows(200), "next_cursor": "c"}, shape: shapeWith("findings", "cursor", "limit", "source"),
+			want: []string{"same cursor and limit=", "next_cursor"},
+		},
+		"cursorless newest-first tool": {
+			result: map[string]any{"events": rows(200), "total": 200}, shape: shapeWith("", "since", "limit"),
+			want: []string{"limit=", "narrow since"}, wantNot: []string{"cursor", "max_nodes"},
+		},
+		"a tool with only filters": {
+			result: map[string]any{"items": rows(200)}, shape: shapeWith("", "source"),
+			want: []string{"narrow the call with source"}, wantNot: []string{"cursor", "limit", "max_nodes"},
+		},
+		"a tool with no arguments": {
+			result: map[string]any{"items": rows(200)}, shape: shapeWith(""),
+			want: []string{"takes no argument"}, wantNot: []string{"cursor", "limit", "max_nodes"},
+		},
+		"cypher nodes": {
+			result: map[string]any{"nodes": rows(200), "edges": []any{}}, shape: shapeWith("", "query", "max_nodes", "max_edges"),
+			want: []string{"max_nodes="}, wantNot: []string{"cursor", "limit="},
+		},
+		"one finding over the cap": {
+			result: map[string]any{"findings": huge, "next_cursor": "c"}, shape: shapeWith("findings", "cursor", "limit", "check_id"),
+			want: []string{"one entry alone is over the cap", "get_finding_context", "narrow the call with check_id"}, wantNot: []string{"limit=0", "limit=1"},
+		},
+		"no list: the filters": {
+			result: map[string]any{"data": strings.Repeat("x", 2*maxResultBytes)}, shape: shapeWith("", "resource_id"),
+			want: []string{"narrow the call with resource_id"}, wantNot: []string{"max_nodes", "cursor"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in, err := json.Marshal(tc.result)
+			require.NoError(t, err)
+			text, notice := capResult(in, tc.shape)
+			require.True(t, json.Valid([]byte(text)))
+			var out struct {
+				Truncated truncation `json:"response_truncated"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(text), &out))
+			for _, w := range tc.want {
+				require.Contains(t, out.Truncated.HowToPage, w)
+				require.Contains(t, notice, w)
+			}
+			for _, w := range tc.wantNot {
+				require.NotContains(t, out.Truncated.HowToPage, w)
+			}
+		})
+	}
+}
+
+// Every tool that takes a cursor names the list it pages, so a shortened page
+// drops the cursor that would skip rows and keeps the one another list rides.
+func TestCursorToolsNameThePagedList(t *testing.T) {
+	h := newHandler().WithDecisions(nil, nil).WithNoteReads(newFakeNotes())
+	for name, tl := range h.tools {
+		props, _ := tl.InputSchema["properties"].(map[string]any)
+		_, cursor := props["cursor"]
+		require.Equalf(t, cursor, tl.pages != "", "%s: pages is set exactly when the tool takes a cursor", name)
+	}
+	for _, name := range []string{"list_findings", "list_decisions", "search_assets", "list_notes", "list_note_suggestions"} {
+		require.Contains(t, h.tools, name)
 	}
 }
 
@@ -227,7 +309,8 @@ func TestCapResult_KeepsTheLongestPrefixThatFits(t *testing.T) {
 		Items []any `json:"items"`
 	}{500, items})
 	require.NoError(t, err)
-	text, _ := capResult(in)
+	shape := shapeWith("", "limit")
+	text, _ := capResult(in, shape)
 	require.Less(t, strings.Index(text, `"total":`), strings.Index(text, `"items":`), "members keep their order")
 	var out struct {
 		Items     []json.RawMessage `json:"items"`
@@ -241,7 +324,7 @@ func TestCapResult_KeepsTheLongestPrefixThatFits(t *testing.T) {
 	require.True(t, ok)
 	tr := out.Truncated
 	tr.Lists[0].Kept = kept + 1
-	tr.HowToPage = howToPage(tr)
+	tr.HowToPage = howToPage(tr, shape)
 	fields[1].list = fields[1].list[:kept+1]
 	require.Greater(t, len(encodeFields(fields, tr)), maxResultBytes, "one more entry would not fit")
 }

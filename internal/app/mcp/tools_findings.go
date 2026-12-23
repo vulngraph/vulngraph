@@ -30,7 +30,8 @@ var listFindingsArgs = listArgs{
 
 func (h *Handler) registerListFindings(findings FindingLister) {
 	h.register(tool{
-		Name: "list_findings",
+		Name:  "list_findings",
+		pages: "findings",
 		Description: "List security findings with the filters of the Findings page, one page at a time: " +
 			"pass next_cursor back as cursor for the next page (absent on the last page). " +
 			"Each row carries its suppression standing: is_suppressed / exception_expired are only present when suppression_known is true; " +
@@ -57,7 +58,7 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			if err != nil {
 				return nil, fmt.Errorf("list_findings: %w", err)
 			}
-			if !q.Has("limit") {
+			if q.Get("limit") == "" || q.Get("limit") == "0" { // absent or 0 means the default
 				q.Set("limit", strconv.Itoa(defaultFindingsLimit))
 			}
 			if n, _ := strconv.Atoi(q.Get("limit")); n < 1 || n > maxFindingsLimit {

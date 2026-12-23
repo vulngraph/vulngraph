@@ -113,6 +113,8 @@ func TestListDecisions_MatchesREST(t *testing.T) {
 func TestListDecisions_DefaultPageIsLean(t *testing.T) {
 	fx := newDecisionFixture(fakeTrail{events: trailEvents(2)}, fakeQueue{})
 
+	fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"limit": 0}))
+	require.Equal(t, defaultDecisionsLimit, *fx.gotLim, "limit 0 is the default page")
 	got := fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", nil))
 	require.Equal(t, defaultDecisionsLimit, *fx.gotLim)
 	for _, it := range got["items"].([]any) {
@@ -211,7 +213,6 @@ func TestListDecisions_InvalidParams(t *testing.T) {
 	fx := newDecisionFixture(fakeTrail{events: trailEvents(1)}, fakeQueue{})
 	for name, args := range map[string]map[string]any{
 		"negative limit":      {"limit": -1},
-		"zero limit":          {"limit": 0},
 		"details not a bool":  {"include_details": "yes"},
 		"limit over the page": {"limit": respond.DecisionsPageLimit + 1},
 		"limit not a number":  {"limit": "ten"},

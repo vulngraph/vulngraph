@@ -37,12 +37,13 @@ function mergeGraphResults(results: GraphResult[]): GraphResult {
   const nodes = new Map<string, GraphResult["nodes"][number]>();
   const edges = new Map<string, GraphResult["edges"][number]>();
   let truncated = false;
+  const addressesKnown = results.every((r) => r.addresses_known);
   for (const r of results) {
     for (const n of r.nodes ?? []) if (!nodes.has(n.id)) nodes.set(n.id, n);
     for (const e of r.edges ?? []) edges.set(`${e.src_id}|${e.dst_id}|${e.edge_type}`, e);
     truncated = truncated || !!r.truncated;
   }
-  return { nodes: [...nodes.values()], edges: [...edges.values()], truncated, columns: [], rows: [] };
+  return { nodes: [...nodes.values()], edges: [...edges.values()], truncated, addresses_known: addressesKnown, columns: [], rows: [] };
 }
 
 const BADGE_CLS: Record<Badge, string> = {

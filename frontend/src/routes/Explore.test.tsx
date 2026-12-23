@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
+import { mergeGraph } from "./Explore";
 
 // The Graph page is now a single Cypher workbench — no tabs.
 
@@ -171,4 +172,52 @@ test.each([
   expect(await screen.findByText(/^No results\./)).toBeInTheDocument();
   if (hint) expect(screen.getByText(/may be an empty graph rather than an empty match/)).toBeInTheDocument();
   else expect(screen.queryByText(/empty graph rather than an empty match/)).not.toBeInTheDocument();
+});
+
+async function runExposedQueryAsTable(body: object) {
+  server.use(
+    meHandler("viewer"),
+    http.post("/api/graph/cypher", () => HttpResponse.json(body)),
+  );
+  renderApp("/investigate/graph");
+  fireEvent.click((await screen.findAllByRole("button", { name: /High-risk exposed/ }))[0]);
+  fireEvent.click(await screen.findByRole("button", { name: /Table/ }));
+}
+
+test("table view shows the public IP and domain, and a dash when there is none", async () => {
+  await runExposedQueryAsTable({
+    nodes: [
+      { id: "i-1", type: "ec2_instance", name: "web", provider: "aws", region: "us-east-1", public_ip: "203.0.113.7" },
+      { id: "i-2", type: "ec2_instance", name: "api", provider: "aws", region: "us-east-1", domain: "api.example.com" },
+      { id: "i-3", type: "ec2_instance", name: "batch", provider: "aws", region: "us-east-1" },
+    ],
+    edges: [],
+    truncated: false,
+    addresses_known: true,
+  });
+
+  expect(await screen.findByText("Address")).toBeInTheDocument();
+  expect(screen.getByText("203.0.113.7")).toBeInTheDocument();
+  expect(screen.getByText("api.example.com")).toBeInTheDocument();
+  expect(screen.getByText("—")).toBeInTheDocument();
+  expect(screen.queryByText("unknown")).not.toBeInTheDocument();
+});
+
+test("table view says unknown, not a dash, when the address lookup failed", async () => {
+  await runExposedQueryAsTable({
+    nodes: [{ id: "i-1", type: "ec2_instance", name: "web", provider: "aws", region: "us-east-1" }],
+    edges: [],
+    truncated: false,
+    addresses_known: false,
+  });
+
+  expect(await screen.findByText("unknown")).toBeInTheDocument();
+  expect(screen.queryByText("—")).not.toBeInTheDocument();
+});
+
+test("merging expanded nodes keeps addresses unknown unless every result was looked up", () => {
+  const base = { nodes: [], edges: [], truncated: false, addresses_known: true, columns: [], rows: [] };
+  expect(mergeGraph(base, [], [], true).addresses_known).toBe(true);
+  expect(mergeGraph(base, [], [], false).addresses_known).toBe(false);
+  expect(mergeGraph({ ...base, addresses_known: false }, [], [], true).addresses_known).toBe(false);
 });

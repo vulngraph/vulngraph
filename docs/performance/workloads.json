@@ -4357,8 +4357,10 @@
         "module:internal/app/explore/inventory_repo.go",
         "module:internal/app/explore/graph_rpc_repo.go",
         "module:internal/app/explore/repo.go",
+        "module:internal/app/explore/repo_addresses.go",
         "module:internal/app/explore/repo_liveness.go",
-        "module:internal/app/explore/service.go"
+        "module:internal/app/explore/service.go",
+        "module:internal/app/explore/service_addresses.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

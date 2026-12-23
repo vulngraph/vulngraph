@@ -437,7 +437,7 @@ func (h *Handler) DSPMStores(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("dspm stores failed: "+err.Error()))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, res.NonNil())
+	writeJSON(r.Context(), w, http.StatusOK, h.withAddresses(r.Context(), res))
 }
 
 // rowInt reads a numeric scalar out of a Cypher row. the graph engine/JSON round-trips

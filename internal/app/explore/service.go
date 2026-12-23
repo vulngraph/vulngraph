@@ -57,6 +57,7 @@ type Service struct {
 	repo             Repo
 	translator       Translator
 	cypherTranslator CypherTranslator
+	addresses        AddressReader
 }
 
 // NewService builds the engine. Pass WithTranslator to enable NL translation.

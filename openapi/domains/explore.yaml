@@ -580,6 +580,8 @@ components:
         provider: { type: string }
         region: { type: string }
         account_id: { type: string, description: "Cloud ownership boundary (AWS account / GCP project / Azure subscription); used for grouping." }
+        public_ip: { type: string, description: "Public IP from the inventory, filled after the query ran. Empty is unknown when the result's addresses_known is false." }
+        domain: { type: string, description: "Domain from the inventory, filled after the query ran. Empty is unknown when the result's addresses_known is false." }
         exposed: { type: boolean, description: "Asset is reachable from the internet." }
         has_kev: { type: boolean, description: "Asset carries a known-exploited-vulnerability finding (CISA KEV)." }
         exploitable: { type: boolean, description: "Historical active-scan evidence recorded a high/critical exposure on the asset." }
@@ -611,7 +613,7 @@ components:
             Absent for relationships that do not record it.
     GraphResult:
       type: object
-      required: [nodes, edges, truncated, columns, rows]
+      required: [nodes, edges, truncated, addresses_known, columns, rows]
       properties:
         nodes:
           type: array
@@ -620,6 +622,7 @@ components:
           type: array
           items: { $ref: '#/components/schemas/GraphEdge' }
         truncated: { type: boolean }
+        addresses_known: { type: boolean, description: "True when node public_ip/domain were looked up from the inventory; false means an empty address is unknown, not absent." }
         columns:
           type: array
           description: "Column order for scalar/tabular results (aggregates like count/sum, or bare-property RETURNs). Empty for pure graph results."
@@ -633,7 +636,7 @@ components:
     NLResult:
       type: object
       description: A graph result plus the Cypher that was generated and run.
-      required: [nodes, edges, truncated, columns, rows, generated_cypher]
+      required: [nodes, edges, truncated, addresses_known, columns, rows, generated_cypher]
       properties:
         nodes:
           type: array
@@ -642,6 +645,7 @@ components:
           type: array
           items: { $ref: '#/components/schemas/GraphEdge' }
         truncated: { type: boolean }
+        addresses_known: { type: boolean, description: "True when node public_ip/domain were looked up from the inventory; false means an empty address is unknown, not absent." }
         columns:
           type: array
           description: "Column order for scalar/tabular results. Empty for pure graph results."

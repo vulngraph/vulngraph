@@ -102,11 +102,18 @@ func (w *EngineRebuildWorker) Work(ctx context.Context, job *river.Job[EngineReb
 		syncCtx = worklimit.WithAdmissionPriority(syncCtx)
 	}
 	if err := w.engine.Sync(syncCtx); err != nil {
-		if errors.Is(err, worklimit.ErrDeferred) && errors.Is(err, context.DeadlineExceeded) {
-			// The admission window expired before the build started, so no attempt
-			// was spent on it. Any other deferral, such as too little memory
-			// headroom after the load-set read, fails normally: a snooze would
-			// repeat that read forever and MaxAttempts must bound it.
+		if errors.Is(err, worklimit.ErrNoHeadroom) {
+			// Refused after the load-set read, or cancelled by memory pressure. A
+			// snooze would repeat the read forever, so this must spend an attempt.
+			// The capacity middleware snoozes anything wrapping ErrDeferred, so
+			// the cause is formatted, not wrapped.
+			return fmt.Errorf("EngineRebuildWorker: %v", err)
+		}
+		if errors.Is(err, worklimit.ErrDeferred) {
+			// The admission window expired before the build started, or telemetry
+			// is stale, or memory is being reclaimed, or the one-minute cooldown
+			// after a headroom refusal has not passed. None of these ran the
+			// build, and each clears within a bounded time.
 			return river.JobSnooze(worklimit.RetryAfter)
 		}
 		return fmt.Errorf("EngineRebuildWorker: %w", err)

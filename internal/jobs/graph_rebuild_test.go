@@ -44,29 +44,42 @@ func TestGraphAdmissionOutlastsEveryLightJob(t *testing.T) {
 	}
 }
 
-func TestEngineRebuildWorker_OnlyAnExpiredAdmissionWindowSnoozes(t *testing.T) {
+// The capacity middleware wraps every kind, graph_rebuild included, and
+// snoozes whatever wraps ErrDeferred, so the policy is tested through it.
+func TestEngineRebuildWorker_DeferralPolicyThroughCapacityMiddleware(t *testing.T) {
 	job := &river.Job[EngineRebuildArgs]{JobRow: &rivertype.JobRow{}}
-	run := func(err error) error {
-		w := &EngineRebuildWorker{engine: EngineSyncFn(func(context.Context) error { return err })}
-		return w.Work(t.Context(), job)
-	}
-
-	expired := fmt.Errorf("%w: admission deadline: %w", worklimit.ErrDeferred, context.DeadlineExceeded)
-	var snooze *river.JobSnoozeError
-	require.ErrorAs(t, run(expired), &snooze)
-	require.Equal(t, worklimit.RetryAfter, snooze.Duration)
-
-	// Too little headroom is found after the load-set read. Snoozing it would
-	// repeat that read forever, so it fails and MaxAttempts bounds it.
-	headroom := fmt.Errorf("%w: native replacement requires 1 additional bytes", worklimit.ErrDeferred)
-	err := run(headroom)
-	require.ErrorIs(t, err, worklimit.ErrDeferred)
-	require.NotErrorAs(t, err, &snooze)
-
+	row := &rivertype.JobRow{Kind: EngineRebuildArgs{}.Kind()}
+	controller := worklimit.New(func() (worklimit.Sample, error) { return worklimit.Sample{}, errors.New("unused") })
 	boom := errors.New("clickhouse unavailable")
-	err = run(boom)
-	require.ErrorIs(t, err, boom)
-	require.NotErrorAs(t, err, &snooze)
+	tests := []struct {
+		name   string
+		err    error
+		snooze bool
+	}{
+		{"admission window expired", fmt.Errorf("%w: admission deadline: %w", worklimit.ErrDeferred, context.DeadlineExceeded), true},
+		{"stale telemetry", fmt.Errorf("%w: resource pressure or unknown telemetry", worklimit.ErrDeferred), true},
+		{"cooldown after a headroom refusal", fmt.Errorf("%w: previous graph allocation could not fit", worklimit.ErrDeferred), true},
+		{"headroom refused after the load-set read", fmt.Errorf("%w: %w: requires 1 additional bytes", worklimit.ErrDeferred, worklimit.ErrNoHeadroom), false},
+		{"memory pressure cancel", fmt.Errorf("%w: %w: memory pressure", worklimit.ErrDeferred, worklimit.ErrNoHeadroom), false},
+		{"real error", boom, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := &EngineRebuildWorker{engine: EngineSyncFn(func(context.Context) error { return tt.err })}
+			err := newCapacityMiddleware(controller).Work(t.Context(), row, func(ctx context.Context) error {
+				return w.Work(ctx, job)
+			})
+			var snooze *river.JobSnoozeError
+			if tt.snooze {
+				require.ErrorAs(t, err, &snooze)
+				require.Equal(t, worklimit.RetryAfter, snooze.Duration)
+				return
+			}
+			require.Error(t, err)
+			require.NotErrorAs(t, err, &snooze)
+			require.NotErrorIs(t, err, worklimit.ErrDeferred, "a deferral that wraps ErrDeferred is snoozed by the middleware")
+		})
+	}
 }
 
 func TestEngineRebuildWorker_EmptyGraphAsksForAdmissionPriority(t *testing.T) {

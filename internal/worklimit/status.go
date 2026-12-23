@@ -10,6 +10,12 @@ import (
 // ErrDeferred means work has not completed and must remain durably pending.
 var ErrDeferred = errors.New("worker capacity: work deferred")
 
+// ErrNoHeadroom marks a deferral that repeating cannot fix soon: memory
+// headroom was refused or memory pressure cancelled the work. It always
+// accompanies ErrDeferred. Callers that would otherwise snooze forever use it
+// to let their retry limit apply instead.
+var ErrNoHeadroom = errors.New("worker capacity: not enough memory headroom")
+
 type Class string
 
 const (

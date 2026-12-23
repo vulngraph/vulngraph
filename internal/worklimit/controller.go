@@ -130,7 +130,7 @@ func (c *Controller) Refresh() {
 		}
 		if sample.MemoryUsed >= sample.MemoryLimit*cancelPercent/100 {
 			for _, cancel := range c.active {
-				cancel(fmt.Errorf("%w: memory pressure", ErrDeferred))
+				cancel(fmt.Errorf("%w: %w: memory pressure", ErrDeferred, ErrNoHeadroom))
 			}
 		}
 	}
@@ -391,7 +391,7 @@ func (c *Controller) CheckHeadroom(ctx context.Context, additional int64) error 
 		c.blockedAt = c.now()
 		c.status.RequiredFreeBytes = max(additional, 0)
 		c.setLimited("capacity_blocked", "graph replacement needs more memory headroom; increase worker memory to retry with more capacity", c.now())
-		return fmt.Errorf("%w: native replacement requires %d additional bytes", ErrDeferred, additional)
+		return fmt.Errorf("%w: %w: native replacement requires %d additional bytes", ErrDeferred, ErrNoHeadroom, additional)
 	}
 	c.status.RequiredFreeBytes = 0
 	return nil

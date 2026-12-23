@@ -61,6 +61,11 @@ const (
 	inventoryConcurrency = 4
 )
 
+// ssmListBudget bounds each of a region's two listing phases, the managed-node
+// describe and the compliance summaries, which refreshInventories' budget does
+// not cover. A var, not a const, so tests can shorten it.
+var ssmListBudget = 90 * time.Second
+
 // inventoryCallInterval paces ListInventoryEntries to ≤20 TPS per region. A var,
 // not a const, so tests can lower it instead of waiting out the pacing.
 var inventoryCallInterval = 50 * time.Millisecond
@@ -215,7 +220,9 @@ func (b *inventoryBudget) spend(d time.Duration) {
 // failed: nothing is known about any instance in the region, and the caller
 // stamps them all none.
 func collectSSMInventory(ctx context.Context, client ssmInventoryAPI, cache *inventoryCache, budget *inventoryBudget, scope string, advisory distro.Sources, now time.Time) (map[string]vmInventory, error) {
-	managed, err := describeManagedNodes(ctx, client)
+	describeCtx, cancel := context.WithTimeout(ctx, ssmListBudget)
+	managed, err := describeManagedNodes(describeCtx, client)
+	cancel()
 	if err != nil {
 		return nil, fmt.Errorf("collectSSMInventory: %w", err)
 	}

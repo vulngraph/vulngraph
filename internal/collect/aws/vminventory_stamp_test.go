@@ -9,32 +9,32 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
-func TestSSMInventoryRetryer_WidensBeyondSDKDefault(t *testing.T) {
+func TestSSMInventoryRetryer_AdaptiveWithWidenedAttempts(t *testing.T) {
 	var opts ssm.Options
 	ssmInventoryRetryer(&opts)
 
-	std, ok := opts.Retryer.(*retry.Standard)
-	require.True(t, ok, "expected a *retry.Standard so MaxAttempts is inspectable")
-	require.Equal(t, 8, std.MaxAttempts())
-
-	delay, err := std.RetryDelay(100, errors.New("throttled"))
-	require.NoError(t, err)
-	require.LessOrEqual(t, delay, 30*time.Second)
+	require.IsType(t, &retry.AdaptiveMode{}, opts.Retryer)
+	require.Equal(t, 8, opts.Retryer.MaxAttempts())
 }
 
-// A throttle burst must not drain the client-side retry quota: the SDK default
-// (500 tokens, 5 per throttle retry) runs dry after about 100 retries and every
-// later call then fails without retrying.
-func TestSSMInventoryRetryer_QuotaNotExhaustedByThrottleBurst(t *testing.T) {
+// Backoff is jittered up to MaxBackoff, so a configured 30s shows as delays
+// above the SDK's default 20s cap and none above 30s.
+func TestSSMInventoryRetryer_MaxBackoffIs30s(t *testing.T) {
 	var opts ssm.Options
 	ssmInventoryRetryer(&opts)
 
-	for i := range 500 {
-		_, err := opts.Retryer.GetRetryToken(context.Background(), errors.New("throttled"))
-		require.NoError(t, err, "retry %d", i)
+	var longest time.Duration
+	for range 300 {
+		d, err := opts.Retryer.RetryDelay(100, errors.New("throttled"))
+		require.NoError(t, err)
+		longest = max(longest, d)
 	}
+	require.Greater(t, longest, retry.DefaultMaxBackoff)
+	require.LessOrEqual(t, longest, 30*time.Second)
 }
 
 // The real construction path matters: ssm.NewFromConfig wraps a Retryer in the
@@ -49,7 +49,65 @@ func TestSSMInventoryRetryer_SurvivesAmbientMaxAttempts(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	std, ok := client.(*ssm.Client).Options().Retryer.(*retry.Standard)
-	require.True(t, ok, "a wrapper here means the ambient AWS_MAX_ATTEMPTS overrode the retryer")
-	require.Equal(t, 8, std.MaxAttempts())
+	got := client.(*ssm.Client).Options().Retryer
+	require.IsType(t, &retry.AdaptiveMode{}, got, "a wrapper here means the ambient AWS_MAX_ATTEMPTS overrode the retryer")
+	require.Equal(t, 8, got.MaxAttempts())
+}
+
+// blockingSSM blocks the describe and compliance calls until their context ends.
+type blockingSSM struct {
+	fakeSSM
+	blockDescribe, blockCompliance bool
+}
+
+func (b *blockingSSM) DescribeInstanceInformation(ctx context.Context, in *ssm.DescribeInstanceInformationInput, o ...func(*ssm.Options)) (*ssm.DescribeInstanceInformationOutput, error) {
+	if b.blockDescribe {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return b.fakeSSM.DescribeInstanceInformation(ctx, in, o...)
+}
+
+func (b *blockingSSM) ListResourceComplianceSummaries(ctx context.Context, in *ssm.ListResourceComplianceSummariesInput, o ...func(*ssm.Options)) (*ssm.ListResourceComplianceSummariesOutput, error) {
+	if b.blockCompliance {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return b.fakeSSM.ListResourceComplianceSummaries(ctx, in, o...)
+}
+
+func TestStartRegionInventory_BlockedListingsAreCutOffAtBudget(t *testing.T) {
+	prev := ssmListBudget
+	ssmListBudget = 50 * time.Millisecond
+	t.Cleanup(func() { ssmListBudget = prev })
+
+	for name, fake := range map[string]*blockingSSM{
+		"describe":   {blockDescribe: true},
+		"compliance": {blockCompliance: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &Collector{
+				inventory: newInventoryCache(),
+				newSSM:    func(context.Context, map[string]string) (ssmInventoryAPI, error) { return fake, nil },
+			}
+			r := c.startRegionInventory(context.Background(), nil, "acct", "eu-west-1", &inventoryBudget{remaining: time.Minute}, time.Now())
+
+			select {
+			case <-r.done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("blocked SSM listing was not cut off at ssmListBudget")
+			}
+
+			inst := asset.Asset{ID: "i-1", Type: "ec2_instance", Metadata: map[string]string{}}
+			r.apply(context.Background(), []asset.Asset{inst}, map[string]bool{}, time.Now())
+			if name == "describe" {
+				require.Error(t, r.err)
+				require.Equal(t, asset.PackageInventoryNone, inst.Metadata[asset.MetaPackageInventory])
+				require.Equal(t, gapUnavailable, inst.Metadata[asset.MetaPackageInventoryGap])
+				return
+			}
+			require.NoError(t, r.err)
+			require.NotEmpty(t, r.compliance.failed, "a cut-off compliance listing is recorded as failed, never as compliant")
+		})
+	}
 }

@@ -16,7 +16,7 @@ import (
 func TestLogCapacityChange_LogsStateTransitionsNotReasonChanges(t *testing.T) {
 	var buf bytes.Buffer
 	previous := zlog.Logger
-	zlog.Logger = zerolog.New(&buf)
+	zlog.Logger = zerolog.New(zerolog.SyncWriter(&buf))
 	t.Cleanup(func() { zlog.Logger = previous })
 	ctx := t.Context()
 

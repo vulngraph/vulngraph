@@ -59,10 +59,20 @@ type EngineRebuildWorker struct {
 	engine EngineSyncer // nil disables the worker (guard in Work)
 }
 
-// Timeout matches the correlate worker's graph engine sync budget.
-// The full rebuild (ClickHouse read + the graph engine insert + BFS) typically takes 2-4 min.
+// The job's budget is split so that waiting for admission cannot use up the
+// time the build needs. graphAdmission outlasts the longest light job (a disk
+// scan volume, 90 minutes) plus slack, so once the graph phase holds its place
+// in line the drain it waits for finishes inside the window.
+// TestGraphAdmissionOutlastsEveryLightJob keeps it so. graphExecution is the
+// build itself: the ClickHouse read, graph insert and BFS typically take 2-4
+// minutes.
+const (
+	graphAdmission = diskScanVolumeTimeout + longJobAdmissionSlack
+	graphExecution = 10 * time.Minute
+)
+
 func (w *EngineRebuildWorker) Timeout(_ *river.Job[EngineRebuildArgs]) time.Duration {
-	return 10 * time.Minute
+	return graphAdmission + graphExecution
 }
 
 func (w *EngineRebuildWorker) Work(ctx context.Context, job *river.Job[EngineRebuildArgs]) error {
@@ -74,10 +84,17 @@ func (w *EngineRebuildWorker) Work(ctx context.Context, job *river.Job[EngineReb
 	}
 	start := time.Now()
 	logger := log.FromContext(ctx)
-	if err := w.engine.Sync(ctx); err != nil {
+	// Admission happens inside Sync, outside the capacity middleware, so the
+	// admission bound is set here. It is measured back from the job's own
+	// deadline so a build admitted at the bound keeps all of graphExecution.
+	latestStart := start.Add(graphAdmission)
+	if deadline, ok := ctx.Deadline(); ok {
+		latestStart = deadline.Add(-graphExecution)
+	}
+	if err := w.engine.Sync(worklimit.WithLatestStart(ctx, latestStart)); err != nil {
 		if errors.Is(err, worklimit.ErrDeferred) {
-			// The graph phase waits for admission inside Sync, outside the capacity
-			// middleware, so a deferral must snooze here or it spends an attempt.
+			// The admission window expired or memory headroom is short. Neither ran
+			// the build, so neither spends an attempt.
 			return river.JobSnooze(worklimit.RetryAfter)
 		}
 		return fmt.Errorf("EngineRebuildWorker: %w", err)

@@ -307,8 +307,10 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 	return workCtx, release, nil
 }
 
+// Run waits for admission until ctx ends, or until the latest start set with
+// WithLatestStart.
 func (c *Controller) Run(ctx context.Context, class Class, work func(context.Context) error) error {
-	return c.RunBefore(ctx, class, time.Time{}, work)
+	return c.RunBefore(ctx, class, LatestStart(ctx), work)
 }
 
 // RunBefore bounds admission separately from execution. A lease acquired at

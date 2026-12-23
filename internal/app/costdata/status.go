@@ -2,12 +2,12 @@ package costdata
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/service/costexplorer"
 	"github.com/aws/smithy-go"
 )
 
@@ -21,6 +21,7 @@ const (
 	OutcomeEmpty            = "empty"             // the API answered, with nothing in it
 	OutcomePermissionDenied = "permission_denied" // IAM refused (ce:GetCostAndUsage)
 	OutcomeConfigError      = "config_error"      // connector config could not build an AWS config
+	OutcomeCredentialError  = "credential_error"  // the connector's credentials could not be obtained or refreshed
 	OutcomeAPIError         = "api_error"         // Cost Explorer call failed for another reason
 	OutcomeStoreError       = "store_error"       // fetch worked, the write did not
 )
@@ -71,18 +72,37 @@ func (s *statusStore) snapshot() map[string]CollectStatus {
 	return out
 }
 
-// ClassifyCollectError maps a Collect error to one of the outcome constants. AWS
-// expresses an IAM refusal as an API error code, and Cost Explorer has its own
-// spellings (AccessDeniedException from the CE endpoint, DataUnavailableException
-// when the account has never opted into Cost Explorer at all), so a substring
-// check on the message alone is not enough — the smithy APIError code is checked
-// first and the message only as a fallback for wrapped/transport-level denials.
+// credentialRefreshMarker is what the AWS SDK's credential cache prefixes onto
+// a failed refresh. It is a plain fmt.Errorf there, with no type to match, so
+// it is the one message this classifier keys on for credential failures that
+// carry no API error (an unreachable metadata endpoint, a missing profile).
+const credentialRefreshMarker = "failed to refresh cached credentials"
+
+// ClassifyCollectError maps a Collect error to one of the outcome constants.
+//
+// A refusal is only a Cost Explorer denial when Cost Explorer itself answered
+// with it. A failure to obtain credentials never reached Cost Explorer: the
+// SDK reports it from inside the GetCostAndUsage call ("get identity: get
+// credentials: failed to refresh cached credentials, ..."), and the cause can
+// itself read as a denial (an STS AssumeRole AccessDenied), which is a trust
+// problem on the connector role and cannot be fixed by granting
+// ce:GetCostAndUsage.
+//
+// So the order is: credential failure first, then the smithy APIError code of
+// an error Cost Explorer returned (AccessDeniedException, DataUnavailable-
+// Exception when the account never opted into Cost Explorer, ...), and the
+// message only as a fallback for wrapped denials that carry no API error.
 func ClassifyCollectError(err error) string {
 	if err == nil {
 		return OutcomeOK
 	}
-	var apiErr smithy.APIError
-	if errors.As(err, &apiErr) {
+	if strings.Contains(err.Error(), credentialRefreshMarker) {
+		return OutcomeCredentialError
+	}
+	if apiErr, service, ok := findAPIError(err, ""); ok {
+		if service != "" && service != costexplorer.ServiceID {
+			return OutcomeCredentialError
+		}
 		switch code := apiErr.ErrorCode(); {
 		case strings.Contains(code, "AccessDenied"),
 			strings.Contains(code, "UnauthorizedOperation"),
@@ -103,6 +123,37 @@ func ClassifyCollectError(err error) string {
 		}
 	}
 	return OutcomeAPIError
+}
+
+// findAPIError returns the first smithy API error in err's tree, and the
+// service of the operation error closest around it ("" when none names one).
+func findAPIError(err error, service string) (smithy.APIError, string, bool) {
+	if err == nil {
+		return nil, "", false
+	}
+	if op, ok := err.(*smithy.OperationError); ok {
+		service = op.ServiceID
+	}
+	if apiErr, ok := err.(smithy.APIError); ok {
+		return apiErr, service, true
+	}
+	switch u := err.(type) {
+	case interface{ Unwrap() error }:
+		return findAPIError(u.Unwrap(), service)
+	case interface{ Unwrap() []error }:
+		for _, e := range u.Unwrap() {
+			if apiErr, svc, ok := findAPIError(e, service); ok {
+				return apiErr, svc, true
+			}
+		}
+	}
+	return nil, "", false
+}
+
+// IsCredentialError reports whether err means the connector's credentials
+// could not be obtained, so no Cost Explorer permission was ever evaluated.
+func IsCredentialError(err error) bool {
+	return err != nil && ClassifyCollectError(err) == OutcomeCredentialError
 }
 
 // IsPermissionDenied reports whether err is an IAM/entitlement refusal — the

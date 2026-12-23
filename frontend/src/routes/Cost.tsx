@@ -39,6 +39,8 @@ function outcomeCopy(outcome: string, requiredPermission: string): string {
       return `AWS denied the Cost Explorer call — the connector role is missing ${requiredPermission}`;
     case "config_error":
       return "the connector config could not build an AWS session, so no billing call was made";
+    case "credential_error":
+      return "the connector's AWS credentials could not be obtained, so Cost Explorer was never called with them (check the role trust, see the serve log)";
     case "api_error":
       return "the Cost Explorer call failed (see the serve log for the AWS error)";
     case "store_error":

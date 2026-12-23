@@ -1,6 +1,7 @@
 package asset
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -345,4 +346,31 @@ func TestListQueryAccountIn(t *testing.T) {
 	q, _, err = listQuery(Filter{})
 	require.NoError(t, err)
 	require.NotContains(t, q, "account_id IN")
+}
+
+// last_seen is DateTime64(9) and clickhouse-go binds a time.Time as a
+// seconds-precision DateTime, so the cursor must reach ClickHouse as epoch
+// nanoseconds — a time.Time bind silently skips every row left in the page's
+// last second.
+func TestListQueryCursorBindsEpochNanoseconds(t *testing.T) {
+	ls := time.Date(2026, 12, 1, 10, 30, 15, 123456789, time.UTC)
+	cursor := EncodeCursor(Asset{ID: "a|b", LastSeen: ls})
+
+	q, args, err := listQuery(Filter{Cursor: cursor, Limit: 10})
+	require.NoError(t, err)
+	require.Contains(t, q, "(last_seen, id) < (fromUnixTimestamp64Nano(toInt64(?)), ?)")
+
+	require.Len(t, args, 3)
+	require.Equal(t, ls.UnixNano(), args[0], "cursor timestamp must be an int64 of epoch nanoseconds")
+	require.IsType(t, int64(0), args[0])
+	require.Equal(t, "a|b", args[1])
+	for _, a := range args {
+		require.NotEqual(t, "time.Time", fmt.Sprintf("%T", a), "a time.Time bind truncates to seconds")
+	}
+}
+
+func TestListQueryNoCursorHasNoSeek(t *testing.T) {
+	q, _, err := listQuery(Filter{})
+	require.NoError(t, err)
+	require.NotContains(t, q, "fromUnixTimestamp64Nano")
 }

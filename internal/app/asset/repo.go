@@ -828,8 +828,13 @@ func listQuery(f Filter) (string, []any, error) {
 		if err != nil {
 			return "", nil, err
 		}
-		query += " AND (last_seen, id) < (?, ?)"
-		args = append(args, ls, id)
+		// last_seen is DateTime64(9), but clickhouse-go binds a time.Time as a
+		// seconds-precision DateTime: binding it would truncate the cursor's
+		// nanoseconds, so every remaining row sharing the page's last second
+		// (a whole sync batch) would compare below it and be skipped. The
+		// cursor is bound as epoch nanoseconds instead.
+		query += " AND (last_seen, id) < (fromUnixTimestamp64Nano(toInt64(?)), ?)"
+		args = append(args, ls.UnixNano(), id)
 	}
 
 	limit := f.Limit

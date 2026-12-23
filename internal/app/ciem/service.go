@@ -322,6 +322,15 @@ func isServiceOnlyLinkedRole(a asset.Asset) bool {
 	return isAWSServiceLinkedRole(a) && a.Metadata["trust_entry"] == TrustEntryServiceOnly
 }
 
+// PrivescNotApplicable reports a principal AnalyzeIAMAssets never raises a
+// path for, whatever its permissions and whatever else the sweep read: the
+// verdict rests on the principal's own ARN and trust entry alone. Its absence
+// of findings is a definite "not applicable", so the lifecycle may resolve its
+// old findings even on a partial sweep.
+func PrivescNotApplicable(a asset.Asset) bool {
+	return isServiceOnlyLinkedRole(a)
+}
+
 // severityRank orders the bands so a cap can be applied by comparison.
 func severityRank(s string) int {
 	switch s {

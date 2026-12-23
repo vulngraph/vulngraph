@@ -75,6 +75,8 @@ const reconcileBatch = 1000
 // may depend on the family that failed. Its absence after a partial collection
 // is not evidence of a fix, so it is withheld. CIEM additionally requires a
 // complete per-principal permission observation even when the family succeeded.
+// The one CIEM exception is a principal the engine never raises a path for
+// (ciemNotApplicable): that verdict depends on nothing the sweep can have missed.
 func reconcileResolvedFindings(ctx context.Context, svc findingLifecycler, registry *checks.Registry, targets []asset.Asset, emittedIDs map[string]bool, partial bool) {
 	if len(targets) == 0 {
 		return
@@ -106,7 +108,7 @@ func reconcileResolvedFindings(ctx context.Context, svc findingLifecycler, regis
 			if (f.Source != "cspm" && f.Source != "iac_terraform") || f.Resolved() || emittedIDs[f.ID] {
 				continue
 			}
-			if partial && !isRegistryCheck(registry, f.CheckID) {
+			if partial && !isRegistryCheck(registry, f.CheckID) && !ciemNotApplicable(targetByID, f) {
 				withheldPartial++
 				continue
 			}
@@ -138,7 +140,8 @@ func reconcileResolvedFindings(ctx context.Context, svc findingLifecycler, regis
 // checkCouldConclude reports whether the check behind f actually evaluated f's
 // resource this sweep, so its silence can be read as "the problem is gone".
 //
-// CIEM findings require a graded principal with observed permission data. An
+// CIEM findings require a graded principal with observed permission data, or a
+// principal the engine never raises a path for (ciem.PrivescNotApplicable). An
 // unknown check ID from other producers (removed from the registry or IaC), a
 // finding whose resource is outside this sweep's targets, and a check that does not apply to the target asset
 // type all answer true. Two cases answer false: the check applies to the
@@ -148,7 +151,7 @@ func reconcileResolvedFindings(ctx context.Context, svc findingLifecycler, regis
 func checkCouldConclude(registry *checks.Registry, targetByID map[string]asset.Asset, checkedPods map[string][]asset.Asset, f finding.Finding) bool {
 	if f.Type == "ciem_privesc" {
 		a, observed := targetByID[f.ResourceID]
-		return observed && ciem.Graded(a)
+		return observed && (ciem.Graded(a) || ciem.PrivescNotApplicable(a))
 	}
 	if registry == nil || f.CheckID == "" {
 		return true
@@ -177,6 +180,20 @@ func checkCouldConclude(registry *checks.Registry, targetByID map[string]asset.A
 		}
 	}
 	return true
+}
+
+// ciemNotApplicable reports a CIEM finding whose principal was read this sweep
+// and is one the engine never raises a path for (ciem.PrivescNotApplicable).
+// That verdict reads nothing a partial sweep can have missed, so the finding
+// may resolve on one. Large accounts are partial on most sweeps (unread
+// regions rotate), so without this a finding the engine stopped raising stays
+// open for good: the CIEM backfill that re-offers unchanged principals runs once.
+func ciemNotApplicable(targetByID map[string]asset.Asset, f finding.Finding) bool {
+	if f.Type != "ciem_privesc" {
+		return false
+	}
+	a, observed := targetByID[f.ResourceID]
+	return observed && ciem.PrivescNotApplicable(a)
 }
 
 // isRegistryCheck reports whether checkID is a check-registry check. A nil

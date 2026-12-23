@@ -9745,6 +9745,13 @@ var mutations = []Mutation{
 		New:  "tok == \"\" || seenToken[tok] && false {",
 		Why:  "a CloudTrail lookup that keeps returning the same token pages empty results until the call timeout",
 	},
+	{
+		Guard: "TestReconcileResolvedFindings_PartialResolvesNotApplicablePrincipals", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_lifecycle.go",
+		Old:  "if partial && !isRegistryCheck(registry, f.CheckID) && !ciemNotApplicable(targetByID, f) {",
+		New:  "if partial && !isRegistryCheck(registry, f.CheckID) {",
+		Why:  "a privesc finding on a service-linked role the engine now skips stays open forever, because large accounts sweep partial and the CIEM backfill runs once",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

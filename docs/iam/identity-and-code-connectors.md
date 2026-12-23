@@ -47,8 +47,8 @@ repository has no alerts:
 | GitHub's answer | Read as | The sync |
 |---|---|---|
 | 404, or a 403 saying the feature is disabled or Advanced Security is not enabled for the repository | the feature is off for that repository: no alerts to report | complete |
-| 403 "Resource not accessible by integration" (or an `X-Accepted-GitHub-Permissions` header with no licence message) | the App was never granted the permission: the repository's alerts are **unknown** | partial, and the connector's note reads "GitHub App lacks Code scanning alerts: read" (or "Secret scanning alerts: read") with the number of repositories affected |
-| any other 403, or another failure | a failed read | partial, "GitHub alert reads failed on N repository reads" |
+| 403 "Resource not accessible by integration" | the App was never granted the permission: the repository's alerts are **unknown** | partial, and the connector's note reads "GitHub App lacks Code scanning alerts: read" (or "Secret scanning alerts: read") with the number of repositories affected |
+| any other 403 (including one that only carries an `X-Accepted-GitHub-Permissions` header, which GitHub sends broadly) or another failure | a failed read | partial, "GitHub alert reads failed on N repository reads" |
 
 Once one repository answers that the App lacks a permission, the remaining
 repositories are not asked for that alert kind: the permission belongs to the
@@ -68,7 +68,10 @@ later sweep, a repository without the dependency graph (404) is asked again afte
 read, the sweep stops asking. The connector's note counts the outcomes ("SBOM read
 for 800 of 950 repositories; 120 deferred to later sweeps ..."), and a repository
 whose SBOM was not read reports `sbom_coverage: unknown`, so a missing dependency
-is never read as an absent one. The coverage report counts repositories with a
+is never read as an absent one. A repository whose dependency graph is off reports
+`sbom_coverage: not_enabled` instead: nothing later will read it, so it does not
+keep the sweep partial, but it is counted apart (`repositories_without_sbom` in a
+finding's repository lineage) and never read as clean. The coverage report counts repositories with a
 complete SBOM read beside those with a `depends_on` edge.
 
 ### Optional organization permissions: settings, secrets and fine-grained tokens

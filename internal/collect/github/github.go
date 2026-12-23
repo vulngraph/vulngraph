@@ -602,11 +602,10 @@ func (c *Collector) listRepos(ctx context.Context, baseURL, token string) ([]rep
 type apiError struct {
 	status      int
 	rateLimited bool
-	// message is the "message" GitHub sent with the error and permissions its
-	// X-Accepted-GitHub-Permissions header: what tells a 403 for a permission
-	// the App was never granted from one for a feature the repository lacks.
-	message     string
-	permissions string
+	// message is the "message" GitHub sent with the error: what tells a 403 for
+	// a permission the App was never granted from one for a feature the
+	// repository lacks.
+	message string
 }
 
 // errorMessage returns the "message" of a GitHub error body, or the trimmed
@@ -690,7 +689,6 @@ func (c *Collector) doJSONLimit(req *http.Request, wantStatus int, out any, maxB
 				status:      resp.StatusCode,
 				rateLimited: resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0",
 				message:     errorMessage(peekBody(resp)),
-				permissions: resp.Header.Get("X-Accepted-GitHub-Permissions"),
 			})
 		}
 		var body io.Reader = resp.Body

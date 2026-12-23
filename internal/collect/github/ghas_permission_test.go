@@ -98,16 +98,19 @@ func TestCollectGHAS_AnswersThatMeanNoAlertsAreNotPartial(t *testing.T) {
 
 func TestCollectGHAS_UnexplainedAnswersAreFailedReads(t *testing.T) {
 	tests := []struct {
-		name   string
-		status int
-		body   string
+		name        string
+		status      int
+		body        string
+		permissions string
 	}{
-		{"403 nothing explains", http.StatusForbidden, `{"message":"Forbidden"}`},
-		{"unexpected status", http.StatusTeapot, `{}`},
+		{"403 nothing explains", http.StatusForbidden, `{"message":"Forbidden"}`, ""},
+		{"403 Forbidden with a permissions header", http.StatusForbidden, `{"message":"Forbidden"}`, "security_events=read"},
+		{"403 repository access disabled", http.StatusForbidden, `{"message":"Repository access has been disabled."}`, ""},
+		{"unexpected status", http.StatusTeapot, `{}`, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			srv, _ := ghasAPI(t, tt.status, tt.body, "")
+			srv, _ := ghasAPI(t, tt.status, tt.body, tt.permissions)
 			c := newTestCollector(srv)
 			_, _, reasons := c.collectGHAS(t.Context(), srv.URL, "tok-unexplained-"+tt.name, ghasTestRepos())
 			require.NotEmpty(t, reasons, "an unexplained answer must not read as clean")

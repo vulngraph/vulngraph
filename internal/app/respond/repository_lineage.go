@@ -59,10 +59,14 @@ func (s *Service) buildSupplyChainPath(ctx context.Context, packageID string) *S
 	if truncated {
 		path.RepoRead = LineageTruncated
 	}
-	coverage, coverageErr := s.repoLineage.RepoSBOMCoverage(ctx)
-	path.SBOM, path.SBOMKnown = coverage, coverageErr == nil
-	if path.RepoRead == LineageComplete && !path.sbomFullyRead() {
-		path.RepoRead = LineageUnknown
+	// A truncated read is already not a complete answer; the coverage read would
+	// only add a query to a lookup that hit its cap.
+	if path.RepoRead == LineageComplete {
+		coverage, coverageErr := s.repoLineage.RepoSBOMCoverage(ctx)
+		path.SBOM, path.SBOMKnown = coverage, coverageErr == nil
+		if !path.sbomFullyRead() {
+			path.RepoRead = LineageUnknown
+		}
 	}
 	seen := map[string]bool{}
 	for _, e := range repos {
@@ -102,6 +106,35 @@ func (s *Service) buildSupplyChainPath(ctx context.Context, packageID string) *S
 	return path
 }
 
+// sbomUnreadTolerance is the share of readable repository SBOMs, as 1 in N, that
+// may be unread before the reasoning fingerprint treats the repository read as
+// unknown. See fingerprintRepoRead.
+const sbomUnreadTolerance = 10
+
+// fingerprintRepoRead is the repository read the reasoning fingerprint carries.
+// RepoRead is estate-wide: every supply-chain finding shares it, so a single
+// repository whose SBOM is deferred for a sweep would flip all of them from
+// complete to unknown and send each back to the LLM. The narrative says exactly
+// what was read; the fingerprint only changes when coverage is materially
+// worse, which here means more than 1 readable SBOM in sbomUnreadTolerance
+// unread (or no coverage at all).
+func (p *SupplyChainPath) fingerprintRepoRead() LineageRead {
+	if p.RepoRead == LineageUnknown && p.SBOMKnown && p.SBOM.Read > 0 && p.SBOM.Unread*sbomUnreadTolerance <= p.SBOM.Total() {
+		return LineageComplete
+	}
+	return p.RepoRead
+}
+
+// notCoveredSentence names the repositories whose dependency graph is off:
+// their dependencies are not covered, so they are never read as clean.
+func (p *SupplyChainPath) notCoveredSentence() string {
+	if !p.SBOMKnown || p.SBOM.NotEnabled == 0 {
+		return ""
+	}
+	n := p.SBOM.NotEnabled
+	return fmt.Sprintf(" %d %s no dependency graph and %s not covered.", n, countNoun(int(n), "repository has", "repositories have"), countNoun(int(n), "is", "are"))
+}
+
 // sbomFullyRead reports whether every repository expected to have an SBOM had
 // it read. No repositories at all is no coverage, not full coverage.
 func (p *SupplyChainPath) sbomFullyRead() bool {
@@ -130,12 +163,15 @@ func (p *SupplyChainPath) Summary() string {
 	if n := len(p.RepoIDs); n > 0 {
 		parts = append(parts, fmt.Sprintf("Repository SBOMs link this package to %d distinct %s.", n, countNoun(n, "repository", "repositories")))
 	} else if p.RepoRead == LineageUnknown {
-		return "No repository dependency link was found, but that is unknown rather than clean. " + p.coverageSentence()
+		return "No repository dependency link was found, but that is unknown rather than clean. " + p.coverageSentence() + p.notCoveredSentence()
 	} else if p.RepoRead == LineageComplete {
-		return "No repository dependency link was found for this package in the graph."
+		return "No repository dependency link was found for this package among the repositories whose SBOM was read." + p.notCoveredSentence()
 	}
 	if p.RepoRead == LineageUnknown {
 		parts = append(parts, p.coverageSentence())
+	}
+	if s := strings.TrimSpace(p.notCoveredSentence()); s != "" {
+		parts = append(parts, s)
 	}
 	if p.RepoRead == LineageTruncated {
 		parts = append(parts, "The repository lookup was truncated.")

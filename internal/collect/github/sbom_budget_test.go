@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/collect"
 )
 
 const sbomBudgetToken = "sbom-fixture-token"
@@ -174,12 +175,23 @@ func TestCollectPackages_RateLimitStopsTheSweepsReads(t *testing.T) {
 
 func TestCollectPackages_RetryDelaysAreRemembered(t *testing.T) {
 	tests := []struct {
-		name   string
-		status int
-		want   func(n int) sbomRollup
+		name          string
+		status        int
+		first, second func(n int) sbomRollup
+		coverage      string
 	}{
-		{"dependency graph not enabled", http.StatusNotFound, func(n int) sbomRollup { return sbomRollup{notEnabled: n} }},
-		{"failed read", http.StatusInternalServerError, func(n int) sbomRollup { return sbomRollup{failed: n} }},
+		{
+			"failed read", http.StatusInternalServerError,
+			func(n int) sbomRollup { return sbomRollup{failed: n} },
+			func(n int) sbomRollup { return sbomRollup{skipped: n} },
+			"unknown",
+		},
+		{
+			"dependency graph not enabled", http.StatusNotFound,
+			func(n int) sbomRollup { return sbomRollup{notEnabled: n} },
+			func(n int) sbomRollup { return sbomRollup{notEnabled: n} },
+			coverageNotEnabled,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -189,15 +201,24 @@ func TestCollectPackages_RetryDelaysAreRemembered(t *testing.T) {
 			cache := derivationCache{store: newFakeDerivationStore(), connectorID: "conn-1"}
 
 			_, _, coverage, rollup := c.collectPackages(t.Context(), sbomTestAPI, sbomBudgetToken, repos, cache, trees)
-			require.Equal(t, tt.want(len(repos)), rollup)
+			require.Equal(t, tt.first(len(repos)), rollup)
 			require.Zero(t, completeCount(coverage))
 
 			api.reset()
-			_, _, _, rollup = c.collectPackages(t.Context(), sbomTestAPI, sbomBudgetToken, repos, cache, trees)
+			_, _, coverage, rollup = c.collectPackages(t.Context(), sbomTestAPI, sbomBudgetToken, repos, cache, trees)
 			require.Zero(t, api.total(), "a repository in its retry delay is not asked for again")
-			require.Equal(t, sbomRollup{skipped: len(repos)}, rollup)
+			require.Equal(t, tt.second(len(repos)), rollup)
+			for _, r := range repos {
+				require.Equal(t, tt.coverage, coverage[r.FullName])
+			}
 		})
 	}
+}
+
+func TestSBOMRollup_NotEnabledRepositoriesNeverKeepASweepPartial(t *testing.T) {
+	r := sbomRollup{read: 3, notEnabled: 40}
+	require.Zero(t, r.unread())
+	require.Empty(t, r.reason(), "nothing readable is waiting, so there is nothing to explain")
 }
 
 func TestPlanSBOMReads(t *testing.T) {
@@ -268,15 +289,15 @@ func TestSBOMRollup(t *testing.T) {
 		{"nothing to read", sbomRollup{}, 0, ""},
 		{
 			"deferred by budget", sbomRollup{read: 7, skipped: 3}, 3,
-			"SBOM read for 7 of 10 repositories; 3 deferred to later sweeps by the per-sweep read budget or a retry delay; the others report sbom_coverage unknown",
+			"SBOM read for 7 of 10 readable repositories; 3 deferred to later sweeps by the per-sweep read budget or a retry delay; the others report sbom_coverage unknown",
 		},
 		{
-			"every class", sbomRollup{read: 1, skipped: 2, rateLimited: 3, notEnabled: 4, failed: 5}, 14,
-			"SBOM read for 1 of 15 repositories; 2 deferred to later sweeps by the per-sweep read budget or a retry delay, 3 stopped by GitHub rate limits, 4 without the dependency graph enabled, 5 failed; the others report sbom_coverage unknown",
+			"every class", sbomRollup{read: 1, skipped: 2, rateLimited: 3, notEnabled: 4, failed: 5}, 10,
+			"SBOM read for 1 of 11 readable repositories; 2 deferred to later sweeps by the per-sweep read budget or a retry delay, 3 stopped by GitHub rate limits, 5 failed; the others report sbom_coverage unknown; 4 more have no dependency graph enabled (sbom_coverage not_enabled) and are not covered",
 		},
 		{
 			"none read", sbomRollup{failed: 2}, 2,
-			"SBOM read for 0 of 2 repositories; 2 failed; the others report sbom_coverage unknown",
+			"SBOM read for 0 of 2 readable repositories; 2 failed; the others report sbom_coverage unknown",
 		},
 	}
 	for _, tt := range tests {
@@ -292,6 +313,7 @@ func TestSBOMRollup(t *testing.T) {
 func TestSBOMCoverageVocabularyMatchesTheAssetDomain(t *testing.T) {
 	require.Equal(t, asset.SBOMCoverageComplete, coverageComplete)
 	require.Equal(t, asset.SBOMCoverageArchived, coverageArchived)
+	require.Equal(t, asset.SBOMCoverageNotEnabled, coverageNotEnabled)
 	require.Equal(t, asset.MetaSBOMCoverage, "sbom_coverage")
 }
 
@@ -304,16 +326,36 @@ func TestSBOMRollupCountsEveryOutcomeOnce(t *testing.T) {
 }
 
 func TestCollect_SBOMRollupReachesThePartialReasons(t *testing.T) {
-	srv := fakeGitHubWithSBOM(t, 2, map[string][]string{"org/repo0": {}})
-	result, err := newTestCollector(srv).Collect(t.Context(), validConfig(t))
+	total := sbomMaxReadsPerSweep + 5
+	sboms := make(map[string][]string, total)
+	for i := 0; i < total; i++ {
+		sboms[fmt.Sprintf("org/repo%d", i)] = []string{}
+	}
+	srv := fakeGitHubWithSBOM(t, total, sboms)
+	c := newTestCollector(srv)
+	c.SetDerivationStore(newFakeDerivationStore())
+	cfg := validConfig(t)
+	cfg[collect.ConnectorIDConfigKey] = "conn-1"
+
+	result, err := c.Collect(t.Context(), cfg)
+
 	require.NoError(t, err)
 	require.True(t, result.Partial)
 	require.Condition(t, func() bool {
 		for _, reason := range result.PartialReasons {
-			if strings.Contains(reason, "SBOM read for 1 of 2 repositories") {
+			if strings.Contains(reason, fmt.Sprintf("SBOM read for %d of %d readable repositories", sbomMaxReadsPerSweep, total)) {
 				return true
 			}
 		}
 		return false
 	}, "partial reasons: %v", result.PartialReasons)
+}
+
+func TestCollect_RepositoryWithoutTheDependencyGraphIsNotAReasonToBePartial(t *testing.T) {
+	srv := fakeGitHubWithSBOM(t, 2, map[string][]string{"org/repo0": {}})
+	result, err := newTestCollector(srv).Collect(t.Context(), validConfig(t))
+	require.NoError(t, err)
+	for _, reason := range result.PartialReasons {
+		require.NotContains(t, reason, "SBOM")
+	}
 }

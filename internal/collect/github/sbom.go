@@ -115,6 +115,13 @@ func (c *Collector) collectPackages(ctx context.Context, baseURL, token string, 
 		}
 	}
 
+	markNotEnabled := func(r repo) {
+		mu.Lock()
+		defer mu.Unlock()
+		rollup.add(sbomNotEnabled)
+		coverage[r.FullName] = coverageNotEnabled
+	}
+
 	var candidates []sbomCandidate
 	for _, r := range repos {
 		if r.Archived {
@@ -127,7 +134,11 @@ func (c *Collector) collectPackages(ctx context.Context, baseURL, token string, 
 		}
 		st := cache.sbomState(ctx, r)
 		if now.Before(st.Until) {
-			count(sbomSkipped, 1)
+			if st.NotEnabled {
+				markNotEnabled(r)
+			} else {
+				count(sbomSkipped, 1)
+			}
 			continue
 		}
 		candidates = append(candidates, sbomCandidate{repo: r, lastAttempt: st.At})
@@ -171,7 +182,9 @@ dispatch:
 				case sbomRateLimited:
 					rateLimited.Store(true)
 				case sbomNotEnabled:
-					cache.putSBOMState(ctx, r, sbomState{At: time.Now(), Until: time.Now().Add(sbomBackoffNotEnabled)})
+					cache.putSBOMState(ctx, r, sbomState{At: time.Now(), Until: time.Now().Add(sbomBackoffNotEnabled), NotEnabled: true})
+					markNotEnabled(r)
+					return
 				default:
 					logger.Warn().Err(err).Str("repo", r.FullName).Msg("sbom unavailable; repo skipped")
 					cache.putSBOMState(ctx, r, sbomState{At: time.Now(), Until: time.Now().Add(sbomBackoffFailed)})

@@ -3824,6 +3824,8 @@ export interface components {
                 workload_read: "complete" | "truncated" | "unavailable";
                 repositories_observed: number;
                 workloads_observed: number;
+                /** @description Repositories whose dependency graph is disabled. They cannot be read, so a dependency on the package there is not covered; this is not a clean answer for them. */
+                repositories_without_sbom: number;
             };
             provenance: {
                 connector?: string;

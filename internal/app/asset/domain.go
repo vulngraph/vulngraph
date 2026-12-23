@@ -63,17 +63,24 @@ const (
 	MetaSBOMCoverage     = "sbom_coverage"
 	SBOMCoverageComplete = "complete"
 	SBOMCoverageArchived = "not_collected_archived"
+	// SBOMCoverageNotEnabled: the repository's dependency graph is off, so there
+	// is no SBOM to read. It is not "unknown" (nothing later will read it) and
+	// not clean (its dependencies are not covered).
+	SBOMCoverageNotEnabled = "not_enabled"
 )
 
-// RepoSBOMCoverage counts the live, non-archived repositories by whether their
-// SBOM was read. A package's absence from the depends_on edges proves nothing
-// while Unread is above zero.
+// RepoSBOMCoverage counts the repositories of the latest listing, other than
+// archived ones, by whether their SBOM was read. A package's absence from the
+// depends_on edges proves nothing while Unread is above zero. NotEnabled
+// repositories can never be read, so they do not count as Unread, and a
+// package's absence says nothing about them either.
 type RepoSBOMCoverage struct {
-	Read   uint64
-	Unread uint64
+	Read       uint64
+	Unread     uint64
+	NotEnabled uint64
 }
 
-// Total is every repository whose SBOM is expected.
+// Total is every repository whose SBOM can be read.
 func (c RepoSBOMCoverage) Total() uint64 { return c.Read + c.Unread }
 
 // Sweep is the completion marker of one full correlation sweep. ViewVersion is

@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
@@ -87,7 +88,7 @@ func TestRepositoryDeploymentEvidenceInResponse(t *testing.T) {
 	require.NotContains(t, out.Narrative, "No workload")
 	encoded, err := json.Marshal(out.RepositoryLineage)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"repo_read":"truncated","workload_read":"unavailable","repositories_observed":1,"workloads_observed":0}`, string(encoded))
+	require.JSONEq(t, `{"repo_read":"truncated","workload_read":"unavailable","repositories_observed":1,"workloads_observed":0,"repositories_without_sbom":0}`, string(encoded))
 	require.Nil(t, toResponse(FindingContext{}).RepositoryLineage)
 }
 
@@ -114,4 +115,17 @@ func TestToResponse_NotesKeepTheirWireShape(t *testing.T) {
 	data, err = json.Marshal(toResponse(FindingContext{NotesKnown: true}))
 	require.NoError(t, err)
 	require.NotContains(t, string(data), `"notes":`, "an empty list stays absent")
+}
+
+func TestRepositoryLineageResponseCarriesTheRepositoriesWithoutAnSBOM(t *testing.T) {
+	pack := respond.ContextPack{
+		Finding: finding.Finding{Source: "supply_chain"},
+		SupplyChain: &respond.SupplyChainPath{
+			RepoRead: respond.LineageComplete, WorkloadRead: respond.LineageComplete,
+			SBOM: asset.RepoSBOMCoverage{Read: 8, NotEnabled: 3}, SBOMKnown: true,
+		},
+	}
+	out := toResponse(FindingContext{ContextPack: pack, Narrative: buildNarrative(pack)})
+	require.Equal(t, 3, out.RepositoryLineage.WithoutSBOM)
+	require.Contains(t, out.Narrative, "3 repositories have no dependency graph and are not covered")
 }

@@ -168,6 +168,9 @@ type repositoryLineageResp struct {
 	WorkloadRead respond.LineageRead `json:"workload_read"`
 	Repositories int                 `json:"repositories_observed"`
 	Workloads    int                 `json:"workloads_observed"`
+	// WithoutSBOM counts repositories whose dependency graph is off: they can
+	// never be read, so a dependency on the package there is not covered.
+	WithoutSBOM int `json:"repositories_without_sbom"`
 }
 
 type exposureResp struct {
@@ -380,7 +383,7 @@ func toResponse(fc FindingContext) response {
 	if sc := fc.SupplyChain; sc != nil {
 		out.RepositoryLineage = &repositoryLineageResp{
 			RepoRead: sc.RepoRead, WorkloadRead: sc.WorkloadRead,
-			Repositories: len(sc.RepoIDs), Workloads: len(sc.Workloads),
+			Repositories: len(sc.RepoIDs), Workloads: len(sc.Workloads), WithoutSBOM: int(sc.SBOM.NotEnabled),
 		}
 	}
 

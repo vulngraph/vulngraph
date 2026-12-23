@@ -35,6 +35,11 @@ const (
 	// so every state entry carries the same placeholder.
 	derivationSBOMState = "sbom_state"
 	sbomStateTreeSHA    = "state"
+
+	// coverageNotEnabled is sbom_coverage for a repository whose dependency
+	// graph is off. It is not "unknown": no later sweep will read it, and it must
+	// not be counted as a repository waiting to be read.
+	coverageNotEnabled = "not_enabled"
 )
 
 // sbomOutcome is how one repository's SBOM read ended.
@@ -85,13 +90,17 @@ func (r *sbomRollup) add(o sbomOutcome) {
 	}
 }
 
-// unread is how many repositories have no SBOM from this sweep.
+// unread is how many repositories that can be read have no SBOM from this
+// sweep. A repository without the dependency graph is not among them: nothing
+// a later sweep does will read it, so counting it would keep every sweep
+// partial for good.
 func (r sbomRollup) unread() int {
-	return r.rateLimited + r.notEnabled + r.failed + r.skipped
+	return r.rateLimited + r.failed + r.skipped
 }
 
-// reason is the connector note for a sweep that left repositories unread, or ""
-// when it read them all.
+// reason is the connector note for a sweep that left readable repositories
+// unread, or "" when it read them all. Repositories without the dependency
+// graph get a clause of their own.
 func (r sbomRollup) reason() string {
 	unread := r.unread()
 	if unread == 0 {
@@ -104,15 +113,18 @@ func (r sbomRollup) reason() string {
 	}{
 		{r.skipped, "deferred to later sweeps by the per-sweep read budget or a retry delay"},
 		{r.rateLimited, "stopped by GitHub rate limits"},
-		{r.notEnabled, "without the dependency graph enabled"},
 		{r.failed, "failed"},
 	} {
 		if c.n > 0 {
 			causes = append(causes, fmt.Sprintf("%d %s", c.n, c.what))
 		}
 	}
-	return fmt.Sprintf("SBOM read for %d of %d repositories; %s; the others report sbom_coverage unknown",
+	note := fmt.Sprintf("SBOM read for %d of %d readable repositories; %s; the others report sbom_coverage unknown",
 		r.read, r.read+unread, strings.Join(causes, ", "))
+	if r.notEnabled > 0 {
+		note += fmt.Sprintf("; %d more have no dependency graph enabled (sbom_coverage not_enabled) and are not covered", r.notEnabled)
+	}
+	return note
 }
 
 // sbomState is what the store remembers of one repository's last SBOM attempt.
@@ -122,6 +134,9 @@ type sbomState struct {
 	At time.Time `json:"at"`
 	// Until is the end of the retry delay of a failed or not-enabled attempt.
 	Until time.Time `json:"until"`
+	// NotEnabled says the attempt found the dependency graph off, so a repository
+	// still inside its delay keeps reporting that instead of "unknown".
+	NotEnabled bool `json:"not_enabled,omitempty"`
 }
 
 // sbomState returns the stored state of r, or the zero state when there is none

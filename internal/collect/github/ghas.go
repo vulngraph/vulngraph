@@ -64,7 +64,11 @@ var (
 // answers: budget exhaustion (X-RateLimit-Remaining 0), a repository that has
 // the feature off or unlicensed, and an App that was never granted the
 // permission. Only the first two say the repository has no alerts; the third
-// says nothing about its alerts and must stay visible as unknown.
+// says nothing about its alerts and must stay visible as unknown. The answer is
+// read from GitHub's message alone: X-Accepted-GitHub-Permissions rides on
+// nearly every response, so a 403 that merely carries it explains nothing and
+// is a failed read, as is any message this does not recognise ("Repository
+// access has been disabled").
 func classifyGHASErr(err error) ghasSkip {
 	if err == nil {
 		return skipNone
@@ -90,10 +94,8 @@ func classifyGHASErr(err error) ghasSkip {
 		return skipPermission
 	case strings.Contains(msg, "advanced security"):
 		return skipUnlicensed
-	case strings.Contains(msg, "disabled") || strings.Contains(msg, "not enabled"):
+	case strings.Contains(msg, "scanning is disabled") || strings.Contains(msg, "scanning is not enabled"):
 		return skipNotEnabled
-	case ae.permissions != "":
-		return skipPermission
 	}
 	return skipOther
 }

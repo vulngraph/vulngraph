@@ -3,6 +3,7 @@ package asset
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
@@ -27,18 +28,28 @@ const (
         JSONHas(props, 'public_access') AND JSONExtractString(arrayLast(kv -> kv.1 = 'public_access', JSONExtractKeysAndValuesRaw(props)).2) = 'confirmed'`
 )
 
-// repoSBOMCoverageCounts counts live repositories by the sbom_coverage their
-// newest row carries. uniqExact(id): the table's dedup key is (type, id), so
-// count() could count one repository twice.
+// repoListingWindow is how far behind the newest repository row a repository's
+// last_seen may be and still count as listed by the latest sweep: an unchanged
+// repository is re-stamped at most every RestampWriteInterval, a connector in
+// back-off syncs up to 12 hours apart, and the default sync interval is 2
+// hours. A repository deleted from the installation stops being stamped and
+// leaves the count after this window instead of lingering for the table's TTL.
+const repoListingWindow = RestampWriteInterval + 14*time.Hour
+
+// repoSBOMCoverageCounts counts repositories of the latest listing by the
+// sbom_coverage their newest row carries. uniqExact(id): the table's dedup key
+// is (type, id), so count() could count one repository twice.
 var repoSBOMCoverageCounts = `SELECT cov, uniqExact(id) FROM (
-	SELECT id, argMax(JSONExtractString(metadata, '` + MetaSBOMCoverage + `'), synced_at) AS cov
+	SELECT id, argMax(JSONExtractString(metadata, '` + MetaSBOMCoverage + `'), synced_at) AS cov, max(last_seen) AS seen
 	FROM assets
 	WHERE type = 'github_repo' AND ` + inventoryReadCond + `
 	GROUP BY id
-) GROUP BY cov`
+) WHERE seen > (SELECT max(last_seen) FROM assets WHERE type = 'github_repo') - INTERVAL ` + strconv.Itoa(int(repoListingWindow.Seconds())) + ` SECOND
+GROUP BY cov`
 
 // RepoSBOMCoverage counts repositories whose SBOM was read and those whose was
-// not. A repository stamped archived is not expected to have one.
+// not, and those without a dependency graph apart. A repository stamped archived
+// is not expected to have one.
 func (r *CHRepo) RepoSBOMCoverage(ctx context.Context) (RepoSBOMCoverage, error) {
 	ctx, cancel := r.lineageContext(ctx)
 	defer cancel()
@@ -53,6 +64,8 @@ func (r *CHRepo) RepoSBOMCoverage(ctx context.Context) (RepoSBOMCoverage, error)
 			switch coverage {
 			case SBOMCoverageComplete:
 				out.Read += n
+			case SBOMCoverageNotEnabled:
+				out.NotEnabled += n
 			case SBOMCoverageArchived:
 			default:
 				out.Unread += n

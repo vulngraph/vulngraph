@@ -7820,20 +7820,14 @@ var mutations = []Mutation{
 		Old:  "s.GraphAssetsTruncated = len(kept) < len(br.Assets)\n",
 		New:  "s.GraphAssetsTruncated = len(kept) < len(br.Assets)\n\ts.Truncated = s.Truncated || s.GraphAssetsTruncated\n",
 		Why:  "the display cap of the graph list leaks into Blast.Truncated, so a complete walk re-reasons and reads as a lower bound",
+	},
+	{
 		Guard: "TestClassifyGHASErr", Pkg: "./internal/collect/github",
 		File: "internal/collect/github/ghas.go",
 		Old:  "\tcase strings.Contains(msg, \"not accessible by\"):\n\t\treturn skipPermission\n",
 		New:  "\tcase strings.Contains(msg, \"not accessible by\"):\n\t\treturn skipUnlicensed\n",
 		Why: "a 403 for a permission the App was never granted is read as a repository without the feature, so a " +
 			"connector that cannot read any alert reports its alerts as absent",
-	},
-	{
-		Guard: "TestClassifyGHASErr", Pkg: "./internal/collect/github",
-		File: "internal/collect/github/ghas.go",
-		Old:  "\tcase ae.permissions != \"\":\n\t\treturn skipPermission\n",
-		New:  "\tcase ae.permissions != \"\":\n\t\treturn skipOther\n",
-		Why: "a 403 that names the permission it wanted but carries no message stops being a permission gap, and its " +
-			"alerts are reported as a failed read",
 	},
 	{
 		Guard: "TestCollectGHAS_MissingAppPermissionIsUnknownAndNamed", Pkg: "./internal/collect/github",
@@ -7902,8 +7896,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSBOMRollup", Pkg: "./internal/collect/github",
 		File: "internal/collect/github/sbom_budget.go",
-		Old:  "\treturn r.rateLimited + r.notEnabled + r.failed + r.skipped\n",
-		New:  "\treturn r.rateLimited + r.notEnabled + r.failed\n",
+		Old:  "\treturn r.rateLimited + r.failed + r.skipped\n",
+		New:  "\treturn r.rateLimited + r.failed\n",
 		Why: "repositories deferred by the read budget are not counted unread, so a sweep that read a fraction of the " +
 			"estate reports no reason and the connector reads healthy",
 	},
@@ -7926,8 +7920,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestRepositoryDeploymentEvidence", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/repository_lineage.go",
-		Old:  "\tif path.RepoRead == LineageComplete && !path.sbomFullyRead() {\n",
-		New:  "\tif false && path.RepoRead == LineageComplete && !path.sbomFullyRead() {\n",
+		Old:  "\t\tif !path.sbomFullyRead() {\n",
+		New:  "\t\tif false && !path.sbomFullyRead() {\n",
 		Why: "a package's repository read is complete while most repository SBOMs were never read, and the narrative " +
 			"says no repository depends on it",
 	},
@@ -8030,6 +8024,77 @@ var mutations = []Mutation{
 		Old:  "\tcase controlToken.MatchString(text):\n",
 		New:  "\tcase false:\n",
 		Why:  "a cached plan that carries a leaked control token passes the reuse check",
+	},
+	{
+		Guard: "TestClassifyGHASErr", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas.go",
+		Old:  "\t\treturn skipNotEnabled\n\t}\n\treturn skipOther\n}",
+		New:  "\t\treturn skipNotEnabled\n\t}\n\treturn skipPermission\n}",
+		Why: "a 403 nothing explains, or one that merely carries the permissions header GitHub sends broadly, is read as " +
+			"a missing permission instead of a failed read",
+	},
+	{
+		Guard: "TestClassifyGHASErr", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas.go",
+		Old:  "strings.Contains(msg, \"scanning is disabled\")",
+		New:  "strings.Contains(msg, \"disabled\")",
+		Why: "\"Repository access has been disabled\" is read as a repository with the feature off, so a blocked " +
+			"repository reports no alerts",
+	},
+	{
+		Guard: "TestCollectPackages_RetryDelaysAreRemembered", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom.go",
+		Old:  "\t\t\tif st.NotEnabled {\n",
+		New:  "\t\t\tif false {\n",
+		Why: "a repository inside its not-enabled delay reports deferred (unknown) instead of not_enabled, and counts as " +
+			"waiting to be read",
+	},
+	{
+		Guard: "TestSBOMRollup_NotEnabledRepositoriesNeverKeepASweepPartial", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom_budget.go",
+		Old:  "\treturn r.rateLimited + r.failed + r.skipped\n",
+		New:  "\treturn r.rateLimited + r.notEnabled + r.failed + r.skipped\n",
+		Why: "repositories with the dependency graph off are counted as waiting to be read, so every sweep of an " +
+			"installation with one of them is partial for good",
+	},
+	{
+		Guard: "TestRepoSBOMCoverageCountsQueryShape", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo_lineage.go",
+		Old:  "- INTERVAL ` + strconv.Itoa(int(repoListingWindow.Seconds())) + ` SECOND",
+		New:  "- INTERVAL ` + strconv.Itoa(100000000) + ` SECOND",
+		Why: "repositories deleted from the installation stay in the coverage count until the table's TTL, so their " +
+			"stale rows hold repo_read unknown for months",
+	},
+	{
+		Guard: "TestSupplyChainFingerprintIgnoresOneDeferredRepository", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "p.SBOM.Unread*sbomUnreadTolerance <= p.SBOM.Total()",
+		New:  "p.SBOM.Unread == 0",
+		Why: "one repository deferred for a sweep flips the reasoning fingerprint of every supply-chain finding and " +
+			"sends each back to the LLM",
+	},
+	{
+		Guard: "TestRepositoryLineageSkipsTheCoverageReadWhenTruncated", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "\tif path.RepoRead == LineageComplete {\n\t\tcoverage, coverageErr :=",
+		New:  "\tif true {\n\t\tcoverage, coverageErr :=",
+		Why:  "a lookup that hit its cap still pays for the estate-wide coverage query",
+	},
+	{
+		Guard: "TestRepositoryDeploymentEvidence", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "\tif !p.SBOMKnown || p.SBOM.NotEnabled == 0 {\n",
+		New:  "\tif true {\n",
+		Why: "repositories without a dependency graph vanish from the narrative, so a package's absence reads as clean " +
+			"where it was never observable",
+	},
+	{
+		Guard: "TestRepositoryLineageResponseCarriesTheRepositoriesWithoutAnSBOM", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/handler.go",
+		Old:  ", WithoutSBOM: int(sc.SBOM.NotEnabled),",
+		New:  ",",
+		Why: "the count of repositories without a dependency graph never reaches the API, so a client cannot tell " +
+			"uncovered repositories from clean ones",
 	},
 }
 

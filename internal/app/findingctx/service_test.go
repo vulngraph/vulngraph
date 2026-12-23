@@ -120,7 +120,7 @@ func TestFindingDetailDestructiveSafetyUsesLiveExposureCoverage(t *testing.T) {
 		reader := NewService(fakeFindings{f: f}, fakeContext{pack: pack}, fakeReason{entry: reasoncache.Entry{ActionClass: string(tc.action), SafetyBand: tc.cached}}, fakeFactors{})
 		fc, err := reader.Context(t.Context(), f.ID)
 		require.NoError(t, err)
-		out := toResponse(fc)
+		out := ToResponse(fc)
 		require.Equal(t, tc.want, out.Reasoning.SafetyBand)
 		require.Equal(t, tc.peersKnown, out.Exposure.PeersKnown)
 		require.False(t, out.Exposure.InternetFacing)

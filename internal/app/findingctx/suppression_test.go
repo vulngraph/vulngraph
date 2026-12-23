@@ -55,7 +55,7 @@ func TestToResponse_SuppressionAndRouting(t *testing.T) {
 	fc.Finding = finding.Finding{ID: "f1", OwnerTeam: "payments", OwnerSource: "codeowners",
 		OwnerConfidence: "high", Environment: "prod"}
 
-	b, err := json.Marshal(toResponse(fc))
+	b, err := json.Marshal(ToResponse(fc))
 	require.NoError(t, err)
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(b, &got))
@@ -71,7 +71,7 @@ func TestToResponse_SuppressionAndRouting(t *testing.T) {
 	require.Equal(t, "prod", got["environment"])
 
 	// No suppression ever: flags present and false, no expiry.
-	b, err = json.Marshal(toResponse(FindingContext{SuppressionKnown: true}))
+	b, err = json.Marshal(ToResponse(FindingContext{SuppressionKnown: true}))
 	require.NoError(t, err)
 	got = map[string]any{}
 	require.NoError(t, json.Unmarshal(b, &got))

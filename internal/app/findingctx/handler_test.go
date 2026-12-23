@@ -32,7 +32,7 @@ func TestToResponse_ExposureNeverContradictsMustFixReason(t *testing.T) {
 		Blast:    respond.BlastSummary{Count: 2},
 	}
 	fc := FindingContext{ContextPack: pack, Narrative: buildNarrative(pack)}
-	out := toResponse(fc)
+	out := ToResponse(fc)
 
 	if out.Exposure.InternetFacing {
 		t.Fatalf("expected internet_facing:false per the direct edge, got true")
@@ -62,7 +62,7 @@ func TestToResponse_NotInternetFacingAndNotReachable(t *testing.T) {
 		Exposure: respond.ExposureFlags{InternetFacing: false, Privileged: false},
 	}
 	fc := FindingContext{ContextPack: pack, Narrative: buildNarrative(pack)}
-	out := toResponse(fc)
+	out := ToResponse(fc)
 
 	if out.Exposure.InternetFacing || out.Exposure.InternetReachable {
 		t.Errorf("expected both exposure flags false with no reachability evidence, got %+v", out.Exposure)
@@ -72,7 +72,7 @@ func TestToResponse_NotInternetFacingAndNotReachable(t *testing.T) {
 func TestExposureJSONKeepsIncompleteEvidenceAndModeledReach(t *testing.T) {
 	f := finding.Finding{MustFixClass: "elevated", MustFixReason: "modeled internet path (weighted distance 1)"}
 	pack := respond.ContextPack{Finding: f}
-	data, err := json.Marshal(toResponse(FindingContext{ContextPack: pack}).Exposure)
+	data, err := json.Marshal(ToResponse(FindingContext{ContextPack: pack}).Exposure)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"peers_known":false,"internet_facing":false,"privileged":false,"internet_reachable":true}`, string(data))
 }
@@ -82,7 +82,7 @@ func TestRepositoryDeploymentEvidenceInResponse(t *testing.T) {
 		Finding:     finding.Finding{Source: "supply_chain"},
 		SupplyChain: &respond.SupplyChainPath{RepoIDs: []string{"org/repo"}, RepoRead: respond.LineageTruncated, WorkloadRead: respond.LineageUnavailable},
 	}
-	out := toResponse(FindingContext{ContextPack: pack, Narrative: buildNarrative(pack)})
+	out := ToResponse(FindingContext{ContextPack: pack, Narrative: buildNarrative(pack)})
 	require.Contains(t, out.Narrative, "repository lookup was truncated")
 	require.Contains(t, out.Narrative, "Workload deployment evidence is unavailable")
 	require.NotContains(t, out.Narrative, "No workload")
@@ -90,13 +90,13 @@ func TestRepositoryDeploymentEvidenceInResponse(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"repo_read":"truncated","workload_read":"unavailable","repositories_observed":1,"workloads_observed":0,"deploy_state":"unknown"}`, string(encoded),
 		"the coverage read was skipped, so the count of repositories without an SBOM is unknown and omitted, never 0")
-	require.Nil(t, toResponse(FindingContext{}).RepositoryLineage)
+	require.Nil(t, ToResponse(FindingContext{}).RepositoryLineage)
 }
 
 func TestRepositoryLineageResponseReportsWithoutSBOMOnlyWhenKnown(t *testing.T) {
 	lineage := func(sc respond.SupplyChainPath) string {
 		pack := respond.ContextPack{Finding: finding.Finding{Source: "supply_chain"}, SupplyChain: &sc}
-		encoded, err := json.Marshal(toResponse(FindingContext{ContextPack: pack}).RepositoryLineage)
+		encoded, err := json.Marshal(ToResponse(FindingContext{ContextPack: pack}).RepositoryLineage)
 		require.NoError(t, err)
 		return string(encoded)
 	}
@@ -118,7 +118,7 @@ func TestToResponse_NotesKeepTheirWireShape(t *testing.T) {
 			Status: "confirmed", CreatedAt: at, ExpiresAt: at.Add(time.Hour),
 		}},
 	}
-	data, err := json.Marshal(toResponse(fc))
+	data, err := json.Marshal(ToResponse(fc))
 	require.NoError(t, err)
 	var got struct {
 		NotesKnown bool            `json:"notes_known"`
@@ -129,7 +129,7 @@ func TestToResponse_NotesKeepTheirWireShape(t *testing.T) {
 	require.JSONEq(t, `[{"id":"n1","body":"owner is platform","author":"a@b.example","author_kind":"human",`+
 		`"status":"confirmed","created_at":"2026-01-02T03:04:05Z","expires_at":"2026-01-02T04:04:05Z"}]`, string(got.Notes))
 
-	data, err = json.Marshal(toResponse(FindingContext{NotesKnown: true}))
+	data, err = json.Marshal(ToResponse(FindingContext{NotesKnown: true}))
 	require.NoError(t, err)
 	require.NotContains(t, string(data), `"notes":`, "an empty list stays absent")
 }
@@ -142,7 +142,7 @@ func TestRepositoryLineageResponseCarriesTheRepositoriesWithoutAnSBOM(t *testing
 			SBOM: asset.RepoSBOMCoverage{Read: 8, NotEnabled: 3}, SBOMKnown: true,
 		},
 	}
-	out := toResponse(FindingContext{ContextPack: pack, Narrative: buildNarrative(pack)})
+	out := ToResponse(FindingContext{ContextPack: pack, Narrative: buildNarrative(pack)})
 	require.NotNil(t, out.RepositoryLineage.WithoutSBOM)
 	require.Equal(t, 3, *out.RepositoryLineage.WithoutSBOM)
 	require.Contains(t, out.Narrative, "3 repositories have no dependency graph and are not covered")

@@ -20,7 +20,9 @@ type Handler struct {
 
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 
-type response struct {
+// Response is the wire shape of GET /api/findings/{id}, shared with the MCP
+// get_finding_context tool.
+type Response struct {
 	ID             string    `json:"id"`
 	Source         string    `json:"source"`
 	Type           string    `json:"type"`
@@ -270,7 +272,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to load finding"))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, toResponse(fc))
+	writeJSON(r.Context(), w, http.StatusOK, ToResponse(fc))
 }
 
 // enrichedTime maps the unset/sentinel enriched_at to nil so JSON omits it
@@ -284,9 +286,10 @@ func enrichedTime(t time.Time) *time.Time {
 	return &t
 }
 
-func toResponse(fc FindingContext) response {
+// ToResponse maps a finding's context to its wire shape.
+func ToResponse(fc FindingContext) Response {
 	f := fc.Finding
-	out := response{
+	out := Response{
 		ID: f.ID, Source: f.Source, Type: f.Type, Severity: string(f.Severity),
 		Title: f.Title, Description: f.Description, ResourceType: f.ResourceType,
 		ResourceID: f.ResourceID, ResourceName: f.ResourceName, Region: f.Region,

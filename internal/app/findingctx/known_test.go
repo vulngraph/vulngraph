@@ -41,7 +41,7 @@ func TestContext_FactorsKnownFollowsTheRead(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tc.wantKnown, fc.FactorsKnown)
 			require.Len(t, fc.Factors, tc.wantLen, "a failed read carries no data")
-			require.Equal(t, tc.wantKnown, toResponse(fc).FactorsKnown)
+			require.Equal(t, tc.wantKnown, ToResponse(fc).FactorsKnown)
 		})
 	}
 }
@@ -65,7 +65,7 @@ func TestContext_ReasoningKnownFollowsTheRead(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tc.wantKnown, fc.ReasoningKnown)
 			require.Equal(t, tc.wantSet, fc.Reasoning != nil)
-			require.Equal(t, tc.wantKnown, toResponse(fc).ReasoningKnown)
+			require.Equal(t, tc.wantKnown, ToResponse(fc).ReasoningKnown)
 		})
 	}
 }

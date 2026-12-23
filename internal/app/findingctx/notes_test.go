@@ -72,7 +72,7 @@ func TestToResponse_Notes(t *testing.T) {
 	}})}
 	fc.Finding = finding.Finding{ID: "f1"}
 
-	b, err := json.Marshal(toResponse(fc))
+	b, err := json.Marshal(ToResponse(fc))
 	require.NoError(t, err)
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(b, &got))
@@ -89,7 +89,7 @@ func TestToResponse_Notes(t *testing.T) {
 	require.Equal(t, "2026-10-02T00:00:00Z", n["expires_at"])
 
 	// An unread notes list is spelled notes_known=false with no notes key.
-	b, err = json.Marshal(toResponse(FindingContext{}))
+	b, err = json.Marshal(ToResponse(FindingContext{}))
 	require.NoError(t, err)
 	got = map[string]any{}
 	require.NoError(t, json.Unmarshal(b, &got))

@@ -8548,6 +8548,27 @@ var mutations = []Mutation{
 		New:  "\t\t\tout := map[string]any{\"asset\": a}\n",
 		Why:  "get_asset_context serves the domain asset struct, so its keys are Go field names instead of the API's snake_case",
 	},
+	{
+		Guard: "TestGetFindingContext_KeysAreSnakeCase", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/mcp.go",
+		Old:  "\t\t\treturn h.withSkillHints(ctx, fc), nil\n",
+		New:  "\t\t\treturn fc, nil\n",
+		Why:  "get_finding_context serves the domain FindingContext, so its keys are Go field names instead of the API's snake_case",
+	},
+	{
+		Guard: "TestGetFindingContext_KeysAreSnakeCase", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_finding_context.go",
+		Old:  "\t\tif c.EPSSKnown {\n",
+		New:  "\t\tif true {\n",
+		Why:  "an EPSS score that was never read is served as epss 0, which reads as a measured 0% exploitation probability",
+	},
+	{
+		Guard: "TestGetFindingContext_KeysAreSnakeCase", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_finding_context.go",
+		Old:  "\t\trepos := sc.RepoIDs[:min(len(sc.RepoIDs), maxContextLineage)]\n",
+		New:  "\t\trepos := sc.RepoIDs\n",
+		Why:  "a package depended on by thousands of repositories lists every one in get_finding_context, past the response cap",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

@@ -3,9 +3,14 @@ package asset
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
+
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // DeployState says whether a package or image runs on anything. It is
@@ -17,18 +22,19 @@ const (
 	// DeployDeployed: a fresh runs_image workload edge, a VM inventory or a
 	// repository deployment link shows something running it.
 	DeployDeployed DeployState = "deployed"
-	// DeployAbsent: no workload runs it AND every container runtime in the
-	// estate has a workload inventory source. Only this state licenses "not
-	// deployed".
+	// DeployAbsent: no workload runs it AND every container runtime Vulngraph
+	// collects has a workload inventory. Absent from every inventoried runtime,
+	// not from the whole world: runtimes no collector reads (containers on EC2
+	// hosts, App Runner, Batch) cannot be counted as uninventoried.
 	DeployAbsent DeployState = "absent"
 	// DeployUnknown: no workload was found, but the answer could be hiding in a
 	// runtime nothing inventories, or the walk was cut short or never ran.
 	DeployUnknown DeployState = "unknown"
 )
 
-// Fan-out caps of the runtime lineage walk. The scorer and the respond context
-// share them, so a walk one of them calls complete the other cannot call cut
-// short.
+// Fan-out caps of the runtime lineage walk, shared by the scorer and the
+// respond context. The respond context additionally caps the workloads it lists
+// and says so by marking the workload read truncated.
 const (
 	MaxLineageImages    = 200
 	MaxLineageWorkloads = 200
@@ -61,54 +67,90 @@ func ClassifyDeploy(ev DeployEvidence, inv WorkloadInventory) DeployState {
 	return DeployAbsent
 }
 
-// Runtime asset types. A managed Kubernetes cluster runs pods the AWS/GCP/OCI
-// collector cannot see: only a Kubernetes connector inventories them. ECS and
-// Cloud Run are inventoried by their own cloud collectors.
+// Runtime asset types. A managed Kubernetes cluster runs pods the cloud
+// collector cannot see: only a Kubernetes connector inventories them, and
+// nothing matches an AKS or OKE cluster to one, so those stay unread. An
+// image-packaged Lambda function runs an image no collector links to it. ECS
+// and Cloud Run are inventoried by their own cloud collectors.
+//
+// Still uncollected, so never counted as an unread runtime: containers on EC2
+// hosts (Docker), App Runner and Batch.
+const (
+	lambdaType = "lambda_function"
+	k8sType    = "k8s_cluster"
+	ecsType    = "ecs_cluster"
+)
+
 var (
-	managedClusterTypes  = []string{"eks_cluster", "gke_cluster", "oci_oke_cluster"}
-	inventorySourceTypes = []string{"ecs_cluster", "k8s_cluster", "cloudrun_service"}
+	managedClusterTypes = []string{"eks_cluster", "gke_cluster", "oci_oke_cluster", "azure_aks_cluster"}
+	// runtimeTypes are every type the inventory read selects, besides image
+	// Lambda functions (selected by package type).
+	runtimeTypes = append(append([]string{}, managedClusterTypes...), ecsType, k8sType, "cloudrun_service")
 )
 
 const (
-	// inventoryFreshness is how long a cluster or an inventory source may go
-	// unseen before it is treated as gone. Sync never deletes asset rows, so a
-	// deleted cluster would otherwise block "absent" forever, and a dead
-	// connector would otherwise keep vouching for an inventory it no longer reads.
-	inventoryFreshness = 7 * 24 * time.Hour
-	// inventoryCacheTTL bounds how often scoring re-reads the cluster lists.
-	inventoryCacheTTL = 5 * time.Minute
-	// inventoryTypeLimit bounds each by-type read.
-	inventoryTypeLimit = 2000
+	// inventoryGoneAfter is how far behind its type's newest sighting a runtime
+	// may fall before it is treated as deleted. It is relative: when a whole
+	// connector is down every cluster ages together and none is gone, so a dead
+	// connector cannot drop a live, uninventoried cluster from the gap.
+	inventoryGoneAfter = 7 * 24 * time.Hour
+	// inventoryCacheTTL bounds how often scoring re-reads the runtime assets;
+	// inventoryFailureTTL how long a failed read is remembered, so an outage does
+	// not make every enrich worker retry it.
+	inventoryCacheTTL   = 5 * time.Minute
+	inventoryFailureTTL = 15 * time.Second
+	// inventoryLimit bounds the runtime read. Hitting it marks the inventory
+	// incomplete: a runtime past the cap is unread.
+	inventoryLimit = 5000
 )
 
-// UnreadCluster is a managed Kubernetes cluster with no workload inventory.
-type UnreadCluster struct {
+// UnreadRuntime is a container runtime with no workload inventory.
+type UnreadRuntime struct {
 	ID, Name, Type, AccountID, Region string
 }
 
 // WorkloadInventory is the estate's workload-inventory coverage. An image is
 // digest-addressed and pullable from any account, so coverage is estate-wide:
-// one uninventoried cluster anywhere keeps "no workload found" at unknown.
+// one unread runtime anywhere keeps "no workload found" at unknown.
 type WorkloadInventory struct {
-	// Sources counts fresh inventory sources: ECS clusters, Kubernetes
-	// clusters connected to a Kubernetes connector, Cloud Run services.
+	// Sources counts fresh inventory sources: ECS clusters whose running images
+	// and standalone tasks were read, Kubernetes clusters connected to a
+	// Kubernetes connector, Cloud Run services.
 	Sources int
-	// Unread lists fresh managed Kubernetes clusters no Kubernetes connector
-	// reads.
-	Unread []UnreadCluster
+	// Unread lists the runtimes nothing inventories.
+	Unread []UnreadRuntime
+	// Truncated: the runtime read hit its cap, so more runtimes may be unread.
+	Truncated bool
 }
 
 // Complete reports whether an absent workload edge is an observation: at least
-// one inventory source exists, and no detected runtime lacks one. With no
-// source at all nothing was observing anything.
-func (w WorkloadInventory) Complete() bool { return w.Sources > 0 && len(w.Unread) == 0 }
+// one inventory source exists, the read was whole, and no detected runtime
+// lacks an inventory. With no source at all nothing was observing anything.
+func (w WorkloadInventory) Complete() bool {
+	return w.Sources > 0 && !w.Truncated && len(w.Unread) == 0
+}
 
 // Gap is the operator-readable coverage statement, empty when Complete.
 func (w WorkloadInventory) Gap() string {
 	switch {
+	case w.Truncated:
+		return "the runtime inventory read was cut short"
 	case len(w.Unread) > 0:
-		return fmt.Sprintf("%d managed Kubernetes %s no workload inventory (no Kubernetes connector reads %s)",
-			len(w.Unread), pluralVerb(len(w.Unread), "cluster has", "clusters have"), pluralVerb(len(w.Unread), "it", "them"))
+		counts := map[string]int{}
+		for _, u := range w.Unread {
+			counts[u.Type]++
+		}
+		types := make([]string, 0, len(counts))
+		for t := range counts {
+			types = append(types, t)
+		}
+		sort.Strings(types)
+		parts := make([]string, len(types))
+		for i, t := range types {
+			parts[i] = fmt.Sprintf("%d %s", counts[t], t)
+		}
+		return fmt.Sprintf("%d container %s no workload inventory (%s)",
+			len(w.Unread), pluralVerb(len(w.Unread), "runtime has", "runtimes have"), strings.Join(parts, ", "))
 	case w.Sources == 0:
 		return "no workload inventory source exists (no ECS, Kubernetes or Cloud Run inventory)"
 	}
@@ -122,39 +164,69 @@ func pluralVerb(n int, one, many string) string {
 	return many
 }
 
-// BuildWorkloadInventory derives the coverage from the cluster and inventory
-// assets by type. Pure, so the matrix of cases is table-testable.
-func BuildWorkloadInventory(byType map[string][]Asset, now time.Time) WorkloadInventory {
-	fresh := func(a Asset) bool { return a.LastSeen.After(now.Add(-inventoryFreshness)) }
+// BuildWorkloadInventory derives the coverage from the runtime assets by type.
+// Pure, so the matrix of cases is table-testable. highWater is each type's
+// newest last_seen and deleted the ids with a deletion proof; together they
+// decide which stale runtimes are gone. A source counts only while fresh by the
+// edge freshness window, because the runs_image edges it vouches for expire then.
+func BuildWorkloadInventory(byType map[string][]Asset, now time.Time, highWater map[string]time.Time, deleted map[string]bool, truncated bool) WorkloadInventory {
+	fresh := func(a Asset) bool { return a.LastSeen.After(now.Add(-graphschema.EdgeFreshnessWindow)) }
+	gone := func(a Asset) bool {
+		hw := highWater[a.Type]
+		return deleted[a.ID] || (!hw.IsZero() && a.LastSeen.Before(hw.Add(-inventoryGoneAfter)))
+	}
+	unread := func(a Asset) UnreadRuntime {
+		return UnreadRuntime{ID: a.ID, Name: a.Name, Type: a.Type, AccountID: a.AccountID, Region: a.Region}
+	}
 
-	var inv WorkloadInventory
+	inv := WorkloadInventory{Truncated: truncated}
 	issuers := map[string]bool{}
 	clusterIDs := map[string]bool{}
-	for _, t := range inventorySourceTypes {
-		for _, a := range byType[t] {
-			if !fresh(a) {
-				continue
-			}
+	for _, a := range byType[k8sType] {
+		if !fresh(a) {
+			continue
+		}
+		inv.Sources++
+		if iss := normalizeIssuer(a.Metadata["oidc_issuer"]); iss != "" {
+			issuers[iss] = true
+		}
+		if id := a.Metadata["cloud_cluster_id"]; id != "" {
+			clusterIDs[id] = true
+		}
+	}
+	for _, a := range byType[ecsType] {
+		switch {
+		case gone(a):
+		case fresh(a) && a.Metadata["standalone_tasks"] == "0":
+			// Written only when the running-task listing succeeded, and standalone
+			// tasks have no runs_image edge, so only zero vouches for the cluster.
 			inv.Sources++
-			if t == "k8s_cluster" {
-				if iss := normalizeIssuer(a.Metadata["oidc_issuer"]); iss != "" {
-					issuers[iss] = true
-				}
-				if id := a.Metadata["cloud_cluster_id"]; id != "" {
-					clusterIDs[id] = true
-				}
-			}
+		default:
+			inv.Unread = append(inv.Unread, unread(a))
+		}
+	}
+	for _, a := range byType["cloudrun_service"] {
+		switch {
+		case fresh(a):
+			inv.Sources++
+		case !gone(a):
+			inv.Unread = append(inv.Unread, unread(a))
 		}
 	}
 	for _, t := range managedClusterTypes {
 		for _, c := range byType[t] {
-			if !fresh(c) {
+			if gone(c) {
 				continue
 			}
 			if iss := normalizeIssuer(c.Metadata["oidc_issuer"]); (iss != "" && issuers[iss]) || clusterIDs[c.ID] {
 				continue
 			}
-			inv.Unread = append(inv.Unread, UnreadCluster{ID: c.ID, Name: c.Name, Type: c.Type, AccountID: c.AccountID, Region: c.Region})
+			inv.Unread = append(inv.Unread, unread(c))
+		}
+	}
+	for _, fn := range byType[lambdaType] {
+		if !gone(fn) {
+			inv.Unread = append(inv.Unread, unread(fn))
 		}
 	}
 	return inv
@@ -166,36 +238,88 @@ func normalizeIssuer(issuer string) string {
 	return strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(issuer), "https://"), "/")
 }
 
-// inventoryCache memoizes the last WorkloadInventory read.
+// inventoryCache memoizes the last WorkloadInventory read, and a recent failure.
 type inventoryCache struct {
-	mu   sync.Mutex
-	at   time.Time
-	last WorkloadInventory
+	mu     sync.Mutex
+	at     time.Time
+	last   WorkloadInventory
+	err    error
+	flight singleflight.Group
+}
+
+// cached returns the remembered result while it is fresh. Held only briefly:
+// the read itself runs outside the lock.
+func (c *inventoryCache) cached(now time.Time) (WorkloadInventory, error, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case c.at.IsZero():
+	case c.err == nil && now.Sub(c.at) < inventoryCacheTTL:
+		return c.last, nil, true
+	case c.err != nil && now.Sub(c.at) < inventoryFailureTTL:
+		return WorkloadInventory{}, c.err, true
+	}
+	return WorkloadInventory{}, nil, false
 }
 
 // WorkloadInventory reads the estate's workload-inventory coverage. A failed
 // read is an error, never an empty inventory: callers must not read it as
-// "nothing runs anywhere".
+// "nothing runs anywhere". Concurrent callers share one read.
 func (s *Service) WorkloadInventory(ctx context.Context) (WorkloadInventory, error) {
-	s.inventory.mu.Lock()
-	defer s.inventory.mu.Unlock()
-	now := s.now()
-	if !s.inventory.at.IsZero() && now.Sub(s.inventory.at) < inventoryCacheTTL {
-		return s.inventory.last, nil
+	if inv, err, ok := s.inventory.cached(s.now()); ok {
+		return inv, err
 	}
+	v, err, _ := s.inventory.flight.Do("inventory", func() (any, error) {
+		// The read is shared, so it must not die with the first caller's context.
+		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		inv, err := s.readWorkloadInventory(readCtx)
+		s.inventory.mu.Lock()
+		s.inventory.at, s.inventory.last, s.inventory.err = s.now(), inv, err
+		s.inventory.mu.Unlock()
+		return inv, err
+	})
+	if err != nil {
+		return WorkloadInventory{}, err
+	}
+	return v.(WorkloadInventory), nil
+}
+
+func (s *Service) readWorkloadInventory(ctx context.Context) (WorkloadInventory, error) {
+	assets, truncated, err := s.repo.ListRuntimeAssets(ctx, inventoryLimit)
+	if err != nil {
+		return WorkloadInventory{}, fmt.Errorf("WorkloadInventory: %w", err)
+	}
+	now := s.now()
 	byType := map[string][]Asset{}
-	for _, group := range [][]string{managedClusterTypes, inventorySourceTypes} {
-		for _, t := range group {
-			assets, err := s.repo.ListByType(ctx, t, inventoryTypeLimit)
-			if err != nil {
-				return WorkloadInventory{}, fmt.Errorf("WorkloadInventory: %w", err)
-			}
-			byType[t] = assets
+	var stale []string
+	for _, a := range assets {
+		byType[a.Type] = append(byType[a.Type], a)
+		if !a.LastSeen.After(now.Add(-graphschema.EdgeFreshnessWindow)) {
+			stale = append(stale, a.ID)
 		}
 	}
-	s.inventory.last = BuildWorkloadInventory(byType, now)
-	s.inventory.at = now
-	return s.inventory.last, nil
+	highWater := map[string]time.Time{}
+	deleted := map[string]bool{}
+	if len(stale) > 0 {
+		for t := range byType {
+			hw, err := s.repo.TypeHighWater(ctx, t)
+			if err != nil {
+				return WorkloadInventory{}, fmt.Errorf("WorkloadInventory: high water of %s: %w", t, err)
+			}
+			highWater[t] = hw
+		}
+		if s.deletionProofs != nil {
+			proofs, err := s.deletionProofs.AssetDeletions(ctx, stale)
+			if err != nil {
+				return WorkloadInventory{}, fmt.Errorf("WorkloadInventory: deletion proofs: %w", err)
+			}
+			for id := range proofs {
+				deleted[id] = true
+			}
+		}
+	}
+	return BuildWorkloadInventory(byType, now, highWater, deleted, truncated), nil
 }
 
 // ImageRunners is the workloads a set of images runs on, from fresh runs_image

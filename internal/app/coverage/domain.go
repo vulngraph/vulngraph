@@ -192,7 +192,7 @@ var LineageStages = []LineageStage{
 		Question: "how many virtual machines exist at all",
 	},
 	{
-		Name: "managed Kubernetes clusters", Kind: StageAssets, Types: []string{"eks_cluster", "gke_cluster"},
+		Name: "managed Kubernetes clusters", Kind: StageAssets, Types: []string{"eks_cluster", "gke_cluster", "azure_aks_cluster"},
 		Question: "how many clusters run pods the cloud collectors cannot see",
 	},
 	{

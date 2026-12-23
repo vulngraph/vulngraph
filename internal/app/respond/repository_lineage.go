@@ -33,9 +33,6 @@ type InventoryReader interface {
 	WorkloadInventory(ctx context.Context) (asset.WorkloadInventory, error)
 }
 
-// maxExposureReads bounds the per-workload exposure edge reads of the rollup.
-const maxExposureReads = maxWorkloads
-
 // SupplyChainPath traces where a vulnerable package is declared and runs:
 // repository dependencies and deployments, and the container images and hosts
 // that carry it to the workloads running them. WorkloadRead describes the
@@ -125,15 +122,18 @@ func (s *Service) buildSupplyChainPath(ctx context.Context, packageID string) *S
 
 	path.WorkloadRead = readWorst(repoWorkloadRead, runtimeRead)
 	ev.Running = len(types) > 0
-	ev.Truncated = path.RepoRead == LineageTruncated || path.WorkloadRead == LineageTruncated
 	path.Running = len(running)
 	for id, typ := range types {
 		path.Workloads = append(path.Workloads, WorkloadSummary{ID: id, Type: typ})
 	}
 	sort.Slice(path.Workloads, func(i, j int) bool { return path.Workloads[i].ID < path.Workloads[j].ID })
 	if len(path.Workloads) > maxWorkloads {
+		// The list is a display sample: workloads past it were not inspected, so
+		// the read is truncated and their exposure unknown.
 		path.Workloads = path.Workloads[:maxWorkloads]
+		path.WorkloadRead = readWorst(path.WorkloadRead, LineageTruncated)
 	}
+	ev.Truncated = path.RepoRead == LineageTruncated || path.WorkloadRead == LineageTruncated
 
 	path.DeployState, path.InventoryGap = s.deployState(ctx, path, ev)
 	s.rollUpExposure(ctx, path)
@@ -262,11 +262,7 @@ func (s *Service) deployState(ctx context.Context, path *SupplyChainPath, ev ass
 func (s *Service) rollUpExposure(ctx context.Context, path *SupplyChainPath) {
 	known := path.RepoRead == LineageComplete && path.WorkloadRead == LineageComplete && path.DeployState != asset.DeployUnknown
 	tier := asset.PublicAccessNone
-	for i, w := range path.Workloads {
-		if i >= maxExposureReads {
-			known = false
-			break
-		}
+	for _, w := range path.Workloads {
 		t, ok := s.exposureEdgeTier(ctx, w.ID)
 		if !ok {
 			known = false
@@ -321,7 +317,7 @@ func (p *SupplyChainPath) Summary() string {
 	case asset.DeployDeployed:
 		parts = append(parts, fmt.Sprintf("Deploy state: deployed (%d %s run it at runtime).", p.Running, countNoun(p.Running, "workload", "workloads")))
 	case asset.DeployAbsent:
-		parts = append(parts, "Deploy state: absent. No workload runs this package and every container runtime has a workload inventory.")
+		parts = append(parts, "Deploy state: absent from every inventoried runtime. No workload was found running this package, and every container runtime Vulngraph collects has a workload inventory.")
 	default:
 		reason := "the workload lineage was not fully read"
 		if p.InventoryGap != "" {

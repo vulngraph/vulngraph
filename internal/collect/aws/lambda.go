@@ -79,6 +79,13 @@ func collectLambdaFunctions(ctx context.Context, client lambdaAPI, region, accou
 				LastSeen:     now,
 			}
 
+			// package_type (Zip or Image) tells whether the function runs a container
+			// image no collector links to it. Written only when observed: an absent
+			// key is unknown, which workload-inventory coverage treats as an image.
+			if fn.PackageType != "" {
+				a.Metadata["package_type"] = string(fn.PackageType)
+			}
+
 			// plaintext_secret_env names the variables that hold a credential in
 			// clear. An environment AWS could not decrypt for us (a customer key
 			// the collector cannot use) is unknown, so the key stays absent; a

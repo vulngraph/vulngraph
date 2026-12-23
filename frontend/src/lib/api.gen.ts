@@ -3816,7 +3816,7 @@ export interface components {
                     edge_type?: string;
                 }[];
             };
-            /** @description Supply-chain findings only. Counts cover distinct repository dependency and deployment endpoints observed in the graph. The workload read covers the returned repositories. A truncated read can omit further links. Runtime package presence needs independent evidence. The workload read and the workload count cover repository deployments and the workloads or hosts running the package through a container image or host inventory. deploy_state is absent only when no workload runs the package AND every container runtime has a workload inventory; unknown means nothing was found but the absence is not proven. */
+            /** @description Supply-chain findings only. Counts cover distinct repository dependency and deployment endpoints observed in the graph. The workload read covers the returned repositories. A truncated read can omit further links. Runtime package presence needs independent evidence. The workload read and the workload count cover repository deployments and the workloads or hosts running the package through a container image or host inventory. deploy_state is absent only when the package is absent from every inventoried runtime: no workload runs it AND every container runtime collected has a workload inventory. Unknown means nothing was found but the absence is not proven. */
             repository_lineage?: {
                 /** @enum {string} */
                 repo_read: "complete" | "truncated" | "unavailable";

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -123,17 +124,17 @@ func (s SupplyChainExposure) Evaluate(ctx context.Context, f finding.Finding) (F
 		// over a page floor (Factor.RootCause) — it stays visible and linked.
 		return Factor{Source: s.Name(), RootCause: true, Detail: fleetCanonicalDetail(instances)}, true, nil
 	}
-	de, err := s.packageDeployExposure(ctx, f.ResourceID)
+	w, err := s.deployWalk(ctx, f.ResourceID)
 	if err != nil {
 		return Factor{}, false, err
 	}
+	de, state, inv := w.de, w.state, w.inv
 	if !de.deployed {
-		state, inv, err := s.deployState(ctx, de)
-		if err != nil {
-			return Factor{}, false, err
-		}
-		if state == asset.DeployAbsent {
-			return Factor{}, false, nil // every runtime is inventoried and none runs it
+		// Only a package in a container image whose runtime may be unread is
+		// scored on that doubt. One with no lineage at all, or only a repository
+		// dependency, keeps scoring on what was observed, as before deploy state.
+		if state == asset.DeployAbsent || !de.imageLineage {
+			return Factor{}, false, nil
 		}
 		return Factor{
 			Source: s.Name(),
@@ -169,11 +170,55 @@ func (s SupplyChainExposure) PackageDeployExposure(ctx context.Context, packageI
 // it was decided against. Scoring (the supply-chain factor, the KEV floor) and
 // the respond context decide it through asset.ClassifyDeploy, never separately.
 func (s SupplyChainExposure) PackageDeployState(ctx context.Context, packageID string) (asset.DeployState, asset.WorkloadInventory, error) {
-	de, err := s.packageDeployExposure(ctx, packageID)
+	w, err := s.deployWalk(ctx, packageID)
 	if err != nil {
 		return asset.DeployUnknown, asset.WorkloadInventory{}, err
 	}
-	return s.deployState(ctx, de)
+	return w.state, w.inv, nil
+}
+
+// deployResult is one package's lineage walk and the state decided from it.
+type deployResult struct {
+	once  sync.Once
+	de    deployExposure
+	state asset.DeployState
+	inv   asset.WorkloadInventory
+	err   error
+}
+
+// deployMemo shares one walk per package between the sources of a single
+// enrichment pass, which evaluate concurrently: the supply-chain factor and the
+// KEV floor both need it.
+type deployMemo struct {
+	mu      sync.Mutex
+	entries map[string]*deployResult
+}
+
+type deployMemoKey struct{}
+
+// withDeployMemo scopes a walk memo to one enrichment pass.
+func withDeployMemo(ctx context.Context) context.Context {
+	return context.WithValue(ctx, deployMemoKey{}, &deployMemo{entries: map[string]*deployResult{}})
+}
+
+// deployWalk walks the package's lineage and decides its deploy state, once per
+// pass when ctx carries a memo.
+func (s SupplyChainExposure) deployWalk(ctx context.Context, packageID string) (*deployResult, error) {
+	res := &deployResult{}
+	if m, ok := ctx.Value(deployMemoKey{}).(*deployMemo); ok {
+		m.mu.Lock()
+		if res = m.entries[packageID]; res == nil {
+			res = &deployResult{}
+			m.entries[packageID] = res
+		}
+		m.mu.Unlock()
+	}
+	res.once.Do(func() {
+		if res.de, res.err = s.packageDeployExposure(ctx, packageID); res.err == nil {
+			res.state, res.inv, res.err = s.deployState(ctx, res.de)
+		}
+	})
+	return res, res.err
 }
 
 // deployState reads the inventory only when it can change the answer: a package
@@ -195,12 +240,8 @@ func (s SupplyChainExposure) deployState(ctx context.Context, de deployExposure)
 // specific cause first.
 func unknownDeployReason(de deployExposure, inv asset.WorkloadInventory) string {
 	switch {
-	case !de.lineage:
-		return "it is not linked to any repository, image or host"
 	case de.truncated:
 		return "the lineage walk hit a fan-out cap"
-	case !de.imageLineage:
-		return "it is linked to no container image whose runtime inventory could show it"
 	case inv.Gap() != "":
 		return inv.Gap()
 	}

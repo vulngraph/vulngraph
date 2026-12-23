@@ -3,6 +3,7 @@ package respond
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -68,7 +69,7 @@ func exposureOf(tier string) []asset.Edge {
 func TestPackageContext_DeployStateAndExposureFromImageLineage(t *testing.T) {
 	ecsRunner := asset.Edge{SrcID: "ecs-api", SrcType: "ecs_service", DstID: "img", EdgeType: "runs_image"}
 	ecsOnly := fakeInventoryReader{inv: asset.WorkloadInventory{Sources: 1}}
-	unreadEKS := fakeInventoryReader{inv: asset.WorkloadInventory{Sources: 1, Unread: []asset.UnreadCluster{{ID: "arn:aws:eks:eu-west-1:111111111111:cluster/prod"}}}}
+	unreadEKS := fakeInventoryReader{inv: asset.WorkloadInventory{Sources: 1, Unread: []asset.UnreadRuntime{{ID: "arn:aws:eks:eu-west-1:111111111111:cluster/prod"}}}}
 
 	tests := []struct {
 		name         string
@@ -180,4 +181,29 @@ func TestPackageContext_IgnoresThePackagesOwnExposureEdge(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, pack.Exposure.InternetFacing)
 	require.False(t, pack.Exposure.EdgeKnown, "no lineage seam wired: exposure unmeasured, not read off the package")
+}
+
+// More workloads than the context lists: the sample is sorted by id, so an
+// exposed workload past it was never inspected. That is a truncated read and
+// unknown exposure, never a measured "none".
+func TestPackageContext_WorkloadsPastTheCapAreNotReadAsUnexposed(t *testing.T) {
+	var runners []asset.Edge
+	for i := range maxWorkloads + 5 {
+		runners = append(runners, asset.Edge{SrcID: fmt.Sprintf("w-%02d", i), SrcType: "ecs_service", DstID: "img", EdgeType: "runs_image"})
+	}
+	last := runners[len(runners)-1].SrcID
+	f := finding.Finding{ID: "f1", Source: "supply_chain", ResourceType: "package", ResourceID: scPkg}
+	blast := fakeBlastRadius{br: asset.BlastRadius{Assets: []asset.Asset{{ID: scPkg, Type: "package"}}}}
+	s := NewReadService(blast, nil, edgesBySource{last: exposureOf(asset.PublicAccessConfirmed)}).
+		WithRepositoryLineage(runtimeReads{image: "img", runners: runners}).
+		WithWorkloadInventory(fakeInventoryReader{inv: asset.WorkloadInventory{Sources: 1}})
+	pack, err := s.Context(t.Context(), f)
+	require.NoError(t, err)
+	sc := pack.SupplyChain
+	require.Len(t, sc.Workloads, maxWorkloads)
+	require.Equal(t, LineageTruncated, sc.WorkloadRead)
+	require.Equal(t, asset.DeployDeployed, sc.DeployState)
+	require.False(t, pack.Exposure.EdgeKnown, "the exposed workload is beyond the cap: exposure is unmeasured")
+	require.False(t, pack.Exposure.Measured())
+	require.Contains(t, sc.Summary(), "The workload lookup was truncated")
 }

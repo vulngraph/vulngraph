@@ -3,15 +3,21 @@
 Gaps that affect what Vulngraph reports, with what it does about each. Per-feature
 limits are in [capabilities](capabilities.md).
 
-- **A container image's deploy state is unknown when a runtime has no workload inventory.** A
-  managed Kubernetes cluster (EKS, GKE, OKE) with no Kubernetes connector reading it holds pods
-  Vulngraph cannot see, so a package no workload is found running is scored `unknown`, not
-  undeployed, and a known-exploited one keeps its page floor. Coverage is estate-wide because an
-  image can be pulled from any account, a cluster is matched to its Kubernetes connector by OIDC
-  issuer (EKS) or cloud cluster ID (GKE), and a cluster or connector not seen for 7 days is treated
-  as gone. Container runtimes no collector detects (AKS, App Runner, Lambda container images) cannot
-  be counted as uninventoried, so an estate using one can still see `absent` for a package they run.
-  The coverage report shows managed clusters against Kubernetes clusters with an inventory.
+- **A container image's deploy state is unknown while a runtime has no workload inventory.** A
+  package no workload is found running is `absent` only when every container runtime Vulngraph
+  collects has a workload inventory ("absent from every inventoried runtime"). An EKS, GKE or OKE
+  cluster with no Kubernetes connector reading it, every AKS cluster (nothing matches one to a
+  connector), an ECS cluster whose running images or standalone tasks were not read, and every
+  image-packaged Lambda function (Lambda images are not linked to the function) count as unread, so
+  the package is scored `unknown` and a known-exploited one keeps its page floor. Coverage is
+  estate-wide because an image can be pulled from any account. A cluster is matched to its
+  Kubernetes connector by OIDC issuer (EKS) or cloud cluster ID (GKE). An inventory source counts
+  only while seen in the last 48 hours, the life of the edges it vouches for. A runtime is
+  treated as deleted only when it fell more than 7 days behind the newest of its type or a
+  deletion proof exists, so a connector that is down never hides a live cluster. Runtimes no
+  collector reads cannot be counted as unread: containers on EC2 hosts (Docker), App Runner and
+  AWS Batch. An estate running images there can still see `absent` for a package they run. The
+  coverage report shows managed clusters against Kubernetes clusters with an inventory.
 - **Terraform state ownership of remote modules is medium confidence.** A resource created inside a
   module fetched from git or a registry has no `resource` block in the repo that deploys it, so the repo is
   credited as the deployer, not the author, and the edge says so (`module_source`, `module_ref`,

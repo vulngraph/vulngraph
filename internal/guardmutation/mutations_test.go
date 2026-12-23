@@ -7774,8 +7774,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBuildWorkloadInventory", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/deploy_state.go",
-		Old:  "func (w WorkloadInventory) Complete() bool { return w.Sources > 0 && len(w.Unread) == 0 }",
-		New:  "func (w WorkloadInventory) Complete() bool { return len(w.Unread) == 0 }",
+		Old:  "return w.Sources > 0 && !w.Truncated && len(w.Unread) == 0",
+		New:  "return !w.Truncated && len(w.Unread) == 0",
 		Why:  "an estate with no workload inventory source at all counts as fully inventoried, so every package is absent",
 	},
 	{
@@ -7795,8 +7795,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSupplyChainExposure_UnknownDeployStateFactor", Pkg: "./internal/app/enrich",
 		File: "internal/app/enrich/sources_supply_chain.go",
-		Old:  "\t\tif state == asset.DeployAbsent {\n\t\t\treturn Factor{}, false, nil",
-		New:  "\t\tif state != asset.DeployDeployed {\n\t\t\treturn Factor{}, false, nil",
+		Old:  "\t\tif state == asset.DeployAbsent || !de.imageLineage {",
+		New:  "\t\tif state != asset.DeployDeployed || !de.imageLineage {",
 		Why:  "an unknown deploy state earns no factor, so a critical with an unread lineage stays in monitor like a proven-absent one",
 	},
 	{
@@ -7819,6 +7819,41 @@ var mutations = []Mutation{
 		Old:  " && path.DeployState != asset.DeployUnknown\n",
 		New:  "\n",
 		Why:  "exposure of a package with unknown deploy state is reported as measured none instead of unknown",
+	},
+	{
+		Guard: "TestBuildWorkloadInventory", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/deploy_state.go",
+		Old:  "managedClusterTypes = []string{\"eks_cluster\", \"gke_cluster\", \"oci_oke_cluster\", \"azure_aks_cluster\"}",
+		New:  "managedClusterTypes = []string{\"eks_cluster\", \"gke_cluster\", \"oci_oke_cluster\"}",
+		Why:  "AKS clusters are collected but not counted as runtimes, so an estate with ECS and AKS reads absent for the images AKS runs",
+	},
+	{
+		Guard: "TestBuildWorkloadInventory", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/deploy_state.go",
+		Old:  "case fresh(a) && a.Metadata[\"standalone_tasks\"] == \"0\":",
+		New:  "case fresh(a):",
+		Why:  "an ECS cluster whose running images were not read, or that runs standalone tasks with no runs_image edge, vouches for an inventory it does not have",
+	},
+	{
+		Guard: "TestBuildWorkloadInventory", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/deploy_state.go",
+		Old:  "fresh := func(a Asset) bool { return a.LastSeen.After(now.Add(-graphschema.EdgeFreshnessWindow)) }",
+		New:  "fresh := func(a Asset) bool { return a.LastSeen.After(now.Add(-inventoryGoneAfter)) }",
+		Why:  "an inventory source is trusted for 7 days though the runs_image edges it vouches for expire after 48 hours",
+	},
+	{
+		Guard: "TestBuildWorkloadInventory_DeadConnectorDoesNotHideALiveCluster", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/deploy_state.go",
+		Old:  "return deleted[a.ID] || (!hw.IsZero() && a.LastSeen.Before(hw.Add(-inventoryGoneAfter)))",
+		New:  "return deleted[a.ID] || (!hw.IsZero() && a.LastSeen.Before(now.Add(-inventoryGoneAfter)))",
+		Why:  "a cluster is gone by its own age, so a dead connector drops a live uninventoried cluster from the gap and its images read absent",
+	},
+	{
+		Guard: "TestPackageContext_WorkloadsPastTheCapAreNotReadAsUnexposed", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "path.WorkloadRead = readWorst(path.WorkloadRead, LineageTruncated)",
+		New:  "_ = LineageTruncated",
+		Why:  "workloads cut from the listed sample leave the read complete, so an exposed workload past the cap reads as not exposed",
 	},
 }
 

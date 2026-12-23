@@ -120,12 +120,9 @@ func TestSupplyChainExposure_DeployedButNotExposed(t *testing.T) {
 }
 
 func TestSupplyChainExposure_NoLineage(t *testing.T) {
-	factor, applied, err := SupplyChainExposure{Graph: fakeLineage{}}.Evaluate(context.Background(), pkgFinding())
+	_, applied, err := SupplyChainExposure{Graph: fakeLineage{}}.Evaluate(context.Background(), pkgFinding())
 	require.NoError(t, err)
-	require.True(t, applied, "a package linked to nothing is deploy-unknown, not undeployed")
-	require.Equal(t, unknownDeployPoints, factor.Points)
-	require.Zero(t, factor.Floor)
-	require.Contains(t, factor.Detail, "not linked to any repository, image or host")
+	require.False(t, applied, "no image lineage: scored on what was observed, as before deploy state")
 }
 
 func TestSupplyChainExposure_NotAPackageFinding(t *testing.T) {

@@ -3,6 +3,7 @@ package enrich
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -30,7 +31,7 @@ var ecsOnly = asset.WorkloadInventory{Sources: 1}
 // uninventoriedEKS is an estate with an EKS cluster no Kubernetes connector reads.
 var uninventoriedEKS = asset.WorkloadInventory{
 	Sources: 1,
-	Unread:  []asset.UnreadCluster{{ID: "arn:aws:eks:eu-west-1:111111111111:cluster/prod", Type: "eks_cluster", AccountID: "111111111111"}},
+	Unread:  []asset.UnreadRuntime{{ID: "arn:aws:eks:eu-west-1:111111111111:cluster/prod", Type: "eks_cluster", AccountID: "111111111111"}},
 }
 
 // imageGraph is pkg ← runs_package ← img, with optional runs_image runners.
@@ -132,7 +133,7 @@ func TestSupplyChainExposure_UnknownDeployStateFactor(t *testing.T) {
 	require.True(t, applied)
 	require.Equal(t, unknownDeployPoints, factor.Points)
 	require.Zero(t, factor.Floor, "unknown earns points, never a floor")
-	require.Contains(t, factor.Detail, "1 managed Kubernetes cluster has no workload inventory")
+	require.Contains(t, factor.Detail, "1 container runtime has no workload inventory (1 eks_cluster)")
 
 	// A critical (base 40) with an unread lineage reaches the pipeline band.
 	score := Aggregate([]Factor{{Source: sourceBaseSeverity, Points: 40}, factor})
@@ -144,6 +145,12 @@ func TestSupplyChainExposure_UnknownDeployStateFactor(t *testing.T) {
 	require.False(t, applied)
 	score = Aggregate([]Factor{{Source: sourceBaseSeverity, Points: 40}})
 	require.Equal(t, BandMonitor, score.Band)
+
+	// A package with no image lineage is not scored on the doubt: it keeps the
+	// scoring it had before deploy state existed.
+	_, applied, err = SupplyChainExposure{Graph: fakeLineage{}, Inventory: &fakeInventory{inv: uninventoriedEKS}}.Evaluate(context.Background(), f)
+	require.NoError(t, err)
+	require.False(t, applied)
 
 	// A failed inventory read fails the evaluation instead of passing as absent.
 	_, _, err = SupplyChainExposure{Graph: imageGraph(), Inventory: &fakeInventory{err: errors.New("ch down")}}.Evaluate(context.Background(), f)
@@ -186,8 +193,10 @@ func TestKEV_FloorFollowsDeployState(t *testing.T) {
 		})
 	}
 
-	_, _, err := KEV{Deploy: fakeDeployState{err: errors.New("ch down")}}.Evaluate(context.Background(), pkg)
-	require.Error(t, err, "an unreadable deploy state must not quietly choose a floor")
+	factor, applied, err := KEV{Deploy: fakeDeployState{err: errors.New("ch down")}}.Evaluate(context.Background(), pkg)
+	require.Error(t, err, "an unreadable deploy state is reported unmeasured")
+	require.True(t, applied, "and unknown pages: the factor is kept")
+	require.Equal(t, ThresholdPage, factor.Floor)
 }
 
 // The audit's shape end to end: a KEV package held only by a registry-only image
@@ -209,4 +218,36 @@ func TestKEVRegistryOnlyImage_BandByDeployState(t *testing.T) {
 	require.Equal(t, BandPage, band(imageGraph(), uninventoriedEKS), "unknown deploy state keeps the page")
 	require.Equal(t, BandHigh, band(imageGraph(), ecsOnly), "proven absent is fixed soon, not paged")
 	require.Equal(t, BandPage, band(imageGraph(ecsRunner()), ecsOnly), "a running workload pages")
+}
+
+// countingLineage counts the lineage reads a pass makes.
+type countingLineage struct {
+	fakeLineage
+	mu    sync.Mutex
+	reads int
+}
+
+func (c *countingLineage) LineageSources(ctx context.Context, ids []string, typ string, limit int) ([]asset.Edge, bool, error) {
+	c.mu.Lock()
+	c.reads++
+	c.mu.Unlock()
+	return c.fakeLineage.LineageSources(ctx, ids, typ, limit)
+}
+
+// The supply-chain factor and the KEV floor share one lineage walk per pass.
+func TestDeployWalkIsSharedWithinOnePass(t *testing.T) {
+	f := finding.Finding{Source: "supply_chain", ResourceType: "package", ResourceID: dsPkg, KnownExploited: true}
+	walk := func(ctx context.Context) int {
+		g := &countingLineage{fakeLineage: imageGraph()}
+		s := SupplyChainExposure{Graph: g, Inventory: &fakeInventory{inv: ecsOnly}}
+		for _, src := range []Source{KEV{Deploy: s}, s} {
+			_, _, err := src.Evaluate(ctx, f)
+			require.NoError(t, err)
+		}
+		return g.reads
+	}
+	alone := walk(context.Background())
+	shared := walk(withDeployMemo(context.Background()))
+	require.Less(t, shared, alone)
+	require.Equal(t, alone/2, shared, "two sources, one walk")
 }

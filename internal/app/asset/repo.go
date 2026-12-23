@@ -127,6 +127,10 @@ const (
 		FROM graph_edges WHERE src_id = ? AND edge_type = ? AND ` + graphschema.EdgeFreshnessCond + `
 		GROUP BY src_id, src_type, dst_id, dst_type, edge_type`
 
+	// outgoingExposureEdges is outgoingEdgesByType read after the writes this
+	// process or another replica has acknowledged: the exposure none answer rests on it.
+	outgoingExposureEdges = outgoingEdgesByType + readOwnWrites
+
 	// existingAssetIDs returns the subset of the given ids that currently have an
 	// asset row. GROUP BY id (no FINAL, no argMax of other columns — presence is
 	// all the caller needs) collapses ReplacingMergeTree versions the same way
@@ -523,9 +527,22 @@ func quotedCSV(vals []string) string {
 // CHRepo implements Repo on ClickHouse.
 type CHRepo struct {
 	ch *db.CH
+	// clock stamps each written chunk's synced_at; nil means time.Now.
+	clock func() time.Time
 }
 
 func NewCHRepo(ch *db.CH) *CHRepo { return &CHRepo{ch: ch} }
+
+// writeStamp is the synced_at of the chunk being written. It is read inside the
+// batch callback, after the ClickHouse semaphore is held and the batch is
+// prepared, so a later chunk of one large upsert is never stamped with the time
+// the upsert began: readers judge "was this row written before that sweep?" by it.
+func (r *CHRepo) writeStamp() time.Time {
+	if r.clock != nil {
+		return r.clock()
+	}
+	return time.Now()
+}
 
 // assetWriteBudget is the wall-clock an inventory upsert is guaranteed even when
 // the sync job's own deadline is already spent (see db.WithWriteBudget). Sized
@@ -540,11 +557,11 @@ func (r *CHRepo) UpsertAssets(ctx context.Context, assets []Asset) error {
 	}
 	ctx, cancel := db.WithWriteBudget(ctx, assetWriteBudget)
 	defer cancel()
-	now := time.Now()
 	for start := 0; start < len(assets); {
 		end := dbutil.CHWriteBatchEnd(assets, start, assetWriteBytes)
 		chunk := assets[start:end]
 		err := r.ch.Batch(ctx, insertAssets, func(b driver.Batch) error {
+			now := r.writeStamp()
 			for _, a := range chunk {
 				if err := b.Append(
 					a.ID, a.Name, a.Type, string(a.Provider), a.Region, a.AccountID,
@@ -611,11 +628,11 @@ func (r *CHRepo) UpsertEdges(ctx context.Context, edges []Edge) error {
 	}
 	ctx, cancel := db.WithWriteBudget(ctx, assetWriteBudget)
 	defer cancel()
-	now := time.Now()
 	for start := 0; start < len(edges); {
 		end := dbutil.CHWriteBatchEnd(edges, start, edgeWriteBytes)
 		chunk := edges[start:end]
 		err := r.ch.Batch(ctx, insertEdges, func(b driver.Batch) error {
+			now := r.writeStamp()
 			for _, e := range chunk {
 				if err := b.Append(
 					e.SrcID, e.SrcType, e.DstID, e.DstType, e.EdgeType, encodeMap(e.Properties), now,
@@ -1402,7 +1419,7 @@ func (r *CHRepo) EdgesOut(ctx context.Context, srcID, edgeType string) ([]Edge, 
 			edges = append(edges, e)
 		}
 		return nil
-	}, outgoingEdgesByType+readOwnWrites, srcID, edgeType)
+	}, outgoingExposureEdges, srcID, edgeType)
 	if err != nil {
 		return nil, fmt.Errorf("EdgesOut: %w", err)
 	}

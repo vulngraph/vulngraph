@@ -9955,6 +9955,13 @@ var mutations = []Mutation{
 		New:  "",
 		Why:  "the spec translator seeds a property question by type, so 'which EC2 instances are exposed' answers 'which EC2 instances exist'",
 	},
+	{
+		Guard: "TestListDriftEvents_DefaultsReturnedAndTruncated", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_ops.go",
+		Old:  "\"returned\": len(events), \"count_at_least\": read.Truncated,",
+		New:  "\"total\": len(events),",
+		Why:  "list_drift_events calls the number of events it returned the total, so a list the limit cut reads as every change in the window",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

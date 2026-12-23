@@ -36,8 +36,8 @@ func (h *Handler) WithDriftEvents(r DriftEventReader) *Handler {
 		Name: "list_drift_events",
 		Description: "Inventory changes (new assets, new exposures, changed assets) within a lookback window, newest first, as GET /api/drift/events, " +
 			"each with its open-finding count (findings_known false means the findings were not read, not that there are none). " +
-			"total is the number of events returned; truncated true means the limit cut the list, so more changes exist than are shown: " +
-			"narrow since or raise limit. For a credential limited to some accounts, only events of those accounts are returned.",
+			"returned is the number of events in this list, never the number of changes in the window; truncated (and count_at_least) true means the limit cut the read, " +
+			"so more changes exist than are shown and returned is a lower bound: narrow since or raise limit. For a credential limited to some accounts, only events of those accounts are returned.",
 		InputSchema: objSchema(map[string]any{
 			"since": strProp("lookback as a Go duration, e.g. 24h or 168h (no d unit; default 24h, max 720h)"),
 			"limit": intProp(fmt.Sprintf("max events (1-%d, default %d)", maxDriftEventsLimit, defaultDriftEventsLimit)),
@@ -75,7 +75,9 @@ func (h *Handler) WithDriftEvents(r DriftEventReader) *Handler {
 					events = append(events, e)
 				}
 			}
-			return map[string]any{"events": events, "total": len(events), "truncated": read.Truncated}, nil
+			// The read's limit cuts it before scoping, so a cut read has no
+			// total: returned counts what is shown, and count_at_least says more exist.
+			return map[string]any{"events": events, "returned": len(events), "count_at_least": read.Truncated, "truncated": read.Truncated}, nil
 		},
 	})
 	return h

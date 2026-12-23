@@ -23,7 +23,7 @@ const (
 )
 
 var listFindingsArgs = listArgs{
-	strs:  []string{"source", "resource_id", "check_id", "owner", "environment", "sort", "cursor"},
+	strs:  []string{"source", "resource_id", "check_id", "owner", "environment", "must_fix_class", "sort", "cursor"},
 	bools: []string{"must_fix", "safe", "include_resolved"},
 	ints:  []string{"limit", "min_score"},
 }
@@ -37,6 +37,8 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			"Each row carries its suppression standing: is_suppressed / exception_expired are only present when suppression_known is true; " +
 			"suppression_known false means NOT MEASURED, never 'not suppressed'. " +
 			"Resolved findings are left out unless include_resolved is true. " +
+			"To enumerate a whole set (for example every must-fix finding, as the Must fix tab shows), page with cursor until next_cursor is absent; " +
+			"count is the rows on this page, never the size of the set. " +
 			"Rows leave out the long free text (description, remediation, metadata): get_finding_context returns them for one finding.",
 		InputSchema: objSchema(map[string]any{
 			"source":           strProp("filter by source (cspm, supply_chain; nuclei is historical)"),
@@ -46,7 +48,8 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			"owner":            strProp("only findings of this owner team, or 'unowned' for findings whose owner resolved to nobody"),
 			"environment":      strProp("only findings on assets of this environment: prod, staging, dev or unknown"),
 			"min_score":        intProp("only findings with an enriched score of at least this, 0 to 100"),
-			"must_fix":         boolProp("only findings classed must-fix"),
+			"must_fix":         boolProp("only findings classed must-fix: the UI's Must fix tab (the same as must_fix_class must_fix)"),
+			"must_fix_class":   strProp("only findings of this urgency class: must_fix (the Must fix tab), elevated, contained or routine"),
 			"safe":             boolProp("only findings classed safe to fix"),
 			"include_resolved": boolProp("also return findings that have been resolved (default false)"),
 			"sort":             strProp("score (highest enriched score first, the default) or detected (newest first)"),

@@ -3,6 +3,7 @@ package finding
 import (
 	"errors"
 	"net/url"
+	"slices"
 	"strconv"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -11,6 +12,11 @@ import (
 // validEnvironments are the values ?environment= accepts — the classifier's
 // closed set (asset.Environment).
 var validEnvironments = map[string]bool{"prod": true, "staging": true, "dev": true, "unknown": true}
+
+// MustFixClasses are the urgency classes ?must_fix_class= accepts: the
+// classifier's verdicts (enrich.MustFix and its siblings). A finding enrich
+// has not classified has none and matches no class.
+var MustFixClasses = []string{"must_fix", "elevated", "contained", "routine"}
 
 // ParseListFilter validates the query of GET /api/findings and builds the list
 // Filter. The REST handler and the MCP list_findings tool both call it, so the
@@ -37,6 +43,15 @@ func ParseListFilter(q url.Values) (Filter, error) {
 			return Filter{}, errors.New("severity must be one of critical, high, medium, low, info")
 		}
 		f.Severity = sev
+	}
+	if c := q.Get("must_fix_class"); c != "" {
+		if !slices.Contains(MustFixClasses, c) {
+			return Filter{}, errors.New("must_fix_class must be one of must_fix, elevated, contained, routine")
+		}
+		if f.MustFixOnly && c != "must_fix" {
+			return Filter{}, errors.New("must_fix=true selects must_fix_class must_fix; do not combine it with another class")
+		}
+		f.MustFixClass = c
 	}
 	if f.Environment != "" && !validEnvironments[f.Environment] {
 		return Filter{}, errors.New("environment must be one of prod, staging, dev, unknown")

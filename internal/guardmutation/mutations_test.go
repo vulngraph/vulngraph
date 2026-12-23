@@ -9997,6 +9997,34 @@ var mutations = []Mutation{
 		New:  "\t\t\treturn s, nil\n",
 		Why:  "suppress_finding serves the domain suppression with its Go field names and a zero-time last_reviewed_at",
 	},
+	{
+		Guard: "TestParseListFilter_MustFixClass", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/list_filter.go",
+		Old:  "\t\tf.MustFixClass = c\n",
+		New:  "",
+		Why:  "a validated must_fix_class is dropped, so a list of one urgency class returns every class",
+	},
+	{
+		Guard: "TestListKeysQuery_FiltersOnTheMustFixClass", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/repo.go",
+		Old:  "\tif f.MustFixClass != \"\" {\n\t\thavingConds = append(havingConds, \"must_fix_class = ?\")\n\t\thavingArgs = append(havingArgs, f.MustFixClass)\n\t}\n",
+		New:  "",
+		Why:  "the full list query ignores the urgency class, so a newest-first page of must-fix findings is a page of every finding",
+	},
+	{
+		Guard: "TestRankedPagePlan", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/repo_ranked_page.go",
+		Old:  "\tif f.MustFixClass != \"\" {\n\t\tconds = append(conds, \"must_fix_class = ?\")\n\t\targs = append(args, f.MustFixClass)\n\t}\n",
+		New:  "",
+		Why:  "the ranked score shortcut serves one urgency class's page from every class",
+	},
+	{
+		Guard: "TestListFindings_EnumeratesTheMustFixSet", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_findings.go",
+		Old:  "\"environment\", \"must_fix_class\", \"sort\"",
+		New:  "\"environment\", \"sort\"",
+		Why:  "list_findings cannot filter by urgency class, so the Must fix tab's set cannot be enumerated through MCP",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

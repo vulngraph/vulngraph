@@ -7028,6 +7028,8 @@ export interface operations {
                 safe?: "true";
                 /** @description `true` returns only evidence-backed must-fix findings (internet-reachable + exploitable + real blast on a present resource, or a non-test-mode credential leaked in a public repository that GitHub's validity check reports active or has not checked) — the "must fix now" worklist. */
                 must_fix?: "true";
+                /** @description Only findings of this urgency class. `must_fix` is the same set as `must_fix=true`; combining `must_fix=true` with another class is a 400. A finding enrichment has not classified matches no class. */
+                must_fix_class?: "must_fix" | "elevated" | "contained" | "routine";
                 /** @description `true` includes auto-resolved findings (no longer observed by their emitting check, or resource deleted). Default excludes them. */
                 include_resolved?: "true";
                 /** @description Only findings owned by this team (normalised server-side, so "@acme/Payments" and "payments" select the same team), or `unowned` for findings whose owner resolved to nobody. A finding enrichment has not reached yet matches no owner. */

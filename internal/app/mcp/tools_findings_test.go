@@ -51,6 +51,7 @@ func (m *memFindingRepo) List(_ context.Context, f finding.Filter) ([]finding.Fi
 			f.Environment != "" && r.Environment != f.Environment,
 			r.Score < f.MinScore,
 			f.MustFixOnly && r.MustFixClass != "must_fix",
+			f.MustFixClass != "" && r.MustFixClass != f.MustFixClass,
 			f.SafeOnly && r.SafetyClass != "safe",
 			!f.IncludeResolved && !r.ResolvedAt.IsZero(),
 			len(f.ResourceAccountIn) > 0 && !contains(f.ResourceAccountIn, m.accounts[r.ResourceID]):
@@ -114,6 +115,7 @@ func testFindings() *memFindingRepo {
 	f1.MustFixClass = "must_fix"
 	f2 := row("f2", "cspm", finding.SeverityMedium, 70, "r2", "c2", "infra", "dev", 2)
 	f2.SafetyClass = "safe"
+	f2.MustFixClass = "elevated"
 	f3 := row("f3", "supply_chain", finding.SeverityCritical, 70, "r1", "c3", "payments", "prod", 3)
 	f4 := row("f4", "cspm", finding.SeverityLow, 10, "r3", "c1", "", "staging", 4)
 	f5 := row("f5", "cspm", finding.SeverityHigh, 50, "r2", "c1", "payments", "prod", 5)
@@ -174,6 +176,9 @@ func TestListFindings_Params(t *testing.T) {
 		"must_fix":                                 {map[string]any{"must_fix": true}, []string{"f1"}},
 		"safe":                                     {map[string]any{"safe": true}, []string{"f2"}},
 		"must_fix false is no filter":              {map[string]any{"must_fix": false}, []string{"f1", "f2", "f3", "f4"}},
+		"must_fix_class must_fix is the tab":       {map[string]any{"must_fix_class": "must_fix"}, []string{"f1"}},
+		"must_fix_class elevated":                  {map[string]any{"must_fix_class": "elevated"}, []string{"f2"}},
+		"must_fix with its own class":              {map[string]any{"must_fix": true, "must_fix_class": "must_fix"}, []string{"f1"}},
 		"include_resolved":                         {map[string]any{"include_resolved": true}, []string{"f1", "f2", "f3", "f5", "f4"}},
 		"filters combine":                          {map[string]any{"include_resolved": true, "check_id": "c1", "owner": "payments"}, []string{"f1", "f5"}},
 		"limit":                                    {map[string]any{"limit": 2}, []string{"f1", "f2"}},
@@ -210,24 +215,27 @@ func TestListFindings_PassesTheFilterTheRESTHandlerBuilds(t *testing.T) {
 func TestListFindings_InvalidParams(t *testing.T) {
 	h, _ := findingsHandler(testFindings())
 	for name, args := range map[string]map[string]any{
-		"severity unknown":        {"severity": "bogus"},
-		"severity empty":          {"severity": ""},
-		"severity number":         {"severity": 3},
-		"environment unknown":     {"environment": "qa"},
-		"min_score above 100":     {"min_score": 101},
-		"min_score negative":      {"min_score": -1},
-		"min_score string":        {"min_score": "high"},
-		"limit negative":          {"limit": -1},
-		"limit over the maximum":  {"limit": maxFindingsLimit + 1},
-		"limit string":            {"limit": "5"},
-		"must_fix string":         {"must_fix": "yes"},
-		"safe number":             {"safe": 1},
-		"include_resolved string": {"include_resolved": "true"},
-		"sort unknown":            {"sort": "newest"},
-		"sort number":             {"sort": 1},
-		"source number":           {"source": 1},
-		"resource_id list":        {"resource_id": []string{"r1"}},
-		"cursor malformed":        {"cursor": "not-a-cursor"},
+		"severity unknown":            {"severity": "bogus"},
+		"severity empty":              {"severity": ""},
+		"severity number":             {"severity": 3},
+		"environment unknown":         {"environment": "qa"},
+		"min_score above 100":         {"min_score": 101},
+		"min_score negative":          {"min_score": -1},
+		"min_score string":            {"min_score": "high"},
+		"limit negative":              {"limit": -1},
+		"limit over the maximum":      {"limit": maxFindingsLimit + 1},
+		"limit string":                {"limit": "5"},
+		"must_fix string":             {"must_fix": "yes"},
+		"must_fix_class unknown":      {"must_fix_class": "urgent"},
+		"must_fix_class number":       {"must_fix_class": 1},
+		"must_fix with another class": {"must_fix": true, "must_fix_class": "routine"},
+		"safe number":                 {"safe": 1},
+		"include_resolved string":     {"include_resolved": "true"},
+		"sort unknown":                {"sort": "newest"},
+		"sort number":                 {"sort": 1},
+		"source number":               {"source": 1},
+		"resource_id list":            {"resource_id": []string{"r1"}},
+		"cursor malformed":            {"cursor": "not-a-cursor"},
 		"cursor from the other sort": {
 			"sort": "detected", "cursor": finding.EncodeCursor(finding.Finding{ID: "f1", Score: 90}, true),
 		},
@@ -351,6 +359,7 @@ func TestListFindings_MatchesRESTList(t *testing.T) {
 		"environment":      {"environment=prod", map[string]any{"environment": "prod"}},
 		"min_score":        {"min_score=70", map[string]any{"min_score": 70}},
 		"must_fix":         {"must_fix=true", map[string]any{"must_fix": true}},
+		"must_fix_class":   {"must_fix_class=elevated", map[string]any{"must_fix_class": "elevated"}},
 		"safe":             {"safe=true", map[string]any{"safe": true}},
 		"include_resolved": {"include_resolved=true", map[string]any{"include_resolved": true}},
 		"combined":         {"include_resolved=true&check_id=c1&owner=payments&sort=detected", map[string]any{"include_resolved": true, "check_id": "c1", "owner": "payments", "sort": "detected"}},
@@ -458,4 +467,31 @@ func TestListFindings_DefaultPageFitsTheCap(t *testing.T) {
 	full, err := json.Marshal(assetctx.Unmeasured(repo.rows[:finding.DefaultLimit]))
 	require.NoError(t, err)
 	require.Greater(t, len(full), maxResultBytes, "the fixture is sized like a real estate: the REST default page of full rows overflows")
+}
+
+// The Must fix tab's whole set is enumerable through the tool: paging with
+// next_cursor reaches every must-fix finding, each exactly once.
+func TestListFindings_EnumeratesTheMustFixSet(t *testing.T) {
+	repo := &memFindingRepo{}
+	for i := range 7 {
+		repo.rows = append(repo.rows, finding.Finding{
+			ID: fmt.Sprintf("m%d", i), Severity: finding.SeverityHigh, Score: uint8(90 - i), MustFixClass: "must_fix",
+			DetectedAt: findingsT0,
+		})
+	}
+	repo.rows = append(repo.rows, finding.Finding{ID: "other", Score: 99, MustFixClass: "routine", DetectedAt: findingsT0})
+	h, _ := findingsHandler(repo)
+
+	var seen []string
+	args := map[string]any{"must_fix_class": "must_fix", "limit": 3}
+	for page := 0; ; page++ {
+		require.Less(t, page, 10, "paging must end")
+		got := callListFindings(t, viewerCtx(), h, args)
+		seen = append(seen, got.ids...)
+		if got.next == "" {
+			break
+		}
+		args["cursor"] = got.next
+	}
+	require.Equal(t, []string{"m0", "m1", "m2", "m3", "m4", "m5", "m6"}, seen)
 }

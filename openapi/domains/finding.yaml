@@ -39,6 +39,10 @@ components:
             in: query
             description: '`true` returns only evidence-backed must-fix findings (internet-reachable + exploitable + real blast on a present resource, or a non-test-mode credential leaked in a public repository that GitHub''s validity check reports active or has not checked) — the "must fix now" worklist.'
             schema: { type: string, enum: ['true'] }
+          - name: must_fix_class
+            in: query
+            description: 'Only findings of this urgency class. `must_fix` is the same set as `must_fix=true`; combining `must_fix=true` with another class is a 400. A finding enrichment has not classified matches no class.'
+            schema: { type: string, enum: [must_fix, elevated, contained, routine] }
           - name: include_resolved
             in: query
             description: '`true` includes auto-resolved findings (no longer observed by their emitting check, or resource deleted). Default excludes them.'

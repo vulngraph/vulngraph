@@ -412,6 +412,10 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 	if f.MustFixOnly {
 		havingConds = append(havingConds, "must_fix_class = 'must_fix'")
 	}
+	if f.MustFixClass != "" {
+		havingConds = append(havingConds, "must_fix_class = ?")
+		havingArgs = append(havingArgs, f.MustFixClass)
+	}
 	if f.Unenriched {
 		// enriched_at is unset (zero DateTime) until a finding is scored. This
 		// selects the never-enriched backlog the enrich sweep backfills.
@@ -534,7 +538,7 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 		args = append(args, resourceInAccountsArgs(accountArgs)...)
 		predicate = " AND "
 	}
-	needsEnrichment := f.MinScore > 0 || f.SortByScore || f.SafeOnly || f.MustFixOnly ||
+	needsEnrichment := f.MinScore > 0 || f.SortByScore || f.SafeOnly || f.MustFixOnly || f.MustFixClass != "" ||
 		f.Unenriched || f.StaleFirst || !f.EnrichedBefore.IsZero() || feHaving != ""
 	if needsEnrichment {
 		inner = fmt.Sprintf(selectCollapsedFindingKeys, inner, joinKind, feScope, feHaving)

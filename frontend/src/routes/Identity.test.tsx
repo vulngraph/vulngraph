@@ -136,6 +136,31 @@ test("Machine roles tab badge does not double-count overlapping populations", as
   expect(screen.queryByText(/11,?700/)).not.toBeInTheDocument();
 });
 
+// sort=risk ranks the whole estate and the API answers 400 when it is combined
+// with a type filter, so the machine-identity lists must use the inventory path.
+test("Machine identity lists never combine type with sort=risk", async () => {
+  const seen: string[] = [];
+  server.use(
+    meHandler("viewer"),
+    censusHandler(),
+    http.get("/api/assets", ({ request }) => {
+      const q = new URL(request.url).searchParams;
+      seen.push(q.toString());
+      if (q.get("sort") === "risk" && q.get("type")) {
+        return HttpResponse.json({ title: "invalid" }, { status: 400 });
+      }
+      return HttpResponse.json({ items: [], next_cursor: "" });
+    }),
+  );
+
+  renderApp("/investigate/identity");
+
+  expect(await screen.findByText("(5,000 workload identities)")).toBeInTheDocument();
+  expect(seen.some((q) => q.includes("type=iam_role"))).toBe(true);
+  expect(seen.some((q) => q.includes("type=gcp_service_account"))).toBe(true);
+  expect(seen.filter((q) => q.includes("sort=risk"))).toEqual([]);
+});
+
 // A root with no password has no console sign-in for MFA to protect; one
 // whose credential report was not read is unknown, never shown as clean.
 test("People rows tell no MFA, no console and unread console access apart", async () => {

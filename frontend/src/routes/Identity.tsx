@@ -708,12 +708,12 @@ export function Identity() {
   const iamUsers    = useAssets({ type: "iam_user", ...(search && tab === "people" ? { q: search } : {}) });
   const allIamUsers = iamUsers.data?.pages.flatMap((p) => p.items) ?? [];
 
-  // Machine identities — sorted server-side by risk so that when the infinite
-  // query is left on page 1 (as it is here), the loaded page is the highest-risk
-  // subset rather than an arbitrary one, and any "top N" disclosure below is
-  // honest about which N.
-  const gcpSAs      = useAssets({ type: "gcp_service_account", sort: "risk" });
-  const iamRoles    = useAssets({ type: "iam_role", sort: "risk" });
+  // Machine identities — the inventory list filtered by type. sort=risk ranks the
+  // whole estate and cannot be combined with a type filter (the API answers 400),
+  // so the loaded page is the most recently seen N of the type, ordered by risk
+  // on the client; the "showing N" disclosures below say so.
+  const gcpSAs      = useAssets({ type: "gcp_service_account" });
+  const iamRoles    = useAssets({ type: "iam_role" });
   const allGcpSAs   = gcpSAs.data?.pages.flatMap((p) => p.items) ?? [];
   const allIamRoles = iamRoles.data?.pages.flatMap((p) => p.items) ?? [];
 
@@ -737,9 +737,9 @@ export function Identity() {
   const machineLoading    = gcpSAs.isLoading;
   // highScoreRoles is counted over the loaded page only — no server aggregate
   // for "roles scoring >=70" exists yet (roles.total/stale_by_class are the only
-  // real aggregates the census exposes). Sorting the query by risk (above) means
-  // this count is exact as long as the true count fits in one page; iamRolesSampled
-  // discloses when it might not.
+  // real aggregates the census exposes). The count is exact
+  // only while the true count fits in one page; iamRolesSampled discloses when
+  // it might not.
   const iamRolesSampled = allIamRoles.length < roleTotal;
   const highScoreRoles    = allIamRoles.filter(a => (a.max_score ?? 0) >= 70).length;
 
@@ -783,7 +783,7 @@ export function Identity() {
             <span
               className="ml-1 rounded bg-red/10 px-1 py-0.5 text-[11px] font-medium text-red"
               title={
-                `IAM roles with risk score ≥70, among the ${allIamRoles.length.toLocaleString()} highest-risk roles loaded (sorted by risk)` +
+                `IAM roles with risk score ≥70, among the ${allIamRoles.length.toLocaleString()} roles loaded` +
                 (iamRolesSampled ? ` out of ${roleTotal.toLocaleString()} total — more may qualify beyond what's loaded` : "") +
                 HIGH_SCORE_CUTOFF_NOTE
               }
@@ -866,7 +866,7 @@ export function Identity() {
                   GCP Service Accounts ({gcpTotal.toLocaleString()})
                 </span>
                 {machineIdentities.length < gcpTotal && (
-                  <span className="ml-1 text-[11px] text-text-3">— showing top {machineIdentities.length} by risk</span>
+                  <span className="ml-1 text-[11px] text-text-3">— showing {machineIdentities.length} most recently seen, sorted by risk</span>
                 )}
               </div>
               <div className="divide-y divide-border-subtle/50">
@@ -922,7 +922,7 @@ function IamRoleSection({ roles, onOpen, byClass, total, staleTotal }: {
   // unattributed, and only the first is a machine identity.
   const split = nonZeroEntries(byClass).map(([c, n]) => `${n} ${ROLE_CLASS_LABEL[c] ?? c}`).join(" · ");
   const sampleNote = sampled
-    ? `Among the ${roles.length.toLocaleString()} highest-risk roles loaded (sorted by risk), out of ${headingTotal.toLocaleString()} total — more may qualify beyond what's loaded.`
+    ? `Among the ${roles.length.toLocaleString()} most recently seen roles loaded (sorted by risk), out of ${headingTotal.toLocaleString()} total — more may qualify beyond what's loaded.`
     : undefined;
   return (
     <div className="rounded-xl border border-border-subtle bg-surface">
@@ -930,7 +930,7 @@ function IamRoleSection({ roles, onOpen, byClass, total, staleTotal }: {
         <div className="flex items-center gap-2">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-text-3">IAM Roles ({headingTotal.toLocaleString()})</span>
           {sampled && (
-            <span className="text-[11px] text-text-3" title={sampleNote}>showing top {roles.length.toLocaleString()} by risk</span>
+            <span className="text-[11px] text-text-3" title={sampleNote}>showing {roles.length.toLocaleString()} most recently seen, sorted by risk</span>
           )}
           <span className="text-[11px] text-text-3">{split ? `— ${split}` : "— mixed purpose: workload, SSO-human, IaC plumbing"}</span>
           {highScoreCount > 0 && (

@@ -109,6 +109,36 @@ func (w *ImageVulnWorker) coverUnscanned(ctx context.Context, failed []imageFail
 		Msg("imagevuln: kept unscanned observed images' last-known packages live")
 }
 
+// resolveSkipped closes the scan-failure finding an older sweep opened on a
+// digest that is now known not to be a container image: it was never unreadable,
+// so the finding is wrong. Best-effort, on a detached context like the other
+// post-scan writes; the next sweep retries it.
+func (w *ImageVulnWorker) resolveSkipped(ctx context.Context, digests []string) {
+	if len(digests) == 0 {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	logger := log.FromContext(ctx)
+	ids := make([]string, 0, len(digests))
+	for _, d := range digests {
+		ids = append(ids, imagevuln.ScanFailedFindingID(d))
+	}
+	found, err := w.findings.ByIDs(ctx, ids)
+	if err != nil {
+		logger.Warn().Err(err).Msg("imagevuln: could not read scan-failure findings of skipped artifacts")
+		return
+	}
+	var open []finding.Finding
+	for _, f := range found {
+		if !f.Resolved() {
+			open = append(open, f)
+		}
+	}
+	if err := w.findings.Resolve(ctx, open, finding.ReasonFixed); err != nil {
+		logger.Warn().Err(err).Msg("imagevuln: could not resolve scan-failure findings of skipped artifacts")
+	}
+}
+
 // observedImages returns the image asset ids in ids with fresh evidence of workload use or disk inventory.
 func (w *ImageVulnWorker) observedImages(ctx context.Context, ids []string) ([]string, error) {
 	in, err := w.edges.EdgesTo(ctx, ids)

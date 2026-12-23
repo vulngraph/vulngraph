@@ -189,6 +189,27 @@ test.each([
   expect(screen.queryByText(/No actionable findings right now/)).not.toBeInTheDocument();
 });
 
+test("an errored connector is listed as failed, not pending", async () => {
+  server.use(
+    http.get("/api/connectors", () => HttpResponse.json([{ ...okConnector, sync_status: "error" }])),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+  expect(await screen.findByText("1 failed")).toBeInTheDocument();
+  expect(screen.queryByText(/pending sync/)).not.toBeInTheDocument();
+});
+
+test("a failed clusters query shows the error and never the all-clear banner", async () => {
+  server.use(
+    http.get("/api/connectors", () => HttpResponse.json([okConnector])),
+    http.get("/api/findings/clusters", () => HttpResponse.json({ detail: "boom" }, { status: 500 })),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+  expect(await screen.findByText("Could not load findings.")).toBeInTheDocument();
+  expect(screen.queryByText(/No actionable findings right now/)).not.toBeInTheDocument();
+});
+
 test("a fully synced connector still reads as synced with the all-clear banner", async () => {
   server.use(
     http.get("/api/connectors", () => HttpResponse.json([okConnector])),
@@ -236,7 +257,9 @@ test("unscored findings with an empty page band say not scored yet, never nothin
   );
   renderApp("/");
 
-  expect(await screen.findByText("40 findings not scored yet")).toBeInTheDocument();
+  const headline = await screen.findByText("40 findings not scored yet");
+  expect(headline).toHaveClass("text-amber");
+  expect(headline).not.toHaveClass("text-emerald");
   expect(screen.queryByText("Nothing needs a fix right now")).not.toBeInTheDocument();
   expect(screen.queryByText(/No open finding scores/)).not.toBeInTheDocument();
 });
@@ -248,7 +271,7 @@ test("a fully scored account with an empty page band keeps the all-clear card", 
     ...baseHandlers(),
   );
   renderApp("/");
-  expect(await screen.findByText("Nothing needs a fix right now")).toBeInTheDocument();
+  expect(await screen.findByText("Nothing needs a fix right now")).toHaveClass("text-emerald");
 });
 
 test("a ready graph with almost no nodes beside a real inventory says correlation is pending", async () => {

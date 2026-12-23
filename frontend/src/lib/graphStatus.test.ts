@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GraphStatus } from "./api";
-import { graphNotReadyNotice, graphStateLabel, graphUnbuiltNotice, reachMeasured } from "./graphStatus";
+import { graphNotReadyNotice, graphStateLabel, graphUnbuiltNotice } from "./graphStatus";
 
 describe("graph status copy", () => {
   it.each<[GraphStatus | undefined, boolean, string]>([
@@ -36,14 +36,5 @@ describe("graphUnbuiltNotice", () => {
     ["status unread", undefined, 4000, false],
   ])("%s", (_name, status, assets, want) => {
     expect(graphUnbuiltNotice(status, assets) !== null).toBe(want);
-  });
-});
-
-describe("reachMeasured", () => {
-  it("is measured only when the graph is ready and the query succeeded", () => {
-    expect(reachMeasured({ ready: true, state: "ready" }, true)).toBe(true);
-    expect(reachMeasured({ ready: true, state: "ready" }, false)).toBe(false);
-    expect(reachMeasured({ ready: false, state: "not_ready" }, true)).toBe(false);
-    expect(reachMeasured(undefined, true)).toBe(false);
   });
 });

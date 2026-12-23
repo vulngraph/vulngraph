@@ -73,11 +73,13 @@ export function Home() {
   const okConn = connList.filter((c) => c.sync_status === "ok" && !c.stale && !c.partially_stale).length;
   const totalConn = connList.length;
   const pendingConn = totalConn - okConn;
-  const unsyncedConn = connList.filter((c) => c.sync_status !== "ok").length;
+  const pendingSyncConn = connList.filter((c) => c.sync_status === "pending").length;
+  const failedConn = connList.filter((c) => c.sync_status === "error").length;
   const staleConn = connList.filter((c) => c.sync_status === "ok" && c.stale).length;
   const partialConn = connList.filter((c) => c.sync_status === "ok" && !c.stale && c.partially_stale).length;
   const connIssues = [
-    unsyncedConn > 0 && `${fmt(unsyncedConn)} pending sync`,
+    pendingSyncConn > 0 && `${fmt(pendingSyncConn)} pending sync`,
+    failedConn > 0 && `${fmt(failedConn)} failed`,
     staleConn > 0 && `${fmt(staleConn)} stale`,
     partialConn > 0 && `${fmt(partialConn)} partially stale`,
   ].filter(Boolean).join(" · ");
@@ -282,7 +284,7 @@ export function Home() {
         </section>
       )}
 
-      {topClusters.length === 0 && !clusters.isLoading && !firstRun && (
+      {topClusters.length === 0 && !clusters.isLoading && !clusters.isError && !firstRun && (
         connError ? (
           // Connector status is unknown, not confirmed healthy — never let this
           // fall through to the emerald "everything's fine" copy below.

@@ -1,8 +1,8 @@
 import React, { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronUp, X, Sparkles, ExternalLink } from "lucide-react";
-import { useAsset, useAssetChanges, useBlastRadius, useFindings, useGraphStatus } from "../lib/queries";
-import { REACH_NOT_MEASURED, reachMeasured } from "../lib/graphStatus";
+import { useAsset, useAssetChanges, useBlastRadius, useFindings } from "../lib/queries";
+import { REACH_NOT_MEASURED } from "../lib/graphStatus";
 import { openAssistant } from "../lib/assistant";
 import { ErrorNote, ScoreBadge, SeverityBadge } from "./ui";
 import { MustFixBadge } from "./MustFixBadge";
@@ -293,8 +293,6 @@ export function AssetDetailPanel({ assetId, onClose }: Props) {
 function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void }) {
   const asset = useAsset(assetId);
   const blast = useBlastRadius(assetId, "out");
-  const graphStatus = useGraphStatus();
-  const reachKnown = reachMeasured(graphStatus.data, blast.isSuccess);
   const changes = useAssetChanges(assetId);
   const changeItems = changes.data?.changes ?? [];
   const findings = useFindings({ resource_id: assetId });
@@ -337,7 +335,7 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
     : !blast.data
       ? blast.isError ? REACH_NOT_MEASURED : "—"
       : blastOthers.length === 0
-        ? reachKnown ? "No outbound reach" : REACH_NOT_MEASURED
+        ? "No outbound reach"
         : `Reaches ${blastOthers.length}${blast.data.truncated ? "+" : ""} asset${blastOthers.length !== 1 ? "s" : ""}`;
 
   return (
@@ -525,7 +523,7 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
               )}
               {!blast.isLoading && blast.data && blastOthers.length === 0 && (
                 <span className="text-[11px] text-text-3">
-                  {reachKnown ? "No outbound reachability recorded." : `${REACH_NOT_MEASURED} — the graph is not ready.`}
+                  No outbound reachability recorded.
                 </span>
               )}
               {blast.isError && <ErrorNote message={REACH_NOT_MEASURED} />}

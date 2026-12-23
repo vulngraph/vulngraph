@@ -132,3 +132,43 @@ test("shows no banner when a built graph is serving", async () => {
   expect(await screen.findByText(/read-only/)).toBeInTheDocument();
   expect(screen.queryByText(/Graph engine not ready|No graph engine configured|state unknown/)).not.toBeInTheDocument();
 });
+
+test("a ready graph with almost no nodes beside a real inventory shows the correlation banner", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/graph/status", () => HttpResponse.json({ ready: true, state: "ready", node_count: 2 })),
+    http.get("/api/assets/summary", () => HttpResponse.json({ total: 4000, by_provider: {}, by_type: {} })),
+  );
+  renderApp("/investigate/graph");
+  expect(await screen.findByText(/Graph holds almost no assets compared with your inventory/)).toBeInTheDocument();
+});
+
+test("no correlation banner when the graph has real nodes", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/graph/status", () => HttpResponse.json({ ready: true, state: "ready", node_count: 300 })),
+    http.get("/api/assets/summary", () => HttpResponse.json({ total: 4000, by_provider: {}, by_type: {} })),
+  );
+  renderApp("/investigate/graph");
+  expect(await screen.findByText(/read-only/)).toBeInTheDocument();
+  expect(screen.queryByText(/Graph holds almost no assets/)).not.toBeInTheDocument();
+});
+
+test.each([
+  ["a near-empty graph", 2, true],
+  ["a populated graph", 300, false],
+])("an empty result on %s", async (_n, nodeCount, hint) => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/graph/status", () => HttpResponse.json({ ready: true, state: "ready", node_count: nodeCount })),
+    http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false })),
+  );
+  renderApp("/investigate/graph");
+  expect(await screen.findByText(/read-only/)).toBeInTheDocument();
+  await screen.findByText(/graph engine|read-only/);
+  fireEvent.click(screen.getAllByRole("button", { name: /High-risk exposed/ })[0]);
+
+  expect(await screen.findByText(/^No results\./)).toBeInTheDocument();
+  if (hint) expect(screen.getByText(/may be an empty graph rather than an empty match/)).toBeInTheDocument();
+  else expect(screen.queryByText(/empty graph rather than an empty match/)).not.toBeInTheDocument();
+});

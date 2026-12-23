@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { useAsset, useBlastRadius, useFinding, useFindings, useAssetChanges, useGraphStatus } from "../lib/queries";
-import { REACH_NOT_MEASURED, reachMeasured } from "../lib/graphStatus";
+import { useAsset, useBlastRadius, useFinding, useFindings, useAssetChanges } from "../lib/queries";
 import type { Finding } from "../lib/api";
 import { BackLink, Card, Empty, ErrorNote, KevBadge, Loading, ScoreBadge, SeverityBadge } from "../components/ui";
 import { GraphView } from "../components/GraphView";
@@ -40,8 +39,6 @@ export function AssetDetail() {
     }
   }, [id]);
   const blast = useBlastRadius(id, blastDir);
-  const graphStatus = useGraphStatus();
-  const reachKnown = reachMeasured(graphStatus.data, blast.isSuccess);
   const findings = useFindings({ resource_id: id });
   const findingItems = findings.data?.pages.flatMap((p) => p.items) ?? [];
   // findingItems is a single ~200-row page of an infinite query never advanced
@@ -193,8 +190,8 @@ export function AssetDetail() {
           </h2>
           {findings.isLoading && <Loading />}
           {findings.isError && <ErrorNote message="Findings unavailable — this is not evidence the asset has none." />}
-          {findings.data && findingItems.length === 0 && <Empty message="No findings on this asset." />}
-          {findingItems.length > 0 && (
+          {findings.data && !findings.isError && findingItems.length === 0 && <Empty message="No findings on this asset." />}
+          {!findings.isError && findingItems.length > 0 && (
             <div className="space-y-px">
               {findingItems.map((f) => (
                 <AssetFindingRow key={f.id} finding={f} />
@@ -207,7 +204,7 @@ export function AssetDetail() {
           <div ref={blastRef} id="blast-radius" className="mb-2 mt-6 flex items-center gap-3 scroll-mt-16">
             <h2 className="font-display text-sm text-text">
               Blast radius
-              {blast.data && <span className="ml-2 text-[11px] text-text-3">{blast.data.assets.length - 1} connected</span>}
+              <span className="ml-2 text-[11px] text-text-3">{blast.data ? `${blast.data.assets.length - 1} connected` : "—"}</span>
             </h2>
             {!isIdentityAsset(asset.data?.type) && (
               <div className="ml-auto flex items-center gap-1">
@@ -221,7 +218,7 @@ export function AssetDetail() {
             )}
           </div>
           {blast.isLoading && <Loading />}
-          {blast.isError && <ErrorNote message={(blast.error as Error).message} />}
+          {blast.isError && <ErrorNote message={`Reachability not measured: ${(blast.error as Error).message}`} />}
           {blast.data?.via_pods !== undefined && (
             <p className="mb-2 text-[11px] text-text-3">
               {blast.data.via_pods === 0
@@ -229,10 +226,7 @@ export function AssetDetail() {
                 : `Through its ${blast.data.via_pods} pod${blast.data.via_pods !== 1 ? "s" : ""}: a workload's own row has no outgoing edges, its pods do.`}
             </p>
           )}
-          {blast.data && blast.data.assets.length <= 1 && !reachKnown && (
-            <Empty message={`${REACH_NOT_MEASURED} — the graph is not ready, so an empty result is not evidence of isolation.`} />
-          )}
-          {blast.data && blast.data.assets.length <= 1 && reachKnown && (
+          {blast.data && blast.data.assets.length <= 1 && (
             isIdentityAsset(asset.data?.type) ? (
               <div className="rounded-lg border border-border-subtle bg-surface p-4 text-[11px] text-text-2">
                 <span className="mb-1 block font-medium text-text">Identity asset</span>

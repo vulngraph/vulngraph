@@ -41,7 +41,7 @@ export const GRAPH_TRIVIAL_NODES = 5;
 export const GRAPH_MIN_INVENTORY = 25;
 
 export const GRAPH_UNBUILT_NOTICE =
-  "Graph not built from your inventory yet (correlation pending) — the graph is ready but holds almost no connected assets.";
+  "Graph holds almost no assets compared with your inventory — correlation may not have run yet.";
 
 // graphUnbuiltNotice is the notice for a ready-but-hollow graph, or null when
 // the graph is not ready (graphNotReadyNotice covers that) or a count is unread.
@@ -54,11 +54,7 @@ export function graphUnbuiltNotice(
   return GRAPH_UNBUILT_NOTICE;
 }
 
-export const REACH_NOT_MEASURED = "Reachability not measured";
-
-// reachMeasured reports whether a blast/reach result may be read as a measured
-// answer: the graph must be serving a build and the query must have succeeded.
-// An unmeasured empty result is not evidence of isolation.
-export function reachMeasured(status: GraphStatus | undefined, queryOk: boolean): boolean {
-  return queryOk && status?.ready === true;
-}
+// The blast-radius walk runs over stored edges, not the graph engine, so a
+// successful response is a measurement whatever the engine's state; only a
+// failed query leaves reach unmeasured.
+export const REACH_NOT_MEASURED = "Reachability not measured: the query failed";

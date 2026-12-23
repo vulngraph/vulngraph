@@ -659,6 +659,14 @@ var mutations = []Mutation{
 			"with no explicit tier and nothing would notice",
 	},
 	{
+		Guard: "TestExposureProducerTypesAreDeclaredEvaluated", Pkg: "./internal/app/correlate",
+		File: "internal/graphschema/exposure.go",
+		Old:  "\t\"azure_sql_database\", \"azure_function\",\n",
+		New:  "\n",
+		Why: "a type an exposure producer reads but the evaluated set omits is never recomputed by a targeted " +
+			"sync, and the asset API would report it exposure-free after a sweep that never looked",
+	},
+	{
 		Guard: "TestRegistryConsistency", Pkg: "./internal/graphschema",
 		File: "internal/graphschema/graphschema.go",
 		Old:  "{Name: \"ContainsData\", From: NodeAsset, To: NodeDataClass, Loaded: true,",

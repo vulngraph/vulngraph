@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // publicManagedProducers is every asset type that can reach g.publicManaged,
@@ -63,28 +64,42 @@ func TestPublicManagedProducersNeverDefaultToConfirmed(t *testing.T) {
 	}
 }
 
-// The list above must name every type domain.go feeds into publicManaged, so a
-// new producer cannot slip in without this test covering it.
-func TestPublicManagedProducersAreListed(t *testing.T) {
+// caseLabelsAppendingTo returns, per Graph field, the string case labels of
+// every clause in domain.go whose body appends to that field.
+func caseLabelsAppendingTo(t *testing.T, fields ...string) map[string]map[string]bool {
+	t.Helper()
 	file, err := parser.ParseFile(token.NewFileSet(), "domain.go", nil, 0)
 	require.NoError(t, err)
-
-	found := map[string]bool{}
+	out := map[string]map[string]bool{}
+	for _, f := range fields {
+		out[f] = map[string]bool{}
+	}
 	ast.Inspect(file, func(n ast.Node) bool {
 		clause, ok := n.(*ast.CaseClause)
-		if !ok || !appendsPublicManaged(clause) {
+		if !ok {
 			return true
 		}
-		for _, expr := range clause.List {
-			if lit, ok := expr.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				typ, err := strconv.Unquote(lit.Value)
-				require.NoError(t, err)
-				found[typ] = true
+		for _, f := range fields {
+			if !appendsTo(clause, f) {
+				continue
+			}
+			for _, expr := range clause.List {
+				if lit, ok := expr.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					typ, err := strconv.Unquote(lit.Value)
+					require.NoError(t, err)
+					out[f][typ] = true
+				}
 			}
 		}
 		return true
 	})
+	return out
+}
 
+// The list above must name every type domain.go feeds into publicManaged, so a
+// new producer cannot slip in without this test covering it.
+func TestPublicManagedProducersAreListed(t *testing.T) {
+	found := caseLabelsAppendingTo(t, "publicManaged")["publicManaged"]
 	var want, got []string
 	for typ := range found {
 		want = append(want, typ)
@@ -97,13 +112,41 @@ func TestPublicManagedProducersAreListed(t *testing.T) {
 	require.Equal(t, want, got)
 }
 
-func appendsPublicManaged(clause *ast.CaseClause) bool {
+// A type an exposure producer reads is a type whose "no edge" means "not
+// exposed" only because the rule looked: every such label must be declared in
+// graphschema.ExposureEvaluatedTypes, which the asset API reads before it says
+// "none" and which InterestedIn is derived from.
+func TestExposureProducerTypesAreDeclaredEvaluated(t *testing.T) {
+	fields := []string{"publicManaged", "publicResourcePolicies", "publicSnapshots", "publicAWSInstances", "gceInstances", "publicAzureVMs", "publicRDSInstances"}
+	labels := caseLabelsAppendingTo(t, fields...)
+	for _, f := range fields {
+		got := labels[f]
+		if f == "publicRDSInstances" {
+			// The clause also lists data stores that have no exposure producer.
+			got = map[string]bool{"rds_instance": got["rds_instance"]}
+		}
+		require.NotEmpty(t, got, f)
+		for typ := range got {
+			require.Truef(t, graphschema.IsExposureEvaluated(typ), "%s feeds %s but is not in graphschema.ExposureEvaluatedTypes", typ, f)
+		}
+	}
+	interested := (InternetReachability{}).InterestedIn()
+	for _, typ := range graphschema.ExposureEvaluatedTypes {
+		require.Contains(t, interested, typ)
+	}
+	for _, typ := range graphschema.K8sExposureWorkloadTypes {
+		require.Contains(t, (K8sServiceTargets{}).InterestedIn(), typ)
+		require.True(t, graphschema.IsExposureEvaluated(typ))
+	}
+}
+
+func appendsTo(clause *ast.CaseClause, field string) bool {
 	hit := false
 	for _, stmt := range clause.Body {
 		ast.Inspect(stmt, func(n ast.Node) bool {
 			if as, ok := n.(*ast.AssignStmt); ok {
 				for _, lhs := range as.Lhs {
-					if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "publicManaged" {
+					if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == field {
 						hit = true
 					}
 				}

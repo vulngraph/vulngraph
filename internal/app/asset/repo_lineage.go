@@ -16,6 +16,8 @@ import (
 const (
 	lineageSources = `SELECT DISTINCT src_id, src_type FROM graph_edges
 		WHERE dst_id IN (%s) AND edge_type = ? AND ` + graphschema.EdgeFreshnessCond + ` LIMIT ?`
+	exposureSweepTime = `SELECT max(synced_at) FROM graph_edges
+		WHERE edge_type = 'exposed_to_internet' AND JSONExtractString(properties, 'rule') = 'internet_reachability'`
 	lineageTargets = `SELECT DISTINCT dst_id, dst_type FROM graph_edges
 		WHERE src_id IN (%s) AND edge_type = ? AND ` + graphschema.EdgeFreshnessCond + ` LIMIT ?`
 	// Use the last matching key, like Go's map decoding. Confirmed is something
@@ -128,4 +130,28 @@ func (r *CHRepo) ConfirmedExposureIDs(ctx context.Context, ids []string) ([]stri
 		return nil, fmt.Errorf("ConfirmedExposureIDs: %w", err)
 	}
 	return confirmed, nil
+}
+
+// ExposureSweepTime is the newest write of an internet_reachability edge: the
+// last time the exposure rule completed a sweep that found anything. The zero
+// time means no such edge exists, which is no evidence of any sweep.
+func (r *CHRepo) ExposureSweepTime(ctx context.Context) (time.Time, error) {
+	ctx, cancel := r.lineageContext(ctx)
+	defer cancel()
+	var newest time.Time
+	err := r.ch.Select(ctx, func(rows driver.Rows) error {
+		for rows.Next() {
+			if err := rows.Scan(&newest); err != nil {
+				return fmt.Errorf("scan: %w", err)
+			}
+		}
+		return rows.Err()
+	}, exposureSweepTime)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("ExposureSweepTime: %w", err)
+	}
+	if newest.Unix() <= 0 {
+		return time.Time{}, nil
+	}
+	return newest, nil
 }

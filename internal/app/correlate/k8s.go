@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // EdgeTargets links a k8s_service to the workloads its selector matches.
@@ -38,7 +39,7 @@ type K8sServiceTargets struct{}
 func (K8sServiceTargets) Name() string { return "k8s_service_targets" }
 
 func (K8sServiceTargets) InterestedIn() []string {
-	return []string{"k8s_service", "k8s_pod", "k8s_deployment"}
+	return slices.Concat([]string{"k8s_service"}, graphschema.K8sExposureWorkloadTypes)
 }
 
 func (r K8sServiceTargets) Correlate(g Graph) []asset.Edge { return slices.Collect(r.Edges(g)) }

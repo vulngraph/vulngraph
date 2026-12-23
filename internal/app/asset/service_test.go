@@ -42,6 +42,9 @@ type fakeRepo struct {
 	// large Ingest batch never sends one unchunked IN-list-sized ByIDs call
 	// (an ARN-length id batch in one IN clause can exceed ClickHouse's 262,144-byte max_query_size).
 	byIDsCallSizes []int
+	// sweep and sweepErr back ExposureSweepTime.
+	sweep    time.Time
+	sweepErr error
 }
 
 func newFakeRepo() *fakeRepo {
@@ -210,6 +213,10 @@ func (f *fakeRepo) FindByExactName(_ context.Context, name string, limit int) ([
 }
 
 func (f *fakeRepo) IsExposedEdge(_ context.Context, _ string) (bool, error) { return false, nil }
+
+func (f *fakeRepo) ExposureSweepTime(context.Context) (time.Time, error) {
+	return f.sweep, f.sweepErr
+}
 func (f *fakeRepo) AllEdgesForSync(_ context.Context, _ SyncProjection) (EdgeSyncResult, error) {
 	var out []Edge
 	for _, es := range f.edges {

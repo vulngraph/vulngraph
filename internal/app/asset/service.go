@@ -49,6 +49,7 @@ type Repo interface {
 	ProviderDimensionCounts(ctx context.Context) ([]ProviderDimensions, error)
 	Summary(ctx context.Context) (Summary, error)
 	IsExposedEdge(ctx context.Context, assetID string) (bool, error)
+	ExposureSweepTime(ctx context.Context) (time.Time, error)
 	AllEdgesForSync(ctx context.Context, proj SyncProjection) (EdgeSyncResult, error)
 	ListAllForSync(ctx context.Context, proj SyncProjection) (AssetSyncResult, error)
 	WriteChangeLog(ctx context.Context, connectorID string, changes []FieldChange) error
@@ -265,30 +266,6 @@ func (s *Service) GetInventory(ctx context.Context, id string) (Asset, error) {
 		return Asset{}, fmt.Errorf("GetInventory: %w", ErrNotFound)
 	}
 	return a, nil
-}
-
-// ExposureTier is the strongest internet-exposure tier of one asset over its
-// fresh exposed_to_internet edges: confirmed, possible, none, or unknown. none
-// is a positive answer only: an asset whose collector could not grade its
-// exposure, or whose edges could not be read, is unknown.
-func (s *Service) ExposureTier(ctx context.Context, a Asset) (string, error) {
-	edges, err := s.repo.EdgesOut(ctx, a.ID, "exposed_to_internet")
-	if err != nil {
-		return ExposureTierUnknown, fmt.Errorf("ExposureTier: %w", err)
-	}
-	tier := PublicAccessNone
-	for _, e := range edges {
-		switch ExposureEdgeTier(e.Properties) {
-		case PublicAccessConfirmed:
-			return PublicAccessConfirmed, nil
-		case PublicAccessPossible:
-			tier = PublicAccessPossible
-		}
-	}
-	if tier == PublicAccessNone && a.Metadata[EdgePropPublicAccess] == ExposureTierUnknown {
-		return ExposureTierUnknown, nil
-	}
-	return tier, nil
 }
 
 // resolveCandidates bounds FindByExactName's result: the same name can

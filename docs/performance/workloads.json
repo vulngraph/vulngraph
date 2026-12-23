@@ -6051,6 +6051,7 @@
         "module:internal/app/asset/drift_source.go",
         "module:internal/app/asset/edge_confidence.go",
         "module:internal/app/asset/environment.go",
+        "module:internal/app/asset/exposure_tier.go",
         "module:internal/app/asset/fix_location.go",
         "module:internal/app/asset/handler.go",
         "module:internal/app/asset/hash.go",

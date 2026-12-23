@@ -277,3 +277,37 @@ test("zero blast measured as known reads as isolated", async () => {
 
   expect(await screen.findByText(/Isolated — no reachable assets/)).toBeInTheDocument();
 });
+
+// The blast assets' max_score is the finding rollup; when it was not read
+// (risk_known false) the list says so instead of showing unscored assets as 0.
+test("blast assets read risk unknown when the rollup was not read", async () => {
+  const graph = {
+    graph_assets: [
+      { id: "i-123", name: "seed", type: "ec2_instance", max_score: 0 },
+      { id: "db-1", name: "prod-db", type: "rds_instance", max_score: 0 },
+    ],
+    graph_edges: [{ src_id: "i-123", dst_id: "db-1", edge_type: "connected_via_sg" }],
+  };
+  for (const [riskKnown, score] of [[false, 0], [true, 88]] as const) {
+    const blast = {
+      ...context.blast, known: true, count: 1, risk_known: riskKnown,
+      graph_assets: graph.graph_assets.map((a) => (a.id === "db-1" ? { ...a, max_score: score } : a)),
+      graph_edges: graph.graph_edges,
+    };
+    server.use(
+      meHandler("viewer"),
+      http.get("/api/findings/f1", () => HttpResponse.json({ ...context, blast })),
+      http.get("/api/beliefs/f1", () => HttpResponse.json(belief)),
+      http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false })),
+    );
+    const { unmount } = renderApp("/investigate/findings/f1");
+    expect(await screen.findByText("prod-db")).toBeInTheDocument();
+    if (riskKnown) {
+      expect(screen.getByText("88")).toBeInTheDocument();
+      expect(screen.queryByText("risk unknown")).not.toBeInTheDocument();
+    } else {
+      expect(screen.getByText("risk unknown")).toBeInTheDocument();
+    }
+    unmount();
+  }
+});

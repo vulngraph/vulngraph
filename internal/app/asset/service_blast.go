@@ -63,6 +63,9 @@ func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth in
 		}
 		result.Assets = append(result.Assets, a)
 	}
+	if dir == DirAttack && len(result.Assets) == 1 && len(result.Sentinels) > 0 {
+		return result, fmt.Errorf("BlastRadius: %w", BlastOnlySentinels(seed.Type))
+	}
 	return result, nil
 }
 
@@ -107,6 +110,10 @@ func (s *Service) BlastRadiusAccounts(ctx context.Context, seedID string, maxDep
 			key = fmt.Sprintf("__singleton_%d", i+1)
 		}
 		out.ByAccount[key]++
+	}
+	if out.Total == 0 && len(walk.nodes) > 0 {
+		// Every node reached was a sentinel, as the full walk reports.
+		return BlastAccountCounts{}, fmt.Errorf("BlastRadiusAccounts: %w", BlastOnlySentinels(seed.Type))
 	}
 	return out, nil
 }

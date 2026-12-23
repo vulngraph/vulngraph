@@ -136,10 +136,18 @@ type WorkloadInventory struct {
 	// and standalone tasks were read, Kubernetes clusters connected to a
 	// Kubernetes connector, Cloud Run services.
 	Sources int
+	// SourceAccounts is the account of each counted source, index-free: what
+	// In scopes Sources by.
+	SourceAccounts []string
 	// Unread lists the runtimes nothing inventories.
 	Unread []UnreadRuntime
 	// Truncated: the runtime read hit its cap, so more runtimes may be unread.
 	Truncated bool
+}
+
+func (w *WorkloadInventory) addSource(a Asset) {
+	w.Sources++
+	w.SourceAccounts = append(w.SourceAccounts, a.AccountID)
 }
 
 // Complete reports whether an absent workload edge is an observation: at least
@@ -149,16 +157,24 @@ func (w WorkloadInventory) Complete() bool {
 	return w.Sources > 0 && !w.Truncated && len(w.Unread) == 0
 }
 
-// In is the coverage as an account-limited caller may see it: only the unread
-// runtimes of its accounts. Such a caller is shown only the workloads of its
-// accounts, so a runtime elsewhere (or one with no account) can neither hide
-// a workload it would be shown nor be named to it. Sources and Truncated are
-// estate-wide and name nothing. No accounts means the whole estate.
+// In is the coverage as an account-limited caller may see it: only the
+// sources and unread runtimes of its accounts. Such a caller is shown only the
+// workloads of its accounts, so a runtime elsewhere (or one with no account)
+// can neither hide a workload it would be shown nor be named to it, and a
+// source elsewhere observes nothing it would be shown: with no source in its
+// accounts, "runs on nothing" stays unknown. Truncated is estate-wide and
+// names nothing. No accounts means the whole estate.
 func (w WorkloadInventory) In(accounts []string) WorkloadInventory {
 	if len(accounts) == 0 {
 		return w
 	}
-	out := WorkloadInventory{Sources: w.Sources, Truncated: w.Truncated}
+	out := WorkloadInventory{Truncated: w.Truncated}
+	for _, acct := range w.SourceAccounts {
+		if slices.Contains(accounts, acct) {
+			out.Sources++
+			out.SourceAccounts = append(out.SourceAccounts, acct)
+		}
+	}
 	for _, u := range w.Unread {
 		if slices.Contains(accounts, u.AccountID) {
 			out.Unread = append(out.Unread, u)
@@ -228,7 +244,7 @@ func BuildWorkloadInventory(byType map[string][]Asset, now time.Time, highWater 
 			}
 			continue
 		}
-		inv.Sources++
+		inv.addSource(a)
 		if iss := normalizeIssuer(a.Metadata["oidc_issuer"]); iss != "" {
 			issuers[iss] = true
 		}
@@ -242,7 +258,7 @@ func BuildWorkloadInventory(byType map[string][]Asset, now time.Time, highWater 
 		case fresh(a) && a.Metadata["standalone_tasks"] == "0":
 			// Written only when the running-task listing succeeded, and standalone
 			// tasks have no runs_image edge, so only zero vouches for the cluster.
-			inv.Sources++
+			inv.addSource(a)
 		default:
 			inv.Unread = append(inv.Unread, unread(a))
 		}
@@ -250,7 +266,7 @@ func BuildWorkloadInventory(byType map[string][]Asset, now time.Time, highWater 
 	for _, a := range byType["cloudrun_service"] {
 		switch {
 		case fresh(a):
-			inv.Sources++
+			inv.addSource(a)
 		case !gone(a):
 			inv.Unread = append(inv.Unread, unread(a))
 		}

@@ -64,8 +64,11 @@ var (
 	// takes. owns records who owns a resource (an account, or a person):
 	// owning is not reaching, and following it would fan a walk out to every
 	// resource in the account. Its rel is bfs_only for the same reason.
+	// defined_in records the repository that declares a resource: holding a
+	// bucket does not hand an attacker the repository that declares it.
 	attackInertTypes = map[string]bool{
-		"owns": true,
+		"owns":       true,
+		"defined_in": true,
 	}
 	attackReverseTypes = map[string]bool{
 		"exposed_to_internet": true,

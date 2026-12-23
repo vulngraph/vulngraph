@@ -14,6 +14,7 @@ package graphstore
 
 import (
 	"context"
+	"errors"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
@@ -256,11 +257,29 @@ func (a *blastAdjacency) count(ctx context.Context, seed string, depth int) (int
 		}
 		frontier = next
 	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	return countReached(seen, seed, func(id string) bool {
+		return isSentinelID(id) || graphschema.IsSentinelNodeType(a.meta[id].typ)
+	})
+}
+
+// errOnlySentinels: the walk reached nodes, every one of them a sentinel, so
+// its count of 0 is not a measurement (asset.BlastOnlySentinels).
+var errOnlySentinels = errors.New("graphstore: the blast walk reached only sentinels")
+
+// countReached counts the reached nodes that are assets: not the seed, not a
+// sentinel. Reaching only sentinels is errOnlySentinels, never a 0.
+func countReached(seen map[string]bool, seed string, sentinel func(string) bool) (int, error) {
 	n := 0
 	for id := range seen {
-		if id != seed && !isSentinelID(id) && !graphschema.IsSentinelNodeType(a.meta[id].typ) {
+		if id != seed && !sentinel(id) {
 			n++
 		}
 	}
-	return n, ctx.Err()
+	if n == 0 && len(seen) > 1 {
+		return 0, errOnlySentinels
+	}
+	return n, nil
 }

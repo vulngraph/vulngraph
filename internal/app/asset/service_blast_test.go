@@ -51,8 +51,8 @@ func TestBlastAccountSummaryMatchesFullWalk(t *testing.T) {
 					}
 					repo.assets[id] = Asset{ID: id, AccountID: account, Name: id}
 				}
-				repo.link("seed", id, "runs_in")
-				repo.link(id, "seed", "runs_in")
+				repo.link("seed", id, "routes_to")
+				repo.link(id, "seed", "routes_to")
 			}
 			svc := NewService(repo)
 			for _, depth := range []int{0, 1, 2, 3} {
@@ -90,7 +90,7 @@ func TestBlastAccountFailuresCannotEstablishDistribution(t *testing.T) {
 	repo := &failedAccountRepo{fakeRepo: newFakeRepo(), failAt: 1, err: errors.New("read failed")}
 	repo.addAsset("seed")
 	repo.addAsset("other")
-	repo.link("seed", "other", "runs_in")
+	repo.link("seed", "other", "routes_to")
 	counts, err := NewService(repo).BlastRadiusAccounts(t.Context(), "seed", 2)
 	require.ErrorIs(t, err, repo.err)
 	require.Nil(t, counts.ByAccount)
@@ -100,7 +100,7 @@ func TestBlastAccountSummaryReadsSeedAndAccountsTogether(t *testing.T) {
 	repo := &failedAccountRepo{fakeRepo: newFakeRepo()}
 	repo.addAsset("seed")
 	repo.addAsset("other")
-	repo.link("seed", "other", "runs_in")
+	repo.link("seed", "other", "routes_to")
 	counts, err := NewService(repo).BlastRadiusAccounts(t.Context(), "seed", 2)
 	require.NoError(t, err)
 	require.Equal(t, 1, counts.Total)

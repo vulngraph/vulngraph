@@ -621,6 +621,13 @@ func BlastUnwalkable(assetType string) error {
 	return nil
 }
 
+// BlastOnlySentinels is the unwalkable error for a walk that reached nothing
+// but sentinels (the internet, the wildcard secret, a data class): its count
+// of 0 would read as "touches nothing" while what it reaches is not modelled.
+func BlastOnlySentinels(assetType string) error {
+	return &BlastUnwalkableError{Type: assetType, Why: "every edge it leaves by ends at a sentinel (the internet, every secret, a data class), and what that reaches is not modelled"}
+}
+
 // BlastUnwalkableReason returns the person-facing reason carried by an
 // unwalkable-seed error, or "" when err is not one.
 func BlastUnwalkableReason(err error) string {

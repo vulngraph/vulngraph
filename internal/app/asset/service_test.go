@@ -695,7 +695,7 @@ func TestBlastRadius_HydrationFailureErrors(t *testing.T) {
 	repo := newFakeRepo()
 	repo.addAsset("a")
 	repo.addAsset("b")
-	repo.link("a", "b", "runs_in")
+	repo.link("a", "b", "routes_to")
 	repo.byIDsErr = errors.New("clickhouse: Code: 241 Memory limit (total) exceeded")
 	svc := NewService(repo)
 
@@ -709,9 +709,9 @@ func TestBlastRadius_RespectsDepth(t *testing.T) {
 	for _, id := range []string{"a", "b", "c", "d"} {
 		repo.addAsset(id)
 	}
-	repo.link("a", "b", "runs_in")
-	repo.link("b", "c", "runs_in")
-	repo.link("c", "d", "runs_in")
+	repo.link("a", "b", "routes_to")
+	repo.link("b", "c", "routes_to")
+	repo.link("c", "d", "routes_to")
 	svc := NewService(repo)
 
 	br, err := svc.BlastRadius(context.Background(), "a", 2)
@@ -725,8 +725,8 @@ func TestBlastRadiusDir_InAndBoth(t *testing.T) {
 		repo.addAsset(id)
 	}
 	// a → b → c : b is the seed; a reaches it, it reaches c.
-	repo.link("a", "b", "runs_in")
-	repo.link("b", "c", "runs_in")
+	repo.link("a", "b", "routes_to")
+	repo.link("b", "c", "routes_to")
 	svc := NewService(repo)
 
 	out, err := svc.BlastRadiusDir(context.Background(), "b", 3, DirOut)

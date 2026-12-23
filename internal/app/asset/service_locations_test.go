@@ -122,26 +122,32 @@ func TestLocations_RunningKnownFollowsWorkloadInventory(t *testing.T) {
 }
 
 // An account-limited caller is shown only its accounts' workloads, so only its
-// accounts' unread runtimes can make "runs on nothing" unknown, and only those
-// are named to it. An unscoped caller is judged estate-wide: an image can be
+// accounts' sources and unread runtimes decide whether "runs on nothing" is
+// known, and only those are named to it: a source elsewhere observes nothing
+// it is shown. An unscoped caller is judged estate-wide: an image can be
 // pulled and run from any account.
 func TestLocations_RunningCoverageIsScopedToTheCallersAccounts(t *testing.T) {
 	const other, own = "999900001111", "444455556666"
 	tests := []struct {
 		name      string
+		sourceIn  string
 		eksIn     string
 		accountIn []string
 		wantKnown bool
 		wantGap   string
 	}{
-		{"unscoped, runtime in another account", other, nil, false, "1 container runtime has no workload inventory (1 eks_cluster)"},
-		{"scoped, runtime in another account", other, []string{own}, true, ""},
-		{"scoped, runtime with no account", "", []string{own}, true, ""},
-		{"scoped, runtime in the caller's account", own, []string{own}, false, "1 container runtime has no workload inventory (1 eks_cluster)"},
+		{"unscoped, runtime in another account", own, other, nil, false, "1 container runtime has no workload inventory (1 eks_cluster)"},
+		{"scoped, runtime in another account", own, other, []string{own}, true, ""},
+		{"scoped, runtime with no account", own, "", []string{own}, true, ""},
+		{"scoped, runtime in the caller's account", own, own, []string{own}, false, "1 container runtime has no workload inventory (1 eks_cluster)"},
+		{"scoped, the only source is in another account", other, other, []string{own}, false, "no workload inventory source exists (no ECS, Kubernetes or Cloud Run inventory)"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			f := locationsFixture()
+			src := f.assets["ecs/main"]
+			src.AccountID = tc.sourceIn
+			f.assets["ecs/main"] = src
 			f.assets["eks/x"] = Asset{ID: "eks/x", Type: "eks_cluster", AccountID: tc.eksIn, LastSeen: time.Now()}
 			l, err := NewService(f).Locations(context.Background(), testPkgID, LocationsFilter{AccountIn: tc.accountIn})
 			require.NoError(t, err)
@@ -154,11 +160,12 @@ func TestLocations_RunningCoverageIsScopedToTheCallersAccounts(t *testing.T) {
 }
 
 func TestWorkloadInventoryIn(t *testing.T) {
-	inv := WorkloadInventory{Sources: 1, Unread: []UnreadRuntime{{ID: "a", AccountID: "1"}, {ID: "b", AccountID: "2"}, {ID: "c"}}}
+	inv := WorkloadInventory{Sources: 2, SourceAccounts: []string{"2", "3"}, Unread: []UnreadRuntime{{ID: "a", AccountID: "1"}, {ID: "b", AccountID: "2"}, {ID: "c"}}}
 	require.Equal(t, inv, inv.In(nil), "no accounts is the whole estate")
-	require.Equal(t, WorkloadInventory{Sources: 1, Unread: []UnreadRuntime{{ID: "b", AccountID: "2"}}}, inv.In([]string{"2"}))
+	require.Equal(t, WorkloadInventory{Sources: 1, SourceAccounts: []string{"2"}, Unread: []UnreadRuntime{{ID: "b", AccountID: "2"}}}, inv.In([]string{"2"}))
 	require.True(t, inv.In([]string{"3"}).Complete())
-	cut := WorkloadInventory{Sources: 1, Truncated: true}
+	require.False(t, inv.In([]string{"4"}).Complete(), "no source in the caller's accounts observes nothing it is shown")
+	cut := WorkloadInventory{Sources: 1, SourceAccounts: []string{"3"}, Truncated: true}
 	require.False(t, cut.In([]string{"3"}).Complete(), "a cut read stays incomplete in every scope")
 }
 

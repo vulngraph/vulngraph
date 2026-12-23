@@ -38,6 +38,29 @@ func TestBlastRadiusCount_SentinelsAreNotCounted(t *testing.T) {
 	require.Equal(t, 1, adj)
 }
 
+// A walk that reaches only sentinels (a role that can read every secret) is
+// unmeasured on both engine paths, never a measured 0.
+func TestBlastRadiusCount_OnlySentinelsIsUnmeasured(t *testing.T) {
+	assets := []asset.Asset{{ID: "role-1", Type: "iam_role", RiskScore: 5}}
+	edges := []asset.Edge{{SrcID: "role-1", SrcType: "iam_role", DstID: secretWildcardID, DstType: secretWildcardType, EdgeType: "accesses_secret"}}
+	_, conn := openTestDB(t)
+	require.NoError(t, bulkSync(t.Context(), conn, assets, edges, nil))
+	_, err := blastRadiusCount(conn.querier(), "role-1", 2)
+	require.ErrorIs(t, err, errOnlySentinels)
+	require.ErrorIs(t, onlySentinelsAsUnwalkable(err, "iam_role"), asset.ErrBlastUnwalkable)
+
+	withRow := append(append([]asset.Asset{}, assets...), asset.Asset{ID: "secret:other", Type: secretWildcardType})
+	withEdge := append(append([]asset.Edge{}, edges...),
+		asset.Edge{SrcID: "role-1", SrcType: "iam_role", DstID: "secret:other", DstType: secretWildcardType, EdgeType: "accesses_secret"})
+	_, err = buildBlastAdjacency(withRow, withEdge).count(t.Context(), "role-1", 2)
+	require.ErrorIs(t, err, errOnlySentinels)
+
+	isolated := []asset.Asset{{ID: "lonely", Type: "iam_role"}}
+	n, err := buildBlastAdjacency(isolated, nil).count(t.Context(), "lonely", 2)
+	require.NoError(t, err, "reaching nothing at all is a measured 0")
+	require.Zero(t, n)
+}
+
 func firstStringPresent(q GraphQuerier, id string) (bool, error) {
 	_, present, err := firstString(q, blastSeedLabelQuery, id)
 	return present, err

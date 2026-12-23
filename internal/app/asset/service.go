@@ -675,15 +675,16 @@ func (s *Service) hopEdges(ctx context.Context, frontier []string, dir Direction
 }
 
 // attackFollowsOut / attackFollowsIn report whether an attacker-direction walk
-// follows an edge type src→dst / dst→src.
+// follows an edge type src→dst / dst→src. Only graphschema.BlastWalked types
+// are followed, the set the graph engine walks, so both walks count alike.
 func attackFollowsOut(edgeType string) bool {
 	d := graphschema.AttackDirection(edgeType)
-	return d != graphschema.DirReverse && d != graphschema.DirNone
+	return graphschema.BlastWalked(edgeType) && d != graphschema.DirReverse && d != graphschema.DirNone
 }
 
 func attackFollowsIn(edgeType string) bool {
 	d := graphschema.AttackDirection(edgeType)
-	return d == graphschema.DirReverse || d == graphschema.DirBoth
+	return graphschema.BlastWalked(edgeType) && (d == graphschema.DirReverse || d == graphschema.DirBoth)
 }
 
 type endpoint struct{ id, typ string }

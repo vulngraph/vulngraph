@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/cypher"
 	"github.com/vulngraph/vulngraph/internal/estatescope"
@@ -112,12 +113,13 @@ func (s *Service) BlastRadiusCount(ctx context.Context, seedID string, depth int
 		if !loaded {
 			return 0, ErrBlastSeedMissing
 		}
-		// A type the engine cannot walk out of counts zero by construction,
-		// and zero reads as "touches nothing".
+		// A type no walk can leave counts zero by construction, and zero
+		// reads as "touches nothing".
 		if err := engineBlastSeed(m.typ); err != nil {
 			return 0, fmt.Errorf("BlastRadiusCount: %w", err)
 		}
-		return adj.count(ctx, seedID, seedDepth(depth, m.typ))
+		n, err := adj.count(ctx, seedID, seedDepth(depth, m.typ))
+		return n, onlySentinelsAsUnwalkable(err, m.typ)
 	}
 	var count int
 	err := s.withRead(ctx, blastRadiusTimeout, func(q GraphQuerier) error {
@@ -129,9 +131,18 @@ func (s *Service) BlastRadiusCount(ctx context.Context, seedID string, depth int
 			return err
 		}
 		count, err = blastRadiusCount(q, seedID, seedDepth(depth, typ))
-		return err
+		return onlySentinelsAsUnwalkable(err, typ)
 	})
 	return count, err
+}
+
+// onlySentinelsAsUnwalkable reports a walk that reached only sentinels as
+// the seed's unmeasured blast radius (asset.BlastOnlySentinels).
+func onlySentinelsAsUnwalkable(err error, assetType string) error {
+	if errors.Is(err, errOnlySentinels) {
+		return fmt.Errorf("BlastRadiusCount: %w", asset.BlastOnlySentinels(assetType))
+	}
+	return err
 }
 
 // seedDepth resolves graphschema.BlastDepthBySeed to the seed's own depth.

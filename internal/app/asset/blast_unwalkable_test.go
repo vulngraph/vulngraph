@@ -91,6 +91,86 @@ func TestBlastRadius_DepthIsTheSeedsOwn(t *testing.T) {
 	assert.Equal(t, 3, counts.Total, "the account summary walks to the same depth")
 }
 
+// A walkable seed whose only reach is sentinels is unmeasured per instance:
+// a role that reads every secret reaches secret:*, not "nothing".
+func TestBlastRadius_OnlySentinelsIsUnmeasured(t *testing.T) {
+	repo := newFakeRepo()
+	repo.assets["role"] = Asset{ID: "role", Type: "iam_role"}
+	repo.edges["role"] = []Edge{{SrcID: "role", SrcType: "iam_role", DstID: "secret:*", DstType: "secret_wildcard", EdgeType: "accesses_secret"}}
+	svc := NewService(repo)
+	br, err := svc.BlastRadius(t.Context(), "role", 0)
+	require.ErrorIs(t, err, ErrBlastUnwalkable)
+	assert.Contains(t, BlastUnwalkableReason(err), "sentinel")
+	require.Len(t, br.Sentinels, 1)
+	_, err = svc.BlastRadiusAccounts(t.Context(), "role", 0)
+	require.ErrorIs(t, err, ErrBlastUnwalkable)
+
+	repo.assets["lonely"] = Asset{ID: "lonely", Type: "iam_role"}
+	lonely, err := svc.BlastRadius(t.Context(), "lonely", 0)
+	require.NoError(t, err, "a walkable seed that reaches nothing is a measured 0")
+	assert.Len(t, lonely.Assets, 1)
+}
+
+// defined_in is not an attacker step: a bucket declared in a repository does
+// not reach the repository, so it stays unmeasured like one that is not.
+func TestBlastRadius_DefinedInIsNotFollowed(t *testing.T) {
+	for _, declared := range []bool{false, true} {
+		repo := newFakeRepo()
+		repo.assets["bucket"] = Asset{ID: "bucket", Type: "s3_bucket"}
+		repo.assets["repo"] = Asset{ID: "repo", Type: "github_repo"}
+		if declared {
+			repo.edges["bucket"] = []Edge{{SrcID: "bucket", SrcType: "s3_bucket", DstID: "repo", DstType: "github_repo", EdgeType: "defined_in"}}
+		}
+		_, err := NewService(repo).BlastRadius(t.Context(), "bucket", 0)
+		require.ErrorIs(t, err, ErrBlastUnwalkable, "declared=%v", declared)
+	}
+	// A walk that arrives at a declared resource does not leave by defined_in.
+	repo := newFakeRepo()
+	repo.assets["role"] = Asset{ID: "role", Type: "iam_role"}
+	repo.assets["sec"] = Asset{ID: "sec", Type: "secretsmanager_secret"}
+	repo.assets["repo"] = Asset{ID: "repo", Type: "github_repo"}
+	repo.edges["role"] = []Edge{{SrcID: "role", SrcType: "iam_role", DstID: "sec", DstType: "secretsmanager_secret", EdgeType: "accesses_secret"}}
+	repo.edges["sec"] = []Edge{{SrcID: "sec", SrcType: "secretsmanager_secret", DstID: "repo", DstType: "github_repo", EdgeType: "defined_in"}}
+	br, err := NewService(repo).BlastRadius(t.Context(), "role", 2)
+	require.NoError(t, err)
+	assert.Len(t, br.Assets, 2, "role and its secret, not the secret's repository")
+}
+
+// The ClickHouse walk follows only the edges the engine walks
+// (graphschema.BlastWalked), so an instance's VPC and subnet, which the engine
+// never loads, are not counted on one page and missing on another.
+func TestBlastRadius_UnwalkedEdgesAreNotFollowed(t *testing.T) {
+	repo := newFakeRepo()
+	repo.assets["i-1"] = Asset{ID: "i-1", Type: "ec2_instance"}
+	repo.assets["vpc-1"] = Asset{ID: "vpc-1", Type: "vpc"}
+	repo.assets["sub-1"] = Asset{ID: "sub-1", Type: "subnet"}
+	repo.assets["role"] = Asset{ID: "role", Type: "iam_role"}
+	repo.edges["i-1"] = []Edge{
+		{SrcID: "i-1", SrcType: "ec2_instance", DstID: "vpc-1", DstType: "vpc", EdgeType: "in_vpc"},
+		{SrcID: "i-1", SrcType: "ec2_instance", DstID: "sub-1", DstType: "subnet", EdgeType: "in_subnet"},
+		{SrcID: "i-1", SrcType: "ec2_instance", DstID: "role", DstType: "iam_role", EdgeType: "has_role"},
+	}
+	br, err := NewService(repo).BlastRadius(t.Context(), "i-1", 0)
+	require.NoError(t, err)
+	ids := make([]string, 0, len(br.Assets))
+	for _, a := range br.Assets {
+		ids = append(ids, a.ID)
+	}
+	assert.ElementsMatch(t, []string{"i-1", "role"}, ids)
+}
+
+// The ClickHouse edge read itself excludes the unwalked types, so it does not
+// even fetch them.
+func TestAttackDirectionTypes_OnlyWalkedEdges(t *testing.T) {
+	out, in := attackDirectionTypes()
+	for _, typ := range []string{"in_vpc", "in_subnet", "defined_in", "owns", "runs_package", "peered_with"} {
+		assert.Contains(t, out, typ, "%s must not be followed outward", typ)
+		assert.NotContains(t, in, typ, "%s must not be followed inward", typ)
+	}
+	assert.NotContains(t, out, "executes_as")
+	assert.Contains(t, in, "sg_allows_from")
+}
+
 // Owning is not reaching: a walk that arrives at an account does not fan out
 // along owns to every resource in it.
 func TestBlastRadius_OwnsIsNotFollowed(t *testing.T) {

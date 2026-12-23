@@ -42,6 +42,8 @@ export function FindingDetail() {
   const f = q.data;
   // Blast graph data is embedded in the finding context response — no second API call needed.
   const blastAssets = f.blast.graph_assets ?? [];
+  // max_score on the blast assets is the finding rollup; unread, it is not a 0.
+  const blastRiskKnown = f.blast.risk_known === true;
   const blastEdges = f.blast.graph_edges ?? [];
 
   return (
@@ -304,7 +306,9 @@ export function FindingDetail() {
                     <div className="text-sm font-medium text-text group-hover:text-teal transition-colors">{a.name || cleanResourceId(a.id)}</div>
                     <div className="mt-0.5 text-[11px] text-text-3">{assetTypeLabel(a.type)}</div>
                   </div>
-                  {(a.max_score ?? 0) > 0 && (
+                  {!blastRiskKnown ? (
+                    <span className="shrink-0 text-[11px] text-text-3">risk unknown</span>
+                  ) : (a.max_score ?? 0) > 0 && (
                     <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] font-medium tabular-nums ${
                       {
                         page: "border-red/30 bg-red/10 text-red",
@@ -324,7 +328,11 @@ export function FindingDetail() {
           ) : blastAssets.length > 3 ? (
             <GraphView
               centerId={f.resource_id}
-              nodes={blastAssets.map((a) => ({ id: a.id ?? "", label: a.name || a.id || "", sub: a.type ?? "", risk: a.max_score ?? 0 }))}
+              nodes={blastAssets.map((a) => ({
+                id: a.id ?? "", label: a.name || a.id || "",
+                sub: blastRiskKnown ? a.type ?? "" : `${a.type ?? ""} · risk unknown`,
+                risk: blastRiskKnown ? a.max_score ?? 0 : undefined,
+              }))}
               edges={blastEdges.map((e) => ({ source: e.src_id ?? "", target: e.dst_id ?? "", label: e.edge_type ?? "" }))}
               onNodeClick={(nid) => navigate({ to: "/investigate/assets/$id", params: { id: nid } })}
               onExpand={(nid) => navigate({ to: "/investigate/assets/$id", params: { id: nid } })}
@@ -395,11 +403,11 @@ function routedOwner(f: FindingContext): string {
 
 type BlastView = NonNullable<FindingContext["blast"]>;
 
-/** What the blast graph leaves out. "by risk" only when scores exist (the ClickHouse walk has none). */
+/** What the blast graph leaves out. "highest risk first" only when the finding rollup was read (risk_known). */
 function blastNote(blast: BlastView, shown: NonNullable<BlastView["graph_assets"]>): string {
   const parts: string[] = [];
   if (blast.graph_assets_truncated) {
-    const ranked = shown.some((a) => (a.max_score ?? 0) > 0);
+    const ranked = blast.risk_known === true && shown.some((a) => (a.max_score ?? 0) > 0);
     parts.push(`graph shows ${Math.max(shown.length - 1, 0)} of ${blast.count}${ranked ? ", highest risk first" : ""}`);
   } else if (blast.truncated) {
     parts.push("showing first");

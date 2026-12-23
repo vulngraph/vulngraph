@@ -10,14 +10,12 @@ import (
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
-const (
-	blastSeedLabelQuery = `MATCH (n) WHERE n.id = $id RETURN label(n) LIMIT 1`
-	blastSeedTypeQuery  = `MATCH (n:Asset) WHERE n.id = $id RETURN n.type LIMIT 1`
-)
+const blastSeedLabelQuery = `MATCH (n) WHERE n.id = $id RETURN label(n) LIMIT 1`
 
-// blastSeedType reads the asset type of a loaded seed: its Asset type column,
-// or for a label of its own the label's first asset type (every type on a
-// label walks alike). ErrBlastSeedMissing when the seed is not loaded.
+// blastSeedType reads the asset type of a loaded seed: its type column on a
+// label that has one, or else the label's single asset type
+// (TestBlastSeedTypeLabelsWithoutATypeColumnHoldOneType pins that each such
+// label holds one). ErrBlastSeedMissing when the seed is not loaded.
 func blastSeedType(q GraphQuerier, seedID string) (string, error) {
 	label, present, err := firstString(q, blastSeedLabelQuery, seedID)
 	if err != nil {
@@ -26,27 +24,33 @@ func blastSeedType(q GraphQuerier, seedID string) (string, error) {
 	if !present {
 		return "", ErrBlastSeedMissing
 	}
-	if label != NodeAsset {
-		if n, ok := graphschema.NodeLabelByName(label); ok && len(n.AssetTypes) > 0 {
-			return n.AssetTypes[0], nil
-		}
+	n, ok := graphschema.NodeLabelByName(label)
+	if !ok {
 		return "", nil
 	}
-	typ, _, err := firstString(q, blastSeedTypeQuery, seedID)
-	return typ, err
+	if labelHasTypeColumn(n) {
+		typ, _, err := firstString(q, "MATCH (n:"+graphschema.CypherLabel(label)+") WHERE n.id = $id RETURN n.type LIMIT 1", seedID)
+		return typ, err
+	}
+	if len(n.AssetTypes) > 0 {
+		return n.AssetTypes[0], nil
+	}
+	return "", nil
 }
 
-// engineBlastSeed says whether the engine can measure a seed of this type:
-// a *asset.BlastUnwalkableError when no walk can, ErrBlastSeedMissing when
-// only the ClickHouse walk can (it follows edges the engine does not load).
+func labelHasTypeColumn(n graphschema.NodeLabel) bool {
+	for _, p := range n.Props {
+		if p.Name == "type" {
+			return true
+		}
+	}
+	return false
+}
+
+// engineBlastSeed says whether a seed of this type can be measured at all:
+// a *asset.BlastUnwalkableError when no walk can leave it.
 func engineBlastSeed(assetType string) error {
-	if err := asset.BlastUnwalkable(assetType); err != nil {
-		return err
-	}
-	if why := graphschema.EngineBlastUnwalkedReason(assetType); why != "" {
-		return fmt.Errorf("%w: %s: %s", ErrBlastSeedMissing, assetType, why)
-	}
-	return nil
+	return asset.BlastUnwalkable(assetType)
 }
 
 // firstString reads the first column of the first row, if there is one.
@@ -297,13 +301,7 @@ func blastRadiusCount(q GraphQuerier, seedID string, depth int) (int, error) {
 		}
 		frontier = next
 	}
-	n := 0
-	for id := range seen {
-		if id != seedID && !isSentinelID(id) {
-			n++
-		}
-	}
-	return n, nil
+	return countReached(seen, seedID, isSentinelID)
 }
 
 // blastRadiusGraph is the Go-orchestrated implementation of the blast_radius and

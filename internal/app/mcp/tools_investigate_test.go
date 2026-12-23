@@ -129,10 +129,12 @@ func TestToolsCall_ListFindingsRowsAreSnakeCaseWithSuppressionFields(t *testing.
 		resp := rpc(t, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_findings","arguments":{}}}`)
 		require.Nil(t, resp.Error)
 		text := resp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-		var rows []map[string]any
-		require.NoError(t, json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimPrefix(text, promptfence.Open), promptfence.Close)), &rows))
-		require.Len(t, rows, 1)
-		return rows[0]
+		var page struct {
+			Findings []map[string]any `json:"findings"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimPrefix(text, promptfence.Open), promptfence.Close)), &page))
+		require.Len(t, page.Findings, 1)
+		return page.Findings[0]
 	}
 
 	unwired := call(newHandler())

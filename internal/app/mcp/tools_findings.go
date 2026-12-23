@@ -1,0 +1,113 @@
+package mcp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/vulngraph/vulngraph/internal/app/assetctx"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+)
+
+// FindingSummarizer counts the open findings. *finding.Service implements it.
+type FindingSummarizer interface {
+	Summary(ctx context.Context, f finding.Filter) (finding.Summary, error)
+}
+
+var listFindingsArgs = listArgs{
+	strs:  []string{"source", "resource_id", "check_id", "owner", "environment", "sort", "cursor"},
+	bools: []string{"must_fix", "safe", "include_resolved"},
+	ints:  []string{"limit", "min_score"},
+}
+
+func (h *Handler) registerListFindings(findings FindingLister) {
+	h.register(tool{
+		Name: "list_findings",
+		Description: "List security findings with the filters of the Findings page, one page at a time: " +
+			"pass next_cursor back as cursor for the next page (absent on the last page). " +
+			"Each row carries its suppression standing: is_suppressed / exception_expired are only present when suppression_known is true; " +
+			"suppression_known false means NOT MEASURED, never 'not suppressed'. " +
+			"Resolved findings are left out unless include_resolved is true.",
+		InputSchema: objSchema(map[string]any{
+			"source":           strProp("filter by source (cspm, supply_chain; nuclei is historical)"),
+			"severity":         strProp("filter by severity: critical, high, medium, low or info"),
+			"resource_id":      strProp("only findings on this resource id"),
+			"check_id":         strProp("only findings of this check"),
+			"owner":            strProp("only findings of this owner team, or 'unowned' for findings whose owner resolved to nobody"),
+			"environment":      strProp("only findings on assets of this environment: prod, staging, dev or unknown"),
+			"min_score":        intProp("only findings with an enriched score of at least this, 0 to 100"),
+			"must_fix":         boolProp("only findings classed must-fix"),
+			"safe":             boolProp("only findings classed safe to fix"),
+			"include_resolved": boolProp("also return findings that have been resolved (default false)"),
+			"sort":             strProp("score (highest enriched score first, the default) or detected (newest first)"),
+			"limit":            intProp("page size (default and maximum 200)"),
+			"cursor":           strProp("next_cursor of the previous page"),
+		}),
+		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			q, err := listFindingsArgs.query(args)
+			if err != nil {
+				return nil, fmt.Errorf("list_findings: %w", err)
+			}
+			if raw := args["severity"]; raw != nil {
+				s, _ := raw.(string)
+				if s == "" {
+					return nil, fmt.Errorf("list_findings: %w: severity must be one of critical, high, medium, low, info", errInvalidParams)
+				}
+				q.Set("severity", s)
+			}
+			if sort := q.Get("sort"); sort != "" && sort != "score" && sort != "detected" {
+				return nil, fmt.Errorf("list_findings: %w: sort must be score or detected", errInvalidParams)
+			}
+			f, err := finding.ParseListFilter(q)
+			if err != nil {
+				return nil, fmt.Errorf("list_findings: %w: %s", errInvalidParams, err)
+			}
+			f.ResourceAccountIn = scopeAccounts(ctx)
+			fs, err := findings.List(ctx, f)
+			if errors.Is(err, finding.ErrBadCursor) {
+				return nil, fmt.Errorf("list_findings: %w: invalid cursor", errInvalidParams)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("list_findings: %w", err)
+			}
+			out := map[string]any{"findings": h.findingRows(ctx, fs), "count": len(fs)}
+			if next := finding.NextCursor(fs, f); next != "" {
+				out["next_cursor"] = next
+			}
+			return out, nil
+		},
+	})
+}
+
+// findingRows shapes findings for the wire, with their suppression standing
+// when a source for it is attached and unmeasured otherwise.
+func (h *Handler) findingRows(ctx context.Context, fs []finding.Finding) []assetctx.FindingView {
+	if h.annotate == nil {
+		return assetctx.Unmeasured(fs)
+	}
+	return h.annotate.Annotate(ctx, fs)
+}
+
+// WithFindingSummary registers the read-only get_findings_summary tool.
+func (h *Handler) WithFindingSummary(s FindingSummarizer) *Handler {
+	h.register(tool{
+		Name: "get_findings_summary",
+		Description: "The counts the Findings and Home pages show: open findings in total, by severity, by score band, by owner team and by environment, " +
+			"and unenriched (findings with no score yet: a score of 0 there is not a measurement). runtime_alerts are counted apart and are not in total. " +
+			"The counts are a snapshot read at computed_at, at most a few minutes old. Optional source narrows it. " +
+			"Not available to a credential limited to some accounts: the counts cover the whole estate.",
+		InputSchema: objSchema(map[string]any{"source": strProp("count only findings of this source")}),
+		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			src, ok := args["source"].(string)
+			if args["source"] != nil && !ok {
+				return nil, fmt.Errorf("get_findings_summary: %w: source must be a string", errInvalidParams)
+			}
+			sum, err := s.Summary(ctx, finding.Filter{Source: src})
+			if err != nil {
+				return nil, fmt.Errorf("get_findings_summary: %w", err)
+			}
+			return finding.NewSummaryResponse(sum), nil
+		},
+	})
+	return h
+}

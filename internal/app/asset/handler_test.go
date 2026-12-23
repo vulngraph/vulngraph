@@ -100,7 +100,7 @@ func TestParseListFilter(t *testing.T) {
 	} {
 		v, err := url.ParseQuery(q)
 		require.NoError(t, err)
-		got, err := parseListFilter(v)
+		got, err := ParseListFilter(v)
 		require.NoError(t, err, "?%s must be accepted", q)
 		require.Equal(t, want, got, "?%s", q)
 	}

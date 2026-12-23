@@ -104,7 +104,9 @@ type assetPage struct {
 	NextCursor string          `json:"next_cursor,omitempty"`
 }
 
-type assetSummaryResponse struct {
+// SummaryResponse is the wire shape of GET /api/assets/summary, shared with
+// the MCP get_asset_summary tool.
+type SummaryResponse struct {
 	Total      int            `json:"total"`
 	ByProvider map[string]int `json:"by_provider"`
 	ByType     map[string]int `json:"by_type"`
@@ -117,7 +119,7 @@ type assetSummaryResponse struct {
 // finding rollup so the danger of a row is visible without opening it.
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	f, err := parseListFilter(q)
+	f, err := ParseListFilter(q)
 	if err != nil {
 		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
 		return
@@ -165,11 +167,11 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	writeJSON(r.Context(), w, http.StatusOK, page)
 }
 
-// parseListFilter validates the query of GET /api/assets and builds the
+// ParseListFilter validates the query of GET /api/assets and builds the
 // inventory Filter. A malformed value is an error, never an ignored parameter:
 // the caller trusts that the page it got is the page it asked for. It runs
 // before the sort=risk branch so both views reject the same bad input.
-func parseListFilter(q url.Values) (Filter, error) {
+func ParseListFilter(q url.Values) (Filter, error) {
 	if sort := q.Get("sort"); sort != "" && sort != "risk" {
 		return Filter{}, errors.New("sort must be risk")
 	}
@@ -325,9 +327,9 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to summarize assets"))
 		return
 	}
-	// Summary and assetSummaryResponse share field layout; the conversion just
+	// Summary and SummaryResponse share field layout; the conversion just
 	// attaches the JSON tags.
-	writeJSON(r.Context(), w, http.StatusOK, assetSummaryResponse(s))
+	writeJSON(r.Context(), w, http.StatusOK, SummaryResponse(s))
 }
 
 // Get returns one asset by ID. Route: GET /api/assets/{id}.

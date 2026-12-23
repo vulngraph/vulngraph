@@ -56,7 +56,25 @@ const assetStaleMargin = 10 * 24 * time.Hour
 // worker runs the River background workers: the periodic reconciliation sweep
 // and the per-connector sync worker.
 func worker(ctx context.Context, getenv func(string) string) error {
-	if err := waitForMigrations(ctx, migrateStatus(getenv), migrationWaitMinBackoff, migrationWaitMaxBackoff); err != nil {
+	// Metrics and the graph RPC's status routes come up before the migration
+	// wait: a worker held for migrations does nothing else, so these are the
+	// only places it can say so.
+	metrics := obs.New()
+	migrationWait := graphstore.NewMigrationWait()
+	metrics.RegisterMigrationWait(migrationWait.Waiting)
+	// metrics listener — env-gated, pod-internal (like pprof / the graph engine RPC port,
+	// never Ingress-reachable). Set METRICS_PORT to expose Prometheus /metrics.
+	if metricsPort := getenv("METRICS_PORT"); metricsPort != "" {
+		safego(ctx, "metrics-listener", func() {
+			if err := metrics.ListenAndServe(ctx, ":"+metricsPort); err != nil {
+				log.FromContext(ctx).Error().Err(err).Msg("worker: metrics listener exited")
+			}
+		})
+	}
+	stopWaitStatus := startMigrationWaitStatus(ctx, getenv, migrationWait)
+	err := waitForMigrations(ctx, migrateStatus(getenv), defaultMigrationWaitTiming, migrationWait)
+	stopWaitStatus()
+	if err != nil {
 		return fmt.Errorf("worker: %w", err)
 	}
 	pool, err := db.NewPool(ctx, pgDSN(getenv), int32(envInt(getenv, "PG_MAX_CONNS_WORKER", db.MaxConnsWorker)))
@@ -97,7 +115,6 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		return fmt.Errorf("worker: tracing: %w", err)
 	}
 	defer func() { _ = shutdownTracing(context.Background()) }()
-	metrics := obs.New()
 	capacity := worklimit.NewContainer()
 	capacity.Refresh()
 	metrics.RegisterWorkerCapacity(capacity.Status)
@@ -678,16 +695,6 @@ func worker(ctx context.Context, getenv func(string) string) error {
 			}
 		}
 	})
-
-	// metrics listener — env-gated, pod-internal (like pprof / the graph engine RPC port,
-	// never Ingress-reachable). Set METRICS_PORT to expose Prometheus /metrics.
-	if metricsPort := getenv("METRICS_PORT"); metricsPort != "" {
-		safego(ctx, "metrics-listener", func() {
-			if err := metrics.ListenAndServe(ctx, ":"+metricsPort); err != nil {
-				log.FromContext(ctx).Error().Err(err).Msg("worker: metrics listener exited")
-			}
-		})
-	}
 
 	// pprof listener — env-gated and bound to loopback only: profiles expose
 	// memory contents and /debug/pprof/profile burns CPU on demand, so nothing

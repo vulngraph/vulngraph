@@ -13,6 +13,8 @@ export function graphNotReadyNotice(status: GraphStatus | undefined): string | n
       return "No graph engine configured — Cypher queries are unavailable on this deployment.";
     case "unknown":
       return "Graph engine state unknown — its build state could not be read, so results may be empty or queries may fail.";
+    case "waiting_for_migrations":
+      return "Graph engine is waiting for database migrations — no graph has been built, so queries fail until the migrate job has run.";
     default:
       return "Graph engine not ready — on restart the graph engine restores its saved snapshot, and rebuilds from ClickHouse only when the snapshot is missing or stale. Until a graph with nodes is loaded, queries return empty or fail.";
   }
@@ -27,6 +29,8 @@ export function graphStateLabel(status: GraphStatus | undefined): string {
       return "graph not ready";
     case "not_configured":
       return "graph engine not configured";
+    case "waiting_for_migrations":
+      return "graph waiting for migrations";
     default:
       return "graph status unknown";
   }

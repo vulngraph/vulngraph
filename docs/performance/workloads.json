@@ -4271,6 +4271,7 @@
         "module:internal/app/graphstore/handler.go",
         "module:internal/app/graphstore/loaddigest.go",
         "module:internal/app/graphstore/metadata_keys.go",
+        "module:internal/app/graphstore/migration_wait.go",
         "module:internal/app/graphstore/named_queries.go",
         "module:internal/app/graphstore/named_queries_github.go",
         "module:internal/app/graphstore/native_engine.go",

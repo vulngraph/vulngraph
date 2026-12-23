@@ -201,12 +201,34 @@ func (r Result) NonNil() Result {
 // it, read without running a query. Ready means a build completed and loaded at
 // least one node. A zero LastBuiltAt means the graph was never built, never that
 // it was built just now.
+//
+// WaitingForMigrations is set while the worker holds before its start-up
+// because the database schema is behind the binary: it has built no graph, and
+// Ready, NodeCount and LastBuiltAt then say nothing about one.
 type GraphHealth struct {
-	WorkerCapacity *worklimit.Status
-	Ready          bool
-	NodeCount      int64
-	LastBuiltAt    time.Time
+	WorkerCapacity       *worklimit.Status
+	WaitingForMigrations *MigrationWait `json:",omitempty"`
+	Ready                bool
+	NodeCount            int64
+	LastBuiltAt          time.Time
 }
+
+// MigrationWait is a worker held at start-up until the migrate job has run.
+// Pending names each migration set still behind the binary, as the worker
+// reports it; Since is when the worker first found it behind.
+type MigrationWait struct {
+	Pending []string
+	Since   time.Time
+}
+
+// WaitingForMigrationsMessage is the reason a graph call answers 503 while the
+// worker waits for migrations. It is fixed text, so every transport can name it
+// without echoing worker internals.
+const WaitingForMigrationsMessage = "graph unavailable: worker is waiting for database migrations; run the migrate job"
+
+// ErrWaitingForMigrations is a graph call refused because the worker has not
+// started: the database schema is behind the binary.
+var ErrWaitingForMigrations = errors.New("explore: " + WaitingForMigrationsMessage)
 
 var (
 	ErrInvalidSpec = errors.New("explore: invalid query spec")

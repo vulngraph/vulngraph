@@ -393,6 +393,26 @@ kubectl -n graph exec deploy/graph-serve -c serve -- /graph version
 `helm rollback` restores the previous manifests but not the database schema.
 To go back, restore the backups you took in step 2.
 
+Migrations must run before the worker starts. A release that adds a migration
+leaves the worker running but idle until it is applied: no syncs, no
+correlation, no graph build, while serve stays healthy. If you apply the schema
+yourself (outside the chart's init container), run the migrate job first. An
+upgrade that skipped it looks like this:
+
+- the worker logs `waiting for migrations: run the migrate job`, at warn after
+  5 minutes, with the pending sets (`clickhouse 34<35`);
+- `GET /api/graph/status` returns `state: waiting_for_migrations` with
+  `pending_migrations`, the UI shows "The worker is waiting for database
+  migrations", and `/api/graph/stats`, Cypher and the MCP graph tools fail
+  with `graph unavailable: worker is waiting for database migrations; run the
+  migrate job`;
+- `graph_worker_waiting_for_migrations` is 1, and `GraphWorkerWaitingForMigrations`
+  fires after 10 minutes.
+
+Run `graph migrate` against the release's databases. The worker starts by
+itself within about 30 seconds of it finishing; no restart is needed. The
+worker stays Ready-false and is not restarted while it waits.
+
 ## 12. Monitoring and alerts
 
 The overlay turns on `metrics.enabled`, which serves `/metrics` and adds the

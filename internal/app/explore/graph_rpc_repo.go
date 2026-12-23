@@ -159,6 +159,10 @@ func rpcError(path string, resp *http.Response) error {
 		return &QueryResourceLimit{Reason: p.Detail}
 	case errs.CodeTimeout.String():
 		return fmt.Errorf("RPC %s: %w", path, ErrQueryTimeout)
+	case errs.CodeUnavailable.String():
+		if p.Detail == WaitingForMigrationsMessage {
+			return fmt.Errorf("RPC %s: %w", path, ErrWaitingForMigrations)
+		}
 	}
 	return fmt.Errorf("RPC %s: HTTP %d", path, resp.StatusCode)
 }
@@ -193,10 +197,17 @@ type rpcStatsResp struct {
 // rpcHealthResp mirrors graphstore.internalHealthResponse. LastBuilt is absent
 // when the worker's graph was never built.
 type rpcHealthResp struct {
-	WorkerCapacity *worklimit.Status `json:"worker_capacity,omitempty"`
-	Ready          bool              `json:"ready"`
-	NodeCount      int64             `json:"node_count"`
-	LastBuilt      *time.Time        `json:"last_built"`
+	WorkerCapacity       *worklimit.Status `json:"worker_capacity,omitempty"`
+	WaitingForMigrations *rpcMigrationWait `json:"waiting_for_migrations,omitempty"`
+	Ready                bool              `json:"ready"`
+	NodeCount            int64             `json:"node_count"`
+	LastBuilt            *time.Time        `json:"last_built"`
+}
+
+// rpcMigrationWait mirrors graphstore.migrationWaitResponse.
+type rpcMigrationWait struct {
+	Pending []string  `json:"pending"`
+	Since   time.Time `json:"since"`
 }
 
 // NodeCounts implements explore.NodeStatsProvider via the worker's internal stats endpoint.
@@ -214,6 +225,11 @@ func (r *EngineRPCRepo) GraphHealth(ctx context.Context) (GraphHealth, error) {
 	var s rpcHealthResp
 	if err := r.get(ctx, "/internal/graph/health", &s); err != nil {
 		return GraphHealth{WorkerCapacity: unknownWorkerCapacity()}, fmt.Errorf("EngineRPCRepo.GraphHealth: %w", err)
+	}
+	if s.WaitingForMigrations != nil {
+		return GraphHealth{WaitingForMigrations: &MigrationWait{
+			Pending: s.WaitingForMigrations.Pending, Since: s.WaitingForMigrations.Since,
+		}}, nil
 	}
 	h := GraphHealth{
 		WorkerCapacity: s.WorkerCapacity,

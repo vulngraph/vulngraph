@@ -5,7 +5,25 @@ import (
 	"net/http"
 
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
+	"github.com/aws/smithy-go"
 )
+
+// errServiceNotSetUp marks a listing the service answered with its own
+// "not set up or offered here" refusal. regionalServiceTasks withdraws it
+// like a regional endpoint that does not resolve, so the region ledger
+// (regional_offered.go) alone decides whether it counts as absent.
+var errServiceNotSetUp = errors.New("service not set up or offered in this region")
+
+// apiRefusalIs reports whether err is an AWS API error with exactly this
+// code, HTTP status and message. Matching all three keeps a denied call
+// (AccessDenied carries another code and status), throttling and any other
+// 400 out.
+func apiRefusalIs(err error, code string, status int, message string) bool {
+	var apiErr smithy.APIError
+	var re *awshttp.ResponseError
+	return errors.As(err, &apiErr) && errors.As(err, &re) &&
+		apiErr.ErrorCode() == code && re.HTTPStatusCode() == status && apiErr.ErrorMessage() == message
+}
 
 // classicRetired reports a WAF Classic listing the service itself refused:
 // AWS ended WAF Classic on 2025-09-30, and the exact error a retired API

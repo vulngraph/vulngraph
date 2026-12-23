@@ -1295,8 +1295,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestRegionalServiceTasks", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/regional_services.go",
-		Old:  "svc.regionLimited && !overridden && endpointNotFound(",
-		New:  "svc.regionLimited && (overridden || !overridden) && endpointNotFound(",
+		Old:  "svc.regionLimited && !overridden &&\n\t\t\t\t(errors.Is(",
+		New:  "svc.regionLimited && (overridden || !overridden) &&\n\t\t\t\t(errors.Is(",
 		Why:  "with a custom, FIPS or dual-stack endpoint the standard host was never dialled, yet its NXDOMAIN would withdraw the service as not offered",
 	},
 	{
@@ -1309,8 +1309,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestRegionalServiceTasks", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/regional_services.go",
-		Old:  "case err != nil && svc.regionLimited && !overridden && endpointNotFound(err, svc.host(region)):",
-		New:  "case err != nil && !overridden && endpointNotFound(err, svc.host(region)):",
+		Old:  "case err != nil && svc.regionLimited && !overridden &&\n\t\t\t\t(errors.Is(err, errServiceNotSetUp) || endpointNotFound(err, svc.host(region))):",
+		New:  "case err != nil && !overridden &&\n\t\t\t\t(errors.Is(err, errServiceNotSetUp) || endpointNotFound(err, svc.host(region))):",
 		Why:  "a DNS firewall's NXDOMAIN on an everywhere-service (KMS, RDS, DynamoDB) would withdraw it as not offered: a clean, empty region instead of a partial sweep",
 	},
 	{
@@ -1330,8 +1330,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestRegionLedgerSettle", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/regional_offered.go",
-		Old:  "\t\tlog.FromContext(ctx).Warn().Str(\"region\", region).Str(\"service\", c.what).Str(\"host\", host).",
-		New:  "\t\tlog.FromContext(ctx).Debug().Str(\"region\", region).Str(\"service\", c.what).Str(\"host\", host).",
+		Old:  "\t\tlog.FromContext(ctx).Warn().Err(c.err).Str(\"region\", region).Str(\"service\", c.what).Str(\"host\", host).",
+		New:  "\t\tlog.FromContext(ctx).Debug().Err(c.err).Str(\"region\", region).Str(\"service\", c.what).Str(\"host\", host).",
 		Why:  "a withdrawn service would be silent at the default level, indistinguishable from a clean read",
 	},
 	{
@@ -1349,10 +1349,17 @@ var mutations = []Mutation{
 		Why:  "a no-change sweep that offers every provider finding again fills the bounded pending table with work the change-gate discards, and the findings that did change wait for a key sweep",
 	},
 	{
+		Guard: "TestApiRefusalIs", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/notoffered.go",
+		Old:  "apiErr.ErrorCode() == code && re.HTTPStatusCode() == status",
+		New:  "re.HTTPStatusCode() == status",
+		Why:  "an AccessDenied or any other 400 would read as a service not set up in the region, withdrawn instead of flagging the sweep partial",
+	},
+	{
 		Guard: "TestNoCollectorJudgesNXDOMAIN", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/notoffered.go",
-		Old:  "\t\"errors\"\n\t\"net/http\"\n\n\tawshttp \"github.com/aws/aws-sdk-go-v2/aws/transport/http\"\n)\n",
-		New:  "\t\"errors\"\n\t\"net\"\n\t\"net/http\"\n\n\tawshttp \"github.com/aws/aws-sdk-go-v2/aws/transport/http\"\n)\n\nfunc serviceNotOffered(err error) bool {\n\tvar dnsErr *net.DNSError\n\treturn errors.As(err, &dnsErr) && dnsErr.IsNotFound\n}\n",
+		Old:  "\t\"errors\"\n\t\"net/http\"\n\n\tawshttp \"github.com/aws/aws-sdk-go-v2/aws/transport/http\"\n\t\"github.com/aws/smithy-go\"\n)\n",
+		New:  "\t\"errors\"\n\t\"net\"\n\t\"net/http\"\n\n\tawshttp \"github.com/aws/aws-sdk-go-v2/aws/transport/http\"\n\t\"github.com/aws/smithy-go\"\n)\n\nfunc serviceNotOffered(err error) bool {\n\tvar dnsErr *net.DNSError\n\treturn errors.As(err, &dnsErr) && dnsErr.IsNotFound\n}\n",
 		Why:  "a collector-level NXDOMAIN shortcut comes back beside the region ledger: a DNS firewall's answer reads as an empty account and resolves every stored finding",
 	},
 	{

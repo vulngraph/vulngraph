@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
@@ -40,9 +41,17 @@ func readConnectInstances(ctx context.Context, client connectAPI, region, accoun
 		next    *string
 		readErr []error
 	)
-	for {
+	for pages := 0; ; pages++ {
 		page, err := client.ListInstances(ctx, &connect.ListInstancesInput{NextToken: next})
 		if err != nil {
+			// The first page sends no parameters, so a 400 InvalidRequestException
+			// with no message cannot be our own malformed request: it is what
+			// Connect answers where it is not set up for the account in the
+			// region. AWS documents no such message, so only that exact shape
+			// counts; a later page's 400 is a real failure.
+			if pages == 0 && apiRefusalIs(err, "InvalidRequestException", http.StatusBadRequest, "") {
+				return nil, fmt.Errorf("readConnectInstances: connect:ListInstances: %w: %w", errServiceNotSetUp, err)
+			}
 			return nil, fmt.Errorf("readConnectInstances: connect:ListInstances: %w", err)
 		}
 		for _, inst := range page.InstanceSummaryList {

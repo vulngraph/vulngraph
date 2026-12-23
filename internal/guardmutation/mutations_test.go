@@ -651,6 +651,14 @@ var mutations = []Mutation{
 			"(edges are never deleted, only left un-restamped until TTL)",
 	},
 	{
+		Guard: "TestPublicManagedProducersAreListed", Pkg: "./internal/app/correlate",
+		File: "internal/app/correlate/domain.go",
+		Old:  "\t\tcase \"oci_instance\":\n",
+		New:  "\t\tcase \"oci_instance\", \"oci_load_balancer\":\n",
+		Why: "a new publicManaged producer type that the tier test does not list can emit an exposure " +
+			"with no explicit tier and nothing would notice",
+	},
+	{
 		Guard: "TestRegistryConsistency", Pkg: "./internal/graphschema",
 		File: "internal/graphschema/graphschema.go",
 		Old:  "{Name: \"ContainsData\", From: NodeAsset, To: NodeDataClass, Loaded: true,",

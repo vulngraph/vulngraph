@@ -113,7 +113,11 @@ func SyntheticGraph(seed uint64, perType, edgesPerRel int) ([]asset.Asset, []ass
 				if et.Type == "exposed_to_internet" {
 					dst = asset.Asset{ID: InternetNodeID, Type: "internet"}
 				}
-				edges = append(edges, asset.Edge{SrcID: src.ID, SrcType: src.Type, DstID: dst.ID, DstType: dst.Type, EdgeType: et.Type, Properties: props()})
+				p := props()
+				if et.Type == "exposed_to_internet" {
+					p[asset.EdgePropPublicAccess] = asset.PublicAccessConfirmed
+				}
+				edges = append(edges, asset.Edge{SrcID: src.ID, SrcType: src.Type, DstID: dst.ID, DstType: dst.Type, EdgeType: et.Type, Properties: p})
 			}
 		}
 	}

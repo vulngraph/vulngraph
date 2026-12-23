@@ -50,6 +50,8 @@ func collectForwardingRules(ctx context.Context, svc *compute.Service, projectID
 						"port_range": fr.PortRange,
 						"target":     path.Base(fr.Target),
 						"public":     "true",
+						// The rule's target and firewall are not evaluated as a path.
+						"public_access": asset.PublicAccessPossible,
 					},
 					DiscoveredAt: now,
 					LastSeen:     now,

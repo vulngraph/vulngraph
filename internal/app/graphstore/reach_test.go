@@ -11,7 +11,11 @@ import (
 )
 
 func edge(src, typ, dst string) asset.Edge {
-	return asset.Edge{SrcID: src, EdgeType: typ, DstID: dst}
+	e := asset.Edge{SrcID: src, EdgeType: typ, DstID: dst}
+	if typ == "exposed_to_internet" {
+		e.Properties = map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}
+	}
+	return e
 }
 
 func TestInternetHops(t *testing.T) {
@@ -118,7 +122,8 @@ func TestInternetHops(t *testing.T) {
 			// dropped exactly like a principal, not treated as a 0-hop seed.
 			{SrcID: "perm-set", SrcType: "sso_permission_set", EdgeType: "exposed_to_internet", DstID: InternetNodeID},
 			// A legitimate compute seed, for contrast.
-			{SrcID: "ec2", SrcType: "ec2_instance", EdgeType: "exposed_to_internet", DstID: InternetNodeID},
+			{SrcID: "ec2", SrcType: "ec2_instance", EdgeType: "exposed_to_internet", DstID: InternetNodeID,
+				Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
 		}
 		hops, dropped := internetHops(edges)
 		if dropped != 2 {

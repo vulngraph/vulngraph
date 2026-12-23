@@ -115,8 +115,7 @@ var reachRels = graphschema.ReachRels()
 const possibleSeedDepth = 1
 
 // seedDepthFor returns the BFS start depth for an exposed_to_internet edge.
-// An edge with no tier property is confirmed: every network-derived exposure
-// omits it deliberately.
+// An edge with no tier property is possible, like any unproven exposure.
 func seedDepthFor(e asset.Edge) int {
 	switch asset.ExposureEdgeTier(e.Properties) {
 	case asset.PublicAccessConfirmed:

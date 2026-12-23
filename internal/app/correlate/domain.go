@@ -222,11 +222,9 @@ func NewGraph(assets []asset.Asset) Graph {
 			// credential and a permissive security group are still required.
 			//
 			// Kept OUT of the generic publicManaged path deliberately:
-			// ExposureEdgeTier defaults an untiered asset to Confirmed (correct for
-			// e.g. azure_public_ip, which needs no credentials at all), and that
-			// default would be WRONG here — a public RDS endpoint is possible-tier
-			// by definition, never confirmed, so it gets its own always-possible
-			// producer instead of borrowing one designed for a different default.
+			// A public RDS endpoint is possible-tier by definition, never
+			// confirmed, so it gets its own always-possible producer instead of
+			// reading a tier off the asset.
 			if a.Metadata["publicly_accessible"] == "true" {
 				g.publicRDSInstances = append(g.publicRDSInstances, a)
 			}
@@ -235,7 +233,7 @@ func NewGraph(assets []asset.Asset) Graph {
 		// and fire regardless, but the finding's blast radius only reaches the
 		// internet-hops BFS if the type is also seeded here.
 		//
-		// Confirmed-only, unlike ExposureEdgeTier's generic default: a resource
+		// Confirmed-only, unlike the possible default of ExposureEdgeTier: a resource
 		// policy that allows everyone (Principal "*", or an Allow with
 		// NotPrincipal) under no condition that restricts the caller (what
 		// publicResourceAccess in collect/aws/resourcepolicy.go checks) IS

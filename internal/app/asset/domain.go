@@ -55,15 +55,14 @@ const (
 	EdgePropPublicAccess = "public_access"
 )
 
-// ExposureEdgeTier grades an already established exposure candidate. Legacy
-// network edges omit the property. An explicit unrecognized value provides
-// at most possible reach, while an observed none supplies no seed.
+// ExposureEdgeTier grades an already established exposure candidate.
+// Confirmation is something a producer has to say: an absent or unrecognized
+// value is possible, and an observed none supplies no seed.
 func ExposureEdgeTier(properties map[string]string) string {
-	tier, present := properties[EdgePropPublicAccess]
-	switch {
-	case !present || tier == PublicAccessConfirmed:
+	switch properties[EdgePropPublicAccess] {
+	case PublicAccessConfirmed:
 		return PublicAccessConfirmed
-	case tier == PublicAccessNone:
+	case PublicAccessNone:
 		return PublicAccessNone
 	default:
 		return PublicAccessPossible

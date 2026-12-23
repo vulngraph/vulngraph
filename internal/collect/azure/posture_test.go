@@ -112,7 +112,7 @@ func TestVNetAndSubnetMetadata(t *testing.T) {
 }
 
 func TestAppGatewayMetadata(t *testing.T) {
-	require.Equal(t, map[string]string{"public": "true"}, appGatewayMetadata(&armnetwork.ApplicationGateway{}))
+	require.Equal(t, map[string]string{"public": "true", "public_access": "possible"}, appGatewayMetadata(&armnetwork.ApplicationGateway{}))
 
 	bare := appGatewayMetadata(&armnetwork.ApplicationGateway{Properties: &armnetwork.ApplicationGatewayPropertiesFormat{}})
 	require.Equal(t, "false", bare["waf_enabled"])
@@ -235,4 +235,21 @@ func TestSubscriptionRBACAsset_LockAdminRoles(t *testing.T) {
 	none := subscriptionRBACSettings(rbacListing{}, sub)
 	require.Equal(t, "0", none["custom_role_count"])
 	require.Equal(t, "0", none["custom_lock_admin_roles"])
+}
+
+// A public frontend or an allocated address is a candidate, never a proven path:
+// every managed exposure carries an explicit tier.
+func TestPublicNetworkMetadataIsPossibleNeverConfirmed(t *testing.T) {
+	lb := lbMetadata(&armnetwork.LoadBalancer{Properties: &armnetwork.LoadBalancerPropertiesFormat{
+		FrontendIPConfigurations: []*armnetwork.FrontendIPConfiguration{{
+			Properties: &armnetwork.FrontendIPConfigurationPropertiesFormat{PublicIPAddress: &armnetwork.PublicIPAddress{}},
+		}},
+	}})
+	require.Equal(t, "possible", lb["public_access"])
+
+	pip := publicIPMetadata(&armnetwork.PublicIPAddress{Properties: &armnetwork.PublicIPAddressPropertiesFormat{IPAddress: to.Ptr("198.51.100.7")}})
+	require.Equal(t, "possible", pip["public_access"])
+
+	unallocated := publicIPMetadata(&armnetwork.PublicIPAddress{Properties: &armnetwork.PublicIPAddressPropertiesFormat{}})
+	require.NotContains(t, unallocated, "public_access")
 }

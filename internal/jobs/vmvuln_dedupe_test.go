@@ -90,7 +90,7 @@ func TestVMVuln_FleetFindingsAreCanonicalForVMOnlyPackages(t *testing.T) {
 		}},
 		edges: []asset.Edge{
 			runsPkg("i-a"), runsPkg("i-b"), runsPkg("i-solo"),
-			{SrcID: "i-b", SrcType: "ec2_instance", DstID: "internet", EdgeType: "exposed_to_internet"},
+			{SrcID: "i-b", SrcType: "ec2_instance", DstID: "internet", EdgeType: "exposed_to_internet", Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
 		},
 	}
 	pkg := pkgCVE()

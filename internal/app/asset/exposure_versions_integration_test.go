@@ -51,7 +51,7 @@ func TestIsExposedEdgeUsesLatestFreshTier(t *testing.T) {
 	insert("downgraded", "internet", confirmed, 2)
 	insert("upgraded", "internet", confirmed, 1)
 	insert("upgraded", "internet", possible, 2)
-	insert("network", "internet", "{}", 1)
+	insert("untiered", "internet", "{}", 1)
 	insert("stale", "internet", confirmed, 50)
 	insert("multi", "internet", possible, 1)
 	insert("multi", "internet", confirmed, 2)
@@ -67,8 +67,8 @@ func TestIsExposedEdgeUsesLatestFreshTier(t *testing.T) {
 		{"bad-root-null", "null", PublicAccessPossible},
 		{"bad-tier", `{"public_access":42}`, PublicAccessPossible},
 		{"null-tier", `{"public_access":null}`, PublicAccessPossible},
-		{"legacy-via", `{"via":"network"}`, PublicAccessConfirmed},
-		{"legacy-empty", "", PublicAccessConfirmed},
+		{"legacy-via", `{"via":"network"}`, PublicAccessPossible},
+		{"legacy-empty", "", PublicAccessPossible},
 		{"confirmed-with-extra", `{"public_access":"confirmed","unused":42}`, PublicAccessConfirmed},
 		{"duplicate", `{"public_access":"confirmed","public_access":"possible"}`, PublicAccessPossible},
 	}
@@ -98,10 +98,10 @@ func TestIsExposedEdgeUsesLatestFreshTier(t *testing.T) {
 	require.NoError(t, ch.Exec(ctx, `INSERT INTO graph_edges
   (src_id,src_type,dst_id,dst_type,edge_type,properties,synced_at)
   VALUES ('label-change','different-type','internet','other-type','exposed_to_internet',?,?)`, possible, time.Now().Add(-time.Hour)))
-	ids := []string{"multi", "multi", "downgraded", "upgraded", "network", "stale", "absent", "label-change", "bad-string", "duplicate", "explicit-empty"}
+	ids := []string{"multi", "multi", "downgraded", "upgraded", "untiered", "stale", "absent", "label-change", "bad-string", "duplicate", "explicit-empty"}
 	confirmedIDs, err := repo.ConfirmedExposureIDs(ctx, ids)
 	require.NoError(t, err)
-	require.ElementsMatch(t, []string{"multi", "upgraded", "network"}, confirmedIDs)
+	require.ElementsMatch(t, []string{"multi", "upgraded"}, confirmedIDs)
 	empty, err := repo.ConfirmedExposureIDs(ctx, nil)
 	require.NoError(t, err)
 	require.Empty(t, empty)
@@ -113,7 +113,7 @@ func TestIsExposedEdgeUsesLatestFreshTier(t *testing.T) {
 	}{
 		{"downgraded", false},
 		{"upgraded", true},
-		{"network", true},
+		{"untiered", false},
 		{"stale", false},
 		{"multi", true},
 		{"absent", false},

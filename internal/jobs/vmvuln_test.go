@@ -140,7 +140,7 @@ func TestVMVuln_GroupsPerFleet(t *testing.T) {
 		}},
 		edges: []asset.Edge{
 			runsPkg("i-a"), runsPkg("i-b"), runsPkg("i-c"), runsPkg("i-solo"),
-			{SrcID: "i-b", SrcType: "ec2_instance", DstID: "internet", EdgeType: "exposed_to_internet"},
+			{SrcID: "i-b", SrcType: "ec2_instance", DstID: "internet", EdgeType: "exposed_to_internet", Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
 		},
 	}
 	fs := &fakeVMVulnFindings{byResource: map[string][]finding.Finding{testPurl: {pkgCVE()}}}
@@ -205,8 +205,8 @@ func TestVMFleetCountsOnlyConfirmedExposure(t *testing.T) {
 	require.Len(t, fs.recorded, 1)
 	f := fs.recorded[0]
 	require.Equal(t, "5", f.Metadata["affected_instances"])
-	require.Equal(t, "2", f.Metadata["exposed_instances"])
-	require.Equal(t, "d-confirmed,e-legacy", f.Metadata["exposed_instance_ids"])
+	require.Equal(t, "1", f.Metadata["exposed_instances"], "an untiered edge is possible, not confirmed")
+	require.Equal(t, "d-confirmed", f.Metadata["exposed_instance_ids"])
 	require.Equal(t, "d-confirmed", f.ResourceID)
 	f.ResourceID = "a-possible"
 	fs.open = []finding.Finding{f}

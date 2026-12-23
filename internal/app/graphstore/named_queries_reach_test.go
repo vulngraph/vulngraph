@@ -22,7 +22,11 @@ func reachFixture() ([]asset.Asset, []asset.Edge) {
 		{ID: "role-2", Name: "r2", Type: "iam_role", Provider: "aws"},
 	}
 	edge := func(src, srcType, dst, dstType, typ string) asset.Edge {
-		return asset.Edge{SrcID: src, SrcType: srcType, DstID: dst, DstType: dstType, EdgeType: typ}
+		e := asset.Edge{SrcID: src, SrcType: srcType, DstID: dst, DstType: dstType, EdgeType: typ}
+		if typ == "exposed_to_internet" {
+			e.Properties = map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}
+		}
+		return e
 	}
 	edges := []asset.Edge{
 		edge("lb-a", "load_balancer", "internet", "internet", "exposed_to_internet"),

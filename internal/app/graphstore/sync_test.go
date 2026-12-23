@@ -54,7 +54,7 @@ func TestSyncFromSources_ProjectsSignalsAndEdges(t *testing.T) {
 	}
 	edges := []asset.Edge{
 		{SrcID: "lb-1", SrcType: "load_balancer", DstID: "internet", DstType: "internet",
-			EdgeType: "exposed_to_internet", Properties: map[string]string{"via": "sg-1"}},
+			EdgeType: "exposed_to_internet", Properties: map[string]string{"via": "sg-1", asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
 		{SrcID: "lb-1", SrcType: "load_balancer", DstID: "role-1", DstType: "iam_role",
 			EdgeType: "has_role", Properties: map[string]string{}},
 	}
@@ -235,7 +235,7 @@ func TestNeighbors_ReturnsEdgeLabels(t *testing.T) {
 	}
 	edges := []asset.Edge{
 		{SrcID: "lb-1", SrcType: "load_balancer", DstID: "internet", DstType: "internet",
-			EdgeType: "exposed_to_internet", Properties: map[string]string{"via": "sg-1"}},
+			EdgeType: "exposed_to_internet", Properties: map[string]string{"via": "sg-1", asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
 		{SrcID: "lb-1", SrcType: "load_balancer", DstID: "role-1", DstType: "iam_role",
 			EdgeType: "has_role", Properties: map[string]string{}},
 	}
@@ -284,7 +284,7 @@ func TestNamedQueries_ReturnGraph(t *testing.T) {
 	}
 	edges := []asset.Edge{
 		{SrcID: "i-1", SrcType: "load_balancer", DstID: "internet", DstType: "internet",
-			EdgeType: "exposed_to_internet", Properties: map[string]string{"via": "sg-1"}},
+			EdgeType: "exposed_to_internet", Properties: map[string]string{"via": "sg-1", asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
 		{SrcID: "i-1", SrcType: "load_balancer", DstID: "role-1", DstType: "iam_role",
 			EdgeType: "has_role", Properties: map[string]string{}},
 		{SrcID: "repo-1", SrcType: "github_repo", DstID: "role-1", DstType: "iam_role",

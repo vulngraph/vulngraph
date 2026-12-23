@@ -37,6 +37,7 @@ func TestCollectGCS_MapsBucketsAndPublicFlag(t *testing.T) {
 	require.Equal(t, "open-bucket", edges[0].SrcID)
 	require.Equal(t, "internet", edges[0].DstID)
 	require.Equal(t, "exposed_to_internet", edges[0].EdgeType)
+	require.Equal(t, asset.PublicAccessConfirmed, edges[0].Properties[asset.EdgePropPublicAccess], "the edge states its tier")
 
 	byID := map[string]asset.Asset{}
 	for _, a := range assets {

@@ -50,6 +50,11 @@ limits are in [capabilities](capabilities.md).
   use supported rules from regional effective-firewall reads. Unread host projects,
   advanced selectors and ambiguous ordering across multiple hierarchy levels leave
   the endpoint at possible exposure.
+- **Managed exposure is "possible" until a path evaluator exists.** Load balancers (by
+  scheme), ECS services (by public IP assignment), Azure web apps, application gateways, load
+  balancers and public IPs, and GCP forwarding rules mark exposure from configuration alone, so
+  they carry `public_access=possible`: their security groups, listeners and routes are not
+  evaluated as a path. An edge or asset with no tier is also possible, never confirmed.
 - **EKS Pod Identity associations are not collected.** A workload's IAM role is read from
   IRSA (the `eks.amazonaws.com/role-arn` ServiceAccount annotation) and GKE Workload Identity
   only. A pod whose role comes from an EKS Pod Identity association gets no `ExecutesAs` edge

@@ -94,7 +94,8 @@ func collectGCS(ctx context.Context, client gcsAPI, projectID string, now time.T
 			edges = append(edges, asset.Edge{
 				SrcID: b.Name, SrcType: "gcs_bucket",
 				DstID: "internet", DstType: "internet",
-				EdgeType: "exposed_to_internet",
+				EdgeType:   "exposed_to_internet",
+				Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed},
 			})
 		}
 	}

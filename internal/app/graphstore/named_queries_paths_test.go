@@ -12,7 +12,11 @@ import (
 )
 
 func pathEdge(src, srcType, dst, dstType, typ string) asset.Edge {
-	return asset.Edge{SrcID: src, SrcType: srcType, DstID: dst, DstType: dstType, EdgeType: typ}
+	e := asset.Edge{SrcID: src, SrcType: srcType, DstID: dst, DstType: dstType, EdgeType: typ}
+	if typ == "exposed_to_internet" {
+		e.Properties = map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}
+	}
+	return e
 }
 
 func runNamedQueryIDs(t *testing.T, svc *Service, name string) map[string]bool {
@@ -151,6 +155,7 @@ func TestNamedDirectExposureRequiresConfirmedEntry(t *testing.T) {
 		}
 		assets = append(assets, asset.Asset{ID: id, Name: id, Type: "lambda_function", Provider: "aws", RiskScore: 80})
 		e := pathEdge(id, "lambda_function", "internet", "internet", "exposed_to_internet")
+		e.Properties = nil
 		if access != "" {
 			e.Properties = map[string]string{asset.EdgePropPublicAccess: access}
 		}
@@ -167,7 +172,7 @@ func TestNamedDirectExposureRequiresConfirmedEntry(t *testing.T) {
 	require.NotContains(t, nodeIDs(ui.Nodes), "fn-"+asset.PublicAccessPossible)
 	ids := runNamedQueryIDs(t, svc, "internet_exposed_high_risk")
 	require.Contains(t, ids, "fn-"+asset.PublicAccessConfirmed)
-	require.Contains(t, ids, "fn-legacy", "legacy bare direct-exposure edges retain their established meaning")
+	require.NotContains(t, ids, "fn-legacy", "an untiered edge is possible, not a confirmed direct exposure")
 	require.NotContains(t, ids, "fn-"+asset.PublicAccessPossible)
 }
 

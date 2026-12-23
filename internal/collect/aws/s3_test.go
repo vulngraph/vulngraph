@@ -203,6 +203,7 @@ func TestCollectS3Buckets_PublicDetection(t *testing.T) {
 	exposed := map[string]bool{}
 	for _, e := range edges {
 		require.Equal(t, "exposed_to_internet", e.EdgeType)
+		require.Equal(t, "confirmed", e.Properties["public_access"], "the edge states its tier")
 		exposed[e.SrcID] = true
 	}
 	require.True(t, exposed["policy-public"])

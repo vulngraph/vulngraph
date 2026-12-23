@@ -46,7 +46,7 @@ func TestBaseImageWorker_ClickHouse(t *testing.T) {
 	}
 	require.NoError(t, assets.Ingest(ctx, []asset.Asset{img(imgA), img(imgB)}, []asset.Edge{
 		runsImage(podA, imgA), runsImage(podB, imgB),
-		{SrcID: podA, SrcType: "k8s_pod", DstID: "internet", DstType: "internet", EdgeType: "exposed_to_internet"},
+		{SrcID: podA, SrcType: "k8s_pod", DstID: "internet", DstType: "internet", EdgeType: "exposed_to_internet", Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
 		imgPkg(imgA, purl), imgPkg(imgB, purl),
 	}))
 	require.NoError(t, assets.RecordImageBases(ctx, []asset.ImageBase{

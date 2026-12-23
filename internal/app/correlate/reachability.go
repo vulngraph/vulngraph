@@ -171,9 +171,8 @@ func (InternetReachability) visit(g Graph, emitEdge func(asset.Edge) bool, emitD
 
 	// A publicly-accessible RDS instance is network-reachable from the internet
 	// but never unauthenticated — always the possible tier, by definition, which
-	// is why this reads asset.PublicAccessPossible directly rather than through
-	// ExposureEdgeTier (whose untiered default is Confirmed, correct for other types,
-	// wrong here).
+	// is why this reads asset.PublicAccessPossible directly rather than the
+	// asset's own metadata.
 	//
 	// A publicly-accessible instance whose every subnet is observed private
 	// has a public DNS name that resolves to an address no internet client can

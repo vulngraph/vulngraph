@@ -253,6 +253,7 @@ func TestCollectECSResources(t *testing.T) {
 	require.Equal(t, "ENABLED", byType["ecs_service"][0].Metadata["assign_public_ip"])
 	require.Equal(t, "awsvpc", byType["ecs_service"][0].Metadata["network_mode"])
 	require.Equal(t, "true", byType["ecs_service"][0].Metadata["public"])
+	require.Equal(t, "possible", byType["ecs_service"][0].Metadata["public_access"], "a public IP is not a proven path")
 	require.Equal(t, "FARGATE", byType["ecs_service"][0].Metadata["launch_type"])
 	require.Equal(t, "arn:aws:iam::1:role/web-task-role", byType["ecs_service"][0].Metadata["exec_role"])
 

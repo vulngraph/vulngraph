@@ -154,9 +154,9 @@ func TestRefreshSignals_PreservesToxicComboAndCoversEveryLabel(t *testing.T) {
 	// exposed=true and, with role-1's privesc count, toxic_combo=true at build time.
 	edges := []asset.Edge{
 		{SrcID: "vm-1", SrcType: "ec2_instance", DstID: "internet", DstType: "internet",
-			EdgeType: "exposed_to_internet", Properties: map[string]string{}},
+			EdgeType: "exposed_to_internet", Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
 		{SrcID: "pod-1", SrcType: "k8s_pod", DstID: "internet", DstType: "internet",
-			EdgeType: "exposed_to_internet", Properties: map[string]string{}},
+			EdgeType: "exposed_to_internet", Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
 		{SrcID: "vm-1", SrcType: "ec2_instance", DstID: "role-1", DstType: "iam_role", EdgeType: "has_role"},
 		{SrcID: "pod-1", SrcType: "k8s_pod", DstID: "role-1", DstType: "iam_role", EdgeType: "executes_as"},
 	}
@@ -233,7 +233,7 @@ func TestNodeSignals_CacheServesRealExposure(t *testing.T) {
 	}
 	edges := []asset.Edge{
 		{SrcID: "vm-1", SrcType: "ec2_instance", DstID: "internet", DstType: "internet",
-			EdgeType: "exposed_to_internet", Properties: map[string]string{}},
+			EdgeType: "exposed_to_internet", Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
 		{SrcID: "vm-1", SrcType: "ec2_instance", DstID: "role-1", DstType: "iam_role", EdgeType: "has_role"},
 	}
 	// vm-1 is in the rollup, so it IS prewarmed — the cache-hit path is the one under test.

@@ -248,3 +248,17 @@ func TestListTargetGroups(t *testing.T) {
 	_, err = listTargetGroups(context.Background(), fakeTargetGroupPages{pages: f.pages, err: errors.New("Throttling")}, "eu-west-1", "1", time.Now())
 	require.Error(t, err, "a failed second page is a failed listing, not a short one")
 }
+
+// An internet-facing scheme is configuration: security groups, listeners and
+// routes are not evaluated, so the exposure is possible and an internal
+// balancer carries no tier.
+func TestCollectLoadBalancers_SchemeAloneIsPossibleExposure(t *testing.T) {
+	f := fakeELBv2{lbs: []elbv2types.LoadBalancer{
+		{LoadBalancerArn: awssdk.String("arn:pub"), Scheme: elbv2types.LoadBalancerSchemeEnumInternetFacing},
+		{LoadBalancerArn: awssdk.String("arn:int"), Scheme: elbv2types.LoadBalancerSchemeEnumInternal},
+	}}
+	got, _, err := collectLoadBalancers(context.Background(), f, "eu-west-1", "1", time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "possible", got[0].Metadata["public_access"])
+	require.NotContains(t, got[1].Metadata, "public_access")
+}

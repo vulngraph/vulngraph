@@ -33,6 +33,9 @@ func exposedEdge(id, typ string, props map[string]string) asset.Edge {
 	if props == nil {
 		props = map[string]string{}
 	}
+	if _, ok := props[asset.EdgePropPublicAccess]; !ok {
+		props[asset.EdgePropPublicAccess] = asset.PublicAccessConfirmed
+	}
 	return asset.Edge{SrcID: id, SrcType: typ, DstID: InternetNodeID, DstType: "internet",
 		EdgeType: "exposed_to_internet", Properties: props}
 }

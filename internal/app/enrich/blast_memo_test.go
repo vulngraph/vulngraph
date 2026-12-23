@@ -65,10 +65,23 @@ func TestBlastMemo(t *testing.T) {
 	_, _, _ = blastMemoFrom(cancelled).count(cancelled, "r", walk)
 	assert.Equal(t, 4, calls, "a cancelled walk is not kept")
 
+	// A deadline the driver reports as a socket timeout is still the
+	// context's: the walk is not kept.
+	ioTimeout := func(_ context.Context, _ string) (int, *BlastBreakdown, error) {
+		calls++
+		return 0, nil, errors.New("read tcp: i/o timeout")
+	}
+	expired, cancelExpired := context.WithTimeout(withBlastMemo(context.Background()), 0)
+	defer cancelExpired()
+	<-expired.Done()
+	_, _, _ = blastMemoFrom(expired).count(expired, "r", ioTimeout)
+	_, _, _ = blastMemoFrom(expired).count(expired, "r", ioTimeout)
+	assert.Equal(t, 6, calls, "a walk whose context expired is not kept, whatever its error says")
+
 	none := context.Background()
 	_, _, _ = blastMemoFrom(none).count(none, "r", walk)
 	_, _, _ = blastMemoFrom(none).count(none, "r", walk)
-	assert.Equal(t, 6, calls, "no memo outside an enrichment")
+	assert.Equal(t, 8, calls, "no memo outside an enrichment")
 }
 
 // Each engine count handed to ClickHouse is reported with its reason.

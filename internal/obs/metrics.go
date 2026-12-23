@@ -364,9 +364,6 @@ func (m *Metrics) ObserveAdjudication(outcome string, n int) {
 	m.adjudication.WithLabelValues(outcome).Add(float64(n))
 }
 
-// ObserveReasonCacheLookup records one respond.Service.planFor call. hit is
-// true when the cached plan was reused (LLM skipped), false when the
-// reasoner ran fresh.
 // ObserveBlastEngineFallback counts one enrichment blast-radius count the
 // engine handed to ClickHouse, by enrich.BlastFallback* reason.
 func (m *Metrics) ObserveBlastEngineFallback(reason string) {
@@ -376,6 +373,9 @@ func (m *Metrics) ObserveBlastEngineFallback(reason string) {
 	m.blastFallback.WithLabelValues(reason).Inc()
 }
 
+// ObserveReasonCacheLookup records one respond.Service.planFor call. hit is
+// true when the cached plan was reused (LLM skipped), false when the
+// reasoner ran fresh.
 func (m *Metrics) ObserveReasonCacheLookup(hit bool) {
 	if m == nil {
 		return

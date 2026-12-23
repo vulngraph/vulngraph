@@ -38,7 +38,8 @@ func blastMemoFrom(ctx context.Context) *blastMemo {
 
 // count returns the memoized answer for resourceID, walking it once. A walk
 // cut off by its context is not kept: a source's own timeout says nothing
-// about the reach the next reader may still measure.
+// about the reach the next reader may still measure. The context is asked,
+// not the error: a driver can surface the same deadline as a socket timeout.
 func (m *blastMemo) count(ctx context.Context, resourceID string, walk func(context.Context, string) (int, *BlastBreakdown, error)) (int, *BlastBreakdown, error) {
 	if m == nil {
 		return walk(ctx, resourceID)
@@ -49,7 +50,7 @@ func (m *blastMemo) count(ctx context.Context, resourceID string, walk func(cont
 		return a.n, a.bd, a.err
 	}
 	n, bd, err := walk(ctx, resourceID)
-	if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+	if ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 		m.done[resourceID] = blastAnswer{n: n, bd: bd, err: err}
 	}
 	return n, bd, err

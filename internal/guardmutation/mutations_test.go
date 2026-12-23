@@ -3620,7 +3620,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastMemo", Pkg: "./internal/app/enrich",
 		File: "internal/app/enrich/blast_memo.go",
-		Old:  "\tif !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {",
+		Old:  "\tif ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {",
 		New:  "\tif true || errors.Is(err, context.Canceled) {",
 		Why:  "a walk cut off by the scoring source's own timeout is kept, so must-fix reads it as the blast radius",
 	},

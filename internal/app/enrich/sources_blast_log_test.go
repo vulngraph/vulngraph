@@ -10,8 +10,6 @@ import (
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
-
-	"github.com/vulngraph/vulngraph/internal/app/graphstore"
 )
 
 // A seed outside the loaded topology is expected between a sync and the next
@@ -23,7 +21,7 @@ func TestBlastRadius_EngineCountFailureLogLevel(t *testing.T) {
 		err       error
 		wantLevel string
 	}{
-		{"seed missing is debug", fmt.Errorf("count: %w", graphstore.ErrBlastSeedMissing), `"level":"debug"`},
+		{"seed missing is debug", fmt.Errorf("count: %w", ErrBlastSeedUnloaded), `"level":"debug"`},
 		{"other error stays warn", errors.New("engine unavailable"), `"level":"warn"`},
 	}
 	for _, tt := range tests {

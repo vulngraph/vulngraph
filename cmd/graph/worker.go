@@ -238,7 +238,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	// InternetReach source and must-fix classifier no-op (fail-open).
 	var reachProvider enrich.ReachProvider
 	if graphDB != nil {
-		blastSource.Counter = graphDB // graph engine primary for scoring (single count query)
+		blastSource.Counter = engineBlastCounter{graph: graphDB} // graph engine primary for scoring (single count query)
 		respondBlast = &engineBlastProvider{graph: graphDB, assets: assetSvc}
 		supplyChainEngine = &engineDeployGraph{graph: graphDB}
 		reachProvider = &engineGraphCtx{graph: graphDB} // only InternetHops is used

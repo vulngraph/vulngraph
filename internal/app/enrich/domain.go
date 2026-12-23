@@ -101,3 +101,8 @@ var ErrAlertOnly = errors.New("enrich: alert-only finding is never scored")
 // finding (Score.Unmeasured), exactly like any other source error, but it is
 // an expected state rather than a fault, so it is not logged as a warning.
 var ErrSourceNotReady = errors.New("enrich: source not ready")
+
+// ErrBlastSeedUnloaded is a BlastRadiusCounter's "this resource is not in the
+// graph engine's loaded topology yet", the expected state between a sync and
+// the next graph rebuild. The blast source falls back to ClickHouse.
+var ErrBlastSeedUnloaded = errors.New("enrich: blast seed not in the loaded graph")

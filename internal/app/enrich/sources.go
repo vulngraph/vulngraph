@@ -7,7 +7,6 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
-	"github.com/vulngraph/vulngraph/internal/app/graphstore"
 	"github.com/vulngraph/vulngraph/internal/app/memory"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -262,7 +261,7 @@ func (b BlastRadius) countWithBreakdown(ctx context.Context, resourceID string) 
 		// A seed outside the loaded topology is the normal state between a sync
 		// and the next graph rebuild; ClickHouse answers it below.
 		lvl := log.FromContext(ctx).Warn()
-		if errors.Is(err, graphstore.ErrBlastSeedMissing) {
+		if errors.Is(err, ErrBlastSeedUnloaded) {
 			lvl = log.FromContext(ctx).Debug()
 		}
 		lvl.Err(err).Str("resource_id", resourceID).

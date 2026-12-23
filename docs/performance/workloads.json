@@ -2549,8 +2549,10 @@
       "status": "unmeasured",
       "entries": [
         "collection:internal/collect/github:collectGHAS",
+        "collection:internal/collect/github:collectGHASCovered",
         "collection:internal/collect/github:collectGHASPerRepo",
         "module:internal/collect/github/ghas.go",
+        "module:internal/collect/github/ghas_coverage.go",
         "module:internal/collect/github/ghas_closed.go"
       ],
       "next_action": "Retain populated deterministic API/native fixtures; complete latency, quota, denied/partial and recovery scenarios across profiles before coverage credit. Async SBOM ready and pending report costs are distinct."
@@ -3732,6 +3734,7 @@
         "module:internal/app/diskscan/domain.go",
         "module:internal/app/diskscan/envelope/envelope.go",
         "module:internal/app/diskscan/handler.go",
+        "module:internal/app/diskscan/asset_state.go",
         "module:internal/app/diskscan/modeview.go",
         "module:internal/app/diskscan/packages.go",
         "module:internal/app/diskscan/plan.go",
@@ -4062,6 +4065,7 @@
         "module:internal/app/chat/tools_cypher.go",
         "module:internal/app/respond/blast_graph.go",
         "module:internal/app/respond/contextpack.go",
+        "module:internal/app/respond/exposure_flags.go",
         "module:internal/app/respond/cove.go",
         "module:internal/app/respond/domain.go",
         "module:internal/app/respond/grounding.go",
@@ -6258,6 +6262,7 @@
         "module:internal/app/mcp/live_rpc_client.go",
         "module:internal/app/mcp/live_rpc_handler.go",
         "module:internal/app/mcp/mcp.go",
+        "module:internal/app/mcp/tools_graph_query.go",
         "module:internal/app/mcp/result_cap.go",
         "module:internal/app/mcp/result_fill.go",
         "module:internal/app/mcp/scope.go",
@@ -6570,6 +6575,7 @@
         "migration:migrations/clickhouse/00010_vm_disk_image_evidence.sql",
         "migration:migrations/clickhouse/00011_account_iac_rollup.sql",
         "migration:migrations/clickhouse/00012_correlate_sweeps.sql",
+        "migration:migrations/clickhouse/00013_package_provider_legacy.sql",
         "migration:migrations/postgres/00001_init.sql",
         "migration:migrations/postgres/00002_drift_analysis.sql",
         "migration:migrations/postgres/00003_disk_scan.sql",

@@ -32,6 +32,11 @@ var ssmComplianceTypes = map[string]string{
 // stamped — a partial set cannot tell an absent record from an unread one.
 const ssmComplianceMaxPages = 400
 
+// ssmManagedInstanceType is the ResourceType of an instance's summary. AWS
+// rejects ResourceType as a filter key on this API, so it is matched on the
+// returned items instead.
+const ssmManagedInstanceType = "ManagedInstance"
+
 var errSSMCompliancePageCap = errors.New("compliance summary listing exceeded the page cap")
 
 type ssmComplianceAPI interface {
@@ -70,7 +75,6 @@ func listComplianceSummaries(ctx context.Context, client ssmComplianceAPI, ctype
 		page, err := client.ListResourceComplianceSummaries(ctx, &ssm.ListResourceComplianceSummariesInput{
 			Filters: []ssmtypes.ComplianceStringFilter{
 				{Key: awssdk.String("ComplianceType"), Type: ssmtypes.ComplianceQueryOperatorTypeEqual, Values: []string{ctype}},
-				{Key: awssdk.String("ResourceType"), Type: ssmtypes.ComplianceQueryOperatorTypeEqual, Values: []string{"ManagedInstance"}},
 			},
 			NextToken: token,
 		})
@@ -78,6 +82,9 @@ func listComplianceSummaries(ctx context.Context, client ssmComplianceAPI, ctype
 			return nil, fmt.Errorf("listComplianceSummaries %s: %w", ctype, err)
 		}
 		for _, item := range page.ResourceComplianceSummaryItems {
+			if awssdk.ToString(item.ResourceType) != ssmManagedInstanceType {
+				continue
+			}
 			if id := awssdk.ToString(item.ResourceId); id != "" && item.Status != "" {
 				out[id] = string(item.Status)
 			}

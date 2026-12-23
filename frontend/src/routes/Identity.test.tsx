@@ -118,6 +118,9 @@ test("Identity people tile shows unknown when the count was not measured", async
 
   expect(await screen.findByText("unknown")).toBeInTheDocument();
   expect(screen.getByText(new RegExp(`not measured: ${reason}`))).toBeInTheDocument();
+  expect(screen.queryByText(/with a corporate email/)).not.toBeInTheDocument();
+  expect(screen.getByText(/the people count above is not measured/)).toBeInTheDocument();
+  expect(screen.queryByText(/above are IAM console users only/)).not.toBeInTheDocument();
 });
 
 // A 60-day-stale account cannot silently inflate a figure the page calls current.

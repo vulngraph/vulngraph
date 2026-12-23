@@ -8583,6 +8583,20 @@ var mutations = []Mutation{
 		New:  "\tc.Humans.DistinctKnown = true\n",
 		Why:  "an estate with no identity source reports 0 people as a measurement, which reads as nobody having cloud access",
 	},
+	{
+		Guard: "TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead", Pkg: "./internal/app/identity",
+		File: "internal/app/identity/census.go",
+		Old:  "\t\tif c := ClassifyPrincipal(p); c == ClassHumanConsole || c == ClassProgrammatic {\n",
+		New:  "\t\tif c := ClassifyPrincipal(p); c != ClassConsoleUnknown {\n",
+		Why:  "the root principal, read from the account summary alone, counts as measuring people, so a denied GetLoginProfile reports 0 people as known",
+	},
+	{
+		Guard: "TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead", Pkg: "./internal/app/identity",
+		File: "internal/app/identity/census.go",
+		Old:  "\t\tif c := ClassifyPrincipal(p); c == ClassHumanConsole || c == ClassProgrammatic {\n",
+		New:  "\t\tif c := ClassifyPrincipal(p); c != ClassRoot {\n",
+		Why:  "an IAM user whose console access was never read counts as measuring people, so 0 people reads as known",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

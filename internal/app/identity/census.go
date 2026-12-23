@@ -317,20 +317,21 @@ func buildCensus(in censusInput, now time.Time) Census {
 }
 
 // humansMeasured reports whether the people count rests on a read source: a
-// collected directory identity, or an IAM principal classified without
-// guessing (root, or a user whose console access was read). Otherwise it says
-// why the count is unknown.
+// collected directory identity, or an IAM user whose console access was read
+// (a person or a key-only user). The root principal comes from the account
+// summary alone and a user with unread console access names nobody, so neither
+// is a measurement. Otherwise it says why the count is unknown.
 func humansMeasured(in censusInput) (bool, string) {
 	if len(in.DirectoryIdentities) > 0 {
 		return true, ""
 	}
 	for _, p := range in.Principals {
-		if ClassifyPrincipal(p) != ClassConsoleUnknown {
+		if c := ClassifyPrincipal(p); c == ClassHumanConsole || c == ClassProgrammatic {
 			return true, ""
 		}
 	}
 	if len(in.Principals) > 0 {
-		return false, "the console access of every collected IAM user is unread and no directory identities are collected"
+		return false, "no IAM user's console access was read (only account roots, or users whose login profile could not be read) and no directory identities are collected"
 	}
 	return false, "no identity source is collected: no AWS IAM users and no directory identities (Identity Center, Okta, Google Workspace, GitHub)"
 }

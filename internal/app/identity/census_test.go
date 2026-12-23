@@ -141,10 +141,15 @@ func TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead(t *testing.T) {
 			wantReason: "no identity source is collected",
 		},
 		"every IAM user's console access unread": {
-			in: censusInput{Principals: []Principal{unread}}, wantReason: "console access of every collected IAM user is unread",
+			in: censusInput{Principals: []Principal{unread}}, wantReason: "no IAM user's console access was read",
 		},
-		"IAM read, only key-only users":   {in: censusInput{Principals: []Principal{principal("1", "ci-runner", false)}}, wantKnown: true},
-		"IAM read, only the root":         {in: censusInput{Principals: []Principal{principal("1", "root", true)}}, wantKnown: true},
+		"IAM read, only key-only users": {in: censusInput{Principals: []Principal{principal("1", "ci-runner", false)}}, wantKnown: true},
+		"only the root, from the account summary": {
+			in: censusInput{Principals: []Principal{principal("1", "root", true)}}, wantReason: "no IAM user's console access was read",
+		},
+		"roots and unread users": {
+			in: censusInput{Principals: []Principal{principal("1", "root", true), unread}}, wantReason: "no IAM user's console access was read",
+		},
 		"IAM read with people":            {in: censusInput{Principals: []Principal{unread, principal("1", "alex", true)}}, wantKnown: true},
 		"directory identities alone":      {in: censusInput{DirectoryIdentities: []directoryIdentity{{ID: "okta:j", Name: "j@example.com", Provider: "okta"}}}, wantKnown: true},
 		"directory identity, no email":    {in: censusInput{DirectoryIdentities: []directoryIdentity{{ID: "gh:x", Provider: "github"}}}, wantKnown: true},

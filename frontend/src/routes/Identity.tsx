@@ -391,7 +391,7 @@ function CensusTiles({ census }: { census: IdentityCensus }) {
           detail={[
             ...(!humans.distinct_known && humans.unknown_reason ? [`not measured: ${humans.unknown_reason}`] : []),
             `${humans.console_principals} IAM principals across accounts`,
-            `${humans.with_corporate_email} with a corporate email`,
+            ...(humans.distinct_known ? [`${humans.with_corporate_email} with a corporate email`] : []),
             ...nonZeroEntries(humans.by_provider).map(([p, n]) => `${n} via ${providerLabel(p)}`),
           ]}
           excluded={[
@@ -429,7 +429,7 @@ function CensusTiles({ census }: { census: IdentityCensus }) {
       </div>
 
       <StalenessBanner staleness={staleness} />
-      <FederationNote federation={humans.federation} distinct={humans.distinct} />
+      <FederationNote federation={humans.federation} distinct={humans.distinct_known ? humans.distinct : null} />
     </div>
   );
 }
@@ -486,7 +486,8 @@ function StalenessBanner({ staleness }: { staleness: IdentityCensus["staleness"]
 // cannot yet name.
 function FederationNote({ federation, distinct }: {
   federation: IdentityCensus["humans"]["federation"];
-  distinct: number;
+  // null: the people count was not measured.
+  distinct: number | null;
 }) {
   const f = federation;
   if (f.sso_permission_sets === 0 && f.sso_groups === 0) return null;
@@ -499,7 +500,7 @@ function FederationNote({ federation, distinct }: {
           {f.sso_permission_sets} SSO permission sets are granted to {f.sso_groups} groups
           ({f.sso_group_assignments} assignments, {f.sso_user_assignments} direct to a user),
           materialising {f.sso_federation_roles} AWSReservedSSO_* roles — but 0 people were
-          collected from them, so the {distinct} above are IAM console users only.
+          collected from them{distinct === null ? ", and the people count above is not measured." : `, so the ${distinct} above are IAM console users only.`}
         </>
       ) : (
         <>

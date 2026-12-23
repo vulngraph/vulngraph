@@ -337,6 +337,11 @@ func NewGraph(assets []asset.Asset) Graph {
 		case "cloudsql_instance", "cloudrun_service", "cloud_function",
 			"gcp_forwarding_rule",
 			"api_gateway",
+			// cloudfront_distribution: an enabled distribution answers on its
+			// public *.cloudfront.net name by design; the collector writes
+			// public=false and public_access=none for a disabled one. WAF and
+			// origin access are not graded, so the tier is possible.
+			"cloudfront_distribution",
 			"ecs_service",
 			"lambda_function",
 			// Azure managed/public services — intrinsically internet-reachable

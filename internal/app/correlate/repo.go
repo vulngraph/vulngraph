@@ -48,7 +48,7 @@ var correlationTypes = []string{
 	"oci_instance", "security_group", "gcp_firewall", "gcp_effective_firewalls",
 	"cloudsql_instance", "cloudrun_service", "cloud_function",
 	// Internet entry points.
-	"gcp_forwarding_rule", "api_gateway", "ecs_service", "lambda_function",
+	"gcp_forwarding_rule", "api_gateway", "ecs_service", "lambda_function", "cloudfront_distribution",
 	// Azure assets.
 	"azure_vm", "azure_public_ip",
 	"azure_webapp", "azure_app_gateway", "azure_storage_account",

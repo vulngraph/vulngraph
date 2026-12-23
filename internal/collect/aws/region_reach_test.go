@@ -366,7 +366,8 @@ func TestCapConnectRetries(t *testing.T) {
 
 	// Every collector call goes through this client, so a proxy holding
 	// CONNECT costs any of them two connect timeouts, not three of net/http's
-	// minutes.
+	// minutes. Two connections accepted pins that the retryer retries a
+	// proxyConnectTimeout (it has Timeout, no Temporary) exactly once.
 	t.Run("a proxy that holds the CONNECT", func(t *testing.T) {
 		var accepted atomic.Int32
 		client := endpointEC2(t, staticKeys, "https://ec2.me-south-1.amazonaws.com", viaProxy(holdingProxy(t, &accepted)))
@@ -451,7 +452,8 @@ func TestCollect_UnreachableRegionIsSkippedFast(t *testing.T) {
 				require.Equal(t, tt.dials, dials.Load(), "the probe alone dialled, and only twice")
 			}
 			require.True(t, res.Partial)
-			require.Empty(t, res.UnreadScopes, "not the deadline's: the note names it apart")
+			require.Equal(t, []string{"me-south-1"}, res.UnreadScopes, "unread, for every reader of the unread scopes")
+			require.Equal(t, []string{"me-south-1"}, res.UnreachableScopes, "and named unreachable, so the budget note leaves it out")
 			require.Equal(t, []string{"eu-west-1"}, res.ReadScopes, "an EC2-unreachable region is never stamped read")
 			for _, e := range res.CompletedEnumerations {
 				require.False(t, strings.HasPrefix(e.Scope, "me-south-1/"), "nothing in an unreachable region is complete: %s", e.Scope)
@@ -525,7 +527,7 @@ func TestCollect_EC2UnreachableRegionSkipsEveryEC2Task(t *testing.T) {
 	require.Contains(t, gd.Description, "me-south-1: endpoint unreachable from the collector's network: connection refused")
 	require.Contains(t, gd.Remediation, "Let the collector's network reach GuardDuty in me-south-1")
 	require.NotContains(t, res.ReadScopes, "me-south-1")
-	require.Empty(t, res.UnreadScopes)
+	require.Equal(t, []string{"me-south-1"}, res.UnreadScopes)
 	var note string
 	for _, r := range res.PartialReasons {
 		if strings.Contains(r, "unreachable from the collector's network") {
@@ -647,6 +649,116 @@ func TestCollect_UnreachableRegionDoesNotLead(t *testing.T) {
 	res, err := c.Collect(ctx, map[string]string{"region": "base", "regions": "down,big,other"})
 
 	require.NoError(t, err)
-	require.Equal(t, []string{"big", "other"}, res.UnreadScopes)
+	require.Equal(t, []string{"down", "big", "other"}, res.UnreadScopes)
 	require.Equal(t, []string{"big"}, res.ReadScopes, "big led the sweep once down was skipped")
+}
+
+// guardDutyServer answers like an account with GuardDuty disabled in every
+// region (no detector: a complete, empty listing) and every other read empty.
+func guardDutyServer(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, "{}")
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// downIn is a second probe that cannot connect in region and answers
+// everywhere else.
+func downIn(region string) func(map[string]string) func(context.Context) error {
+	return func(rcfg map[string]string) func(context.Context) error {
+		return func(context.Context) error {
+			if rcfg["region"] == region {
+				return refusedErr
+			}
+			return nil
+		}
+	}
+}
+
+// A region skipped whole as unreachable is unread to every ledger: with the
+// GuardDuty listing complete in the region beside it, the account's
+// listing-unread finding stays open, naming the skipped region, and nothing
+// in that region is closed or complete.
+func TestCollect_FullyUnreachableRegionKeepsGuardDutyUnread(t *testing.T) {
+	noNetworkCfg(t)
+	t.Setenv("AWS_ENDPOINT_URL", guardDutyServer(t))
+	c := &Collector{
+		newClient: func(_ context.Context, cfg map[string]string) (ec2API, string, error) {
+			if cfg["region"] == "me-south-1" {
+				return probeEC2{fakeEC2: fakeRegion(), err: refusedErr}, "me-south-1", nil
+			}
+			return fakeRegion(), cfg["region"], nil
+		},
+		newOtherProbe: downIn("me-south-1"),
+	}
+	cfg := staticKeysFor("111122223333")
+	cfg["regions"] = "me-south-1,us-east-1"
+
+	res, err := c.Collect(t.Context(), cfg)
+
+	require.NoError(t, err)
+	require.Contains(t, completedScopes(res), "us-east-1/"+collect.GuardDutyFindingsFamily, "us-east-1's listing was read in full")
+	require.Contains(t, res.UnreadScopes, "me-south-1")
+	require.Empty(t, res.ClosedFindings, "the listing-unread finding is not closed")
+	var gd *finding.Finding
+	for i := range res.Findings {
+		if res.Findings[i].CheckID == guardDutyListingUnreadCheckID {
+			gd = &res.Findings[i]
+		}
+	}
+	require.NotNil(t, gd, "the finding stays open")
+	require.Equal(t, "me-south-1", gd.Metadata["guardduty_unread_regions"])
+	require.Contains(t, gd.Remediation, "Let the collector's network reach GuardDuty in me-south-1")
+	for scope := range completedScopes(res) {
+		require.False(t, strings.HasPrefix(scope, "me-south-1/"), "nothing in the skipped region is complete, so nothing there is closed or deleted: %s", scope)
+	}
+}
+
+// With EC2 unreachable and every other call refused, the region is reported
+// unreachable, not denied: what was not read there is the network's. (A
+// fully refused credentialed region cannot be staged end to end here: several
+// collectors read past a refusal, and S3 Control's account-prefixed host does
+// not resolve against a local endpoint.)
+func TestReportDenied_UnreachableWins(t *testing.T) {
+	require.True(t, reportDenied(true, ""))
+	require.False(t, reportDenied(true, "connection refused"), "an EC2-unreachable region is not reported denied")
+	require.False(t, reportDenied(false, ""))
+	require.False(t, reportDenied(false, "connection refused"))
+}
+
+// STS answering slowly is no verdict: neither the sweep nor the region is
+// stopped for it.
+func TestProbeRegion_SlowSTSIsNoVerdict(t *testing.T) {
+	lowConnectTimeout(t, 10*time.Millisecond)
+	slowSTS := func(ctx context.Context) error {
+		<-ctx.Done()
+		return sdkSendErr(&smithy.OperationError{ServiceID: "STS", OperationName: "AssumeRole", Err: ctx.Err()})
+	}
+	require.Equal(t, regionProbe{}, probeRegion(t.Context(), probeEC2{fakeEC2: &fakeEC2{}}, slowSTS, "r1"))
+}
+
+// An https:// proxy carries CONNECT inside TLS, where the connection-level
+// CONNECT bound cannot see it; the probe's own bound still finds the region
+// unreachable when that proxy holds the CONNECT.
+func TestHTTPSProxy_HeldConnectIsBoundOnlyByTheProbe(t *testing.T) {
+	isolatedAWSConfig(t)
+	lowConnectTimeout(t, 200*time.Millisecond)
+	release := make(chan struct{})
+	proxy := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	t.Cleanup(proxy.Close)
+	t.Cleanup(func() { close(release) })
+	viaTLSProxy := awsHTTPClient().WithTransportOptions(func(tr *http.Transport) {
+		tr.Proxy = http.ProxyURL(&url.URL{Scheme: "https", Host: proxy.Listener.Addr().String()})
+		tr.TLSClientConfig.InsecureSkipVerify = true // the test proxy's own certificate
+	})
+	client := endpointEC2(t, staticKeys, "https://ec2.me-south-1.amazonaws.com", viaTLSProxy)
+
+	started := time.Now()
+	got := probeRegion(t.Context(), client, nil, "me-south-1")
+
+	require.Equal(t, regionProbe{ec2: "no answer within " + probeTimeout().String()}, got)
+	require.Less(t, time.Since(started), probeTimeout()+time.Second)
 }

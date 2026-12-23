@@ -167,10 +167,19 @@ func probeOne(ctx context.Context, call func(context.Context) error) (class stri
 		return "", false
 	}
 	class = connectFailure(err)
+	viaSTS = fromSTS(err)
 	if class == "" && err != nil && pctx.Err() != nil {
+		if viaSTS {
+			// STS answering slowly is not STS unreachable, nor any fault of
+			// the region: no verdict. The calls that follow are bounded by
+			// the read timeout and the connect cap as ever.
+			log.FromContext(ctx).Warn().Err(err).Dur("bound", probeTimeout()).
+				Msg("region probe: STS did not hand out credentials within the probe's bound; no verdict on the region")
+			return "", false
+		}
 		class = fmt.Sprintf("no answer within %s", probeTimeout())
 	}
-	return class, class != "" && fromSTS(err)
+	return class, class != "" && viaSTS
 }
 
 // lambdaProbe is the second probe's call for a region: Lambda runs in every
@@ -217,6 +226,14 @@ const egressAdvice = "check the collector's egress (firewall, proxy, routes, DNS
 type regionReach struct {
 	ec2, other     string
 	others, failed int
+}
+
+// reportDenied is whether a region the ledger found denied (every call
+// refused) is reported so. One whose EC2 endpoint was unreachable is not: its
+// EC2 reads never ran, what was not read there is the network's, and the
+// unreachable note says so. Unreachable wins.
+func reportDenied(denied bool, ec2Down string) bool {
+	return denied && ec2Down == ""
 }
 
 // connectFailures counts the failures that were failures to connect.

@@ -63,6 +63,9 @@ type Collector struct {
 	// advisory is the advisory sources this deployment queries: a VM whose
 	// distribution's source is switched off is stamped unmatchable.
 	advisory distro.Sources
+	// newOtherProbe builds a region's second probe (probeRegion). Nil is
+	// lambdaProbe; tests set it to fail one region's.
+	newOtherProbe func(rcfg map[string]string) func(context.Context) error
 }
 
 // globalServicesScope names the non-regional services (IAM, Route53, S3, SSO,
@@ -270,6 +273,9 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		var otherProbe func(context.Context) error
 		if hasCreds {
 			otherProbe = lambdaProbe(rcfg)
+			if c.newOtherProbe != nil {
+				otherProbe = c.newOtherProbe(rcfg)
+			}
 		}
 		probe := probeRegion(ctx, client, otherProbe, region)
 		if probe.cut {
@@ -288,6 +294,8 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		if probe.ec2 != "" && probe.other != "" {
 			scopeDurations[region] = time.Since(regionStarted)
 			unreachable[region] = regionReach{ec2: probe.ec2, other: probe.other}
+			swept.skipped(region)
+			gdUnread.unreachableRegion(region, probe.other)
 			log.FromContext(ctx).Warn().Str("region", region).Str("account_id", accountID).Str("reason", unreachableReason(probe.ec2)).
 				Msg("region unreachable from the collector's network (EC2 and Lambda endpoints): not read, nothing in it marked complete")
 			continue
@@ -643,19 +651,19 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		scopeDurations[region] = time.Since(regionStarted)
 		// Cut when the deadline has passed by now, not only when a call said so:
 		// many tasks swallow errors or return partial results without one. A
-		// region whose EC2 endpoint was down is never stamped read, nor counts
-		// as leading (sweepLedger.skipped).
+		// region whose EC2 endpoint was down is unread, never stamped read, and
+		// does not count as leading (sweepLedger.skipped).
 		if ec2Down == "" {
 			swept.finish(region, ctx.Err(), leads)
 			leads = false
 		} else {
-			swept.skipped(region, ctx.Err())
+			swept.skipped(region)
 			unreachable[region] = regionReach{ec2: ec2Down, others: len(tasks), failed: connectFailures(regionFailures)}
 		}
 
 		denied, failures := ledger.settle(len(tasks), regionFailures, tally)
 		ledger.warnWithdrawn(ctx, region)
-		if denied {
+		if reportDenied(denied, ec2Down) {
 			gdUnread.denied(region)
 			log.FromContext(ctx).Warn().Str("region", region).Str("account_id", accountID).
 				Int("calls", len(tasks)).Err(failures[0].err).

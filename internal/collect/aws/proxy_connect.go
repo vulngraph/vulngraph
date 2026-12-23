@@ -21,6 +21,13 @@ import (
 // CONNECT request has until awsConnectTimeout for the proxy's answer to
 // start. A direct connection's first bytes are a TLS ClientHello (or, to a
 // plain-HTTP endpoint, a request line), so it is never bounded here.
+//
+// Nor is one to an https:// proxy: its CONNECT travels inside TLS to the
+// proxy, so the bytes written are a ClientHello too. There only the probe's
+// own bound applies (probeTimeout), which still finds the region unreachable
+// when the proxy holds the probe's CONNECT
+// (TestHTTPSProxy_HeldConnectIsBoundOnlyByTheProbe), but a call made after a
+// probe that got through waits net/http's minute.
 
 // proxyConnectRefused is an HTTPS proxy's answer to CONNECT saying it could
 // not reach the endpoint itself. net/http reports a refused CONNECT as a bare

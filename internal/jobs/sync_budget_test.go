@@ -164,6 +164,16 @@ func TestBudgetNote(t *testing.T) {
 	assert.NotContains(t, note, "...")
 }
 
+// The budget note explains the deadline: a scope unread because its
+// endpoints could not be reached has a note of its own.
+func TestCutScopes_LeaveTheUnreachableToTheirOwnNote(t *testing.T) {
+	res := collect.Result{UnreadScopes: []string{"me-south-1", "eu-west-1", globalScope}, UnreachableScopes: []string{"me-south-1"}}
+	assert.Equal(t, []string{"eu-west-1", globalScope}, cutScopes(res))
+	assert.Empty(t, cutScopes(collect.Result{}))
+}
+
+const globalScope = "global services"
+
 func TestSyncNote(t *testing.T) {
 	budget := "collection exceeded its time budget (20m0s)"
 	tests := []struct {

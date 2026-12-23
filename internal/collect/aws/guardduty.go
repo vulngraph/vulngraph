@@ -479,6 +479,12 @@ func (u *guardDutyUnread) failed(region string, err error) {
 		u.note(region, guardDutyErrReason(err))
 		return
 	}
+	u.unreachableRegion(region, class)
+}
+
+// unreachableRegion records a region whose GuardDuty listing did not run or
+// could not connect because the collector's network cannot reach the region.
+func (u *guardDutyUnread) unreachableRegion(region, class string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.regions[region] = unreachableReason(class)

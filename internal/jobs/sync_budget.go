@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -71,7 +72,7 @@ func collectWithinBudget(ctx context.Context, deadline time.Time, phases *syncPh
 		return collect.Result{ProvenCapabilities: res.ProvenCapabilities}, streamed, "", fmt.Errorf("%w (%s): %w", errCollectionBudget, budget, err)
 	}
 	res.Partial = true
-	return res, streamed, budgetNote(budget, res.UnreadScopes), nil
+	return res, streamed, budgetNote(budget, cutScopes(res)), nil
 }
 
 // scopeReadStore keeps when each of a connector's scopes was last read in
@@ -113,6 +114,18 @@ func recordScopeReads(ctx context.Context, store scopeReadStore, connectorID str
 		log.FromContext(ctx).Warn().Err(err).Str("connector_id", connectorID).
 			Msg("sync: recording scope reads failed — those scopes keep their previous read times")
 	}
+}
+
+// cutScopes are the unread scopes the budget note explains: those left unread
+// because their endpoints could not be reached have a note of their own.
+func cutScopes(res collect.Result) []string {
+	var out []string
+	for _, s := range res.UnreadScopes {
+		if !slices.Contains(res.UnreachableScopes, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func budgetNote(budget time.Duration, unread []string) string {

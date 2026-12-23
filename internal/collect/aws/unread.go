@@ -43,11 +43,13 @@ func runScope(ctx context.Context, skip skipFunc, fn func(skip skipFunc)) (took 
 	return time.Since(started), ctx.Err()
 }
 
-// sweepLedger is what one sweep did with its scopes: unread names the ones the
-// deadline cut off or never let start, for the connector note and the partial
-// flag; read the ones sync stamps as read, which order the next sweep.
+// sweepLedger is what one sweep did with its scopes: unread names the ones not
+// fully read (the deadline cut them off or never let them start, or their
+// endpoints could not be reached), for the connector note and the partial
+// flag; unreachable the last kind among them; read the ones sync stamps as
+// read, which order the next sweep.
 type sweepLedger struct {
-	read, unread []string
+	read, unread, unreachable []string
 }
 
 // notStarted records scopes the deadline never let start.
@@ -55,18 +57,18 @@ func (l *sweepLedger) notStarted(scopes []string) {
 	l.unread = append(l.unread, scopes...)
 }
 
-// skipped records a region whose EC2 endpoint the collector could not connect
-// to (probeRegion). It is never stamped read, so it keeps its place at the
-// front; that costs each sweep one probe (two connect timeouts at most) and
-// the region's other services, whose calls are capped the same way. It does
-// not count as leading: the first scope that runs in full is the one finish
-// may stamp for leading. It is unread only when the deadline cut it: the
-// connector's note names it apart, as unreachable (unreachableRegions), so a
-// budget cut's list stays the deadline's.
-func (l *sweepLedger) skipped(scope string, cut error) {
-	if cut != nil {
-		l.unread = append(l.unread, scope)
-	}
+// skipped records a region whose endpoints the collector could not connect to
+// (probeRegion), in part or whole. It is unread, as every reader of the
+// unread scopes must see it (the GuardDuty listing-unread closure among
+// them), and also named unreachable, so the budget note leaves it to the
+// unreachable note. It is never stamped read, so it keeps its place at the
+// front; that costs each sweep its probes (about 25 s at most) and, with only
+// EC2 down, the region's other services, whose calls are capped the same way.
+// It does not count as leading: the first scope that runs in full is the one
+// finish may stamp for leading.
+func (l *sweepLedger) skipped(scope string) {
+	l.unread = append(l.unread, scope)
+	l.unreachable = append(l.unreachable, scope)
 }
 
 // finish records one scope that ran; cut is ctx's error when it was done (nil
@@ -91,9 +93,11 @@ func (l *sweepLedger) finish(scope string, cut error, led bool) {
 func (l *sweepLedger) record(ctx context.Context, accountID string, durations map[string]time.Duration, result *collect.Result) {
 	if len(l.unread) > 0 {
 		log.FromContext(ctx).Warn().Str("account_id", accountID).Strs("unread", l.unread).
-			Msg("collection stopped early (its deadline, or credentials that could not be obtained); these scopes were not fully read — sweep flagged partial")
+			Strs("unreachable", l.unreachable).
+			Msg("these scopes were not fully read (the deadline, credentials that could not be obtained, or endpoints the collector could not reach) — sweep flagged partial")
 		result.Partial = true
 		result.UnreadScopes = l.unread
+		result.UnreachableScopes = l.unreachable
 	}
 	result.ReadScopes = l.read
 	result.ScopeDurations = durations

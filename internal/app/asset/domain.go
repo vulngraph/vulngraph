@@ -477,6 +477,18 @@ type BlastRadius struct {
 	// data class. They are concepts, not assets, so they are kept out of
 	// Assets and out of every count.
 	Sentinels []Asset `json:",omitempty"`
+	// UnmeasuredReason is the walk error's person-facing reason when the
+	// radius is structurally unmeasured (a *BlastUnwalkableError: a type no
+	// walk leaves, or a walk that reached only sentinels). Set by the reader
+	// that received the error, so the reason travels with the result.
+	UnmeasuredReason string `json:",omitempty"`
+}
+
+// AccountType is an asset row's account and type, all the account summary of
+// a blast walk reads per node.
+type AccountType struct {
+	AccountID string
+	Type      string
 }
 
 // BlastAccountCounts summarizes the same attacker-direction walk as BlastRadius.

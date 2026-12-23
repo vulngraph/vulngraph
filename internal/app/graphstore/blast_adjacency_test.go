@@ -119,16 +119,16 @@ func TestBuildBlastAdjacency_PrunedNeighbourMarksLowerBound(t *testing.T) {
 	svc := &Service{}
 	svc.blastAdj.Store(buildBlastAdjacency(assets, edges))
 
-	lower, ok := svc.BlastLowerBound([]string{"i-1"})
+	_, _, lower, ok := svc.TryBlastExpand([]string{"i-1"})
 	require.True(t, ok)
 	require.True(t, lower, "i-1 lost a neighbour to a pruned endpoint")
 	require.Len(t, svc.blastAdj.Load().out["i-1"], 1, "the kept neighbour is still walkable")
 
-	lower, ok = svc.BlastLowerBound([]string{"i-2", "sg-1"})
+	_, _, lower, ok = svc.TryBlastExpand([]string{"i-2", "sg-1"})
 	require.True(t, ok)
 	require.False(t, lower, "no walkable edge was dropped for these")
 
-	_, ok = (&Service{}).BlastLowerBound([]string{"i-1"})
+	_, _, _, ok = (&Service{}).TryBlastExpand([]string{"i-1"})
 	require.False(t, ok, "no build yet")
 }
 
@@ -142,7 +142,7 @@ func TestBuildBlastAdjacency_PrunedSourceMarksLoadedDestination(t *testing.T) {
 	svc := &Service{}
 	svc.blastAdj.Store(buildBlastAdjacency(assets, edges))
 
-	lower, ok := svc.BlastLowerBound([]string{"sg-1"})
+	_, _, lower, ok := svc.TryBlastExpand([]string{"sg-1"})
 	require.True(t, ok)
 	require.True(t, lower)
 }
@@ -175,7 +175,7 @@ func TestBuildBlastAdjacency_CanAssumeIsWalkedForwardOnly(t *testing.T) {
 
 	svc := &Service{}
 	svc.blastAdj.Store(adj)
-	lower, ok := svc.BlastLowerBound([]string{"gateway"})
+	_, _, lower, ok := svc.TryBlastExpand([]string{"gateway"})
 	require.True(t, ok)
 	require.False(t, lower, "a pruned assumer is not something the gateway reaches")
 }

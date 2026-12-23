@@ -154,11 +154,9 @@ func summarizeBlast(br asset.BlastRadius, known bool, risk reachRisk) BlastSumma
 	reachable := reachableAssets(br.Assets)
 	s := BlastSummary{Count: len(reachable), Known: known, RiskKnown: risk.known, ByType: map[string]int{}, Truncated: br.Truncated}
 	if !known {
-		// Only an unwalkable seed comes back with its seed (blastRadiusFor);
-		// a failed walk carries no seed and no structural reason.
-		if len(br.Assets) > 0 {
-			s.UnmeasuredReason = asset.BlastUnwalkableReason(asset.BlastUnwalkable(br.Assets[0].Type))
-		}
+		// The walk error's reason, carried by blastRadiusFor; a failed walk
+		// has none.
+		s.UnmeasuredReason = br.UnmeasuredReason
 	}
 	for _, a := range reachable {
 		if a.Type != "" {

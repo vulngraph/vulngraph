@@ -74,13 +74,13 @@ type failedAccountRepo struct {
 	err     error
 }
 
-func (r *failedAccountRepo) AccountsByIDs(ctx context.Context, ids []string) (map[string]string, error) {
+func (r *failedAccountRepo) AccountTypesByIDs(ctx context.Context, ids []string) (map[string]AccountType, error) {
 	r.calls++
 	r.lookups = append(r.lookups, append([]string(nil), ids...))
 	if r.calls == r.failAt {
 		return nil, r.err
 	}
-	return r.fakeRepo.AccountsByIDs(ctx, ids)
+	return r.fakeRepo.AccountTypesByIDs(ctx, ids)
 }
 
 func TestBlastAccountFailuresCannotEstablishDistribution(t *testing.T) {

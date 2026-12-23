@@ -41,8 +41,11 @@ func BlastDepthFor(assetType string) int {
 // attacker step (AttackDirection is not none) that the graph engine loads (a
 // synced tier and a loaded rel). The ClickHouse walk and the engine walk
 // follow exactly this set, so for one seed and depth they count the same
-// reach. An edge type the registry does not know is followed, failing open
-// like AttackDirection: a new producer's edge over-counts rather than vanishes.
+// reach. The one exception: an edge type the registry does not know is
+// followed, failing open like AttackDirection, and only the ClickHouse walk
+// can follow it, since the engine loads registered types only. A new
+// producer's edge therefore over-counts on ClickHouse rather than vanishing,
+// until it is registered.
 func BlastWalked(edgeType string) bool {
 	walked, known := blastWalkedTypes[edgeType]
 	if !known {

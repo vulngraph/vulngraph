@@ -74,7 +74,7 @@ func (ExecutesAs) InterestedIn() []string {
 		"cloudrun_service", // Cloud Run — exec_role populated by the collector
 		// k8s_service_account carries its IRSA role annotation as exec_role
 		// (collect/kubernetes/rbac.go), so an annotation change must recompute.
-		"k8s_pod", "k8s_deployment", "k8s_service_account", "azure_webapp", "azure_function", "azure_vm",
+		"k8s_pod", "k8s_service_account", "azure_webapp", "azure_function", "azure_vm",
 		"iam_role", "gcp_service_account", "azure_service_principal", "azure_managed_identity",
 		// The cluster's OIDC issuer ties a ServiceAccount to the role's trust
 		// policy; without it the trust check cannot confirm an annotation.
@@ -136,7 +136,7 @@ func (ExecutesAs) Edges(g Graph) iter.Seq[asset.Edge] {
 // Kubernetes annotation rather than a cloud-configured execution role.
 func claimedByAnnotation(assetType string) bool {
 	switch assetType {
-	case "k8s_pod", "k8s_deployment", "k8s_service_account":
+	case "k8s_pod", "k8s_service_account":
 		return true
 	}
 	return false

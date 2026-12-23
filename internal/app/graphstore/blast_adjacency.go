@@ -212,33 +212,25 @@ func (s *Service) TryBlastExpand(ids []string) (edges []asset.Edge, nodes []asse
 	return edges, nodes, lowerBound, true
 }
 
-// BlastLowerBound reports whether any of ids lost a walkable neighbour to
-// pruning, so a walk expanding it undercounts. ok=false means no topology build
-// has completed yet.
-func (s *Service) BlastLowerBound(ids []string) (lowerBound, ok bool) {
-	adj := s.blastAdj.Load()
-	if adj == nil {
-		return false, false
-	}
-	for _, id := range ids {
-		if adj.pruned[id] {
-			return true, true
-		}
-	}
-	return false, true
-}
-
 // count uses a single immutable adjacency for every hop, so a graph swap cannot
 // mix generations. Allocation is bounded by the same node cap as the native walk.
 func (a *blastAdjacency) count(ctx context.Context, seed string, depth int) (int, error) {
 	if depth <= 0 || depth > 5 {
 		depth = 2
 	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	seen := map[string]bool{seed: true}
 	frontier := []string{seed}
 	for hop := 0; hop < depth && len(frontier) > 0; hop++ {
 		var next []string
 		for _, id := range frontier {
+			if a.pruned[id] {
+				// It lost a walkable neighbour to filterEngineAssets, so what it
+				// reaches here is a lower bound: ClickHouse holds the rest.
+				return 0, errPrunedReach
+			}
 			for i, neighbor := range a.out[id] {
 				if i%1024 == 0 {
 					if err := ctx.Err(); err != nil {
@@ -264,6 +256,10 @@ func (a *blastAdjacency) count(ctx context.Context, seed string, depth int) (int
 		return isSentinelID(id) || graphschema.IsSentinelNodeType(a.meta[id].typ)
 	})
 }
+
+// errPrunedReach: the walk expanded a node that lost a walkable neighbour to
+// pruning, so its count is a lower bound and ClickHouse must answer.
+var errPrunedReach = errors.New("graphstore: the blast walk crossed a pruned neighbour")
 
 // errOnlySentinels: the walk reached nodes, every one of them a sentinel, so
 // its count of 0 is not a measurement (asset.BlastOnlySentinels).

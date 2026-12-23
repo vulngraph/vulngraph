@@ -111,6 +111,20 @@ func TestBlastRadius_OnlySentinelsIsUnmeasured(t *testing.T) {
 	assert.Len(t, lonely.Assets, 1)
 }
 
+// The account summary classifies sentinels by the hydrated type, as the full
+// walk does, not by the type an edge producer stamped on the endpoint.
+func TestBlastRadiusAccounts_SentinelsByHydratedType(t *testing.T) {
+	repo := newFakeRepo()
+	repo.assets["role"] = Asset{ID: "role", Type: "iam_role"}
+	repo.assets["all-secrets"] = Asset{ID: "all-secrets", Type: "secret_wildcard"}
+	repo.edges["role"] = []Edge{{SrcID: "role", SrcType: "iam_role", DstID: "all-secrets", DstType: "secretsmanager_secret", EdgeType: "accesses_secret"}}
+	svc := NewService(repo)
+	_, fullErr := svc.BlastRadius(t.Context(), "role", 0)
+	_, accErr := svc.BlastRadiusAccounts(t.Context(), "role", 0)
+	require.ErrorIs(t, fullErr, ErrBlastUnwalkable)
+	require.ErrorIs(t, accErr, ErrBlastUnwalkable, "the summary agrees with the full walk")
+}
+
 // defined_in is not an attacker step: a bucket declared in a repository does
 // not reach the repository, so it stays unmeasured like one that is not.
 func TestBlastRadius_DefinedInIsNotFollowed(t *testing.T) {

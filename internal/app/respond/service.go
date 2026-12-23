@@ -225,8 +225,10 @@ func (s *Service) blastRadiusFor(ctx context.Context, resourceID string) (radius
 		return br, true
 	}
 	if errors.Is(err, asset.ErrBlastUnwalkable) {
-		// The seed is real, but its type has no walk: keep the seed (it carries
-		// the provenance) and report the radius unmeasured. summarizeBlast says why.
+		// The seed is real, but no walk measures it (its type, or a reach of
+		// sentinels only): keep the seed (it carries the provenance) and the
+		// error's reason, and report the radius unmeasured.
+		br.UnmeasuredReason = asset.BlastUnwalkableReason(err)
 		return br, false
 	}
 	resolved, err := s.blast.ResolveID(ctx, resourceID)
@@ -236,6 +238,7 @@ func (s *Service) blastRadiusFor(ctx context.Context, resourceID string) (radius
 	}
 	br, err = s.blast.BlastRadius(ctx, resolved, blastDepth)
 	if errors.Is(err, asset.ErrBlastUnwalkable) {
+		br.UnmeasuredReason = asset.BlastUnwalkableReason(err)
 		return br, false
 	}
 	if err != nil {

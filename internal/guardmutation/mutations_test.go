@@ -3340,8 +3340,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastRadiusFor_UnwalkableSeedIsUnmeasuredWithReason", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/blast_graph.go",
-		Old:  "\t\t\ts.UnmeasuredReason = asset.BlastUnwalkableReason(asset.BlastUnwalkable(br.Assets[0].Type))",
-		New:  "\t\t\ts.UnmeasuredReason = \"\"",
+		Old:  "\t\ts.UnmeasuredReason = br.UnmeasuredReason",
+		New:  "\t\ts.UnmeasuredReason = \"\"",
 		Why:  "the reasoner and the finding page see a bare \"unmeasured\" with no reason the graph cannot walk the type",
 	},
 	{
@@ -3567,6 +3567,41 @@ var mutations = []Mutation{
 		Old:  "\tout := WorkloadInventory{Truncated: w.Truncated}",
 		New:  "\tout := WorkloadInventory{Sources: w.Sources, SourceAccounts: w.SourceAccounts, Truncated: w.Truncated}",
 		Why:  "a scoped caller with no inventory source in its accounts reads an image as running on nothing",
+	},
+	{
+		Guard: "TestBlastRadiusFor_SentinelOnlyWalkCarriesItsReason", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/service.go",
+		Old:  "\t\tbr.UnmeasuredReason = asset.BlastUnwalkableReason(err)\n\t\treturn br, false\n\t}\n\tresolved",
+		New:  "\t\treturn br, false\n\t}\n\tresolved",
+		Why:  "a walkable role reaching only secret:* is unmeasured with no reason, so the prompt and page never say why",
+	},
+	{
+		Guard: "TestContext_SentinelOnlyWalkWithdrawsARecordedZero", Pkg: "./internal/app/findingctx",
+		File: "internal/app/respond/service.go",
+		Old:  "\t\tbr.UnmeasuredReason = asset.BlastUnwalkableReason(err)\n\t\treturn br, false\n\t}\n\tresolved",
+		New:  "\t\treturn br, false\n\t}\n\tresolved",
+		Why:  "a cached blast radius 0 for a role reaching only sentinels survives, and the Reasoning panel says it touches nothing",
+	},
+	{
+		Guard: "TestBlastRadiusCount_PrunedNeighbourDefersToClickHouse", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/blast_adjacency.go",
+		Old:  "\t\t\tif a.pruned[id] {\n\t\t\t\t// It lost",
+		New:  "\t\t\tif false {\n\t\t\t\t// It lost",
+		Why:  "a seed whose only walkable neighbour was pruned scores a measured 0 in must-fix and the blast factor while the pages show N",
+	},
+	{
+		Guard: "TestBlastRadiusMissingSeedIsNotMeasuredZero", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/service_query.go",
+		Old:  "\tcase n == 0:\n",
+		New:  "\tcase false:\n",
+		Why:  "the engine count reports 0 for a seed whose neighbours it lost at load, with no ClickHouse confirmation",
+	},
+	{
+		Guard: "TestBlastRadiusAccounts_SentinelsByHydratedType", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_blast.go",
+		Old:  "\t\tif at, ok := accounts[ep.id]; ok {\n\t\t\ttyp = at.Type\n\t\t}\n",
+		New:  "",
+		Why:  "the account summary counts a node the full walk calls a sentinel, so the two disagree on what was reached",
 	},
 	// ── CT log blackout ─────────────────────────
 	{

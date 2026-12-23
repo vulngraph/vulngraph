@@ -45,7 +45,7 @@ type Repo interface {
 	PackageRunners(ctx context.Context, packageIDs []string) ([]PackageRunner, error)
 	CountPackages(ctx context.Context) (int64, error)
 	ByIDs(ctx context.Context, ids []string) ([]Asset, error)
-	AccountsByIDs(ctx context.Context, ids []string) (map[string]string, error)
+	AccountTypesByIDs(ctx context.Context, ids []string) (map[string]AccountType, error)
 	ExistingIDs(ctx context.Context, ids []string) ([]string, error)
 	LiveIDs(ctx context.Context, ids []string) ([]string, error)
 	VerifyExpiredEphemeral(ctx context.Context, ids []string) (map[string]bool, error)
@@ -553,9 +553,13 @@ func (s *Service) ByIDs(ctx context.Context, ids []string) ([]Asset, error) {
 // AccountsByIDs returns the account of each id that has an asset row; an id
 // with none is left out, so a caller cannot read an absent asset as account-less.
 func (s *Service) AccountsByIDs(ctx context.Context, ids []string) (map[string]string, error) {
-	out, err := s.repo.AccountsByIDs(ctx, ids)
+	types, err := s.repo.AccountTypesByIDs(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("AccountsByIDs: %w", err)
+	}
+	out := make(map[string]string, len(types))
+	for id, at := range types {
+		out[id] = at.AccountID
 	}
 	return out, nil
 }

@@ -152,14 +152,14 @@ func (f *fakeRepo) ByIDs(_ context.Context, ids []string) ([]Asset, error) {
 	return out, nil
 }
 
-func (f *fakeRepo) AccountsByIDs(_ context.Context, ids []string) (map[string]string, error) {
+func (f *fakeRepo) AccountTypesByIDs(_ context.Context, ids []string) (map[string]AccountType, error) {
 	if f.byIDsErr != nil {
 		return nil, f.byIDsErr
 	}
-	out := map[string]string{}
+	out := map[string]AccountType{}
 	for _, id := range ids {
 		if a, ok := f.assets[id]; ok {
-			out[id] = a.AccountID
+			out[id] = AccountType{AccountID: a.AccountID, Type: a.Type}
 		}
 	}
 	return out, nil

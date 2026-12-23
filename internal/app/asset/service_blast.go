@@ -90,7 +90,7 @@ func (s *Service) BlastRadiusAccounts(ctx context.Context, seedID string, maxDep
 	// Validate the seed and read reachable accounts in the same current-version
 	// lookup. An orphaned edge cannot make an absent seed look measured.
 	ids := append(blastNodeIDs(walk.nodes), seedID)
-	accounts, err := s.repo.AccountsByIDs(ctx, ids)
+	accounts, err := s.repo.AccountTypesByIDs(ctx, ids)
 	if err != nil {
 		return BlastAccountCounts{}, fmt.Errorf("BlastRadiusAccounts: hydrate: %w", err)
 	}
@@ -99,11 +99,17 @@ func (s *Service) BlastRadiusAccounts(ctx context.Context, seedID string, maxDep
 	}
 	out := BlastAccountCounts{ByAccount: map[string]int{}, Truncated: walk.truncated}
 	for i, ep := range walk.nodes {
-		if graphschema.IsSentinelNodeType(ep.typ) {
+		// Classified as the full walk does: by the hydrated type, else the
+		// edge's endpoint type for a node with no asset row.
+		typ := ep.typ
+		if at, ok := accounts[ep.id]; ok {
+			typ = at.Type
+		}
+		if graphschema.IsSentinelNodeType(typ) {
 			continue
 		}
 		out.Total++
-		key := accounts[ep.id]
+		key := accounts[ep.id].AccountID
 		if key == "" {
 			// The full walk includes its seed at index zero. Preserve its
 			// singleton keys so the summary has exactly the same distribution.

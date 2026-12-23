@@ -9,18 +9,19 @@ import (
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
-const blastAccountsByIDs = `SELECT id, argMax(account_id, synced_at) FROM assets WHERE id IN (%s) GROUP BY id`
+const blastAccountsByIDs = `SELECT id, argMax(account_id, synced_at), argMax(type, synced_at) FROM assets WHERE id IN (%s) GROUP BY id`
 
-// AccountsByIDs preserves ByIDs' current-version and missing-ID semantics,
-// without reading tags, metadata or other fields unused by account counting.
-func (r *CHRepo) AccountsByIDs(ctx context.Context, ids []string) (map[string]string, error) {
+// AccountTypesByIDs preserves ByIDs' current-version and missing-ID semantics,
+// reading only the account and type: what account counting and its sentinel
+// classification need, without tags, metadata or other fields.
+func (r *CHRepo) AccountTypesByIDs(ctx context.Context, ids []string) (map[string]AccountType, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	batches, err := dbutil.CHStringBatches(ids)
 	if err != nil {
-		return nil, fmt.Errorf("AccountsByIDs: %w", err)
+		return nil, fmt.Errorf("AccountTypesByIDs: %w", err)
 	}
-	out := make(map[string]string, len(ids))
+	out := make(map[string]AccountType, len(ids))
 	for _, batch := range batches {
 		readCtx := ctx
 		if len(batch) <= 64 {
@@ -29,15 +30,16 @@ func (r *CHRepo) AccountsByIDs(ctx context.Context, ids []string) (map[string]st
 		keys, args := dbutil.CHIn(batch)
 		if err := r.ch.Select(readCtx, func(rows driver.Rows) error {
 			for rows.Next() {
-				var id, account string
-				if err := rows.Scan(&id, &account); err != nil {
+				var id string
+				var at AccountType
+				if err := rows.Scan(&id, &at.AccountID, &at.Type); err != nil {
 					return err
 				}
-				out[id] = account
+				out[id] = at
 			}
 			return rows.Err()
 		}, fmt.Sprintf(blastAccountsByIDs, keys), args...); err != nil {
-			return nil, fmt.Errorf("AccountsByIDs: %w", err)
+			return nil, fmt.Errorf("AccountTypesByIDs: %w", err)
 		}
 	}
 	return out, nil

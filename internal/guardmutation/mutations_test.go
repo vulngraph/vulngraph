@@ -7583,9 +7583,16 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBoundedGraphEdges_PrivilegeEscalationFirst", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/blast_graph.go",
-		Old:  "if len(out) > limit {",
-		New:  "if false {",
+		Old:  "capped := len(out) > limit",
+		New:  "capped := false",
 		Why:  "the blast graph edge list is unbounded between the kept assets",
+	},
+	{
+		Guard: "TestSummarizeBlast_CompleteWalkOverDisplayCapIsNotTruncated", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/blast_graph.go",
+		Old:  "s.GraphAssetsTruncated = len(kept) < len(br.Assets)\n",
+		New:  "s.GraphAssetsTruncated = len(kept) < len(br.Assets)\n\ts.Truncated = s.Truncated || s.GraphAssetsTruncated\n",
+		Why:  "the display cap of the graph list leaks into Blast.Truncated, so a complete walk re-reasons and reads as a lower bound",
 	},
 }
 

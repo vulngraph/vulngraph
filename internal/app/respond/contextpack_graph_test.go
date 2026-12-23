@@ -32,7 +32,7 @@ func TestSummarizeBlast_BoundsGraphListsAndKeepsCounts(t *testing.T) {
 	require.Equal(t, map[string]int{"runs_package": n, "can_assume": 1}, s.GraphEdgeCounts)
 	require.True(t, s.GraphAssetsTruncated)
 	require.True(t, s.GraphEdgesTruncated)
-	require.True(t, s.Truncated)
+	require.False(t, s.Truncated, "the walk was complete; only the lists are cut")
 	require.Len(t, s.GraphAssets, maxGraphNodes)
 	require.LessOrEqual(t, len(s.GraphEdges), maxGraphEdges)
 	require.Equal(t, assets[0].ID, s.GraphAssets[0].ID, "the seed always stays")
@@ -70,7 +70,30 @@ func TestBoundedGraphEdges_PrivilegeEscalationFirst(t *testing.T) {
 		{SrcID: "a", DstID: "b", EdgeType: "runs_package"},
 		{SrcID: "a", DstID: "c", EdgeType: "can_escalate"},
 	}
-	got, truncated := boundedGraphEdges(edges, in, 1)
+	got, truncated := boundedGraphEdges(edges, in, 1, false)
 	require.Equal(t, []EdgeRef{{SrcID: "a", DstID: "c", EdgeType: "can_escalate"}}, got)
+	require.True(t, truncated)
+}
+
+func TestSummarizeBlast_CompleteWalkOverDisplayCapIsNotTruncated(t *testing.T) {
+	assets := []asset.Asset{{ID: "seed"}}
+	for i := range 150 {
+		assets = append(assets, asset.Asset{ID: fmt.Sprintf("a%d", i), Type: "package"})
+	}
+	s := summarizeBlast(asset.BlastRadius{Assets: assets}, true)
+	require.False(t, s.Truncated, "Truncated means the walk hit its budget, not that the lists are cut")
+	require.True(t, s.GraphAssetsTruncated)
+	require.Equal(t, 150, s.Count)
+
+	s = summarizeBlast(asset.BlastRadius{Assets: assets, Truncated: true}, true)
+	require.True(t, s.Truncated, "a walk that hit its budget stays truncated")
+}
+
+func TestBoundedGraphEdges_DanglingEdgeIsNotACutUnlessAssetsWere(t *testing.T) {
+	in := map[string]bool{"a": true}
+	edges := []asset.Edge{{SrcID: "a", DstID: "unlisted", EdgeType: "can_assume"}}
+	_, truncated := boundedGraphEdges(edges, in, 10, false)
+	require.False(t, truncated)
+	_, truncated = boundedGraphEdges(edges, in, 10, true)
 	require.True(t, truncated)
 }

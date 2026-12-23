@@ -274,7 +274,7 @@ export function FindingDetail() {
           <div className="mb-2 font-display text-sm text-text">
             Blast radius
             <span className="ml-2 text-[11px] text-text-3">
-              {f.blast.count} reachable{f.blast.graph_assets_truncated ? ` — graph shows the top ${blastAssets.length} of ${f.blast.graph_assets_total} by risk` : f.blast.truncated ? " — showing first" : ""}
+              {f.blast.count} reachable{blastNote(f.blast, blastAssets)}
             </span>
           </div>
           {/* When there are few assets, list them as clickable rows — clearer than a tiny graph */}
@@ -375,4 +375,19 @@ function routedOwner(f: FindingContext): string {
     return tagged || "not resolved yet";
   }
   return `@${f.owner_team} (${f.owner_source}${f.owner_confidence ? `, ${f.owner_confidence}` : ""})`;
+}
+
+type BlastView = NonNullable<FindingContext["blast"]>;
+
+/** What the blast graph leaves out. "by risk" only when scores exist (the ClickHouse walk has none). */
+function blastNote(blast: BlastView, shown: NonNullable<BlastView["graph_assets"]>): string {
+  const parts: string[] = [];
+  if (blast.graph_assets_truncated) {
+    const ranked = shown.some((a) => (a.max_score ?? 0) > 0);
+    parts.push(`graph shows ${Math.max(shown.length - 1, 0)} of ${blast.count}${ranked ? ", highest risk first" : ""}`);
+  } else if (blast.truncated) {
+    parts.push("showing first");
+  }
+  if (blast.graph_edges_truncated) parts.push(`${blast.graph_edges?.length ?? 0} of ${blast.graph_edges_total} links drawn`);
+  return parts.length > 0 ? ` — ${parts.join("; ")}` : "";
 }

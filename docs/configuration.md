@@ -207,7 +207,7 @@ serve-to-worker graph RPC, ignore them and never go through the proxy.
 | `GOOGLE_MAX_PAGES` | worker | `20` | int | No | Pagination ceiling for the Google Workspace collector (about 10,000 users). |
 | `GITHUB_MALFEED_TOKEN` | worker | none (unauthenticated, 60 requests/hour) | GitHub token | Yes | Optional token for the malicious-package feed. Raises GitHub's rate limit from 60 to 5000 requests/hour and buys nothing else. Without it, a run that hits the limit waits until GitHub's reset time instead of failing. |
 | `INTEL_KEV_DISABLED` | worker, scanner (schedule) | off (feed on) | switch | No | Stops fetching the CISA Known Exploited Vulnerabilities catalog. Findings are no longer flagged `known_exploited` or escalated for it. |
-| `INTEL_EPSS_DISABLED` | worker, scanner (schedule) | off (feed on) | switch | No | Stops fetching FIRST.org EPSS scores. CVE findings then get no EPSS points. |
+| `INTEL_EPSS_DISABLED` | serve, worker, scanner (schedule) | off (feed on) | switch | No | Stops fetching FIRST.org EPSS scores. CVE findings then get no EPSS points, and the finding context reports EPSS as unknown (`EPSSKnown` false). The serve pod keeps its own copy of the catalog for the finding context. |
 | `INTEL_MALFEED_DISABLED` | worker, scanner (schedule) | off (feed on) | switch | No | Stops reading the OpenSSF malicious-packages feed from GitHub (the fast malicious-package detection path). |
 | `INTEL_OSV_DISABLED` | worker, scanner (schedule) | off (feed on) | switch | No | Stops sending package names and versions to api.osv.dev. Turns off supply-chain CVE findings and the container-image sweep; VMs on OSV-matched distributions (Debian, Ubuntu, RHEL, Alma, Rocky, SUSE) are stamped `package_cve_gap=advisory_source_disabled`. |
 | `INTEL_ALAS_DISABLED` | worker, scanner (schedule) | off (feed on) | switch | No | Stops reading Amazon Linux security advisories (ALAS) from the Amazon Linux 2 and 2023 repositories' `updateinfo.xml` on `cdn.amazonlinux.com`. Amazon Linux VM packages then get no CVE findings and their VMs are stamped `package_cve_gap=advisory_source_disabled`. |
@@ -344,7 +344,7 @@ lower than they otherwise would.
 | Destination | Process | What is sent | Purpose | Switch |
 |---|---|---|---|---|
 | `www.cisa.gov` | worker | Plain GET, no data | CISA KEV catalog: daily, and after OSV or image scans record CVE findings | `INTEL_KEV_DISABLED` |
-| `epss.cyentia.com` | worker | Plain GET, no data | FIRST.org EPSS exploit-probability scores, daily and on every worker start | `INTEL_EPSS_DISABLED` |
+| `epss.cyentia.com` | worker, serve | Plain GET, no data | FIRST.org EPSS exploit-probability scores, daily and on every worker start; every serve replica also fetches on start and daily | `INTEL_EPSS_DISABLED` |
 | `api.github.com`, `raw.githubusercontent.com` | worker | GETs of the public `ossf/malicious-packages` repository, with `GITHUB_MALFEED_TOKEN` if set | Malicious-package feed, hourly | `INTEL_MALFEED_DISABLED` |
 | `api.osv.dev` | worker | **Ecosystem, name and version of every package in your inventory** (repository dependencies, container-image OS packages, VM OS inventories) | CVE matching, daily | `INTEL_OSV_DISABLED` |
 | `cdn.amazonlinux.com` | worker | Plain GETs of public repository metadata (`mirror.list`, `repomd.xml`, `updateinfo.xml.gz`), no data. Only once an Amazon Linux 2 or 2023 package is inventoried | Amazon Linux security advisories (ALAS), daily; a conditional GET when nothing changed | `INTEL_ALAS_DISABLED` |

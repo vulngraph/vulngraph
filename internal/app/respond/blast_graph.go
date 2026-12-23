@@ -23,14 +23,13 @@ func (s *BlastSummary) setGraph(br asset.BlastRadius) {
 	}
 	kept := boundedGraphAssets(br.Assets, maxGraphNodes)
 	s.GraphAssetsTruncated = len(kept) < len(br.Assets)
-	s.Truncated = s.Truncated || s.GraphAssetsTruncated
 	s.GraphAssets = make([]AssetRef, 0, len(kept))
 	inGraph := make(map[string]bool, len(kept))
 	for _, a := range kept {
 		s.GraphAssets = append(s.GraphAssets, AssetRef{ID: a.ID, Name: a.Name, Type: a.Type, Score: a.RiskScore})
 		inGraph[a.ID] = true
 	}
-	s.GraphEdges, s.GraphEdgesTruncated = boundedGraphEdges(br.Edges, inGraph, maxGraphEdges)
+	s.GraphEdges, s.GraphEdgesTruncated = boundedGraphEdges(br.Edges, inGraph, maxGraphEdges, s.GraphAssetsTruncated)
 }
 
 // boundedGraphAssets keeps the seed (index 0) and the highest-risk of the rest,
@@ -45,12 +44,15 @@ func boundedGraphAssets(assets []asset.Asset, limit int) []asset.Asset {
 }
 
 // boundedGraphEdges keeps the edges whose two ends are both in the graph,
-// privilege-escalation edges first, at most limit. Reports whether any edge of
-// the walk was left out, for either reason.
-func boundedGraphEdges(edges []asset.Edge, inGraph map[string]bool, limit int) ([]EdgeRef, bool) {
+// privilege-escalation edges first, at most limit. Reports whether edges were
+// left out by the cap, or by the asset cut; an edge to an asset the walk never
+// listed is not a cut.
+func boundedGraphEdges(edges []asset.Edge, inGraph map[string]bool, limit int, assetsCut bool) ([]EdgeRef, bool) {
 	var priv, other []EdgeRef
+	dropped := false
 	for _, e := range edges {
 		if !inGraph[e.SrcID] || !inGraph[e.DstID] {
+			dropped = true
 			continue
 		}
 		ref := EdgeRef{SrcID: e.SrcID, DstID: e.DstID, EdgeType: e.EdgeType}
@@ -61,8 +63,9 @@ func boundedGraphEdges(edges []asset.Edge, inGraph map[string]bool, limit int) (
 		}
 	}
 	out := append(priv, other...)
-	if len(out) > limit {
+	capped := len(out) > limit
+	if capped {
 		out = out[:limit]
 	}
-	return out, len(out) < len(edges)
+	return out, capped || (assetsCut && dropped)
 }

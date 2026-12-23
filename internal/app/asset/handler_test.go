@@ -57,6 +57,55 @@ func TestListAcceptsBareSortRisk(t *testing.T) {
 	}
 }
 
+// A malformed query parameter is a 400, never an unfiltered page: the caller
+// trusts that the page it got is the page it asked for. Matches GET /api/findings.
+func TestListRejectsInvalidParams(t *testing.T) {
+	h := NewHandler(nil, nil) // svc is nil: validation must reject before it is touched.
+	for _, q := range []string{
+		"exposed=maybe",
+		"sort=bogus",
+		"limit=abc",
+		"limit=-1",
+		"min_score=abc",
+		"min_score=-5",
+		"sort=risk&limit=abc",
+		"sort=risk&limit=-1",
+	} {
+		w := httptest.NewRecorder()
+		h.List(w, httptest.NewRequest(http.MethodGet, "/api/assets?"+q, nil))
+		require.Equal(t, http.StatusBadRequest, w.Code, "?%s must be rejected", q)
+		require.Contains(t, w.Header().Get("Content-Type"), "application/problem+json", "?%s", q)
+	}
+}
+
+func TestListAcceptsValidParams(t *testing.T) {
+	h := NewHandler(nil, nil)
+	for _, q := range []string{"sort=risk&exposed=false&limit=5", "sort=risk&min_score=0"} {
+		w := httptest.NewRecorder()
+		h.List(w, httptest.NewRequest(http.MethodGet, "/api/assets?"+q, nil))
+		require.Equal(t, http.StatusOK, w.Code, "?%s", q)
+	}
+}
+
+func TestParseListFilter(t *testing.T) {
+	for q, want := range map[string]Filter{
+		"":                          {},
+		"limit=0":                   {Limit: 0},
+		"limit=25":                  {Limit: 25},
+		"min_score=0":               {MinScore: 0},
+		"min_score=70":              {MinScore: 70},
+		"exposed=false":             {Exposed: false},
+		"exposed=true":              {Exposed: true},
+		"type=iam_role&q=x&limit=5": {Type: "iam_role", Search: "x", Limit: 5},
+	} {
+		v, err := url.ParseQuery(q)
+		require.NoError(t, err)
+		got, err := parseListFilter(v)
+		require.NoError(t, err, "?%s must be accepted", q)
+		require.Equal(t, want, got, "?%s", q)
+	}
+}
+
 func TestUnsupportedRiskParams(t *testing.T) {
 	// Stable order, so the error message is deterministic.
 	got := unsupportedRiskParams(url.Values{

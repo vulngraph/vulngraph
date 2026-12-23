@@ -26,6 +26,8 @@ contain breaking changes; they are called out in its entry.
 - A request with the wrong method for an API path (for example `GET /api/connectors/{id}`) now answers a 405 problem with `type: /errors/method-not-allowed`, `err_code: METHOD_NOT_ALLOWED` and an `Allow` header, instead of `type: /errors/internal` with no `err_code`.
 - `GET /api/findings/{id}/code-fix` answers 404 for a finding that does not exist, as the finding detail does, instead of 200 with an empty `links` list. The endpoint's 404 is now in the OpenAPI contract.
 - `POST /api/graph/cypher` returns `columns` in the query's `RETURN` order instead of alphabetical order.
+- `GET /api/assets` cursor pagination no longer drops rows. The cursor's `last_seen` was bound as a seconds-precision timestamp against a nanosecond column, so after the first page every remaining row sharing the page's last second (a whole sync batch) was skipped, and the walk ended with an empty page that looked complete. The cursor is now bound as epoch nanoseconds.
+- `GET /api/assets` returns 400 for an invalid `exposed` (not a boolean), `sort` (not `risk`), `limit` or `min_score` (not a non-negative integer) instead of ignoring it and returning an unfiltered page, matching `GET /api/findings`.
 
 ## [0.1.4] - 2026-12-22
 

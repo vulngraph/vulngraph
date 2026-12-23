@@ -117,6 +117,11 @@ type assetSummaryResponse struct {
 // finding rollup so the danger of a row is visible without opening it.
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	f, err := parseListFilter(q)
+	if err != nil {
+		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
+		return
+	}
 	if q.Get("sort") == "risk" {
 		// The risk view is a single ranked page over the whole estate — it is built
 		// from RiskiestResources, not from the inventory query, so NONE of the
@@ -131,26 +136,6 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		}
 		h.listByRisk(w, r)
 		return
-	}
-
-	f := Filter{
-		Provider:  q.Get("provider"),
-		Type:      q.Get("type"),
-		Region:    q.Get("region"),
-		AccountID: q.Get("account_id"),
-		Search:    q.Get("q"),
-		Cursor:    q.Get("cursor"),
-		Exposed:   q.Get("exposed") == "true",
-	}
-	if raw := q.Get("limit"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			f.Limit = n
-		}
-	}
-	if raw := q.Get("min_score"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			f.MinScore = n
-		}
 	}
 
 	assets, err := h.svc.List(r.Context(), f)
@@ -178,6 +163,46 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		page.NextCursor = EncodeCursor(assets[len(assets)-1])
 	}
 	writeJSON(r.Context(), w, http.StatusOK, page)
+}
+
+// parseListFilter validates the query of GET /api/assets and builds the
+// inventory Filter. A malformed value is an error, never an ignored parameter:
+// the caller trusts that the page it got is the page it asked for. It runs
+// before the sort=risk branch so both views reject the same bad input.
+func parseListFilter(q url.Values) (Filter, error) {
+	if sort := q.Get("sort"); sort != "" && sort != "risk" {
+		return Filter{}, errors.New("sort must be risk")
+	}
+	f := Filter{
+		Provider:  q.Get("provider"),
+		Type:      q.Get("type"),
+		Region:    q.Get("region"),
+		AccountID: q.Get("account_id"),
+		Search:    q.Get("q"),
+		Cursor:    q.Get("cursor"),
+	}
+	if raw := q.Get("exposed"); raw != "" {
+		exposed, err := strconv.ParseBool(raw)
+		if err != nil {
+			return Filter{}, errors.New("exposed must be true or false")
+		}
+		f.Exposed = exposed
+	}
+	if raw := q.Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			return Filter{}, errors.New("limit must be a non-negative integer")
+		}
+		f.Limit = n
+	}
+	if raw := q.Get("min_score"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			return Filter{}, errors.New("min_score must be a non-negative integer")
+		}
+		f.MinScore = n
+	}
+	return f, nil
 }
 
 // riskIgnoredParams are the query parameters the inventory list honours and the

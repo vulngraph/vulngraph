@@ -8175,7 +8175,7 @@ var mutations = []Mutation{
 		Guard: "TestRespondWorker_CancelsWhenFindingNoLongerQualifies", Pkg: "./internal/jobs",
 		File: "internal/jobs/respond.go",
 		Old:  "\tif suppressed {\n\t\treturn f, \"suppressed\", nil\n",
-		New:  "\tif false {\n\t\treturn f, \"suppressed\", nil\n",
+		New:  "\tif suppressed && false {\n\t\treturn f, \"suppressed\", nil\n",
 		Why:  "a queued decide proposes a fix for a finding a person suppressed since it was queued",
 	},
 	{

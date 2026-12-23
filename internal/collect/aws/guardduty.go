@@ -509,17 +509,22 @@ func guardDutyErrReason(err error) string {
 // by the listing reconcile nor for a deleted resource (listing-owned), so an
 // old threat staying open is visible as a broken listing, not as a live threat
 // alone.
+//
+// It runs after the sweep's unread scopes are in result: a region the deadline
+// cut off or never let start has no GuardDuty verdict at all, so a sweep that
+// left any scope unread closes nothing, whatever the regions it did read said.
 func (u *guardDutyUnread) apply(result *collect.Result, accountID string, now time.Time) {
 	id := dbutil.DeterministicID(guardDutyListingUnreadCheckID, accountID)
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if len(u.regions) == 0 {
 		// Closed only by a sweep that read at least one region's listing in
-		// full: one that read none (no credentials, no region) proves nothing.
-		if u.complete > 0 {
+		// full, and every scope it set out to: one that read none (no
+		// credentials, no region) or stopped short proves nothing.
+		if u.complete > 0 && len(result.UnreadScopes) == 0 {
 			result.ClosedFindings = append(result.ClosedFindings, collect.FindingClosure{
 				ID: id, Source: "aws_guardduty", Reason: finding.ReasonFixed,
-				Note: fmt.Sprintf("GuardDuty listing read in full in all %d region(s) read", u.complete),
+				Note: fmt.Sprintf("GuardDuty listing read in full in %d region(s); the sweep left no region unread", u.complete),
 			})
 		}
 		return

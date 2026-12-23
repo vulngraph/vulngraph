@@ -2886,8 +2886,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestGuardDutyUnread", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/guardduty.go",
-		Old:  "\t\tif u.complete > 0 {\n",
-		New:  "\t\tif true {\n",
+		Old:  "\t\tif u.complete > 0 && len(result.UnreadScopes) == 0 {\n",
+		New:  "\t\tif len(result.UnreadScopes) == 0 {\n",
 		Why:  "a sweep that read no GuardDuty listing at all (no credentials) closes the listing-unread finding as if every region had been read",
 	},
 	{
@@ -7827,6 +7827,13 @@ var mutations = []Mutation{
 		Old:  "if awssdk.ToString(r.OptInStatus) == notOptedIn {",
 		New:  "if false {",
 		Why:  "a configured region the account never enabled is swept, every call there refused",
+	},
+	{
+		Guard: "TestGuardDutyUnread_UnreadScopesCloseNothing", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/guardduty.go",
+		Old:  "if u.complete > 0 && len(result.UnreadScopes) == 0 {",
+		New:  "if u.complete > 0 {",
+		Why:  "a budget-cut sweep closes the GuardDuty listing-unread finding for regions it never read",
 	},
 	{
 		Guard: "TestBaseConfig_SilentEndpointFailsFast", Pkg: "./internal/collect/aws",

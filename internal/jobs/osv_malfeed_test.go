@@ -3,14 +3,18 @@ package jobs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/intel/osv"
+	"github.com/vulngraph/vulngraph/internal/obs"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
@@ -22,11 +26,49 @@ import (
 type fakeMalFeedQuerier struct {
 	records []osv.MalRecord
 	headSHA string
+	skipped []osv.MalSkip
 	err     error
 }
 
-func (f *fakeMalFeedQuerier) FetchSince(context.Context, string) ([]osv.MalRecord, string, error) {
-	return f.records, f.headSHA, f.err
+func (f *fakeMalFeedQuerier) FetchSince(context.Context, string) ([]osv.MalRecord, string, []osv.MalSkip, error) {
+	return f.records, f.headSHA, f.skipped, f.err
+}
+
+func TestMalFeedWorker_Work_RateLimitSnoozesWithoutFailing(t *testing.T) {
+	limited := fmt.Errorf("FetchSince: %w", &osv.RateLimitedError{Status: 403, ResetAt: time.Now().Add(20 * time.Minute)})
+	w := &MalFeedWorker{querier: &fakeMalFeedQuerier{err: limited}, assets: &fakePackageStore{}, findings: &fakeFindingStore{}}
+
+	err := w.Work(t.Context(), &river.Job[RefreshMalFeedArgs]{})
+
+	var snooze *rivertype.JobSnoozeError
+	require.ErrorAs(t, err, &snooze, "a rate limit must snooze, not fail an attempt")
+	require.InDelta(t, (20 * time.Minute).Seconds(), snooze.Duration.Seconds(), 5)
+}
+
+func TestMalFeedSnoozeDelay_Bounds(t *testing.T) {
+	require.Equal(t, malFeedSnoozeMin, malFeedSnoozeDelay(-time.Hour), "a reset already in the past must not hot-loop")
+	require.Equal(t, 30*time.Minute, malFeedSnoozeDelay(30*time.Minute))
+	require.Equal(t, malFeedSnoozeMax, malFeedSnoozeDelay(48*time.Hour), "a bad header must not park the feed for days")
+}
+
+func TestMalFeedWorker_Work_SkippedFilesDoNotFailAndAreCounted(t *testing.T) {
+	m := obs.New()
+	w := &MalFeedWorker{
+		querier: &fakeMalFeedQuerier{headSHA: "sha1", skipped: []osv.MalSkip{
+			{Path: "osv/malicious/npm/a/MAL-1.json", Reason: osv.MalSkipInvalid},
+			{Path: "osv/malicious/npm/b/MAL-2.json", Reason: osv.MalSkipInvalid},
+			{Path: "osv/malicious/npm/c/MAL-3.json", Reason: osv.MalSkipNotFound},
+		}},
+		assets:   &fakePackageStore{},
+		findings: &fakeFindingStore{},
+		metrics:  m,
+	}
+	require.NoError(t, w.Work(t.Context(), &river.Job[RefreshMalFeedArgs]{}))
+	got := map[string]float64{}
+	for _, sample := range gatherMetric(t, m.Registry(), "graph_osv_malfeed_skipped_files_total") {
+		got[labelValue(sample, "reason")] = sample.GetCounter().GetValue()
+	}
+	require.Equal(t, map[string]float64{osv.MalSkipInvalid: 2, osv.MalSkipNotFound: 1}, got)
 }
 
 func TestMalFeedWorker_Work_CreatesFindingForMatchedPackage(t *testing.T) {

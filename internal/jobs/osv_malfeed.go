@@ -9,11 +9,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
+	"github.com/rs/zerolog"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/db/sqlcgen"
 	"github.com/vulngraph/vulngraph/internal/intel/osv"
+	"github.com/vulngraph/vulngraph/internal/obs"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -31,7 +33,19 @@ const malFeedInterval = 1 * time.Hour
 // MalFeedQuerier walks ossf/malicious-packages incrementally.
 // *osv.MalFeedClient implements it; tests fake it.
 type MalFeedQuerier interface {
-	FetchSince(ctx context.Context, lastSHA string) (records []osv.MalRecord, headSHA string, err error)
+	FetchSince(ctx context.Context, lastSHA string) (records []osv.MalRecord, headSHA string, skipped []osv.MalSkip, err error)
+}
+
+// Bounds on how long a rate-limited run waits before trying again. The floor
+// keeps a reset time already in the past from becoming a hot retry loop; the
+// ceiling keeps a bad header from parking the feed for days.
+const (
+	malFeedSnoozeMin = time.Minute
+	malFeedSnoozeMax = 2 * time.Hour
+)
+
+func malFeedSnoozeDelay(until time.Duration) time.Duration {
+	return min(max(until, malFeedSnoozeMin), malFeedSnoozeMax)
 }
 
 // RefreshMalFeedArgs re-diffs the package inventory against newly-published
@@ -60,6 +74,9 @@ func (*MalFeedWorker) Timeout(_ *river.Job[RefreshMalFeedArgs]) time.Duration {
 // MalFeedWorker walks ossf/malicious-packages incrementally (via
 // MalFeedQuerier) and cross-references any new advisories against the current
 // package inventory, independent of the daily per-package refresh_osv sweep.
+// A file the feed ships unusable is skipped, counted and logged, never retried
+// (see FetchSince); the daily sweep still covers its MAL-* advisory. A GitHub
+// rate limit snoozes the job to the reset time instead of failing an attempt.
 // It only ever ADDS findings — resolution stays owned entirely by refresh_osv's
 // own reconcile pass (osv.go), so the two jobs' responsibilities never
 // collide. A finding this job creates on a package still inside
@@ -72,6 +89,25 @@ type MalFeedWorker struct {
 	assets   PackageStore
 	findings FindingStore
 	pool     *pgxpool.Pool // nil only in unit tests; the watermark read/write is skipped
+	metrics  *obs.Metrics  // nil-safe
+}
+
+// recordSkipped counts the files a run gave up on. They are not retried: the
+// watermark moves past them, and only the daily refresh_osv sweep can still
+// find their advisories.
+func (w *MalFeedWorker) recordSkipped(logger *zerolog.Logger, skipped []osv.MalSkip) {
+	if len(skipped) == 0 {
+		return
+	}
+	byReason := map[string]int{}
+	for _, s := range skipped {
+		byReason[s.Reason]++
+	}
+	for reason, n := range byReason {
+		w.metrics.ObserveMalFeedSkipped(reason, n)
+	}
+	logger.Error().Int("skipped_files", len(skipped)).
+		Msg("osv malfeed: advisory files skipped and not retried; refresh_osv's daily sweep is the only path left for them")
 }
 
 func (w *MalFeedWorker) Work(ctx context.Context, _ *river.Job[RefreshMalFeedArgs]) error {
@@ -94,10 +130,19 @@ func (w *MalFeedWorker) Work(ctx context.Context, _ *river.Job[RefreshMalFeedArg
 		lastSHA = sha
 	}
 
-	records, headSHA, err := w.querier.FetchSince(ctx, lastSHA)
+	records, headSHA, skipped, err := w.querier.FetchSince(ctx, lastSHA)
 	if err != nil {
+		var limited *osv.RateLimitedError
+		if errors.As(err, &limited) {
+			// A retry before the quota returns only spends an attempt and more
+			// API calls; wait it out without counting a failure.
+			delay := malFeedSnoozeDelay(time.Until(limited.ResetAt))
+			logger.Warn().Err(err).Dur("snooze", delay).Msg("osv malfeed: GitHub rate limited — snoozing until the quota returns")
+			return river.JobSnooze(delay)
+		}
 		return fmt.Errorf("Work: fetch malfeed: %w", err)
 	}
+	w.recordSkipped(logger, skipped)
 
 	// The watermark is persisted at the END of Work, only after every step
 	// that consumes `records` has actually succeeded — deliberately NOT here,

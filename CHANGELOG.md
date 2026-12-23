@@ -7,6 +7,8 @@ contain breaking changes; they are called out in its entry.
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-23
+
 ### Fixed
 - On ClickHouse Cloud, every full correlation sweep could fail with `PublishFindingRisk: pinned 0 rows, expected N`. The pooled connections reach different replicas, and the pin and its count read the rows the same publish had just inserted on another connection; a replica that had not yet caught up saw none of them. Both reads now use `select_sequential_consistency=1`, which makes a SharedMergeTree replica catch up with every acknowledged insert first and is ignored by a single-node MergeTree. The count check still fails the publish when rows are missing.
 - The AWS SSM compliance read sent a `ResourceType` filter that AWS rejects on `ListResourceComplianceSummaries`, so every Patch and Association listing failed and no instance ever got a compliance verdict. It now filters by compliance type only and keeps the `ManagedInstance` summaries itself, and the test fake rejects filter keys AWS does not accept.

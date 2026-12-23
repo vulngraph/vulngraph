@@ -528,7 +528,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		resp.Result = map[string]any{
 			"protocolVersion": negotiateVersion(req.Params),
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}, "resources": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "vulngraph", "title": "Vulngraph", "version": "0.1.4"},
+			"serverInfo":      map[string]any{"name": "vulngraph", "title": "Vulngraph", "version": "0.1.5"},
 			"instructions":    serverInstructions,
 		}
 	case "ping":

@@ -43,7 +43,7 @@ the worker's memory use; account for the full process and the two datastores.
 The chart's default image is this project's own multi-arch (amd64 + arm64)
 image, which `.github/workflows/release.yaml` publishes to
 `ghcr.io/vulngraph/vulngraph` on every tagged release (`vX.Y.Z`). The chart
-pulls the tag named by its `appVersion` (`0.1.4` in `Chart.yaml`), so the chart
+pulls the tag named by its `appVersion` (`0.1.5` in `Chart.yaml`), so the chart
 at a release tag runs that release's image. The fastest path is:
 
 ```sh

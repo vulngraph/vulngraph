@@ -5,6 +5,8 @@ import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
 
+const oauthOn = http.get("/api/oauth/status", () => HttpResponse.json({ enabled: true }));
+
 test("the shown client configs include an Authorization header for the auth-gated endpoint", async () => {
   server.use(meHandler("viewer"));
 
@@ -28,6 +30,7 @@ test("an admin sees the client registry and removes a client", async () => {
   let deleted = "";
   server.use(
     meHandler("admin"),
+    oauthOn,
     http.get("/api/oauth/grants", () => HttpResponse.json({ items: [] })),
     http.get("/api/oauth/clients", () =>
       HttpResponse.json({
@@ -62,6 +65,7 @@ test("a non-admin is not shown the client registry", async () => {
   let asked = false;
   server.use(
     meHandler("analyst"),
+    oauthOn,
     http.get("/api/oauth/grants", () => HttpResponse.json({ items: [] })),
     http.get("/api/oauth/clients", () => {
       asked = true;
@@ -73,4 +77,54 @@ test("a non-admin is not shown the client registry", async () => {
   await screen.findByText("Connected clients");
   expect(screen.queryByText(/Registered clients/)).toBeNull();
   expect(asked).toBe(false);
+});
+
+test("with MCP OAuth off the OAuth block is not shown and its routes are not called", async () => {
+  let asked = false;
+  server.use(
+    meHandler("admin"),
+    http.get("/api/oauth/grants", () => {
+      asked = true;
+      return HttpResponse.json({ items: [] });
+    }),
+    http.get("/api/oauth/clients", () => {
+      asked = true;
+      return HttpResponse.json({ items: [] });
+    }),
+  );
+  renderApp("/settings?sub=mcp");
+
+  expect(await screen.findByText(/MCP OAuth is off on this deployment/)).toBeInTheDocument();
+  expect(screen.queryByText(/With OAuth/)).toBeNull();
+  expect(screen.queryByText(/only needs the URL/)).toBeNull();
+  expect(screen.queryByText("Connected clients")).toBeNull();
+  expect(screen.getByText("With an API key")).toBeInTheDocument();
+  expect(asked).toBe(false);
+});
+
+test("with MCP OAuth on, a failed read of the connected clients is shown, not hidden", async () => {
+  server.use(
+    meHandler("viewer"),
+    oauthOn,
+    http.get("/api/oauth/grants", () =>
+      HttpResponse.json({ title: "Internal Server Error", status: 500, detail: "grants read failed" }, { status: 500 }),
+    ),
+  );
+  renderApp("/settings?sub=mcp");
+
+  expect(await screen.findByText(/With OAuth/)).toBeInTheDocument();
+  expect(await screen.findByText(/Connected clients could not be read/)).toBeInTheDocument();
+});
+
+test("a failed OAuth status read says so", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/oauth/status", () =>
+      HttpResponse.json({ title: "Internal Server Error", status: 500, detail: "boom" }, { status: 500 }),
+    ),
+  );
+  renderApp("/settings?sub=mcp");
+
+  expect(await screen.findByText(/Could not read whether MCP OAuth is enabled/)).toBeInTheDocument();
+  expect(screen.queryByText(/With OAuth/)).toBeNull();
 });

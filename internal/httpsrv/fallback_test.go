@@ -44,7 +44,7 @@ func TestAPIFallback_NonAPIPathStillServesSPA(t *testing.T) {
 }
 
 // With no LLM provider there is no chat handler. The route must still exist and
-// say why, not fall through to "no such API endpoint".
+// say why, not fall through to "no such endpoint".
 func TestChat_WithoutProviderIs503NotUnknownEndpoint(t *testing.T) {
 	srv := New(":0", Handlers{Auth: auth.NewHandlerBypass(), Explore: &explore.Handler{}})
 	req := httptest.NewRequest(http.MethodPost, "/api/chat", strings.NewReader(`{"messages":[]}`))
@@ -53,4 +53,44 @@ func TestChat_WithoutProviderIs503NotUnknownEndpoint(t *testing.T) {
 	srv.Handler.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), "no LLM provider configured")
+}
+
+// With MCP OAuth off, an OAuth client's probes must read as absent: a 200
+// index.html would be parsed as metadata or a registration answer.
+func TestFallback_UnmountedOAuthIsProblem404(t *testing.T) {
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/.well-known/oauth-authorization-server"},
+		{http.MethodGet, "/.well-known/oauth-protected-resource"},
+		{http.MethodGet, "/.well-known/anything-else"},
+		{http.MethodPost, "/oauth/register"},
+		{http.MethodPost, "/oauth/token"},
+		{http.MethodDelete, "/findings"},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{}`))
+			req.Header.Set("Content-Type", "application/json")
+			newTestServer().Handler.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+			require.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
+		})
+	}
+}
+
+// A non-GET request to a path that exists under another method is a 405, as
+// on /api/.
+func TestFallback_NonAPIWrongMethodIsProblem405(t *testing.T) {
+	rec := httptest.NewRecorder()
+	newTestServer().Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/readyz", nil))
+	require.Equal(t, http.StatusMethodNotAllowed, rec.Code, rec.Body.String())
+	require.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
+}
+
+// The status route answers whether or not OAuth is mounted.
+func TestOAuthStatus_ReportsWhetherMounted(t *testing.T) {
+	srv := New(":0", Handlers{Auth: auth.NewHandlerBypass(), Explore: &explore.Handler{}})
+	rec := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/oauth/status", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.JSONEq(t, `{"enabled":false}`, rec.Body.String())
 }

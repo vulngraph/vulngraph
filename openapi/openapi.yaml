@@ -184,6 +184,8 @@ paths:
   /api/agent/work-items/{id}/cancel:
     $ref: './domains/agentwork.yaml#/components/pathItems/cancelWorkItem'
 
+  /api/oauth/status:
+    $ref: './domains/mcpauth.yaml#/components/pathItems/status'
   /api/oauth/requests/{id}:
     $ref: './domains/mcpauth.yaml#/components/pathItems/request'
   /api/oauth/requests/{id}/approve:

@@ -18,6 +18,7 @@ import { PackageInstallSummary } from "../components/InstalledIn";
 import { isPackageId } from "../lib/locations";
 import { openVerify } from "../lib/verify";
 import { bandLabel, scoreToBand, shortenId } from "../lib/format";
+import { assetTypeLabel, sourceLabel } from "../lib/labels";
 import type { FindingContext } from "../lib/api";
 
 export function FindingDetail() {
@@ -45,9 +46,9 @@ export function FindingDetail() {
 
       {/* Header — title + signals at a glance */}
       <div className="mb-4">
-        <div className="flex items-start justify-between gap-3">
-          <h1 className="font-display text-xl text-text">{f.title}</h1>
-          <div className="flex shrink-0 items-center gap-2">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <h1 className="min-w-0 flex-1 basis-64 break-words font-display text-xl text-text">{f.title}</h1>
+          <div className="flex flex-wrap items-center gap-2">
             <SuppressControl finding={f} />
             <ResolveControl finding={f} />
             {f.resource_id && (
@@ -67,7 +68,7 @@ export function FindingDetail() {
             </button>
           </div>
         </div>
-        <div className="mt-1 text-[11px] text-text-3">{f.source} · {f.check_id ?? f.type}</div>
+        <div className="mt-1 text-[11px] text-text-3 wrap-anywhere">{sourceLabel(f.source)} · {f.check_id ?? f.type}</div>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <ScoreBadge score={f.score} band={f.score_band} />
           <SeverityBadge severity={f.severity} />
@@ -183,7 +184,7 @@ export function FindingDetail() {
                 <dd className="max-w-xs truncate font-mono text-[11px] text-text-3" title={f.resource_id}>{f.resource_id}</dd>
               </div>
             )}
-            <Row label="Type" value={f.resource_type ?? f.type} />
+            <Row label="Type" value={f.resource_type ? assetTypeLabel(f.resource_type) : f.type} />
             {f.resource_name && <Row label="Name" value={f.resource_name} />}
             <Row label="Region" value={f.region ?? f.provenance.region ?? "—"} />
             <Row label="Detected" value={new Date(f.detected_at).toLocaleString()} />
@@ -194,8 +195,10 @@ export function FindingDetail() {
         <Card>
           <SectionTitle>Origin</SectionTitle>
           <dl className="space-y-1.5 text-xs">
-            {(f.provenance.connector || f.source) && (
-              <Row label="Source" value={f.provenance.connector || f.source} />
+            {f.provenance.connector ? (
+              <Row label="Connector" value={sourceLabel(f.provenance.connector)} />
+            ) : f.source && (
+              <Row label="Source" value={sourceLabel(f.source)} />
             )}
             {f.provenance.account_id && <Row label="Account" value={f.provenance.account_id} mono />}
             {/* Owner/environment as routed (ADR 089) — the values alerts and the
@@ -215,7 +218,7 @@ export function FindingDetail() {
                 <div className="mb-1 text-[11px] uppercase tracking-wide text-text-3">Can reach</div>
                 {f.blast.by_type && Object.entries(f.blast.by_type).map(([type, count]) => (
                   <div key={type} className="flex justify-between text-[11px]">
-                    <span className="text-text-3 capitalize">{type.replace(/_/g, " ")}</span>
+                    <span className="text-text-3">{assetTypeLabel(type)}</span>
                     <span className="tabular-nums text-text-2">{count}</span>
                   </div>
                 ))}
@@ -286,7 +289,7 @@ export function FindingDetail() {
                   className="flex w-full items-center gap-3 rounded-lg border border-border-subtle bg-surface px-3 py-2.5 text-left hover:border-teal/30 hover:bg-teal/5 transition-colors group">
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-medium text-text group-hover:text-teal transition-colors">{a.name || cleanResourceId(a.id)}</div>
-                    <div className="mt-0.5 text-[11px] text-text-3">{a.type?.replace(/_/g, " ")}</div>
+                    <div className="mt-0.5 text-[11px] text-text-3">{assetTypeLabel(a.type)}</div>
                   </div>
                   {(a.max_score ?? 0) > 0 && (
                     <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] font-medium tabular-nums ${
@@ -323,8 +326,8 @@ export function FindingDetail() {
           <SectionTitle>Other vulnerabilities on this resource ({f.peers.length})</SectionTitle>
           <div className="space-y-0.5">
             {f.peers.map((p, i) => (
-              <div key={`${p.check_id}-${i}`} className="flex items-center gap-2 rounded px-1 py-1 text-[11px] text-text-3">
-                <span className="font-mono text-text-2">{p.check_id}</span>
+              <div key={`${p.check_id}-${i}`} className="flex flex-wrap items-center gap-2 rounded px-1 py-1 text-[11px] text-text-3">
+                <span className="min-w-0 font-mono text-text-2 wrap-anywhere">{p.check_id}</span>
                 {p.score_band && (
                   <span className={`rounded border px-1 py-0.5 text-[11px] font-medium uppercase ${
                     p.score_band === "page" ? "border-red/30 bg-red/10 text-red"

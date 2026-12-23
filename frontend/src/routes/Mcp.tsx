@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Card, Empty, ErrorNote } from "../components/ui";
 import { ConfirmButton } from "../components/form";
 import { copyText } from "../lib/clipboard";
-import { useDeleteOAuthClient, useIsAdmin, useOAuthClients, useOAuthGrants, useRevokeOAuthGrant } from "../lib/queries";
+import { errorMessage } from "../lib/api";
+import { useDeleteOAuthClient, useIsAdmin, useOAuthClients, useOAuthGrants, useOAuthStatus, useRevokeOAuthGrant } from "../lib/queries";
 
 // Mirrors every tool registered in internal/app/mcp — keep in lockstep when a
 // tool is added, removed, or reworded. TestEveryMCPToolIsDocumented fails when
@@ -82,6 +83,8 @@ const MCP_TOOLS = [
 
 export function MCPSection() {
   const [copied, setCopied] = useState<string | null>(null);
+  const oauthStatus = useOAuthStatus();
+  const oauth = oauthStatus.data?.enabled === true;
   const origin = window.location.origin;
   const mcpUrl = `${origin}/api/mcp`;
 
@@ -134,28 +137,47 @@ export function MCPSection() {
             {mcpUrl}
           </button>
           <span className="ml-1 inline-block w-14 text-[11px] text-emerald">{copied === "url" ? "copied" : ""}</span>
-          . Connect Claude, Cursor, or any MCP-compatible client to query your security data in plain language. A
-          client that supports MCP OAuth only needs the URL: it sends you to a consent page, where you choose its
-          access (when an admin set <span className="font-mono text-teal">MCP_OAUTH_ISSUER</span>). Otherwise mint
-          an API key under Settings → API Keys and substitute it for{" "}
+          . Connect Claude, Cursor, or any MCP-compatible client to query your security data in plain language.{" "}
+          {oauth ? (
+            <>
+              A client that supports MCP OAuth only needs the URL: it sends you to a consent page, where you choose
+              its access. Otherwise mint an API key
+            </>
+          ) : (
+            <>Mint an API key</>
+          )}{" "}
+          under Settings → API Keys and substitute it for{" "}
           <span className="font-mono text-teal">&lt;your API key&gt;</span> below.
+          {oauthStatus.data?.enabled === false && (
+            <>
+              {" "}MCP OAuth is off on this deployment; an admin turns it on by setting{" "}
+              <span className="font-mono text-teal">MCP_OAUTH_ISSUER</span>.
+            </>
+          )}
         </p>
+        {oauthStatus.isError && (
+          <ErrorNote message={`Could not read whether MCP OAuth is enabled: ${errorMessage(oauthStatus.error)}`} />
+        )}
 
-        <div className="mb-2 text-[11px] uppercase tracking-wide text-text-3">With OAuth (you approve the client in the browser)</div>
-        <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-          <ConfigSnippet
-            label="Claude Code"
-            value={claudeCodeOAuth}
-            copied={copied === "claude-code"}
-            onCopy={() => copy(claudeCodeOAuth, "claude-code")}
-          />
-          <ConfigSnippet
-            label="Cursor (.cursor/mcp.json)"
-            value={cursorOAuthConfig}
-            copied={copied === "cursor-oauth"}
-            onCopy={() => copy(cursorOAuthConfig, "cursor-oauth")}
-          />
-        </div>
+        {oauth && (
+          <>
+            <div className="mb-2 text-[11px] uppercase tracking-wide text-text-3">With OAuth (you approve the client in the browser)</div>
+            <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+              <ConfigSnippet
+                label="Claude Code"
+                value={claudeCodeOAuth}
+                copied={copied === "claude-code"}
+                onCopy={() => copy(claudeCodeOAuth, "claude-code")}
+              />
+              <ConfigSnippet
+                label="Cursor (.cursor/mcp.json)"
+                value={cursorOAuthConfig}
+                copied={copied === "cursor-oauth"}
+                onCopy={() => copy(cursorOAuthConfig, "cursor-oauth")}
+              />
+            </div>
+          </>
+        )}
 
         <div className="mb-2 text-[11px] uppercase tracking-wide text-text-3">With an API key</div>
         <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -173,8 +195,12 @@ export function MCPSection() {
           />
         </div>
 
-        <ConnectedClients />
-        <RegisteredClients />
+        {oauth && (
+          <>
+            <ConnectedClients />
+            <RegisteredClients />
+          </>
+        )}
 
         <div className="border-t border-border-subtle pt-3">
           <div className="mb-2 text-[11px] uppercase tracking-wide text-text-3">Available tools</div>
@@ -207,13 +233,15 @@ function ConfigSnippet({ label, value, copied, onCopy }: { label: string; value:
 }
 
 // ConnectedClients lists the MCP clients connected through OAuth (yours; an
-// admin can show everyone's) with a disconnect. Hidden while MCP OAuth is off.
+// admin can show everyone's) with a disconnect. Rendered only while MCP OAuth
+// is on, so a failed read is a real failure and is shown.
 function ConnectedClients() {
   const isAdmin = useIsAdmin();
   const [all, setAll] = useState(false);
   const { data, error, isLoading } = useOAuthGrants(all);
   const revoke = useRevokeOAuthGrant();
-  if (isLoading || error) return null;
+  if (isLoading) return null;
+  if (error) return <ErrorNote message={`Connected clients could not be read: ${errorMessage(error)}`} />;
   const grants = data?.items ?? [];
   return (
     <div className="mb-4 border-t border-border-subtle pt-3">
@@ -254,12 +282,13 @@ function ConnectedClients() {
 // RegisteredClients is the client registry, for an admin: every client that
 // registered itself, with a remove that also disconnects everyone using it.
 // Registration is open, so this is where junk registrations filling the
-// registry are cleared. Hidden while MCP OAuth is off.
+// registry are cleared. Rendered only while MCP OAuth is on.
 function RegisteredClients() {
   const isAdmin = useIsAdmin();
   const { data, error, isLoading } = useOAuthClients(isAdmin);
   const remove = useDeleteOAuthClient();
-  if (!isAdmin || isLoading || error) return null;
+  if (!isAdmin || isLoading) return null;
+  if (error) return <ErrorNote message={`Registered clients could not be read: ${errorMessage(error)}`} />;
   const clients = data?.items ?? [];
   return (
     <div className="mb-4 border-t border-border-subtle pt-3">

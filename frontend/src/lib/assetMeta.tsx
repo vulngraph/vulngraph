@@ -26,6 +26,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { timeAgo as timeAgoBase } from "./format";
+import { assetTypeLabel } from "./labels";
 
 // Visual metadata for asset rows — maps a backend asset `type` to an icon + tint,
 // and a `provider` to a brand colour. Unknown types fall back to a neutral Box.
@@ -125,7 +126,7 @@ const kubernetesHeaderLabel: Record<string, string> = {
 };
 
 export function headerTypeLabel(type: string): string {
-  return kubernetesHeaderLabel[type] ?? (typeMetaFor(type).label || type);
+  return kubernetesHeaderLabel[type] ?? (typeMetaFor(type).label || assetTypeLabel(type));
 }
 
 const providerColor: Record<string, string> = {

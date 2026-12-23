@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import scoreBands from "../generated/score-bands.json";
-import { SCORE_THRESHOLDS, bandAtLeast, bandLabel, bandTone, scoreToBand } from "./format";
+import { SCORE_THRESHOLDS, bandAtLeast, bandLabel, bandTone, scoreToBand, shortenId } from "./format";
 
 describe("score bands", () => {
   test("every server band has a label and a tone, and nothing else does", () => {
@@ -10,6 +10,8 @@ describe("score bands", () => {
       expect(bandLabel(band)).not.toBe("");
     }
     expect(bandLabel("auto")).toBe("");
+    // Not "low": that word is a scanner severity, a different scale.
+    expect(bandLabel("monitor")).toBe("monitor");
     expect(bandTone("high")).toBe("text-orange");
   });
 
@@ -35,5 +37,19 @@ describe("score bands", () => {
     expect(bandAtLeast("", "pipeline")).toBe(false);
     expect(bandAtLeast(undefined, "pipeline")).toBe(false);
     expect(bandAtLeast("monitor", "pipeline")).toBe(false);
+  });
+});
+
+describe("shortenId", () => {
+  test("a GitHub workflow id reads as its repo and path", () => {
+    expect(shortenId("github:https://api.github.com:workflow:ClickHouse/-shabroo:.github/workflows/master.yml:b6ddef8256ad3d6984116a4d"))
+      .toBe("ClickHouse/-shabroo/.github/workflows/master.yml");
+  });
+  test("other GitHub visibility ids name their kind and key", () => {
+    expect(shortenId("github:https://ghe.example.com/api/v3:org:acme")).toBe("org acme");
+  });
+  test("ARNs and long ids keep their rules", () => {
+    expect(shortenId("arn:aws:iam::1:role/MyRole")).toBe("MyRole");
+    expect(shortenId("x".repeat(60))).toBe(`${"x".repeat(22)}…${"x".repeat(16)}`);
   });
 });

@@ -1,0 +1,171 @@
+// Presentation of an asset's free-form metadata map: a curated, labelled set
+// for people, and the internal bookkeeping (provenance stamps, snapshots,
+// whole recorded documents) kept apart so the asset page can tuck it behind a
+// disclosure instead of printing it as if it were a fact about the resource.
+
+import { formatDateTime, stripVersionSuffix } from "./format";
+import { humanize } from "./labels";
+
+// A row is one value, or, for structured metadata (firewall rules, network
+// interfaces, tunnel routes), one readable line per entry in items.
+export type MetaRow = { key: string; label: string; value: string; mono: boolean; items?: string[] };
+
+const LABELS: Record<string, string> = {
+  access_key_age_days: "Access key age",
+  active_key_count: "Active access keys",
+  created_days: "Created (days ago)",
+  deploy_keys_write: "Deploy keys with write access",
+  egress: "Egress rules",
+  exec_role: "Execution role",
+  image_id: "Image digest",
+  ingress: "Ingress rules",
+  last_used_days: "Last used (days ago)",
+  network_interfaces: "Network interfaces",
+  password_last_used_days: "Password last used",
+  permission_boundary_arn: "Permission boundary",
+  privilege_tier_source: "Privilege tier evidence",
+  url_auth_type: "Function URL auth",
+  url_qualifiers: "Function URL qualifiers",
+};
+
+// Keys that are bookkeeping, or whole recorded documents, rather than facts a
+// row can show.
+const INTERNAL_KEYS = new Set(["context_repo_id", "organization_membership", "trust_policy"]);
+
+function isInternal(key: string): boolean {
+  return key.startsWith("prov_") || key.endsWith("_snapshot") || INTERNAL_KEYS.has(key);
+}
+
+// Firewall rules (security group, NSG, NACL) read as "tcp 22 from
+// 0.0.0.0/0". Other entries (Cloudflare tunnel routes, GCP network
+// interfaces) read as their labelled fields.
+const RULE_KEYS = new Set(["ingress", "egress"]);
+
+const MONO_WORDS = new Set(["arn", "digest", "id", "ip", "link", "ref", "selector", "url"]);
+
+function scalar(v: unknown): string {
+  if (v === null || v === undefined || v === "") return "";
+  if (Array.isArray(v)) return v.map(scalar).filter(Boolean).join(", ");
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+
+function ruleLine(r: Record<string, unknown>): string | null {
+  if (!("protocol" in r) && !("from_port" in r)) return null;
+  const from = scalar(r.from_port);
+  const to = scalar(r.to_port);
+  const ports = from && to && from !== to ? `${from}-${to}` : from || to;
+  const peers = scalar(r.cidrs ?? r.sources ?? r.source ?? r.cidr ?? r.ranges);
+  const parts = [scalar(r.access), scalar(r.protocol) || "any", ports, peers && `from ${peers}`];
+  if (r.priority !== undefined) parts.push(`priority ${scalar(r.priority)}`);
+  return parts.filter(Boolean).join(" ");
+}
+
+// fieldWord names a field inside a line: lower case, acronyms kept
+// ("external_ip" -> "external IP", "ip_range" -> "IP range").
+function fieldWord(k: string): string {
+  const h = humanize(k);
+  return /^[A-Z][a-z]/.test(h) ? h.charAt(0).toLowerCase() + h.slice(1) : h;
+}
+
+function entryLine(e: unknown): string {
+  if (e === null || typeof e !== "object" || Array.isArray(e)) return scalar(e);
+  return Object.entries(e as Record<string, unknown>)
+    .map(([k, v]) => [fieldWord(k), scalar(v)] as const)
+    .filter(([, v]) => v !== "")
+    .map(([k, v]) => `${k} ${v}`)
+    .join(" · ");
+}
+
+// structuredItems reads a JSON metadata value as one line per entry, or null
+// when the value is not JSON.
+export function structuredItems(key: string, value: string): string[] | null {
+  if (!/^\s*[[{]/.test(value)) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return null;
+  }
+  const entries: unknown[] = Array.isArray(parsed)
+    ? parsed
+    : Object.entries(parsed as Record<string, unknown>).map(([k, v]) => ({ [k]: v }));
+  return entries
+    .map((e) => {
+      const rule = RULE_KEYS.has(key) && e && typeof e === "object" && !Array.isArray(e)
+        ? ruleLine(e as Record<string, unknown>)
+        : null;
+      return rule ?? entryLine(e);
+    })
+    .filter(Boolean);
+}
+
+// metaLabel names a metadata key ("mfa_required_to_assume" -> "MFA required to assume").
+export function metaLabel(key: string): string {
+  return LABELS[key] ?? humanize(key);
+}
+
+// changeFieldLabel names a change-history field: "meta:package_type" is the
+// package_type metadata key.
+export function changeFieldLabel(field: string): string {
+  return metaLabel(field.startsWith("meta:") ? field.slice(5) : field);
+}
+
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
+
+// metaValue makes a metadata value readable: known counters in words,
+// timestamps in the app's date format, enum values without underscores.
+export function metaValue(key: string, value: string): string {
+  if (key === "version" || key === "Version") return stripVersionSuffix(value);
+  if (key === "password_last_used_days") {
+    const n = parseInt(value, 10);
+    if (n < 0) return "never logged in";
+    if (n === 0) return "today";
+    if (n === 1) return "yesterday";
+    return `${n} days ago`;
+  }
+  if (key === "access_key_age_days") {
+    const n = parseInt(value, 10);
+    return n === 0 ? "< 1 day" : `${n} days old`;
+  }
+  if (key === "active_key_count") {
+    const n = parseInt(value, 10);
+    return n === 0 ? "none" : `${n} active`;
+  }
+  if (key === "policies" && value.startsWith("[")) {
+    try {
+      const arr = JSON.parse(value) as Array<{ name?: string; arn?: string }>;
+      return arr.map((p) => p.name ?? p.arn ?? "?").join(", ") || value;
+    } catch {
+      return value;
+    }
+  }
+  if (ISO_TIME.test(value)) return formatDateTime(value);
+  if (/^[a-z]+(_[a-z]+)+$/.test(value)) return value.replace(/_/g, " ");
+  return value;
+}
+
+// presentMetadata splits metadata into labelled rows and raw internal
+// entries. Empty values and the caller's hidden keys are dropped from both.
+export function presentMetadata(
+  meta: Record<string, string> | undefined,
+  hidden: ReadonlySet<string> = new Set(),
+): { rows: MetaRow[]; raw: [string, string][] } {
+  const rows: MetaRow[] = [];
+  const raw: [string, string][] = [];
+  for (const [key, value] of Object.entries(meta ?? {})) {
+    if (!value || hidden.has(key)) continue;
+    if (isInternal(key)) {
+      raw.push([key, value]);
+      continue;
+    }
+    const mono = key.split("_").some((w) => MONO_WORDS.has(w));
+    const items = key === "policies" ? null : structuredItems(key, value);
+    if (items) {
+      rows.push({ key, label: metaLabel(key), value: items.length === 0 ? "none" : "", mono, items });
+      continue;
+    }
+    rows.push({ key, label: metaLabel(key), value: metaValue(key, value), mono });
+  }
+  return { rows, raw };
+}

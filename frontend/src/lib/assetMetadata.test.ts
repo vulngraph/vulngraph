@@ -1,0 +1,67 @@
+import { describe, expect, test } from "vitest";
+import { changeFieldLabel, metaValue, presentMetadata } from "./assetMetadata";
+import { formatDateTime } from "./format";
+
+describe("presentMetadata", () => {
+  test("bookkeeping and recorded documents go to raw, facts get labels", () => {
+    const { rows, raw } = presentMetadata({
+      prov_connector_id: "59d61eac-81f6-4261-88d0-1cee3ea80811",
+      prov_connector_type: "aws",
+      workflow_snapshot: '{"workflows":null,"coverage":"unknown"}',
+      organization_membership: '{"observed_at":"2026-12-23T18:58:11Z"}',
+      trust_policy: '{"Version":"2012-10-17"}',
+      privilege_tier_source: "no_permission_data",
+      mfa_required_to_assume: "false",
+      permission_boundary_arn: "arn:aws:iam::1:policy/b",
+      policies: '[{"name":"assume-connector-roles"},{"name":"read"}]',
+      handler: "",
+    });
+    expect(raw.map(([k]) => k).sort()).toEqual([
+      "organization_membership", "prov_connector_id", "prov_connector_type", "trust_policy", "workflow_snapshot",
+    ]);
+    const byKey = Object.fromEntries(rows.map((r) => [r.key, r]));
+    expect(byKey.privilege_tier_source).toMatchObject({ label: "Privilege tier evidence", value: "no permission data" });
+    expect(byKey.mfa_required_to_assume.label).toBe("MFA required to assume");
+    expect(byKey.permission_boundary_arn).toMatchObject({ label: "Permission boundary", mono: true });
+    expect(byKey.policies.value).toBe("assume-connector-roles, read");
+    expect(byKey.handler).toBeUndefined();
+  });
+
+  test("structured facts stay visible, one readable line per entry", () => {
+    const { rows, raw } = presentMetadata({
+      ingress: '[{"protocol":"tcp","from_port":22,"to_port":22,"cidrs":["0.0.0.0/0"]},{"protocol":"tcp","from_port":8000,"to_port":8100,"cidrs":["10.0.0.0/8","10.1.0.0/16"],"access":"allow","priority":100}]',
+      egress: "[]",
+      tunnel_routes: '[{"hostname":"app.example.com","service":"http://localhost:9090","access_coverage":"covered"}]',
+      network_interfaces: '[{"network":"default","external_ip":"203.0.113.7"}]',
+    });
+    expect(raw).toEqual([]);
+    const byKey = Object.fromEntries(rows.map((r) => [r.key, r]));
+    expect(byKey.ingress).toMatchObject({ label: "Ingress rules", items: ["tcp 22 from 0.0.0.0/0", "allow tcp 8000-8100 from 10.0.0.0/8, 10.1.0.0/16 priority 100"] });
+    expect(byKey.egress).toMatchObject({ value: "none", items: [] });
+    expect(byKey.tunnel_routes.items).toEqual(["hostname app.example.com · service http://localhost:9090 · access coverage covered"]);
+    expect(byKey.network_interfaces).toMatchObject({ label: "Network interfaces", items: ["network default · external IP 203.0.113.7"] });
+  });
+
+  test("the caller's hidden keys are dropped from both halves", () => {
+    const { rows, raw } = presentMetadata({ in_registry: "true", prov_x: "1", image_ref: "web:1" }, new Set(["in_registry", "prov_x"]));
+    expect(rows.map((r) => r.key)).toEqual(["image_ref"]);
+    expect(raw).toEqual([]);
+  });
+
+  test("values read as words and dates", () => {
+    expect(metaValue("pushed_at", "2026-09-24T09:55:10Z")).toBe(formatDateTime("2026-09-24T09:55:10Z"));
+    expect(metaValue("pushed_at", "2026-09-24T09:55:10Z")).not.toContain("T09");
+    expect(metaValue("password_last_used_days", "-1")).toBe("never logged in");
+    expect(metaValue("trust_entry", "service")).toBe("service");
+    expect(metaValue("url_auth_type", "NONE")).toBe("NONE");
+    expect(metaValue("version", "v0.0.0-20210813160813-60bcf6d5ab4a")).toBe("v0.0.0");
+  });
+});
+
+describe("changeFieldLabel", () => {
+  test("a metadata change names its key, without the meta: prefix", () => {
+    expect(changeFieldLabel("meta:package_type")).toBe("Package type");
+    expect(changeFieldLabel("meta:url_qualifiers")).toBe("Function URL qualifiers");
+    expect(changeFieldLabel("public_ip")).toBe("Public IP");
+  });
+});

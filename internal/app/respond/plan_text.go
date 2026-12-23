@@ -53,6 +53,69 @@ func StripControlTokens(text string) string {
 	return strings.TrimRight(jsonCloserResidue.ReplaceAllString(head, ""), " \t\r\n")
 }
 
+// lineBreak is a leaked <br>, with the newline written after it, if any.
+var lineBreak = regexp.MustCompile(`(?i)[ \t]*<br\s*/?>[ \t]*(\r?\n)?`)
+
+// leakedContainer is the other HTML a model leaks into plain text: block and
+// span containers. Only these: <i>, <b> and other short tags stay, since in
+// code-like text (Array<i>) they are content.
+var leakedContainer = regexp.MustCompile(`(?i)[ \t]*(?:</?(?:p|div|span)\s*/?>[ \t]*)+`)
+
+// trailingJSONResidue is the end of a JSON reply the model copied into the
+// field itself: the closing quote, ASCII or typographic, and the object or
+// array closers after it ("}, ”}, "]).
+var trailingJSONResidue = regexp.MustCompile(`["”]\s*[}\]][\s}\]]*$`)
+
+// CleanPlanText is the text a plan's summary or rationale is recorded and
+// shown with: cut at a leaked control token, leaked <br>, <p>, <div> and
+// <span> tags dropped (a <br> before a newline keeps the newline), and JSON
+// closer residue at the end removed ("…on it.”}<br>" reads "…on it.").
+// The residue is the close of a JSON string whose opening quote was never in
+// the field, so it is removed only when its quote has no partner: an odd
+// number of unescaped straight quotes, or a ” with no “ for it. A plan that
+// ends quoting {"Effect": "Deny"} or os.environ["X"] keeps its quotes.
+// The reasoner applies it to every fresh plan and Decide to every cached one;
+// the decision and queue responses apply it to rows recorded before it.
+func CleanPlanText(text string) string {
+	text = lineBreak.ReplaceAllStringFunc(StripControlTokens(text), func(m string) string {
+		if strings.HasSuffix(m, "\n") {
+			return "\n"
+		}
+		return " "
+	})
+	text = strings.TrimSpace(leakedContainer.ReplaceAllString(text, " "))
+	if loc := trailingJSONResidue.FindStringIndex(text); loc != nil && unpairedQuote(text, text[loc[0]:]) {
+		text = strings.TrimSpace(text[:loc[0]])
+	}
+	return text
+}
+
+// unpairedQuote reports whether the quote opening residue closes a string
+// that never opened in text.
+func unpairedQuote(text, residue string) bool {
+	if strings.HasPrefix(residue, "”") {
+		return strings.Count(text, "”") > strings.Count(text, "“")
+	}
+	return unescapedQuotes(text)%2 == 1
+}
+
+// unescapedQuotes counts the straight double quotes not escaped by a
+// backslash.
+func unescapedQuotes(s string) int {
+	n, backslashes := 0, 0
+	for _, r := range s {
+		switch {
+		case r == '\\':
+			backslashes++
+			continue
+		case r == '"' && backslashes%2 == 0:
+			n++
+		}
+		backslashes = 0
+	}
+	return n
+}
+
 // CheckPlanText reports, as ErrUnusablePlanText, a plan whose summary or
 // rationale is empty, a placeholder, too short to say anything, or still
 // carries a control token. The reasoner checks every fresh plan with it, and

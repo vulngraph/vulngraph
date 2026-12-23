@@ -31,7 +31,9 @@ func buildNarrative(pack respond.ContextPack) string {
 	if subject == "" {
 		subject = f.ResourceID
 	}
-	lead := f.Title
+	// A title that is already a sentence (GuardDuty's "…from an external IP
+	// address.") loses its full stop, or the join reads "address. on arn:…".
+	lead := strings.TrimRight(strings.TrimSpace(f.Title), ".")
 	if subject != "" {
 		lead += fmt.Sprintf(" on %s", subject)
 		if f.ResourceType != "" {

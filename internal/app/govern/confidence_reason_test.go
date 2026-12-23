@@ -81,3 +81,9 @@ func TestQueueResponse_ReasonWithoutKnownConfidenceIsUnknown(t *testing.T) {
 	resp := NewQueueResponse([]QueueItem{{ClusterKey: "c|modify", ConfidenceBand: "insufficient", ConfidenceReason: "cold_start"}})
 	require.Equal(t, "unknown", resp.Items[0].ConfidenceReason)
 }
+
+// A plan recorded with model markup in its summary is shown without it.
+func TestQueueResponse_SummaryWithoutModelMarkup(t *testing.T) {
+	resp := NewQueueResponse([]QueueItem{{ClusterKey: "c|remediate", Summary: "Upgrade proxy-addr to 2.0.8.”}<br>"}})
+	require.Equal(t, "Upgrade proxy-addr to 2.0.8.", resp.Items[0].Summary)
+}

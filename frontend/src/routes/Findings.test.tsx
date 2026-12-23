@@ -443,11 +443,26 @@ test("the sort control switches the flat view between score and newest", async (
   await waitFor(() => expect(seen).toContain("detected"));
 });
 
+// A truncated cluster read holds the top checks only: its issue count is a
+// floor, and must not read as the total.
+test("a truncated All view says at least, not an exact count", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/clusters", () => HttpResponse.json({ items: [sampleCluster], truncated: true, total_checks: 8710 })),
+    http.get("/api/queue", () => HttpResponse.json({ items: [] })),
+    http.get("/api/findings/summary", () => HttpResponse.json(emptySummary)),
+  );
+
+  renderApp("/investigate/findings?view=all");
+  const line = (await screen.findByText(/needs? attention/)).closest("span")!;
+  expect(line.textContent).toMatch(/^at least 1 issue needs attention · showing the top 1 of 8710 checks by score$/);
+});
+
 test("search is written to the URL, so the views read it back from there", async () => {
   server.use(meHandler("viewer"), ...grouped([sampleCluster]));
 
   renderApp("/investigate/findings?view=all");
-  await screen.findByText(/need attention/);
+  await screen.findByText(/needs? attention/);
 
   // The box is local state debounced into the URL; the views only ever read the
   // URL, so seeing the query echoed proves the round-trip (and that a refresh or

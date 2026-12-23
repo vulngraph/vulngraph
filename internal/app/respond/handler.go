@@ -210,7 +210,7 @@ func (h *Handler) DecisionsPage(ctx context.Context, cursor string, limit int, f
 			TargetMustFixReason: f.MustFixReason, TargetRemediation: f.Remediation,
 			Remediation:      h.remediation(f, e.Details),
 			ConfidenceReason: string(decisionConfidenceReason(e.Details)),
-			Details:          e.Details,
+			Details:          cleanDetailsText(e.Details),
 		}
 	}
 	if len(events) == limit {
@@ -218,6 +218,39 @@ func (h *Handler) DecisionsPage(ctx context.Context, cursor string, limit int, f
 		page.NextCursor = encodeCursor(last.TS, last.ID)
 	}
 	return page, nil
+}
+
+// cleanDetailsText applies CleanPlanText to the plan text in a recorded
+// decision's details (summary, rationale), so a row recorded before the
+// reasoner cleaned its plans reads the same as a new one. Details that are not
+// a JSON object, or need no cleaning, are returned as they are.
+func cleanDetailsText(details string) string {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(details), &m); err != nil {
+		return details
+	}
+	changed := false
+	for _, k := range []string{"summary", "rationale"} {
+		var text string
+		if raw, ok := m[k]; !ok || json.Unmarshal(raw, &text) != nil {
+			continue
+		}
+		if clean := CleanPlanText(text); clean != text {
+			b, err := json.Marshal(clean)
+			if err != nil {
+				return details
+			}
+			m[k], changed = b, true
+		}
+	}
+	if !changed {
+		return details
+	}
+	out, err := json.Marshal(m)
+	if err != nil {
+		return details
+	}
+	return string(out)
 }
 
 // HotspotResponse is one repeatedly escalated finding.

@@ -89,6 +89,67 @@ test("an image page hides the raw registry verdict, which may have expired, but 
   expect(screen.queryByText("In registry as of")).not.toBeInTheDocument();
 });
 
+test("context shows labelled facts and keeps bookkeeping behind the raw metadata disclosure", async () => {
+  const role = {
+    ...asset,
+    id: "role-1",
+    name: "worker",
+    type: "iam_role",
+    metadata: {
+      prov_connector_id: "59d61eac-81f6-4261-88d0-1cee3ea80811",
+      organization_membership: '{"account_id":"1"}',
+      privilege_tier_source: "no_permission_data",
+      mfa_required_to_assume: "false",
+      ingress: '[{"protocol":"tcp","from_port":22,"to_port":22,"cidrs":["0.0.0.0/0"]}]',
+    },
+  };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/role-1", () => HttpResponse.json(role)),
+    http.get("/api/assets/role-1/blast-radius", () =>
+      HttpResponse.json({ seed_id: "role-1", max_depth: 2, truncated: false, assets: [role], edges: [] }),
+    ),
+    http.get("/api/assets/role-1/changes", () =>
+      HttpResponse.json({ changes: [{ field: "meta:package_type", old_value: "", new_value: "Image", changed_at: "2026-12-23T19:00:37Z" }] }),
+    ),
+  );
+  renderApp("/investigate/assets/role-1");
+
+  expect(await screen.findByText("Privilege tier evidence")).toBeInTheDocument();
+  expect(screen.getByText("no permission data")).toBeInTheDocument();
+  expect(screen.getByText("MFA required to assume")).toBeInTheDocument();
+  // A firewall rule is a fact about the resource: shown, read as a rule.
+  expect(screen.getByText("Ingress rules (1)")).toBeInTheDocument();
+  expect(screen.getByText("tcp 22 from 0.0.0.0/0")).toBeInTheDocument();
+  expect(screen.queryByText("Prov connector id")).not.toBeInTheDocument();
+  expect(screen.queryByText("Organization membership")).not.toBeInTheDocument();
+  const raw = screen.getByText("Raw metadata (2)").closest("details")!;
+  expect(raw).not.toHaveAttribute("open");
+  expect(within(raw).getByText("prov_connector_id")).toBeInTheDocument();
+  expect(await screen.findByText("Package type")).toBeInTheDocument();
+  expect(screen.queryByText("meta:package_type")).not.toBeInTheDocument();
+});
+
+// At 390 px a long unbroken name (an ECR image ref) must truncate inside the
+// header rather than widen the page: the title's flex ancestors need min-w-0.
+test("the header title can shrink below its content width", async () => {
+  const image = { ...asset, id: "img-2", type: "container_image", name: "640168457429.dkr.ecr.eu-central-1.amazonaws.com/airgap-management" };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/img-2", () => HttpResponse.json(image)),
+    http.get("/api/assets/img-2/blast-radius", () =>
+      HttpResponse.json({ seed_id: "img-2", max_depth: 2, truncated: false, assets: [image], edges: [] }),
+    ),
+  );
+  renderApp("/investigate/assets/img-2");
+
+  const h1 = await screen.findByRole("heading", { level: 1, name: image.name });
+  expect(h1).toHaveClass("truncate");
+  for (let el = h1.parentElement; el && !el.querySelector("button"); el = el.parentElement) {
+    expect(el.className).toMatch(/\bmin-w-0\b/);
+  }
+});
+
 function diskScanAsset(diskScan: Record<string, unknown>) {
   server.use(
     meHandler("viewer"),
@@ -188,7 +249,7 @@ test("the header spells out a Kubernetes workload type", async () => {
   expect(screen.queryByText("Deploy")).not.toBeInTheDocument();
 });
 
-test("the header names every Kubernetes type in full and leaves other types alone", () => {
+test("the header names every Kubernetes type in full and other types by their shared label", () => {
   expect(headerTypeLabel("k8s_statefulset")).toBe("StatefulSet");
   expect(headerTypeLabel("k8s_daemonset")).toBe("DaemonSet");
   expect(headerTypeLabel("k8s_job")).toBe("Job");
@@ -197,7 +258,7 @@ test("the header names every Kubernetes type in full and leaves other types alon
   expect(headerTypeLabel("k8s_namespace")).toBe("Namespace");
   expect(headerTypeLabel("k8s_service_account")).toBe("Service account");
   expect(headerTypeLabel("s3_bucket")).toBe(typeMetaFor("s3_bucket").label);
-  expect(headerTypeLabel("something_new")).toBe("something_new");
+  expect(headerTypeLabel("something_new")).toBe("Something new");
 });
 
 const workload = { ...asset, id: "k-1", name: "web", type: "k8s_deployment", provider: "kubernetes", region: "prod" };

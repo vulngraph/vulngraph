@@ -1167,6 +1167,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/oauth/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether MCP OAuth is enabled
+         * @description enabled is true when the MCP OAuth authorization server is mounted (MCP_OAUTH_ISSUER set). When it is false, the other /api/oauth routes, the /.well-known OAuth metadata and /oauth/* answer 404, and an MCP client connects with an API key.
+         */
+        get: operations["getOAuthStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/oauth/requests/{id}": {
         parameters: {
             query?: never;
@@ -4481,6 +4501,9 @@ export interface components {
             /** Format: date-time */
             completed_at: string | null;
             result: string;
+        };
+        OAuthStatus: {
+            enabled: boolean;
         };
         OAuthConsent: {
             id: string;
@@ -8015,6 +8038,27 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    getOAuthStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The authorization server's state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthStatus"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
         };
     };
     getOAuthRequest: {

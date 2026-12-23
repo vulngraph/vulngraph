@@ -13,6 +13,7 @@ import { SafetyBadge, FixLocationLine } from "./SafetyBadge";
 import { BeliefPanel } from "./BeliefPanel";
 import { SlideOver } from "./SlideOver";
 import { shortenId } from "../lib/format";
+import { factorLabel } from "../lib/labels";
 import { expiryBounds, expiryToISO } from "../lib/expiry";
 import { ExpiryPicker } from "./SuppressionExpiry";
 import { EnvironmentBadge, OwnerBadge } from "./Ownership";
@@ -251,7 +252,7 @@ export function ScoreFactors({ finding: f, className = "" }: { finding: FindingC
               className="grid grid-cols-[minmax(0,1fr)_96px_52px] items-center gap-3 text-xs sm:grid-cols-[minmax(0,1fr)_140px_52px]"
             >
               <span className="min-w-0 truncate">
-                <span className="text-text-2 capitalize">{(factor.source ?? "").replace(/_/g, " ")}</span>
+                <span className="text-text-2">{factorLabel(factor.source)}</span>
                 {factor.detail && <span className="ml-2 text-text-3">{factor.detail}</span>}
               </span>
               <span className="h-1.5 overflow-hidden rounded-full bg-surface-2">
@@ -262,7 +263,7 @@ export function ScoreFactors({ finding: f, className = "" }: { finding: FindingC
               </span>
               <span className="shrink-0 text-right tabular-nums text-text">
                 {factor.points != null && (points >= 0 ? `+${points}` : points)}
-                {factor.floor ? <span className="ml-1 text-[11px] text-text-3">fl {factor.floor}</span> : null}
+                {factor.floor ? <span className="ml-1 text-[11px] text-text-3" title="The score cannot drop below this floor">floor {factor.floor}</span> : null}
               </span>
             </div>
           );

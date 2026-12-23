@@ -4,10 +4,28 @@
 # /oauth/register, /oauth/authorize, /oauth/token) follow RFC 9728, RFC 8414,
 # RFC 7591 and OAuth 2.1 and are outside this contract; these are the
 # signed-in routes behind the consent page and the list of connected clients.
-# Registered only when MCP_OAUTH_ISSUER is set.
+# Registered only when MCP_OAUTH_ISSUER is set, except /api/oauth/status,
+# which is always registered and says whether the rest are.
 
 components:
   pathItems:
+    status:
+      get:
+        operationId: getOAuthStatus
+        tags: [mcp-oauth]
+        summary: Whether MCP OAuth is enabled
+        description: >
+          enabled is true when the MCP OAuth authorization server is mounted
+          (MCP_OAUTH_ISSUER set). When it is false, the other /api/oauth routes,
+          the /.well-known OAuth metadata and /oauth/* answer 404, and an MCP
+          client connects with an API key.
+        responses:
+          '200':
+            description: The authorization server's state.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/OAuthStatus' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
     request:
       get:
         operationId: getOAuthRequest
@@ -177,6 +195,12 @@ components:
         max_role: { type: string, enum: [read, write, admin] }
         resource: { type: string }
         expires_at: { type: string, format: date-time }
+    OAuthStatus:
+      type: object
+      required: [enabled]
+      additionalProperties: false
+      properties:
+        enabled: { type: boolean }
     OAuthRedirect:
       type: object
       required: [redirect_to]

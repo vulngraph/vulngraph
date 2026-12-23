@@ -22,6 +22,7 @@ import { ExceptionExpiredBadge, ExpiryPicker } from "../components/SuppressionEx
 import { expiryBounds, expiryToISO } from "../lib/expiry";
 import { useInfiniteSentinel } from "../lib/useInfiniteSentinel";
 import { MustFixBadge, MustFixLegend, StalenessNote } from "../components/MustFixBadge";
+import { assetTypeLabel, factorLabel } from "../lib/labels";
 import { SCORE_THRESHOLDS, bandAtLeast, bandLabel, bandTone, shortenId } from "../lib/format";
 import { EnvironmentBadge, ExportFindingsButton, OwnerBadge, OwnerEnvFilters } from "../components/Ownership";
 
@@ -444,6 +445,8 @@ function ClusterView({ band, source, provider, category, search }: { band: strin
       {!isLoading && !isError && (
         <div className="mb-3 flex items-center justify-between text-[11px]">
           <span className="text-text-2">
+            {/* A truncated read holds only the top checks, so its count is a floor. */}
+            {data?.truncated && "at least "}
             <span className="font-medium text-text">{clusters.length}</span>{" "}
             {clusters.length === 1 ? "issue" : "issues"}{" "}
             {sq ? (
@@ -452,7 +455,7 @@ function ClusterView({ band, source, provider, category, search }: { band: strin
                 <span className="rounded bg-surface-3 px-1.5 py-0.5 font-mono text-[11px] text-text-2">"{search}"</span>
               </>
             ) : (
-              "need attention"
+              clusters.length === 1 ? "needs attention" : "need attention"
             )}
             {data?.truncated && (
               <span className="text-text-3">
@@ -699,7 +702,7 @@ function typeGroupLabel(type: string): string {
     security_group: "Security Groups", github_repo: "Repos",
     gce_instance: "GCE Instances", subnet: "Subnets", dns_record: "DNS Records",
   };
-  return map[type] ?? type.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  return map[type] ?? assetTypeLabel(type);
 }
 
 // accountOf pulls the AWS account id out of an ARN resource id, or null.
@@ -1111,7 +1114,7 @@ function FindingRow({ finding: f, isAdmin, compact, selectable, selected, onTogg
                     <div className="flex flex-wrap gap-x-4 gap-y-0.5">
                       {ctx.factors.map((fac, i) => (
                         <span key={i} className="text-[11px] text-text-3">
-                          <span className="capitalize text-text-2">{(fac.source ?? "").replace(/_/g, " ")}</span>
+                          <span className="text-text-2">{factorLabel(fac.source)}</span>
                           {fac.detail && <span className="ml-1">{fac.detail}</span>}
                           {fac.points != null && <span className="ml-1 text-text tabular-nums">{fac.points >= 0 ? `+${fac.points}` : fac.points}</span>}
                         </span>

@@ -9,6 +9,7 @@ import { MustFixBadge } from "./MustFixBadge";
 import { providerClass, providerLabel, providerTitle, typeMetaFor } from "../lib/assetMeta";
 import { SlideOver } from "./SlideOver";
 import { bandTone } from "../lib/format";
+import { assetTypeLabel } from "../lib/labels";
 import { exposureView, type ExposureTone } from "../lib/exposure";
 import type { Asset } from "../lib/api";
 import { environmentLabel } from "../lib/environment";
@@ -392,7 +393,7 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
                   {providerLabel(a.provider)}
                 </span>
                 <span className="inline-flex rounded border border-border-subtle bg-surface px-1.5 py-[1px] text-[11px] text-text-3">
-                  {typeMetaFor(a.type).label || a.type.replace(/_/g, " ")}
+                  {typeMetaFor(a.type).label || assetTypeLabel(a.type)}
                 </span>
               </div>
             </>
@@ -435,7 +436,7 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
                 {a.region && <MetaItem label="Region" value={a.region} />}
                 {a.account_id && <MetaItem label="Account" value={a.account_id} mono />}
                 <MetaItem label="Environment" value={environmentLabel(a.environment, a.environment_source)} />
-                <MetaItem label="Type" value={typeMetaFor(a.type).label || a.type.replace(/_/g, " ")} />
+                <MetaItem label="Type" value={assetTypeLabel(a.type)} />
                 {a.max_score != null && a.max_score > 0 && (
                   <MetaItem label="Risk score" value={
                     <ScoreBadge score={a.max_score} band={a.risk_band} />

@@ -7,6 +7,7 @@ import { Button, Empty, ErrorNote, KevBadge, Loading, PageHeader, ScoreBadge, Se
 import { GlobeIcon, providerClass, providerLabel, providerTitle, typeMetaFor } from "../lib/assetMeta";
 import { timeAgo as timeAgoBase, bandTone, bandLabel, stripVersionSuffix } from "../lib/format";
 import { ChevronDown, ChevronRight, Download } from "lucide-react";
+import { assetTypeLabel, factorLabel } from "../lib/labels";
 import { DropdownMenu, type MenuItem } from "../components/DropdownMenu";
 import { AssetDetailPanel } from "../components/AssetDetailPanel";
 import { NetworkCell } from "../components/NetworkCell";
@@ -58,12 +59,11 @@ export function Assets() {
   const typeEntries = summary.data
     ? Object.entries(summary.data.by_type).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     : [];
-  const typeLabel = (t: string) => typeMetaFor(t).label || t.replace(/_/g, " ");
   const typeItems: MenuItem[] = [
     { id: "", label: "All types", meta: String(summary.data?.total ?? 0), checked: !type },
     ...typeEntries.map(([t, n]) => ({
       id: t,
-      label: typeLabel(t),
+      label: assetTypeLabel(t),
       meta: String(n),
       checked: type === t,
       keywords: t,
@@ -171,8 +171,8 @@ export function Assets() {
               searchable
               searchPlaceholder="search types…"
               panelWidth="w-72"
-              label={`Type: ${type ? typeLabel(type) : "all"}`}
-              ariaLabel={`Type filter: ${type ? typeLabel(type) : "all"}`}
+              label={`Type: ${type ? assetTypeLabel(type) : "all"}`}
+              ariaLabel={`Type filter: ${type ? assetTypeLabel(type) : "all"}`}
               items={typeItems}
               onSelect={(id) => setType(id === type ? "" : id)}
               emptyMessage="No matching type"
@@ -427,8 +427,11 @@ function AssetRow({ a, onOpenPanel, onAskAI }: { a: Asset; onOpenPanel: () => vo
               </span>
               <span className="min-w-0">
                 <span className="flex items-center gap-1.5">
+                  {/* A phone shows the whole name, wrapped: siblings often share a
+                      long prefix (owner/repo/.github/workflows/…), so a
+                      truncated name hides the part that tells them apart. */}
                   <span
-                    className="block truncate font-medium text-text group-hover:text-teal transition-colors"
+                    className="block min-w-0 font-medium text-text group-hover:text-teal transition-colors max-md:wrap-anywhere md:truncate"
                     title={a.name || a.id}
                   >
                     {a.name || a.id}
@@ -453,7 +456,7 @@ function AssetRow({ a, onOpenPanel, onAskAI }: { a: Asset; onOpenPanel: () => vo
                   )}
                 </span>
                 <span className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-[11px] text-text-3">{meta.label || a.type}</span>
+                  <span className="text-[11px] text-text-3">{meta.label || assetTypeLabel(a.type)}</span>
                   {/* Region + account inline — saves columns */}
                   {a.region && (
                     <span className="font-mono text-[11px] text-text-3">{a.region}</span>
@@ -556,7 +559,7 @@ function AssetRow({ a, onOpenPanel, onAskAI }: { a: Asset; onOpenPanel: () => vo
                     <span className="text-text-3 text-[11px] uppercase tracking-wide self-center">why {wfCtx.score}</span>
                     {wfCtx.factors.map((f, i) => (
                       <span key={i}>
-                        <span className="capitalize text-text-2">{(f.source ?? "").replace(/_/g, " ")}</span>
+                        <span className="text-text-2">{factorLabel(f.source)}</span>
                         {f.points != null && <span className="ml-1 tabular-nums text-text">{f.points >= 0 ? `+${f.points}` : f.points}</span>}
                       </span>
                     ))}

@@ -90,6 +90,64 @@ test("renders a finding's full context", async () => {
   expect(screen.getByText(/trust_entry: contained/)).toBeInTheDocument();
 });
 
+test("identifiers read as labels: source, connector, reachable types and score factors", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/f1", () =>
+      HttpResponse.json({
+        ...context,
+        blast: { count: 3, by_type: { iam_policy: 2, secretsmanager_secret: 1 }, can_assume: [], truncated: false },
+        factors: [
+          { source: "epss", points: 15, detail: "EPSS 100%" },
+          { source: "kev", points: 30, floor: 81, detail: "known exploited" },
+          { source: "cross_cluster", points: 2, detail: "systemic" },
+        ],
+      }),
+    ),
+    http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })),
+    http.get("/api/assets/i-123/blast-radius", () =>
+      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, assets: [], edges: [] }),
+    ),
+    http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false })),
+  );
+
+  renderApp("/investigate/findings/f1");
+
+  expect(await screen.findByText(/^GuardDuty · /)).toBeInTheDocument();
+  expect(screen.getByText("Connector")).toBeInTheDocument();
+  expect(screen.getByText("AWS")).toBeInTheDocument();
+  expect(screen.getByText("IAM policy")).toBeInTheDocument();
+  expect(screen.getByText("Secrets Manager secret")).toBeInTheDocument();
+  expect(screen.getByText("EPSS")).toBeInTheDocument();
+  expect(screen.getByText("KEV")).toBeInTheDocument();
+  expect(screen.getByText("Cross-cluster")).toBeInTheDocument();
+  expect(screen.getByText("floor 81")).toBeInTheDocument();
+});
+
+// At 390 px four header actions do not fit beside the title: they must wrap
+// under it rather than widen the page.
+test("the header actions wrap instead of widening the page", async () => {
+  server.use(
+    meHandler("admin"),
+    http.get("/api/findings/f1", () => HttpResponse.json(context)),
+    http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })),
+    http.get("/api/assets/i-123/blast-radius", () =>
+      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, assets: [], edges: [] }),
+    ),
+    http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false })),
+  );
+
+  renderApp("/investigate/findings/f1");
+
+  const h1 = await screen.findByRole("heading", { level: 1, name: context.title });
+  expect(h1).toHaveClass("min-w-0");
+  const header = h1.parentElement!;
+  expect(header).toHaveClass("flex-wrap");
+  const actions = screen.getByRole("button", { name: "Ask AI →" }).parentElement!;
+  expect(actions).toHaveClass("flex-wrap");
+  expect(actions).not.toHaveClass("shrink-0");
+});
+
 test("belief panel is absent when a finding has no belief (404)", async () => {
   server.use(
     meHandler("viewer"),

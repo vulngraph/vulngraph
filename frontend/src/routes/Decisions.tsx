@@ -203,14 +203,14 @@ export function Decisions() {
           </div>
           <div className="space-y-1.5">
             {hotspots.map(([key, v]) => (
-              <div key={key} className="flex items-center gap-3 text-[11px]">
+              <div key={key} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
                 <span className="shrink-0 rounded border border-red/30 bg-red/10 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-red">
                   {v.count}×
                 </span>
-                <span className="min-w-0 truncate font-medium text-text-2" title={v.title}>
+                <span className="min-w-0 max-w-full truncate font-medium text-text-2" title={v.title}>
                   {v.title}
                 </span>
-                <span className="shrink-0 font-mono text-[11px] text-text-3">{shortenArn(key)}</span>
+                <span className="min-w-0 max-w-full truncate font-mono text-[11px] text-text-3" title={key}>{shortenArn(key)}</span>
                 <div className="ml-auto flex shrink-0 items-center gap-2">
                   <Link
                     to="/investigate/assets/$id"

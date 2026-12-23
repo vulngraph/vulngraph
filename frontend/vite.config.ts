@@ -27,7 +27,13 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react(), tailwindcss()],
-    build: { outDir: "../web/dist", emptyOutDir: true },
+    build: {
+      outDir: "../web/dist",
+      emptyOutDir: true,
+      // The CSP allows fonts from 'self' only (internal/httpsrv/security.go),
+      // so a small font subset inlined as a data: URI would be blocked.
+      assetsInlineLimit: (file: string) => (/\.(woff2?|ttf|otf)$/i.test(file) ? false : undefined),
+    },
     server: {
       proxy: {
         "/api": {

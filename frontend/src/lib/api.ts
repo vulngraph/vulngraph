@@ -222,6 +222,7 @@ export type OAuthConsent = Schemas["OAuthConsent"];
 export type OAuthGrant = Schemas["OAuthGrant"];
 export type OAuthClient = Schemas["OAuthClient"];
 export type OAuthRedirect = Schemas["OAuthRedirect"];
+export type OAuthStatus = Schemas["OAuthStatus"];
 export type NoteSubjectKind = Schemas["NoteSubjectKind"];
 export type NoteRelation = Schemas["NoteRelation"];
 export type AddNoteRequest = Schemas["AddNoteRequest"];

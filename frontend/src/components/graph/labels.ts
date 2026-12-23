@@ -3,6 +3,7 @@
 // on GraphView.
 
 import schema from "../../generated/graph-schema.json";
+import { assetTypeLabel } from "../../lib/labels";
 
 // Cypher results label an edge with its graph engine rel table (ExecutesAs,
 // ExposedToInternetK8sWorkload); the rest of the canvas speaks edge types
@@ -55,14 +56,7 @@ export function shortenLabel(label: string): string {
   return label;
 }
 
-// typeLabel converts snake_case type to a short human label.
+// typeLabel names an asset type with the app-wide label (lib/labels.ts).
 export function typeLabel(type: string): string {
-  const map: Record<string, string> = {
-    ec2_instance: "EC2", gce_instance: "GCE", iam_role: "IAM Role", iam_user: "IAM User",
-    gcp_service_account: "SA", security_group: "SG", vpc_network: "VPC", subnet: "Subnet",
-    s3_bucket: "S3", gcs_bucket: "GCS", k8s_pod: "Pod", k8s_deployment: "Deploy",
-    k8s_service: "Service", k8s_namespace: "NS", load_balancer: "LB",
-    github_repo: "Repo", gcp_firewall: "Firewall",
-  };
-  return map[type] ?? type.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  return assetTypeLabel(type);
 }

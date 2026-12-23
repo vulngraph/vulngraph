@@ -42,6 +42,13 @@ export function timeAgo(iso?: string, style: "compact" | "ago" = "ago"): string 
   return new Date(iso).toLocaleDateString();
 }
 
+// formatDateTime renders an absolute timestamp in the viewer's locale, the
+// form the asset and finding pages show next to a relative time.
+export function formatDateTime(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+}
+
 // elapsed renders the duration of a run that started at `started` and either
 // finished at `finished` or is still going (clock keeps ticking against now).
 //  - "compact" (scan lists): "< 1m" / "5m" / "2h 5m".
@@ -126,12 +133,13 @@ const BAND_LABEL: Record<ScoreBand, string> = {
   page: "critical",
   high: "high",
   pipeline: "medium",
-  monitor: "low",
+  monitor: "monitor",
 };
 
 // bandLabel maps the wire-level band name (page/high/pipeline/monitor — the
 // enrich pipeline's own vocabulary for what each score range triggers) to the
-// severity word people actually read.
+// word people read. The lowest band keeps its own name: calling it "low"
+// collides with the scanner's "low" severity, which is a different scale.
 export function bandLabel(band?: string): string {
   return band && band in BAND_LABEL ? BAND_LABEL[band as ScoreBand] : "";
 }
@@ -195,6 +203,15 @@ export function shortenId(id?: string, opts?: { keepArnType?: boolean; maxLen?: 
   }
   // GCP //…/name → name
   if (id.startsWith("//")) return id.split("/").filter(Boolean).pop() ?? id;
+  // GitHub visibility ids, github:<api url>:<kind>:<key>. A workflow's key is
+  // repo:path:digest → "owner/repo/.github/workflows/x.yml", its asset name.
+  const gh = id.match(/^github:https?:\/\/[^:/]+(?::\d+)?(?:\/[^:]*)?:([a-z_]+):(.+)$/);
+  if (gh) {
+    const [, kind, key] = gh;
+    const wf = kind === "workflow" ? key.match(/^([^:]+):(.+):[0-9a-f]+$/) : null;
+    if (wf) return `${wf[1]}/${wf[2]}`;
+    return `${kind.replace(/_/g, " ")} ${key}`;
+  }
   // k8s: cluster-name/pod/ns/name → name
   const k8s = id.match(/[^/]+\/(?:pod|deploy|service|ns)\/[^/]+\/(.+)$/);
   if (k8s) return k8s[1];

@@ -58,12 +58,13 @@ func (m *memAssetRepo) List(_ context.Context, f asset.Filter) ([]asset.Asset, e
 	})
 	if f.Cursor != "" {
 		raw, err := base64.RawURLEncoding.DecodeString(f.Cursor)
-		parts := strings.SplitN(string(raw), "|", 2)
-		if err != nil || len(parts) != 2 {
+		// asset.EncodeCursor's "<version>|<last_seen>|<id>".
+		parts := strings.SplitN(string(raw), "|", 3)
+		if err != nil || len(parts) != 3 {
 			return nil, asset.ErrBadCursor
 		}
 		for i, r := range rows {
-			if r.ID == parts[1] {
+			if r.ID == parts[2] {
 				rows = rows[i+1:]
 				break
 			}

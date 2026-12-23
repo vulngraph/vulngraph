@@ -44,6 +44,56 @@ test("filters assets by provider via the summary chips", async () => {
   expect(await screen.findByText("app")).toBeInTheDocument();
 });
 
+// Sibling workflows share a long prefix, so a phone truncating the name shows
+// every row as "ClickHouse/zli…". The name wraps there instead, and the
+// lowest band keeps its own name rather than the severity word "low".
+test("a row shows the whole name on a phone and the monitor band by name", async () => {
+  const wf = {
+    ...repo, id: "wf-1", type: "github_workflow", name: "ClickHouse/zlib-ng/.github/workflows/release.yml",
+    finding_count: 2, max_score: 24, risk_band: "monitor",
+  };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
+    http.get("/api/assets", () => HttpResponse.json({ items: [wf], next_cursor: "" })),
+  );
+
+  renderApp("/investigate/assets");
+
+  const name = await screen.findByText(wf.name);
+  expect(name).toHaveClass("max-md:wrap-anywhere", "md:truncate");
+  expect(name).not.toHaveClass("truncate");
+  expect(screen.getByText("monitor")).toBeInTheDocument();
+  expect(screen.queryByText("low")).not.toBeInTheDocument();
+  expect(screen.getByText("GitHub workflow")).toBeInTheDocument();
+});
+
+// A cursor the server refuses (one cut before an upgrade changed the list
+// order) is not resent: the list restarts from its first page.
+test("a refused cursor restarts the list instead of resending it", async () => {
+  const cursors: string[] = [];
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
+    http.get("/api/assets", ({ request }) => {
+      const c = new URL(request.url).searchParams.get("cursor") ?? "";
+      cursors.push(c);
+      if (c === "old") {
+        return HttpResponse.json({ title: "Bad Request", status: 400, detail: "invalid cursor" }, { status: 400 });
+      }
+      return HttpResponse.json({ items: [ec2], next_cursor: "old" });
+    }),
+  );
+
+  renderApp("/investigate/assets");
+
+  fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+  await waitFor(() => expect(cursors).toEqual(["", "old", ""]));
+  expect(await screen.findByText("web")).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Load more" })).toBeInTheDocument();
+  expect(cursors.filter((c) => c === "old")).toHaveLength(1);
+});
+
 test("the searchable type dropdown scopes the list", async () => {
   const seen: string[] = [];
   server.use(
@@ -71,7 +121,7 @@ test("the searchable type dropdown scopes the list", async () => {
 
   await waitFor(() => expect(seen).toContain("github_repo"));
   // Trigger reflects the active type and the menu closed.
-  expect(await screen.findByRole("button", { name: /Type filter: Repo/ })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /Type filter: GitHub repository/ })).toBeInTheDocument();
 });
 
 test("row actions are reachable from a keyboard-focusable menu", async () => {

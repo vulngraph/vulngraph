@@ -378,7 +378,7 @@ func newMux(h Handlers) *http.ServeMux {
 	mux.HandleFunc("GET /api/compliance/frameworks/{id}/export", authH.RequireAuth(auth.RequireRole(auth.RoleAnalyst, h.Compliance.ExportFramework)))
 
 	// Always registered: with no LLM provider the route answers 503 with the
-	// reason, not the fallback's "no such API endpoint".
+	// reason, not the fallback's "no such endpoint".
 	chatStream := chatUnavailable
 	if h.Chat != nil {
 		chatStream = h.Chat.Stream
@@ -404,6 +404,7 @@ func newMux(h Handlers) *http.ServeMux {
 	// Streamable HTTP: no server-to-client stream and no session to end.
 	mux.HandleFunc("GET /api/mcp", mcp.MethodNotAllowed)
 	mux.HandleFunc("DELETE /api/mcp", mcp.MethodNotAllowed)
+	mux.HandleFunc("GET /api/oauth/status", authH.RequireAuth(mcpauth.Status(h.MCPAuth != nil)))
 	if h.MCPAuth != nil {
 		registerMCPAuth(mux, authH, h.MCPAuth)
 	}
@@ -441,9 +442,11 @@ func newMux(h Handlers) *http.ServeMux {
 
 	// Catch-all: serve the embedded SPA (login/auth is enforced client-side via
 	// /api/auth/me; API routes above take precedence over this). Unmatched
-	// /api/ paths get a problem response instead of index.html.
+	// /api/ and /.well-known/ paths, and any non-GET request, get a problem
+	// response instead of index.html.
 	mux.Handle(apiFallbackPattern, apiFallback(mux))
-	mux.Handle("/", web.Handler())
+	mux.Handle(wellKnownPattern, apiFallback(mux))
+	mux.Handle("/", spaFallback(mux, web.Handler()))
 
 	mux.HandleFunc("GET /api/connectors", authH.RequireAuth(h.Connector.List))
 	// Session-only like the other connector credential writes: a connector

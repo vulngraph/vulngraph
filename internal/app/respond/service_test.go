@@ -314,16 +314,45 @@ func TestDecide_CacheHit_SkipsReasoner(t *testing.T) {
 	require.Equal(t, 1, rsn.n, "unchanged context reuses the cached plan — no LLM call")
 }
 
+// A cached plan recorded with model markup or a leaked control token is
+// cleaned, as parsePlan cleans a fresh one, and reused when what is left is
+// still a plan: no new LLM call, and the decision recorded from it carries no
+// "”}<br>" or <|end|>.
+func TestDecide_CacheHit_CleansCachedPlanText(t *testing.T) {
+	for name, marked := range map[string]struct{ summary, rationale string }{
+		"html and JSON residue": {"fix it now.”}<br>", testRationale + "<br>"},
+		"leaked control token":  {`fix it now."}<|end|>`, testRationale + "<|eot_id|>"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cache := newFakeCache()
+			rsn := &countingReasoner{}
+			_, err := cacheSvc(rsn, cache, 2).Decide(context.Background(), aFinding)
+			require.NoError(t, err)
+
+			entry := cache.entries[aFinding.ID]
+			entry.Summary, entry.Rationale = marked.summary, marked.rationale
+			cache.entries[aFinding.ID] = entry
+
+			d, err := cacheSvc(rsn, cache, 2).Decide(context.Background(), aFinding)
+			require.NoError(t, err)
+			require.Equal(t, 1, rsn.n, "the cleaned cached plan is reused")
+			require.Equal(t, "fix it now.", d.Plan.Summary)
+			require.Equal(t, testRationale, d.Plan.Rationale)
+			require.Empty(t, cache.deleted)
+		})
+	}
+}
+
 // A cached plan from before the text rules ("x", "placeholder", a leaked
 // control token) is invalidated and reasoned again on an otherwise exact hit,
 // never replayed until maxCacheAge.
 func TestDecide_CacheHit_UnusablePlanTextReReasons(t *testing.T) {
 	for name, bad := range map[string]struct{ summary, rationale string }{
-		"placeholder summary":   {"x", testRationale},
-		"placeholder word":      {"placeholder", testRationale},
-		"empty rationale":       {"fix it now", ""},
-		"leaked control token":  {`restrict the bucket policy"}<|end|>`, testRationale},
-		"control token in text": {"fix it now", testRationale + "<|eot_id|>"},
+		"placeholder summary":            {"x", testRationale},
+		"placeholder word":               {"placeholder", testRationale},
+		"empty rationale":                {"fix it now", ""},
+		"placeholder under markup":       {"none.”}<br><br>", testRationale},
+		"nothing before a control token": {"<|end|>", testRationale},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cache := newFakeCache()

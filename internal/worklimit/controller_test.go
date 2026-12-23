@@ -1,13 +1,36 @@
 package worklimit
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
 )
+
+func TestLogCapacityChange_LogsStateTransitionsNotReasonChanges(t *testing.T) {
+	var buf bytes.Buffer
+	previous := zlog.Logger
+	zlog.Logger = zerolog.New(zerolog.SyncWriter(&buf))
+	t.Cleanup(func() { zlog.Logger = previous })
+	ctx := t.Context()
+
+	state := logCapacityChange(ctx, Status{State: "ready", Reason: "a"}, "")
+	require.Equal(t, "ready", state)
+	require.Equal(t, 1, strings.Count(buf.String(), "worker capacity changed"))
+
+	state = logCapacityChange(ctx, Status{State: "ready", Reason: "b"}, state)
+	require.Equal(t, 1, strings.Count(buf.String(), "worker capacity changed"), "a reason-only change is not logged")
+
+	state = logCapacityChange(ctx, Status{State: "throttled", Reason: "b"}, state)
+	require.Equal(t, "throttled", state)
+	require.Equal(t, 2, strings.Count(buf.String(), "worker capacity changed"))
+}
 
 func testController(t *testing.T) (*Controller, *Sample) {
 	t.Helper()

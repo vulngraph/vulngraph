@@ -82,17 +82,23 @@ func (c *Controller) Monitor(ctx context.Context) {
 		case <-ticker.C:
 			c.Refresh()
 			c.reclaimIdle(ctx)
-			s := c.Status()
-			key := s.State + ":" + s.Reason
-			if key != previous {
-				log.FromContext(ctx).Info().Str("state", s.State).Str("reason", s.Reason).
-					Int64("memory_limit_bytes", s.MemoryLimitBytes).Int64("memory_used_bytes", s.MemoryUsedBytes).
-					Int64("required_free_bytes", s.RequiredFreeBytes).Int("sync_concurrency", s.SyncConcurrency).
-					Int("enrich_concurrency", s.EnrichConcurrency).Msg("worker capacity changed")
-				previous = key
-			}
+			previous = logCapacityChange(ctx, c.Status(), previous)
 		}
 	}
+}
+
+// logCapacityChange logs when the state changes and returns the state to
+// compare against next. The reason is not part of the comparison: while heavy
+// phases wait on each other it alternates between drain messages every sample.
+func logCapacityChange(ctx context.Context, s Status, previous string) string {
+	if s.State == previous {
+		return previous
+	}
+	log.FromContext(ctx).Info().Str("state", s.State).Str("reason", s.Reason).
+		Int64("memory_limit_bytes", s.MemoryLimitBytes).Int64("memory_used_bytes", s.MemoryUsedBytes).
+		Int64("required_free_bytes", s.RequiredFreeBytes).Int("sync_concurrency", s.SyncConcurrency).
+		Int("enrich_concurrency", s.EnrichConcurrency).Msg("worker capacity changed")
+	return s.State
 }
 
 func (c *Controller) Refresh() {
@@ -124,7 +130,7 @@ func (c *Controller) Refresh() {
 		}
 		if sample.MemoryUsed >= sample.MemoryLimit*cancelPercent/100 {
 			for _, cancel := range c.active {
-				cancel(fmt.Errorf("%w: memory pressure", ErrDeferred))
+				cancel(fmt.Errorf("%w: %w: memory pressure", ErrDeferred, ErrNoHeadroom))
 			}
 		}
 	}
@@ -228,8 +234,16 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 		if len(c.active) != 0 {
 			return deferWork("draining active work before heavy phase", true)
 		}
+		if class == Bulk {
+			for other := range c.waiting {
+				if other.priority {
+					return deferWork("a graph build with nothing to serve is waiting", true)
+				}
+			}
+		}
+		passFrom := c.firstPassableOrderLocked(ticket)
 		for other := range c.waiting {
-			if other.order < ticket.order {
+			if other.order < ticket.order && other.order < passFrom {
 				return deferWork("earlier work is waiting before heavy phase", true)
 			}
 		}
@@ -301,8 +315,26 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 	return workCtx, release, nil
 }
 
+// firstPassableOrderLocked is the order from which a priority ticket may pass
+// earlier waiters: that of the first waiting Bulk ticket. Work queued after it
+// is blocked behind it anyway. Without priority nothing is passable.
+func (c *Controller) firstPassableOrderLocked(ticket *waitTicket) uint64 {
+	passFrom := uint64(math.MaxUint64)
+	if !ticket.priority {
+		return passFrom
+	}
+	for other, class := range c.waiting {
+		if class == Bulk && other.order < passFrom {
+			passFrom = other.order
+		}
+	}
+	return passFrom
+}
+
+// Run waits for admission until ctx ends, or until the latest start set with
+// WithLatestStart.
 func (c *Controller) Run(ctx context.Context, class Class, work func(context.Context) error) error {
-	return c.RunBefore(ctx, class, time.Time{}, work)
+	return c.RunBefore(ctx, class, LatestStart(ctx), work)
 }
 
 // RunBefore bounds admission separately from execution. A lease acquired at
@@ -359,7 +391,7 @@ func (c *Controller) CheckHeadroom(ctx context.Context, additional int64) error 
 		c.blockedAt = c.now()
 		c.status.RequiredFreeBytes = max(additional, 0)
 		c.setLimited("capacity_blocked", "graph replacement needs more memory headroom; increase worker memory to retry with more capacity", c.now())
-		return fmt.Errorf("%w: native replacement requires %d additional bytes", ErrDeferred, additional)
+		return fmt.Errorf("%w: %w: native replacement requires %d additional bytes", ErrDeferred, ErrNoHeadroom, additional)
 	}
 	c.status.RequiredFreeBytes = 0
 	return nil

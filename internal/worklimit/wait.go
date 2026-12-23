@@ -23,6 +23,8 @@ type waitTicket struct {
 	// reserveRefused marks a waiter the reserve turned away. Later keyed
 	// waiters with a claim queue behind it. Guarded by the controller's mutex.
 	reserveRefused bool
+	// priority is set for a Graph ticket that may pass waiting Bulk tickets.
+	priority bool
 }
 
 func (c *Controller) notifyLocked() {
@@ -44,7 +46,7 @@ func (c *Controller) finishWait(class Class, ticket *waitTicket) {
 }
 
 func (c *Controller) awaitAdmission(waitCtx, ctx context.Context, class Class, key string) (context.Context, func(), error) {
-	ticket := &waitTicket{key: key}
+	ticket := &waitTicket{key: key, priority: class == Graph && AdmissionPriority(ctx)}
 	defer c.finishWait(class, ticket)
 	// Keep each execution's place until its caller cancels, resources refuse
 	// it, or admission succeeds. Expiring a light wait during a heavy callback

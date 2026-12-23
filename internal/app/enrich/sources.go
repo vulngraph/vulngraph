@@ -143,6 +143,15 @@ type BlastRadiusCounter interface {
 type BlastRadius struct {
 	Provider BlastRadiusProvider // CH BFS fallback (asset.Service)
 	Counter  BlastRadiusCounter  // The graph engine primary (graphstore.Service); nil → use Provider
+	// Graph, when set with Counter, lets an empty graph engine be told from a
+	// missing seed. nil means emptiness is not checked.
+	Graph GraphPopulation
+}
+
+// GraphPopulation reports how many nodes the graph engine holds.
+// graphstore.Service implements it.
+type GraphPopulation interface {
+	NodeCount() int64
 }
 
 func (BlastRadius) Name() string { return sourceBlastRadius }
@@ -251,6 +260,12 @@ func breakdownFromAssets(seedID string, assets []asset.Asset) BlastBreakdown {
 // evidence must never manufacture a discount.
 func (b BlastRadius) countWithBreakdown(ctx context.Context, resourceID string) (int, *BlastBreakdown, error) {
 	if b.Counter != nil {
+		// An empty graph misses every seed, and the ClickHouse fallback would then
+		// walk the edges for each finding. The reach is unknown until the graph
+		// is built, so say so; the finding is re-enriched once it is.
+		if b.Graph != nil && b.Graph.NodeCount() == 0 {
+			return 0, nil, fmt.Errorf("graph engine holds no nodes yet: %w", ErrSourceNotReady)
+		}
 		n, err := b.Counter.BlastRadiusCount(ctx, resourceID, blastDepth)
 		if err == nil {
 			if bd := b.confirmBreakdown(ctx, resourceID, n); bd != nil {

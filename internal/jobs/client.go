@@ -309,6 +309,9 @@ type Deps struct {
 	// EngineSync rebuilds the graph engine embedded graph after each correlate sweep.
 	// Nil disables the graph engine sync. See engineSyncFn in worker.go.
 	EngineSync EngineSyncer
+	// EngineState lets a partial correlation tell an empty graph from a built
+	// one. Nil is read as unknown, which requests a rebuild.
+	EngineState EngineState
 	// LoadSet records correlation sweeps against the graph load-set marker, so
 	// the graph engine sync can skip reading a load set no writer changed. Nil
 	// disables recording; the sync closure must then not gate on the marker.
@@ -469,6 +472,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		findings:      deps.ExposedFindings,
 		enrichCache:   deps.EnrichCacheInvalidator,
 		engine:        deps.EngineSync,
+		engineState:   deps.EngineState,
 		loadSet:       deps.LoadSet,
 		findingsList:  deps.Findings,
 		derivedAssets: deps.Assets,
@@ -478,7 +482,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 	if deps.LiveAWS != nil && deps.Connectors != nil && deps.Assets != nil && deps.Findings != nil {
 		river.AddWorker(workers, NewVerifyCIRoleWorker(deps.LiveAWS, deps.Connectors, deps.Assets, deps.Findings))
 	}
-	river.AddWorker(workers, &EngineRebuildWorker{engine: deps.EngineSync})
+	river.AddWorker(workers, &EngineRebuildWorker{engine: deps.EngineSync, engineState: deps.EngineState})
 	// Always registered, like the dangling sweep: the periodic is unconditional.
 	river.AddWorker(workers, &SuppressionExpiryWorker{
 		suppressions: expiringSuppressions(deps.Suppress), notify: noticeDeliverer(deps.Notify),

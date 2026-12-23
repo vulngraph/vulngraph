@@ -4716,6 +4716,10 @@ export interface components {
             region?: string;
             /** @description Cloud ownership boundary (AWS account / GCP project / Azure subscription); used for grouping. */
             account_id?: string;
+            /** @description Public IP from the inventory, filled after the query ran. Empty is unknown when the result's addresses_known is false. */
+            public_ip?: string;
+            /** @description Domain from the inventory, filled after the query ran. Empty is unknown when the result's addresses_known is false. */
+            domain?: string;
             /** @description Asset is reachable from the internet. */
             exposed?: boolean;
             /** @description Asset carries a known-exploited-vulnerability finding (CISA KEV). */
@@ -4756,6 +4760,8 @@ export interface components {
             nodes: components["schemas"]["GraphNode"][];
             edges: components["schemas"]["GraphEdge"][];
             truncated: boolean;
+            /** @description True when node public_ip/domain were looked up from the inventory; false means an empty address is unknown, not absent. */
+            addresses_known: boolean;
             /** @description Column order for scalar/tabular results (aggregates like count/sum, or bare-property RETURNs). Empty for pure graph results. */
             columns: string[];
             /** @description Scalar/tabular result rows, one object per row keyed by column name. Empty for pure graph results. */
@@ -4792,6 +4798,8 @@ export interface components {
             nodes: components["schemas"]["GraphNode"][];
             edges: components["schemas"]["GraphEdge"][];
             truncated: boolean;
+            /** @description True when node public_ip/domain were looked up from the inventory; false means an empty address is unknown, not absent. */
+            addresses_known: boolean;
             /** @description Column order for scalar/tabular results. Empty for pure graph results. */
             columns: string[];
             /** @description Scalar/tabular result rows, one object per row keyed by column name. Empty for pure graph results. */

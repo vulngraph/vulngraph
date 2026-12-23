@@ -62,12 +62,16 @@ const (
 // signal fields (Exposed…PrivescCount) are the per-asset security context
 // projected onto the graph node so callers can filter/badge without a join.
 type Node struct {
-	ID           string `json:"id"`
-	Type         string `json:"type"`
-	Name         string `json:"name"`
-	Provider     string `json:"provider"`
-	Region       string `json:"region,omitempty"`
-	AccountID    string `json:"account_id,omitempty"`
+	ID        string `json:"id"`
+	Type      string `json:"type"`
+	Name      string `json:"name"`
+	Provider  string `json:"provider"`
+	Region    string `json:"region,omitempty"`
+	AccountID string `json:"account_id,omitempty"`
+	// PublicIP and Domain are filled from the inventory after the query ran
+	// (Service.WithAddresses); the graph engine does not carry them.
+	PublicIP     string `json:"public_ip,omitempty"`
+	Domain       string `json:"domain,omitempty"`
 	Score        int    `json:"score,omitempty"`
 	Exposed      bool   `json:"exposed,omitempty"`
 	HasKEV       bool   `json:"has_kev,omitempty"`

@@ -8,6 +8,7 @@ import { graphNotReadyNotice, graphUnbuiltNotice, GRAPH_TRIVIAL_NODES } from "..
 import { Empty, ErrorNote, KevBadge } from "../components/ui";
 import { scoreTone } from "../lib/format";
 import { NLQBar } from "../components/NLQBar";
+import { NetworkCell } from "../components/NetworkCell";
 import { GraphView, type GroupBy } from "../components/GraphView";
 import { SavedDetections } from "../components/SavedDetections";
 import { CypherEditor, type HistoryEntry } from "../components/CypherEditor";
@@ -488,7 +489,7 @@ function mergeGraph(base: GraphResult, extraNodes: GResultNode[], extraEdges: GR
     const k = `${e.src_id}|${e.dst_id}|${e.edge_type}`;
     if (!seenE.has(k)) { seenE.add(k); edges.push(e); }
   }
-  return { nodes, edges, truncated: base.truncated, columns: base.columns, rows: base.rows };
+  return { nodes, edges, truncated: base.truncated, addresses_known: base.addresses_known, columns: base.columns, rows: base.rows };
 }
 
 function GraphResult({ result, graphNodeCount, centerId, navigate, onQueryFromNode, onLimit50 }: { result?: GraphResult; graphNodeCount?: number; centerId?: string; navigate: ReturnType<typeof useNavigate>; onQueryFromNode?: (id: string) => void; onLimit50?: () => void }) {
@@ -590,7 +591,7 @@ function GraphResult({ result, graphNodeCount, centerId, navigate, onQueryFromNo
             : "")
         } />
       ) : viewMode === "table" ? (
-        <ResultTable nodes={merged.nodes} edges={merged.edges} navigate={navigate} />
+        <ResultTable nodes={merged.nodes} edges={merged.edges} addressesKnown={merged.addresses_known} navigate={navigate} />
       ) : tooMany ? (
         <div className="glass rounded-lg p-6 text-center">
           <div className="mb-2 text-sm text-text">{merged.nodes.length} nodes</div>
@@ -699,7 +700,7 @@ function ScalarResult({ columns, rows }: { columns: string[]; rows: Record<strin
 
 type NodeSortKey = "name" | "type" | "provider" | "region" | "max_score";
 
-function ResultTable({ nodes, edges, navigate }: { nodes: GResultNode[]; edges: GResultEdge[]; navigate: ReturnType<typeof useNavigate> }) {
+function ResultTable({ nodes, edges, addressesKnown, navigate }: { nodes: GResultNode[]; edges: GResultEdge[]; addressesKnown: boolean; navigate: ReturnType<typeof useNavigate> }) {
   const [sort, setSort] = useState<{ key: NodeSortKey; dir: 1 | -1 } | null>(null);
 
   const sortedNodes = useMemo(() => {
@@ -742,6 +743,7 @@ function ResultTable({ nodes, edges, navigate }: { nodes: GResultNode[]; edges: 
                       </button>
                     </th>
                   ))}
+                  <th className="px-3 py-2 text-left font-medium text-text-3 uppercase tracking-wide">Address</th>
                   <th className="px-3 py-2 text-left font-medium text-text-3 uppercase tracking-wide">Signals</th>
                 </tr>
               </thead>
@@ -767,6 +769,11 @@ function ResultTable({ nodes, edges, navigate }: { nodes: GResultNode[]; edges: 
                           {n.max_score}
                         </span>
                       )}
+                    </td>
+                    <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
+                      {!addressesKnown && !n.public_ip && !n.domain
+                        ? <span className="text-[11px] text-text-3" title="Address lookup failed">unknown</span>
+                        : <NetworkCell a={n} />}
                     </td>
                     <td className="px-3 py-2">
                       <div className="flex gap-1">

@@ -88,6 +88,18 @@ func (h *Handler) WithNamedQueries(qs []NamedQueryEntry) *Handler {
 	return h
 }
 
+// graphResultResponse is a Result plus whether its nodes' addresses were
+// looked up: false means an absent public_ip/domain is unknown, not empty.
+type graphResultResponse struct {
+	Result
+	AddressesKnown bool `json:"addresses_known"`
+}
+
+func (h *Handler) withAddresses(ctx context.Context, res Result) graphResultResponse {
+	res, known := h.svc.WithAddresses(ctx, res)
+	return graphResultResponse{Result: res.NonNil(), AddressesKnown: known}
+}
+
 // Query runs a GraphQuerySpec. Route: POST /api/graph/query.
 func (h *Handler) Query(w http.ResponseWriter, r *http.Request) {
 	var spec GraphQuerySpec
@@ -109,7 +121,7 @@ func (h *Handler) Query(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("graph query failed"))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, res.NonNil())
+	writeJSON(r.Context(), w, http.StatusOK, h.withAddresses(r.Context(), res))
 }
 
 type translateRequest struct {
@@ -150,7 +162,7 @@ type nlRequest struct {
 // nlResponse wraps the graph result plus the generated Cypher so the UI can
 // show the analyst exactly what query ran — inspectable and copyable.
 type nlResponse struct {
-	Result
+	graphResultResponse
 	GeneratedCypher string `json:"generated_cypher"`
 }
 
@@ -186,7 +198,7 @@ func (h *Handler) NL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(r.Context(), w, http.StatusOK, nlResponse{Result: res.NonNil(), GeneratedCypher: cypher})
+	writeJSON(r.Context(), w, http.StatusOK, nlResponse{graphResultResponse: h.withAddresses(r.Context(), res), GeneratedCypher: cypher})
 }
 
 // Expand returns a node's neighborhood. Route: GET /api/graph/expand?id=&dir=.
@@ -441,7 +453,7 @@ func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("graph cypher failed"))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, res.NonNil())
+	writeJSON(r.Context(), w, http.StatusOK, h.withAddresses(r.Context(), res))
 }
 
 // graphSchemaResponse is GET /api/graph/schema: the registry export

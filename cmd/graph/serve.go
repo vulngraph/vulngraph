@@ -287,7 +287,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	}
 	// NL→query translation only when an LLM is configured: the explore
 	// service answers ErrTranslateUnavailable for a nil translator.
-	var exploreOpts []explore.Option
+	exploreOpts := []explore.Option{explore.WithAddressReader(chRepo)}
 	if llmClient != nil {
 		nlClient := llmUsage.Client(llmClient, llmusage.PurposeNLQuery)
 		exploreOpts = append(exploreOpts,

@@ -7733,7 +7733,7 @@ var mutations = []Mutation{
 		Guard: "TestContext_FactorsKnownFollowsTheRead", Pkg: "./internal/app/findingctx",
 		File: "internal/app/findingctx/service.go",
 		Old:  "out.FactorsKnown = factorsKnown",
-		New:  "out.FactorsKnown = true",
+		New:  "out.FactorsKnown = factorsKnown || true",
 		Why:  "a failed factors read is served as a measured empty breakdown",
 	},
 	{

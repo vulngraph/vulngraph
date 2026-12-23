@@ -238,13 +238,13 @@ var mutations = []Mutation{
 	{
 		Guard: "TestLiveWaitIsNotCountedAsDeferral", Pkg: "./internal/worklimit",
 		File: "internal/worklimit/controller.go",
-		Old:  "\t\tif cause == causeOrdering {\n", New: "\t\tc.status.Deferred++\n\t\tif cause == causeOrdering {\n",
+		Old:  "\t\tswitch cause {\n", New: "\t\tc.status.Deferred++\n\t\tswitch cause {\n",
 		Why: "counting every retry of a live wait as a deferral reports Postgres churn that is not happening and hides real deferrals",
 	},
 	{
 		Guard: "TestHeavyWaitingForHeavyDoesNotReportThrottled", Pkg: "./internal/worklimit",
 		File: "internal/worklimit/controller.go",
-		Old:  "\t\tif cause == causeOrdering {\n", New: "\t\tif false {\n",
+		Old:  "\t\tcase causeOrdering:\n", New: "\t\tcase -1:\n",
 		Why: "reporting a plain wait for earlier work as throttled tells an operator memory or CPU is limiting when nothing is",
 	},
 	{
@@ -8897,6 +8897,34 @@ var mutations = []Mutation{
 		Old:  "\t\tif r.FederatedTrust == \"saml\" && !IsSSORole(r.Name) {\n",
 		New:  "\t\tif r.FederatedTrust == \"saml\" {\n",
 		Why:  "every AWSReservedSSO_* role trusts SAML, so it is counted both as an SSO landing role and as a SAML federation role",
+	},
+	{
+		Guard: "TestSlotsFullAtTheCapAreBusyNotThrottled", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "\t\t\tif limit >= c.capFor(class) {\n",
+		New:  "\t\t\tif false {\n",
+		Why:  "a slot pool full at its configured cap reads as throttled, so Home raises a throttling banner at 119 MB of 4 GB with nothing deferred",
+	},
+	{
+		Guard: "TestSlotsFullAtTheCapAreBusyNotThrottled", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "\t\t\tif !c.lastBusy.IsZero() && now.Sub(c.lastBusy) <= RetryAfter {\n",
+		New:  "\t\t\tif false {\n",
+		Why:  "the next sample reports a worker with every slot busy and work waiting as idle-ready",
+	},
+	{
+		Guard: "TestSlotsFullAtTheCapAreBusyNotThrottled", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "\ts.Waiting = len(c.waiting)\n",
+		New:  "",
+		Why:  "work waiting in process for a slot is invisible: the status says deferred 0 and nothing shows it is waiting",
+	},
+	{
+		Guard: "TestBusyClearsOnceNothingWaitsForASlot", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "\t\t\tc.lastBusy = now\n",
+		New:  "\t\t\tc.lastBusy = now\n\t\t\tc.setLimited(\"busy\", busyReason, now)\n",
+		Why:  "busy starts a limited period, so limited_since claims the worker was limiting work while it only queued",
 	},
 	{
 		Guard: "TestGetFindingContext_KeepsEveryOldField", Pkg: "./internal/app/mcp",

@@ -47,6 +47,9 @@ type Status struct {
 	SyncConcurrency   int       `json:"sync_concurrency"`
 	EnrichConcurrency int       `json:"enrich_concurrency"`
 	Deferred          uint64    `json:"deferred"`
+	// Waiting is the admissions waiting in process right now, for a slot, a
+	// turn or headroom. Deferred does not count them.
+	Waiting int `json:"waiting"`
 }
 
 // Sample includes the whole container, including native allocations and file

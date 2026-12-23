@@ -477,12 +477,15 @@ components:
         sensitive: { type: boolean }
     WorkerCapacity:
       type: object
-      required: [state, reason, observed_at, memory_limit_bytes, memory_used_bytes, required_free_bytes, cpu_quota, cpu_known, cpu_utilization, sync_concurrency, enrich_concurrency, deferred]
+      required: [state, reason, observed_at, memory_limit_bytes, memory_used_bytes, required_free_bytes, cpu_quota, cpu_known, cpu_utilization, sync_concurrency, enrich_concurrency, deferred, waiting]
       properties:
         state:
           type: string
-          enum: [ready, throttled, capacity_blocked, unknown, unmanaged]
-          description: 'Process admission status, not a guarantee of freshness or a hard allocator limit.'
+          enum: [ready, busy, throttled, capacity_blocked, unknown, unmanaged]
+          description: >-
+            Process admission status, not a guarantee of freshness or a hard allocator limit.
+            busy: every slot at the configured concurrency cap is in use and work waits its turn; nothing is limiting it.
+            throttled: memory pressure, or a concurrency limit tuned below its cap for CPU pressure or missing CPU telemetry, is holding work back.
         reason: { type: string, description: 'Current constraint and operator guidance; capacity estimates are not minimum sizing promises.' }
         observed_at: { type: string, format: date-time }
         limited_since: { type: string, format: date-time }
@@ -495,6 +498,7 @@ components:
         sync_concurrency: { type: integer }
         enrich_concurrency: { type: integer }
         deferred: { type: integer, format: int64, description: 'Admissions returned to the queue for a later retry. Waiting in process for a slot or a turn is not counted.' }
+        waiting: { type: integer, description: 'Admissions waiting in process right now, for a slot, a turn or headroom. Not counted in deferred.' }
     GraphStatus:
       type: object
       required: [ready, state]

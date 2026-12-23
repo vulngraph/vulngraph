@@ -28,7 +28,7 @@ func (c *capacityCollector) Describe(ch chan<- *prometheus.Desc) {
 
 func (c *capacityCollector) Collect(ch chan<- prometheus.Metric) {
 	s := c.read()
-	for _, state := range []string{"ready", "throttled", "capacity_blocked", "unknown", "unmanaged"} {
+	for _, state := range []string{"ready", "busy", "throttled", "capacity_blocked", "unknown", "unmanaged"} {
 		value := 0.
 		if s.State == state {
 			value = 1

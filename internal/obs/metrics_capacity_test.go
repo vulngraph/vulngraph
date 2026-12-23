@@ -13,7 +13,7 @@ func TestCapacityMetricsOmitUnknownMemoryAndExposeBlockedState(t *testing.T) {
 	m := New()
 	m.RegisterWorkerCapacity(func() worklimit.Status { return s })
 	require.Zero(t, testutil.CollectAndCount(m.Registry(), "graph_worker_capacity_bytes"))
-	require.Equal(t, 5, testutil.CollectAndCount(m.Registry(), "graph_worker_capacity_state"))
+	require.Equal(t, 6, testutil.CollectAndCount(m.Registry(), "graph_worker_capacity_state"), "one series per state, busy included")
 	s.State = "capacity_blocked"
 	s.Deferred = 3
 	s.RequiredFreeBytes = 1024

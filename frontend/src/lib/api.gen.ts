@@ -5123,10 +5123,10 @@ export interface components {
         };
         WorkerCapacity: {
             /**
-             * @description Process admission status, not a guarantee of freshness or a hard allocator limit.
+             * @description Process admission status, not a guarantee of freshness or a hard allocator limit. busy: every slot at the configured concurrency cap is in use and work waits its turn; nothing is limiting it. throttled: memory pressure, or a concurrency limit tuned below its cap for CPU pressure or missing CPU telemetry, is holding work back.
              * @enum {string}
              */
-            state: "ready" | "throttled" | "capacity_blocked" | "unknown" | "unmanaged";
+            state: "ready" | "busy" | "throttled" | "capacity_blocked" | "unknown" | "unmanaged";
             /** @description Current constraint and operator guidance; capacity estimates are not minimum sizing promises. */
             reason: string;
             /** Format: date-time */
@@ -5161,6 +5161,8 @@ export interface components {
              * @description Admissions returned to the queue for a later retry. Waiting in process for a slot or a turn is not counted.
              */
             deferred: number;
+            /** @description Admissions waiting in process right now, for a slot, a turn or headroom. Not counted in deferred. */
+            waiting: number;
         };
         GraphStatus: {
             /** @description A graph engine is configured AND reports a completed build that loaded at least one node. A configured engine alone is not ready. */

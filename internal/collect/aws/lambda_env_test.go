@@ -50,8 +50,8 @@ func (l lambdaEnvListing) ListFunctions(context.Context, *lambda.ListFunctionsIn
 	return &lambda.ListFunctionsOutput{Functions: l.fns}, nil
 }
 
-func (lambdaEnvListing) GetFunctionUrlConfig(context.Context, *lambda.GetFunctionUrlConfigInput, ...func(*lambda.Options)) (*lambda.GetFunctionUrlConfigOutput, error) {
-	return nil, &lambdatypes.ResourceNotFoundException{Message: awssdk.String("no url")}
+func (lambdaEnvListing) ListFunctionUrlConfigs(context.Context, *lambda.ListFunctionUrlConfigsInput, ...func(*lambda.Options)) (*lambda.ListFunctionUrlConfigsOutput, error) {
+	return &lambda.ListFunctionUrlConfigsOutput{}, nil
 }
 
 func (lambdaEnvListing) GetPolicy(context.Context, *lambda.GetPolicyInput, ...func(*lambda.Options)) (*lambda.GetPolicyOutput, error) {

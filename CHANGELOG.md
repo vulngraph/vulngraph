@@ -28,6 +28,7 @@ contain breaking changes; they are called out in its entry.
 - `POST /api/graph/cypher` returns `columns` in the query's `RETURN` order instead of alphabetical order.
 - `GET /api/assets` cursor pagination no longer drops rows. The cursor's `last_seen` was bound as a seconds-precision timestamp against a nanosecond column, so after the first page every remaining row sharing the page's last second (a whole sync batch) was skipped, and the walk ended with an empty page that looked complete. The cursor is now bound as epoch nanoseconds.
 - `GET /api/assets` returns 400 for an invalid `exposed` (not a boolean), `sort` (not `risk`), `limit` or `min_score` (not a non-negative integer) instead of ignoring it and returning an unfiltered page, matching `GET /api/findings`.
+- Lambda function URLs configured on an alias are now collected. The collector read only the unqualified URL (`$LATEST`), so a function whose public (`AuthType` NONE) URL lives on an alias was recorded as having no URL and read as not exposed. It now lists every URL with `lambda:ListFunctionUrlConfigs`, treats any NONE URL as public, and records `url_qualifiers`. A list that fails for another reason, such as a missing permission, leaves `url_auth_type` unknown instead of empty.
 
 ## [0.1.4] - 2026-12-22
 

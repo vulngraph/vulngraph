@@ -21,8 +21,8 @@ func (l lambdaWithPolicy) ListFunctions(context.Context, *lambda.ListFunctionsIn
 	return &lambda.ListFunctionsOutput{}, nil
 }
 
-func (l lambdaWithPolicy) GetFunctionUrlConfig(context.Context, *lambda.GetFunctionUrlConfigInput, ...func(*lambda.Options)) (*lambda.GetFunctionUrlConfigOutput, error) {
-	return nil, fmt.Errorf("ResourceNotFoundException")
+func (l lambdaWithPolicy) ListFunctionUrlConfigs(context.Context, *lambda.ListFunctionUrlConfigsInput, ...func(*lambda.Options)) (*lambda.ListFunctionUrlConfigsOutput, error) {
+	return &lambda.ListFunctionUrlConfigsOutput{}, nil
 }
 
 // GetPolicy returns the TYPED ResourceNotFoundException AWS actually sends when

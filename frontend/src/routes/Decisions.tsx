@@ -146,8 +146,12 @@ export function Decisions() {
             </button>
           )}
           {/* The live queue: the same numbers Home's verdicts card shows. */}
+          {allQueue.isError && (
+            <span className="text-red">Could not load the verdict queue — this is not evidence nothing is waiting.</span>
+          )}
           {queued.proposals > 0 && (
-            <button onClick={() => setOutcome("needs_action")} className="font-medium text-red hover:underline">
+            // Opens the queue it counts: unfiltered, as the count is.
+            <button onClick={() => { setActionClass(""); setOutcome("needs_action"); }} className="font-medium text-red hover:underline">
               {queued.verdicts} {queued.verdicts === 1 ? "verdict awaits" : "verdicts await"} you, covering {queued.proposals}{" "}
               {queued.proposals === 1 ? "proposal" : "proposals"} — review &amp; approve →
             </button>

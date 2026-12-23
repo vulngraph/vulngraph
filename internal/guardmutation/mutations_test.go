@@ -8942,8 +8942,8 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestUnattributedProviderIsLabelledAndFilterable", Pkg: "./internal/app/asset",
-		File: "internal/app/asset/repo.go",
-		Old:  "\tcase ProviderUnattributed:\n\t\tconds = append(conds, \"provider = ''\")\n",
+		File: "internal/app/asset/repo_provider.go",
+		Old:  "\tcase ProviderUnattributed:\n\t\treturn \"provider = ''\", nil\n",
 		New:  "",
 		Why:  "?provider=unattributed matches no row, so the facet's own label lists nothing",
 	},

@@ -72,7 +72,7 @@ export function Assets() {
 
   function exportCSV() {
     const header = ["id", "name", "type", "provider", "region", "risk_score"];
-    const rows = items.map((a) => [a.id, a.name, a.type, a.provider, a.region ?? "", a.max_score ?? 0]);
+    const rows = items.map((a) => [a.id, a.name, a.type, providerLabel(a.provider), a.region ?? "", a.max_score ?? 0]);
     downloadCSV("assets.csv", toCSV(header, rows));
   }
 

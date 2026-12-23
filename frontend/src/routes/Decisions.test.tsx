@@ -321,3 +321,24 @@ test("the banner's call to action counts the queue; trail counts read as all-tim
   expect(screen.getByRole("button", { name: /30 parked for approval, all time/ })).toBeInTheDocument();
   expect(screen.queryByText(/1258 escalated — review/)).not.toBeInTheDocument();
 });
+
+// A failed queue read is said, never an absent call to action that reads as
+// "nothing waits"; the button opens the unfiltered queue it counts.
+test("the banner says when the queue could not be read", async () => {
+  server.use(
+    meHandler("viewer"),
+    decisionsHandler(),
+    http.get("/api/queue", () => HttpResponse.json({ detail: "boom" }, { status: 500 })),
+    http.get("/api/decisions/summary", () =>
+      HttpResponse.json({
+        total: 2, observed: 0, escalated: 2, parked_for_approval: 0, quick_wins: 0, unique_resources: 1,
+        action_classes: {}, confidence_bands: {}, suppressed_by_verdict: 0, escalation_reasons: {}, hotspots: [],
+      }),
+    ),
+  );
+
+  renderApp("/decisions");
+
+  expect(await screen.findByText(/Could not load the verdict queue/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /verdicts? awaits? you/ })).not.toBeInTheDocument();
+});

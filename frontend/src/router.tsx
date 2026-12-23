@@ -59,12 +59,12 @@ const investigateHomeRedirect = createRoute({
 const findingsRedirect = createRoute({
   getParentRoute: () => rootRoute,
   path: "/findings",
-  beforeLoad: () => { throw redirect({ to: "/investigate/findings" }); },
+  beforeLoad: ({ location }) => { throw redirect({ to: "/investigate/findings", search: location.search as Record<string, string> }); },
 });
 const assetsRedirect = createRoute({
   getParentRoute: () => rootRoute,
   path: "/assets",
-  beforeLoad: () => { throw redirect({ to: "/investigate/assets" }); },
+  beforeLoad: ({ location }) => { throw redirect({ to: "/investigate/assets", search: location.search as Record<string, string> }); },
 });
 const exploreRedirect = createRoute({
   getParentRoute: () => rootRoute,

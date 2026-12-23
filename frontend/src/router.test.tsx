@@ -31,3 +31,15 @@ test("an unknown path shows a useful Not Found inside the app shell", async () =
   // The sidebar is still there to navigate from.
   expect(screen.getAllByRole("navigation").length).toBeGreaterThan(0);
 });
+
+// A shared filtered link survives the move.
+test.each([
+  ["/findings?view=all&band=page", "/investigate/findings", { view: "all", band: "page" }],
+  ["/assets?provider=unattributed", "/investigate/assets", { provider: "unattributed" }],
+  ["/identity?tab=people", "/investigate/identity", { tab: "people" }],
+])("%s keeps its query string", async (from, to, search) => {
+  server.use(meHandler("viewer"));
+  const { router } = renderApp(from);
+  await waitFor(() => expect(router.state.location.pathname).toBe(to));
+  expect(router.state.location.search).toMatchObject(search);
+});

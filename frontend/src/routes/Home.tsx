@@ -205,7 +205,7 @@ export function Home() {
           }
           cta="Open the band"
           href="/investigate/findings"
-          search={{ view: "all", band: "page" }}
+          search={{ view: "all", band: "page", grouped: false }}
           icon={ShieldAlert}
         />
         <ActionCard
@@ -588,7 +588,7 @@ function ActionCard({
   cta: string;
   href: string;
   // search narrows the destination to the set the number counts.
-  search?: Record<string, string>;
+  search?: Record<string, string | boolean>;
   icon: ElementType;
   zero: boolean;
   state: "loading" | "ready" | "error";

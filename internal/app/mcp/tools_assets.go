@@ -31,7 +31,7 @@ func (h *Handler) registerSearchAssets(assets AssetReader) {
 		InputSchema: objSchema(map[string]any{
 			"query":      strProp("search query: IP, hostname, ARN, instance ID, or free text"),
 			"type":       strProp("optional: filter by asset type (ec2_instance, s3_bucket, iam_role, etc.)"),
-			"provider":   strProp("optional: filter by provider (aws, gcp, azure, github, ...)"),
+			"provider":   strProp("optional: filter by provider (aws, gcp, azure, github, ...), or 'unattributed' for assets with no provider (packages found in scanned container images)"),
 			"region":     strProp("optional: filter by region"),
 			"account_id": strProp("optional: filter by cloud account id"),
 			"exposed":    boolProp("optional: only assets exposed to the internet"),

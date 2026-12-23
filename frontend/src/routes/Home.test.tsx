@@ -90,7 +90,7 @@ test("the top-band card links to the page band filter", async () => {
   renderApp("/");
 
   const link = (await screen.findByText("findings in the top risk band")).closest("a");
-  expect(link).toHaveAttribute("href", "/investigate/findings?view=all&band=page");
+  expect(link).toHaveAttribute("href", "/investigate/findings?view=all&band=page&grouped=false");
 });
 
 // Home's verdict card counts the open queue; the footer counts the decision

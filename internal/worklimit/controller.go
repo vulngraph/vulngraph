@@ -244,7 +244,7 @@ func (c *Controller) Refresh() {
 
 // busyReason is the "busy" state's reason: slots full at their configured cap
 // is queueing, not a constraint an operator has to act on.
-const busyReason = "every slot at the configured concurrency cap is in use; work waits its turn in process, and memory and CPU are not limiting"
+const busyReason = "every slot at the configured concurrency cap is in use; work waits its turn in process; memory is below the pressure mark and CPU is not saturated"
 
 // capFor is the configured concurrency cap of a light class: the limit
 // before any CPU-pressure tuning.

@@ -234,8 +234,16 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 		if len(c.active) != 0 {
 			return deferWork("draining active work before heavy phase", true)
 		}
+		if class == Bulk {
+			for other := range c.waiting {
+				if other.priority {
+					return deferWork("a graph build with nothing to serve is waiting", true)
+				}
+			}
+		}
+		passFrom := c.firstPassableOrderLocked(ticket)
 		for other := range c.waiting {
-			if other.order < ticket.order {
+			if other.order < ticket.order && other.order < passFrom {
 				return deferWork("earlier work is waiting before heavy phase", true)
 			}
 		}
@@ -305,6 +313,22 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 		})
 	}
 	return workCtx, release, nil
+}
+
+// firstPassableOrderLocked is the order from which a priority ticket may pass
+// earlier waiters: that of the first waiting Bulk ticket. Work queued after it
+// is blocked behind it anyway. Without priority nothing is passable.
+func (c *Controller) firstPassableOrderLocked(ticket *waitTicket) uint64 {
+	passFrom := uint64(math.MaxUint64)
+	if !ticket.priority {
+		return passFrom
+	}
+	for other, class := range c.waiting {
+		if class == Bulk && other.order < passFrom {
+			passFrom = other.order
+		}
+	}
+	return passFrom
 }
 
 // Run waits for admission until ctx ends, or until the latest start set with

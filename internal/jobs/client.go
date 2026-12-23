@@ -482,7 +482,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 	if deps.LiveAWS != nil && deps.Connectors != nil && deps.Assets != nil && deps.Findings != nil {
 		river.AddWorker(workers, NewVerifyCIRoleWorker(deps.LiveAWS, deps.Connectors, deps.Assets, deps.Findings))
 	}
-	river.AddWorker(workers, &EngineRebuildWorker{engine: deps.EngineSync})
+	river.AddWorker(workers, &EngineRebuildWorker{engine: deps.EngineSync, engineState: deps.EngineState})
 	// Always registered, like the dangling sweep: the periodic is unconditional.
 	river.AddWorker(workers, &SuppressionExpiryWorker{
 		suppressions: expiringSuppressions(deps.Suppress), notify: noticeDeliverer(deps.Notify),

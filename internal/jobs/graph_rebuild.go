@@ -57,7 +57,11 @@ func (a EngineRebuildArgs) InsertOpts() river.InsertOpts {
 type EngineRebuildWorker struct {
 	river.WorkerDefaults[EngineRebuildArgs]
 	engine EngineSyncer // nil disables the worker (guard in Work)
+	// engineState tells an empty graph from a built one; nil is read as unknown.
+	engineState EngineState
 }
+
+func (w *EngineRebuildWorker) engineNeedsBuild() bool { return engineStateNeedsBuild(w.engineState) }
 
 // The job's budget is split so that waiting for admission cannot use up the
 // time the build needs. graphAdmission outlasts the longest light job (a disk
@@ -91,10 +95,18 @@ func (w *EngineRebuildWorker) Work(ctx context.Context, job *river.Job[EngineReb
 	if deadline, ok := ctx.Deadline(); ok {
 		latestStart = deadline.Add(-graphExecution)
 	}
-	if err := w.engine.Sync(worklimit.WithLatestStart(ctx, latestStart)); err != nil {
-		if errors.Is(err, worklimit.ErrDeferred) {
-			// The admission window expired or memory headroom is short. Neither ran
-			// the build, so neither spends an attempt.
+	syncCtx := worklimit.WithLatestStart(ctx, latestStart)
+	if w.engineNeedsBuild() {
+		// With nothing built there is no graph to serve, so the build goes ahead
+		// of waiting feed refreshes instead of expiring behind them.
+		syncCtx = worklimit.WithAdmissionPriority(syncCtx)
+	}
+	if err := w.engine.Sync(syncCtx); err != nil {
+		if errors.Is(err, worklimit.ErrDeferred) && errors.Is(err, context.DeadlineExceeded) {
+			// The admission window expired before the build started, so no attempt
+			// was spent on it. Any other deferral, such as too little memory
+			// headroom after the load-set read, fails normally: a snooze would
+			// repeat that read forever and MaxAttempts must bound it.
 			return river.JobSnooze(worklimit.RetryAfter)
 		}
 		return fmt.Errorf("EngineRebuildWorker: %w", err)

@@ -18,13 +18,19 @@ func TestRunStopsWaitingAtLatestStartAsDeferral(t *testing.T) {
 	require.NoError(t, err)
 	defer release()
 
-	ctx := WithLatestStart(t.Context(), time.Now().Add(50*time.Millisecond))
+	// The outer deadline keeps a Run that ignores the bound from hanging the
+	// suite; the elapsed check tells that apart from the bound firing.
+	outer, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	ctx := WithLatestStart(outer, start.Add(50*time.Millisecond))
 	err = c.Run(ctx, Graph, func(context.Context) error {
 		t.Fatal("must not start after the admission window")
 		return nil
 	})
 	require.ErrorIs(t, err, ErrDeferred)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Less(t, time.Since(start), time.Second, "Run must stop at the latest start, not at the context deadline")
 	requireLiveWaiters(t, c, Graph, 0)
 }
 

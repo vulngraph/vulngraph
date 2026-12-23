@@ -44,19 +44,52 @@ func TestGraphAdmissionOutlastsEveryLightJob(t *testing.T) {
 	}
 }
 
-func TestEngineRebuildWorker_DeferralSnoozesAndRealErrorFails(t *testing.T) {
+func TestEngineRebuildWorker_OnlyAnExpiredAdmissionWindowSnoozes(t *testing.T) {
 	job := &river.Job[EngineRebuildArgs]{JobRow: &rivertype.JobRow{}}
+	run := func(err error) error {
+		w := &EngineRebuildWorker{engine: EngineSyncFn(func(context.Context) error { return err })}
+		return w.Work(t.Context(), job)
+	}
 
-	deferred := &EngineRebuildWorker{engine: EngineSyncFn(func(context.Context) error {
-		return fmt.Errorf("graph sync: %w: admission deadline", worklimit.ErrDeferred)
-	})}
+	expired := fmt.Errorf("%w: admission deadline: %w", worklimit.ErrDeferred, context.DeadlineExceeded)
 	var snooze *river.JobSnoozeError
-	require.ErrorAs(t, deferred.Work(t.Context(), job), &snooze)
+	require.ErrorAs(t, run(expired), &snooze)
 	require.Equal(t, worklimit.RetryAfter, snooze.Duration)
 
+	// Too little headroom is found after the load-set read. Snoozing it would
+	// repeat that read forever, so it fails and MaxAttempts bounds it.
+	headroom := fmt.Errorf("%w: native replacement requires 1 additional bytes", worklimit.ErrDeferred)
+	err := run(headroom)
+	require.ErrorIs(t, err, worklimit.ErrDeferred)
+	require.NotErrorAs(t, err, &snooze)
+
 	boom := errors.New("clickhouse unavailable")
-	failing := &EngineRebuildWorker{engine: EngineSyncFn(func(context.Context) error { return boom })}
-	err := failing.Work(t.Context(), job)
+	err = run(boom)
 	require.ErrorIs(t, err, boom)
 	require.NotErrorAs(t, err, &snooze)
+}
+
+func TestEngineRebuildWorker_EmptyGraphAsksForAdmissionPriority(t *testing.T) {
+	job := &river.Job[EngineRebuildArgs]{JobRow: &rivertype.JobRow{}}
+	tests := []struct {
+		name  string
+		state EngineState
+		want  bool
+	}{
+		{"empty graph", fakeEngineState{ready: true, nodes: 0}, true},
+		{"graph not ready", fakeEngineState{ready: false, nodes: 5}, true},
+		{"unknown state", nil, true},
+		{"populated graph", fakeEngineState{ready: true, nodes: 5}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got bool
+			w := &EngineRebuildWorker{engineState: tt.state, engine: EngineSyncFn(func(ctx context.Context) error {
+				got = worklimit.AdmissionPriority(ctx)
+				return nil
+			})}
+			require.NoError(t, w.Work(t.Context(), job))
+			require.Equal(t, tt.want, got)
+		})
+	}
 }

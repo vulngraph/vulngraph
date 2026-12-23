@@ -375,8 +375,10 @@ type EngineState interface {
 
 // engineNeedsBuild is true unless the graph is built and holds nodes. An
 // unknown state counts as needing a build.
-func (w *CorrelateWorker) engineNeedsBuild() bool {
-	return w.engineState == nil || !w.engineState.Ready() || w.engineState.NodeCount() == 0
+func (w *CorrelateWorker) engineNeedsBuild() bool { return engineStateNeedsBuild(w.engineState) }
+
+func engineStateNeedsBuild(state EngineState) bool {
+	return state == nil || !state.Ready() || state.NodeCount() == 0
 }
 
 // enqueueVerifyCIRole inserts one VerifyCIRoleArgs job per pending target,

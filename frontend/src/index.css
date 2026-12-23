@@ -69,6 +69,10 @@
   --graph-sky: #38bdf8;
   --graph-orange: #fb923c;
   --graph-overlay: rgba(0, 0, 0, 0.55);
+  /* Code blocks and inline code in assistant answers. */
+  --graph-code-bg: rgba(0, 0, 0, 0.35);
+  --graph-code-head-bg: rgba(255, 255, 255, 0.04);
+  --graph-code-border: rgba(255, 255, 255, 0.08);
   --graph-shadow-card: none;
   --graph-shadow-pop: 0 8px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.04);
   --graph-shadow-drawer: -12px 0 64px rgba(0, 0, 0, 0.45);
@@ -140,6 +144,9 @@
   --graph-sky: #0369a1;
   --graph-orange: #9a3d0b;
   --graph-overlay: rgba(15, 23, 42, 0.28);
+  --graph-code-bg: #f1f5f9;
+  --graph-code-head-bg: #e8edf3;
+  --graph-code-border: #d6dde5;
   --graph-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.04);
   --graph-shadow-pop: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
   --graph-shadow-drawer: -16px 0 40px rgba(15, 23, 42, 0.12);
@@ -208,6 +215,9 @@
   --graph-text-3: #5f5f5f;
   --graph-teal-tint: rgba(13, 148, 136, 0.08);
   --graph-overlay: rgba(0, 0, 0, 0.25);
+  --graph-code-bg: #f5f5f5;
+  --graph-code-head-bg: #efefef;
+  --graph-code-border: #e5e5e5;
   --graph-shadow-card: none;
   --graph-shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.06);
   --graph-shadow-drawer: -12px 0 32px rgba(0, 0, 0, 0.1);

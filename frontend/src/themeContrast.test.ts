@@ -119,6 +119,32 @@ describe.each(Object.entries(THEMES))("%s theme", (_name, t) => {
     expect(ratio([255, 255, 255], cta)).toBeGreaterThanOrEqual(4.5);
   });
 
+  // The assistant panel (ChatPanel.tsx and lib/markdown.tsx): bubbles sit on
+  // the panel, code blocks inside the assistant's bubble.
+  describe("assistant panel", () => {
+    const panel = over(c("--graph-panel-bg"), bg);
+    const userBubble = over(c("--graph-surface-4"), panel);
+    const aiBubble = over(c("--graph-surface-2"), panel);
+    const code = over(c("--graph-code-bg"), aiBubble);
+    const codeHead = over(c("--graph-code-head-bg"), aiBubble);
+    const cypherHead = over(c("--graph-teal-tint"), aiBubble);
+    const pairs: [string, string, RGB][] = [
+      ["question text in the user bubble", "--graph-text", userBubble],
+      ["answer text in the assistant bubble", "--graph-text-2", aiBubble],
+      ["hints on the panel", "--graph-text-3", panel],
+      ["code block text", "--graph-text-2", code],
+      ["inline code", "--graph-teal", code],
+      ["code block language label", "--graph-text-3", codeHead],
+      ["Cypher block label", "--graph-teal", cypherHead],
+      ["errors in an answer", "--graph-red", aiBubble],
+    ];
+    for (const [what, token, surface] of pairs) {
+      it(what, () => {
+        expect(ratio(over(c(token), surface), surface)).toBeGreaterThanOrEqual(4.5);
+      });
+    }
+  });
+
   it("graph node labels on node cards", () => {
     const node = over(c("--g-node"), over(c("--g-canvas"), card));
     expect(ratio(over(c("--g-node-fg"), node), node)).toBeGreaterThanOrEqual(4.5);

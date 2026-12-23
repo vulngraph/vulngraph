@@ -92,6 +92,7 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 	unevaluable := map[string]bool{}
 	adminEscalationProven := map[string]bool{}
 	scopeMax := map[string]privilegeTier{}
+	permsByAsset := map[string][]EffectivePermission{}
 	// aws-privesc-19/-28's scope names an EC2 instance, not a principal, so
 	// resolveTargetPrincipals can never resolve it; see resolveSSMInstanceTargets.
 	ec2Roles := ec2InstanceRoleByID(assets)
@@ -122,11 +123,12 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 		}
 		tier := principalTier(string(a.Provider), a.Metadata["roles"], perms, a.AccountID)
 		tierByAsset[a.ID] = tier
+		permsByAsset[a.ID] = perms
 		if tier > scopeMax[a.AccountID] {
 			scopeMax[a.AccountID] = tier
 		}
 	}
-	result.proof = newProofIndex(assets, tierByAsset, unevaluable, nil)
+	result.proof = newProofIndex(assets, tierByAsset, permsByAsset, unevaluable)
 
 	pathsByAsset := map[string][]PrivescResult{}
 	for _, a := range assets {
@@ -187,7 +189,8 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 			if assumeChainRules[p.Rule.ID] != "" {
 				targets, complete := result.proof.reached(p.Rule.ID, a.ID, perms)
 				result.pending = append(result.pending, pendingProof{
-					finding: len(result.Findings), rule: p.Rule.ID, sourceTier: tier, targets: targets, complete: complete,
+					finding: len(result.Findings), rule: p.Rule.ID, source: a.ID, sourceTier: tier, sourcePerms: perms,
+					targets: targets, complete: complete,
 				})
 			}
 			result.Findings = append(result.Findings, PrivescFinding{
@@ -216,8 +219,6 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 			Uint8("score", bumped.RiskScore).Msg("ciem: privilege escalation paths detected")
 	}
 
-	// Assume-chain verdicts need every principal's tier and paths.
-	result.proof.paths = pathsByAsset
 	for _, pp := range result.pending {
 		f := &result.Findings[pp.finding]
 		f.Escalation, f.EscalationDetail = pp.verdict(result.proof, nil)

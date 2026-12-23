@@ -134,7 +134,8 @@ func TestAnalyzeIAM_CrossAccountAssumeChainUsesStoredGrades(t *testing.T) {
 	scpSet := asset.Asset{ID: "aws_scp:" + acct, Type: "aws_scp_set", Provider: asset.ProviderAWS, AccountID: acct,
 		Metadata: map[string]string{ciem.MetaAWSOrganization: string(scp)}}
 	admin := asset.Asset{ID: target, Type: "iam_role", Provider: asset.ProviderAWS, AccountID: other,
-		Metadata: map[string]string{ciem.MetaPrivilegeTier: ciem.TierAdmin, "policies": "[]", ciem.MetaAWSOrganizationComplete: "true"}}
+		Metadata: map[string]string{ciem.MetaPrivilegeTier: ciem.TierAdmin, "policies": "[]", ciem.MetaAWSOrganizationComplete: "true",
+			"trust_policy": `{"Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::` + acct + `:root"},"Action":"sts:AssumeRole"}]}`}}
 
 	verdict := func(store storedPrincipals) string {
 		_, res, _, err := analyzeIAM(context.Background(), store, []asset.Asset{source()})

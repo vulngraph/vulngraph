@@ -66,7 +66,7 @@ func analyzeIAM(ctx context.Context, store assetReader, assets []asset.Asset) ([
 			log.FromContext(ctx).Warn().Err(err).Int("principals", len(ids)).
 				Msg("ciem: assume-chain targets outside this connector could not be read; their escalation verdicts stay unknown")
 		} else {
-			result.ResolveExternalTargets(stored)
+			result.ResolveExternalTargets(stored, time.Now())
 		}
 	}
 	// Scores belong to this observation, just like the tier. Apply them before

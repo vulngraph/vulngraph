@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useAssets, useAssetSummary, useFinding, type AssetFilter } from "../lib/queries";
 import { api, type Asset, type Finding } from "../lib/api";
 import { Button, Empty, ErrorNote, KevBadge, Loading, PageHeader, ScoreBadge, SeverityBadge } from "../components/ui";
-import { GlobeIcon, providerClass, typeMetaFor } from "../lib/assetMeta";
+import { GlobeIcon, providerClass, providerLabel, providerTitle, typeMetaFor } from "../lib/assetMeta";
 import { timeAgo as timeAgoBase, bandTone, bandLabel, stripVersionSuffix } from "../lib/format";
 import { ChevronDown, ChevronRight, Download } from "lucide-react";
 import { DropdownMenu, type MenuItem } from "../components/DropdownMenu";
@@ -72,7 +72,7 @@ export function Assets() {
 
   function exportCSV() {
     const header = ["id", "name", "type", "provider", "region", "risk_score"];
-    const rows = items.map((a) => [a.id, a.name, a.type, a.provider, a.region ?? "", a.max_score ?? 0]);
+    const rows = items.map((a) => [a.id, a.name, a.type, providerLabel(a.provider), a.region ?? "", a.max_score ?? 0]);
     downloadCSV("assets.csv", toCSV(header, rows));
   }
 
@@ -129,7 +129,8 @@ export function Assets() {
           {headProviders.map(([p, n]) => (
             <FilterBtn
               key={p}
-              label={`${p} (${n})`}
+              label={`${providerLabel(p)} (${n})`}
+              title={providerTitle(p)}
               active={provider === p}
               disabled={sort === "risk"}
               onClick={() => setProvider(provider === p ? "" : p)}
@@ -143,11 +144,11 @@ export function Assets() {
               panelWidth="w-56"
               searchable={tailProviders.length > 8}
               searchPlaceholder="filter providers…"
-              label={tailActive ? `${provider} (${summary.data?.by_provider[provider]})` : `+${tailProviders.length} more`}
+              label={tailActive ? `${providerLabel(provider)} (${summary.data?.by_provider[provider]})` : `+${tailProviders.length} more`}
               ariaLabel="More providers"
               items={tailProviders.map(([p, n]) => ({
                 id: p,
-                label: p,
+                label: providerLabel(p),
                 meta: String(n),
                 checked: provider === p,
               }))}
@@ -477,8 +478,11 @@ function AssetRow({ a, onOpenPanel, onAskAI }: { a: Asset; onOpenPanel: () => vo
         </td>
 
         <td className="vg-col-optional px-3 py-2">
-          <span className={`inline-flex rounded border px-1.5 py-0.5 text-[11px] font-medium uppercase ${providerClass(a.provider)}`}>
-            {a.provider}
+          <span
+            title={providerTitle(a.provider)}
+            className={`inline-flex rounded border px-1.5 py-0.5 text-[11px] font-medium uppercase ${providerClass(a.provider)}`}
+          >
+            {providerLabel(a.provider)}
           </span>
         </td>
         <td className="vg-col-optional px-3 py-2">
@@ -593,9 +597,10 @@ function truncTail(s: string, max: number): string {
   return `…${s.slice(-max)}`;
 }
 
-function FilterBtn({ label, active, onClick, disabled }: { label: string; active: boolean; onClick: () => void; disabled?: boolean }) {
+function FilterBtn({ label, active, onClick, disabled, title }: { label: string; active: boolean; onClick: () => void; disabled?: boolean; title?: string }) {
   return (
     <button
+      title={title}
       onClick={onClick}
       disabled={disabled}
       aria-pressed={active}

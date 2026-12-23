@@ -52,8 +52,11 @@ type ConnectorResponse struct {
 	// (sync_status stays "ok", last_success_at still advances), so Stale alone
 	// cannot see it — this is the signal that catches a connector stuck
 	// incomplete for weeks while reading as fully healthy.
-	PartiallyStale bool   `json:"partially_stale"`
-	Mode           string `json:"mode"` // "read_only" | "read_write"
+	PartiallyStale bool `json:"partially_stale"`
+	// Health is Connector.Health: ok only when the last sync completed, is
+	// fresh and left no partial-sync note.
+	Health string `json:"health"`
+	Mode   string `json:"mode"` // "read_only" | "read_write"
 	// DiskScanMode is the agentless disk-scan opt-in: "off" (the default),
 	// "existing_snapshots" or "create_snapshots".
 	DiskScanMode string `json:"disk_scan_mode"`
@@ -245,12 +248,14 @@ func (h *Handler) SetMode(w http.ResponseWriter, r *http.Request) {
 
 // ToResponse is the metadata-only view of a connector.
 func ToResponse(c Connector) ConnectorResponse {
+	now := time.Now()
 	return ConnectorResponse{
 		ID: c.ID, Type: string(c.Type), Name: c.Name, Enabled: c.Enabled,
 		EventSource: c.EventSource, SyncStatus: string(c.SyncStatus),
 		SyncError: c.SyncError, LastSyncedAt: c.LastSyncedAt, LastSuccessAt: c.LastSuccessAt,
-		Stale:          c.Stale(time.Now(), DefaultStaleAfter),
+		Stale:          c.Stale(now, DefaultStaleAfter),
 		PartiallyStale: c.PartiallyStale(DefaultPartialStreakThreshold),
+		Health:         string(c.Health(now)),
 		Mode:           string(c.Mode),
 		DiskScanMode:   diskScanModeName(c.DiskScanMode),
 	}

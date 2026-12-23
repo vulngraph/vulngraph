@@ -3,7 +3,9 @@ import type { GraphStatus } from "../lib/api";
 export function WorkerCapacityNotice({ status }: { status: GraphStatus | undefined }) {
   if (status?.state === "waiting_for_migrations") return <MigrationWaitNotice pending={status.pending_migrations} />;
   const capacity = status?.worker_capacity;
-  if (!capacity || capacity.state === "ready") return null;
+  // busy is every slot at its configured cap in use: work waits its turn and
+  // nothing is limiting it, so it is no reason for a banner.
+  if (!capacity || capacity.state === "ready" || capacity.state === "busy") return null;
   const heading = capacity.state === "capacity_blocked"
     ? "Graph refresh is waiting for memory"
     : capacity.state === "unknown"

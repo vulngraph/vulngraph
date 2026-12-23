@@ -2721,6 +2721,7 @@ export interface components {
         /** @description Inventory counts total, by provider, and by type (drives the filter UI). */
         AssetSummary: {
             total: number;
+            /** @description Keyed by provider. Assets with no provider (packages found in scanned container images) are under 'unattributed', never an empty key; ?provider=unattributed lists them. */
             by_provider: {
                 [key: string]: number;
             };
@@ -3404,12 +3405,14 @@ export interface components {
             sso_user_assignments: number;
             /** @description AWSReservedSSO_* landing roles — counted as human federation surface, not as machine roles. */
             sso_federation_roles: number;
+            /** @description Other IAM roles whose trust policy admits a SAML identity provider — people signing in through an IdP outside Identity Center. They keep their purpose class in `roles.by_class`. */
+            saml_federation_roles: number;
         };
         /** @description The people census. `distinct` is the honest headcount; every other field is either the raw population it came from or a population deliberately excluded from it. */
         IdentityHumans: {
             /** @description Console-capable, non-root principals deduplicated across accounts and sources — one person counts once. */
             distinct: number;
-            /** @description False when no source that could name a person was read: no IAM user whose console access is known and no directory identity is collected. `distinct` (and `with_corporate_email`) is then not measured, and 0 must read as unknown, never as no people. */
+            /** @description False when the people count is not measured. Either no source that could name a person was read (no IAM user whose console access is known and no directory identity is collected), or people sign in through SSO or SAML federation (`federation.sso_federation_roles`, `federation.sso_permission_sets`, `federation.sso_groups` or `federation.saml_federation_roles` nonzero) and the directory behind that path is not collected: Identity Center's users for SSO, and for a role trusting a SAML provider the collected directory IDENTITY_SAML_DIRECTORIES maps that exact provider to (a provider's name proves nothing). A directory from elsewhere names other people. `distinct` then counts only the people the read sources named (a lower bound), and must read as unknown, never as the headcount. */
             distinct_known: boolean;
             /** @description Why `distinct` is not measured. Present only when `distinct_known` is false. */
             unknown_reason?: string;
@@ -5121,10 +5124,10 @@ export interface components {
         };
         WorkerCapacity: {
             /**
-             * @description Process admission status, not a guarantee of freshness or a hard allocator limit.
+             * @description Process admission status, not a guarantee of freshness or a hard allocator limit. busy: every slot at the configured concurrency cap is in use and work waits its turn; nothing is limiting it. throttled: memory pressure, or a concurrency limit tuned below its cap for CPU pressure or missing CPU telemetry, is holding work back.
              * @enum {string}
              */
-            state: "ready" | "throttled" | "capacity_blocked" | "unknown" | "unmanaged";
+            state: "ready" | "busy" | "throttled" | "capacity_blocked" | "unknown" | "unmanaged";
             /** @description Current constraint and operator guidance; capacity estimates are not minimum sizing promises. */
             reason: string;
             /** Format: date-time */
@@ -5159,6 +5162,8 @@ export interface components {
              * @description Admissions returned to the queue for a later retry. Waiting in process for a slot or a turn is not counted.
              */
             deferred: number;
+            /** @description Admissions waiting in process right now, for a slot, a turn or headroom. Not counted in deferred. */
+            waiting: number;
         };
         GraphStatus: {
             /** @description A graph engine is configured AND reports a completed build that loaded at least one node. A configured engine alone is not ready. */
@@ -5324,6 +5329,11 @@ export interface components {
         ConnectorType: "aws" | "aws_org" | "gcp" | "github" | "kubernetes" | "okta" | "google_workspace" | "azure" | "cloudflare" | "oci" | "demo";
         /** @enum {string} */
         SyncStatus: "pending" | "ok" | "error";
+        /**
+         * @description connector.Health: ok only when an enabled connector's last sync completed, is fresh and left no partial-sync note. disabled is a connector an admin turned off; it counts in no other bucket.
+         * @enum {string}
+         */
+        ConnectorHealth: "ok" | "partial" | "stale" | "pending" | "error" | "disabled";
         /** @enum {string} */
         ConnectorMode: "read_only" | "read_write";
         Connector: {
@@ -5349,6 +5359,8 @@ export interface components {
             stale: boolean;
             /** @description Enabled connector has racked up several consecutive Partial syncs — a best-effort collector (e.g. one AWS global service) keeps skipping. Distinct from stale: a Partial sync still succeeds overall (sync_status stays ok, last_success_at still advances), so this is the only signal that catches it. */
             partially_stale: boolean;
+            /** @description The one definition of a synced connector, which Home and the connectors page both count with. ok only when the last sync completed, is fresh and left no partial-sync note; partial when sync_status is ok but partially_stale is true or sync_error carries a partial-sync note (a skipped region, a missing permission); stale when no sync succeeded inside the staleness window; disabled when an admin turned it off. */
+            health: components["schemas"]["ConnectorHealth"];
             mode: components["schemas"]["ConnectorMode"];
             /**
              * @description Agentless disk scan opt-in; off until an admin enables it (PUT /api/connectors/{id}/disk-scan).
@@ -5407,6 +5419,7 @@ export interface components {
             /** Format: date-time */
             last_success_at?: string;
             stale: boolean;
+            health: components["schemas"]["ConnectorHealth"];
         };
         OrgAccount: {
             account_id: string;
@@ -6265,6 +6278,7 @@ export interface operations {
     listAssets: {
         parameters: {
             query?: {
+                /** @description A provider, or 'unattributed' for assets with no provider (packages found in scanned container images). */
                 provider?: string;
                 type?: string;
                 region?: string;

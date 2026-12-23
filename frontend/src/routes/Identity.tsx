@@ -95,10 +95,10 @@ LIMIT 100`,
   {
     id: "human",
     icon: Users,
-    label: "Human → cloud IAM",
-    description: "Repos and CI/CD pipelines federating into cloud roles via OIDC — who can assume what",
+    label: "OIDC federation → cloud IAM",
+    description: "Repos and CI/CD pipelines federating into cloud roles via OIDC — who can assume what. These are pipelines, not people",
     color: "teal" as ColorKey,
-    badge: "human" as Badge,
+    badge: "machine" as Badge,
     // FederatedAccess sources are Repo nodes (GitHub OIDC/IRSA/WIF); an :Asset
     // source label matches nothing.
     cypher: `MATCH (h:Repo)-[f:FederatedAccess]->(role:IamRole)
@@ -238,8 +238,10 @@ function IdentityGraph({ census }: { census?: IdentityCensus }) {
     [result],
   );
 
-  // Derive human vs machine from graph result nodes (ExecutesAs/HasRole sources are machine, FederatedAccess sources are human)
-  const humanEdges  = result?.edges.filter(e => e.edge_type === "FederatedAccess").length ?? 0;
+  // ExecutesAs/HasRole sources are machine. A federated edge is human only
+  // when its source is a collected human identity: FederatedAccess from a repo,
+  // a K8s service account or a GitHub workflow is CI/OIDC federation, not a person.
+  const { humanEdges, oidcEdges } = countFederatedEdges(result);
   const machineEdges = result?.edges.filter(e => e.edge_type === "ExecutesAs" || e.edge_type === "HasRole").length ?? 0;
 
   return (
@@ -286,11 +288,12 @@ function IdentityGraph({ census }: { census?: IdentityCensus }) {
                 {result.truncated && " · truncated"}
               </span>
             )}
-            {/* Human vs machine breakdown when both are present */}
-            {humanEdges > 0 && machineEdges > 0 && (
+            {/* Edge breakdown by who is on the source end */}
+            {[humanEdges, oidcEdges, machineEdges].filter((n) => n > 0).length > 1 && (
               <span className="flex items-center gap-1 text-[11px] text-text-3">
-                · <span className="text-teal">{humanEdges} human</span>
-                <span className="text-sky">{machineEdges} machine</span> edges
+                ·{humanEdges > 0 && <span className="text-teal">{humanEdges} human</span>}
+                {oidcEdges > 0 && <span className="text-purple-400">{oidcEdges} CI/OIDC</span>}
+                {machineEdges > 0 && <span className="text-sky">{machineEdges} machine</span>} edges
               </span>
             )}
           </div>
@@ -328,6 +331,18 @@ function IdentityGraph({ census }: { census?: IdentityCensus }) {
       </p>
     </div>
   );
+}
+
+export function countFederatedEdges(result: GraphResult | undefined): { humanEdges: number; oidcEdges: number } {
+  const typeOf = new Map((result?.nodes ?? []).map((n) => [n.id, n.type]));
+  let humanEdges = 0;
+  let oidcEdges = 0;
+  for (const e of result?.edges ?? []) {
+    if (!e.edge_type.startsWith("FederatedAccess")) continue;
+    if (typeOf.get(e.src_id) === "human_identity") humanEdges++;
+    else oidcEdges++;
+  }
+  return { humanEdges, oidcEdges };
 }
 
 // ── Census tiles ──────────────────────────────────────────────────────────────
@@ -390,6 +405,9 @@ function CensusTiles({ census }: { census: IdentityCensus }) {
           cls="text-teal border-teal/20 bg-teal/5"
           detail={[
             ...(!humans.distinct_known && humans.unknown_reason ? [`not measured: ${humans.unknown_reason}`] : []),
+            // Unmeasured, distinct is only the IAM console users the read sources
+            // named: a lower bound, never the headcount.
+            ...(!humans.distinct_known && humans.distinct > 0 ? [`at least ${humans.distinct} named by the sources read`] : []),
             `${humans.console_principals} IAM principals across accounts`,
             ...(humans.distinct_known ? [`${humans.with_corporate_email} with a corporate email`] : []),
             ...nonZeroEntries(humans.by_provider).map(([p, n]) => `${n} via ${providerLabel(p)}`),
@@ -490,29 +508,45 @@ function FederationNote({ federation, distinct }: {
   distinct: number | null;
 }) {
   const f = federation;
-  if (f.sso_permission_sets === 0 && f.sso_groups === 0) return null;
-  const blind = f.directory_identities === 0 && f.sso_groups > 0;
+  // Landing roles and SAML-trusting roles are federation evidence on their
+  // own: an estate whose Identity Center is not read still shows its
+  // AWSReservedSSO_* roles in every account.
+  const paths = f.sso_permission_sets + f.sso_groups + f.sso_federation_roles + f.saml_federation_roles;
+  if (paths === 0) return null;
+  // Blind when nobody was collected, or when the census says the people
+  // behind these doors are not named (a directory from elsewhere names others).
+  const blind = f.directory_identities === 0 || distinct === null;
   return (
     <div className={`rounded-lg border px-3 py-2 text-[11px] ${blind ? "border-red/30 bg-red/5 text-red" : "border-border-subtle bg-surface text-text-3"}`}>
       {blind ? (
         <>
           <span className="font-medium">Federated humans are not collected.</span>{" "}
-          {f.sso_permission_sets} SSO permission sets are granted to {f.sso_groups} groups
-          ({f.sso_group_assignments} assignments, {f.sso_user_assignments} direct to a user),
-          materialising {f.sso_federation_roles} AWSReservedSSO_* roles — but 0 people were
-          collected from them{distinct === null ? ", and the people count above is not measured." : `, so the ${distinct} above are IAM console users only.`}
+          People sign in through {federationPaths(f)}, but the directory that names them was not collected
+          {distinct === null ? ", so the people count above is not measured." : `, so the ${distinct} above are IAM console users only.`}
         </>
       ) : (
         <>
           {f.directory_identities} federated {f.directory_identities === 1 ? "person" : "people"}
           {nonZeroEntries(f.directory_by_provider).length > 0 &&
             ` (${nonZeroEntries(f.directory_by_provider).map(([p, n]) => `${n} ${providerLabel(p)}`).join(" · ")})`}
-          {" · "}{f.sso_permission_sets} permission sets · {f.sso_groups} groups ·{" "}
-          {f.sso_federation_roles} AWSReservedSSO_* roles
+          {" · "}{federationPaths(f)}
         </>
       )}
     </div>
   );
+}
+
+// federationPaths names only the federation evidence that exists, so a SAML-only
+// estate never reads "0 AWSReservedSSO_* roles".
+export function federationPaths(f: IdentityCensus["humans"]["federation"]): string {
+  const parts: string[] = [];
+  if (f.sso_permission_sets > 0) parts.push(`${f.sso_permission_sets} SSO permission sets`);
+  if (f.sso_groups > 0) {
+    parts.push(`${f.sso_groups} Identity Center groups (${f.sso_group_assignments} group assignments, ${f.sso_user_assignments} direct to a user)`);
+  }
+  if (f.sso_federation_roles > 0) parts.push(`${f.sso_federation_roles} AWSReservedSSO_* roles`);
+  if (f.saml_federation_roles > 0) parts.push(`${f.saml_federation_roles} roles trusting a SAML provider`);
+  return parts.join(", ");
 }
 
 // ── People tab — directory (human_identity) + IAM users ───────────────────────
@@ -726,7 +760,9 @@ export function Identity() {
   // rows: a person is not a row, "workload identity" is not one asset type, and
   // a stale account's rows are not current identities. See CensusTiles.
   const census = useIdentityCensus().data;
-  const peopleCount   = census?.humans.distinct ?? 0;
+  // Unmeasured (people sign in through SSO, say), distinct is a lower bound,
+  // so no "N people" badge is shown for it.
+  const peopleCount   = census?.humans.distinct_known ? census.humans.distinct : 0;
   const workloadCount = census?.workloads.total ?? 0;
 
   // Real server aggregates for the two populations below — allGcpSAs/allIamRoles

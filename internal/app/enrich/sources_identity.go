@@ -89,7 +89,12 @@ func classifyRoleTrust(ctx context.Context, a asset.Asset, sso SSOResolver) (rol
 	if a.Metadata["mfa_required_to_assume"] == "true" {
 		return roleTrustMFA, "role assumption requires MFA — the privilege-escalation path is MFA-gated"
 	}
-	if a.Metadata["federated_trust"] == "saml" && resolved {
+	// SSO gating is evidence only for a real Identity Center landing role: SAML
+	// is its only way in (no pipeline's OIDC statement or AWS principal beside
+	// it), and it lives on the path AWS reserves for Identity Center, which
+	// a customer cannot create roles under. A name shaped like AWSReservedSSO_*
+	// is not evidence; anyone can name a role that.
+	if a.Metadata["federated_saml_only"] == "true" && isIdentityCenterRolePath(a.ID) && resolved {
 		return roleTrustSSONonAdmin, "entry is via SSO permission set " + info.PermissionSet +
 			", which does not grant admin"
 	}
@@ -316,4 +321,11 @@ func adminRightSizing(m map[string]string) (int, []string) {
 		pts, notes = pts+6, append(notes, "admin role actively used")
 	}
 	return pts, notes
+}
+
+// isIdentityCenterRolePath reports whether a role ARN is on the path AWS
+// reserves for Identity Center landing roles
+// (arn:aws:iam::<acct>:role/aws-reserved/sso.amazonaws.com/...).
+func isIdentityCenterRolePath(roleARN string) bool {
+	return strings.Contains(strings.ToLower(roleARN), ":role/aws-reserved/sso.amazonaws.com/")
 }

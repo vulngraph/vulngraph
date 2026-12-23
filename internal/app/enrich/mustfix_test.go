@@ -773,7 +773,7 @@ func TestIsControlled(t *testing.T) {
 	nonPrivesc := finding.Finding{CheckID: "aws-s3-public-bucket"}
 
 	role := func(md map[string]string) asset.Asset {
-		return asset.Asset{Type: "iam_role", Metadata: md}
+		return asset.Asset{ID: ssoRoleARN, Type: "iam_role", Metadata: md}
 	}
 	user := func(md map[string]string) asset.Asset {
 		return asset.Asset{Type: "iam_user", Metadata: md}
@@ -782,7 +782,7 @@ func TestIsControlled(t *testing.T) {
 	nonAdminSSO := fakeSSO{info: SSOInfo{GrantsAdmin: false}, ok: true}
 
 	// Non-privesc is never controlled.
-	require.False(t, isControlled(ctx, role(map[string]string{"federated_trust": "saml"}), nonPrivesc, nonAdminSSO))
+	require.False(t, isControlled(ctx, role(map[string]string{"federated_trust": "saml", "federated_saml_only": "true"}), nonPrivesc, nonAdminSSO))
 
 	// The ONE surviving metadata-only control: MFA required by the trust policy.
 	require.True(t, isControlled(ctx, role(map[string]string{"mfa_required_to_assume": "true"}), privesc, nil))
@@ -805,13 +805,13 @@ func TestIsControlled(t *testing.T) {
 	// SAML demotes ONLY when corroborated by a collected, non-admin SSO permission
 	// set. Unresolved (no connector, stale collector) must never demote: with no
 	// collected human_identity assets, an unobserved IdP is absence of evidence.
-	require.False(t, isControlled(ctx, role(map[string]string{"federated_trust": "saml"}), privesc, nil),
+	require.False(t, isControlled(ctx, role(map[string]string{"federated_trust": "saml", "federated_saml_only": "true"}), privesc, nil),
 		"absence of evidence never demotes — an uncorroborated SAML claim is not an observed control")
-	require.True(t, isControlled(ctx, role(map[string]string{"federated_trust": "saml"}), privesc, nonAdminSSO))
+	require.True(t, isControlled(ctx, role(map[string]string{"federated_trust": "saml", "federated_saml_only": "true"}), privesc, nonAdminSSO))
 
 	// SSO admin permission set is an anti-control — NOT controlled.
 	adminSSO := fakeSSO{info: SSOInfo{GrantsAdmin: true}, ok: true}
-	require.False(t, isControlled(ctx, role(map[string]string{"federated_trust": "saml"}), privesc, adminSSO))
+	require.False(t, isControlled(ctx, role(map[string]string{"federated_trust": "saml", "federated_saml_only": "true"}), privesc, adminSSO))
 	require.False(t, isControlled(ctx, role(map[string]string{"mfa_required_to_assume": "true"}), privesc, adminSSO),
 		"an admin SSO grant outranks even an MFA-required trust policy")
 

@@ -425,6 +425,40 @@ func TestRecordSyncNoted(t *testing.T) {
 
 	require.NoError(t, svc.RecordSync(context.Background(), created.ID, nil, at, false, false))
 	require.Empty(t, repo.rows[created.ID].SyncError)
+
+	// A Partial sync whose collector gave no reason still says it was
+	// partial: partially_stale beside an empty note explained nothing.
+	require.NoError(t, svc.RecordSync(context.Background(), created.ID, nil, at, false, true))
+	require.Equal(t, partialNoNote, repo.rows[created.ID].SyncError)
+}
+
+// Health is the one "synced" definition: SyncOK alone is not it.
+func TestConnectorHealth(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	recent := now.Add(-time.Hour)
+	old := now.Add(-48 * time.Hour)
+	ok := Connector{Enabled: true, SyncStatus: SyncOK, LastSuccessAt: &recent, CreatedAt: old}
+	for name, tc := range map[string]struct {
+		mut  func(*Connector)
+		want Health
+	}{
+		"complete and fresh":             {func(*Connector) {}, HealthOK},
+		"partial-sync note":              {func(c *Connector) { c.SyncError = "AccessDenied: iam:GetAccountAuthorizationDetails" }, HealthPartial},
+		"a streak of partial syncs":      {func(c *Connector) { c.PartialStreak = DefaultPartialStreakThreshold }, HealthPartial},
+		"a streak below the threshold":   {func(c *Connector) { c.PartialStreak = DefaultPartialStreakThreshold - 1 }, HealthOK},
+		"no success in the stale window": {func(c *Connector) { c.LastSuccessAt = &old; c.SyncError = "x" }, HealthStale},
+		"pending first sync":             {func(c *Connector) { c.SyncStatus, c.LastSuccessAt = SyncPending, nil }, HealthPending},
+		"failed":                         {func(c *Connector) { c.SyncStatus, c.LastSuccessAt = SyncError, &old }, HealthError},
+		"disabled, partial streak":       {func(c *Connector) { c.Enabled = false; c.PartialStreak = 9 }, HealthDisabled},
+		"disabled, a partial-sync note":  {func(c *Connector) { c.Enabled = false; c.SyncError = "AccessDenied" }, HealthDisabled},
+		"disabled, failed":               {func(c *Connector) { c.Enabled = false; c.SyncStatus = SyncError }, HealthDisabled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := ok
+			tc.mut(&c)
+			require.Equal(t, tc.want, c.Health(now))
+		})
+	}
 }
 
 // ---- envelope migration ----

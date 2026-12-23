@@ -132,14 +132,20 @@ difference is not a measurement of bytes freed solely by Go.
 ## What operators see
 
 Home and Graph display the graph-owning worker's current constraint and guidance
-from `GET /api/graph/status`. `throttled` means memory or CPU is limiting work;
-a worker whose jobs only wait for earlier work reports `ready`. A serving graph can be capacity-blocked: its last
+from `GET /api/graph/status`. `throttled` means memory pressure, or a
+concurrency limit tuned below its cap (CPU pressure, or no CPU telemetry), is
+holding work back, and Home shows a banner for it. `busy` means every sync or
+enrichment slot is in use at its configured cap and work waits its turn: nothing
+is limiting it, so there is no banner. A worker whose jobs only wait for earlier
+work reports `ready`. `waiting` counts the admissions waiting in the worker right
+now (for a slot, a turn or headroom); `deferred` counts only those returned to the
+queue. A serving graph can be capacity-blocked: its last
 build time still matters. A ready graph is not a statement that all queued
 observations, correlations or scores are current.
 
 Worker metrics expose:
 
-- `graph_worker_capacity_state{state}`: ready, throttled, capacity_blocked,
+- `graph_worker_capacity_state{state}`: ready, busy, throttled, capacity_blocked,
   unknown or unmanaged.
 - `graph_worker_capacity_bytes{measurement}`: total container limit, current
   charged usage and additional native headroom requested.

@@ -16,6 +16,7 @@ import {
 import { Button, Card, Empty, ErrorNote, Loading, StatusDot } from "../components/ui";
 import { ConfirmButton, FormField, FormActions } from "../components/form";
 import { timeAgo } from "../lib/format";
+import { HEALTH_TONE, countConnectorHealth, type ConnectorHealth } from "../lib/connectorHealth";
 import { ConnectorDiskScan } from "../components/ConnectorDiskScan";
 import { AwsOrgPanel, AwsOrgSetupGuide, generateExternalId } from "./AwsOrg";
 
@@ -23,17 +24,18 @@ import { AwsOrgPanel, AwsOrgSetupGuide, generateExternalId } from "./AwsOrg";
 export function ConnectorsSection() {
   const { data, isLoading, isError, error } = useConnectors();
   const isAdmin = useIsAdmin();
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState<ConnectorHealth | "">("");
   const [search, setSearch] = useState("");
 
   const all = data ?? [];
-  const counts = { ok: 0, pending: 0, error: 0 } as Record<string, number>;
-  for (const c of all) counts[c.sync_status] = (counts[c.sync_status] ?? 0) + 1;
+  // The same health Home counts "N/M connectors synced" with: a partial or
+  // stale sync is not "ok" even though its sync_status is.
+  const counts = countConnectorHealth(all);
 
   const q = search.trim().toLowerCase();
   const shown = all.filter(
     (c) =>
-      (!status || c.sync_status === status) &&
+      (!status || c.health === status) &&
       (!q || c.name.toLowerCase().includes(q) || c.type.toLowerCase().includes(q)),
   );
 
@@ -48,14 +50,15 @@ export function ConnectorsSection() {
             {/* Keep the active filter's chip mounted even if its count drops to
                 zero mid-session (e.g. the last errored connector recovers) —
                 otherwise the filter goes silently unexplainable. */}
-            {(status === "ok" || (counts.ok ?? 0) > 0) && (
-              <StatusBtn label={`ok (${counts.ok ?? 0})`} active={status === "ok"} onClick={() => setStatus(status === "ok" ? "" : "ok")} />
-            )}
-            {(status === "pending" || (counts.pending ?? 0) > 0) && (
-              <StatusBtn label={`pending (${counts.pending ?? 0})`} active={status === "pending"} onClick={() => setStatus(status === "pending" ? "" : "pending")} />
-            )}
-            {(status === "error" || (counts.error ?? 0) > 0) && (
-              <StatusBtn label={`errored (${counts.error ?? 0})`} active={status === "error"} onClick={() => setStatus(status === "error" ? "" : "error")} />
+            {HEALTH_CHIPS.map(({ key, label }) =>
+              (status === key || counts[key] > 0) && (
+                <StatusBtn
+                  key={key}
+                  label={`${label} (${counts[key]})`}
+                  active={status === key}
+                  onClick={() => setStatus(status === key ? "" : key)}
+                />
+              ),
             )}
           </div>
           <input
@@ -90,6 +93,32 @@ export function ConnectorsSection() {
         </div>
       )}
     </div>
+  );
+}
+
+const HEALTH_CHIPS: { key: ConnectorHealth; label: string }[] = [
+  { key: "ok", label: "ok" },
+  { key: "partial", label: "partial" },
+  { key: "stale", label: "stale" },
+  { key: "pending", label: "pending" },
+  { key: "error", label: "errored" },
+  { key: "disabled", label: "disabled" },
+];
+
+// SyncNote clamps a long note (every unread region is named) to three lines
+// with a toggle to read it whole.
+function SyncNote({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 180;
+  return (
+    <>
+      <span className={`${open ? "" : "line-clamp-3"} break-words text-text-2`}>{text}</span>
+      {long && (
+        <button type="button" onClick={() => setOpen(!open)} className="mt-0.5 text-teal hover:underline">
+          {open ? "show less" : "show all"}
+        </button>
+      )}
+    </>
   );
 }
 
@@ -151,12 +180,9 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-y-1">
         <div className="flex flex-wrap items-center gap-2">
-          <StatusDot
-            tone={c.sync_status === "ok" ? "ok" : c.sync_status === "error" ? "error" : "warning"}
-            label={c.sync_status}
-          />
-          {c.stale && <StatusDot tone="error" label="stale" />}
-          {c.partially_stale && <StatusDot tone="warning" label="partially stale" />}
+          {/* The dot is the connector's health, not its raw sync_status: an ok
+              sync that left unread scopes or a missing permission is partial. */}
+          <StatusDot tone={HEALTH_TONE[c.health]} label={c.health} />
         </div>
         <div
           className="text-right text-[11px] text-text-3"
@@ -181,14 +207,20 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
       {c.sync_error && c.sync_status === "ok" && (
         <div className="mt-2 rounded border border-[var(--st-med-bd)] bg-[var(--st-med-bg)] px-2.5 py-1.5 text-[11px]">
           <span className="font-medium text-[var(--st-med-fg)]">Partial sync: </span>
-          <span className="line-clamp-3 break-words text-text-2">{c.sync_error}</span>
+          <SyncNote text={c.sync_error} />
           <p className="mt-1 text-text-3">What was read is stored; nothing outside it was retired.</p>
         </div>
+      )}
+      {/* A streak recorded before partial syncs carried a note: never an empty explanation. */}
+      {!c.sync_error && c.partially_stale && (
+        <p className="mt-2 text-[11px] text-[var(--st-med-fg)]">
+          Partial sync: recent syncs keep finishing partial, and the collector did not report why.
+        </p>
       )}
       {c.sync_error && c.sync_status !== "ok" && (
         <div className="mt-2 rounded border border-[var(--st-crit-bd)] bg-[var(--st-crit-bg)] px-2.5 py-1.5 text-[11px]">
           <span className="font-medium text-[var(--st-crit-fg)]">Sync failed: </span>
-          <span className="line-clamp-3 break-words text-text-2">{c.sync_error}</span>
+          <SyncNote text={c.sync_error} />
           <p className="mt-1 text-text-3">Check your credentials and try syncing again.</p>
         </div>
       )}

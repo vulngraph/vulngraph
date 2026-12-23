@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
+import { countFederatedEdges, federationPaths } from "./Identity";
 
 // The census the backend returns for an estate. Representative fixture
 // numbers exercising the shape: humans behind IAM console principal rows,
@@ -31,6 +32,7 @@ const censusHumans = {
     sso_group_assignments: 100,
     sso_user_assignments: 0,
     sso_federation_roles: 300,
+    saml_federation_roles: 0,
   },
 };
 
@@ -240,6 +242,70 @@ test("Identity graph counts HasRole edges as machine identities", async () => {
 
   renderApp("/investigate/identity");
 
-  expect(await screen.findByText("1 human")).toBeInTheDocument();
+  // The repo's OIDC trust is a pipeline, not a person.
+  expect(await screen.findByText("1 CI/OIDC")).toBeInTheDocument();
   expect(screen.getByText("2 machine")).toBeInTheDocument();
+  expect(screen.queryByText(/\d+ human$/)).not.toBeInTheDocument();
+});
+
+test("countFederatedEdges counts a federated edge as human only from a human identity", () => {
+  const node = (id: string, type: string) => ({ id, type, name: id, provider: "aws", account_id: "1" });
+  const got = countFederatedEdges({
+    nodes: [node("p", "human_identity"), node("repo", "github_repo"), node("wf", "github_workflow"), node("role", "iam_role")],
+    edges: [
+      { src_id: "p", dst_id: "role", edge_type: "FederatedAccessAsset" },
+      { src_id: "wf", dst_id: "role", edge_type: "FederatedAccessAsset" },
+      { src_id: "repo", dst_id: "role", edge_type: "FederatedAccess" },
+      { src_id: "repo", dst_id: "role", edge_type: "ExecutesAs" },
+    ],
+    truncated: false,
+  } as unknown as Parameters<typeof countFederatedEdges>[0]);
+  expect(got).toEqual({ humanEdges: 1, oidcEdges: 2 });
+});
+
+// People who sign in through SSO are invisible to the IAM-user count: with no
+// identity provider collected the tile says unknown, with the IAM console
+// users only as a lower bound.
+test("Identity people tile is unknown when people sign in through SSO", async () => {
+  const reason = "people sign in through SSO (40 AWSReservedSSO_* roles) and no identity provider or directory is collected to name them; connect the identity provider (Identity Center, Okta or Google Workspace) to count them";
+  server.use(
+    meHandler("viewer"),
+    censusHandler({ humans: { ...censusHumans, distinct: 3, distinct_known: false, unknown_reason: reason } }),
+    emptyAssetsHandler(),
+  );
+
+  renderApp("/investigate/identity");
+
+  expect(await screen.findByText("unknown")).toBeInTheDocument();
+  expect(screen.getByText(/connect the identity provider/)).toBeInTheDocument();
+  expect(screen.getByText(/at least 3 named by the sources read/)).toBeInTheDocument();
+});
+
+// Identity Center itself unread: no permission sets or groups, but 40 landing
+// roles in the accounts. The note must still say federated people are missing.
+test("Identity flags uncollected federated humans from landing roles alone", async () => {
+  server.use(
+    meHandler("viewer"),
+    censusHandler({
+      humans: {
+        ...censusHumans, distinct_known: false, unknown_reason: "people sign in through SSO",
+        federation: { ...censusHumans.federation, sso_permission_sets: 0, sso_groups: 0, sso_group_assignments: 0, sso_federation_roles: 40 },
+      },
+    }),
+    emptyAssetsHandler(),
+  );
+
+  renderApp("/investigate/identity");
+
+  expect(await screen.findByText(/Federated humans are not collected/)).toBeInTheDocument();
+  expect(screen.getByText(/People sign in through 40 AWSReservedSSO_\* roles,/)).toBeInTheDocument();
+  expect(screen.queryByText(/permission sets/)).not.toBeInTheDocument();
+});
+
+// Phrased by what exists: a SAML-only estate never reads "0 AWSReservedSSO_* roles".
+test("federationPaths names only the evidence that exists", () => {
+  const none = { ...censusHumans.federation, sso_permission_sets: 0, sso_groups: 0, sso_group_assignments: 0, sso_federation_roles: 0, saml_federation_roles: 0 };
+  expect(federationPaths({ ...none, saml_federation_roles: 3 })).toBe("3 roles trusting a SAML provider");
+  expect(federationPaths({ ...none, sso_federation_roles: 40, saml_federation_roles: 2 })).toBe("40 AWSReservedSSO_* roles, 2 roles trusting a SAML provider");
+  expect(federationPaths(none)).toBe("");
 });

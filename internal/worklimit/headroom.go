@@ -35,6 +35,10 @@ const (
 	causeResource refusalCause = iota
 	// causeOrdering is a turn behind earlier tickets with nothing limited.
 	causeOrdering
+	// causeSlots is every slot of the class in use at its configured cap: the
+	// worker is busy, not limiting. Only a limit tuned below that cap is a
+	// throttle.
+	causeSlots
 )
 
 // heavyLeaseKey marks the context of a running heavy phase.

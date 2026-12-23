@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
@@ -42,8 +43,12 @@ var (
 		WHERE type = 'iam_user' AND ` + asset.InventoryReadCond
 
 	// identityRoles reads every AWS IAM role row. last_seen is what makes a
-	// stale account's roles distinguishable from live ones.
-	identityRoles = `SELECT id, name, account_id, last_seen
+	// stale account's roles distinguishable from live ones; federated_trust is
+	// the IdP kind its trust policy relies on, so a SAML landing role (people
+	// signing in through an IdP) is visible to the people count.
+	identityRoles = `SELECT id, name, account_id, JSONExtractString(metadata, 'federated_trust'),
+		JSONExtractString(metadata, 'federated_provider'),
+		JSONExtractString(metadata, 'federated_saml_providers'), last_seen
 		FROM assets FINAL
 		WHERE type = 'iam_role' AND ` + asset.InventoryReadCond
 
@@ -172,6 +177,9 @@ type censusInput struct {
 	// hold rows for (GCP/K8s/Azure workload identities, directory identities).
 	StaleByType map[string]int
 	TotalByType map[string]int
+	// SAMLDirectories maps a SAML provider ARN to the directory that names its
+	// people (IDENTITY_SAML_DIRECTORIES); the service sets it, not the repo.
+	SAMLDirectories map[string]string
 }
 
 // Repo loads the raw rows a census is computed from.
@@ -215,9 +223,15 @@ func (r *CHRepo) censusInput(ctx context.Context, now time.Time) (censusInput, e
 
 	if err := r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {
-			var role Role
-			if err := rows.Scan(&role.ID, &role.Name, &role.AccountID, &role.LastSeen); err != nil {
+			var (
+				role      Role
+				providers string
+			)
+			if err := rows.Scan(&role.ID, &role.Name, &role.AccountID, &role.FederatedTrust, &role.FederatedProvider, &providers, &role.LastSeen); err != nil {
 				return fmt.Errorf("scan role: %w", err)
+			}
+			if providers != "" {
+				role.SAMLProviders = strings.Split(providers, ",")
 			}
 			in.Roles = append(in.Roles, role)
 		}

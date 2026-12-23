@@ -21,11 +21,12 @@ import {
 } from "../lib/queries";
 import { ErrorNote, Loading, ScoreBadge } from "../components/ui";
 import { ConnectSourceNotice } from "../components/ConnectSourceNotice";
-import { tierQueue } from "../components/queue";
+import { queueVerdicts } from "../components/queue";
 import { OUTCOME_META } from "../lib/actions";
 import { timeAgo as timeAgoBase, scoreToBand, SCORE_THRESHOLDS } from "../lib/format";
 import { openAssistant } from "../lib/assistant";
 import { graphStateLabel, graphUnbuiltNotice } from "../lib/graphStatus";
+import { countConnectorHealth } from "../lib/connectorHealth";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 
@@ -65,24 +66,23 @@ export function Home() {
   // "perfectly healthy" during an outage. connError is checked everywhere
   // okConn/totalConn/pendingConn feed a verdict below.
   const connError = connectors.isError;
-  // "Synced" means a sync succeeded recently and completely: sync_status stays
-  // "ok" for a connector that is stale or keeps skipping part of its collection.
+  // "Synced" means a sync succeeded recently and completely. The definition is
+  // the server's connector health, shared with the connectors page's chips.
   const connList = connectors.data ?? [];
-  const okConn = connList.filter((c) => c.sync_status === "ok" && !c.stale && !c.partially_stale).length;
-  const totalConn = connList.length;
+  const health = countConnectorHealth(connList);
+  const okConn = health.ok;
+  // A disabled connector is neither synced nor failing: it is left out of the
+  // ratio, as the estate overview counts enabled connectors only.
+  const totalConn = connList.length - health.disabled;
   const pendingConn = totalConn - okConn;
-  const pendingSyncConn = connList.filter((c) => c.sync_status === "pending").length;
-  const failedConn = connList.filter((c) => c.sync_status === "error").length;
-  const staleConn = connList.filter((c) => c.sync_status === "ok" && c.stale).length;
-  const partialConn = connList.filter((c) => c.sync_status === "ok" && !c.stale && c.partially_stale).length;
   const connIssues = [
-    pendingSyncConn > 0 && `${fmt(pendingSyncConn)} pending sync`,
-    failedConn > 0 && `${fmt(failedConn)} failed`,
-    staleConn > 0 && `${fmt(staleConn)} stale`,
-    partialConn > 0 && `${fmt(partialConn)} partially stale`,
+    health.pending > 0 && `${fmt(health.pending)} pending sync`,
+    health.error > 0 && `${fmt(health.error)} failed`,
+    health.stale > 0 && `${fmt(health.stale)} stale`,
+    health.partial > 0 && `${fmt(health.partial)} partial`,
   ].filter(Boolean).join(" · ");
   // Nothing connected yet: every zero on this page is "no data", not "all clear".
-  const firstRun = connectors.isSuccess && totalConn === 0;
+  const firstRun = connectors.isSuccess && connList.length === 0;
 
   const lastDecision = decisions.data?.items?.[0]?.ts;
   const lastSync = connectors.data
@@ -93,19 +93,29 @@ export function Home() {
   // aggregates, not a fold over the first page of the paginated list (that
   // badly undercounted once the trail outgrew one page).
   const decisionsSummary = useDecisionsSummary();
-  const awaitingApproval = decisionsSummary.data?.parked_for_approval ?? 0;
+  // These count the decision trail (every decision ever logged), not the open
+  // queue the verdicts card counts, so they are labelled as history.
+  const parkedTotal = decisionsSummary.data?.parked_for_approval ?? 0;
   const escalatedTotal = decisionsSummary.data?.escalated ?? 0;
   const learnFact = decisionsSummary.isError
     ? "unavailable"
     : decisionsSummary.data
-      ? `${fmt(awaitingApproval)} awaiting approval · ${fmt(escalatedTotal)} escalated`
+      ? `${fmt(escalatedTotal)} escalated · ${fmt(parkedTotal)} parked, all time`
       : "—";
 
   const topClusters = (clusters.data?.items ?? [])
     .filter((c) => c.worst_band !== "monitor")
     .slice(0, 5);
 
-  const failCount = (compliance.data?.total ?? 0) - (compliance.data?.passing ?? 0);
+  // Failing and not assessed are different statements: total - passing folded
+  // controls nobody could evaluate into "failing".
+  const postureParts = compliance.data
+    ? [
+        compliance.data.failing > 0 && `${fmt(compliance.data.failing)} failing`,
+        compliance.data.partial > 0 && `${fmt(compliance.data.partial)} partially assessed`,
+        compliance.data.not_assessed > 0 && `${fmt(compliance.data.not_assessed)} not assessed`,
+      ].filter(Boolean).join(" · ")
+    : "";
 
   // Latest decision, for the footer strip.
   const latestDec = decItems[0];
@@ -118,9 +128,7 @@ export function Home() {
 
   // Distinct verdicts the queue actually needs (pattern groups count as one) —
   // "80 proposals" sounds like an afternoon; "5 verdicts" is the truth.
-  const patternCount = tierQueue(queueItems).reduce(
-    (n, t) => n + t.grouped.length + t.singles.length, 0,
-  );
+  const { verdicts: patternCount } = queueVerdicts(queueItems);
 
   const assetTotal = assetSummary.data?.total;
 
@@ -178,7 +186,7 @@ export function Home() {
         <ActionCard
           value={summary.data ? fmt(page) : "…"}
           headline={
-            page === 1 ? "finding needs a fix now" : "findings need a fix now"
+            page === 1 ? "finding in the top risk band" : "findings in the top risk band"
           }
           state={summary.isError ? "error" : summary.isSuccess ? "ready" : "loading"}
           errorLabel="Could not load findings"
@@ -189,14 +197,15 @@ export function Home() {
               ? `${fmt(unenriched)} finding${unenriched === 1 ? "" : "s"} not scored yet`
               : "Nothing needs a fix right now"
           }
-          sub={`Scored ${SCORE_THRESHOLDS.page} or above: the highest risk band.`}
+          sub={`Scored ${SCORE_THRESHOLDS.page} or above. The Must-fix class on Findings is a separate, evidence-based set.`}
           zeroSub={
             unenriched > 0
               ? "Scoring runs after sync — this is not an all-clear until it finishes."
               : `No open finding scores ${SCORE_THRESHOLDS.page} or above.`
           }
-          cta="Start fixing"
+          cta="Open the band"
           href="/investigate/findings"
+          search={{ view: "all", band: "page", grouped: false }}
           icon={ShieldAlert}
         />
         <ActionCard
@@ -221,9 +230,9 @@ export function Home() {
           label="benchmark controls passing"
           sub={
             firstRun ? "connect a source to evaluate controls"
-              : compliance.data ? (failCount > 0 ? `${fmt(failCount)} failing` : "all controls passing") : undefined
+              : compliance.data ? (postureParts || "all controls passing") : undefined
           }
-          accent={compliance.data && failCount === 0 ? "emerald" : "amber"}
+          accent={compliance.data && postureParts === "" ? "emerald" : "amber"}
           error={compliance.isError}
           errorLabel="Could not load compliance status"
           href="/compliance"
@@ -569,7 +578,7 @@ function DriftRow({ event: e }: { event: DriftEvent }) {
 // plain sentence, one call to action. Amber framing when work exists, quiet
 // emerald when the answer is "nothing".
 function ActionCard({
-  value, headline, sub, zeroHeadline, zeroSub, cta, href, icon: Icon, zero, state, errorLabel, caution = false,
+  value, headline, sub, zeroHeadline, zeroSub, cta, href, search, icon: Icon, zero, state, errorLabel, caution = false,
 }: {
   value: string;
   headline: string;
@@ -578,6 +587,8 @@ function ActionCard({
   zeroSub: string;
   cta: string;
   href: string;
+  // search narrows the destination to the set the number counts.
+  search?: Record<string, string | boolean>;
   icon: ElementType;
   zero: boolean;
   state: "loading" | "ready" | "error";
@@ -591,6 +602,7 @@ function ActionCard({
     return (
       <Link
         to={href}
+        search={search}
         className={`flex items-center gap-4 rounded-xl border px-4 py-4 transition-colors ${failed ? "border-red/30 bg-red/10" : "border-border-subtle"}`}
       >
         <Icon className={`h-5 w-5 shrink-0 ${failed ? "text-red" : "text-text-3"}`} />
@@ -606,7 +618,7 @@ function ActionCard({
     : "border-amber/40 bg-amber/5 hover:bg-amber/10";
   const valueColor = calm ? "text-emerald" : "text-amber";
   return (
-    <Link to={href} className={`flex items-center gap-4 rounded-xl border px-4 py-4 transition-colors ${frame}`}>
+    <Link to={href} search={search} className={`flex items-center gap-4 rounded-xl border px-4 py-4 transition-colors ${frame}`}>
       <Icon className={`h-5 w-5 shrink-0 ${valueColor}`} />
       <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-baseline gap-x-2">

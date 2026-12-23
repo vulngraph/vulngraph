@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -142,13 +143,22 @@ func TestBudgetNote(t *testing.T) {
 	}{
 		{"none named", nil, "collection exceeded its time budget (20m0s); the inventory is incomplete"},
 		{"few", []string{"a", "b"}, "collection exceeded its time budget (20m0s); 2 scopes not read: a, b"},
-		{"many", []string{"a", "b", "c", "d", "e", "f", "g"}, "collection exceeded its time budget (20m0s); 7 scopes not read: a, b, c, d, e, ..."},
+		{"every region named", []string{"a", "b", "c", "d", "e", "f", "g"}, "collection exceeded its time budget (20m0s); 7 scopes not read: a, b, c, d, e, f, g"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, budgetNote(20*time.Minute, tt.unread))
 		})
 	}
+
+	// Past the bound the count of the rest is stated, never an opaque "...".
+	many := make([]string, maxUnreadNamed+3)
+	for i := range many {
+		many[i] = "r"
+	}
+	note := budgetNote(20*time.Minute, many)
+	assert.True(t, strings.HasSuffix(note, ", and 3 more"), note)
+	assert.NotContains(t, note, "...")
 }
 
 func TestSyncNote(t *testing.T) {

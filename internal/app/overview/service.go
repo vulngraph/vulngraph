@@ -316,6 +316,7 @@ func (s *Service) connectors(ctx context.Context) (ConnectorsSection, error) {
 	if err != nil {
 		return ConnectorsSection{}, fmt.Errorf("list connectors: %w", err)
 	}
+	now := s.now()
 	sec := ConnectorsSection{Known: true, Total: len(all), ByType: map[string]int{}}
 	for _, c := range all {
 		sec.ByType[string(c.Type)]++
@@ -323,8 +324,13 @@ func (s *Service) connectors(ctx context.Context) (ConnectorsSection, error) {
 			continue
 		}
 		sec.Enabled++
-		if c.SyncStatus == connector.SyncOK {
+		switch c.Health(now) {
+		case connector.HealthOK:
 			sec.SyncOK++
+		case connector.HealthPartial:
+			sec.Partial++
+		case connector.HealthStale:
+			sec.Stale++
 		}
 		if c.LastSuccessAt == nil {
 			sec.NeverSucceeded++

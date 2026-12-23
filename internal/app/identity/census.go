@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -27,10 +28,12 @@ type Humans struct {
 	// Distinct is the number of PEOPLE: console-capable, non-root principals
 	// deduplicated by NormalizeHuman across accounts and sources.
 	Distinct int `json:"distinct"`
-	// DistinctKnown pairs with Distinct: false means no source that could
-	// name a person was read (no IAM user whose console access is known and no
-	// directory identity), so Distinct 0 is NOT MEASURED, never "no people".
-	// UnknownReason says why.
+	// DistinctKnown pairs with Distinct: false means the people count is NOT
+	// MEASURED, never "no people". Either no source that could name a person
+	// was read (no IAM user whose console access is known and no directory
+	// identity), or people sign in through SSO or SAML federation and no
+	// directory or IdP source naming them was read, so Distinct counts only
+	// the IAM console users (a lower bound). UnknownReason says why.
 	DistinctKnown bool   `json:"distinct_known"`
 	UnknownReason string `json:"unknown_reason,omitempty"`
 	// WithCorporateEmail is how many of Distinct were identified by an
@@ -99,6 +102,10 @@ type Federation struct {
 	// materialisation of those permission sets, counted here rather than in the
 	// machine-role tile.
 	SSOFederationRoles int `json:"sso_federation_roles"`
+	// SAMLFederationRoles is the other IAM roles whose trust policy admits a
+	// SAML identity provider: people signing in through an IdP outside
+	// Identity Center. They stay in their purpose class in Roles.
+	SAMLFederationRoles int `json:"saml_federation_roles"`
 }
 
 // Workloads is the cross-cloud non-human identity census, counted across every
@@ -249,6 +256,7 @@ func buildCensus(in censusInput, now time.Time) Census {
 		SSOGroupAssignments: in.SSOGroupAssignments,
 		SSOUserAssignments:  in.SSOUserAssignments,
 		SSOFederationRoles:  byClass[string(RoleHumanFederation)],
+		SAMLFederationRoles: samlFederationRoles(in.Roles),
 	}
 
 	// ── Workloads ─────────────────────────────────────────────────────────────
@@ -316,12 +324,27 @@ func buildCensus(in censusInput, now time.Time) Census {
 	return c
 }
 
-// humansMeasured reports whether the people count rests on a read source: a
-// collected directory identity, or an IAM user whose console access was read
-// (a person or a key-only user). The root principal comes from the account
-// summary alone and a user with unread console access names nobody, so neither
-// is a measurement. Otherwise it says why the count is unknown.
+// humansMeasured reports whether the people count rests on a read source, and
+// otherwise why it is unknown.
+//
+// A human federation path (Identity Center permission sets, their
+// AWSReservedSSO_* landing roles, or a role trusting a SAML provider) means
+// people reach AWS through a door the IAM users do not show. The count is
+// measured only when the directory behind every such path was read: Identity
+// Center's own users for SSO (the IdP behind it provisions them there), and for
+// a role trusting a SAML provider, the directory IDENTITY_SAML_DIRECTORIES maps
+// that exact provider to. A directory from somewhere
+// else names other people, so it does not make the count known; neither do the
+// IAM console users alone, which would read as "these are all the people".
+//
+// With no federation path, a collected directory, or an IAM user whose console
+// access was read (a person or a key-only user), is a measurement. The root
+// principal comes from the account summary alone and a user with unread
+// console access names nobody, so neither is.
 func humansMeasured(in censusInput) (bool, string) {
+	if path := humanFederationPath(in); path != "" {
+		return false, "people sign in through " + path + "; connect the identity provider that names them (and map a SAML provider to its directory in IDENTITY_SAML_DIRECTORIES) to count them"
+	}
 	if len(in.DirectoryIdentities) > 0 {
 		return true, ""
 	}
@@ -334,6 +357,77 @@ func humansMeasured(in censusInput) (bool, string) {
 		return false, "no IAM user's console access was read (only account roots, or users whose login profile could not be read) and no directory identities are collected"
 	}
 	return false, "no identity source is collected: no AWS IAM users and no directory identities (Identity Center, Okta, Google Workspace, GitHub)"
+}
+
+// humanFederationPath names the human federation paths whose directory was
+// not collected, or "" when every path in evidence is named. An OIDC trust is
+// not a human path here: in AWS it is overwhelmingly machine federation
+// (GitHub Actions, EKS IRSA), which the workload census counts.
+func humanFederationPath(in censusInput) string {
+	read := map[string]bool{}
+	for _, d := range in.DirectoryIdentities {
+		read[d.Provider] = true
+	}
+	var parts []string
+	if !read[identityCenterDirectory] {
+		sso := 0
+		for _, r := range in.Roles {
+			if IsSSORole(r.Name) {
+				sso++
+			}
+		}
+		switch {
+		case sso > 0:
+			parts = append(parts, fmt.Sprintf("SSO (%d AWSReservedSSO_* roles, Identity Center users not collected)", sso))
+		case in.SSOPermissionSets > 0:
+			parts = append(parts, fmt.Sprintf("SSO (%d Identity Center permission sets, Identity Center users not collected)", in.SSOPermissionSets))
+		case in.SSOGroups > 0:
+			parts = append(parts, fmt.Sprintf("SSO (%d Identity Center groups, Identity Center users not collected)", in.SSOGroups))
+		}
+	}
+	unnamed := 0
+	for _, r := range in.Roles {
+		if r.FederatedTrust == "saml" && !IsSSORole(r.Name) && !samlProvidersNamed(r, in.SAMLDirectories, read) {
+			unnamed++
+		}
+	}
+	if unnamed > 0 {
+		parts = append(parts, fmt.Sprintf("SAML federation (%d roles trust a SAML provider not mapped to a collected directory)", unnamed))
+	}
+	return strings.Join(parts, " and ")
+}
+
+// identityCenterDirectory is the human_identity provider of Identity Center
+// users (the AWS collector's ssoGrantGraph).
+const identityCenterDirectory = "aws"
+
+// samlProvidersNamed reports whether every SAML provider a role trusts is
+// mapped to a directory that was collected. One unmapped provider is a door
+// whose people nobody named.
+func samlProvidersNamed(r Role, mapping map[string]string, read map[string]bool) bool {
+	providers := r.SAMLProviders
+	if len(providers) == 0 {
+		providers = []string{r.FederatedProvider}
+	}
+	for _, p := range providers {
+		if !read[mapping[p]] {
+			return false
+		}
+	}
+	return true
+}
+
+// samlFederationRoles counts the roles outside Identity Center whose trust
+// admits a SAML provider. AWSReservedSSO_* roles trust SAML too; they are
+// SSOFederationRoles instead, never counted twice.
+func samlFederationRoles(roles []Role) int {
+	n := 0
+	for _, r := range roles {
+		if r.FederatedTrust == "saml" && !IsSSORole(r.Name) {
+			n++
+		}
+	}
+	return n
 }
 
 // isEmailShaped reports whether a name is a usable email address (something

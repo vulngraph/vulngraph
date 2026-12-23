@@ -248,7 +248,7 @@ SELECT a.org_connector_id, a.account_id, a.name, a.email, a.aws_state, a.ou_path
        a.first_seen_at, a.last_seen_at, a.status_changed_at,
        c.enabled AS child_enabled, c.sync_status AS child_sync_status,
        c.sync_error AS child_sync_error, c.last_success_at AS child_last_success_at,
-       c.created_at AS child_created_at
+       c.created_at AS child_created_at, c.partial_streak AS child_partial_streak
 FROM aws_org_accounts a
 LEFT JOIN connectors c ON c.id = a.child_connector_id
 WHERE a.org_connector_id = $1
@@ -273,6 +273,7 @@ type ListAWSOrgAccountsRow struct {
 	ChildSyncError     pgtype.Text
 	ChildLastSuccessAt pgtype.Timestamptz
 	ChildCreatedAt     pgtype.Timestamptz
+	ChildPartialStreak pgtype.Int4
 }
 
 // The org connector's discovered accounts, joined with each child connector's
@@ -304,6 +305,7 @@ func (q *Queries) ListAWSOrgAccounts(ctx context.Context, orgConnectorID string)
 			&i.ChildSyncError,
 			&i.ChildLastSuccessAt,
 			&i.ChildCreatedAt,
+			&i.ChildPartialStreak,
 		); err != nil {
 			return nil, err
 		}

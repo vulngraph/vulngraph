@@ -6,10 +6,10 @@ import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
 
 const summaryData = { total: 100, by_severity: { critical: 7, high: 31 }, by_band: { page: 4, high: 20, pipeline: 50, monitor: 26 }, unenriched: 0 };
-const complianceData = { total: 28, passing: 10, controls: [] };
+const complianceData = { total: 28, passing: 10, failing: 14, partial: 0, not_assessed: 4, controls: [] };
 const connectorData = [
-  { id: "c1", type: "aws", name: "aws-1", sync_status: "ok", last_synced_at: "2026-06-15T00:00:00Z" },
-  { id: "c2", type: "aws", name: "aws-2", sync_status: "pending", last_synced_at: null },
+  { id: "c1", type: "aws", name: "aws-1", sync_status: "ok", health: "ok", last_synced_at: "2026-06-15T00:00:00Z" },
+  { id: "c2", type: "aws", name: "aws-2", sync_status: "pending", health: "pending", last_synced_at: null },
 ];
 const decisionData = { items: [], next_cursor: "" };
 const clusterData = {
@@ -65,8 +65,10 @@ test("action cards lead with the page-band count and a quiet decide state", asyn
   server.use(...baseHandlers());
   renderApp("/");
 
-  // The hero headline is the page band (4), not the page+high aggregate (24).
-  expect(await screen.findByText("findings need a fix now")).toBeInTheDocument();
+  // The hero headline is the page band (4), not the page+high aggregate (24),
+  // and it says so: it is the score band, not the Must-fix class.
+  expect(await screen.findByText("findings in the top risk band")).toBeInTheDocument();
+  expect(screen.queryByText(/need a fix now/)).not.toBeInTheDocument();
   expect(await screen.findByText("4")).toBeInTheDocument();
   expect(screen.queryByText("24")).not.toBeInTheDocument();
   // Empty queue → the verdicts card is in its quiet zero state.
@@ -76,7 +78,46 @@ test("action cards lead with the page-band count and a quiet decide state", asyn
 test("shows compliance failing count", async () => {
   server.use(...baseHandlers());
   renderApp("/");
-  expect(await screen.findByText("18 failing")).toBeInTheDocument();
+  // total - passing (18) folded the 4 unassessed controls into "failing".
+  expect(await screen.findByText("14 failing · 4 not assessed")).toBeInTheDocument();
+  expect(screen.queryByText(/18 failing/)).not.toBeInTheDocument();
+});
+
+// The card's link opens the set its number counts: the page band on All, not
+// the Must-fix class tab.
+test("the top-band card links to the page band filter", async () => {
+  server.use(...baseHandlers());
+  renderApp("/");
+
+  const link = (await screen.findByText("findings in the top risk band")).closest("a");
+  expect(link).toHaveAttribute("href", "/investigate/findings?view=all&band=page&grouped=false");
+});
+
+// Home's verdict card counts the open queue; the footer counts the decision
+// trail. The two are labelled apart, and the trail is never "awaiting".
+test("the verdict card counts the queue and the trail reads as history", async () => {
+  const item = (key: string, check: string) => ({
+    cluster_key: key, title: check, check_id: check, action_class: "rotate", summary: "", outcome: "escalated",
+    confidence_band: "low", worst_score: 50, worst_band: "high", blast_radius: 1, blast_radius_known: true,
+    cove_concerns: [], safety_band: "review", unused_count: 0, count: 1, resources: [], finding_ids: [key],
+    confidence_reason: "unknown",
+  });
+  server.use(
+    http.get("/api/queue", () => HttpResponse.json({ items: [item("a", "c1"), item("b", "c1"), item("c", "c2")] })),
+    http.get("/api/decisions/summary", () => HttpResponse.json({
+      total: 2000, observed: 0, escalated: 1258, parked_for_approval: 30, suppressed_by_verdict: 0, quick_wins: 0,
+      unique_resources: 0, action_classes: {}, confidence_bands: {}, escalation_reasons: {}, confidence_reasons: {},
+      cold_start_escalations: 0, hotspots: [],
+    })),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+
+  // 3 proposals, two of one pattern: 2 verdicts.
+  expect(await screen.findByText("verdicts await you")).toBeInTheDocument();
+  expect(screen.getByText(/Covering 3 agent proposals/)).toBeInTheDocument();
+  expect(await screen.findByText(/1,258 escalated · 30 parked, all time/)).toBeInTheDocument();
+  expect(screen.queryByText(/awaiting approval/)).not.toBeInTheDocument();
 });
 
 test("shows connectors with pending count", async () => {
@@ -93,7 +134,7 @@ test("shows empty top risks message when all findings are monitor band", async (
     http.get("/api/compliance", () => HttpResponse.json(complianceData)),
     // All connectors synced (no pending) so we get the happy-path empty state.
     http.get("/api/connectors", () => HttpResponse.json([
-      { id: "c1", type: "aws", name: "aws-1", sync_status: "ok", last_synced_at: "2026-06-15T00:00:00Z" },
+      { id: "c1", type: "aws", name: "aws-1", sync_status: "ok", health: "ok", last_synced_at: "2026-06-15T00:00:00Z" },
     ])),
     http.get("/api/decisions", () => HttpResponse.json(decisionData)),
     http.get("/api/findings/clusters", () => HttpResponse.json({ items: [
@@ -166,15 +207,16 @@ test("with connectors configured it does not show the first-run prompt", async (
   expect(screen.queryByText("Connect your first source")).not.toBeInTheDocument();
 });
 
-const okConnector = { id: "c1", type: "aws", name: "aws-1", sync_status: "ok", last_synced_at: "2026-06-15T00:00:00Z", stale: false, partially_stale: false };
+const okConnector = { id: "c1", type: "aws", name: "aws-1", sync_status: "ok", health: "ok", last_synced_at: "2026-06-15T00:00:00Z", stale: false, partially_stale: false };
 const monitorOnlyClusters = { items: [
   { check_id: "aws-privesc-01", title: "IAM expected", severity: "critical", source: "cspm", max_score: 20,
     worst_band: "monitor", instances: 5, resources: 5, known_exploited: false, last_detected: "2026-06-10T00:00:00Z" },
 ] };
 
 test.each([
-  ["stale", { stale: true }, "1 stale"],
-  ["partially stale", { partially_stale: true }, "1 partially stale"],
+  ["stale", { stale: true, health: "stale" }, "1 stale"],
+  ["partially stale", { partially_stale: true, health: "partial" }, "1 partial"],
+  ["finished partial (a missing permission)", { sync_error: "iam: AccessDenied on GetAccountAuthorizationDetails", health: "partial" }, "1 partial"],
 ])("a connector with sync ok but %s is not counted as synced and the banner is not an all-clear", async (_n, flags, sub) => {
   server.use(
     http.get("/api/connectors", () => HttpResponse.json([{ ...okConnector, ...flags }])),
@@ -191,7 +233,7 @@ test.each([
 
 test("an errored connector is listed as failed, not pending", async () => {
   server.use(
-    http.get("/api/connectors", () => HttpResponse.json([{ ...okConnector, sync_status: "error" }])),
+    http.get("/api/connectors", () => HttpResponse.json([{ ...okConnector, sync_status: "error", health: "error" }])),
     ...baseHandlers(),
   );
   renderApp("/");
@@ -293,4 +335,20 @@ test("a ready graph far smaller than the inventory is not flagged when it has re
   renderApp("/");
   expect(await screen.findByText(/^300 nodes/)).toBeInTheDocument();
   expect(screen.queryByText(/correlation pending/)).not.toBeInTheDocument();
+});
+
+// A disabled connector is neither synced nor partial: it stays out of Home's
+// ratio and issue line, whatever note its last sync left.
+test("a disabled connector is not counted as partial or unsynced", async () => {
+  server.use(
+    http.get("/api/connectors", () => HttpResponse.json([
+      okConnector,
+      { ...okConnector, id: "c2", name: "off", enabled: false, sync_error: "AccessDenied", health: "disabled" },
+    ])),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+
+  expect(await screen.findByText("1/1")).toBeInTheDocument();
+  expect(screen.queryByText(/partial/)).not.toBeInTheDocument();
 });

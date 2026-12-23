@@ -26,6 +26,12 @@ const (
 	ProviderAzure      Provider = "azure"
 )
 
+// ProviderUnattributed is the facet label and filter value for assets with no
+// provider: the image scanner's package assets, found inside scanned
+// container images whose locations each carry their own provider. An empty
+// string is no label at all, and as a filter value it means "any provider".
+const ProviderUnattributed = "unattributed"
+
 // Values for the `public_access` metadata key, set by collectors alongside
 // `public` to grade what the public flag actually proves. Confirmed means the
 // resource was observed unauthenticated-reachable (public bucket policy/ACL,

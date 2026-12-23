@@ -6,7 +6,7 @@ import { REACH_NOT_MEASURED } from "../lib/graphStatus";
 import { openAssistant } from "../lib/assistant";
 import { ErrorNote, ScoreBadge, SeverityBadge } from "./ui";
 import { MustFixBadge } from "./MustFixBadge";
-import { providerClass, typeMetaFor } from "../lib/assetMeta";
+import { providerClass, providerLabel, providerTitle, typeMetaFor } from "../lib/assetMeta";
 import { SlideOver } from "./SlideOver";
 import { bandTone } from "../lib/format";
 import { exposureView, type ExposureTone } from "../lib/exposure";
@@ -386,9 +386,10 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
               </div>
               <div className="mt-1 flex flex-wrap gap-1">
                 <span
+                  title={providerTitle(a.provider)}
                   className={`inline-flex rounded border px-1.5 py-0.5 text-[11px] font-medium uppercase ${providerClass(a.provider)}`}
                 >
-                  {a.provider}
+                  {providerLabel(a.provider)}
                 </span>
                 <span className="inline-flex rounded border border-border-subtle bg-surface px-1.5 py-[1px] text-[11px] text-text-3">
                   {typeMetaFor(a.type).label || a.type.replace(/_/g, " ")}

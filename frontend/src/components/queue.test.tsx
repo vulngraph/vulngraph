@@ -5,6 +5,7 @@ import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
 import type { QueueItem } from "../lib/api";
+import { queueVerdicts } from "./queue";
 
 function item(over: Partial<QueueItem>): QueueItem {
   return {
@@ -214,4 +215,16 @@ test("preserves the server's order within a tier instead of re-sorting by score"
   // "High score second" in the DOM, matching server order — a worst-score
   // sort would have put the 99-score item first.
   expect(text & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+// Home and Decisions both count the queue with queueVerdicts: a pattern group
+// is one verdict, so verdicts never exceed proposals, and an empty queue is 0/0.
+test("queueVerdicts counts a pattern group once and never exceeds proposals", () => {
+  const q = (key: string, check: string) => ({ cluster_key: key, title: check, check_id: check, action_class: "rotate", safety_band: "review" }) as unknown as Parameters<typeof queueVerdicts>[0][number];
+  expect(queueVerdicts([])).toEqual({ verdicts: 0, proposals: 0 });
+  expect(queueVerdicts([q("a", "c1"), q("b", "c1"), q("c", "c2")])).toEqual({ verdicts: 2, proposals: 3 });
+  const many = Array.from({ length: 10 }, (_, i) => q(`k${i}`, `c${i % 3}`));
+  const got = queueVerdicts(many);
+  expect(got.proposals).toBe(10);
+  expect(got.verdicts).toBeLessThanOrEqual(got.proposals);
 });

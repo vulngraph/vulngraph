@@ -334,9 +334,20 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to summarize assets"))
 		return
 	}
-	// Summary and SummaryResponse share field layout; the conversion just
-	// attaches the JSON tags.
-	writeJSON(r.Context(), w, http.StatusOK, SummaryResponse(s))
+	writeJSON(r.Context(), w, http.StatusOK, NewSummaryResponse(s))
+}
+
+// NewSummaryResponse shapes a Summary for the wire. An empty provider is
+// labelled ProviderUnattributed, the value ?provider= filters it by.
+func NewSummaryResponse(s Summary) SummaryResponse {
+	byProvider := make(map[string]int, len(s.ByProvider))
+	for p, n := range s.ByProvider {
+		if p == "" {
+			p = ProviderUnattributed
+		}
+		byProvider[p] += n
+	}
+	return SummaryResponse{Total: s.Total, ByProvider: byProvider, ByType: s.ByType}
 }
 
 // Get returns one asset by ID. Route: GET /api/assets/{id}.

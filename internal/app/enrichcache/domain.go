@@ -64,7 +64,11 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // version, a package finding whose CVE is DISPUTED or rated
 // unimportant/negligible by its distribution is never elevated and its
 // exposure earns no pipeline floor.
-const LogicVersion = "v10"
+// v11: a privilege-escalation path is SSO-gated (demoted) only on a role whose
+// trust admits SAML alone, on the path AWS reserves for Identity Center, so
+// roles demoted on a mixed SAML and OIDC trust or an AWSReservedSSO_* name
+// re-enrich once.
+const LogicVersion = "v11"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

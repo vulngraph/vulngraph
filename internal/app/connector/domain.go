@@ -201,6 +201,46 @@ func (c Connector) PartiallyStale(threshold int32) bool {
 	return c.Enabled && c.PartialStreak >= threshold
 }
 
+// Health is the one definition of a synced connector, shared by the REST
+// response (and so the connectors page and Home), list_connectors and the
+// estate overview. sync_status stays SyncOK for a stale connector and for one
+// whose sync finished Partial, so SyncOK alone is not "synced".
+type Health string
+
+const (
+	HealthOK      Health = "ok"
+	HealthPartial Health = "partial"
+	HealthStale   Health = "stale"
+	HealthPending Health = "pending"
+	HealthError   Health = "error"
+	// HealthDisabled is a connector an admin turned off: it is not synced and
+	// not failing, so it counts in no health bucket.
+	HealthDisabled Health = "disabled"
+)
+
+// Health classifies the connector. A note beside SyncOK is the partial-sync
+// note (a skipped region, a missing permission), so it is partial even before
+// the streak reaches PartiallyStale.
+func (c Connector) Health(now time.Time) Health {
+	switch {
+	case !c.Enabled:
+		return HealthDisabled
+	case c.SyncStatus == SyncError:
+		return HealthError
+	case c.SyncStatus == SyncPending:
+		return HealthPending
+	case c.Stale(now, DefaultStaleAfter):
+		return HealthStale
+	case c.PartiallyStale(DefaultPartialStreakThreshold) || c.SyncError != "":
+		return HealthPartial
+	}
+	return HealthOK
+}
+
+// partialNoNote is the note stored for a Partial sync whose collector gave no
+// reason, so a partial connector never shows an empty explanation.
+const partialNoNote = "sync finished partial: a collector skipped part of its collection without reporting why (a permission gap, throttle or deadline)"
+
 var (
 	ErrNotFound      = errors.New("connector: not found")
 	ErrNameTaken     = errors.New("connector: name already used for this type")

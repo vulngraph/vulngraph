@@ -364,7 +364,7 @@ test("the view switcher is three tabs — Signals/Hygiene/Timeline/Drift are gon
   renderApp("/investigate/findings");
 
   // The three that remain.
-  expect(await screen.findByRole("tab", { name: "Must fix" })).toBeInTheDocument();
+  expect(await screen.findByRole("tab", { name: "Must-fix class" })).toBeInTheDocument();
   expect(screen.getByRole("tab", { name: "Start here" })).toBeInTheDocument();
   expect(screen.getByRole("tab", { name: "All" })).toBeInTheDocument();
   // Signals folded into the band filter; Hygiene/Timeline into the sort control;

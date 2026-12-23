@@ -539,7 +539,11 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	respondHandler := respond.NewHandler(respond.NewCHRepo(ch), findingSvc).
 		WithRepeatHotspots(repeatHotspotsAdapter(reasonCacheSvc)).
 		WithRemediationGuide(respond.RemediationGuideFunc(remediationGuide))
-	identitySvc := identity.NewService(identity.NewCHRepo(ch))
+	samlDirectories, err := identity.ParseSAMLDirectories(getenv("IDENTITY_SAML_DIRECTORIES"))
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+	identitySvc := identity.NewService(identity.NewCHRepo(ch)).WithSAMLDirectories(samlDirectories)
 	intelSvc := intel.NewService(intel.NewPGRepo(pool), intel.NewCHRepo(ch), llmUsage.Client(llmClient, llmusage.PurposeCTTriage)).
 		WithNotifier(notifySvc)
 	beliefSvc := belief.NewService(belief.NewCHRepo(ch))

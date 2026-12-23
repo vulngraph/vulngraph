@@ -33,27 +33,31 @@ const (
 // reservation plus a light allowance; otherwise it drains admitted work and runs
 // alone. Unknown or stale telemetry admits nothing.
 type Controller struct {
-	mu            sync.Mutex
-	read          func() (Sample, error)
-	now           func() time.Time
-	status        Status
-	paused        bool
-	active        map[uint64]context.CancelCauseFunc
-	classes       map[Class]int
-	waiting       map[*waitTicket]Class
-	next          uint64
-	heavy         Class
-	blockedAt     time.Time
-	lastTune      time.Time
-	tuneSample    Sample
-	waitOrder     uint64
-	lastDeferred  time.Time
-	lastOrdered   time.Time
-	changed       chan struct{}
-	reclaimMemory func()
-	reclaiming    bool
-	reclaimed     bool
-	lastReclaim   time.Time
+	mu           sync.Mutex
+	read         func() (Sample, error)
+	now          func() time.Time
+	status       Status
+	paused       bool
+	active       map[uint64]context.CancelCauseFunc
+	classes      map[Class]int
+	waiting      map[*waitTicket]Class
+	next         uint64
+	heavy        Class
+	blockedAt    time.Time
+	lastTune     time.Time
+	tuneSample   Sample
+	waitOrder    uint64
+	lastDeferred time.Time
+	lastOrdered  time.Time
+	// lastBusy is when light work last waited for a slot at the configured
+	// cap; capSync and capEnrich are those caps, set by Refresh.
+	lastBusy           time.Time
+	capSync, capEnrich int
+	changed            chan struct{}
+	reclaimMemory      func()
+	reclaiming         bool
+	reclaimed          bool
+	lastReclaim        time.Time
 	// reclaimCleared reports whether the last attempt brought usage below the
 	// resume threshold.
 	reclaimCleared bool
@@ -214,6 +218,7 @@ func (c *Controller) Refresh() {
 	}
 	c.status.SyncConcurrency = min(c.status.SyncConcurrency, maxSync)
 	c.status.EnrichConcurrency = min(c.status.EnrichConcurrency, maxEnrich)
+	c.capSync, c.capEnrich = maxSync, maxEnrich
 	// A failed headroom check remains visible until a new build actually passes
 	// that check; low idle memory alone is not evidence that the build can fit.
 	if !c.paused && c.status.RequiredFreeBytes > 0 {
@@ -229,9 +234,25 @@ func (c *Controller) Refresh() {
 			if !c.lastOrdered.IsZero() && now.Sub(c.lastOrdered) <= RetryAfter {
 				c.status.Reason = "work is waiting its turn behind earlier work; memory and CPU are not limiting"
 			}
+			if !c.lastBusy.IsZero() && now.Sub(c.lastBusy) <= RetryAfter {
+				c.status.State, c.status.Reason = "busy", busyReason
+			}
 			c.status.LimitedSince = time.Time{}
 		}
 	}
+}
+
+// busyReason is the "busy" state's reason: slots full at their configured cap
+// is queueing, not a constraint an operator has to act on.
+const busyReason = "every slot at the configured concurrency cap is in use; work waits its turn in process; memory is below the pressure mark and CPU is not saturated"
+
+// capFor is the configured concurrency cap of a light class: the limit
+// before any CPU-pressure tuning.
+func (c *Controller) capFor(class Class) int {
+	if class == Sync {
+		return c.capSync
+	}
+	return c.capEnrich
 }
 
 func (c *Controller) setLimited(state, reason string, now time.Time) {
@@ -245,6 +266,7 @@ func (c *Controller) Status() Status {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := c.status
+	s.Waiting = len(c.waiting)
 	if c.reclaiming {
 		s.State, s.Reason = "throttled", "reclaiming unused Go memory before resuming work"
 	}
@@ -262,9 +284,15 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 	defer c.mu.Unlock()
 	now := c.now()
 	deferWork := func(reason string, waitForSlot bool, cause refusalCause) (context.Context, func(), error) {
-		if cause == causeOrdering {
+		switch cause {
+		case causeOrdering:
 			c.lastOrdered = now
-		} else {
+		case causeSlots:
+			c.lastBusy = now
+			if c.status.State == "ready" {
+				c.status.State, c.status.Reason = "busy", busyReason
+			}
+		default:
 			c.lastDeferred = now
 			if c.status.RequiredFreeBytes == 0 && !c.paused {
 				c.setLimited("throttled", reason, now)
@@ -321,6 +349,12 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 			limit = c.status.SyncConcurrency
 		}
 		if c.classes[class] >= limit {
+			// At the configured cap every slot is simply in use: the work waits
+			// its turn in process. Only a limit tuned below the cap (CPU
+			// pressure) is the worker throttling it.
+			if limit >= c.capFor(class) {
+				return deferWork("every "+string(class)+" slot is in use", true, causeSlots)
+			}
 			return deferWork("adaptive concurrency limit", true, causeResource)
 		}
 		if ticket.key != "" {

@@ -136,6 +136,21 @@ const providerColor: Record<string, string> = {
   azure: "text-blue-400 border-blue-400/30 bg-blue-400/10",
 };
 
+// An asset with no provider of its own (the image scanner's packages) is
+// "unattributed", the label and filter value the API uses for it, never a
+// blank chip. Its locations each name the provider of the image it was in.
+export const UNATTRIBUTED_PROVIDER = "unattributed";
+export const UNATTRIBUTED_PROVIDER_TITLE =
+  "No provider of its own: a package found in scanned container images. Its locations list each image's provider.";
+
+export function providerLabel(provider: string): string {
+  return provider || UNATTRIBUTED_PROVIDER;
+}
+
+export function providerTitle(provider: string): string | undefined {
+  return !provider || provider === UNATTRIBUTED_PROVIDER ? UNATTRIBUTED_PROVIDER_TITLE : undefined;
+}
+
 export function providerClass(provider: string): string {
   return providerColor[provider] ?? "text-text-3 border-border-subtle bg-surface";
 }

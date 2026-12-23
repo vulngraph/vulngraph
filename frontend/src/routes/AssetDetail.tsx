@@ -4,7 +4,7 @@ import { useAsset, useAssetLocations, useBlastRadius, useFinding, useFindings, u
 import type { Finding } from "../lib/api";
 import { BackLink, Card, Empty, ErrorNote, KevBadge, Loading, ScoreBadge, SeverityBadge } from "../components/ui";
 import { GraphView } from "../components/GraphView";
-import { GlobeIcon, headerTypeLabel, providerClass, typeMetaFor } from "../lib/assetMeta";
+import { GlobeIcon, headerTypeLabel, providerClass, providerLabel, providerTitle, typeMetaFor } from "../lib/assetMeta";
 import { timeAgo as timeAgoBase, stripVersionSuffix } from "../lib/format";
 import { environmentLabel } from "../lib/environment";
 import { openAssistant } from "../lib/assistant";
@@ -107,8 +107,8 @@ export function AssetDetail() {
                   <h1 className="truncate font-display text-lg text-text">{asset.data.name || asset.data.id}</h1>
                   <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px]">
                     {!isPackage && (
-                      <span className={`inline-flex rounded border px-1.5 py-0.5 font-medium uppercase ${providerClass(asset.data.provider)}`}>
-                        {asset.data.provider}
+                      <span title={providerTitle(asset.data.provider)} className={`inline-flex rounded border px-1.5 py-0.5 font-medium uppercase ${providerClass(asset.data.provider)}`}>
+                        {providerLabel(asset.data.provider)}
                       </span>
                     )}
                     <span className="text-text-3">{headerTypeLabel(asset.data.type)}</span>

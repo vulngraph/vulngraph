@@ -21,6 +21,7 @@ import { DSPM } from "./routes/DSPM";
 import { DomainMonitor } from "./routes/DomainMonitor";
 import { Drift } from "./routes/Drift";
 import { OAuthConsent } from "./routes/OAuthConsent";
+import { NotFound } from "./routes/NotFound";
 
 const rootRoute = createRootRoute({
   component: () => (
@@ -28,6 +29,8 @@ const rootRoute = createRootRoute({
       <Outlet />
     </AppShell>
   ),
+  // Rendered inside the root component, so the sidebar stays on screen.
+  notFoundComponent: NotFound,
 });
 
 function route<const P extends string>(
@@ -56,12 +59,12 @@ const investigateHomeRedirect = createRoute({
 const findingsRedirect = createRoute({
   getParentRoute: () => rootRoute,
   path: "/findings",
-  beforeLoad: () => { throw redirect({ to: "/investigate/findings" }); },
+  beforeLoad: ({ location }) => { throw redirect({ to: "/investigate/findings", search: location.search as Record<string, string> }); },
 });
 const assetsRedirect = createRoute({
   getParentRoute: () => rootRoute,
   path: "/assets",
-  beforeLoad: () => { throw redirect({ to: "/investigate/assets" }); },
+  beforeLoad: ({ location }) => { throw redirect({ to: "/investigate/assets", search: location.search as Record<string, string> }); },
 });
 const exploreRedirect = createRoute({
   getParentRoute: () => rootRoute,
@@ -73,6 +76,38 @@ const connectorsRedirect = createRoute({
   path: "/connectors",
   beforeLoad: () => { throw redirect({ to: "/settings" }); },
 });
+// Top-level paths of pages that live under /investigate: the sidebar's
+// grouping put every inventory page under one prefix, so a bookmarked or
+// shared /identity must land on its page, not on Not Found.
+export const MOVED_PAGES: Record<string, string> = {
+  "/identity": "/investigate/identity",
+  "/graph": "/investigate/graph",
+  "/drift": "/investigate/drift",
+  "/dspm": "/investigate/dspm",
+  "/domains": "/investigate/domains",
+  "/cost": "/investigate/cost",
+};
+const movedPageRedirects = Object.entries(MOVED_PAGES).map(([from, to]) =>
+  createRoute({
+    getParentRoute: () => rootRoute,
+    path: from,
+    beforeLoad: ({ location }) => {
+      throw redirect({ to, search: location.search as Record<string, string> });
+    },
+  }),
+);
+// Detail pages keep their id.
+const findingDetailRedirect = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/findings/$id",
+  beforeLoad: ({ params }) => { throw redirect({ to: "/investigate/findings/$id", params: { id: params.id } }); },
+});
+const assetDetailRedirect = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/assets/$id",
+  beforeLoad: ({ params }) => { throw redirect({ to: "/investigate/assets/$id", params: { id: params.id } }); },
+});
+
 // Investigate sub-paths that alias a Findings view — carry the view along so
 // the link lands on the matching tab, not the default.
 function findingsViewRedirect(oldPath: string, view: string) {
@@ -116,6 +151,9 @@ export const routeTree = rootRoute.addChildren([
   signalsRedirect,
   hygieneRedirect,
   timelineRedirect,
+  ...movedPageRedirects,
+  findingDetailRedirect,
+  assetDetailRedirect,
 
   route("/home", Home),
   route("/decisions", Decisions),

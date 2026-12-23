@@ -128,7 +128,6 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f := Filter{
 		Source:          q.Get("source"),
-		Severity:        Severity(q.Get("severity")),
 		ResourceID:      q.Get("resource_id"),
 		CheckID:         q.Get("check_id"),
 		SortByScore:     q.Get("sort") != "detected",
@@ -140,6 +139,14 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		// select the same team.
 		Owner:       asset.NormalizeOwner(q.Get("owner")),
 		Environment: q.Get("environment"),
+	}
+	if raw := q.Get("severity"); raw != "" {
+		sev, ok := ParseSeverity(raw)
+		if !ok {
+			errs.WriteHTTPError(w, errs.InvalidInput("severity must be one of critical, high, medium, low, info"))
+			return
+		}
+		f.Severity = sev
 	}
 	if f.Environment != "" && !validEnvironments[f.Environment] {
 		errs.WriteHTTPError(w, errs.InvalidInput("environment must be one of prod, staging, dev, unknown"))

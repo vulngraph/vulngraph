@@ -128,10 +128,11 @@ func (s *Service) IngestStamped(ctx context.Context, assets []Asset, edges []Edg
 }
 
 func (s *Service) ingest(ctx context.Context, assets []Asset, edges []Edge) error {
-	if err := s.prepareWrite(ctx, assets); err != nil {
+	rows, err := s.prepareWrite(ctx, assets)
+	if err != nil {
 		return fmt.Errorf("Ingest: %w", err)
 	}
-	if err := s.repo.UpsertAssets(ctx, assets); err != nil {
+	if err := s.repo.UpsertAssets(ctx, rows); err != nil {
 		return fmt.Errorf("Ingest: %w", err)
 	}
 	if err := s.repo.UpsertEdges(ctx, edges); err != nil {
@@ -157,10 +158,11 @@ func (s *Service) IngestAssets(ctx context.Context, assets []Asset) error {
 }
 
 func (s *Service) ingestAssets(ctx context.Context, assets []Asset) error {
-	if err := s.prepareWrite(ctx, assets); err != nil {
+	rows, err := s.prepareWrite(ctx, assets)
+	if err != nil {
 		return fmt.Errorf("IngestAssets: %w", err)
 	}
-	if err := s.repo.UpsertAssets(ctx, assets); err != nil {
+	if err := s.repo.UpsertAssets(ctx, rows); err != nil {
 		return fmt.Errorf("IngestAssets: %w", err)
 	}
 	return nil

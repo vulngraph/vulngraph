@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Locations reads where a package is installed (the container images with a
@@ -70,7 +71,7 @@ func (s *Service) Locations(ctx context.Context, id string, f LocationsFilter) (
 		byID[r.ID] = r
 	}
 	for _, imageID := range imageIDs {
-		im := installedImage(imageID, byID[imageID])
+		im := installedImage(imageID, byID[imageID], s.now())
 		// An image whose row is missing has no account to prove it in scope.
 		if len(f.AccountIn) > 0 && !slices.Contains(f.AccountIn, im.AccountID) {
 			continue
@@ -104,8 +105,17 @@ func (s *Service) Locations(ctx context.Context, id string, f LocationsFilter) (
 	return out, nil
 }
 
-func installedImage(id string, row Asset) InstalledImage {
-	listed := row.Metadata[MetaInRegistry] == "true"
+// installedImage shapes an image row as a location. A registry verdict is
+// read only while its listing is fresh (RegistryListingFresh): a listing's own
+// row is as of its last_seen, a carried one as of in_registry_as_of. An older
+// verdict, or an unparseable listing time, is unknown.
+func installedImage(id string, row Asset, now time.Time) InstalledImage {
+	asOf := row.Metadata[MetaInRegistryAsOf]
+	listedAt := row.LastSeen
+	if asOf != "" {
+		listedAt, _ = time.Parse(time.RFC3339, asOf)
+	}
+	listed := row.Metadata[MetaInRegistry] == "true" && RegistryListingFresh(listedAt, now)
 	im := InstalledImage{
 		ID:              id,
 		Digest:          row.Metadata["image_id"],
@@ -114,7 +124,9 @@ func installedImage(id string, row Asset) InstalledImage {
 		Provider:        row.Provider,
 		InRegistry:      listed,
 		InRegistryKnown: listed,
-		PushedAt:        row.Metadata[MetaPushedAt],
+	}
+	if listed {
+		im.PushedAt, im.InRegistryAsOf = row.Metadata[MetaPushedAt], asOf
 	}
 	// An image id is "image/<digest>", so the digest survives a missing row or
 	// a collector that did not record image_id.

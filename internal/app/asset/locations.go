@@ -102,8 +102,11 @@ type InstalledImage struct {
 	// InRegistry and InRegistryKnown are true when a registry listing returned
 	// the image. Otherwise both are false and the registry state is unknown:
 	// nothing here proves an image absent from a registry.
+	// InRegistryAsOf is set when the verdict was carried from an earlier
+	// listing onto a row another writer wrote: when that listing read the image.
 	InRegistry      bool
 	InRegistryKnown bool
+	InRegistryAsOf  string
 	PushedAt        string
 	// RunningCount is the number of live workloads with a fresh runs_image
 	// edge to the image; Running lists the first few. RunningKnown is false

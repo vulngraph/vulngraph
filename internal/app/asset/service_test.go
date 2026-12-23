@@ -3,6 +3,7 @@ package asset
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -92,7 +93,10 @@ func (f *fakeRepo) CarriedFacts(_ context.Context, ids []string) (map[string]Car
 		if !ok {
 			continue
 		}
-		c := CarriedFacts{Provider: a.Provider}
+		c := CarriedFacts{}
+		if slices.Contains(packageSourceProviders, string(a.Provider)) {
+			c.Provider = a.Provider
+		}
 		if a.Metadata[MetaInRegistry] == "true" {
 			c.RegistryListedAt, c.PushedAt = a.LastSeen, a.Metadata[MetaPushedAt]
 			if asOf, err := time.Parse(time.RFC3339, a.Metadata[MetaInRegistryAsOf]); err == nil {

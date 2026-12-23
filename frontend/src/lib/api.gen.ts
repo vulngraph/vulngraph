@@ -2770,8 +2770,10 @@ export interface components {
             provider?: string;
             /** @description A registry listing returned the image. Meaningful only when in_registry_known. */
             in_registry: boolean;
-            /** @description True when a registry listing returned the image. False means the registry state is unknown: in_registry false is then not "not in a registry". No read proves an image absent from a registry. */
+            /** @description True when a registry listing returned the image. False means the registry state is unknown: in_registry false is then not "not in a registry". No read proves an image absent from a registry. A listing vouches for 72 hours: an older verdict reads as unknown. */
             in_registry_known: boolean;
+            /** @description Present when the verdict was carried from an earlier registry listing onto a row another writer (a workload) wrote: when that listing read the image (RFC 3339). Absent when the stored row is the listing's own. */
+            in_registry_as_of?: string;
             /** @description When the registry recorded the push (RFC 3339). */
             pushed_at?: string;
             /** @description Live workloads running the image. */

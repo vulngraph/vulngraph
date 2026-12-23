@@ -307,7 +307,8 @@ components:
         region: { type: string }
         provider: { type: string }
         in_registry: { type: boolean, description: 'A registry listing returned the image. Meaningful only when in_registry_known.' }
-        in_registry_known: { type: boolean, description: 'True when a registry listing returned the image. False means the registry state is unknown: in_registry false is then not "not in a registry". No read proves an image absent from a registry.' }
+        in_registry_known: { type: boolean, description: 'True when a registry listing returned the image. False means the registry state is unknown: in_registry false is then not "not in a registry". No read proves an image absent from a registry. A listing vouches for 72 hours: an older verdict reads as unknown.' }
+        in_registry_as_of: { type: string, description: 'Present when the verdict was carried from an earlier registry listing onto a row another writer (a workload) wrote: when that listing read the image (RFC 3339). Absent when the stored row is the listing''s own.' }
         pushed_at: { type: string, description: 'When the registry recorded the push (RFC 3339).' }
         running_count: { type: integer, description: 'Live workloads running the image.' }
         running_known: { type: boolean, description: 'False when the workload read was cut short and found none for this image; running_count 0 is then not a measurement.' }

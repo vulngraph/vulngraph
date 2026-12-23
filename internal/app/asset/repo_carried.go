@@ -11,14 +11,15 @@ import (
 )
 
 // carriedFactsByIDs reads, per id, the facts a write that does not know them
-// must not erase (Service.carryForward): the latest non-empty provider, and the
-// latest registry listing of an image with the push time it reported. A row
-// carried forward names its listing's time in in_registry_as_of; a listing's
-// own row is as of its last_seen. Aggregated per id (argMax), never FINAL.
-const carriedFactsByIDs = `SELECT id,
- argMaxIf(provider, synced_at, provider != '') AS last_provider,
+// must not erase (Service.carryForward): the latest provider a package source
+// wrote (packageSourceProviders), and the latest registry listing of an image
+// with the push time it reported. A row carried forward names its listing's
+// time in in_registry_as_of; a listing's own row is as of its last_seen.
+// Aggregated per id (argMax, ties broken by the value itself), never FINAL.
+var carriedFactsByIDs = `SELECT id,
+ argMaxIf(provider, (synced_at, provider), provider IN (` + quotedCSV(packageSourceProviders) + `)) AS last_provider,
  maxIf(listed_at, listed) AS last_listed_at,
- argMaxIf(pushed_at, listed_at, listed) AS last_pushed_at
+ argMaxIf(pushed_at, (listed_at, pushed_at), listed) AS last_pushed_at
 FROM (
  SELECT id, provider, synced_at,
   JSONExtractString(metadata, 'in_registry') = 'true' AS listed,
@@ -46,8 +47,13 @@ func (r *CHRepo) CarriedFacts(ctx context.Context, ids []string) (map[string]Car
 	return out, nil
 }
 
+// carriedFactsTimeout bounds one batch, including its wait for a ClickHouse
+// slot: a write must not fail because the cluster is merely busy, the way the
+// write itself gets assetWriteBudget, but a read that cannot finish fails it.
+const carriedFactsTimeout = 60 * time.Second
+
 func (r *CHRepo) carriedFactsBatch(ctx context.Context, ids []string, out map[string]CarriedFacts) error {
-	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	qCtx, cancel := context.WithTimeout(ctx, carriedFactsTimeout)
 	defer cancel()
 	keys, args := dbutil.CHIn(ids)
 	return r.ch.Select(qCtx, func(rows driver.Rows) error {

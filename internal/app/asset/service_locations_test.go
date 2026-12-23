@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -18,12 +19,12 @@ func locationsFixture() *fakeRepo {
 	f.assets[testPkgID] = Asset{ID: testPkgID, Name: "example-lib", Type: "package"}
 	f.assets["image/sha256:aaa"] = Asset{
 		ID: "image/sha256:aaa", Name: "111122223333.dkr.ecr.eu-west-1.amazonaws.com/example/app:1.0", Type: "container_image",
-		Provider: ProviderAWS, Region: "eu-west-1", AccountID: "111122223333",
+		Provider: ProviderAWS, Region: "eu-west-1", AccountID: "111122223333", LastSeen: time.Now(),
 		Metadata: map[string]string{"image_id": "sha256:aaa", "in_registry": "true", "pushed_at": "2026-01-02T03:04:05Z"},
 	}
 	f.assets["image/sha256:bbb"] = Asset{
 		ID: "image/sha256:bbb", Name: "444455556666.dkr.ecr.eu-west-1.amazonaws.com/example/other", Type: "container_image",
-		Provider: ProviderAWS, Region: "eu-west-1", AccountID: "444455556666",
+		Provider: ProviderAWS, Region: "eu-west-1", AccountID: "444455556666", LastSeen: time.Now(),
 		Metadata: map[string]string{"image_id": "sha256:bbb", "in_registry": "true"},
 	}
 	f.assets["pod/1"] = Asset{ID: "pod/1", Name: "app-1", Type: "k8s_pod", Provider: ProviderKubernetes, Region: "prod-cluster", AccountID: "111122223333", Metadata: map[string]string{"namespace": "web"}}
@@ -249,31 +250,54 @@ func TestLocations_WorkloadClusterIsNeverARegion(t *testing.T) {
 
 // An image row without a registry verdict is unknown, not "not in a registry".
 func TestLocations_RegistryVerdictKeepsUnknownApartFromFalse(t *testing.T) {
+	now := time.Now()
+	fresh, stale := now.Add(-time.Hour), now.Add(-RegistryFactHorizon-time.Hour)
 	cases := []struct {
 		name      string
 		verdict   string
+		lastSeen  time.Time
+		asOf      string
 		wantIn    bool
 		wantKnown bool
+		wantAsOf  string
 	}{
-		{"listed by a registry", "true", true, true},
-		{"seen only running", "", false, false},
-		{"a stray false is not a proof of absence", "false", false, false},
+		{name: "listed by a registry", verdict: "true", lastSeen: fresh, wantIn: true, wantKnown: true},
+		{name: "seen only running", lastSeen: fresh},
+		{name: "a stray false is not a proof of absence", verdict: "false", lastSeen: fresh},
+		{name: "a listing not refreshed within the horizon is unknown", verdict: "true", lastSeen: stale},
+		{
+			name: "a fresh carried verdict says when its listing read the image", verdict: "true", lastSeen: now,
+			asOf: fresh.UTC().Format(time.RFC3339), wantIn: true, wantKnown: true, wantAsOf: fresh.UTC().Format(time.RFC3339),
+		},
+		{
+			name: "a carried verdict older than the horizon is unknown, however recent the row", verdict: "true", lastSeen: now,
+			asOf: stale.UTC().Format(time.RFC3339),
+		},
+		{name: "an unreadable listing time is unknown", verdict: "true", lastSeen: now, asOf: "yesterday"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFakeRepo()
-			meta := map[string]string{"image_id": "sha256:aaa"}
+			meta := map[string]string{"image_id": "sha256:aaa", MetaPushedAt: "2026-12-01T00:00:00Z"}
 			if c.verdict != "" {
 				meta[MetaInRegistry] = c.verdict
 			}
-			f.assets["image/sha256:aaa"] = Asset{ID: "image/sha256:aaa", Type: "container_image", Metadata: meta}
+			if c.asOf != "" {
+				meta[MetaInRegistryAsOf] = c.asOf
+			}
+			f.assets["image/sha256:aaa"] = Asset{ID: "image/sha256:aaa", Type: "container_image", LastSeen: c.lastSeen, Metadata: meta}
 			l, err := NewService(f).Locations(context.Background(), "image/sha256:aaa", LocationsFilter{})
 			require.NoError(t, err)
 			im := imageByID(t, l, "image/sha256:aaa")
 			require.Equal(t, c.wantIn, im.InRegistry)
 			require.Equal(t, c.wantKnown, im.InRegistryKnown)
+			require.Equal(t, c.wantAsOf, im.InRegistryAsOf)
+			if !c.wantKnown {
+				require.Empty(t, im.PushedAt, "an unknown verdict carries no push time")
+			}
 			resp := ToLocationsResponse(l)
 			require.Equal(t, c.wantKnown, resp.Images[0].InRegistryKnown, "the wire carries the known flag")
+			require.Equal(t, c.wantAsOf, resp.Images[0].InRegistryAsOf)
 		})
 	}
 }

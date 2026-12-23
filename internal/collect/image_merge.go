@@ -17,10 +17,10 @@ import (
 //
 // The merged row is built from a row a registry listing returned, if any
 // (registryRank), with a total tie-break (imageRowLess), so the result never
-// depends on collection order. Rows written by other connectors or earlier
-// sweeps are asset.Service's to carry forward, not this sweep's. Metadata keys and tags it lacks are
-// filled from the other rows in the same order. Other asset types pass through
-// untouched, and the merged row takes the first row's position.
+// depends on collection order. Metadata keys and tags it lacks are filled from
+// the other rows in the same order. Other asset types pass through untouched,
+// and the merged row takes the first row's position. Rows written by other
+// connectors or earlier sweeps are asset.Service's to carry forward.
 func MergeImageAssets(assets []asset.Asset) []asset.Asset {
 	groups := map[string][]int{}
 	for i, a := range assets {

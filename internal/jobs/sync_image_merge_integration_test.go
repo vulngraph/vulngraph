@@ -113,7 +113,7 @@ func TestSyncWorker_ImageRegistryFactsSurviveAnotherConnector(t *testing.T) {
 	t.Cleanup(func() {
 		_ = ch.Exec(context.Background(), "ALTER TABLE assets DELETE WHERE id = ?", imageID)
 	})
-	sync := func(name string, c collect.Collector) {
+	sync := func(name string, c collect.Collector) connector.Connector {
 		created, err := connSvc.Create(ctx, connector.TypeGitHub, name+suffix,
 			map[string]string{"app_id": "1", "installation_id": "2", "private_key_pem": "k"}, "")
 		require.NoError(t, err)
@@ -122,10 +122,28 @@ func TestSyncWorker_ImageRegistryFactsSurviveAnotherConnector(t *testing.T) {
 		registry.Register(connector.TypeGitHub, c)
 		w := &SyncWorker{connectors: connSvc, registry: registry, assets: assetSvc, findings: findingSvc, checks: checks.Default()}
 		require.NoError(t, w.Work(ctx, &river.Job[SyncConnectorArgs]{Args: SyncConnectorArgs{ConnectorID: created.ID}}))
+		return created
 	}
 	sync("it-ecr-", ecsAfterECRCollector{digest: digest})
 	time.Sleep(1100 * time.Millisecond) // a later write version than the ECR row's
-	sync("it-k8s-", podImageCollector{digest: digest})
+	pod := podImageCollector{digest: digest}
+	k8s := sync("it-k8s-", pod)
+
+	// The connector's stored hash is of what its collector saw, not of the
+	// carried row, so its next sweep's identical row is unchanged.
+	fresh, err := pod.Collect(ctx, nil)
+	require.NoError(t, err)
+	stampProvenance(fresh.Assets, k8s)
+	hashes, err := connSvc.GetAssetHashes(ctx, k8s.ID)
+	require.NoError(t, err)
+	require.Equal(t, asset.ContentHash(fresh.Assets[0]), hashes[imageID].Hash)
+
+	// The change log does not record the carried registry facts as removed.
+	changes, err := assetSvc.ChangeLog(ctx, imageID, 100)
+	require.NoError(t, err)
+	for _, ch := range changes {
+		require.NotContains(t, []string{"meta:in_registry", "meta:pushed_at", "meta:in_registry_as_of"}, ch.Field)
+	}
 
 	got, err := assetSvc.Get(ctx, imageID)
 	require.NoError(t, err)

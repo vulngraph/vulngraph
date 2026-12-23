@@ -55,18 +55,23 @@ func (l *sweepLedger) notStarted(scopes []string) {
 	l.unread = append(l.unread, scopes...)
 }
 
-// unreachable records a region whose endpoint the collector could not connect
-// to (probeRegion): unread, and never stamped read, so it keeps its place at
-// the front. That costs each sweep one probe (two connect timeouts at most),
-// and it does not count as leading: the first scope that does run is the one
-// finish may stamp for leading.
-func (l *sweepLedger) unreachable(scope string) {
-	l.unread = append(l.unread, scope)
+// skipped records a region whose EC2 endpoint the collector could not connect
+// to (probeRegion). It is never stamped read, so it keeps its place at the
+// front; that costs each sweep one probe (two connect timeouts at most) and
+// the region's other services, whose calls are capped the same way. It does
+// not count as leading: the first scope that runs in full is the one finish
+// may stamp for leading. It is unread only when the deadline cut it: the
+// connector's note names it apart, as unreachable (unreachableRegions), so a
+// budget cut's list stays the deadline's.
+func (l *sweepLedger) skipped(scope string, cut error) {
+	if cut != nil {
+		l.unread = append(l.unread, scope)
+	}
 }
 
 // finish records one scope that ran; cut is ctx's error when it was done (nil
 // if ctx had not ended). A cut scope is unread. One the collection deadline cut
-// while it led the sweep (the first scope that ran, unreachable regions aside)
+// while it led the sweep (the first scope that ran, skipped regions aside)
 // is stamped read all the same: it had the whole budget and still did not
 // finish, and leaving its old stamp would put it first again every sweep, so
 // no scope after it would ever be read. A cancellation (a
@@ -86,7 +91,7 @@ func (l *sweepLedger) finish(scope string, cut error, led bool) {
 func (l *sweepLedger) record(ctx context.Context, accountID string, durations map[string]time.Duration, result *collect.Result) {
 	if len(l.unread) > 0 {
 		log.FromContext(ctx).Warn().Str("account_id", accountID).Strs("unread", l.unread).
-			Msg("these scopes were not fully read (the collection deadline, or an endpoint the collector could not reach) — sweep flagged partial")
+			Msg("collection stopped early (its deadline, or credentials that could not be obtained); these scopes were not fully read — sweep flagged partial")
 		result.Partial = true
 		result.UnreadScopes = l.unread
 	}

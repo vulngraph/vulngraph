@@ -198,8 +198,9 @@ const slowReadTimeout = 5 * time.Minute
 var awsConnectTimeout = 10 * time.Second
 
 // awsHTTPClient is the collector's HTTP client: awsConnectTimeout for the dial
-// and the TLS handshake, awsReadTimeout as the idle-read window, and pooled
-// connections dropped after half of it.
+// and the TLS handshake, a typed error for a proxy that could not reach the
+// endpoint (proxyConnectResponse), awsReadTimeout as the idle-read window, and
+// pooled connections dropped after half of it.
 //
 // It stays a plain *awshttp.BuildableClient, not a type of our own: the SDK
 // configures only that type further (AWS_CA_BUNDLE's root CAs, through
@@ -207,7 +208,10 @@ var awsConnectTimeout = 10 * time.Second
 func awsHTTPClient() *awshttp.BuildableClient {
 	c := awshttp.NewBuildableClient().
 		WithDialerOptions(func(d *net.Dialer) { d.Timeout = awsConnectTimeout }).
-		WithTransportOptions(func(tr *http.Transport) { tr.TLSHandshakeTimeout = awsConnectTimeout })
+		WithTransportOptions(func(tr *http.Transport) {
+			tr.TLSHandshakeTimeout = awsConnectTimeout
+			tr.OnProxyConnectResponse = proxyConnectResponse
+		})
 	return withReadWindow(c, awsReadTimeout)
 }
 

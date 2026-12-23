@@ -65,19 +65,33 @@ func endpointNotFound(err error, host string) bool {
 		strings.EqualFold(strings.TrimSuffix(dnsErr.Name, "."), host)
 }
 
-// connectFailure names how a call failed to connect to its endpoint: the
-// name did not resolve, or no TCP or TLS connection could be made to it. It
-// is "" for every other outcome, an AWS API error or a connection that
-// failed after it was made (a read timeout, a reset) among them: those
-// reached the endpoint. It lives here because this file is the one place a
-// DNS failure is judged (TestNoCollectorJudgesNXDOMAIN); it never reads one
-// as "not offered", only as "not reached".
+// connectFailure names how a call failed to connect to its endpoint along
+// the network path: the name did not resolve, no TCP or TLS connection could
+// be made, or the HTTPS proxy in between could not be reached or could not
+// reach the endpoint itself. It is "" for every other outcome: an AWS API
+// error or a connection that failed after it was made (a read timeout, a
+// reset) reached the endpoint, and a local fault (out of file descriptors, a
+// dial the caller cancelled) says nothing about the path. It lives here
+// because this file is the one place a DNS failure is judged
+// (TestNoCollectorJudgesNXDOMAIN); it never reads one as "not offered", only
+// as "not reached".
 //
 // A dial bounded by the caller's own context reads the same as one bounded
 // by the dial timeout, so a caller must not take a verdict made after its
 // context ended.
 func connectFailure(err error) string {
 	if err == nil {
+		return ""
+	}
+	var refused proxyConnectRefused
+	if errors.As(err, &refused) {
+		return "the proxy could not reach the endpoint (" + refused.status + ")"
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op == "proxyconnect" {
+		if class := connectFailure(opErr.Err); class != "" {
+			return "proxy unreachable: " + class
+		}
 		return ""
 	}
 	var dnsErr *net.DNSError
@@ -88,7 +102,6 @@ func connectFailure(err error) string {
 	if strings.Contains(err.Error(), "net/http: TLS handshake timeout") {
 		return "TLS handshake timed out"
 	}
-	var opErr *net.OpError
 	if !errors.As(err, &opErr) || opErr.Op != "dial" {
 		return ""
 	}
@@ -97,10 +110,10 @@ func connectFailure(err error) string {
 		return "connection refused"
 	case errors.Is(opErr.Err, syscall.EHOSTUNREACH), errors.Is(opErr.Err, syscall.ENETUNREACH):
 		return "no route to host"
-	case opErr.Timeout():
+	case errors.Is(opErr.Err, syscall.ETIMEDOUT), opErr.Timeout():
 		return "connection timed out"
 	}
-	return "connection failed"
+	return ""
 }
 
 // endpointsOverridden reports whether the sweep's AWS config can send a client

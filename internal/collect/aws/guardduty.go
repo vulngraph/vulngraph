@@ -460,12 +460,32 @@ type guardDutyUnread struct {
 	// regionsUnknown: the sweep did not enumerate the account's regions (it
 	// fell back to the base region), so the regions it ran are not all of them.
 	regionsUnknown bool
+	// unreachable: the regions whose listing failed to connect, which no
+	// permission would fix (the finding's remediation says so).
+	unreachable map[string]bool
 }
 
 func (u *guardDutyUnread) note(region, reason string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.regions[region] = reason
+}
+
+// failed records a listing that returned err: one that could not connect is
+// a network fault, any other a read the connector was refused or that broke.
+func (u *guardDutyUnread) failed(region string, err error) {
+	class := connectFailure(err)
+	if class == "" {
+		u.note(region, guardDutyErrReason(err))
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.regions[region] = unreachableReason(class)
+	if u.unreachable == nil {
+		u.unreachable = map[string]bool{}
+	}
+	u.unreachable[region] = true
 }
 
 // listed records a region whose listing was complete.
@@ -482,6 +502,7 @@ func (u *guardDutyUnread) denied(region string) {
 	defer u.mu.Unlock()
 	if _, ok := u.regions[region]; ok {
 		u.regions[region] = "region denied to the connector (every call refused)"
+		delete(u.unreachable, region)
 	}
 }
 
@@ -548,8 +569,7 @@ func (u *guardDutyUnread) apply(result *collect.Result, accountID string, now ti
 			"including those on resources since deleted, and threats it did not return are not imported. A region with " +
 			"GuardDuty disabled lists no detector and is complete; this is a read that failed or was capped.\n\n" +
 			strings.Join(lines, "\n"),
-		Remediation: "Grant the connector's role guardduty:ListDetectors, ListFindings and GetFindings in these regions, " +
-			"or archive old findings so the listing fits its page cap.",
+		Remediation:  u.remediation(regions),
 		ResourceType: "cloud_account",
 		ResourceID:   "aws:" + accountID,
 		ResourceName: accountID,
@@ -558,4 +578,28 @@ func (u *guardDutyUnread) apply(result *collect.Result, accountID string, now ti
 		DetectedAt:   now,
 		Metadata:     map[string]string{"guardduty_unread_regions": strings.Join(regions, ",")},
 	})
+}
+
+// remediation is what fixes the unread listings: the collector's egress for
+// the regions whose listing could not connect, the role's permissions or the
+// page cap for the rest. Called with u.mu held.
+func (u *guardDutyUnread) remediation(regions []string) string {
+	var network, other []string
+	for _, r := range regions {
+		if u.unreachable[r] {
+			network = append(network, r)
+		} else {
+			other = append(other, r)
+		}
+	}
+	var parts []string
+	if len(other) > 0 {
+		parts = append(parts, "Grant the connector's role guardduty:ListDetectors, ListFindings and GetFindings in "+
+			strings.Join(other, ", ")+", or archive old findings so the listing fits its page cap.")
+	}
+	if len(network) > 0 {
+		parts = append(parts, "Let the collector's network reach GuardDuty in "+strings.Join(network, ", ")+
+			" (firewall, proxy, routes, DNS); no permission is missing there.")
+	}
+	return strings.Join(parts, " ")
 }

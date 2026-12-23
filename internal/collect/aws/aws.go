@@ -266,14 +266,25 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		if err != nil {
 			return collect.Result{}, fmt.Errorf("Collect: region %s: %w", region, err)
 		}
-		if class := probeRegion(ctx, client, region); class != "" {
-			scopeDurations[region] = time.Since(regionStarted)
-			unreachable[region] = class
-			swept.unreachable(region)
-			gdUnread.note(region, unreachableReason(class))
-			log.FromContext(ctx).Warn().Str("region", region).Str("account_id", accountID).Str("reason", unreachableReason(class)).
-				Msg("region not read: its endpoint is unreachable from the collector's network; nothing in it is marked complete")
-			continue
+		probe := probeRegion(ctx, client, region)
+		if probe.cut {
+			swept.notStarted(scopes[i:])
+			break
+		}
+		if probe.credentials {
+			// No region can be read without credentials; the scopes left are
+			// unread, and the note says so once.
+			swept.notStarted(scopes[i:])
+			credentialsUnreachable(&result, probe.class, len(scopes)-i)
+			log.FromContext(ctx).Warn().Str("account_id", accountID).Str("reason", probe.class).
+				Msg("STS endpoint unreachable from the collector's network: credentials could not be obtained; sweep stopped")
+			break
+		}
+		// ec2Down: the region's EC2 tasks do not run; its other services do.
+		ec2Down := probe.class
+		if ec2Down != "" {
+			log.FromContext(ctx).Warn().Str("region", region).Str("account_id", accountID).Str("reason", unreachableReason(ec2Down)).
+				Msg("region's EC2 endpoint is unreachable from the collector's network: its EC2 reads are skipped, the region is not stamped read")
 		}
 
 		// regionSkip holds each failure until the whole region has run, so a
@@ -459,6 +470,9 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 				result.Assets = append(result.Assets, images...)
 			},
 		}
+		if ec2Down != "" {
+			tasks = nil
+		}
 
 		// ELBv2/Lambda/RDS/EKS need real creds; skipped when neither is present (unit tests).
 		if hasCreds {
@@ -554,7 +568,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 					gd, listed, err := collectGuardDuty(ctx, rcfg, region, now)
 					if err != nil {
 						regionSkip(err, region, "guardduty")
-						gdUnread.note(region, guardDutyErrReason(err))
+						gdUnread.failed(region, err)
 						return
 					}
 					resultMu.Lock()
@@ -616,9 +630,16 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 
 		scopeDurations[region] = time.Since(regionStarted)
 		// Cut when the deadline has passed by now, not only when a call said so:
-		// many tasks swallow errors or return partial results without one.
-		swept.finish(region, ctx.Err(), leads)
-		leads = false
+		// many tasks swallow errors or return partial results without one. A
+		// region whose EC2 endpoint was down is never stamped read, nor counts
+		// as leading (sweepLedger.skipped).
+		if ec2Down == "" {
+			swept.finish(region, ctx.Err(), leads)
+			leads = false
+		} else {
+			swept.skipped(region, ctx.Err())
+			unreachable.add(region, ec2Down, len(tasks), regionFailures)
+		}
 
 		denied, failures := ledger.settle(len(tasks), regionFailures, tally)
 		ledger.warnWithdrawn(ctx, region)

@@ -385,6 +385,10 @@ func (c *LiveAWSCallerImpl) resolveBucketRegion(ctx context.Context, awsCfg awss
 // cloudTrailPageMax is the most events one LookupEvents call may return.
 const cloudTrailPageMax = 50
 
+// cloudTrailMaxPages bounds one lookup attribute's paging: the 200-event limit
+// at 50 a page needs at most 4 pages; extra pages allow for duplicates.
+const cloudTrailMaxPages = 8
+
 // LookupCloudTrailEvents returns recent CloudTrail events for a resource or principal.
 func (c *LiveAWSCallerImpl) LookupCloudTrailEvents(ctx context.Context, connectorID, resourceID string, hours, limit int) ([]map[string]any, error) {
 	awsCfg, err := c.awsConfig(ctx, connectorID)
@@ -418,7 +422,10 @@ func (c *LiveAWSCallerImpl) LookupCloudTrailEvents(ctx context.Context, connecto
 		// sent with the parameters of the call that issued it.
 		pageSize := int32(min(limit-len(raw), cloudTrailPageMax))
 		var next *string
-		for len(raw) < limit {
+		seenToken := map[string]bool{}
+		// A page count bound (and a repeated-token stop) so empty pages that
+		// keep returning a token cannot page until the call timeout.
+		for page := 0; len(raw) < limit && page < cloudTrailMaxPages; page++ {
 			res, err := client.LookupEvents(ctx, &cloudtrail.LookupEventsInput{
 				LookupAttributes: []cloudtrailtypes.LookupAttribute{
 					{AttributeKey: key, AttributeValue: awssdk.String(resourceID)},
@@ -441,8 +448,11 @@ func (c *LiveAWSCallerImpl) LookupCloudTrailEvents(ctx context.Context, connecto
 					break
 				}
 			}
-			if next = res.NextToken; awssdk.ToString(next) == "" {
+			next = res.NextToken
+			if tok := awssdk.ToString(next); tok == "" || seenToken[tok] {
 				break
+			} else {
+				seenToken[tok] = true
 			}
 		}
 		if len(raw) >= limit {

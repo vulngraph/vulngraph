@@ -155,3 +155,27 @@ func TestBucketPolicyFields(t *testing.T) {
 		require.Equal(t, tc.want, bucketPolicyFields(tc.out, tc.err), name)
 	}
 }
+
+// Empty pages that keep returning a token (or the same token) stop at a
+// bounded page count instead of paging until the call timeout.
+func TestLookupCloudTrailEvents_PagingIsBounded(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+		_ = json.NewEncoder(w).Encode(map[string]any{"Events": []any{}, "NextToken": "same"})
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("AWS_ENDPOINT_URL_CLOUDTRAIL", srv.URL)
+	t.Setenv("AWS_MAX_ATTEMPTS", "1")
+	caller := NewLiveAWSCaller(&fakeConnectorConfig{cfg: staticConnectorCfg("eu-west-1")})
+	events, err := caller.LookupCloudTrailEvents(context.Background(), "c1", "deploy", 24, 120)
+	require.NoError(t, err)
+	require.Empty(t, events)
+	mu.Lock()
+	defer mu.Unlock()
+	require.LessOrEqual(t, calls, 2*2, "a repeated token stops each lookup attribute after its second page")
+}

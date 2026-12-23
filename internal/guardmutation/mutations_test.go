@@ -9619,6 +9619,13 @@ var mutations = []Mutation{
 		New:  "\treturn tool + \" error: \" + err.Error()\n",
 		Why:  "chat shows the model and the user a live read's raw error, which can carry the worker's in-cluster address",
 	},
+	{
+		Guard: "TestLookupCloudTrailEvents_PagingIsBounded", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/live_aws.go",
+		Old:  "tok == \"\" || seenToken[tok] {",
+		New:  "tok == \"\" || seenToken[tok] && false {",
+		Why:  "a CloudTrail lookup that keeps returning the same token pages empty results until the call timeout",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

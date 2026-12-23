@@ -170,6 +170,19 @@ const (
 	SecretValidityUnknown  = "unknown"  // GitHub could not tell
 )
 
+// Advisory-rating Metadata keys on a package finding (osv.Hit.Metadata).
+const (
+	// DistroSeverityKey is the distribution's own rating of the CVE for the
+	// package's release ("unimportant", "negligible", "low", …), set when it
+	// decided the finding's severity. Absent means the distribution gave none.
+	DistroSeverityKey = "distro_severity"
+	// RecordSeverityKey is the severity the advisory's CVSS vector or GHSA label
+	// gives (NVD's view), set alongside DistroSeverityKey.
+	RecordSeverityKey = "cvss_severity"
+	// DisputedKey is "true" when the CVE description carries the DISPUTED marker.
+	DisputedKey = "disputed"
+)
+
 // OpenKey is the narrow identity of an open finding: enough for a caller to
 // decide whether it is a resolution candidate without hydrating the full row.
 type OpenKey struct {

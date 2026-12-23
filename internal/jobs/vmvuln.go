@@ -475,6 +475,11 @@ func fleetFinding(g *fleetGroup, exposed map[string]bool, prevRep string, now ti
 	if cve := g.pkg.Metadata["cve"]; cve != "" {
 		meta["cve"] = cve // a MAL-* advisory's CVE alias, for KEV/EPSS matching
 	}
+	for _, k := range []string{finding.DistroSeverityKey, finding.RecordSeverityKey, finding.DisputedKey} {
+		if v := g.pkg.Metadata[k]; v != "" {
+			meta[k] = v // the package finding's advisory rating, so the fleet copy explains its severity
+		}
+	}
 	return finding.Finding{
 		ID:           fleetFindingID(g),
 		Source:       vmVulnSource,

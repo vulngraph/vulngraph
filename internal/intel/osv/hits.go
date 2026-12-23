@@ -48,8 +48,20 @@ type Hit struct {
 	// the fewest others (the per-CVE record over the bundle), then the lowest id.
 	// Its summary and details describe the hit.
 	Vuln Vuln
-	// Severity is the highest any merged advisory assigns.
+	// Severity is the finding's severity. For a distribution package it is the
+	// distribution's own rating of this CVE for the package's release when any
+	// merged advisory carries one (the highest, a negligible one capped at
+	// low); otherwise the highest record severity.
 	Severity finding.Severity
+	// RecordSeverity is the highest severity any merged advisory's CVSS vector
+	// or GHSA label gives — NVD's view — kept as a secondary field when a
+	// distribution rating overrides it.
+	RecordSeverity finding.Severity
+	// DistroRating is the distribution's normalised rating ("unimportant",
+	// "negligible", "low", …), "" when none.
+	DistroRating string
+	// Disputed reports that a merged advisory carries the CVE's DISPUTED marker.
+	Disputed bool
 	// Advisories lists every merged advisory id, sorted.
 	Advisories []string
 	// Additional affected-package records for the same check. Keep even an
@@ -72,35 +84,48 @@ func (h Hit) FixedVersion(p Package) string {
 	return fix
 }
 
-// Hits merges a package's advisories into one Hit per check id, sorted by check
-// id.
-func Hits(vulns []Vuln) []Hit {
+// Hits merges p's advisories into one Hit per check id, sorted by check id.
+//
+// A distribution rating outranks the record severity: it is the one judgement
+// made about the code the package actually ships. Ratings come from the
+// per-CVE records (DEBIAN-CVE-*, UBUNTU-CVE-*); the DSA/USN bundles carry none,
+// and their default medium must not outvote an "unimportant".
+func Hits(p Package, vulns []Vuln) []Hit {
 	byCheck := map[string]*Hit{}
 	for _, v := range vulns {
-		checks := v.CheckIDs()
-		for _, check := range checks {
+		rating := v.distroRating(p)
+		for _, check := range v.CheckIDs() {
 			h := byCheck[check]
 			if h == nil {
-				byCheck[check] = &Hit{CheckID: check, Vuln: v, Severity: v.Severity, Advisories: []string{v.ID}}
-				continue
+				h = &Hit{CheckID: check, Vuln: v, RecordSeverity: v.Severity}
+				byCheck[check] = h
+			} else {
+				other := v.affected
+				if moreSpecific(v, h.Vuln) {
+					other = h.Vuln.affected
+					h.Vuln = v
+				}
+				h.otherAffected = append(h.otherAffected, other)
 			}
 			if !slices.Contains(h.Advisories, v.ID) {
 				h.Advisories = append(h.Advisories, v.ID)
 			}
-			other := v.affected
-			if moreSpecific(v, h.Vuln) {
-				other = h.Vuln.affected
-				h.Vuln = v
+			if severityRank(v.Severity) > severityRank(h.RecordSeverity) {
+				h.RecordSeverity = v.Severity
 			}
-			h.otherAffected = append(h.otherAffected, other)
-			if severityRank(v.Severity) > severityRank(h.Severity) {
-				h.Severity = v.Severity
+			if rating != "" && (h.DistroRating == "" || distroRatings[rating].rank > distroRatings[h.DistroRating].rank) {
+				h.DistroRating = rating
 			}
+			h.Disputed = h.Disputed || v.Disputed
 		}
 	}
 	out := make([]Hit, 0, len(byCheck))
 	for _, h := range byCheck {
 		sort.Strings(h.Advisories)
+		h.Severity = h.RecordSeverity
+		if h.DistroRating != "" {
+			h.Severity = ratedSeverity(h.DistroRating, h.RecordSeverity)
+		}
 		out = append(out, *h)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CheckID < out[j].CheckID })
@@ -127,6 +152,23 @@ func (h Hit) Describe(name string) (title, description string) {
 // Advisory is the hit's advisory reference for finding metadata: every merged
 // advisory id, comma-separated.
 func (h Hit) Advisory() string { return strings.Join(h.Advisories, ",") }
+
+// Metadata is the advisory half of a finding's metadata, shared by every
+// producer writing this hit's finding: the advisory reference; when a
+// distribution rating set Severity, that rating and the record severity it
+// replaced, so NVD's view stays visible; and the DISPUTED marker. The must-fix
+// classifier reads the rating and the marker (internal/app/enrich/mustfix.go).
+func (h Hit) Metadata() map[string]string {
+	meta := map[string]string{"advisory": h.Advisory()}
+	if h.DistroRating != "" {
+		meta[finding.DistroSeverityKey] = h.DistroRating
+		meta[finding.RecordSeverityKey] = string(h.RecordSeverity)
+	}
+	if h.Disputed {
+		meta[finding.DisputedKey] = "true"
+	}
+	return meta
+}
 
 func moreSpecific(a, b Vuln) bool {
 	if na, nb := len(a.CheckIDs()), len(b.CheckIDs()); na != nb {

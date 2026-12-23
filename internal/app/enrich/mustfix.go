@@ -308,6 +308,12 @@ func assessSupplyChainMustFix(ctx context.Context, f finding.Finding, scReach Su
 	if isMaliciousPackage(f) {
 		return MustFixElevated, maliciousPackageEvidence
 	}
+	// Exposure says an attacker could reach the package, not that the CVE is a
+	// vulnerability in what it ships. A DISPUTED CVE, or one the distribution
+	// rates unimportant/negligible, is never elevated on exposure.
+	if reason, ok := advisoryDownrated(f); ok {
+		return MustFixRoutine, reason
+	}
 	// A package run only by inventoried VMs is classified once, per fleet, on
 	// the host: grading the package node too would put the same hosts in the
 	// worklist twice, the package copy capped below must-fix. A failed check
@@ -355,6 +361,22 @@ func assessSupplyChainMustFix(ctx context.Context, f finding.Finding, scReach Su
 		return MustFixContained, "package is deployed but not internet-reachable — internal/lateral risk only"
 	}
 	return "", ""
+}
+
+// advisoryDownrated reports a package finding whose advisory itself says the
+// CVE is not a vulnerability worth fixing urgently (osv.Hit.Metadata): the CVE
+// is DISPUTED, or the distribution rates it unimportant/negligible for its
+// build. A known-exploited CVE keeps its urgency over a distribution's
+// negligible rating — exploitation in the wild outranks a triage note — but
+// not over DISPUTED.
+func advisoryDownrated(f finding.Finding) (reason string, ok bool) {
+	if f.Metadata[finding.DisputedKey] == "true" {
+		return "the CVE is DISPUTED — its vendor rejects that it is a vulnerability — so exposure does not make it urgent", true
+	}
+	if r := f.Metadata[finding.DistroSeverityKey]; (r == "unimportant" || r == "negligible") && !f.KnownExploited {
+		return "the distribution rates this CVE " + r + " for the package it ships, so exposure does not make it urgent", true
+	}
+	return "", false
 }
 
 // isGHASSecret reports whether a finding is a GitHub secret-scanning alert

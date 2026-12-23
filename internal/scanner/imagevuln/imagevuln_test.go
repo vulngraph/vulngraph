@@ -304,6 +304,20 @@ func TestImageVulnFinding_OrdinaryCVEStillPrefersAlias(t *testing.T) {
 	require.NotContains(t, f.Metadata, "cve", "the cve metadata fallback is only needed for the malicious carve-out")
 }
 
+// The image scanner writes the same finding id as the SBOM feed, so it must
+// carry the same advisory rating: without it must-fix would elevate a Debian
+// "unimportant" CVE found in an image.
+func TestImageVulnFinding_CarriesAdvisoryRating(t *testing.T) {
+	p := pkginventory.InstalledPackage{Name: "libc6", Ecosystem: "Debian:13", Version: "2.41-12+deb13u3", SourceName: "glibc"}
+	meta := map[string]string{"advisory": "DEBIAN-CVE-2019-1010022", finding.DistroSeverityKey: "unimportant", finding.RecordSeverityKey: "critical"}
+	f := imageVulnFinding(p, "pkg:deb/debian/libc6@2.41-12+deb13u3", "glibc",
+		Vuln{CheckID: "CVE-2019-1010022", Advisory: "DEBIAN-CVE-2019-1010022", AdvisoryMeta: meta, Severity: finding.SeverityLow}, time.Now())
+	require.Equal(t, "unimportant", f.Metadata[finding.DistroSeverityKey])
+	require.Equal(t, "critical", f.Metadata[finding.RecordSeverityKey])
+	require.Equal(t, "container_image", f.Metadata["origin"], "the scanner's own keys still win")
+	require.Equal(t, finding.SeverityLow, f.Severity)
+}
+
 func TestPurlFor(t *testing.T) {
 	cases := map[Package]string{
 		{Ecosystem: "Debian", Name: "OpenSSL", Version: "1.0"}: "pkg:deb/debian/openssl@1.0",

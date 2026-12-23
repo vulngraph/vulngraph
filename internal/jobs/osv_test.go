@@ -57,7 +57,7 @@ func (f *fakePackageStore) ScanLivePackages(_ context.Context, fn func([]asset.P
 }
 
 // hitOf is the single hit of a one-CVE (or CVE-less) advisory.
-func hitOf(v osv.Vuln) osv.Hit { return osv.Hits([]osv.Vuln{v})[0] }
+func hitOf(v osv.Vuln) osv.Hit { return osv.Hits(osv.Package{}, []osv.Vuln{v})[0] }
 
 func pkgAsset(purl, eco, name, version string) asset.Asset {
 	return asset.Asset{
@@ -338,6 +338,20 @@ func TestSupplyChainFinding_Remediation(t *testing.T) {
 	noFix := supplyChainFinding(pkg, "pkg:npm/lodash@4.17.20", pkg.Name, hitOf(osv.Vuln{ID: "GHSA-x"}), time.Now())
 	require.Contains(t, noFix.Remediation, "No fixed version")
 	require.Equal(t, "GHSA-x in lodash", noFix.Title, "title falls back to check id")
+}
+
+// The finding wears the distribution's rating, keeps NVD's as a secondary
+// field, and carries the DISPUTED marker must-fix reads.
+func TestSupplyChainFinding_CarriesAdvisoryRating(t *testing.T) {
+	pkg := osv.Package{Ecosystem: "Debian:13", Name: "glibc", Version: "2.41-12+deb13u3"}
+	h := osv.Hit{CheckID: "CVE-2019-1010022", Vuln: osv.Vuln{ID: "DEBIAN-CVE-2019-1010022"}, Advisories: []string{"DEBIAN-CVE-2019-1010022"},
+		Severity: finding.SeverityLow, RecordSeverity: finding.SeverityCritical, DistroRating: "unimportant", Disputed: true}
+	f := supplyChainFinding(pkg, "pkg:deb/debian/libc6@2.41-12+deb13u3", "libc6", h, time.Now())
+	require.Equal(t, finding.SeverityLow, f.Severity)
+	require.Equal(t, "unimportant", f.Metadata[finding.DistroSeverityKey])
+	require.Equal(t, "critical", f.Metadata[finding.RecordSeverityKey])
+	require.Equal(t, "true", f.Metadata[finding.DisputedKey])
+	require.Equal(t, "DEBIAN-CVE-2019-1010022", f.Metadata["advisory"])
 }
 
 // The fixed version of a source-keyed advisory is the SOURCE package's; the

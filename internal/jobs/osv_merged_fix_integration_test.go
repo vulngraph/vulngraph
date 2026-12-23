@@ -50,7 +50,7 @@ func TestMergedOSVRemediationBothProducers(t *testing.T) {
 				records, incomplete, err := client.Query(t.Context(), []osv.Package{p})
 				require.NoError(t, err)
 				require.Empty(t, incomplete)
-				hits := osv.Hits(records[p])
+				hits := osv.Hits(p, records[p])
 				require.Len(t, hits, 1)
 				require.Equal(t, []string{"A", "B"}, hits[0].Advisories)
 				finding := supplyChainFinding(p, "pkg:npm/lib@1.0.0", "lib", hits[0], time.Now())

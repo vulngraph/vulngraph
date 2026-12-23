@@ -57,9 +57,18 @@ type Vuln struct {
 	Upstream []string
 	Summary  string
 	Details  string
+	// Severity is the record's own severity: its CVSS v3 vector or GHSA label
+	// (resolveSeverity). A distribution's rating of the CVE is read per package
+	// by Hits, which prefers it for a distribution package.
 	Severity finding.Severity
+	// Disputed reports the CVE description's "** DISPUTED **" marker: the
+	// vendor rejects that this is a vulnerability at all.
+	Disputed bool
 
-	affected  []affectedPkg
+	affected []affectedPkg
+	// scores is the record's severity[] as published: Ubuntu's priority is an
+	// entry of type "Ubuntu" there, next to the NVD vector.
+	scores    []severity
 	withdrawn bool
 }
 
@@ -83,6 +92,11 @@ type affectedPkg struct {
 		Events []rangeEvent `json:"events"`
 	} `json:"ranges"`
 	Versions []string `json:"versions"`
+	// EcosystemSpecific.Urgency is the Debian security tracker's urgency for
+	// this package in this release ("unimportant", "low", "not yet assigned").
+	EcosystemSpecific struct {
+		Urgency string `json:"urgency"`
+	} `json:"ecosystem_specific"`
 }
 
 type rangeEvent struct {
@@ -427,7 +441,9 @@ func (c *Client) getVuln(ctx context.Context, id string) (Vuln, error) {
 		Summary:   body.Summary,
 		Details:   body.Details,
 		Severity:  resolveSeverity(body.ID, body.DatabaseSpecific.Severity, body.Severity),
+		Disputed:  isDisputed(body.Summary) || isDisputed(body.Details),
 		affected:  body.Affected,
+		scores:    body.Severity,
 		withdrawn: body.Withdrawn != nil,
 	}, nil
 }

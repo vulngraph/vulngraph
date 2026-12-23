@@ -403,6 +403,37 @@ func TestAssessMustFix_SupplyChainRoutesAroundSeedPath(t *testing.T) {
 	}
 }
 
+// An exposed package whose CVE is DISPUTED, or which the distribution rates
+// unimportant/negligible, is never elevated on exposure. The live case:
+// CVE-2019-1010022 on libc6, Debian "unimportant", was elevated at band high.
+func TestAssessMustFix_DownratedAdvisoryNeverElevates(t *testing.T) {
+	exposed := fakeSupplyChainReach{anyDeployed: true, anyExposed: true}
+	withMeta := func(kev bool, meta map[string]string) finding.Finding {
+		f := pkgFindingForMustFix()
+		f.KnownExploited = kev
+		f.Metadata = meta
+		return f
+	}
+	for _, tc := range []struct {
+		name string
+		f    finding.Finding
+		want string
+	}{
+		{"debian unimportant", withMeta(false, map[string]string{finding.DistroSeverityKey: "unimportant"}), MustFixRoutine},
+		{"ubuntu negligible", withMeta(false, map[string]string{finding.DistroSeverityKey: "negligible"}), MustFixRoutine},
+		{"disputed", withMeta(false, map[string]string{finding.DisputedKey: "true"}), MustFixRoutine},
+		{"disputed even when known-exploited", withMeta(true, map[string]string{finding.DisputedKey: "true"}), MustFixRoutine},
+		{"known-exploited outranks a negligible rating", withMeta(true, map[string]string{finding.DistroSeverityKey: "unimportant"}), MustFixElevated},
+		{"a low rating is not negligible", withMeta(false, map[string]string{finding.DistroSeverityKey: "low"}), MustFixElevated},
+		{"no rating", withMeta(false, nil), MustFixElevated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			class, _ := assessMustFix(context.Background(), tc.f, asset.Asset{}, nil, nil, exposed, nil, nil, time.Now())
+			require.Equal(t, tc.want, class)
+		})
+	}
+}
+
 func ghasSecretFinding(checkID string) finding.Finding {
 	return finding.Finding{
 		Source: "ghas_secrets", ResourceType: "github_repo",

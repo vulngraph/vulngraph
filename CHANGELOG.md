@@ -16,6 +16,10 @@ contain breaking changes; they are called out in its entry.
 - AWS SSM inventory and compliance reads now retry throttled calls up to 8 times (adaptive mode, backoff capped at 30 seconds), and each region's managed-node and compliance listings are cut off after 90 seconds so a sustained throttle cannot eat the sync deadline. Before, they gave up after three attempts under `ThrottlingException: Rate exceeded`, leaving the instance with a stale cache entry or `inventory_pending`, or a whole region stamped `package_inventory=none` for that sweep.
 - MCP: argument mistakes now answer invalid params (`-32602`) with the reason instead of the generic `tool execution failed`: a missing `query` on `search_assets` and `run_cypher`, an empty `question` on `graph_query`, a `limit`, `max_nodes` or `max_edges` that is not a number, an unknown `severity` on `list_findings` (before, `HIGH` or `bogus` returned an empty list and a non-string was ignored), and an asset or finding id that does not exist in `get_asset_context` and `get_finding_context`. `search_assets` clamps `limit` to 1 to 50 (0 or less no longer meant 100), and `run_cypher` applies the same default and hard caps as `POST /api/graph/cypher` (0 or less no longer meant the hard cap). `graph_query` with no LLM provider configured now says so and points at `run_cypher`.
 - `GET /api/findings` answers 400 for an unknown `severity` (as its OpenAPI already documents) instead of an empty page.
+- MCP `list_findings` and `investigate_resource` rows carry `enrichment_state`, and `enriched_at` is `null` for a finding that was never enriched. Before, an unenriched finding showed `"Score":0` and `"EnrichedAt":"1970-01-01T00:00:00Z"` with nothing saying it was never scored.
+
+### Changed
+- MCP: finding rows in `list_findings` and `investigate_resource` now use the snake_case keys of `GET /api/findings` (`id`, `check_id`, `resource_id`, `score`, `score_band`, `detected_at` and so on) instead of the Go field names (`ID`, `CheckID`, `ResourceID`, `Score`, ...). A client that read the old capitalised keys must switch. The suppression keys are unchanged.
 
 ## [0.1.4] - 2026-12-22
 

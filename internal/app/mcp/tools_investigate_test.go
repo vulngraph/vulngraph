@@ -121,9 +121,9 @@ func TestInvestigateResource_AmbiguousOrUnresolvedIsAnError(t *testing.T) {
 
 func fmtErr(err error) error { return errors.Join(err, errors.New("detail")) }
 
-// list_findings rows keep every key a finding already had and gain the
-// suppression fields; without a suppression source they are marked unmeasured.
-func TestToolsCall_ListFindingsKeepsOldKeysAndAddsSuppressionFields(t *testing.T) {
+// list_findings rows use the REST finding keys (snake_case) and carry the
+// enrichment state and suppression fields; without a suppression source they are marked unmeasured.
+func TestToolsCall_ListFindingsRowsAreSnakeCaseWithSuppressionFields(t *testing.T) {
 	call := func(h *Handler) map[string]any {
 		t.Helper()
 		resp := rpc(t, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_findings","arguments":{}}}`)
@@ -136,8 +136,10 @@ func TestToolsCall_ListFindingsKeepsOldKeysAndAddsSuppressionFields(t *testing.T
 	}
 
 	unwired := call(newHandler())
-	require.Equal(t, "f1", unwired["ID"])
-	require.Equal(t, "aws-ec2-public-ip", unwired["CheckID"])
+	require.Equal(t, "f1", unwired["id"])
+	require.Equal(t, "aws-ec2-public-ip", unwired["check_id"])
+	require.Equal(t, "never_enriched", unwired["enrichment_state"])
+	require.Nil(t, unwired["enriched_at"])
 	require.Equal(t, false, unwired["suppression_known"])
 	require.NotContains(t, unwired, "is_suppressed", "an unmeasured standing is not asserted")
 	require.NotContains(t, unwired, "exception_expired")
@@ -147,8 +149,8 @@ func TestToolsCall_ListFindingsKeepsOldKeysAndAddsSuppressionFields(t *testing.T
 		rows: []suppress.Suppression{{FindingID: "f1", Reason: "accepted", SuppressedBy: "ana", ExpiresAt: until}},
 	})
 	wired := call(newHandler().WithFindingAnnotator(svc))
-	require.Equal(t, "f1", wired["ID"])
-	require.Equal(t, "aws-ec2-public-ip", wired["CheckID"])
+	require.Equal(t, "f1", wired["id"])
+	require.Equal(t, "aws-ec2-public-ip", wired["check_id"])
 	require.Equal(t, true, wired["suppression_known"])
 	require.Equal(t, true, wired["is_suppressed"])
 	require.Equal(t, false, wired["exception_expired"])

@@ -116,9 +116,18 @@ func TestReadRegionSettingsIncludesSSMServiceSettings(t *testing.T) {
 	require.Error(t, err, "every read denied is still a skipped collector")
 }
 
+// ssmComplianceFilterKeys is the one filter key the collector may send on
+// ListResourceComplianceSummaries. The API reference does not list valid keys;
+// ComplianceType is the documented one, and AWS rejects ResourceType with an
+// InvalidFilter 400, so the fake refuses every other key.
+var ssmComplianceFilterKeys = map[string]bool{"ComplianceType": true}
+
 func (f *fakeSSM) ListResourceComplianceSummaries(_ context.Context, in *ssm.ListResourceComplianceSummariesInput, _ ...func(*ssm.Options)) (*ssm.ListResourceComplianceSummariesOutput, error) {
 	var ctype string
 	for _, flt := range in.Filters {
+		if !ssmComplianceFilterKeys[awssdk.ToString(flt.Key)] {
+			return nil, apiErr{code: "InvalidFilter"}
+		}
 		if awssdk.ToString(flt.Key) == "ComplianceType" {
 			ctype = flt.Values[0]
 		}
@@ -146,8 +155,8 @@ func TestSSMComplianceStampedOnInstances(t *testing.T) {
 	fake := &fakeSSM{
 		compliance: map[string][]ssmtypes.ResourceComplianceSummaryItem{
 			"Patch": {
-				{ResourceId: awssdk.String("i-a"), Status: ssmtypes.ComplianceStatusNonCompliant},
-				{ResourceId: awssdk.String("i-b"), Status: ssmtypes.ComplianceStatusCompliant},
+				{ResourceId: awssdk.String("i-a"), ResourceType: awssdk.String("ManagedInstance"), Status: ssmtypes.ComplianceStatusNonCompliant},
+				{ResourceId: awssdk.String("i-b"), ResourceType: awssdk.String("ManagedInstance"), Status: ssmtypes.ComplianceStatusCompliant},
 			},
 		},
 		complianceErr: map[string]error{"Association": errors.New("throttled")},
@@ -166,6 +175,37 @@ func TestSSMComplianceStampedOnInstances(t *testing.T) {
 	for _, i := range instances {
 		require.NotContains(t, i.Metadata, "ssm_association_compliance", "a failed listing stamps nothing")
 	}
+}
+
+func TestSSMComplianceSendsOnlyFilterKeysAWSAccepts(t *testing.T) {
+	var got []ssmtypes.ComplianceStringFilter
+	spy := &spyCompliance{onCall: func(in *ssm.ListResourceComplianceSummariesInput) { got = in.Filters }}
+	_, err := listComplianceSummaries(context.Background(), spy, "Patch")
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, "ComplianceType", awssdk.ToString(got[0].Key))
+	require.Equal(t, []string{"Patch"}, got[0].Values)
+}
+
+func TestSSMComplianceKeepsOnlyManagedInstances(t *testing.T) {
+	fake := &fakeSSM{compliance: map[string][]ssmtypes.ResourceComplianceSummaryItem{
+		"Patch": {
+			{ResourceId: awssdk.String("i-a"), ResourceType: awssdk.String("ManagedInstance"), Status: ssmtypes.ComplianceStatusCompliant},
+			{ResourceId: awssdk.String("not-an-instance"), ResourceType: awssdk.String("Document"), Status: ssmtypes.ComplianceStatusNonCompliant},
+		},
+	}}
+	got, err := listComplianceSummaries(context.Background(), fake, "Patch")
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"i-a": "COMPLIANT"}, got)
+}
+
+type spyCompliance struct {
+	onCall func(*ssm.ListResourceComplianceSummariesInput)
+}
+
+func (s *spyCompliance) ListResourceComplianceSummaries(_ context.Context, in *ssm.ListResourceComplianceSummariesInput, _ ...func(*ssm.Options)) (*ssm.ListResourceComplianceSummariesOutput, error) {
+	s.onCall(in)
+	return &ssm.ListResourceComplianceSummariesOutput{}, nil
 }
 
 func TestSSMCompliancePageCapIsAFailedRead(t *testing.T) {

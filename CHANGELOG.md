@@ -7,6 +7,9 @@ contain breaking changes; they are called out in its entry.
 
 ## [Unreleased]
 
+### Fixed
+- The AWS SSM compliance read sent a `ResourceType` filter that AWS rejects on `ListResourceComplianceSummaries`, so every Patch and Association listing failed and no instance ever got a compliance verdict. It now filters by compliance type only and keeps the `ManagedInstance` summaries itself, and the test fake rejects filter keys AWS does not accept.
+
 ## [0.1.4] - 2026-12-22
 
 ### Added

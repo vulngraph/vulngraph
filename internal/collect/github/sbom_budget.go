@@ -1,0 +1,188 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/vulngraph/vulngraph/internal/app/repocache"
+	"github.com/vulngraph/vulngraph/pkg/log"
+)
+
+const (
+	// sbomMaxReadsPerSweep bounds how many SBOMs one sweep asks GitHub for. A
+	// read costs a generate request plus up to sbomMaxPolls polls against the
+	// installation's 5,000/hour budget, which every other collector of the sweep
+	// draws on first; reading every repository of a large installation in one
+	// pass spends what is left and fails the remainder. The repositories not
+	// read this sweep are the oldest-read ones of the next.
+	sbomMaxReadsPerSweep = 120
+
+	// A repository whose dependency graph is off (404) is asked again after
+	// sbomBackoffNotEnabled, long enough not to spend reads on a setting that
+	// rarely changes, short enough to notice when someone turns it on. Any other
+	// failed read is asked again after sbomBackoffFailed.
+	sbomBackoffNotEnabled = 12 * time.Hour
+	sbomBackoffFailed     = time.Hour
+
+	// derivationSBOMState is the stored kind that remembers, per repository,
+	// when its SBOM was last asked for and what came of it. It is not a
+	// derivation: nothing is re-emitted from it. The store requires a tree SHA,
+	// so every state entry carries the same placeholder.
+	derivationSBOMState = "sbom_state"
+	sbomStateTreeSHA    = "state"
+)
+
+// sbomOutcome is how one repository's SBOM read ended.
+type sbomOutcome int
+
+const (
+	sbomRead        sbomOutcome = iota // read now, or served from a stored derivation
+	sbomRateLimited                    // the installation budget or a secondary limit stopped the read
+	sbomNotEnabled                     // 404: the dependency graph is not enabled
+	sbomFailed                         // any other failure
+	sbomSkipped                        // not attempted: over this sweep's read budget, in backoff, or cut off
+)
+
+// classifySBOMErr buckets a failed read. Only a rate limit leaves the question
+// of whether the repository has an SBOM open for the next sweep to settle at
+// once; the others are remembered and retried later.
+func classifySBOMErr(err error) sbomOutcome {
+	var ae *apiError
+	switch {
+	case errors.Is(err, errRateLimitWait):
+		return sbomRateLimited
+	case errors.As(err, &ae) && ae.rateLimited:
+		return sbomRateLimited
+	case errors.As(err, &ae) && ae.status == 404:
+		return sbomNotEnabled
+	}
+	return sbomFailed
+}
+
+// sbomRollup counts one sweep's SBOM outcomes. Every non-archived repository is
+// counted exactly once; only sbomRead repositories report sbom_coverage complete.
+type sbomRollup struct {
+	read, rateLimited, notEnabled, failed, skipped int
+}
+
+func (r *sbomRollup) add(o sbomOutcome) {
+	switch o {
+	case sbomRead:
+		r.read++
+	case sbomRateLimited:
+		r.rateLimited++
+	case sbomNotEnabled:
+		r.notEnabled++
+	case sbomFailed:
+		r.failed++
+	case sbomSkipped:
+		r.skipped++
+	}
+}
+
+// unread is how many repositories have no SBOM from this sweep.
+func (r sbomRollup) unread() int {
+	return r.rateLimited + r.notEnabled + r.failed + r.skipped
+}
+
+// reason is the connector note for a sweep that left repositories unread, or ""
+// when it read them all.
+func (r sbomRollup) reason() string {
+	unread := r.unread()
+	if unread == 0 {
+		return ""
+	}
+	var causes []string
+	for _, c := range []struct {
+		n    int
+		what string
+	}{
+		{r.skipped, "deferred to later sweeps by the per-sweep read budget or a retry delay"},
+		{r.rateLimited, "stopped by GitHub rate limits"},
+		{r.notEnabled, "without the dependency graph enabled"},
+		{r.failed, "failed"},
+	} {
+		if c.n > 0 {
+			causes = append(causes, fmt.Sprintf("%d %s", c.n, c.what))
+		}
+	}
+	return fmt.Sprintf("SBOM read for %d of %d repositories; %s; the others report sbom_coverage unknown",
+		r.read, r.read+unread, strings.Join(causes, ", "))
+}
+
+// sbomState is what the store remembers of one repository's last SBOM attempt.
+type sbomState struct {
+	// At is when the repository was last asked for, successfully or not. It
+	// orders the next sweep's reads: never-asked first, then oldest.
+	At time.Time `json:"at"`
+	// Until is the end of the retry delay of a failed or not-enabled attempt.
+	Until time.Time `json:"until"`
+}
+
+// sbomState returns the stored state of r, or the zero state when there is none
+// or the store cannot answer: an unknown repository is asked for first.
+func (d derivationCache) sbomState(ctx context.Context, r repo) sbomState {
+	if !d.enabled() {
+		return sbomState{}
+	}
+	e, found, err := d.store.Get(ctx, d.connectorID, r.FullName, derivationSBOMState)
+	if err != nil || !found {
+		return sbomState{}
+	}
+	var st sbomState
+	if err := json.Unmarshal(e.Payload, &st); err != nil {
+		return sbomState{}
+	}
+	return st
+}
+
+// putSBOMState records an attempt. Best-effort: losing it only means the
+// repository is asked for again sooner than planned.
+func (d derivationCache) putSBOMState(ctx context.Context, r repo, st sbomState) {
+	if !d.enabled() {
+		return
+	}
+	payload, err := json.Marshal(st)
+	if err == nil {
+		err = d.store.Put(ctx, repocache.Entry{
+			ConnectorID: d.connectorID, Repo: r.FullName, Kind: derivationSBOMState,
+			TreeSHA: sbomStateTreeSHA, DefaultBranch: r.DefaultBranch, Version: derivationVersion, Payload: payload,
+		})
+	}
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("repo", r.FullName).
+			Msg("github: sbom attempt not recorded — the repository may be asked for again sooner")
+	}
+}
+
+// sbomCandidate is a repository whose SBOM has to be read from GitHub.
+type sbomCandidate struct {
+	repo        repo
+	lastAttempt time.Time
+}
+
+// planSBOMReads splits the candidates into the budget oldest-attempt-first
+// (never-attempted before any attempted) and the rest, which wait for a later
+// sweep. A budget below one reads nothing.
+func planSBOMReads(candidates []sbomCandidate, budget int) (read, deferred []repo) {
+	sort.SliceStable(candidates, func(i, j int) bool {
+		a, b := candidates[i], candidates[j]
+		if !a.lastAttempt.Equal(b.lastAttempt) {
+			return a.lastAttempt.Before(b.lastAttempt)
+		}
+		return a.repo.FullName < b.repo.FullName
+	})
+	for i, c := range candidates {
+		if i < budget {
+			read = append(read, c.repo)
+		} else {
+			deferred = append(deferred, c.repo)
+		}
+	}
+	return read, deferred
+}

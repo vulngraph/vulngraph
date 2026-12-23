@@ -579,8 +579,18 @@ func TestUnavailableSBOMDoesNotForceFileReads(t *testing.T) {
 	second := derivationSync(t, estate, store, cfg, derivationState())
 
 	require.Equal(t, before.contents, estate.calls("org/app").contents)
-	require.Equal(t, before.sboms+1, estate.calls("org/app").sboms, "a failed SBOM read is never stored as an empty one")
+	require.Equal(t, before.sboms, estate.calls("org/app").sboms, "a failed SBOM read is retried only after its delay")
+	require.False(t, store.has("org/app", derivationSBOM), "a failed SBOM read is never stored as an empty one")
+	require.Contains(t, strings.Join(first.PartialReasons, ";"), "1 without the dependency graph enabled")
+	require.Contains(t, strings.Join(second.PartialReasons, ";"), "1 deferred")
+	second.PartialReasons = first.PartialReasons
 	require.Equal(t, first, second)
+
+	store.edit("org/app", derivationSBOMState, func(e *repocache.Entry) {
+		e.Payload = []byte(`{"at":"2020-01-01T00:00:00Z","until":"2020-01-01T00:00:00Z"}`)
+	})
+	derivationSync(t, estate, store, cfg, derivationState())
+	require.Equal(t, before.sboms+1, estate.calls("org/app").sboms, "the failed read is retried once its delay has passed")
 }
 
 func TestDerivationReadWithoutTFStateIsNotServedOnceItIsWired(t *testing.T) {
@@ -673,7 +683,7 @@ func TestTreeThatMovesMidReadIsIncomplete(t *testing.T) {
 // is derived from the same repository content. When this test fails, decide
 // whether derivationVersion must be bumped (see its comment), then set the pin
 // to the digest the failure prints.
-const derivationInputsPin = "9694112513c2e722"
+const derivationInputsPin = "d57d99e0129fa113"
 
 func TestDerivationInputsPinned(t *testing.T) {
 	var files []string

@@ -699,10 +699,12 @@ components:
             Supply-chain findings only. Counts cover distinct repository dependency
             and deployment endpoints observed in the graph. The workload read covers
             the returned repositories. A truncated read can omit further links.
+            An unknown repository read means some repository SBOMs were never
+            read (or none exist), so an empty or short list is not a clean answer.
             Runtime package presence needs independent evidence.
           required: [repo_read, workload_read, repositories_observed, workloads_observed]
           properties:
-            repo_read: { type: string, enum: [complete, truncated, unavailable] }
+            repo_read: { type: string, enum: [complete, truncated, unknown, unavailable] }
             workload_read: { type: string, enum: [complete, truncated, unavailable] }
             repositories_observed: { type: integer, minimum: 0 }
             workloads_observed: { type: integer, minimum: 0 }

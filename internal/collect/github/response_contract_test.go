@@ -48,8 +48,8 @@ func TestResponseContractGHASPageCapAndNullMustReportIncomplete(t *testing.T) {
 					_, skip := c.repoSecretScanningAlerts(t.Context(), srv.URL, "test", r)
 					require.Equal(t, skipOther, skip)
 				}
-				_, _, partial := c.collectGHAS(t.Context(), srv.URL, "test", []repo{r})
-				require.True(t, partial, "alert coverage must reach the collector's partial flag")
+				_, _, reasons := c.collectGHAS(t.Context(), srv.URL, "test", []repo{r})
+				require.NotEmpty(t, reasons, "alert coverage must reach the collector's partial reasons")
 			})
 		}
 	}

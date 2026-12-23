@@ -27,6 +27,45 @@ const (
         JSONHas(props, 'public_access') AND JSONExtractString(arrayLast(kv -> kv.1 = 'public_access', JSONExtractKeysAndValuesRaw(props)).2) = 'confirmed'`
 )
 
+// repoSBOMCoverageCounts counts live repositories by the sbom_coverage their
+// newest row carries. uniqExact(id): the table's dedup key is (type, id), so
+// count() could count one repository twice.
+var repoSBOMCoverageCounts = `SELECT cov, uniqExact(id) FROM (
+	SELECT id, argMax(JSONExtractString(metadata, '` + MetaSBOMCoverage + `'), synced_at) AS cov
+	FROM assets
+	WHERE type = 'github_repo' AND ` + inventoryReadCond + `
+	GROUP BY id
+) GROUP BY cov`
+
+// RepoSBOMCoverage counts repositories whose SBOM was read and those whose was
+// not. A repository stamped archived is not expected to have one.
+func (r *CHRepo) RepoSBOMCoverage(ctx context.Context) (RepoSBOMCoverage, error) {
+	ctx, cancel := r.lineageContext(ctx)
+	defer cancel()
+	var out RepoSBOMCoverage
+	err := r.ch.Select(ctx, func(rows driver.Rows) error {
+		for rows.Next() {
+			var coverage string
+			var n uint64
+			if err := rows.Scan(&coverage, &n); err != nil {
+				return err
+			}
+			switch coverage {
+			case SBOMCoverageComplete:
+				out.Read += n
+			case SBOMCoverageArchived:
+			default:
+				out.Unread += n
+			}
+		}
+		return nil
+	}, repoSBOMCoverageCounts)
+	if err != nil {
+		return RepoSBOMCoverage{}, fmt.Errorf("RepoSBOMCoverage: %w", err)
+	}
+	return out, nil
+}
+
 func (r *CHRepo) lineageContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	return r.ch.WithQuerySettings(ctx, map[string]any{

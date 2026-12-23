@@ -350,6 +350,12 @@ through a GitHub App you own.
    scanning, push protection, Dependabot alerts, security policy and deploy keys; the secret scanning read is
    one request per repository, and setting `repo_security_settings` to `off` in the connector configuration
    (any case; no other value turns it off) skips it.
+   If the App lacks Code scanning alerts: read or Secret scanning alerts: read, the connector's sync note says
+   so ("GitHub App lacks Code scanning alerts: read") and the alerts stay unknown rather than absent. Large
+   installations read their SBOMs a bounded batch per sweep, so dependency coverage fills in over several
+   sweeps; the note counts what is still unread. See
+   [a missing alerts permission](iam/identity-and-code-connectors.md#a-missing-alerts-permission) and
+   [SBOM reads and the rate budget](iam/identity-and-code-connectors.md#sbom-reads-and-the-rate-budget).
 2. **Generate a private key** and download the `.pem` file.
 3. **Install the App** only on the repositories you want inventoried. The installation id is the number at the
    end of the installation's URL.

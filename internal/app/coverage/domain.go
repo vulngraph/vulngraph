@@ -155,6 +155,11 @@ var LineageStages = []LineageStage{
 		Question: "do we know what a repo depends on", OfStage: "repos",
 	},
 	{
+		Name: "repos with a complete SBOM read", Kind: StageAssetMeta, Types: []string{"github_repo"},
+		MetaKey: asset.MetaSBOMCoverage, MetaValues: []string{asset.SBOMCoverageComplete},
+		Question: "is a repo with no depends_on edge observed to depend on nothing, or was its SBOM never read", OfStage: "repos",
+	},
+	{
 		Name: "repos linked to a runtime", Kind: StageEdgeSrc, EdgeType: "deploys_to", Types: []string{"github_repo"},
 		Question: "do we know where a repo's code actually runs", OfStage: "repos",
 	},

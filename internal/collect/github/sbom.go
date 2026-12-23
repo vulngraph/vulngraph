@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -43,16 +44,22 @@ type pkgCoords struct {
 	Purl      string
 }
 
-// collectPackages fetches the dependency-graph SBOM of every non-archived repo
+// collectPackages fetches the dependency-graph SBOM of non-archived repos
 // (bounded fan-out) and returns one "package" asset per distinct dependency
 // plus a repo→package "depends_on" edge per occurrence. A repo whose SBOM is
-// unavailable (dependency graph disabled, 404/403) is logged and skipped —
-// package inventory degrades and coverage remains unknown. The caller marks
-// the result partial so absence cannot reconcile previously observed packages.
+// not read this sweep (over the read budget, in retry delay, rate limited,
+// dependency graph disabled, failed) is counted in the rollup and keeps
+// sbom_coverage "unknown" — package inventory degrades and coverage remains
+// unknown. The caller marks the result partial so absence cannot reconcile
+// previously observed packages.
 //
 // A repository whose tree SHA (treeSHAs) has a stored SBOM derivation is not
-// fetched: its stored packages are used as if just read.
-func (c *Collector) collectPackages(ctx context.Context, baseURL, token string, repos []repo, cache derivationCache, treeSHAs map[string]string) ([]asset.Asset, []asset.Edge, map[string]string) {
+// fetched: its stored packages are used as if just read. At most
+// sbomMaxReadsPerSweep of the others are fetched, the ones attempted longest
+// ago first; once GitHub rate limits a read the rest of the sweep's reads are
+// not attempted. Without a store there is no memory to rotate by, so every
+// repository is fetched.
+func (c *Collector) collectPackages(ctx context.Context, baseURL, token string, repos []repo, cache derivationCache, treeSHAs map[string]string) ([]asset.Asset, []asset.Edge, map[string]string, sbomRollup) {
 	logger := log.FromContext(ctx)
 	now := time.Now()
 	coverage := make(map[string]string, len(repos))
@@ -65,20 +72,81 @@ func (c *Collector) collectPackages(ctx context.Context, baseURL, token string, 
 
 	var (
 		mu     sync.Mutex
+		rollup sbomRollup
 		byPurl = map[string]asset.Asset{}
 		edges  []asset.Edge
 		wg     sync.WaitGroup
 		sem    = make(chan struct{}, sbomConcurrency)
 	)
-scan:
+	record := func(r repo, pkgs []pkgCoords) {
+		mu.Lock()
+		defer mu.Unlock()
+		rollup.add(sbomRead)
+		coverage[r.FullName] = "complete"
+		for _, p := range pkgs {
+			if _, seen := byPurl[p.Purl]; !seen {
+				byPurl[p.Purl] = asset.Asset{
+					ID:       p.Purl,
+					Name:     p.Name,
+					Type:     "package",
+					Provider: asset.ProviderGitHub,
+					Region:   "global",
+					Metadata: map[string]string{
+						"ecosystem": p.Ecosystem,
+						"package":   p.Name,
+						"version":   p.Version,
+					},
+					DiscoveredAt: now,
+					LastSeen:     now,
+				}
+			}
+			edges = append(edges, asset.Edge{
+				SrcID: r.FullName, SrcType: "github_repo",
+				DstID: p.Purl, DstType: "package",
+				EdgeType: "depends_on",
+			})
+		}
+	}
+	count := func(o sbomOutcome, n int) {
+		mu.Lock()
+		defer mu.Unlock()
+		for range n {
+			rollup.add(o)
+		}
+	}
+
+	var candidates []sbomCandidate
 	for _, r := range repos {
 		if r.Archived {
 			continue
 		}
+		var pkgs []pkgCoords
+		if cache.load(ctx, r, derivationSBOM, treeSHAs[r.FullName], sbomMaxAgeFor(r), &pkgs) {
+			record(r, pkgs)
+			continue
+		}
+		st := cache.sbomState(ctx, r)
+		if now.Before(st.Until) {
+			count(sbomSkipped, 1)
+			continue
+		}
+		candidates = append(candidates, sbomCandidate{repo: r, lastAttempt: st.At})
+	}
+	budget := len(candidates)
+	if cache.enabled() {
+		budget = sbomMaxReadsPerSweep
+	}
+	toRead, deferred := planSBOMReads(candidates, budget)
+	count(sbomSkipped, len(deferred))
+
+	var rateLimited atomic.Bool
+dispatch:
+	for i, r := range toRead {
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
-			break scan
+			count(sbomSkipped, len(toRead)-i)
+			break dispatch
 		}
 		wg.Add(1)
 		go func() {
@@ -88,59 +156,47 @@ scan:
 				if rec := recover(); rec != nil {
 					logger.Error().Any("panic", rec).Str("repo", r.FullName).
 						Msg("sbom collection panicked; repo skipped")
+					count(sbomFailed, 1)
 				}
 			}()
+			if rateLimited.Load() {
+				count(sbomSkipped, 1)
+				return
+			}
 
-			treeSHA := treeSHAs[r.FullName]
-			var pkgs []pkgCoords
-			if !cache.load(ctx, r, derivationSBOM, treeSHA, sbomMaxAgeFor(r), &pkgs) {
-				var err error
-				pkgs, err = c.fetchSBOM(ctx, baseURL, token, r.FullName)
-				if err != nil {
-					logger.Warn().Err(err).Str("repo", r.FullName).
-						Msg("sbom unavailable; repo skipped")
-					return
+			pkgs, err := c.fetchSBOM(ctx, baseURL, token, r.FullName)
+			if err != nil {
+				outcome := classifySBOMErr(err)
+				switch outcome {
+				case sbomRateLimited:
+					rateLimited.Store(true)
+				case sbomNotEnabled:
+					cache.putSBOMState(ctx, r, sbomState{At: time.Now(), Until: time.Now().Add(sbomBackoffNotEnabled)})
+				default:
+					logger.Warn().Err(err).Str("repo", r.FullName).Msg("sbom unavailable; repo skipped")
+					cache.putSBOMState(ctx, r, sbomState{At: time.Now(), Until: time.Now().Add(sbomBackoffFailed)})
 				}
-				if sbomSettled(r, time.Now()) {
-					storeDerivation(ctx, cache, r, derivationSBOM, treeSHA, pkgs)
-				}
+				count(outcome, 1)
+				return
 			}
-			mu.Lock()
-			defer mu.Unlock()
-			coverage[r.FullName] = "complete"
-			for _, p := range pkgs {
-				if _, seen := byPurl[p.Purl]; !seen {
-					byPurl[p.Purl] = asset.Asset{
-						ID:       p.Purl,
-						Name:     p.Name,
-						Type:     "package",
-						Provider: asset.ProviderGitHub,
-						Region:   "global",
-						Metadata: map[string]string{
-							"ecosystem": p.Ecosystem,
-							"package":   p.Name,
-							"version":   p.Version,
-						},
-						DiscoveredAt: now,
-						LastSeen:     now,
-					}
-				}
-				edges = append(edges, asset.Edge{
-					SrcID: r.FullName, SrcType: "github_repo",
-					DstID: p.Purl, DstType: "package",
-					EdgeType: "depends_on",
-				})
+			if sbomSettled(r, time.Now()) {
+				storeDerivation(ctx, cache, r, derivationSBOM, treeSHAs[r.FullName], pkgs)
 			}
+			cache.putSBOMState(ctx, r, sbomState{At: time.Now()})
+			record(r, pkgs)
 		}()
 	}
 	wg.Wait()
+	return finishPackages(byPurl, edges, coverage, rollup)
+}
 
+// finishPackages returns the collected rows in a stable order. Map iteration
+// order is random; sorted output keeps ingest batches (and tests) deterministic.
+func finishPackages(byPurl map[string]asset.Asset, edges []asset.Edge, coverage map[string]string, rollup sbomRollup) ([]asset.Asset, []asset.Edge, map[string]string, sbomRollup) {
 	assets := make([]asset.Asset, 0, len(byPurl))
 	for _, a := range byPurl {
 		assets = append(assets, a)
 	}
-	// Map iteration order is random; sorted output keeps ingest batches (and
-	// tests) deterministic.
 	sort.Slice(assets, func(i, j int) bool { return assets[i].ID < assets[j].ID })
 	sort.Slice(edges, func(i, j int) bool {
 		if edges[i].SrcID != edges[j].SrcID {
@@ -148,7 +204,7 @@ scan:
 		}
 		return edges[i].DstID < edges[j].DstID
 	})
-	return assets, edges, coverage
+	return assets, edges, coverage, rollup
 }
 
 // fetchSBOM downloads one repo's SPDX SBOM and returns the dependencies that

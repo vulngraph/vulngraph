@@ -13,6 +13,8 @@ type repositoryReads struct {
 	repos, targets                   []asset.Edge
 	repoErr, targetErr               error
 	reposTruncated, targetsTruncated bool
+	coverage                         *asset.RepoSBOMCoverage
+	coverageErr                      error
 	calls                            []string
 	require                          *require.Assertions
 }
@@ -23,6 +25,17 @@ func (r *repositoryReads) LineageSources(_ context.Context, ids []string, relati
 	r.require.Equal(maxRepos, limit)
 	r.calls = append(r.calls, "sources")
 	return r.repos, r.reposTruncated, r.repoErr
+}
+
+// RepoSBOMCoverage answers with every repository read unless a test sets coverage.
+func (r *repositoryReads) RepoSBOMCoverage(context.Context) (asset.RepoSBOMCoverage, error) {
+	if r.coverageErr != nil {
+		return asset.RepoSBOMCoverage{}, r.coverageErr
+	}
+	if r.coverage != nil {
+		return *r.coverage, nil
+	}
+	return asset.RepoSBOMCoverage{Read: 10}, nil
 }
 
 func (r *repositoryReads) LineageTargets(_ context.Context, ids []string, relation string, limit int) ([]asset.Edge, bool, error) {
@@ -52,6 +65,13 @@ func TestRepositoryDeploymentEvidence(t *testing.T) {
 		{"complete empty workloads", &repositoryReads{repos: repos}, LineageComplete, LineageComplete, 2, 0, 2, []string{"No workload deployment link was found for the repositories checked"}},
 		{"truncated repos empty workloads", &repositoryReads{repos: repos, reposTruncated: true}, LineageTruncated, LineageComplete, 2, 0, 2, []string{"repository lookup was truncated", "for the repositories checked"}},
 		{"bounded positive", &repositoryReads{repos: repos, reposTruncated: true, targets: []asset.Edge{workload, workload}, targetsTruncated: true}, LineageTruncated, LineageTruncated, 2, 1, 2, []string{"repository lookup was truncated", "workload lookup was truncated", "1 distinct workload", "Runtime package presence needs separate evidence"}},
+		// An SBOM that was not read cannot say a repository does not depend on the package.
+		{"no repositories and some SBOMs unread", &repositoryReads{coverage: &asset.RepoSBOMCoverage{Read: 8, Unread: 2}}, LineageUnknown, LineageComplete, 0, 0, 1, []string{"unknown rather than clean", "Only 8 of 10 repository SBOMs were read"}},
+		{"no repositories and no SBOM read at all", &repositoryReads{coverage: &asset.RepoSBOMCoverage{Unread: 950}}, LineageUnknown, LineageComplete, 0, 0, 1, []string{"unknown rather than clean", "No repository SBOM has been read"}},
+		{"no repositories and no repositories exist", &repositoryReads{coverage: &asset.RepoSBOMCoverage{}}, LineageUnknown, LineageComplete, 0, 0, 1, []string{"unknown rather than clean", "No repository SBOM has been read"}},
+		{"no repositories and coverage unreadable", &repositoryReads{coverageErr: context.DeadlineExceeded}, LineageUnknown, LineageComplete, 0, 0, 1, []string{"unknown rather than clean", "coverage could not be read"}},
+		{"repositories found and some SBOMs unread", &repositoryReads{repos: repos, coverage: &asset.RepoSBOMCoverage{Read: 8, Unread: 2}}, LineageUnknown, LineageComplete, 2, 0, 2, []string{"2 distinct repositories", "Only 8 of 10 repository SBOMs were read"}},
+		{"truncated stays truncated when SBOMs are unread", &repositoryReads{repos: repos, reposTruncated: true, coverage: &asset.RepoSBOMCoverage{Read: 8, Unread: 2}}, LineageTruncated, LineageComplete, 2, 0, 2, []string{"repository lookup was truncated"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -81,6 +101,9 @@ func TestRepositoryDeploymentEvidence(t *testing.T) {
 				require.NotContains(t, sc.Summary(), "No workload")
 			}
 			require.NotContains(t, sc.Summary(), "unused")
+			if sc.RepoRead == LineageUnknown {
+				require.NotContains(t, sc.Summary(), "was found for this package in the graph", "an unread estate cannot report a clean absence")
+			}
 		})
 	}
 }

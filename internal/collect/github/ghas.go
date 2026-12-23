@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -42,13 +43,28 @@ type ghasSkip int
 const (
 	skipNone       ghasSkip = iota
 	skipRateLimit           // budget exhausted, or the reset lies past the job deadline
-	skipUnlicensed          // 404 (GHAS not enabled) or a genuine permission 403
-	skipOther               // unexpected error — logged individually at debug
+	skipNotEnabled          // 404, or a 403 saying the feature is off for the repo
+	skipUnlicensed          // a 403 saying Advanced Security is not licensed
+	skipPermission          // a 403 for a permission the App was never granted
+	skipOther               // unexpected error, including a 403 nothing explains
 )
 
-// classifyGHASErr buckets an alert-fetch error. A 403 arriving with the
-// rate-limit budget at zero is starvation, NOT a licensing signal —
-// misreading it hides exhausted sweeps behind "GHAS not licensed".
+// ghasKind is one alert family and the App permission its read needs.
+type ghasKind struct {
+	name       string
+	permission string
+}
+
+var (
+	kindCodeScanning   = ghasKind{name: "code scanning", permission: "Code scanning alerts: read"}
+	kindSecretScanning = ghasKind{name: "secret scanning", permission: "Secret scanning alerts: read"}
+)
+
+// classifyGHASErr buckets an alert-fetch error. A 403 is three different
+// answers: budget exhaustion (X-RateLimit-Remaining 0), a repository that has
+// the feature off or unlicensed, and an App that was never granted the
+// permission. Only the first two say the repository has no alerts; the third
+// says nothing about its alerts and must stay visible as unknown.
 func classifyGHASErr(err error) ghasSkip {
 	if err == nil {
 		return skipNone
@@ -57,59 +73,104 @@ func classifyGHASErr(err error) ghasSkip {
 		return skipRateLimit
 	}
 	var ae *apiError
-	if errors.As(err, &ae) {
-		if ae.rateLimited {
-			return skipRateLimit
-		}
-		if ae.status == http.StatusNotFound || ae.status == http.StatusForbidden {
-			return skipUnlicensed
-		}
+	if !errors.As(err, &ae) {
+		return skipOther
+	}
+	switch {
+	case ae.rateLimited:
+		return skipRateLimit
+	case ae.status == http.StatusNotFound:
+		return skipNotEnabled
+	case ae.status != http.StatusForbidden:
+		return skipOther
+	}
+	msg := strings.ToLower(ae.message)
+	switch {
+	case strings.Contains(msg, "not accessible by"):
+		return skipPermission
+	case strings.Contains(msg, "advanced security"):
+		return skipUnlicensed
+	case strings.Contains(msg, "disabled") || strings.Contains(msg, "not enabled"):
+		return skipNotEnabled
+	case ae.permissions != "":
+		return skipPermission
 	}
 	return skipOther
 }
 
-// isGHASSkippable reports whether an API error means GHAS is not enabled or
-// the token lacks the required permission — expected on repos without GHAS.
-// A rate-limited 403 is deliberately NOT skippable.
+// isGHASSkippable reports whether an API error is an expected answer for a
+// repository or token that cannot serve this read, as opposed to starvation or
+// a failure. A rate-limited 403 is deliberately NOT skippable.
 func isGHASSkippable(err error) bool {
-	return classifyGHASErr(err) == skipUnlicensed
+	switch classifyGHASErr(err) {
+	case skipNotEnabled, skipUnlicensed, skipPermission:
+		return true
+	}
+	return false
 }
 
-// worseSkip merges two skip reasons: rate-limit starvation dominates (it is
-// actionable), then a failed read, then unlicensed.
-func worseSkip(a, b ghasSkip) ghasSkip {
-	if a == skipRateLimit || b == skipRateLimit {
-		return skipRateLimit
-	}
-	if a == skipOther || b == skipOther {
-		return skipOther
-	}
-	if a == skipUnlicensed || b == skipUnlicensed {
-		return skipUnlicensed
-	}
-	return skipNone
-}
-
-// ghasStats counts repos skipped during a sweep, by reason, so one summary
-// log line can replace what would otherwise be per-repo debug spam.
+// ghasStats counts the repo reads skipped during a sweep, by reason, so one
+// summary line can replace per-repo debug spam and the connector can say what
+// it could not read.
 type ghasStats struct {
 	mu          sync.Mutex
 	rateLimited int
+	notEnabled  int
 	unlicensed  int
 	failed      int
+	// denied counts repos by the alert family whose permission the App lacks.
+	denied map[ghasKind]int
 }
 
-func (s *ghasStats) add(skip ghasSkip, repos int) {
+func (s *ghasStats) add(skip ghasSkip, kind ghasKind, repos int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch skip {
 	case skipRateLimit:
 		s.rateLimited += repos
+	case skipNotEnabled:
+		s.notEnabled += repos
 	case skipUnlicensed:
 		s.unlicensed += repos
+	case skipPermission:
+		if s.denied == nil {
+			s.denied = map[ghasKind]int{}
+		}
+		s.denied[kind] += repos
 	case skipOther:
 		s.failed += repos
 	}
+}
+
+// reasons says why the alert listing is incomplete, one line per cause. A
+// repository without the feature is a finished answer and adds nothing; a
+// permission gap, starvation or a failed read leaves alerts unknown.
+func (s *ghasStats) reasons() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, kind := range []ghasKind{kindCodeScanning, kindSecretScanning} {
+		if n := s.denied[kind]; n > 0 {
+			out = append(out, fmt.Sprintf("GitHub App lacks %s: %s alerts are unknown on %d repositories", kind.permission, kind.name, n))
+		}
+	}
+	if s.rateLimited > 0 {
+		out = append(out, fmt.Sprintf("GitHub alert reads were rate limited on %d repository reads", s.rateLimited))
+	}
+	if s.failed > 0 {
+		out = append(out, fmt.Sprintf("GitHub alert reads failed on %d repository reads", s.failed))
+	}
+	return out
+}
+
+func (s *ghasStats) deniedTotal() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	total := 0
+	for _, n := range s.denied {
+		total += n
+	}
+	return total
 }
 
 // collectGHAS fetches open code-scanning and secret-scanning alerts for the
@@ -120,8 +181,9 @@ func (s *ghasStats) add(skip ghasSkip, repos int) {
 // budget — and falls back to per-repo listing where
 // an org endpoint is unreadable for this token (see errOrgAlertsUnsupported).
 // Best-effort throughout: skipped repos are counted and summarised in a single
-// warn line.
-func (c *Collector) collectGHAS(ctx context.Context, baseURL, token string, repos []repo) ([]finding.Finding, []collect.FindingClosure, bool) {
+// warn line, and the returned reasons are non-empty exactly when some alerts
+// are unknown (a missing App permission, starvation or a failed read).
+func (c *Collector) collectGHAS(ctx context.Context, baseURL, token string, repos []repo) ([]finding.Finding, []collect.FindingClosure, []string) {
 	logger := log.FromContext(ctx)
 	// Two repo sets, because archival means different things to the two alert
 	// kinds. Archiving freezes commits, so a code-scanning alert on an archived
@@ -158,19 +220,18 @@ func (c *Collector) collectGHAS(ctx context.Context, baseURL, token string, repo
 		// endpoint that just failed or rate-limited would fail the same way.
 		closed = append(closed, c.orgClosedGHAS(ctx, baseURL, token, org, csErr == nil, ssErr == nil, scannable, secretable, cutoff)...)
 
-		skip := skipNone
-		for _, err := range []error{csErr, ssErr} {
-			if err == nil || errors.Is(err, errOrgAlertsUnsupported) {
+		for _, read := range []struct {
+			kind ghasKind
+			err  error
+		}{{kindCodeScanning, csErr}, {kindSecretScanning, ssErr}} {
+			if read.err == nil || errors.Is(read.err, errOrgAlertsUnsupported) {
 				continue
 			}
-			s := classifyGHASErr(err)
-			if s == skipOther {
-				logger.Warn().Err(err).Str("org", org).Msg("ghas: org alert fetch failed")
+			skip := classifyGHASErr(read.err)
+			if skip == skipOther {
+				logger.Warn().Err(read.err).Str("org", org).Msg("ghas: org alert fetch failed")
 			}
-			skip = worseSkip(skip, s)
-		}
-		if skip != skipNone {
-			st.add(skip, len(orgRepos[org]))
+			st.add(skip, read.kind, readableRepos(orgRepos[org], read.kind))
 		}
 
 		fallbackCS := errors.Is(csErr, errOrgAlertsUnsupported)
@@ -182,14 +243,30 @@ func (c *Collector) collectGHAS(ctx context.Context, baseURL, token string, repo
 		}
 	}
 
-	if st.rateLimited > 0 || st.unlicensed > 0 || st.failed > 0 {
+	reasons := st.reasons()
+	if len(reasons) > 0 || st.notEnabled > 0 || st.unlicensed > 0 {
 		logger.Warn().
-			Int("repos_skipped_rate_limit", st.rateLimited).
-			Int("repos_ghas_unlicensed", st.unlicensed).
-			Int("repos_failed", st.failed).
-			Msg("ghas: repos skipped this sweep")
+			Int("reads_skipped_rate_limit", st.rateLimited).
+			Int("reads_ghas_not_enabled", st.notEnabled).
+			Int("reads_ghas_unlicensed", st.unlicensed).
+			Int("reads_ghas_permission_denied", st.deniedTotal()).
+			Int("reads_failed", st.failed).
+			Strs("unknown_because", reasons).
+			Msg("ghas: repo reads skipped this sweep")
 	}
-	return all, closed, st.rateLimited > 0 || st.failed > 0
+	return all, closed, reasons
+}
+
+// readableRepos counts the repos a kind's alerts are read for: every repo for
+// secrets, the non-archived ones for code scanning.
+func readableRepos(repos []repo, kind ghasKind) int {
+	n := 0
+	for _, r := range repos {
+		if !r.Archived || kind != kindCodeScanning {
+			n++
+		}
+	}
+	return n
 }
 
 // collectGHASPerRepo is the fallback path for orgs whose GHES doesn't serve
@@ -197,12 +274,18 @@ func (c *Collector) collectGHAS(ctx context.Context, baseURL, token string, repo
 // hitting only the endpoint(s) that needed the fallback. A repo's closed alerts
 // are read only for a kind whose open listing answered for that repo: a repo
 // without GHAS would 404 the closed listing too.
+//
+// A permission is granted to the installation, not to a repository, so once
+// one repo answers that the App lacks a kind's permission the rest are not
+// asked: each would be refused the same way, at the cost of a request apiece
+// from a budget the rest of the sweep needs.
 func (c *Collector) collectGHASPerRepo(ctx context.Context, baseURL, token string, repos []repo, doCS, doSS bool, cutoff time.Time, st *ghasStats) ([]finding.Finding, []collect.FindingClosure) {
 	sem := make(chan struct{}, ghasConcurrency)
 	var mu sync.Mutex
 	var all []finding.Finding
 	var closed []collect.FindingClosure
 	var wg sync.WaitGroup
+	var csDenied, ssDenied atomic.Bool
 
 	for _, r := range repos {
 		r := r
@@ -213,7 +296,7 @@ func (c *Collector) collectGHASPerRepo(ctx context.Context, baseURL, token strin
 			// worker pod mid-sync — degrade that repo, keep the rest.
 			defer func() {
 				if rec := recover(); rec != nil {
-					st.add(skipOther, 1)
+					st.add(skipOther, ghasKind{}, 1)
 					log.FromContext(ctx).Error().Interface("panic", rec).Str("repo", r.FullName).Msg("ghas alert fetch panicked; skipped")
 				}
 			}()
@@ -222,28 +305,38 @@ func (c *Collector) collectGHASPerRepo(ctx context.Context, baseURL, token strin
 
 			var fs []finding.Finding
 			var cl []collect.FindingClosure
-			skip := skipNone
 			// Archived repos are queried for secrets but not for code scanning —
 			// same asymmetry as the org-level path (a leaked credential outlives
 			// archival; unshippable code does not).
 			if doCS && !r.Archived {
-				cs, s := c.repoCodeScanningAlerts(ctx, baseURL, token, r)
-				fs = append(fs, cs...)
-				skip = worseSkip(skip, s)
-				if s == skipNone {
-					cl = append(cl, c.repoClosedCodeScanning(ctx, baseURL, token, r, cutoff)...)
+				if csDenied.Load() {
+					st.add(skipPermission, kindCodeScanning, 1)
+				} else {
+					cs, s := c.repoCodeScanningAlerts(ctx, baseURL, token, r)
+					fs = append(fs, cs...)
+					if s == skipPermission {
+						csDenied.Store(true)
+					}
+					st.add(s, kindCodeScanning, 1)
+					if s == skipNone {
+						cl = append(cl, c.repoClosedCodeScanning(ctx, baseURL, token, r, cutoff)...)
+					}
 				}
 			}
 			if doSS {
-				ss, s := c.repoSecretScanningAlerts(ctx, baseURL, token, r)
-				fs = append(fs, ss...)
-				skip = worseSkip(skip, s)
-				if s == skipNone {
-					cl = append(cl, c.repoClosedSecretScanning(ctx, baseURL, token, r, cutoff)...)
+				if ssDenied.Load() {
+					st.add(skipPermission, kindSecretScanning, 1)
+				} else {
+					ss, s := c.repoSecretScanningAlerts(ctx, baseURL, token, r)
+					fs = append(fs, ss...)
+					if s == skipPermission {
+						ssDenied.Store(true)
+					}
+					st.add(s, kindSecretScanning, 1)
+					if s == skipNone {
+						cl = append(cl, c.repoClosedSecretScanning(ctx, baseURL, token, r, cutoff)...)
+					}
 				}
-			}
-			if skip != skipNone {
-				st.add(skip, 1)
 			}
 			if len(fs) > 0 || len(cl) > 0 {
 				mu.Lock()

@@ -219,7 +219,13 @@ func (c *Collector) sbomRequest(ctx context.Context, client *http.Client, target
 			return resp, nil
 		}
 		_ = resp.Body.Close()
-		if err := c.waitForSBOM(ctx, sbomDelay(resp, attempt)); err != nil {
+		delay := sbomDelay(resp, attempt)
+		// Every other read on this token must stay away for the same time, or
+		// each of them discovers the limit with a request of its own.
+		if token != "" && (resp.StatusCode == http.StatusTooManyRequests || resp.Header.Get("Retry-After") != "") {
+			getRateState(token).pause(time.Now().Add(delay))
+		}
+		if err := c.waitForSBOM(ctx, delay); err != nil {
 			return nil, err
 		}
 	}
@@ -251,7 +257,7 @@ func (c *Collector) waitForSBOM(ctx context.Context, delay time.Duration) error 
 		return err
 	}
 	if deadline, ok := ctx.Deadline(); ok && delay > time.Until(deadline) {
-		return errors.New("SBOM wait exceeds remaining report deadline")
+		return fmt.Errorf("SBOM wait of %s exceeds the remaining report deadline: %w", delay.Round(time.Second), errRateLimitWait)
 	}
 	if c.sbomWait != nil {
 		return c.sbomWait(ctx, delay)

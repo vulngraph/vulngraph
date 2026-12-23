@@ -20,8 +20,14 @@ import (
 // reasoning decision and the per-source score factors on top.
 type FindingContext struct {
 	respond.ContextPack
-	Reasoning *Reasoning      // nil when the finding has not been reasoned yet
-	Factors   []enrich.Factor // per-source score breakdown — the "why" behind the score
+	Reasoning *Reasoning // nil when the finding has not been reasoned yet, or ReasoningKnown is false
+	// ReasoningKnown is false when the reasoning read failed: a nil Reasoning
+	// is then not "never reasoned".
+	ReasoningKnown bool
+	// Factors is the per-source score breakdown — the "why" behind the score.
+	// ContextPack.FactorsKnown is false when the read failed: empty Factors is
+	// then not "no breakdown".
+	Factors []enrich.Factor
 	// Narrative is a deterministic plain-English risk story built from the graph
 	// signals (exposure, blast, identity, supply-chain) — the readable "why this
 	// matters (or doesn't)" rendered above the reasoning trace and returned by the

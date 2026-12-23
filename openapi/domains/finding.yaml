@@ -453,7 +453,7 @@ components:
     FindingContext:
       type: object
       description: Full assembled detail for one finding — the connected-graph context plus reasoning and score factors.
-      required: [id, source, type, severity, title, score, known_exploited, detected_at, exposure, blast, provenance, impact, enrichment_state, score_band, must_fix_class, safety_class, owner_source, environment, suppression_known, is_suppressed, exception_expired, notes_known, code_links_known]
+      required: [id, source, type, severity, title, score, known_exploited, detected_at, exposure, blast, provenance, impact, enrichment_state, score_band, must_fix_class, safety_class, owner_source, environment, suppression_known, is_suppressed, exception_expired, notes_known, code_links_known, reasoning_known, factors_known]
       properties:
         id: { type: string }
         source: { type: string }
@@ -530,6 +530,16 @@ components:
         matched_url: { type: string, description: "Scanner-native: the exact URL/endpoint the check matched (including historical external-scanner evidence)." }
         evidence: { type: string, description: "Scanner-native: matched or extracted values that triggered the result." }
         references: { type: string, description: "Scanner-native: newline-joined reference links for the check." }
+        reasoning_known:
+          type: boolean
+          description: >
+            False when the reasoning read failed. reasoning is then absent,
+            which is not the same as the finding never having been reasoned.
+        factors_known:
+          type: boolean
+          description: >
+            False when the score-factor read failed. factors is then absent,
+            which is not the same as there being no breakdown.
         reasoning:
           type: object
           description: >-
@@ -581,9 +591,14 @@ components:
             by_type: { type: object, additionalProperties: { type: integer } }
             can_assume: { type: array, items: { type: string } }
             truncated: { type: boolean }
+            graph_assets_total: { type: integer, description: "Assets in the whole walk, seed included; graph_assets holds at most the seed and the highest-risk of them." }
+            graph_edges_total: { type: integer, description: "Edges in the whole walk; graph_edges holds at most the privilege-escalation and other edges between the listed assets." }
+            graph_edge_counts: { type: object, additionalProperties: { type: integer }, description: "Edges in the whole walk, by edge type." }
+            graph_assets_truncated: { type: boolean }
+            graph_edges_truncated: { type: boolean }
             graph_assets:
               type: array
-              description: Raw BFS asset list for the blast-radius graph view — eliminates a second API call.
+              description: Bounded BFS asset list for the blast-radius graph view — eliminates a second API call.
               items:
                 type: object
                 properties:
@@ -593,7 +608,7 @@ components:
                   max_score: { type: integer }
             graph_edges:
               type: array
-              description: Raw BFS edges for the blast-radius graph view.
+              description: Bounded BFS edges between the listed assets, for the blast-radius graph view.
               items:
                 type: object
                 properties:

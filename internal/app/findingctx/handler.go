@@ -86,13 +86,17 @@ type response struct {
 	Evidence   string `json:"evidence,omitempty"`
 	References string `json:"references,omitempty"`
 
-	Reasoning  *reasoningResp `json:"reasoning,omitempty"`
-	Exposure   exposureResp   `json:"exposure"`
-	Blast      blastResp      `json:"blast"`
-	Provenance provenanceResp `json:"provenance"`
-	Impact     impactResp     `json:"impact"`
-	Factors    []factorResp   `json:"factors,omitempty"`
-	Peers      []peerResp     `json:"peers,omitempty"`
+	// reasoning_known / factors_known are false when that read failed: an absent
+	// reasoning or factors list is then not "never reasoned" / "no breakdown".
+	ReasoningKnown bool           `json:"reasoning_known"`
+	FactorsKnown   bool           `json:"factors_known"`
+	Reasoning      *reasoningResp `json:"reasoning,omitempty"`
+	Exposure       exposureResp   `json:"exposure"`
+	Blast          blastResp      `json:"blast"`
+	Provenance     provenanceResp `json:"provenance"`
+	Impact         impactResp     `json:"impact"`
+	Factors        []factorResp   `json:"factors,omitempty"`
+	Peers          []peerResp     `json:"peers,omitempty"`
 }
 
 type noteResp struct {
@@ -198,6 +202,13 @@ type blastResp struct {
 	// page can render the blast-radius graph without a second API call.
 	GraphAssets []blastAssetResp `json:"graph_assets,omitempty"`
 	GraphEdges  []blastEdgeResp  `json:"graph_edges,omitempty"`
+	// The two lists are bounded (the seed plus the highest-risk assets, and the
+	// edges between them); the totals and per-type edge counts cover the whole walk.
+	GraphAssetsTotal     int            `json:"graph_assets_total"`
+	GraphEdgesTotal      int            `json:"graph_edges_total"`
+	GraphEdgeCounts      map[string]int `json:"graph_edge_counts,omitempty"`
+	GraphAssetsTruncated bool           `json:"graph_assets_truncated"`
+	GraphEdgesTruncated  bool           `json:"graph_edges_truncated"`
 }
 
 type blastAssetResp struct {
@@ -282,6 +293,8 @@ func toResponse(fc FindingContext) response {
 		SuppressionKnown: fc.SuppressionKnown,
 		IsSuppressed:     fc.Suppression.Suppressed,
 		ExceptionExpired: fc.Suppression.Expired,
+		ReasoningKnown:   fc.ReasoningKnown,
+		FactorsKnown:     fc.FactorsKnown,
 		NotesKnown:       fc.NotesKnown,
 		Notes:            noteResponses(fc.Notes),
 		CodeLinksKnown:   fc.CodeLinksKnown,
@@ -301,6 +314,12 @@ func toResponse(fc FindingContext) response {
 			ByType:    fc.Blast.ByType,
 			CanAssume: fc.Blast.CanAssume,
 			Truncated: fc.Blast.Truncated,
+
+			GraphAssetsTotal:     fc.Blast.GraphAssetsTotal,
+			GraphEdgesTotal:      fc.Blast.GraphEdgesTotal,
+			GraphEdgeCounts:      fc.Blast.GraphEdgeCounts,
+			GraphAssetsTruncated: fc.Blast.GraphAssetsTruncated,
+			GraphEdgesTruncated:  fc.Blast.GraphEdgesTruncated,
 			GraphAssets: func() []blastAssetResp {
 				if len(fc.Blast.GraphAssets) == 0 {
 					return nil

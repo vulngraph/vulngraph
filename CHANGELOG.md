@@ -7,6 +7,11 @@ contain breaking changes; they are called out in its entry.
 
 ## [Unreleased]
 
+### Fixed
+- Finding context reported EPSS as 0 on every finding, even when the score factors quoted a 100% exploit probability, because only the worker had the EPSS catalog. `serve` now keeps its own catalog from the same feed (`INTEL_EPSS_DISABLED` turns it off), refreshed daily and retried hourly after a failed download. The CVE block carries `EPSSKnown`: a catalog that has not loaded yet, a CVE it does not hold, or a feed that is off reads as unknown, never as a 0% probability.
+- Finding context did not say when its reads failed. `GET /api/findings/{id}` and the MCP `get_finding_context` now carry `factors_known` and `reasoning_known`, set from the actual read: a failed score-factor or reasoning read (logged) is unknown with no data, not "no breakdown" or "never reasoned". Findings never reasoned remain a known answer. The finding page says when the score breakdown is unavailable.
+- MCP `get_finding_context` returned invalid JSON for a virtual machine with thousands of packages, because the 100 KiB result cap cut the blast-radius graph mid-string. The graph lists in the finding context are now bounded by structure: the seed and the 100 highest-risk assets, and up to 100 edges between them (privilege escalation edges first). `graph_assets_total`, `graph_edges_total` and `graph_edge_counts` (by edge type) cover the whole walk, with `graph_assets_truncated` and `graph_edges_truncated` flags, on REST and MCP alike.
+
 ## [0.1.7] - 2026-12-23
 
 ### Added

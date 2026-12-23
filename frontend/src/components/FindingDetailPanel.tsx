@@ -226,6 +226,13 @@ export function ExposureEvidence({ exposure }: { exposure?: FindingContext["expo
 // ScoreFactors — the WHY behind the score. Each factor gets a contribution bar
 // scaled to the largest one: red adds risk, emerald reduces it.
 export function ScoreFactors({ finding: f, className = "" }: { finding: FindingContext; className?: string }) {
+  if (f.factors_known === false) {
+    return (
+      <div className={`rounded-lg border border-border-subtle bg-surface p-3 text-xs text-text-3 ${className}`}>
+        Score breakdown unavailable (the read failed)
+      </div>
+    );
+  }
   if (!f.factors || f.factors.length === 0) return null;
   const maxAbs = Math.max(...f.factors.map((x) => Math.abs(x.points ?? 0)), 1);
   return (

@@ -95,6 +95,30 @@ func TestReconcile(t *testing.T) {
 // (which drops on a key collision, not merges). Fact must now be the
 // instance-specific reason string, so two different findings' evidence
 // survives being combined.
+// FormBatch is all or nothing, so one belief that fails Validate fails the
+// whole enrich batch, and it fails the same way on every retry. Reconcile must
+// therefore produce a valid belief for every input, including a must-fix class
+// recorded without a reason string.
+func TestReconcile_AlwaysValid(t *testing.T) {
+	classes := []string{"", "routine", "elevated", "contained", "controlled", "must_fix", "unknown"}
+	bands := []string{"", "page", "high", "pipeline", "monitor"}
+	for _, class := range classes {
+		for _, band := range bands {
+			for _, reason := range []string{"", "a reason"} {
+				for _, floors := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
+					in := SeverityInputs{
+						FindingID: "f", ResourceID: "r", Band: band,
+						MustFixClass: class, MustFixReason: reason,
+						PageFloor: floors[0], HighFloor: floors[1],
+					}
+					require.NoError(t, Reconcile(in, time.Unix(0, 0)).Validate(),
+						"class=%q band=%q reason=%q floors=%v", class, band, reason, floors)
+				}
+			}
+		}
+	}
+}
+
 func TestReconcile_MustFixFactIsInstanceSpecific(t *testing.T) {
 	now := time.Unix(0, 0)
 	a := Reconcile(SeverityInputs{

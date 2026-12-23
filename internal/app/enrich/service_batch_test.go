@@ -155,3 +155,37 @@ func TestEnrichBatchValidatesBeforeEvaluating(t *testing.T) {
 		})
 	}
 }
+
+// One enrich batch is one belief write. Writing them one by one, after the
+// batch's other writes, is what timed them out waiting for a ClickHouse slot.
+func TestEnrichBatchFormsAllBeliefsInOneWrite(t *testing.T) {
+	rows := batchFindings(MaxBatchFindings)
+	rows[3].ResourceID = "" // no resource, no belief
+	bf := &fakeBeliefFormer{}
+	svc := NewService(&fakeFindingWriter{}, &batchSignalFake{}, []Source{BaseSeverity{}}, WithBeliefFormer(bf))
+
+	_, err := svc.EnrichBatch(context.Background(), rows)
+	require.NoError(t, err)
+	require.Len(t, bf.calls, 1, "one belief write per enrich batch")
+	got := bf.calls[0]
+	require.Len(t, got, len(rows)-1)
+	want := slices.Delete(slices.Clone(rows), 3, 4)
+	for i, in := range got {
+		require.Equal(t, want[i].ID, in.FindingID)
+		require.Equal(t, want[i].ResourceID, in.ResourceID)
+	}
+}
+
+// A failed belief write fails the whole batch, so the caller retries and never
+// checkpoints a batch whose beliefs were not written.
+func TestEnrichBatchBeliefFailureFailsTheBatch(t *testing.T) {
+	failure := errors.New("Upsert: Batch: context deadline exceeded")
+	fw, sr := &fakeFindingWriter{}, &batchSignalFake{}
+	bf := &fakeBeliefFormer{err: failure}
+	svc := NewService(fw, sr, []Source{BaseSeverity{}}, WithBeliefFormer(bf))
+
+	result, err := svc.EnrichBatch(context.Background(), batchFindings(3))
+	require.ErrorIs(t, err, failure)
+	require.ErrorContains(t, err, "form beliefs")
+	require.Nil(t, result, "no score is reported for a batch whose beliefs were lost")
+}

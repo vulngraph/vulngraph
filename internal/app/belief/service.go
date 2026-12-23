@@ -36,14 +36,32 @@ func NewService(store Store) *Service { return &Service{store: store, now: time.
 // Form reconciles a grounded belief from the cited inputs, enforces the grounding
 // contract, persists it, and returns it.
 func (s *Service) Form(ctx context.Context, in SeverityInputs) (Belief, error) {
-	b := Reconcile(in, s.now())
-	if err := b.Validate(); err != nil {
+	bs, err := s.FormBatch(ctx, []SeverityInputs{in})
+	if err != nil {
 		return Belief{}, fmt.Errorf("Form: %w", err)
 	}
-	if err := s.store.Upsert(ctx, []Belief{b}); err != nil {
-		return Belief{}, fmt.Errorf("Form: persist: %w", err)
+	return bs[0], nil
+}
+
+// FormBatch reconciles one belief per input and persists them in ONE write. It
+// is all or nothing: an ungrounded belief or a failed write returns an error and
+// no beliefs, so a caller never treats an unwritten belief as formed.
+func (s *Service) FormBatch(ctx context.Context, ins []SeverityInputs) ([]Belief, error) {
+	if len(ins) == 0 {
+		return nil, nil
 	}
-	return b, nil
+	now := s.now()
+	bs := make([]Belief, len(ins))
+	for i, in := range ins {
+		bs[i] = Reconcile(in, now)
+		if err := bs[i].Validate(); err != nil {
+			return nil, fmt.Errorf("FormBatch: finding %s: %w", in.FindingID, err)
+		}
+	}
+	if err := s.store.Upsert(ctx, bs); err != nil {
+		return nil, fmt.Errorf("FormBatch: persist: %w", err)
+	}
+	return bs, nil
 }
 
 // Get returns the current belief for a finding.

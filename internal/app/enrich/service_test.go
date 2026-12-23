@@ -3,6 +3,7 @@ package enrich
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -161,13 +162,15 @@ func TestEnrich_KEVReReadErrorFailsEnrich(t *testing.T) {
 
 type fakeBeliefFormer struct {
 	called bool
-	in     BeliefInput
+	in     BeliefInput     // the last input of the last call
+	calls  [][]BeliefInput // every call, in order
 	err    error
 }
 
-func (f *fakeBeliefFormer) FormBelief(_ context.Context, in BeliefInput) error {
+func (f *fakeBeliefFormer) FormBeliefs(_ context.Context, ins []BeliefInput) error {
 	f.called = true
-	f.in = in
+	f.calls = append(f.calls, slices.Clone(ins))
+	f.in = ins[len(ins)-1]
 	return f.err
 }
 
@@ -186,7 +189,10 @@ func TestEnrich_FormsBeliefFromOutputs(t *testing.T) {
 	require.Equal(t, uint8(34), bf.in.Score)
 }
 
-func TestEnrich_BeliefFormerErrorDoesNotFailEnrich(t *testing.T) {
+// A belief that was not written must fail the enrichment, so the work is
+// retried and its cache entry is never completed. Logged and dropped, it was
+// lost for good: nothing re-forms the belief of an unchanged, fresh finding.
+func TestEnrich_BeliefFormerErrorFailsEnrich(t *testing.T) {
 	fw := &fakeFindingWriter{}
 	bf := &fakeBeliefFormer{err: context.DeadlineExceeded}
 	svc := NewService(fw, &fakeSignalRepo{}, []Source{
@@ -194,15 +200,16 @@ func TestEnrich_BeliefFormerErrorDoesNotFailEnrich(t *testing.T) {
 	}, WithBeliefFormer(bf))
 
 	_, err := svc.Enrich(context.Background(), sampleFinding())
-	require.NoError(t, err, "belief-former failure is fail-open")
+	require.ErrorIs(t, err, context.DeadlineExceeded, "an unwritten belief must not report success")
+	require.ErrorContains(t, err, "form beliefs")
 	require.True(t, bf.called)
 }
 
-// A panic inside any of Enrich's concurrent stages must fail the one finding
-// (or fail open, per that stage's contract) — never crash the worker pod. The
+// A panic inside any of Enrich's write goroutines must surface as an error that
+// fails the enrichment (the job retries) — never crash the worker pod. The
 // write goroutines run without River's job-level recover, so an unguarded
 // panic there took the whole pod down.
-func TestEnrich_PanicsAreConfinedToTheFinding(t *testing.T) {
+func TestEnrich_WritePanicsSurfaceAsErrors(t *testing.T) {
 	t.Run("record panic surfaces as error", func(t *testing.T) {
 		svc := NewService(&panickyFindingWriter{}, &fakeSignalRepo{}, nil)
 		_, err := svc.Enrich(context.Background(), sampleFinding())
@@ -216,12 +223,13 @@ func TestEnrich_PanicsAreConfinedToTheFinding(t *testing.T) {
 		require.ErrorContains(t, err, "panic writing factors")
 	})
 
-	t.Run("belief-former panic is fail-open", func(t *testing.T) {
+	t.Run("belief-former panic surfaces as error", func(t *testing.T) {
 		fw := &fakeFindingWriter{}
 		svc := NewService(fw, &fakeSignalRepo{}, nil, WithBeliefFormer(panickyBeliefFormer{}))
 		_, err := svc.Enrich(context.Background(), sampleFinding())
-		require.NoError(t, err, "belief forming is advisory — a panic must not fail enrichment")
-		require.Len(t, fw.recorded, 1, "the finding is still recorded")
+		require.ErrorContains(t, err, "panic forming beliefs",
+			"a panicked belief write is an unwritten belief: the job must retry")
+		require.Len(t, fw.recorded, 1, "the other writes still ran")
 	})
 }
 
@@ -244,7 +252,7 @@ func (panickySignalRepo) Factors(context.Context, string) ([]Factor, error) { re
 
 type panickyBeliefFormer struct{}
 
-func (panickyBeliefFormer) FormBelief(context.Context, BeliefInput) error { panic("belief boom") }
+func (panickyBeliefFormer) FormBeliefs(context.Context, []BeliefInput) error { panic("belief boom") }
 
 func TestEnrich_GracefulDegradation(t *testing.T) {
 	fw := &fakeFindingWriter{}
@@ -270,10 +278,10 @@ func TestEnrich_NoSourcesScoresZero(t *testing.T) {
 }
 
 // The safety/must-fix assessments and the three post-score writes (RecordEnrichment,
-// WriteFactors, FormBelief) now run concurrently instead of strictly
-// sequentially — these tests lock in that RecordEnrichment/WriteFactors errors still
-// abort Enrich (unchanged contract) even though they run alongside two other
-// goroutines, and that a slow/erroring belief write never affects either.
+// WriteFactors, FormBeliefs) run concurrently instead of strictly
+// sequentially — these tests lock in that each write's error aborts Enrich
+// even though it runs alongside two other goroutines, and that one failing
+// write never stops the others from running.
 
 func TestEnrich_RecordErrorFailsEnrich(t *testing.T) {
 	fw := &fakeFindingWriter{err: errors.New("ch down")}
@@ -297,9 +305,8 @@ func TestEnrich_WriteFactorsErrorFailsEnrich(t *testing.T) {
 	require.Len(t, fw.recorded, 1)
 }
 
-// A belief-write error must stay fail-open even when it runs concurrently with
-// the RecordEnrichment/WriteFactors writes — matching TestEnrich_BeliefFormerErrorDoesNotFailEnrich's
-// contract, now under the concurrent execution path.
+// A belief-write error fails Enrich (TestEnrich_BeliefFormerErrorFailsEnrich)
+// without stopping the RecordEnrichment/WriteFactors writes running beside it.
 func TestEnrich_ConcurrentWritesAllSucceedIndependently(t *testing.T) {
 	fw := &fakeFindingWriter{}
 	sr := &fakeSignalRepo{}
@@ -309,7 +316,7 @@ func TestEnrich_ConcurrentWritesAllSucceedIndependently(t *testing.T) {
 	}, WithBeliefFormer(bf))
 
 	_, err := svc.Enrich(context.Background(), sampleFinding())
-	require.NoError(t, err, "a belief error must not fail enrichment, even running concurrently")
+	require.ErrorContains(t, err, "belief store down")
 	require.Len(t, fw.recorded, 1, "RecordEnrichment still succeeds")
 	require.True(t, sr.wrote, "WriteFactors still succeeds")
 	require.True(t, bf.called, "belief formation was still attempted")

@@ -72,7 +72,11 @@ func Reconcile(in SeverityInputs, now time.Time) Belief {
 		// dedupeEvidence's (Source, Fact) key just because they share a
 		// class. See dedupeEvidence's doc for why Fact must be the observed
 		// value, not a category.
-		ev = append(ev, Evidence{Clause: in.MustFixReason, Source: "must_fix", Fact: in.MustFixReason})
+		reason := in.MustFixReason
+		if reason == "" {
+			reason = "controlled verdict recorded without a control detail"
+		}
+		ev = append(ev, Evidence{Clause: reason, Source: "must_fix", Fact: reason})
 		if in.TrustEntry != "" {
 			ev = append(ev, Evidence{Clause: "role inbound assumability", Source: "trust_entry", Fact: in.TrustEntry})
 		}

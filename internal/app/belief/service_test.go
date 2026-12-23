@@ -2,6 +2,8 @@ package belief
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -11,8 +13,10 @@ import (
 )
 
 type memStore struct {
-	saved   []Belief
-	crystIn []CrystallizationInput // returned by CrystallizationInputs
+	saved     []Belief
+	crystIn   []CrystallizationInput // returned by CrystallizationInputs
+	upserts   int                    // Upsert calls
+	upsertErr error                  // returned by Upsert, which then saves nothing
 }
 
 func (m *memStore) CrystallizationInputs(context.Context) ([]CrystallizationInput, error) {
@@ -24,6 +28,10 @@ func (m *memStore) AdjudicationCandidates(context.Context, uint8, time.Time, int
 }
 
 func (m *memStore) Upsert(_ context.Context, bs []Belief) error {
+	m.upserts++
+	if m.upsertErr != nil {
+		return m.upsertErr
+	}
 	m.saved = append(m.saved, bs...)
 	return nil
 }
@@ -85,4 +93,41 @@ func TestService_FormPersistsGroundedBelief(t *testing.T) {
 
 	_, err = s.Get(context.Background(), "missing")
 	require.ErrorIs(t, err, ErrNotFound)
+}
+
+func TestService_FormBatchPersistsInOneUpsert(t *testing.T) {
+	st := &memStore{}
+	s := NewService(st)
+	ins := make([]SeverityInputs, 40)
+	for i := range ins {
+		ins[i] = SeverityInputs{FindingID: fmt.Sprintf("f%d", i), ResourceID: "r", Score: 70, Band: "high"}
+	}
+
+	bs, err := s.FormBatch(context.Background(), ins)
+	require.NoError(t, err)
+	require.Len(t, bs, len(ins))
+	require.Equal(t, 1, st.upserts, "a batch of beliefs is one write, not one per finding")
+	require.Len(t, st.saved, len(ins))
+
+	_, err = s.FormBatch(context.Background(), nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, st.upserts, "an empty batch writes nothing")
+}
+
+// A failed write returns no beliefs: the caller must not mistake an unwritten
+// belief for a formed one.
+func TestService_FormBatchWriteFailureReturnsNoBeliefs(t *testing.T) {
+	failure := errors.New("Upsert: Batch: context deadline exceeded")
+	st := &memStore{upsertErr: failure}
+	s := NewService(st)
+	in := SeverityInputs{FindingID: "f1", ResourceID: "r", Score: 70, Band: "high"}
+
+	bs, err := s.FormBatch(context.Background(), []SeverityInputs{in})
+	require.ErrorIs(t, err, failure)
+	require.Nil(t, bs)
+
+	_, err = s.Form(context.Background(), in)
+	require.ErrorIs(t, err, failure)
+	_, err = s.Get(context.Background(), "f1")
+	require.ErrorIs(t, err, ErrNotFound, "nothing was written, so there is no belief")
 }

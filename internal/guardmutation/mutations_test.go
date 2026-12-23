@@ -4831,6 +4831,13 @@ var mutations = []Mutation{
 		Why:  "a package alert routes to whoever runs it most, not to the owner of the exposed host that makes it urgent",
 	},
 	{
+		Guard: "TestReconcile_AlwaysValid", Pkg: "./internal/app/belief",
+		File: "internal/app/belief/reconcile.go",
+		Old:  "\t\t\treason = \"controlled verdict recorded without a control detail\"\n",
+		New:  "",
+		Why:  "a controlled verdict without a reason forms an ungrounded belief that fails its whole enrich batch on every retry",
+	},
+	{
 		Guard: "TestReconcile_HighFloorNeverGroundsBelowHigh", Pkg: "./internal/app/belief",
 		File: "internal/app/belief/reconcile.go",
 		Old:  "\tif in.HighFloor && (",

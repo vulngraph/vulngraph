@@ -145,23 +145,28 @@ type CHRepo struct{ ch *db.CH }
 // NewCHRepo constructs the ClickHouse-backed belief store.
 func NewCHRepo(ch *db.CH) *CHRepo { return &CHRepo{ch: ch} }
 
-// Upsert writes beliefs; RMT dedups re-inserted findings on merge.
+// beliefWriteBudget is the time an Upsert gets even when the caller's deadline
+// is nearly spent (see db.WithWriteBudget). The enrich path writes beliefs at
+// the end of a batch; inheriting the batch's spent deadline is what made the
+// belief the write that timed out waiting for a ClickHouse slot. Same budget as
+// the batch's other enrich writes.
+const beliefWriteBudget = 5 * time.Minute
+
+// Upsert writes beliefs; RMT dedups re-inserted findings on merge. The enrich
+// path writes one Upsert per enrich batch (Service.FormBatch), not one per
+// finding.
 //
-// Called once per finding from the enrich path, so in production this batch is
-// almost always a single row — one row per part, driving disproportionate
-// merge amplification relative to the table's small size.
-//
-// Server-side async insert (wait_for_async_insert=0) would coalesce those, but
-// is NOT safe on this table: beliefs has a read-after-write contract async
-// insert breaks. AdjudicationCandidates reads beliefs to exclude findings
-// whose belief was just written, and GetByFinding must return a belief the
-// caller has only just persisted (TestCHRepo_RoundTrip,
-// TestCHRepo_AdjudicationCandidates). Left synchronous deliberately; the
-// merge cost has to be paid elsewhere (batching the per-finding enrich job).
+// Server-side async insert (wait_for_async_insert=0) is NOT safe on this
+// table: beliefs has a read-after-write contract async insert breaks.
+// AdjudicationCandidates reads beliefs to exclude findings whose belief was
+// just written, and GetByFinding must return a belief the caller has only
+// just persisted (TestCHRepo_RoundTrip, TestCHRepo_AdjudicationCandidates).
 func (r *CHRepo) Upsert(ctx context.Context, bs []Belief) error {
 	if len(bs) == 0 {
 		return nil
 	}
+	ctx, cancel := db.WithWriteBudget(ctx, beliefWriteBudget)
+	defer cancel()
 	err := r.ch.Batch(ctx, insertBeliefs, func(b driver.Batch) error {
 		for _, x := range bs {
 			ev, err := json.Marshal(x.Evidence)

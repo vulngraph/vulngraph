@@ -195,6 +195,9 @@ func (w *CorrelateWorker) Work(ctx context.Context, job *river.Job[CorrelateArgs
 		if job.Args.RefreshID != 0 {
 			return queueRefreshStage(ctx, EngineRebuildArgs{RefreshID: job.Args.RefreshID})
 		}
+		// Without a rebuild the partial's edges stay out of the graph until the
+		// next full sweep. The sync no-ops on an unchanged load set.
+		w.enqueueEngineRebuild(ctx)
 		return nil
 	}
 	return w.workFull(ctx, job.Args.RefreshID)

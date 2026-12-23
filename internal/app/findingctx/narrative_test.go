@@ -141,3 +141,18 @@ func TestNarrativeKeepsModeledArrivalSeparateFromOnwardBlast(t *testing.T) {
 		}
 	}
 }
+
+// A title that already ends in a full stop joins the subject as one sentence.
+func TestBuildNarrative_SentenceTitleJoinsSubject(t *testing.T) {
+	for _, title := range []string{
+		"Credentials were used from an external IP address.",
+		"Credentials were used from an external IP address",
+	} {
+		n := buildNarrative(respond.ContextPack{Finding: finding.Finding{
+			Title: title, ResourceID: "arn:aws:iam::1:role/r", ResourceType: "iam_role",
+		}})
+		if !strings.HasPrefix(n, "Credentials were used from an external IP address on arn:aws:iam::1:role/r (iam_role). ") {
+			t.Errorf("title %q: got %s", title, n)
+		}
+	}
+}

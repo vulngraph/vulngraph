@@ -314,6 +314,26 @@ func TestDecide_CacheHit_SkipsReasoner(t *testing.T) {
 	require.Equal(t, 1, rsn.n, "unchanged context reuses the cached plan — no LLM call")
 }
 
+// A cached plan recorded with model markup is reused, without the markup: the
+// text is still a plan, so it needs no new LLM call, but the decision recorded
+// from it must not carry "”}<br>" again.
+func TestDecide_CacheHit_CleansCachedPlanText(t *testing.T) {
+	cache := newFakeCache()
+	rsn := &countingReasoner{}
+	_, err := cacheSvc(rsn, cache, 2).Decide(context.Background(), aFinding)
+	require.NoError(t, err)
+
+	marked := cache.entries[aFinding.ID]
+	marked.Summary, marked.Rationale = "fix it now.”}<br>", testRationale+"<br>"
+	cache.entries[aFinding.ID] = marked
+
+	d, err := cacheSvc(rsn, cache, 2).Decide(context.Background(), aFinding)
+	require.NoError(t, err)
+	require.Equal(t, 1, rsn.n, "the cached plan is reused")
+	require.Equal(t, "fix it now.", d.Plan.Summary)
+	require.Equal(t, testRationale, d.Plan.Rationale)
+}
+
 // A cached plan from before the text rules ("x", "placeholder", a leaked
 // control token) is invalidated and reasoned again on an otherwise exact hit,
 // never replayed until maxCacheAge.

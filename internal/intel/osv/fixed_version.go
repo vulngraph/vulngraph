@@ -2,6 +2,7 @@ package osv
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/mod/semver"
@@ -22,7 +23,7 @@ func (v Vuln) FixedVersion(p Package) string {
 	var listed []string
 	var opaqueFix string
 	for _, a := range v.affected {
-		if a.Package.Name != p.Name || !target.match(a.Package.Ecosystem) {
+		if !samePackageName(p.Ecosystem, a.Package.Name, p.Name) || !target.match(a.Package.Ecosystem) {
 			continue
 		}
 		listed = append(listed, a.Versions...)
@@ -32,6 +33,11 @@ func (v Vuln) FixedVersion(p Package) string {
 		entryContains := false
 		for _, r := range a.Ranges {
 			order := versionOrder(a.Package.Ecosystem, r.Type)
+			// The PyPI ordering covers plain releases only; a range naming any
+			// other version keeps the unordered rule below.
+			if order != nil && a.Package.Ecosystem == "PyPI" && !allOrderable(r.Events, p.Version, order) {
+				order = nil
+			}
 			if order == nil {
 				// OSV already matched this package version. Without a local ordering
 				// only a single all-versions-before-fixed interval is attributable.
@@ -112,6 +118,8 @@ func versionOrder(ecosystem, kind string) compareVersions {
 	}
 	if kind == "ECOSYSTEM" {
 		switch family {
+		case "PyPI":
+			return comparePyPIRelease
 		case "Debian", "Ubuntu":
 			return func(a, b string) (int, bool) { return distro.CompareDpkg(a, b), true }
 		case "Red Hat", "SUSE", "openSUSE", "AlmaLinux", "Rocky Linux":
@@ -119,6 +127,88 @@ func versionOrder(ecosystem, kind string) compareVersions {
 		}
 	}
 	return nil
+}
+
+// samePackageName compares an advisory's package name with the installed
+// one. PyPI names are case- and separator-insensitive (PEP 503): an image
+// that installed "Brotli" has the "brotli" an advisory names.
+func samePackageName(ecosystem, advisory, installed string) bool {
+	if ecosystem == "PyPI" {
+		return normalizePyPIName(advisory) == normalizePyPIName(installed)
+	}
+	return advisory == installed
+}
+
+func normalizePyPIName(name string) string {
+	var b strings.Builder
+	sep := false
+	for _, r := range strings.ToLower(name) {
+		if r == '-' || r == '_' || r == '.' {
+			sep = true
+			continue
+		}
+		if sep && b.Len() > 0 {
+			b.WriteByte('-')
+		}
+		sep = false
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// comparePyPIRelease orders PyPI versions made only of numeric release
+// segments ("1.2.1"; "1.2" equals "1.2.0", as PEP 440 pads with zeros).
+// Pre-, post-, dev- and local versions report no order, so a range over them
+// names no fix rather than a guessed one.
+func comparePyPIRelease(a, b string) (int, bool) {
+	as, okA := pypiRelease(a)
+	bs, okB := pypiRelease(b)
+	if !okA || !okB {
+		return 0, false
+	}
+	for i := range max(len(as), len(bs)) {
+		var x, y uint64
+		if i < len(as) {
+			x = as[i]
+		}
+		if i < len(bs) {
+			y = bs[i]
+		}
+		if x != y {
+			if x < y {
+				return -1, true
+			}
+			return 1, true
+		}
+	}
+	return 0, true
+}
+
+func allOrderable(events []rangeEvent, installed string, order compareVersions) bool {
+	if _, ok := order(installed, installed); !ok {
+		return false
+	}
+	for _, e := range events {
+		if v := e.version(); e.Introduced != "0" {
+			if _, ok := order(v, v); !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func pypiRelease(v string) ([]uint64, bool) {
+	parts := strings.Split(v, ".")
+	out := make([]uint64, len(parts))
+	for i, part := range parts {
+		n, err := strconv.ParseUint(part, 10, 64)
+		if err != nil {
+			return nil, false
+		}
+		out[i] = n
+	}
+	return out, true
 }
 
 type fixInterval struct {

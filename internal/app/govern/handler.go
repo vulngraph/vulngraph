@@ -107,12 +107,14 @@ func NewQueueResponse(items []QueueItem) QueueResponse {
 		if !it.ConfidenceKnown || reason == "" {
 			reason = string(memory.ReasonUnknown)
 		}
+		// A plan recorded before the reasoner cleaned plans can carry
+		// "…on it.”}<br>" residue in its summary; the response never shows it.
 		out.Items[i] = QueueItemResponse{
 			ClusterKey:           it.ClusterKey,
 			Title:                it.Title,
 			CheckID:              it.CheckID,
 			ActionClass:          it.ActionClass,
-			Summary:              it.Summary,
+			Summary:              respond.CleanPlanText(it.Summary),
 			Outcome:              it.Outcome,
 			ConfidenceBand:       it.ConfidenceBand,
 			WorstScore:           it.WorstScore,

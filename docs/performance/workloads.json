@@ -4392,6 +4392,7 @@
       "status": "unmeasured",
       "entries": [
         "http:/",
+        "http:/.well-known/",
         "http:/api/",
         "http:DELETE /api/agent-identities/{id}",
         "http:DELETE /api/keys/{id}",
@@ -4407,6 +4408,7 @@
         "http:GET /api/oauth/clients",
         "http:GET /api/oauth/grants",
         "http:GET /api/oauth/requests/{id}",
+        "http:GET /api/oauth/status",
         "http:GET /api/policy",
         "http:GET /api/queue",
         "http:GET /api/queue/approve-link/{token}",
@@ -4448,6 +4450,7 @@
         "openapi:/api/oauth/requests/{id}",
         "openapi:/api/oauth/requests/{id}/approve",
         "openapi:/api/oauth/requests/{id}/deny",
+        "openapi:/api/oauth/status",
         "openapi:/api/policy",
         "openapi:/api/queue",
         "openapi:/api/queue/approve-link/{token}",

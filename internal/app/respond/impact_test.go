@@ -426,3 +426,37 @@ func TestDependentEdgeTypesMatchTheSharedDeclaration(t *testing.T) {
 		"the original three ({dns_points_to, executes_as, federated_access}) scored every IAM role, "+
 			"k8s Role and Service-fronted pod as having zero dependents")
 }
+
+// The dependents signal says how they rely on the resource, from the edge
+// types actually read: a package an image ships is not "DNS or OIDC access".
+func TestAssessImpact_DependentReasonsFollowEdgeTypes(t *testing.T) {
+	tests := []struct {
+		name string
+		deps []asset.Edge
+		want string
+	}{
+		{"image dependency", []asset.Edge{{SrcID: "img", EdgeType: "runs_package"}}, "1 asset(s) depend on this (an image ships it) — confirm"},
+		{"dns and workload, registry order", []asset.Edge{
+			{SrcID: "pod", EdgeType: "executes_as"}, {SrcID: "rec", EdgeType: "dns_points_to"},
+		}, "2 asset(s) depend on this (a DNS record resolves to it; a workload runs as it) — confirm"},
+		{"repeated type named once", []asset.Edge{
+			{SrcID: "a", EdgeType: "routes_to"}, {SrcID: "b", EdgeType: "routes_to"},
+		}, "2 asset(s) depend on this (a load balancer or ingress forwards to it) — confirm"},
+		{"unknown edge type adds no reason", []asset.Edge{{SrcID: "x", EdgeType: "mystery"}}, "1 asset(s) depend on this — confirm"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			imp := assessImpact(ContextPack{}, asset.Asset{}, tt.deps, true)
+			require.Contains(t, joinSignals(imp.Signals), tt.want)
+		})
+	}
+}
+
+// Every dependent edge type has a phrase, so a type added to the registry is
+// not silently described as nothing.
+func TestDependentReasonCoversRegistry(t *testing.T) {
+	for _, et := range dependentEdgeTypes {
+		require.NotEmpty(t, dependentReason[et], "dependent edge type %q has no reason phrase", et)
+	}
+	require.Len(t, dependentReason, len(dependentEdgeTypes))
+}

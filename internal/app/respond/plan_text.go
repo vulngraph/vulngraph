@@ -53,6 +53,27 @@ func StripControlTokens(text string) string {
 	return strings.TrimRight(jsonCloserResidue.ReplaceAllString(head, ""), " \t\r\n")
 }
 
+// htmlTag matches the HTML line and inline formatting tags a model writes
+// into plain text (<br>, <br/>, </p>, <b>). Only these: a "<tag>" in prose
+// that is not HTML formatting survives.
+var htmlTag = regexp.MustCompile(`(?i)\s*</?(br|p|div|span|b|i|em|strong|u|code|ul|ol|li)\s*/?>\s*`)
+
+// trailingJSONResidue is the end of a JSON reply the model copied into the
+// field itself: the closing quote, ASCII or typographic, and the object or
+// array closers after it ("}, ”}, "]).
+var trailingJSONResidue = regexp.MustCompile(`["”]\s*[}\]][\s}\]]*$`)
+
+// CleanPlanText is the text a plan's summary or rationale is recorded and
+// shown with: cut at a leaked control token, HTML formatting tags dropped,
+// and JSON closer residue at the end removed ("…on it.”}<br>" reads
+// "…on it."). The reasoner applies it to every fresh plan; the decision and
+// queue responses apply it to rows recorded before it existed.
+func CleanPlanText(text string) string {
+	text = htmlTag.ReplaceAllString(StripControlTokens(text), " ")
+	text = strings.TrimRight(text, " \t\r\n")
+	return strings.TrimSpace(trailingJSONResidue.ReplaceAllString(text, ""))
+}
+
 // CheckPlanText reports, as ErrUnusablePlanText, a plan whose summary or
 // rationale is empty, a placeholder, too short to say anything, or still
 // carries a control token. The reasoner checks every fresh plan with it, and

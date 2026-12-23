@@ -67,14 +67,14 @@ func baselineInventoryQuery(f Filter) (string, []any, error) {
 		if err != nil {
 			return "", nil, err
 		}
-		q += " AND (last_seen, id) < (?, ?)"
-		args = append(args, stamp, id)
+		q += " AND (last_seen < ? OR (last_seen = ? AND id > ?))"
+		args = append(args, stamp, stamp, id)
 	}
 	limit := f.Limit
 	if limit <= 0 || limit > 100 {
 		limit = 100
 	}
-	return q + " ORDER BY last_seen DESC, id DESC LIMIT ?", append(args, limit), nil
+	return q + " ORDER BY last_seen DESC, id ASC LIMIT ?", append(args, limit), nil
 }
 
 const seedInventoryQueryFixture = `INSERT INTO assets
@@ -377,7 +377,7 @@ const candidateInventoryHydration = `SELECT id, current.1, type, current.2, curr
  FROM (SELECT id,type,argMax(tuple(name,provider,region,account_id,endpoint,public_ip,private_ip,domain,
  tags,metadata,risk_score,discovered_at,first_discovered_at,last_seen),synced_at) AS current
  FROM assets WHERE (type,id) IN (%s) GROUP BY type,id)
- ORDER BY last_seen DESC,id DESC`
+ ORDER BY last_seen DESC,id ASC`
 
 func candidateInventoryQuery(f Filter) (string, []any, error) {
 	q, args, err := baselineInventoryQuery(f)
@@ -406,7 +406,7 @@ func oracleInventoryPage(t *testing.T, ctx context.Context, ch *db.CH, keys []in
 		ids[i] = key.id
 	}
 	ph, args := dbutil.CHIn(ids)
-	want, err := readInventoryFixture(ctx, ch, baselineInventorySelect+" WHERE id IN ("+ph+") ORDER BY last_seen DESC,id DESC", args...)
+	want, err := readInventoryFixture(ctx, ch, baselineInventorySelect+" WHERE id IN ("+ph+") ORDER BY last_seen DESC,id ASC", args...)
 	require.NoError(t, err)
 	require.Len(t, want, len(keys))
 	for i := range want {
@@ -483,7 +483,7 @@ func inventoryKeysWithRisk(n int, f Filter, derived bool) []inventoryFixtureKey 
 		if a.n%1000 != b.n%1000 {
 			return a.n%1000 < b.n%1000
 		}
-		return a.id > b.id
+		return a.id < b.id
 	})
 	return keys
 }

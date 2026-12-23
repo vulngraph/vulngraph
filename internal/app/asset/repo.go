@@ -780,7 +780,9 @@ const selectHydratedAssets = `SELECT a.id, a.current.1, a.type, a.current.2, a.c
   GROUP BY id
  ) AS r ON a.id=r.id`
 
-const selectAssetPage = selectHydratedAssets + ` ORDER BY last_seen DESC,a.id DESC`
+// Newest first; a sync batch shares one last_seen, so within it rows read
+// alphabetically by id.
+const selectAssetPage = selectHydratedAssets + ` ORDER BY last_seen DESC,a.id ASC`
 
 // listQuery builds the inventory page SQL and its args. It is separate from List
 // so the query text is assertable without a database: listQuery is what
@@ -839,7 +841,7 @@ func listQuery(f Filter) (string, []any, error) {
 	}
 	query := keys + " WHERE " + strings.Join(conds, " AND ")
 
-	// Keyset cursor: (last_seen DESC, id DESC) — same order as ORDER BY below.
+	// Keyset cursor: (last_seen DESC, id ASC) — same order as ORDER BY below.
 	if f.Cursor != "" {
 		ls, id, err := decodeCursor(f.Cursor)
 		if err != nil {
@@ -850,22 +852,22 @@ func listQuery(f Filter) (string, []any, error) {
 		// nanoseconds, so every remaining row sharing the page's last second
 		// (a whole sync batch) would compare below it and be skipped. The
 		// cursor is bound as epoch nanoseconds instead.
-		query += " AND (last_seen, id) < (fromUnixTimestamp64Nano(toInt64(?)), ?)"
-		args = append(args, ls.UnixNano(), id)
+		query += " AND (last_seen < fromUnixTimestamp64Nano(toInt64(?)) OR (last_seen = fromUnixTimestamp64Nano(toInt64(?)) AND id > ?))"
+		args = append(args, ls.UnixNano(), ls.UnixNano(), id)
 	}
 
 	limit := f.Limit
 	if limit <= 0 || limit > assetPageLimit {
 		limit = assetPageLimit
 	}
-	query += " ORDER BY last_seen DESC, id DESC LIMIT ?"
+	query += " ORDER BY last_seen DESC, id ASC LIMIT ?"
 	args = append(args, limit)
 	// Select page keys before hydrating wide metadata. Derived scores still
 	// participate in filtering before LIMIT; both reads share a storage snapshot.
 	return fmt.Sprintf(selectAssetPage, query), args, nil
 }
 
-// List returns assets matching the filter, newest first (last_seen, id), with
+// List returns assets matching the filter, newest first (last_seen DESC, id ASC), with
 // keyset pagination via Filter.Cursor. Live, real inventory only — see
 // inventoryReadCond.
 func (r *CHRepo) List(ctx context.Context, f Filter) ([]Asset, error) {

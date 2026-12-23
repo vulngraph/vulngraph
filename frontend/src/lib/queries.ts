@@ -63,6 +63,7 @@ import {
   OAuthConsent,
   OAuthGrant,
   OAuthRedirect,
+  OAuthStatus,
 } from "./api";
 
 export const meQuery = queryOptions({
@@ -1383,6 +1384,16 @@ export function useDecideOAuthRequest() {
             allowed_accounts: d.allowed_accounts ?? null,
           })
         : api.post<OAuthRedirect>(`/api/oauth/requests/${encodeURIComponent(d.id)}/deny`),
+  });
+}
+
+// Whether the MCP OAuth authorization server is mounted; the other OAuth
+// routes answer 404 when it is not.
+export function useOAuthStatus() {
+  return useQuery({
+    queryKey: ["oauth-status"],
+    queryFn: () => api.get<OAuthStatus>("/api/oauth/status"),
+    staleTime: Infinity,
   });
 }
 

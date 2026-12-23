@@ -62,6 +62,22 @@ func (h *Handler) WithRegistrationLimiter(l *auth.KeyedLimiter) *Handler {
 	return h
 }
 
+// ── Status ──────────────────────────────────────────────────────────────────
+
+// StatusResponse says whether the MCP OAuth authorization server is mounted.
+type StatusResponse struct {
+	Enabled bool `json:"enabled"`
+}
+
+// Status answers GET /api/oauth/status. It is registered whether or not the
+// authorization server is (MCP_OAUTH_ISSUER set), so the MCP page can tell
+// "OAuth is off" apart from a read that failed.
+func Status(enabled bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(r.Context(), w, http.StatusOK, StatusResponse{Enabled: enabled})
+	}
+}
+
 // ── Metadata ────────────────────────────────────────────────────────────────
 
 // ProtectedResource serves RFC 9728 metadata for the MCP endpoint.

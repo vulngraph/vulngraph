@@ -1,6 +1,7 @@
 package respond
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -80,5 +81,50 @@ func TestStripControlTokens(t *testing.T) {
 		t.Run(tt.in, func(t *testing.T) {
 			require.Equal(t, tt.want, StripControlTokens(tt.in))
 		})
+	}
+}
+
+// Model markup seen on recorded plans: a JSON closer copied into the field,
+// with an ASCII or typographic quote, followed by an HTML line break.
+func TestCleanPlanText(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"restrict the bucket policy", "restrict the bucket policy"},
+		{`then upgrade to 7.8.0 or use mongodb:// host lists."]<br>`, "then upgrade to 7.8.0 or use mongodb:// host lists."},
+		{"3 assets depend on it.”}<br>", "3 assets depend on it."},
+		{"line one<br>line two", "line one line two"},
+		{"line one <br/> line two</p>", "line one line two"},
+		{"<b>bold</b> claim", "bold claim"},
+		{`restrict the policy"}<|end|>`, "restrict the policy"},
+		// Text that is not markup survives.
+		{`upgrade to "1.2.3"`, `upgrade to "1.2.3"`},
+		{"pin the tag [v2]", "pin the tag [v2]"},
+		{"versions <2.0 and <none> are affected", "versions <2.0 and <none> are affected"},
+		{"a | b and <tag>", "a | b and <tag>"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			require.Equal(t, tt.want, CleanPlanText(tt.in))
+		})
+	}
+}
+
+// A decision recorded before plans were cleaned reads clean in the response;
+// the rest of its details are left as recorded.
+func TestCleanDetailsText(t *testing.T) {
+	got := cleanDetailsText(`{"outcome":"escalated","effective_n":0,"summary":"upgrade it.”}<br>","rationale":"KEV listed and reachable<br>"}`)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal([]byte(got), &m))
+	require.Equal(t, "upgrade it.", m["summary"])
+	require.Equal(t, "KEV listed and reachable", m["rationale"])
+	require.Equal(t, "escalated", m["outcome"])
+	require.InDelta(t, 0, m["effective_n"], 0)
+
+	for _, unchanged := range []string{
+		`{"outcome":"observed","summary":"no action needed"}`,
+		"not json",
+		"",
+		`{"summary":42}`,
+	} {
+		require.Equal(t, unchanged, cleanDetailsText(unchanged))
 	}
 }

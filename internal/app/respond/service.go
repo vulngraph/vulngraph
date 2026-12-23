@@ -628,8 +628,8 @@ func (s *Service) planFor(ctx context.Context, pack *ContextPack, fp string) (Pl
 				s.observeReasonCacheLookup(true)
 				return Plan{
 					ActionClass: ActionClass(cached.ActionClass),
-					Summary:     cached.Summary,
-					Rationale:   cached.Rationale,
+					Summary:     CleanPlanText(cached.Summary),
+					Rationale:   CleanPlanText(cached.Rationale),
 				}, true, cached, nil
 			}
 		}

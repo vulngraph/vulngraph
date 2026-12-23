@@ -2,6 +2,7 @@ package respond
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
@@ -117,7 +118,7 @@ func assessImpact(pack ContextPack, seed asset.Asset, dependents []asset.Edge, d
 			imp.Signals = append(imp.Signals, "no repo deploys to this workload — no IaC owner correlated (verify it is really unused)")
 		}
 	default:
-		imp.Signals = append(imp.Signals, fmt.Sprintf("%d asset(s) depend on this (DNS, execution identity, or OIDC access) — confirm before changing it", imp.Dependents))
+		imp.Signals = append(imp.Signals, fmt.Sprintf("%d asset(s) depend on this%s — confirm before changing it", imp.Dependents, dependentReasons(dependents)))
 	}
 	if p := pack.Provenance; p.SourceCandidates > 1 {
 		imp.Signals = append(imp.Signals, fmt.Sprintf(
@@ -126,6 +127,42 @@ func assessImpact(pack ContextPack, seed asset.Asset, dependents []asset.Edge, d
 	}
 
 	return imp
+}
+
+// dependentReason says how an inbound dependent edge relies on the resource,
+// one phrase per graphschema.DependentEdgeTypes entry.
+var dependentReason = map[string]string{
+	"dns_points_to":    "a DNS record resolves to it",
+	"executes_as":      "a workload runs as it",
+	"federated_access": "an identity provider federates into it",
+	"can_assume":       "a principal assumes it",
+	"has_role":         "an instance profile grants it",
+	"binds":            "a RoleBinding references it",
+	"targets":          "a Service routes to it",
+	"routes_to":        "a load balancer or ingress forwards to it",
+	"accesses_secret":  "a workload reads it",
+	"depends_on":       "a repository declares it as a dependency",
+	"runs_package":     "an image ships it",
+}
+
+// dependentReasons names, in DependentEdgeTypes order, how the dependents rely
+// on the resource: " (an image ships it)". An edge type with no phrase adds
+// nothing rather than a guess.
+func dependentReasons(dependents []asset.Edge) string {
+	present := map[string]bool{}
+	for _, e := range dependents {
+		present[e.EdgeType] = true
+	}
+	var parts []string
+	for _, t := range dependentEdgeTypes {
+		if r := dependentReason[t]; present[t] && r != "" {
+			parts = append(parts, r)
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, "; ") + ")"
 }
 
 // fixLocationOf resolves where a fix should be applied. A resolved source repo

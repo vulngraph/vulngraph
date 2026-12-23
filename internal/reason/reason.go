@@ -459,8 +459,9 @@ func parsePlan(text string) (respond.Plan, error) {
 		return respond.Plan{}, fmt.Errorf("parsePlan: unknown action_class %q", p.ActionClass)
 	}
 	// A leaked control token ends the model's turn; the text before it may
-	// still be a plan, so it is cut off and the rest checked like any other.
-	summary, rationale := respond.StripControlTokens(p.Summary), respond.StripControlTokens(p.Rationale)
+	// still be a plan, so it is cut off (with any HTML tags and JSON closer
+	// residue) and the rest checked like any other.
+	summary, rationale := respond.CleanPlanText(p.Summary), respond.CleanPlanText(p.Rationale)
 	if err := respond.CheckPlanText(summary, rationale); err != nil {
 		return respond.Plan{}, fmt.Errorf("parsePlan: %w: %w", err, errEmptyPlanField)
 	}

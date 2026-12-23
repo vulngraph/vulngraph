@@ -364,12 +364,15 @@ func TestListQueryCursorBindsEpochNanoseconds(t *testing.T) {
 
 	q, args, err := listQuery(Filter{Cursor: cursor, Limit: 10})
 	require.NoError(t, err)
-	require.Contains(t, q, "(last_seen, id) < (fromUnixTimestamp64Nano(toInt64(?)), ?)")
+	require.Contains(t, q, "(last_seen < fromUnixTimestamp64Nano(toInt64(?)) OR (last_seen = fromUnixTimestamp64Nano(toInt64(?)) AND id > ?))")
+	require.Contains(t, q, "ORDER BY last_seen DESC, id ASC LIMIT ?")
 
-	require.Len(t, args, 3)
-	require.Equal(t, ls.UnixNano(), args[0], "cursor timestamp must be an int64 of epoch nanoseconds")
-	require.IsType(t, int64(0), args[0])
-	require.Equal(t, "a|b", args[1])
+	require.Len(t, args, 4)
+	for _, i := range []int{0, 1} {
+		require.Equal(t, ls.UnixNano(), args[i], "cursor timestamp must be an int64 of epoch nanoseconds")
+		require.IsType(t, int64(0), args[i])
+	}
+	require.Equal(t, "a|b", args[2])
 	for _, a := range args {
 		require.NotEqual(t, "time.Time", fmt.Sprintf("%T", a), "a time.Time bind truncates to seconds")
 	}

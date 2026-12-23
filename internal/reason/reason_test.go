@@ -649,28 +649,42 @@ func TestReason_TwoPlaceholderRepliesFailTheDecision(t *testing.T) {
 	require.Equal(t, 2, doer.calls, "the retry itself must not retry again")
 }
 
-func TestSubstantive(t *testing.T) {
+// A leaked chat-template control token ends the model's turn. The text before
+// it is kept when it is still a plan, and the token never reaches the record.
+func TestParsePlan_ControlTokens(t *testing.T) {
 	tests := []struct {
-		text string
-		min  int
-		want bool
+		name, text, summary, rationale string
+		wantErr                        bool
 	}{
-		{"x", minSummaryChars, false},
-		{"", minSummaryChars, false},
-		{"n/a", minSummaryChars, false},
-		{"rationale", minSummaryChars, false},
-		{"Placeholder.", minSummaryChars, false},
-		{"!!!!!!!!!!!!", minSummaryChars, false},
-		{"seven77", minSummaryChars, false},
-		{"eight888", minSummaryChars, true},
-		{"No action", minSummaryChars, true},
-		{"patch the package to 3.1.2", minSummaryChars, true},
-		{"sufficient rationale", minRationaleChars, true},
-		{"too short rationale", minRationaleChars + 2, false},
+		{"token after the summary and its JSON closer",
+			`{"action_class":"observe","summary":"restrict the bucket policy\"}<|end|>","rationale":"public read on a bucket with no data"}`,
+			"restrict the bucket policy", "public read on a bucket with no data", false},
+		{"eot_id in the rationale",
+			`{"action_class":"observe","summary":"no action needed","rationale":"no exposure and a low blast radius<|eot_id|>"}`,
+			"no action needed", "no exposure and a low blast radius", false},
+		{"im_end with trailing junk",
+			`{"action_class":"observe","summary":"no action needed <|im_end|> <|im_start|>assistant","rationale":"no exposure and a low blast radius"}`,
+			"no action needed", "no exposure and a low blast radius", false},
+		{"full-width bar form",
+			`{"action_class":"observe","summary":"no action needed<｜end▁of▁sentence｜>","rationale":"no exposure and a low blast radius"}`,
+			"no action needed", "no exposure and a low blast radius", false},
+		{"nothing substantive before the token",
+			`{"action_class":"observe","summary":"x<|end|>","rationale":"no exposure and a low blast radius"}`,
+			"", "", true},
+		{"the token is the whole field",
+			`{"action_class":"observe","summary":"no action needed","rationale":"<|endoftext|>"}`,
+			"", "", true},
 	}
 	for _, tt := range tests {
-		t.Run(tt.text, func(t *testing.T) {
-			require.Equal(t, tt.want, substantive(tt.text, tt.min))
+		t.Run(tt.name, func(t *testing.T) {
+			p, err := parsePlan(tt.text)
+			if tt.wantErr {
+				require.ErrorIs(t, err, errEmptyPlanField, "a rejected control-token plan takes the empty-field retry")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.summary, p.Summary)
+			require.Equal(t, tt.rationale, p.Rationale)
 		})
 	}
 }

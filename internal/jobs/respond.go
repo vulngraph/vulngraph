@@ -9,14 +9,17 @@ import (
 
 	"github.com/riverqueue/river"
 
+	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
+	"github.com/vulngraph/vulngraph/internal/app/suppress"
 	"github.com/vulngraph/vulngraph/internal/reason"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// DecideArgs runs the reason→gate→decide pipeline for one finding. The finding
-// is carried in the job so the worker needs no separate fetch.
+// DecideArgs runs the reason→gate→decide pipeline for one finding. Finding is
+// the enqueue-time snapshot; the worker decides on the row it re-reads when
+// the job runs (RespondWorker.current), never on this snapshot.
 //
 // FindingID is the uniqueness key. Hashing the whole Finding made the key
 // change with every score or timestamp refresh, so the same finding could be
@@ -59,10 +62,30 @@ type decider interface {
 	Decide(ctx context.Context, f finding.Finding) (respond.Decision, error)
 }
 
-// RespondWorker decides on a finding via the respond service.
+// RespondWorker decides on a finding via the respond service. findings and
+// suppress re-read the finding when the job runs: the queued snapshot can be
+// days old, and a fresher enqueue is deduplicated onto it.
 type RespondWorker struct {
 	river.WorkerDefaults[DecideArgs]
-	respond decider
+	respond  decider
+	findings FindingFetcher
+	suppress SuppressionChecker
+}
+
+// decideFindings and decideSuppressions keep a nil service a nil interface,
+// so the wired check in current sees it instead of calling through a typed nil.
+func decideFindings(s *finding.Service) FindingFetcher {
+	if s == nil {
+		return nil
+	}
+	return s
+}
+
+func decideSuppressions(s *suppress.Service) SuppressionChecker {
+	if s == nil {
+		return nil
+	}
+	return s
 }
 
 // Timeout overrides River's 1-minute default. Decide chains the graph engine BFS + a
@@ -77,7 +100,16 @@ func (w *RespondWorker) Work(ctx context.Context, job *river.Job[DecideArgs]) er
 	if job.Args.Finding.AlertOnly() {
 		return river.JobCancel(fmt.Errorf("Work: %s: %w", job.Args.Finding.ID, respond.ErrAlertOnly))
 	}
-	d, err := w.respond.Decide(ctx, job.Args.Finding)
+	f, skip, err := w.current(ctx, job.Args.Finding.ID)
+	if err != nil {
+		return fmt.Errorf("Work: %w", err)
+	}
+	if skip != "" {
+		log.FromContext(ctx).Info().Str("finding_id", f.ID).Uint8("score", f.Score).Str("reason", skip).
+			Msg("decide cancelled: the finding no longer qualifies for a decision")
+		return river.JobCancel(fmt.Errorf("Work: %s: %s", f.ID, skip))
+	}
+	d, err := w.respond.Decide(ctx, f)
 	if errors.Is(err, reason.ErrNotConfigured) {
 		// Without an LLM no decision is made or recorded, so the finding stays
 		// undecided. Retrying cannot help; the next enrichment of the finding
@@ -100,4 +132,38 @@ func (w *RespondWorker) Work(ctx context.Context, job *river.Job[DecideArgs]) er
 		Str("finding_id", d.FindingID).Str("outcome", string(d.Outcome)).
 		Str("action_class", string(d.Plan.ActionClass)).Msg("decision made")
 	return nil
+}
+
+// current re-reads the finding the job was queued for and says why it no
+// longer qualifies for a decision ("" when it does). A failed read, or no
+// reader wired, is an error so River retries: the queued snapshot is never
+// decided on in its place. A finding that no longer exists is a known answer
+// and cancels.
+func (w *RespondWorker) current(ctx context.Context, id string) (finding.Finding, string, error) {
+	if w.findings == nil || w.suppress == nil {
+		return finding.Finding{}, "", fmt.Errorf("current %s: no finding or suppression reader wired", id)
+	}
+	f, err := w.findings.Get(ctx, id)
+	if errors.Is(err, finding.ErrNotFound) {
+		return finding.Finding{ID: id}, "finding no longer exists", nil
+	}
+	if err != nil {
+		return finding.Finding{}, "", fmt.Errorf("current %s: %w", id, err)
+	}
+	switch {
+	case f.AlertOnly():
+		return f, "alert-only finding", nil
+	case f.Resolved():
+		return f, "resolved", nil
+	case f.Score < enrich.ThresholdPipeline:
+		return f, fmt.Sprintf("score %d below the pipeline threshold %d", f.Score, enrich.ThresholdPipeline), nil
+	}
+	suppressed, err := w.suppress.IsSuppressed(ctx, id)
+	if err != nil {
+		return finding.Finding{}, "", fmt.Errorf("current %s: suppression: %w", id, err)
+	}
+	if suppressed {
+		return f, "suppressed", nil
+	}
+	return f, "", nil
 }

@@ -28,7 +28,7 @@ func TestEnrichWorker_SkipsAlertOnly(t *testing.T) {
 
 func TestRespondWorker_CancelsAlertOnly(t *testing.T) {
 	d := &fakeDecider{}
-	w := &RespondWorker{respond: d}
+	w := respondWorker(d, alertOnlyFinding())
 	err := w.Work(context.Background(), &river.Job[DecideArgs]{Args: DecideArgs{Finding: alertOnlyFinding()}})
 	require.Error(t, err)
 	require.Empty(t, d.got.ID, "never decided on")

@@ -455,7 +455,9 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 	river.AddWorker(workers, &DanglingSweepWorker{findings: deps.Findings, assets: deps.Assets, metrics: deps.Metrics})
 	river.AddWorker(workers, &InventoryRetirementWorker{proofs: deps.Connectors, assets: deps.Assets, findings: deps.Findings})
 	river.AddWorker(workers, &OptimizeAssetsWorker{assets: deps.Assets})
-	river.AddWorker(workers, &RespondWorker{respond: deps.Respond})
+	river.AddWorker(workers, &RespondWorker{
+		respond: deps.Respond, findings: decideFindings(deps.Findings), suppress: decideSuppressions(deps.Suppress),
+	})
 	river.AddWorker(workers, &KEVWorker{fetcher: deps.KEVFetcher, findings: deps.Findings, additions: deps.KEVAdditions})
 	depReaders := newDepartureReaders(deps)
 	river.AddWorker(workers, &OSVWorker{querier: deps.OSV, assets: deps.Assets, findings: deps.Findings, pool: pool, departures: depReaders})

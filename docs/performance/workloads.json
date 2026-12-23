@@ -4059,6 +4059,7 @@
         "module:internal/app/respond/handler.go",
         "module:internal/app/respond/impact.go",
         "module:internal/app/respond/pattern_verdict.go",
+        "module:internal/app/respond/plan_text.go",
         "module:internal/app/respond/refine_handler.go",
         "module:internal/app/respond/repo.go",
         "module:internal/app/respond/repository_lineage.go",

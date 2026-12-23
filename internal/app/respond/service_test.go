@@ -130,7 +130,7 @@ func (g *countingGate) Evaluate(context.Context, policy.Input) (policy.Decision,
 func newSvc(gate policy.Decision, band memory.Band, blast int) (*Service, *fakeAudit) {
 	audit := &fakeAudit{}
 	svc := NewService(
-		fakeReasoner{plan: Plan{ActionClass: ClassRemediate, Summary: "fix it"}},
+		fakeReasoner{plan: Plan{ActionClass: ClassRemediate, Summary: "fix it now", Rationale: testRationale}},
 		fakeGate{decision: gate},
 		fakeConfidence{band: band},
 		fakeBlast{n: blast},
@@ -211,7 +211,7 @@ func (f fakeErrBlast) ResolveID(_ context.Context, identifier string) (string, e
 func TestDecide_BlastRadiusUnknown_PropagatesToDecisionAndAudit(t *testing.T) {
 	audit := &fakeAudit{}
 	svc := NewService(
-		fakeReasoner{plan: Plan{ActionClass: ClassRemediate, Summary: "fix it"}},
+		fakeReasoner{plan: Plan{ActionClass: ClassRemediate, Summary: "fix it now", Rationale: testRationale}},
 		fakeGate{decision: policy.Decision{Escalate: true}},
 		fakeConfidence{band: memory.BandInsufficient},
 		fakeErrBlast{err: errors.New("graph engine and ch both down")},
@@ -237,7 +237,7 @@ func TestDecide_BlastRadiusUnknown_PropagatesToDecisionAndAudit(t *testing.T) {
 func TestDecide_BlastRadiusKnown_PropagatesToDecisionAndAudit(t *testing.T) {
 	audit := &fakeAudit{}
 	svc := NewService(
-		fakeReasoner{plan: Plan{ActionClass: ClassRemediate, Summary: "fix it"}},
+		fakeReasoner{plan: Plan{ActionClass: ClassRemediate, Summary: "fix it now", Rationale: testRationale}},
 		fakeGate{decision: policy.Decision{Escalate: true}},
 		fakeConfidence{band: memory.BandInsufficient},
 		fakeBlast{n: 0},
@@ -260,10 +260,17 @@ type countingReasoner struct{ n int }
 
 func (r *countingReasoner) Reason(context.Context, ContextPack) (Plan, error) {
 	r.n++
-	return Plan{ActionClass: ClassRemediate, Summary: "fix it"}, nil
+	return Plan{ActionClass: ClassRemediate, Summary: "fix it now", Rationale: testRationale}, nil
 }
 
-type fakeCache struct{ entries map[string]reasoncache.Entry }
+// testRationale passes CheckPlanText, so a cached test plan is reusable.
+const testRationale = "reachable from the internet with a wide blast radius"
+
+type fakeCache struct {
+	entries   map[string]reasoncache.Entry
+	deleted   []string
+	deleteErr error
+}
 
 func newFakeCache() *fakeCache { return &fakeCache{entries: map[string]reasoncache.Entry{}} }
 func (c *fakeCache) Get(_ context.Context, id string) (reasoncache.Entry, error) {
@@ -274,6 +281,16 @@ func (c *fakeCache) Get(_ context.Context, id string) (reasoncache.Entry, error)
 }
 func (c *fakeCache) Put(_ context.Context, e reasoncache.Entry) error {
 	c.entries[e.FindingID] = e
+	return nil
+}
+func (c *fakeCache) DeleteForFindings(_ context.Context, ids []string) error {
+	c.deleted = append(c.deleted, ids...)
+	if c.deleteErr != nil {
+		return c.deleteErr
+	}
+	for _, id := range ids {
+		delete(c.entries, id)
+	}
 	return nil
 }
 
@@ -295,6 +312,62 @@ func TestDecide_CacheHit_SkipsReasoner(t *testing.T) {
 	_, err = cacheSvc(rsn, cache, 2).Decide(context.Background(), aFinding) // unchanged context
 	require.NoError(t, err)
 	require.Equal(t, 1, rsn.n, "unchanged context reuses the cached plan — no LLM call")
+}
+
+// A cached plan from before the text rules ("x", "placeholder", a leaked
+// control token) is invalidated and reasoned again on an otherwise exact hit,
+// never replayed until maxCacheAge.
+func TestDecide_CacheHit_UnusablePlanTextReReasons(t *testing.T) {
+	for name, bad := range map[string]struct{ summary, rationale string }{
+		"placeholder summary":   {"x", testRationale},
+		"placeholder word":      {"placeholder", testRationale},
+		"empty rationale":       {"fix it now", ""},
+		"leaked control token":  {`restrict the bucket policy"}<|end|>`, testRationale},
+		"control token in text": {"fix it now", testRationale + "<|eot_id|>"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cache := newFakeCache()
+			rsn := &countingReasoner{}
+			_, err := cacheSvc(rsn, cache, 2).Decide(context.Background(), aFinding)
+			require.NoError(t, err)
+			require.Equal(t, 1, rsn.n)
+
+			stale := cache.entries[aFinding.ID]
+			stale.Summary, stale.Rationale = bad.summary, bad.rationale
+			cache.entries[aFinding.ID] = stale
+
+			d, err := cacheSvc(rsn, cache, 2).Decide(context.Background(), aFinding)
+			require.NoError(t, err)
+			require.Equal(t, 2, rsn.n, "an unusable cached plan is reasoned again, not reused")
+			require.Equal(t, []string{aFinding.ID}, cache.deleted, "the unusable entry is invalidated")
+			require.Equal(t, "fix it now", d.Plan.Summary)
+			require.Equal(t, testRationale, cache.entries[aFinding.ID].Rationale, "the fresh plan replaces it")
+		})
+	}
+}
+
+// When the re-reason that should replace an unusable cached plan fails, the
+// entry is still gone, so the placeholder neither stays on the record nor is
+// replayed on the next sweep. A failed invalidation still re-reasons.
+func TestDecide_CacheHit_UnusablePlanText_ReasonFails(t *testing.T) {
+	cache := newFakeCache()
+	_, err := cacheSvc(&countingReasoner{}, cache, 2).Decide(context.Background(), aFinding)
+	require.NoError(t, err)
+	stale := cache.entries[aFinding.ID]
+	stale.Summary = "x"
+	cache.entries[aFinding.ID] = stale
+
+	_, err = cacheSvc(fakeReasoner{err: errors.New("llm down")}, cache, 2).Decide(context.Background(), aFinding)
+	require.ErrorContains(t, err, "llm down")
+	require.NotContains(t, cache.entries, aFinding.ID, "the placeholder plan is no longer on record")
+
+	cache.entries[aFinding.ID] = stale
+	cache.deleteErr = errors.New("pg down")
+	rsn := &countingReasoner{}
+	_, err = cacheSvc(rsn, cache, 2).Decide(context.Background(), aFinding)
+	require.NoError(t, err)
+	require.Equal(t, 1, rsn.n, "a failed invalidation never falls back to replaying the placeholder")
+	require.Equal(t, testRationale, cache.entries[aFinding.ID].Rationale)
 }
 
 type fakeReasonCacheObserver struct{ hits, misses int }
@@ -559,7 +632,7 @@ func TestOutcomeFor(t *testing.T) {
 // two classes are the ones the gate escalates as policy-blocked, so that is
 // the true reason even when CoVe also raised a concern.
 func TestDecide_EscalationReason_PolicyBlockedForDestructiveActions(t *testing.T) {
-	rsn := fakeReasoner{plan: Plan{ActionClass: ClassDestroy, Summary: "terminate it"}}
+	rsn := fakeReasoner{plan: Plan{ActionClass: ClassDestroy, Summary: "terminate it", Rationale: testRationale}}
 	svc := NewService(rsn, fakeGate{decision: policy.Decision{Escalate: true}},
 		fakeConfidence{band: memory.BandInsufficient}, fakeBlast{n: 1}, &fakeAudit{}, nil, nil, nil)
 
@@ -576,7 +649,7 @@ func TestDecide_EscalationReason_VerificationConcern(t *testing.T) {
 	// gate would otherwise have allowed it — CoVe's fail-closed override is
 	// what actually produced the escalation, so the class check above must not
 	// also match: use modify instead of isolate/destroy to isolate the case.
-	rsn := fakeReasoner{plan: Plan{ActionClass: ClassModify, Summary: "patch it"}}
+	rsn := fakeReasoner{plan: Plan{ActionClass: ClassModify, Summary: "patch it now", Rationale: testRationale}}
 	// Assets[0] is the seed (excluded from the reachable count — see
 	// reachableAssets); 5 more so 5 REACHABLE assets trips check 2.
 	blast := asset.BlastRadius{Assets: []asset.Asset{{PublicIP: "1.2.3.4"}, {}, {}, {}, {}, {}}}
@@ -787,7 +860,7 @@ func TestDecide_PatternDenied_Suppresses(t *testing.T) {
 	gate := &countingGate{decision: policy.Decision{NeedsApproval: true}}
 	pv := &fakePatternVerdicts{verdict: patternVerdictDenied, found: true}
 	svc := NewService(
-		fakeReasoner{plan: Plan{ActionClass: ClassRemediate, Summary: "fix it"}},
+		fakeReasoner{plan: Plan{ActionClass: ClassRemediate, Summary: "fix it now", Rationale: testRationale}},
 		gate, fakeConfidence{band: memory.BandHigh}, fakeBlast{n: 1},
 		audit, nil, nil, nil,
 	).WithDecisionWebhook(notifier).WithPatternVerdicts(pv)
@@ -816,7 +889,7 @@ func TestDecide_PatternDenied_Suppresses(t *testing.T) {
 func TestDecide_PatternDenied_DestroyClass_StaysSuppressed(t *testing.T) {
 	gate := &countingGate{decision: policy.Decision{NeedsApproval: true}} // would park if ever consulted
 	svc := NewService(
-		fakeReasoner{plan: Plan{ActionClass: ClassDestroy, Summary: "delete it"}},
+		fakeReasoner{plan: Plan{ActionClass: ClassDestroy, Summary: "delete it", Rationale: testRationale}},
 		gate, fakeConfidence{band: memory.BandHigh}, fakeBlast{n: 0},
 		&fakeAudit{}, nil, nil, nil,
 	).WithPatternVerdicts(&fakePatternVerdicts{verdict: patternVerdictDenied, found: true})
@@ -919,7 +992,7 @@ func TestDecide_PatternVerdict_AtMaxAgeStillSuppresses(t *testing.T) {
 	audit := &fakeAudit{}
 	gate := &countingGate{decision: policy.Decision{NeedsApproval: true}}
 	svc := NewService(
-		fakeReasoner{plan: Plan{ActionClass: ClassRemediate, Summary: "fix it"}},
+		fakeReasoner{plan: Plan{ActionClass: ClassRemediate, Summary: "fix it now", Rationale: testRationale}},
 		gate, fakeConfidence{band: memory.BandHigh}, fakeBlast{n: 1},
 		audit, nil, nil, nil,
 	)
@@ -1093,7 +1166,7 @@ type packReasoner struct {
 func (r *packReasoner) Reason(_ context.Context, p ContextPack) (Plan, error) {
 	r.got = p
 	r.n++
-	return Plan{ActionClass: ClassRemediate, Summary: "fix it"}, nil
+	return Plan{ActionClass: ClassRemediate, Summary: "fix it now", Rationale: testRationale}, nil
 }
 
 type fakeFactors struct {

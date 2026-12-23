@@ -52,6 +52,7 @@ type Metrics struct {
 	correlateBufferLimit *prometheus.GaugeVec
 	baseImageRunning     *prometheus.GaugeVec
 	packageDepartures    *prometheus.GaugeVec
+	malFeedSkipped       *prometheus.CounterVec
 
 	// deletion is the observe-only deletion signal — see metrics_deletion.go.
 	deletion deletionMetrics
@@ -188,6 +189,7 @@ func New() *Metrics {
 		deletion:          newDeletionMetrics(),
 		baseImageRunning:  newBaseImageRunning(),
 		packageDepartures: newPackageDepartures(),
+		malFeedSkipped:    newMalFeedSkipped(),
 		evalByConnector:   map[string]map[string]CheckEvaluability{},
 	}
 	reg.MustRegister(m.deletion.collectors()...)
@@ -201,6 +203,7 @@ func New() *Metrics {
 		m.engineSync, m.graphTierEmpty, m.enginePhase,
 		m.costCollect, m.costLastSuccess, m.costSnapshotRows,
 		m.notifyDelivery, m.baseImageRunning, m.packageDepartures,
+		m.malFeedSkipped,
 	)
 	return m
 }

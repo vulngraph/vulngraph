@@ -116,13 +116,13 @@ func TestResponseContractMalFeedTransientFailureMustRemainRetryable(t *testing.T
 				}
 				return transport.RoundTrip(req)
 			})
-			_, watermark, err := c.FetchSince(t.Context(), "old")
+			_, watermark, _, err := c.FetchSince(t.Context(), "old")
 			assert.True(t, err != nil || watermark == "old", "watermark must not advance past a transiently unread commit or advisory")
 			if err != nil || watermark == "" {
 				watermark = "old"
 			}
 			healthy = true
-			recovered, _, err := c.FetchSince(t.Context(), watermark)
+			recovered, _, _, err := c.FetchSince(t.Context(), watermark)
 			require.NoError(t, err)
 			require.Len(t, recovered, 1, "the next successful run must recover the skipped advisory")
 		})

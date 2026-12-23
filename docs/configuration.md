@@ -205,7 +205,7 @@ serve-to-worker graph RPC, ignore them and never go through the proxy.
 | `GITHUB_MAX_PAGES` | worker | `50` | int | No | Pagination ceiling for the GitHub collector (about 5,000 repos at the default). Raise if inventory looks truncated. |
 | `OKTA_MAX_PAGES` | worker | `50` | int | No | Pagination ceiling for the Okta collector (about 10,000 users). |
 | `GOOGLE_MAX_PAGES` | worker | `20` | int | No | Pagination ceiling for the Google Workspace collector (about 10,000 users). |
-| `GITHUB_MALFEED_TOKEN` | worker | none (unauthenticated, 60 requests/hour) | GitHub token | Yes | Optional token for the malicious-package feed. Only buys rate-limit headroom. |
+| `GITHUB_MALFEED_TOKEN` | worker | none (unauthenticated, 60 requests/hour) | GitHub token | Yes | Optional token for the malicious-package feed. Raises GitHub's rate limit from 60 to 5000 requests/hour and buys nothing else. Without it, a run that hits the limit waits until GitHub's reset time instead of failing. |
 | `INTEL_KEV_DISABLED` | worker, scanner (schedule) | off (feed on) | switch | No | Stops fetching the CISA Known Exploited Vulnerabilities catalog. Findings are no longer flagged `known_exploited` or escalated for it. |
 | `INTEL_EPSS_DISABLED` | worker, scanner (schedule) | off (feed on) | switch | No | Stops fetching FIRST.org EPSS scores. CVE findings then get no EPSS points. |
 | `INTEL_MALFEED_DISABLED` | worker, scanner (schedule) | off (feed on) | switch | No | Stops reading the OpenSSF malicious-packages feed from GitHub (the fast malicious-package detection path). |

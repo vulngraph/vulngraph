@@ -655,6 +655,7 @@ var workerOnlyMetricNames = map[string]bool{
 	"graph_forget_tombstones_written_total":               true,
 	"graph_forget_enforcing":                              true,
 	"graph_reasoncache_lookups_total":                     true,
+	"graph_osv_malfeed_skipped_files_total":               true,
 }
 
 // scannerOnlyMetricNames is the scanner-pod counterpart of

@@ -461,7 +461,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		assets: deps.Assets, findings: deps.Findings,
 		catalogue: deps.BaseImageCatalogue, metrics: deps.Metrics, deletions: depReaders.deletions,
 	})
-	river.AddWorker(workers, &MalFeedWorker{querier: deps.MalFeed, assets: deps.Assets, findings: deps.Findings, pool: pool})
+	river.AddWorker(workers, &MalFeedWorker{querier: deps.MalFeed, assets: deps.Assets, findings: deps.Findings, pool: pool, metrics: deps.Metrics})
 	river.AddWorker(workers, &DistroAdvisoryWorker{fetcher: deps.DistroAdvisories, sources: deps.DistroAdvisorySources, assets: deps.Assets, findings: deps.Findings, departures: depReaders})
 	river.AddWorker(workers, &CorrelateWorker{
 		correlate:     deps.Correlate,

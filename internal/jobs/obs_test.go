@@ -3,8 +3,11 @@ package jobs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
+	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 	"github.com/stretchr/testify/require"
 
@@ -49,6 +52,23 @@ func TestObsMiddleware_StampsFeedOnSuccess(t *testing.T) {
 	if got := testutil.CollectAndCount(m2.Registry(), "graph_feed_last_success_timestamp_seconds"); got != 0 {
 		t.Fatalf("failed refresh must not stamp feed gauge, got %d", got)
 	}
+}
+
+func TestObsMiddleware_SnoozeIsNotAnError(t *testing.T) {
+	m := obs.New()
+	mw := &obsMiddleware{m: m}
+	snoozed := fmt.Errorf("wrapped: %w", river.JobSnooze(time.Minute))
+
+	err := mw.Work(context.Background(), &rivertype.JobRow{Kind: "refresh_osv_malfeed", Queue: "enrich"},
+		func(context.Context) error { return snoozed })
+	require.ErrorIs(t, err, snoozed)
+
+	got := map[string]float64{}
+	for _, sample := range gatherMetric(t, m.Registry(), "graph_job_runs_total") {
+		got[labelValue(sample, "status")] = sample.GetCounter().GetValue()
+	}
+	require.Equal(t, map[string]float64{"snoozed": 1}, got)
+	require.Zero(t, testutil.CollectAndCount(m.Registry(), "graph_feed_last_success_timestamp_seconds"), "a snoozed refresh must not stamp the feed")
 }
 
 // Regression guard: obsMiddleware records a failure as a

@@ -33,13 +33,18 @@ const maxUnreadNamed = 5
 
 // collectionDeadline is when collection must stop: the job's deadline less the
 // write reserve. A ctx without a deadline (a direct call, not River) is given
-// syncJobTimeout from now.
+// syncJobTimeout from now. A deadline shorter than the reserve itself would
+// leave collection no time at all, so every sweep would be cut and partial;
+// then a third of the remaining time is reserved instead.
 func collectionDeadline(ctx context.Context, now time.Time) time.Time {
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		deadline = now.Add(syncJobTimeout)
 	}
-	return deadline.Add(-syncWriteReserve)
+	if cut := deadline.Add(-syncWriteReserve); cut.After(now) {
+		return cut
+	}
+	return deadline.Add(-deadline.Sub(now) / 3)
 }
 
 // collectWithinBudget runs the collector until deadline. A collection cut off

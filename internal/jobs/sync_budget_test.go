@@ -58,6 +58,17 @@ func TestCollectionDeadline_LeavesWriteReserve(t *testing.T) {
 		"a context with no deadline is measured from now, not from an assumed job start")
 }
 
+// A job deadline shorter than the write reserve must still leave collection
+// time; otherwise every sweep is cut, partial, and never counts as unchanged.
+func TestCollectionDeadline_ShortDeadlineStillCollects(t *testing.T) {
+	now := time.Now()
+	ctx, cancel := context.WithDeadline(t.Context(), now.Add(time.Minute))
+	defer cancel()
+	got := collectionDeadline(ctx, now)
+	assert.True(t, got.After(now), "collection must get time before a short deadline")
+	assert.Equal(t, now.Add(40*time.Second), got, "a third of the remaining time is kept for writes")
+}
+
 // The write phase must still have its whole reserve after collection ran into
 // its deadline, and what was collected must be kept, flagged partial.
 func TestCollectWithinBudget_DeadlineLeavesWritePhaseItsBudget(t *testing.T) {

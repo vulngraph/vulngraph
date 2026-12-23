@@ -132,3 +132,15 @@ func TestWriteHTTPErrorViolations(t *testing.T) {
 	WriteHTTPErrorViolations(rec, InvalidInput("x"), nil)
 	require.NotContains(t, rec.Body.String(), "violations")
 }
+
+func TestWriteHTTPMethodNotAllowed(t *testing.T) {
+	rec := httptest.NewRecorder()
+	WriteHTTPMethodNotAllowed(context.Background(), rec, []string{"POST", "DELETE"})
+
+	require.Equal(t, http.StatusMethodNotAllowed, rec.Code)
+	require.Equal(t, "POST, DELETE", rec.Header().Get("Allow"))
+	resp := decode(t, rec)
+	require.Equal(t, "/errors/method-not-allowed", resp.Type)
+	require.Equal(t, "Method Not Allowed", resp.Title)
+	require.Equal(t, "METHOD_NOT_ALLOWED", resp.ErrCode)
+}

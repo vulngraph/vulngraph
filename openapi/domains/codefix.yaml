@@ -12,12 +12,13 @@ components:
         parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
         responses:
           '200':
-            description: The links, newest first; empty when none.
+            description: The links, newest first; empty when the finding has none.
             content:
               application/json:
                 schema: { $ref: '#/components/schemas/FindingCodeFix' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
   schemas:
     CodeFixLink:
       type: object

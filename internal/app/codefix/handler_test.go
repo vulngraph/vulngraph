@@ -48,12 +48,31 @@ func TestFindingLinks_NoLinksIsAnEmptyList(t *testing.T) {
 	assert.JSONEq(t, `{"links":[]}`, rec.Body.String())
 }
 
+func TestFindingLinks_UnknownFindingIs404(t *testing.T) {
+	w := newWorld()
+	delete(w.findings.byID, findingID)
+	rec := get(t, w.svc, context.Background())
+	require.Equal(t, http.StatusNotFound, rec.Code)
+	assert.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
+	assert.NotContains(t, rec.Body.String(), `"links"`)
+}
+
 func TestFindingLinks_AccountLimitedGets403(t *testing.T) {
 	w, _ := linked(t)
 	scope, _ := estatescope.New([]string{"111122223333"})
 	rec := get(t, w.svc, estatescope.With(context.Background(), scope))
 	require.Equal(t, http.StatusForbidden, rec.Code)
 	assert.NotContains(t, rec.Body.String(), "acme-corp")
+}
+
+// The scope check runs before the finding lookup, so a scoped caller cannot
+// tell an absent finding from one outside its accounts.
+func TestFindingLinks_AccountLimitedUnknownFindingGets403(t *testing.T) {
+	w := newWorld()
+	delete(w.findings.byID, findingID)
+	scope, _ := estatescope.New([]string{"111122223333"})
+	rec := get(t, w.svc, estatescope.With(context.Background(), scope))
+	require.Equal(t, http.StatusForbidden, rec.Code)
 }
 
 func TestFindingLinks_ShowNoEmailAndNoRawPollError(t *testing.T) {

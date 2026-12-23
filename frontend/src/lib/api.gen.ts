@@ -6739,7 +6739,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The links, newest first; empty when none. */
+            /** @description The links, newest first; empty when the finding has none. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6750,6 +6750,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     resolveFinding: {

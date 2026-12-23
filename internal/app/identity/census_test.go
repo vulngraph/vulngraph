@@ -2,6 +2,7 @@ package identity
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -335,4 +336,12 @@ func TestIdentityQueriesCountDistinctIDs(t *testing.T) {
 	for _, q := range []string{identityNativeWorkloads, identityGCPDefaults, identitySSOCounts, identityStaleAccounts} {
 		require.Contains(t, q, "uniqExact")
 	}
+}
+
+func TestBuildCensus_NoStaleAccountsMarshalsEmptyArray(t *testing.T) {
+	c := buildCensus(censusInput{WorkloadRoleIDs: map[string]bool{}}, censusNow)
+
+	b, err := json.Marshal(c.Staleness)
+	require.NoError(t, err)
+	assert.Contains(t, string(b), `"stale_accounts":[]`)
 }

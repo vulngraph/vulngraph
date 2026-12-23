@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/pkg/log"
 	"go.opentelemetry.io/otel/trace"
@@ -249,6 +250,8 @@ func problemType(status int) string {
 		return "/errors/not-found"
 	case http.StatusConflict:
 		return "/errors/conflict"
+	case http.StatusMethodNotAllowed:
+		return "/errors/method-not-allowed"
 	case http.StatusRequestEntityTooLarge:
 		return "/errors/payload-too-large"
 	case http.StatusUnprocessableEntity:
@@ -410,4 +413,26 @@ func WriteHTTPRateLimitError(ctx context.Context, w http.ResponseWriter, retryAf
 	w.WriteHeader(http.StatusTooManyRequests)
 	_ = json.NewEncoder(w).Encode(resp)
 	log.FromContext(ctx).Warn().Int("retry_after", retryAfter).Msg("http: rate limited")
+}
+
+// WriteHTTPMethodNotAllowed writes a 405 Method Not Allowed problem with the
+// Allow header listing the methods the path does accept.
+func WriteHTTPMethodNotAllowed(ctx context.Context, w http.ResponseWriter, allowed []string) {
+	resp := ErrorResponse{
+		Type:    problemType(http.StatusMethodNotAllowed),
+		Title:   problemTitle(http.StatusMethodNotAllowed),
+		Status:  http.StatusMethodNotAllowed,
+		Detail:  "method not allowed",
+		ErrCode: "METHOD_NOT_ALLOWED",
+	}
+	if instance := traceIDFromCtx(ctx); instance != "" {
+		resp.Instance = "trace:" + instance
+	} else if reqID := requestIDFromCtx(ctx); reqID != "" {
+		resp.Instance = "req:" + reqID
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Allow", strings.Join(allowed, ", "))
+	w.WriteHeader(http.StatusMethodNotAllowed)
+	_ = json.NewEncoder(w).Encode(resp)
+	log.FromContext(ctx).Warn().Strs("allowed", allowed).Msg("http: method not allowed")
 }

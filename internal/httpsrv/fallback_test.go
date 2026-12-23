@@ -1,6 +1,7 @@
 package httpsrv
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/pkg/errs"
 )
 
 func newTestServer() *http.Server {
@@ -29,6 +31,10 @@ func TestAPIFallback_WrongMethodIsProblem405(t *testing.T) {
 	require.Equal(t, http.StatusMethodNotAllowed, rec.Code)
 	require.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
 	require.Equal(t, "POST", rec.Header().Get("Allow"))
+	var problem errs.ErrorResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &problem))
+	require.Equal(t, "/errors/method-not-allowed", problem.Type)
+	require.Equal(t, "METHOD_NOT_ALLOWED", problem.ErrCode)
 }
 
 func TestAPIFallback_NonAPIPathStillServesSPA(t *testing.T) {

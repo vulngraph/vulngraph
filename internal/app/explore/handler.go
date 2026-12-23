@@ -215,7 +215,7 @@ func (h *Handler) Expand(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("graph expand failed"))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, res.NonNil())
+	writeJSON(r.Context(), w, http.StatusOK, h.withAddresses(r.Context(), res))
 }
 
 // cypherRequest is the body for POST /api/graph/cypher.

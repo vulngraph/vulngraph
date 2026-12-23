@@ -479,7 +479,7 @@ const GROUP_OPTIONS: { value: GroupBy; label: string }[] = [
 type GResultNode = GraphResult["nodes"][number];
 type GResultEdge = GraphResult["edges"][number];
 
-function mergeGraph(base: GraphResult, extraNodes: GResultNode[], extraEdges: GResultEdge[]): GraphResult {
+export function mergeGraph(base: GraphResult, extraNodes: GResultNode[], extraEdges: GResultEdge[], extraKnown: boolean): GraphResult {
   const nodes = [...(base.nodes ?? [])];
   const seenN = new Set(nodes.map((n) => n.id));
   for (const n of extraNodes) if (!seenN.has(n.id)) { seenN.add(n.id); nodes.push(n); }
@@ -489,18 +489,18 @@ function mergeGraph(base: GraphResult, extraNodes: GResultNode[], extraEdges: GR
     const k = `${e.src_id}|${e.dst_id}|${e.edge_type}`;
     if (!seenE.has(k)) { seenE.add(k); edges.push(e); }
   }
-  return { nodes, edges, truncated: base.truncated, addresses_known: base.addresses_known, columns: base.columns, rows: base.rows };
+  return { nodes, edges, truncated: base.truncated, addresses_known: base.addresses_known && extraKnown, columns: base.columns, rows: base.rows };
 }
 
 function GraphResult({ result, graphNodeCount, centerId, navigate, onQueryFromNode, onLimit50 }: { result?: GraphResult; graphNodeCount?: number; centerId?: string; navigate: ReturnType<typeof useNavigate>; onQueryFromNode?: (id: string) => void; onLimit50?: () => void }) {
   const [groupBy, setGroupBy] = useState<GroupBy>("none");
   const [viewMode, setViewMode] = useState<"graph" | "table">("graph");
-  const [extra, setExtra] = useState<{ nodes: GResultNode[]; edges: GResultEdge[] }>({ nodes: [], edges: [] });
+  const [extra, setExtra] = useState<{ nodes: GResultNode[]; edges: GResultEdge[]; known: boolean }>({ nodes: [], edges: [], known: true });
   const [expandingId, setExpandingId] = useState<string | null>(null);
 
   // Reset expand-additions on every new result, but remember the user's last
   // graph/table choice for the session — don't force back to "graph" each run.
-  useEffect(() => { setExtra({ nodes: [], edges: [] }); }, [result]);
+  useEffect(() => { setExtra({ nodes: [], edges: [], known: true }); }, [result]);
 
   const expand = useMutation({
     mutationFn: (id: string) => api.get<GraphResult>(`/api/graph/expand?id=${encodeURIComponent(id)}`),
@@ -509,11 +509,12 @@ function GraphResult({ result, graphNodeCount, centerId, navigate, onQueryFromNo
     onSuccess: (data) => setExtra((prev) => ({
       nodes: [...prev.nodes, ...data.nodes],
       edges: [...prev.edges, ...data.edges],
+      known: prev.known && data.addresses_known,
     })),
   });
 
   const merged = useMemo(
-    () => (result ? mergeGraph(result, extra.nodes, extra.edges) : undefined),
+    () => (result ? mergeGraph(result, extra.nodes, extra.edges, extra.known) : undefined),
     [result, extra],
   );
 

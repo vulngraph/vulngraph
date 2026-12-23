@@ -101,6 +101,33 @@ func TestCypherHandler_ReturnsHydratedAddresses(t *testing.T) {
 	require.Equal(t, "203.0.113.7", got.Nodes[0].PublicIP)
 }
 
+func TestExpandHandler_ReturnsHydratedAddresses(t *testing.T) {
+	reader := &fakeAddresses{byID: map[string]Address{"c": {PublicIP: "203.0.113.9"}}}
+	h := NewHandler(NewService(graph(), WithAddressReader(reader)), nil)
+
+	rec := httptest.NewRecorder()
+	h.Expand(rec, httptest.NewRequest(http.MethodGet, "/api/graph/expand?id=a", nil))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	var got struct {
+		Nodes []struct {
+			ID       string `json:"id"`
+			PublicIP string `json:"public_ip"`
+		} `json:"nodes"`
+		AddressesKnown bool `json:"addresses_known"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.True(t, got.AddressesKnown)
+	found := false
+	for _, n := range got.Nodes {
+		if n.ID == "c" {
+			found = true
+			require.Equal(t, "203.0.113.9", n.PublicIP)
+		}
+	}
+	require.True(t, found)
+}
+
 func TestCypherHandler_LookupFailureStillReturnsNodes(t *testing.T) {
 	reader := &fakeAddresses{err: errors.New("clickhouse down")}
 	h := NewHandler(NewService(graph(), WithAddressReader(reader)), &resultCypher{res: exposedResult()})

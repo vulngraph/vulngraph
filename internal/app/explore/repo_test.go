@@ -47,8 +47,9 @@ func TestChunkIDs_EmptyAndUnderSizeInputs(t *testing.T) {
 // the same corpse-read the Assets page was fixed for.
 func TestSeedReadersApplyInventoryGate(t *testing.T) {
 	for name, q := range map[string]string{
-		"seedByIDs":   seedByIDs,
-		"seedByMatch": seedByMatch,
+		"seedByIDs":      seedByIDs,
+		"seedByMatch":    seedByMatch,
+		"addressesByIDs": addressesByIDs,
 	} {
 		require.Contains(t, q, asset.EphemeralLivenessCond,
 			"%s reads the raw assets table for UI-facing graph nodes and must exclude dead ephemeral resources", name)

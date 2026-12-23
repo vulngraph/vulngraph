@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
+import { mergeGraph } from "./Explore";
 
 // The Graph page is now a single Cypher workbench — no tabs.
 
@@ -212,4 +213,11 @@ test("table view says unknown, not a dash, when the address lookup failed", asyn
 
   expect(await screen.findByText("unknown")).toBeInTheDocument();
   expect(screen.queryByText("—")).not.toBeInTheDocument();
+});
+
+test("merging expanded nodes keeps addresses unknown unless every result was looked up", () => {
+  const base = { nodes: [], edges: [], truncated: false, addresses_known: true, columns: [], rows: [] };
+  expect(mergeGraph(base, [], [], true).addresses_known).toBe(true);
+  expect(mergeGraph(base, [], [], false).addresses_known).toBe(false);
+  expect(mergeGraph({ ...base, addresses_known: false }, [], [], true).addresses_known).toBe(false);
 });

@@ -9028,7 +9028,7 @@ var mutations = []Mutation{
 		Guard: "TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead", Pkg: "./internal/app/identity",
 		File: "internal/app/identity/census.go",
 		Old:  "\t\tif !read[mapping[p]] {\n",
-		New:  "\t\tif !read[\"okta\"] {\n",
+		New:  "\t\tif _ = p; !read[\"okta\"] {\n",
 		Why:  "any collected Okta directory names the people every SAML provider signs in, a second tenant or an okta-legacy provider included",
 	},
 	{
@@ -9175,7 +9175,7 @@ var mutations = []Mutation{
 		Guard: "TestGet_AssemblesEverySection", Pkg: "./internal/app/overview",
 		File: "internal/app/overview/service.go",
 		Old:  "\t\tswitch c.Health(now) {\n",
-		New:  "\t\tswitch connector.HealthOK {\n",
+		New:  "\t\tswitch _ = now; connector.HealthOK {\n",
 		Why:  "get_estate_overview counts every sync_status ok as synced, so partial and stale connectors read as healthy while Home says they are not",
 	},
 	{

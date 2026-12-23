@@ -31,9 +31,20 @@ export function installedSummary(loc: AssetLocations): string {
   const atLeast = loc.truncated ? "at least " : "";
   const accounts = loc.accounts.length;
   const across = accounts > 0 ? ` across ${atLeast}${plural(accounts, "account")}` : "";
-  const running = `${loc.truncated || loc.running_truncated ? "at least " : ""}${loc.running_image_count} running`;
   const others = hasOthers ? `; also ${otherRunnersText(loc)}` : "";
-  return `Installed in ${atLeast}${plural(n, "image")}${across} (${running})${others}`;
+  return `Installed in ${atLeast}${plural(n, "image")}${across} (${runningSummary(loc)})${others}`;
+}
+
+// runningSummary counts the running images. An image with no workload and
+// running_known false is unmeasured (a cut workload read, or runtimes with no
+// workload inventory), so the count is then a lower bound, and "0 running" is
+// "running: unknown", never a measurement.
+function runningSummary(loc: AssetLocations): string {
+  const unmeasured = loc.images.some((im) => im.running_count === 0 && !im.running_known);
+  const why = unmeasured && loc.running_gap ? ` — ${loc.running_gap}` : "";
+  if (unmeasured && loc.running_image_count === 0) return `running: unknown${why}`;
+  const atLeast = loc.truncated || loc.running_truncated || unmeasured ? "at least " : "";
+  return `${atLeast}${loc.running_image_count} running${why}`;
 }
 
 // Mirrors packageHostTypes in internal/app/asset/packages_of.go (TestFrontendVMTypesMatch pins them).
@@ -81,14 +92,15 @@ export function imageLabel(im: InstalledImage): string {
 }
 
 // runningLabel is the running state of an image: a count, "registry only" for
-// an image seen only in a registry listing, "unknown" when the workload read
-// was cut short.
+// an image seen only in a registry listing, "running: unknown" when no
+// workload was found but that is not a measurement (the workload read was cut
+// short, or a container runtime has no workload inventory).
 export function runningLabel(im: InstalledImage, runningTruncated = false): string {
   if (im.running_count > 0) {
     const atLeast = runningTruncated ? "at least " : "";
     return `running: ${atLeast}${im.running_count} workload${im.running_count === 1 ? "" : "s"}`;
   }
-  if (!im.running_known) return "unknown";
+  if (!im.running_known) return "running: unknown";
   return im.in_registry ? "registry only" : "no running workload seen";
 }
 

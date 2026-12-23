@@ -2798,7 +2798,7 @@ export interface components {
             pushed_at?: string;
             /** @description Live workloads running the image. */
             running_count: number;
-            /** @description False when the workload read was cut short and found none for this image; running_count 0 is then not a measurement. */
+            /** @description False when the image has no workload and that is not a measurement: the workload read was cut short (running_truncated) or a container runtime has no workload inventory (running_gap). running_count 0 is then unknown, never "not running". */
             running_known: boolean;
             /** @description The first workloads running the image. */
             running: components["schemas"]["RunningWorkload"][];
@@ -2818,6 +2818,8 @@ export interface components {
             truncated: boolean;
             /** @description The workload read stopped at its cap; an image with running_known false has no measurement. */
             running_truncated: boolean;
+            /** @description Present when an image with no workload is not known to run on nothing because container runtimes lack a workload inventory (the same gap repository_lineage reports) or the inventory could not be read. */
+            running_gap?: string;
             /** @description Runners of the package that are not container images (virtual machines, repositories); not listed here. Meaningful only when other_runners_known. */
             other_runner_count: number;
             /** @description False when the count was not read; an account-limited caller cannot have it limited to their accounts. */
@@ -3824,6 +3826,11 @@ export interface components {
             reasoning_known: boolean;
             /** @description False when the score-factor read failed. factors is then absent, which is not the same as there being no breakdown. */
             factors_known: boolean;
+            /**
+             * Format: date-time
+             * @description When the score factors were recorded. Each factor's detail is a SNAPSHOT from then, while narrative, blast and repository_lineage are read live, so a count in a factor can differ from the same count in the narrative. Absent when the finding was never scored.
+             */
+            factors_as_of?: string;
             /** @description The 7-step layered decision trace — plan, confidence (decaying memory), blast radius, and CoVe concerns. This is a SNAPSHOT from decided_at, not recomputed on this request (except safety_band, which is refreshed live) — it can disagree with the live blast/must_fix data above if the graph has changed since. */
             reasoning?: {
                 action_class?: string;

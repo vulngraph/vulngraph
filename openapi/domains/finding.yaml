@@ -638,6 +638,14 @@ components:
           description: >
             False when the score-factor read failed. factors is then absent,
             which is not the same as there being no breakdown.
+        factors_as_of:
+          type: string
+          format: date-time
+          description: >
+            When the score factors were recorded. Each factor's detail is a
+            SNAPSHOT from then, while narrative, blast and repository_lineage
+            are read live, so a count in a factor can differ from the same
+            count in the narrative. Absent when the finding was never scored.
         reasoning:
           type: object
           description: >-

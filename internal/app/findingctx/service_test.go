@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -37,10 +38,13 @@ func (f fakeReason) Get(context.Context, string) (reasoncache.Entry, error) {
 	return f.entry, f.err
 }
 
-type fakeFactors struct{ factors []enrich.Factor }
+type fakeFactors struct {
+	factors []enrich.Factor
+	asOf    time.Time
+}
 
-func (f fakeFactors) Factors(context.Context, string) ([]enrich.Factor, error) {
-	return f.factors, nil
+func (f fakeFactors) FactorsAsOf(context.Context, string) ([]enrich.Factor, time.Time, error) {
+	return f.factors, f.asOf, nil
 }
 
 func svc(find fakeFindings, reason fakeReason, fac fakeFactors) *Service {

@@ -1,8 +1,9 @@
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { ShieldCheck } from "lucide-react";
 import {
-  useBelief, useEscalationPaths, useFinding,
+  useAssetLocations, useBelief, useEscalationPaths, useFinding,
 } from "../lib/queries";
+import { emptyBlastText, escalationAnswers } from "../lib/findingSignals";
 import { BackLink, Card, ErrorNote, KevBadge, Loading, ScoreBadge, SeverityBadge } from "../components/ui";
 import { MustFixBadge } from "../components/MustFixBadge";
 import { BeliefPanel } from "../components/BeliefPanel";
@@ -30,6 +31,9 @@ export function FindingDetail() {
   const resourceId = q.data?.resource_id ?? undefined;
   const escalation = useEscalationPaths(resourceId);
   const belief = useBelief(id);
+  const isPackage = !!resourceId && (q.data?.resource_type === "package" || isPackageId(resourceId));
+  // Same key as PackageInstallSummary's read, so this shares its request.
+  const locations = useAssetLocations(resourceId ?? "", isPackage);
 
   if (q.isLoading) return <Loading />;
   if (q.isError) return <ErrorNote message={(q.error as Error).message} />;
@@ -81,9 +85,9 @@ export function FindingDetail() {
                 label={`${escalation.data.chains}${escalation.data.truncated ? "+" : ""} assumable high-risk role${escalation.data.chains !== 1 ? "s" : ""}`}
                 className="border-orange/30 bg-orange/10 text-orange"
               />
-            ) : (
+            ) : escalationAnswers(f.resource_type, f.resource_id) ? (
               <Pill label="No assumable high-risk roles found" className="border-emerald/30 bg-emerald/10 text-emerald" />
-            )
+            ) : null
           )}
         </div>
       </div>
@@ -227,17 +231,25 @@ export function FindingDetail() {
                 )}
               </div>
             )}
-            {(f.blast.count ?? 0) === 0 && (
-              <div className="text-[11px] text-text-3 mt-1">
-                {f.blast.known !== true ? (
-                  <span className="text-amber" title="The blast-radius walk did not report a measurement — this is not evidence the resource is isolated.">
-                    Blast radius unmeasured
-                  </span>
-                ) : (
-                  "Isolated — no reachable assets"
-                )}
-              </div>
-            )}
+            {(f.blast.count ?? 0) === 0 && (() => {
+              const empty = emptyBlastText({
+                known: f.blast.known,
+                dependents: f.impact?.dependents,
+                dependentsKnown: f.impact?.dependents_known,
+                installs: isPackage ? locations.data?.image_count : undefined,
+              });
+              return (
+                <div className="text-[11px] text-text-3 mt-1">
+                  {empty.tone === "amber" ? (
+                    <span className="text-amber" title="The blast-radius walk did not report a measurement — this is not evidence the resource is isolated.">
+                      {empty.text}
+                    </span>
+                  ) : (
+                    empty.text
+                  )}
+                </div>
+              );
+            })()}
           </dl>
         </Card>
       </div>

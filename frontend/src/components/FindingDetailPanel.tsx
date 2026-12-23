@@ -14,6 +14,7 @@ import { BeliefPanel } from "./BeliefPanel";
 import { SlideOver } from "./SlideOver";
 import { shortenId } from "../lib/format";
 import { factorLabel } from "../lib/labels";
+import { factorsAsOfLabel } from "../lib/findingSignals";
 import { expiryBounds, expiryToISO } from "../lib/expiry";
 import { ExpiryPicker } from "./SuppressionExpiry";
 import { EnvironmentBadge, OwnerBadge } from "./Ownership";
@@ -241,7 +242,13 @@ export function ScoreFactors({ finding: f, className = "" }: { finding: FindingC
     <div className={`rounded-lg border border-border-subtle bg-surface p-3 ${className}`}>
       <div className="mb-2 flex items-baseline justify-between gap-3">
         <span className="text-[11px] uppercase tracking-wide text-text-3">Why score {f.score}</span>
-        <span className="text-[11px] text-text-3">graph-grounded evidence</span>
+        <span
+          className="text-[11px] text-text-3"
+          title="Each factor is a snapshot from when the finding was scored; the risk story and graph sections are read live, so their counts can differ."
+          data-testid="factors-as-of"
+        >
+          {factorsAsOfLabel(f.factors_as_of)}
+        </span>
       </div>
       <div className="space-y-1.5">
         {f.factors.map((factor, i) => {

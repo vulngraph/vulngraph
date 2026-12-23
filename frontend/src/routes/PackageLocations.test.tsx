@@ -296,6 +296,19 @@ test("installedSummary treats a truncated list as a lower bound in every count",
   );
 });
 
+// The live case: one image, no workload seen, but 17 runtimes have no
+// workload inventory. That is "running: unknown", never "(0 running)".
+test("installedSummary says running is unknown when runtimes lack workload inventory", () => {
+  const gap = "17 container runtimes have no workload inventory (10 eks_cluster, 7 lambda_function)";
+  const unmeasured = { ...registryImage, running_known: false };
+  expect(
+    installedSummary({ ...locations, image_count: 1, accounts: ["444455556666"], running_image_count: 0, images: [unmeasured], running_gap: gap }),
+  ).toBe(`Installed in 1 image across 1 account (running: unknown — ${gap})`);
+  expect(installedSummary({ ...locations, images: [runningImage, unmeasured], running_gap: gap })).toBe(
+    `Installed in 2 images across 2 accounts (at least 1 running — ${gap})`,
+  );
+});
+
 test("an empty truncated list is unknown, never none", () => {
   const empty = { ...locations, image_count: 0, images: [], accounts: [], running_image_count: 0 };
   expect(installedSummary({ ...empty, truncated: true })).toMatch(/^Unknown/);
@@ -314,7 +327,7 @@ test("other runners are labelled apart from images and bounded", () => {
 });
 
 test("a registry image whose workload read was cut short is unknown, not registry only", () => {
-  expect(runningLabel({ ...registryImage, in_registry: true, running_known: false })).toBe("unknown");
+  expect(runningLabel({ ...registryImage, in_registry: true, running_known: false })).toBe("running: unknown");
   expect(runningLabel(registryImage)).toBe("registry only");
   expect(runningLabel({ ...registryImage, in_registry: false })).toBe("no running workload seen");
 });

@@ -20,7 +20,11 @@ type LocationsResponse struct {
 	Accounts          []string `json:"accounts"`
 	Truncated         bool     `json:"truncated"`
 	RunningTruncated  bool     `json:"running_truncated"`
-	OtherRunnerCount  int      `json:"other_runner_count"`
+	// RunningGap says why an image with no workload has running_known false
+	// beyond running_truncated: container runtimes without a workload
+	// inventory, or an unreadable inventory.
+	RunningGap       string `json:"running_gap,omitempty"`
+	OtherRunnerCount int    `json:"other_runner_count"`
 	// OtherRunnersKnown false means the count was not read (an account-limited
 	// caller); OtherRunnersAtLeast means it stopped at its cap.
 	OtherRunnersKnown   bool            `json:"other_runners_known"`
@@ -43,8 +47,9 @@ type locationImage struct {
 	InRegistryKnown bool   `json:"in_registry_known"`
 	InRegistryAsOf  string `json:"in_registry_as_of,omitempty"`
 	PushedAt        string `json:"pushed_at,omitempty"`
-	// RunningKnown false means the workload read was cut short and found none
-	// for this image: running_count 0 is then not a measurement.
+	// RunningKnown false means the image has no workload and that is not a
+	// measurement: the workload read was cut short, or a container runtime has
+	// no workload inventory (running_gap says which).
 	RunningCount int                   `json:"running_count"`
 	RunningKnown bool                  `json:"running_known"`
 	Running      []runningWorkloadResp `json:"running"`
@@ -74,7 +79,7 @@ type imageOwnerResponse struct {
 func ToLocationsResponse(l Locations) LocationsResponse {
 	resp := LocationsResponse{
 		AssetID: l.AssetID, ImageCount: len(l.Images), RunningImageCount: l.RunningImageCount(),
-		Accounts: append([]string{}, l.AccountIDs()...), Truncated: l.Truncated, RunningTruncated: l.RunningTruncated,
+		Accounts: append([]string{}, l.AccountIDs()...), Truncated: l.Truncated, RunningTruncated: l.RunningTruncated, RunningGap: l.RunningGap,
 		OtherRunnerCount: l.OtherRunners, OtherRunnersKnown: l.OtherRunnersKnown, OtherRunnersAtLeast: l.OtherRunnersAtLeast,
 		Images: make([]locationImage, 0, len(l.Images)),
 	}

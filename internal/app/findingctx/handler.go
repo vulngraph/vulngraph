@@ -115,7 +115,10 @@ type Response struct {
 	Provenance     provenanceResp `json:"provenance"`
 	Impact         impactResp     `json:"impact"`
 	Factors        []factorResp   `json:"factors,omitempty"`
-	Peers          []peerResp     `json:"peers,omitempty"`
+	// FactorsAsOf is when the factors were recorded. Their details are a
+	// snapshot from then, while narrative, blast and repository_lineage are live.
+	FactorsAsOf *time.Time `json:"factors_as_of,omitempty"`
+	Peers       []peerResp `json:"peers,omitempty"`
 }
 
 type noteResp struct {
@@ -448,6 +451,7 @@ func ToResponse(fc FindingContext) Response {
 			SafetyBand:   fc.Reasoning.SafetyBand, DecidedAt: fc.Reasoning.DecidedAt,
 		}
 	}
+	out.FactorsAsOf = enrichedTime(fc.FactorsAsOf)
 	for _, ft := range fc.Factors {
 		out.Factors = append(out.Factors, factorResp{
 			Source: ft.Source, Points: ft.Points, Floor: ft.Floor, Ceiling: ft.Ceiling,

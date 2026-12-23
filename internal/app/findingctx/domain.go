@@ -28,6 +28,10 @@ type FindingContext struct {
 	// ContextPack.FactorsKnown is false when the read failed: empty Factors is
 	// then not "no breakdown".
 	Factors []enrich.Factor
+	// FactorsAsOf is when Factors was recorded (zero when never enriched).
+	// A factor detail is a snapshot from then, while Narrative and the rest of
+	// the context are read live, so the two can differ.
+	FactorsAsOf time.Time
 	// Narrative is a deterministic plain-English risk story built from the graph
 	// signals (exposure, blast, identity, supply-chain) — the readable "why this
 	// matters (or doesn't)" rendered above the reasoning trace and returned by the

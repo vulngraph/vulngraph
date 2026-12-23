@@ -10510,6 +10510,20 @@ var mutations = []Mutation{
 		New:  "\t\ta.Type, a.Name, fmt.Sprintf(\"risk score %d/100\", a.RiskScore), findingsPart, blastPart, eventsPart)\n",
 		Why:  "the investigation summary prints the severity floor as \"risk score 0/100\" beside a scored medium finding",
 	},
+	{
+		Guard: "TestLocations_RunningKnownFollowsWorkloadInventory", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_locations.go",
+		Old:  "\treturn ClassifyDeploy(ev, inv) != DeployUnknown\n",
+		New:  "\treturn ev.Running || !ev.Truncated\n",
+		Why:  "an image in a registry reads as running on nothing while container runtimes have no workload inventory, contradicting the same package's deploy_state unknown",
+	},
+	{
+		Guard: "TestContext_FactorsCarryTheirAsOfTime", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/handler.go",
+		Old:  "\tout.FactorsAsOf = enrichedTime(fc.FactorsAsOf)\n",
+		New:  "",
+		Why:  "score factors frozen at enrichment are served beside the live narrative with no time, so their counts contradict it silently",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

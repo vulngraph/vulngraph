@@ -219,6 +219,58 @@ test.each([
   expect(screen.queryByText(/Isolated/)).not.toBeInTheDocument();
 });
 
+// The live case: a KEV package finding whose blast walk returned zero while it
+// has a dependent and ships in an image. It is not isolated, and the escalation
+// query (which starts from an Asset-labelled workload) is no answer for it.
+test("a package finding with dependents and installs is never isolated or escalation-clean", async () => {
+  const pkg = "pkg:pypi/brotli@1.0.9";
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/f1", () =>
+      HttpResponse.json({
+        ...context, resource_id: pkg, resource_type: "package", source: "supply_chain",
+        blast: { count: 0, known: true }, impact: { dependents: 1, dependents_known: true },
+        factors_as_of: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
+      }),
+    ),
+    http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })),
+    http.get(`/api/assets/${encodeURIComponent(pkg)}/locations`, () =>
+      HttpResponse.json({
+        asset_id: pkg, image_count: 1, running_image_count: 0, accounts: [], truncated: false, running_truncated: false,
+        running_gap: "17 container runtimes have no workload inventory (10 eks_cluster, 7 lambda_function)",
+        other_runner_count: 0, other_runners_known: true, other_runners_at_least: false,
+        images: [{
+          id: "image/sha256:abc", repository: "app", digest: "sha256:abc", in_registry: true, in_registry_known: true,
+          running_count: 0, running_known: false, running: [], owner_known: false, owners: [],
+        }],
+      }),
+    ),
+    http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false })),
+  );
+  renderApp("/investigate/findings/f1");
+
+  expect(await screen.findByText(/not isolated: 1 dependent, installed in 1 image/)).toBeInTheDocument();
+  expect(screen.queryByText(/Isolated — no reachable assets/)).not.toBeInTheDocument();
+  expect(screen.queryByText("No assumable high-risk roles found")).not.toBeInTheDocument();
+  expect(screen.getAllByText(/running: unknown — 17 container runtimes/).length).toBeGreaterThan(0);
+  expect(screen.getByTestId("factors-as-of")).toHaveTextContent("as scored 3h ago");
+});
+
+test("a workload with no escalation path keeps the clean chip", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/f1", () => HttpResponse.json({ ...context, resource_type: "ec2_instance" })),
+    http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })),
+    http.get("/api/assets/i-123/blast-radius", () =>
+      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, assets: [], edges: [] }),
+    ),
+    http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false })),
+  );
+  renderApp("/investigate/findings/f1");
+
+  expect(await screen.findByText("No assumable high-risk roles found")).toBeInTheDocument();
+});
+
 test("zero blast measured as known reads as isolated", async () => {
   withBlast({ count: 0, known: true });
   renderApp("/investigate/findings/f1");

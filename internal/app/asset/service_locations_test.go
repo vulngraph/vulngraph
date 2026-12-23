@@ -30,6 +30,9 @@ func locationsFixture() *fakeRepo {
 	f.assets["pod/1"] = Asset{ID: "pod/1", Name: "app-1", Type: "k8s_pod", Provider: ProviderKubernetes, Region: "prod-cluster", AccountID: "111122223333", Metadata: map[string]string{"namespace": "web"}}
 	f.assets["pod/2"] = Asset{ID: "pod/2", Name: "app-2", Type: "k8s_pod", Provider: ProviderKubernetes, Region: "prod-cluster", AccountID: "111122223333", Metadata: map[string]string{"namespace": "web"}}
 	f.assets["repo/example/app"] = Asset{ID: "repo/example/app", Name: "example/app", Type: "github_repo"}
+	// One fresh ECS cluster whose workloads are read: the workload inventory is
+	// complete, so an image no workload runs is measured as not running.
+	f.assets["ecs/main"] = Asset{ID: "ecs/main", Type: "ecs_cluster", LastSeen: time.Now(), Metadata: map[string]string{"standalone_tasks": "0"}}
 	f.addEdge(Edge{SrcID: "image/sha256:aaa", SrcType: "container_image", DstID: testPkgID, DstType: "package", EdgeType: "runs_package"})
 	f.addEdge(Edge{SrcID: "image/sha256:bbb", SrcType: "container_image", DstID: testPkgID, DstType: "package", EdgeType: "runs_package"})
 	f.addEdge(Edge{SrcID: "pod/1", SrcType: "k8s_pod", DstID: "image/sha256:aaa", DstType: "container_image", EdgeType: "runs_image"})
@@ -80,6 +83,42 @@ func TestLocations_PackageImagesWorkloadsAndOwner(t *testing.T) {
 	require.Empty(t, registryOnly.Running)
 	require.Empty(t, registryOnly.Owners, "no linking evidence is unknown, not unowned")
 	require.Empty(t, registryOnly.Tag)
+}
+
+// The locations read and repository_lineage's deploy_state share
+// ClassifyDeploy: an image with no workload is "not running" only while every
+// container runtime has a workload inventory.
+func TestLocations_RunningKnownFollowsWorkloadInventory(t *testing.T) {
+	tests := []struct {
+		name      string
+		repo      func(*fakeRepo) Repo
+		wantKnown bool
+		wantGap   string
+	}{
+		{"complete inventory", func(f *fakeRepo) Repo { return f }, true, ""},
+		{"an EKS cluster has no workload inventory", func(f *fakeRepo) Repo {
+			f.assets["eks/prod"] = Asset{ID: "eks/prod", Type: "eks_cluster", LastSeen: time.Now()}
+			return f
+		}, false, "1 container runtime has no workload inventory (1 eks_cluster)"},
+		{"no inventory source at all", func(f *fakeRepo) Repo {
+			delete(f.assets, "ecs/main")
+			return f
+		}, false, "no workload inventory source exists (no ECS, Kubernetes or Cloud Run inventory)"},
+		{"inventory unreadable", func(f *fakeRepo) Repo {
+			return &failingListRepo{fakeRepo: f}
+		}, false, "the workload inventory could not be read"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			l, err := NewService(tc.repo(locationsFixture())).Locations(context.Background(), testPkgID, LocationsFilter{})
+			require.NoError(t, err, "an unread inventory is unknown, never a failed locations read")
+			idle := imageByID(t, l, "image/sha256:bbb")
+			require.Zero(t, idle.RunningCount)
+			require.Equal(t, tc.wantKnown, idle.RunningKnown)
+			require.Equal(t, tc.wantGap, l.RunningGap)
+			require.True(t, imageByID(t, l, "image/sha256:aaa").RunningKnown, "a running workload is a measurement whatever the coverage")
+		})
+	}
 }
 
 func TestLocations_NoImages(t *testing.T) {

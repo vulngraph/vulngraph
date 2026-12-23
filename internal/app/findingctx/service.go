@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -33,7 +34,7 @@ type Reasoner interface {
 
 // FactorReader reads the per-source score breakdown. enrich.Service implements it.
 type FactorReader interface {
-	Factors(ctx context.Context, findingID string) ([]enrich.Factor, error)
+	FactorsAsOf(ctx context.Context, findingID string) ([]enrich.Factor, time.Time, error)
 }
 
 // Suppressions reads one finding's suppression standing. suppress.Service
@@ -90,6 +91,7 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		reasonEntry  reasoncache.Entry
 		reasonKnown  bool
 		factors      []enrich.Factor
+		factorsAsOf  time.Time
 		factorsKnown bool
 
 		suppression      suppress.State
@@ -142,12 +144,12 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 				logger.Error().Any("panic", r).Str("finding_id", id).Msg("findingctx: factors read panicked; skipped")
 			}
 		}()
-		fs, err := s.factors.Factors(ctx, id)
+		fs, asOf, err := s.factors.FactorsAsOf(ctx, id)
 		if err != nil {
 			logger.Warn().Err(err).Str("finding_id", id).Msg("findingctx: factors read failed; factors unknown")
 			return
 		}
-		factors, factorsKnown = fs, true
+		factors, factorsAsOf, factorsKnown = fs, asOf, true
 	}()
 	go func() {
 		defer wg.Done()
@@ -206,7 +208,7 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 	}
 
 	out := FindingContext{
-		ContextPack: pack, Factors: factors, Narrative: buildNarrative(pack),
+		ContextPack: pack, Factors: factors, FactorsAsOf: factorsAsOf, Narrative: buildNarrative(pack),
 		ReasoningKnown: reasonKnown,
 		Suppression:    suppression, SuppressionKnown: suppressionKnown,
 		Notes: notes, NotesKnown: notesKnown,

@@ -6119,6 +6119,7 @@
         "module:internal/app/asset/repo_package_runners.go",
         "module:internal/app/asset/repo_packages.go",
         "module:internal/app/asset/repo_packages_of.go",
+        "module:internal/app/asset/repo_provider.go",
         "module:internal/app/asset/repo_restamp_probe.go",
         "module:internal/app/asset/repo_retirement.go",
         "module:internal/app/asset/repo_sweep.go",

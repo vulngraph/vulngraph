@@ -73,11 +73,18 @@ type SupplyChainPath struct {
 	// state is exposure unmeasured, never none.
 	ExposureTier  string
 	ExposureKnown bool
+	// fingerprintExposureKnown is ExposureKnown judged with the repository read
+	// the fingerprint carries (fingerprintRepoRead), so a deferred SBOM inside
+	// the tolerance does not re-reason every package finding through exposure.
+	// exposureApplied records that the pack's exposure came from this path.
+	fingerprintExposureKnown bool
+	exposureApplied          bool
 }
 
 // applyExposure sets the workloads' rolled-up exposure as the package's own.
 func (p *SupplyChainPath) applyExposure(e *ExposureFlags) {
 	e.EdgeTier, e.EdgeKnown = p.ExposureTier, p.ExposureKnown
+	p.exposureApplied = true
 	if e.EdgeTier == asset.PublicAccessConfirmed {
 		e.InternetFacing = true
 	}
@@ -282,23 +289,26 @@ func (s *Service) deployState(ctx context.Context, path *SupplyChainPath, ev ass
 // the package. The package itself carries no exposed_to_internet edge, so
 // exposure can only come from where it runs.
 func (s *Service) rollUpExposure(ctx context.Context, path *SupplyChainPath) {
-	known := path.RepoRead == LineageComplete && path.WorkloadRead == LineageComplete && path.DeployState != asset.DeployUnknown
+	rest := path.WorkloadRead == LineageComplete && path.DeployState != asset.DeployUnknown
+	known := path.RepoRead == LineageComplete && rest
+	fpKnown := path.fingerprintRepoRead() == LineageComplete && rest
 	tier := asset.PublicAccessNone
 	for _, w := range path.Workloads {
 		t, ok := s.exposureEdgeTier(ctx, w.ID)
 		if !ok {
-			known = false
+			known, fpKnown = false, false
 			continue
 		}
 		switch t {
 		case asset.PublicAccessConfirmed:
-			path.ExposureTier, path.ExposureKnown = asset.PublicAccessConfirmed, true
+			path.ExposureTier, path.ExposureKnown, path.fingerprintExposureKnown = asset.PublicAccessConfirmed, true, true
 			return
 		case asset.PublicAccessPossible:
 			tier = asset.PublicAccessPossible
 		}
 	}
 	path.ExposureTier, path.ExposureKnown = tier, known || tier == asset.PublicAccessPossible
+	path.fingerprintExposureKnown = fpKnown || tier == asset.PublicAccessPossible
 }
 
 // sbomUnreadTolerance is the share of readable repository SBOMs, as 1 in N, that
@@ -309,8 +319,8 @@ func (s *Service) rollUpExposure(ctx context.Context, path *SupplyChainPath) {
 // one that fails every sweep: coverage records only that a repository is
 // unread, not why or for how long. A stable group of failing repositories at or
 // under the tolerance therefore keeps a verdict reasoned at full coverage
-// cached, while the narrative, which reads RepoRead and not this bucket, says
-// unknown. The trade-off is deliberate: telling the two apart would need a
+// cached, while the narrative and the displayed exposure, which read RepoRead
+// and not this bucket, say unknown. The trade-off is deliberate: telling the two apart would need a
 // per-repository failure age in the coverage read.
 const sbomUnreadTolerance = 10
 
@@ -400,7 +410,11 @@ func (p *SupplyChainPath) Summary() string {
 	}
 	switch p.DeployState {
 	case asset.DeployDeployed:
-		parts = append(parts, fmt.Sprintf("Deploy state: deployed (%d %s run it at runtime).", p.Running, countNoun(p.Running, "workload", "workloads")))
+		if p.Running > 0 {
+			parts = append(parts, fmt.Sprintf("Deploy state: deployed (%d %s run it at runtime).", p.Running, countNoun(p.Running, "workload", "workloads")))
+		} else {
+			parts = append(parts, "Deploy state: deployed (through a repository deployment link; no runtime evidence).")
+		}
 	case asset.DeployAbsent:
 		parts = append(parts, "Deploy state: absent from every inventoried runtime. No workload was found running this package, and every container runtime Vulngraph collects has a workload inventory.")
 	default:

@@ -726,7 +726,11 @@ func (p ContextPack) fingerprintExtra() []string {
 	if !p.Exposure.PeersKnown {
 		extra = append(extra, "peers:unknown")
 	}
-	if !p.Exposure.EdgeKnown {
+	edgeKnown := p.Exposure.EdgeKnown
+	if sc := p.SupplyChain; sc != nil && sc.exposureApplied {
+		edgeKnown = sc.fingerprintExposureKnown
+	}
+	if !edgeKnown {
 		extra = append(extra, "exp:edge:unknown")
 	} else if p.Exposure.EdgeTier == asset.PublicAccessPossible {
 		extra = append(extra, "exp:edge:possible")

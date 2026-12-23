@@ -56,11 +56,11 @@ func TestWriteStampIsTakenInsideTheBatchCallback(t *testing.T) {
 			if !ok {
 				return true
 			}
-			switch {
-			case sel.Sel.Name == "writeStamp":
+			switch sel.Sel.Name {
+			case "writeStamp":
 				stamps++
 				require.Truef(t, inBatchCallback[call], "%s takes its write stamp outside the r.ch.Batch callback", name)
-			case sel.Sel.Name == "Now":
+			case "Now":
 				if id, ok := sel.X.(*ast.Ident); ok && id.Name == "time" {
 					require.Failf(t, "time.Now in a write path", "%s must stamp through writeStamp inside the batch callback", name)
 				}

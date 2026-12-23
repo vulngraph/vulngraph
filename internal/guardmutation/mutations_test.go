@@ -9059,6 +9059,13 @@ var mutations = []Mutation{
 		New:  "\tf.flagEntriesOverCap()\n\tif f.size() > maxResultBytes {\n\t\treturn false\n\t}\n\tblocked := make([]bool, len(f.fields))\n",
 		Why:  "an empty state over the cap gives the notice alone, though keeping a small list's entries completes it, shortens the notice and fits",
 	},
+	{
+		Guard: "TestLBInternetFacing_EveryTypeGenericText", Pkg: "./internal/checks",
+		File: "internal/checks/hygiene.go",
+		Old:  "\tTitle:       \"Load balancer is internet-facing\",\n",
+		New:  "\tTitle:       \"Application Load Balancer is internet-facing\",\n",
+		Why:  "an internet-facing NLB or Classic ELB is reported as an Application Load Balancer",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

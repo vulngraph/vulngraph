@@ -67,6 +67,21 @@ func TestELBTransportSeverity(t *testing.T) {
 	require.Equal(t, finding.SeverityLow, awsELBPlaintextListener.SeverityFor(nlbTCP))
 }
 
+// The check fires on every load-balancer type the collector emits, so its text
+// must not name one: an NLB titled "Application Load Balancer" misleads triage.
+func TestLBInternetFacing_EveryTypeGenericText(t *testing.T) {
+	for _, typ := range []string{"application", "network", "classic"} {
+		t.Run(typ, func(t *testing.T) {
+			require.True(t, awsLBInternetFacing.Violates(lbAsset(map[string]string{"type": typ, "scheme": "internet-facing"})))
+			require.False(t, awsLBInternetFacing.Violates(lbAsset(map[string]string{"type": typ, "scheme": "internal"})))
+		})
+	}
+	for _, text := range []string{awsLBInternetFacing.Title, awsLBInternetFacing.Description, awsLBInternetFacing.Remediation} {
+		require.NotContains(t, text, "ALB")
+		require.NotContains(t, text, "Application")
+	}
+}
+
 // One root cause, one finding: an ALB HTTP listener is the redirect check's,
 // and a redirect-only HTTP listener is reported by neither.
 func TestELBListenerChecksDoNotOverlap(t *testing.T) {

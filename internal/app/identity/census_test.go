@@ -130,10 +130,18 @@ func TestBuildCensus_FederatedHumansUnionWithIAMUsers(t *testing.T) {
 func TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead(t *testing.T) {
 	unread := principal("210000000008", "unread-user", false)
 	unread.ConsoleAccessKnown = false
+	ssoRole := role("1", "AWSReservedSSO_AdministratorAccess_c0ffee", fresh())
+	ssoRole.FederatedTrust = "saml"
+	oktaRole := role("1", "okta-admin", fresh())
+	oktaRole.FederatedTrust = "saml"
+	ciRole := role("1", "github-deploy", fresh())
+	ciRole.FederatedTrust = "oidc"
+	okta := directoryIdentity{ID: "okta:j", Name: "j@example.com", Provider: "okta"}
 	for name, tc := range map[string]struct {
-		in         censusInput
-		wantKnown  bool
-		wantReason string
+		in           censusInput
+		wantKnown    bool
+		wantReason   string
+		wantDistinct int
 	}{
 		"nothing collected": {in: censusInput{}, wantReason: "no identity source is collected"},
 		"only roles and workloads": {
@@ -154,6 +162,25 @@ func TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead(t *testing.T) {
 		"directory identities alone":      {in: censusInput{DirectoryIdentities: []directoryIdentity{{ID: "okta:j", Name: "j@example.com", Provider: "okta"}}}, wantKnown: true},
 		"directory identity, no email":    {in: censusInput{DirectoryIdentities: []directoryIdentity{{ID: "gh:x", Provider: "github"}}}, wantKnown: true},
 		"unread IAM users plus directory": {in: censusInput{Principals: []Principal{unread}, DirectoryIdentities: []directoryIdentity{{ID: "okta:j", Name: "j", Provider: "okta"}}}, wantKnown: true},
+		// The live shape: IAM users read, 0 console users, and people landing
+		// through Identity Center roles nobody collected the directory for.
+		"SSO roles, IAM read, no directory": {
+			in:         censusInput{Principals: []Principal{principal("1", "ci-runner", false)}, Roles: []Role{ssoRole}},
+			wantReason: "people sign in through SSO (1 AWSReservedSSO_* roles)",
+		},
+		"SSO roles beside IAM console users": {
+			in:           censusInput{Principals: []Principal{principal("1", "alex", true)}, Roles: []Role{ssoRole}},
+			wantReason:   "connect the identity provider",
+			wantDistinct: 1,
+		},
+		"permission sets without landing roles": {
+			in: censusInput{Principals: []Principal{principal("1", "ci-runner", false)}, SSOPermissionSets: 3}, wantReason: "SSO (3 Identity Center permission sets)",
+		},
+		"a SAML-trusting role": {
+			in: censusInput{Principals: []Principal{principal("1", "ci-runner", false)}, Roles: []Role{oktaRole}}, wantReason: "SAML federation (1 roles trust a SAML provider)",
+		},
+		"an OIDC role is machine federation": {in: censusInput{Principals: []Principal{principal("1", "ci-runner", false)}, Roles: []Role{ciRole}}, wantKnown: true},
+		"SSO roles named by a directory":     {in: censusInput{Roles: []Role{ssoRole, oktaRole}, SSOPermissionSets: 3, DirectoryIdentities: []directoryIdentity{okta}}, wantKnown: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tc.in.WorkloadRoleIDs = map[string]bool{}
@@ -163,7 +190,7 @@ func TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead(t *testing.T) {
 				assert.Empty(t, c.Humans.UnknownReason)
 				return
 			}
-			assert.Zero(t, c.Humans.Distinct)
+			assert.Equal(t, tc.wantDistinct, c.Humans.Distinct, "unmeasured, distinct is only the IAM console users named")
 			assert.Contains(t, c.Humans.UnknownReason, tc.wantReason)
 
 			raw, err := json.Marshal(c.Humans)
@@ -190,6 +217,9 @@ func TestBuildCensus_RolesSplitByPurpose(t *testing.T) {
 			role("1", "legacy-migration-2019", stale()),
 		},
 	}
+	// Identity Center landing roles trust its SAML provider; so does a role an
+	// outside IdP signs people into.
+	in.Roles[2].FederatedTrust, in.Roles[3].FederatedTrust, in.Roles[6].FederatedTrust = "saml", "saml", "saml"
 
 	c := buildCensus(in, censusNow)
 
@@ -208,6 +238,7 @@ func TestBuildCensus_RolesSplitByPurpose(t *testing.T) {
 
 	// The SSO roles are surfaced as human federation surface, not machine roles.
 	assert.Equal(t, 2, c.Humans.Federation.SSOFederationRoles)
+	assert.Equal(t, 1, c.Humans.Federation.SAMLFederationRoles, "an SSO role trusting SAML is not counted twice")
 
 	// The classes partition the total — nothing is dropped or double-counted.
 	sum := 0

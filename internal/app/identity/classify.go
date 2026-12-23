@@ -135,7 +135,10 @@ type Role struct {
 	ID        string
 	Name      string
 	AccountID string
-	LastSeen  time.Time
+	// FederatedTrust is the IdP kind the role's trust policy relies on
+	// ("saml", "oidc" or "" when it trusts no IdP or the trust was not read).
+	FederatedTrust string
+	LastSeen       time.Time
 }
 
 // ClassifyRole sorts one role. assumedByWorkload comes from the graph

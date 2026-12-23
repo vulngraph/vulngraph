@@ -3404,12 +3404,14 @@ export interface components {
             sso_user_assignments: number;
             /** @description AWSReservedSSO_* landing roles — counted as human federation surface, not as machine roles. */
             sso_federation_roles: number;
+            /** @description Other IAM roles whose trust policy admits a SAML identity provider — people signing in through an IdP outside Identity Center. They keep their purpose class in `roles.by_class`. */
+            saml_federation_roles: number;
         };
         /** @description The people census. `distinct` is the honest headcount; every other field is either the raw population it came from or a population deliberately excluded from it. */
         IdentityHumans: {
             /** @description Console-capable, non-root principals deduplicated across accounts and sources — one person counts once. */
             distinct: number;
-            /** @description False when no source that could name a person was read: no IAM user whose console access is known and no directory identity is collected. `distinct` (and `with_corporate_email`) is then not measured, and 0 must read as unknown, never as no people. */
+            /** @description False when the people count is not measured. Either no source that could name a person was read (no IAM user whose console access is known and no directory identity is collected), or people sign in through SSO or SAML federation (`federation.sso_federation_roles`, `federation.sso_permission_sets` or `federation.saml_federation_roles` nonzero) and no directory or identity provider naming them is collected. `distinct` then counts only the IAM console users named (a lower bound), and must read as unknown, never as the headcount. */
             distinct_known: boolean;
             /** @description Why `distinct` is not measured. Present only when `distinct_known` is false. */
             unknown_reason?: string;

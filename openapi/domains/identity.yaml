@@ -55,10 +55,14 @@ components:
         distinct_known:
           type: boolean
           description: >
-            False when no source that could name a person was read: no IAM user
-            whose console access is known and no directory identity is
-            collected. `distinct` (and `with_corporate_email`) is then not
-            measured, and 0 must read as unknown, never as no people.
+            False when the people count is not measured. Either no source that
+            could name a person was read (no IAM user whose console access is
+            known and no directory identity is collected), or people sign in
+            through SSO or SAML federation (`federation.sso_federation_roles`,
+            `federation.sso_permission_sets` or `federation.saml_federation_roles`
+            nonzero) and no directory or identity provider naming them is
+            collected. `distinct` then counts only the IAM console users named
+            (a lower bound), and must read as unknown, never as the headcount.
         unknown_reason:
           type: string
           description: Why `distinct` is not measured. Present only when `distinct_known` is false.
@@ -111,7 +115,7 @@ components:
         inventory cannot yet name.
       required:
         [directory_identities, directory_by_provider, sso_permission_sets, sso_groups,
-         sso_group_assignments, sso_user_assignments, sso_federation_roles]
+         sso_group_assignments, sso_user_assignments, sso_federation_roles, saml_federation_roles]
       properties:
         directory_identities:
           type: integer
@@ -133,6 +137,12 @@ components:
         sso_federation_roles:
           type: integer
           description: AWSReservedSSO_* landing roles — counted as human federation surface, not as machine roles.
+        saml_federation_roles:
+          type: integer
+          description: >
+            Other IAM roles whose trust policy admits a SAML identity provider —
+            people signing in through an IdP outside Identity Center. They keep
+            their purpose class in `roles.by_class`.
 
     IdentityWorkloads:
       type: object

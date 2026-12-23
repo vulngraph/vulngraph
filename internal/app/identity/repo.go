@@ -42,8 +42,10 @@ var (
 		WHERE type = 'iam_user' AND ` + asset.InventoryReadCond
 
 	// identityRoles reads every AWS IAM role row. last_seen is what makes a
-	// stale account's roles distinguishable from live ones.
-	identityRoles = `SELECT id, name, account_id, last_seen
+	// stale account's roles distinguishable from live ones; federated_trust is
+	// the IdP kind its trust policy relies on, so a SAML landing role (people
+	// signing in through an IdP) is visible to the people count.
+	identityRoles = `SELECT id, name, account_id, JSONExtractString(metadata, 'federated_trust'), last_seen
 		FROM assets FINAL
 		WHERE type = 'iam_role' AND ` + asset.InventoryReadCond
 
@@ -216,7 +218,7 @@ func (r *CHRepo) censusInput(ctx context.Context, now time.Time) (censusInput, e
 	if err := r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {
 			var role Role
-			if err := rows.Scan(&role.ID, &role.Name, &role.AccountID, &role.LastSeen); err != nil {
+			if err := rows.Scan(&role.ID, &role.Name, &role.AccountID, &role.FederatedTrust, &role.LastSeen); err != nil {
 				return fmt.Errorf("scan role: %w", err)
 			}
 			in.Roles = append(in.Roles, role)

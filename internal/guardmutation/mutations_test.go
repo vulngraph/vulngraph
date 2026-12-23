@@ -8373,7 +8373,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestIngest_CarriesForwardFactsTheWriterDoesNotKnow", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_carried.go",
-		Old:  "\treturn s.carryForward(ctx, assets), nil\n",
+		Old:  "\treturn s.carryForward(ctx, assets)\n",
 		New:  "\treturn assets, nil\n",
 		Why: "a Kubernetes or other-account workload's image row replaces the stored row whole and erases the ECR " +
 			"listing's in_registry and pushed_at; an image scan erases a package's SBOM provider",
@@ -8459,8 +8459,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestIngest_FailedStoredFactsReadWritesWithoutThem", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_carried.go",
-		Old:  "read as unknown\")\n\t\treturn assets\n",
-		New:  "read as unknown\")\n\t\treturn nil\n",
+		Old:  "read as unknown\")\n\t\treturn assets, nil\n",
+		New:  "read as unknown\")\n\t\treturn nil, nil\n",
 		Why: "a failed stored-facts read drops the rows, so a sweep or an image scan loses its write over facts " +
 			"whose absence only makes the result unknown",
 	},
@@ -8491,6 +8491,13 @@ var mutations = []Mutation{
 		Old:  "\tcase MetaInRegistryAsOf, MetaProviderAsOf:\n",
 		New:  "\tcase MetaInRegistryAsOf:\n",
 		Why:  "every image scan logs the carried provider_as_of as removed",
+	},
+	{
+		Guard: "TestCancelledCarryCannotEraseStoredFacts", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_carried.go",
+		Old:  "if ctxErr := ctx.Err(); ctxErr != nil {",
+		New:  "if ctxErr := ctx.Err(); ctxErr != nil && false {",
+		Why:  "a sync cancelled while the carried facts are read still writes, under its detached budget, and erases the stored registry facts",
 	},
 }
 

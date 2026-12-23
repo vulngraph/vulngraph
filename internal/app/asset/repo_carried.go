@@ -54,7 +54,8 @@ func (r *CHRepo) CarriedFacts(ctx context.Context, ids []string) (map[string]Car
 }
 
 // carriedFactsTimeout bounds one batch, including its wait for a ClickHouse
-// slot, so a merely busy cluster does not drop the carried facts of a write.
+// slot, so a merely busy cluster rarely writes a row without its carried
+// facts.
 const carriedFactsTimeout = 60 * time.Second
 
 func (r *CHRepo) carriedFactsBatch(ctx context.Context, ids []string, out map[string]CarriedFacts) error {

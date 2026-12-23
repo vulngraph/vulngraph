@@ -57,7 +57,7 @@ func (s *Service) prepareWrite(ctx context.Context, assets []Asset) ([]Asset, er
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("observation interrupted: %w", err)
 	}
-	return s.carryForward(ctx, assets), nil
+	return s.carryForward(ctx, assets)
 }
 
 // carryForward returns assets with the facts their writer does not know
@@ -74,8 +74,10 @@ func (s *Service) prepareWrite(ctx context.Context, assets []Asset) ([]Asset, er
 // assets is never modified: a row that gains a fact is a copy with its own
 // metadata map. A failed read is logged and the rows are written without
 // carried facts, as pinFirstDiscoveredAt does: a missing carried fact reads
-// as unknown, never as false, and failing the write would lose the sweep.
-func (s *Service) carryForward(ctx context.Context, assets []Asset) []Asset {
+// as unknown, never as false, and failing the write would lose the sweep. An
+// interrupted caller fails instead: the write detaches into its own budget,
+// so it would otherwise land and erase the stored facts for nothing.
+func (s *Service) carryForward(ctx context.Context, assets []Asset) ([]Asset, error) {
 	var ids []string
 	for _, a := range assets {
 		if needsCarry(a) {
@@ -83,13 +85,16 @@ func (s *Service) carryForward(ctx context.Context, assets []Asset) []Asset {
 		}
 	}
 	if len(ids) == 0 {
-		return assets
+		return assets, nil
 	}
 	stored, err := s.repo.CarriedFacts(ctx, ids)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("carried facts interrupted: %w", ctxErr)
+		}
 		log.FromContext(ctx).Warn().Err(err).Int("rows", len(ids)).
 			Msg("asset: carried-facts lookup failed — rows written without them; their registry verdict and package provider read as unknown")
-		return assets
+		return assets, nil
 	}
 	now := s.now()
 	var out []Asset // a copy of assets, made on the first carried fact
@@ -108,9 +113,9 @@ func (s *Service) carryForward(ctx context.Context, assets []Asset) []Asset {
 		out[i] = carried
 	}
 	if out == nil {
-		return assets
+		return assets, nil
 	}
-	return out
+	return out, nil
 }
 
 func needsCarry(a Asset) bool {

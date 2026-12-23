@@ -2667,6 +2667,11 @@ export interface components {
             /** @description The evidence for environment, e.g. "tag:env", "metadata:environment", "namespace", "account_id", "conflict:tag". Empty when nothing matched. */
             environment_source: string;
             owner?: components["schemas"]["AssetOwner"];
+            /**
+             * @description Internet exposure from the asset's fresh exposed_to_internet edges, served on the single-asset read only. `none` is a positive answer (the edges were read and carry no exposure); `unknown` means they could not be read or the collector could not grade the resource. An edge with no tier counts as possible.
+             * @enum {string}
+             */
+            exposure_tier?: "confirmed" | "possible" | "none" | "unknown";
         };
         /** @description A page of assets. next_cursor is present only when more may follow. */
         AssetPage: {

@@ -7,7 +7,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterContextProvider, createMemoryHistory, createRouter } from "@tanstack/react-router";
 import { routeTree } from "../router";
 import { testClient } from "../test/render";
-import { AssetDetailPanel, TypedAssetSection } from "./AssetDetailPanel";
+import { AssetDetailPanel, ExposureStatus, TypedAssetSection } from "./AssetDetailPanel";
 
 // An RDS instance row without storage_encrypted (e.g. IaC-declared) is unknown,
 // not unencrypted: the red chip used to fire on anything but "true".
@@ -85,5 +85,50 @@ describe("AssetDetailPanel reach and findings states", () => {
     fireEvent.click(screen.getByText("Findings"));
     expect(screen.queryByText("No findings")).not.toBeInTheDocument();
     expect(screen.queryByText("No findings.")).not.toBeInTheDocument();
+  });
+});
+
+// The exposure verdict is the backend's graded tier. An address or a scheme is
+// not evidence, and a missing answer is unknown rather than private.
+describe("ExposureStatus", () => {
+  test.each([
+    { tier: "confirmed" as const, text: "Internet-exposed (confirmed)" },
+    { tier: "possible" as const, text: "Possibly internet-exposed" },
+    { tier: "none" as const, text: "Not internet-exposed" },
+    { tier: "unknown" as const, text: "Exposure unknown" },
+    { tier: undefined, text: "Exposure unknown" },
+  ])("tier=$tier renders $text", ({ tier, text }) => {
+    render(<ExposureStatus tier={tier} address="198.51.100.7" />);
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
+  test("an address alone never reads as exposed", () => {
+    render(<ExposureStatus tier={undefined} address="198.51.100.7" />);
+    expect(screen.queryByText(/Internet-exposed/)).toBeNull();
+    expect(screen.queryByText("198.51.100.7")).toBeNull();
+  });
+
+  test("the address is shown beside an exposure claim", () => {
+    render(<ExposureStatus tier="possible" address="198.51.100.7" />);
+    expect(screen.getByText("198.51.100.7")).toBeInTheDocument();
+  });
+});
+
+describe("TypedAssetSection exposure chips", () => {
+  test("an internet-facing scheme does not claim exposure", () => {
+    render(<TypedAssetSection type="load_balancer" meta={{ scheme: "internet-facing" }} exposureTier="none" />);
+    expect(screen.getByText("Not internet-exposed")).toBeInTheDocument();
+    expect(screen.queryByText("Internet-facing")).toBeNull();
+  });
+
+  test("a public IP does not claim exposure on an instance", () => {
+    render(<TypedAssetSection type="ec2_instance" meta={{ state: "running" }} exposureTier="none" />);
+    expect(screen.queryByText("Internet-facing")).toBeNull();
+    expect(screen.getByText("Not internet-exposed")).toBeInTheDocument();
+  });
+
+  test("a confirmed instance is shown as confirmed", () => {
+    render(<TypedAssetSection type="ec2_instance" meta={{ state: "running" }} exposureTier="confirmed" />);
+    expect(screen.getByText("Internet-exposed (confirmed)")).toBeInTheDocument();
   });
 });

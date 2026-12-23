@@ -267,6 +267,30 @@ func (s *Service) GetInventory(ctx context.Context, id string) (Asset, error) {
 	return a, nil
 }
 
+// ExposureTier is the strongest internet-exposure tier of one asset over its
+// fresh exposed_to_internet edges: confirmed, possible, none, or unknown. none
+// is a positive answer only: an asset whose collector could not grade its
+// exposure, or whose edges could not be read, is unknown.
+func (s *Service) ExposureTier(ctx context.Context, a Asset) (string, error) {
+	edges, err := s.repo.EdgesOut(ctx, a.ID, "exposed_to_internet")
+	if err != nil {
+		return ExposureTierUnknown, fmt.Errorf("ExposureTier: %w", err)
+	}
+	tier := PublicAccessNone
+	for _, e := range edges {
+		switch ExposureEdgeTier(e.Properties) {
+		case PublicAccessConfirmed:
+			return PublicAccessConfirmed, nil
+		case PublicAccessPossible:
+			tier = PublicAccessPossible
+		}
+	}
+	if tier == PublicAccessNone && a.Metadata[EdgePropPublicAccess] == ExposureTierUnknown {
+		return ExposureTierUnknown, nil
+	}
+	return tier, nil
+}
+
 // resolveCandidates bounds FindByExactName's result: the same name can
 // legitimately exist on more than one asset (the same IAM role name reused
 // across accounts is the live case ResolveID exists for), so ResolveID checks

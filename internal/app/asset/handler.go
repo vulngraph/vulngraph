@@ -90,6 +90,11 @@ type assetResponse struct {
 	// (it costs graph reads). Absent when resolution failed — a failed lookup is
 	// not "unowned", which is an explicit source of "none".
 	Owner *ownerResponse `json:"owner,omitempty"`
+	// ExposureTier is the asset's internet exposure from its fresh
+	// exposed_to_internet edges: confirmed|possible|none|unknown. Served on the
+	// single-asset read only; "unknown" when the edges could not be read. An
+	// absent field means the read did not look, which is not "none".
+	ExposureTier string `json:"exposure_tier,omitempty"`
 }
 
 type ownerResponse struct {
@@ -351,6 +356,11 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	} else {
 		resp.Owner = &ownerResponse{Team: o.Team, Source: o.Source, Confidence: o.Confidence, Evidence: o.Evidence}
 	}
+	tier, err := h.svc.ExposureTier(r.Context(), a)
+	if err != nil {
+		log.FromContext(r.Context()).Warn().Err(err).Str("asset_id", id).Msg("exposure tier lookup failed; reported unknown")
+	}
+	resp.ExposureTier = tier
 	writeJSON(r.Context(), w, http.StatusOK, resp)
 }
 

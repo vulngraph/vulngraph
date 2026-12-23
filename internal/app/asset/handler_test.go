@@ -251,3 +251,59 @@ func TestBlastRadius_WorkloadReachThroughPods(t *testing.T) {
 		require.Equal(t, http.StatusNotFound, rec.Code)
 	})
 }
+
+func exposureTierOf(t *testing.T, repo Repo, id string) string {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/assets/"+id, nil)
+	req.SetPathValue("id", id)
+	rec := httptest.NewRecorder()
+	NewHandler(NewService(repo), nil).Get(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var body struct {
+		ExposureTier string `json:"exposure_tier"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	return body.ExposureTier
+}
+
+// The single-asset read carries the exposure tier of the asset's fresh edges:
+// none only when they were read and hold no exposure, unknown otherwise.
+func TestGet_ExposureTier(t *testing.T) {
+	exposed := func(props map[string]string) Edge {
+		return Edge{EdgeType: "exposed_to_internet", DstID: "internet", Properties: props}
+	}
+	possible := map[string]string{EdgePropPublicAccess: PublicAccessPossible}
+	confirmed := map[string]string{EdgePropPublicAccess: PublicAccessConfirmed}
+	cases := []struct {
+		name  string
+		meta  map[string]string
+		edges []Edge
+		want  string
+	}{
+		{"confirmed", nil, []Edge{exposed(confirmed)}, PublicAccessConfirmed},
+		{"possible", nil, []Edge{exposed(possible)}, PublicAccessPossible},
+		{"untiered edge is possible", nil, []Edge{exposed(nil)}, PublicAccessPossible},
+		{"strongest wins", nil, []Edge{exposed(possible), exposed(confirmed)}, PublicAccessConfirmed},
+		{"observed none edge", nil, []Edge{exposed(map[string]string{EdgePropPublicAccess: PublicAccessNone})}, PublicAccessNone},
+		{"no edges", nil, nil, PublicAccessNone},
+		{"ungraded resource is unknown", map[string]string{EdgePropPublicAccess: ExposureTierUnknown}, nil, ExposureTierUnknown},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newFakeRepo()
+			repo.assets["a"] = Asset{ID: "a", Name: "a", PublicIP: "198.51.100.7", Metadata: tc.meta}
+			for _, e := range tc.edges {
+				e.SrcID = "a"
+				repo.edges["a"] = append(repo.edges["a"], e)
+			}
+			require.Equal(t, tc.want, exposureTierOf(t, repo, "a"))
+		})
+	}
+}
+
+// A failed edge read is unknown, never none.
+func TestGet_ExposureTierUnreadableIsUnknown(t *testing.T) {
+	repo := newFakeRepo()
+	repo.addAsset("a")
+	require.Equal(t, ExposureTierUnknown, exposureTierOf(t, edgeErrRepo{fakeRepo: repo, edgesErr: errors.New("clickhouse down")}, "a"))
+}

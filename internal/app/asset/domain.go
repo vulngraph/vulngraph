@@ -55,6 +55,10 @@ const (
 	EdgePropPublicAccess = "public_access"
 )
 
+// ExposureTierUnknown is the exposure answer when it could not be established:
+// the edge read failed, or the collector could not grade the resource.
+const ExposureTierUnknown = "unknown"
+
 // ExposureEdgeTier grades an already established exposure candidate.
 // Confirmation is something a producer has to say: an absent or unrecognized
 // value is possible, and an observed none supplies no seed.

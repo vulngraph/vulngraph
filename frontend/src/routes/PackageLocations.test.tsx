@@ -320,3 +320,17 @@ test("an image with no repository is labelled by its digest, never blank", () =>
   expect(imageLabel({ ...registryImage, repository: "", tag: "" })).toBe("bbbbbbbbbbbb");
   expect(imageLabel(runningImage)).toContain("example/app:1.0");
 });
+
+test("under truncation the running label and the incoming notice are lower bounds", () => {
+  expect(runningLabel(runningImage, true)).toBe("running: at least 2 workloads");
+  expect(runningLabel(runningImage)).toBe("running: 2 workloads");
+  const probe = installProbe({ isError: false, data: { ...locations, truncated: true } });
+  expect(emptyBlastNotice("out", { status: "ready", count: 0 }, probe).message).toContain("Installed in at least 2 images");
+  const vms = installProbe({
+    isError: false,
+    data: { ...locations, image_count: 0, images: [], accounts: [], other_runner_count: 1000, other_runners_at_least: true },
+  });
+  expect(emptyBlastNotice("in", { status: "ready", count: 0 }, vms).message).toContain("at least 1000 other runners");
+  const exact = installProbe({ isError: false, data: locations });
+  expect(emptyBlastNotice("out", { status: "ready", count: 0 }, exact).message).not.toContain("at least");
+});

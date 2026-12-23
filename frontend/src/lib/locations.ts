@@ -51,8 +51,11 @@ export function imageLabel(im: InstalledImage): string {
 // runningLabel is the running state of an image: a count, "registry only" for
 // an image seen only in a registry listing, "unknown" when the workload read
 // was cut short.
-export function runningLabel(im: InstalledImage): string {
-  if (im.running_count > 0) return `running: ${im.running_count} workload${im.running_count === 1 ? "" : "s"}`;
+export function runningLabel(im: InstalledImage, runningTruncated = false): string {
+  if (im.running_count > 0) {
+    const atLeast = runningTruncated ? "at least " : "";
+    return `running: ${atLeast}${im.running_count} workload${im.running_count === 1 ? "" : "s"}`;
+  }
   if (!im.running_known) return "unknown";
   return im.in_registry ? "registry only" : "no running workload seen";
 }
@@ -66,6 +69,9 @@ export interface Probe {
 // and other runners (VMs) are counted apart.
 export interface InstallProbe extends Probe {
   others: number;
+  // atLeast: the image list or the other-runner count stopped at its cap, so
+  // the counts are lower bounds.
+  atLeast?: boolean;
 }
 
 // installProbe turns a locations read into evidence. A truncated read that
@@ -76,7 +82,7 @@ export function installProbe(q: { isError: boolean; data?: AssetLocations }): In
   const d = q.data;
   const others = d.other_runners_known ? d.other_runner_count : 0;
   if (d.truncated && d.image_count === 0) return { status: "error", count: 0, others };
-  return { status: "ready", count: d.image_count, others };
+  return { status: "ready", count: d.image_count, others, atLeast: d.truncated || d.other_runners_at_least };
 }
 
 export type EmptyBlast =
@@ -97,8 +103,8 @@ export function emptyBlastNotice(dir: BlastDir, incoming: Probe, installs?: Inst
   if (found) {
     const what = installed
       ? installs.count > 0
-        ? `Installed in ${plural(installs.count, "image")} (listed above)`
-        : `${plural(installs.others, "other runner")} (not container images) ship this package`
+        ? `Installed in ${installs.atLeast ? "at least " : ""}${plural(installs.count, "image")} (listed above)`
+        : `${installs.atLeast ? "at least " : ""}${plural(installs.others, "other runner")} (not container images) ship this package`
       : `${plural(incoming.count, "asset")} reach${incoming.count === 1 ? "es" : ""} this asset`;
     return {
       kind: "incoming",

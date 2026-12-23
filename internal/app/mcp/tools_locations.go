@@ -12,8 +12,8 @@ const locationsDescription = "For a package or container image, locations says w
 	"(running_count; running lists the first few) and the repositories linked to it (owners, with provenance and confidence). " +
 	"known false means NOT READ, never 'not installed'. owner_known false means no evidence links a repository, NOT that the " +
 	"image has no owner. running_known false means the workload read was cut short for that image. truncated true means " +
-	"the image list is a prefix, so counts are lower bounds. other_runner_count counts runners that are not images (VMs), a lower bound when other_runners_at_least. " +
-	"An account-limited credential gets only its accounts' images, no owners (owners_reason says so) and no other_runner_count (other_runners_known false)."
+	"the image list is a prefix, so counts are lower bounds. other_runner_count counts every runner that is not a container image (VMs and any other kind), a lower bound when other_runners_at_least. " +
+	"For an account-limited credential, truncated and running_truncated can reflect images or workloads in other accounts (one bit, no ids). An account-limited credential gets only its accounts' images, no owners (owners_reason says so) and no other_runner_count (other_runners_known false)."
 
 // LocationsReader reads where a package or container image is installed.
 type LocationsReader interface {

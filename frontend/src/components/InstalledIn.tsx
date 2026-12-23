@@ -21,10 +21,10 @@ function OwnerCell({ image }: { image: InstalledImage }) {
   );
 }
 
-function RunningCell({ image }: { image: InstalledImage }) {
+function RunningCell({ image, runningTruncated }: { image: InstalledImage; runningTruncated: boolean }) {
   return (
     <span className="flex flex-col gap-0.5">
-      <span className={image.running_count > 0 ? "text-text" : "text-text-3"}>{runningLabel(image)}</span>
+      <span className={image.running_count > 0 ? "text-text" : "text-text-3"}>{runningLabel(image, runningTruncated)}</span>
       {image.running.map((w) => (
         <Link key={w.id} to="/investigate/assets/$id" params={{ id: w.id }}
           title={[w.cluster, w.namespace].filter(Boolean).join(" / ")}
@@ -54,9 +54,9 @@ export function InstalledIn({ assetId }: { assetId: string }) {
         <p className="mb-2 text-[11px] text-text-3">Showing {loc.image_count} images; more may ship this package, so the counts are lower bounds.</p>
       )}
       {loc.running_truncated && (
-        <p className="mb-2 text-[11px] text-text-3">The workload read was cut short: running counts are lower bounds and “unknown” images were not measured.</p>
+        <p className="mb-2 text-[11px] text-text-3">Unknown — the workload read was cut short: running counts are lower bounds and “unknown” images were not measured.</p>
       )}
-      {loc.images.length === 0 && <p className="text-[12px] text-text-3">{loc.truncated ? "No image was found in the part of the list that was read; more may exist." : "No container image is recorded for this package."}</p>}
+      {loc.images.length === 0 && <p className="text-[12px] text-text-3">{loc.truncated ? "Unknown — no image was found in the part of the list that was read; more may exist." : "No container image is recorded for this package."}</p>}
       {loc.images.length > 0 && (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-[11px]">
@@ -82,7 +82,7 @@ export function InstalledIn({ assetId }: { assetId: string }) {
                   <td className="py-1.5 pr-3 font-mono text-text-2" title={im.digest}>{digest12(im.digest)}</td>
                   <td className="py-1.5 pr-3 font-mono text-text-2">{im.account_id || "—"}</td>
                   <td className="py-1.5 pr-3 text-text-2">{im.region || "—"}</td>
-                  <td className="py-1.5 pr-3"><RunningCell image={im} /></td>
+                  <td className="py-1.5 pr-3"><RunningCell image={im} runningTruncated={loc.running_truncated} /></td>
                   <td className="py-1.5"><OwnerCell image={im} /></td>
                 </tr>
               ))}
@@ -120,7 +120,7 @@ export function PackageInstallSummary({ packageId }: { packageId: string }) {
                 <Link to="/investigate/assets/$id" params={{ id: im.id }} className="max-w-[24rem] truncate font-mono text-teal hover:underline">
                   {imageLabel(im)}
                 </Link>
-                <span className="text-text-3">{runningLabel(im)}</span>
+                <span className="text-text-3">{runningLabel(im, q.data.running_truncated)}</span>
                 <span className="text-text-3">
                   repo: {im.owner_known ? im.owners.map((o) => o.name).join(", ") : "unknown"}
                 </span>

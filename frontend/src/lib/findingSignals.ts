@@ -26,6 +26,9 @@ export function escalationAnswers(resourceType: string | null | undefined, resou
 
 export interface EmptyBlastInput {
   known?: boolean;
+  // unmeasuredReason is the API's blast.unmeasured_reason: why the graph
+  // cannot walk this resource's type at all.
+  unmeasuredReason?: string;
   dependents?: number;
   dependentsKnown?: boolean;
   installs?: number;
@@ -37,7 +40,7 @@ export interface EmptyBlastInput {
 // an unread dependents set all rule it out.
 export function emptyBlastText(b: EmptyBlastInput): { tone: "amber" | "muted"; text: string } {
   if (b.known !== true) {
-    return { tone: "amber", text: "Blast radius unmeasured" };
+    return { tone: "amber", text: b.unmeasuredReason ? `Blast radius unmeasured: ${b.unmeasuredReason}` : "Blast radius unmeasured" };
   }
   const inbound: string[] = [];
   if ((b.dependents ?? 0) > 0) inbound.push(`${b.dependents} dependent${b.dependents === 1 ? "" : "s"}`);

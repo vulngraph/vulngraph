@@ -234,6 +234,7 @@ export function FindingDetail() {
             {(f.blast.count ?? 0) === 0 && (() => {
               const empty = emptyBlastText({
                 known: f.blast.known,
+                unmeasuredReason: f.blast.unmeasured_reason,
                 dependents: f.impact?.dependents,
                 dependentsKnown: f.impact?.dependents_known,
                 installs: isPackage ? locations.data?.image_count : undefined,

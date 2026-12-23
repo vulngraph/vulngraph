@@ -27,6 +27,7 @@
       "entries": [
         "browser:AlertChannels",
         "browser:ApiKeys",
+        "browser:Appearance",
         "browser:AwsOrg",
         "browser:Connectors",
         "browser:Knowledge",
@@ -187,8 +188,7 @@
       ],
       "status": "unmeasured",
       "entries": [
-        "browser:Explore",
-        "browser:Investigate"
+        "browser:Explore"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

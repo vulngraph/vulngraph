@@ -43,6 +43,13 @@ Two local-only notes:
 The demo is a fictional AWS account, Acme, with a public web server, two services, a database, a bucket of
 customer exports and a GitHub repository. It makes no cloud calls and needs no credentials. With the demo connector, disk scanning reads a bundled disk image with the same scanner and pipeline used for cloud snapshots; no cloud snapshot is read.
 
+Every page is in the left sidebar, grouped as Triage (Findings, Decisions, Posture, Drift), Inventory (Graph,
+Assets, Identity, Data, Domains, Cost), Agent and System. The Agent and System entries are the sections of the
+Settings page, so where these docs say **Settings → Connectors**, open **Connectors** under System. On a phone
+the sidebar opens from the menu button at the top left. The theme switcher is in the top bar and under
+**Settings → Appearance**: Light · Vulngraph, Light · Neutral, Dark, or System, which follows your operating
+system.
+
 1. Go to **Settings → Connectors → Add connector**, choose the provider **demo**, give it a name and create it.
 2. Click **Sync now**.
 3. Optionally add a monitored domain with look-alike domains for the Domain Monitor page:

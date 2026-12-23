@@ -29,7 +29,7 @@ export function AttackPathPanel({
   onClose: () => void;
 }) {
   return (
-    <div className="absolute left-2 top-2 z-10 flex max-h-[calc(100%-1rem)] w-72 flex-col rounded-lg border border-fuchsia-400/30 bg-bg/95 shadow-lg backdrop-blur-sm">
+    <div className="vg-overlay-text absolute left-2 top-2 z-10 flex max-h-[calc(100%-1rem)] w-72 max-w-[calc(100%-1rem)] flex-col rounded-lg border border-fuchsia-400/30 bg-panel shadow-pop">
       <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2">
         <span className="text-[11px] font-semibold text-fuchsia-300">⚡ Attack paths</span>
         <button onClick={onClose} className="text-[11px] text-text-3 hover:text-text-2">✕</button>
@@ -67,7 +67,7 @@ export function AttackPathPanel({
             <ol className="space-y-1">
               {activePath.hops.map((h, i) => (
                 <li key={h.id}>
-                  {h.via && <div className="pl-2 text-[11px] text-fuchsia-300/70">↓ {edgeLabel(h.via)}</div>}
+                  {h.via && <div className="pl-2 text-[11px] text-fuchsia-300">↓ {edgeLabel(h.via)}</div>}
                   <div className="flex items-center gap-1">
                     <button onClick={() => onStep(i)}
                       className={`flex flex-1 items-start gap-1.5 rounded px-1.5 py-1 text-left ${i === stepIdx ? "bg-fuchsia-400/15" : "hover:bg-surface-3"}`}>

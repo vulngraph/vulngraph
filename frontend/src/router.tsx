@@ -15,7 +15,6 @@ import { Decisions } from "./routes/Decisions";
 import { Compliance } from "./routes/Compliance";
 import { Explore } from "./routes/Explore";
 import { Settings } from "./routes/Settings";
-import { Investigate } from "./routes/Investigate";
 import { Cost } from "./routes/Cost";
 import { Identity } from "./routes/Identity";
 import { DSPM } from "./routes/DSPM";
@@ -89,11 +88,12 @@ const signalsRedirect = findingsViewRedirect("/investigate/signals", "signals");
 const hygieneRedirect = findingsViewRedirect("/investigate/hygiene", "hygiene");
 const timelineRedirect = findingsViewRedirect("/investigate/timeline", "timeline");
 
-// Investigate layout route — renders sub-nav + Outlet for child routes.
+// Investigate layout route — groups the inventory and triage pages under one
+// URL prefix; the sidebar links each child directly.
 const investigateRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/investigate",
-  component: Investigate,
+  component: Outlet,
   beforeLoad: ({ location }) => {
     if (location.pathname === "/investigate" || location.pathname === "/investigate/") {
       throw redirect({ to: "/investigate/graph" });

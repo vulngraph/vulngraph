@@ -17,7 +17,7 @@ export function ConnectSourceNotice({ variant }: { variant: "panel" | "banner" }
   const action = (
     <Link
       to="/settings"
-      className="inline-flex items-center gap-1.5 rounded-md bg-teal px-3 py-1.5 text-[13px] font-medium text-bg hover:opacity-90"
+      className="btn-teal inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] font-medium"
     >
       <Plus className="h-3.5 w-3.5" /> Add a connector
     </Link>

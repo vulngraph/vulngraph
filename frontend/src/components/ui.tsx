@@ -2,16 +2,16 @@ import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from "react
 import { useCanGoBack, useRouter } from "@tanstack/react-router";
 import { bandLabel } from "../lib/format";
 
-// Small design-system primitives. Surfaces use tonal opacity (never shadows).
+// Small design-system primitives, styled from the tokens in index.css.
 
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <div className={`glass rounded-xl p-4 ${className}`}>{children}</div>;
+  return <div className={`glass min-w-0 rounded-card p-4 ${className}`}>{children}</div>;
 }
 
 export function PageHeader({ title, subtitle }: { title: string; subtitle?: string }) {
   return (
-    <div className="mb-6">
-      <h1 className="font-display text-xl font-semibold tracking-tight text-text">{title}</h1>
+    <div className="mb-5 min-w-0 sm:mb-6">
+      <h1 className="font-display text-[20px] leading-7 font-semibold tracking-tight text-text sm:text-[22px] sm:leading-[30px]">{title}</h1>
       {subtitle && <p className="mt-1.5 text-[13px] leading-relaxed text-text-3">{subtitle}</p>}
     </div>
   );
@@ -36,23 +36,42 @@ export function BackLink({ to, label }: { to: string; label: string }) {
   );
 }
 
-const severityColor: Record<string, string> = {
-  critical: "text-red border-red/30 bg-red/10",
-  high: "text-orange border-orange/30 bg-orange/10",
-  medium: "text-amber border-amber/30 bg-amber/10",
-  low: "text-sky border-sky/30 bg-sky/10",
-  info: "text-text-3 border-border-subtle bg-surface",
+// Chip is the one status badge: 4px radius, hairline tinted border, 11px
+// uppercase, colours from the --st-* tokens so every tone clears AA in every
+// theme. "unk" is for missing data — dashed and hatched so it never passes for
+// "none" (measured clean) or "ok".
+export type ChipTone = "crit" | "high" | "med" | "low" | "ok" | "info" | "unk" | "none";
+
+export function Chip({
+  tone,
+  children,
+  title,
+  className = "",
+}: {
+  tone: ChipTone;
+  children: ReactNode;
+  title?: string;
+  className?: string;
+}) {
+  return (
+    <span className={`chip chip-${tone} ${className}`} title={title}>
+      {children}
+    </span>
+  );
+}
+
+const severityTone: Record<string, ChipTone> = {
+  critical: "crit",
+  high: "high",
+  medium: "med",
+  low: "low",
+  info: "none",
 };
 
 // label overrides the text when the badge's colour comes from a scale the
 // sensor's own word does not belong to (a Falco priority such as "notice").
 export function SeverityBadge({ severity, label }: { severity: string; label?: string }) {
-  const cls = severityColor[severity] ?? severityColor.info;
-  return (
-    <span className={`inline-flex rounded border px-1.5 py-0.5 text-[11px] font-medium uppercase ${cls}`}>
-      {label ?? severity}
-    </span>
-  );
+  return <Chip tone={severityTone[severity] ?? "none"}>{label ?? severity}</Chip>;
 }
 
 // ScoreBadge shows the enriched contextual risk score (0–100), coloured by its
@@ -60,10 +79,10 @@ export function SeverityBadge({ severity, label }: { severity: string; label?: s
 export function ScoreBadge({ score, band }: { score: number; band?: string }) {
   // Pill shape — no border, rounded-full, score leads
   const bg: Record<string, string> = {
-    page:     "bg-red/15 text-red",
-    high:     "bg-orange/15 text-orange",
-    pipeline: "bg-amber/15 text-amber",
-    monitor:  "bg-surface-2 text-text-3",
+    page:     "chip-crit",
+    high:     "chip-high",
+    pipeline: "chip-med",
+    monitor:  "chip-low",
   };
   const cls = bg[band ?? ""] ?? bg.monitor;
   // The circle carries no text of its own beyond the number — give it a title
@@ -74,7 +93,7 @@ export function ScoreBadge({ score, band }: { score: number; band?: string }) {
     ? `Risk score ${score}${label ? ` — ${label}` : ""}`
     : "No risk score";
   return (
-    <span title={title} className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[12px] font-bold tabular-nums ${cls}`}>
+    <span title={title} className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-[12px] font-bold tabular-nums ${cls}`}>
       {score > 0 ? score : "—"}
     </span>
   );
@@ -83,9 +102,9 @@ export function ScoreBadge({ score, band }: { score: number; band?: string }) {
 export type StatusTone = "ok" | "warning" | "error";
 
 const statusDotColor: Record<StatusTone, string> = {
-  ok: "bg-emerald",
-  warning: "bg-amber",
-  error: "bg-red",
+  ok: "bg-[var(--st-ok-fg)]",
+  warning: "bg-[var(--st-med-fg)]",
+  error: "bg-[var(--st-crit-fg)]",
 };
 
 export function StatusDot({ tone, label }: { tone: StatusTone; label: string }) {
@@ -99,11 +118,11 @@ export function StatusDot({ tone, label }: { tone: StatusTone; label: string }) 
 
 export function Empty({ message }: { message: string }) {
   return (
-    <div className="rounded-xl border border-border-subtle bg-surface p-10 text-center">
-      <div className="mx-auto mb-3 h-8 w-8 rounded-full border border-border-subtle bg-surface-2 flex items-center justify-center">
-        <span className="text-text-3 text-sm">—</span>
+    <div className="rounded-card border border-border-subtle bg-card p-6 text-center shadow-card sm:p-10">
+      <div className="mx-auto mb-3 flex h-8 w-8 items-center justify-center rounded-full border border-border-subtle bg-surface-2">
+        <span className="text-sm text-text-3">—</span>
       </div>
-      <p className="text-xs text-text-3">{message}</p>
+      <p className="text-[13px] leading-5 break-words text-text-3">{message}</p>
     </div>
   );
 }
@@ -111,7 +130,7 @@ export function Empty({ message }: { message: string }) {
 export function Loading() {
   return (
     <div className="p-10 text-center">
-      <div className="inline-flex items-center gap-2 text-xs text-text-3">
+      <div className="inline-flex items-center gap-2 text-[13px] text-text-3">
         <span className="h-1.5 w-1.5 rounded-full bg-teal animate-pulse" />
         Loading…
       </div>
@@ -120,7 +139,11 @@ export function Loading() {
 }
 
 export function ErrorNote({ message }: { message: string }) {
-  return <div className="rounded-lg border border-red/30 bg-red/10 p-4 text-xs text-red">{message}</div>;
+  return (
+    <div className="rounded-card border border-[var(--st-crit-bd)] bg-[var(--st-crit-bg)] p-4 text-[13px] leading-5 break-words text-[var(--st-crit-fg)]">
+      {message}
+    </div>
+  );
 }
 
 // KevBadge is the one canonical rendering of "this is a CISA Known Exploited
@@ -135,7 +158,7 @@ export function KevBadge({ className = "" }: { className?: string }) {
       rel="noopener noreferrer"
       onClick={(e) => e.stopPropagation()}
       title="CISA Known Exploited Vulnerability — view catalog"
-      className={`rounded border border-red/30 bg-red/10 px-1.5 py-0.5 text-[11px] font-medium uppercase text-red hover:border-red/60 ${className}`}
+      className={`chip chip-crit hover:border-[var(--st-crit-fg)] ${className}`}
     >
       KEV
     </a>
@@ -146,8 +169,8 @@ type ButtonVariant = "primary" | "ghost" | "danger";
 
 const buttonVariant: Record<ButtonVariant, string> = {
   primary: "btn-teal border-transparent",
-  ghost: "border-border-subtle text-text-2 hover:bg-surface",
-  danger: "border-red/30 bg-red/10 text-red hover:bg-red/20",
+  ghost: "border-border-strong bg-[var(--graph-btn-bg)] text-text-2 hover:bg-surface-2 hover:text-text",
+  danger: "border-[var(--st-crit-bd)] bg-[var(--st-crit-bg)] text-[var(--st-crit-fg)] hover:border-[var(--st-crit-fg)]",
 };
 
 export function Button({
@@ -158,7 +181,7 @@ export function Button({
   return (
     <button
       {...props}
-      className={`rounded border px-2.5 py-1 text-[13px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${buttonVariant[variant]} ${className}`}
+      className={`rounded-btn border px-2.5 py-1 text-[13px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${buttonVariant[variant]} ${className}`}
     />
   );
 }
@@ -172,16 +195,16 @@ export function Field({
 }: InputHTMLAttributes<HTMLInputElement> & { label: string; textarea?: boolean }) {
   return (
     <label className="block">
-      <span className="mb-1 block text-[12px] uppercase text-text-3">{label}</span>
+      <span className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-text-3">{label}</span>
       {textarea ? (
         <textarea
           {...(props as InputHTMLAttributes<HTMLTextAreaElement>)}
-          className="min-h-[4rem] w-full rounded border border-border-subtle bg-surface px-2 py-1 font-mono text-[12px] text-text focus:border-teal focus:outline-none"
+          className="graph-input min-h-[4rem] w-full font-mono text-[12px]"
         />
       ) : (
         <input
           {...props}
-          className="w-full rounded border border-border-subtle bg-surface px-2 py-1 text-[13px] text-text focus:border-teal focus:outline-none"
+          className="graph-input w-full"
         />
       )}
     </label>

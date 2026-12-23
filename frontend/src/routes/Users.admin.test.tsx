@@ -152,7 +152,7 @@ test("a 409 on role change shows the problem detail", async () => {
 test("the Users settings entry is shown to admins only", async () => {
   server.use(meHandler("viewer"), http.get("/api/connectors", () => HttpResponse.json([])));
   const viewer = renderApp("/settings");
-  const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+  const nav = await screen.findByRole("navigation", { name: "Main" });
   expect(within(nav).getByText("API Keys")).toBeInTheDocument();
   expect(within(nav).queryByText("Users")).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
@@ -160,8 +160,8 @@ test("the Users settings entry is shown to admins only", async () => {
 
   server.use(meHandler("admin"));
   renderApp("/settings");
-  const adminNav = await screen.findByRole("navigation", { name: "Settings sections" });
+  const adminNav = await screen.findByRole("navigation", { name: "Main" });
   expect(within(adminNav).getByText("Users")).toBeInTheDocument();
-  // Sidebar entry plus the header shortcut.
-  expect(screen.getAllByRole("link", { name: "Users" })).toHaveLength(2);
+  // The sidebar is the one way in; the top bar no longer has a shortcut.
+  expect(screen.getAllByRole("link", { name: "Users" })).toHaveLength(1);
 });

@@ -456,7 +456,7 @@ function ProviderAtRiskCard({
   const providerColor: Record<string, { text: string; border: string; bg: string }> = {
     aws:        { text: "var(--graph-orange)", border: "rgba(249,115,22,0.2)",  bg: "rgba(249,115,22,0.05)"  },
     gcp:        { text: "var(--graph-sky)", border: "rgba(14,165,233,0.2)",  bg: "rgba(14,165,233,0.05)"  },
-    azure:      { text: "#60a5fa", border: "rgba(96,165,250,0.2)",  bg: "rgba(96,165,250,0.05)"  },
+    azure:      { text: "var(--color-blue-400)", border: "rgba(96,165,250,0.2)",  bg: "rgba(96,165,250,0.05)"  },
     github:     { text: "var(--graph-text)", border: "var(--graph-border-2)", bg: "var(--graph-surface)" },
     kubernetes: { text: "var(--graph-teal)", border: "rgba(13,148,136,0.2)",  bg: "rgba(13,148,136,0.05)"  },
   };

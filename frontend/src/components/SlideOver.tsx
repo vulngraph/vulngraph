@@ -95,7 +95,7 @@ export function SlideOver({ open, onClose, title, width = "480px", children, foo
       <div
         aria-hidden="true"
         onClick={onClose}
-        className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px]"
+        className="vg-scrim fixed inset-0 z-40"
       />
 
       {/* Panel */}
@@ -106,7 +106,7 @@ export function SlideOver({ open, onClose, title, width = "480px", children, foo
         aria-label={title ?? "Panel"}
         tabIndex={-1}
         onKeyDown={onKeyDown}
-        className="slide-over-panel fixed top-0 right-0 bottom-0 z-50 flex max-w-full flex-col outline-none"
+        className="slide-over-panel vg-overlay-text fixed top-0 right-0 bottom-0 z-50 flex max-w-full flex-col outline-none"
         style={{ width }}
       >
         <div className="flex min-h-0 flex-1 flex-col">{children}</div>

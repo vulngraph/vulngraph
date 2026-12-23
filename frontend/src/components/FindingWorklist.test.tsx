@@ -1,0 +1,43 @@
+import { http, HttpResponse } from "msw";
+import { screen } from "@testing-library/react";
+import { expect, test } from "vitest";
+import { server } from "../test/setup";
+import { meHandler } from "../test/handlers";
+import { renderApp } from "../test/render";
+
+const base = {
+  source: "cspm", type: "exposure", severity: "high", score: 92, score_band: "page",
+  resource_id: "arn:aws:ec2:eu-west-1:111122223333:instance/i-0abc", detected_at: "2026-06-10T00:00:00Z",
+  enrichment_state: "enriched",
+};
+
+// On a phone the worklist drops the Resource column, but never the evidence:
+// a row whose reason was not recorded must still say so, under its title.
+test("the must-fix evidence column is kept at phone width; only Resource drops", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings", () =>
+      HttpResponse.json({
+        items: [
+          { ...base, id: "f1", title: "SSH open to the internet", must_fix_reason: "reachable from the internet, exploited in the wild" },
+          { ...base, id: "f2", title: "Bucket readable by anyone" },
+        ],
+        next_cursor: "",
+      }),
+    ),
+  );
+  renderApp("/investigate/findings");
+
+  const missing = await screen.findByText("evidence reason not recorded");
+  const evidenced = screen.getByText("reachable from the internet, exploited in the wild");
+  for (const el of [missing, evidenced]) {
+    const cell = el.closest("td")!;
+    expect(cell).toHaveAttribute("data-cell", "why");
+    // Not hidden on phones (vg-col-optional is display:none under 768px)…
+    expect(cell).not.toHaveClass("vg-col-optional");
+    // …but stacked as a full-width line under the title.
+    expect(cell).toHaveClass("max-md:basis-full");
+  }
+  const resource = screen.getAllByTitle(base.resource_id)[0].closest("td")!;
+  expect(resource).toHaveClass("vg-col-optional");
+});

@@ -293,7 +293,7 @@ export function PatternGroupCard({ group, isAdmin }: { group: QueueItem[]; isAdm
               </span>
             )}
             <span>worst score <span className="tabular-nums text-text-2">{worst}</span></span>
-            <span className="text-teal/80">one verdict teaches the ledger {group.length} lessons</span>
+            <span className="text-teal">one verdict teaches the ledger {group.length} lessons</span>
             <button
               className="flex items-center gap-1 text-text-3 hover:text-text-2"
               onClick={() => setExpanded((x) => !x)}
@@ -446,7 +446,7 @@ export function QueueCard({ item: q, isAdmin }: { item: QueueItem; isAdmin: bool
             )}
             {(q.unlocks ?? 0) > 0 && (
               <span
-                className="text-teal/80"
+                className="text-teal"
                 title="Other pending decisions share this confidence key — resolving this one grows their evidence too"
               >
                 approving this also advances {q.unlocks} similar decision{q.unlocks === 1 ? "" : "s"}

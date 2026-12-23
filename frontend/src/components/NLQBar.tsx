@@ -146,7 +146,7 @@ export function NLQBar({ onQuery, placeholder, className = "" }: Props) {
           <div className="mt-2 flex justify-end">
             <button
               onClick={runPreview}
-              className="flex items-center gap-1.5 rounded bg-teal px-3 py-1.5 text-[11px] font-medium text-black transition-opacity hover:opacity-90"
+              className="btn-teal flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-medium"
             >
               <Sparkles className="h-3 w-3" />
               Run in graph

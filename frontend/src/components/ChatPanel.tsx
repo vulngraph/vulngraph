@@ -101,11 +101,11 @@ function CopyButton({ text }: { text: string }) {
       style={{
         display: "flex", alignItems: "center", justifyContent: "center",
         width: "22px", height: "22px", borderRadius: "4px",
-        border: "1px solid rgba(255,255,255,0.08)",
+        border: "1px solid var(--graph-border)",
         background: "transparent", color: "var(--graph-text-3)",
         cursor: "pointer", transition: "all 0.15s ease", flexShrink: 0,
       }}
-      onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "rgba(255,255,255,0.06)"; (e.currentTarget as HTMLButtonElement).style.color = "var(--graph-text)"; }}
+      onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "var(--graph-surface-3)"; (e.currentTarget as HTMLButtonElement).style.color = "var(--graph-text)"; }}
       onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "transparent"; (e.currentTarget as HTMLButtonElement).style.color = "var(--graph-text-3)"; }}
     >
       {copied ? <Check style={{ width: "11px", height: "11px" }} /> : <Copy style={{ width: "11px", height: "11px" }} />}
@@ -425,11 +425,11 @@ export function ChatPanel({ userId }: { userId: string }) {
         style={{
           position: "fixed", bottom: "24px", right: "24px", zIndex: 30,
           width: "48px", height: "48px", borderRadius: "50%",
-          background: "linear-gradient(135deg,#0d9488,#0f766e)",
-          border: "1px solid rgba(13,148,136,0.35)",
-          boxShadow: "0 0 20px rgba(13,148,136,0.3),0 4px 16px rgba(0,0,0,0.5)",
+          background: "linear-gradient(135deg,var(--graph-teal-solid-a),var(--graph-teal-solid-b))",
+          border: "1px solid var(--graph-teal-line)",
+          boxShadow: "0 0 20px var(--graph-teal-line),var(--graph-shadow-pop)",
           display: "flex", alignItems: "center", justifyContent: "center",
-          cursor: "pointer", color: "#f4f4f5",
+          cursor: "pointer", color: "#ffffff",
           transition: "box-shadow 0.2s,transform 0.15s",
         }}
         onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.transform = "scale(1.07)"; }}
@@ -440,7 +440,7 @@ export function ChatPanel({ userId }: { userId: string }) {
           <span style={{
             position: "absolute", top: "-4px", right: "-4px",
             minWidth: "18px", height: "18px", padding: "0 4px", borderRadius: "9px",
-            background: "#ef4444", color: "#fff", fontSize: "11px", fontWeight: 600,
+            background: "#dc2626", color: "#fff", fontSize: "11px", fontWeight: 600,
             display: "flex", alignItems: "center", justifyContent: "center",
           }}>
             {unread > 9 ? "9+" : unread}
@@ -452,22 +452,22 @@ export function ChatPanel({ userId }: { userId: string }) {
       {open && (
         <div
           ref={panelRef}
-          className="chat-inner"
+          className="chat-inner vg-overlay-text"
           role="dialog"
           aria-label="Ask Vulngraph AI"
           style={{
-            position: "fixed", top: 0, right: 0, bottom: 0, width: "460px",
+            position: "fixed", top: 0, right: 0, bottom: 0, width: "min(460px, 100vw)",
             zIndex: 39, display: "flex", flexDirection: "column",
-            background: "rgba(5,5,7,0.97)", backdropFilter: "blur(24px) saturate(160%)",
-            borderLeft: "1px solid rgba(255,255,255,0.07)",
-            boxShadow: "-8px 0 48px rgba(0,0,0,0.6)",
+            background: "var(--graph-panel-bg)",
+            borderLeft: "1px solid var(--graph-panel-border)",
+            boxShadow: "var(--graph-shadow-drawer)",
             animation: "slide-over-in 0.22s cubic-bezier(0.22,1,0.36,1) both",
           }}
         >
           {/* ── Header ── */}
           <div style={{
             display: "flex", alignItems: "center", justifyContent: "space-between",
-            padding: "13px 14px", borderBottom: "1px solid rgba(255,255,255,0.07)",
+            padding: "13px 14px", borderBottom: "1px solid var(--graph-border)",
             flexShrink: 0,
           }}>
             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -493,8 +493,8 @@ export function ChatPanel({ userId }: { userId: string }) {
                   title="Conversation history"
                   style={{
                     fontSize: "11px", color: showSessions ? "var(--graph-teal)" : "var(--graph-text-3)",
-                    background: showSessions ? "rgba(13,148,136,0.12)" : "transparent",
-                    border: "1px solid " + (showSessions ? "rgba(13,148,136,0.3)" : "rgba(255,255,255,0.07)"),
+                    background: showSessions ? "var(--graph-teal-tint)" : "transparent",
+                    border: "1px solid " + (showSessions ? "var(--graph-teal-line)" : "var(--graph-border)"),
                     borderRadius: "5px", padding: "2px 7px", cursor: "pointer",
                     transition: "all 0.15s",
                   }}
@@ -511,11 +511,11 @@ export function ChatPanel({ userId }: { userId: string }) {
                 style={{
                   display: "flex", alignItems: "center", justifyContent: "center",
                   width: "28px", height: "28px", borderRadius: "6px",
-                  border: "1px solid rgba(255,255,255,0.07)", background: "transparent",
+                  border: "1px solid var(--graph-border)", background: "transparent",
                   color: "var(--graph-text-3)", cursor: "pointer", transition: "all 0.15s",
                 }}
-                onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "rgba(13,148,136,0.12)"; (e.currentTarget as HTMLButtonElement).style.color = "var(--graph-teal)"; (e.currentTarget as HTMLButtonElement).style.borderColor = "rgba(13,148,136,0.3)"; }}
-                onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "transparent"; (e.currentTarget as HTMLButtonElement).style.color = "var(--graph-text-3)"; (e.currentTarget as HTMLButtonElement).style.borderColor = "rgba(255,255,255,0.07)"; }}
+                onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "var(--graph-teal-tint)"; (e.currentTarget as HTMLButtonElement).style.color = "var(--graph-teal)"; (e.currentTarget as HTMLButtonElement).style.borderColor = "var(--graph-teal-line)"; }}
+                onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "transparent"; (e.currentTarget as HTMLButtonElement).style.color = "var(--graph-text-3)"; (e.currentTarget as HTMLButtonElement).style.borderColor = "var(--graph-border)"; }}
               >
                 <Plus style={{ width: "14px", height: "14px" }} />
               </button>
@@ -526,10 +526,10 @@ export function ChatPanel({ userId }: { userId: string }) {
                 style={{
                   display: "flex", alignItems: "center", justifyContent: "center",
                   width: "28px", height: "28px", borderRadius: "6px",
-                  border: "1px solid rgba(255,255,255,0.07)", background: "transparent",
+                  border: "1px solid var(--graph-border)", background: "transparent",
                   color: "var(--graph-text-3)", cursor: "pointer", transition: "all 0.15s",
                 }}
-                onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "rgba(255,255,255,0.06)"; (e.currentTarget as HTMLButtonElement).style.color = "var(--graph-text)"; }}
+                onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "var(--graph-surface-3)"; (e.currentTarget as HTMLButtonElement).style.color = "var(--graph-text)"; }}
                 onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "transparent"; (e.currentTarget as HTMLButtonElement).style.color = "var(--graph-text-3)"; }}
               >
                 <X style={{ width: "14px", height: "14px" }} />
@@ -540,8 +540,8 @@ export function ChatPanel({ userId }: { userId: string }) {
           {/* ── Session list (slide-down) ── */}
           {showSessions && (
             <div style={{
-              borderBottom: "1px solid rgba(255,255,255,0.07)",
-              background: "rgba(0,0,0,0.2)", flexShrink: 0,
+              borderBottom: "1px solid var(--graph-border)",
+              background: "var(--graph-surface)", flexShrink: 0,
               maxHeight: "220px", overflowY: "auto",
             }}>
               {sortedSessions.map((s) => (
@@ -551,11 +551,11 @@ export function ChatPanel({ userId }: { userId: string }) {
                   style={{
                     display: "flex", alignItems: "center", justifyContent: "space-between",
                     padding: "8px 14px", cursor: "pointer",
-                    background: s.id === activeId ? "rgba(13,148,136,0.1)" : "transparent",
+                    background: s.id === activeId ? "var(--graph-teal-tint)" : "transparent",
                     borderLeft: s.id === activeId ? "2px solid var(--graph-teal)" : "2px solid transparent",
                     transition: "background 0.15s",
                   }}
-                  onMouseEnter={(e) => { if (s.id !== activeId) (e.currentTarget as HTMLDivElement).style.background = "rgba(255,255,255,0.03)"; }}
+                  onMouseEnter={(e) => { if (s.id !== activeId) (e.currentTarget as HTMLDivElement).style.background = "var(--graph-surface)"; }}
                   onMouseLeave={(e) => { if (s.id !== activeId) (e.currentTarget as HTMLDivElement).style.background = "transparent"; }}
                 >
                   <div style={{ minWidth: 0 }}>
@@ -581,7 +581,7 @@ export function ChatPanel({ userId }: { userId: string }) {
                       border: "none", background: "transparent", color: "var(--graph-text-3)",
                       cursor: "pointer", opacity: 0, transition: "opacity 0.15s",
                     }}
-                    onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.opacity = "1"; (e.currentTarget as HTMLButtonElement).style.color = "#ef4444"; }}
+                    onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.opacity = "1"; (e.currentTarget as HTMLButtonElement).style.color = "var(--graph-red)"; }}
                     onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.opacity = "0"; }}
                   >
                     <X style={{ width: "11px", height: "11px" }} />
@@ -605,8 +605,8 @@ export function ChatPanel({ userId }: { userId: string }) {
                   <circle cx="24" cy="12" r="5" stroke="var(--graph-teal)" strokeWidth="1.5" />
                   <circle cx="10" cy="36" r="5" stroke="var(--graph-text-3)" strokeWidth="1.5" />
                   <circle cx="38" cy="36" r="5" stroke="var(--graph-text-3)" strokeWidth="1.5" />
-                  <line x1="24" y1="17" x2="10" y2="31" stroke="rgba(255,255,255,0.1)" strokeWidth="1" strokeDasharray="3 2" />
-                  <line x1="24" y1="17" x2="38" y2="31" stroke="rgba(255,255,255,0.1)" strokeWidth="1" strokeDasharray="3 2" />
+                  <line x1="24" y1="17" x2="10" y2="31" stroke="var(--graph-border-2)" strokeWidth="1" strokeDasharray="3 2" />
+                  <line x1="24" y1="17" x2="38" y2="31" stroke="var(--graph-border-2)" strokeWidth="1" strokeDasharray="3 2" />
                 </svg>
                 <div>
                   <p style={{ fontSize: "13px", fontWeight: 500, color: "var(--graph-text-2)", marginBottom: "6px", fontFamily: "var(--font-display)" }}>
@@ -624,14 +624,14 @@ export function ChatPanel({ userId }: { userId: string }) {
                       disabled={streaming}
                       style={{
                         padding: "8px 12px", borderRadius: "8px",
-                        border: "1px solid rgba(13,148,136,0.2)",
-                        background: "rgba(13,148,136,0.05)",
+                        border: "1px solid var(--graph-border-2)",
+                        background: "var(--graph-surface)",
                         color: "var(--graph-text-2)", fontSize: "11px",
                         textAlign: "left", cursor: "pointer", lineHeight: 1.45,
                         transition: "all 0.15s",
                       }}
-                      onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "rgba(13,148,136,0.12)"; (e.currentTarget as HTMLButtonElement).style.borderColor = "rgba(13,148,136,0.35)"; (e.currentTarget as HTMLButtonElement).style.color = "var(--graph-text)"; }}
-                      onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "rgba(13,148,136,0.05)"; (e.currentTarget as HTMLButtonElement).style.borderColor = "rgba(13,148,136,0.2)"; (e.currentTarget as HTMLButtonElement).style.color = "var(--graph-text-2)"; }}
+                      onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "var(--graph-teal-tint)"; (e.currentTarget as HTMLButtonElement).style.borderColor = "var(--graph-teal-line)"; (e.currentTarget as HTMLButtonElement).style.color = "var(--graph-text)"; }}
+                      onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "var(--graph-surface)"; (e.currentTarget as HTMLButtonElement).style.borderColor = "var(--graph-border-2)"; (e.currentTarget as HTMLButtonElement).style.color = "var(--graph-text-2)"; }}
                     >
                       {q}
                     </button>
@@ -648,8 +648,8 @@ export function ChatPanel({ userId }: { userId: string }) {
                     maxWidth: "92%",
                     padding: isUser ? "8px 12px" : "10px 13px",
                     borderRadius: isUser ? "12px 12px 3px 12px" : "3px 12px 12px 12px",
-                    background: isUser ? "rgba(63,63,70,0.85)" : "rgba(255,255,255,0.04)",
-                    border: isUser ? "1px solid rgba(63,63,70,0.6)" : "1px solid rgba(255,255,255,0.07)",
+                    background: isUser ? "var(--graph-surface-4)" : "var(--graph-surface-2)",
+                    border: isUser ? "1px solid var(--graph-border-2)" : "1px solid var(--graph-border)",
                     fontSize: "13px", lineHeight: 1.6,
                     color: isUser ? "var(--graph-text)" : "var(--graph-text-2)",
                     wordBreak: "break-word",
@@ -671,7 +671,7 @@ export function ChatPanel({ userId }: { userId: string }) {
                         {msg.content && renderMarkdown(msg.content)}
                         {msg.streaming && <Cursor />}
                         {msg.error && (
-                          <div role="alert" style={{ color: "#f87171", marginTop: msg.content ? "6px" : 0 }}>
+                          <div role="alert" style={{ color: "var(--graph-red)", marginTop: msg.content ? "6px" : 0 }}>
                             ⚠ {msg.error}
                           </div>
                         )}
@@ -691,7 +691,7 @@ export function ChatPanel({ userId }: { userId: string }) {
           {/* ── Input ── */}
           <div style={{
             padding: "11px 13px 13px",
-            borderTop: "1px solid rgba(255,255,255,0.07)",
+            borderTop: "1px solid var(--graph-border)",
             flexShrink: 0,
           }}>
             <div style={{ display: "flex", gap: "8px", alignItems: "flex-end" }}>
@@ -705,14 +705,14 @@ export function ChatPanel({ userId }: { userId: string }) {
                 rows={1}
                 style={{
                   flex: 1, resize: "none", padding: "8px 10px", borderRadius: "8px",
-                  border: "1px solid rgba(255,255,255,0.09)",
-                  background: "rgba(255,255,255,0.04)", color: "var(--graph-text)",
+                  border: "1px solid var(--graph-border-2)",
+                  background: "var(--graph-input-bg)", color: "var(--graph-text)",
                   fontSize: "13px", lineHeight: 1.5, fontFamily: "var(--font-body)",
                   outline: "none", transition: "border-color 0.15s",
                   maxHeight: "120px", overflowY: "auto", minHeight: "36px",
                 }}
-                onFocus={(e) => { e.currentTarget.style.borderColor = "rgba(13,148,136,0.5)"; }}
-                onBlur={(e)  => { e.currentTarget.style.borderColor = "rgba(255,255,255,0.09)"; }}
+                onFocus={(e) => { e.currentTarget.style.borderColor = "var(--graph-teal-line)"; }}
+                onBlur={(e)  => { e.currentTarget.style.borderColor = "var(--graph-border-2)"; }}
                 onInput={(e) => {
                   const el = e.currentTarget;
                   el.style.height = "auto";
@@ -725,14 +725,14 @@ export function ChatPanel({ userId }: { userId: string }) {
                   title="Stop generating"
                   style={{
                     height: "36px", padding: "0 12px", borderRadius: "8px",
-                    border: "1px solid rgba(239,68,68,0.35)",
-                    background: "rgba(239,68,68,0.1)", color: "#ef4444",
+                    border: "1px solid var(--st-crit-bd)",
+                    background: "var(--st-crit-bg)", color: "var(--st-crit-fg)",
                     fontSize: "12px", fontWeight: 600, cursor: "pointer",
                     display: "flex", alignItems: "center", gap: "5px",
                     flexShrink: 0, transition: "all 0.15s",
                   }}
                 >
-                  <Square style={{ width: "10px", height: "10px", fill: "#ef4444" }} />
+                  <Square style={{ width: "10px", height: "10px", fill: "var(--st-crit-fg)" }} />
                   Stop
                 </button>
               ) : (
@@ -742,8 +742,8 @@ export function ChatPanel({ userId }: { userId: string }) {
                   style={{
                     height: "36px", padding: "0 14px", borderRadius: "8px",
                     border: "none",
-                    background: !input.trim() ? "rgba(13,148,136,0.25)" : "linear-gradient(135deg,#0d9488,#0f766e)",
-                    color: !input.trim() ? "rgba(255,255,255,0.3)" : "#f4f4f5",
+                    background: !input.trim() ? "var(--graph-surface-3)" : "linear-gradient(135deg,var(--graph-teal-solid-a),var(--graph-teal-solid-b))",
+                    color: !input.trim() ? "var(--graph-text-3)" : "#ffffff",
                     fontSize: "12px", fontWeight: 600,
                     cursor: !input.trim() ? "not-allowed" : "pointer",
                     flexShrink: 0, fontFamily: "var(--font-body)", transition: "all 0.15s",

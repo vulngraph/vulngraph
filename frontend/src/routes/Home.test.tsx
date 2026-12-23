@@ -174,7 +174,8 @@ const monitorOnlyClusters = { items: [
 
 test.each([
   ["stale", { stale: true }, "1 stale"],
-  ["partially stale", { partially_stale: true }, "1 partially stale"],
+  ["partially stale", { partially_stale: true }, "1 partial"],
+  ["finished partial (a missing permission)", { sync_error: "iam: AccessDenied on GetAccountAuthorizationDetails" }, "1 partial"],
 ])("a connector with sync ok but %s is not counted as synced and the banner is not an all-clear", async (_n, flags, sub) => {
   server.use(
     http.get("/api/connectors", () => HttpResponse.json([{ ...okConnector, ...flags }])),

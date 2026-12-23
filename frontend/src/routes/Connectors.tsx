@@ -16,6 +16,7 @@ import {
 import { Button, Card, Empty, ErrorNote, Loading, StatusDot } from "../components/ui";
 import { ConfirmButton, FormField, FormActions } from "../components/form";
 import { timeAgo } from "../lib/format";
+import { connectorHealth, countConnectorHealth, type ConnectorHealth } from "../lib/connectorHealth";
 import { ConnectorDiskScan } from "../components/ConnectorDiskScan";
 import { AwsOrgPanel, AwsOrgSetupGuide, generateExternalId } from "./AwsOrg";
 
@@ -23,17 +24,18 @@ import { AwsOrgPanel, AwsOrgSetupGuide, generateExternalId } from "./AwsOrg";
 export function ConnectorsSection() {
   const { data, isLoading, isError, error } = useConnectors();
   const isAdmin = useIsAdmin();
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState<ConnectorHealth | "">("");
   const [search, setSearch] = useState("");
 
   const all = data ?? [];
-  const counts = { ok: 0, pending: 0, error: 0 } as Record<string, number>;
-  for (const c of all) counts[c.sync_status] = (counts[c.sync_status] ?? 0) + 1;
+  // The same health Home counts "N/M connectors synced" with: a partial or
+  // stale sync is not "ok" even though its sync_status is.
+  const counts = countConnectorHealth(all);
 
   const q = search.trim().toLowerCase();
   const shown = all.filter(
     (c) =>
-      (!status || c.sync_status === status) &&
+      (!status || connectorHealth(c) === status) &&
       (!q || c.name.toLowerCase().includes(q) || c.type.toLowerCase().includes(q)),
   );
 
@@ -48,14 +50,15 @@ export function ConnectorsSection() {
             {/* Keep the active filter's chip mounted even if its count drops to
                 zero mid-session (e.g. the last errored connector recovers) —
                 otherwise the filter goes silently unexplainable. */}
-            {(status === "ok" || (counts.ok ?? 0) > 0) && (
-              <StatusBtn label={`ok (${counts.ok ?? 0})`} active={status === "ok"} onClick={() => setStatus(status === "ok" ? "" : "ok")} />
-            )}
-            {(status === "pending" || (counts.pending ?? 0) > 0) && (
-              <StatusBtn label={`pending (${counts.pending ?? 0})`} active={status === "pending"} onClick={() => setStatus(status === "pending" ? "" : "pending")} />
-            )}
-            {(status === "error" || (counts.error ?? 0) > 0) && (
-              <StatusBtn label={`errored (${counts.error ?? 0})`} active={status === "error"} onClick={() => setStatus(status === "error" ? "" : "error")} />
+            {HEALTH_CHIPS.map(({ key, label }) =>
+              (status === key || counts[key] > 0) && (
+                <StatusBtn
+                  key={key}
+                  label={`${label} (${counts[key]})`}
+                  active={status === key}
+                  onClick={() => setStatus(status === key ? "" : key)}
+                />
+              ),
             )}
           </div>
           <input
@@ -92,6 +95,14 @@ export function ConnectorsSection() {
     </div>
   );
 }
+
+const HEALTH_CHIPS: { key: ConnectorHealth; label: string }[] = [
+  { key: "ok", label: "ok" },
+  { key: "partial", label: "partial" },
+  { key: "stale", label: "stale" },
+  { key: "pending", label: "pending" },
+  { key: "error", label: "errored" },
+];
 
 function StatusBtn({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
   return (

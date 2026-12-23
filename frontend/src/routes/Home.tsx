@@ -26,6 +26,7 @@ import { OUTCOME_META } from "../lib/actions";
 import { timeAgo as timeAgoBase, scoreToBand, SCORE_THRESHOLDS } from "../lib/format";
 import { openAssistant } from "../lib/assistant";
 import { graphStateLabel, graphUnbuiltNotice } from "../lib/graphStatus";
+import { countConnectorHealth } from "../lib/connectorHealth";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 
@@ -65,21 +66,18 @@ export function Home() {
   // "perfectly healthy" during an outage. connError is checked everywhere
   // okConn/totalConn/pendingConn feed a verdict below.
   const connError = connectors.isError;
-  // "Synced" means a sync succeeded recently and completely: sync_status stays
-  // "ok" for a connector that is stale or keeps skipping part of its collection.
+  // "Synced" means a sync succeeded recently and completely. The definition is
+  // connectorHealth, shared with the connectors page's filter chips.
   const connList = connectors.data ?? [];
-  const okConn = connList.filter((c) => c.sync_status === "ok" && !c.stale && !c.partially_stale).length;
+  const health = countConnectorHealth(connList);
+  const okConn = health.ok;
   const totalConn = connList.length;
   const pendingConn = totalConn - okConn;
-  const pendingSyncConn = connList.filter((c) => c.sync_status === "pending").length;
-  const failedConn = connList.filter((c) => c.sync_status === "error").length;
-  const staleConn = connList.filter((c) => c.sync_status === "ok" && c.stale).length;
-  const partialConn = connList.filter((c) => c.sync_status === "ok" && !c.stale && c.partially_stale).length;
   const connIssues = [
-    pendingSyncConn > 0 && `${fmt(pendingSyncConn)} pending sync`,
-    failedConn > 0 && `${fmt(failedConn)} failed`,
-    staleConn > 0 && `${fmt(staleConn)} stale`,
-    partialConn > 0 && `${fmt(partialConn)} partially stale`,
+    health.pending > 0 && `${fmt(health.pending)} pending sync`,
+    health.error > 0 && `${fmt(health.error)} failed`,
+    health.stale > 0 && `${fmt(health.stale)} stale`,
+    health.partial > 0 && `${fmt(health.partial)} partial`,
   ].filter(Boolean).join(" · ");
   // Nothing connected yet: every zero on this page is "no data", not "all clear".
   const firstRun = connectors.isSuccess && totalConn === 0;

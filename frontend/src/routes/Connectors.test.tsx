@@ -335,3 +335,29 @@ test("a failed sync still renders as a failure", async () => {
   expect(screen.getByText(/Sync failed:/)).toBeInTheDocument();
   expect(screen.queryByText(/Partial sync:/)).not.toBeInTheDocument();
 });
+
+// The chips count with the same health Home's "N/M connectors synced" does: a
+// connector whose sync finished partial is not "ok", whatever its sync_status.
+test("filter chips count partial and stale connectors apart from ok", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/connectors", () =>
+      HttpResponse.json([
+        conn,
+        { ...conn, id: "c2", name: "streak", partially_stale: true },
+        { ...conn, id: "c3", name: "denied", sync_error: "iam: AccessDenied" },
+        { ...conn, id: "c4", name: "old", stale: true },
+      ]),
+    ),
+  );
+
+  renderWithClient(<ConnectorsSection />);
+
+  expect(await screen.findByRole("button", { name: "ok (1)" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "stale (1)" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "partial (2)" }));
+  expect(screen.getByText("streak")).toBeInTheDocument();
+  expect(screen.getByText("denied")).toBeInTheDocument();
+  expect(screen.queryByText("prod")).not.toBeInTheDocument();
+  expect(screen.queryByText("old")).not.toBeInTheDocument();
+});

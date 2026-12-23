@@ -65,7 +65,10 @@ limits are in [capabilities](capabilities.md).
   no edge records what an Elastic IP fronts or an Azure identity's role assignments. For those
   types, and for any asset whose walk reaches only sentinels (the internet, every secret, a data
   class), the blast radius is reported unmeasured with the reason, never as 0. A package's reach
-  is read through `repository_lineage` and its install locations instead.
+  is read through `repository_lineage` and its install locations instead. The engine's count
+  is not trusted when it may be short (it crossed a node that lost an edge at load, or it
+  counted 0): enrichment then walks the asset on ClickHouse, once per finding, and
+  `graph_enrich_blast_engine_fallbacks_total{reason}` counts how often.
 - **Blast radius depth is per seed type.** Every view walks 2 hops, or 3 for a Kubernetes pod or
   workload, whose pods reach their cloud role through a service account (pod, service account,
   role, resource); a service account itself walks 2. Reach beyond that depth is not counted, and

@@ -25,15 +25,16 @@ const namespace = "graph"
 type Metrics struct {
 	reg *prometheus.Registry
 
-	jobRuns      *prometheus.CounterVec
-	jobDuration  *prometheus.HistogramVec
-	rebuildDur   prometheus.Histogram
-	feedRefresh  *prometheus.GaugeVec
-	adjudication *prometheus.CounterVec
-	consistency  *prometheus.CounterVec
-	sweepOutcome *prometheus.CounterVec
-	sweepLast    *prometheus.GaugeVec
-	reasonCache  *prometheus.CounterVec
+	jobRuns       *prometheus.CounterVec
+	jobDuration   *prometheus.HistogramVec
+	rebuildDur    prometheus.Histogram
+	feedRefresh   *prometheus.GaugeVec
+	adjudication  *prometheus.CounterVec
+	consistency   *prometheus.CounterVec
+	sweepOutcome  *prometheus.CounterVec
+	sweepLast     *prometheus.GaugeVec
+	reasonCache   *prometheus.CounterVec
+	blastFallback *prometheus.CounterVec
 
 	costCollect      *prometheus.CounterVec
 	costLastSuccess  *prometheus.GaugeVec
@@ -125,6 +126,10 @@ func New() *Metrics {
 			Namespace: namespace, Subsystem: "reasoncache", Name: "lookups_total",
 			Help: "respond.Service.planFor lookups by result (hit = context fingerprint unchanged, cached plan reused, LLM skipped; miss = reasoner called): how often the fingerprint gate saves an LLM call versus how often Decide runs the reasoner fresh. Watch the hit ratio drop unexpectedly (a fingerprint input churning too often defeats the cache) or the miss rate spike (LLM cost/latency risk).",
 		}, []string{"result"}),
+		blastFallback: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: namespace, Subsystem: "enrich", Name: "blast_engine_fallbacks_total",
+			Help: "Enrichment blast-radius counts the graph engine handed to the ClickHouse walk, by reason: seed_unloaded (the seed is not in the engine, or its count may be short: the walk crossed a neighbour pruned at load, or it counted 0, which ClickHouse confirms) or engine_error. Each is one ClickHouse walk per finding enriched (scoring and must-fix share it). A rise in seed_unloaded is ClickHouse load moving off the engine; engine_error means the engine count is failing.",
+		}, []string{"reason"}),
 		checkEvaluable: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: namespace, Subsystem: "check", Name: "evaluable_ratio",
 			Help: "Fraction of the assets a CSPM check applies to whose collected metadata lets its predicate reach a conclusion at all. 1 = the check sees everything it grades; 0 = it is blind and its silence means nothing — without this, a blind check looks exactly like a clean estate. Alert on a sustained drop, and read it with graph_check_applicable_assets — a ratio over a handful of assets is not evidence. Reported as 1 when nothing applies (idle, not blind).",
@@ -197,7 +202,7 @@ func New() *Metrics {
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 		m.jobRuns, m.jobDuration, m.rebuildDur, m.feedRefresh, m.adjudication, m.consistency,
-		m.sweepOutcome, m.sweepLast, m.checkEvaluable, m.checkApplicable, m.reasonCache,
+		m.sweepOutcome, m.sweepLast, m.checkEvaluable, m.checkApplicable, m.reasonCache, m.blastFallback,
 		m.correlateSweeps, m.correlateLastFull, m.correlateViewRows, m.correlateViewCap,
 		m.correlateBufferUsed, m.correlateBufferLimit,
 		m.engineSync, m.graphTierEmpty, m.enginePhase,
@@ -362,6 +367,15 @@ func (m *Metrics) ObserveAdjudication(outcome string, n int) {
 // ObserveReasonCacheLookup records one respond.Service.planFor call. hit is
 // true when the cached plan was reused (LLM skipped), false when the
 // reasoner ran fresh.
+// ObserveBlastEngineFallback counts one enrichment blast-radius count the
+// engine handed to ClickHouse, by enrich.BlastFallback* reason.
+func (m *Metrics) ObserveBlastEngineFallback(reason string) {
+	if m == nil {
+		return
+	}
+	m.blastFallback.WithLabelValues(reason).Inc()
+}
+
 func (m *Metrics) ObserveReasonCacheLookup(hit bool) {
 	if m == nil {
 		return

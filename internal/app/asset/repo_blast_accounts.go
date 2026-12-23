@@ -9,7 +9,7 @@ import (
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
-const blastAccountsByIDs = `SELECT id, argMax(account_id, synced_at), argMax(type, synced_at) FROM assets WHERE id IN (%s) GROUP BY id`
+const accountTypesByIDs = `SELECT id, argMax(account_id, synced_at), argMax(type, synced_at) FROM assets WHERE id IN (%s) GROUP BY id`
 
 // AccountTypesByIDs preserves ByIDs' current-version and missing-ID semantics,
 // reading only the account and type: what account counting and its sentinel
@@ -38,7 +38,7 @@ func (r *CHRepo) AccountTypesByIDs(ctx context.Context, ids []string) (map[strin
 				out[id] = at
 			}
 			return rows.Err()
-		}, fmt.Sprintf(blastAccountsByIDs, keys), args...); err != nil {
+		}, fmt.Sprintf(accountTypesByIDs, keys), args...); err != nil {
 			return nil, fmt.Errorf("AccountTypesByIDs: %w", err)
 		}
 	}

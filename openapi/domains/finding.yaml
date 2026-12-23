@@ -670,6 +670,11 @@ components:
                 False means the decision's own blast-radius walk failed, so
                 blast_radius is left at its zero value — render as
                 "unmeasured", never as a measured "0 reachable assets".
+                A recorded 0 is also reported unmeasured when the live walk
+                failed, reaches assets, or cannot measure the resource.
+            blast_radius_unmeasured_reason:
+              type: string
+              description: Present when a recorded blast radius of 0 was withdrawn against the live walk, and why (for example "blast walk failed").
             cove_concerns: { type: array, items: { type: string } }
             safety_band: { type: string, description: "How risky applying the plan is — safe | caution | risky." }
             decided_at: { type: string, format: date-time }

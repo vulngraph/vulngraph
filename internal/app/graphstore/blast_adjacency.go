@@ -170,19 +170,13 @@ func (s *Service) BlastSeed(seedID string) (asset.Asset, bool) {
 	return s.assetFromMeta(seedID, adj), true
 }
 
-// TryBlastNeighbors returns the walkable (blastWalkDir), LoadedRels()-scoped edges and
-// deduplicated reached-node assets for the given frontier ids, from the
-// retained Go adjacency. ok=false means no topology build has completed yet
-// (adjacency is nil) — the caller falls back to the ClickHouse BFS exactly as
-// a graph engine neighbour-walk failure did.
-func (s *Service) TryBlastNeighbors(ids []string) (edges []asset.Edge, nodes []asset.Asset, ok bool) {
-	edges, nodes, _, ok = s.TryBlastExpand(ids)
-	return edges, nodes, ok
-}
-
-// TryBlastExpand is TryBlastNeighbors plus whether any of ids lost a walkable
-// neighbour to pruning, both taken from one load of the adjacency so a
-// topology swap cannot mix generations between the two answers.
+// TryBlastExpand returns, from the retained Go adjacency, the walkable
+// (blastWalkDir), LoadedRels()-scoped edges and deduplicated reached-node
+// assets for the given frontier ids, and whether any of ids lost a walkable
+// neighbour to pruning (lowerBound: the expansion undercounts). Both come
+// from one load of the adjacency, so a topology swap cannot mix generations
+// between them. ok=false means no topology build has completed yet
+// (adjacency is nil); the caller falls back to the ClickHouse BFS.
 func (s *Service) TryBlastExpand(ids []string) (edges []asset.Edge, nodes []asset.Asset, lowerBound, ok bool) {
 	adj := s.blastAdj.Load()
 	if adj == nil {

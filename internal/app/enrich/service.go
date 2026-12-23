@@ -205,6 +205,9 @@ func (s *Service) Enrich(ctx context.Context, f finding.Finding) (Score, error) 
 // prepare is shared by individual and bounded batch execution. It makes no
 // durable writes, so a failed or interrupted evaluation cannot publish a score.
 func (s *Service) prepare(ctx context.Context, f finding.Finding, sources []Source) (preparedEnrichment, error) {
+	// One finding's scoring and must-fix assessment size its blast radius
+	// once (blastMemo); the memo ends with this finding.
+	ctx = withBlastMemo(ctx)
 	factors, unmeasured := s.gather(ctx, f, sources)
 	score := Aggregate(factors)
 

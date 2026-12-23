@@ -144,7 +144,7 @@ func TestContext_RecordedZeroBlastContradictedByLiveWalkIsUnknown(t *testing.T) 
 	}{
 		{"recorded zero, live reaches assets", 0, true, respond.BlastSummary{Count: 2, Known: true}, false},
 		{"recorded zero, live agrees", 0, true, respond.BlastSummary{Count: 0, Known: true}, true},
-		{"recorded zero, live walk unmeasured", 0, true, respond.BlastSummary{Count: 0, Known: false}, true},
+		{"recorded zero, live walk unmeasured", 0, true, respond.BlastSummary{Count: 0, Known: false}, false},
 		{"recorded non-zero, live differs", 4, true, respond.BlastSummary{Count: 2, Known: true}, true},
 		{"recorded unknown stays unknown", 0, false, respond.BlastSummary{Count: 2, Known: true}, false},
 	}

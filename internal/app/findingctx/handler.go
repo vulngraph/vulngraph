@@ -156,10 +156,14 @@ type reasoningResp struct {
 	// load-bearing value): false means the decision's own blast-radius walk
 	// failed, so BlastRadius is left at its zero value and the UI must render
 	// "unmeasured" rather than a measured "0 reachable assets".
-	BlastRadiusKnown bool      `json:"blast_radius_known"`
-	CoVeConcerns     []string  `json:"cove_concerns,omitempty"`
-	SafetyBand       string    `json:"safety_band,omitempty"`
-	DecidedAt        time.Time `json:"decided_at"`
+	BlastRadiusKnown bool `json:"blast_radius_known"`
+	// BlastRadiusUnmeasuredReason says why a recorded blast radius of 0 is
+	// reported unmeasured: the live walk failed, reaches assets, or cannot
+	// measure the resource at all.
+	BlastRadiusUnmeasuredReason string    `json:"blast_radius_unmeasured_reason,omitempty"`
+	CoVeConcerns                []string  `json:"cove_concerns,omitempty"`
+	SafetyBand                  string    `json:"safety_band,omitempty"`
+	DecidedAt                   time.Time `json:"decided_at"`
 }
 
 // impactResp is the "safe to fix" context: what depends on the resource, whether
@@ -452,8 +456,9 @@ func ToResponse(fc FindingContext) Response {
 			ConfidenceBand: fc.Reasoning.ConfidenceBand, ConfidenceScore: fc.Reasoning.ConfidenceScore,
 			EffectiveN: fc.Reasoning.EffectiveN, SampleCount: fc.Reasoning.SampleCount,
 			BlastRadius: fc.Reasoning.BlastRadius, BlastRadiusKnown: fc.Reasoning.BlastRadiusKnown,
-			CoVeConcerns: fc.Reasoning.CoVeConcerns,
-			SafetyBand:   fc.Reasoning.SafetyBand, DecidedAt: fc.Reasoning.DecidedAt,
+			BlastRadiusUnmeasuredReason: fc.Reasoning.BlastRadiusUnmeasuredReason,
+			CoVeConcerns:                fc.Reasoning.CoVeConcerns,
+			SafetyBand:                  fc.Reasoning.SafetyBand, DecidedAt: fc.Reasoning.DecidedAt,
 		}
 	}
 	out.FactorsAsOf = enrichedTime(fc.FactorsAsOf)

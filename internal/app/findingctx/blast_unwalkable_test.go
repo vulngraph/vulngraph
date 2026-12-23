@@ -12,22 +12,26 @@ import (
 func TestReconcileBlast(t *testing.T) {
 	unwalked := respond.BlastSummary{UnmeasuredReason: "the graph does not walk package"}
 	cases := []struct {
-		name      string
-		recorded  Reasoning
-		live      respond.BlastSummary
-		wantKnown bool
+		name       string
+		recorded   Reasoning
+		live       respond.BlastSummary
+		wantKnown  bool
+		wantReason string
 	}{
-		{"recorded zero, live reaches assets", Reasoning{BlastRadiusKnown: true}, respond.BlastSummary{Known: true, Count: 4}, false},
-		{"recorded zero, live unwalkable", Reasoning{BlastRadiusKnown: true}, unwalked, false},
-		{"recorded zero, live zero", Reasoning{BlastRadiusKnown: true}, respond.BlastSummary{Known: true}, true},
-		{"recorded zero, live walk failed", Reasoning{BlastRadiusKnown: true}, respond.BlastSummary{}, true},
-		{"recorded count stands", Reasoning{BlastRadiusKnown: true, BlastRadius: 3}, unwalked, true},
+		{"recorded zero, live reaches assets", Reasoning{BlastRadiusKnown: true}, respond.BlastSummary{Known: true, Count: 4}, false, "the live blast walk reaches assets the decision did not"},
+		{"recorded zero, live unwalkable", Reasoning{BlastRadiusKnown: true}, unwalked, false, "the graph does not walk package"},
+		{"recorded zero, live zero", Reasoning{BlastRadiusKnown: true}, respond.BlastSummary{Known: true}, true, ""},
+		// A failed live walk cannot vouch for a recorded zero.
+		{"recorded zero, live walk failed", Reasoning{BlastRadiusKnown: true}, respond.BlastSummary{}, false, "blast walk failed"},
+		{"recorded count stands", Reasoning{BlastRadiusKnown: true, BlastRadius: 3}, unwalked, true, ""},
+		{"recorded count stands beside a failed walk", Reasoning{BlastRadiusKnown: true, BlastRadius: 3}, respond.BlastSummary{}, true, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			r := c.recorded
 			reconcileBlast(&r, c.live)
 			assert.Equal(t, c.wantKnown, r.BlastRadiusKnown)
+			assert.Equal(t, c.wantReason, r.BlastRadiusUnmeasuredReason)
 		})
 	}
 }

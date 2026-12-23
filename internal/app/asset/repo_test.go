@@ -155,7 +155,7 @@ var assetReadersRequiringLiveness = map[string]string{
 var livenessExemptAssetQueries = map[string]string{
 	"assetsWrittenSince":         "restamp probe: asks whether a sample of rows was physically written, not which assets are live; never shown to a user",
 	"firstObservationsByIDs":     "history carry-forward for a new observation, not an inventory listing. It must retain dates from expired ephemeral rows when a resource reappears. TestObservationHistoryUsesNarrowReads checks the newest persisted date for a reappearing pod.",
-	"blastAccountsByIDs":         "the account and type projection of the existing ByIDs detail read. It must preserve the same account and type assignment for every endpoint selected by the freshness-filtered blast walk, including historical detail rows. TestBlastAccountProjectionMatchesFullWalk pins this parity; this query does not list inventory or populate the native graph.",
+	"accountTypesByIDs":          "the account and type projection of the existing ByIDs detail read. It must preserve the same account and type assignment for every endpoint selected by the freshness-filtered blast walk, including historical detail rows. TestBlastAccountProjectionMatchesFullWalk pins this parity; this query does not list inventory or populate the native graph.",
 	"retireAssetVersions":        "a conditional DELETE applying complete-enumeration proof to all stored versions, not an inventory reader",
 	"retirementLastSeen":         "checks the latest observation against a deletion proof; includes every version to preserve resurrection",
 	"insertAssets":               "an INSERT, not a read",

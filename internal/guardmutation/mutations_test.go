@@ -3361,8 +3361,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestReconcileBlast", Pkg: "./internal/app/findingctx",
 		File: "internal/app/findingctx/service.go",
-		Old:  "(live.Known && live.Count > 0 || live.UnmeasuredReason != \"\")",
-		New:  "live.Known && live.Count > 0",
+		Old:  "\tcase !live.Known && live.UnmeasuredReason != \"\":\n\t\tr.BlastRadiusKnown, r.BlastRadiusUnmeasuredReason = false, live.UnmeasuredReason\n",
+		New:  "",
 		Why:  "a decision recorded before the fix keeps showing blast_radius 0 known for a package the graph cannot walk",
 	},
 	{
@@ -3602,6 +3602,41 @@ var mutations = []Mutation{
 		Old:  "\t\tif at, ok := accounts[ep.id]; ok {\n\t\t\ttyp = at.Type\n\t\t}\n",
 		New:  "",
 		Why:  "the account summary counts a node the full walk calls a sentinel, so the two disagree on what was reached",
+	},
+	{
+		Guard: "TestReconcileBlast", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/service.go",
+		Old:  "\tcase !live.Known:\n\t\tr.BlastRadiusKnown, r.BlastRadiusUnmeasuredReason = false, \"blast walk failed\"\n",
+		New:  "",
+		Why:  "a recorded blast radius of 0 stands beside a live walk that failed, so the page reads it as touching nothing",
+	},
+	{
+		Guard: "TestEnrich_BlastRadiusWalksOncePerFinding", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/service.go",
+		Old:  "\tctx = withBlastMemo(ctx)\n",
+		New:  "",
+		Why:  "scoring and must-fix each walk a finding's blast radius, two ClickHouse walks per finding per pass once the engine defers",
+	},
+	{
+		Guard: "TestBlastMemo", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/blast_memo.go",
+		Old:  "\tif !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {",
+		New:  "\tif true || errors.Is(err, context.Canceled) {",
+		Why:  "a walk cut off by the scoring source's own timeout is kept, so must-fix reads it as the blast radius",
+	},
+	{
+		Guard: "TestBlastRadius_FallbackIsReported", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/sources.go",
+		Old:  "\t\tif b.Fallback != nil {\n\t\t\tb.Fallback(reason)\n\t\t}\n",
+		New:  "\t\t_ = reason\n",
+		Why:  "engine-to-ClickHouse blast fallbacks go uncounted, so ClickHouse load moving off the engine is invisible",
+	},
+	{
+		Guard: "TestBlastRadiusFor_ResolvedSeedCarriesItsReason", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/service.go",
+		Old:  "\tif errors.Is(err, asset.ErrBlastUnwalkable) {\n\t\tbr.UnmeasuredReason = asset.BlastUnwalkableReason(err)\n\t\treturn br, false\n\t}\n\tif err != nil {",
+		New:  "\tif errors.Is(err, asset.ErrBlastUnwalkable) {\n\t\treturn br, false\n\t}\n\tif err != nil {",
+		Why:  "a name-keyed finding whose resolved seed reaches only sentinels is unmeasured with no reason",
 	},
 	// ── CT log blackout ─────────────────────────
 	{

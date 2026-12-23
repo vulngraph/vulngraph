@@ -76,6 +76,9 @@ type Reasoning struct {
 	// walk failed and BlastRadius is left at its zero value — render
 	// "unmeasured", never a measured "0 reachable assets".
 	BlastRadiusKnown bool
+	// BlastRadiusUnmeasuredReason says why a recorded zero was withdrawn
+	// against the live walk (reconcileBlast); empty otherwise.
+	BlastRadiusUnmeasuredReason string
 	// CoVeConcerns are the chain-of-verification guardrail concerns (step 6).
 	CoVeConcerns []string
 	// SafetyBand rates how likely applying the plan is to break something —

@@ -44,7 +44,7 @@ func goBlastReach(t *testing.T, svc *Service, seed string, depth int) []string {
 	seen := map[string]bool{seed: true}
 	frontier := []string{seed}
 	for d := 0; d < depth && len(frontier) > 0; d++ {
-		_, nodes, ok := svc.TryBlastNeighbors(frontier)
+		_, nodes, _, ok := svc.TryBlastExpand(frontier)
 		require.True(t, ok)
 		var next []string
 		for _, n := range nodes {
@@ -103,7 +103,7 @@ func TestBlastWalks_GoAndEngineAgreeOnDirection(t *testing.T) {
 	}
 
 	// The reverse edge is reported in its stored orientation.
-	gotEdges, _, ok := svc.TryBlastNeighbors([]string{"lb-a"})
+	gotEdges, _, _, ok := svc.TryBlastExpand([]string{"lb-a"})
 	require.True(t, ok)
 	require.Contains(t, gotEdges, asset.Edge{SrcID: "lb-b", DstID: "lb-a", EdgeType: "sg_allows_from"})
 }

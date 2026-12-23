@@ -232,6 +232,7 @@ var oldFindingContextKeys = map[string]string{
 	"$.Reasoning.ActionClass":                  "$.reasoning.action_class",
 	"$.Reasoning.BlastRadius":                  "$.reasoning.blast_radius",
 	"$.Reasoning.BlastRadiusKnown":             "$.reasoning.blast_radius_known",
+	"$.Reasoning.BlastRadiusUnmeasuredReason":  "$.reasoning.blast_radius_unmeasured_reason",
 	"$.Reasoning.CoVeConcerns[]":               "$.reasoning.cove_concerns[]",
 	"$.Reasoning.ConfidenceBand":               "$.reasoning.confidence_band",
 	"$.Reasoning.ConfidenceScore":              "$.reasoning.confidence_score",

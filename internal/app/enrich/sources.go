@@ -173,7 +173,18 @@ type BlastRadius struct {
 	// Graph, when set with Counter, lets an empty graph engine be told from a
 	// missing seed. nil means emptiness is not checked.
 	Graph GraphPopulation
+	// Fallback, when set, is told each time the engine count is handed to
+	// the ClickHouse walk, with why: BlastFallbackSeedUnloaded (the seed is
+	// not loaded, or the engine count may be short: a pruned neighbour or a
+	// zero to confirm) or BlastFallbackEngineError.
+	Fallback func(reason string)
 }
+
+// Reasons a BlastRadius engine count falls back to ClickHouse (Fallback).
+const (
+	BlastFallbackSeedUnloaded = "seed_unloaded"
+	BlastFallbackEngineError  = "engine_error"
+)
 
 // GraphPopulation reports how many nodes the graph engine holds.
 // graphstore.Service implements it.
@@ -292,6 +303,11 @@ func breakdownFromAssets(seedID string, assets []asset.Asset) BlastBreakdown {
 // and blastPoints scores on the raw count unchanged — absence of breakdown
 // evidence must never manufacture a discount.
 func (b BlastRadius) countWithBreakdown(ctx context.Context, resourceID string) (int, *BlastBreakdown, error) {
+	return blastMemoFrom(ctx).count(ctx, resourceID, b.walkCount)
+}
+
+// walkCount is countWithBreakdown without the per-finding memo.
+func (b BlastRadius) walkCount(ctx context.Context, resourceID string) (int, *BlastBreakdown, error) {
 	if b.Counter != nil {
 		// An empty graph misses every seed, and the ClickHouse fallback would then
 		// walk the edges for each finding. The reach is unknown until the graph
@@ -311,9 +327,12 @@ func (b BlastRadius) countWithBreakdown(ctx context.Context, resourceID string) 
 		}
 		// A seed outside the loaded topology is the normal state between a sync
 		// and the next graph rebuild; ClickHouse answers it below.
-		lvl := log.FromContext(ctx).Warn()
+		lvl, reason := log.FromContext(ctx).Warn(), BlastFallbackEngineError
 		if errors.Is(err, ErrBlastSeedUnloaded) {
-			lvl = log.FromContext(ctx).Debug()
+			lvl, reason = log.FromContext(ctx).Debug(), BlastFallbackSeedUnloaded
+		}
+		if b.Fallback != nil {
+			b.Fallback(reason)
 		}
 		lvl.Err(err).Str("resource_id", resourceID).
 			Msg("blast_radius: graph engine count failed, falling back to ClickHouse")

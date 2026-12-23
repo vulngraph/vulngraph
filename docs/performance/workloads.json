@@ -5085,6 +5085,7 @@
         "job:enrich_sweep",
         "job:reenrich_all",
         "module:internal/app/enrich/agent_guard.go",
+        "module:internal/app/enrich/blast_memo.go",
         "module:internal/app/enrich/consistency.go",
         "module:internal/app/enrich/domain.go",
         "module:internal/app/enrich/export.go",

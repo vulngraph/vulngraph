@@ -248,12 +248,20 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 // walk is right is not knowable here, and zero is the reading most likely to get
 // a risky change approved, so the decision's count becomes unknown instead. A
 // non-zero recorded count that differs from the live one is an older but
-// plausible measurement and stands.
+// plausible measurement and stands. A zero also cannot stand beside a live
+// walk that measured nothing: a recorded zero for a type the graph does not
+// walk was never a measurement, and a failed live walk cannot vouch for one.
 func reconcileBlast(r *Reasoning, live respond.BlastSummary) {
-	// A recorded zero for a type the graph does not walk was never a
-	// measurement: decisions made before the walk said so recorded one.
-	if r.BlastRadiusKnown && r.BlastRadius == 0 && (live.Known && live.Count > 0 || live.UnmeasuredReason != "") {
-		r.BlastRadiusKnown = false
+	if !r.BlastRadiusKnown || r.BlastRadius != 0 {
+		return
+	}
+	switch {
+	case live.Known && live.Count > 0:
+		r.BlastRadiusKnown, r.BlastRadiusUnmeasuredReason = false, "the live blast walk reaches assets the decision did not"
+	case !live.Known && live.UnmeasuredReason != "":
+		r.BlastRadiusKnown, r.BlastRadiusUnmeasuredReason = false, live.UnmeasuredReason
+	case !live.Known:
+		r.BlastRadiusKnown, r.BlastRadiusUnmeasuredReason = false, "blast walk failed"
 	}
 }
 

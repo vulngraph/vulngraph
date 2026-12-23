@@ -43,7 +43,7 @@ func TestBuildBlastAdjacency_ConnectedViaSGReachable(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "ec2_instance", seed.Type)
 
-	gotEdges, gotNodes, ok := svc.TryBlastNeighbors([]string{"i-1"})
+	gotEdges, gotNodes, _, ok := svc.TryBlastExpand([]string{"i-1"})
 	require.True(t, ok)
 	require.Len(t, gotNodes, 1)
 	require.Equal(t, "sg-1", gotNodes[0].ID)
@@ -90,7 +90,7 @@ func TestBuildBlastAdjacency_UnloadedRelExcluded(t *testing.T) {
 	require.Empty(t, adj.out["vpc-1"], "a bfs_only edge type (PeeredWith) must not be walkable in the retained adjacency")
 }
 
-// TestServiceBlastMethods_NotBuiltFallsOpen verifies BlastSeed/TryBlastNeighbors
+// TestServiceBlastMethods_NotBuiltFallsOpen verifies BlastSeed/TryBlastExpand
 // both report ok=false before the first successful topology build — the state
 // engineBlastProvider.BlastRadius must treat identically to a graph-engine-not-ready
 // startup window (fall back to the ClickHouse BFS).
@@ -100,7 +100,7 @@ func TestServiceBlastMethods_NotBuiltFallsOpen(t *testing.T) {
 	_, ok := svc.BlastSeed("i-1")
 	require.False(t, ok)
 
-	_, _, ok = svc.TryBlastNeighbors([]string{"i-1"})
+	_, _, _, ok = svc.TryBlastExpand([]string{"i-1"})
 	require.False(t, ok)
 }
 
@@ -181,7 +181,7 @@ func TestBuildBlastAdjacency_CanAssumeIsWalkedForwardOnly(t *testing.T) {
 }
 
 // TryBlastExpand answers neighbours and the lower-bound flag from one load of
-// the adjacency, and agrees with the two single-purpose accessors.
+// the adjacency, so a topology swap cannot mix generations between them.
 func TestTryBlastExpand_NeighboursAndLowerBoundFromOneLoad(t *testing.T) {
 	assets := []asset.Asset{
 		{ID: "i-1", Type: "ec2_instance", Provider: "aws"},

@@ -148,7 +148,7 @@ func confirmedCount(n int, err error) (int, error) {
 	case err != nil:
 		return 0, err
 	case n == 0:
-		return 0, fmt.Errorf("BlastRadiusCount: %w: a zero is confirmed by ClickHouse", ErrBlastSeedMissing)
+		return 0, fmt.Errorf("BlastRadiusCount: %w: a zero must be confirmed by ClickHouse", ErrBlastSeedMissing)
 	}
 	return n, nil
 }

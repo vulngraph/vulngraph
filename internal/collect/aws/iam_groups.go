@@ -57,7 +57,7 @@ func collectIAMAccountWide(ctx context.Context, cfg map[string]string, accountID
 		return iamAccountWide{err: fmt.Errorf("collectIAMAccountWide: %w", err)}
 	}
 	awsCfg.Region = globalRegionFor(awsCfg.Region)
-	return readIAMAccountWide(ctx, iam.NewFromConfig(awsCfg, slowIAMReads), partitionFor(cfg["region"]), accountID, now)
+	return readIAMAccountWide(ctx, iam.NewFromConfig(awsCfg), partitionFor(cfg["region"]), accountID, now)
 }
 
 func readIAMAccountWide(ctx context.Context, c iamAccountWideAPI, partition, accountID string, now time.Time) iamAccountWide {
@@ -98,7 +98,7 @@ func readAuthorizationDetails(ctx context.Context, c iamAccountWideAPI, accountI
 		page, err := c.GetAccountAuthorizationDetails(ctx, &iam.GetAccountAuthorizationDetailsInput{
 			Filter: []iamtypes.EntityType{iamtypes.EntityTypeGroup, iamtypes.EntityTypeLocalManagedPolicy},
 			Marker: marker,
-		})
+		}, slowIAMReads)
 		if err != nil {
 			return nil, nil, fmt.Errorf("readAuthorizationDetails: iam:GetAccountAuthorizationDetails: %w", err)
 		}

@@ -75,11 +75,14 @@ func withRegion(cfg map[string]string, region string) map[string]string {
 }
 
 // optInLookupRegion is where withoutDisabled asks for opt-in statuses when the
-// connector names no base region: us-east-1 is enabled in every account of the
-// commercial partition and lists every region's status. A configured region
-// would not do, as it may itself be one the account never enabled. In another
-// partition the lookup fails, and every configured region is swept as before.
-const optInLookupRegion = "us-east-1"
+// connector names no base region: the home region of the configured regions'
+// partition (globalRegionFor), which is enabled in every account of that
+// partition and lists every region's status: us-east-1 commercially,
+// us-gov-west-1 in GovCloud, cn-north-1 in China. A configured region itself
+// would not do, as it may be one the account never enabled.
+func optInLookupRegion(configured []string) string {
+	return globalRegionFor(configured[0])
+}
 
 // notOptedIn is DescribeRegions' opt-in status for an opt-in region (such as
 // me-south-1 or ap-east-1) the account has not enabled: it holds nothing the
@@ -107,7 +110,7 @@ func markNoEnabledRegion(result *collect.Result) {
 func (c *Collector) withoutDisabled(ctx context.Context, cfg map[string]string, configured []string) []string {
 	lookupCfg := cfg
 	if cfg["region"] == "" {
-		lookupCfg = withRegion(cfg, optInLookupRegion)
+		lookupCfg = withRegion(cfg, optInLookupRegion(configured))
 	}
 	client, _, err := c.newClient(ctx, lookupCfg)
 	if err != nil {

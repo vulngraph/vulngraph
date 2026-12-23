@@ -40,19 +40,65 @@ func fakeRegion() *fakeEC2 {
 	}
 }
 
-// A region whose calls were interrupted by the deadline is named unread; one
-// that finished before it is not, even when the deadline arrived right after.
+// expiringCtx is a context whose deadline the test ends by hand: its error is
+// context.DeadlineExceeded, as the collection deadline's is, not the
+// context.Canceled of a cancellation.
+type expiringCtx struct {
+	context.Context
+	done chan struct{}
+	once sync.Once
+	mu   sync.Mutex
+	err  error
+}
+
+func newExpiringCtx(parent context.Context) *expiringCtx {
+	return &expiringCtx{Context: parent, done: make(chan struct{})}
+}
+
+func (c *expiringCtx) Done() <-chan struct{} { return c.done }
+
+func (c *expiringCtx) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+
+func (c *expiringCtx) expire() {
+	c.once.Do(func() {
+		c.mu.Lock()
+		c.err = context.DeadlineExceeded
+		c.mu.Unlock()
+		close(c.done)
+	})
+}
+
+// A region whose calls were interrupted by the deadline is named unread. One
+// the deadline cut while it led the sweep is stamped read all the same (it
+// had the whole budget); one cancelled while leading is not, as a
+// cancellation says nothing about its size.
 func TestCollect_RegionCutMidwayIsNamedUnread(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	c := &Collector{newClient: regionClient("r1", cuttingEC2{fakeEC2: fakeRegion(), cancel: cancel})}
+	t.Run("deadline", func(t *testing.T) {
+		ctx := newExpiringCtx(t.Context())
+		c := &Collector{newClient: regionClient("r1", cuttingEC2{fakeEC2: fakeRegion(), cancel: ctx.expire})}
 
-	res, err := c.Collect(ctx, map[string]string{"region": "r1", "regions": "r1,r2"})
+		res, err := c.Collect(ctx, map[string]string{"region": "r1", "regions": "r1,r2"})
 
-	require.NoError(t, err)
-	require.True(t, res.Partial)
-	require.Equal(t, []string{"r1", "r2"}, res.UnreadScopes)
-	require.Equal(t, []string{"r1"}, res.ReadScopes, "r1 led the sweep, so it is stamped read though cut, and waits its turn next time")
+		require.NoError(t, err)
+		require.True(t, res.Partial)
+		require.Equal(t, []string{"r1", "r2"}, res.UnreadScopes)
+		require.Equal(t, []string{"r1"}, res.ReadScopes, "r1 led the sweep, so it is stamped read though cut, and waits its turn next time")
+	})
+	t.Run("cancellation", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		c := &Collector{newClient: regionClient("r1", cuttingEC2{fakeEC2: fakeRegion(), cancel: cancel})}
+
+		res, err := c.Collect(ctx, map[string]string{"region": "r1", "regions": "r1,r2"})
+
+		require.NoError(t, err)
+		require.Equal(t, []string{"r1", "r2"}, res.UnreadScopes)
+		require.Empty(t, res.ReadScopes, "a scope cancelled while leading keeps its old stamp")
+	})
 }
 
 // A region whose calls all return without an error after the deadline (a
@@ -79,28 +125,31 @@ func TestCollect_SilentlyCutRegionIsUnread(t *testing.T) {
 func TestRunScope_CutWhenTheDeadlinePassedWithoutAFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	cutOff, _ := runScope(ctx, func(error, string, string) {}, func(skipFunc) { cancel() })
-	require.True(t, cutOff, "a scope that returned nil after the deadline is cut")
+	_, cut := runScope(ctx, func(error, string, string) {}, func(skipFunc) { cancel() })
+	require.Error(t, cut, "a scope that returned nil after the deadline is cut")
 
-	cutOff, _ = runScope(t.Context(), func(error, string, string) {}, func(skip skipFunc) { skip(errors.New("AccessDenied"), "", "iam") })
-	require.False(t, cutOff, "a failure before the deadline is not a cut")
+	_, cut = runScope(t.Context(), func(error, string, string) {}, func(skip skipFunc) { skip(errors.New("AccessDenied"), "", "iam") })
+	require.NoError(t, cut, "a failure before the deadline is not a cut")
 }
 
 func TestSweepLedger(t *testing.T) {
 	tests := []struct {
 		name         string
-		cutOff, led  bool
+		cut          error
+		led          bool
 		read, unread []string
 	}{
-		{"read in full", false, false, []string{"s"}, nil},
-		{"read in full, leading", false, true, []string{"s"}, nil},
-		{"cut behind another scope", true, false, nil, []string{"s"}},
-		{"cut while leading: unread, and stamped so it waits its turn", true, true, []string{"s"}, []string{"s"}},
+		{"read in full", nil, false, []string{"s"}, nil},
+		{"read in full, leading", nil, true, []string{"s"}, nil},
+		{"deadline cut behind another scope", context.DeadlineExceeded, false, nil, []string{"s"}},
+		{"deadline cut while leading: unread, and stamped so it waits its turn", context.DeadlineExceeded, true, []string{"s"}, []string{"s"}},
+		{"cancelled behind another scope", context.Canceled, false, nil, []string{"s"}},
+		{"cancelled while leading: unread, and its old stamp kept", context.Canceled, true, nil, []string{"s"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var l sweepLedger
-			l.finish("s", tt.cutOff, tt.led)
+			l.finish("s", tt.cut, tt.led)
 			require.Equal(t, tt.read, l.read)
 			require.Equal(t, tt.unread, l.unread)
 		})
@@ -213,10 +262,9 @@ func (s *budgetedSweeps) collector() *Collector {
 // sweep runs one sweep and returns the scopes it read in full.
 func (s *budgetedSweeps) sweep(t *testing.T, c *Collector, regions string) (order, read []string) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
+	ctx := newExpiringCtx(t.Context())
 	s.mu.Lock()
-	s.order, s.spent, s.cancel = nil, 0, cancel
+	s.order, s.spent, s.cancel = nil, 0, ctx.expire
 	s.mu.Unlock()
 	cfg := map[string]string{"region": "base", "regions": regions, collect.ScopeReadsConfigKey: collect.EncodeScopeReads(s.reads)}
 	res, err := c.Collect(ctx, cfg)

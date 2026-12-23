@@ -2,9 +2,12 @@ package aws
 
 import (
 	"context"
+	"encoding/pem"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,6 +16,7 @@ import (
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
+	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -128,27 +132,96 @@ func TestBaseConfig_SilentEndpointFailsFast(t *testing.T) {
 	require.Less(t, time.Since(started), 5*time.Second, "the attempt gave up on the silent connection, not at the caller's deadline")
 }
 
-// The calls that compute before they answer get the long window; every other
-// client keeps the minute. A client the collector did not build (a protocol
-// fixture's) is left alone.
+// readWindow is the idle-read window of a client the collector built.
+func readWindow(t *testing.T, c awssdk.HTTPClient) time.Duration {
+	t.Helper()
+	b, ok := c.(*awshttp.BuildableClient)
+	require.True(t, ok, "%T", c)
+	d, set := b.GetReadTimeout()
+	require.True(t, set)
+	return d
+}
+
+// windowOf is the window one call's options give it on the collector's client.
+func windowOf(t *testing.T, opts []func(*iam.Options)) time.Duration {
+	t.Helper()
+	o := iam.Options{HTTPClient: awsHTTPClient()}
+	for _, fn := range opts {
+		fn(&o)
+	}
+	return readWindow(t, o.HTTPClient)
+}
+
+// A per-call option gives one call the long window; the client and every
+// other call keep the minute. Only the collector's own client is swapped:
+// the SDK's default, a *BuildableClient as well, and a protocol fixture's are
+// left alone.
 func TestSlowReads(t *testing.T) {
 	cfg, err := buildConfig(t.Context(), map[string]string{
 		"region": "eu-west-1", "aws_access_key_id": "AKIA", "aws_secret_access_key": "secret",
 	})
 	require.NoError(t, err)
-	window := func(c awssdk.HTTPClient) time.Duration {
-		b, ok := c.(*awshttp.BuildableClient)
-		require.True(t, ok, "%T", c)
-		d, set := b.GetReadTimeout()
-		require.True(t, set)
-		return d
-	}
-	require.Equal(t, awsReadTimeout, window(cfg.HTTPClient))
-	require.Equal(t, slowReadTimeout, window(iam.NewFromConfig(cfg, slowIAMReads).Options().HTTPClient))
-	require.Equal(t, awsReadTimeout, window(iam.NewFromConfig(cfg).Options().HTTPClient))
+	require.Equal(t, awsReadTimeout, readWindow(t, cfg.HTTPClient))
+	require.Equal(t, awsReadTimeout, readWindow(t, iam.NewFromConfig(cfg).Options().HTTPClient))
+	require.Equal(t, slowReadTimeout, windowOf(t, []func(*iam.Options){slowIAMReads}))
+	require.Equal(t, slowReadTimeout, readWindow(t, withSlowReads(cfg.HTTPClient)))
 
+	// AWS_CA_BUNDLE's root CAs reach the collector's client, and the slow
+	// copy keeps them.
+	tlsSrv := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(tlsSrv.Close)
+	bundle := filepath.Join(t.TempDir(), "ca.pem")
+	require.NoError(t, os.WriteFile(bundle, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tlsSrv.Certificate().Raw}), 0o600))
+	t.Setenv("AWS_CA_BUNDLE", bundle)
+	withCA, err := buildConfig(t.Context(), map[string]string{
+		"region": "eu-west-1", "aws_access_key_id": "AKIA", "aws_secret_access_key": "secret",
+	})
+	require.NoError(t, err)
+	slow, ok := withSlowReads(withCA.HTTPClient).(*awshttp.BuildableClient)
+	require.True(t, ok)
+	require.Equal(t, slowReadTimeout, readWindow(t, slow))
+	require.NotNil(t, slow.GetTransport().TLSClientConfig.RootCAs, "the slow copy keeps the bundle's root CAs")
+
+	sdkDefault := awshttp.NewBuildableClient()
+	require.Same(t, sdkDefault, withSlowReads(sdkDefault))
 	fixture := &http.Client{}
 	require.Same(t, fixture, withSlowReads(fixture))
+}
+
+// slowCallRecorder records the options each IAM call was made with.
+type slowCallRecorder struct {
+	iamAccountWideAPI
+	opts map[string][]func(*iam.Options)
+}
+
+func (r *slowCallRecorder) GetAccountAuthorizationDetails(_ context.Context, _ *iam.GetAccountAuthorizationDetailsInput, opts ...func(*iam.Options)) (*iam.GetAccountAuthorizationDetailsOutput, error) {
+	r.opts["GetAccountAuthorizationDetails"] = opts
+	return &iam.GetAccountAuthorizationDetailsOutput{}, nil
+}
+
+func (r *slowCallRecorder) ListVirtualMFADevices(context.Context, *iam.ListVirtualMFADevicesInput, ...func(*iam.Options)) (*iam.ListVirtualMFADevicesOutput, error) {
+	return &iam.ListVirtualMFADevicesOutput{}, nil
+}
+
+func (r *slowCallRecorder) GenerateCredentialReport(_ context.Context, _ *iam.GenerateCredentialReportInput, opts ...func(*iam.Options)) (*iam.GenerateCredentialReportOutput, error) {
+	r.opts["GenerateCredentialReport"] = opts
+	return &iam.GenerateCredentialReportOutput{State: iamtypes.ReportStateTypeComplete}, nil
+}
+
+func (r *slowCallRecorder) GetCredentialReport(_ context.Context, _ *iam.GetCredentialReportInput, opts ...func(*iam.Options)) (*iam.GetCredentialReportOutput, error) {
+	r.opts["GetCredentialReport"] = opts
+	return &iam.GetCredentialReportOutput{}, nil
+}
+
+// The account-wide reads are the calls made with the long window.
+func TestSlowReads_OnlyTheAccountWideCalls(t *testing.T) {
+	r := &slowCallRecorder{opts: map[string][]func(*iam.Options){}}
+	_, _, _ = readAuthorizationDetails(t.Context(), r, "111122223333", time.Now())
+	credentialReport(t.Context(), r)
+	for _, call := range []string{"GetAccountAuthorizationDetails", "GenerateCredentialReport", "GetCredentialReport"} {
+		require.Contains(t, r.opts, call)
+		require.Equal(t, slowReadTimeout, windowOf(t, r.opts[call]), call)
+	}
 }
 
 // The idle-read window starts when a connection goes back to the pool, so a

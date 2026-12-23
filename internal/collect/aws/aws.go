@@ -247,11 +247,11 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 			break
 		}
 		if scope == globalServicesScope {
-			cutOff, took := runScope(ctx, skip, func(skip skipFunc) {
+			took, cut := runScope(ctx, skip, func(skip skipFunc) {
 				collectGlobalServices(ctx, cfg, accountID, now, skip, tally, &resultMu, &result)
 			})
 			scopeDurations[globalServicesScope] = took
-			swept.finish(globalServicesScope, cutOff, i == 0)
+			swept.finish(globalServicesScope, cut, i == 0)
 			continue
 		}
 		region := scope
@@ -603,7 +603,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		scopeDurations[region] = time.Since(regionStarted)
 		// Cut when the deadline has passed by now, not only when a call said so:
 		// many tasks swallow errors or return partial results without one.
-		swept.finish(region, ctx.Err() != nil, i == 0)
+		swept.finish(region, ctx.Err(), i == 0)
 
 		denied, failures := ledger.settle(len(tasks), regionFailures, tally)
 		ledger.warnWithdrawn(ctx, region)

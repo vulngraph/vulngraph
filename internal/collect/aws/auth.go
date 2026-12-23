@@ -173,11 +173,15 @@ const slowReadTimeout = 5 * time.Minute
 
 // awsHTTPClient is the collector's HTTP client: awsReadTimeout as the idle-read
 // window, and pooled connections dropped after half of it.
+//
+// It stays a plain *awshttp.BuildableClient, not a type of our own: the SDK
+// configures only that type further (AWS_CA_BUNDLE's root CAs, through
+// WithTransportOptions), and refuses to load a config with any other.
 func awsHTTPClient() *awshttp.BuildableClient {
-	return awsHTTPClientWithin(awsReadTimeout)
+	return withReadWindow(awshttp.NewBuildableClient(), awsReadTimeout)
 }
 
-// awsHTTPClientWithin is an HTTP client with window as its idle-read timeout.
+// withReadWindow is c with window as its idle-read timeout.
 //
 // The window is a read deadline on the connection, renewed by every read, and
 // net/http's read loop starts its next read the moment a connection goes back
@@ -186,21 +190,37 @@ func awsHTTPClient() *awshttp.BuildableClient {
 // out at once (retryably, but an attempt lost). Closing idle connections at
 // window/2 means a reused connection always leaves a request at least half
 // the window.
-func awsHTTPClientWithin(window time.Duration) *awshttp.BuildableClient {
-	return awshttp.NewBuildableClient().WithReadTimeout(window).
+func withReadWindow(c *awshttp.BuildableClient, window time.Duration) *awshttp.BuildableClient {
+	return c.WithReadTimeout(window).
 		WithTransportOptions(func(tr *http.Transport) { tr.IdleConnTimeout = window / 2 })
 }
 
-// withSlowReads swaps the collector's own HTTP client for one with
-// slowReadTimeout. Any other client (a protocol fixture's) is kept.
+// collectorBuilt reports whether c is the client awsHTTPClient built, as the
+// SDK left it: the read timeout is a field only the collector sets to
+// awsReadTimeout. The SDK's own default is a *BuildableClient too, without it.
+func collectorBuilt(c awssdk.HTTPClient) (*awshttp.BuildableClient, bool) {
+	b, ok := c.(*awshttp.BuildableClient)
+	if !ok {
+		return nil, false
+	}
+	d, set := b.GetReadTimeout()
+	return b, set && d == awsReadTimeout
+}
+
+// withSlowReads is the collector's own HTTP client with slowReadTimeout in
+// place of awsReadTimeout, every other setting (root CAs included) kept. Any
+// other client (the SDK default, a protocol fixture's) is returned as is. The
+// copy has a connection pool of its own, which the few slow calls can afford.
 func withSlowReads(c awssdk.HTTPClient) awssdk.HTTPClient {
-	if _, ours := c.(*awshttp.BuildableClient); ours {
-		return awsHTTPClientWithin(slowReadTimeout)
+	if b, ours := collectorBuilt(c); ours {
+		return withReadWindow(b, slowReadTimeout)
 	}
 	return c
 }
 
-// slowIAMReads gives an IAM client slowReadTimeout (see there).
+// slowIAMReads is a per-call option giving one IAM call slowReadTimeout (see
+// there). Only the account-wide reads take it: every other IAM call keeps the
+// minute, so a silent IAM endpoint cannot hold global services for long.
 func slowIAMReads(o *iam.Options) { o.HTTPClient = withSlowReads(o.HTTPClient) }
 
 // keyHubRoleARN is the hub role an aws_org connector names when its hub trusts

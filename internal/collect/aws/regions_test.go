@@ -135,8 +135,8 @@ func TestRegionsFor_EachRegionOnce(t *testing.T) {
 	})
 }
 
-// With no base region the opt-in lookup asks us-east-1, never a configured
-// region, which may be one the account has not enabled.
+// With no base region the opt-in lookup asks the partition's home region,
+// never a configured region, which may be one the account has not enabled.
 func TestWithoutDisabled_LooksUpFromTheHomeRegion(t *testing.T) {
 	var lookedUpIn []string
 	c := &Collector{newClient: func(_ context.Context, cfg map[string]string) (ec2API, string, error) {
@@ -147,8 +147,15 @@ func TestWithoutDisabled_LooksUpFromTheHomeRegion(t *testing.T) {
 	got := c.withoutDisabled(t.Context(), map[string]string{}, []string{"me-south-1", "eu-west-1"})
 
 	require.Equal(t, []string{"eu-west-1"}, got)
-	require.Equal(t, []string{optInLookupRegion}, lookedUpIn)
-	require.Equal(t, "us-east-1", optInLookupRegion)
+	require.Equal(t, []string{"us-east-1"}, lookedUpIn)
+
+	lookedUpIn = nil
+	c.withoutDisabled(t.Context(), map[string]string{}, []string{"us-gov-east-1", "us-gov-west-1"})
+	require.Equal(t, []string{"us-gov-west-1"}, lookedUpIn, "a GovCloud connector asks its own partition, where us-east-1 cannot sign")
+
+	lookedUpIn = nil
+	c.withoutDisabled(t.Context(), map[string]string{}, []string{"cn-northwest-1"})
+	require.Equal(t, []string{"cn-north-1"}, lookedUpIn)
 
 	lookedUpIn = nil
 	c.withoutDisabled(t.Context(), map[string]string{"region": "eu-central-1"}, []string{"me-south-1"})

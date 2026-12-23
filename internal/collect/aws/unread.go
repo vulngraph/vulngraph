@@ -2,6 +2,7 @@ package aws
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -30,16 +31,16 @@ func sweepScopes(cfg map[string]string, regions []string, withGlobal bool) []str
 	return out
 }
 
-// runScope runs one scope's collection and reports whether the deadline cut it
-// off: ctx ended before it was done. That is read from ctx, not from failures
-// reported through skip, because many collectors swallow an error or return a
-// partial result without one. A scope that finished right at the deadline is
-// then read again first next sweep, which costs nothing. The caller does not
-// start a scope once ctx has ended.
-func runScope(ctx context.Context, skip skipFunc, fn func(skip skipFunc)) (cutOff bool, took time.Duration) {
+// runScope runs one scope's collection and returns how long it took and why
+// it was cut off, nil when it was not: ctx ended before it was done. That is
+// read from ctx, not from failures reported through skip, because many
+// collectors swallow an error or return a partial result without one. A scope
+// that finished right at the deadline is then read again first next sweep,
+// which costs nothing. The caller does not start a scope once ctx has ended.
+func runScope(ctx context.Context, skip skipFunc, fn func(skip skipFunc)) (took time.Duration, cut error) {
 	started := time.Now()
 	fn(skip)
-	return ctx.Err() != nil, time.Since(started)
+	return time.Since(started), ctx.Err()
 }
 
 // sweepLedger is what one sweep did with its scopes: unread names the ones the
@@ -54,15 +55,18 @@ func (l *sweepLedger) notStarted(scopes []string) {
 	l.unread = append(l.unread, scopes...)
 }
 
-// finish records one scope that ran. A scope the deadline cut off is unread;
-// one that led the sweep is stamped read all the same: it had the whole budget
+// finish records one scope that ran; cut is ctx's error when it was done (nil
+// if ctx had not ended). A cut scope is unread. One the collection deadline cut
+// while it led the sweep is stamped read all the same: it had the whole budget
 // and still did not finish, and leaving its old stamp would put it first again
-// every sweep, so no scope after it would ever be read.
-func (l *sweepLedger) finish(scope string, cutOff, led bool) {
-	if cutOff {
+// every sweep, so no scope after it would ever be read. A cancellation (a
+// shutdown, a cancelled job) says nothing about the scope's size, so a scope
+// cancelled while leading keeps its stamp and leads again.
+func (l *sweepLedger) finish(scope string, cut error, led bool) {
+	if cut != nil {
 		l.unread = append(l.unread, scope)
 	}
-	if !cutOff || led {
+	if cut == nil || (led && errors.Is(cut, context.DeadlineExceeded)) {
 		l.read = append(l.read, scope)
 	}
 }

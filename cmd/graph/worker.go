@@ -239,6 +239,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	var reachProvider enrich.ReachProvider
 	if graphDB != nil {
 		blastSource.Counter = engineBlastCounter{graph: graphDB} // graph engine primary for scoring (single count query)
+		blastSource.Graph = graphDB
 		respondBlast = &engineBlastProvider{graph: graphDB, assets: assetSvc}
 		supplyChainEngine = &engineDeployGraph{graph: graphDB}
 		reachProvider = &engineGraphCtx{graph: graphDB} // only InternetHops is used

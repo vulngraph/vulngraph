@@ -87,6 +87,57 @@ var preferredPlatforms = []v1.Platform{
 // actually inventoried.
 var ErrNoManifests = errors.New("imagevuln: image carries no readable package manifests")
 
+// ErrNotContainerImage means the manifest at the reference is a registry
+// artifact that is not a container image: a BuildKit attestation, a cosign
+// signature, a Helm chart. It has no filesystem to inventory, so it is
+// skipped, not failed. Only a manifest positively identified as one of the
+// types below gets this; an unrecognised one is scanned and fails like any
+// unreadable image.
+var ErrNotContainerImage = errors.New("imagevuln: not a container image")
+
+// nonImageMediaTypePrefixes are the media types (config or layer) that only
+// non-image artifacts carry.
+var nonImageMediaTypePrefixes = []string{
+	"application/vnd.cncf.helm.",    // Helm chart config and content
+	"application/vnd.in-toto",       // BuildKit and SLSA attestations
+	"application/vnd.dev.cosign.",   // cosign signatures
+	"application/vnd.dev.sigstore.", // sigstore bundles
+	"application/vnd.cncf.notary.",  // notation signatures
+	"application/vnd.oci.empty.",    // OCI 1.1 artifacts with no config
+	"application/vnd.cyclonedx",     // CycloneDX SBOM
+	"application/spdx",              // SPDX SBOM
+	"application/vnd.syft+json",     // syft SBOM
+}
+
+func isNonImageMediaType(mt string) bool {
+	for _, p := range nonImageMediaTypePrefixes {
+		if strings.HasPrefix(mt, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// nonImageReason says why m is not a container image, or "" when it may be one.
+// Only the layers decide: every one must be a known non-image type. The config
+// type is attacker-controlled and says nothing about whether the layers unpack,
+// so a relabelled config over filesystem layers is still scanned, as is any
+// manifest with an unknown layer type.
+func nonImageReason(m *v1.Manifest) string {
+	if m == nil {
+		return ""
+	}
+	if len(m.Layers) == 0 {
+		return ""
+	}
+	for _, l := range m.Layers {
+		if !isNonImageMediaType(string(l.MediaType)) {
+			return ""
+		}
+	}
+	return "layer media type " + string(m.Layers[0].MediaType)
+}
+
 // Open pulls ref (by digest when one is supplied, so the scan is pinned to the exact
 // image that is running) and returns an fs.FS containing only the package manifests.
 func (s RegistryImageSource) Open(ctx context.Context, ref, digest string) (fs.FS, func(), error) {
@@ -119,6 +170,12 @@ func (s RegistryImageSource) Open(ctx context.Context, ref, digest string) (fs.F
 	img, err := pullImage(pullRef, opts)
 	if err != nil {
 		return nil, nil, fmt.Errorf("imagevuln: pull %s: %w", pullRef, err)
+	}
+
+	if m, err := img.Manifest(); err == nil {
+		if why := nonImageReason(m); why != "" {
+			return nil, nil, fmt.Errorf("%w: %s (%s)", ErrNotContainerImage, pullRef, why)
+		}
 	}
 
 	annotations := imageAnnotations(ctx, img)

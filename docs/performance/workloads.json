@@ -3990,6 +3990,7 @@
         "job:refresh_image_vuln",
         "module:internal/jobs/imagevuln.go",
         "module:internal/jobs/imagevuln_coverage.go",
+        "module:internal/jobs/imagevuln_cursor.go",
         "module:internal/jobs/imagevuln_prune.go",
         "module:internal/scanner/contentscan/contentscan.go",
         "module:internal/scanner/contentscan/rules.go",

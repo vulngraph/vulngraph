@@ -134,7 +134,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestResponseContractGHASPageCapAndNullMustReportIncomplete", Pkg: "./internal/collect/github",
 		File: "internal/collect/github/ghas.go",
-		Old:  "return all, closed, st.rateLimited > 0 || st.failed > 0", New: "return all, closed, false",
+		Old:  "return all, closed, reasons", New: "return all, closed, nil",
 		Why: "incomplete alert reads must propagate through the collector's aggregate coverage",
 	},
 	{
@@ -7822,6 +7822,188 @@ var mutations = []Mutation{
 		Why:  "the display cap of the graph list leaks into Blast.Truncated, so a complete walk re-reasons and reads as a lower bound",
 	},
 	{
+		Guard: "TestClassifyGHASErr", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas.go",
+		Old:  "\tcase strings.Contains(msg, \"not accessible by\"):\n\t\treturn skipPermission\n",
+		New:  "\tcase strings.Contains(msg, \"not accessible by\"):\n\t\treturn skipUnlicensed\n",
+		Why: "a 403 for a permission the App was never granted is read as a repository without the feature, so a " +
+			"connector that cannot read any alert reports its alerts as absent",
+	},
+	{
+		Guard: "TestCollectGHAS_MissingAppPermissionIsUnknownAndNamed", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas.go",
+		Old:  "\t\tif n := s.denied[kind]; n > 0 {\n",
+		New:  "\t\tif n := s.denied[kind]; n > 1<<40 {\n",
+		Why: "a missing alerts permission no longer marks the sweep partial, and the connector reads healthy with its " +
+			"alerts unknown",
+	},
+	{
+		Guard: "TestCollectGHAS_RefusedPermissionIsNotAskedForTheRestOfTheOrg", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas.go",
+		Old:  "\t\t\t\t\t\tcsDenied.Store(true)\n",
+		New:  "\t\t\t\t\t\t_ = 0\n",
+		Why: "every repository of an org is asked for code-scanning alerts after the App was refused the permission, " +
+			"spending the installation's request budget on answers already known",
+	},
+	{
+		Guard: "TestCollectGHAS_PermissionAnswerCarriesThroughDoJSON", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/github.go",
+		Old:  "\t\t\t\tmessage:     errorMessage(peekBody(resp)),\n",
+		New:  "\t\t\t\tmessage:     \"\",\n",
+		Why: "the 403 message never reaches the classifier, so every refusal is an unexplained 403 and a licensing or " +
+			"permission answer cannot be told apart",
+	},
+	{
+		Guard: "TestPeekBodyLeavesTheBodyReadable", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ratelimit.go",
+		Old:  "\t}{io.MultiReader(bytes.NewReader(head), resp.Body), resp.Body}\n",
+		New:  "\t}{io.MultiReader(bytes.NewReader(nil), resp.Body), resp.Body}\n",
+		Why: "reading a 403 body to classify it leaves the caller an empty body, which read as a secondary limit " +
+			"that has no message",
+	},
+	{
+		Guard: "TestCollectPackages_ReadBudgetBoundsASweepAndTheRestIsReadNext", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom.go",
+		Old:  "\t\tbudget = sbomMaxReadsPerSweep\n",
+		New:  "\t\tbudget = len(candidates)\n",
+		Why: "every repository of a large installation is read in one sweep again, and the SBOM phase spends the rest " +
+			"of the installation's request budget and fails the remainder",
+	},
+	{
+		Guard: "TestPlanSBOMReads", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom_budget.go",
+		Old:  "\t\treturn a.lastAttempt.Before(b.lastAttempt)\n",
+		New:  "\t\treturn a.lastAttempt.After(b.lastAttempt)\n",
+		Why: "the most recently attempted repositories are read first, so the same few are read every sweep and the " +
+			"rest are never reached",
+	},
+	{
+		Guard: "TestCollectPackages_RateLimitStopsTheSweepsReads", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom.go",
+		Old:  "\t\t\t\tcase sbomRateLimited:\n\t\t\t\t\trateLimited.Store(true)\n",
+		New:  "\t\t\t\tcase sbomRateLimited:\n",
+		Why: "a rate-limited read no longer stops the sweep, so every remaining repository asks GitHub in turn and " +
+			"keeps hitting the limit",
+	},
+	{
+		Guard: "TestCollectPackages_RetryDelaysAreRemembered", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom.go",
+		Old:  "\t\tif now.Before(st.Until) {\n",
+		New:  "\t\tif false && now.Before(st.Until) {\n",
+		Why: "a repository without the dependency graph, or one that failed, is asked for again every sweep and holds " +
+			"a place in the read budget that another repository needs",
+	},
+	{
+		Guard: "TestSBOMRollup", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom_budget.go",
+		Old:  "\treturn r.rateLimited + r.failed + r.skipped\n",
+		New:  "\treturn r.rateLimited + r.failed\n",
+		Why: "repositories deferred by the read budget are not counted unread, so a sweep that read a fraction of the " +
+			"estate reports no reason and the connector reads healthy",
+	},
+	{
+		Guard: "TestClassifySBOMErr", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom_budget.go",
+		Old:  "\tcase errors.Is(err, errRateLimitWait):\n\t\treturn sbomRateLimited\n",
+		New:  "\tcase errors.Is(err, errRateLimitWait):\n\t\treturn sbomFailed\n",
+		Why: "rate-limit starvation is recorded as a failed read with a retry delay, so the sweep keeps asking GitHub " +
+			"and the repository is shut out for an hour",
+	},
+	{
+		Guard: "TestCollect_SBOMRollupReachesThePartialReasons", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/github.go",
+		Old:  "\t\tpartialReasons = append(partialReasons, reason)\n",
+		New:  "\t\t_ = reason\n",
+		Why: "the SBOM rollup is logged but never reaches the connector, so an operator sees a partial sweep with no " +
+			"reason",
+	},
+	{
+		Guard: "TestRepositoryDeploymentEvidence", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "\t\tif !path.sbomFullyRead() {\n",
+		New:  "\t\tif false && !path.sbomFullyRead() {\n",
+		Why: "a package's repository read is complete while most repository SBOMs were never read, and the narrative " +
+			"says no repository depends on it",
+	},
+	{
+		Guard: "TestRepositoryDeploymentEvidence", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "\treturn p.SBOMKnown && p.SBOM.Read > 0 && p.SBOM.Unread == 0\n",
+		New:  "\treturn p.SBOMKnown && p.SBOM.Unread == 0\n",
+		Why: "an estate with no repository SBOM read at all counts as fully read, because nothing is unread out of " +
+			"nothing",
+	},
+	{
+		Guard: "TestFingerprintRepoRead", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "p.SBOMKnown && p.SBOM.Read > 0 && p.SBOM.Unread*sbomUnreadTolerance",
+		New:  "p.SBOMKnown && p.SBOM.Unread*sbomUnreadTolerance",
+		Why: "an estate with no SBOM coverage at all, every repository without a dependency graph, fingerprints as a " +
+			"complete read, so a verdict reasoned with coverage stays cached after coverage disappears",
+	},
+	{
+		Guard: "TestFingerprintRepoRead", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "p.SBOM.Unread*sbomUnreadTolerance <= p.SBOM.Total()",
+		New:  "p.SBOM.Unread*sbomUnreadTolerance < p.SBOM.Total()",
+		Why:  "exactly one unread SBOM in sbomUnreadTolerance leaves the tolerated bucket and re-reasons every supply-chain finding",
+	},
+	{
+		Guard: "TestSupplyChainFingerprintIgnoresOneDeferredRepository", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/contextpack.go",
+		Old:  "fmt.Sprintf(\"sc:sbom_not_enabled=%t\", sc.SBOMKnown && sc.SBOM.NotEnabled > 0)",
+		New:  "fmt.Sprintf(\"sc:sbom_not_enabled=%t\", false)",
+		Why: "a repository turning its dependency graph off changes the narrative but never the fingerprint, so the " +
+			"cached verdict is not re-reasoned",
+	},
+	{
+		Guard: "TestRepoSBOMCoverageCountsQueryShape", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo_lineage.go",
+		Old:  "`SELECT if(seen > now() - INTERVAL ` + strconv.Itoa(int(graphschema.EdgeFreshnessWindow.Seconds())) + ` SECOND, cov, '') AS bucket",
+		New:  "`SELECT cov AS bucket",
+		Why: "a dead connector's 'complete' stamps vouch until the table's TTL after its depends_on edges have aged " +
+			"out, so every package reads as depended on by no repository with the read complete",
+	},
+	{
+		Guard: "TestRepoSBOMCoverageCountsQueryShape", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo_lineage.go",
+		Old:  "max(seen) OVER (PARTITION BY splitByChar('/', id)[1]) AS owner_seen",
+		New:  "max(seen) OVER () AS owner_seen",
+		Why: "the listing window follows the newest repository of any connector, so a live second connector pushes a " +
+			"dead one's unread repositories out of the count and the read reads complete",
+	},
+	{
+		Guard: "TestAddCoverageBucket", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo_lineage.go",
+		Old:  "\tcase SBOMCoverageNotEnabled:\n\t\tout.NotEnabled += n\n",
+		New:  "",
+		Why: "a repository without a dependency graph counts as unread, so an estate holding a single one keeps the " +
+			"repository read unknown for good",
+	},
+	{
+		Guard: "TestRepositoryLineageResponseReportsWithoutSBOMOnlyWhenKnown", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/handler.go",
+		Old:  "\t\tif sc.SBOMKnown {\n\t\t\tn := int(sc.SBOM.NotEnabled)\n",
+		New:  "\t\tif true {\n\t\t\tn := int(sc.SBOM.NotEnabled)\n",
+		Why: "a failed or skipped coverage read reports 0 repositories without an SBOM, an unknown count standing in " +
+			"for a measurement",
+	},
+	{
+		Guard: "TestSyncNote", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_record.go",
+		Old:  "\tparts = append(parts, reasons...)\n",
+		New:  "\t_ = reasons\n",
+		Why: "the collector's reasons for a partial sweep are dropped, and the connector shows only a deadline note or " +
+			"nothing",
+	},
+	{
+		Guard: "TestSyncRecordsTheCollectorsPartialReasons", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync.go",
+		Old:  "syncNote(partialNote, res.PartialReasons)",
+		New:  "syncNote(partialNote, nil)",
+		Why:  "a sync records its note from the deadline alone, so a connector missing a permission shows as healthy",
+	},
+	{
 		Guard: "TestRespondWorker_CancelsWhenFindingNoLongerQualifies", Pkg: "./internal/jobs",
 		File: "internal/jobs/respond.go",
 		Old:  "\tcase f.Score < enrich.ThresholdPipeline:\n",
@@ -7897,6 +8079,77 @@ var mutations = []Mutation{
 		Old:  "\tcase controlToken.MatchString(text):\n",
 		New:  "\tcase false:\n",
 		Why:  "a cached plan that carries a leaked control token passes the reuse check",
+	},
+	{
+		Guard: "TestClassifyGHASErr", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas.go",
+		Old:  "\t\treturn skipNotEnabled\n\t}\n\treturn skipOther\n}",
+		New:  "\t\treturn skipNotEnabled\n\t}\n\treturn skipPermission\n}",
+		Why: "a 403 nothing explains, or one that merely carries the permissions header GitHub sends broadly, is read as " +
+			"a missing permission instead of a failed read",
+	},
+	{
+		Guard: "TestClassifyGHASErr", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas.go",
+		Old:  "strings.Contains(msg, \"scanning is disabled\")",
+		New:  "strings.Contains(msg, \"disabled\")",
+		Why: "\"Repository access has been disabled\" is read as a repository with the feature off, so a blocked " +
+			"repository reports no alerts",
+	},
+	{
+		Guard: "TestCollectPackages_RetryDelaysAreRemembered", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom.go",
+		Old:  "\t\t\tif st.NotEnabled {\n",
+		New:  "\t\t\tif false {\n",
+		Why: "a repository inside its not-enabled delay reports deferred (unknown) instead of not_enabled, and counts as " +
+			"waiting to be read",
+	},
+	{
+		Guard: "TestSBOMRollup_NotEnabledRepositoriesNeverKeepASweepPartial", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom_budget.go",
+		Old:  "\treturn r.rateLimited + r.failed + r.skipped\n",
+		New:  "\treturn r.rateLimited + r.notEnabled + r.failed + r.skipped\n",
+		Why: "repositories with the dependency graph off are counted as waiting to be read, so every sweep of an " +
+			"installation with one of them is partial for good",
+	},
+	{
+		Guard: "TestRepoSBOMCoverageCountsQueryShape", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo_lineage.go",
+		Old:  "- INTERVAL ` + strconv.Itoa(int(repoListingWindow.Seconds())) + ` SECOND",
+		New:  "- INTERVAL ` + strconv.Itoa(100000000) + ` SECOND",
+		Why: "repositories deleted from the installation stay in the coverage count until the table's TTL, so their " +
+			"stale rows hold repo_read unknown for months",
+	},
+	{
+		Guard: "TestSupplyChainFingerprintIgnoresOneDeferredRepository", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "p.SBOM.Unread*sbomUnreadTolerance <= p.SBOM.Total()",
+		New:  "p.SBOM.Unread == 0",
+		Why: "one repository deferred for a sweep flips the reasoning fingerprint of every supply-chain finding and " +
+			"sends each back to the LLM",
+	},
+	{
+		Guard: "TestRepositoryLineageSkipsTheCoverageReadWhenTruncated", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "\tif path.RepoRead == LineageComplete {\n\t\tcoverage, coverageErr :=",
+		New:  "\tif true {\n\t\tcoverage, coverageErr :=",
+		Why:  "a lookup that hit its cap still pays for the estate-wide coverage query",
+	},
+	{
+		Guard: "TestRepositoryDeploymentEvidence", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "\tif !p.SBOMKnown || p.SBOM.NotEnabled == 0 {\n",
+		New:  "\tif true {\n",
+		Why: "repositories without a dependency graph vanish from the narrative, so a package's absence reads as clean " +
+			"where it was never observable",
+	},
+	{
+		Guard: "TestRepositoryLineageResponseCarriesTheRepositoriesWithoutAnSBOM", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/handler.go",
+		Old:  "\t\t\tout.RepositoryLineage.WithoutSBOM = &n\n",
+		New:  "\t\t\t_ = n\n",
+		Why: "the count of repositories without a dependency graph never reaches the API, so a client cannot tell " +
+			"uncovered repositories from clean ones",
 	},
 }
 

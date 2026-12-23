@@ -1,6 +1,7 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -60,11 +61,22 @@ func secondaryLimit(resp *http.Response) (time.Duration, bool) {
 // saysSecondaryLimit reads the start of an error body for GitHub's
 // secondary-limit message ("You have exceeded a secondary rate limit").
 func saysSecondaryLimit(resp *http.Response) bool {
+	return strings.Contains(strings.ToLower(peekBody(resp)), "secondary rate limit")
+}
+
+// peekBody returns the first 4 KiB of resp's body and leaves resp.Body
+// readable from its start, so a caller can classify an error response by its
+// message while a later reader still sees the whole body.
+func peekBody(resp *http.Response) string {
 	if resp.Body == nil {
-		return false
+		return ""
 	}
 	head, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-	return strings.Contains(strings.ToLower(string(head)), "secondary rate limit")
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(head), resp.Body), resp.Body}
+	return string(head)
 }
 
 // tokenRateState tracks the current rate-limit window for one installation token.

@@ -755,7 +755,8 @@ func (p ContextPack) fingerprintExtra() []string {
 	// Repository identities, distinct workload witnesses and read coverage all
 	// change the evidence presented to the reasoner. extra is sorted below.
 	if sc := p.SupplyChain; sc != nil {
-		extra = append(extra, "sc:repo_read="+string(sc.RepoRead), "sc:workload_read="+string(sc.WorkloadRead))
+		extra = append(extra, "sc:repo_read="+string(sc.fingerprintRepoRead()), "sc:workload_read="+string(sc.WorkloadRead),
+			fmt.Sprintf("sc:sbom_not_enabled=%t", sc.SBOMKnown && sc.SBOM.NotEnabled > 0))
 		for _, id := range sc.RepoIDs {
 			extra = append(extra, fmt.Sprintf("sc:repo=%q", id))
 		}

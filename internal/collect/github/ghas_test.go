@@ -266,9 +266,19 @@ func TestClassifyGHASErr(t *testing.T) {
 		want ghasSkip
 	}{
 		{"nil", nil, skipNone},
-		{"404 not enabled", wrap(&apiError{status: 404}), skipUnlicensed},
-		{"403 unlicensed", wrap(&apiError{status: 403}), skipUnlicensed},
+		{"404 not enabled", wrap(&apiError{status: 404}), skipNotEnabled},
+		{"403 App lacks the permission", wrap(&apiError{status: 403, message: "Resource not accessible by integration"}), skipPermission},
+		{"403 permission message, any case", wrap(&apiError{status: 403, message: "RESOURCE NOT ACCESSIBLE BY INTEGRATION"}), skipPermission},
+		{"403 token lacks the permission", wrap(&apiError{status: 403, message: "Resource not accessible by personal access token"}), skipPermission},
+		{"403 Forbidden is a failed read", wrap(&apiError{status: 403, message: "Forbidden"}), skipOther},
+		{"403 access disabled is not a feature being off", wrap(&apiError{status: 403, message: "Repository access has been disabled."}), skipOther},
+		{"403 licence message", wrap(&apiError{status: 403, message: "Advanced Security must be enabled for this repository to use code scanning."}), skipUnlicensed},
+		{"403 secret scanning disabled", wrap(&apiError{status: 403, message: "Secret scanning is disabled on this repository."}), skipNotEnabled},
+		{"403 nothing explains it", wrap(&apiError{status: 403, message: "Forbidden"}), skipOther},
+		{"403 bare", wrap(&apiError{status: 403}), skipOther},
 		{"403 rate limited", wrap(&apiError{status: 403, rateLimited: true}), skipRateLimit},
+		{"403 permission message with an empty budget is starvation", wrap(&apiError{status: 403, rateLimited: true, message: "Resource not accessible by integration"}), skipRateLimit},
+		{"429", wrap(&apiError{status: 429, rateLimited: true}), skipRateLimit},
 		{"rate limit wait past deadline", wrap(errRateLimitWait), skipRateLimit},
 		{"ctx deadline", wrap(context.DeadlineExceeded), skipRateLimit},
 		{"5xx after retries", wrap(&apiError{status: 502}), skipOther},
@@ -282,7 +292,8 @@ func TestClassifyGHASErr(t *testing.T) {
 }
 
 func TestIsGHASSkippable_RateLimited403IsNotSkippable(t *testing.T) {
-	require.True(t, isGHASSkippable(fmt.Errorf("x: %w", &apiError{status: 403})))
+	require.True(t, isGHASSkippable(fmt.Errorf("x: %w", &apiError{status: 403, message: "Resource not accessible by integration"})))
+	require.False(t, isGHASSkippable(fmt.Errorf("x: %w", &apiError{status: 403})), "a 403 nothing explains is not an expected answer")
 	require.True(t, isGHASSkippable(fmt.Errorf("x: %w", &apiError{status: 404})))
 	require.False(t, isGHASSkippable(fmt.Errorf("x: %w", &apiError{status: 403, rateLimited: true})))
 	require.False(t, isGHASSkippable(fmt.Errorf("x: %w", errRateLimitWait)))

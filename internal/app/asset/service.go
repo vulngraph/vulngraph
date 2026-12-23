@@ -15,6 +15,7 @@ import (
 type Repo interface {
 	LineageSources(context.Context, []string, string, int) ([]Edge, bool, error)
 	LineageTargets(context.Context, []string, string, int) ([]Edge, bool, error)
+	RepoSBOMCoverage(context.Context) (RepoSBOMCoverage, error)
 	ImagesOfPackage(ctx context.Context, packageID string, limit int) ([]string, bool, error)
 	OtherRunnersOfPackage(ctx context.Context, packageID string, limit int) (int, bool, error)
 	RunnersOfImages(ctx context.Context, imageIDs []string, limit int) ([]Edge, bool, error)

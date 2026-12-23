@@ -39,6 +39,18 @@ func recordSync(ctx context.Context, connectors syncRecorder, id string, runErr 
 	return recordSyncNoted(ctx, connectors, id, runErr, "", cleanNoOp, partial)
 }
 
+// syncNote is the connector's note for a sync that succeeded partially: why the
+// collection deadline cut it short, then what the collector says it could not
+// read. Empty when neither applies.
+func syncNote(budgetNote string, reasons []string) string {
+	var parts []string
+	if budgetNote != "" {
+		parts = append(parts, budgetNote)
+	}
+	parts = append(parts, reasons...)
+	return strings.Join(parts, "; ")
+}
+
 // recordSyncNoted is recordSync with the reason a successful sync was partial.
 func recordSyncNoted(ctx context.Context, connectors syncRecorder, id string, runErr error, note string, cleanNoOp, partial bool) error {
 	runErr = syncOutcome(ctx, runErr)

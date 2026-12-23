@@ -597,7 +597,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	}
 
 	runErr = syncOutcome(ctx, runErr)
-	if recErr := recordSyncNoted(ctx, w.connectors, c.ID, runErr, partialNote, cleanNoOp(runErr, skipped, partial, needBackfill) && !deletionWork, partial); recErr != nil {
+	if recErr := recordSyncNoted(ctx, w.connectors, c.ID, runErr, syncNote(partialNote, res.PartialReasons), cleanNoOp(runErr, skipped, partial, needBackfill) && !deletionWork, partial); recErr != nil {
 		logger.Error().Err(recErr).Msg("record sync failed")
 		if job.Args.ConnectorReceipt {
 			return errors.Join(runErr, recErr)

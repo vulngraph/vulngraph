@@ -3816,14 +3816,16 @@ export interface components {
                     edge_type?: string;
                 }[];
             };
-            /** @description Supply-chain findings only. Counts cover distinct repository dependency and deployment endpoints observed in the graph. The workload read covers the returned repositories. A truncated read can omit further links. Runtime package presence needs independent evidence. */
+            /** @description Supply-chain findings only. Counts cover distinct repository dependency and deployment endpoints observed in the graph. The workload read covers the returned repositories. A truncated read can omit further links. An unknown repository read means some repository SBOMs were never read (or none exist), so an empty or short list is not a clean answer. Runtime package presence needs independent evidence. */
             repository_lineage?: {
                 /** @enum {string} */
-                repo_read: "complete" | "truncated" | "unavailable";
+                repo_read: "complete" | "truncated" | "unknown" | "unavailable";
                 /** @enum {string} */
                 workload_read: "complete" | "truncated" | "unavailable";
                 repositories_observed: number;
                 workloads_observed: number;
+                /** @description Repositories whose dependency graph is disabled. They cannot be read, so a dependency on the package there is not covered; this is not a clean answer for them. Omitted when the repository coverage was not read (the read failed, or the lookup was truncated), because the count is then unknown, not zero. */
+                repositories_without_sbom?: number;
             };
             provenance: {
                 connector?: string;

@@ -3683,6 +3683,10 @@ export interface components {
             evidence?: string;
             /** @description Scanner-native: newline-joined reference links for the check. */
             references?: string;
+            /** @description False when the reasoning read failed. reasoning is then absent, which is not the same as the finding never having been reasoned. */
+            reasoning_known: boolean;
+            /** @description False when the score-factor read failed. factors is then absent, which is not the same as there being no breakdown. */
+            factors_known: boolean;
             /** @description The 7-step layered decision trace — plan, confidence (decaying memory), blast radius, and CoVe concerns. This is a SNAPSHOT from decided_at, not recomputed on this request (except safety_band, which is refreshed live) — it can disagree with the live blast/must_fix data above if the graph has changed since. */
             reasoning?: {
                 action_class?: string;
@@ -3721,14 +3725,24 @@ export interface components {
                 };
                 can_assume?: string[];
                 truncated?: boolean;
-                /** @description Raw BFS asset list for the blast-radius graph view — eliminates a second API call. */
+                /** @description Assets in the whole walk, seed included; graph_assets holds at most the seed and the highest-risk of them. */
+                graph_assets_total?: number;
+                /** @description Edges in the whole walk; graph_edges holds at most the privilege-escalation and other edges between the listed assets. */
+                graph_edges_total?: number;
+                /** @description Edges in the whole walk, by edge type. */
+                graph_edge_counts?: {
+                    [key: string]: number;
+                };
+                graph_assets_truncated?: boolean;
+                graph_edges_truncated?: boolean;
+                /** @description Bounded BFS asset list for the blast-radius graph view — eliminates a second API call. */
                 graph_assets?: {
                     id?: string;
                     name?: string;
                     type?: string;
                     max_score?: number;
                 }[];
-                /** @description Raw BFS edges for the blast-radius graph view. */
+                /** @description Bounded BFS edges between the listed assets, for the blast-radius graph view. */
                 graph_edges?: {
                     src_id?: string;
                     dst_id?: string;

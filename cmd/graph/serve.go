@@ -299,14 +299,15 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// Finding-detail context: read-only assembler over the existing services
 	// (graph context from respond, reasoning from the cache, factors from signals).
 	// Blast radius uses the graph engine when available (in-memory traversal, far faster than a multi-hop CH BFS).
+	feeds, err := jobs.FeedsFromEnv(getenv)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
 	signalRepo := enrich.NewSignalCHRepo(ch)
 	var findingCtxBlast respond.BlastRadiusProvider = assetSvc
 	findingCtxSvc := findingctx.NewService(
 		findingSvc,
-		respond.NewReadService(findingCtxBlast, findingSvc, assetSvc).
-			WithOwnerTagKeys(ownerTagKeys(getenv)). // same owner keys enrich routes by
-			WithFactors(signalRepo).                // score breakdown in finding-detail view
-			WithRepositoryLineage(assetSvc),        // bounded repository deployment lineage
+		newFindingReadService(findingCtxBlast, findingSvc, assetSvc, signalRepo, serveEPSS(ctx, feeds), ownerTagKeys(getenv)),
 		reasonCacheSvc,
 		signalRepo,
 	).WithSuppressions(suppressSvc) // detail toggle reflects the real suppression standing
@@ -531,10 +532,6 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		return fmt.Errorf("serve: %w", err)
 	}
 	driftAnalyses, err := newDriftReader(getenv, pool)
-	if err != nil {
-		return fmt.Errorf("serve: %w", err)
-	}
-	feeds, err := jobs.FeedsFromEnv(getenv)
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}

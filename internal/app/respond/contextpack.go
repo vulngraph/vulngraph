@@ -127,6 +127,15 @@ type BlastSummary struct {
 	// (where tokens matter more than graph fidelity).
 	GraphAssets []AssetRef
 	GraphEdges  []EdgeRef
+	// The graph lists are bounded: the seed plus the highest-risk assets, and
+	// the edges between them. The totals and per-type counts cover the whole
+	// walk, so a reader sees what was left out. GraphEdgeCounts is keyed by
+	// edge type.
+	GraphAssetsTotal     int
+	GraphEdgesTotal      int
+	GraphEdgeCounts      map[string]int
+	GraphAssetsTruncated bool
+	GraphEdgesTruncated  bool
 }
 
 // EdgeRef is a lightweight directed edge for the blast-radius graph view.
@@ -217,8 +226,12 @@ func (e ExposureFlags) Observations() (internetFacing, privileged string) {
 // EPSS is the live exploit probability from FIRST.org (in-memory, not stored).
 // Fix fields identify the release named by the package advisory.
 type CVEContext struct {
-	CVEID        string
-	EPSS         float64
+	CVEID string
+	EPSS  float64
+	// EPSSKnown pairs with EPSS: false means no score could be read (no
+	// provider wired, catalog not loaded, or the CVE is not in it), and EPSS
+	// is then the zero value, which is not a measured 0% probability.
+	EPSSKnown    bool
 	EPSSBand     string // "critical" / "high" / "moderate" / "low"
 	KEV          bool   // CISA Known-Exploited
 	FixedPackage string
@@ -279,6 +292,9 @@ type FactorsReader interface {
 // in-memory catalog. epss.Cache implements it. Optional: nil skips EPSS injection.
 type EPSSScorer interface {
 	Score(cve string) (float64, bool)
+	// Loaded is false until a catalog has been fetched; before that "no score"
+	// means "not asked", so the context reports EPSS unknown.
+	Loaded() bool
 }
 
 // ── Pack assembly ─────────────────────────────────────────────────────────────
@@ -393,9 +409,9 @@ func (s *Service) buildContextPack(ctx context.Context, f finding.Finding, br as
 			cve.FixedVersion = f.Metadata["fixed_version"]
 			cve.FixedPackage = f.Metadata["fixed_package"]
 		}
-		if s.epss != nil {
+		if s.epss != nil && s.epss.Loaded() {
 			if score, ok := s.epss.Score(f.CheckID); ok {
-				cve.EPSS = score
+				cve.EPSS, cve.EPSSKnown = score, true
 				cve.EPSSBand = epssBand(score)
 			}
 		}
@@ -609,11 +625,6 @@ func ageBucket(now time.Time, a asset.Asset) string {
 	return "established"
 }
 
-// maxGraphNodes caps the asset list embedded in the finding-detail response.
-// The graph renderer is capped at hardMaxNodes=2000 in explore; 300 is plenty
-// for the finding detail view and keeps the response size reasonable.
-const maxGraphNodes = 300
-
 // reachableAssets drops the seed asset — always at index 0 of a blast-radius
 // walk (asset.Service.BlastRadiusDir seeds result.Assets with it before the
 // BFS runs) — so every consumer of "how many/which assets are reachable"
@@ -651,20 +662,7 @@ func summarizeBlast(br asset.BlastRadius, known bool) BlastSummary {
 	// column written during the graph engine sync). CH-sourced walks have RiskScore=0.
 	s.TopReachable = topReachable(br.Assets, 5)
 
-	// GraphAssets / GraphEdges: the raw BFS result for the finding-detail UI.
-	// Capped at maxGraphNodes to keep response size reasonable.
-	cap := len(br.Assets)
-	if cap > maxGraphNodes {
-		cap = maxGraphNodes
-		s.Truncated = true
-	}
-	s.GraphAssets = make([]AssetRef, 0, cap)
-	for _, a := range br.Assets[:cap] {
-		s.GraphAssets = append(s.GraphAssets, AssetRef{ID: a.ID, Name: a.Name, Type: a.Type, Score: a.RiskScore})
-	}
-	for _, e := range br.Edges {
-		s.GraphEdges = append(s.GraphEdges, EdgeRef{SrcID: e.SrcID, DstID: e.DstID, EdgeType: e.EdgeType})
-	}
+	s.setGraph(br)
 	return s
 }
 

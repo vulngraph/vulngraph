@@ -274,7 +274,7 @@ export function FindingDetail() {
           <div className="mb-2 font-display text-sm text-text">
             Blast radius
             <span className="ml-2 text-[11px] text-text-3">
-              {f.blast.count} reachable{f.blast.truncated ? " — showing first" : ""}
+              {f.blast.count} reachable{f.blast.graph_assets_truncated ? ` — graph shows the top ${blastAssets.length} of ${f.blast.graph_assets_total} by risk` : f.blast.truncated ? " — showing first" : ""}
             </span>
           </div>
           {/* When there are few assets, list them as clickable rows — clearer than a tiny graph */}

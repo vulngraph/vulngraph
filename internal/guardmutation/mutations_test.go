@@ -7545,6 +7545,48 @@ var mutations = []Mutation{
 		New:  "regions",
 		Why:  "a sweep that always hits its deadline reads the same head of the region list forever and the tail ages out",
 	},
+	{
+		Guard: "TestBuildContextPack_EPSSKnownOnlyFromALoadedScore", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/contextpack.go",
+		Old:  "if s.epss != nil && s.epss.Loaded() {",
+		New:  "if s.epss != nil {",
+		Why:  "a catalog that has not loaded yet answers no score, and the context reports EPSS as measured",
+	},
+	{
+		Guard: "TestServeFindingReadService_EPSSWiredWhenProviderExists", Pkg: "./cmd/graph",
+		File: "cmd/graph/serve_epss.go",
+		Old:  "svc.WithEPSS(scorer) // live EPSS probability for CVE findings",
+		New:  "_ = scorer",
+		Why:  "the serve read service is built without the EPSS provider, so every finding context reports EPSS 0",
+	},
+	{
+		Guard: "TestContext_FactorsKnownFollowsTheRead", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/service.go",
+		Old:  "out.FactorsKnown = factorsKnown",
+		New:  "out.FactorsKnown = true",
+		Why:  "a failed factors read is served as a measured empty breakdown",
+	},
+	{
+		Guard: "TestContext_ReasoningKnownFollowsTheRead", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/service.go",
+		Old:  "case err == nil:",
+		New:  "case true:",
+		Why:  "a failed reasoning read is served as never reasoned",
+	},
+	{
+		Guard: "TestSummarizeBlast_BoundsGraphListsAndKeepsCounts", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/blast_graph.go",
+		Old:  "if len(assets) <= limit {",
+		New:  "if true {",
+		Why:  "the blast graph lists grow with the package count and push the context past the MCP result cap",
+	},
+	{
+		Guard: "TestBoundedGraphEdges_PrivilegeEscalationFirst", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/blast_graph.go",
+		Old:  "if len(out) > limit {",
+		New:  "if false {",
+		Why:  "the blast graph edge list is unbounded between the kept assets",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

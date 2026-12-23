@@ -2,6 +2,7 @@ package findingctx
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -86,8 +87,10 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		pack    respond.ContextPack
 		packErr error
 
-		reasonEntry reasoncache.Entry
-		factors     []enrich.Factor
+		reasonEntry  reasoncache.Entry
+		reasonKnown  bool
+		factors      []enrich.Factor
+		factorsKnown bool
 
 		suppression      suppress.State
 		suppressionKnown bool
@@ -122,7 +125,15 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 				logger.Error().Any("panic", r).Str("finding_id", id).Msg("findingctx: reasoning read panicked; skipped")
 			}
 		}()
-		reasonEntry, _ = s.reason.Get(ctx, id)
+		entry, err := s.reason.Get(ctx, id)
+		switch {
+		case err == nil:
+			reasonEntry, reasonKnown = entry, true
+		case errors.Is(err, reasoncache.ErrNotFound):
+			reasonKnown = true // never reasoned: a real answer, not a failed read
+		default:
+			logger.Warn().Err(err).Str("finding_id", id).Msg("findingctx: reasoning read failed; reasoning unknown")
+		}
 	}()
 	go func() {
 		defer wg.Done()
@@ -131,7 +142,12 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 				logger.Error().Any("panic", r).Str("finding_id", id).Msg("findingctx: factors read panicked; skipped")
 			}
 		}()
-		factors, _ = s.factors.Factors(ctx, id)
+		fs, err := s.factors.Factors(ctx, id)
+		if err != nil {
+			logger.Warn().Err(err).Str("finding_id", id).Msg("findingctx: factors read failed; factors unknown")
+			return
+		}
+		factors, factorsKnown = fs, true
 	}()
 	go func() {
 		defer wg.Done()
@@ -191,10 +207,12 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 
 	out := FindingContext{
 		ContextPack: pack, Factors: factors, Narrative: buildNarrative(pack),
-		Suppression: suppression, SuppressionKnown: suppressionKnown,
+		ReasoningKnown: reasonKnown,
+		Suppression:    suppression, SuppressionKnown: suppressionKnown,
 		Notes: notes, NotesKnown: notesKnown,
 		CodeLinks: codeLinks, CodeLinksKnown: codeLinksKnown,
 	}
+	out.FactorsKnown = factorsKnown
 	if reasonEntry.ActionClass != "" {
 		out.Reasoning = &Reasoning{
 			ActionClass:      reasonEntry.ActionClass,

@@ -55,6 +55,18 @@ const (
 	EdgePropPublicAccess = "public_access"
 )
 
+// Sweep is the completion marker of one full correlation sweep. ViewVersion is
+// the derivation version taken before the sweep loaded its inventory view, so an
+// asset last seen at or after it was not evaluated.
+type Sweep struct {
+	ViewVersion time.Time
+	CompletedAt time.Time
+}
+
+// ExposureReachabilityRule is the correlation rule whose full sweep decides
+// "no exposure edge" for an asset.
+const ExposureReachabilityRule = "internet_reachability"
+
 // ExposureTierUnknown is the exposure answer when it could not be established:
 // the edge read failed, or the collector could not grade the resource.
 const ExposureTierUnknown = "unknown"

@@ -3,6 +3,7 @@ package asset
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
@@ -12,8 +13,9 @@ import (
 //
 // none is an answer, not an absence: it needs an asset of a type the exposure
 // rules evaluate, no sign in its own metadata that exposure was claimed or
-// could not be graded, and a completed sweep, within the freshness window,
-// that is newer than the asset's last write. Anything less is unknown.
+// could not be graded, and a completed full sweep, within the freshness window,
+// whose inventory view was taken after the asset's last write. Anything less is
+// unknown.
 func (s *Service) ExposureTier(ctx context.Context, a Asset) (string, error) {
 	edges, err := s.repo.EdgesOut(ctx, a.ID, "exposed_to_internet")
 	if err != nil {
@@ -34,11 +36,11 @@ func (s *Service) ExposureTier(ctx context.Context, a Asset) (string, error) {
 	if !graphschema.IsExposureEvaluated(a.Type) || exposureClaimed(a) {
 		return ExposureTierUnknown, nil
 	}
-	sweep, err := s.repo.ExposureSweepTime(ctx)
+	sweep, err := s.repo.LatestSweep(ctx, ExposureReachabilityRule)
 	if err != nil {
 		return ExposureTierUnknown, fmt.Errorf("ExposureTier: %w", err)
 	}
-	if sweep.IsZero() || s.now().Sub(sweep) > graphschema.EdgeFreshnessWindow || a.LastSeen.After(sweep) {
+	if sweep.CompletedAt.IsZero() || s.now().Sub(sweep.CompletedAt) > graphschema.EdgeFreshnessWindow || !a.LastSeen.Before(sweep.ViewVersion) {
 		return ExposureTierUnknown, nil
 	}
 	return PublicAccessNone, nil
@@ -52,4 +54,13 @@ func exposureClaimed(a Asset) bool {
 		return true
 	}
 	return a.Metadata["public"] == "true"
+}
+
+// RecordSweep marks that the full sweep of rule, whose inventory view was taken
+// at viewVersion, completed.
+func (s *Service) RecordSweep(ctx context.Context, rule string, viewVersion time.Time) error {
+	if err := s.repo.RecordSweep(ctx, rule, viewVersion); err != nil {
+		return fmt.Errorf("RecordSweep: %w", err)
+	}
+	return nil
 }

@@ -27,6 +27,7 @@ type assetStore interface {
 	RetractExposure(ctx context.Context, ids []string, before time.Time) error
 	BeginDerivedUpdate(context.Context) (time.Time, error)
 	WriteAnnotations(context.Context, time.Time, []asset.Annotation) error
+	RecordSweep(ctx context.Context, rule string, viewVersion time.Time) error
 }
 
 // AssetAnnotator is an optional Rule extension for signals that have no live
@@ -172,10 +173,29 @@ func (s *Service) Correlate(ctx context.Context) (int, error) {
 	if err := s.assets.WriteAnnotations(ctx, version, annotated); err != nil {
 		return 0, fmt.Errorf("Correlate: %w", err)
 	}
-	if err := withdrawn.retract(ctx, s.assets); err != nil && s.requireWithdrawals {
-		return 0, err
+	if err := withdrawn.retract(ctx, s.assets); err != nil {
+		if s.requireWithdrawals {
+			return 0, err
+		}
+	} else {
+		s.recordFullSweep(ctx, version)
 	}
 	return len(edges), nil
+}
+
+// recordFullSweep marks the exposure rule's sweep complete. Only a full sweep
+// that wrote every edge, annotation and withdrawal calls it: a partial
+// correlate evaluates a subset and must not advance the marker. A failed write
+// only leaves the marker older, which readers treat as unknown.
+func (s *Service) recordFullSweep(ctx context.Context, version time.Time) {
+	for _, r := range s.rules {
+		if r.Name() != asset.ExposureReachabilityRule {
+			continue
+		}
+		if err := s.assets.RecordSweep(ctx, r.Name(), version); err != nil {
+			log.FromContext(ctx).Warn().Err(err).Str("rule", r.Name()).Msg("correlate: sweep marker not written; exposure reads stay unknown")
+		}
+	}
 }
 
 // demotionLogSample caps how many demoted asset ids one log line carries.

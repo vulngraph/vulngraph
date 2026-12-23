@@ -49,7 +49,8 @@ type Repo interface {
 	ProviderDimensionCounts(ctx context.Context) ([]ProviderDimensions, error)
 	Summary(ctx context.Context) (Summary, error)
 	IsExposedEdge(ctx context.Context, assetID string) (bool, error)
-	ExposureSweepTime(ctx context.Context) (time.Time, error)
+	RecordSweep(ctx context.Context, rule string, viewVersion time.Time) error
+	LatestSweep(ctx context.Context, rule string) (Sweep, error)
 	AllEdgesForSync(ctx context.Context, proj SyncProjection) (EdgeSyncResult, error)
 	ListAllForSync(ctx context.Context, proj SyncProjection) (AssetSyncResult, error)
 	WriteChangeLog(ctx context.Context, connectorID string, changes []FieldChange) error

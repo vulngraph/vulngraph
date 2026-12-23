@@ -3,11 +3,13 @@ package enrich
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/ciem"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
@@ -41,7 +43,7 @@ func roleFinding(md map[string]string, privesc bool) (finding.Finding, fakeAsset
 	if privesc {
 		f.CheckID = "iam-privesc-01"
 	}
-	return f, fakeAssetGetter{a: asset.Asset{Metadata: md}}
+	return f, fakeAssetGetter{a: asset.Asset{ID: ssoRoleARN, Metadata: md}}
 }
 
 func TestIdentityHygiene_Role(t *testing.T) {
@@ -59,7 +61,7 @@ func TestIdentityHygiene_Role(t *testing.T) {
 		// No SSO resolver — the platform cannot observe the IdP at all (no
 		// human_identity assets, no IdP connector). An unobservable control is
 		// absence of evidence and must never demote.
-		f, g := roleFinding(map[string]string{"federated_trust": "saml"}, true)
+		f, g := roleFinding(map[string]string{"federated_trust": "saml", "federated_saml_only": "true"}, true)
 		factor, ok, _ := IdentityHygiene{Assets: g}.Evaluate(ctx, f)
 		if ok && factor.Suppress {
 			t.Fatalf("uncorroborated SAML must not suppress, got %+v", factor)
@@ -79,7 +81,7 @@ func TestIdentityHygiene_Role(t *testing.T) {
 	t.Run("SSO admin permission set elevates, not suppressed", func(t *testing.T) {
 		// An SSO role with SAML federated_trust that WOULD normally be suppressed,
 		// but whose permission set grants admin, must elevate instead.
-		f, g := roleFinding(map[string]string{"federated_trust": "saml"}, true)
+		f, g := roleFinding(map[string]string{"federated_trust": "saml", "federated_saml_only": "true"}, true)
 		sso := fakeSSO{info: SSOInfo{PermissionSet: "AdministratorAccess", GrantsAdmin: true}, ok: true}
 		factor, ok, _ := IdentityHygiene{Assets: g, SSO: sso}.Evaluate(ctx, f)
 		if !ok || factor.Suppress || factor.Points <= 0 {
@@ -88,7 +90,7 @@ func TestIdentityHygiene_Role(t *testing.T) {
 	})
 
 	t.Run("SSO non-admin permission set still suppresses via SAML", func(t *testing.T) {
-		f, g := roleFinding(map[string]string{"federated_trust": "saml"}, true)
+		f, g := roleFinding(map[string]string{"federated_trust": "saml", "federated_saml_only": "true"}, true)
 		sso := fakeSSO{info: SSOInfo{PermissionSet: "ReadOnly", GrantsAdmin: false}, ok: true}
 		factor, ok, _ := IdentityHygiene{Assets: g, SSO: sso}.Evaluate(ctx, f)
 		if !ok || !factor.Suppress {
@@ -272,10 +274,10 @@ func TestClassifyRoleTrust(t *testing.T) {
 	}{
 		// ── the only observed controls ────────────────────────────────────────
 		{"MFA required by the trust policy", map[string]string{"mfa_required_to_assume": "true"}, nil, roleTrustMFA, true},
-		{"SAML corroborated by a collected non-admin permission set", map[string]string{"federated_trust": "saml"}, nonAdmin, roleTrustSSONonAdmin, true},
+		{"SAML corroborated by a collected non-admin permission set", map[string]string{"federated_trust": "saml", "federated_saml_only": "true"}, nonAdmin, roleTrustSSONonAdmin, true},
 
 		// ── an admin SSO grant is an anti-control and outranks everything ─────
-		{"SSO permission set grants admin", map[string]string{"federated_trust": "saml"}, admin, roleTrustSSOAdminGrant, false},
+		{"SSO permission set grants admin", map[string]string{"federated_trust": "saml", "federated_saml_only": "true"}, admin, roleTrustSSOAdminGrant, false},
 		{"admin SSO grant outranks an MFA-required trust policy", map[string]string{"mfa_required_to_assume": "true"}, admin, roleTrustSSOAdminGrant, false},
 
 		// ── removed grounds: absence of evidence never demotes ────────────────
@@ -283,15 +285,15 @@ func TestClassifyRoleTrust(t *testing.T) {
 		{"service-only trust on an admin role is still not a gate", map[string]string{"trust_entry": "service", "admin": "true"}, nonAdmin, roleTrustNone, false},
 		{"machine OIDC (GitHub Actions / EKS IRSA) is not MFA", map[string]string{"federated_trust": "oidc"}, nil, roleTrustNone, false},
 		{"machine OIDC is not rescued by an SSO resolution", map[string]string{"federated_trust": "oidc"}, nonAdmin, roleTrustNone, false},
-		{"SAML with no resolver — the IdP is unobservable", map[string]string{"federated_trust": "saml"}, nil, roleTrustNone, false},
-		{"SAML whose permission set is absent from the graph", map[string]string{"federated_trust": "saml"}, unresolved, roleTrustNone, false},
+		{"SAML with no resolver — the IdP is unobservable", map[string]string{"federated_trust": "saml", "federated_saml_only": "true"}, nil, roleTrustNone, false},
+		{"SAML whose permission set is absent from the graph", map[string]string{"federated_trust": "saml", "federated_saml_only": "true"}, unresolved, roleTrustNone, false},
 		{"mixed trust entry", map[string]string{"trust_entry": "mixed"}, nil, roleTrustNone, false},
 		{"cross-account trust entry", map[string]string{"trust_entry": "cross_account"}, nil, roleTrustNone, false},
 		{"no metadata at all", map[string]string{}, nil, roleTrustNone, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, detail := classifyRoleTrust(ctx, asset.Asset{Type: "iam_role", Metadata: tc.md}, tc.sso)
+			got, detail := classifyRoleTrust(ctx, asset.Asset{ID: ssoRoleARN, Type: "iam_role", Metadata: tc.md}, tc.sso)
 			require.Equal(t, tc.want, got)
 			require.Equal(t, tc.demotes, got.demotes())
 			if got == roleTrustNone {
@@ -346,4 +348,52 @@ func TestIdentityHygiene_MFAGapReadErrorIsUnmeasured(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, 10, factor.Points)
+}
+
+// ssoRoleARN is a real Identity Center landing role: on the path AWS reserves.
+const ssoRoleARN = "arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/eu-west-1/AWSReservedSSO_ReadOnly_0123456789abcdef"
+
+// SSO demotion needs SAML as the only way in AND the reserved path. A pipeline's
+// OIDC statement beside the SAML one (in either order) is a path around the IdP,
+// and a role merely named AWSReservedSSO_* outside the reserved path is
+// customer-made: neither is SSO-gated, whatever the permission set resolves to.
+func TestClassifyRoleTrust_SSODemotionNeedsSAMLOnlyOnTheReservedPath(t *testing.T) {
+	ctx := context.Background()
+	nonAdmin := fakeSSO{info: SSOInfo{PermissionSet: "ReadOnly"}, ok: true}
+	const fakeNamed = "arn:aws:iam::111122223333:role/AWSReservedSSO_ReadOnly_0123456789abcdef"
+	samlFirst := `{"Statement":[
+		{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::111122223333:saml-provider/AWSSSO_abc_DO_NOT_DELETE"},"Action":"sts:AssumeRoleWithSAML"},
+		{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::111122223333:oidc-provider/token.actions.githubusercontent.com"},"Action":"sts:AssumeRoleWithWebIdentity",
+		 "Condition":{"StringLike":{"token.actions.githubusercontent.com:sub":"repo:org/app:*"}}}]}`
+	oidcFirst := `{"Statement":[
+		{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::111122223333:oidc-provider/token.actions.githubusercontent.com"},"Action":"sts:AssumeRoleWithWebIdentity",
+		 "Condition":{"StringLike":{"token.actions.githubusercontent.com:sub":"repo:org/app:*"}}},
+		{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::111122223333:saml-provider/AWSSSO_abc_DO_NOT_DELETE"},"Action":"sts:AssumeRoleWithSAML"}]}`
+	samlOnly := `{"Statement":[
+		{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::111122223333:saml-provider/AWSSSO_abc_DO_NOT_DELETE"},"Action":["sts:AssumeRoleWithSAML","sts:TagSession"]}]}`
+	samlAndAccount := `{"Statement":[
+		{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::111122223333:saml-provider/AWSSSO_abc_DO_NOT_DELETE"},"Action":"sts:AssumeRoleWithSAML"},
+		{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::444455556666:root"},"Action":"sts:AssumeRole"}]}`
+
+	// The metadata the collector writes from each trust document.
+	meta := func(doc string) map[string]string {
+		eval := ciem.EvaluateTrustPolicy(doc)
+		return map[string]string{"federated_trust": eval.FederationKind, "federated_saml_only": strconv.FormatBool(eval.SAMLOnly)}
+	}
+	for name, tc := range map[string]struct {
+		id, doc string
+		want    roleTrustControl
+	}{
+		"SAML only, reserved path":                              {ssoRoleARN, samlOnly, roleTrustSSONonAdmin},
+		"SAML then a pipeline's OIDC":                           {ssoRoleARN, samlFirst, roleTrustNone},
+		"a pipeline's OIDC then SAML":                           {ssoRoleARN, oidcFirst, roleTrustNone},
+		"SAML beside another account":                           {ssoRoleARN, samlAndAccount, roleTrustNone},
+		"SAML only, AWSReservedSSO_ name off the reserved path": {fakeNamed, samlOnly, roleTrustNone},
+		"fake-named, OIDC beside SAML":                          {fakeNamed, oidcFirst, roleTrustNone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, _ := classifyRoleTrust(ctx, asset.Asset{ID: tc.id, Type: "iam_role", Metadata: meta(tc.doc)}, nonAdmin)
+			require.Equal(t, tc.want, got)
+		})
+	}
 }

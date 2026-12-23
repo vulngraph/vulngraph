@@ -58,9 +58,17 @@ type TrustEvaluation struct {
 	HasService   bool
 
 	// FederationKind is "saml" | "oidc" | "" and FederationProvider the provider
-	// ARN/host of the first federated principal found.
+	// ARN/host: the first SAML provider when any statement trusts one, else the
+	// first recognised OIDC provider.
 	FederationKind     string
 	FederationProvider string
+
+	// SAMLOnly reports that every surviving entry path is a SAML federated
+	// principal: no OIDC or unrecognised federated principal, no AWS or service
+	// principal, nothing public. Only then is entry gated by people signing in
+	// through the IdP; a pipeline's OIDC statement beside the SAML one is a path
+	// around it.
+	SAMLOnly bool
 
 	// ConfinedBy lists the identity-scoping condition keys a Deny used to narrow a
 	// wildcard Allow (e.g. "aws:PrincipalOrgID"). Non-empty means the trust looked
@@ -162,6 +170,7 @@ func EvaluateTrustPolicy(doc string) TrustEvaluation {
 	}
 
 	seen := map[string]bool{}
+	samlEntry, otherEntry := false, false
 	mfaOnEveryPath := true
 	var confiningKeys []string
 	allEntryBlocked := true
@@ -203,6 +212,9 @@ func EvaluateTrustPolicy(doc string) TrustEvaluation {
 		if states != mfaTrue || publicHere {
 			mfaOnEveryPath = false
 		}
+		if len(a.awsPrincipals()) > 0 || a.principalHasWildcard() {
+			otherEntry = true
+		}
 		for _, arn := range a.awsPrincipals() {
 			if seen[arn] {
 				continue
@@ -217,12 +229,18 @@ func EvaluateTrustPolicy(doc string) TrustEvaluation {
 			// role trusting both must not read as machine federation alone.
 			for _, f := range fed {
 				kind := FederationKind(f)
+				if kind == "saml" {
+					samlEntry = true
+				} else {
+					otherEntry = true
+				}
 				if kind != "" && (eval.FederationKind == "" || (kind == "saml" && eval.FederationKind != "saml")) {
 					eval.FederationKind, eval.FederationProvider = kind, f
 				}
 			}
 		}
 		if a.hasServicePrincipal() {
+			otherEntry = true
 			eval.HasService = true
 		}
 	}
@@ -234,6 +252,7 @@ func EvaluateTrustPolicy(doc string) TrustEvaluation {
 		eval.PublicEntry = false
 		eval.AWSPrincipals = nil
 	}
+	eval.SAMLOnly = samlEntry && !otherEntry && !eval.PublicEntry && !allEntryBlocked
 	return eval
 }
 

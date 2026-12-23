@@ -185,6 +185,7 @@ func TestTrust_FederationAndServiceClassification(t *testing.T) {
 	require.True(t, eval.HasFederated)
 	require.True(t, eval.HasService)
 	require.Equal(t, "saml", eval.FederationKind)
+	require.False(t, eval.SAMLOnly, "an EC2 service principal is a way in beside SAML")
 	require.Equal(t, TrustEntryFederated, eval.EntryClass(selfAccount),
 		"federated + services is still federated-only entry")
 
@@ -197,10 +198,22 @@ func TestTrust_FederationAndServiceClassification(t *testing.T) {
 	// sign in through it, whatever OIDC statement comes first.
 	both := EvaluateTrustPolicy(`{"Statement":[
 		{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::1:oidc-provider/token.actions.githubusercontent.com"},
-		 "Action":"sts:AssumeRoleWithWebIdentity"},
+		 "Action":"sts:AssumeRoleWithWebIdentity",
+		 "Condition":{"StringLike":{"token.actions.githubusercontent.com:sub":"repo:org/app:*"}}},
 		{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::1:saml-provider/Okta"},"Action":"sts:AssumeRoleWithSAML"}]}`)
 	require.Equal(t, "saml", both.FederationKind)
 	require.Equal(t, "arn:aws:iam::1:saml-provider/Okta", both.FederationProvider)
+	require.False(t, both.PublicEntry, "the pipeline's subject is pinned")
+	require.False(t, both.SAMLOnly, "a pipeline's OIDC statement is a way around the IdP")
+
+	samlOnly := EvaluateTrustPolicy(`{"Statement":[
+		{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::1:saml-provider/AWSSSO_x"},"Action":["sts:AssumeRoleWithSAML","sts:TagSession"]}]}`)
+	require.True(t, samlOnly.SAMLOnly)
+	samlAndAccount := EvaluateTrustPolicy(`{"Statement":[
+		{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::1:saml-provider/AWSSSO_x"},"Action":"sts:AssumeRoleWithSAML"},
+		{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::2:root"},"Action":"sts:AssumeRole"}]}`)
+	require.False(t, samlAndAccount.SAMLOnly, "another account's principals are a way in beside SAML")
+	require.False(t, oidc.SAMLOnly)
 
 	svc := EvaluateTrustPolicy(`{"Statement":[
 		{"Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole"}]}`)

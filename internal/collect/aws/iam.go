@@ -267,6 +267,10 @@ func collectRoles(ctx context.Context, c iamAPI, cache *managedPolicyCache, acco
 			if kind, provider := trustFederation(trustDoc); kind != "" {
 				meta["federated_trust"] = kind
 				meta["federated_provider"] = provider
+				// Whether SAML is the ONLY way in: federated_trust is "saml"
+				// when any statement trusts SAML, which a pipeline's OIDC
+				// statement beside it does not make people-gated.
+				meta["federated_saml_only"] = strconv.FormatBool(ciem.EvaluateTrustPolicy(trustDoc).SAMLOnly)
 			}
 			// Inbound assumability class + concrete entry principals — lets scoring
 			// and narratives reason about who can actually reach this role (a

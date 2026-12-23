@@ -49,7 +49,10 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // v6 re-scores roles whose trust_entry changed: OIDC trust with no subject pin is
 // public, and service-only entry is no longer capped. trust_entry is not in the
 // fingerprint, so only a full pass reaches roles whose findings did not change.
-const LogicVersion = "v6"
+// v7: an exposure edge of any tier but none is never fix-safe, and reach past
+// the walk's scale from a possible-tier seed is unknown. The fingerprint hashes
+// confirmed exposure only, so cached findings on possible-tier assets need a pass.
+const LogicVersion = "v7"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

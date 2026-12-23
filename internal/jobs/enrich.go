@@ -94,7 +94,9 @@ type EnrichCache interface {
 // *asset.Service + *finding.Service implement the two halves; a concrete
 // graphCtxSvc in cmd/graph combines them.
 type GraphContextProvider interface {
-	// IsExposedEdge reports whether resourceID has an exposed_to_internet edge.
+	// IsExposedEdge reports whether resourceID has a confirmed exposed_to_internet
+	// edge. It feeds only the change fingerprint, which must agree with the graph
+	// engine's confirmed-only exposed flag.
 	IsExposedEdge(ctx context.Context, resourceID string) (bool, error)
 	// PrivescBucket returns the bucketed count of ciem_privesc findings on
 	// resourceID ("0","1","2-3","4+").

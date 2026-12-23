@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/riverqueue/river"
@@ -17,9 +18,13 @@ import (
 type edgeTierRepo struct {
 	asset.Repo
 	props map[string]string
+	err   error
 }
 
 func (r edgeTierRepo) EdgesOut(context.Context, string, string) ([]asset.Edge, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
 	return []asset.Edge{{EdgeType: "exposed_to_internet", Properties: r.props}}, nil
 }
 
@@ -27,14 +32,14 @@ func (r edgeTierRepo) EdgesOut(context.Context, string, string) ([]asset.Edge, e
 // adjudicator's exposed-edge witness must fire for it, so a demotion is flagged
 // for review instead of passing ungated. An observed none edge is not a witness.
 func TestAdjudicateWorker_PossibleTierExposureFlagsDemotion(t *testing.T) {
-	run := func(props map[string]string) belief.Belief {
+	run := func(repo edgeTierRepo) belief.Belief {
 		src, store := eligibleFindings(
 			finding.Finding{ID: "f1", ResourceID: "lb-1", Title: "open listener", Score: 95, ScoreBand: "page"},
 		)
 		w := &AdjudicateWorker{
 			findings:    src,
 			assembler:   &fakeAssembler{},
-			exposedEdge: asset.NewService(edgeTierRepo{props: props}),
+			exposedEdge: asset.NewService(repo),
 			adjudicator: belief.NewAdjudicator(store, &recordingSampler{}, belief.DefaultSweepConfig()),
 		}
 		require.NoError(t, w.Work(context.Background(), &river.Job[AdjudicateArgs]{}))
@@ -45,7 +50,9 @@ func TestAdjudicateWorker_PossibleTierExposureFlagsDemotion(t *testing.T) {
 		"possible": {asset.EdgePropPublicAccess: asset.PublicAccessPossible},
 		"untiered": nil,
 	} {
-		require.Equal(t, belief.StatusProposed, run(props).Status, name)
+		require.Equal(t, belief.StatusProposed, run(edgeTierRepo{props: props}).Status, name)
 	}
-	require.Equal(t, belief.StatusConfirmed, run(map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessNone}).Status)
+	require.Equal(t, belief.StatusConfirmed, run(edgeTierRepo{props: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessNone}}).Status)
+	// An edge read that failed is not evidence of no exposure.
+	require.Equal(t, belief.StatusProposed, run(edgeTierRepo{err: errors.New("edge read failed")}).Status, "read error")
 }

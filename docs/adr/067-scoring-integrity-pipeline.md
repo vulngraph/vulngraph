@@ -64,7 +64,7 @@ mode logs without applying, for safe rollout of future invariants).
 
 **Phase 2 — the adjudicator verifies against an independent witness.**
 `belief.GroundingFacts` gains `ExposedEdgePresent` (`internal/app/belief/fidelity.go`): a fresh
-re-query of the resource's own `exposed_to_internet` edge (`asset.IsExposedEdge`, via an
+re-query of the resource's own `exposed_to_internet` edge (`asset.Service.HasExposureEdge`, any tier but none, via an
 `ExposedEdgeLookup` on `AdjudicateWorker`), deliberately a different lineage than the cached hop
 count. `corroborationConflict` is inverted: `ReachabilityEvidenced` alone no longer vetoes a
 demotion; a veto requires an independent witness, checked in priority order

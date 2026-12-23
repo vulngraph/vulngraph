@@ -96,7 +96,7 @@ func streamNodeRows(assets []asset.Asset, ov reachOverlay, sigByResource map[str
 	//
 	// `exposed` is an assertion, not a distance: it labels the node in the UI and
 	// it is the independent witness the adjudicator corroborates a demotion
-	// against (cmd/graph/engine_blast.go IsExposedEdge).
+	// against (asset.Service.HasExposureEdge, which counts every tier but none).
 	// The possible tier also produces an exposed_to_internet edge, but only so
 	// the BFS can start from it one hop in (seedDepthFor) — not to claim observed
 	// unauthenticated exposure. The tier grades the claim; it does not decide

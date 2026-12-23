@@ -224,8 +224,38 @@ var mutations = []Mutation{
 	{
 		Guard: "TestPressureCancelsLightWorkBeforeSharedHeavyPhase", Pkg: "./internal/worklimit",
 		File: "internal/worklimit/controller.go",
-		Old:  "spare := c.heavy != \"\" && len(c.active) > 1", New: "spare := false",
+		Old:  "\t\t\tspare := false\n\t\t\tif c.heavy != \"\" {\n", New: "\t\t\tspare := false\n\t\t\tif false {\n",
 		Why: "the cancel mark would cancel a graph build beside light work together with it and spend the build's attempt",
+	},
+	{
+		Guard: "TestDrainThatLightWorkOutlastsDefersWithoutNoHeadroom", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "return fmt.Errorf(\"%w: light work did not finish in time for the replacement to fit\", ErrDeferred)", New: "return fmt.Errorf(\"%w: %w: light work did not finish\", ErrDeferred, ErrNoHeadroom)",
+		Why: "a drain that light work outlasts would spend one of the graph job's two attempts and report capacity_blocked",
+	},
+	{
+		Guard: "TestDrainStopsBeforeThePhaseDeadline", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "drainUntil = minTime(drainUntil, deadline.Add(-c.buildReserve))", New: "_ = deadline",
+		Why: "a drain that runs into the job deadline leaves the build no time and fails it with a bare deadline error",
+	},
+	{
+		Guard: "TestDrainCompletionRebasesThePeakBaseline", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "\t\t\t\tc.heavyBase, c.heavyPeak = used, 0\n", New: "\t\t\t\t_ = used\n",
+		Why: "the build's measured peak would include the memory the drained light work held, understating the reservation",
+	},
+	{
+		Guard: "TestPressureSpareEndsWhenCancelledLightWorkDoesNotReturn", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "id != c.heavyID && !cancelled {", New: "id != c.heavyID && (true || !cancelled) {",
+		Why: "a light lease that was cancelled but never returns would spare the heavy phase for as long as pressure lasts",
+	},
+	{
+		Guard: "TestUnknownTelemetryInHeadroomCheckIsCounted", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "\t\t\tc.status.Deferred++\n\t\t\tc.mu.Unlock()\n\t\t\treturn fmt.Errorf(\"%w: native allocation headroom is unknown\"", New: "\t\t\tc.mu.Unlock()\n\t\t\treturn fmt.Errorf(\"%w: native allocation headroom is unknown\"",
+		Why: "a headroom check refused for unknown telemetry is returned for a retry without being counted",
 	},
 	{
 		Guard: "TestKeyedClaimIsChargedAgainstHeadroom", Pkg: "./internal/worklimit",

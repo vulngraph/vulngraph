@@ -20,6 +20,11 @@ const (
 	cancelPercent  = 90
 	RetryAfter     = 15 * time.Second
 	sampleInterval = 250 * time.Millisecond
+	// A heavy phase admitted beside light work waits at most drainMax for that
+	// work to finish so its replacement fits, and stops buildReserve before its
+	// own deadline so the build keeps time to run.
+	drainMax     = 5 * time.Minute
+	buildReserve = 5 * time.Minute
 )
 
 // Controller is process-local: one instance must be shared by queues and graph
@@ -70,6 +75,10 @@ type Controller struct {
 	// something. heavyDraining is set while it waits for light work to finish
 	// so that its replacement fits; light work is not admitted meanwhile.
 	heavyChecked, heavyDraining bool
+	// pressureCancelled holds the leases the cancel mark has already cancelled.
+	pressureCancelled map[uint64]struct{}
+	// drainMax bounds how long a heavy phase waits for light work to finish.
+	drainMax, buildReserve time.Duration
 	// lightPending is the allowance of light work admitted since the last
 	// sample, which that sample cannot show yet.
 	lightPending int64
@@ -80,6 +89,7 @@ func New(read func() (Sample, error)) *Controller {
 		classes: map[Class]int{}, waiting: map[*waitTicket]Class{}, held: map[string]int64{},
 		reserve: map[Class]int64{Graph: defaultGraphReserve, Correlate: defaultCorrelateReserve, Bulk: defaultBulkReserve},
 		peak:    map[Class]int64{}, reserveFn: map[Class]func() int64{},
+		pressureCancelled: map[uint64]struct{}{}, drainMax: drainMax, buildReserve: buildReserve,
 		changed:       make(chan struct{}),
 		reclaimMemory: debug.FreeOSMemory,
 		status:        Status{State: "unknown", Reason: "resource telemetry has not been read"}}
@@ -154,15 +164,24 @@ func (c *Controller) Refresh() {
 			c.reclaimed = false
 		}
 		if sample.MemoryUsed >= sample.MemoryLimit*cancelPercent/100 {
-			// A heavy phase admitted beside light work is spared while that work
-			// runs: cancelling the light work frees memory without spending the
-			// heavy phase's attempt. If pressure outlasts it, the next sample
-			// cancels the heavy phase too.
-			spare := c.heavy != "" && len(c.active) > 1
+			// A heavy phase admitted beside light work is spared for one sample:
+			// cancelling the light work frees memory without spending the heavy
+			// phase's attempt. A light lease that was cancelled but has not
+			// returned does not extend that; if pressure outlasts the cancel,
+			// the next sample cancels the heavy phase too.
+			spare := false
+			if c.heavy != "" {
+				for id := range c.active {
+					if _, cancelled := c.pressureCancelled[id]; id != c.heavyID && !cancelled {
+						spare = true
+					}
+				}
+			}
 			for id, cancel := range c.active {
 				if spare && id == c.heavyID {
 					continue
 				}
+				c.pressureCancelled[id] = struct{}{}
 				cancel(fmt.Errorf("%w: %w: memory pressure", ErrDeferred, ErrNoHeadroom))
 			}
 		}
@@ -344,6 +363,7 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 			c.mu.Lock()
 			defer c.mu.Unlock()
 			delete(c.active, id)
+			delete(c.pressureCancelled, id)
 			c.classes[class]--
 			if claim != nil {
 				c.reserved -= claim.bytes
@@ -426,8 +446,10 @@ func (c *Controller) runBefore(ctx context.Context, class Class, latestStart tim
 //
 // A heavy phase that was admitted beside light work and then finds too little
 // headroom does not fail: it stops further light admissions and waits for the
-// light work to finish, then checks again. Only a phase that is alone and still
-// lacks headroom is refused.
+// light work to finish, then checks again. The wait ends after drainMax, or
+// buildReserve before the phase's own deadline, with ErrDeferred alone, so the
+// caller is retried without spending an attempt and light work resumes. Only a
+// phase that is alone and still lacks headroom is refused with ErrNoHeadroom.
 func (c *Controller) CheckHeadroom(ctx context.Context, additional int64) error {
 	lease := ctx.Value(heavyLeaseKey{}) == c
 	if lease {
@@ -438,36 +460,58 @@ func (c *Controller) CheckHeadroom(ctx context.Context, additional int64) error 
 			c.mu.Unlock()
 		}()
 	}
+	var drainUntil time.Time
 	for {
 		if err := ctx.Err(); err != nil {
+			if !drainUntil.IsZero() {
+				return c.countedAdmissionError(err)
+			}
 			return err
 		}
 		c.Refresh()
 		c.mu.Lock()
 		limit, used := c.status.MemoryLimitBytes, c.status.MemoryUsedBytes
 		if c.status.State == "unknown" {
+			c.status.Deferred++
 			c.mu.Unlock()
 			return fmt.Errorf("%w: native allocation headroom is unknown", ErrDeferred)
 		}
-		if limit <= 0 {
-			c.heavyChecked = lease || c.heavyChecked
-			c.mu.Unlock()
-			return nil // Explicitly unlimited: status remains unmanaged, never protected.
-		}
-		if additional >= 0 && additional <= limit*pausePercent/100-used {
-			c.status.RequiredFreeBytes = 0
+		fits := limit <= 0 || (additional >= 0 && additional <= limit*pausePercent/100-used)
+		if fits {
+			if limit > 0 {
+				c.status.RequiredFreeBytes = 0
+			}
+			if !drainUntil.IsZero() {
+				// What the light work held is gone: measure the build from here.
+				c.heavyBase, c.heavyPeak = used, 0
+			}
 			c.heavyChecked = lease || c.heavyChecked
 			c.mu.Unlock()
 			return nil
 		}
 		if lease && len(c.active) > 1 {
+			if drainUntil.IsZero() {
+				drainUntil = time.Now().Add(c.drainMax)
+				if deadline, ok := ctx.Deadline(); ok {
+					drainUntil = minTime(drainUntil, deadline.Add(-c.buildReserve))
+				}
+			}
+			wait := time.Until(drainUntil)
+			if wait <= 0 {
+				c.status.Deferred++
+				c.mu.Unlock()
+				return fmt.Errorf("%w: light work did not finish in time for the replacement to fit", ErrDeferred)
+			}
 			c.heavyDraining = true
 			changed := c.changed
 			c.mu.Unlock()
+			timer := time.NewTimer(wait)
 			select {
 			case <-ctx.Done():
 			case <-changed:
+			case <-timer.C:
 			}
+			timer.Stop()
 			continue
 		}
 		defer c.mu.Unlock()
@@ -476,4 +520,11 @@ func (c *Controller) CheckHeadroom(ctx context.Context, additional int64) error 
 		c.setLimited("capacity_blocked", "graph replacement needs more memory headroom; increase worker memory to retry with more capacity", c.now())
 		return fmt.Errorf("%w: %w: native replacement requires %d additional bytes", ErrDeferred, ErrNoHeadroom, additional)
 	}
+}
+
+func minTime(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
 }

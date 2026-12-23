@@ -38,10 +38,15 @@ on memory, not on a fixed rule:
 - A graph build that started beside light work can still find, when it checks the
   size of the replacement graph, that it does not fit. It then stops admitting
   light work and waits for what is running to finish, without failing, spending a
-  retry or reporting `capacity_blocked`, and checks again. Only a build that is
-  alone and still lacks headroom is refused. If memory reaches the 90% cancel mark
-  while a build runs beside light work, the light work is cancelled first; the
-  build is cancelled only if pressure outlasts it.
+  retry or reporting `capacity_blocked`, and checks again. The wait lasts at most
+  five minutes, and ends five minutes before the build's own deadline so the build
+  keeps time to run. If light work is still running then, the build goes back to
+  the queue without spending a retry, light work resumes, and the build is
+  admitted again later. Only a build that is alone and still lacks headroom is
+  refused. If memory reaches the 90% cancel mark while a build runs beside light
+  work, the light work is cancelled first and the build is spared for that one
+  sample. If pressure persists at the next sample the build is cancelled too, even
+  when a cancelled light job has not returned yet.
 - Without a fresh memory reading, or without a finite memory limit, headroom is
   unknown and is never treated as plenty: nothing new is admitted on a missing or
   stale reading, and without a limit heavy phases keep running alone.

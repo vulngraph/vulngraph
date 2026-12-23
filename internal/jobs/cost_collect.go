@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -286,11 +287,12 @@ func (w *CostCollectWorker) collectOne(parent context.Context, connectorID strin
 // configError reports a connector whose config never produced an AWS config,
 // so Collect was never reached.
 //
-// A failure because the context ended (the run was cancelled, or this
-// connector's budget ran out mid-read) says nothing about the config, so it is
-// logged and the stored status is left as it was.
+// A cancelled run (shutdown) says nothing about the config, so it is logged
+// and the stored status is left as it was. A read that ran out this
+// connector's budget is recorded: leaving the old status would show a stale
+// outcome as current, and the attempt time would never move.
 func (w *CostCollectWorker) configError(ctx context.Context, st costdata.CollectStatus, cause error) {
-	if ctx.Err() != nil {
+	if errors.Is(ctx.Err(), context.Canceled) {
 		log.FromContext(ctx).Warn().Err(cause).Str("connector_id", st.ConnectorID).
 			Msg("cost collect: connector config read cut off by cancellation; status left as it was")
 		return

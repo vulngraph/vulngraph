@@ -375,3 +375,18 @@ func TestCostCollectWorker_ContextErrorIsNeverAConfigError(t *testing.T) {
 	require.Len(t, cancelled.collected, 1)
 	require.Empty(t, m.outcomes, "no outcome was classified, so none is counted")
 }
+
+// A config read that runs out this connector's budget (the run itself still
+// alive) is recorded, so the Cost page never shows the previous outcome as
+// current and the attempt time moves.
+func TestCostCollectWorker_ConfigReadTimeoutIsRecorded(t *testing.T) {
+	conns := &fakeCostConnectors{}
+	costs := &fakeCostCollector{}
+	m := &fakeCostMetrics{}
+	w := newCostWorker(conns, costs, m, okAWSConfig)
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	w.collectOne(ctx, "c-1")
+	require.Len(t, costs.recorded, 1)
+	require.Equal(t, costdata.OutcomeConfigError, costs.recorded[0].Outcome)
+}

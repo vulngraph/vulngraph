@@ -4295,8 +4295,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCostCollectWorker_ContextErrorIsNeverAConfigError", Pkg: "./internal/jobs",
 		File: "internal/jobs/cost_collect.go",
-		Old:  "\tif ctx.Err() != nil {\n\t\tlog.FromContext(ctx).Warn().Err(cause)",
-		New:  "\tif false {\n\t\tlog.FromContext(ctx).Warn().Err(cause)",
+		Old:  "\tif errors.Is(ctx.Err(), context.Canceled) {\n\t\tlog.FromContext(ctx).Warn().Err(cause)",
+		New:  "\tif errors.Is(ctx.Err(), context.Canceled) && false {\n\t\tlog.FromContext(ctx).Warn().Err(cause)",
 		Why:  "a config read cut off by cancellation is recorded as config_error (\"connector config unusable\")",
 	},
 	{
@@ -9261,6 +9261,13 @@ var mutations = []Mutation{
 		Old:  "\tif len(h.RelatedCVEs) > 0 {\n\t\tmeta[finding.RelatedCVEsKey] = strings.Join(h.RelatedCVEs, \",\")\n\t}\n",
 		New:  "",
 		Why:  "a related upstream CVE dropped from identity is dropped from the finding entirely, so the context is lost",
+	},
+	{
+		Guard: "TestCostCollectWorker_ConfigReadTimeoutIsRecorded", Pkg: "./internal/jobs",
+		File: "internal/jobs/cost_collect.go",
+		Old:  "if errors.Is(ctx.Err(), context.Canceled) {",
+		New:  "if errors.Is(ctx.Err(), context.Canceled) || ctx.Err() != nil {",
+		Why:  "a config read that ran out the connector's budget leaves the previous outcome on the Cost page as if it were current",
 	},
 }
 

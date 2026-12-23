@@ -8370,6 +8370,20 @@ var mutations = []Mutation{
 		New:  "\t\tInRegistryKnown: true,\n",
 		Why:  "an image only seen running reads as known not to be in any registry",
 	},
+	{
+		Guard: "TestScanImage_EmitsFindingsAssetsEdges", Pkg: "./internal/scanner/imagevuln",
+		File: "internal/scanner/imagevuln/imagevuln.go",
+		Old:  "\t\tType:   \"package\",\n\t\tRegion: \"global\",\n",
+		New:  "\t\tType:   \"package\",\n\t\tProvider: asset.ProviderKubernetes,\n\t\tRegion: \"global\",\n",
+		Why:  "every package found in an image is attributed to Kubernetes, including those in ECR and ECS images",
+	},
+	{
+		Guard: "TestImageVulnWorker_PackagesTakeTheScannedImagesProvider", Pkg: "./internal/jobs",
+		File: "internal/jobs/imagevuln.go",
+		Old:  "\tstampPackageProvider(res.Assets, target.provider)\n",
+		New:  "",
+		Why:  "an image scan's packages carry no provider of the image they were found in",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

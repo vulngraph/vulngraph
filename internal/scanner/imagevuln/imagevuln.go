@@ -255,7 +255,7 @@ func (s *Scanner) ScanImage(ctx context.Context, digest, ref string) (Result, er
 	}
 
 	for _, b := range bins {
-		res.Assets = append(res.Assets, packageAsset(b.pkg, b.purl, ref, now))
+		res.Assets = append(res.Assets, packageAsset(b.pkg, b.purl, now))
 		res.Edges = append(res.Edges, asset.Edge{
 			SrcID: imgID, SrcType: "container_image",
 			DstID: b.purl, DstType: "package",
@@ -513,18 +513,23 @@ func advisoryQueries(installed []pkginventory.InstalledPackage) ([]binary, []Pac
 // refresh queries source-keyed distributions by. Sharing the shape means an
 // image-sourced package and a repo-sourced package with the same purl collapse
 // to one node.
-func packageAsset(p pkginventory.InstalledPackage, purl, ref string, now time.Time) asset.Asset {
+//
+// The node carries no image reference and no provider: it is shared by every
+// image that ships the purl, so one image's ref would describe the package as
+// whichever image was scanned last. The images are its runs_package edges
+// (GET /api/assets/{id}/locations lists every one); the provider is stamped by
+// the caller from the scanned image's own row (see jobs.ImageVulnWorker).
+func packageAsset(p pkginventory.InstalledPackage, purl string, now time.Time) asset.Asset {
 	a := asset.Asset{
-		ID:       purl,
-		Name:     p.Name,
-		Type:     "package",
-		Provider: asset.ProviderKubernetes,
-		Region:   "global",
+		ID:     purl,
+		Name:   p.Name,
+		Type:   "package",
+		Region: "global",
 		Metadata: map[string]string{
 			"ecosystem": p.Ecosystem,
 			"package":   p.Name,
 			"version":   p.Version,
-			"image_ref": ref,
+			"origin":    "container_image",
 		},
 		DiscoveredAt: now,
 		LastSeen:     now,

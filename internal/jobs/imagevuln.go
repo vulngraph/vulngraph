@@ -247,9 +247,10 @@ func (w ImageVulnWorker) Timeout(_ *river.Job[RefreshImageVulnArgs]) time.Durati
 
 // scanTarget is one image the sweep may scan, with the cursor state that ordered it.
 type scanTarget struct {
-	digest string
-	ref    string
-	state  imageScanState
+	digest   string
+	ref      string
+	provider asset.Provider // the image row's provider, stamped on its packages
+	state    imageScanState
 }
 
 // sweepPlan is what one hop will scan and what it will not.
@@ -482,6 +483,7 @@ func (w *ImageVulnWorker) scanImage(ctx context.Context, target scanTarget) (int
 	if err != nil {
 		return 0, false, fmt.Errorf("scanImage: %w", err)
 	}
+	stampPackageProvider(res.Assets, target.provider)
 	// Ingest the package nodes + runs_package edges first so the graph linkage
 	// exists before the findings that depend on it for must-fix.
 	if len(res.Assets) > 0 || len(res.Edges) > 0 {
@@ -517,6 +519,18 @@ func (w *ImageVulnWorker) scanImage(ctx context.Context, target scanTarget) (int
 		return 0, false, fmt.Errorf("scanImage: %w", err)
 	}
 	return len(res.Findings), res.OSCVEGap == asset.CVEGapScanIncomplete, nil
+}
+
+// stampPackageProvider gives the scan's package nodes the provider of the image
+// they were found in (aws for an ECR or ECS image, kubernetes for one only a
+// cluster reported), so a package is never attributed to a platform it was not
+// seen on. An image row without a provider leaves the packages' empty.
+func stampPackageProvider(assets []asset.Asset, provider asset.Provider) {
+	for i := range assets {
+		if assets[i].Type == "package" {
+			assets[i].Provider = provider
+		}
+	}
 }
 
 // imageBaseOf is the stored form of a scan's base identity.
@@ -567,11 +581,11 @@ func (w *ImageVulnWorker) selectTargets(ctx context.Context, images []asset.Asse
 		}
 		if backoff := imageRetryBackoff(state.failures); backoff > 0 &&
 			now.Sub(state.attemptedAt) < backoff {
-			backedOff = append(backedOff, scanTarget{digest: digest, ref: img.Metadata["image_ref"], state: state})
+			backedOff = append(backedOff, scanTarget{digest: digest, ref: img.Metadata["image_ref"], provider: img.Provider, state: state})
 			continue
 		}
 		targets = append(targets, scanTarget{
-			digest: digest, ref: img.Metadata["image_ref"], state: state,
+			digest: digest, ref: img.Metadata["image_ref"], provider: img.Provider, state: state,
 		})
 	}
 

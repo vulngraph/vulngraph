@@ -19,8 +19,13 @@ var ErrNoHeadroom = errors.New("worker capacity: not enough memory headroom")
 type Class string
 
 const (
-	Sync      Class = "sync"
-	Enrich    Class = "enrich"
+	Sync   Class = "sync"
+	Enrich Class = "enrich"
+	// Decide is the LLM-bound decision job: it mostly waits on the network
+	// and holds little memory. It counts against its own slot limit, so the
+	// many enrichment-class kinds cannot keep it waiting, and charges a
+	// smaller allowance than other light work.
+	Decide    Class = "decide"
 	Correlate Class = "correlate"
 	Graph     Class = "graph"
 	Bulk      Class = "bulk"

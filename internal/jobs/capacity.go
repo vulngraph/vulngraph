@@ -104,6 +104,8 @@ func capacityClass(kind string) (worklimit.Class, bool) {
 		return worklimit.Sync, true
 	case "correlate":
 		return worklimit.Correlate, true
+	case "decide":
+		return worklimit.Decide, true
 	case "refresh_osv", "refresh_vm_vuln", "refresh_image_vuln", "refresh_base_images", "refresh_osv_malfeed", "refresh_distro_advisories":
 		return worklimit.Bulk, true
 	default:

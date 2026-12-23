@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -75,16 +76,18 @@ func TestReconcileResolvedFindings_PartialResolvesNotApplicablePrincipals(t *tes
 	})
 }
 
-// Every CIEM finding states whether its path is a proven escalation, and a
-// change in that verdict is a change enrichment re-reads: must-fix counts only
-// a proven escalation as exploitable.
+// Every CIEM finding states its escalation verdict, in the vocabulary
+// enrichment reads, and a change in that verdict is a change enrichment
+// re-reads: must-fix weighs it.
 func TestCIEMFindings_StampEscalationProof(t *testing.T) {
+	require.Equal(t, []string{finding.EscalationProven, finding.EscalationDisproven, finding.EscalationUnknown},
+		[]string{ciem.EscalationProven, ciem.EscalationDisproven, ciem.EscalationUnknown})
 	got := ciemFindings([]ciem.PrivescFinding{
-		{PrincipalID: "r1", RuleID: "aws-privesc-15", EscalationProven: false, EscalationDetail: "target tier unknown"},
-		{PrincipalID: "r2", RuleID: "aws-privesc-06", EscalationProven: true},
+		{PrincipalID: "r1", RuleID: "aws-privesc-15", Escalation: ciem.EscalationUnknown, EscalationDetail: "target tier unknown"},
+		{PrincipalID: "r2", RuleID: "aws-privesc-06", Escalation: ciem.EscalationProven},
 	}, nil, time.Now())
 	require.Len(t, got, 2)
-	require.Equal(t, finding.EscalationUnproven, got[0].Metadata[finding.EscalationKey])
+	require.Equal(t, finding.EscalationUnknown, got[0].Metadata[finding.EscalationKey])
 	require.Equal(t, "target tier unknown", got[0].Metadata[finding.EscalationDetailKey])
 	require.Equal(t, finding.EscalationProven, got[1].Metadata[finding.EscalationKey])
 	require.NotContains(t, got[1].Metadata, finding.EscalationDetailKey)
@@ -93,6 +96,59 @@ func TestCIEMFindings_StampEscalationProof(t *testing.T) {
 	before, after := got[0], got[0]
 	after.Metadata = map[string]string{finding.EscalationKey: finding.EscalationProven}
 	require.False(t, observationUnchanged(before, after), "a proof change re-enriches the finding")
+}
+
+// storedPrincipals serves analyzeIAM's reads: the SCP sets and the principals
+// other connectors already read.
+type storedPrincipals struct {
+	byID map[string]asset.Asset
+	err  error
+}
+
+func (s storedPrincipals) ByIDs(_ context.Context, ids []string) ([]asset.Asset, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	var out []asset.Asset
+	for _, id := range ids {
+		if a, ok := s.byID[id]; ok {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
+// A sweep's AssumeRole into another account's role is decided by what that
+// account's connector already read and graded, and a failed read leaves it
+// unknown, never disproven.
+func TestAnalyzeIAM_CrossAccountAssumeChainUsesStoredGrades(t *testing.T) {
+	const acct, other = "111111111111", "999999999999"
+	target := "arn:aws:iam::" + other + ":role/deployer"
+	source := func() asset.Asset {
+		doc, _ := json.Marshal(map[string]any{"Statement": []any{map[string]any{"Effect": "Allow", "Action": "sts:AssumeRole", "Resource": target}}})
+		policies, _ := json.Marshal([]map[string]string{{"name": "p", "type": "identity", "document": string(doc)}})
+		return asset.Asset{ID: "arn:aws:iam::" + acct + ":role/ci", Type: "iam_role", Provider: asset.ProviderAWS, AccountID: acct,
+			Metadata: map[string]string{"policies": string(policies), "permission_boundary_complete": "true"}}
+	}
+	scp, _ := json.Marshal(ciem.AWSOrganizationEvidence{AccountID: acct, Applicability: "exempt", Reason: "standalone", Complete: true, ObservedAt: time.Now()})
+	scpSet := asset.Asset{ID: "aws_scp:" + acct, Type: "aws_scp_set", Provider: asset.ProviderAWS, AccountID: acct,
+		Metadata: map[string]string{ciem.MetaAWSOrganization: string(scp)}}
+	admin := asset.Asset{ID: target, Type: "iam_role", Provider: asset.ProviderAWS, AccountID: other,
+		Metadata: map[string]string{ciem.MetaPrivilegeTier: ciem.TierAdmin, "policies": "[]", ciem.MetaAWSOrganizationComplete: "true"}}
+
+	verdict := func(store storedPrincipals) string {
+		_, res, _, err := analyzeIAM(context.Background(), store, []asset.Asset{source()})
+		require.NoError(t, err)
+		for _, f := range res.Findings {
+			if f.RuleID == "aws-privesc-15" {
+				return f.Escalation
+			}
+		}
+		require.FailNow(t, "no aws-privesc-15 finding")
+		return ""
+	}
+	require.Equal(t, ciem.EscalationProven, verdict(storedPrincipals{byID: map[string]asset.Asset{scpSet.ID: scpSet, target: admin}}))
+	require.Equal(t, ciem.EscalationUnknown, verdict(storedPrincipals{byID: map[string]asset.Asset{scpSet.ID: scpSet}}))
 }
 
 // The predicate the lifecycle trusts is the same one the engine skips on: a

@@ -2210,7 +2210,7 @@ var derivedLogicDigests = map[string]string{
 	"aws-iam-policy-service-wildcard":                                 "182d7c030d51e7a8",
 	"aws-iam-public-trust-policy":                                     "6f9fdad3e18007bd",
 	"aws-iam-role-cloudshell-full-access":                             "608dd265b397f4ed",
-	"aws-iam-role-cross-account-no-external-id":                       "60a11ebbf55a35a7",
+	"aws-iam-role-cross-account-no-external-id":                       "57ea194522aecbea",
 	"aws-iam-role-cross-account-readonlyaccess":                       "62b17909938e0453",
 	"aws-iam-role-full-admin":                                         "620e8976160f9143",
 	"aws-iam-role-inline-cloudtrail-full-access":                      "72288df17c046573",

@@ -4,6 +4,7 @@ import (
 	"sort"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // maxGraphNodes and maxGraphEdges cap the graph lists embedded in the
@@ -43,6 +44,12 @@ func boundedGraphAssets(assets []asset.Asset, limit int) []asset.Asset {
 	return append([]asset.Asset{assets[0]}, rest[:limit-1]...)
 }
 
+// isPrivilegeEdge reports a principal-to-principal privilege edge, from the
+// graphschema registry rather than a spelled edge type.
+func isPrivilegeEdge(edgeType string) bool {
+	return graphschema.IsIdentityCapabilityEdge(edgeType)
+}
+
 // boundedGraphEdges keeps the edges whose two ends are both in the graph,
 // privilege-escalation edges first, at most limit. Reports whether edges were
 // left out by the cap, or by the asset cut; an edge to an asset the walk never
@@ -56,7 +63,7 @@ func boundedGraphEdges(edges []asset.Edge, inGraph map[string]bool, limit int, a
 			continue
 		}
 		ref := EdgeRef{SrcID: e.SrcID, DstID: e.DstID, EdgeType: e.EdgeType}
-		if e.EdgeType == "can_assume" || e.EdgeType == "can_escalate" {
+		if isPrivilegeEdge(e.EdgeType) {
 			priv = append(priv, ref)
 		} else {
 			other = append(other, ref)

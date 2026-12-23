@@ -59,16 +59,25 @@ func isPrivesc(f finding.Finding) bool {
 	return strings.Contains(strings.ToLower(f.CheckID), "privesc")
 }
 
-// isProvenPrivesc reports a privilege-escalation finding whose path is a proven
-// escalation, the only kind must-fix counts as an active escalation path. A
-// CIEM finding proves it with finding.EscalationKey: an assume-chain path
-// (sts:AssumeRole, a trust-policy rewrite) whose target is not known to be more
-// privileged is unproven, and a missing stamp is unknown, never proven.
-func isProvenPrivesc(f finding.Finding) bool {
+// privescEscalation returns a privilege-escalation finding's escalation
+// verdict, "" for any other finding. A CIEM finding carries it in
+// finding.EscalationKey: disproven (every principal an assume-chain path
+// reaches was read and none is more privileged) and unknown (one was not
+// read) are taken as stamped. Every other privesc producer, and a CIEM finding
+// written before the stamp existed, reads as proven — the earlier behaviour —
+// so a re-enrich ahead of the CIEM backfill, or a connector that never sweeps
+// again, does not demote it.
+func privescEscalation(f finding.Finding) string {
 	if !isPrivesc(f) {
-		return false
+		return ""
 	}
-	return f.Type != "ciem_privesc" || f.Metadata[finding.EscalationKey] == finding.EscalationProven
+	if f.Type == "ciem_privesc" {
+		switch v := f.Metadata[finding.EscalationKey]; v {
+		case finding.EscalationDisproven, finding.EscalationUnknown:
+			return v
+		}
+	}
+	return finding.EscalationProven
 }
 
 type principalClass int

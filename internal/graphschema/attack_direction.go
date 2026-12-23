@@ -48,6 +48,14 @@ func AttackDirection(edgeType string) Direction {
 	}
 }
 
+// IsIdentityCapabilityEdge reports a principal→principal privilege edge — one
+// principal can become, or escalate into, another (can_assume,
+// can_escalate_to). Readers that single out privilege-escalation edges derive
+// the set from here rather than spelling edge types.
+func IsIdentityCapabilityEdge(edgeType string) bool {
+	return attackForwardDespiteBoth[edgeType]
+}
+
 // DirNone marks evidence that carries no attack path or risk propagation.
 const DirNone Direction = "none"
 

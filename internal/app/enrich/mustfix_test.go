@@ -886,7 +886,7 @@ func TestClassifyMustFix_IdentityNotDemotedByNetworkUnreachability(t *testing.T)
 //   - intended semantics change → bump enrichcache.LogicVersion AND update this
 //     constant;
 //   - unintended → you just changed the classifier by accident; fix the code.
-const classifyMustFixPin = "9e47a5b888e385bf0112e626cb1056a141b5875e29221a214a0da4fd489b7ed6"
+const classifyMustFixPin = "98667eef324b600c3e2a55ccb4795c12e69be0a7bd8ac39042b9707310ef7115"
 
 func TestClassifyMustFixDecisionTableIsPinned(t *testing.T) {
 	bools := []bool{false, true}
@@ -908,13 +908,15 @@ func TestClassifyMustFixDecisionTableIsPinned(t *testing.T) {
 									for _, blastKnown := range bools {
 										for _, hops := range hopsSet {
 											for _, blast := range blastSet {
-												for _, unproven := range bools {
+												for _, escalation := range []string{"", "unknown", "disproven"} {
 													in := mustFixInputs{
 														present: present, reachKnown: reachKnown, hops: hops,
 														reachable: reachable, exploitable: exploitable, blast: blast,
 														blastKnown: blastKnown,
 														controlled: controlled, kev: kev, identity: identity,
-														activeThreat: activeThreat, unprovenPrivesc: unproven,
+														activeThreat:        activeThreat,
+														escalationUnknown:   escalation == "unknown",
+														escalationDisproven: escalation == "disproven",
 													}
 													class, reason := classifyMustFix(in)
 													fmt.Fprintf(&b, "%v|%s|%s\n", in, class, reason)
@@ -934,7 +936,7 @@ func TestClassifyMustFixDecisionTableIsPinned(t *testing.T) {
 	sum := sha256.Sum256([]byte(b.String()))
 	got := hex.EncodeToString(sum[:])
 
-	require.Equal(t, 24576, cases, "decision-table coverage changed — did mustFixInputs gain a field?")
+	require.Equal(t, 36864, cases, "decision-table coverage changed — did mustFixInputs gain a field?")
 	require.Equal(t, classifyMustFixPin, got,
 		"classifyMustFix's decision table changed.\n"+
 			"If that was INTENDED: bump the version prefix in enrichcache.Fingerprint (with a changelog\n"+

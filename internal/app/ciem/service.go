@@ -26,6 +26,11 @@ type AnalysisResult struct {
 	// Tiers is the privilege tier of every IAM asset in the input, keyed by
 	// asset id; StampTiers writes them onto the assets.
 	Tiers map[string]TierVerdict
+
+	// pending are the assume-chain findings, kept so ResolveExternalTargets
+	// can re-decide the unknown ones against other connectors' principals.
+	pending []pendingProof
+	proof   *proofIndex
 }
 
 // PrivescFinding is the engine's finding-shaped output for one detected path.
@@ -41,12 +46,14 @@ type PrivescFinding struct {
 	Severity      string // rule severity, capped by inbound assumability
 	Steps         []string
 	Resources     []string
-	// EscalationProven: the path reaches authority the principal does not
-	// already hold. False for an assume-chain technique (assumeChainRules)
-	// when no principal it reaches is known to be more privileged: the
-	// finding keeps its severity but is not an active escalation path.
-	EscalationProven bool
-	EscalationDetail string // why an assume-chain path is or is not proven; "" otherwise
+	// Escalation is EscalationProven, EscalationDisproven or EscalationUnknown.
+	// Every technique but an assume-chain one (assumeChainRules) is proven by
+	// construction. An assume-chain path is proven when a principal it reaches
+	// is known to be more privileged than the holder, disproven when every
+	// principal it reaches was fully read and none is, and unknown otherwise.
+	// The finding keeps its detection and severity in every case.
+	Escalation       string
+	EscalationDetail string // why an assume-chain verdict was reached; "" otherwise
 }
 
 // AnalyzeIAMAssets runs CIEM privilege escalation detection across all IAM
@@ -85,10 +92,6 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 	unevaluable := map[string]bool{}
 	adminEscalationProven := map[string]bool{}
 	scopeMax := map[string]privilegeTier{}
-	// knownTier/knownScopeMax hold only principals whose permission data was
-	// fully observed: what an assume-chain path can be proven against.
-	knownTier := map[string]privilegeTier{}
-	knownScopeMax := map[string]privilegeTier{}
 	// aws-privesc-19/-28's scope names an EC2 instance, not a principal, so
 	// resolveTargetPrincipals can never resolve it; see resolveSSMInstanceTargets.
 	ec2Roles := ec2InstanceRoleByID(assets)
@@ -122,17 +125,8 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 		if tier > scopeMax[a.AccountID] {
 			scopeMax[a.AccountID] = tier
 		}
-		if permissionDataObserved(a) {
-			knownTier[a.ID] = tier
-			if tier > knownScopeMax[a.AccountID] {
-				knownScopeMax[a.AccountID] = tier
-			}
-		}
 	}
-	tierOf := func(id string) (privilegeTier, bool) {
-		tier, ok := knownTier[id]
-		return tier, ok
-	}
+	result.proof = newProofIndex(assets, tierByAsset, unevaluable, nil)
 
 	pathsByAsset := map[string][]PrivescResult{}
 	for _, a := range assets {
@@ -190,19 +184,23 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 				pathTier, pathMax = tierNormal, tierNormal
 			}
 			sev := capToPrivilegeDelta(capSeverity(p.Rule.Severity, a), pathTier, pathMax)
-			proven, proof := escalationProof(p, tier, knownScopeMax[a.AccountID], tierOf)
+			if assumeChainRules[p.Rule.ID] != "" {
+				targets, complete := result.proof.reached(p.Rule.ID, a.ID, perms)
+				result.pending = append(result.pending, pendingProof{
+					finding: len(result.Findings), rule: p.Rule.ID, sourceTier: tier, targets: targets, complete: complete,
+				})
+			}
 			result.Findings = append(result.Findings, PrivescFinding{
-				PrincipalID:      a.ID,
-				PrincipalType:    a.Type,
-				PrincipalName:    a.Name,
-				RuleID:           p.Rule.ID,
-				Technique:        p.Rule.Technique,
-				Description:      p.Rule.Description,
-				Severity:         sev,
-				Steps:            p.Steps,
-				Resources:        p.Resources,
-				EscalationProven: proven,
-				EscalationDetail: proof,
+				PrincipalID:   a.ID,
+				PrincipalType: a.Type,
+				PrincipalName: a.Name,
+				RuleID:        p.Rule.ID,
+				Technique:     p.Rule.Technique,
+				Description:   p.Rule.Description,
+				Severity:      sev,
+				Steps:         p.Steps,
+				Resources:     p.Resources,
+				Escalation:    EscalationProven,
 			})
 		}
 
@@ -216,6 +214,13 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 		logger.Debug().Str("asset_id", a.ID).Int("paths", len(paths)).
 			Str("trust_entry", a.Metadata["trust_entry"]).
 			Uint8("score", bumped.RiskScore).Msg("ciem: privilege escalation paths detected")
+	}
+
+	// Assume-chain verdicts need every principal's tier and paths.
+	result.proof.paths = pathsByAsset
+	for _, pp := range result.pending {
+		f := &result.Findings[pp.finding]
+		f.Escalation, f.EscalationDetail = pp.verdict(result.proof, nil)
 	}
 
 	result.Tiers = classifyTiers(assets, tierByAsset, pathsByAsset, adminEscalationProven, unevaluable)

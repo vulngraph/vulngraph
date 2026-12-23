@@ -17,61 +17,75 @@ func (b fixedBlast) BlastRadiusCount(context.Context, string, int) (int, error) 
 
 // The live shape: role staging-web, aws-privesc-15 (sts:AssumeRole), a modeled
 // internet path, blast radius 9. Its only assumable target had an unknown
-// privilege tier, so the path is a candidate, not a proven escalation, and it
-// must not promote to must_fix as an "active privilege-escalation path".
-func TestAssessMustFix_OnlyAProvenEscalationIsExploitable(t *testing.T) {
+// privilege tier. Unknown is weighed (elevated, never routine) but not promoted
+// to must_fix; only a disproven escalation drops the urgency; a finding the old
+// engine wrote without a verdict keeps the earlier treatment.
+func TestAssessMustFix_EscalationVerdictDecidesPromotion(t *testing.T) {
 	now := time.Now()
 	seed := asset.Asset{
 		ID: "arn:aws:iam::111111111111:role/staging-web", Type: "iam_role", Provider: asset.ProviderAWS,
 		LastSeen: now, Metadata: map[string]string{"trust_entry": "service"},
 	}
-	privesc := func(checkID string, meta map[string]string) finding.Finding {
-		return finding.Finding{
+	privesc := func(checkID, verdict string) finding.Finding {
+		f := finding.Finding{
 			ID: "f", Source: "cspm", Type: "ciem_privesc", CheckID: checkID,
-			ResourceID: seed.ID, ResourceType: "iam_role", Metadata: meta,
+			ResourceID: seed.ID, ResourceType: "iam_role",
 		}
+		if verdict != "" {
+			f.Metadata = map[string]string{finding.EscalationKey: verdict}
+		}
+		return f
 	}
-	unproven := map[string]string{finding.EscalationKey: finding.EscalationUnproven}
-	proven := map[string]string{finding.EscalationKey: finding.EscalationProven}
 	tests := []struct {
 		name       string
 		f          finding.Finding
 		wantClass  string
 		wantReason string
 	}{
-		{"assume-chain to an unknown-tier target (live)", privesc("aws-privesc-15", unproven), MustFixRoutine, unprovenPrivescReason},
-		{"CIEM finding with no escalation stamp is unknown", privesc("aws-privesc-15", nil), MustFixRoutine, unprovenPrivescReason},
-		{"assume-chain to a known admin target", privesc("aws-privesc-15", proven), MustFix, ""},
-		{"grant-writing technique", privesc("aws-privesc-06", proven), MustFix, ""},
+		{"assume-chain to an unread target (live)", privesc("aws-privesc-15", finding.EscalationUnknown), MustFixElevated, unknownEscalationDetail},
+		{"assume-chain disproven", privesc("aws-privesc-15", finding.EscalationDisproven), MustFixRoutine, disprovenPrivescReason},
+		{"assume-chain to a known admin", privesc("aws-privesc-15", finding.EscalationProven), MustFix, "active privilege-escalation path"},
+		{"written before the verdict existed", privesc("aws-privesc-15", ""), MustFix, "active privilege-escalation path"},
+		{"grant-writing technique", privesc("aws-privesc-06", finding.EscalationProven), MustFix, "active privilege-escalation path"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			class, reason := assessMustFix(context.Background(), tc.f, seed, fakeReach{hops: 2, ok: true}, fixedBlast(9), nil, nil, nil, now)
 			require.Equal(t, tc.wantClass, class)
-			if tc.wantReason != "" {
-				require.Equal(t, tc.wantReason, reason)
-			} else {
-				require.Contains(t, reason, "active privilege-escalation path")
-			}
+			require.Contains(t, reason, tc.wantReason)
 		})
 	}
+
+	t.Run("unknown with no reach or blast is never routine for being unknown", func(t *testing.T) {
+		class, reason := assessMustFix(context.Background(), privesc("aws-privesc-15", finding.EscalationUnknown), seed, nil, nil, nil, nil, nil, now)
+		require.Equal(t, MustFixRoutine, class)
+		require.NotEqual(t, disprovenPrivescReason, reason, "unknown is weighed as the earlier path, not as disproven")
+	})
 }
 
-func TestIsProvenPrivesc(t *testing.T) {
+func TestPrivescEscalation(t *testing.T) {
+	ciemF := func(verdict string) finding.Finding {
+		f := finding.Finding{Type: "ciem_privesc", CheckID: "aws-privesc-15"}
+		if verdict != "" {
+			f.Metadata = map[string]string{finding.EscalationKey: verdict}
+		}
+		return f
+	}
 	tests := []struct {
 		name string
 		f    finding.Finding
-		want bool
+		want string
 	}{
-		{"proven CIEM path", finding.Finding{Type: "ciem_privesc", CheckID: "aws-privesc-15", Metadata: map[string]string{finding.EscalationKey: finding.EscalationProven}}, true},
-		{"unproven CIEM path", finding.Finding{Type: "ciem_privesc", CheckID: "aws-privesc-15", Metadata: map[string]string{finding.EscalationKey: finding.EscalationUnproven}}, false},
-		{"unstamped CIEM path", finding.Finding{Type: "ciem_privesc", CheckID: "aws-privesc-04"}, false},
-		{"non-CIEM privesc producer", finding.Finding{Type: "k8s_rbac", CheckID: "k8s-rbac-privesc-escalate"}, true},
-		{"not privesc", finding.Finding{Type: "ciem_privesc", CheckID: "aws-s3-public", Metadata: map[string]string{finding.EscalationKey: finding.EscalationProven}}, false},
+		{"proven", ciemF(finding.EscalationProven), finding.EscalationProven},
+		{"disproven", ciemF(finding.EscalationDisproven), finding.EscalationDisproven},
+		{"unknown", ciemF(finding.EscalationUnknown), finding.EscalationUnknown},
+		{"no stamp reads as before", ciemF(""), finding.EscalationProven},
+		{"non-CIEM privesc producer", finding.Finding{Type: "k8s_rbac", CheckID: "k8s-rbac-privesc-escalate", Metadata: map[string]string{finding.EscalationKey: finding.EscalationDisproven}}, finding.EscalationProven},
+		{"not privesc", finding.Finding{Type: "ciem_privesc", CheckID: "aws-s3-public"}, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, isProvenPrivesc(tc.f))
+			require.Equal(t, tc.want, privescEscalation(tc.f))
 		})
 	}
 }

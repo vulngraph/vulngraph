@@ -58,6 +58,17 @@ func analyzeIAM(ctx context.Context, store assetReader, assets []asset.Asset) ([
 		input = append(append([]asset.Asset(nil), assets...), scps...)
 	}
 	result := ciem.AnalyzeIAMAssets(ctx, input)
+	// An assume-chain path into another account's role is decided against
+	// what that account's connector already read and graded. A failed read
+	// leaves those verdicts unknown, never disproven.
+	if ids := result.ExternalTargetIDs(); len(ids) > 0 {
+		if stored, err := store.ByIDs(ctx, ids); err != nil {
+			log.FromContext(ctx).Warn().Err(err).Int("principals", len(ids)).
+				Msg("ciem: assume-chain targets outside this connector could not be read; their escalation verdicts stay unknown")
+		} else {
+			result.ResolveExternalTargets(stored)
+		}
+	}
 	// Scores belong to this observation, just like the tier. Apply them before
 	// the one inventory write: re-inserting ScoredAssets afterward would put
 	// its older observation fields and last_seen over a concurrent newer sync.
@@ -86,10 +97,7 @@ func ciemFindings(fs []ciem.PrivescFinding, targets map[string]bool, now time.Ti
 		if targets != nil && !targets[f.PrincipalID] {
 			continue
 		}
-		meta := map[string]string{finding.EscalationKey: finding.EscalationUnproven}
-		if f.EscalationProven {
-			meta[finding.EscalationKey] = finding.EscalationProven
-		}
+		meta := map[string]string{finding.EscalationKey: f.Escalation}
 		if f.EscalationDetail != "" {
 			meta[finding.EscalationDetailKey] = f.EscalationDetail
 		}

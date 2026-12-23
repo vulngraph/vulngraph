@@ -54,8 +54,10 @@ func roleOrganizationManagement(a asset.Asset) (management string, read bool) {
 // unguardedForeignTrust returns the principals in other accounts that an Allow
 // statement lets assume the role with neither an sts:ExternalId nor an
 // organisation condition. Wildcard principals are other checks' business. A
-// service-linked role and the role's own organization management account are
-// not third parties and are left out; membershipUnread reports that the
+// service-linked role (only its AWS service holds the credentials, so nobody
+// can turn it into a confused deputy) and the role's own organization
+// management account (inside the organization) are left out; membershipUnread
+// reports that the
 // management account could not be recognised because membership was unread.
 func unguardedForeignTrust(a asset.Asset) (principals []string, membershipUnread bool) {
 	stmts, _, ok := roleTrust(a)
@@ -114,7 +116,7 @@ func conditionPinsExternalID(cond iamCondition) bool {
 var awsIAMRoleThirdPartyNoExternalID = Check{
 	ID:          "aws-iam-role-cross-account-no-external-id",
 	Title:       "IAM role trusts another account without an ExternalId",
-	Description: "This role's trust policy lets a specific other account assume it and requires neither sts:ExternalId nor an organisation condition. When that account belongs to a vendor, any other customer of the vendor can make the vendor assume this role for them (the confused deputy). A trusted service-linked role and the role's own AWS Organization management account are not third parties and do not fire. Other member accounts of the same organization cannot be told from a vendor here, so a role trusting a sibling account you operate is a deliberate exception, not a defect.",
+	Description: "This role's trust policy lets a specific other account assume it and requires neither sts:ExternalId nor an organisation condition. When that account belongs to a vendor, any other customer of the vendor can make the vendor assume this role for them (the confused deputy). Neither fires: a trusted service-linked role, in any account, whose credentials only its AWS service holds, so no other customer can make it act for them; and the role's own AWS Organization management account, which is inside the organization. Other member accounts of the same organization cannot be told from a vendor here, so a role trusting a sibling account you operate is a deliberate exception, not a defect.",
 	Remediation: "Add a Condition to the trust statement: `\"StringEquals\": {\"sts:ExternalId\": \"<unique value from the vendor>\"}`, or `aws:PrincipalOrgID` for an account in your own organisation. CLI: `aws iam update-assume-role-policy --role-name NAME --policy-document file://trust.json`.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityMedium,

@@ -91,8 +91,9 @@ const (
 )
 
 const (
-	defaultAuditLimit  = 100
-	decisionsPageLimit = 100
+	defaultAuditLimit = 100
+	// DecisionsPageLimit is the largest decision-trail page, and the default.
+	DecisionsPageLimit = 100
 	// hotspotLimit caps the repeatedly-escalated findings the summary surfaces —
 	// a "these keep coming back" panel, not a list to page through. Passed as
 	// selectEscalationHotspots' own LIMIT parameter (not a hardcoded literal in
@@ -130,8 +131,8 @@ func (r *CHRepo) Record(ctx context.Context, e AuditEvent) error {
 // so a filtered page's keyset pagination continues correctly — page 2 seeks
 // past page 1 within the same filtered set, never the unfiltered one.
 func (r *CHRepo) ListDecisions(ctx context.Context, cursorTS time.Time, cursorID string, limit int, filter DecisionFilter) ([]AuditEvent, error) {
-	if limit <= 0 || limit > decisionsPageLimit {
-		limit = decisionsPageLimit
+	if limit <= 0 || limit > DecisionsPageLimit {
+		limit = DecisionsPageLimit
 	}
 	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

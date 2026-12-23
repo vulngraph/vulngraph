@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -88,7 +90,8 @@ func (h *Handler) WithRepeatHotspots(r RepeatHotspots) *Handler { h.repeats = r;
 // it decisions carry no remediation block.
 func (h *Handler) WithRemediationGuide(g RemediationGuide) *Handler { h.guide = g; return h }
 
-type decisionResponse struct {
+// DecisionResponse is one decision as the trail returns it.
+type DecisionResponse struct {
 	ID             string    `json:"id"`
 	TS             time.Time `json:"ts"`
 	Actor          string    `json:"actor"`
@@ -102,14 +105,15 @@ type decisionResponse struct {
 	TargetMustFixReason string `json:"target_must_fix_reason,omitempty"`
 	// TargetRemediation is the finding source's own fix advice.
 	TargetRemediation string               `json:"target_remediation,omitempty"`
-	Remediation       *remediationResponse `json:"remediation,omitempty"`
+	Remediation       *RemediationResponse `json:"remediation,omitempty"`
 	Details           string               `json:"details,omitempty"`
 }
 
-// remediationResponse is the executor action that would carry out the
+// RemediationResponse is the executor action that would carry out the
 // decision's plan — present only when one fits the plan's action class and
 // the finding's resource type.
-type remediationResponse struct {
+// RemediationResponse is the executor action that would carry out a decision.
+type RemediationResponse struct {
 	Action      string `json:"action"`
 	Change      string `json:"change"`
 	Destructive bool   `json:"destructive"`
@@ -118,8 +122,9 @@ type remediationResponse struct {
 	CLI         string `json:"cli"`
 }
 
-type decisionsPage struct {
-	Items      []decisionResponse `json:"items"`
+// DecisionsPage is one keyset page of the decision trail.
+type DecisionsPage struct {
+	Items      []DecisionResponse `json:"items"`
 	NextCursor string             `json:"next_cursor,omitempty"`
 }
 
@@ -134,51 +139,66 @@ type decisionsPage struct {
 // needs_action and safe_to_fix (see DecisionFilter).
 func (h *Handler) ListDecisions(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	limit := decisionsPageLimit
+	limit := DecisionsPageLimit
 	if raw := q.Get("limit"); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
 			limit = n
 		}
 	}
-	// Clamp here, not just in the repo: len(events) == limit below is how a
-	// full page is told apart from an exhausted one (whether to emit
-	// next_cursor). Comparing against an unclamped limit would make a request
-	// over decisionsPageLimit end its clamped page with no next_cursor,
-	// presenting a truncated page as the complete answer.
-	if limit > decisionsPageLimit {
-		limit = decisionsPageLimit
-	}
-	cursorTS, cursorID, err := decodeCursor(q.Get("cursor"))
-	if err != nil {
+	filter := DecisionFilter{Outcome: q.Get("outcome"), ActionClass: q.Get("action_class")}
+	page, err := h.DecisionsPage(r.Context(), q.Get("cursor"), limit, filter)
+	switch {
+	case errors.Is(err, ErrInvalidCursor):
 		errs.WriteHTTPError(w, errs.InvalidInput("invalid cursor"))
 		return
-	}
-
-	filter := DecisionFilter{Outcome: q.Get("outcome"), ActionClass: q.Get("action_class")}
-	if filter.Outcome != "" && !ValidOutcomeFilters[filter.Outcome] {
-		errs.WriteHTTPError(w, errs.InvalidInput("invalid outcome: "+filter.Outcome))
+	case errors.Is(err, ErrInvalidFilter):
+		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
 		return
-	}
-	if filter.ActionClass != "" && !ValidActionClassFilters[filter.ActionClass] {
-		errs.WriteHTTPError(w, errs.InvalidInput("invalid action_class: "+filter.ActionClass))
-		return
-	}
-
-	events, err := h.decisions.ListDecisions(r.Context(), cursorTS, cursorID, limit, filter)
-	if err != nil {
+	case err != nil:
 		log.FromContext(r.Context()).Error().Err(err).Msg("list decisions failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to list decisions"))
 		return
 	}
+	writeJSON(r.Context(), w, http.StatusOK, page)
+}
+
+// DecisionsPage reads one keyset page of the decision trail, newest first, with
+// each decision's target resolved to its finding title and resource. Both
+// transports return it: GET /api/decisions and the MCP list_decisions tool.
+func (h *Handler) DecisionsPage(ctx context.Context, cursor string, limit int, filter DecisionFilter) (DecisionsPage, error) {
+	// Clamp here, not just in the repo: len(events) == limit below is how a
+	// full page is told apart from an exhausted one (whether to emit
+	// next_cursor). Comparing against an unclamped limit would make a request
+	// over DecisionsPageLimit end its clamped page with no next_cursor,
+	// presenting a truncated page as the complete answer.
+	if limit <= 0 {
+		limit = DecisionsPageLimit
+	}
+	limit = min(limit, DecisionsPageLimit)
+	cursorTS, cursorID, err := decodeCursor(cursor)
+	if err != nil {
+		return DecisionsPage{}, ErrInvalidCursor
+	}
+	if filter.Outcome != "" && !ValidOutcomeFilters[filter.Outcome] {
+		return DecisionsPage{}, fmt.Errorf("%w: invalid outcome: %s", ErrInvalidFilter, filter.Outcome)
+	}
+	if filter.ActionClass != "" && !ValidActionClassFilters[filter.ActionClass] {
+		return DecisionsPage{}, fmt.Errorf("%w: invalid action_class: %s", ErrInvalidFilter, filter.ActionClass)
+	}
+
+	events, err := h.decisions.ListDecisions(ctx, cursorTS, cursorID, limit, filter)
+	if err != nil {
+		return DecisionsPage{}, fmt.Errorf("DecisionsPage: %w", err)
+	}
 
 	// Resolve the page's targets to finding context (best-effort — a missing
 	// finding just leaves the row showing its id).
-	targets := h.resolve(r.Context(), events)
+	targets := h.resolve(ctx, events)
 
-	page := decisionsPage{Items: make([]decisionResponse, len(events))}
+	page := DecisionsPage{Items: make([]DecisionResponse, len(events))}
 	for i, e := range events {
 		f := targets[e.TargetID]
-		page.Items[i] = decisionResponse{
+		page.Items[i] = DecisionResponse{
 			ID: e.ID, TS: e.TS, Actor: e.Actor, Action: e.Action,
 			TargetType: e.TargetType, TargetID: e.TargetID,
 			TargetTitle: f.Title, TargetResource: f.ResourceID,
@@ -191,10 +211,11 @@ func (h *Handler) ListDecisions(w http.ResponseWriter, r *http.Request) {
 		last := events[len(events)-1]
 		page.NextCursor = encodeCursor(last.TS, last.ID)
 	}
-	writeJSON(r.Context(), w, http.StatusOK, page)
+	return page, nil
 }
 
-type hotspotResponse struct {
+// HotspotResponse is one repeatedly escalated finding.
+type HotspotResponse struct {
 	TargetID       string    `json:"target_id"`
 	TargetTitle    string    `json:"target_title,omitempty"`
 	TargetResource string    `json:"target_resource,omitempty"`
@@ -202,7 +223,8 @@ type hotspotResponse struct {
 	Latest         time.Time `json:"latest"`
 }
 
-type decisionsSummaryResponse struct {
+// DecisionsSummaryResponse is the whole-trail aggregate.
+type DecisionsSummaryResponse struct {
 	Total               int               `json:"total"`
 	Observed            int               `json:"observed"`
 	Escalated           int               `json:"escalated"`
@@ -213,18 +235,28 @@ type decisionsSummaryResponse struct {
 	ActionClasses       map[string]int    `json:"action_classes"`
 	ConfidenceBands     map[string]int    `json:"confidence_bands"`
 	EscalationReasons   map[string]int    `json:"escalation_reasons"`
-	Hotspots            []hotspotResponse `json:"hotspots"`
+	Hotspots            []HotspotResponse `json:"hotspots"`
 }
 
 // DecisionsSummary returns whole-trail aggregates for the Decisions banner and
 // Home footer — server-side, so the numbers cover every decision, not just the
 // pages the client happened to load. Route: GET /api/decisions/summary.
 func (h *Handler) DecisionsSummary(w http.ResponseWriter, r *http.Request) {
-	s, err := h.decisions.DecisionsSummary(r.Context())
+	resp, err := h.DecisionsSummaryReport(r.Context())
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Msg("decisions summary failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to summarize decisions"))
 		return
+	}
+	writeJSON(r.Context(), w, http.StatusOK, resp)
+}
+
+// DecisionsSummaryReport computes the whole-trail aggregates both transports
+// return: GET /api/decisions/summary and the MCP get_decisions_summary tool.
+func (h *Handler) DecisionsSummaryReport(ctx context.Context) (DecisionsSummaryResponse, error) {
+	s, err := h.decisions.DecisionsSummary(ctx)
+	if err != nil {
+		return DecisionsSummaryResponse{}, fmt.Errorf("DecisionsSummaryReport: %w", err)
 	}
 
 	// Hotspots come from the reasoning cache's repeat counters when wired: the
@@ -235,8 +267,8 @@ func (h *Handler) DecisionsSummary(w http.ResponseWriter, r *http.Request) {
 	// the trail-derived list rather than dropping the panel.
 	hotspots := s.Hotspots
 	if h.repeats != nil {
-		if live, err := h.repeats.TopEscalatedRepeats(r.Context(), hotspotLimit); err != nil {
-			log.FromContext(r.Context()).Warn().Err(err).
+		if live, err := h.repeats.TopEscalatedRepeats(ctx, hotspotLimit); err != nil {
+			log.FromContext(ctx).Warn().Err(err).
 				Msg("repeat hotspots unavailable; falling back to the audit-trail count")
 		} else {
 			hotspots = make([]EscalationHotspot, 0, len(live))
@@ -258,24 +290,24 @@ func (h *Handler) DecisionsSummary(w http.ResponseWriter, r *http.Request) {
 	for i, hs := range hotspots {
 		events[i] = AuditEvent{TargetID: hs.TargetID}
 	}
-	targets := h.resolve(r.Context(), events)
+	targets := h.resolve(ctx, events)
 
-	resp := decisionsSummaryResponse{
+	resp := DecisionsSummaryResponse{
 		Total: s.Total, Observed: s.Observed,
 		Escalated: s.Escalated, Parked: s.Parked, QuickWins: s.QuickWins,
 		SuppressedByVerdict: s.SuppressedByVerdict,
 		UniqueResources:     s.UniqueResources,
 		ActionClasses:       s.ActionClasses, ConfidenceBands: s.ConfidenceBands,
 		EscalationReasons: s.EscalationReasons,
-		Hotspots:          make([]hotspotResponse, len(hotspots)),
+		Hotspots:          make([]HotspotResponse, len(hotspots)),
 	}
 	for i, hs := range hotspots {
-		resp.Hotspots[i] = hotspotResponse{
+		resp.Hotspots[i] = HotspotResponse{
 			TargetID: hs.TargetID, TargetTitle: targets[hs.TargetID].Title,
 			TargetResource: targets[hs.TargetID].ResourceID, Count: hs.Count, Latest: hs.Latest,
 		}
 	}
-	writeJSON(r.Context(), w, http.StatusOK, resp)
+	return resp, nil
 }
 
 // resolve maps decision target ids to their findings via one batch read.
@@ -304,7 +336,7 @@ func (h *Handler) resolve(ctx context.Context, events []AuditEvent) map[string]f
 // remediation looks up the executor action that would carry out the
 // decision's plan. Nothing for an observe plan (it changes nothing), an
 // unresolved finding, or details that name no action class.
-func (h *Handler) remediation(f finding.Finding, details string) *remediationResponse {
+func (h *Handler) remediation(f finding.Finding, details string) *RemediationResponse {
 	if h.guide == nil || f.ID == "" {
 		return nil
 	}
@@ -316,7 +348,7 @@ func (h *Handler) remediation(f finding.Finding, details string) *remediationRes
 	if !ok {
 		return nil
 	}
-	return &remediationResponse{
+	return &RemediationResponse{
 		Action: g.Action, Change: g.Change, Destructive: g.Destructive,
 		Reversible: g.Reversible, Rollback: g.Rollback, CLI: g.CLI,
 	}

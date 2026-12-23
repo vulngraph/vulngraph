@@ -1,0 +1,315 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/auth"
+	"github.com/vulngraph/vulngraph/internal/app/costdata"
+	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/identity"
+	"github.com/vulngraph/vulngraph/internal/app/llmusage"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
+)
+
+// reads records which service methods a tool called, so a test can show a tool
+// reached only the read methods its interface offers.
+type reads struct {
+	mu    sync.Mutex
+	names []string
+}
+
+func (r *reads) add(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.names = append(r.names, name)
+}
+
+func (r *reads) got() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.names)
+}
+
+func requireRPCError(t *testing.T, resp rpcResponse, code int) {
+	t.Helper()
+	require.NotNil(t, resp.Error, "expected a JSON-RPC error")
+	require.Equal(t, code, resp.Error.Code, resp.Error.Message)
+}
+
+// asMap round-trips v through JSON, the way a client reads it.
+func asMap(t *testing.T, v any) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	require.NoError(t, err)
+	var out map[string]any
+	require.NoError(t, json.Unmarshal(raw, &out))
+	return out
+}
+
+// restBody serves a GET to one REST handler and decodes the JSON body.
+func restBody(t *testing.T, fn http.HandlerFunc, target string) any {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	fn(rec, httptest.NewRequest(http.MethodGet, target, nil).WithContext(viewerCtx()))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var out any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	return out
+}
+
+// scopedViewer is a read key limited to account 111, as RequireAuth builds it.
+func scopedViewer() context.Context {
+	return limitedCtx(auth.CredentialLimits{Accounts: []string{"111"}})
+}
+
+func scopedAdmin() context.Context {
+	s, _ := estatescope.New([]string{"111"})
+	return estatescope.With(adminCtx(), s)
+}
+
+// requireRefusedWhenScoped checks an account-limited caller is refused the tool
+// and that it is not even listed to them.
+func requireRefusedWhenScoped(t *testing.T, h *Handler, ctx context.Context, name string, args map[string]any) {
+	t.Helper()
+	requireRPCError(t, callTool(t, ctx, h, name, args), codeForbidden)
+	require.NotContains(t, listedTools(t, ctx, h), name)
+}
+
+// ── get_identity_summary ─────────────────────────────────────────────────────
+
+type fakeIdentity struct {
+	census identity.Census
+	err    error
+	log    *reads
+}
+
+func (f fakeIdentity) Census(context.Context) (identity.Census, error) {
+	f.log.add("Census")
+	return f.census, f.err
+}
+
+func TestGetIdentitySummary(t *testing.T) {
+	census := identity.Census{
+		Humans:      identity.Humans{Distinct: 4, ConsolePrincipals: 9, ByProvider: map[string]int{"aws": 9}},
+		GeneratedAt: time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC),
+	}
+	log := &reads{}
+	h := newHandler().WithIdentitySummary(fakeIdentity{census: census, log: log})
+
+	got := fencedBody(t, callTool(t, viewerCtx(), h, "get_identity_summary", nil))
+	require.Equal(t, asMap(t, census), got, "MCP returns the census GET /api/identity/summary serves")
+	require.Equal(t, []string{"Census"}, log.got())
+
+	failing := newHandler().WithIdentitySummary(fakeIdentity{err: errors.New("clickhouse down"), log: &reads{}})
+	requireToolError(t, callTool(t, viewerCtx(), failing, "get_identity_summary", nil))
+
+	requireRefusedWhenScoped(t, h, scopedViewer(), "get_identity_summary", nil)
+}
+
+// ── get_dspm_summary ─────────────────────────────────────────────────────────
+
+type fakeRunner struct {
+	res explore.Result
+	err error
+	log *reads
+}
+
+func (f fakeRunner) RunCypher(context.Context, string, int, int) (explore.Result, error) {
+	f.log.add("RunCypher")
+	return f.res, f.err
+}
+
+func dspmRows() explore.Result {
+	return explore.Result{Rows: []map[string]any{{"type": "s3_bucket", "n": int64(3), "class": "pii", "confidence": "asserted"}}}
+}
+
+func TestGetDSPMSummary_MatchesRESTAndStatesItsDenominators(t *testing.T) {
+	runner := fakeRunner{res: dspmRows(), log: &reads{}}
+	h := newHandler().WithDSPMSummary(runner).WithCypherLimit(unlimited{})
+
+	got := fencedBody(t, callTool(t, viewerCtx(), h, "get_dspm_summary", nil))
+	rest := restBody(t, explore.NewHandler(nil, runner).DSPMSummary, "/api/dspm/summary")
+	require.Equal(t, rest, any(got), "MCP and REST return the same summary from the same graph")
+
+	enc := got["encryption"].(map[string]any)
+	for _, k := range []string{"unencrypted", "encrypted", "unknown", "coverage_pct", "observed_types"} {
+		require.Contains(t, enc, k, "an encryption figure without its denominator cannot be read")
+	}
+	require.Contains(t, got, "method")
+	require.Contains(t, got, "caveat")
+}
+
+func TestGetDSPMSummary_Failures(t *testing.T) {
+	truncated := fakeRunner{res: explore.Result{Truncated: true}, log: &reads{}}
+	h := newHandler().WithDSPMSummary(truncated).WithCypherLimit(unlimited{})
+	requireToolError(t, callTool(t, viewerCtx(), h, "get_dspm_summary", nil))
+
+	broken := fakeRunner{err: errors.New("engine down"), log: &reads{}}
+	h = newHandler().WithDSPMSummary(broken).WithCypherLimit(unlimited{})
+	requireToolError(t, callTool(t, viewerCtx(), h, "get_dspm_summary", nil))
+}
+
+func TestGetDSPMSummary_NeedsAGraphEngineAndALimiter(t *testing.T) {
+	require.NotContains(t, listedTools(t, viewerCtx(), newHandler().WithDSPMSummary(nil)), "get_dspm_summary")
+
+	runner := fakeRunner{res: dspmRows(), log: &reads{}}
+	h := newHandler().WithDSPMSummary(runner)
+	requireRPCError(t, callTool(t, viewerCtx(), h, "get_dspm_summary", nil), codeRateLimited)
+	require.Empty(t, runner.log.got(), "a tool without a limiter must not reach the engine")
+}
+
+func TestGetDSPMSummary_RefusedToAccountLimitedCallers(t *testing.T) {
+	h := newHandler().WithDSPMSummary(fakeRunner{res: dspmRows(), log: &reads{}}).WithCypherLimit(unlimited{})
+	requireRefusedWhenScoped(t, h, scopedViewer(), "get_dspm_summary", nil)
+}
+
+// ── get_cost_summary ─────────────────────────────────────────────────────────
+
+type fakeCostStatus struct {
+	statuses []costdata.CollectStatus
+	err      error
+	log      *reads
+}
+
+func (f fakeCostStatus) Statuses(context.Context) ([]costdata.CollectStatus, error) {
+	f.log.add("Statuses")
+	return f.statuses, f.err
+}
+
+// costSvc adapts fakeCostStatus to the costdata handler's wider interface.
+type costSvc struct{ fakeCostStatus }
+
+func (costSvc) GetSnapshots(context.Context, string, int) ([]costdata.CostSnapshot, error) {
+	return nil, nil
+}
+
+func (costSvc) GetAnomalies(context.Context, string) ([]costdata.CostAnomaly, error) {
+	return nil, nil
+}
+
+type fakeCostAtRisk struct {
+	res                 finding.CostAtRisk
+	err                 error
+	gotMinScore, gotLim int
+	log                 *reads
+}
+
+func (f *fakeCostAtRisk) CostAtRisk(_ context.Context, minScore, limit int) (finding.CostAtRisk, error) {
+	f.log.add("CostAtRisk")
+	f.gotMinScore, f.gotLim = minScore, limit
+	return f.res, f.err
+}
+
+func TestGetCostSummary_MatchesRESTAndUsesTheRESTDefaults(t *testing.T) {
+	statuses := []costdata.CollectStatus{
+		{ConnectorID: "c1", AccountID: "111", Outcome: "access_denied", Detail: "ce:GetCostAndUsage denied"},
+		{ConnectorID: "c2", AccountID: "222", Outcome: "ok", SnapshotsStored: 12, AttemptAt: time.Date(2026, 12, 8, 1, 0, 0, 0, time.UTC)},
+	}
+	risk := &fakeCostAtRisk{log: &reads{}, res: finding.CostAtRisk{
+		MinScore: 60, Total: 250, ByType: map[string]int{"rds_instance": 250}, ByProvider: map[string]int{"aws": 250},
+		Resources: []finding.CostAtRiskResource{{ResourceID: "db-1", Name: "db", Type: "rds_instance", Provider: "aws", MaxScore: 90, Count: 2}},
+	}}
+	log := &reads{}
+	h := newHandler().WithCostSummary(fakeCostStatus{statuses: statuses, log: log}, risk)
+
+	got := fencedBody(t, callTool(t, viewerCtx(), h, "get_cost_summary", nil))
+	rest := restBody(t, costdata.NewHandler(costSvc{fakeCostStatus{statuses: statuses, log: &reads{}}}).Status, "/api/cost/status")
+	require.Equal(t, rest, any(got["collection"]), "collection is GET /api/cost/status")
+	require.Equal(t, asMap(t, finding.NewCostAtRiskResponse(risk.res)), got["cost_at_risk"])
+
+	require.Equal(t, finding.CostAtRiskDefaultMinScore, risk.gotMinScore)
+	require.Equal(t, finding.CostAtRiskDefaultLimit, risk.gotLim)
+	require.EqualValues(t, 250, got["cost_at_risk"].(map[string]any)["total"], "the total is the population, not the page")
+	require.Equal(t, []string{"Statuses"}, log.got())
+	require.Equal(t, []string{"CostAtRisk"}, risk.log.got())
+}
+
+func TestGetCostSummary_FailureOfEitherHalfIsAnError(t *testing.T) {
+	ok := func() *fakeCostAtRisk { return &fakeCostAtRisk{log: &reads{}} }
+	h := newHandler().WithCostSummary(fakeCostStatus{err: errors.New("pg down"), log: &reads{}}, ok())
+	requireToolError(t, callTool(t, viewerCtx(), h, "get_cost_summary", nil))
+
+	bad := ok()
+	bad.err = finding.ErrCostAtRiskUnsupported
+	h = newHandler().WithCostSummary(fakeCostStatus{log: &reads{}}, bad)
+	requireToolError(t, callTool(t, viewerCtx(), h, "get_cost_summary", nil))
+}
+
+func TestGetCostSummary_RefusedToAccountLimitedCallers(t *testing.T) {
+	h := newHandler().WithCostSummary(fakeCostStatus{log: &reads{}}, &fakeCostAtRisk{log: &reads{}})
+	requireRefusedWhenScoped(t, h, scopedViewer(), "get_cost_summary", nil)
+}
+
+// ── get_llm_usage ────────────────────────────────────────────────────────────
+
+type fakeLLMUsage struct {
+	sum      llmusage.Summary
+	err      error
+	gotMonth *string
+	log      *reads
+}
+
+func (f fakeLLMUsage) Summary(_ context.Context, month string) (llmusage.Summary, error) {
+	f.log.add("Summary")
+	*f.gotMonth = month
+	return f.sum, f.err
+}
+
+func llmSummary(budget llmusage.Budget) llmusage.Summary {
+	return llmusage.Summary{
+		Month: "2026-12", Budget: budget, TotalMicroUSD: 5_000_000, InteractiveMicroUSD: 2_000_000,
+		Lines: []llmusage.Line{{Purpose: llmusage.PurposeChat, Model: "m", Calls: 3, CostMicroUSD: 5_000_000}},
+	}
+}
+
+func TestGetLLMUsage_AdminOnlyAndStatesWhenNoBudgetIsSet(t *testing.T) {
+	var month string
+	log := &reads{}
+	unbudgeted := fakeLLMUsage{sum: llmSummary(llmusage.Budget{}), gotMonth: &month, log: log}
+	h := newHandler().WithLLMUsage(unbudgeted)
+
+	got := fencedBody(t, callTool(t, adminCtx(), h, "get_llm_usage", nil))
+	want := asMap(t, llmusage.NewSummaryResponse(unbudgeted.sum))
+	for k, v := range want {
+		require.Equal(t, v, got[k], "field %s is the one GET /api/llm/usage serves", k)
+	}
+	require.Equal(t, false, got["monthly_budget_configured"])
+	require.Contains(t, got["budget_note"], "unlimited")
+	require.EqualValues(t, 5, got["spent_usd"])
+	require.Equal(t, "", month, "the current month")
+
+	budgeted := fakeLLMUsage{sum: llmSummary(llmusage.Budget{MonthlyMicroUSD: 50_000_000}), gotMonth: &month, log: &reads{}}
+	got = fencedBody(t, callTool(t, adminCtx(), newHandler().WithLLMUsage(budgeted), "get_llm_usage", nil))
+	require.Equal(t, true, got["monthly_budget_configured"])
+	require.EqualValues(t, 50, got["monthly_budget_usd"])
+	require.NotContains(t, got, "budget_note")
+}
+
+func TestGetLLMUsage_NonAdminAndScopedCallersAreRefused(t *testing.T) {
+	var month string
+	log := &reads{}
+	h := newHandler().WithLLMUsage(fakeLLMUsage{sum: llmSummary(llmusage.Budget{}), gotMonth: &month, log: log})
+	for name, ctx := range map[string]context.Context{"viewer": viewerCtx(), "analyst": analystCtx(), "anonymous": context.Background()} {
+		requireRPCError(t, callTool(t, ctx, h, "get_llm_usage", nil), codeForbidden)
+		_ = name
+	}
+	require.Empty(t, log.got(), "a refused caller must not reach the ledger")
+	requireRefusedWhenScoped(t, h, scopedAdmin(), "get_llm_usage", nil)
+}
+
+func TestGetLLMUsage_FailureIsAnError(t *testing.T) {
+	var month string
+	h := newHandler().WithLLMUsage(fakeLLMUsage{err: errors.New("ledger down"), gotMonth: &month, log: &reads{}})
+	requireToolError(t, callTool(t, adminCtx(), h, "get_llm_usage", nil))
+}

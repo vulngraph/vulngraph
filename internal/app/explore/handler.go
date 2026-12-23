@@ -309,10 +309,10 @@ const (
 	graphStateReady         = "ready"          // a built, non-empty graph is serving
 )
 
-// statusResponse is the JSON shape returned by Status. The build fields are
+// GraphStatus is the JSON shape returned by Status and the MCP get_graph_stats tool. The build fields are
 // omitted when the build state is unknown, and the build time when the graph was
 // never built: an absent value is unknown, never a fresh build.
-type statusResponse struct {
+type GraphStatus struct {
 	WorkerCapacity *worklimit.Status `json:"worker_capacity,omitempty"`
 	Ready          bool              `json:"ready"`
 	State          string            `json:"state"`
@@ -330,20 +330,25 @@ type statusResponse struct {
 // runner with no build-state source is unknown, not not_configured.
 func (h *Handler) Status(w http.ResponseWriter, r *http.Request) {
 	if h.cypher == nil {
-		writeJSON(r.Context(), w, http.StatusOK, statusResponse{State: graphStateNotConfigured})
+		writeJSON(r.Context(), w, http.StatusOK, GraphStatus{State: graphStateNotConfigured})
 		return
 	}
 	if h.nodeStats == nil {
-		writeJSON(r.Context(), w, http.StatusOK, statusResponse{State: graphStateUnknown})
+		writeJSON(r.Context(), w, http.StatusOK, GraphStatus{State: graphStateUnknown})
 		return
 	}
 	hl, err := h.nodeStats.GraphHealth(r.Context())
 	if err != nil {
 		log.FromContext(r.Context()).Warn().Err(err).Msg("graph status: graph health unavailable")
-		writeJSON(r.Context(), w, http.StatusOK, statusResponse{State: graphStateUnknown, WorkerCapacity: hl.WorkerCapacity})
+		writeJSON(r.Context(), w, http.StatusOK, GraphStatus{State: graphStateUnknown, WorkerCapacity: hl.WorkerCapacity})
 		return
 	}
-	resp := statusResponse{WorkerCapacity: hl.WorkerCapacity, Ready: hl.Ready, State: graphStateNotReady, NodeCount: &hl.NodeCount}
+	writeJSON(r.Context(), w, http.StatusOK, GraphStatusFromHealth(hl))
+}
+
+// GraphStatusFromHealth reports a successfully read build state.
+func GraphStatusFromHealth(hl GraphHealth) GraphStatus {
+	resp := GraphStatus{WorkerCapacity: hl.WorkerCapacity, Ready: hl.Ready, State: graphStateNotReady, NodeCount: &hl.NodeCount}
 	if hl.Ready {
 		resp.State = graphStateReady
 	}
@@ -352,7 +357,7 @@ func (h *Handler) Status(w http.ResponseWriter, r *http.Request) {
 		stale := int(time.Since(t).Seconds())
 		resp.LastBuiltAt, resp.StaleSeconds = &built, &stale
 	}
-	writeJSON(r.Context(), w, http.StatusOK, resp)
+	return resp
 }
 
 // statsResponse is the JSON shape returned by Stats. LastRebuilt is null when

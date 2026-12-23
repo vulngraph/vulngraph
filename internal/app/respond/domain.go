@@ -148,6 +148,12 @@ type AuditEvent struct {
 
 var ErrNotFound = errors.New("respond: not found")
 
+// ErrInvalidCursor is a decision-trail cursor that is not one this server issued.
+var ErrInvalidCursor = errors.New("respond: invalid cursor")
+
+// ErrInvalidFilter is a decision filter value outside the accepted set.
+var ErrInvalidFilter = errors.New("respond: invalid filter")
+
 // ErrAlertOnly refuses to decide on an alert-only runtime sensor finding (ADR
 // 103): nothing is proposed, parked or remediated from one.
 var ErrAlertOnly = errors.New("respond: alert-only finding is never decided on")

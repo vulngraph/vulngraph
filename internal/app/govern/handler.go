@@ -31,7 +31,8 @@ func (h *Handler) WithTokenSecret(secret string) *Handler {
 	return h
 }
 
-type queueItemResponse struct {
+// QueueItemResponse is one queued cluster of decisions awaiting a person.
+type QueueItemResponse struct {
 	ClusterKey     string `json:"cluster_key"`
 	Title          string `json:"title"`
 	CheckID        string `json:"check_id,omitempty"`
@@ -66,8 +67,9 @@ type queueItemResponse struct {
 	ConfidenceKnown bool `json:"confidence_known"`
 }
 
-type queueResponse struct {
-	Items []queueItemResponse `json:"items"`
+// QueueResponse is the governor queue.
+type QueueResponse struct {
+	Items []QueueItemResponse `json:"items"`
 }
 
 // Queue returns the decisions awaiting a human governor. Route:
@@ -89,9 +91,14 @@ func (h *Handler) Queue(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to load the decision queue"))
 		return
 	}
-	out := queueResponse{Items: make([]queueItemResponse, len(items))}
+	writeJSON(r.Context(), w, http.StatusOK, NewQueueResponse(items))
+}
+
+// NewQueueResponse shapes the queue as GET /api/queue returns it.
+func NewQueueResponse(items []QueueItem) QueueResponse {
+	out := QueueResponse{Items: make([]QueueItemResponse, len(items))}
 	for i, it := range items {
-		out.Items[i] = queueItemResponse{
+		out.Items[i] = QueueItemResponse{
 			ClusterKey:           it.ClusterKey,
 			Title:                it.Title,
 			CheckID:              it.CheckID,
@@ -117,7 +124,7 @@ func (h *Handler) Queue(w http.ResponseWriter, r *http.Request) {
 			ConfidenceKnown:      it.ConfidenceKnown,
 		}
 	}
-	writeJSON(r.Context(), w, http.StatusOK, out)
+	return out
 }
 
 // resolveRequest is the queue card's verdict. cluster_key is accepted for

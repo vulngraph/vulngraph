@@ -1,0 +1,150 @@
+package mcp
+
+// Read-only summaries of data the UI shows and MCP could not see: the identity
+// census, the data-security (DSPM) tiles, cost, and LLM spend. Each tool calls
+// the service behind the matching REST endpoint and returns the REST shape. All
+// are estate-wide, so none is in accountScopedTools: a credential limited to
+// some accounts is refused.
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/vulngraph/vulngraph/internal/app/auth"
+	"github.com/vulngraph/vulngraph/internal/app/costdata"
+	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/identity"
+	"github.com/vulngraph/vulngraph/internal/app/llmusage"
+)
+
+// IdentityCensus reads the identity census. *identity.Service implements it.
+type IdentityCensus interface {
+	Census(ctx context.Context) (identity.Census, error)
+}
+
+// WithIdentitySummary registers the read-only get_identity_summary tool.
+func (h *Handler) WithIdentitySummary(c IdentityCensus) *Handler {
+	h.register(tool{
+		Name: "get_identity_summary",
+		Description: "The identity census, as GET /api/identity/summary: distinct people (deduplicated across accounts, not raw principal rows), " +
+			"workload identities, roles split by purpose, and staleness, with the populations each figure excludes. " +
+			"Use it for headline identity numbers instead of counting asset rows.",
+		InputSchema: objSchema(nil),
+		handler: func(ctx context.Context, _ map[string]any) (any, error) {
+			census, err := c.Census(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("get_identity_summary: %w", err)
+			}
+			return census, nil
+		},
+	})
+	return h
+}
+
+// WithDSPMSummary registers the read-only get_dspm_summary tool over the graph
+// engine. It is not registered without one, as the REST route answers 500 then.
+func (h *Handler) WithDSPMSummary(runner GraphCypher) *Handler {
+	if runner == nil {
+		return h
+	}
+	h.register(tool{
+		Name: "get_dspm_summary",
+		Description: "The data-security tiles, as GET /api/dspm/summary: classified stores (total, sensitive, secret vaults, internal), " +
+			"how sensitivity was reached (asserted by a tag or resource type versus inferred from a name), exposure " +
+			"(public_confirmed, public_possible, public_unobserved, network_exposed), per-class counts, and encryption at rest. " +
+			"Read every figure with its denominator: encryption.unencrypted and encryption.encrypted are counts over the sensitive stores whose encryption is " +
+			"observed, encryption.unknown were never observed (neither an alarm nor a pass), encryption.coverage_pct is the observed share of sensitive stores, " +
+			"and encryption.observed_types lists the only store types whose encryption is collected, so '100% encrypted' with a low coverage_pct " +
+			"means most stores were not measured. Classification is a heuristic (see method and caveat in the result), not a content scan.",
+		InputSchema: objSchema(nil),
+		limit:       limitCypher,
+		handler: func(ctx context.Context, _ map[string]any) (any, error) {
+			sum, err := explore.DSPMSummaryFrom(ctx, runner)
+			if err != nil {
+				return nil, fmt.Errorf("get_dspm_summary: %w", err)
+			}
+			return sum, nil
+		},
+	})
+	return h
+}
+
+// CostStatusReader reads the cost collection outcomes. *costdata.Service implements it.
+type CostStatusReader interface {
+	Statuses(ctx context.Context) ([]costdata.CollectStatus, error)
+}
+
+// CostAtRiskReader reads the cost-bearing resources carrying findings.
+// *finding.Service implements it.
+type CostAtRiskReader interface {
+	CostAtRisk(ctx context.Context, minScore, limit int) (finding.CostAtRisk, error)
+}
+
+// WithCostSummary registers the read-only get_cost_summary tool.
+func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskReader) *Handler {
+	h.register(tool{
+		Name: "get_cost_summary",
+		Description: "Cost context, in two parts. collection is GET /api/cost/status: per-connector cost collection outcome and the IAM permission collection needs, " +
+			"so an empty cost view is explained (collected false means no cost data was stored, not that spend is zero). " +
+			"cost_at_risk is GET /api/findings/cost-at-risk at its defaults (findings scoring 60 or more on cost-bearing resources): the true total, " +
+			"its composition by type and provider, and a ranked page of returned resources. total is the population; returned is only the page size.",
+		InputSchema: objSchema(nil),
+		handler: func(ctx context.Context, _ map[string]any) (any, error) {
+			statuses, err := status.Statuses(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("get_cost_summary: %w", err)
+			}
+			risk, err := atRisk.CostAtRisk(ctx, finding.CostAtRiskDefaultMinScore, finding.CostAtRiskDefaultLimit)
+			if err != nil {
+				return nil, fmt.Errorf("get_cost_summary: %w", err)
+			}
+			return map[string]any{
+				"collection":   costdata.NewStatusResponse(statuses),
+				"cost_at_risk": finding.NewCostAtRiskResponse(risk),
+			}, nil
+		},
+	})
+	return h
+}
+
+// LLMUsageReader reads the LLM spend summary. *llmusage.Service implements it.
+type LLMUsageReader interface {
+	Summary(ctx context.Context, month string) (llmusage.Summary, error)
+}
+
+// llmUsageResult is GET /api/llm/usage plus an explicit statement of which
+// budgets are set, since a budget of 0 means unlimited and reads as nothing left.
+type llmUsageResult struct {
+	llmusage.SummaryResponse
+	MonthlyBudgetConfigured bool   `json:"monthly_budget_configured"`
+	BudgetNote              string `json:"budget_note,omitempty"`
+}
+
+const noLLMBudgetNote = "No monthly LLM budget is configured: monthly_budget_usd 0 means unlimited, not exhausted. Spend is still recorded."
+
+// WithLLMUsage registers the read-only get_llm_usage tool. Like the REST route
+// it is admin only.
+func (h *Handler) WithLLMUsage(r LLMUsageReader) *Handler {
+	h.register(tool{
+		Name: "get_llm_usage",
+		Description: "This month's LLM spend and budgets, as GET /api/llm/usage (admin only): spend by purpose and model, the interactive/background split, " +
+			"the monthly, interactive and per-user budgets, and unrecorded spend. A budget of 0 means unlimited; monthly_budget_configured says whether one is set.",
+		InputSchema: objSchema(nil),
+		handler: func(ctx context.Context, _ map[string]any) (any, error) {
+			if u, ok := auth.UserFromContext(ctx); !ok || u.Role != auth.RoleAdmin {
+				return nil, errForbidden
+			}
+			sum, err := r.Summary(ctx, "")
+			if err != nil {
+				return nil, fmt.Errorf("get_llm_usage: %w", err)
+			}
+			out := llmUsageResult{SummaryResponse: llmusage.NewSummaryResponse(sum), MonthlyBudgetConfigured: sum.Budget.MonthlyMicroUSD > 0}
+			if !out.MonthlyBudgetConfigured {
+				out.BudgetNote = noLLMBudgetNote
+			}
+			return out, nil
+		},
+	})
+	return h
+}

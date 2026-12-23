@@ -635,8 +635,8 @@ func (s *Service) CostAtRisk(ctx context.Context, minScore, limit int) (CostAtRi
 
 // ── HTTP: GET /api/findings/cost-at-risk ─────────────────────────────────────
 
-// costAtRiskResourceResponse is the wire shape of one cost-bearing at-risk resource.
-type costAtRiskResourceResponse struct {
+// CostAtRiskResourceResponse is the wire shape of one cost-bearing at-risk resource.
+type CostAtRiskResourceResponse struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
 	Type         string `json:"type"`
@@ -646,22 +646,25 @@ type costAtRiskResourceResponse struct {
 	FindingCount int    `json:"finding_count"`
 }
 
-// costAtRiskResponse publishes the total SEPARATELY from the returned rows, and
+// CostAtRiskResponse publishes the total SEPARATELY from the returned rows, and
 // says how many rows were returned, so a client can never present a page
 // size as a population size.
-type costAtRiskResponse struct {
+type CostAtRiskResponse struct {
 	MinScore         int                          `json:"min_score"`
 	Total            int                          `json:"total"`
 	Returned         int                          `json:"returned"`
 	ByType           map[string]int               `json:"by_type"`
 	ByProvider       map[string]int               `json:"by_provider"`
 	CostBearingTypes []string                     `json:"cost_bearing_types"`
-	Items            []costAtRiskResourceResponse `json:"items"`
+	Items            []CostAtRiskResourceResponse `json:"items"`
 }
 
-// costAtRiskDefaultLimit bounds the ranked page. The total is a COUNT, so the
+// CostAtRiskDefaultMinScore is the score floor GET /api/findings/cost-at-risk applies when min_score is absent.
+const CostAtRiskDefaultMinScore = 60
+
+// CostAtRiskDefaultLimit bounds the ranked page. The total is a COUNT, so the
 // page can stay small without the headline lying about it.
-const costAtRiskDefaultLimit = 200
+const CostAtRiskDefaultLimit = 200
 
 // costAtRiskMaxLimit caps ?limit= — this query joins the whole findings rollup
 // against the asset table, so an unbounded page is a denial-of-service.
@@ -670,7 +673,7 @@ const costAtRiskMaxLimit = 1000
 // CostAtRisk handles GET /api/findings/cost-at-risk?min_score=60&limit=200.
 func (h *Handler) CostAtRisk(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	minScore := 60
+	minScore := CostAtRiskDefaultMinScore
 	if raw := q.Get("min_score"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 0 || n > 100 {
@@ -679,7 +682,7 @@ func (h *Handler) CostAtRisk(w http.ResponseWriter, r *http.Request) {
 		}
 		minScore = n
 	}
-	limit := costAtRiskDefaultLimit
+	limit := CostAtRiskDefaultLimit
 	if raw := q.Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 0 || n > costAtRiskMaxLimit {
@@ -696,14 +699,19 @@ func (h *Handler) CostAtRisk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := costAtRiskResponse{
+	writeJSON(r.Context(), w, http.StatusOK, NewCostAtRiskResponse(res))
+}
+
+// NewCostAtRiskResponse shapes the rollup as GET /api/findings/cost-at-risk returns it.
+func NewCostAtRiskResponse(res CostAtRisk) CostAtRiskResponse {
+	resp := CostAtRiskResponse{
 		MinScore:         res.MinScore,
 		Total:            res.Total,
 		Returned:         len(res.Resources),
 		ByType:           res.ByType,
 		ByProvider:       res.ByProvider,
 		CostBearingTypes: CostBearingAssetTypes(),
-		Items:            make([]costAtRiskResourceResponse, len(res.Resources)),
+		Items:            make([]CostAtRiskResourceResponse, len(res.Resources)),
 	}
 	if resp.ByType == nil {
 		resp.ByType = map[string]int{}
@@ -712,12 +720,12 @@ func (h *Handler) CostAtRisk(w http.ResponseWriter, r *http.Request) {
 		resp.ByProvider = map[string]int{}
 	}
 	for i, rr := range res.Resources {
-		resp.Items[i] = costAtRiskResourceResponse{
+		resp.Items[i] = CostAtRiskResourceResponse{
 			ID: rr.ResourceID, Name: rr.Name, Type: rr.Type, Provider: rr.Provider,
 			Region: rr.Region, MaxScore: rr.MaxScore, FindingCount: rr.Count,
 		}
 	}
-	writeJSON(r.Context(), w, http.StatusOK, resp)
+	return resp
 }
 
 // RiskByResource returns per-resource finding rollups for the given asset ids.

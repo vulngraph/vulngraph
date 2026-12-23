@@ -22,11 +22,17 @@ func NewDriftSource(repo *CHRepo, pool pgDriftPool) *DriftSource {
 // Events returns inventory changes within since, newest first, at most limit,
 // each with its open-finding count.
 func (s *DriftSource) Events(ctx context.Context, since time.Duration, limit int) ([]DriftEvent, error) {
-	read, err := s.read(ctx, since, limit, true)
+	read, err := s.EventsRead(ctx, since, limit)
 	if err != nil {
 		return nil, err
 	}
 	return read.Events, nil
+}
+
+// EventsRead is Events plus whether the read hit its limit, so a caller can say
+// the list is not the whole window.
+func (s *DriftSource) EventsRead(ctx context.Context, since time.Duration, limit int) (DriftRead, error) {
+	return s.read(ctx, since, limit, true)
 }
 
 // Recent is Events without the per-event findings lookup, and it reports

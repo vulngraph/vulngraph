@@ -1,0 +1,97 @@
+package mcp
+
+// Read-only views of the decision trail and the review queue. Nothing here
+// resolves, approves or denies: a verdict is a person's, recorded through the
+// session-only POST /api/queue/resolve. The trail and queue span the whole
+// estate, so a credential limited to some accounts is refused.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/vulngraph/vulngraph/internal/app/govern"
+	"github.com/vulngraph/vulngraph/internal/app/respond"
+)
+
+// DecisionReader reads the decision trail. *respond.Handler implements it.
+type DecisionReader interface {
+	DecisionsPage(ctx context.Context, cursor string, limit int, filter respond.DecisionFilter) (respond.DecisionsPage, error)
+	DecisionsSummaryReport(ctx context.Context) (respond.DecisionsSummaryResponse, error)
+}
+
+// ReviewQueueReader reads the decisions awaiting a person. *govern.Service implements it.
+type ReviewQueueReader interface {
+	Queue(ctx context.Context, actionClass string) ([]govern.QueueItem, error)
+}
+
+// WithDecisions registers the read-only decision trail and review queue tools.
+func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler {
+	h.register(tool{
+		Name: "get_decisions_summary",
+		Description: "Whole-trail aggregates of the agent decision trail, as GET /api/decisions/summary: totals by outcome (observed, escalated, parked for approval, " +
+			"suppressed by verdict), quick wins, unique resources, counts by action class, confidence band and escalation reason, and the findings escalated over and over (hotspots).",
+		InputSchema: objSchema(nil),
+		handler: func(ctx context.Context, _ map[string]any) (any, error) {
+			sum, err := d.DecisionsSummaryReport(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("get_decisions_summary: %w", err)
+			}
+			return sum, nil
+		},
+	})
+	h.register(tool{
+		Name: "list_decisions",
+		Description: "One page of the agent decision trail, newest first, as GET /api/decisions: each decision's action, actor, target finding (title and resource), " +
+			"the fix guidance if one fits, and its details. next_cursor is present when more remain; pass it as cursor for the next page. Read only.",
+		InputSchema: objSchema(map[string]any{
+			"limit":  intProp("page size (1-100, default 100)"),
+			"cursor": strProp("next_cursor from the previous page"),
+		}),
+		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			limit, err := optionalInt(args, "limit")
+			if err != nil {
+				return nil, fmt.Errorf("list_decisions: %w", err)
+			}
+			if limit < 0 || limit > respond.DecisionsPageLimit {
+				return nil, fmt.Errorf("list_decisions: %w: limit must be between 1 and %d", errInvalidParams, respond.DecisionsPageLimit)
+			}
+			cursor, err := optionalString(args, "cursor")
+			if err != nil {
+				return nil, fmt.Errorf("list_decisions: %w", err)
+			}
+			page, err := d.DecisionsPage(ctx, cursor, limit, respond.DecisionFilter{})
+			if errors.Is(err, respond.ErrInvalidCursor) {
+				return nil, fmt.Errorf("list_decisions: %w: cursor is not one this server issued", errInvalidParams)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("list_decisions: %w", err)
+			}
+			return page, nil
+		},
+	})
+	h.register(tool{
+		Name: "get_review_queue",
+		Description: "The decisions awaiting a person's verdict, as GET /api/queue: clusters of findings with the proposed action class, outcome, worst score, " +
+			"blast radius (blast_radius_known false means not measured, never small) and confidence. READ ONLY: this tool cannot approve, deny or resolve anything; " +
+			"only a signed-in person does that.",
+		InputSchema: objSchema(map[string]any{
+			"action_class": strProp("optional: only clusters of this action class (observe, remediate, modify, isolate or destroy)"),
+		}),
+		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			class, err := optionalString(args, "action_class")
+			if err != nil {
+				return nil, fmt.Errorf("get_review_queue: %w", err)
+			}
+			if class != "" && !respond.ValidActionClassFilters[class] {
+				return nil, fmt.Errorf("get_review_queue: %w: invalid action_class: %s", errInvalidParams, class)
+			}
+			items, err := q.Queue(ctx, class)
+			if err != nil {
+				return nil, fmt.Errorf("get_review_queue: %w", err)
+			}
+			return govern.NewQueueResponse(items), nil
+		},
+	})
+	return h
+}

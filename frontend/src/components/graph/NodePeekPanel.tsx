@@ -33,7 +33,7 @@ export function NodePeekPanel({
   onClose: () => void;
 }) {
   return (
-    <div className="absolute right-2 top-2 z-10 w-64 rounded-lg border border-border-strong bg-bg/95 p-3 shadow-lg backdrop-blur-sm">
+    <div className="vg-overlay-text absolute right-2 top-2 z-10 max-h-[calc(100%-1rem)] w-64 max-w-[calc(100%-1rem)] overflow-y-auto rounded-lg border border-border-strong bg-panel p-3 shadow-pop">
       <div className="mb-2 flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="truncate text-xs font-medium text-text" title={node.label}>{node.label}</div>

@@ -29,7 +29,7 @@ export function AttackPathPanel({
   onClose: () => void;
 }) {
   return (
-    <div className="absolute left-2 top-2 z-10 flex max-h-[calc(100%-1rem)] w-72 flex-col rounded-lg border border-fuchsia-400/30 bg-bg/95 shadow-lg backdrop-blur-sm">
+    <div className="vg-overlay-text absolute left-2 top-2 z-10 flex max-h-[calc(100%-1rem)] w-72 max-w-[calc(100%-1rem)] flex-col rounded-lg border border-fuchsia-400/30 bg-panel shadow-pop">
       <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2">
         <span className="text-[11px] font-semibold text-fuchsia-300">⚡ Attack paths</span>
         <button onClick={onClose} className="text-[11px] text-text-3 hover:text-text-2">✕</button>

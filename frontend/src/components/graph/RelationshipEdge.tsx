@@ -34,7 +34,7 @@ export function RelationshipEdge({
   // Build a simple quadratic bezier path for the fixed-bow curve.
   const path = `M ${sourceX} ${sourceY} Q ${mx} ${my} ${targetX} ${targetY}`;
 
-  const strokeColor = (style?.stroke as string) ?? "#3f3f46";
+  const strokeColor = (style?.stroke as string) ?? "var(--graph-border-2)";
   const strokeWidth = edgeWidth(Math.max((style?.strokeWidth as number) ?? 1, selected ? 2 : 0), zoom);
   const opacity = (style?.opacity as number) ?? 1;
   const midX = (sourceX + targetX) / 2 + px * bow * 0.5;
@@ -67,11 +67,14 @@ export function RelationshipEdge({
       {showLabel && (
         <EdgeLabelRenderer>
           <div
+            className="vg-edge-label"
+            data-on-path={onPath ? "true" : "false"}
             style={{
               position: "absolute",
               transform: `translate(-50%, -50%) translate(${midX}px, ${midY}px)`,
-              background: "rgba(10,10,13,0.88)",
-              border: onPath ? `1px solid ${strokeColor}` : "1px solid rgba(255,255,255,0.1)",
+              background: "var(--g-label-bg)",
+              border: onPath ? `1px solid ${strokeColor}` : "1px solid var(--graph-border-2)",
+              borderLeftColor: strokeColor,
               borderRadius: 4,
               padding: onPath ? "2px 7px" : "1px 5px",
               fontSize: onPath ? 12 : 10,

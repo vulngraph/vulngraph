@@ -45,7 +45,7 @@ export function AssetNode({ data, selected }: { data: AssetNodeData; selected?: 
           style={{
             width: size, height: size, borderRadius: "50%",
             background: data.accent,
-            boxShadow: selected ? `0 0 0 2px #2dd4bf` : (data.glow ?? "none"),
+            boxShadow: selected ? "0 0 0 2px var(--graph-teal)" : (data.glow ?? "none"),
             opacity: 0.9,
           }}
         />
@@ -60,19 +60,19 @@ export function AssetNode({ data, selected }: { data: AssetNodeData; selected?: 
       <div
         style={{
           width: data.width,
-          background: "#0e0e11",
+          background: "var(--g-node)",
           border: selected
-            ? "1px solid rgba(45,212,191,0.6)"
-            : "1px solid rgba(255,255,255,0.07)",
+            ? "1px solid var(--graph-teal-line)"
+            : "1px solid var(--g-node-bd)",
           borderLeft: `3px solid ${data.accent}`,
           borderRadius: 6,
           padding: "4px 7px 4px 6px",
           minHeight: 28,
           boxShadow: selected
-            ? "0 0 0 2px rgba(45,212,191,0.2), 0 4px 12px rgba(0,0,0,0.6)"
+            ? "0 0 0 2px var(--graph-teal-tint), var(--g-node-shadow)"
             : data.glow
-            ? data.glow + ", 0 2px 8px rgba(0,0,0,0.5)"
-            : "0 2px 8px rgba(0,0,0,0.5)",
+            ? data.glow + ", var(--g-node-shadow)"
+            : "var(--g-node-shadow)",
           cursor: "pointer",
           display: "flex",
           alignItems: "center",
@@ -88,7 +88,7 @@ export function AssetNode({ data, selected }: { data: AssetNodeData; selected?: 
           <div style={{
             fontSize: data.isCenter ? 11 : 10,
             fontWeight: data.isCenter ? 600 : 400,
-            color: "#e8e8ea",
+            color: "var(--g-node-fg)",
             lineHeight: 1.3,
             overflow: "hidden",
             textOverflow: "ellipsis",
@@ -98,7 +98,7 @@ export function AssetNode({ data, selected }: { data: AssetNodeData; selected?: 
           {data.typeLabel && (
             <div style={{
               fontSize: 10,
-              color: "rgba(255,255,255,0.32)",
+              color: "var(--g-node-sub)",
               lineHeight: 1.2,
               overflow: "hidden",
               textOverflow: "ellipsis",

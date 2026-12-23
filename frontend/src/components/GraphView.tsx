@@ -22,6 +22,7 @@ import { AssetNode } from "./graph/AssetNode";
 import { RelationshipEdge } from "./graph/RelationshipEdge";
 import { SUPER_PREFIX, degreeMap, pathToTarget, flatLayout, groupedLayout } from "./graph/layout";
 import { GraphLegend } from "./graph/GraphLegend";
+import { useEdgePalette } from "./graph/palette";
 import { openAssistant } from "../lib/assistant";
 
 // Custom node + edge registries — module-level for stable references.
@@ -99,6 +100,7 @@ export function GraphView({
   // node — wired to "Explore →" in the peek panel.
   onQueryFromNode?: (id: string, name: string) => void;
 }) {
+  const palette = useEdgePalette();
   const [peek, setPeek] = useState<GraphViewNode | null>(null);
   const [edgePeek, setEdgePeek] = useState<{ type: string; src: string; dst: string } | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -400,11 +402,11 @@ export function GraphView({
       // touch the focused node.
       const offFocus = focusSet != null && e.source !== peek?.id && e.target !== peek?.id;
       const dimmed = (effectiveHighlight != null && !onPath) || (effectiveHighlight == null && offFocus);
-      const baseColor = isExposed ? "#f87171" : isPrivilege ? "#2dd4bf" : isProtect ? "#fbbf24" : "#3f3f46";
+      const baseColor = isExposed ? palette.exposed : isPrivilege ? palette.privilege : isProtect ? palette.protects : palette.other;
       // Show labels only for the selected node's edges or path edges — keeps the
       // canvas clean instead of a fog of always-on 8px text.
       const showLabel = !grouped && (onPath || (peek != null && (e.source === peek.id || e.target === peek.id)));
-      const strokeColor = onPath ? "#f0abfc" : baseColor;
+      const strokeColor = onPath ? palette.path : baseColor;
       const strokeWidth = onPath ? 5 : isExposed || isPrivilege ? 1.5 : 1;
       out.push({
         id: edgeKey,
@@ -428,7 +430,7 @@ export function GraphView({
       });
     });
     return out;
-  }, [edges, grouped, hidden, effectiveHighlight, peek, focusSet]);
+  }, [edges, grouped, hidden, effectiveHighlight, peek, focusSet, palette]);
 
 
   function handleNodeClick(_: unknown, rfNode: { id: string }) {
@@ -491,7 +493,7 @@ export function GraphView({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter nodes by name…"
-            className="w-44 rounded border border-border-subtle bg-bg px-2 py-1 text-[11px] text-text outline-none focus:border-teal"
+            className="graph-input w-44 max-w-full px-2 py-1 text-[11px]"
           />
           <div className="flex items-center gap-1">
             {signalFilters.map((s) => (
@@ -550,7 +552,7 @@ export function GraphView({
           </div>
         </div>
       )}
-      <div style={fullscreen ? undefined : { height }} className={`relative rounded-lg border border-border-subtle bg-surface-2 ${fullscreen ? "min-h-0 flex-1" : ""}`}>
+      <div style={fullscreen ? undefined : { height }} className={`relative rounded-lg border border-border-subtle bg-[var(--g-canvas)] ${fullscreen ? "min-h-0 flex-1" : ""}`}>
         <ReactFlow
           nodes={displayNodes}
           edges={rfEdges}
@@ -570,7 +572,7 @@ export function GraphView({
           onEdgeClick={handleEdgeClick}
           onNodeDragStop={(_, node) => { userDraggedRef.current.add(node.id); }}
         >
-          <Background variant={BackgroundVariant.Dots} gap={16} size={1} color="var(--graph-border-2)" />
+          <Background variant={BackgroundVariant.Dots} gap={16} size={1} color="var(--g-dot)" />
           <Controls showInteractive={false} />
           <MiniMap
             pannable
@@ -582,7 +584,7 @@ export function GraphView({
         </ReactFlow>
 
       {(grouped || onExpand) && !showPaths && (
-        <div className="absolute left-2 top-2 z-10 rounded border border-border-subtle bg-bg/90 px-2 py-1 text-[11px] text-text-3 backdrop-blur-sm">
+        <div className="absolute left-2 top-2 z-10 max-w-[calc(100%-1rem)] rounded border border-border-subtle bg-panel px-2 py-1 text-[11px] text-text-3">
           {grouped ? "Click a group to expand its assets" : "Drag to arrange · double-click to expand · right-click for actions · F to fit"}
         </div>
       )}
@@ -657,7 +659,7 @@ export function GraphView({
 
       {/* Edge peek — click a relationship to see its type and endpoints */}
       {edgePeek && (
-        <div className="absolute right-2 top-2 z-10 w-64 rounded-lg border border-teal/30 bg-bg/95 p-3 shadow-lg backdrop-blur-sm">
+        <div className="vg-overlay-text absolute right-2 top-2 z-10 w-64 max-w-[calc(100%-1rem)] rounded-lg border border-teal/30 bg-panel p-3 shadow-pop">
           <div className="mb-2 flex items-start justify-between">
             <span className="rounded bg-teal/10 px-2 py-0.5 text-[11px] font-medium text-teal">{edgePeek.type || "relationship"}</span>
             <button onClick={() => setEdgePeek(null)} className="text-[11px] text-text-3 hover:text-text-2">✕</button>

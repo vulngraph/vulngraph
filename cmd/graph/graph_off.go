@@ -27,6 +27,6 @@ func serveGraphOffWarning(getenv func(string) string) string {
 		return ""
 	}
 	return "serve: no graph engine (GRAPH_RPC_URL unset): raw Cypher, " +
-		"saved-query runs and NL-to-Cypher are unavailable; Explore traversals use the ClickHouse BFS " +
+		"saved-query runs, NL-to-Cypher and live AWS reads are unavailable; Explore traversals use the ClickHouse BFS " +
 		"(docs/configuration.md#graph-engine)"
 }

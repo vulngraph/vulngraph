@@ -146,8 +146,8 @@ security-group or bucket-policy changes can call it through an API destination. 
 scope, so store it as a secret. Without one of these triggers, cloud connectors run on the schedule.
 
 **Right now.** An agent can ask the cloud directly whether a finding is still true: **Verify live** on a
-finding, or the `live_aws_describe` and `get_cloudtrail_events` MCP tools. Calls assume the connector's
-read-only role through STS, are admin-gated, and are audited.
+finding, or the `live_aws_describe` and `get_cloudtrail_events` MCP tools. The worker makes the calls,
+assuming the connector's read-only role through STS; they are admin-gated and audited.
 
 **Drift analysis.** `DRIFT_ANALYSIS_ENABLED=true` adds advisory LLM analysis of
 inventory changes on the Drift page and over MCP. It cites affected assets and

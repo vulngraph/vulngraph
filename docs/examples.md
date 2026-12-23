@@ -126,8 +126,8 @@ a viewer role or an agent with a read-scoped key asks questions of the stored gr
 account. When an answer is unclear, for example because the data is a few hours old or the graph names a
 gap such as a network ACL it does not model, an admin (or an admin-scoped key) can ask the cloud directly.
 **Verify live** on a finding does it from the UI, and the MCP tools `live_aws_describe` and
-`get_cloudtrail_events` do it for an agent. Live calls assume the connector's read-only role through STS,
-are admin-only by default (`LIVE_CLOUD_TOOLS_ROLE`) and write an audit row before they run.
+`get_cloudtrail_events` do it for an agent. The worker makes live calls, assuming the connector's read-only role
+through STS; they are admin-only by default (`LIVE_CLOUD_TOOLS_ROLE`) and write an audit row before they run.
 
 An illustrative exchange (the demo account has no live cloud behind it, so this one is not a recording):
 

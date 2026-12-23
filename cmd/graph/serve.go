@@ -455,16 +455,13 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	costdataSvc := costdata.NewService(costdata.NewPGRepo(pool))
 	governSvc.WithPolicy(&governPolicyAdapter{svc: policySvc})
 
-	// liveAWS is shared between MCP and chat — both can make real-time cloud calls.
-	liveAWS := mcp.NewLiveAWSCaller(mcp.NewConnectorServiceAdapter(
-		func(ctx context.Context, id string) (map[string]string, error) {
-			c, err := connectorSvc.Get(ctx, id)
-			if err != nil {
-				return nil, err
-			}
-			return c.Config, nil
-		},
-	))
+	// liveAWS is shared between MCP and chat — both can make real-time cloud
+	// calls. The worker makes them: connector roles trust only the worker's
+	// identity, so serve asks it over the internal RPC. No RPC, no live reads.
+	var liveAWS mcp.LiveAWSCaller
+	if url := getenv("GRAPH_RPC_URL"); url != "" {
+		liveAWS = mcp.NewLiveAWSRPCClient(url, getenv("GRAPH_RPC_SECRET"))
+	}
 
 	// Live cloud reads (MCP and chat) are limited to LIVE_CLOUD_TOOLS_ROLE
 	// (default admin) and every call is written to audit_events.

@@ -6250,6 +6250,9 @@
       "entries": [
         "module:internal/app/mcp/limits.go",
         "module:internal/app/mcp/live_aws.go",
+        "module:internal/app/mcp/live_aws_errors.go",
+        "module:internal/app/mcp/live_rpc_client.go",
+        "module:internal/app/mcp/live_rpc_handler.go",
         "module:internal/app/mcp/mcp.go",
         "module:internal/app/mcp/result_cap.go",
         "module:internal/app/mcp/result_fill.go",

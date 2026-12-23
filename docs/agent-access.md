@@ -296,8 +296,8 @@ Every tool the endpoint registers:
 | `get_disk_scan_status` | How a VM's disk was read by [disk scanning](capabilities.md), or the latest runs. `not_enabled` and `none` mean the disk was not read. |
 | `list_drift_analyses` | The advisory LLM analyses of inventory drift batches, newest first. |
 | `get_drift_analysis` | One drift batch analysis: summary, per-asset changes, exposure judgement and scan recommendation. |
-| `live_aws_describe` | Admin only by default. Reads an AWS resource live through a connector's credentials. Audited. The minimum role is set with [`LIVE_CLOUD_TOOLS_ROLE`](configuration.md). |
-| `get_cloudtrail_events` | Admin only by default. Recent CloudTrail events for a resource or principal. Audited. The minimum role is set with `LIVE_CLOUD_TOOLS_ROLE`. |
+| `live_aws_describe` | Admin only by default. Reads an AWS resource live through a connector's credentials. Audited. The minimum role is set with [`LIVE_CLOUD_TOOLS_ROLE`](configuration.md). See [Live AWS reads](#live-aws-reads). |
+| `get_cloudtrail_events` | Admin only by default. Recent CloudTrail events for a resource or principal. Audited. The minimum role is set with `LIVE_CLOUD_TOOLS_ROLE`. See [Live AWS reads](#live-aws-reads). |
 | `search_knowledge` | Searches the claims a person declared (see [Declared knowledge](#declared-knowledge)) by `relation`, `subject_kind`, `subject_id` and `text`, at most 20, each with `use`. |
 | `propose_knowledge` | Admin only. Proposes a claim with evidence for a person to review (see [Proposing knowledge](#proposing-knowledge)). Only the proposing credential reads it back, as a lead. |
 | `add_note` | Admin only. Leaves a [note](notes.md) on an asset or a finding. |
@@ -323,6 +323,35 @@ Every tool the endpoint registers:
 | `propose_code_fix` | Admin only. Files a code-fix plan for a person to approve when the gate is `vulngraph_approval`. The repo and path are the plan's, never the agent's. Approving it runs nothing in Vulngraph. |
 | `link_pull_request` | Admin only. Records the pull request the agent opened, after Vulngraph reads it with its own read-only App: it must be in the plan's repo, target the default branch and change the planned path, and under `vulngraph_approval` an approved `code_fix` proposal must exist. A mismatch is refused with the reason. |
 | `submit_package_inventory` | Submits the installed-package inventory of one VM. It needs an inventory-scoped API key, which can call only this tool. The server matches vulnerabilities itself. |
+
+### Live AWS reads
+
+`live_aws_describe` and `get_cloudtrail_events` (and the same tools in chat, behind **Verify live**) are
+made by the worker, not by `serve`. A connector's role trusts only the worker's identity, so `serve`
+audits the call, checks the role, and asks the worker over its internal RPC (`GRAPH_RPC_URL`,
+authenticated with `GRAPH_RPC_SECRET`). No role needs to trust `serve` for these reads. Without
+`GRAPH_RPC_URL` the tools are not offered.
+
+The worker route runs only the listed read-only calls (EC2 `DescribeInstances` and
+`DescribeSecurityGroups`, IAM `ListRolePolicies` and `ListAttachedRolePolicies`, S3 `GetBucketLocation`
+and `GetBucketPolicy`, CloudTrail `LookupEvents`) for an enabled AWS connector; a disabled connector is
+refused. Each read has 20 seconds and a 2 MiB answer; a larger answer is refused, not cut short. The
+route refuses every request without the RPC secret, including on a worker run with
+`GRAPH_RPC_INSECURE=true`, and refuses a request limited to some accounts.
+
+`describe_bucket` returns `policy_status`: `present` (with `policy`), `none` (the bucket has no policy)
+or `unknown` (the policy could not be read; `policy_error` names the class). `unknown` is not "no
+policy". `get_cloudtrail_events` pages through `LookupEvents`, which returns at most 50 events a call,
+up to `limit`.
+
+A failed read names its class and never the AWS error text: `credential_error` (the role could not
+be assumed or the connector's config is unusable), `permission_denied` (the role was assumed but
+does not allow the read), `not_found`, `throttled`, `invalid_argument`, `result_too_large` or
+`upstream_error` (an AWS fault or a timeout). Two failures are the RPC's, not the read's:
+`live aws: the worker does not serve live reads` (the worker answered without the route: it is waiting
+for migrations or is older than `serve`) and `live aws: the worker did not answer the live read` (it is
+unreachable, its graph engine is off, or it holds a different secret). The detail of either is in
+`serve`'s log, never in the tool result.
 
 ### Tool results and errors
 

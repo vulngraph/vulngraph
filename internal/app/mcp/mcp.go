@@ -559,7 +559,11 @@ func (h *Handler) call(ctx context.Context, params json.RawMessage) (any, *rpcEr
 		// a successful response with isError set, so the model can see it.
 		log.FromContext(ctx).Error().Err(err).Str("tool", p.Name).Msg("mcp tool failed")
 		text := "tool execution failed"
+		var liveErr liveSafeError
 		switch {
+		case errors.As(err, &liveErr):
+			// Fixed text; the SDK error never left the worker.
+			text = liveErr.LiveSafeText()
 		case errors.Is(err, errGraphQueryUnavailable):
 			text = errGraphQueryUnavailable.Error()
 		case errors.Is(err, explore.ErrWaitingForMigrations):

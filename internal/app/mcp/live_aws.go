@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -21,6 +22,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
+	"github.com/aws/smithy-go"
 
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -76,7 +78,7 @@ func (c *LiveAWSCallerImpl) DescribeEC2Instance(ctx context.Context, connectorID
 		return nil, fmt.Errorf("DescribeEC2Instance: %w", err)
 	}
 	if len(out.Reservations) == 0 || len(out.Reservations[0].Instances) == 0 {
-		return nil, fmt.Errorf("DescribeEC2Instance: instance %q not found", instanceID)
+		return nil, fmt.Errorf("DescribeEC2Instance: instance %q: %w", instanceID, errLiveResourceNotFound)
 	}
 	inst := out.Reservations[0].Instances[0]
 
@@ -127,7 +129,7 @@ func (c *LiveAWSCallerImpl) DescribeSecurityGroup(ctx context.Context, connector
 		return nil, fmt.Errorf("DescribeSecurityGroup: %w", err)
 	}
 	if len(out.SecurityGroups) == 0 {
-		return nil, fmt.Errorf("DescribeSecurityGroup: SG %q not found", sgID)
+		return nil, fmt.Errorf("DescribeSecurityGroup: SG %q: %w", sgID, errLiveResourceNotFound)
 	}
 	sg := out.SecurityGroups[0]
 
@@ -281,13 +283,25 @@ func (c *LiveAWSCallerImpl) DescribeBucket(ctx context.Context, connectorID, buc
 	policyOut, err := client.GetBucketPolicy(ctx, &s3.GetBucketPolicyInput{
 		Bucket: awssdk.String(bucketName),
 	})
-	if err == nil && policyOut.Policy != nil {
-		result["policy"] = awssdk.ToString(policyOut.Policy)
-	} else {
-		result["policy"] = nil
-	}
-
+	maps.Copy(result, bucketPolicyFields(policyOut, err))
 	return result, nil
+}
+
+// bucketPolicyFields reports a bucket policy read. policy_status separates a
+// bucket with no policy ("none") from one whose policy could not be read
+// ("unknown", with policy_error naming the class): an AccessDenied read as
+// "no policy" would show a bucket as unshared when nobody looked.
+func bucketPolicyFields(out *s3.GetBucketPolicyOutput, err error) map[string]any {
+	var apiErr smithy.APIError
+	switch {
+	case err == nil && out != nil && out.Policy != nil:
+		return map[string]any{"policy": awssdk.ToString(out.Policy), "policy_status": "present"}
+	case err == nil, errors.As(err, &apiErr) && apiErr.ErrorCode() == "NoSuchBucketPolicy":
+		return map[string]any{"policy": nil, "policy_status": "none"}
+	default:
+		return map[string]any{"policy": nil, "policy_status": "unknown",
+			"policy_error": string(classifyLiveAWSError("GetBucketPolicy", err).Class)}
+	}
 }
 
 // s3GetObjectMaxBytes bounds GetObject reads (e.g. Terraform state blobs) so a
@@ -368,6 +382,13 @@ func (c *LiveAWSCallerImpl) resolveBucketRegion(ctx context.Context, awsCfg awss
 	}
 }
 
+// cloudTrailPageMax is the most events one LookupEvents call may return.
+const cloudTrailPageMax = 50
+
+// cloudTrailMaxPages bounds one lookup attribute's paging: the 200-event limit
+// at 50 a page needs at most 4 pages; extra pages allow for duplicates.
+const cloudTrailMaxPages = 8
+
 // LookupCloudTrailEvents returns recent CloudTrail events for a resource or principal.
 func (c *LiveAWSCallerImpl) LookupCloudTrailEvents(ctx context.Context, connectorID, resourceID string, hours, limit int) ([]map[string]any, error) {
 	awsCfg, err := c.awsConfig(ctx, connectorID)
@@ -377,7 +398,6 @@ func (c *LiveAWSCallerImpl) LookupCloudTrailEvents(ctx context.Context, connecto
 	client := cloudtrail.NewFromConfig(awsCfg)
 
 	startTime := time.Now().Add(-time.Duration(hours) * time.Hour)
-	maxResults := int32(limit)
 
 	// LookupEvents accepts exactly ONE attribute per call, and which one matches
 	// depends on the identifier: ResourceName hits resources named in the event,
@@ -396,25 +416,43 @@ func (c *LiveAWSCallerImpl) LookupCloudTrailEvents(ctx context.Context, connecto
 	var raw []cloudtrailtypes.Event
 	seenEvent := map[string]bool{}
 	for _, key := range attempts {
-		res, err := client.LookupEvents(ctx, &cloudtrail.LookupEventsInput{
-			LookupAttributes: []cloudtrailtypes.LookupAttribute{
-				{AttributeKey: key, AttributeValue: awssdk.String(resourceID)},
-			},
-			StartTime:  awssdk.Time(startTime),
-			MaxResults: awssdk.Int32(maxResults),
-		})
-		if err != nil {
-			return nil, fmt.Errorf("LookupCloudTrailEvents: %w", err)
-		}
-		for _, ev := range res.Events {
-			id := awssdk.ToString(ev.EventId)
-			if seenEvent[id] {
-				continue
+		// LookupEvents returns at most cloudTrailPageMax events a page (a larger
+		// MaxResults is an InvalidMaxResultsException), so a larger limit pages.
+		// The page size stays fixed across a NextToken chain: a token must be
+		// sent with the parameters of the call that issued it.
+		pageSize := int32(min(limit-len(raw), cloudTrailPageMax))
+		var next *string
+		seenToken := map[string]bool{}
+		// A page count bound (and a repeated-token stop) so empty pages that
+		// keep returning a token cannot page until the call timeout.
+		for page := 0; len(raw) < limit && page < cloudTrailMaxPages; page++ {
+			res, err := client.LookupEvents(ctx, &cloudtrail.LookupEventsInput{
+				LookupAttributes: []cloudtrailtypes.LookupAttribute{
+					{AttributeKey: key, AttributeValue: awssdk.String(resourceID)},
+				},
+				StartTime:  awssdk.Time(startTime),
+				MaxResults: awssdk.Int32(pageSize),
+				NextToken:  next,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("LookupCloudTrailEvents: %w", err)
 			}
-			seenEvent[id] = true
-			raw = append(raw, ev)
-			if len(raw) >= limit {
+			for _, ev := range res.Events {
+				id := awssdk.ToString(ev.EventId)
+				if seenEvent[id] {
+					continue
+				}
+				seenEvent[id] = true
+				raw = append(raw, ev)
+				if len(raw) >= limit {
+					break
+				}
+			}
+			next = res.NextToken
+			if tok := awssdk.ToString(next); tok == "" || seenToken[tok] {
 				break
+			} else {
+				seenToken[tok] = true
 			}
 		}
 		if len(raw) >= limit {
@@ -542,7 +580,7 @@ func (c *LiveAWSCallerImpl) awsConfig(ctx context.Context, connectorID string) (
 
 	region := cfg["region"]
 	if region == "" {
-		return awssdk.Config{}, fmt.Errorf("awsConfig: connector %q has no region", connectorID)
+		return awssdk.Config{}, fmt.Errorf("awsConfig: connector %q has no region: %w", connectorID, errLiveCredentials)
 	}
 
 	opts := []func(*config.LoadOptions) error{config.WithRegion(region)}
@@ -550,7 +588,7 @@ func (c *LiveAWSCallerImpl) awsConfig(ctx context.Context, connectorID string) (
 	if keyID := cfg["aws_access_key_id"]; keyID != "" {
 		secret := cfg["aws_secret_access_key"]
 		if secret == "" {
-			return awssdk.Config{}, fmt.Errorf("awsConfig: connector %q: aws_secret_access_key required with aws_access_key_id", connectorID)
+			return awssdk.Config{}, fmt.Errorf("awsConfig: connector %q: aws_secret_access_key required with aws_access_key_id: %w", connectorID, errLiveCredentials)
 		}
 		opts = append(opts, config.WithCredentialsProvider(
 			credentials.NewStaticCredentialsProvider(keyID, secret, cfg["aws_session_token"]),
@@ -559,7 +597,7 @@ func (c *LiveAWSCallerImpl) awsConfig(ctx context.Context, connectorID string) (
 
 	awsCfg, err := config.LoadDefaultConfig(ctx, opts...)
 	if err != nil {
-		return awssdk.Config{}, fmt.Errorf("awsConfig: load: %w", err)
+		return awssdk.Config{}, fmt.Errorf("awsConfig: load: %w: %w", errLiveCredentials, err)
 	}
 
 	// An org child whose hub role trusts a principal assumes the hub role
@@ -574,7 +612,7 @@ func (c *LiveAWSCallerImpl) awsConfig(ctx context.Context, connectorID string) (
 	roleARN, externalID := liveRole(cfg)
 
 	if cfg["aws_access_key_id"] == "" && roleARN == "" {
-		return awssdk.Config{}, fmt.Errorf("awsConfig: connector %q: role_arn, readonly_role_arn, or aws_access_key_id is required", connectorID)
+		return awssdk.Config{}, fmt.Errorf("awsConfig: connector %q: role_arn, readonly_role_arn, or aws_access_key_id is required: %w", connectorID, errLiveCredentials)
 	}
 
 	if roleARN != "" {

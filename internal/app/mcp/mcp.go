@@ -214,7 +214,8 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 		Name: "get_asset_context",
 		Description: "Asset details plus its blast radius: blast_radius counts the OTHER assets reachable from it " +
 			"(never the asset itself). blast_radius_truncated true means the walk hit its node budget, so the count is " +
-			"a lower bound; blast_radius_known false means NOT MEASURED, never 'none'. " + fixLocationDescription +
+			"a lower bound; blast_radius_known false means NOT MEASURED, never 'none'. reachable lists the highest-risk of them, at most " +
+			fmt.Sprint(maxContextReachable) + " (reachable_truncated true means more were left out; blast_radius still counts them all). " + fixLocationDescription +
 			" " + knowledgeDescription + " " + precedentsDescription + " " + locationsDescription + " " + packageFindingsDescription + " The integration point for external triage tools.",
 		InputSchema: objSchema(map[string]any{"asset_id": strProp("the asset id")}, "asset_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
@@ -231,7 +232,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			if err != nil {
 				return nil, err
 			}
-			out := map[string]any{"asset": a}
+			out := map[string]any{"asset": newAssetDetail(a)}
 			repos, reposKnown := h.addFixLocation(ctx, out, a)
 			h.addKnowledge(ctx, out, a, repos, reposKnown)
 			h.addPrecedents(ctx, out, a, findings)
@@ -253,7 +254,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			out["blast_radius_known"] = true
 			out["blast_radius"] = len(reachable)
 			out["blast_radius_truncated"] = br.Truncated
-			out["reachable"] = reachable
+			out["reachable"], out["reachable_truncated"] = boundReachable(reachable)
 			return out, nil
 		},
 	})

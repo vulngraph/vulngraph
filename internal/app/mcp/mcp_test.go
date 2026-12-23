@@ -253,7 +253,7 @@ func TestToolsCall_GetAssetContext_BlastKnownness(t *testing.T) {
 	text := call(fakeAssets{truncated: true})
 	require.Contains(t, text, `"blast_radius_truncated":true`, "a budget-cut walk is a lower bound")
 	require.Contains(t, text, `"blast_radius":2`)
-	require.Contains(t, text, `"reachable":[{"ID":"a"`, "the seed is not listed as reachable")
+	require.Contains(t, text, `"reachable":[{"id":"a"`, "the seed is not listed as reachable")
 
 	text = call(fakeAssets{blastErr: errors.New("walk failed")})
 	require.Contains(t, text, `"blast_radius_known":false`)

@@ -8534,6 +8534,20 @@ var mutations = []Mutation{
 		New:  "\t\t\tif !details && false {\n",
 		Why:  "every default list_decisions row carries its raw audit details, the bulk of an oversized page",
 	},
+	{
+		Guard: "TestGetAssetContext_ContainerImageFitsTheCap", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/mcp.go",
+		Old:  "\t\t\tout[\"reachable\"], out[\"reachable_truncated\"] = boundReachable(reachable)\n",
+		New:  "\t\t\tout[\"reachable\"], out[\"reachable_truncated\"] = reachable, false\n",
+		Why:  "a container image's context lists every package it reaches, so get_asset_context overflows the response cap",
+	},
+	{
+		Guard: "TestGetAssetContext_KeysAreSnakeCase", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/mcp.go",
+		Old:  "\t\t\tout := map[string]any{\"asset\": newAssetDetail(a)}\n",
+		New:  "\t\t\tout := map[string]any{\"asset\": a}\n",
+		Why:  "get_asset_context serves the domain asset struct, so its keys are Go field names instead of the API's snake_case",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

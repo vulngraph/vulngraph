@@ -18,10 +18,9 @@ const maxResultBytes = 100 << 10
 // truncatedKey names the object an over-cap result carries to say what was cut.
 const truncatedKey = "response_truncated"
 
-// listCut is one top-level list capResult shortened. EntryOverCap is set when
-// the list kept nothing because its first entry alone, with every other list
-// emptied, is over the cap; a list emptied only to make room for the others
-// does not set it.
+// listCut is one top-level list capResult shortened. EntryOverCap is set only
+// when the list's first entry alone does not fit with every other list empty;
+// a list left empty because the others filled the room does not set it.
 type listCut struct {
 	Field        string `json:"field"`
 	Kept         int    `json:"kept"`
@@ -48,53 +47,75 @@ var detailTools = map[string]string{
 	"nodes":    "get_asset_context",
 }
 
+// nonNarrowing are arguments that page or reshape a result without narrowing
+// what it covers, so advice never offers them as filters.
+var nonNarrowing = map[string]bool{
+	"cursor": true, "limit": true, "max_nodes": true, "max_edges": true,
+	"include_details": true, "include_resolved": true, "sort": true,
+}
+
 // resultShape is what capResult knows of the call that produced a result: the
-// arguments the call's form takes, so the advice names only arguments that
-// work, the list its cursor pages, and what that list's limit counts.
+// arguments its form takes and the ones it passed, so advice names only
+// arguments that work and are not already in the call, the list its cursor
+// pages, and what that list's limit counts.
 type resultShape struct {
 	args map[string]bool
-	// set are the arguments the call passed: narrowing advice names the others.
-	set   map[string]bool
-	pages string
+	set  map[string]bool
+	// callArgs are the call's own arguments, for a tool's narrow.
+	callArgs map[string]any
+	pages    string
 	// unit is the entry key whose distinct values limit counts (accounts for
 	// list_note_suggestions); empty when limit counts entries.
 	unit string
-	// unpaged is the advice for a form of the tool that takes no cursor.
-	unpaged string
+	// narrow, when set, is the tool's own narrowing advice for a call.
+	narrow func(args map[string]any) string
 }
 
 // shapeOf is the shape of one call of t. A form of the tool its cursor does not
 // page (pagedWhen false) takes neither cursor nor limit.
 func shapeOf(t tool, callArgs map[string]any) resultShape {
-	s := resultShape{args: map[string]bool{}, set: map[string]bool{}, pages: t.pages, unit: t.pageUnit}
+	s := resultShape{args: map[string]bool{}, set: map[string]bool{}, callArgs: callArgs, pages: t.pages, unit: t.pageUnit, narrow: t.narrow}
 	props, _ := t.InputSchema["properties"].(map[string]any)
 	for k := range props {
 		s.args[k] = true
 	}
 	for k, v := range callArgs {
-		if v != nil && v != "" {
+		if argSet(v) {
 			s.set[k] = true
 		}
 	}
 	if t.pagedWhen != nil && !t.pagedWhen(callArgs) {
-		s.pages, s.unpaged = "", t.unpagedHint
+		s.pages = ""
 		delete(s.args, "cursor")
 		delete(s.args, "limit")
 	}
 	return s
 }
 
-// filters are the narrowing arguments the call did not already pass: every
-// argument but its paging ones.
+// argSet reports whether an argument value narrows anything: absent, empty,
+// false and 0 are the defaults, not filters.
+func argSet(v any) bool {
+	switch v := v.(type) {
+	case nil:
+		return false
+	case string:
+		return v != ""
+	case bool:
+		return v
+	case float64:
+		return v != 0
+	case int:
+		return v != 0
+	}
+	return true
+}
+
+// filters are the narrowing arguments the call did not already pass.
 func (s resultShape) filters() []string {
 	var out []string
 	for k := range s.args {
-		switch k {
-		case "cursor", "limit", "max_nodes", "max_edges", "include_details":
-		default:
-			if !s.set[k] {
-				out = append(out, k)
-			}
+		if !nonNarrowing[k] && !s.set[k] {
+			out = append(out, k)
 		}
 	}
 	sort.Strings(out)
@@ -111,24 +132,167 @@ type field struct {
 
 // capResult returns a tool result's JSON text, at most maxResultBytes. It
 // never cuts bytes: an over-cap result keeps its other members in their
-// order, its top-level lists are shortened in proportion until it fits, and a
-// response_truncated object, last, says what was cut and how to read the rest
-// with the arguments this call's form takes. A result with no list to shorten
-// is replaced by that object alone. The notice repeats it for the caller to
-// send outside the fence, so data inside the fence cannot fake or hide it.
+// order, its top-level lists are refilled round-robin from empty, one entry at
+// a time, while the next entry still fits, and a response_truncated object,
+// last, says what was cut and how to read the rest with the arguments this
+// call's form takes. When nothing can be shown, the result is replaced by that
+// object alone, which says why. The notice repeats it for the caller to send
+// outside the fence, so data inside the fence cannot fake or hide it.
 func capResult(payload []byte, s resultShape) (text, notice string) {
 	if len(payload) <= maxResultBytes {
 		return string(payload), ""
 	}
 	t := truncation{ResultBytes: len(payload), MaxBytes: maxResultBytes}
-	if fields, ok := decodeFields(payload); ok {
-		if out, ok := shrinkLists(fields, &t, s); ok {
-			return string(out), noticeFor(t)
+	fields, ok := decodeFields(payload)
+	switch {
+	case !ok:
+		t.HowToPage = "the result is one value with no list to shorten, so none of it is shown: " + narrowing(s)
+	case !slices.ContainsFunc(fields, func(f field) bool { return len(f.full) > 0 }):
+		t.HowToPage = fmt.Sprintf("the result has no list to shorten, and its field %s alone is %d bytes, so none of it is shown: %s",
+			largestField(fields), len(fieldRaw(fields, largestField(fields))), narrowing(s))
+	default:
+		f := newFill(fields, t, s)
+		if out, ok := f.run(); ok {
+			return string(out), noticeFor(f.state())
+		}
+		name := largestField(fields)
+		t.HowToPage = fmt.Sprintf("even with every list emptied the result is over the cap: its field %s alone is %d bytes, so none of it is shown: %s",
+			name, len(fieldRaw(fields, name)), narrowing(s))
+	}
+	return string(encodeFields(nil, t)), noticeFor(t)
+}
+
+// fill is the round-robin refill of a result's lists.
+type fill struct {
+	fields    []field
+	lists     []int // indexes of the non-empty lists, in field order
+	kept      map[int]int
+	overCap   map[int]bool
+	base      truncation
+	s         resultShape
+	hasCursor bool
+}
+
+func newFill(fields []field, base truncation, s resultShape) *fill {
+	f := &fill{fields: fields, kept: map[int]int{}, overCap: map[int]bool{}, base: base, s: s}
+	for i, fl := range fields {
+		if len(fl.full) > 0 {
+			f.lists = append(f.lists, i)
+		}
+		if fl.key == "next_cursor" {
+			f.hasCursor = true
 		}
 	}
-	t.Lists, t.NextCursorDropped = nil, false
-	t.HowToPage = "the result has no list that could be shortened to fit, so none of it is shown: " + narrowing(s)
-	return string(encodeFields(nil, t)), noticeFor(t)
+	return f
+}
+
+// state is the response_truncated object for the current fill.
+func (f *fill) state() truncation {
+	t := truncation{ResultBytes: f.base.ResultBytes, MaxBytes: f.base.MaxBytes}
+	for _, i := range f.lists {
+		if n := f.kept[i]; n < len(f.fields[i].full) {
+			t.Lists = append(t.Lists, listCut{Field: f.fields[i].key, Kept: n, Total: len(f.fields[i].full), EntryOverCap: f.overCap[i]})
+			if f.hasCursor && f.fields[i].key == f.s.pages {
+				t.NextCursorDropped = true
+			}
+		}
+	}
+	for _, i := range f.lists {
+		n := f.kept[i]
+		f.fields[i].list = f.fields[i].full[:n:n]
+	}
+	t.HowToPage = howToPage(f.fields, t, f.s)
+	return t
+}
+
+func (f *fill) size() int { return len(encodeFields(f.fields, f.state())) }
+
+// run fills the lists and returns the encoded result, or false when even
+// every list empty is over the cap.
+func (f *fill) run() ([]byte, bool) {
+	if f.size() > maxResultBytes {
+		return nil, false
+	}
+	// A list whose first entry cannot fit even alone shows nothing, and only
+	// such a list is said to hold an entry over the cap.
+	for _, i := range f.lists {
+		f.kept[i] = 1
+		f.overCap[i] = f.size() > maxResultBytes
+		f.kept[i] = 0
+	}
+	// Fast pass: grow round-robin by byte length, with slack for the notice,
+	// whose numbers and advice change as entries are added.
+	size := f.size()
+	slack := 256 * len(f.lists)
+	var order []int
+	for grown := true; grown; {
+		grown = false
+		for _, i := range f.lists {
+			n := f.kept[i]
+			if f.overCap[i] || n == len(f.fields[i].full) {
+				continue
+			}
+			add := len(f.fields[i].full[n])
+			if n > 0 {
+				add++ // the separator
+			}
+			if size+add+slack <= maxResultBytes {
+				f.kept[i]++
+				size += add
+				order = append(order, i)
+				grown = true
+			}
+		}
+	}
+	// The slack was an estimate: fall back one entry at a time until it fits.
+	for f.size() > maxResultBytes && len(order) > 0 {
+		f.kept[order[len(order)-1]]--
+		order = order[:len(order)-1]
+	}
+	// Exact pass: keep adding while the full encoding fits, always to the list
+	// that holds the fewest entries (the first such list on a tie), so the
+	// lists stay level and none stops while its next entry would still fit.
+	blocked := map[int]bool{}
+	for {
+		next := -1
+		for _, i := range f.lists {
+			if f.overCap[i] || blocked[i] || f.kept[i] == len(f.fields[i].full) {
+				continue
+			}
+			if next < 0 || f.kept[i] < f.kept[next] {
+				next = i
+			}
+		}
+		if next < 0 {
+			break
+		}
+		f.kept[next]++
+		if f.size() > maxResultBytes {
+			f.kept[next]--
+			blocked[next] = true
+		}
+	}
+	return encodeFields(f.fields, f.state()), true
+}
+
+// largestField names the non-list member with the longest encoding.
+func largestField(fields []field) string {
+	name, size := "", -1
+	for _, f := range fields {
+		if f.full == nil && len(f.raw) > size {
+			name, size = f.key, len(f.raw)
+		}
+	}
+	return name
+}
+
+func fieldRaw(fields []field, name string) json.RawMessage {
+	for _, f := range fields {
+		if f.key == name {
+			return f.raw
+		}
+	}
+	return nil
 }
 
 // decodeFields reads payload as a JSON object, keeping its members' order; a
@@ -203,77 +367,6 @@ func encodeFields(fields []field, t truncation) []byte {
 	return b.Bytes()
 }
 
-// shareScale is the resolution of the share of each list that is kept.
-const shareScale = 1 << 20
-
-// shrinkLists shortens every non-empty top-level list to the same share of its
-// length, the largest share that fits with the response_truncated object, so no
-// list is wiped while another stays whole. next_cursor is dropped only when the
-// list it pages is shortened.
-func shrinkLists(fields []field, t *truncation, s resultShape) ([]byte, bool) {
-	var lists []int
-	for i, f := range fields {
-		if len(f.full) > 0 {
-			lists = append(lists, i)
-		}
-	}
-	if len(lists) == 0 {
-		return nil, false
-	}
-	hasCursor := slices.ContainsFunc(fields, func(f field) bool { return f.key == "next_cursor" })
-	// A list whose first entry alone is over the cap can show nothing; it is
-	// emptied up front so it does not drag the other lists' share to 0.
-	overCap := map[int]bool{}
-	for _, i := range lists {
-		overCap[i] = entryOverCap(fields, fields[i].key)
-	}
-	encode := func(share int) []byte {
-		*t = truncation{ResultBytes: t.ResultBytes, MaxBytes: t.MaxBytes}
-		for _, i := range lists {
-			// Rounded up, so a short list keeps its entries until the share reaches 0.
-			n := (len(fields[i].full)*share + shareScale - 1) / shareScale
-			if overCap[i] {
-				n = 0
-			}
-			fields[i].list = fields[i].full[:n:n]
-			if n < len(fields[i].full) {
-				t.Lists = append(t.Lists, listCut{Field: fields[i].key, Kept: n, Total: len(fields[i].full), EntryOverCap: overCap[i]})
-				if hasCursor && fields[i].key == s.pages {
-					t.NextCursorDropped = true
-				}
-			}
-		}
-		t.HowToPage = howToPage(fields, *t, s)
-		return encodeFields(fields, *t)
-	}
-	// Encoded size grows with the share, so the largest share that fits is found by bisection.
-	share := sort.Search(shareScale, func(sh int) bool { return len(encode(sh)) > maxResultBytes }) - 1
-	if share < 0 {
-		return nil, false
-	}
-	out := encode(share)
-	if len(out) > maxResultBytes {
-		return nil, false
-	}
-	return out, true
-}
-
-// entryOverCap reports whether the first entry of the named list alone, with
-// every other list emptied, is over the cap.
-func entryOverCap(fields []field, name string) bool {
-	probe := make([]field, len(fields))
-	for i, f := range fields {
-		probe[i] = f
-		if f.full != nil {
-			probe[i].list = f.full[:0:0]
-			if f.key == name {
-				probe[i].list = f.full[:1:1]
-			}
-		}
-	}
-	return len(encodeFields(probe, truncation{})) > maxResultBytes
-}
-
 // howToPage says, for each shortened list, what to send next to read what it
 // left out, naming only arguments the call's form takes.
 func howToPage(fields []field, t truncation, s resultShape) string {
@@ -299,7 +392,7 @@ func readRest(fields []field, c listCut, t truncation, s resultShape) string {
 	}
 	switch {
 	case c.Kept == 0:
-		return "emptied to make room for the other lists; " + narrowing(s)
+		return "the other lists' entries left no room; " + narrowing(s)
 	case limit == 0:
 		// One unit holds every entry: a smaller limit cannot shrink it.
 		return narrowing(s)
@@ -346,8 +439,8 @@ func unitLimit(fields []field, name, unit string) int {
 
 // narrowing names what narrows this call's result.
 func narrowing(s resultShape) string {
-	if s.unpaged != "" {
-		return s.unpaged
+	if s.narrow != nil {
+		return s.narrow(s.callArgs)
 	}
 	if s.args["since"] {
 		return "narrow since (a shorter window) or the filters"

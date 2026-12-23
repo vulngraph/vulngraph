@@ -80,14 +80,6 @@ func TestBoundBlastGraph(t *testing.T) {
 		require.True(t, out.Blast.EdgesTruncated)
 	})
 
-	t.Run("an edge to an asset the walk never listed is not a cut", func(t *testing.T) {
-		out := boundedGraph(t, graphAssets(3, ascending), []respond.EdgeRef{
-			{SrcID: "a00", DstID: "a01"}, {SrcID: "a00", DstID: "elsewhere"},
-		})
-		require.Len(t, out.Blast.GraphEdges, 2, "passed on as the finding page has it")
-		require.False(t, out.Blast.EdgesTruncated)
-	})
-
 	t.Run("an edge to an asset this bound dropped is a cut", func(t *testing.T) {
 		assets := graphAssets(maxContextGraphAssets+1, func(i int) uint8 { return uint8(100 - i) })
 		last := assets[len(assets)-1].ID

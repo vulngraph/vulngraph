@@ -158,9 +158,11 @@ type tool struct {
 	// does not count entries (list_note_suggestions counts accounts).
 	pageUnit string
 	// pagedWhen reports whether a call's form takes cursor and limit; nil means
-	// every form does. unpagedHint is the truncation advice for the other forms.
-	pagedWhen   func(args map[string]any) bool
-	unpagedHint string
+	// every form does. narrow, when set, is the truncation advice on how to
+	// narrow a call, built from its own arguments; nil names the schema's
+	// filters the call did not pass.
+	pagedWhen func(args map[string]any) bool
+	narrow    func(args map[string]any) string
 }
 
 // Handler is the MCP JSON-RPC endpoint.

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/findingctx"
+	"github.com/vulngraph/vulngraph/internal/app/respond"
 )
 
 // sentinels fills every exported field reachable from a value with a value
@@ -270,7 +271,6 @@ var oldFindingContextKeys = map[string]string{
 var derivedFromOtherSources = map[string]string{
 	"$.Finding.Dependents":                "the live dependents read supersedes enrich's stamp",
 	"$.Finding.Unused":                    "the live liveness read supersedes enrich's stamp",
-	"$.SupplyChain.DeployState":           "deploy_state is computed from the lineage (SupplyChainPath.State)",
 	"$.SupplyChain.SBOMKnown":             "the SBOM counts are present exactly when it is true",
 	"$.Suppression.Suppression.FindingID": "the suppression's finding is this one",
 }
@@ -282,6 +282,9 @@ var derivedFromOtherSources = map[string]string{
 func TestGetFindingContext_KeepsEveryOldField(t *testing.T) {
 	var fc findingctx.FindingContext
 	(&sentinels{}).fill(reflect.ValueOf(&fc).Elem())
+	// The finding page lists only edges between its listed assets.
+	fc.Blast.GraphAssets = append(fc.Blast.GraphAssets, respond.AssetRef{ID: "v-dst", Name: "v-dst-name", Type: "v-dst-type", Score: 1})
+	fc.Blast.GraphEdges[0].SrcID, fc.Blast.GraphEdges[0].DstID = fc.Blast.GraphAssets[0].ID, "v-dst"
 	old := jsonLeafValues(t, fc)
 
 	h := NewHandler(fakeAssets{}, fakeFindings{}, fixedFindingCtx{fc}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil)

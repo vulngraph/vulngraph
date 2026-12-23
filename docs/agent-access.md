@@ -328,19 +328,25 @@ Every tool the endpoint registers:
 
 Every successful tool result is JSON text wrapped in `<<<UNTRUSTED>>>` ... `<<<END UNTRUSTED>>>` markers. The
 JSON payload is capped at 100 KiB. A larger result is never cut mid-byte: it stays valid JSON. Its top-level
-lists are shortened to the same share of their length, the largest share that fits (a top-level list becomes
-`items`), its other members are kept in order, and a `response_truncated` object at the end gives
-`result_bytes`, `max_bytes`, the `lists` cut (`field`, `kept`, `total`, and `entry_over_cap: true` for a list
-whose first entry alone is over the cap, which is emptied without taking the other lists with it) and
-`how_to_page`. `how_to_page` names only arguments the call's form takes: `limit` set to the shortened list's own
-`kept` (for `list_note_suggestions`, whose `limit` counts accounts, the accounts the kept suggestions cover, always
-fewer than were returned), `since` or the filters the call did not pass, `max_nodes` for `run_cypher`, and, for an
-entry over the cap, the tool that reads one entry (`get_finding_context`, `get_asset_context`). `list_notes` pages
-only with `claims: all`; for its subject and relation forms the advice is to narrow a relation to one subject or
-to list the claims with `claims: all`. When the list a cursor pages is shortened, `next_cursor` is left out, since
-it would skip the dropped entries (`next_cursor_dropped: true`): call again with the same `cursor` and the advised
-`limit`. Shortening any other list keeps `next_cursor`. A result with no list to shorten is replaced by the `response_truncated` object alone;
-`get_asset_context` and `get_finding_context` bound their nested lists so that does not happen to them. A second text block
+lists (a top-level list becomes `items`) are refilled from empty, one entry at a time in round-robin order, each
+in its own order, while the next entry still fits beside the `response_truncated` notice, so lists of similar
+entries stay within one entry of each other and no list stops while its next entry would fit. Its other members
+are kept in order, and the `response_truncated` object at the end gives `result_bytes`, `max_bytes`, the `lists`
+cut (`field`, `kept`, `total`, and `entry_over_cap: true` only for a list whose first entry alone does not fit
+with every other list empty) and `how_to_page`. `how_to_page` names only arguments the call's form takes and has
+not passed: `limit` set to the shortened list's own `kept` (for `list_note_suggestions`, whose `limit` counts
+accounts, the accounts the kept suggestions cover, always fewer than were returned), `since` or the narrowing
+filters (never `sort`, `include_resolved` or a paging argument), `max_nodes` for `run_cypher`, and, for an entry
+over the cap, the tool that reads one entry (`get_finding_context`, `get_asset_context`). `list_notes` pages only
+with `claims: all`. For a relation, the advice is to add the subject arguments not yet passed or, for a claim
+relation not on a finding, to drop `relation` and call with `claims: all`; for one subject's notes, and for a
+relation already narrowed to one subject, it says the form cannot return the rest and points to the subject's
+page in the UI or `GET /api/notes` with the same arguments. When the list a cursor pages is shortened,
+`next_cursor` is left out, since it would skip the dropped entries (`next_cursor_dropped: true`): call again with
+the same `cursor` and the advised `limit`. Shortening any other list keeps `next_cursor`. When nothing can be
+shown, the result is the `response_truncated` object alone, and `how_to_page` says why: the result has no list to
+shorten, or even with every list emptied a named field is over the cap. `get_asset_context` and
+`get_finding_context` bound their nested lists so that does not happen to them. A second text block
 outside the markers repeats it as `[truncated: result was N bytes, over the 102400-byte cap; ...]`, so data
 inside the markers cannot fake or hide it. The cap bounds the
 payload, not the final bytes: escaping marker look-alikes inside the data can grow the text, in the worst case

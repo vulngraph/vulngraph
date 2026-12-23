@@ -8502,8 +8502,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCapResult", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/result_cap.go",
-		Old:  "\tif fields, ok := decodeFields(payload); ok {\n",
-		New:  "\tif fields, ok := decodeFields(payload); ok {\n\t\treturn string(payload[:maxResultBytes]), noticeFor(t)\n",
+		Old:  "\tfields, ok := decodeFields(payload)\n",
+		New:  "\treturn string(payload[:maxResultBytes]), noticeFor(t)\n\tfields, ok := decodeFields(payload)\n",
 		Why:  "an over-cap MCP result is cut at a byte offset, so the client receives invalid JSON that does not say how to page",
 	},
 	{
@@ -8621,8 +8621,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCapResult", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/result_cap.go",
-		Old:  "\t\tif hasCursor && fields[i].key == s.pages {\n",
-		New:  "\t\tif hasCursor {\n",
+		Old:  "\t\t\tif f.hasCursor && f.fields[i].key == f.s.pages {\n",
+		New:  "\t\t\tif f.hasCursor {\n",
 		Why:  "shortening a list the cursor does not page drops next_cursor, so the agent cannot read the next page at all",
 	},
 	{
@@ -8717,7 +8717,7 @@ var mutations = []Mutation{
 		Why:  "list_decisions with limit 0 asks for the REST page size, which overflows the response cap",
 	},
 	{
-		Guard: "TestCapResult_ListNotesAdviceFollowsTheForm", Pkg: "./internal/app/mcp",
+		Guard: "TestCapResult_ListNotesAdviceFollowsTheCall", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_notes_read.go",
 		Old:  "func(args map[string]any) bool { return args[\"claims\"] == \"all\" }",
 		New:  "func(args map[string]any) bool { return true }",
@@ -8726,16 +8726,16 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCapResult_EntryOverCapOnlyWhenOneEntryIs", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/result_cap.go",
-		Old:  "\t\t\tif overCap[i] {\n\t\t\t\tn = 0\n\t\t\t}\n",
-		New:  "",
-		Why:  "one entry too large to list drags every other list down to nothing with it",
+		Old:  "\t\tf.overCap[i] = f.size() > maxResultBytes\n",
+		New:  "\t\tf.overCap[i] = false\n",
+		Why:  "a list whose one entry can never fit is not named as such, so the agent keeps shrinking a limit that cannot help",
 	},
 	{
-		Guard: "TestCapResult_ShortensListsInProportion", Pkg: "./internal/app/mcp",
+		Guard: "TestCapResult_RandomShapes", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/result_cap.go",
-		Old:  "\t\t\tn := (len(fields[i].full)*share + shareScale - 1) / shareScale\n",
-		New:  "\t\t\tn := min(len(fields[i].full), share/1024)\n",
-		Why:  "lists are cut to the same count rather than the same share, so a short list stays whole while a long one is gutted",
+		Old:  "\t\t\tif next < 0 || f.kept[i] < f.kept[next] {\n",
+		New:  "\t\t\tif next < 0 {\n",
+		Why:  "the exact pass fills the first list it finds, so one list ends entries ahead of another the same size",
 	},
 	{
 		Guard: "TestCapResult_SuggestionsAdviceShrinksTheRequest", Pkg: "./internal/app/mcp",
@@ -8761,9 +8761,9 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBoundBlastGraph", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_finding_context.go",
-		Old:  "\t\tcase (listed[e.SrcID] && !kept[e.SrcID]) || (listed[e.DstID] && !kept[e.DstID]):\n",
-		New:  "\t\tcase !kept[e.SrcID] || !kept[e.DstID]:\n",
-		Why:  "an edge to an asset the walk never listed is dropped and reported as a cut of the blast graph",
+		Old:  "\t\tcase !kept[e.SrcID] || !kept[e.DstID]:\n",
+		New:  "\t\tcase !kept[e.SrcID] && !kept[e.DstID]:\n",
+		Why:  "an edge to an asset this bound dropped is kept and not reported, so the graph names an asset it does not list",
 	},
 	{
 		Guard: "TestGetFindingContext_KeepsEveryOldField", Pkg: "./internal/app/mcp",
@@ -8771,6 +8771,41 @@ var mutations = []Mutation{
 		Old:  "SourceReason: fc.Provenance.SourceReason,",
 		New:  "SourceReason: fc.Provenance.SourceConfidence,",
 		Why:  "a field is filled from the wrong source, which a key-presence check cannot see",
+	},
+	{
+		Guard: "TestGetFindingContext_KeepsEveryOldField", Pkg: "./internal/app/mcp",
+		File: "internal/app/findingctx/handler.go",
+		Old:  "DeployState: string(sc.State()),",
+		New:  "DeployState: string(sc.ExposureTier),",
+		Why:  "the deploy state is filled from the exposure tier, which an exemption for computed fields would hide",
+	},
+	{
+		Guard: "TestCapResult_NonListBulkIsNamed", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/result_cap.go",
+		Old:  "\tif f.size() > maxResultBytes {\n\t\treturn nil, false\n\t}\n",
+		New:  "",
+		Why:  "a result whose bulk is outside its lists is still sent over the cap, with its entries blamed for it",
+	},
+	{
+		Guard: "TestResultShape_Filters", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/result_cap.go",
+		Old:  "\t\tif !nonNarrowing[k] && !s.set[k] {\n",
+		New:  "\t\tif !s.set[k] {\n",
+		Why:  "truncation advice offers sort, include_resolved or a paging argument as a way to narrow the result",
+	},
+	{
+		Guard: "TestResultShape_Filters", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/result_cap.go",
+		Old:  "\tcase bool:\n\t\treturn v\n",
+		New:  "\tcase bool:\n\t\treturn true\n",
+		Why:  "a filter passed as false counts as set, so the advice stops offering it",
+	},
+	{
+		Guard: "TestCapResult_ListNotesAdviceFollowsTheCall", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_notes_read.go",
+		Old:  "\t\tif relation != note.RelationNote && kind != note.SubjectFinding {\n",
+		New:  "\t\tif true {\n",
+		Why:  "list_notes advises claims=all for plain notes or a finding, a call that cannot return those rows",
 	},
 }
 

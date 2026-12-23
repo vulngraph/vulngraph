@@ -119,10 +119,6 @@ func newFindingContextResult(fc findingctx.FindingContext) findingContextResult 
 // whole walk.
 func boundBlastGraph(out *findingContextResult) {
 	b := &out.Blast
-	listed := make(map[string]bool, len(b.GraphAssets))
-	for _, a := range b.GraphAssets {
-		listed[a.ID] = true
-	}
 	if len(b.GraphAssets) > 1 {
 		// The seed is first; the rest go highest risk first, whatever the walk's size.
 		rest := b.GraphAssets[1:]
@@ -141,9 +137,9 @@ func boundBlastGraph(out *findingContextResult) {
 	edges := b.GraphEdges[:0:0]
 	for _, e := range b.GraphEdges {
 		switch {
-		case (listed[e.SrcID] && !kept[e.SrcID]) || (listed[e.DstID] && !kept[e.DstID]):
-			// This bound removed an end. An edge to an asset the walk never
-			// listed is passed on as the finding page has it, and is no cut.
+		case !kept[e.SrcID] || !kept[e.DstID]:
+			// The finding page lists only edges between its listed assets, so
+			// a missing end is one this bound removed.
 			b.GraphEdgesTruncated = true
 		case len(edges) == maxContextGraphEdges:
 			b.GraphEdgesTruncated = true

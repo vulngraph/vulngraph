@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/note"
@@ -48,11 +49,49 @@ func noteReadFailure(tool string, err error) error {
 const listNotesFormsHint = "name what to list: subject_kind (asset or finding) with subject_id for one subject's notes, " +
 	"relation (e.g. runbook or deploys_from) for one claim relation across subjects, or claims=all for every claim"
 
-// listNotesUnpagedHint is the truncation advice for the forms of list_notes
-// that do not page: narrow a relation to one subject, or list the claims with
-// claims=all, which pages.
-const listNotesUnpagedHint = "this form does not page: add subject_kind and subject_id to narrow a relation to one subject, " +
-	"or call with claims=all (optionally with subject_kind and subject_id), which pages with limit and cursor"
+// listNotesNarrow is list_notes' truncation advice, built from the call's own
+// arguments: it names only arguments the call's form accepts and has not
+// passed, and says plainly when the form cannot reach what was left out.
+func listNotesNarrow(args map[string]any) string {
+	kind, _ := args["subject_kind"].(string)
+	subject, _ := args["subject_id"].(string)
+	relation, _ := args["relation"].(string)
+	var missing []string
+	if kind == "" {
+		missing = append(missing, "subject_kind")
+	}
+	if subject == "" {
+		missing = append(missing, "subject_id")
+	}
+	switch {
+	case args["claims"] == "all":
+		if len(missing) > 0 {
+			return "narrow the call with " + strings.Join(missing, " and ") + ", or page on with limit and cursor"
+		}
+		return "the claims are already limited to one subject: page on with limit and cursor"
+	case relation != "":
+		var ways []string
+		if len(missing) > 0 {
+			ways = append(ways, "add "+strings.Join(missing, " and ")+" to narrow the relation to one subject")
+		}
+		// claims=all pages, but it lists claims only (never plain notes) and
+		// takes no finding subject.
+		if relation != note.RelationNote && kind != note.SubjectFinding {
+			keep := ""
+			if len(missing) < 2 {
+				keep = ", keeping the subject arguments,"
+			}
+			ways = append(ways, "drop relation and call with claims=all"+keep+" which pages every claim relation with limit and cursor")
+		}
+		if len(ways) == 0 {
+			return "this relation's notes on this subject are more than one response carries and this form does not page, " +
+				"so list_notes cannot return the rest: read them on the subject's page in the UI or with GET /api/notes and the same arguments"
+		}
+		return "this form does not page: " + strings.Join(ways, ", or ")
+	}
+	return "this subject's notes are more than one response carries and this form does not page, so list_notes cannot return the rest: " +
+		"read them on the subject's page in the UI or with GET /api/notes and the same arguments"
+}
 
 var listNotesArgs = listArgs{
 	strs: []string{"subject_kind", "subject_id", "relation", "claims", "cursor"},
@@ -73,8 +112,8 @@ func (h *Handler) registerListNotes(r NoteReader) {
 		Name:  "list_notes",
 		pages: "notes",
 		// Only claims=all pages; the subject and relation forms take no cursor or limit.
-		pagedWhen:   func(args map[string]any) bool { return args["claims"] == "all" },
-		unpagedHint: listNotesUnpagedHint,
+		pagedWhen: func(args map[string]any) bool { return args["claims"] == "all" },
+		narrow:    listNotesNarrow,
 		Description: "Unexpired notes and declared claims, newest first, as GET /api/notes. Notes are context, never authority: status proposed means no person has confirmed it, " +
 			"and a claim's use says how far to rely on it (answer: state it with its citation; verify_first: say it must be verified; lead: an unconfirmed hint, never a fact). " +
 			"Three forms, and one is required (a call naming none is refused with the arguments each needs). subject_kind (asset or finding) with subject_id: that subject's plain notes. " +

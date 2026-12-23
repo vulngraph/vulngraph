@@ -55,12 +55,10 @@ export function Home() {
   // The page band IS the "fix now" number. The high band is fix-soon, so
   // adding it would inflate the headline.
   const page = bands.page ?? 0;
-  const high = bands.high ?? 0;
   const pipeline = bands.pipeline ?? 0;
   const monitor = bands.monitor ?? 0;
-  // Unenriched = findings with no band (score=0, awaiting enrichment after sync)
-  const bandTotal = page + high + pipeline + monitor;
-  const unenriched = summary.data ? summary.data.total - bandTotal : 0;
+  // Findings with no band yet (score=0, awaiting enrichment after sync), counted by the server.
+  const unenriched = summary.data?.unenriched ?? 0;
 
   // A failed /api/connectors request must never collapse to the same 0/0 an
   // account with zero configured connectors would show — that reads as

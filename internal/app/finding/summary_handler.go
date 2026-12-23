@@ -12,6 +12,8 @@ type summaryResponse struct {
 	Total      int            `json:"total"`
 	BySeverity map[string]int `json:"by_severity"`
 	ByBand     map[string]int `json:"by_band"`
+	// Unenriched counts findings with no band yet: total minus every band.
+	Unenriched int `json:"unenriched"`
 	// Owner/environment facets: "" is the not-yet-resolved bucket, "unowned"
 	// the resolved-to-nobody one (see finding.Summary).
 	ByOwner       map[string]int `json:"by_owner"`
@@ -34,7 +36,7 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := summaryResponse{
-		Total: sum.Total, BySeverity: map[string]int{}, ByBand: sum.ByBand,
+		Total: sum.Total, BySeverity: map[string]int{}, ByBand: sum.ByBand, Unenriched: sum.Unenriched,
 		ByOwner: countsOrEmpty(sum.ByOwner), ByEnvironment: countsOrEmpty(sum.ByEnvironment),
 		RuntimeAlerts: sum.RuntimeAlerts, ComputedAt: sum.ComputedAt.UTC(),
 	}

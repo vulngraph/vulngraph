@@ -15,6 +15,10 @@ type Summary struct {
 	Total      int
 	BySeverity map[Severity]int
 	ByBand     map[string]int // keyed by enrich band; unenriched findings (empty band) are excluded
+	// Unenriched counts the open findings with no band yet (score 0, awaiting
+	// enrichment): Total minus the banded findings, computed here so the UI and
+	// the MCP tool report one number.
+	Unenriched int
 	// ByOwner and ByEnvironment are the findings list's owner/environment facets.
 	// ByOwner is keyed by owner team, with OwnerUnowned for findings resolved to
 	// nobody and "" for findings whose owner has not been resolved yet — kept as
@@ -137,6 +141,8 @@ func (s *Summary) add(sev Severity, band, owner, env string, n int) {
 	s.BySeverity[sev] += n
 	if band != "" {
 		s.ByBand[band] += n
+	} else {
+		s.Unenriched += n
 	}
 	s.ByOwner[owner] += n
 	s.ByEnvironment[env] += n

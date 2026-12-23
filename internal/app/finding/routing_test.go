@@ -109,4 +109,5 @@ func TestSummaryAdd_KeepsUnresolvedAndUnownedApart(t *testing.T) {
 	require.Equal(t, map[string]int{"payments": 2, OwnerUnowned: 3, "": 4}, s.ByOwner)
 	require.Equal(t, map[string]int{"prod": 2, "unknown": 3, "": 4}, s.ByEnvironment)
 	require.Equal(t, map[string]int{"page": 2}, s.ByBand)
+	require.Equal(t, 7, s.Unenriched, "findings with no band are counted as unenriched")
 }

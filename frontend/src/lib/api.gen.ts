@@ -3427,6 +3427,8 @@ export interface components {
             by_band: {
                 [key: string]: number;
             };
+            /** @description Open findings with no score band yet (awaiting enrichment): total minus the sum of by_band. */
+            unenriched: number;
             /** @description Open findings per owner team — the owner facet. `unowned` counts findings whose owner resolved to nobody; the empty-string key counts findings whose owner has not been resolved yet (kept apart from unowned on purpose). */
             by_owner: {
                 [key: string]: number;

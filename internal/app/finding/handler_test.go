@@ -254,3 +254,23 @@ func TestListHandler_BadLimit_400(t *testing.T) {
 	h.List(rec, req)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 }
+
+func TestSummaryHandler_ReportsUnenrichedServerSide(t *testing.T) {
+	h, _ := newTestHandler([]Finding{
+		{ID: "1", Severity: SeverityHigh, ScoreBand: "page"},
+		{ID: "2", Severity: SeverityLow},
+		{ID: "3", Severity: SeverityLow},
+	})
+	rec := httptest.NewRecorder()
+	h.Summary(rec, httptest.NewRequest(http.MethodGet, "/api/findings/summary", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var got struct {
+		Total      int            `json:"total"`
+		ByBand     map[string]int `json:"by_band"`
+		Unenriched *int           `json:"unenriched"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.NotNil(t, got.Unenriched, "unenriched must always be present")
+	require.Equal(t, 2, *got.Unenriched)
+	require.Equal(t, got.Total-got.ByBand["page"], *got.Unenriched)
+}

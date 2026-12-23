@@ -47,6 +47,20 @@ type fakeGraph struct {
 	outReach   []asset.Asset   // what a plain outward walk of a pod finds
 	outErr     error
 	outTrunc   bool
+	// unswept makes ExposureTier answer unknown (no completed sweep covered the
+	// asset); tierErr fails it. By default the asset's tier is none.
+	unswept bool
+	tierErr error
+}
+
+func (f fakeGraph) ExposureTier(context.Context, asset.Asset) (string, error) {
+	switch {
+	case f.tierErr != nil:
+		return asset.ExposureTierUnknown, f.tierErr
+	case f.unswept:
+		return asset.ExposureTierUnknown, nil
+	}
+	return asset.PublicAccessNone, nil
 }
 
 func (f fakeGraph) BlastRadius(_ context.Context, seed string, _ int) (asset.BlastRadius, error) {
@@ -223,6 +237,18 @@ func TestInvestigateWorkload(t *testing.T) {
 		require.Equal(t, true, info["exposure_known"])
 		require.Equal(t, "none", info["internet_exposure"])
 		require.Contains(t, out["investigation_summary"], "no internet route found")
+	})
+	t.Run("no route in the walk is unknown until a sweep covered the workload", func(t *testing.T) {
+		for name, g := range map[string]fakeGraph{
+			"unswept":   func() fakeGraph { g := g; g.unswept = true; return g }(),
+			"tier read": func() fakeGraph { g := g; g.tierErr = errors.New("down"); return g }(),
+		} {
+			out := investigateWorkload(g, &fakeImageFindings{})
+			info := out["workload"].(map[string]any)
+			require.Equal(t, false, info["exposure_known"], name)
+			require.NotContains(t, info, "internet_exposure", name)
+			require.NotContains(t, out["investigation_summary"], "no internet route found", name)
+		}
 	})
 	t.Run("an inbound walk cut at its node budget leaves exposure unknown", func(t *testing.T) {
 		g := g

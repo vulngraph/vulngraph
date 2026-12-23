@@ -28,7 +28,9 @@ var routeEvidenceKeys = []string{"via", "service", "via_pod"}
 // carries its public_access tier: possible is never stated as confirmed.
 // exposure_known is false when any read failed or was cut short (the walk hit
 // its node budget, more pods than are walked, more routes than are checked);
-// internet_exposure is then the strongest route found, never "none".
+// internet_exposure is then the strongest route found, never "none". A walk
+// that found no route says "none" only when the asset's own exposure tier is
+// none, and is otherwise unknown.
 func exposure(ctx context.Context, g WorkloadGraph, a asset.Asset, pods []asset.Asset, podsComplete bool, info map[string]any) {
 	complete := podsComplete
 	var routes []map[string]string
@@ -75,8 +77,22 @@ func exposure(ctx context.Context, g WorkloadGraph, a asset.Asset, pods []asset.
 	case exposurePossible:
 		info["internet_exposure"] = exposurePossible
 	default:
-		if complete {
+		// No route in the walk is not "none" until a completed sweep covered the
+		// workload: an asset the exposure rules never evaluated has no edge too.
+		if !complete {
+			break
+		}
+		tier, err := g.ExposureTier(ctx, a)
+		switch {
+		case err != nil:
+			log.FromContext(ctx).Warn().Err(err).Str("asset_id", a.ID).Msg("assetctx: workload exposure tier unavailable")
+			info["exposure_known"] = false
+		case tier == exposureNone:
 			info["internet_exposure"] = exposureNone
+		case tier == exposureConfirmed || tier == exposurePossible:
+			info["internet_exposure"] = tier
+		default:
+			info["exposure_known"] = false
 		}
 	}
 }

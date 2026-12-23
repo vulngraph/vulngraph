@@ -15,21 +15,29 @@ import (
 )
 
 const (
-	failExposure = "exposure lookup failed"
-	failBlast    = "blast radius walk failed"
-	failFindings = "findings lookup failed"
+	failExposure    = "exposure lookup failed"
+	failExposureNot = "internet exposure could not be established"
+	failBlast       = "blast radius walk failed"
+	failFindings    = "findings lookup failed"
 )
 
 // fill starts the independent sub-lookups for one asset. Each writes only its
 // own sections of ac and degrades to "unavailable" on error or panic.
 func (s *Service) fill(ctx context.Context, wg *sync.WaitGroup, sem chan struct{}, a asset.Asset, ac *AssetContext) {
 	spawn(ctx, wg, sem, "exposure", func(reason string) { ac.Exposure = Exposure{Availability: Availability{Reason: reason}} }, func() string {
-		exposed, err := s.assets.IsExposedEdge(ctx, a.ID)
+		tier, err := s.assets.ExposureTier(ctx, a)
 		if err != nil {
 			log.FromContext(ctx).Error().Err(err).Str("asset_id", a.ID).Msg("alertctx: exposure lookup failed")
 			return failExposure
 		}
-		ac.Exposure = Exposure{Availability: Availability{Known: true}, ExposedToInternet: exposed}
+		switch tier {
+		case asset.PublicAccessConfirmed, asset.PublicAccessPossible:
+			ac.Exposure = Exposure{Availability: Availability{Known: true}, ExposedToInternet: true, Tier: tier}
+		case asset.PublicAccessNone:
+			ac.Exposure = Exposure{Availability: Availability{Known: true}, Tier: tier}
+		default:
+			return failExposureNot
+		}
 		return ""
 	})
 	spawn(ctx, wg, sem, "blast", func(reason string) { ac.Blast = Blast{Availability: Availability{Reason: reason}} }, func() string {

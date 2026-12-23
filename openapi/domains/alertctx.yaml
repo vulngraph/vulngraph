@@ -108,7 +108,8 @@ components:
           properties:
             known: { type: boolean }
             unavailable_reason: { type: string }
-            exposed_to_internet: { type: boolean }
+            exposed_to_internet: { type: boolean, description: 'True for a confirmed or possible exposure. Meaningful only when known is true.' }
+            exposure_tier: { type: string, enum: [confirmed, possible, none], description: 'The graded exposure; absent when known is false.' }
         blast_radius:
           type: object
           required: [known, count, by_type, top_reachable, truncated]

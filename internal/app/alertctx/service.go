@@ -21,7 +21,7 @@ type AssetIndex interface {
 // Assets hydrates assets and answers direct exposure. asset.Service implements it.
 type Assets interface {
 	ByIDs(ctx context.Context, ids []string) ([]asset.Asset, error)
-	IsExposedEdge(ctx context.Context, assetID string) (bool, error)
+	ExposureTier(ctx context.Context, a asset.Asset) (string, error)
 }
 
 // BlastWalker walks the attacker-direction blast radius. asset.Service

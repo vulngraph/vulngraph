@@ -1,0 +1,124 @@
+package asset
+
+import (
+	"errors"
+	"slices"
+	"strings"
+)
+
+// ErrNoLocations is returned for an asset whose install locations are not
+// defined: only packages and container images have them.
+var ErrNoLocations = errors.New("asset: locations are defined for packages and container images only")
+
+const (
+	// DefaultLocationImages and MaxLocationImages bound how many images one
+	// locations read returns; a package shipped in more is reported truncated.
+	DefaultLocationImages = 50
+	MaxLocationImages     = 200
+
+	// locationRunnerEdges bounds the runs_image edges read for one page of
+	// images, and maxRunningShown the workloads listed per image.
+	locationRunnerEdges = 2000
+	maxRunningShown     = 10
+)
+
+// LocationsFilter bounds one locations read. Limit 0 means DefaultLocationImages.
+// AccountIn limits the answer to those accounts (estatescope); empty is no limit.
+type LocationsFilter struct {
+	Limit     int
+	AccountIn []string
+}
+
+// Locations answers "where is this asset installed": the container images that
+// ship a package, and for each image the workloads running it and the
+// repositories that claim it. Images is empty only when the read found none.
+type Locations struct {
+	AssetID string
+	Images  []InstalledImage
+	// Truncated means the image list stopped at the limit: counts and accounts
+	// describe the returned images only, never the whole estate.
+	Truncated bool
+	// RunningTruncated means the workload read stopped at its cap: an image
+	// without workloads is then unknown, and running counts are lower bounds.
+	RunningTruncated bool
+	// OtherRunners counts runners of the package that are not container
+	// images (virtual machines, repositories), so the image list is not read
+	// as the whole footprint.
+	OtherRunners int
+}
+
+// AccountIDs returns the distinct accounts of the images, sorted.
+func (l Locations) AccountIDs() []string {
+	var accounts []string
+	for _, im := range l.Images {
+		if im.AccountID != "" && !slices.Contains(accounts, im.AccountID) {
+			accounts = append(accounts, im.AccountID)
+		}
+	}
+	slices.Sort(accounts)
+	return accounts
+}
+
+// RunningImageCount counts the images with at least one running workload.
+func (l Locations) RunningImageCount() int {
+	n := 0
+	for _, im := range l.Images {
+		if im.RunningCount > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// InstalledImage is one container image, as an install location.
+type InstalledImage struct {
+	ID         string
+	Repository string // image name without tag or digest
+	Tag        string // empty when the image is known by digest alone
+	Digest     string
+	AccountID  string
+	Region     string
+	Provider   Provider
+	InRegistry bool
+	PushedAt   string
+	// RunningCount is the number of live workloads with a fresh runs_image
+	// edge to the image; Running lists the first few. RunningKnown is false
+	// when the workload read was cut short and found none for this image.
+	RunningCount int
+	RunningKnown bool
+	Running      []RunningWorkload
+	// Owners are the repositories a defined_in edge ties the image to. Empty
+	// means no evidence links one, which is unknown, not "unowned".
+	Owners []ImageOwner
+}
+
+// RunningWorkload is a workload (pod, ECS service, ...) running an image.
+type RunningWorkload struct {
+	ID        string
+	Type      string
+	Name      string
+	Cluster   string
+	Namespace string
+	AccountID string
+}
+
+// ImageOwner is a repository linked to an image. Provenance is the edge's own
+// account of how it was derived; Confidence is its grade.
+type ImageOwner struct {
+	ID         string
+	Name       string
+	Provenance string
+	Confidence string
+}
+
+// splitImageName splits a container_image asset name ("registry/repo[:tag]")
+// into repository and tag. A colon is a tag separator only after the last '/'.
+func splitImageName(name string) (repository, tag string) {
+	if i := strings.Index(name, "@"); i >= 0 {
+		name = name[:i]
+	}
+	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
+		return name[:i], name[i+1:]
+	}
+	return name, ""
+}

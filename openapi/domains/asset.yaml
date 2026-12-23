@@ -93,6 +93,36 @@ components:
               application/problem+json:
                 schema: { $ref: '../openapi.yaml#/components/schemas/Problem' }
 
+    getAssetLocations:
+      get:
+        operationId: getAssetLocations
+        tags: [assets]
+        summary: Where a package or container image is installed and running
+        description: >
+          For a package, the container images with a fresh runs_package edge to it; for a container image,
+          the image itself. Each image carries the workloads running it (fresh runs_image edges) and the
+          repositories linked to it (fresh defined_in edges). A read that fails is a 503, never an empty list.
+        parameters:
+          - { $ref: '../openapi.yaml#/components/parameters/IdPath' }
+          - name: limit
+            in: query
+            description: Max images to return (default 50, capped at 200).
+            schema: { type: integer, minimum: 1 }
+        responses:
+          '200':
+            description: The install locations.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/AssetLocations' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+          '503':
+            description: The locations could not be read, so nothing is known about where the asset is installed.
+            content:
+              application/problem+json:
+                schema: { $ref: '../openapi.yaml#/components/schemas/Problem' }
+
     getAssetChanges:
       get:
         operationId: getAssetChanges
@@ -242,6 +272,66 @@ components:
         edges:
           type: array
           items: { $ref: '#/components/schemas/Edge' }
+    AssetLocations:
+      type: object
+      required: [asset_id, image_count, running_image_count, accounts, truncated, running_truncated, other_runner_count, images]
+      properties:
+        asset_id: { type: string }
+        image_count: { type: integer, description: 'Images in this response; a lower bound when truncated.' }
+        running_image_count: { type: integer, description: 'Images with at least one running workload.' }
+        accounts:
+          type: array
+          description: Distinct accounts of the returned images.
+          items: { type: string }
+        truncated: { type: boolean, description: 'The image list stopped at the limit, so counts and accounts cover only the returned images.' }
+        running_truncated: { type: boolean, description: 'The workload read stopped at its cap; an image with running_known false has no measurement.' }
+        other_runner_count:
+          type: integer
+          description: Runners of the package that are not container images (virtual machines, repositories); not listed here.
+        images:
+          type: array
+          items: { $ref: '#/components/schemas/InstalledImage' }
+    InstalledImage:
+      type: object
+      required: [id, repository, digest, in_registry, running_count, running_known, running, owner_known, owners]
+      properties:
+        id: { type: string }
+        repository: { type: string, description: 'Image name without tag or digest.' }
+        tag: { type: string }
+        digest: { type: string }
+        account_id: { type: string }
+        region: { type: string }
+        provider: { type: string }
+        in_registry: { type: boolean, description: 'The image was read from a registry listing.' }
+        pushed_at: { type: string, description: 'When the registry recorded the push (RFC 3339).' }
+        running_count: { type: integer, description: 'Live workloads running the image.' }
+        running_known: { type: boolean, description: 'False when the workload read was cut short and found none for this image; running_count 0 is then not a measurement.' }
+        running:
+          type: array
+          description: The first workloads running the image.
+          items: { $ref: '#/components/schemas/RunningWorkload' }
+        owner_known: { type: boolean, description: 'True when a repository is linked to the image. False means no evidence links one, not that it has no owner.' }
+        owners:
+          type: array
+          items: { $ref: '#/components/schemas/ImageOwner' }
+    RunningWorkload:
+      type: object
+      required: [id, type, name]
+      properties:
+        id: { type: string }
+        type: { type: string }
+        name: { type: string }
+        cluster: { type: string }
+        namespace: { type: string }
+        account_id: { type: string }
+    ImageOwner:
+      type: object
+      required: [id, name, provenance]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        provenance: { type: string, description: 'How the link was derived (the defined_in edge''s provenance), e.g. image_ref.' }
+        confidence: { type: string }
     AssetChangeList:
       type: object
       required: [changes]

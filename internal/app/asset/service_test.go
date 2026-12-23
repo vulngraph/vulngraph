@@ -26,6 +26,8 @@ type fakeRepo struct {
 	// byIDsErr fails the batch node hydration mid-walk, the way a ClickHouse
 	// memory or timeout error does. See TestBlastRadius_HydrationFailureErrors.
 	byIDsErr error
+	// runnersErr fails the runs_image read of a locations walk.
+	runnersErr error
 	// imageBases backs UpsertImageBases/ImageBases.
 	imageBases []ImageBase
 	// searchCalls counts List calls carrying a free-text Search filter — the
@@ -452,6 +454,22 @@ func (f *fakeRepo) LineageSources(ctx context.Context, ids []string, typ string,
 		edges = append(edges, part...)
 	}
 	return edges[:min(len(edges), limit)], len(edges) > limit, nil
+}
+
+// RunnersOfImages serves runs_image edges from the fake's edge map; the cap
+// makes truncation testable.
+func (f *fakeRepo) RunnersOfImages(_ context.Context, imageIDs []string, limit int) ([]Edge, bool, error) {
+	if f.runnersErr != nil {
+		return nil, false, f.runnersErr
+	}
+	edges, _ := f.EdgesTo(context.Background(), imageIDs)
+	var out []Edge
+	for _, e := range edges {
+		if e.EdgeType == "runs_image" {
+			out = append(out, e)
+		}
+	}
+	return out[:min(len(out), limit)], len(out) > limit, nil
 }
 
 func (f *fakeRepo) LineageTargets(ctx context.Context, ids []string, typ string, limit int) ([]Edge, bool, error) {

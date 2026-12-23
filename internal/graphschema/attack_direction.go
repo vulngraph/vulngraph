@@ -5,11 +5,16 @@ package graphschema
 // reach?") follows. It is related to, but not the same as, DirectionFor, which
 // is the direction RISK SCORE flows:
 //
-//   - DirBoth edges (can_assume, connected_via_sg, …) are walked both ways.
+//   - DirBoth edges (connected_via_sg, …) are walked both ways.
 //     For connected_via_sg that makes member→SG→member an UPPER BOUND, not a
 //     claim of reachability: two members can talk only if an ingress rule on
 //     the target's SG admits the source's (sg_allows_from), and a blast radius
 //     shown to the person approving a change must not under-count.
+//   - DirBoth identity-capability edges (attackForwardDespiteBoth: can_assume,
+//     can_escalate_to) are walked src→dst only. Risk legitimately flows both
+//     ways along them, but an attacker holding A gains B; holding B gains
+//     nothing of A. Walking them backwards counted every sibling role that
+//     merely assumes the same target as reachable from it.
 //   - DirReverse edges whose destination is the ORIGIN of the danger are walked
 //     dst→src: sg_allows_from records "src permits ingress FROM dst", so an
 //     attacker on dst moves to src; exposed_to_internet points at the internet
@@ -17,21 +22,26 @@ package graphschema
 //   - DirReverse edges of the capability/contents shape keep src→dst: risk
 //     flows dst→src (a readable secret makes the role worth attacking), but a
 //     compromised role still reaches the secret, not the other way round.
+//   - A descriptor edge (attackDescriptorTypes: has_policy, allows_action) is
+//     walked in neither direction: its destination is a policy document, which
+//     describes what the principal may do rather than being an asset the
+//     attacker reaches. What the policy grants is walked through the capability
+//     edges themselves (can_assume, can_escalate_to, accesses_secret).
 //   - A claim edge (IsClaimEdge) is walked in neither direction: the cloud
 //     refuses it, so holding the source gets the attacker nothing.
 //
 // Both the graph engine walk (internal/app/graphstore) and the ClickHouse fallback
 // (internal/app/asset) use this one classification, so the two paths agree.
 // TestAttackDirectionClassifiesEveryReverseType fails when a new DirReverse
-// type is added without being placed in one of the two sets.
+// type is added without being placed in one of the sets.
 func AttackDirection(edgeType string) Direction {
 	dir := DirectionFor(edgeType)
 	switch {
-	case dir == DirNone || IsClaimEdge(edgeType):
+	case dir == DirNone || IsClaimEdge(edgeType) || attackDescriptorTypes[edgeType]:
 		return DirNone
 	case attackReverseTypes[edgeType]:
 		return DirReverse
-	case dir == DirBoth:
+	case dir == DirBoth && !attackForwardDespiteBoth[edgeType]:
 		return DirBoth
 	default:
 		return DirForward
@@ -49,13 +59,19 @@ var (
 	attackForwardDespiteReverse = map[string]bool{
 		"accesses_secret": true,
 		"protected_by":    true,
-		"has_policy":      true,
-		"allows_action":   true,
 		"runs_package":    true,
 		"runs_image":      true,
 		"holds_secret":    true,
 		"runs_container":  true,
 		"depends_on":      true,
 		"contains_data":   true,
+	}
+	attackDescriptorTypes = map[string]bool{
+		"has_policy":    true,
+		"allows_action": true,
+	}
+	attackForwardDespiteBoth = map[string]bool{
+		"can_assume":      true,
+		"can_escalate_to": true,
 	}
 )

@@ -1,6 +1,7 @@
 package graphstore
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -134,16 +135,49 @@ func TestBuildBlastAdjacency_PrunedNeighbourMarksLowerBound(t *testing.T) {
 // The walk also follows an edge backwards, so a pruned source marks the loaded
 // destination of a bidirectional edge.
 func TestBuildBlastAdjacency_PrunedSourceMarksLoadedDestination(t *testing.T) {
-	assets := []asset.Asset{{ID: "role-2", Type: "iam_role", Provider: "aws"}}
+	assets := []asset.Asset{{ID: "sg-1", Type: "security_group", Provider: "aws"}}
 	edges := []asset.Edge{
-		{SrcID: "role-gone", SrcType: "iam_role", DstID: "role-2", DstType: "iam_role", EdgeType: "can_assume"},
+		{SrcID: "i-gone", SrcType: "ec2_instance", DstID: "sg-1", DstType: "security_group", EdgeType: "connected_via_sg"},
 	}
 	svc := &Service{}
 	svc.blastAdj.Store(buildBlastAdjacency(assets, edges))
 
-	lower, ok := svc.BlastLowerBound([]string{"role-2"})
+	lower, ok := svc.BlastLowerBound([]string{"sg-1"})
 	require.True(t, ok)
 	require.True(t, lower)
+}
+
+// can_assume is walked from the assuming role to the role it assumes only. A
+// role is not reached from the role it can assume, so the walk from the target
+// neither reaches its sibling assumers nor loses anything when one is pruned.
+// Live: staging-web's blast radius 9 counted four roles that merely assume the
+// same target.
+func TestBuildBlastAdjacency_CanAssumeIsWalkedForwardOnly(t *testing.T) {
+	assets := []asset.Asset{
+		{ID: "staging-web", Type: "iam_role", Provider: "aws"},
+		{ID: "gateway", Type: "iam_role", Provider: "aws"},
+		{ID: "sibling-a", Type: "iam_role", Provider: "aws"},
+		{ID: "sibling-b", Type: "iam_role", Provider: "aws"},
+	}
+	edges := []asset.Edge{
+		{SrcID: "staging-web", SrcType: "iam_role", DstID: "gateway", DstType: "iam_role", EdgeType: "can_assume"},
+		{SrcID: "sibling-a", SrcType: "iam_role", DstID: "gateway", DstType: "iam_role", EdgeType: "can_assume"},
+		{SrcID: "sibling-b", SrcType: "iam_role", DstID: "gateway", DstType: "iam_role", EdgeType: "can_assume"},
+		{SrcID: "role-gone", SrcType: "iam_role", DstID: "gateway", DstType: "iam_role", EdgeType: "can_assume"},
+	}
+	adj := buildBlastAdjacency(assets, edges)
+	n, err := adj.count(context.Background(), "staging-web", 3)
+	require.NoError(t, err)
+	require.Equal(t, 1, n, "staging-web reaches the gateway it assumes, not the gateway's other assumers")
+	n, err = adj.count(context.Background(), "gateway", 3)
+	require.NoError(t, err)
+	require.Zero(t, n)
+
+	svc := &Service{}
+	svc.blastAdj.Store(adj)
+	lower, ok := svc.BlastLowerBound([]string{"gateway"})
+	require.True(t, ok)
+	require.False(t, lower, "a pruned assumer is not something the gateway reaches")
 }
 
 // TryBlastExpand answers neighbours and the lower-bound flag from one load of

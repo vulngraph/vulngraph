@@ -9801,6 +9801,27 @@ var mutations = []Mutation{
 		New:  "keys := []string{finding.SecretValidityKey, finding.GKEOpenEndpointKey}",
 		Why:  "a privesc finding whose escalation proof changed is read as unchanged and keeps its stale must-fix class",
 	},
+	{
+		Guard: "TestAttackDirection_IdentityCapabilityIsForwardAndPoliciesAreNotReached", Pkg: "./internal/graphschema",
+		File: "internal/graphschema/attack_direction.go",
+		Old:  "case dir == DirBoth && !attackForwardDespiteBoth[edgeType]:",
+		New:  "case dir == DirBoth:",
+		Why:  "the blast walk follows can_assume backwards and counts every role that merely assumes the same target as reachable",
+	},
+	{
+		Guard: "TestBuildBlastAdjacency_CanAssumeIsWalkedForwardOnly", Pkg: "./internal/app/graphstore",
+		File: "internal/graphschema/attack_direction.go",
+		Old:  "case dir == DirBoth && !attackForwardDespiteBoth[edgeType]:",
+		New:  "case dir == DirBoth:",
+		Why:  "the graph engine blast count walks can_assume backwards, inflating must-fix's blast radius with sibling assumers",
+	},
+	{
+		Guard: "TestBlastRadius_AttackerWalkFollowsCanAssumeForwardAndSkipsPolicies", Pkg: "./internal/app/asset",
+		File: "internal/graphschema/attack_direction.go",
+		Old:  "case dir == DirNone || IsClaimEdge(edgeType) || attackDescriptorTypes[edgeType]:",
+		New:  "case dir == DirNone || IsClaimEdge(edgeType):",
+		Why:  "the ClickHouse attacker walk counts policy documents as assets reachable from the principal they are attached to",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

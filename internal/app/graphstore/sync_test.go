@@ -51,10 +51,13 @@ func TestSyncFromSources_ProjectsSignalsAndEdges(t *testing.T) {
 	assets := []asset.Asset{
 		{ID: "lb-1", Name: "web", Type: "load_balancer", Provider: "aws", RiskScore: 50},
 		{ID: "role-1", Name: "admin", Type: "iam_role", Provider: "aws", RiskScore: 70},
+		{ID: "fn-1", Name: "open", Type: "lambda_function", Provider: "aws", RiskScore: 40},
 	}
 	edges := []asset.Edge{
 		{SrcID: "lb-1", SrcType: "load_balancer", DstID: "internet", DstType: "internet",
-			EdgeType: "exposed_to_internet", Properties: map[string]string{"via": "sg-1", asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
+			EdgeType: "exposed_to_internet", Properties: map[string]string{"via": "sg-1", asset.EdgePropPublicAccess: asset.PublicAccessPossible}},
+		{SrcID: "fn-1", SrcType: "lambda_function", DstID: "internet", DstType: "internet",
+			EdgeType: "exposed_to_internet", Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
 		{SrcID: "lb-1", SrcType: "load_balancer", DstID: "role-1", DstType: "iam_role",
 			EdgeType: "has_role", Properties: map[string]string{}},
 	}
@@ -78,10 +81,17 @@ func TestSyncFromSources_ProjectsSignalsAndEdges(t *testing.T) {
 	require.Equal(t, "lb-1", got.ID)
 	require.True(t, got.HasKEV, "has_kev")
 	require.True(t, got.Exploitable, "exploitable")
-	require.True(t, got.Exposed, "exposed (derived from exposed_to_internet edge)")
-	require.True(t, got.ToxicCombo, "toxic_combo (exposed workload whose role has privesc)")
+	require.False(t, got.Exposed, "a possible-tier edge is not an observed exposure")
+	require.Equal(t, explore.NewReachDistance(possibleSeedDepth), got.InternetHops, "a possible entry point is one hop in")
+	require.True(t, got.ToxicCombo, "toxic_combo (reachable workload whose role has privesc)")
 	require.Equal(t, 90, got.MaxScore)
 	require.Zero(t, got.PrivescCount)
+
+	// The confirmed tier still derives `exposed` from its edge.
+	confirmed, err := svc.RunCypher(ctx, `MATCH (n:Asset {id: 'fn-1'}) RETURN n`, 100, 100)
+	require.NoError(t, err)
+	require.Len(t, confirmed.Nodes, 1)
+	require.True(t, confirmed.Nodes[0].Exposed, "exposed (confirmed edge)")
 
 	// Edge mapping: the has_role edge (Asset→IamRole) must be present — proves the
 	// allowlisted type reached the graph rather than being silently dropped. Use a
@@ -235,7 +245,7 @@ func TestNeighbors_ReturnsEdgeLabels(t *testing.T) {
 	}
 	edges := []asset.Edge{
 		{SrcID: "lb-1", SrcType: "load_balancer", DstID: "internet", DstType: "internet",
-			EdgeType: "exposed_to_internet", Properties: map[string]string{"via": "sg-1", asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
+			EdgeType: "exposed_to_internet", Properties: map[string]string{"via": "sg-1", asset.EdgePropPublicAccess: asset.PublicAccessPossible}},
 		{SrcID: "lb-1", SrcType: "load_balancer", DstID: "role-1", DstType: "iam_role",
 			EdgeType: "has_role", Properties: map[string]string{}},
 	}
@@ -284,7 +294,7 @@ func TestNamedQueries_ReturnGraph(t *testing.T) {
 	}
 	edges := []asset.Edge{
 		{SrcID: "i-1", SrcType: "load_balancer", DstID: "internet", DstType: "internet",
-			EdgeType: "exposed_to_internet", Properties: map[string]string{"via": "sg-1", asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
+			EdgeType: "exposed_to_internet", Properties: map[string]string{"via": "sg-1", asset.EdgePropPublicAccess: asset.PublicAccessPossible}},
 		{SrcID: "i-1", SrcType: "load_balancer", DstID: "role-1", DstType: "iam_role",
 			EdgeType: "has_role", Properties: map[string]string{}},
 		{SrcID: "repo-1", SrcType: "github_repo", DstID: "role-1", DstType: "iam_role",

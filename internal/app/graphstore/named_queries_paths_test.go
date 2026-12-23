@@ -170,10 +170,21 @@ func TestNamedDirectExposureRequiresConfirmedEntry(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, nodeIDs(ui.Nodes), "fn-"+asset.PublicAccessConfirmed)
 	require.NotContains(t, nodeIDs(ui.Nodes), "fn-"+asset.PublicAccessPossible)
+	// The entry-point queries match the edge at every tier; the node's exposed
+	// flag is what says which one it is.
 	ids := runNamedQueryIDs(t, svc, "internet_exposed_high_risk")
 	require.Contains(t, ids, "fn-"+asset.PublicAccessConfirmed)
-	require.NotContains(t, ids, "fn-legacy", "an untiered edge is possible, not a confirmed direct exposure")
-	require.NotContains(t, ids, "fn-"+asset.PublicAccessPossible)
+	require.Contains(t, ids, "fn-"+asset.PublicAccessPossible)
+	require.Contains(t, ids, "fn-legacy", "an untiered edge is possible, still an entry point")
+	res, err := svc.RunNamedQuery(ctx, "internet_exposed_high_risk", nil)
+	require.NoError(t, err)
+	exposed := map[string]bool{}
+	for _, n := range res.Nodes {
+		exposed[n.ID] = n.Exposed
+	}
+	require.True(t, exposed["fn-"+asset.PublicAccessConfirmed])
+	require.False(t, exposed["fn-"+asset.PublicAccessPossible])
+	require.False(t, exposed["fn-legacy"])
 }
 
 func TestNamedPackageExposureUsesDirectEvidence(t *testing.T) {

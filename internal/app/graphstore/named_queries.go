@@ -19,8 +19,13 @@ type NamedQuery struct {
 //
 // Conventions every entry follows:
 //   - Boolean signal fields (exposed, has_kev, exploitable, toxic_combo) are INT32;
-//     compare with = 1, not = true. For confirmed direct exposure, require
-//     exposed = 1 on the entry: possible public access also produces a topology edge.
+//     compare with = 1, not = true. `exposed` is the CONFIRMED-tier flag; possible
+//     public access also produces an ExposedToInternet edge, with the node at
+//     internet_hops = 1. A query about internet-facing assets matches the edge
+//     (every tier) and leaves the tier on the returned node (exposed = 1 means
+//     confirmed): load balancers, ECS services and API gateways are possible-tier
+//     until a path evaluator proves them, so requiring exposed = 1 would return
+//     nothing for them. Only a query that asserts observed exposure filters on it.
 //   - Labels that are Cypher reserved words (Group) must be backtick-quoted.
 //   - RETURN node/relationship objects, not scalar projections — named queries
 //     render as a graph via RunNamedQuery, which keeps only nodes/edges. (execCypher
@@ -45,10 +50,10 @@ type NamedQuery struct {
 var NamedQueries = append([]NamedQuery{
 	{
 		Name:        "internet_exposed_high_risk",
-		Description: "Internet-exposed assets with a risk score in the high band or above (>= 61)",
+		Description: "Internet-exposed assets with a risk score in the high band or above (>= 61), at every exposure tier: exposed = 1 on a returned asset is confirmed, otherwise it is possible",
 		Params:      []string{},
 		Query: `
-MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(net:Asset {id: 'internet'})
+MATCH (a:Asset)-[e:ExposedToInternet]->(net:Asset {id: 'internet'})
 WHERE a.score >= 61
 RETURN a, e, net
 ORDER BY a.score DESC
@@ -56,10 +61,10 @@ LIMIT 50`,
 	},
 	{
 		Name:        "attack_path_internet_to_iam",
-		Description: "Full attack path: internet entry -> workload -> IAM role -> assumed target role",
+		Description: "Full attack path: internet entry (any exposure tier; exposed = 1 is confirmed) -> workload -> IAM role -> assumed target role",
 		Params:      []string{},
 		Query: `
-MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (entry)-[:ExecutesAs|HasRole]->(role:IamRole)
 MATCH (role)-[:CanAssume]->(target:IamRole)
 WHERE entry.score >= 40
@@ -480,7 +485,7 @@ LIMIT 50`,
 		// either a forgotten LB (cost + attack surface) or one managed outside of tracked IaC.
 		// NOT patterns use typed :Asset / :Repo endpoints so each names exactly one rel table.
 		Query: `
-MATCH (lb:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (lb:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE lb.type IN ['load_balancer', 'gcp_forwarding_rule', 'network_load_balancer']
   AND NOT (:Repo)-[:DeploysToService]->(lb)
 RETURN lb
@@ -538,7 +543,7 @@ LIMIT 25`,
 		// KEV-affected, publicly-exploited assets get scanned first, rather than
 		// scanning all exposed assets in flat per-account lists.
 		Query: `
-MATCH (a:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE a.score > 0
 RETURN a
 ORDER BY a.score DESC
@@ -552,7 +557,7 @@ LIMIT 100`,
 		// works for both AWS (SG) and GCP (firewall tag) in one query.
 		// NOT patterns use a typed :Asset destination so each names exactly one rel table.
 		Query: `
-MATCH (lb:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (lb:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE lb.type IN ['load_balancer', 'gcp_forwarding_rule']
   AND NOT (lb)-[:ConnectedViaSG]->(:Asset)
   AND NOT (lb)-[:ProtectedBy]->(:Asset)
@@ -574,7 +579,7 @@ LIMIT 50`,
 		// NOT patterns use typed :Asset/:Repo endpoints so each names exactly one rel table.
 		Query: `
 MATCH (dns:Asset)-[:DnsPointsTo]->(lb:Asset)
-MATCH (lb {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (lb)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE lb.type IN ['load_balancer', 'gcp_forwarding_rule', 'network_load_balancer']
   AND NOT (:Repo)-[:DeploysToService]->(lb)
   AND NOT (lb)-[:ConnectedViaSG]->(:Asset)

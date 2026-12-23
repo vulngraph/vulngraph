@@ -16,7 +16,7 @@ import {
 import { Button, Card, Empty, ErrorNote, Loading, StatusDot } from "../components/ui";
 import { ConfirmButton, FormField, FormActions } from "../components/form";
 import { timeAgo } from "../lib/format";
-import { connectorHealth, countConnectorHealth, type ConnectorHealth } from "../lib/connectorHealth";
+import { HEALTH_TONE, countConnectorHealth, type ConnectorHealth } from "../lib/connectorHealth";
 import { ConnectorDiskScan } from "../components/ConnectorDiskScan";
 import { AwsOrgPanel, AwsOrgSetupGuide, generateExternalId } from "./AwsOrg";
 
@@ -35,7 +35,7 @@ export function ConnectorsSection() {
   const q = search.trim().toLowerCase();
   const shown = all.filter(
     (c) =>
-      (!status || connectorHealth(c) === status) &&
+      (!status || c.health === status) &&
       (!q || c.name.toLowerCase().includes(q) || c.type.toLowerCase().includes(q)),
   );
 
@@ -102,11 +102,8 @@ const HEALTH_CHIPS: { key: ConnectorHealth; label: string }[] = [
   { key: "stale", label: "stale" },
   { key: "pending", label: "pending" },
   { key: "error", label: "errored" },
+  { key: "disabled", label: "disabled" },
 ];
-
-const HEALTH_TONE: Record<ConnectorHealth, "ok" | "warning" | "error"> = {
-  ok: "ok", partial: "warning", stale: "error", pending: "warning", error: "error",
-};
 
 // SyncNote clamps a long note (every unread region is named) to three lines
 // with a toggle to read it whole.
@@ -186,7 +183,6 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
           {/* The dot is the connector's health, not its raw sync_status: an ok
               sync that left unread scopes or a missing permission is partial. */}
           <StatusDot tone={HEALTH_TONE[c.health]} label={c.health} />
-          {c.partially_stale && <StatusDot tone="warning" label="partially stale" />}
         </div>
         <div
           className="text-right text-[11px] text-text-3"

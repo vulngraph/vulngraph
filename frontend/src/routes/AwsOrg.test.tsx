@@ -130,7 +130,7 @@ test("the accounts list shows each account's status and child health; viewers ca
           aws_state: "ACTIVE",
           status: "active",
           child_connector_id: "c2",
-          child: { enabled: true, sync_status: "error", stale: false },
+          child: { enabled: true, sync_status: "error", stale: false, health: "error" },
           first_seen_at: "2026-10-01T00:00:00Z",
           last_seen_at: "2026-10-09T00:00:00Z",
           status_changed_at: "2026-10-01T00:00:00Z",
@@ -143,7 +143,7 @@ test("the accounts list shows each account's status and child health; viewers ca
           status: "suspended",
           status_detail: "suspended by AWS; its child connector is disabled and its data kept",
           child_connector_id: "c3",
-          child: { enabled: false, sync_status: "ok", stale: false },
+          child: { enabled: false, sync_status: "ok", stale: false, health: "disabled" },
           first_seen_at: "2026-10-01T00:00:00Z",
           last_seen_at: "2026-10-09T00:00:00Z",
           status_changed_at: "2026-10-05T00:00:00Z",
@@ -159,4 +159,23 @@ test("the accounts list shows each account's status and child health; viewers ca
   expect(screen.getByText("disabled")).toBeInTheDocument();
   expect(screen.getByText(/its data kept/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Test connection" })).not.toBeInTheDocument();
+});
+
+// A member whose sync finished partial wears the list's "partial", never a
+// green "ok" from its raw sync_status.
+test("an org member's dot is its connector health", async () => {
+  const account = {
+    account_id: "222222222222", name: "prod", email: "p@x", aws_state: "ACTIVE", status: "active", child_connector_id: "c2",
+    child: { enabled: true, sync_status: "ok", sync_error: "AccessDenied", stale: false, health: "partial" },
+    first_seen_at: "2026-10-01T00:00:00Z", last_seen_at: "2026-10-09T00:00:00Z", status_changed_at: "2026-10-01T00:00:00Z",
+  };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/connectors", () => HttpResponse.json([org])),
+    http.get("/api/connectors/o1/org-accounts", () => HttpResponse.json([account])),
+  );
+  renderWithClient(<ConnectorsSection />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Accounts" }));
+  expect(await screen.findByText("partial")).toBeInTheDocument();
 });

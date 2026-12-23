@@ -478,6 +478,7 @@ func (r *PGRepo) ListOrgAccounts(ctx context.Context, orgID string) ([]OrgAccoun
 			h := &ChildHealth{
 				Enabled: row.ChildEnabled.Bool, SyncStatus: SyncStatus(row.ChildSyncStatus.String),
 				SyncError: row.ChildSyncError.String, CreatedAt: row.ChildCreatedAt.Time,
+				PartialStreak: row.ChildPartialStreak.Int32,
 			}
 			if row.ChildLastSuccessAt.Valid {
 				t := row.ChildLastSuccessAt.Time

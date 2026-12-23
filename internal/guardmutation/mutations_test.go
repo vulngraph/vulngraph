@@ -8941,6 +8941,20 @@ var mutations = []Mutation{
 		Why:  "past the bound the note ends in an opaque ellipsis instead of saying how many scopes it did not name",
 	},
 	{
+		Guard: "TestConnectorHealth", Pkg: "./internal/app/connector",
+		File: "internal/app/connector/domain.go",
+		Old:  "\tcase !c.Enabled:\n\t\treturn HealthDisabled\n",
+		New:  "",
+		Why:  "a disabled connector whose last sync left a note reads partial, and Home counts it among the partial connectors",
+	},
+	{
+		Guard: "TestChildHealthIsTheConnectorHealth", Pkg: "./internal/app/connector",
+		File: "internal/app/connector/domain_org.go",
+		Old:  "\t\tEnabled: h.Enabled, SyncStatus: h.SyncStatus, SyncError: h.SyncError,\n",
+		New:  "\t\tEnabled: h.Enabled, SyncStatus: h.SyncStatus,\n",
+		Why:  "an AWS Organizations member whose sync finished partial on a missing permission shows a green ok",
+	},
+	{
 		Guard: "TestRecordSyncNoted", Pkg: "./internal/app/connector",
 		File: "internal/app/connector/service.go",
 		Old:  "\t} else if partial && msg == \"\" {\n",

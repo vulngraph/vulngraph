@@ -5329,6 +5329,11 @@ export interface components {
         ConnectorType: "aws" | "aws_org" | "gcp" | "github" | "kubernetes" | "okta" | "google_workspace" | "azure" | "cloudflare" | "oci" | "demo";
         /** @enum {string} */
         SyncStatus: "pending" | "ok" | "error";
+        /**
+         * @description connector.Health: ok only when an enabled connector's last sync completed, is fresh and left no partial-sync note. disabled is a connector an admin turned off; it counts in no other bucket.
+         * @enum {string}
+         */
+        ConnectorHealth: "ok" | "partial" | "stale" | "pending" | "error" | "disabled";
         /** @enum {string} */
         ConnectorMode: "read_only" | "read_write";
         Connector: {
@@ -5354,11 +5359,8 @@ export interface components {
             stale: boolean;
             /** @description Enabled connector has racked up several consecutive Partial syncs — a best-effort collector (e.g. one AWS global service) keeps skipping. Distinct from stale: a Partial sync still succeeds overall (sync_status stays ok, last_success_at still advances), so this is the only signal that catches it. */
             partially_stale: boolean;
-            /**
-             * @description The one definition of a synced connector, which Home and the connectors page both count with. ok only when the last sync completed, is fresh and left no partial-sync note; partial when sync_status is ok but partially_stale is true or sync_error carries a partial-sync note (a skipped region, a missing permission); stale when no sync succeeded inside the staleness window.
-             * @enum {string}
-             */
-            health: "ok" | "partial" | "stale" | "pending" | "error";
+            /** @description The one definition of a synced connector, which Home and the connectors page both count with. ok only when the last sync completed, is fresh and left no partial-sync note; partial when sync_status is ok but partially_stale is true or sync_error carries a partial-sync note (a skipped region, a missing permission); stale when no sync succeeded inside the staleness window; disabled when an admin turned it off. */
+            health: components["schemas"]["ConnectorHealth"];
             mode: components["schemas"]["ConnectorMode"];
             /**
              * @description Agentless disk scan opt-in; off until an admin enables it (PUT /api/connectors/{id}/disk-scan).
@@ -5417,6 +5419,7 @@ export interface components {
             /** Format: date-time */
             last_success_at?: string;
             stale: boolean;
+            health: components["schemas"]["ConnectorHealth"];
         };
         OrgAccount: {
             account_id: string;

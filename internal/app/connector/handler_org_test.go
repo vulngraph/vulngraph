@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -77,6 +78,7 @@ func TestOrgAccountsHandler(t *testing.T) {
 	require.Equal(t, "active", byID["222222222222"].Status)
 	require.NotNil(t, byID["222222222222"].Child)
 	require.True(t, byID["222222222222"].Child.Enabled)
+	require.NotEmpty(t, byID["222222222222"].Child.Health, "the member carries the list's health")
 	require.Equal(t, "suspended", byID["333333333333"].Status)
 	require.Nil(t, byID["333333333333"].Child)
 }
@@ -174,4 +176,22 @@ func TestTestConnection_NonAdmin_403(t *testing.T) {
 			})
 		}
 	}
+}
+
+// An org member whose sync finished partial reads partial, as the connector
+// list says, never green "ok" from its raw sync_status.
+func TestChildHealthIsTheConnectorHealth(t *testing.T) {
+	now := time.Now()
+	recent := now.Add(-time.Hour)
+	ok := ChildHealth{Enabled: true, SyncStatus: SyncOK, LastSuccessAt: &recent, CreatedAt: recent}
+	require.Equal(t, HealthOK, ok.Health(now))
+	note := ok
+	note.SyncError = "AccessDenied: organizations:ListAccounts"
+	require.Equal(t, HealthPartial, note.Health(now))
+	streak := ok
+	streak.PartialStreak = DefaultPartialStreakThreshold
+	require.Equal(t, HealthPartial, streak.Health(now))
+	off := note
+	off.Enabled = false
+	require.Equal(t, HealthDisabled, off.Health(now))
 }

@@ -213,6 +213,9 @@ const (
 	HealthStale   Health = "stale"
 	HealthPending Health = "pending"
 	HealthError   Health = "error"
+	// HealthDisabled is a connector an admin turned off: it is not synced and
+	// not failing, so it counts in no health bucket.
+	HealthDisabled Health = "disabled"
 )
 
 // Health classifies the connector. A note beside SyncOK is the partial-sync
@@ -220,6 +223,8 @@ const (
 // the streak reaches PartiallyStale.
 func (c Connector) Health(now time.Time) Health {
 	switch {
+	case !c.Enabled:
+		return HealthDisabled
 	case c.SyncStatus == SyncError:
 		return HealthError
 	case c.SyncStatus == SyncPending:

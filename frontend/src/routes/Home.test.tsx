@@ -336,3 +336,19 @@ test("a ready graph far smaller than the inventory is not flagged when it has re
   expect(await screen.findByText(/^300 nodes/)).toBeInTheDocument();
   expect(screen.queryByText(/correlation pending/)).not.toBeInTheDocument();
 });
+
+// A disabled connector is neither synced nor partial: it stays out of Home's
+// ratio and issue line, whatever note its last sync left.
+test("a disabled connector is not counted as partial or unsynced", async () => {
+  server.use(
+    http.get("/api/connectors", () => HttpResponse.json([
+      okConnector,
+      { ...okConnector, id: "c2", name: "off", enabled: false, sync_error: "AccessDenied", health: "disabled" },
+    ])),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+
+  expect(await screen.findByText("1/1")).toBeInTheDocument();
+  expect(screen.queryByText(/partial/)).not.toBeInTheDocument();
+});

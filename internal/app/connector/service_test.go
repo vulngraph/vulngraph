@@ -449,7 +449,9 @@ func TestConnectorHealth(t *testing.T) {
 		"no success in the stale window": {func(c *Connector) { c.LastSuccessAt = &old; c.SyncError = "x" }, HealthStale},
 		"pending first sync":             {func(c *Connector) { c.SyncStatus, c.LastSuccessAt = SyncPending, nil }, HealthPending},
 		"failed":                         {func(c *Connector) { c.SyncStatus, c.LastSuccessAt = SyncError, &old }, HealthError},
-		"disabled, partial streak":       {func(c *Connector) { c.Enabled = false; c.PartialStreak = 9 }, HealthOK},
+		"disabled, partial streak":       {func(c *Connector) { c.Enabled = false; c.PartialStreak = 9 }, HealthDisabled},
+		"disabled, a partial-sync note":  {func(c *Connector) { c.Enabled = false; c.SyncError = "AccessDenied" }, HealthDisabled},
+		"disabled, failed":               {func(c *Connector) { c.Enabled = false; c.SyncStatus = SyncError }, HealthDisabled},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := ok

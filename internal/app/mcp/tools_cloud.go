@@ -256,7 +256,8 @@ func (h *Handler) registerLiveTools(liveAWS LiveAWSCaller, connectors ConnectorL
 			Name: "list_connectors",
 			Description: "List every connector (any provider, enabled or disabled), as GET /api/connectors: ID, type, name, enabled flag, mode, sync status and error (beside status ok, sync_error is a partial-sync note, not a failure), " +
 				"last_synced_at (the last attempt) and last_success_at (RFC 3339), stale (an enabled connector with no success in the stale window) and partially_stale. " +
-				"A connector counts as synced only with sync_status ok, stale and partially_stale false and no sync_error; the UI counts an ok one with a sync_error or partially_stale as partial, as Home's 'N/M connectors synced' does. " +
+				"health is the one verdict to read (ok, partial, stale, pending, error, disabled), the same the UI and Home's 'N/M connectors synced' count: " +
+				"ok only when an enabled connector's last sync completed, is fresh and left no note; an ok sync_status with a sync_error or partially_stale is partial. " +
 				"Metadata only: never configuration or credentials. Open to any signed-in role, not just the live-cloud role, and not audited; " +
 				"use it to find the connector_id for live_aws_describe or get_cloudtrail_events. " +
 				"Not available to a credential limited to some accounts.",

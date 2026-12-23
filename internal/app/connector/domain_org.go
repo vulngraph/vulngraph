@@ -124,6 +124,16 @@ type ChildHealth struct {
 	SyncError     string
 	LastSuccessAt *time.Time
 	CreatedAt     time.Time
+	PartialStreak int32
+}
+
+// Health is the child's Connector.Health, so an org member reads the same as
+// the connector list says it.
+func (h ChildHealth) Health(now time.Time) Health {
+	return Connector{
+		Enabled: h.Enabled, SyncStatus: h.SyncStatus, SyncError: h.SyncError,
+		LastSuccessAt: h.LastSuccessAt, CreatedAt: h.CreatedAt, PartialStreak: h.PartialStreak,
+	}.Health(now)
 }
 
 // OrgTestReport is an aws_org connection test, step by step.

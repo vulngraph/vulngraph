@@ -67,11 +67,13 @@ export function Home() {
   // okConn/totalConn/pendingConn feed a verdict below.
   const connError = connectors.isError;
   // "Synced" means a sync succeeded recently and completely. The definition is
-  // connectorHealth, shared with the connectors page's filter chips.
+  // the server's connector health, shared with the connectors page's chips.
   const connList = connectors.data ?? [];
   const health = countConnectorHealth(connList);
   const okConn = health.ok;
-  const totalConn = connList.length;
+  // A disabled connector is neither synced nor failing: it is left out of the
+  // ratio, as the estate overview counts enabled connectors only.
+  const totalConn = connList.length - health.disabled;
   const pendingConn = totalConn - okConn;
   const connIssues = [
     health.pending > 0 && `${fmt(health.pending)} pending sync`,
@@ -80,7 +82,7 @@ export function Home() {
     health.partial > 0 && `${fmt(health.partial)} partial`,
   ].filter(Boolean).join(" · ");
   // Nothing connected yet: every zero on this page is "no data", not "all clear".
-  const firstRun = connectors.isSuccess && totalConn === 0;
+  const firstRun = connectors.isSuccess && connList.length === 0;
 
   const lastDecision = decisions.data?.items?.[0]?.ts;
   const lastSync = connectors.data

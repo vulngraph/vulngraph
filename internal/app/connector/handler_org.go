@@ -17,6 +17,8 @@ type childHealthResponse struct {
 	SyncError     string     `json:"sync_error,omitempty"`
 	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
 	Stale         bool       `json:"stale"`
+	// Health is Connector.Health, the same "synced" the connector list uses.
+	Health string `json:"health"`
 }
 
 type orgAccountResponse struct {
@@ -62,7 +64,7 @@ func (h *Handler) OrgAccounts(w http.ResponseWriter, r *http.Request) {
 			stale := Connector{Enabled: c.Enabled, LastSuccessAt: c.LastSuccessAt, CreatedAt: c.CreatedAt}.Stale(now, DefaultStaleAfter)
 			out[i].Child = &childHealthResponse{
 				Enabled: c.Enabled, SyncStatus: string(c.SyncStatus), SyncError: c.SyncError,
-				LastSuccessAt: c.LastSuccessAt, Stale: stale,
+				LastSuccessAt: c.LastSuccessAt, Stale: stale, Health: string(c.Health(now)),
 			}
 		}
 	}

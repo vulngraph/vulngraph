@@ -141,7 +141,7 @@ func TestNamedQueries_SGReachabilityFollowsAllowRules(t *testing.T) {
 // A function URL whose authentication was not verified still has a topology
 // edge and a positive reach distance. Direct-exposure queries must keep it
 // distinct from a function whose URL is confirmed public.
-func TestNamedDirectExposureRequiresConfirmedEntry(t *testing.T) {
+func TestNamedEntryQueriesCoverEveryTier(t *testing.T) {
 	ctx := t.Context()
 	svc, err := Open(64, 0, "")
 	require.NoError(t, err)

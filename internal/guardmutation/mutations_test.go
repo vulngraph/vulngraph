@@ -6879,7 +6879,7 @@ var mutations = []Mutation{
 			"input reports every such workflow as an exposed credential path",
 	},
 	{
-		Guard: "TestNamedDirectExposureRequiresConfirmedEntry", Pkg: "./internal/app/graphstore",
+		Guard: "TestNamedEntryQueriesCoverEveryTier", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/named_queries.go",
 		Old:  "MATCH (a:Asset)-[e:ExposedToInternet]->(net:Asset {id: 'internet'})\nWHERE a.score >= 61",
 		New:  "MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(net:Asset {id: 'internet'})\nWHERE a.score >= 61",

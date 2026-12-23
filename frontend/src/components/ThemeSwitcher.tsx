@@ -1,10 +1,12 @@
 import type { LucideIcon } from "lucide-react";
-import { Monitor, Moon, Sun, SunDim } from "lucide-react";
+import { Circle, Monitor, Moon, Sun } from "lucide-react";
 import { THEME_OPTIONS, useTheme, type ThemeMode } from "../lib/theme";
 
+// The two light themes need shapes that can't be confused at 15px: a sun for
+// the slate-tinted Vulngraph light, a plain circle for the neutral one.
 const ICONS: Record<ThemeMode, LucideIcon> = {
   light: Sun,
-  "light-neutral": SunDim,
+  "light-neutral": Circle,
   dark: Moon,
   system: Monitor,
 };

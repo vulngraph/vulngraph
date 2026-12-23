@@ -369,7 +369,8 @@ function AssetRow({ a, onOpenPanel, onAskAI }: { a: Asset; onOpenPanel: () => vo
           {findings > 0 ? (
             <div className="flex flex-col gap-0.5 items-start">
               {/* Row 1: score badge + internet pill */}
-              <div className="flex items-center gap-1">
+              {/* Wraps in the narrow phone column rather than spilling over. */}
+              <div className="flex max-w-full flex-wrap items-center gap-1">
                 {enrichmentPending ? (
                   <span className="animate-pulse rounded border border-border-subtle bg-surface px-1.5 py-0.5 text-[11px] text-text-3">
                     enriching…
@@ -443,7 +444,7 @@ function AssetRow({ a, onOpenPanel, onAskAI }: { a: Asset; onOpenPanel: () => vo
                   })()}
                   {isStale && (
                     <span
-                      className="shrink-0 rounded border border-amber/20 bg-amber/5 px-1 py-0 text-[11px] font-medium text-amber/70"
+                      className="shrink-0 rounded border border-amber/20 bg-amber/5 px-1 py-0 text-[11px] font-medium text-amber"
                       title={`Not seen in 7+ days — last seen ${timeAgo(a.last_seen)}`}
                     >
                       stale

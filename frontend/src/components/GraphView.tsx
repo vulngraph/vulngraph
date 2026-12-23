@@ -545,7 +545,7 @@ export function GraphView({
             {attackPaths.length > 0 && (
               <button
                 onClick={() => { setShowPaths((v) => !v); if (showPaths) clearPath(); }}
-                className={`rounded border px-2 py-0.5 text-[11px] font-medium ${showPaths ? "border-fuchsia-400/50 bg-fuchsia-400/15 text-fuchsia-300" : "border-fuchsia-400/30 text-fuchsia-300/80 hover:bg-fuchsia-400/10"}`}>
+                className={`rounded border px-2 py-0.5 text-[11px] font-medium ${showPaths ? "border-fuchsia-400/50 bg-fuchsia-400/15 text-fuchsia-300" : "border-fuchsia-400/30 text-fuchsia-300 hover:bg-fuchsia-400/10"}`}>
                 ⚡ Attack paths ({attackPaths.length})
               </button>
             )}

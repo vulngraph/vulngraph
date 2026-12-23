@@ -515,7 +515,7 @@ function ClusterCard({ cluster: c, isAdmin }: { cluster: FindingCluster; isAdmin
   const [open, setOpen] = useState(false);
   const isEnriching = (!c.max_score || c.max_score === 0) && c.instances > 0;
 
-  const bandAccent = c.worst_band === 'page' ? '#ef4444' : c.worst_band === 'high' ? '#f97316' : c.worst_band === 'pipeline' ? '#f59e0b' : 'rgba(255,255,255,0.07)';
+  const bandAccent = c.worst_band === 'page' ? '#ef4444' : c.worst_band === 'high' ? '#f97316' : c.worst_band === 'pipeline' ? '#f59e0b' : 'var(--graph-border)';
 
   return (
     <div className="glass rounded-xl overflow-hidden activity-shimmer-hover"

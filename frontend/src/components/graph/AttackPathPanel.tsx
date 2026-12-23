@@ -67,7 +67,7 @@ export function AttackPathPanel({
             <ol className="space-y-1">
               {activePath.hops.map((h, i) => (
                 <li key={h.id}>
-                  {h.via && <div className="pl-2 text-[11px] text-fuchsia-300/70">↓ {edgeLabel(h.via)}</div>}
+                  {h.via && <div className="pl-2 text-[11px] text-fuchsia-300">↓ {edgeLabel(h.via)}</div>}
                   <div className="flex items-center gap-1">
                     <button onClick={() => onStep(i)}
                       className={`flex flex-1 items-start gap-1.5 rounded px-1.5 py-1 text-left ${i === stepIdx ? "bg-fuchsia-400/15" : "hover:bg-surface-3"}`}>

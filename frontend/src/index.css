@@ -69,6 +69,8 @@
   --graph-sky: #38bdf8;
   --graph-orange: #fb923c;
   --graph-overlay: rgba(0, 0, 0, 0.55);
+  /* Tailwind's own shade, declared so inline styles can rely on it. */
+  --color-blue-400: #60a5fa;
   /* Code blocks and inline code in assistant answers. */
   --graph-code-bg: rgba(0, 0, 0, 0.35);
   --graph-code-head-bg: rgba(255, 255, 255, 0.04);

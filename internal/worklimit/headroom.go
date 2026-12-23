@@ -12,7 +12,19 @@ const (
 	// lightAllowance is what one admitted light execution may add before the
 	// next memory sample shows it.
 	lightAllowance = 64 * mib
+	// decideAllowance is lightAllowance for a Decide execution: a finding, a
+	// context pack and one model reply.
+	decideAllowance = 16 * mib
 )
+
+// allowanceFor is what one admitted execution of a light class may add before
+// the next sample shows it.
+func allowanceFor(class Class) int64 {
+	if class == Decide {
+		return decideAllowance
+	}
+	return lightAllowance
+}
 
 // refusalCause says why a refusal waits, so that status reports a limit only
 // when something is actually limited.
@@ -94,8 +106,9 @@ func (c *Controller) heavyFitsLocked(class Class) bool {
 // only when headroom is short, and for an earlier waiting heavy phase only when
 // admitting it would take the memory that phase needs. Later arrivals therefore
 // cannot keep a heavy ticket draining, and cannot be held while memory is spare.
-func (c *Controller) lightBlockedLocked(ticket *waitTicket) (string, refusalCause) {
+func (c *Controller) lightBlockedLocked(class Class, ticket *waitTicket) (string, refusalCause) {
 	room, known := c.headroomLocked()
+	allowance := allowanceFor(class)
 	if c.heavy != "" {
 		if c.heavyDraining {
 			return "the running heavy phase is waiting for light work to finish so its replacement fits", causeResource
@@ -103,7 +116,7 @@ func (c *Controller) lightBlockedLocked(ticket *waitTicket) (string, refusalCaus
 		if !known {
 			return "a heavy phase is running and there is no memory limit to measure headroom against", causeResource
 		}
-		if room < lightAllowance {
+		if room < allowance {
 			return "memory headroom is reserved for the running heavy phase", causeResource
 		}
 		return "", causeOrdering
@@ -120,7 +133,7 @@ func (c *Controller) lightBlockedLocked(ticket *waitTicket) (string, refusalCaus
 	if !known {
 		return "waiting for an earlier heavy phase; there is no memory limit to measure headroom against", causeResource
 	}
-	if room < need+lightAllowance {
+	if room < need+allowance {
 		return "waiting for memory headroom so an earlier heavy phase can start", causeResource
 	}
 	return "", causeOrdering

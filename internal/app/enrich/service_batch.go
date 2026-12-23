@@ -6,7 +6,6 @@ import (
 	"sync"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
-	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // MaxBatchFindings bounds retained evaluated outputs. Scheduling owns aggregate
@@ -32,7 +31,8 @@ type factorBatchWriter interface {
 
 // EnrichBatch shares scoring, unknown-input and consistency semantics with
 // Enrich, while persisting bounded batches. A failure returns no successful
-// results. The two output tables are not an atomic transaction: a failed write
+// results. The output tables (enrichment, factors, beliefs) are not an atomic
+// transaction: a failed write
 // can leave a visible prefix, and the caller must retry before checkpointing.
 // It does not replace durable scheduling or per-finding execution ownership.
 func (s *Service) EnrichBatch(ctx context.Context, rows []finding.Finding) ([]Score, error) {
@@ -123,7 +123,7 @@ func (s *Service) persist(ctx context.Context, rows []preparedEnrichment) error 
 		enrichments[i] = finding.EnrichmentOf(p.finding)
 		factors[i] = FactorWrite{FindingID: p.finding.ID, ResourceID: p.finding.ResourceID, Score: p.score}
 	}
-	var recordErr, factorsErr error
+	var recordErr, factorsErr, beliefsErr error
 	var wg sync.WaitGroup
 	wg.Add(3)
 	go func() {
@@ -153,12 +153,10 @@ func (s *Service) persist(ctx context.Context, rows []preparedEnrichment) error 
 		defer wg.Done()
 		defer func() {
 			if p := recover(); p != nil {
-				log.FromContext(ctx).Error().Any("panic", p).Msg("enrich: belief batch panicked; remaining beliefs unmeasured")
+				beliefsErr = fmt.Errorf("panic forming beliefs: %v", p)
 			}
 		}()
-		for _, p := range rows {
-			s.formPreparedBelief(ctx, p)
-		}
+		beliefsErr = s.formBeliefs(ctx, rows)
 	}()
 	wg.Wait()
 	if recordErr != nil {
@@ -167,23 +165,29 @@ func (s *Service) persist(ctx context.Context, rows []preparedEnrichment) error 
 	if factorsErr != nil {
 		return fmt.Errorf("Enrich: write factors: %w", factorsErr)
 	}
+	if beliefsErr != nil {
+		return fmt.Errorf("Enrich: form beliefs: %w", beliefsErr)
+	}
 	return nil
 }
 
-func (s *Service) formPreparedBelief(ctx context.Context, p preparedEnrichment) {
-	if s.beliefs == nil || p.finding.ResourceID == "" {
-		return
+// formBeliefs forms the beliefs of every row that has a resource in one write.
+func (s *Service) formBeliefs(ctx context.Context, rows []preparedEnrichment) error {
+	if s.beliefs == nil {
+		return nil
 	}
-	defer func() {
-		if v := recover(); v != nil {
-			log.FromContext(ctx).Error().Any("panic", v).Str("finding_id", p.finding.ID).Msg("enrich: form belief panicked; skipped")
+	ins := make([]BeliefInput, 0, len(rows))
+	for _, p := range rows {
+		f := p.finding
+		if f.ResourceID == "" {
+			continue
 		}
-	}()
-	f := p.finding
-	in := BeliefInput{FindingID: f.ID, ResourceID: f.ResourceID, Score: f.Score, Band: f.ScoreBand,
-		MustFixClass: f.MustFixClass, MustFixReason: f.MustFixReason, TrustEntry: p.trustEntry,
-		PageFloor: hasPageFloor(p.score.Factors), HighFloor: hasReachIndependentHighFloor(p.score.Factors)}
-	if err := s.beliefs.FormBelief(ctx, in); err != nil {
-		log.FromContext(ctx).Warn().Err(err).Str("finding_id", f.ID).Msg("enrich: form belief failed")
+		ins = append(ins, BeliefInput{FindingID: f.ID, ResourceID: f.ResourceID, Score: f.Score, Band: f.ScoreBand,
+			MustFixClass: f.MustFixClass, MustFixReason: f.MustFixReason, TrustEntry: p.trustEntry,
+			PageFloor: hasPageFloor(p.score.Factors), HighFloor: hasReachIndependentHighFloor(p.score.Factors)})
 	}
+	if len(ins) == 0 {
+		return nil
+	}
+	return s.beliefs.FormBeliefs(ctx, ins)
 }

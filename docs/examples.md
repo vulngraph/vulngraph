@@ -411,7 +411,7 @@ worker `acme-batch-1` an encrypted one, so one shows packages and the other show
    creation. Nothing is turned on until you do this.
 3. Wait for the next disk-scan plan (the worker plans once an hour), then click **Sync now** on the connector so
    the sync stamps the two VMs.
-4. Open **Investigate → Assets → acme-web-1**. The Disk scan panel reads `Scanned`, 4 packages from a bundled demo
+4. Open **Assets** in the sidebar, then **acme-web-1**. The Disk scan panel reads `Scanned`, 4 packages from a bundled demo
    disk image. `acme-batch-1` reads `Not scanned` with the `encrypted_no_key` gap, which is unknown, not clean. The
    web server's `libssl3` goes through the same OSV job as the demo's LiteLLM packages, which asks osv.dev, so
    its vulnerability findings appear after the next OSV sweep and need internet access. In this recording they

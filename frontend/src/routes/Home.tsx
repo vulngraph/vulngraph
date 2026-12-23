@@ -169,7 +169,7 @@ export function Home() {
       {(summary.data?.runtime_alerts ?? 0) > 0 && (
         <div className="rounded-lg border border-red/30 bg-red/10 px-4 py-3 text-[13px] text-red">
           {fmt(summary.data?.runtime_alerts ?? 0)} open runtime alert{summary.data?.runtime_alerts === 1 ? "" : "s"} from your sensors, not counted as findings.{" "}
-          <Link to="/investigate/findings" className="underline hover:text-red/80">Review them →</Link>
+          <Link to="/investigate/findings" className="underline hover:text-text">Review them →</Link>
         </div>
       )}
 
@@ -288,17 +288,17 @@ export function Home() {
           // fall through to the emerald "everything's fine" copy below.
           <div className="rounded-lg border border-red/30 bg-red/10 px-4 py-3 text-[13px] text-red">
             No findings shown — connector status could not be loaded, so this may reflect an outage rather than a clean bill of health.{" "}
-            <Link to="/settings" className="underline hover:text-red/80">Check connectors →</Link>
+            <Link to="/settings" className="underline hover:text-text">Check connectors →</Link>
           </div>
         ) : pendingConn > 0 ? (
           <div className="rounded-lg border border-amber/30 bg-amber/5 px-4 py-3 text-[13px] text-amber">
             No findings shown — connectors not fully synced ({connIssues}).{" "}
-            <Link to="/settings" className="underline hover:text-amber/80">Check connectors →</Link>
+            <Link to="/settings" className="underline hover:text-text">Check connectors →</Link>
           </div>
         ) : (
           <div className="rounded-lg border border-emerald/30 bg-emerald/10 px-4 py-3 text-[13px] text-emerald">
             No actionable findings right now.{" "}
-            <Link to="/investigate/findings" className="underline hover:text-emerald/80">Review all findings →</Link>
+            <Link to="/investigate/findings" className="underline hover:text-text">Review all findings →</Link>
           </div>
         )
       )}

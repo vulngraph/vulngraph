@@ -22,8 +22,8 @@ the ceiling. Create a dedicated App with only these, all **read-only**:
 | Administration: read | GraphQL `repository { hasVulnerabilityAlertsEnabled isSecurityPolicyEnabled deployKeys(first: 10) { totalCount pageInfo { hasNextPage } nodes { readOnly } } }`, 100 repositories per query (`repo_settings.go`) | Dependabot alerts, security policy and deploy-key write access (`github-repo-no-dependabot-alerts`, `github-repo-no-security-policy`, `github-repo-write-deploy-key`). Needs the same Administration: read as above and no new permission; without it nothing is asked. A field GitHub returns as null or refuses leaves its key out, and a deploy-key count is written only when all keys fit in the 10 read. Each query asks for 1,000 nodes (100 repositories x 10 keys), about 1 point of the 5,000 per hour by GitHub's documented formula (a static estimate, not yet measured with `rateLimit { cost }`); it is a separate query from the branch batches, so it adds one GraphQL request per 100 repositories |
 | Administration: read | `GET /repos/{owner}/{repo}`, one request per non-archived repository, 8 at a time (`repo_settings.go`) | secret scanning and push protection from `security_and_analysis` (`github-repo-no-secret-scanning`, `github-repo-no-push-protection`). GitHub returns that object only to a caller who can administer the repository; where it is missing or not `enabled` or `disabled` the keys are left out. This adds N requests per sweep: set `repo_security_settings` to `off` in the connector configuration (any case) to skip it. `allow_forking` is read from the repository listing already fetched and adds no request |
 | Pull requests: read | `GET /repos/{repo}/pulls/{n}`, `GET /repos/{repo}/pulls/{n}/files` (at most 3 pages of 100 files) and `GET /repos/{repo}/pulls?state=open` (at most 3 pages of 100, only for repos with an outstanding tag, [ADR 108](../adr/108-code-fix-tags-and-precedents.md); GitHub lists the list endpoint at Pull requests: read with no additional permission) (`pullrequest.go`) | the pull request an agent linked to a finding: its state, merge and changed files, read with an installation token limited to this permission on that one repo. Read-only. Without it `link_pull_request` refuses with the reason; the plan and the review observation do not need it. Vulngraph never opens, edits or merges a pull request |
-| Code scanning alerts: read | `GET /orgs/{org}/code-scanning/alerts`, `GET /repos/{repo}/code-scanning/alerts` (`ghas.go`, `ghas_closed.go`) | code-scanning findings |
-| Secret scanning alerts: read | `GET /orgs/{org}/secret-scanning/alerts`, `GET /repos/{repo}/secret-scanning/alerts` (`ghas.go`, `ghas_closed.go`) | leaked-secret findings and GitHub's validity verdict |
+| Code scanning alerts: read | `GET /orgs/{org}/code-scanning/alerts`, `GET /repos/{repo}/code-scanning/alerts` (`ghas.go`, `ghas_closed.go`) | code-scanning findings. Without it GitHub answers 403 "Resource not accessible by integration": see [a missing alerts permission](#a-missing-alerts-permission) |
+| Secret scanning alerts: read | `GET /orgs/{org}/secret-scanning/alerts`, `GET /repos/{repo}/secret-scanning/alerts` (`ghas.go`, `ghas_closed.go`) | leaked-secret findings and GitHub's validity verdict. Without it GitHub answers 403 "Resource not accessible by integration": see [a missing alerts permission](#a-missing-alerts-permission) |
 
 No organization or account permissions are needed for the repository inventory
 above. `GET /orgs/{org}/installation` (`resolve.go`) and the token exchange
@@ -38,6 +38,45 @@ Without it, that enumeration remains unknown, and the checks over third-party Ap
 not grant access to another App's selected repository list; those memberships can
 remain unknown even with this permission. The connector never exchanges a token
 for another installation.
+
+### A missing alerts permission
+
+A 403 from an alert listing is one of three answers, and only two of them say a
+repository has no alerts:
+
+| GitHub's answer | Read as | The sync |
+|---|---|---|
+| 404, or a 403 saying the feature is disabled or Advanced Security is not enabled for the repository | the feature is off for that repository: no alerts to report | complete |
+| 403 "Resource not accessible by integration" | the App was never granted the permission: the repository's alerts are **unknown** | partial, and the connector's note reads "GitHub App lacks Code scanning alerts: read" (or "Secret scanning alerts: read") with the number of repositories affected |
+| any other 403 (including one that only carries an `X-Accepted-GitHub-Permissions` header, which GitHub sends broadly) or another failure | a failed read | partial, "GitHub alert reads failed on N repository reads" |
+
+Once one repository answers that the App lacks a permission, the remaining
+repositories are not asked for that alert kind: the permission belongs to the
+installation, so each would be refused the same way. Grant the permission in the
+App's settings and accept the new permission request on the installation; the
+next sweep clears the note.
+
+### SBOM reads and the rate budget
+
+Each repository's SBOM costs a generate request plus up to six polls against the
+installation's 5,000 requests per hour, shared with every other read of the
+sweep. A sweep therefore asks GitHub for at most 120 SBOMs, the repositories
+attempted longest ago first (never-attempted first); a repository whose tree is
+unchanged is served from its stored SBOM and costs nothing. The rest wait for a
+later sweep, a repository without the dependency graph (404) is asked again after
+12 hours, and any other failed read after one hour. When GitHub rate limits a
+read, the sweep stops asking. The connector's note counts the outcomes ("SBOM read
+for 800 of 950 repositories; 120 deferred to later sweeps ..."), and a repository
+whose SBOM was not read reports `sbom_coverage: unknown`, so a missing dependency
+is never read as an absent one. A repository whose dependency graph is off reports
+`sbom_coverage: not_enabled` instead: nothing later will read it, so it does not
+keep the sweep partial, but it is counted apart (`repositories_without_sbom` in a
+finding's repository lineage, omitted when the coverage could not be read) and never
+read as clean. A repository that has not been seen for 48 hours counts as unread
+whatever its last sweep recorded, because its `depends_on` edges have aged out, so a
+connector that stopped syncing reads `repo_read: unknown`, not `complete`. The
+coverage report counts repositories with a complete SBOM read beside those with a
+`depends_on` edge.
 
 ### Optional organization permissions: settings, secrets and fine-grained tokens
 

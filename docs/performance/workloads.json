@@ -27,6 +27,7 @@
       "entries": [
         "browser:AlertChannels",
         "browser:ApiKeys",
+        "browser:Appearance",
         "browser:AwsOrg",
         "browser:Connectors",
         "browser:Knowledge",
@@ -187,8 +188,7 @@
       ],
       "status": "unmeasured",
       "entries": [
-        "browser:Explore",
-        "browser:Investigate"
+        "browser:Explore"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -2523,6 +2523,7 @@
       "entries": [
         "collection:internal/collect/github:collectPackages",
         "module:internal/collect/github/sbom.go",
+        "module:internal/collect/github/sbom_budget.go",
         "module:internal/collect/github/sbom_report.go"
       ],
       "next_action": "Retain populated deterministic API/native fixtures; complete latency, quota, denied/partial and recovery scenarios across profiles before coverage credit. Async SBOM ready and pending report costs are distinct."
@@ -4059,6 +4060,7 @@
         "module:internal/app/respond/handler.go",
         "module:internal/app/respond/impact.go",
         "module:internal/app/respond/pattern_verdict.go",
+        "module:internal/app/respond/plan_text.go",
         "module:internal/app/respond/refine_handler.go",
         "module:internal/app/respond/repo.go",
         "module:internal/app/respond/repository_lineage.go",
@@ -6580,6 +6582,7 @@
         "migration:migrations/postgres/00036_code_fix.sql",
         "migration:migrations/postgres/00037_code_fix_link_checks.sql",
         "migration:migrations/postgres/00038_code_fix_tags_precedents.sql",
+        "migration:migrations/postgres/00039_llm_usage_price_source.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

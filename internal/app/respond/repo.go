@@ -56,13 +56,18 @@ const (
 	// adding a fifth full JSONExtract scan of audit_events to the same 10s
 	// budget. Empty values are dropped in Go, not SQL, so a row missing a field
 	// falls out naturally rather than needing a WHERE clause to remember.
+	//
+	// samples_known and any_samples carry what the confidence reason needs
+	// (memory.ReasonFor) without grouping by the raw sample count.
 	selectDecisionClassCounts = `SELECT
 			JSONExtractString(details, 'action_class')       AS action_class,
 			JSONExtractString(details, 'confidence_band')    AS confidence_band,
 			JSONExtractString(details, 'escalation_reason')  AS escalation_reason,
+			toUInt8(JSONHas(details, 'sample_count'))        AS samples_known,
+			toUInt8(JSONExtractInt(details, 'sample_count') > 0) AS any_samples,
 			count()                                          AS n
 		FROM audit_events WHERE action = 'decision'
-		GROUP BY action_class, confidence_band, escalation_reason`
+		GROUP BY action_class, confidence_band, escalation_reason, samples_known, any_samples`
 
 	// selectEscalationHotspots finds findings escalated >= 3 times. LIMIT is a
 	// placeholder, not a bare literal: the live TopEscalatedRepeats path
@@ -214,23 +219,17 @@ func (r *CHRepo) DecisionsSummary(ctx context.Context) (DecisionsSummary, error)
 	}
 
 	s.ActionClasses, s.ConfidenceBands = map[string]int{}, map[string]int{}
-	s.EscalationReasons = map[string]int{}
+	s.EscalationReasons, s.ConfidenceReasons = map[string]int{}, map[string]int{}
 	err = r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {
-			var class, band, reason string
+			var c ClassCount
+			var samplesKnown, anySamples uint8
 			var n uint64
-			if err := rows.Scan(&class, &band, &reason, &n); err != nil {
+			if err := rows.Scan(&c.ActionClass, &c.ConfidenceBand, &c.EscalationReason, &samplesKnown, &anySamples, &n); err != nil {
 				return fmt.Errorf("scan: %w", err)
 			}
-			if class != "" {
-				s.ActionClasses[class] += int(n)
-			}
-			if band != "" {
-				s.ConfidenceBands[band] += int(n)
-			}
-			if reason != "" {
-				s.EscalationReasons[reason] += int(n)
-			}
+			c.SamplesKnown, c.AnySamples, c.N = samplesKnown != 0, anySamples != 0, int(n)
+			s.Add(c)
 		}
 		return nil
 	}, selectDecisionClassCounts)

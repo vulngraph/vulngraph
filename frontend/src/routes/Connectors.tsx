@@ -179,15 +179,15 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
         </p>
       )}
       {c.sync_error && c.sync_status === "ok" && (
-        <div className="mt-2 rounded border border-amber/20 bg-amber/5 px-2.5 py-1.5 text-[11px]">
-          <span className="font-medium text-amber">Partial sync: </span>
+        <div className="mt-2 rounded border border-[var(--st-med-bd)] bg-[var(--st-med-bg)] px-2.5 py-1.5 text-[11px]">
+          <span className="font-medium text-[var(--st-med-fg)]">Partial sync: </span>
           <span className="line-clamp-3 break-words text-text-2">{c.sync_error}</span>
           <p className="mt-1 text-text-3">What was read is stored; nothing outside it was retired.</p>
         </div>
       )}
       {c.sync_error && c.sync_status !== "ok" && (
-        <div className="mt-2 rounded border border-red/20 bg-red/5 px-2.5 py-1.5 text-[11px]">
-          <span className="font-medium text-red">Sync failed: </span>
+        <div className="mt-2 rounded border border-[var(--st-crit-bd)] bg-[var(--st-crit-bg)] px-2.5 py-1.5 text-[11px]">
+          <span className="font-medium text-[var(--st-crit-fg)]">Sync failed: </span>
           <span className="line-clamp-3 break-words text-text-2">{c.sync_error}</span>
           <p className="mt-1 text-text-3">Check your credentials and try syncing again.</p>
         </div>

@@ -55,6 +55,34 @@ const (
 	EdgePropPublicAccess = "public_access"
 )
 
+// The github_repo metadata key carrying how much of the repository's SBOM the
+// last sweep read, and its values. Only MetaSBOMCoverageComplete says the
+// repository's depends_on edges are all of them; every other value, including
+// an absent key, means they may be missing.
+const (
+	MetaSBOMCoverage     = "sbom_coverage"
+	SBOMCoverageComplete = "complete"
+	SBOMCoverageArchived = "not_collected_archived"
+	// SBOMCoverageNotEnabled: the repository's dependency graph is off, so there
+	// is no SBOM to read. It is not "unknown" (nothing later will read it) and
+	// not clean (its dependencies are not covered).
+	SBOMCoverageNotEnabled = "not_enabled"
+)
+
+// RepoSBOMCoverage counts the repositories of the latest listing, other than
+// archived ones, by whether their SBOM was read. A package's absence from the
+// depends_on edges proves nothing while Unread is above zero. NotEnabled
+// repositories can never be read, so they do not count as Unread, and a
+// package's absence says nothing about them either.
+type RepoSBOMCoverage struct {
+	Read       uint64
+	Unread     uint64
+	NotEnabled uint64
+}
+
+// Total is every repository whose SBOM can be read.
+func (c RepoSBOMCoverage) Total() uint64 { return c.Read + c.Unread }
+
 // Sweep is the completion marker of one full correlation sweep. ViewVersion is
 // the derivation version taken before the sweep loaded its inventory view, so an
 // asset last seen at or after it was not evaluated.

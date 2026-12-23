@@ -315,7 +315,7 @@ export function Explore() {
                       }`}
                     >
                       <div className="flex items-start justify-between gap-1">
-                        <span className={`text-[12px] font-semibold leading-snug ${active ? "text-text" : "text-text-2"} ${failed ? "line-through text-red/60" : ""}`}>
+                        <span className={`text-[12px] font-semibold leading-snug ${active ? "text-text" : "text-text-2"} ${failed ? "line-through text-red" : ""}`}>
                           {ex.label}{failed ? " ⚠" : ""}
                         </span>
                         <span className={`ml-1 shrink-0 rounded border px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-wide ${accent.badge}`}>
@@ -334,12 +334,12 @@ export function Explore() {
         })}
         {saved.length > 0 && (
           <div>
-            <div className="mb-2 text-[11px] uppercase tracking-wide text-teal/60">★ Saved</div>
+            <div className="mb-2 text-[11px] uppercase tracking-wide text-teal">★ Saved</div>
             <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
               {saved.map((s) => (
                 <div key={s.name} className="glass flex items-center justify-between gap-1 rounded-xl border border-teal/30 bg-teal/5 px-3 py-2.5">
-                  <button onClick={() => { setQuery(s.cypher); setActiveChipId(null); runCypher.mutate(s.cypher); }} className="min-w-0 flex-1 truncate text-left text-[12px] font-semibold text-teal hover:text-teal/80" title={s.cypher}>{s.name}</button>
-                  <button onClick={() => persistSaved(saved.filter((x) => x.name !== s.name))} className="shrink-0 text-teal/40 hover:text-red" title="Remove">×</button>
+                  <button onClick={() => { setQuery(s.cypher); setActiveChipId(null); runCypher.mutate(s.cypher); }} className="min-w-0 flex-1 truncate text-left text-[12px] font-semibold text-teal hover:underline" title={s.cypher}>{s.name}</button>
+                  <button onClick={() => persistSaved(saved.filter((x) => x.name !== s.name))} className="shrink-0 text-text-3 hover:text-red" title="Remove">×</button>
                 </div>
               ))}
             </div>
@@ -362,7 +362,7 @@ export function Explore() {
               </button>
               <button
                 onClick={() => setDismissedSuggestions((prev) => new Set(prev).add(s.id))}
-                className="text-teal/40 hover:text-teal"
+                className="text-text-3 hover:text-teal"
                 aria-label="Dismiss suggestion"
               >×</button>
             </span>

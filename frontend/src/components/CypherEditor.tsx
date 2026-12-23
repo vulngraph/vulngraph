@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useKeepOnScreen } from "./useKeepOnScreen";
 import type { RefObject } from "react";
 import { History, Bell, Copy, Check } from "lucide-react";
 import { Button } from "./ui";
@@ -45,6 +46,8 @@ export function CypherEditor({
   onClear: () => void;
 }) {
   const [showHistory, setShowHistory] = useState(false);
+  const historyRef = useRef<HTMLDivElement>(null);
+  useKeepOnScreen(historyRef, showHistory);
   const [copied, setCopied] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
 
@@ -97,7 +100,7 @@ export function CypherEditor({
             <History className="h-3 w-3" /> History{history.length > 0 ? ` (${history.length})` : ""}
           </button>
           {showHistory && history.length > 0 && (
-            <div className="absolute left-0 top-full z-20 mt-1 w-80 rounded-lg border border-border-subtle bg-surface shadow-lg">
+            <div ref={historyRef} className="vg-popover vg-overlay-text absolute left-0 top-full z-20 mt-1 w-80">
               <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2">
                 <span className="text-[11px] uppercase tracking-wide text-text-3">Recent queries</span>
                 <button onClick={() => setShowHistory(false)} className="text-[11px] text-text-3 hover:text-text-2">✕</button>

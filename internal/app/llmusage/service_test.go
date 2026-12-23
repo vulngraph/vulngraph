@@ -256,10 +256,66 @@ func TestSummary(t *testing.T) {
 	require.Equal(t, "2026-10", sum.Month)
 	require.EqualValues(t, 100, sum.TotalMicroUSD)
 	require.EqualValues(t, 30, sum.InteractiveMicroUSD)
-	require.Equal(t, []string{"unpriced"}, sum.DefaultPriceUsedForModels)
+	require.Equal(t, []string{"unpriced"}, sum.UnpricedModels, "the current table leaves it at the default price")
+	require.Empty(t, sum.DefaultPriceUsedForModels, "no recorded call says it was default-priced")
 
 	_, err = newSvc(repo, Budget{}).Summary(context.Background(), "October")
 	require.ErrorIs(t, err, ErrInvalidMonth)
+}
+
+// A model the table prices now was still charged at the default price for
+// calls made before LLM_PRICES named it. The report reads that from what the
+// calls stored, not from today's table; calls recorded before the price
+// source was stored are unknown, not table-priced.
+func TestSummary_DefaultPriceFromStoredProvenance(t *testing.T) {
+	repo := &fakeRepo{lines: []Line{
+		{Purpose: PurposeReason, Model: "m", Calls: 5, CostMicroUSD: 900, DefaultPricedCalls: 3, DefaultPricedMicroUSD: 800},
+		{Purpose: PurposeChat, Model: "m", Calls: 2, CostMicroUSD: 40, PriceSourceUnknownCalls: 2, PriceSourceUnknownMicroUSD: 40},
+		{Purpose: PurposeAdjudicate, Model: "other", Calls: 1, CostMicroUSD: 10},
+	}}
+	sum, err := newSvc(repo, Budget{}).Summary(context.Background(), "")
+	require.NoError(t, err)
+	require.Equal(t, []string{"m"}, sum.DefaultPriceUsedForModels, "the table prices m today, but earlier calls used the default")
+	require.EqualValues(t, 800, sum.DefaultPricedMicroUSD)
+	require.Equal(t, []string{"m"}, sum.PriceSourceUnknownForModels)
+	require.EqualValues(t, 2, sum.PriceSourceUnknownCalls)
+	require.EqualValues(t, 40, sum.PriceSourceUnknownMicroUSD)
+	require.Equal(t, []string{"other"}, sum.UnpricedModels)
+}
+
+func TestChargedCost_DefaultPriced(t *testing.T) {
+	svc := NewService(&fakeRepo{}, PriceTable{
+		"cheap": {Input: 1, Output: 1}, "pricey": {Input: 100, Output: 100}, "at-default": DefaultPrice,
+	}, Budget{})
+	u := llm.Usage{InputTokens: 10, OutputTokens: 10}
+	tests := []struct {
+		name, requested, served string
+		usage                   llm.Usage
+		wantDefaulted           bool
+	}{
+		{"served is priced", "", "cheap", u, false},
+		{"served is not priced", "", "alias", u, true},
+		{"unpriced request is dearer than the priced alias it was served as", "unpriced", "cheap", u, true},
+		{"priced request is dearer than the unpriced alias", "pricey", "alias", u, false},
+		{"same model", "cheap", "cheap", u, false},
+		{"tie: a table price equal to the default accounts for the cost", "at-default", "alias", u, false},
+		{"tie the other way round", "alias", "at-default", u, false},
+		{"no tokens on an unpriced model charges nothing at the default", "", "alias", llm.Usage{}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, defaulted := svc.chargedCost(tc.requested, tc.served, tc.usage)
+			require.Equal(t, tc.wantDefaulted, defaulted)
+		})
+	}
+}
+
+func TestRecord_StoresDefaultPriced(t *testing.T) {
+	repo := &fakeRepo{}
+	resp := &llm.Response{Model: "unpriced", Usage: llm.Usage{InputTokens: 1, Reported: true}}
+	newSvc(repo, Budget{}).record(context.Background(), PurposeReason, "", "anthropic", llm.Request{}, resp, nil)
+	require.Len(t, repo.inserted, 1)
+	require.True(t, repo.inserted[0].DefaultPriced)
 }
 
 type countingClient struct {

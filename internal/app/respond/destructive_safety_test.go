@@ -39,7 +39,7 @@ func TestDecideDestructiveSafetyUsesExposureCoverage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			audit := &fakeAudit{}
 			cache := newFakeCache()
-			s := NewService(fakeReasoner{plan: Plan{ActionClass: tc.action, Summary: "change workload"}}, fakeGate{decision: policy.Decision{NeedsApproval: true}}, fakeConfidence{band: memory.BandHigh}, fakeBlastRadius{br: asset.BlastRadius{Assets: []asset.Asset{seed}}}, audit, cache, tc.peers, fakeLineage{})
+			s := NewService(fakeReasoner{plan: Plan{ActionClass: tc.action, Summary: "change workload", Rationale: testRationale}}, fakeGate{decision: policy.Decision{NeedsApproval: true}}, fakeConfidence{band: memory.BandHigh}, fakeBlastRadius{br: asset.BlastRadius{Assets: []asset.Asset{seed}}}, audit, cache, tc.peers, fakeLineage{})
 			s.now = func() time.Time { return provNow }
 			if tc.denied {
 				s.WithPatternVerdicts(&fakePatternVerdicts{found: true, verdict: patternVerdictDenied, decidedAt: provNow})

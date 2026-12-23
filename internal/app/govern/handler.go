@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
+	"github.com/vulngraph/vulngraph/internal/app/memory"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -65,6 +66,10 @@ type QueueItemResponse struct {
 	// wired — the teaching-value fields above carry no signal in that case, and
 	// the queue sorts this item after every item with known confidence.
 	ConfidenceKnown bool `json:"confidence_known"`
+	// ConfidenceReason is what the current confidence for this cluster's key
+	// rests on: cold_start (no outcome history yet), thin_history, measured,
+	// or unknown when the lookup failed or no reader is wired.
+	ConfidenceReason string `json:"confidence_reason"`
 }
 
 // QueueResponse is the governor queue.
@@ -98,6 +103,10 @@ func (h *Handler) Queue(w http.ResponseWriter, r *http.Request) {
 func NewQueueResponse(items []QueueItem) QueueResponse {
 	out := QueueResponse{Items: make([]QueueItemResponse, len(items))}
 	for i, it := range items {
+		reason := it.ConfidenceReason
+		if !it.ConfidenceKnown || reason == "" {
+			reason = string(memory.ReasonUnknown)
+		}
 		out.Items[i] = QueueItemResponse{
 			ClusterKey:           it.ClusterKey,
 			Title:                it.Title,
@@ -122,6 +131,7 @@ func NewQueueResponse(items []QueueItem) QueueResponse {
 			ConfidenceGap:        it.ConfidenceGap,
 			Unlocks:              it.Unlocks,
 			ConfidenceKnown:      it.ConfidenceKnown,
+			ConfidenceReason:     reason,
 		}
 	}
 	return out

@@ -134,7 +134,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestResponseContractGHASPageCapAndNullMustReportIncomplete", Pkg: "./internal/collect/github",
 		File: "internal/collect/github/ghas.go",
-		Old:  "return all, closed, st.rateLimited > 0 || st.failed > 0", New: "return all, closed, false",
+		Old:  "return all, closed, reasons", New: "return all, closed, nil",
 		Why: "incomplete alert reads must propagate through the collector's aggregate coverage",
 	},
 	{
@@ -166,6 +166,56 @@ var mutations = []Mutation{
 		File: "internal/worklimit/headroom.go",
 		Old:  "\treturn known && room >= c.reserveFor(class)+lightAllowance\n", New: "\t_, _ = room, known\n\treturn true\n",
 		Why: "a heavy phase admitted beside light work without measured headroom can push the worker past its memory pause mark",
+	},
+	{
+		Guard: "TestDecideHasItsOwnAdmissionClass", Pkg: "./internal/jobs",
+		File: "internal/jobs/capacity.go",
+		Old:  "\tcase \"decide\":\n\t\treturn worklimit.Decide, true\n", New: "",
+		Why: "a decision shares the enrichment class's slots again and waits behind every unclassified job kind",
+	},
+	{
+		Guard: "TestDecideRunsBesideHeavyPhaseWhereLightAllowanceDoesNot", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/headroom.go",
+		Old:  "\tif class == Decide {\n", New: "\tif false && class == Decide {\n",
+		Why: "a decision is charged the full light allowance and is held where its own small allowance fits",
+	},
+	{
+		Guard: "TestListDecisions_ConfidenceReason", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/domain.go",
+		Old:  "\tif d.SampleCount == nil {\n\t\treturn memory.ReasonUnknown\n\t}\n\treturn memory.ReasonFor(memory.Band(d.ConfidenceBand), *d.SampleCount > 0)",
+		New:  "\tn := 0\n\tif d.SampleCount != nil {\n\t\tn = *d.SampleCount\n\t}\n\treturn memory.ReasonFor(memory.Band(d.ConfidenceBand), n > 0)",
+		Why:  "a decision row that does not carry its sample count reads as a cold start instead of unknown",
+	},
+	{
+		Guard: "TestSummary_DefaultPriceFromStoredProvenance", Pkg: "./internal/app/llmusage",
+		File: "internal/app/llmusage/service.go",
+		Old:  "\t\tif l.DefaultPricedCalls > 0 {\n\t\t\tdefaulted[l.Model] = true",
+		New:  "\t\tif _, known := s.prices.Lookup(l.Model); !known {\n\t\t\tdefaulted[l.Model] = true",
+		Why:  "spend charged at the default price before LLM_PRICES named the model disappears from the report",
+	},
+	{
+		Guard: "TestQueue_UnresolvedResourceTypeIsUnknownNotColdStart", Pkg: "./internal/app/govern",
+		File: "internal/app/govern/service.go",
+		Old:  "\t\tif k.resourceType == \"\" {\n", New: "\t\tif false && k.resourceType == \"\" {\n",
+		Why: "a cluster whose findings did not resolve to a resource type is labelled cold start instead of unknown",
+	},
+	{
+		Guard: "TestQueueResponse_ReasonWithoutKnownConfidenceIsUnknown", Pkg: "./internal/app/govern",
+		File: "internal/app/govern/handler.go",
+		Old:  "\t\tif !it.ConfidenceKnown || reason == \"\" {\n", New: "\t\tif reason == \"\" {\n",
+		Why: "a queue item whose confidence lookup is not known still shows the reason it carries",
+	},
+	{
+		Guard: "TestChargedCost_DefaultPriced", Pkg: "./internal/app/llmusage",
+		File: "internal/app/llmusage/service.go",
+		Old:  "\t\tcase reqCost == cost && reqKnown:\n", New: "\t\tcase false && reqKnown:\n",
+		Why: "a cost a table price accounts for is reported as charged at the default price on a tie",
+	},
+	{
+		Guard: "TestChargedCost_DefaultPriced", Pkg: "./internal/app/llmusage",
+		File: "internal/app/llmusage/service.go",
+		Old:  "\tif cost == 0 {\n\t\tdefaulted = false\n\t}\n", New: "",
+		Why: "a call that cost nothing lists its model under default_price_used_for_models with no spend",
 	},
 	{
 		Guard: "TestUnknownTelemetryAdmitsNothing", Pkg: "./internal/worklimit",
@@ -4831,6 +4881,13 @@ var mutations = []Mutation{
 		Why:  "a package alert routes to whoever runs it most, not to the owner of the exposed host that makes it urgent",
 	},
 	{
+		Guard: "TestReconcile_AlwaysValid", Pkg: "./internal/app/belief",
+		File: "internal/app/belief/reconcile.go",
+		Old:  "\t\t\treason = \"controlled verdict recorded without a control detail\"\n",
+		New:  "",
+		Why:  "a controlled verdict without a reason forms an ungrounded belief that fails its whole enrich batch on every retry",
+	},
+	{
 		Guard: "TestReconcile_HighFloorNeverGroundsBelowHigh", Pkg: "./internal/app/belief",
 		File: "internal/app/belief/reconcile.go",
 		Old:  "\tif in.HighFloor && (",
@@ -7733,7 +7790,7 @@ var mutations = []Mutation{
 		Guard: "TestContext_FactorsKnownFollowsTheRead", Pkg: "./internal/app/findingctx",
 		File: "internal/app/findingctx/service.go",
 		Old:  "out.FactorsKnown = factorsKnown",
-		New:  "out.FactorsKnown = true",
+		New:  "out.FactorsKnown = factorsKnown || true",
 		Why:  "a failed factors read is served as a measured empty breakdown",
 	},
 	{
@@ -7917,6 +7974,336 @@ var mutations = []Mutation{
 		Old:  "chunk := ids[start:min(start+deletionProofBatch, len(ids))]",
 		New:  "chunk := ids[start:]",
 		Why:  "the deletion-proof read is unbounded, so one IN clause carries every stale id",
+	},
+	{
+		Guard: "TestClassifyGHASErr", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas.go",
+		Old:  "\tcase strings.Contains(msg, \"not accessible by\"):\n\t\treturn skipPermission\n",
+		New:  "\tcase strings.Contains(msg, \"not accessible by\"):\n\t\treturn skipUnlicensed\n",
+		Why: "a 403 for a permission the App was never granted is read as a repository without the feature, so a " +
+			"connector that cannot read any alert reports its alerts as absent",
+	},
+	{
+		Guard: "TestCollectGHAS_MissingAppPermissionIsUnknownAndNamed", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas.go",
+		Old:  "\t\tif n := s.denied[kind]; n > 0 {\n",
+		New:  "\t\tif n := s.denied[kind]; n > 1<<40 {\n",
+		Why: "a missing alerts permission no longer marks the sweep partial, and the connector reads healthy with its " +
+			"alerts unknown",
+	},
+	{
+		Guard: "TestCollectGHAS_RefusedPermissionIsNotAskedForTheRestOfTheOrg", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas.go",
+		Old:  "\t\t\t\t\t\tcsDenied.Store(true)\n",
+		New:  "\t\t\t\t\t\t_ = 0\n",
+		Why: "every repository of an org is asked for code-scanning alerts after the App was refused the permission, " +
+			"spending the installation's request budget on answers already known",
+	},
+	{
+		Guard: "TestCollectGHAS_PermissionAnswerCarriesThroughDoJSON", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/github.go",
+		Old:  "\t\t\t\tmessage:     errorMessage(peekBody(resp)),\n",
+		New:  "\t\t\t\tmessage:     \"\",\n",
+		Why: "the 403 message never reaches the classifier, so every refusal is an unexplained 403 and a licensing or " +
+			"permission answer cannot be told apart",
+	},
+	{
+		Guard: "TestPeekBodyLeavesTheBodyReadable", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ratelimit.go",
+		Old:  "\t}{io.MultiReader(bytes.NewReader(head), resp.Body), resp.Body}\n",
+		New:  "\t}{io.MultiReader(bytes.NewReader(nil), resp.Body), resp.Body}\n",
+		Why: "reading a 403 body to classify it leaves the caller an empty body, which read as a secondary limit " +
+			"that has no message",
+	},
+	{
+		Guard: "TestCollectPackages_ReadBudgetBoundsASweepAndTheRestIsReadNext", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom.go",
+		Old:  "\t\tbudget = sbomMaxReadsPerSweep\n",
+		New:  "\t\tbudget = len(candidates)\n",
+		Why: "every repository of a large installation is read in one sweep again, and the SBOM phase spends the rest " +
+			"of the installation's request budget and fails the remainder",
+	},
+	{
+		Guard: "TestPlanSBOMReads", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom_budget.go",
+		Old:  "\t\treturn a.lastAttempt.Before(b.lastAttempt)\n",
+		New:  "\t\treturn a.lastAttempt.After(b.lastAttempt)\n",
+		Why: "the most recently attempted repositories are read first, so the same few are read every sweep and the " +
+			"rest are never reached",
+	},
+	{
+		Guard: "TestCollectPackages_RateLimitStopsTheSweepsReads", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom.go",
+		Old:  "\t\t\t\tcase sbomRateLimited:\n\t\t\t\t\trateLimited.Store(true)\n",
+		New:  "\t\t\t\tcase sbomRateLimited:\n",
+		Why: "a rate-limited read no longer stops the sweep, so every remaining repository asks GitHub in turn and " +
+			"keeps hitting the limit",
+	},
+	{
+		Guard: "TestCollectPackages_RetryDelaysAreRemembered", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom.go",
+		Old:  "\t\tif now.Before(st.Until) {\n",
+		New:  "\t\tif false && now.Before(st.Until) {\n",
+		Why: "a repository without the dependency graph, or one that failed, is asked for again every sweep and holds " +
+			"a place in the read budget that another repository needs",
+	},
+	{
+		Guard: "TestSBOMRollup", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom_budget.go",
+		Old:  "\treturn r.rateLimited + r.failed + r.skipped\n",
+		New:  "\treturn r.rateLimited + r.failed\n",
+		Why: "repositories deferred by the read budget are not counted unread, so a sweep that read a fraction of the " +
+			"estate reports no reason and the connector reads healthy",
+	},
+	{
+		Guard: "TestClassifySBOMErr", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom_budget.go",
+		Old:  "\tcase errors.Is(err, errRateLimitWait):\n\t\treturn sbomRateLimited\n",
+		New:  "\tcase errors.Is(err, errRateLimitWait):\n\t\treturn sbomFailed\n",
+		Why: "rate-limit starvation is recorded as a failed read with a retry delay, so the sweep keeps asking GitHub " +
+			"and the repository is shut out for an hour",
+	},
+	{
+		Guard: "TestCollect_SBOMRollupReachesThePartialReasons", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/github.go",
+		Old:  "\t\tpartialReasons = append(partialReasons, reason)\n",
+		New:  "\t\t_ = reason\n",
+		Why: "the SBOM rollup is logged but never reaches the connector, so an operator sees a partial sweep with no " +
+			"reason",
+	},
+	{
+		Guard: "TestRepositoryDeploymentEvidence", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "\t\tif !path.sbomFullyRead() {\n",
+		New:  "\t\tif false && !path.sbomFullyRead() {\n",
+		Why: "a package's repository read is complete while most repository SBOMs were never read, and the narrative " +
+			"says no repository depends on it",
+	},
+	{
+		Guard: "TestRepositoryDeploymentEvidence", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "\treturn p.SBOMKnown && p.SBOM.Read > 0 && p.SBOM.Unread == 0\n",
+		New:  "\treturn p.SBOMKnown && p.SBOM.Unread == 0\n",
+		Why: "an estate with no repository SBOM read at all counts as fully read, because nothing is unread out of " +
+			"nothing",
+	},
+	{
+		Guard: "TestFingerprintRepoRead", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "p.SBOMKnown && p.SBOM.Read > 0 && p.SBOM.Unread*sbomUnreadTolerance",
+		New:  "p.SBOMKnown && p.SBOM.Unread*sbomUnreadTolerance",
+		Why: "an estate with no SBOM coverage at all, every repository without a dependency graph, fingerprints as a " +
+			"complete read, so a verdict reasoned with coverage stays cached after coverage disappears",
+	},
+	{
+		Guard: "TestFingerprintRepoRead", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "p.SBOM.Unread*sbomUnreadTolerance <= p.SBOM.Total()",
+		New:  "p.SBOM.Unread*sbomUnreadTolerance < p.SBOM.Total()",
+		Why:  "exactly one unread SBOM in sbomUnreadTolerance leaves the tolerated bucket and re-reasons every supply-chain finding",
+	},
+	{
+		Guard: "TestSupplyChainFingerprintIgnoresOneDeferredRepository", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "fmt.Sprintf(\"sc:sbom_not_enabled=%t\", p.SBOMKnown && p.SBOM.NotEnabled > 0)",
+		New:  "fmt.Sprintf(\"sc:sbom_not_enabled=%t\", false)",
+		Why: "a repository turning its dependency graph off changes the narrative but never the fingerprint, so the " +
+			"cached verdict is not re-reasoned",
+	},
+	{
+		Guard: "TestRepoSBOMCoverageCountsQueryShape", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo_lineage.go",
+		Old:  "`SELECT if(seen > now() - INTERVAL ` + strconv.Itoa(int(graphschema.EdgeFreshnessWindow.Seconds())) + ` SECOND, cov, '') AS bucket",
+		New:  "`SELECT cov AS bucket",
+		Why: "a dead connector's 'complete' stamps vouch until the table's TTL after its depends_on edges have aged " +
+			"out, so every package reads as depended on by no repository with the read complete",
+	},
+	{
+		Guard: "TestRepoSBOMCoverageCountsQueryShape", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo_lineage.go",
+		Old:  "max(seen) OVER (PARTITION BY splitByChar('/', id)[1]) AS owner_seen",
+		New:  "max(seen) OVER () AS owner_seen",
+		Why: "the listing window follows the newest repository of any connector, so a live second connector pushes a " +
+			"dead one's unread repositories out of the count and the read reads complete",
+	},
+	{
+		Guard: "TestAddCoverageBucket", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo_lineage.go",
+		Old:  "\tcase SBOMCoverageNotEnabled:\n\t\tout.NotEnabled += n\n",
+		New:  "",
+		Why: "a repository without a dependency graph counts as unread, so an estate holding a single one keeps the " +
+			"repository read unknown for good",
+	},
+	{
+		Guard: "TestRepositoryLineageResponseReportsWithoutSBOMOnlyWhenKnown", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/handler.go",
+		Old:  "\t\tif sc.SBOMKnown {\n\t\t\tn := int(sc.SBOM.NotEnabled)\n",
+		New:  "\t\tif true {\n\t\t\tn := int(sc.SBOM.NotEnabled)\n",
+		Why: "a failed or skipped coverage read reports 0 repositories without an SBOM, an unknown count standing in " +
+			"for a measurement",
+	},
+	{
+		Guard: "TestSyncNote", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_record.go",
+		Old:  "\tparts = append(parts, reasons...)\n",
+		New:  "\t_ = reasons\n",
+		Why: "the collector's reasons for a partial sweep are dropped, and the connector shows only a deadline note or " +
+			"nothing",
+	},
+	{
+		Guard: "TestSyncRecordsTheCollectorsPartialReasons", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync.go",
+		Old:  "syncNote(partialNote, res.PartialReasons)",
+		New:  "syncNote(partialNote, nil)",
+		Why:  "a sync records its note from the deadline alone, so a connector missing a permission shows as healthy",
+	},
+	{
+		Guard: "TestRespondWorker_CancelsWhenFindingNoLongerQualifies", Pkg: "./internal/jobs",
+		File: "internal/jobs/respond.go",
+		Old:  "\tcase f.Score < enrich.ThresholdPipeline:\n",
+		New:  "\tcase false:\n",
+		Why:  "a queued decide reasons over a finding whose score has since dropped below the pipeline threshold",
+	},
+	{
+		Guard: "TestRespondWorker_CancelsWhenFindingNoLongerQualifies", Pkg: "./internal/jobs",
+		File: "internal/jobs/respond.go",
+		Old:  "\tcase f.Resolved():\n",
+		New:  "\tcase false:\n",
+		Why:  "a queued decide proposes a fix for a finding resolved since it was queued",
+	},
+	{
+		Guard: "TestRespondWorker_CancelsWhenFindingNoLongerQualifies", Pkg: "./internal/jobs",
+		File: "internal/jobs/respond.go",
+		Old:  "\tif suppressed {\n\t\treturn f, \"suppressed\", nil\n",
+		New:  "\tif false {\n\t\treturn f, \"suppressed\", nil\n",
+		Why:  "a queued decide proposes a fix for a finding a person suppressed since it was queued",
+	},
+	{
+		Guard: "TestRespondWorker_DecidesOnTheFreshRow", Pkg: "./internal/jobs",
+		File: "internal/jobs/respond.go",
+		Old:  "\td, err := w.respond.Decide(ctx, f)\n",
+		New:  "\td, err := w.respond.Decide(ctx, job.Args.Finding)\n",
+		Why:  "the decision records the enqueue-time score and band instead of the finding's current ones",
+	},
+	{
+		Guard: "TestRespondWorker_ReadErrorRetries", Pkg: "./internal/jobs",
+		File: "internal/jobs/respond.go",
+		Old:  "\t\treturn finding.Finding{}, \"\", fmt.Errorf(\"current %s: %w\", id, err)\n",
+		New:  "\t\treturn finding.Finding{ID: id}, \"\", nil\n",
+		Why:  "a failed re-read of the finding reads as a known answer instead of an error River retries",
+	},
+	{
+		Guard: "TestRespondWorker_ReRead_SeesTheEnrichmentItWasQueuedFor", Pkg: "./internal/jobs",
+		File: "internal/jobs/respond.go",
+		Old:  "f, err := w.findings.Get(dbutil.ReadOwnWrites(ctx), id)\n",
+		New:  "f, err := w.findings.Get(ctx, id)\n\t_ = dbutil.ReadOwnWrites\n",
+		Why:  "the re-read lands on a replica without the enrichment insert, sees score 0 and cancels the decision for good",
+	},
+	{
+		Guard: "TestDecide_CacheHit_UnusablePlanTextReReasons", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/service.go",
+		Old:  "if textErr := CheckPlanText(cached.Summary, cached.Rationale); textErr != nil {",
+		New:  "if textErr := error(nil); textErr != nil {",
+		Why:  "a cached placeholder or control-token plan is replayed for up to maxCacheAge instead of reasoned again",
+	},
+	{
+		Guard: "TestDecide_CacheHit_UnusablePlanText_ReasonFails", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/service.go",
+		Old:  "if delErr := s.cache.DeleteForFindings(ctx, []string{pack.Finding.ID}); delErr != nil {",
+		New:  "if delErr := error(nil); delErr != nil {",
+		Why:  "an unusable cached plan stays on the record when the re-reason that should replace it fails",
+	},
+	{
+		Guard: "TestParsePlan_ControlTokens", Pkg: "./internal/reason",
+		File: "internal/reason/reason.go",
+		Old:  "summary, rationale := respond.StripControlTokens(p.Summary), respond.StripControlTokens(p.Rationale)",
+		New:  "summary, rationale := p.Summary, p.Rationale",
+		Why:  "a leaked model control token such as <|end|> is kept in the recorded summary or rationale",
+	},
+	{
+		Guard: "TestStripControlTokens", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/plan_text.go",
+		Old:  "return strings.TrimRight(jsonCloserResidue.ReplaceAllString(head, \"\"), \" \\t\\r\\n\")",
+		New:  "return strings.TrimRight(head, \" \\t\\r\\n\\\"'}]\")",
+		Why:  "cutting a control token also strips a closing quote or bracket that belongs to the text, so \"1.2.3\" reads as \"1.2.3",
+	},
+	{
+		Guard: "TestCheckPlanText", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/plan_text.go",
+		Old:  "\tcase controlToken.MatchString(text):\n",
+		New:  "\tcase false:\n",
+		Why:  "a cached plan that carries a leaked control token passes the reuse check",
+	},
+	{
+		Guard: "TestClassifyGHASErr", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas.go",
+		Old:  "\t\treturn skipNotEnabled\n\t}\n\treturn skipOther\n}",
+		New:  "\t\treturn skipNotEnabled\n\t}\n\treturn skipPermission\n}",
+		Why: "a 403 nothing explains, or one that merely carries the permissions header GitHub sends broadly, is read as " +
+			"a missing permission instead of a failed read",
+	},
+	{
+		Guard: "TestClassifyGHASErr", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas.go",
+		Old:  "strings.Contains(msg, \"scanning is disabled\")",
+		New:  "strings.Contains(msg, \"disabled\")",
+		Why: "\"Repository access has been disabled\" is read as a repository with the feature off, so a blocked " +
+			"repository reports no alerts",
+	},
+	{
+		Guard: "TestCollectPackages_RetryDelaysAreRemembered", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom.go",
+		Old:  "\t\t\tif st.NotEnabled {\n",
+		New:  "\t\t\tif false {\n",
+		Why: "a repository inside its not-enabled delay reports deferred (unknown) instead of not_enabled, and counts as " +
+			"waiting to be read",
+	},
+	{
+		Guard: "TestSBOMRollup_NotEnabledRepositoriesNeverKeepASweepPartial", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom_budget.go",
+		Old:  "\treturn r.rateLimited + r.failed + r.skipped\n",
+		New:  "\treturn r.rateLimited + r.notEnabled + r.failed + r.skipped\n",
+		Why: "repositories with the dependency graph off are counted as waiting to be read, so every sweep of an " +
+			"installation with one of them is partial for good",
+	},
+	{
+		Guard: "TestRepoSBOMCoverageCountsQueryShape", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo_lineage.go",
+		Old:  "- INTERVAL ` + strconv.Itoa(int(repoListingWindow.Seconds())) + ` SECOND",
+		New:  "- INTERVAL ` + strconv.Itoa(100000000) + ` SECOND",
+		Why: "repositories deleted from the installation stay in the coverage count until the table's TTL, so their " +
+			"stale rows hold repo_read unknown for months",
+	},
+	{
+		Guard: "TestSupplyChainFingerprintIgnoresOneDeferredRepository", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "p.SBOM.Unread*sbomUnreadTolerance <= p.SBOM.Total()",
+		New:  "p.SBOM.Unread == 0",
+		Why: "one repository deferred for a sweep flips the reasoning fingerprint of every supply-chain finding and " +
+			"sends each back to the LLM",
+	},
+	{
+		Guard: "TestRepositoryLineageSkipsTheCoverageReadWhenTruncated", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "\tif path.RepoRead == LineageComplete {\n\t\tcoverage, coverageErr :=",
+		New:  "\tif true {\n\t\tcoverage, coverageErr :=",
+		Why:  "a lookup that hit its cap still pays for the estate-wide coverage query",
+	},
+	{
+		Guard: "TestRepositoryDeploymentEvidence", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "\tif !p.SBOMKnown || p.SBOM.NotEnabled == 0 {\n",
+		New:  "\tif true {\n",
+		Why: "repositories without a dependency graph vanish from the narrative, so a package's absence reads as clean " +
+			"where it was never observable",
+	},
+	{
+		Guard: "TestRepositoryLineageResponseCarriesTheRepositoriesWithoutAnSBOM", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/handler.go",
+		Old:  "\t\t\tout.RepositoryLineage.WithoutSBOM = &n\n",
+		New:  "\t\t\t_ = n\n",
+		Why: "the count of repositories without a dependency graph never reaches the API, so a client cannot tell " +
+			"uncovered repositories from clean ones",
 	},
 }
 

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/memory"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -106,7 +107,11 @@ type DecisionResponse struct {
 	// TargetRemediation is the finding source's own fix advice.
 	TargetRemediation string               `json:"target_remediation,omitempty"`
 	Remediation       *RemediationResponse `json:"remediation,omitempty"`
-	Details           string               `json:"details,omitempty"`
+	// ConfidenceReason is what the confidence band rested on: cold_start (no
+	// outcome history yet for the action class and resource type),
+	// thin_history, measured, or unknown when the details do not say.
+	ConfidenceReason string `json:"confidence_reason"`
+	Details          string `json:"details,omitempty"`
 }
 
 // RemediationResponse is the executor action that would carry out the
@@ -203,8 +208,9 @@ func (h *Handler) DecisionsPage(ctx context.Context, cursor string, limit int, f
 			TargetType: e.TargetType, TargetID: e.TargetID,
 			TargetTitle: f.Title, TargetResource: f.ResourceID,
 			TargetMustFixReason: f.MustFixReason, TargetRemediation: f.Remediation,
-			Remediation: h.remediation(f, e.Details),
-			Details:     e.Details,
+			Remediation:      h.remediation(f, e.Details),
+			ConfidenceReason: string(decisionConfidenceReason(e.Details)),
+			Details:          e.Details,
 		}
 	}
 	if len(events) == limit {
@@ -225,17 +231,22 @@ type HotspotResponse struct {
 
 // DecisionsSummaryResponse is the whole-trail aggregate.
 type DecisionsSummaryResponse struct {
-	Total               int               `json:"total"`
-	Observed            int               `json:"observed"`
-	Escalated           int               `json:"escalated"`
-	Parked              int               `json:"parked_for_approval"`
-	SuppressedByVerdict int               `json:"suppressed_by_verdict"`
-	QuickWins           int               `json:"quick_wins"`
-	UniqueResources     int               `json:"unique_resources"`
-	ActionClasses       map[string]int    `json:"action_classes"`
-	ConfidenceBands     map[string]int    `json:"confidence_bands"`
-	EscalationReasons   map[string]int    `json:"escalation_reasons"`
-	Hotspots            []HotspotResponse `json:"hotspots"`
+	Total               int            `json:"total"`
+	Observed            int            `json:"observed"`
+	Escalated           int            `json:"escalated"`
+	Parked              int            `json:"parked_for_approval"`
+	SuppressedByVerdict int            `json:"suppressed_by_verdict"`
+	QuickWins           int            `json:"quick_wins"`
+	UniqueResources     int            `json:"unique_resources"`
+	ActionClasses       map[string]int `json:"action_classes"`
+	ConfidenceBands     map[string]int `json:"confidence_bands"`
+	EscalationReasons   map[string]int `json:"escalation_reasons"`
+	// ConfidenceReasons counts decisions by what their band rested on;
+	// ColdStartEscalations counts the insufficient_confidence escalations
+	// made with no outcome history yet for their key.
+	ConfidenceReasons    map[string]int    `json:"confidence_reasons"`
+	ColdStartEscalations int               `json:"cold_start_escalations"`
+	Hotspots             []HotspotResponse `json:"hotspots"`
 }
 
 // DecisionsSummary returns whole-trail aggregates for the Decisions banner and
@@ -298,8 +309,10 @@ func (h *Handler) DecisionsSummaryReport(ctx context.Context) (DecisionsSummaryR
 		SuppressedByVerdict: s.SuppressedByVerdict,
 		UniqueResources:     s.UniqueResources,
 		ActionClasses:       s.ActionClasses, ConfidenceBands: s.ConfidenceBands,
-		EscalationReasons: s.EscalationReasons,
-		Hotspots:          make([]HotspotResponse, len(hotspots)),
+		EscalationReasons:    s.EscalationReasons,
+		ConfidenceReasons:    s.ConfidenceReasons,
+		ColdStartEscalations: s.ColdStartEscalations,
+		Hotspots:             make([]HotspotResponse, len(hotspots)),
 	}
 	for i, hs := range hotspots {
 		resp.Hotspots[i] = HotspotResponse{
@@ -352,6 +365,16 @@ func (h *Handler) remediation(f finding.Finding, details string) *RemediationRes
 		Action: g.Action, Change: g.Change, Destructive: g.Destructive,
 		Reversible: g.Reversible, Rollback: g.Rollback, CLI: g.CLI,
 	}
+}
+
+// decisionConfidenceReason reads a decision row's confidence reason. Details
+// that do not parse are unknown, never a cold start.
+func decisionConfidenceReason(details string) memory.ConfidenceReason {
+	d, err := ParseDecisionDetails(details)
+	if err != nil {
+		return memory.ReasonUnknown
+	}
+	return d.ConfidenceReason()
 }
 
 // Cursor is the opaque keyset token: base64("unixnano|id").

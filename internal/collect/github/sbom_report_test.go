@@ -323,14 +323,13 @@ func TestSBOMReportCoverageDistinguishesEmptyFromUnavailable(t *testing.T) {
 	srv := fakeGitHubWithSBOM(t, 2, map[string][]string{"org/repo0": {}})
 	result, err := newTestCollector(srv).Collect(t.Context(), validConfig(t))
 	require.NoError(t, err)
-	require.True(t, result.Partial)
 	coverage := map[string]string{}
 	for _, a := range result.Assets {
 		if a.Type == "github_repo" {
 			coverage[a.ID] = a.Metadata["sbom_coverage"]
 		}
 	}
-	require.Equal(t, map[string]string{"org/repo0": "complete", "org/repo1": "unknown"}, coverage)
+	require.Equal(t, map[string]string{"org/repo0": "complete", "org/repo1": coverageNotEnabled}, coverage)
 	for _, scope := range result.CompletedEnumerations {
 		require.NotContains(t, scope.Types, "package", "incomplete reports cannot authorize package retirement")
 	}
@@ -347,7 +346,7 @@ func TestSBOMReportCanceledBeforeAdmissionMakesNoRequests(t *testing.T) {
 	for i := range repos {
 		repos[i].FullName = fmt.Sprintf("org/repo%d", i)
 	}
-	assets, edges, coverage := c.collectPackages(ctx, sbomTestAPI, "sbom-fixture-token", repos, derivationCache{}, nil)
+	assets, edges, coverage, _ := c.collectPackages(ctx, sbomTestAPI, "sbom-fixture-token", repos, derivationCache{}, nil)
 	require.Empty(t, assets)
 	require.Empty(t, edges)
 	require.Len(t, coverage, len(repos))

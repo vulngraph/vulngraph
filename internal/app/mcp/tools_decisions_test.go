@@ -204,3 +204,20 @@ func TestDecisionTools_RefusedToAccountLimitedCallers(t *testing.T) {
 		requireRefusedWhenScoped(t, fx.h, scopedViewer(), name, nil)
 	}
 }
+
+// A cold start reads as one on every decision tool, never as a bare
+// "insufficient": the trail row, the summary tally and the queue card.
+func TestDecisionTools_LabelColdStart(t *testing.T) {
+	events := []respond.AuditEvent{{ID: "d1", TS: time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC), Action: "decision", TargetID: "f1",
+		Details: `{"action_class":"modify","confidence_band":"insufficient","sample_count":0,"escalation_reason":"insufficient_confidence"}`}}
+	summary := respond.DecisionsSummary{Escalated: 258, ConfidenceReasons: map[string]int{"cold_start": 258}, ColdStartEscalations: 258}
+	items := []govern.QueueItem{{ClusterKey: "c|modify", ActionClass: "modify", ConfidenceBand: "insufficient", ConfidenceKnown: true, ConfidenceReason: "cold_start"}}
+	fx := newDecisionFixture(fakeTrail{events: events, summary: summary}, fakeQueue{items: items})
+
+	page := fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", nil))
+	require.Equal(t, "cold_start", page["items"].([]any)[0].(map[string]any)["confidence_reason"])
+	sum := fencedBody(t, callTool(t, viewerCtx(), fx.h, "get_decisions_summary", nil))
+	require.EqualValues(t, 258, sum["cold_start_escalations"])
+	queue := fencedBody(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", nil))
+	require.Equal(t, "cold_start", queue["items"].([]any)[0].(map[string]any)["confidence_reason"])
+}

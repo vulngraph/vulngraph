@@ -117,16 +117,16 @@ export function FindingWorklist({
 
           <table className="w-full border-collapse text-sm">
             <thead>
-              <tr className="border-b border-border-subtle text-left text-[11px] uppercase text-text-3">
+              <tr className="border-b border-border-subtle text-left text-[11px] uppercase text-text-3 max-md:flex">
                 {isAdmin && (
                   <th className="w-8 py-2">
                     <input type="checkbox" checked={allSelected} onChange={toggleAll} aria-label="select all" />
                   </th>
                 )}
-                <th className="py-2 font-medium">Score</th>
+                <th className="py-2 pr-3 font-medium">Score</th>
                 <th className="py-2 font-medium">Issue</th>
-                <th className="py-2 font-medium">{whyHeader}</th>
-                <th className="py-2 font-medium">Resource</th>
+                <th className="py-2 font-medium max-md:hidden">{whyHeader}</th>
+                <th className="vg-col-optional py-2 font-medium">Resource</th>
               </tr>
             </thead>
             <tbody>
@@ -134,16 +134,16 @@ export function FindingWorklist({
                 <tr
                   key={f.id}
                   onClick={() => setSelectedFindingId(f.id)}
-                  className="group cursor-pointer border-b border-border-subtle/50 align-top hover:bg-surface-2/40"
+                  className="group cursor-pointer border-b border-border-subtle/50 align-top hover:bg-surface-2/40 max-md:flex max-md:flex-wrap max-md:items-start"
                 >
                   {isAdmin && (
-                    <td className="py-2" onClick={(e) => e.stopPropagation()}>
+                    <td className="py-2 max-md:w-8 max-md:shrink-0" onClick={(e) => e.stopPropagation()}>
                       <input type="checkbox" checked={selected.has(f.id)} onChange={() => toggle(f.id)} aria-label={`select ${f.title}`} />
                     </td>
                   )}
-                  <td className="py-2"><ScoreBadge score={f.score} band={f.score_band} /></td>
-                  <td className="py-2">
-                    <span className="text-text transition-colors group-hover:text-teal">{f.title}</span>
+                  <td className="py-2 max-md:shrink-0 max-md:pr-2"><ScoreBadge score={f.score} band={f.score_band} /></td>
+                  <td className="py-2 max-md:min-w-0 max-md:flex-1">
+                    <span className="break-words text-text transition-colors group-hover:text-teal">{f.title}</span>
                     <div className="mt-0.5 flex items-center gap-2 text-[11px] text-text-3">
                       {f.known_exploited && <KevBadge />}
                       <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} />
@@ -160,8 +160,15 @@ export function FindingWorklist({
                       </Link>
                     </div>
                   </td>
-                  <td className="py-2">{whyColumn(f)}</td>
-                  <td className="max-w-[14rem] truncate py-2 font-mono text-[11px] text-text-2" title={f.resource_id}>{shortenId(f.resource_id)}</td>
+                  {/* The evidence stays on phones, stacked under the title: a row
+                      with no recorded reason must not look like an evidenced one. */}
+                  <td
+                    data-cell="why"
+                    className={`py-2 max-md:basis-full max-md:pt-0 max-md:pb-2.5 ${isAdmin ? "max-md:pl-[4.5rem]" : "max-md:pl-10"}`}
+                  >
+                    {whyColumn(f)}
+                  </td>
+                  <td className="vg-col-optional max-w-[14rem] truncate py-2 font-mono text-[11px] text-text-2" title={f.resource_id}>{shortenId(f.resource_id)}</td>
                 </tr>
               ))}
             </tbody>

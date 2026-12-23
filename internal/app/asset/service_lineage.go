@@ -13,6 +13,13 @@ func (s *Service) LineageTargets(ctx context.Context, ids []string, edgeType str
 	return s.repo.LineageTargets(ctx, ids, edgeType, limit)
 }
 
+// RepoSBOMCoverage says how many repositories had their SBOM read, so a caller
+// reading depends_on edges can tell "no repository depends on it" from "the
+// repositories that might were never read".
+func (s *Service) RepoSBOMCoverage(ctx context.Context) (RepoSBOMCoverage, error) {
+	return s.repo.RepoSBOMCoverage(ctx)
+}
+
 func (s *Service) AnyConfirmedExposure(ctx context.Context, ids []string) (bool, error) {
 	return s.repo.AnyConfirmedExposure(ctx, ids)
 }

@@ -176,7 +176,7 @@ components:
     QueueItem:
       type: object
       description: One pending decision cluster (check + action class) awaiting a verdict.
-      required: [cluster_key, title, action_class, outcome, worst_score, blast_radius, count, resources, finding_ids, decided_at]
+      required: [cluster_key, title, action_class, outcome, worst_score, blast_radius, count, resources, finding_ids, decided_at, confidence_reason]
       properties:
         cluster_key: { type: string }
         title: { type: string }
@@ -208,6 +208,10 @@ components:
         confidence_gap: { type: number, description: "How much more effective-n is needed to reach the minimum evidence threshold for this cluster's confidence key. 0 once sufficient." }
         unlocks: { type: integer, description: "Other pending clusters that share this cluster's confidence key — resolving this one grows their evidence too." }
         confidence_known: { type: boolean, description: "False when the confidence lookup for this cluster's key failed or no reader is wired — the teaching-value fields above carry no signal and this item sorts after every item with known confidence." }
+        confidence_reason:
+          type: string
+          enum: [cold_start, thin_history, measured, unknown]
+          description: "What the current confidence for this cluster's key rests on. cold_start: no outcome history yet, so the insufficient band is the starting state, not a judgment of the plan. unknown when confidence_known is false."
     ResolveRequest:
       type: object
       description: A governor's verdict on a queued cluster.

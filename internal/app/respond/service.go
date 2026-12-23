@@ -63,10 +63,12 @@ type AuditRecorder interface {
 
 // ReasoningCache gates the LLM call: the last plan + context fingerprint per
 // finding. Optional — a nil cache disables the gate (every Decide
-// reasons).
+// reasons). DeleteForFindings drops a cached plan that fails CheckPlanText,
+// so it leaves the record even when the re-reason that replaces it fails.
 type ReasoningCache interface {
 	Get(ctx context.Context, findingID string) (reasoncache.Entry, error)
 	Put(ctx context.Context, e reasoncache.Entry) error
+	DeleteForFindings(ctx context.Context, findingIDs []string) error
 }
 
 // ActionApplicability answers whether an executable remediation action exists
@@ -403,7 +405,7 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 		case gateEscalated && (plan.ActionClass == ClassDestroy || plan.ActionClass == ClassIsolate):
 			escalationReason = "policy_blocked"
 		case gateEscalated:
-			escalationReason = "insufficient_confidence"
+			escalationReason = EscalationInsufficientConfidence
 		default:
 			escalationReason = "verification_concern"
 		}
@@ -606,12 +608,23 @@ func (s *Service) Context(ctx context.Context, f finding.Finding) (ContextPack, 
 // a miss too, since the entry existing is what tells them this finding had
 // real measurements a moment ago, independent of whether this call reasons
 // fresh.
+//
+// A cached plan is reused only when it still passes CheckPlanText: an entry
+// written before a rule existed ("x", "placeholder", a leaked control token)
+// is deleted and reasoned again, never replayed for up to maxCacheAge.
 func (s *Service) planFor(ctx context.Context, pack *ContextPack, fp string) (Plan, bool, reasoncache.Entry, error) {
 	var prior reasoncache.Entry
 	if s.cache != nil {
 		if cached, err := s.cache.Get(ctx, pack.Finding.ID); err == nil {
 			prior = cached
-			if cached.Fingerprint == fp && s.now().Sub(cached.DecidedAt) < maxCacheAge {
+			if textErr := CheckPlanText(cached.Summary, cached.Rationale); textErr != nil {
+				log.FromContext(ctx).Warn().Err(textErr).Str("finding_id", pack.Finding.ID).
+					Msg("respond: cached plan is unusable; invalidating it and reasoning again")
+				if delErr := s.cache.DeleteForFindings(ctx, []string{pack.Finding.ID}); delErr != nil {
+					log.FromContext(ctx).Warn().Err(delErr).Str("finding_id", pack.Finding.ID).
+						Msg("respond: invalidating the unusable cached plan failed; a fresh plan overwrites it")
+				}
+			} else if cached.Fingerprint == fp && s.now().Sub(cached.DecidedAt) < maxCacheAge {
 				s.observeReasonCacheLookup(true)
 				return Plan{
 					ActionClass: ActionClass(cached.ActionClass),

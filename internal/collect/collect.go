@@ -71,6 +71,13 @@ type Result struct {
 	// pairs a scope proved complete.
 	Partial bool
 
+	// PartialReasons says, in words for the connector's owner, what the
+	// collector could not read when it set Partial: a permission the connector
+	// lacks, a read budget, a rate limit. Sync records them as the connector's
+	// note beside an OK status. Set only together with Partial, and only to
+	// explain it.
+	PartialReasons []string
+
 	// UnreadScopes names the scopes (AWS: regions and "global services") a
 	// collection deadline stopped the collector from fully reading. Set only
 	// together with Partial, and only to explain it: sync records the count and

@@ -457,6 +457,10 @@ func (f *fakeRepo) EdgesTo(_ context.Context, dstIDs []string) ([]Edge, error) {
 	return out, nil
 }
 
+func (f *fakeRepo) RepoSBOMCoverage(context.Context) (RepoSBOMCoverage, error) {
+	return RepoSBOMCoverage{}, nil
+}
+
 func (f *fakeRepo) LineageSources(ctx context.Context, ids []string, typ string, limit int) ([]Edge, bool, error) {
 	var edges []Edge
 	for _, id := range ids {

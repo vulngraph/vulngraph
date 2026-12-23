@@ -35,7 +35,7 @@ export function NodeContextMenu({
 
   return (
     <div
-      className="fixed z-50 w-44 overflow-hidden rounded-lg border border-border-strong bg-bg/98 py-1 text-[11px] shadow-xl backdrop-blur-sm"
+      className="vg-popover vg-overlay-text fixed z-50 w-44 py-1 text-[11px]"
       style={{ left, top }}
       onClick={(e) => e.stopPropagation()}
     >

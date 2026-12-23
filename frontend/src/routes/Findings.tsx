@@ -234,7 +234,7 @@ export function Findings() {
       />
 
       {/* View switcher */}
-      <div role="tablist" aria-label="Finding views" className="mb-4 flex gap-0.5 border-b border-border-subtle -mx-5 px-5">
+      <div role="tablist" aria-label="Finding views" className="-mx-3 mb-4 flex gap-0.5 overflow-x-auto border-b border-border-subtle px-3 sm:-mx-5 sm:px-5">
         {FINDING_VIEWS.map((v) => (
           <button
             key={v.id}
@@ -316,7 +316,7 @@ export function Findings() {
 
         <OwnerEnvFilters owner={owner} environment={environment} onChange={setFilter} />
 
-        <div className="relative flex-1 max-w-xs">
+        <div className="relative min-w-[12rem] flex-1 max-w-xs max-sm:max-w-none">
           <input
             value={qInput}
             onChange={(e) => setQInput(e.target.value)}
@@ -515,7 +515,7 @@ function ClusterCard({ cluster: c, isAdmin }: { cluster: FindingCluster; isAdmin
   const [open, setOpen] = useState(false);
   const isEnriching = (!c.max_score || c.max_score === 0) && c.instances > 0;
 
-  const bandAccent = c.worst_band === 'page' ? '#ef4444' : c.worst_band === 'high' ? '#f97316' : c.worst_band === 'pipeline' ? '#f59e0b' : 'rgba(255,255,255,0.07)';
+  const bandAccent = c.worst_band === 'page' ? '#ef4444' : c.worst_band === 'high' ? '#f97316' : c.worst_band === 'pipeline' ? '#f59e0b' : 'var(--graph-border)';
 
   return (
     <div className="glass rounded-xl overflow-hidden activity-shimmer-hover"
@@ -804,11 +804,11 @@ function InstanceView({ band, source, provider, category, owner, environment, se
                     <input type="checkbox" checked={allSelected} onChange={toggleAll} aria-label="select all findings" />
                   </th>
                 )}
-                <th className="py-2 font-medium">Score</th>
+                <th className="py-2 pr-3 font-medium">Score</th>
                 <th className="py-2 font-medium">Title</th>
-                <th className="py-2 font-medium">Severity</th>
-                <th className="py-2 font-medium">Resource</th>
-                <th className="py-2 font-medium">Source</th>
+                <th className="vg-col-optional py-2 font-medium">Severity</th>
+                <th className="vg-col-optional py-2 font-medium">Resource</th>
+                <th className="vg-col-optional py-2 font-medium">Source</th>
                 {isAdmin && <th className="py-2 font-medium">Actions</th>}
               </tr>
             </thead>
@@ -1012,7 +1012,7 @@ function FindingRow({ finding: f, isAdmin, compact, selectable, selected, onTogg
 
         {/* Severity: always muted — score badge is the primary risk signal.
             Severity text is kept for reference but never colored. */}
-        <td className="py-2 pr-3">
+        <td className="vg-col-optional py-2 pr-3">
           <span
             className="text-[11px] text-text-3 capitalize"
             title={`Detection severity: ${f.severity}`}
@@ -1023,7 +1023,7 @@ function FindingRow({ finding: f, isAdmin, compact, selectable, selected, onTogg
 
         {/* Resource column: link to /assets/$id in flat view */}
         {!compact && (
-          <td className="py-2 pr-3">
+          <td className="vg-col-optional py-2 pr-3">
             {f.resource_id ? (
               <Link
                 to="/investigate/assets/$id"
@@ -1041,7 +1041,7 @@ function FindingRow({ finding: f, isAdmin, compact, selectable, selected, onTogg
         )}
 
         {/* Source / region column */}
-        <td className="py-2 text-[11px] text-text-3">
+        <td className="vg-col-optional py-2 text-[11px] text-text-3">
           {compact ? (
             <span>{f.region}</span>
           ) : (

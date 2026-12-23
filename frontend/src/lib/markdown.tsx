@@ -31,9 +31,9 @@ export function renderMarkdown(text: string): React.ReactNode[] {
           <div style={{
             display: "flex", alignItems: "center", justifyContent: "space-between",
             padding: "4px 10px 2px",
-            background: isCypher ? "rgba(13,148,136,0.12)" : "rgba(255,255,255,0.04)",
+            background: isCypher ? "var(--graph-teal-tint)" : "var(--graph-code-head-bg)",
             borderRadius: "6px 6px 0 0",
-            border: `1px solid ${isCypher ? "rgba(13,148,136,0.2)" : "rgba(255,255,255,0.08)"}`,
+            border: `1px solid ${isCypher ? "var(--graph-teal-line)" : "var(--graph-code-border)"}`,
             borderBottom: "none",
           }}>
             <span style={{
@@ -51,13 +51,13 @@ export function renderMarkdown(text: string): React.ReactNode[] {
                 style={{
                   display: "flex", alignItems: "center", gap: "4px",
                   padding: "2px 7px", borderRadius: "4px",
-                  border: "1px solid rgba(13,148,136,0.35)",
-                  background: "rgba(13,148,136,0.12)", color: "var(--graph-teal)",
+                  border: "1px solid var(--graph-teal-line)",
+                  background: "var(--graph-teal-tint)", color: "var(--graph-teal)",
                   fontSize: "11px", fontWeight: 600, cursor: "pointer",
                   transition: "all 0.15s",
                 }}
-                onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "rgba(13,148,136,0.25)"; }}
-                onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "rgba(13,148,136,0.12)"; }}
+                onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "var(--graph-surface-4)"; }}
+                onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = "var(--graph-teal-tint)"; }}
               >
                 <Play style={{ width: "9px", height: "9px", fill: "var(--graph-teal)" }} />
                 Run in graph
@@ -67,8 +67,8 @@ export function renderMarkdown(text: string): React.ReactNode[] {
           </div>
           <pre style={{
             margin: 0, padding: "8px 10px",
-            background: "rgba(0,0,0,0.35)",
-            border: "1px solid rgba(255,255,255,0.08)",
+            background: "var(--graph-code-bg)",
+            border: "1px solid var(--graph-code-border)",
             borderRadius: "0 0 6px 6px",
             fontSize: "11px", lineHeight: 1.55, overflowX: "auto",
             color: "var(--graph-text-2)", fontFamily: "monospace",
@@ -166,7 +166,7 @@ export function inlineFormat(text: string): React.ReactNode {
       return <em key={i}>{part.slice(1, -1)}</em>;
     if (part.startsWith("`") && part.endsWith("`"))
       return <code key={i} style={{
-        background: "rgba(0,0,0,0.3)", border: "1px solid rgba(255,255,255,0.1)",
+        background: "var(--graph-code-bg)", border: "1px solid var(--graph-code-border)",
         borderRadius: "3px", padding: "1px 4px",
         fontFamily: "monospace", fontSize: "11px", color: "var(--graph-teal)",
       }}>{part.slice(1, -1)}</code>;

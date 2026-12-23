@@ -10,35 +10,46 @@ import { SCORE_THRESHOLDS } from "../../lib/format";
 
 export const SUPER_PREFIX = "__group__:";
 
+// Node colours are CSS variables (--g-* in index.css) so the canvas follows the
+// theme without re-running layout.
+
+function riskVar(risk: number): string {
+  if (risk >= SCORE_THRESHOLDS.page) return "var(--g-r-crit)";    // red
+  if (risk >= SCORE_THRESHOLDS.high) return "var(--g-r-high)";    // orange
+  if (risk >= SCORE_THRESHOLDS.pipeline) return "var(--g-r-med)"; // amber
+  return "var(--g-r-low)";                                        // teal
+}
+
+function kindHue(kind: string): number {
+  let h = 0;
+  for (let i = 0; i < kind.length; i++) h = (h * 31 + kind.charCodeAt(i)) % 360;
+  return h;
+}
+
+// tint is a node fill: a little of the accent over the theme's node surface.
+function tint(color: string): string {
+  return `color-mix(in srgb, ${color} 14%, var(--g-node))`;
+}
+
 // accentColor returns the left-bar accent for a node — risk colour when scored,
 // type-derived hue when not, so every node has a clear category colour without
 // a heavy coloured box drowning the label.
 function accentColor(risk?: number, kind?: string): string {
-  if (risk != null) {
-    if (risk >= SCORE_THRESHOLDS.page) return "#f87171";     // red
-    if (risk >= SCORE_THRESHOLDS.high) return "#fb923c";     // orange
-    if (risk >= SCORE_THRESHOLDS.pipeline) return "#fbbf24"; // amber
-    return "#2dd4bf";                                        // teal
-  }
-  if (!kind) return "#3f3f46";
-  let h = 0;
-  for (let i = 0; i < kind.length; i++) h = (h * 31 + kind.charCodeAt(i)) % 360;
-  return `hsl(${h} 55% 60%)`;
+  if (risk != null) return riskVar(risk);
+  if (!kind) return "var(--g-unscored)";
+  return `hsl(${kindHue(kind)} 55% var(--g-hue-l))`;
 }
 
 // For dot-zoom and grouped nodes we still need a bg/border pair.
 function riskColor(risk?: number): { border: string; bg: string } {
-  if (risk == null) return { border: "#3f3f46", bg: "#18181b" };
-  if (risk >= SCORE_THRESHOLDS.page) return { border: "#f87171", bg: "#2a1416" };
-  if (risk >= SCORE_THRESHOLDS.high) return { border: "#fb923c", bg: "#2a1c12" };
-  if (risk >= SCORE_THRESHOLDS.pipeline) return { border: "#fbbf24", bg: "#241f10" };
-  return { border: "#2dd4bf", bg: "#0f1f1d" };
+  if (risk == null) return { border: "var(--g-unscored)", bg: "var(--g-node)" };
+  const c = riskVar(risk);
+  return { border: c, bg: tint(c) };
 }
 function kindColor(kind?: string): { border: string; bg: string } {
-  if (!kind) return { border: "#3f3f46", bg: "#18181b" };
-  let h = 0;
-  for (let i = 0; i < kind.length; i++) h = (h * 31 + kind.charCodeAt(i)) % 360;
-  return { border: `hsl(${h} 55% 55%)`, bg: `hsl(${h} 45% 9%)` };
+  if (!kind) return { border: "var(--g-unscored)", bg: "var(--g-node)" };
+  const c = `hsl(${kindHue(kind)} 55% var(--g-hue-l))`;
+  return { border: c, bg: tint(c) };
 }
 
 // nodeWidth: slim cards (140–180px), slightly wider for the center/seed.
@@ -116,10 +127,10 @@ export function pathToTarget(
 // read at a glance on the canvas — danger glows, so you find it without reading
 // every label. Ordered by severity: toxic > exploitable > KEV > exposed.
 function signalGlow(n: GraphViewNode): string | null {
-  if (n.toxicCombo) return "0 0 14px 1px rgba(248,113,113,0.55)"; // red
-  if (n.exploitable) return "0 0 12px 1px rgba(248,113,113,0.4)"; // red, softer
-  if (n.hasKev) return "0 0 12px 1px rgba(251,191,36,0.45)"; // amber
-  if (n.exposed) return "0 0 12px 1px rgba(251,146,60,0.4)"; // orange
+  if (n.toxicCombo) return "var(--g-glow-toxic)"; // red
+  if (n.exploitable) return "var(--g-glow-exploit)"; // red, softer
+  if (n.hasKev) return "var(--g-glow-kev)"; // amber
+  if (n.exposed) return "var(--g-glow-exposed)"; // orange
   return null;
 }
 
@@ -267,7 +278,7 @@ export function groupedLayout(nodes: GraphViewNode[], by: GroupBy, expanded: Set
           background: c.bg,
           border: `2px solid ${c.border}`,
           borderRadius: 12,
-          color: "#e4e4e7",
+          color: "var(--g-node-fg)",
           fontSize: 11,
           fontWeight: 700,
           padding: "10px 14px",
@@ -286,10 +297,10 @@ export function groupedLayout(nodes: GraphViewNode[], by: GroupBy, expanded: Set
         position: { x: cx, y: cy },
         data: { label: `${key} ▾` },
         style: {
-          background: "#0f1f1d",
-          border: "1px dashed #2dd4bf",
+          background: tint("var(--g-r-low)"),
+          border: "1px dashed var(--g-r-low)",
           borderRadius: 10,
-          color: "#2dd4bf",
+          color: "var(--graph-teal)",
           fontSize: 10,
           fontWeight: 700,
           padding: "4px 8px",

@@ -40,6 +40,12 @@ func (runtimeReads) LineageTargets(context.Context, []string, string, int) ([]as
 	return nil, false, nil
 }
 
+// RepoSBOMCoverage reports every repository SBOM read, so the repository half
+// is complete and these cases isolate the runtime lineage.
+func (runtimeReads) RepoSBOMCoverage(context.Context) (asset.RepoSBOMCoverage, error) {
+	return asset.RepoSBOMCoverage{Read: 1}, nil
+}
+
 // edgesBySource answers exposed_to_internet reads per workload.
 type edgesBySource map[string][]asset.Edge
 

@@ -23,7 +23,8 @@ on memory, not on a fixed rule:
   or a rebuild skipped because nothing changed) do not record one.
 - Headroom is the memory left below the 80% pause mark, counting a running heavy
   phase at its reservation until measured usage passes it, counting light work
-  admitted since the last reading at a small allowance (64 MiB each), and
+  admitted since the last reading at a small allowance (64 MiB each; 16 MiB for
+  a decision, which holds a finding, its context and one model reply), and
   counting the results that running syncs are expected to hold in full. Once a
   sync has allocated them they are counted twice, which errs towards waiting.
 - A heavy phase starts beside light work when headroom covers its reservation plus
@@ -79,7 +80,11 @@ errors still follow their normal failure policy.
 | There is no finite container memory limit | Report `unmanaged`. Heavy-phase coordination still applies, but memory protection cannot be established. |
 
 The initial light-job ceilings are up to four syncs and two enrichment-class jobs
-per measured CPU, capped at the existing 20/10 worker limits. CPU tuning uses a
+per measured CPU, capped at the existing 20/10 worker limits. Decisions (`decide`)
+are light work with their own slot count under the enrichment ceiling, so the many
+enrichment-class kinds cannot keep them waiting; the respond queue runs one at a
+time anyway. They still wait for a heavy phase that is draining, so that phase's
+replacement fits. CPU tuning uses a
 five-second observation window. The queues retain their configured maxima; the
 controller admits fewer executions when needed. Missing CPU readings retain
 conservative limits and report unavailable telemetry, not measured CPU pressure.

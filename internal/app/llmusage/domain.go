@@ -68,6 +68,9 @@ type Record struct {
 	Usage        llm.Usage
 	Failed       bool
 	CostMicroUSD int64
+	// DefaultPriced: a non-zero cost was charged at DefaultPrice because the
+	// price table had no price for the model.
+	DefaultPriced bool
 }
 
 // Spend is the ledger total since a point in time.
@@ -89,18 +92,37 @@ type Line struct {
 	CacheReadTokens  int64
 	CacheWriteTokens int64
 	CostMicroUSD     int64
+	// DefaultPricedCalls and DefaultPricedMicroUSD are the calls charged at
+	// DefaultPrice. PriceSourceUnknown* are calls recorded before the price
+	// source was stored: whether they used DefaultPrice is unknown.
+	DefaultPricedCalls         int64
+	DefaultPricedMicroUSD      int64
+	PriceSourceUnknownCalls    int64
+	PriceSourceUnknownMicroUSD int64
 }
 
 // Summary is a calendar month of usage against the configured budgets.
 type Summary struct {
-	Month                     string
-	Since, Until              time.Time
-	Budget                    Budget
-	TotalMicroUSD             int64
-	InteractiveMicroUSD       int64
-	Lines                     []Line
-	UnrecordedMicroUSD        int64
+	Month               string
+	Since, Until        time.Time
+	Budget              Budget
+	TotalMicroUSD       int64
+	InteractiveMicroUSD int64
+	Lines               []Line
+	UnrecordedMicroUSD  int64
+	// DefaultPriceUsedForModels are the models with recorded calls this month
+	// that were charged at DefaultPrice, and DefaultPricedMicroUSD their spend.
 	DefaultPriceUsedForModels []string
+	DefaultPricedMicroUSD     int64
+	// PriceSourceUnknownForModels are the models with calls this month recorded
+	// before the price source was stored, and PriceSourceUnknown* their calls
+	// and spend: whether those used DefaultPrice is unknown.
+	PriceSourceUnknownForModels []string
+	PriceSourceUnknownCalls     int64
+	PriceSourceUnknownMicroUSD  int64
+	// UnpricedModels are the models seen this month that the current price
+	// table leaves at DefaultPrice.
+	UnpricedModels []string
 }
 
 // Budget is the spend policy. Zero means unlimited for any cap.

@@ -66,7 +66,9 @@ export function ReasoningTrace({ reasoning }: { reasoning: Reasoning }) {
       // measured. Show the evidence weight, which IS measured, and
       // say the rate does not exist yet.
       detail:
-        r.confidence_band === "insufficient"
+        r.confidence_band === "insufficient" && r.sample_count === 0
+          ? `Cold start (no outcome history yet): nothing has been learned for this action class and resource type. Evidence accrues from denials (recorded as failures) and from fixes the executor ran (recorded as successes). Denials alone can move the band only to low, so for a resource type with no executor action confidence cannot rise above low.`
+          : r.confidence_band === "insufficient"
           ? `Not enough evidence to compute a success rate — ${fmtN(r.effective_n)} weighted evidence (${r.sample_count ?? 0} outcome${r.sample_count === 1 ? "" : "s"}), threshold is 3.`
           : score != null
             ? `${score}% decayed success rate over ${fmtN(r.effective_n)} weighted evidence (${r.sample_count ?? 0} outcome${r.sample_count === 1 ? "" : "s"}).`

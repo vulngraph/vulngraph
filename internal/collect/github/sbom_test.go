@@ -113,7 +113,10 @@ func TestCollect_Packages(t *testing.T) {
 
 	res, err := c.Collect(context.Background(), validConfig(t))
 	require.NoError(t, err)
-	require.True(t, res.Partial, "unavailable report cannot prove empty package inventory")
+	require.Equal(t, coverageNotEnabled, assetMeta(res, "org/repo2", "sbom_coverage"), "no dependency graph is not an empty inventory")
+	for _, reason := range res.PartialReasons {
+		require.NotContains(t, reason, "SBOM", "a repository that can never be read does not keep every sweep partial")
+	}
 
 	var pkgs []string
 	for _, a := range res.Assets {

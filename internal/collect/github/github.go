@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -203,7 +204,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	// GHAS: code-scanning + secret-scanning alerts become findings that flow
 	// through the enrichment → reasoning pipeline. Org-level list endpoints
 	// with a per-repo fallback; skipped repos are counted and summarised.
-	ghasFindings, ghasClosed, ghasPartial := c.collectGHAS(ctx, baseURL, instToken, repos)
+	ghasFindings, ghasClosed, ghasReasons := c.collectGHAS(ctx, baseURL, instToken, repos)
 
 	// Branch protection: check whether each repo's default branch is protected.
 	// Without Administration: read a silent null is indistinguishable from "no
@@ -263,10 +264,13 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	// Dependencies become graph nodes: each repo's SBOM yields package assets
 	// and repo→package depends_on edges. Runs after the source scan because
 	// that is what learns each repository's tree SHA.
-	pkgAssets, edges, sbomCoverage := c.collectPackages(ctx, baseURL, instToken, repos, cache, sources.TreeSHAs)
-	sbomPartial := false
-	for _, coverage := range sbomCoverage {
-		sbomPartial = sbomPartial || coverage == "unknown"
+	pkgAssets, edges, sbomCoverage, sbomRollup := c.collectPackages(ctx, baseURL, instToken, repos, cache, sources.TreeSHAs)
+	partialReasons := slices.Clone(ghasReasons)
+	if reason := sbomRollup.reason(); reason != "" {
+		log.FromContext(ctx).Warn().Int("read", sbomRollup.read).Int("deferred", sbomRollup.skipped).
+			Int("rate_limited", sbomRollup.rateLimited).Int("not_enabled", sbomRollup.notEnabled).
+			Int("failed", sbomRollup.failed).Msg("github: sbom sweep left repositories unread")
+		partialReasons = append(partialReasons, reason)
 	}
 	workflows := sources.Workflows
 	for i := range appInventory.Assets {
@@ -348,7 +352,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	// reposPartial: the repo list paged out early (rate-limit/5xx), so repos on
 	// the un-fetched pages are missing from Assets — mark the result partial so
 	// the sync worker does not mistake them for deleted.
-	result := collect.Result{Assets: assets, Edges: edges, Findings: findings, Partial: reposPartial || sbomPartial || ghasPartial, ClosedFindings: ghasClosed}
+	result := collect.Result{Assets: assets, Edges: edges, Findings: findings, Partial: reposPartial || len(partialReasons) > 0, PartialReasons: partialReasons, ClosedFindings: ghasClosed}
 	result.ClosedFindings = append(result.ClosedFindings, workflowClosures(baseURL, repos, prior, workflows, appInventory)...)
 
 	// Only authoritative complete listings license retirement. Workflow and
@@ -598,6 +602,22 @@ func (c *Collector) listRepos(ctx context.Context, baseURL, token string) ([]rep
 type apiError struct {
 	status      int
 	rateLimited bool
+	// message is the "message" GitHub sent with the error: what tells a 403 for
+	// a permission the App was never granted from one for a feature the
+	// repository lacks.
+	message string
+}
+
+// errorMessage returns the "message" of a GitHub error body, or the trimmed
+// body itself when it is not JSON.
+func errorMessage(body string) string {
+	var parsed struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal([]byte(body), &parsed) == nil && parsed.Message != "" {
+		return parsed.Message
+	}
+	return strings.TrimSpace(body)
 }
 
 func (e *apiError) Error() string {
@@ -668,6 +688,7 @@ func (c *Collector) doJSONLimit(req *http.Request, wantStatus int, out any, maxB
 			return fmt.Errorf("doJSON: %w", &apiError{
 				status:      resp.StatusCode,
 				rateLimited: resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0",
+				message:     errorMessage(peekBody(resp)),
 			})
 		}
 		var body io.Reader = resp.Body

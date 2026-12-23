@@ -151,6 +151,26 @@ func TestBudgetNote(t *testing.T) {
 	}
 }
 
+func TestSyncNote(t *testing.T) {
+	budget := "collection exceeded its time budget (20m0s)"
+	tests := []struct {
+		name    string
+		budget  string
+		reasons []string
+		want    string
+	}{
+		{"nothing to explain", "", nil, ""},
+		{"budget only", budget, nil, budget},
+		{"collector reasons only", "", []string{"GitHub App lacks Code scanning alerts: read"}, "GitHub App lacks Code scanning alerts: read"},
+		{"both, budget first", budget, []string{"a", "b"}, budget + "; a; b"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, syncNote(tt.budget, tt.reasons))
+		})
+	}
+}
+
 func TestRecordSyncNoted_CarriesThePartialReason(t *testing.T) {
 	rec := &fakeSyncRecorder{}
 	require.NoError(t, recordSyncNoted(t.Context(), rec, "conn", nil, "collection exceeded its time budget (20m0s)", false, true))

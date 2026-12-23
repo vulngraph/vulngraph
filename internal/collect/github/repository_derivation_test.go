@@ -573,14 +573,22 @@ func TestUnavailableSBOMDoesNotForceFileReads(t *testing.T) {
 	cfg := derivationConfig(t)
 	store := newFakeDerivationStore()
 	first := derivationSync(t, estate, store, cfg, derivationState())
-	require.True(t, first.Partial, "an unread SBOM keeps the sync partial")
+	require.Empty(t, first.PartialReasons, "a repository without the dependency graph is not waiting to be read, so it does not keep the sync partial")
+	require.Equal(t, coverageNotEnabled, assetMeta(first, "org/app", "sbom_coverage"), "not enabled is its own coverage, never unknown or complete")
 	before := estate.calls("org/app")
 
 	second := derivationSync(t, estate, store, cfg, derivationState())
 
 	require.Equal(t, before.contents, estate.calls("org/app").contents)
-	require.Equal(t, before.sboms+1, estate.calls("org/app").sboms, "a failed SBOM read is never stored as an empty one")
-	require.Equal(t, first, second)
+	require.Equal(t, before.sboms, estate.calls("org/app").sboms, "a failed SBOM read is retried only after its delay")
+	require.False(t, store.has("org/app", derivationSBOM), "a failed SBOM read is never stored as an empty one")
+	require.Equal(t, first, second, "a repository inside its not-enabled delay keeps reporting not_enabled")
+
+	store.edit("org/app", derivationSBOMState, func(e *repocache.Entry) {
+		e.Payload = []byte(`{"at":"2020-01-01T00:00:00Z","until":"2020-01-01T00:00:00Z"}`)
+	})
+	derivationSync(t, estate, store, cfg, derivationState())
+	require.Equal(t, before.sboms+1, estate.calls("org/app").sboms, "the failed read is retried once its delay has passed")
 }
 
 func TestDerivationReadWithoutTFStateIsNotServedOnceItIsWired(t *testing.T) {
@@ -673,7 +681,7 @@ func TestTreeThatMovesMidReadIsIncomplete(t *testing.T) {
 // is derived from the same repository content. When this test fails, decide
 // whether derivationVersion must be bumped (see its comment), then set the pin
 // to the digest the failure prints.
-const derivationInputsPin = "9694112513c2e722"
+const derivationInputsPin = "e558a947e5f9f61e"
 
 func TestDerivationInputsPinned(t *testing.T) {
 	var files []string
@@ -699,4 +707,13 @@ func TestDerivationInputsPinned(t *testing.T) {
 	}
 	require.Equal(t, derivationInputsPin, hex.EncodeToString(sum.Sum(nil)[:8]),
 		"a file that decides what is derived from a repository changed: bump derivationVersion if the same content can now derive different rows, then update derivationInputsPin")
+}
+
+func assetMeta(res collect.Result, id, key string) string {
+	for _, a := range res.Assets {
+		if a.ID == id {
+			return a.Metadata[key]
+		}
+	}
+	return ""
 }

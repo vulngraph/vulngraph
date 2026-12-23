@@ -16,6 +16,8 @@ const cacheTTL = 5 * time.Minute
 // Service computes the identity census.
 type Service struct {
 	repo Repo
+	// samlDirectories is the configured SAML provider → directory mapping.
+	samlDirectories map[string]string
 	// now is injectable so tests get a fixed staleness clock.
 	now func() time.Time
 
@@ -26,6 +28,13 @@ type Service struct {
 
 func NewService(repo Repo) *Service {
 	return &Service{repo: repo, now: time.Now}
+}
+
+// WithSAMLDirectories sets the SAML provider → directory mapping
+// (ParseSAMLDirectories). Without it no SAML provider's people are named.
+func (s *Service) WithSAMLDirectories(m map[string]string) *Service {
+	s.samlDirectories = m
+	return s
 }
 
 // Census returns the identity census, recomputing it when the cached one is
@@ -45,6 +54,7 @@ func (s *Service) Census(ctx context.Context) (Census, error) {
 	if err != nil {
 		return Census{}, fmt.Errorf("Census: %w", err)
 	}
+	in.SAMLDirectories = s.samlDirectories
 	c := buildCensus(in, now)
 
 	s.mu.Lock()

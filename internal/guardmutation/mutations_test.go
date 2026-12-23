@@ -8901,16 +8901,30 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead", Pkg: "./internal/app/identity",
 		File: "internal/app/identity/census.go",
-		Old:  "\t\tif r.FederatedTrust == \"saml\" && !IsSSORole(r.Name) && !read[samlDirectory(r.FederatedProvider)] {\n",
+		Old:  "\t\tif r.FederatedTrust == \"saml\" && !IsSSORole(r.Name) && !read[in.SAMLDirectories[r.FederatedProvider]] {\n",
 		New:  "\t\tif r.FederatedTrust == \"saml\" && !IsSSORole(r.Name) && len(in.DirectoryIdentities) == 0 {\n",
 		Why:  "any collected directory names the people a different SAML provider signs in",
 	},
 	{
 		Guard: "TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead", Pkg: "./internal/app/identity",
 		File: "internal/app/identity/census.go",
-		Old:  "\tcase strings.Contains(name, \"okta\"):\n\t\treturn \"okta\"\n",
+		Old:  "!read[in.SAMLDirectories[r.FederatedProvider]]",
+		New:  "!read[\"okta\"]",
+		Why:  "any collected Okta directory names the people every SAML provider signs in, a second tenant or an okta-legacy provider included",
+	},
+	{
+		Guard: "TestService_AppliesTheSAMLMapping", Pkg: "./internal/app/identity",
+		File: "internal/app/identity/service.go",
+		Old:  "\tin.SAMLDirectories = s.samlDirectories\n",
 		New:  "",
-		Why:  "a role trusting an Okta SAML provider never counts as named by the collected Okta directory",
+		Why:  "IDENTITY_SAML_DIRECTORIES is parsed and then ignored, so a mapped SAML provider's people never count as named",
+	},
+	{
+		Guard: "TestParseSAMLDirectories", Pkg: "./internal/app/identity",
+		File: "internal/app/identity/saml_directories.go",
+		Old:  "\t\tif !samlDirectoryProviders[dir] {\n",
+		New:  "\t\tif false {\n",
+		Why:  "a SAML provider mapped to a directory nothing collects is accepted, so a typo passes for a mapping",
 	},
 	{
 		Guard: "TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead", Pkg: "./internal/app/identity",

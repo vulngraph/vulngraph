@@ -331,8 +331,9 @@ func buildCensus(in censusInput, now time.Time) Census {
 // AWSReservedSSO_* landing roles, or a role trusting a SAML provider) means
 // people reach AWS through a door the IAM users do not show. The count is
 // measured only when the directory behind every such path was read: Identity
-// Center's own users for SSO (the IdP behind it provisions them there), and the
-// SAML provider's directory for a role trusting it. A directory from somewhere
+// Center's own users for SSO (the IdP behind it provisions them there), and for
+// a role trusting a SAML provider, the directory IDENTITY_SAML_DIRECTORIES maps
+// that exact provider to. A directory from somewhere
 // else names other people, so it does not make the count known; neither do the
 // IAM console users alone, which would read as "these are all the people".
 //
@@ -342,7 +343,7 @@ func buildCensus(in censusInput, now time.Time) Census {
 // console access names nobody, so neither is.
 func humansMeasured(in censusInput) (bool, string) {
 	if path := humanFederationPath(in); path != "" {
-		return false, "people sign in through " + path + " and the directory that names them is not collected; connect that identity provider to count them"
+		return false, "people sign in through " + path + "; connect the identity provider that names them (and map a SAML provider to its directory in IDENTITY_SAML_DIRECTORIES) to count them"
 	}
 	if len(in.DirectoryIdentities) > 0 {
 		return true, ""
@@ -377,21 +378,21 @@ func humanFederationPath(in censusInput) string {
 		}
 		switch {
 		case sso > 0:
-			parts = append(parts, fmt.Sprintf("SSO (%d AWSReservedSSO_* roles)", sso))
+			parts = append(parts, fmt.Sprintf("SSO (%d AWSReservedSSO_* roles, Identity Center users not collected)", sso))
 		case in.SSOPermissionSets > 0:
-			parts = append(parts, fmt.Sprintf("SSO (%d Identity Center permission sets)", in.SSOPermissionSets))
+			parts = append(parts, fmt.Sprintf("SSO (%d Identity Center permission sets, Identity Center users not collected)", in.SSOPermissionSets))
 		case in.SSOGroups > 0:
-			parts = append(parts, fmt.Sprintf("SSO (%d Identity Center groups)", in.SSOGroups))
+			parts = append(parts, fmt.Sprintf("SSO (%d Identity Center groups, Identity Center users not collected)", in.SSOGroups))
 		}
 	}
 	unnamed := 0
 	for _, r := range in.Roles {
-		if r.FederatedTrust == "saml" && !IsSSORole(r.Name) && !read[samlDirectory(r.FederatedProvider)] {
+		if r.FederatedTrust == "saml" && !IsSSORole(r.Name) && !read[in.SAMLDirectories[r.FederatedProvider]] {
 			unnamed++
 		}
 	}
 	if unnamed > 0 {
-		parts = append(parts, fmt.Sprintf("SAML federation (%d roles trust a SAML provider whose directory is not collected)", unnamed))
+		parts = append(parts, fmt.Sprintf("SAML federation (%d roles trust a SAML provider not mapped to a collected directory)", unnamed))
 	}
 	return strings.Join(parts, " and ")
 }
@@ -399,21 +400,6 @@ func humanFederationPath(in censusInput) string {
 // identityCenterDirectory is the human_identity provider of Identity Center
 // users (the AWS collector's ssoGrantGraph).
 const identityCenterDirectory = "aws"
-
-// samlDirectory is the human_identity provider whose directory names the
-// people a SAML provider signs in, recognised from the provider's ARN name
-// (arn:aws:iam::<acct>:saml-provider/<name>), or "" when the platform
-// collects no directory for it: their people are then not named.
-func samlDirectory(providerARN string) string {
-	name := strings.ToLower(providerARN[strings.LastIndex(providerARN, "/")+1:])
-	switch {
-	case strings.Contains(name, "okta"):
-		return "okta"
-	case strings.Contains(name, "google"):
-		return "google"
-	}
-	return ""
-}
 
 // samlFederationRoles counts the roles outside Identity Center whose trust
 // admits a SAML provider. AWSReservedSSO_* roles trust SAML too; they are

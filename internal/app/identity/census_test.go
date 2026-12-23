@@ -136,6 +136,7 @@ func TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead(t *testing.T) {
 	oktaRole.FederatedTrust, oktaRole.FederatedProvider = "saml", "arn:aws:iam::1:saml-provider/Okta"
 	adfsRole := role("1", "adfs-admin", fresh())
 	adfsRole.FederatedTrust, adfsRole.FederatedProvider = "saml", "arn:aws:iam::1:saml-provider/ADFS"
+	oktaMapped := map[string]string{"arn:aws:iam::1:saml-provider/Okta": "okta"}
 	icUser := directoryIdentity{ID: "sso_user:alex", Name: "alex", Provider: "aws", Email: "alex@example.com"}
 	ciRole := role("1", "github-deploy", fresh())
 	ciRole.FederatedTrust = "oidc"
@@ -169,27 +170,27 @@ func TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead(t *testing.T) {
 		// through Identity Center roles nobody collected the directory for.
 		"SSO roles, IAM read, no directory": {
 			in:         censusInput{Principals: []Principal{principal("1", "ci-runner", false)}, Roles: []Role{ssoRole}},
-			wantReason: "people sign in through SSO (1 AWSReservedSSO_* roles)",
+			wantReason: "people sign in through SSO (1 AWSReservedSSO_* roles, Identity Center users not collected)",
 		},
 		"SSO roles beside IAM console users": {
 			in:           censusInput{Principals: []Principal{principal("1", "alex", true)}, Roles: []Role{ssoRole}},
-			wantReason:   "connect that identity provider",
+			wantReason:   "connect the identity provider that names them",
 			wantDistinct: 1,
 		},
 		"permission sets without landing roles": {
-			in: censusInput{Principals: []Principal{principal("1", "ci-runner", false)}, SSOPermissionSets: 3}, wantReason: "SSO (3 Identity Center permission sets)",
+			in: censusInput{Principals: []Principal{principal("1", "ci-runner", false)}, SSOPermissionSets: 3}, wantReason: "SSO (3 Identity Center permission sets,",
 		},
 		"Identity Center groups alone": {
-			in: censusInput{Principals: []Principal{principal("1", "ci-runner", false)}, SSOGroups: 2}, wantReason: "SSO (2 Identity Center groups)",
+			in: censusInput{Principals: []Principal{principal("1", "ci-runner", false)}, SSOGroups: 2}, wantReason: "SSO (2 Identity Center groups,",
 		},
 		"a SAML-trusting role": {
-			in: censusInput{Principals: []Principal{principal("1", "ci-runner", false)}, Roles: []Role{oktaRole}}, wantReason: "SAML federation (1 roles trust a SAML provider whose directory is not collected)",
+			in: censusInput{Principals: []Principal{principal("1", "ci-runner", false)}, Roles: []Role{oktaRole}}, wantReason: "SAML federation (1 roles trust a SAML provider not mapped to a collected directory)",
 		},
-		"an OIDC role is machine federation":       {in: censusInput{Principals: []Principal{principal("1", "ci-runner", false)}, Roles: []Role{ciRole}}, wantKnown: true},
-		"SSO and Okta SAML, both directories read": {in: censusInput{Roles: []Role{ssoRole, oktaRole}, SSOPermissionSets: 3, DirectoryIdentities: []directoryIdentity{okta, icUser}}, wantKnown: true},
+		"an OIDC role is machine federation":              {in: censusInput{Principals: []Principal{principal("1", "ci-runner", false)}, Roles: []Role{ciRole}}, wantKnown: true},
+		"SSO and mapped Okta SAML, both directories read": {in: censusInput{Roles: []Role{ssoRole, oktaRole}, SSOPermissionSets: 3, DirectoryIdentities: []directoryIdentity{okta, icUser}, SAMLDirectories: oktaMapped}, wantKnown: true},
 		// A directory names its own people, not another door's.
 		"SSO roles with only an Okta directory": {
-			in: censusInput{Roles: []Role{ssoRole}, DirectoryIdentities: []directoryIdentity{okta}}, wantReason: "people sign in through SSO (1 AWSReservedSSO_* roles)", wantDistinct: 1,
+			in: censusInput{Roles: []Role{ssoRole}, DirectoryIdentities: []directoryIdentity{okta}}, wantReason: "people sign in through SSO (1 AWSReservedSSO_* roles, Identity Center users not collected)", wantDistinct: 1,
 		},
 		"Okta SAML role with only Identity Center users": {
 			in: censusInput{Roles: []Role{oktaRole}, DirectoryIdentities: []directoryIdentity{icUser}}, wantReason: "SAML federation (1 roles trust", wantDistinct: 1,
@@ -197,8 +198,16 @@ func TestBuildCensus_DistinctKnownOnlyWhenASourceWasRead(t *testing.T) {
 		"a SAML provider no directory is collected for": {
 			in: censusInput{Roles: []Role{adfsRole}, DirectoryIdentities: []directoryIdentity{okta, icUser}}, wantReason: "SAML federation (1 roles trust", wantDistinct: 2,
 		},
-		"SSO named by Identity Center users":    {in: censusInput{Roles: []Role{ssoRole}, DirectoryIdentities: []directoryIdentity{icUser}}, wantKnown: true},
-		"Okta SAML named by the Okta directory": {in: censusInput{Roles: []Role{oktaRole}, DirectoryIdentities: []directoryIdentity{okta}}, wantKnown: true},
+		"SSO named by Identity Center users":               {in: censusInput{Roles: []Role{ssoRole}, DirectoryIdentities: []directoryIdentity{icUser}}, wantKnown: true},
+		"Okta SAML mapped to the collected Okta directory": {in: censusInput{Roles: []Role{oktaRole}, DirectoryIdentities: []directoryIdentity{okta}, SAMLDirectories: oktaMapped}, wantKnown: true},
+		// A provider's name proves nothing: an unmapped provider called Okta is
+		// not the collected Okta tenant (a second tenant, okta-legacy, NotOkta).
+		"Okta-named SAML provider, not mapped": {
+			in: censusInput{Roles: []Role{oktaRole}, DirectoryIdentities: []directoryIdentity{okta}}, wantReason: "not mapped to a collected directory", wantDistinct: 1,
+		},
+		"mapped to a directory that is not collected": {
+			in: censusInput{Roles: []Role{oktaRole}, DirectoryIdentities: []directoryIdentity{icUser}, SAMLDirectories: oktaMapped}, wantReason: "not mapped to a collected directory", wantDistinct: 1,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tc.in.WorkloadRoleIDs = map[string]bool{}
@@ -441,4 +450,40 @@ func TestBuildCensus_NoStaleAccountsMarshalsEmptyArray(t *testing.T) {
 	b, err := json.Marshal(c.Staleness)
 	require.NoError(t, err)
 	assert.Contains(t, string(b), `"stale_accounts":[]`)
+}
+
+func TestParseSAMLDirectories(t *testing.T) {
+	got, err := ParseSAMLDirectories(" arn:aws:iam::1:saml-provider/Okta=okta, arn:aws:iam::2:saml-provider/GWS=google ,")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"arn:aws:iam::1:saml-provider/Okta": "okta", "arn:aws:iam::2:saml-provider/GWS": "google"}, got)
+
+	empty, err := ParseSAMLDirectories("")
+	require.NoError(t, err)
+	assert.Empty(t, empty)
+
+	for _, bad := range []string{
+		"Okta=okta",                               // not an ARN
+		"arn:aws:iam::1:oidc-provider/x=okta",     // not a SAML provider
+		"arn:aws:iam::1:saml-provider/Okta",       // no directory
+		"arn:aws:iam::1:saml-provider/Okta=azure", // no collected directory of that name
+	} {
+		_, err := ParseSAMLDirectories(bad)
+		assert.Error(t, err, bad)
+	}
+}
+
+// The configured mapping reaches the census: without it a SAML provider's
+// people are never named.
+func TestService_AppliesTheSAMLMapping(t *testing.T) {
+	r := role("1", "okta-admin", fresh())
+	r.FederatedTrust, r.FederatedProvider = "saml", "arn:aws:iam::1:saml-provider/Okta"
+	in := censusInput{WorkloadRoleIDs: map[string]bool{}, Roles: []Role{r}, DirectoryIdentities: []directoryIdentity{{ID: "okta:j", Name: "j@example.com", Provider: "okta"}}}
+
+	c, err := NewService(&fakeRepo{in: in}).Census(context.Background())
+	require.NoError(t, err)
+	assert.False(t, c.Humans.DistinctKnown)
+
+	c, err = NewService(&fakeRepo{in: in}).WithSAMLDirectories(map[string]string{r.FederatedProvider: "okta"}).Census(context.Background())
+	require.NoError(t, err)
+	assert.True(t, c.Humans.DistinctKnown)
 }

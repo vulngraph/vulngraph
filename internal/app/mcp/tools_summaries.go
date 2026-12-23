@@ -30,7 +30,7 @@ func (h *Handler) WithIdentitySummary(c IdentityCensus) *Handler {
 		Description: "The identity census, as GET /api/identity/summary: distinct people (deduplicated across accounts, not raw principal rows), " +
 			"workload identities, roles split by purpose, and staleness, with the populations each figure excludes. " +
 			"humans.distinct_known false means the people count was NOT MEASURED: either no IAM user's console access was read and no directory identity is collected, " +
-			"or people sign in through SSO/SAML federation and the directory behind that door (Identity Center users for SSO, the SAML provider's directory) is not collected (humans.unknown_reason says which). " +
+			"or people sign in through SSO/SAML federation and the directory behind that door (Identity Center users for SSO; for a SAML provider, the directory IDENTITY_SAML_DIRECTORIES maps it to) is not collected (humans.unknown_reason says which). " +
 			"distinct is then only the people the read sources named, a lower bound, never the headcount and never 'no people'. " +
 			"Use it for headline identity numbers instead of counting asset rows.",
 		InputSchema: objSchema(nil),

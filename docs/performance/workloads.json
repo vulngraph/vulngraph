@@ -6039,6 +6039,7 @@
         "module:internal/app/identity/classify.go",
         "module:internal/app/identity/handler.go",
         "module:internal/app/identity/repo.go",
+        "module:internal/app/identity/saml_directories.go",
         "module:internal/app/identity/service.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."

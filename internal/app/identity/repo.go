@@ -175,6 +175,9 @@ type censusInput struct {
 	// hold rows for (GCP/K8s/Azure workload identities, directory identities).
 	StaleByType map[string]int
 	TotalByType map[string]int
+	// SAMLDirectories maps a SAML provider ARN to the directory that names its
+	// people (IDENTITY_SAML_DIRECTORIES); the service sets it, not the repo.
+	SAMLDirectories map[string]string
 }
 
 // Repo loads the raw rows a census is computed from.

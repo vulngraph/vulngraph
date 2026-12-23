@@ -9066,6 +9066,27 @@ var mutations = []Mutation{
 		New:  "\tTitle:       \"Application Load Balancer is internet-facing\",\n",
 		Why:  "an internet-facing NLB or Classic ELB is reported as an Application Load Balancer",
 	},
+	{
+		Guard: "TestThreatFloor_CredentialExfiltrationFamiliesPage", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/sources_threat_floor.go",
+		Old:  "\t{\"ResourceCredentialExfiltration\", ThresholdPage},\n",
+		New:  "",
+		Why:  "a stolen ECS/Lambda/EKS credential used outside AWS floors only to actionable, so must-fix reads no active threat",
+	},
+	{
+		Guard: "TestThreatFamilies_EveryRowEarnsItsFloor", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/sources_threat_floor.go",
+		Old:  "\t\tif fam.floor > floor && strings.Contains(id, fam.marker) {\n\t\t\tfloor = fam.floor\n\t\t}\n",
+		New:  "\t\tif strings.Contains(id, fam.marker) {\n\t\t\treturn fam.floor\n\t\t}\n",
+		Why:  "the first matching row wins, so a broad high marker listed first would shadow a page-level family it contains",
+	},
+	{
+		Guard: "TestAssessMustFix_ThreatFindingIsNeverRoutine", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/mustfix.go",
+		Old:  "\tif class == MustFixRoutine && isThreatFinding(f) {\n",
+		New:  "\tif false && class == MustFixRoutine && isThreatFinding(f) {\n",
+		Why:  "a behavioral threat detection is shown as \"not urgent: no active threat\"",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

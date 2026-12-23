@@ -3,6 +3,7 @@ package enrich
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -298,4 +299,41 @@ func TestThreatFloor_DNSObservation_CorroboratedBySeverityFloor(t *testing.T) {
 	assert.Equal(t, ThresholdHigh, floorWith(peer("Execution:Runtime/ReverseShell", finding.SeverityHigh)))
 	assert.Zero(t, floorWith(peer("Execution:Runtime/ReverseShell", finding.SeverityMedium)))
 	assert.Zero(t, floorWith(peer("Policy:IAMUser/RootCredentialUsage", finding.SeverityHigh)))
+}
+
+// Every row of threatFamilies earns its declared floor on its own marker: a
+// broad marker ("Exfiltration", high) must not shadow a narrower page-level one
+// ("ResourceCredentialExfiltration") that contains it, in either row order.
+// A marker the DNS-observation gate swallows first would fail here too: a row
+// that can never fire is dead config.
+func TestThreatFamilies_EveryRowEarnsItsFloor(t *testing.T) {
+	declared := threatFamilies
+	t.Cleanup(func() { threatFamilies = declared })
+	reversed := slices.Clone(declared)
+	slices.Reverse(reversed)
+	for _, order := range [][]threatFamily{declared, reversed} {
+		threatFamilies = order
+		for _, fam := range declared {
+			f := finding.Finding{Source: "aws_guardduty", Type: "threat", Severity: finding.SeverityLow, CheckID: "X:EC2/" + fam.marker}
+			assert.Equal(t, fam.floor, threatFloor(f), "marker %q", fam.marker)
+		}
+	}
+}
+
+// GuardDuty's credential-exfiltration detections are a stolen credential in use
+// off its resource: page-floored, so must-fix reads them as an active threat,
+// whatever GuardDuty's own severity.
+func TestThreatFloor_CredentialExfiltrationFamiliesPage(t *testing.T) {
+	for _, id := range []string{
+		"UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS",
+		"UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.InsideAWS",
+		"UnauthorizedAccess:IAMUser/ResourceCredentialExfiltration.OutsideAWS",
+	} {
+		for _, sev := range []finding.Severity{finding.SeverityMedium, finding.SeverityHigh} {
+			f := finding.Finding{Source: "aws_guardduty", Type: "threat", Severity: sev, CheckID: id}
+			assert.Equal(t, ThresholdPage, threatFloor(f), "%s at %s", id, sev)
+		}
+	}
+	assert.Equal(t, ThresholdHigh, threatFloor(finding.Finding{Source: "aws_guardduty", Type: "threat",
+		Severity: finding.SeverityMedium, CheckID: "Exfiltration:S3/AnomalousBehavior"}), "plain exfiltration stays actionable")
 }

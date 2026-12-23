@@ -87,7 +87,7 @@ type mustFixInputs struct {
 	kev        bool
 	// activeThreat: a behavioral detection floored to the page band (crypto
 	// mining, malware executed, instance credentials used off-host — see
-	// threatPageMarkers). Like kev it is evidence the resource is already being
+	// threatFamilies). Like kev it is evidence the resource is already being
 	// exploited, so no reachability or compensating-control demotion applies.
 	activeThreat bool
 	identity     bool // the resource is a principal (IAM user/role, GCP SA), not a network endpoint
@@ -246,7 +246,25 @@ func assessMustFix(ctx context.Context, f finding.Finding, seed asset.Asset, rea
 				Msg("must_fix: blast radius walk failed, blast axis unmeasured")
 		}
 	}
-	return classifyMustFix(in)
+	class, reason = classifyMustFix(in)
+	if class == MustFixRoutine && isThreatFinding(f) {
+		return threatNotRoutine(f)
+	}
+	return class, reason
+}
+
+// threatNotRoutine replaces a routine verdict on a behavioral threat detection.
+// Routine says "no active threat", which a threat detection contradicts by
+// definition. A detection whose family or severity earns a threat floor is an
+// active threat short of the page-level compromise families, so elevated —
+// the class for "an active threat but short of must-fix". One with no floor
+// (Recon:*, an uncorroborated DNS lookup, a low-severity verdict) has no
+// verdict here: blank renders as unknown, never as "not urgent".
+func threatNotRoutine(f finding.Finding) (class, reason string) {
+	if threatFloor(f) > 0 {
+		return MustFixElevated, "active-threat detection (" + f.Source + ") — behavioral evidence of activity on this resource, short of the compromise families that page"
+	}
+	return "", ""
 }
 
 // assessSupplyChainMustFix classifies must-fix urgency for a package finding.

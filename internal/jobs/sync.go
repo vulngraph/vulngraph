@@ -462,7 +462,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			// must not fail a successful sync; the next sweep retries.
 			reconcileResolvedFindings(ctx, w.findings, w.checks, checkTargets, recorded.emitted, partial)
 			if len(checkTargets) == len(res.Assets) {
-				day = today // the full registry, time-dependent checks included, just ran on every asset
+				day = recheckedDay(stored.day, today, partial) // the full registry, time-dependent checks included, just ran on every asset
 			}
 		}
 	}
@@ -481,7 +481,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		if err != nil {
 			runErr = fmt.Errorf("Work: %w", err)
 		} else {
-			day = today
+			day = recheckedDay(stored.day, today, partial)
 			findingCount += n
 		}
 	}

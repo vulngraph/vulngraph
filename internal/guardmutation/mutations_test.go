@@ -7505,9 +7505,16 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBackfilledChecksFP", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_record.go",
-		Old:  "\tif partial {\n\t\treturn stored\n\t}\n",
-		New:  "",
+		Old:  "stored, current string, partial bool) string {\n\tif partial {\n\t\treturn stored\n\t}\n",
+		New:  "stored, current string, partial bool) string {\n",
 		Why:  "a partial sweep marks the check backfill done for assets it never read",
+	},
+	{
+		Guard: "TestRecheckedDay", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_record.go",
+		Old:  "stored, today string, partial bool) string {\n\tif partial {\n\t\treturn stored\n\t}\n",
+		New:  "stored, today string, partial bool) string {\n",
+		Why:  "a partial sweep marks the day's time-dependent re-check done for assets it never read",
 	},
 	{
 		Guard: "TestCollect_RegionCutMidwayIsNamedUnread", Pkg: "./internal/collect/aws",

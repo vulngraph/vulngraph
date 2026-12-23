@@ -80,6 +80,16 @@ func backfilledChecksFP(stored, current string, partial bool) string {
 	return current
 }
 
+// recheckedDay is the UTC day to store as "time-dependent checks ran on every
+// asset". A partial sweep ran them only on the assets it read, so it keeps the
+// stored day and the next sweep re-checks again.
+func recheckedDay(stored, today string, partial bool) string {
+	if partial {
+		return stored
+	}
+	return today
+}
+
 // checksFPSep separates the asset fingerprint from the check-registry
 // fingerprint inside the stored connector sync_fingerprint. Storing the check
 // identity per connector (not in worker memory) is what makes the new-check

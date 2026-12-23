@@ -234,3 +234,8 @@ func TestBackfilledChecksFP(t *testing.T) {
 	assert.Equal(t, "old", backfilledChecksFP("old", "new", true), "a partial sweep leaves the backfill pending")
 	assert.Equal(t, "new", backfilledChecksFP("old", "new", false))
 }
+
+func TestRecheckedDay(t *testing.T) {
+	assert.Equal(t, "2026-12-22", recheckedDay("2026-12-22", "2026-12-23", true), "a partial sweep leaves the day's re-check pending")
+	assert.Equal(t, "2026-12-23", recheckedDay("2026-12-22", "2026-12-23", false))
+}

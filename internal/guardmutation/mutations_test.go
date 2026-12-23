@@ -198,6 +198,48 @@ var mutations = []Mutation{
 		Why: "reporting a plain wait for earlier work as throttled tells an operator memory or CPU is limiting when nothing is",
 	},
 	{
+		Guard: "TestPhaseThatBuildsNothingRecordsNoPeak", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "\t\t\t\tif c.heavyChecked {\n", New: "\t\t\t\tif true {\n",
+		Why: "a graph phase that skips its rebuild would record a tiny peak and make the reservation look smaller than the graph",
+	},
+	{
+		Guard: "TestMeasuredPeakNeverFalls", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "c.peak[class] = max(c.peak[class], c.heavyPeak)", New: "c.peak[class] = c.heavyPeak",
+		Why: "a later small build must not lower what the class is known to need",
+	},
+	{
+		Guard: "TestSharedPhaseDrainsLightWorkInsteadOfFailing", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "\t\tif lease && len(c.active) > 1 {\n", New: "\t\tif false && lease && len(c.active) > 1 {\n",
+		Why: "a graph build admitted beside light work that lacks headroom would fail, spend a River attempt and report capacity_blocked instead of waiting for the light work",
+	},
+	{
+		Guard: "TestSharedPhaseDrainsLightWorkInsteadOfFailing", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/headroom.go",
+		Old:  "\t\tif c.heavyDraining {\n", New: "\t\tif false && c.heavyDraining {\n",
+		Why: "light work admitted while a build waits for headroom keeps the build from ever fitting",
+	},
+	{
+		Guard: "TestPressureCancelsLightWorkBeforeSharedHeavyPhase", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "spare := c.heavy != \"\" && len(c.active) > 1", New: "spare := false",
+		Why: "the cancel mark would cancel a graph build beside light work together with it and spend the build's attempt",
+	},
+	{
+		Guard: "TestKeyedClaimIsChargedAgainstHeadroom", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/headroom.go",
+		Old:  " - c.lightPending - c.reserved, true", New: " - c.lightPending, true",
+		Why: "a sync that last held hundreds of MiB would be charged only the light allowance when a heavy phase is admitted beside it",
+	},
+	{
+		Guard: "TestDeferralsAfterAdmissionAreCounted", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "\t\tc.countDeferral()\n\t\treturn context.Cause(workCtx)\n", New: "\t\treturn context.Cause(workCtx)\n",
+		Why: "work cancelled by memory pressure is returned to the queue without being counted as a deferral",
+	},
+	{
 		Guard: "TestCapacityMiddlewareDefersBeforeCollectorAndPreservesRealErrors", Pkg: "./internal/jobs",
 		File: "internal/jobs/capacity.go",
 		Old:  "\t\terr = m.controller.RunKeyedBefore(ctx, class, latestStart, heldKey(job), inner)\n",
@@ -214,7 +256,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestPressureCancellationCannotBecomeSuccessAndPanicReleasesAdmission", Pkg: "./internal/worklimit",
 		File: "internal/worklimit/controller.go",
-		Old:  "\tif errors.Is(context.Cause(workCtx), ErrDeferred) {\n\t\treturn context.Cause(workCtx)\n\t}\n",
+		Old:  "\tif errors.Is(context.Cause(workCtx), ErrDeferred) {\n\t\tc.countDeferral()\n\t\treturn context.Cause(workCtx)\n\t}\n",
 		New:  "\t_ = errors.Is(context.Cause(workCtx), ErrDeferred)\n",
 		Why:  "a dependency that returns nil after pressure cancellation must not acknowledge incomplete work as completed",
 	},

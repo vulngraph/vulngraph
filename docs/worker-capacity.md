@@ -15,12 +15,17 @@ Graph, correlation and bulk feed phases are "heavy"; everything else is "light".
 At most one heavy phase runs at a time. Whether it runs beside light work depends
 on memory, not on a fixed rule:
 
-- Each heavy class has a reservation: what its last run measurably added to the
-  worker's memory, but never less than a configured default. The graph's default
-  is `GRAPH_MEMORY_MB`; correlation and bulk refreshes default to 512 MiB.
+- Each heavy class has a reservation: the largest of its configured default, what
+  it has measurably added while building a graph, and (for the graph) the size of
+  the graph now being served. The graph's default is `GRAPH_MEMORY_MB`;
+  correlation and bulk refreshes default to 512 MiB. The measured figure only
+  rises while the process runs, and phases that build nothing (a signal refresh,
+  or a rebuild skipped because nothing changed) do not record one.
 - Headroom is the memory left below the 80% pause mark, counting a running heavy
-  phase at its reservation until measured usage passes it, and counting light work
-  admitted since the last reading at a small allowance (64 MiB each).
+  phase at its reservation until measured usage passes it, counting light work
+  admitted since the last reading at a small allowance (64 MiB each), and
+  counting the results that running syncs are expected to hold in full. Once a
+  sync has allocated them they are counted twice, which errs towards waiting.
 - A heavy phase starts beside light work when headroom covers its reservation plus
   one allowance. A light job starts beside a running heavy phase when headroom
   covers one allowance. While a heavy phase waits for another heavy phase, light
@@ -30,6 +35,13 @@ on memory, not on a fixed rule:
   the heavy phase alone. While a heavy phase waits this way, a later light job
   starts only if it leaves room for that phase. Earlier light waiters still run
   first and a heavy phase never overtakes them, so neither side is starved.
+- A graph build that started beside light work can still find, when it checks the
+  size of the replacement graph, that it does not fit. It then stops admitting
+  light work and waits for what is running to finish, without failing, spending a
+  retry or reporting `capacity_blocked`, and checks again. Only a build that is
+  alone and still lacks headroom is refused. If memory reaches the 90% cancel mark
+  while a build runs beside light work, the light work is cancelled first; the
+  build is cancelled only if pressure outlasts it.
 - Without a fresh memory reading, or without a finite memory limit, headroom is
   unknown and is never treated as plenty: nothing new is admitted on a missing or
   stale reading, and without a limit heavy phases keep running alone.

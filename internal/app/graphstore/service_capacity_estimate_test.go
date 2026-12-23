@@ -104,3 +104,10 @@ func TestReplacementHeadroomUsesTheMeasuredGraph(t *testing.T) {
 		})
 	}
 }
+
+func TestReplacementEstimateFollowsTheLiveGraph(t *testing.T) {
+	s := &Service{replacementBytes: 1280 << 20}
+	require.Equal(t, int64(1280<<20), s.ReplacementEstimate(), "nothing published: the configured budget")
+	s.liveSize.Store(&graphSize{bytes: 3000 << 20, sourceRows: 10})
+	require.Equal(t, int64(3000<<20), s.ReplacementEstimate())
+}

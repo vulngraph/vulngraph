@@ -503,6 +503,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	if graphDB != nil {
 		graphDB.WithWorkCapacity(capacity)
 		capacity.SetReserve(worklimit.Graph, int64(workerGraphMemoryMB(getenv))<<20)
+		capacity.SetReserveFunc(worklimit.Graph, graphDB.ReplacementEstimate)
 	}
 	client, err := jobs.NewClient(pool, jobs.Deps{
 		Capacity:           capacity,

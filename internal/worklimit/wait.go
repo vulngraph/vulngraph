@@ -91,6 +91,16 @@ func (c *Controller) waitForAdmission(waitCtx, ctx context.Context, class Class,
 	}
 }
 
+// countedAdmissionError is admissionError for a refusal that is returned to the
+// queue, which counts as one deferral.
+func (c *Controller) countedAdmissionError(err error) error {
+	err = admissionError(err)
+	if errors.Is(err, ErrDeferred) {
+		c.countDeferral()
+	}
+	return err
+}
+
 // A deadline spent waiting did not execute the job. Preserve deadline identity
 // for direct callers, but let queue middleware defer without spending an attempt.
 // Shutdown cancellation and errors after admission retain their normal policy.

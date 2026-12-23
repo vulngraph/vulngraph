@@ -10,9 +10,11 @@ import (
 // simJob is one execution in a virtual-time run: it arrives, retries admission
 // on every tick as a live waiter would, holds its slot, and releases it.
 type simJob struct {
-	class   Class
-	arrive  int
-	hold    int
+	class  Class
+	arrive int
+	hold   int
+	// mem is what the job adds to the worker's memory while it runs.
+	mem     int64
 	ticket  *waitTicket
 	release func()
 	started int
@@ -24,14 +26,24 @@ func (j *simJob) wait() int { return j.started - j.arrive }
 // runSim advances the controller one second per tick against real admission
 // code. It returns the number of refused attempts, which live waiters make on
 // every tick and which must not count as deferrals.
-func runSim(t *testing.T, c *Controller, sample *Sample, jobs []*simJob, ticks int) (refusals int) {
+func runSim(t *testing.T, c *Controller, sample *Sample, jobs []*simJob, ticks int, observe ...func()) (refusals int) {
 	t.Helper()
 	for _, j := range jobs {
 		j.started, j.done = -1, -1
 	}
+	base := sample.MemoryUsed
 	for tick := 0; tick < ticks; tick++ {
 		sample.At = sample.At.Add(time.Second)
+		sample.MemoryUsed = base
+		for _, j := range jobs {
+			if j.started >= 0 && j.done < 0 {
+				sample.MemoryUsed += j.mem
+			}
+		}
 		c.Refresh()
+		for _, f := range observe {
+			f()
+		}
 		for _, j := range jobs {
 			if j.release != nil && j.done < 0 && tick >= j.started+j.hold {
 				j.release()
@@ -157,4 +169,34 @@ func TestSimStatusDuringSteadyLightStreamIsNotThrottled(t *testing.T) {
 	s := c.Status()
 	require.NotEqual(t, "throttled", s.State)
 	require.Zero(t, s.Deferred)
+}
+
+// Memory grows with admitted work, and the worker starts near the point where a
+// heavy phase just fits beside a handful of light jobs, so admission moves
+// between overlapping and draining. Nothing may starve in either mode.
+func TestSimOverlapNearTheHeadroomBoundary(t *testing.T) {
+	c, sample := ampleController(t)
+	sample.MemoryUsed = 1500 * mib
+	light := lightStream(600)
+	for _, j := range light {
+		j.mem = 150 * mib
+	}
+	heavy := []*simJob{
+		{class: Graph, arrive: 30, hold: 60, mem: defaultGraphReserve},
+		{class: Correlate, arrive: 200, hold: 40, mem: defaultCorrelateReserve},
+		{class: Bulk, arrive: 300, hold: 50, mem: defaultBulkReserve},
+		{class: Graph, arrive: 400, hold: 60, mem: defaultGraphReserve},
+	}
+	jobs := append(append([]*simJob{}, light...), heavy...)
+	var peak int64
+	runSim(t, c, sample, jobs, 900, func() { peak = max(peak, sample.MemoryUsed) })
+	for _, j := range jobs {
+		require.GreaterOrEqual(t, j.started, 0, "%s arriving at %d never ran", j.class, j.arrive)
+	}
+	t.Logf("heavy wait %d, light wait %d, peak %d MiB", maxWait(heavy, Graph, Correlate, Bulk), maxWait(light, Sync, Enrich), peak/mib)
+	require.Positive(t, maxWait(light, Sync, Enrich)+maxWait(heavy, Graph, Correlate, Bulk), "the boundary was reached: some work waited")
+	require.LessOrEqual(t, maxWait(heavy, Graph, Correlate, Bulk), 15, "a heavy phase waits at most for the light work running at the time")
+	require.LessOrEqual(t, maxWait(light, Sync, Enrich), 45, "light work waits at most for a heavy phase and the drain behind it")
+	require.Less(t, peak, sample.MemoryLimit*pausePercent/100, "admission kept the worker below its pause mark")
+	require.Zero(t, c.Status().Deferred)
 }

@@ -64,3 +64,11 @@ func estimateReplacementBytes(live *graphSize, incomingRows, coldBytes int64) in
 	}
 	return max(int64(est), 1)
 }
+
+// ReplacementEstimate is the memory the next replacement graph is expected to
+// take at the live graph's own row count: its measured size, or the configured
+// budget while nothing is measured. Admission reserves at least this much for
+// a graph phase.
+func (s *Service) ReplacementEstimate() int64 {
+	return estimateReplacementBytes(s.liveSize.Load(), 0, s.replacementBytes)
+}

@@ -25,8 +25,11 @@ const (
 	causeOrdering
 )
 
-// SetReserve sets the memory a heavy class claims at admission until one of its
-// phases has been measured. Values that are not positive are ignored.
+// heavyLeaseKey marks the context of a running heavy phase.
+type heavyLeaseKey struct{}
+
+// SetReserve sets the memory a heavy class claims at admission, at least.
+// Values that are not positive are ignored.
 func (c *Controller) SetReserve(class Class, bytes int64) {
 	if !isHeavy(class) || bytes <= 0 {
 		return
@@ -36,15 +39,36 @@ func (c *Controller) SetReserve(class Class, bytes int64) {
 	c.reserve[class] = bytes
 }
 
-// reserveFor is the larger of the configured reserve and what the class's last
-// phase measurably added, so a measurement can only make admission stricter.
+// SetReserveFunc adds a live lower bound for a heavy class's reservation, read
+// at each admission, for a class whose size is known elsewhere (the graph's
+// measured size). It must not block or call back into the controller.
+func (c *Controller) SetReserveFunc(class Class, size func() int64) {
+	if !isHeavy(class) || size == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.reserveFn[class] = size
+}
+
+// reserveFor is the largest of the configured reserve, the live size and what
+// the class measurably added while building. A measurement only ever rises, and
+// only a phase that built something records one, so a phase that skipped its
+// rebuild cannot make admission looser.
 func (c *Controller) reserveFor(class Class) int64 {
-	return max(c.reserve[class], c.peak[class])
+	r := max(c.reserve[class], c.peak[class])
+	if fn := c.reserveFn[class]; fn != nil {
+		r = max(r, fn())
+	}
+	return r
 }
 
 // headroomLocked is the memory left below the pause mark. A running heavy phase
 // counts at its projected size until measured usage passes it. It is only known
-// with a finite limit; callers have already refused stale telemetry.
+// with a finite limit; callers have already refused stale telemetry. Claims of
+// running keyed work are charged in full, so a sync that last held 800 MiB is
+// not taken for a 64 MiB one; once its results are allocated they count twice,
+// which errs towards waiting.
 func (c *Controller) headroomLocked() (int64, bool) {
 	limit := c.status.MemoryLimitBytes
 	if limit <= 0 {
@@ -54,7 +78,7 @@ func (c *Controller) headroomLocked() (int64, bool) {
 	if c.heavy != "" {
 		used = max(used, c.heavyProjected)
 	}
-	return limit*pausePercent/100 - used - c.lightPending, true
+	return limit*pausePercent/100 - used - c.lightPending - c.reserved, true
 }
 
 // heavyFitsLocked reports whether class can start beside the work now running.
@@ -71,6 +95,9 @@ func (c *Controller) heavyFitsLocked(class Class) bool {
 func (c *Controller) lightBlockedLocked(ticket *waitTicket) (string, refusalCause) {
 	room, known := c.headroomLocked()
 	if c.heavy != "" {
+		if c.heavyDraining {
+			return "the running heavy phase is waiting for light work to finish so its replacement fits", causeResource
+		}
 		if !known {
 			return "a heavy phase is running and there is no memory limit to measure headroom against", causeResource
 		}

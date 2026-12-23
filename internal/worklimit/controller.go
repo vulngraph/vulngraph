@@ -60,9 +60,16 @@ type Controller struct {
 	// its last execution measurably added. See headroom.go.
 	reserve map[Class]int64
 	peak    map[Class]int64
+	// reserveFn raises a class's reserve to a size measured elsewhere.
+	reserveFn map[Class]func() int64
 	// heavyBase and heavyProjected are the used memory at the running heavy
 	// phase's admission and its projection; heavyPeak is the most it has added.
 	heavyBase, heavyProjected, heavyPeak int64
+	heavyID                              uint64
+	// heavyChecked marks a phase that passed CheckHeadroom, so it builds
+	// something. heavyDraining is set while it waits for light work to finish
+	// so that its replacement fits; light work is not admitted meanwhile.
+	heavyChecked, heavyDraining bool
 	// lightPending is the allowance of light work admitted since the last
 	// sample, which that sample cannot show yet.
 	lightPending int64
@@ -71,8 +78,8 @@ type Controller struct {
 func New(read func() (Sample, error)) *Controller {
 	return &Controller{read: read, now: time.Now, active: map[uint64]context.CancelCauseFunc{},
 		classes: map[Class]int{}, waiting: map[*waitTicket]Class{}, held: map[string]int64{},
-		reserve:       map[Class]int64{Graph: defaultGraphReserve, Correlate: defaultCorrelateReserve, Bulk: defaultBulkReserve},
-		peak:          map[Class]int64{},
+		reserve: map[Class]int64{Graph: defaultGraphReserve, Correlate: defaultCorrelateReserve, Bulk: defaultBulkReserve},
+		peak:    map[Class]int64{}, reserveFn: map[Class]func() int64{},
 		changed:       make(chan struct{}),
 		reclaimMemory: debug.FreeOSMemory,
 		status:        Status{State: "unknown", Reason: "resource telemetry has not been read"}}
@@ -147,7 +154,15 @@ func (c *Controller) Refresh() {
 			c.reclaimed = false
 		}
 		if sample.MemoryUsed >= sample.MemoryLimit*cancelPercent/100 {
-			for _, cancel := range c.active {
+			// A heavy phase admitted beside light work is spared while that work
+			// runs: cancelling the light work frees memory without spending the
+			// heavy phase's attempt. If pressure outlasts it, the next sample
+			// cancels the heavy phase too.
+			spare := c.heavy != "" && len(c.active) > 1
+			for id, cancel := range c.active {
+				if spare && id == c.heavyID {
+					continue
+				}
 				cancel(fmt.Errorf("%w: %w: memory pressure", ErrDeferred, ErrNoHeadroom))
 			}
 		}
@@ -255,9 +270,6 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 		if c.heavy != "" {
 			return deferWork("another heavy phase is running", true, causeOrdering)
 		}
-		if len(c.active) != 0 && !c.heavyFitsLocked(class) {
-			return deferWork("draining active work: not enough memory headroom to run the heavy phase beside it", true, causeResource)
-		}
 		if class == Bulk {
 			for other := range c.waiting {
 				if other.priority {
@@ -271,10 +283,13 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 				return deferWork("earlier work is waiting before heavy phase", true, causeOrdering)
 			}
 		}
+		if len(c.active) != 0 && !c.heavyFitsLocked(class) {
+			return deferWork("draining active work: not enough memory headroom to run the heavy phase beside it", true, causeResource)
+		}
 		c.heavy = class
 		c.heavyBase = c.status.MemoryUsedBytes
 		c.heavyProjected = c.heavyBase + c.lightPending + c.reserveFor(class)
-		c.heavyPeak = 0
+		c.heavyPeak, c.heavyChecked, c.heavyDraining = 0, false, false
 	} else {
 		if reason, cause := c.lightBlockedLocked(ticket); reason != "" {
 			return deferWork(reason, true, cause)
@@ -313,6 +328,10 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 	workCtx, cancel := context.WithCancelCause(ctx)
 	c.active[id] = cancel
 	c.classes[class]++
+	if isHeavy(class) {
+		c.heavyID = id
+		workCtx = context.WithValue(workCtx, heavyLeaseKey{}, c)
+	}
 	var claim *reservation
 	if ticket.key != "" && !isHeavy(class) {
 		claim = &reservation{c: c, id: id, key: ticket.key, bytes: c.held[ticket.key]}
@@ -330,9 +349,12 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 				c.reserved -= claim.bytes
 			}
 			if isHeavy(class) {
-				c.heavy, c.heavyProjected = "", 0
-				if c.heavyPeak > 0 {
-					c.peak[class] = c.heavyPeak
+				c.heavy, c.heavyProjected, c.heavyDraining = "", 0, false
+				// Only a phase that went on to build a replacement measures what
+				// the class needs; one that skipped the rebuild says nothing. A
+				// measured peak is kept for the process: it may only rise.
+				if c.heavyChecked {
+					c.peak[class] = max(c.peak[class], c.heavyPeak)
 				}
 			}
 			cancel(nil)
@@ -383,13 +405,14 @@ func (c *Controller) runBefore(ctx context.Context, class Class, latestStart tim
 	}
 	defer release()
 	if err := waitCtx.Err(); err != nil {
-		return admissionError(err)
+		return c.countedAdmissionError(err)
 	}
 	if !latestStart.IsZero() && !time.Now().Before(latestStart) {
-		return admissionError(context.DeadlineExceeded)
+		return c.countedAdmissionError(context.DeadlineExceeded)
 	}
 	err = work(workCtx)
 	if errors.Is(context.Cause(workCtx), ErrDeferred) {
+		c.countDeferral()
 		return context.Cause(workCtx)
 	}
 	if err == nil {
@@ -400,26 +423,57 @@ func (c *Controller) runBefore(ctx context.Context, class Class, latestStart tim
 
 // CheckHeadroom checks additional native allocations before entering calls that
 // cannot be interrupted promptly. It does not claim to predict every allocation.
+//
+// A heavy phase that was admitted beside light work and then finds too little
+// headroom does not fail: it stops further light admissions and waits for the
+// light work to finish, then checks again. Only a phase that is alone and still
+// lacks headroom is refused.
 func (c *Controller) CheckHeadroom(ctx context.Context, additional int64) error {
-	if err := ctx.Err(); err != nil {
-		return err
+	lease := ctx.Value(heavyLeaseKey{}) == c
+	if lease {
+		defer func() {
+			c.mu.Lock()
+			c.heavyDraining = false
+			c.notifyLocked()
+			c.mu.Unlock()
+		}()
 	}
-	c.Refresh()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	limit, used := c.status.MemoryLimitBytes, c.status.MemoryUsedBytes
-	if c.status.State == "unknown" {
-		return fmt.Errorf("%w: native allocation headroom is unknown", ErrDeferred)
-	}
-	if limit <= 0 {
-		return nil // Explicitly unlimited: status remains unmanaged, never protected.
-	}
-	if additional < 0 || additional > limit*pausePercent/100-used {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		c.Refresh()
+		c.mu.Lock()
+		limit, used := c.status.MemoryLimitBytes, c.status.MemoryUsedBytes
+		if c.status.State == "unknown" {
+			c.mu.Unlock()
+			return fmt.Errorf("%w: native allocation headroom is unknown", ErrDeferred)
+		}
+		if limit <= 0 {
+			c.heavyChecked = lease || c.heavyChecked
+			c.mu.Unlock()
+			return nil // Explicitly unlimited: status remains unmanaged, never protected.
+		}
+		if additional >= 0 && additional <= limit*pausePercent/100-used {
+			c.status.RequiredFreeBytes = 0
+			c.heavyChecked = lease || c.heavyChecked
+			c.mu.Unlock()
+			return nil
+		}
+		if lease && len(c.active) > 1 {
+			c.heavyDraining = true
+			changed := c.changed
+			c.mu.Unlock()
+			select {
+			case <-ctx.Done():
+			case <-changed:
+			}
+			continue
+		}
+		defer c.mu.Unlock()
 		c.blockedAt = c.now()
 		c.status.RequiredFreeBytes = max(additional, 0)
 		c.setLimited("capacity_blocked", "graph replacement needs more memory headroom; increase worker memory to retry with more capacity", c.now())
 		return fmt.Errorf("%w: %w: native replacement requires %d additional bytes", ErrDeferred, ErrNoHeadroom, additional)
 	}
-	c.status.RequiredFreeBytes = 0
-	return nil
 }

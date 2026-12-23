@@ -205,7 +205,7 @@ func TestResourceDrainReportsThrottledAndOrderingDoesNot(t *testing.T) {
 
 // A wait that retries on every sample is one wait, not one deferral per sample.
 func TestLiveWaitIsNotCountedAsDeferral(t *testing.T) {
-	c, sample := testController(t)
+	c, _ := testController(t)
 	releaseSync := admit(t, c, Sync, queued(t, c, Sync))
 	done := make(chan error, 1)
 	go func() {
@@ -213,8 +213,10 @@ func TestLiveWaitIsNotCountedAsDeferral(t *testing.T) {
 	}()
 	requireLiveWaiters(t, c, Graph, 1)
 	for range 50 {
-		sample.At = sample.At.Add(250 * time.Millisecond)
-		c.Refresh()
+		c.mu.Lock()
+		c.notifyLocked() // every sample wakes every waiter, as Monitor does
+		c.mu.Unlock()
+		time.Sleep(time.Millisecond)
 	}
 	require.Zero(t, c.Status().Deferred)
 	releaseSync()
@@ -244,30 +246,6 @@ func TestGraphWithNothingToServePassesBulkBesideLightWork(t *testing.T) {
 	releaseCorrelate()
 	refuse(t, c, Bulk, bulk)
 	defer admit(t, c, Graph, graph)()
-}
-
-func TestMeasuredPeakRaisesLaterReservation(t *testing.T) {
-	c, sample := ampleController(t)
-	setUsed(c, sample, 256*mib)
-	release := admit(t, c, Correlate, queued(t, c, Correlate))
-	setUsed(c, sample, 256*mib+2000*mib)
-	release()
-	require.Equal(t, 2000*mib, c.peak[Correlate])
-	require.Equal(t, 2000*mib, c.reserveFor(Correlate))
-
-	setUsed(c, sample, 1200*mib)
-	releaseSync := admit(t, c, Sync, queued(t, c, Sync))
-	defer releaseSync()
-	d := refuse(t, c, Correlate, queued(t, c, Correlate))
-	require.Contains(t, d.reason, "draining active work")
-}
-
-func TestMeasuredPeakNeverLowersConfiguredReserve(t *testing.T) {
-	c, sample := ampleController(t)
-	release := admit(t, c, Graph, queued(t, c, Graph))
-	setUsed(c, sample, 256*mib+10*mib)
-	release()
-	require.Equal(t, defaultGraphReserve, c.reserveFor(Graph))
 }
 
 func TestSetReserve(t *testing.T) {

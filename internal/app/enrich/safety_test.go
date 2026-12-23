@@ -317,7 +317,7 @@ func TestAssessSafety_DependencyClassesAreNotSafe(t *testing.T) {
 // ASSESSABLE type is still safe. The fix must discriminate, not blanket-risky.
 func TestAssessSafety_UnreferencedResourceStaysSafe(t *testing.T) {
 	now := time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC)
-	present := asset.Asset{LastSeen: now.Add(-1 * time.Hour), Metadata: map[string]string{"inactive": "true"}}
+	present := asset.Asset{LastSeen: now.Add(-1 * time.Hour), Metadata: map[string]string{"last_used_observed": "true", "last_used_days": "200"}}
 	p := fakeSafetyProvider{seed: present}
 
 	f := finding.Finding{ResourceID: "arn:aws:iam::1:role/abandoned", ResourceType: "iam_role"}
@@ -381,7 +381,7 @@ func TestAssessSafety_ServiceLinkedRoleCarriesNoClass(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := finding.Finding{ResourceID: tc.id, ResourceType: "iam_role"}
-			seed := asset.Asset{ID: tc.id, Type: "iam_role", LastSeen: now.Add(-time.Hour), Metadata: map[string]string{"path": tc.path, "inactive": "true"}}
+			seed := asset.Asset{ID: tc.id, Type: "iam_role", LastSeen: now.Add(-time.Hour), Metadata: map[string]string{"path": tc.path, "last_used_observed": "true", "last_used_days": "200"}}
 			got := assessSafety(context.Background(), fakeSafetyProvider{seed: seed}, f, seed, now)
 			require.Equal(t, tc.want, got.Class)
 		})
@@ -411,8 +411,14 @@ func TestAssessSafety_IAMRoleSafeNeedsIdleEvidence(t *testing.T) {
 		{"plain role with unparseable last-used is caution", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "x"}, SafetyCaution},
 		{"plain role used recently is risky", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "3"}, SafetyRisky},
 		{"plain role observed idle is safe", plainID, idle, SafetySafe},
-		{"plain role never used is safe", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "9999"}, SafetySafe},
-		{"inactive principal is safe", plainID, map[string]string{"inactive": "true"}, SafetySafe},
+		{"plain role used 89 days ago is risky", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "89"}, SafetyRisky},
+		{"plain role used 90 days ago is safe", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "90"}, SafetySafe},
+		{"never used, created 200d ago is safe", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "9999", "created_days": "200"}, SafetySafe},
+		{"never used, created 90d ago is safe", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "9999", "created_days": "90"}, SafetySafe},
+		{"never used, created 89d ago is caution", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "9999", "created_days": "89"}, SafetyCaution},
+		{"never used, created 5d ago is caution", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "9999", "created_days": "5"}, SafetyCaution},
+		{"never used, no created_days is caution", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "9999"}, SafetyCaution},
+		{"never used, unparseable created_days is caution", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "9999", "created_days": "x"}, SafetyCaution},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -194,20 +194,33 @@ func assessSafety(ctx context.Context, p FixSafetyProvider, f finding.Finding, s
 // identity checks and the admin right-sizing score use.
 const roleIdleDays = 90
 
+// roleNeverUsedDays is the last_used_days sentinel the AWS collector writes for a
+// role AWS reports no last-used date for.
+const roleNeverUsedDays = 9999
+
 // roleUsageGate stops an IAM role being graded safe on the strength of an empty
 // dependents count alone. A role's callers are mostly people and external
 // workloads that leave no edge in our graph, so 0 dependents is a lower bound.
-// "Safe" needs positive idle evidence (an inactive principal, or an observed
-// last-used date past roleIdleDays); an observed recent use is risky; a missing
-// reading is unknown, so caution. It only ever demotes.
+// "Safe" needs an observed last-used date at least roleIdleDays old. The collector
+// writes 9999 for a role AWS reports as never used, which says nothing about a
+// role created yesterday, so that sentinel falls back to the role's age
+// (created_days). An observed recent use is risky; a missing reading is unknown,
+// so caution. It only ever demotes.
 func roleUsageGate(resourceType string, seed asset.Asset, class string) string {
-	if resourceType != "iam_role" || class != SafetySafe || isInactive(seed) {
+	if resourceType != "iam_role" || class != SafetySafe {
 		return class
 	}
 	if seed.Metadata["last_used_observed"] != "true" {
 		return SafetyCaution
 	}
 	days, err := strconv.Atoi(seed.Metadata["last_used_days"])
+	if err == nil && days == roleNeverUsedDays {
+		age, ageErr := strconv.Atoi(seed.Metadata["created_days"])
+		if ageErr != nil || age < roleIdleDays {
+			return SafetyCaution
+		}
+		return class
+	}
 	switch {
 	case err != nil:
 		return SafetyCaution

@@ -92,6 +92,8 @@ func TestAssessImpact_ServiceLinkedRoleDependentsUnknown(t *testing.T) {
 	}{
 		{"service-linked by ARN", asset.Asset{ID: "arn:aws:iam::111122223333:role/aws-service-role/ecs.amazonaws.com/AWSServiceRoleForECS", Type: "iam_role"}, false},
 		{"service-linked by path", asset.Asset{ID: "r", Type: "iam_role", Metadata: map[string]string{"path": "/aws-service-role/ecs.amazonaws.com/"}}, false},
+		{"identity center by ARN", asset.Asset{ID: "arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_Admin_0123456789abcdef", Type: "iam_role"}, false},
+		{"identity center by path", asset.Asset{ID: "r", Type: "iam_role", Metadata: map[string]string{"path": "/aws-reserved/sso.amazonaws.com/"}}, false},
 		{"ordinary role", asset.Asset{ID: "arn:aws:iam::111122223333:role/deploy", Type: "iam_role", Metadata: map[string]string{"path": "/"}}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

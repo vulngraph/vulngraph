@@ -22,7 +22,8 @@ type Handler struct {
 
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 
-type noteResponse struct {
+// Response is a note or claim on the wire.
+type Response struct {
 	ID          string     `json:"id"`
 	SubjectKind string     `json:"subject_kind"`
 	SubjectID   string     `json:"subject_id"`
@@ -40,29 +41,31 @@ type noteResponse struct {
 	Audience []string        `json:"audience"`
 	VerifyBy *time.Time      `json:"verify_by"`
 	Use      string          `json:"use,omitempty"`
-	Check    *checkResponse  `json:"check,omitempty"`
+	Check    *CheckResponse  `json:"check,omitempty"`
 	// ContentHash is what a person reviewed and sends back as if_hash to accept a claim.
 	ContentHash string `json:"content_hash,omitempty"`
 	// An agent's proposal: what it cited, who proposed it, how many credentials
 	// proposed it again, and the declared claims it contradicts.
 	Evidence            []Evidence          `json:"evidence,omitempty"`
-	ProposedBy          *proposedByResponse `json:"proposed_by,omitempty"`
+	ProposedBy          *ProposedByResponse `json:"proposed_by,omitempty"`
 	CitedByCount        int                 `json:"cited_by_count,omitempty"`
-	Conflicts           []noteResponse      `json:"conflicts,omitempty"`
+	Conflicts           []Response          `json:"conflicts,omitempty"`
 	VerifiedByOutcomeAt *time.Time          `json:"verified_by_outcome_at,omitempty"`
 	// A claim read from a repo's context file: where it came from and the blob SHA it was read at.
 	Origin string `json:"origin,omitempty"`
 	Anchor string `json:"anchor,omitempty"`
 }
 
-type proposedByResponse struct {
+// ProposedByResponse names the credential that proposed a claim.
+type ProposedByResponse struct {
 	CredentialID   string `json:"credential_id"`
 	CredentialName string `json:"credential_name"`
 	// Owner is the person the credential belongs to.
 	Owner string `json:"owner"`
 }
 
-type checkResponse struct {
+// CheckResponse is a claim's latest recheck against the graph.
+type CheckResponse struct {
 	State     string     `json:"state"`
 	Reason    string     `json:"reason,omitempty"`
 	CheckedAt time.Time  `json:"checked_at"`
@@ -82,8 +85,8 @@ type addRequest struct {
 	VerifyBy    time.Time       `json:"verify_by"`
 }
 
-// defaultListLimit is the page size of a claims listing without a limit.
-const defaultListLimit = 100
+// DefaultListLimit is the page size of a claims listing without a limit.
+const DefaultListLimit = 100
 
 // NextCursorHeader carries the cursor of the next page of a claims listing; it is absent on the last page.
 const NextCursorHeader = "X-Next-Cursor"
@@ -133,10 +136,10 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to list notes"))
 		return
 	}
-	detail := isReviewer(r.Context())
-	out := make([]noteResponse, len(rows))
+	detail := IsReviewer(r.Context())
+	out := make([]Response, len(rows))
 	for i, n := range rows {
-		out[i] = toResponse(n, detail)
+		out[i] = NewResponse(n, detail)
 	}
 	writeJSON(r.Context(), w, http.StatusOK, out)
 }
@@ -145,7 +148,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 // request it refuses it answers itself and returns nil rows and a nil error.
 func (h *Handler) listClaims(w http.ResponseWriter, r *http.Request) ([]Evaluated, error) {
 	q := r.URL.Query()
-	limit := defaultListLimit
+	limit := DefaultListLimit
 	switch {
 	case q.Get("claims") != "all":
 		errs.WriteHTTPError(w, errs.InvalidInput("claims must be all"))
@@ -207,11 +210,11 @@ func (h *Handler) listProposals(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to list proposals"))
 		return
 	}
-	out := make([]noteResponse, len(views))
+	out := make([]Response, len(views))
 	for i, v := range views {
-		out[i] = toResponse(v.Evaluated, true)
+		out[i] = NewResponse(v.Evaluated, true)
 		for _, c := range v.Conflicts {
-			out[i].Conflicts = append(out[i].Conflicts, toResponse(Evaluated{Note: c}, true))
+			out[i].Conflicts = append(out[i].Conflicts, NewResponse(Evaluated{Note: c}, true))
 		}
 	}
 	writeJSON(r.Context(), w, http.StatusOK, out)
@@ -239,7 +242,7 @@ func (h *Handler) Add(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to add note"))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusCreated, toResponse(h.evaluated(r.Context(), n), true))
+	writeJSON(r.Context(), w, http.StatusCreated, NewResponse(h.evaluated(r.Context(), n), true))
 }
 
 // evaluated labels a note with its use. A failed read leaves the label out:
@@ -284,7 +287,7 @@ func (h *Handler) Confirm(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to confirm note"))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, toResponse(h.evaluated(r.Context(), n), true))
+	writeJSON(r.Context(), w, http.StatusOK, NewResponse(h.evaluated(r.Context(), n), true))
 }
 
 // Delete removes a note. Admin-only and session-only: the router refuses an API
@@ -376,19 +379,19 @@ func actor(r *http.Request) string {
 	return ""
 }
 
-// isReviewer reports whether the request is an admin on a signed-in session: the
+// IsReviewer reports whether the request is an admin on a signed-in session: the
 // only reader who is shown which credential proposed a claim and what it cited.
-func isReviewer(ctx context.Context) bool {
+func IsReviewer(ctx context.Context) bool {
 	u, ok := auth.UserFromContext(ctx)
 	return ok && u.Role == auth.RoleAdmin && !viaAPIKey(ctx)
 }
 
-// toResponse shapes a note for the wire. detail adds the proposal's evidence,
+// NewResponse shapes a note for the wire. detail adds the proposal's evidence,
 // the credential that proposed it and its citations; anyone else gets the claim
 // without them.
-func toResponse(e Evaluated, detail bool) noteResponse {
+func NewResponse(e Evaluated, detail bool) Response {
 	n := e.Note
-	resp := noteResponse{
+	resp := Response{
 		ID: n.ID, SubjectKind: n.SubjectKind, SubjectID: n.SubjectID, Body: n.Body,
 		Author: n.Author, AuthorKind: n.AuthorKind, Status: n.Status,
 		CreatedAt: n.CreatedAt, ExpiresAt: n.ExpiresAt, ConfirmedBy: n.ConfirmedBy,
@@ -421,13 +424,13 @@ func toResponse(e Evaluated, detail bool) noteResponse {
 		resp.Evidence, resp.CitedByCount = n.Evidence, len(n.Citations)
 	}
 	if detail && n.Proposer.CredentialID != "" {
-		resp.ProposedBy = &proposedByResponse{
+		resp.ProposedBy = &ProposedByResponse{
 			CredentialID: n.Proposer.CredentialID, CredentialName: n.Proposer.CredentialName,
 			Owner: strings.TrimPrefix(n.Author, "mcp:"),
 		}
 	}
 	if c := e.Check; c != nil {
-		resp.Check = &checkResponse{State: c.State, Reason: c.Reason, CheckedAt: c.CheckedAt}
+		resp.Check = &CheckResponse{State: c.State, Reason: c.Reason, CheckedAt: c.CheckedAt}
 		if !c.ChangedAt.IsZero() {
 			at := c.ChangedAt
 			resp.Check.ChangedAt = &at

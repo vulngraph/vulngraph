@@ -24,10 +24,10 @@ type Handler struct{ svc *Service }
 // NewHandler wires the belief service to HTTP.
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 
-// beliefResponse shapes the wire output. Evidence is reused directly — it is a
+// Response shapes the wire output. Evidence is reused directly — it is a
 // clean value type whose json tags already match the contract (no internal
 // fields to hide).
-type beliefResponse struct {
+type Response struct {
 	FindingID  string     `json:"finding_id"`
 	ResourceID string     `json:"resource_id"`
 	Claim      string     `json:"claim"`
@@ -51,18 +51,22 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to read belief"))
 		return
 	}
-	// Dedup on read too, not only at write time, so the response never renders
-	// paraphrased-duplicate evidence bullets whatever the stored row holds.
-	// Writers must carry real per-instance Fact values (see dedupeEvidence), or
-	// two genuinely different pieces of evidence collide here and one silently
-	// disappears from the response.
+	writeJSON(r.Context(), w, http.StatusOK, NewResponse(b))
+}
+
+// NewResponse shapes a belief for the wire. It dedups evidence on read too, not
+// only at write time, so the response never renders paraphrased-duplicate
+// evidence bullets whatever the stored row holds. Writers must carry real
+// per-instance Fact values (see dedupeEvidence), or two genuinely different
+// pieces of evidence collide here and one silently disappears.
+func NewResponse(b Belief) Response {
 	ev := dedupeEvidence(b.Evidence)
 	if ev == nil {
 		ev = []Evidence{}
 	}
-	writeJSON(r.Context(), w, http.StatusOK, beliefResponse{
+	return Response{
 		FindingID: b.FindingID, ResourceID: b.ResourceID, Claim: b.Claim,
 		Severity: string(b.Severity), Confidence: b.Confidence, Status: b.Status,
 		Provenance: b.Provenance, Evidence: ev,
-	})
+	}
 }

@@ -69,6 +69,15 @@ const MCP_TOOLS = [
   { name: "get_review_queue", description: "The decisions awaiting a person's verdict, with blast radius and confidence. Read only: it cannot approve, deny or resolve anything." },
   { name: "list_drift_events", description: "Inventory changes within a lookback window, newest first, with total and a truncated flag so a cut list is never read as the whole window." },
   { name: "list_suppressions", description: "Suppressions with who, why and expiry, optionally only active, expiring (within 14 days) or expired ones. Read only." },
+  { name: "list_finding_clusters", description: "Findings grouped by check, worst score first (the grouped Findings view), with the true number of checks and a truncated flag. Optional source. Read only." },
+  { name: "get_finding_belief", description: "The adjudicator's current belief on one finding: claim, severity, confidence, status, provenance and cited evidence. A finding with no belief is an error, never a clean verdict." },
+  { name: "list_intel_domains", description: "The domains monitored for lookalikes. Read only." },
+  { name: "list_phishing_candidates", description: "Lookalike domains found for the monitored domains, by status (pending, confirmed, dismissed or auto_dismissed), with the true total. The AI verdict is advisory; only an admin confirms or dismisses." },
+  { name: "list_notes", description: "Unexpired notes and declared claims, by subject, by relation or all claims, paged. Context, never authority: proposed means unconfirmed, and use says how far to rely on a claim." },
+  { name: "list_note_suggestions", description: "Account claims an account's own IaC supports, with coverage and exceptions, and the accounts that could not be read. Leads for a person to confirm. Admin only." },
+  { name: "get_note_gaps", description: "Where agents asked for an asset's fix location and nothing answered, with the suggestion if one fits. Admin signed-in session only." },
+  { name: "list_saved_queries", description: "The saved Cypher queries with schedule and newest run outcome. Lists only: run one by passing its cypher to run_cypher." },
+  { name: "get_policy", description: "The autonomy policy: the suggestion threshold and the mode of each action class. Read only." },
 ];
 
 export function MCPSection() {

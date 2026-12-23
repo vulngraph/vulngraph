@@ -27,7 +27,8 @@ func writeJSON(ctx context.Context, w http.ResponseWriter, status int, v any) {
 	}
 }
 
-type queryResponse struct {
+// Response is a saved query on the wire.
+type Response struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
@@ -53,7 +54,8 @@ type queryResponse struct {
 	LastAttemptTrigger string `json:"last_attempt_trigger,omitempty"`
 }
 
-func toResponse(q SavedQuery) queryResponse {
+// NewResponse shapes a saved query for the wire.
+func NewResponse(q SavedQuery) Response {
 	ids := q.AlertChannelIDs
 	if ids == nil {
 		ids = []string{}
@@ -66,7 +68,7 @@ func toResponse(q SavedQuery) queryResponse {
 	if err := ScheduleError(q.Schedule); err != nil {
 		schedErr = err.Error()
 	}
-	out := queryResponse{
+	out := Response{
 		ID: q.ID, Name: q.Name, Description: q.Description, Cypher: q.Cypher,
 		CreatedBy: q.CreatedBy, Schedule: q.Schedule, ScheduleError: schedErr, AlertChannelIDs: ids,
 		AlertOnChange: q.AlertOnChange, AlertSeverity: q.AlertSeverity, Enabled: q.Enabled, LastRunAt: last,
@@ -109,11 +111,21 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("list saved queries failed"))
 		return
 	}
-	out := make([]queryResponse, len(qs))
+	writeJSON(r.Context(), w, http.StatusOK, NewListResponse(qs))
+}
+
+// ListResponse is GET /api/saved-queries.
+type ListResponse struct {
+	Queries []Response `json:"queries"`
+}
+
+// NewListResponse shapes the saved queries for the wire.
+func NewListResponse(qs []SavedQuery) ListResponse {
+	out := make([]Response, len(qs))
 	for i, q := range qs {
-		out[i] = toResponse(q)
+		out[i] = NewResponse(q)
 	}
-	writeJSON(r.Context(), w, http.StatusOK, map[string]any{"queries": out})
+	return ListResponse{Queries: out}
 }
 
 // POST /api/saved-queries
@@ -132,7 +144,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusCreated, toResponse(created))
+	writeJSON(r.Context(), w, http.StatusCreated, NewResponse(created))
 }
 
 // PUT /api/saved-queries/{id}
@@ -149,7 +161,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		h.writeErr(w, err)
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, toResponse(updated))
+	writeJSON(r.Context(), w, http.StatusOK, NewResponse(updated))
 }
 
 // DELETE /api/saved-queries/{id}

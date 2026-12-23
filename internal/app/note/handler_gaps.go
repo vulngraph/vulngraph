@@ -9,7 +9,8 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-type gapResponse struct {
+// GapResponse is one place agents looked for a fix location and found none.
+type GapResponse struct {
 	SubjectKind string `json:"subject_kind"`
 	SubjectID   string `json:"subject_id"`
 	Account     string `json:"account"`
@@ -17,13 +18,14 @@ type gapResponse struct {
 	// Credentials is how many distinct credentials looked it up (at most 8 a day).
 	Credentials int `json:"credentials"`
 	// Suggestion is the deploys_from claim the account's IaC supports, if there is one.
-	Suggestion *suggestionResponse `json:"suggestion"`
+	Suggestion *SuggestionResponse `json:"suggestion"`
 }
 
-type gapsResponse struct {
+// GapsResponse is GET /api/notes/gaps.
+type GapsResponse struct {
 	WindowDays     int           `json:"window_days"`
 	MinCredentials int           `json:"min_credentials"`
-	Gaps           []gapResponse `json:"gaps"`
+	Gaps           []GapResponse `json:"gaps"`
 	// SuggestionsKnown is false when the suggestions could not be read: a gap with no suggestion then says nothing.
 	SuggestionsKnown bool `json:"suggestions_known"`
 }
@@ -51,12 +53,17 @@ func (h *Handler) Gaps(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to list knowledge gaps"))
 		return
 	}
-	out := gapsResponse{
+	writeJSON(r.Context(), w, http.StatusOK, NewGapsResponse(listing))
+}
+
+// NewGapsResponse shapes the knowledge gaps for the wire.
+func NewGapsResponse(listing GapListing) GapsResponse {
+	out := GapsResponse{
 		WindowDays: int(GapWindow.Hours() / 24), MinCredentials: MinGapCredentials,
-		Gaps: make([]gapResponse, len(listing.Gaps)), SuggestionsKnown: listing.SuggestionsKnown,
+		Gaps: make([]GapResponse, len(listing.Gaps)), SuggestionsKnown: listing.SuggestionsKnown,
 	}
 	for i, g := range listing.Gaps {
-		out.Gaps[i] = gapResponse{
+		out.Gaps[i] = GapResponse{
 			SubjectKind: g.SubjectKind, SubjectID: g.SubjectID, Account: g.Account,
 			Lookups: g.Lookups, Credentials: g.Credentials,
 		}
@@ -65,5 +72,5 @@ func (h *Handler) Gaps(w http.ResponseWriter, r *http.Request) {
 			out.Gaps[i].Suggestion = &s
 		}
 	}
-	writeJSON(r.Context(), w, http.StatusOK, out)
+	return out
 }

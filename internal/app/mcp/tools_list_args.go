@@ -53,3 +53,26 @@ func (l listArgs) query(args map[string]any) (url.Values, error) {
 	}
 	return q, nil
 }
+
+// Row limits of the tools that list rows the server caps at 500: the result is
+// cut to limit rows on this side, so it stays under maxResultBytes and the
+// counts, which come first, are never the part that is cut.
+const (
+	defaultRowLimit = 50
+	maxRowLimit     = 500
+)
+
+// rowLimit reads the optional limit argument of such a tool.
+func rowLimit(args map[string]any) (int, error) {
+	if args["limit"] == nil {
+		return defaultRowLimit, nil
+	}
+	n, err := optionalInt(args, "limit")
+	if err != nil {
+		return 0, err
+	}
+	if n < 1 || n > maxRowLimit {
+		return 0, fmt.Errorf("%w: limit must be between 1 and %d", errInvalidParams, maxRowLimit)
+	}
+	return n, nil
+}

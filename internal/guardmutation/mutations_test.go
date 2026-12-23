@@ -8137,8 +8137,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestRepositoryLineageResponseReportsWithoutSBOMOnlyWhenKnown", Pkg: "./internal/app/findingctx",
 		File: "internal/app/findingctx/handler.go",
-		Old:  "\t\tif sc.SBOMKnown {\n\t\t\tn := int(sc.SBOM.NotEnabled)\n",
-		New:  "\t\tif true {\n\t\t\tn := int(sc.SBOM.NotEnabled)\n",
+		Old:  "\t\tif sc.SBOMKnown {\n\t\t\tn, read, unread := int(sc.SBOM.NotEnabled)",
+		New:  "\t\tif true {\n\t\t\tn, read, unread := int(sc.SBOM.NotEnabled)",
 		Why: "a failed or skipped coverage read reports 0 repositories without an SBOM, an unknown count standing in " +
 			"for a measurement",
 	},
@@ -8596,6 +8596,27 @@ var mutations = []Mutation{
 		Old:  "\t\tif c := ClassifyPrincipal(p); c == ClassHumanConsole || c == ClassProgrammatic {\n",
 		New:  "\t\tif c := ClassifyPrincipal(p); c != ClassRoot {\n",
 		Why:  "an IAM user whose console access was never read counts as measuring people, so 0 people reads as known",
+	},
+	{
+		Guard: "TestGetFindingContext_KeepsEveryOldField", Pkg: "./internal/app/mcp",
+		File: "internal/app/findingctx/handler.go",
+		Old:  "\t\tFixTarget: f.FixTarget, Metadata: f.Metadata,\n",
+		New:  "\t\tFixTarget: f.FixTarget,\n",
+		Why:  "the finding's scanner metadata (a secret's validity, which feeds must_fix) silently drops out of get_finding_context",
+	},
+	{
+		Guard: "TestToResponse_ExposureKnownness", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/handler.go",
+		Old:  "\t\t\tEdgeTier:          edgeTier(fc.Exposure),\n",
+		New:  "\t\t\tEdgeTier:          fc.Exposure.EdgeTier,\n",
+		Why:  "a failed exposed_to_internet read is served with edge_tier none, which reads as a measured 'not exposed'",
+	},
+	{
+		Guard: "TestToResponse_ExposureKnownness", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/handler.go",
+		Old:  "\t\tif sc.ExposureKnown {\n\t\t\tout.RepositoryLineage.ExposureTier = sc.ExposureTier\n\t\t}\n",
+		New:  "\t\tout.RepositoryLineage.ExposureTier = sc.ExposureTier\n",
+		Why:  "an unread supply-chain lineage reports its workloads' exposure as none instead of unmeasured",
 	},
 }
 

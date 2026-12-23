@@ -74,7 +74,7 @@ func TestExposureJSONKeepsIncompleteEvidenceAndModeledReach(t *testing.T) {
 	pack := respond.ContextPack{Finding: f}
 	data, err := json.Marshal(ToResponse(FindingContext{ContextPack: pack}).Exposure)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"peers_known":false,"internet_facing":false,"privileged":false,"internet_reachable":true}`, string(data))
+	require.JSONEq(t, `{"peers_known":false,"internet_facing":false,"privileged":false,"internet_reachable":true,"edge_known":false}`, string(data))
 }
 
 func TestRepositoryDeploymentEvidenceInResponse(t *testing.T) {
@@ -88,7 +88,7 @@ func TestRepositoryDeploymentEvidenceInResponse(t *testing.T) {
 	require.NotContains(t, out.Narrative, "No workload")
 	encoded, err := json.Marshal(out.RepositoryLineage)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"repo_read":"truncated","workload_read":"unavailable","repositories_observed":1,"workloads_observed":0,"deploy_state":"unknown"}`, string(encoded),
+	require.JSONEq(t, `{"repo_read":"truncated","workload_read":"unavailable","repositories_observed":1,"workloads_observed":0,"deploy_state":"unknown","workloads_running":0,"exposure_known":false}`, string(encoded),
 		"the coverage read was skipped, so the count of repositories without an SBOM is unknown and omitted, never 0")
 	require.Nil(t, ToResponse(FindingContext{}).RepositoryLineage)
 }
@@ -100,12 +100,12 @@ func TestRepositoryLineageResponseReportsWithoutSBOMOnlyWhenKnown(t *testing.T) 
 		require.NoError(t, err)
 		return string(encoded)
 	}
-	require.JSONEq(t, `{"repo_read":"unknown","workload_read":"complete","repositories_observed":0,"workloads_observed":0,"deploy_state":"unknown"}`,
+	require.JSONEq(t, `{"repo_read":"unknown","workload_read":"complete","repositories_observed":0,"workloads_observed":0,"deploy_state":"unknown","workloads_running":0,"exposure_known":false}`,
 		lineage(respond.SupplyChainPath{RepoRead: respond.LineageUnknown, WorkloadRead: respond.LineageComplete}),
 		"a failed coverage read leaves the count unknown")
-	require.JSONEq(t, `{"repo_read":"complete","workload_read":"complete","repositories_observed":0,"workloads_observed":0,"deploy_state":"unknown","repositories_without_sbom":0}`,
+	require.JSONEq(t, `{"repo_read":"complete","workload_read":"complete","repositories_observed":0,"workloads_observed":0,"deploy_state":"unknown","repositories_without_sbom":0,"repositories_sbom_read":4,"repositories_sbom_unread":0,"workloads_running":0,"exposure_known":false}`,
 		lineage(respond.SupplyChainPath{RepoRead: respond.LineageComplete, WorkloadRead: respond.LineageComplete, SBOMKnown: true, SBOM: asset.RepoSBOMCoverage{Read: 4}}))
-	require.JSONEq(t, `{"repo_read":"complete","workload_read":"complete","repositories_observed":0,"workloads_observed":0,"deploy_state":"unknown","repositories_without_sbom":3}`,
+	require.JSONEq(t, `{"repo_read":"complete","workload_read":"complete","repositories_observed":0,"workloads_observed":0,"deploy_state":"unknown","repositories_without_sbom":3,"repositories_sbom_read":4,"repositories_sbom_unread":0,"workloads_running":0,"exposure_known":false}`,
 		lineage(respond.SupplyChainPath{RepoRead: respond.LineageComplete, WorkloadRead: respond.LineageComplete, SBOMKnown: true, SBOM: asset.RepoSBOMCoverage{Read: 4, NotEnabled: 3}}))
 }
 

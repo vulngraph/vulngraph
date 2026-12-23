@@ -3706,6 +3706,32 @@ export interface components {
             known_exploited: boolean;
             /** Format: date-time */
             detected_at: string;
+            /**
+             * Format: date-time
+             * @description The first observation of this finding (detected_at is the latest). Absent when never established.
+             */
+            first_detected_at?: string;
+            /**
+             * Format: date-time
+             * @description When the emitting check last re-observed this finding. Absent when never set.
+             */
+            last_observed_at?: string;
+            /**
+             * Format: date-time
+             * @description When the finding stopped being observed. Absent while it is open.
+             */
+            resolved_at?: string;
+            /**
+             * @description Why the finding was resolved, as on the findings list. Absent while it is open.
+             * @enum {string}
+             */
+            resolution_reason?: "fixed" | "resource_gone" | "manual" | "provider_closed";
+            /** @description Compact "where to fix" hint from enrichment, e.g. "repo:org/name". */
+            fix_target?: string;
+            /** @description Scanner-native context with no column of its own (for example a secret's validity, which feeds must_fix_class). matched_url, evidence and references are read from it. */
+            metadata?: {
+                [key: string]: string;
+            };
             enrichment_state: components["schemas"]["EnrichmentState"];
             /**
              * Format: date-time
@@ -3743,6 +3769,17 @@ export interface components {
             suppression_expires_at?: string;
             suppression_reason?: string;
             suppressed_by?: string;
+            /**
+             * Format: date-time
+             * @description When the current (or lapsed) suppression was created.
+             */
+            suppressed_at?: string;
+            /**
+             * Format: date-time
+             * @description When the suppression was last reviewed. Absent when nobody has reviewed it.
+             */
+            suppression_last_reviewed_at?: string;
+            suppression_reviewed_by?: string;
             /** @description False when the finding's notes could not be read. notes is then absent, which is not the same as the finding having no notes. */
             notes_known: boolean;
             /** @description Unexpired notes people (or agents, until confirmed) attached to the finding, newest first. Context only: they never change the score or the suppression. Absent when notes_known is false or there are none. */
@@ -3790,6 +3827,13 @@ export interface components {
                 /** @description The resource peer read completed below its cap or no resource applies. When false, a missing flag is unmeasured. */
                 peers_known?: boolean;
                 privileged?: boolean;
+                /** @description The resource's exposed_to_internet edges were read. When false, internet_facing false is unmeasured, not 'not exposed'. */
+                edge_known?: boolean;
+                /**
+                 * @description Strongest exposed_to_internet tier the edge read found. Present only when edge_known is true.
+                 * @enum {string}
+                 */
+                edge_tier?: "confirmed" | "possible" | "none";
             };
             /** @description Live blast-radius walk, recomputed on every request — distinct from reasoning.blast_radius above, which is a decision-time snapshot. */
             blast: {
@@ -3811,6 +3855,13 @@ export interface components {
                 };
                 graph_assets_truncated?: boolean;
                 graph_edges_truncated?: boolean;
+                /** @description The highest-risk reachable assets, at most 10. */
+                top_reachable?: {
+                    id?: string;
+                    name?: string;
+                    type?: string;
+                    max_score?: number;
+                }[];
                 /** @description Bounded BFS asset list for the blast-radius graph view — eliminates a second API call. */
                 graph_assets?: {
                     id?: string;
@@ -3839,6 +3890,19 @@ export interface components {
                 inventory_gap?: string;
                 /** @description Repositories whose dependency graph is disabled. They cannot be read, so a dependency on the package there is not covered; this is not a clean answer for them. Omitted when the repository coverage was not read (the read failed, or the lookup was truncated), because the count is then unknown, not zero. */
                 repositories_without_sbom?: number;
+                /** @description Repositories whose SBOM was read. Omitted, like repositories_without_sbom, when coverage is unknown. */
+                repositories_sbom_read?: number;
+                /** @description Repositories whose SBOM could not be read. Omitted when coverage is unknown. */
+                repositories_sbom_unread?: number;
+                /** @description Workloads with runtime evidence (a fresh runs_image or runs_package edge), unlike a repository deployment link. */
+                workloads_running: number;
+                /** @description The workloads' internet exposure was read. When false, the package's exposure is unmeasured, never none. */
+                exposure_known: boolean;
+                /**
+                 * @description Strongest internet exposure among the workloads. Present only when exposure_known is true.
+                 * @enum {string}
+                 */
+                exposure_tier?: "confirmed" | "possible" | "none";
             };
             provenance: {
                 connector?: string;
@@ -3849,6 +3913,14 @@ export interface components {
                 age_bucket?: string;
                 source_repo?: string;
                 source_confidence?: string;
+                /** @description Why the deploying-repo link was graded below high. */
+                source_reason?: string;
+                /** @description Repos holding the strongest deploy link: 0 none, 1 source_repo, more than 1 an unresolved tie (source_repo is then absent). */
+                source_candidates?: number;
+                /** @description The environment classifier's verdict, which the safety band decides on; environment above is the owner's own tag value. */
+                classified_environment?: string;
+                /** @description The evidence the classifier used. */
+                classified_environment_source?: string;
             };
             /** @description Safe-to-fix context: what depends on the resource, whether it looks unused, evidence to check, and where a fix lands. */
             impact: {
@@ -3875,11 +3947,16 @@ export interface components {
                 source?: string;
                 points?: number;
                 floor?: number;
+                ceiling?: number;
+                suppress?: boolean;
+                root_cause?: boolean;
                 detail?: string;
             }[];
             peers?: {
                 type?: string;
                 check_id?: string;
+                title?: string;
+                score?: number;
                 score_band?: string;
             }[];
         };

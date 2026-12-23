@@ -549,6 +549,18 @@ components:
         score_band: { $ref: '#/components/schemas/ScoreBand' }
         known_exploited: { type: boolean }
         detected_at: { type: string, format: date-time }
+        first_detected_at: { type: string, format: date-time, description: 'The first observation of this finding (detected_at is the latest). Absent when never established.' }
+        last_observed_at: { type: string, format: date-time, description: 'When the emitting check last re-observed this finding. Absent when never set.' }
+        resolved_at: { type: string, format: date-time, description: 'When the finding stopped being observed. Absent while it is open.' }
+        resolution_reason: { type: string, enum: [fixed, resource_gone, manual, provider_closed], description: 'Why the finding was resolved, as on the findings list. Absent while it is open.' }
+        fix_target: { type: string, description: 'Compact "where to fix" hint from enrichment, e.g. "repo:org/name".' }
+        metadata:
+          type: object
+          additionalProperties: { type: string }
+          description: >
+            Scanner-native context with no column of its own (for example a
+            secret's validity, which feeds must_fix_class). matched_url,
+            evidence and references are read from it.
         enrichment_state: { $ref: '#/components/schemas/EnrichmentState' }
         enriched_at: { type: string, format: date-time, description: When enrichment last ran on this finding. Absent if it never has. }
         must_fix_class:
@@ -577,6 +589,9 @@ components:
         suppression_expires_at: { type: string, format: date-time, description: 'When the current (or lapsed) suppression expires/expired. Absent when the finding was never suppressed.' }
         suppression_reason: { type: string }
         suppressed_by: { type: string }
+        suppressed_at: { type: string, format: date-time, description: 'When the current (or lapsed) suppression was created.' }
+        suppression_last_reviewed_at: { type: string, format: date-time, description: 'When the suppression was last reviewed. Absent when nobody has reviewed it.' }
+        suppression_reviewed_by: { type: string }
         notes_known:
           type: boolean
           description: >
@@ -652,6 +667,8 @@ components:
             internet_reachable: { type: boolean, description: "Public access evidence or a modeled path in the stored urgency assessment." }
             peers_known: { type: boolean, description: "The resource peer read completed below its cap or no resource applies. When false, a missing flag is unmeasured." }
             privileged: { type: boolean }
+            edge_known: { type: boolean, description: "The resource's exposed_to_internet edges were read. When false, internet_facing false is unmeasured, not 'not exposed'." }
+            edge_tier: { type: string, enum: [confirmed, possible, none], description: "Strongest exposed_to_internet tier the edge read found. Present only when edge_known is true." }
         blast:
           type: object
           description: >-
@@ -674,6 +691,16 @@ components:
             graph_edge_counts: { type: object, additionalProperties: { type: integer }, description: "Edges in the whole walk, by edge type." }
             graph_assets_truncated: { type: boolean }
             graph_edges_truncated: { type: boolean }
+            top_reachable:
+              type: array
+              description: The highest-risk reachable assets, at most 10.
+              items:
+                type: object
+                properties:
+                  id: { type: string }
+                  name: { type: string }
+                  type: { type: string }
+                  max_score: { type: integer }
             graph_assets:
               type: array
               description: Bounded BFS asset list for the blast-radius graph view — eliminates a second API call.
@@ -708,7 +735,7 @@ components:
             inventoried runtime: no workload runs it AND every container runtime
             collected has a workload inventory. Unknown means nothing was found but
             the absence is not proven.
-          required: [repo_read, workload_read, repositories_observed, workloads_observed, deploy_state]
+          required: [repo_read, workload_read, repositories_observed, workloads_observed, workloads_running, deploy_state, exposure_known]
           properties:
             repo_read: { type: string, enum: [complete, truncated, unknown, unavailable] }
             workload_read: { type: string, enum: [complete, truncated, unavailable] }
@@ -727,6 +754,11 @@ components:
                 clean answer for them. Omitted when the repository coverage was not
                 read (the read failed, or the lookup was truncated), because the
                 count is then unknown, not zero.
+            repositories_sbom_read: { type: integer, minimum: 0, description: 'Repositories whose SBOM was read. Omitted, like repositories_without_sbom, when coverage is unknown.' }
+            repositories_sbom_unread: { type: integer, minimum: 0, description: 'Repositories whose SBOM could not be read. Omitted when coverage is unknown.' }
+            workloads_running: { type: integer, minimum: 0, description: 'Workloads with runtime evidence (a fresh runs_image or runs_package edge), unlike a repository deployment link.' }
+            exposure_known: { type: boolean, description: 'The workloads'' internet exposure was read. When false, the package''s exposure is unmeasured, never none.' }
+            exposure_tier: { type: string, enum: [confirmed, possible, none], description: 'Strongest internet exposure among the workloads. Present only when exposure_known is true.' }
         provenance:
           type: object
           properties:
@@ -738,6 +770,10 @@ components:
             age_bucket: { type: string }
             source_repo: { type: string }
             source_confidence: { type: string }
+            source_reason: { type: string, description: 'Why the deploying-repo link was graded below high.' }
+            source_candidates: { type: integer, minimum: 0, description: "Repos holding the strongest deploy link: 0 none, 1 source_repo, more than 1 an unresolved tie (source_repo is then absent)." }
+            classified_environment: { type: string, description: "The environment classifier's verdict, which the safety band decides on; environment above is the owner's own tag value." }
+            classified_environment_source: { type: string, description: The evidence the classifier used. }
         impact:
           type: object
           description: "Safe-to-fix context: what depends on the resource, whether it looks unused, evidence to check, and where a fix lands."
@@ -765,6 +801,9 @@ components:
               source: { type: string }
               points: { type: integer }
               floor: { type: integer }
+              ceiling: { type: integer }
+              suppress: { type: boolean }
+              root_cause: { type: boolean }
               detail: { type: string }
         peers:
           type: array
@@ -773,4 +812,6 @@ components:
             properties:
               type: { type: string }
               check_id: { type: string }
+              title: { type: string }
+              score: { type: integer }
               score_band: { type: string }

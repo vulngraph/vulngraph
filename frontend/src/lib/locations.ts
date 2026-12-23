@@ -1,4 +1,4 @@
-import type { AssetLocations, InstalledImage } from "./api";
+import type { AssetLocations, InstalledImage, PackageFindingsRollup } from "./api";
 
 export type BlastDir = "out" | "in" | "both";
 
@@ -34,6 +34,25 @@ export function installedSummary(loc: AssetLocations): string {
   const running = `${loc.truncated || loc.running_truncated ? "at least " : ""}${loc.running_image_count} running`;
   const others = hasOthers ? `; also ${otherRunnersText(loc)}` : "";
   return `Installed in ${atLeast}${plural(n, "image")}${across} (${running})${others}`;
+}
+
+const VM_TYPES = new Set(["ec2_instance", "gce_instance", "azure_vm", "oci_instance"]);
+
+// hasPackageList is true for the assets whose packages carry findings that the
+// asset's own findings never include: container images and virtual machines.
+export function hasPackageList(type: string | undefined): boolean {
+  return type === "container_image" || (type !== undefined && VM_TYPES.has(type));
+}
+
+// packageFindingsSummary says what a package-findings rollup found. A lower
+// bound reads "at least", and a total of 0 over an inventory that is not a
+// complete observation is unknown, never "no findings".
+export function packageFindingsSummary(r: PackageFindingsRollup): string {
+  if (r.total === 0 && !r.inventory_known) {
+    return "Unknown — no package inventory is recorded for this asset, so the findings on its packages were not measured";
+  }
+  const atLeast = r.count_at_least ? "at least " : "";
+  return `${atLeast}${plural(r.total, "finding")} on its packages (${r.known_exploited_count} KEV)`;
 }
 
 // digest12 shortens "sha256:<hex>" to its first twelve hex digits.

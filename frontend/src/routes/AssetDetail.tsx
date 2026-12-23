@@ -15,7 +15,8 @@ import { RuntimeEvents, canReceiveRuntimeEvents } from "../components/RuntimeEve
 import { AssetChangeRows } from "../components/AssetChangeRows";
 import { DiskScanPanel, isDiskScanVM } from "../components/DiskScanPanel";
 import { InstalledIn } from "../components/InstalledIn";
-import { emptyBlastNotice, installProbe, installedSummary, isPackageId, type BlastDir, type Probe } from "../lib/locations";
+import { PackageFindings } from "../components/PackageFindings";
+import { emptyBlastNotice, hasPackageList, installProbe, installedSummary, isPackageId, type BlastDir, type Probe } from "../lib/locations";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 
@@ -191,6 +192,12 @@ export function AssetDetail() {
               <Card className="md:col-span-2">
                 <span className="mb-2 block text-[11px] uppercase text-text-3">Installed in</span>
                 <InstalledIn assetId={id} />
+              </Card>
+            )}
+            {hasPackageList(asset.data.type) && (
+              <Card className="md:col-span-2">
+                <span className="mb-2 block text-[11px] uppercase text-text-3">Findings on its packages</span>
+                <PackageFindings assetId={id} />
               </Card>
             )}
             <Card className="md:col-span-2">

@@ -310,6 +310,7 @@ func (c *Collector) collectGHASPerRepo(ctx context.Context, baseURL, token strin
 			defer func() {
 				if rec := recover(); rec != nil {
 					st.add(skipOther, ghasKind{}, 1)
+					cov.fail(r)
 					log.FromContext(ctx).Error().Interface("panic", rec).Str("repo", r.FullName).Msg("ghas alert fetch panicked; skipped")
 				}
 			}()

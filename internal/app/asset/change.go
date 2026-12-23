@@ -3,9 +3,7 @@ package asset
 import (
 	"crypto/sha256"
 	"fmt"
-	"slices"
 	"sort"
-	"strings"
 	"time"
 )
 
@@ -57,14 +55,15 @@ func DiffFields(old, next Asset) []FieldChange {
 	return out
 }
 
-// servedChanges leaves out the rows of an unlogged metadata key (credentials)
-// an earlier version wrote: they stay in storage until the TTL drops them, and
-// are never served.
-func servedChanges(rows []FieldChange) []FieldChange {
-	return slices.DeleteFunc(rows, func(c FieldChange) bool {
-		k, isMeta := strings.CutPrefix(c.Field, "meta:")
-		return isMeta && !loggedMetadataKey(k)
-	})
+// unloggedChangeFields are the change-log fields of the unlogged metadata
+// keys. Rows an earlier version wrote for them (credentials) stay in storage
+// until the TTL drops them; the change-log read leaves them out.
+func unloggedChangeFields() []string {
+	out := make([]string, len(unloggedMetadataKeys))
+	for i, k := range unloggedMetadataKeys {
+		out[i] = "meta:" + k
+	}
+	return out
 }
 
 // changeValueCap bounds a stored old/new value in the change log.

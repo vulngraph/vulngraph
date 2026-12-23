@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -43,19 +44,19 @@ func TestAlertCoverage_MissingPermissionIsUnknownPerRepo(t *testing.T) {
 	repos := ghasTestRepos()
 	_, _, _, cov := newTestCollector(srv).collectGHASCovered(t.Context(), srv.URL, "tok-coverage-denied", repos)
 
-	live := cov.metadata(repos[0], nil, nil)
+	live := cov.metadata(repos[0], nil, nil, coverageNow)
 	require.Equal(t, alertsUnknown, live[metaCodeScanningAlerts])
 	require.Equal(t, "the GitHub App lacks Code scanning alerts: read", live[metaCodeScanningAlertsReason])
 	require.Equal(t, alertsUnknown, live[metaSecretScanningAlerts])
 	require.Equal(t, "the GitHub App lacks Secret scanning alerts: read", live[metaSecretScanningAlertsReason])
 
-	archived := cov.metadata(repos[2], nil, nil)
+	archived := cov.metadata(repos[2], nil, nil, coverageNow)
 	require.Equal(t, alertsUnknown, archived[metaCodeScanningAlerts])
 	require.Contains(t, archived[metaCodeScanningAlertsReason], "archived")
 	require.Equal(t, alertsUnknown, archived[metaSecretScanningAlerts], "a leaked credential outlives archival, so its secrets are read")
 
 	stored := map[string]string{metaSecretScanningAlerts: alertsRead}
-	require.Equal(t, alertsUnknown, cov.metadata(repos[0], nil, stored)[metaSecretScanningAlerts],
+	require.Equal(t, alertsUnknown, cov.metadata(repos[0], nil, stored, coverageNow)[metaSecretScanningAlerts],
 		"a missing permission is the repository's standing now, not a sweep's budget: it replaces a stored read")
 }
 
@@ -79,12 +80,12 @@ func TestAlertCoverage_BothPathsAgree(t *testing.T) {
 
 	for _, settings := range []map[string]string{off, on, nil} {
 		for _, r := range repos {
-			require.Equal(t, orgCov.metadata(r, settings, nil), repoCov.metadata(r, settings, nil), r.FullName)
+			require.Equal(t, orgCov.metadata(r, settings, nil, coverageNow), repoCov.metadata(r, settings, nil, coverageNow), r.FullName)
 		}
 	}
-	require.Equal(t, alertsRead, orgCov.metadata(repos[0], on, nil)[metaSecretScanningAlerts])
-	require.Equal(t, alertsNotEnabled, orgCov.metadata(repos[0], off, nil)[metaSecretScanningAlerts])
-	require.Equal(t, alertsRead, orgCov.metadata(repos[0], nil, nil)[metaCodeScanningAlerts])
+	require.Equal(t, alertsRead, orgCov.metadata(repos[0], on, nil, coverageNow)[metaSecretScanningAlerts])
+	require.Equal(t, alertsNotEnabled, orgCov.metadata(repos[0], off, nil, coverageNow)[metaSecretScanningAlerts])
+	require.Equal(t, alertsRead, orgCov.metadata(repos[0], nil, nil, coverageNow)[metaCodeScanningAlerts])
 }
 
 // Where the org listings are not served, each repository's own answer is
@@ -107,7 +108,7 @@ func TestAlertCoverage_PerRepoFallbackRecordsEachRepo(t *testing.T) {
 	repos := ghasTestRepos()
 	_, _, _, cov := newTestCollector(srv).collectGHASCovered(t.Context(), srv.URL, "tok-coverage-fallback", repos)
 	for _, r := range repos {
-		got := cov.metadata(r, nil, nil)
+		got := cov.metadata(r, nil, nil, coverageNow)
 		require.Equal(t, alertsUnknown, got[metaSecretScanningAlerts], r.FullName)
 		require.Equal(t, "the GitHub App lacks Secret scanning alerts: read", got[metaSecretScanningAlertsReason], r.FullName)
 	}
@@ -119,38 +120,96 @@ func TestAlertCoverage_AnsweredListingIsRead(t *testing.T) {
 	repos := ghasTestRepos()
 	_, _, _, cov := newTestCollector(srv).collectGHASCovered(t.Context(), srv.URL, "tok-coverage-read", repos)
 
-	live := cov.metadata(repos[0], nil, nil)
+	live := cov.metadata(repos[0], nil, nil, coverageNow)
 	require.Equal(t, alertsRead, live[metaCodeScanningAlerts])
 	require.NotContains(t, live, metaCodeScanningAlertsReason)
 	require.Equal(t, alertsRead, live[metaSecretScanningAlerts])
-	require.Equal(t, alertsUnknown, cov.metadata(repos[2], nil, nil)[metaCodeScanningAlerts], "an archived repo's code scanning is not read")
-	require.Equal(t, alertsRead, cov.metadata(repos[2], nil, nil)[metaSecretScanningAlerts])
+	require.Equal(t, alertsUnknown, cov.metadata(repos[2], nil, nil, coverageNow)[metaCodeScanningAlerts], "an archived repo's code scanning is not read")
+	require.Equal(t, alertsRead, cov.metadata(repos[2], nil, nil, coverageNow)[metaSecretScanningAlerts])
 }
 
-// A sweep a rate limit cut, or that never reached a repository, keeps the
-// stored coverage: it says nothing about the repository, and rewriting it would
-// churn the asset (and its graph load) on every sweep the budget runs short.
+// coverageNow is the sweep clock the coverage tests read under.
+var coverageNow = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+
+// A read is stamped with its day; a transient answer (a rate limit, a repository
+// the sweep never reached) keeps the stored coverage and its day unchanged, so a
+// repository read every sweep rewrites its asset once a day, not every sweep.
 func TestAlertCoverage_TransientAnswerKeepsTheStoredCoverage(t *testing.T) {
 	r := repo{FullName: "org/r"}
-	stored := map[string]string{metaCodeScanningAlerts: alertsRead, metaSecretScanningAlerts: alertsUnknown,
-		metaSecretScanningAlertsReason: "the GitHub App lacks Secret scanning alerts: read"}
+	read := newAlertCoverage()
+	read.set(r.FullName, kindCodeScanning, readFromSkip(skipNone, kindCodeScanning))
+	require.Equal(t, "2026-12-23", read.metadata(r, nil, nil, coverageNow)[metaCodeScanningAlertsReadAt])
 
+	stored := map[string]string{
+		metaCodeScanningAlerts: alertsRead, metaCodeScanningAlertsReadAt: "2026-12-22",
+		metaSecretScanningAlerts: alertsUnknown, metaSecretScanningAlertsReason: "the GitHub App lacks Secret scanning alerts: read",
+	}
 	cut := newAlertCoverage()
 	cut.set(r.FullName, kindCodeScanning, readFromSkip(skipRateLimit, kindCodeScanning))
-	got := cut.metadata(r, nil, stored)
-	require.Equal(t, alertsRead, got[metaCodeScanningAlerts], "a rate-limited sweep keeps the stored read")
+	got := cut.metadata(r, nil, stored, coverageNow)
+	require.Equal(t, alertsRead, got[metaCodeScanningAlerts], "a rate-limited sweep keeps a recent read")
+	require.Equal(t, "2026-12-22", got[metaCodeScanningAlertsReadAt], "carried unchanged, never restamped")
 	require.NotContains(t, got, metaCodeScanningAlertsReason)
 	require.Equal(t, alertsUnknown, got[metaSecretScanningAlerts], "a repository the sweep never reached keeps its stored answer")
 	require.Equal(t, stored[metaSecretScanningAlertsReason], got[metaSecretScanningAlertsReason])
 
-	fresh := newAlertCoverage().metadata(r, nil, nil)
+	fresh := newAlertCoverage().metadata(r, nil, nil, coverageNow)
 	require.Equal(t, alertsUnknown, fresh[metaCodeScanningAlerts], "nothing stored and nothing read is unknown, never read")
 	require.Equal(t, "not read", fresh[metaCodeScanningAlertsReason])
 
 	failed := newAlertCoverage()
 	failed.set(r.FullName, kindCodeScanning, readFromSkip(skipOther, kindCodeScanning))
-	require.Equal(t, alertsUnknown, failed.metadata(r, nil, stored)[metaCodeScanningAlerts],
+	require.Equal(t, alertsUnknown, failed.metadata(r, nil, stored, coverageNow)[metaCodeScanningAlerts],
 		"a failed read is not transient: a read that keeps failing must not keep reading as read")
+}
+
+// A carried read expires: past asset.CarriedFactHorizon (72 h) since its last
+// read, or with no recorded day, a repository no sweep re-reads is unknown.
+func TestAlertCoverage_CarriedReadExpires(t *testing.T) {
+	r := repo{FullName: "org/r"}
+	for _, tc := range []struct {
+		name, at, state, reasonHas string
+	}{
+		{"read yesterday", "2026-12-22", alertsRead, ""},
+		{"read two days ago, inside the horizon", "2026-12-21", alertsRead, ""},
+		{"the horizon runs from the start of the day", "2026-12-20", alertsUnknown, "last read 2026-12-20"},
+		{"read four days ago", "2026-12-19", alertsUnknown, "last read 2026-12-19, not re-read since"},
+		{"no recorded day", "", alertsUnknown, "no recorded date"},
+		{"unparseable day", "yesterday", alertsUnknown, "no recorded date"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stored := map[string]string{metaSecretScanningAlerts: alertsRead}
+			if tc.at != "" {
+				stored[metaSecretScanningAlertsReadAt] = tc.at
+			}
+			got := newAlertCoverage().metadata(r, nil, stored, coverageNow)
+			require.Equal(t, tc.state, got[metaSecretScanningAlerts])
+			if tc.reasonHas == "" {
+				require.NotContains(t, got, metaSecretScanningAlertsReason)
+			} else {
+				require.Contains(t, got[metaSecretScanningAlertsReason], tc.reasonHas)
+			}
+			require.Equal(t, tc.at, got[metaSecretScanningAlertsReadAt], "the day is carried, so the reason can name it")
+		})
+	}
+}
+
+// A per-repo read that panicked records a failed read, never the stored one.
+func TestAlertCoverage_PanickedReadIsUnknown(t *testing.T) {
+	r := repo{FullName: "org/r"}
+	cov := newAlertCoverage()
+	cov.fail(r)
+	stored := map[string]string{metaCodeScanningAlerts: alertsRead, metaCodeScanningAlertsReadAt: "2026-12-23",
+		metaSecretScanningAlerts: alertsRead, metaSecretScanningAlertsReadAt: "2026-12-23"}
+	got := cov.metadata(r, nil, stored, coverageNow)
+	require.Equal(t, alertsUnknown, got[metaCodeScanningAlerts])
+	require.Equal(t, alertsUnknown, got[metaSecretScanningAlerts])
+	require.Contains(t, got[metaSecretScanningAlertsReason], "failed")
+
+	answered := newAlertCoverage()
+	answered.set(r.FullName, kindSecretScanning, readFromSkip(skipNone, kindSecretScanning))
+	answered.fail(r)
+	require.Equal(t, alertsRead, answered.metadata(r, nil, nil, coverageNow)[metaSecretScanningAlerts], "a kind already answered keeps its answer")
 }
 
 // Every repository asset says whether its alerts were read.

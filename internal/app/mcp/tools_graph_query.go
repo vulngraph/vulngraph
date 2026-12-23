@@ -47,19 +47,45 @@ type queryFilter struct {
 }
 
 // Phrases that name a thing rather than state a filter: an exposed secret is a
-// credential node, an internet gateway a resource type.
-var nonFilterPhrases = regexp.MustCompile(`(?i)\bexposed[ _-]secrets?\b|\binternet[ _-]gateways?\b`)
+// credential node, an internet gateway a resource type, and a public
+// repository discloses source (it is not exposure).
+var nonFilterPhrases = regexp.MustCompile(`(?i)\bexposed[ _-]secrets?\b|\binternet[ _-]gateways?\b|\bpublic[ _-]repo(s|sitory|sitories)?\b`)
 
+// Question terms are word stems: internet-accessible, exposures and publicly
+// all state the exposure filter, and unencrypted the encryption one.
 var queryFilters = []queryFilter{
 	{"internet exposure",
-		regexp.MustCompile(`(?i)\b(exposed|exposure|internet[ -]facing|public[ -]facing|publicly accessible|(from|to|on) the internet)\b`),
+		regexp.MustCompile(`(?i)\b(internet\w*|expos\w*|public\w*)`),
 		[]string{"exposed", "public", "ExposedToInternet", "ExposedToInternetK8sWorkload", "'internet'"}},
 	{"known exploited (KEV)",
-		regexp.MustCompile(`(?i)\b(kev|known[ -]exploited|actively exploited)\b`),
+		regexp.MustCompile(`(?i)\b(kev|exploited)\b`),
 		[]string{"has_kev"}},
 	{"encryption",
-		regexp.MustCompile(`(?i)\b(encrypted|unencrypted|encryption|not encrypted)\b`),
+		regexp.MustCompile(`(?i)\b(un)?encrypt\w*`),
 		[]string{"encrypted"}},
+}
+
+// cypherClause splits a Cypher query at its clause keywords.
+var cypherClause = regexp.MustCompile(`(?i)\b(optional\s+match|match|where|return|with|order\s+by|skip|limit|unwind)\b`)
+
+// cypherFilterText is the part of a Cypher query that filters: its MATCH
+// patterns (labels, property maps, rel types) and WHERE conditions. A name in
+// RETURN, WITH, ORDER BY or LIMIT selects or sorts; it filters nothing.
+func cypherFilterText(query string) string {
+	var b strings.Builder
+	cuts := cypherClause.FindAllStringIndex(query, -1)
+	for i, c := range cuts {
+		end := len(query)
+		if i+1 < len(cuts) {
+			end = cuts[i+1][0]
+		}
+		switch kw := strings.ToLower(strings.Join(strings.Fields(query[c[0]:c[1]]), " ")); kw {
+		case "match", "optional match", "where":
+			b.WriteString(query[c[1]:end])
+			b.WriteByte(' ')
+		}
+	}
+	return b.String()
 }
 
 // queryToken is one identifier or quoted literal of a query or spec.
@@ -79,7 +105,8 @@ func queryTokens(query string) map[string]bool {
 }
 
 // filterWarnings names each filter the question states that query does not
-// apply. query is the Cypher text or the spec's JSON.
+// apply. query is the filtering part of the Cypher (cypherFilterText) or the
+// spec's JSON, whose traversal edge types are its only filter.
 func filterWarnings(question, query string) []string {
 	q := nonFilterPhrases.ReplaceAllString(question, " ")
 	tokens := queryTokens(query)
@@ -152,7 +179,7 @@ func (h *Handler) registerGraphQuery(graph GraphExplorer, cypher GraphCypher) {
 			}
 			return graphQueryResponse{
 				Result: result, TranslationPath: pathCypher, Cypher: query, SpecSkipped: skipped,
-				Warnings: filterWarnings(q, query),
+				Warnings: filterWarnings(q, cypherFilterText(query)),
 			}, nil
 		},
 	})

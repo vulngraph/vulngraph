@@ -26,19 +26,17 @@ func TestDiffFields_SkipsUnloggedMetadata(t *testing.T) {
 	require.Contains(t, unloggedMetadataKeys, MetaSecretScanningAlerts)
 }
 
-// Rows an earlier version wrote for a credential key are not served.
-func TestServedChanges_DropsCredentialRowsAlreadyWritten(t *testing.T) {
-	rows := []FieldChange{
-		{Field: "meta:" + MetaUserDataSecrets, NewValue: "private-key:aaaa"},
-		{Field: "meta:instance_type", NewValue: "t3.micro"},
-		{Field: "public_ip", NewValue: "203.0.113.1"},
-		{Field: "tag:" + MetaDiskSecrets, NewValue: "a tag of the same name is the operator's own"},
-	}
-	got := servedChanges(rows)
-	require.Len(t, got, 3)
-	for _, c := range got {
-		require.NotEqual(t, "meta:"+MetaUserDataSecrets, c.Field)
-	}
+// Rows an earlier version wrote for a credential key are left out by the
+// change-log query itself, so a page of 100 is 100 served rows; a tag of the
+// same name is the operator's own and stays.
+func TestUnloggedChangeFields_AreTheMetadataKeysOnly(t *testing.T) {
+	fields := unloggedChangeFields()
+	require.Contains(t, fields, "meta:"+MetaUserDataSecrets)
+	require.Contains(t, fields, "meta:"+MetaDiskSecrets)
+	require.Contains(t, fields, "meta:"+MetaSecretScanningAlertsReadAt)
+	require.NotContains(t, fields, "tag:"+MetaDiskSecrets)
+	require.NotContains(t, fields, "meta:instance_type")
+	require.Len(t, fields, len(unloggedMetadataKeys))
 }
 
 // TestCapChangeValue covers the truncation contract: values at or under the cap are

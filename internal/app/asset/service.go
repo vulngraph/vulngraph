@@ -109,8 +109,7 @@ func (s *Service) WriteChangeLog(ctx context.Context, connectorID string, change
 
 // ChangeLog returns an asset's field-change history, newest first.
 func (s *Service) ChangeLog(ctx context.Context, assetID string, limit int) ([]FieldChange, error) {
-	rows, err := s.repo.ChangeLog(ctx, assetID, limit)
-	return servedChanges(rows), err
+	return s.repo.ChangeLog(ctx, assetID, limit)
 }
 
 // Ingest stores a batch of assets and their edges.

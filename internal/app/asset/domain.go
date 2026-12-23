@@ -556,6 +556,10 @@ const (
 	MetaCodeScanningAlertsReason   = "code_scanning_alerts_reason"
 	MetaSecretScanningAlerts       = "secret_scanning_alerts"
 	MetaSecretScanningAlertsReason = "secret_scanning_alerts_reason"
+	// MetaCodeScanningAlertsReadAt and MetaSecretScanningAlertsReadAt are the
+	// day (YYYY-MM-DD) the alerts were last read, beside a read state.
+	MetaCodeScanningAlertsReadAt   = "code_scanning_alerts_read_at"
+	MetaSecretScanningAlertsReadAt = "secret_scanning_alerts_read_at"
 )
 
 // unloggedMetadataKeys are never written to the change log: the credential
@@ -563,7 +567,8 @@ const (
 // the alert-read coverage, which describes a sweep, not a change to the
 // resource.
 var unloggedMetadataKeys = append(slices.Clone(CredentialMetadataKeys),
-	MetaCodeScanningAlerts, MetaCodeScanningAlertsReason, MetaSecretScanningAlerts, MetaSecretScanningAlertsReason)
+	MetaCodeScanningAlerts, MetaCodeScanningAlertsReason, MetaCodeScanningAlertsReadAt,
+	MetaSecretScanningAlerts, MetaSecretScanningAlertsReason, MetaSecretScanningAlertsReadAt)
 
 // loggedMetadataKey reports whether a metadata key's changes belong in the change log.
 func loggedMetadataKey(k string) bool { return !slices.Contains(unloggedMetadataKeys, k) }

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -51,7 +52,60 @@ func TestFilterWarnings(t *testing.T) {
 		{"two dropped", "unencrypted buckets exposed to the internet", "MATCH (n:Asset) WHERE n.type = 's3_bucket' RETURN n", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Len(t, filterWarnings(tc.question, tc.query), tc.want)
+			require.Len(t, filterWarnings(tc.question, filterTextOf(tc.query)), tc.want)
+		})
+	}
+}
+
+// filterTextOf is what graph_query hands filterWarnings: a spec's JSON whole,
+// a Cypher query's filtering clauses.
+func filterTextOf(query string) string {
+	if strings.HasPrefix(query, "{") {
+		return query
+	}
+	return cypherFilterText(query)
+}
+
+// Every phrasing of a filter states it: question terms are word stems, so an
+// exposure question warns however it is worded unless the query applies it.
+func TestFilterWarnings_QuestionStems(t *testing.T) {
+	const bare = "MATCH (n:Asset) WHERE n.type = 'ec2_instance' RETURN n"
+	for _, q := range []string{
+		"internet-accessible instances", "instances reachable from internet", "internet reachable instances",
+		"instances that face the internet", "list the exposures", "publicly accessible instances", "exposed instances",
+	} {
+		require.Len(t, filterWarnings(q, cypherFilterText(bare)), 1, q)
+		require.Empty(t, filterWarnings(q, cypherFilterText("MATCH (n:Asset {exposed: 1}) RETURN n")), q)
+	}
+	for _, q := range []string{"unencrypted volumes", "encryption at rest", "which disks are encrypted"} {
+		require.Len(t, filterWarnings(q, cypherFilterText(bare)), 1, q)
+	}
+	for _, q := range []string{"KEV findings", "exploited packages"} {
+		require.Len(t, filterWarnings(q, cypherFilterText(bare)), 1, q)
+	}
+	for _, q := range []string{"VPCs with an internet gateway", "workloads holding exposed secrets", "which public repos deploy here"} {
+		require.Empty(t, filterWarnings(q, cypherFilterText(bare)), q)
+	}
+}
+
+// Evidence counts only where it filters: a property returned or sorted on
+// applies nothing.
+func TestCypherFilterText_OnlyMatchAndWhereFilter(t *testing.T) {
+	for _, tc := range []struct {
+		name, query string
+		warns       bool
+	}{
+		{"flag only returned", "MATCH (a:Asset) RETURN a.exposed, a", true},
+		{"flag only sorted on", "MATCH (a:Asset) RETURN a ORDER BY a.exposed DESC", true},
+		{"flag carried through WITH", "MATCH (a:Asset) WITH a, a.exposed AS e RETURN a", true},
+		{"flag in WHERE", "MATCH (a:Asset) WHERE a.exposed = 1 RETURN a", false},
+		{"flag in the pattern", "MATCH (a:Asset {exposed: 1}) RETURN a", false},
+		{"rel in an OPTIONAL MATCH", "MATCH (a:Asset) OPTIONAL MATCH (a)-[:ExposedToInternet]->(i) RETURN a", false},
+		{"WHERE after WITH filters", "MATCH (a:Asset) WITH a WHERE a.exposed = 1 RETURN a", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := filterWarnings("exposed instances", cypherFilterText(tc.query))
+			require.Equal(t, tc.warns, len(got) == 1)
 		})
 	}
 }

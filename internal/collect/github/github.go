@@ -318,7 +318,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 			meta[metaAllowForking] = strconv.FormatBool(*r.AllowForking)
 		}
 		maps.Copy(meta, repoSettings[r.FullName])
-		maps.Copy(meta, alertCov.metadata(r, repoSettings[r.FullName], prior[r.FullName]))
+		maps.Copy(meta, alertCov.metadata(r, repoSettings[r.FullName], prior[r.FullName], now))
 		if co, ok := codeowners[r.FullName]; ok {
 			meta[asset.MetaCodeowners] = co
 		}

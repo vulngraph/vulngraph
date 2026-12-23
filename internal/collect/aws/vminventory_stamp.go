@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -53,7 +54,9 @@ func (c *Collector) startRegionInventory(ctx context.Context, cfg map[string]str
 			return
 		}
 		r.inv, r.err = collectSSMInventory(ctx, client, c.inventory, budget, accountID+"/"+region, c.advisory, now)
-		r.compliance = readSSMCompliance(ctx, client)
+		complianceCtx, cancel := context.WithTimeout(ctx, ssmListBudget)
+		defer cancel()
+		r.compliance = readSSMCompliance(complianceCtx, client)
 	}()
 	return r
 }
@@ -63,7 +66,26 @@ func defaultSSM(ctx context.Context, cfg map[string]string) (ssmInventoryAPI, er
 	if err != nil {
 		return nil, fmt.Errorf("defaultSSM: %w", err)
 	}
-	return ssm.NewFromConfig(awsCfg), nil
+	return ssm.NewFromConfig(awsCfg, ssmInventoryRetryer), nil
+}
+
+// ssmInventoryRetryer gives the inventory and compliance reads adaptive retries
+// with 8 attempts, widening the SDK's default 3. They run paced at 20 TPS
+// across 4 workers per region, which SSM's per-account limits still throttle;
+// three attempts gave up and left the instance with a stale cache entry or
+// inventory_pending. Adaptive mode also slows the client down rather than only
+// retrying. ssmListBudget bounds the time a sustained throttle can cost.
+//
+// RetryMaxAttempts is cleared first: NewFromConfig wraps any Retryer in the
+// ambient AWS_MAX_ATTEMPTS when it is non-zero (see route53Retryer).
+func ssmInventoryRetryer(o *ssm.Options) {
+	o.RetryMaxAttempts = 0
+	o.Retryer = retry.NewAdaptiveMode(func(ao *retry.AdaptiveModeOptions) {
+		ao.StandardOptions = append(ao.StandardOptions, func(so *retry.StandardOptions) {
+			so.MaxAttempts = 8
+			so.MaxBackoff = 30 * time.Second
+		})
+	})
 }
 
 // apply waits for the read and stamps every instance of the region with its

@@ -26,12 +26,15 @@ func (s *Service) VerifyDeletedAssets(ctx context.Context, ids []string) (map[st
 	return s.verifyDeletedAssets(ctx, ids, map[string]bool{})
 }
 
+// deletionProofBatch bounds the ids of one deletion-proof read.
+const deletionProofBatch = 500
+
 func (s *Service) verifyDeletedAssets(ctx context.Context, ids []string, out map[string]bool) (map[string]bool, error) {
 	if s.deletionProofs == nil {
 		return out, nil
 	}
-	for start := 0; start < len(ids); start += 500 {
-		chunk := ids[start:min(start+500, len(ids))]
+	for start := 0; start < len(ids); start += deletionProofBatch {
+		chunk := ids[start:min(start+deletionProofBatch, len(ids))]
 		proofs, err := s.deletionProofs.AssetDeletions(ctx, chunk)
 		if err != nil {
 			return nil, fmt.Errorf("VerifyDeletedAssets: proofs: %w", err)

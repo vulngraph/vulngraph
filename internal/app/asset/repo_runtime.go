@@ -16,13 +16,15 @@ import (
 // leave the old one looking current. The HAVING then judges the CURRENT version
 // (argMax by synced_at): its type must be a runtime, and a Lambda function must
 // not be a zip archive (package_type Zip), so an image-packaged or unclassified
-// one is kept. One extra row proves truncation.
+// one is kept. The field is extracted inside argMax so the aggregation state is
+// one short string per id, not the whole metadata blob. One extra row proves
+// truncation.
 var runtimeAssetIDs = `SELECT id FROM assets
 	WHERE id IN (SELECT id FROM assets WHERE type IN (` + quotedCSV(append(append([]string{}, runtimeTypes...), lambdaType)) + `))
 	GROUP BY id
 	HAVING argMax(type, synced_at) IN (` + quotedCSV(runtimeTypes) + `)
 	   OR (argMax(type, synced_at) = '` + lambdaType + `'
-	       AND JSONExtractString(argMax(metadata, synced_at), 'package_type') != 'Zip')
+	       AND argMax(JSONExtractString(metadata, 'package_type'), synced_at) != 'Zip')
 	ORDER BY max(last_seen) DESC LIMIT ?`
 
 // ListRuntimeAssets returns the runtime assets WorkloadInventory judges, and
@@ -55,18 +57,20 @@ func (r *CHRepo) ListRuntimeAssets(ctx context.Context, limit int) ([]Asset, boo
 }
 
 // runtimeHighWaters is the newest last_seen of every runtime scope: one row per
-// (current type, connector, account). Every Lambda function counts, zip or not,
-// because the scope's liveness is the connector's, not the function's package type.
-var runtimeHighWaters = `SELECT t, conn, acct, max(ls) FROM (
+// (current type, connector, account, region). Every Lambda function counts, zip
+// or not, because the scope's liveness is the connector's, not the function's
+// package type. The connector id is extracted inside argMax, as above.
+var runtimeHighWaters = `SELECT t, conn, acct, reg, max(ls) FROM (
 	SELECT argMax(type, synced_at) AS t,
-	       JSONExtractString(argMax(metadata, synced_at), 'prov_connector_id') AS conn,
+	       argMax(JSONExtractString(metadata, 'prov_connector_id'), synced_at) AS conn,
 	       argMax(account_id, synced_at) AS acct,
+	       argMax(region, synced_at) AS reg,
 	       max(last_seen) AS ls
 	FROM assets
 	WHERE id IN (SELECT id FROM assets WHERE type IN (` + quotedCSV(append(append([]string{}, runtimeTypes...), lambdaType)) + `))
 	GROUP BY id
 	HAVING t IN (` + quotedCSV(append(append([]string{}, runtimeTypes...), lambdaType)) + `)
-) GROUP BY t, conn, acct`
+) GROUP BY t, conn, acct, reg`
 
 // RuntimeHighWaters returns each runtime scope's newest sighting.
 func (r *CHRepo) RuntimeHighWaters(ctx context.Context) (map[RuntimeScope]time.Time, error) {
@@ -78,7 +82,7 @@ func (r *CHRepo) RuntimeHighWaters(ctx context.Context) (map[RuntimeScope]time.T
 		for rows.Next() {
 			var sc RuntimeScope
 			var at time.Time
-			if err := rows.Scan(&sc.Type, &sc.ConnectorID, &sc.AccountID, &at); err != nil {
+			if err := rows.Scan(&sc.Type, &sc.ConnectorID, &sc.AccountID, &sc.Region, &at); err != nil {
 				return fmt.Errorf("scan: %w", err)
 			}
 			out[sc] = at

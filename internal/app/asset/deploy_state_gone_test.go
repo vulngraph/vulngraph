@@ -3,6 +3,7 @@ package asset
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -169,4 +170,63 @@ func TestService_WorkloadInventory_SharedReadSurvivesTheFirstCallersCancel(t *te
 	cancel()
 	_, err := svc.WorkloadInventory(ctx)
 	require.NoError(t, err)
+}
+
+// A region the collector can no longer read (a region-scoped deny, a disabled
+// opt-in region) ages only its own scope: a fresh peer of the same type,
+// connector and account in another region does not make it gone.
+func TestBuildWorkloadInventory_QuietRegionStaysUnread(t *testing.T) {
+	seen := goneNow.Add(-inventoryGoneAfter - 48*time.Hour)
+	quiet := scoped("eks-quiet", "conn", "acct", seen)
+	quiet.Region = "eu-west-1"
+	live := scoped("eks-live", "conn", "acct", goneNow)
+	live.Region = "us-east-1"
+	byType := map[string][]Asset{"ecs_cluster": {inventoriedECS}, "eks_cluster": {quiet, live}}
+	hw := map[RuntimeScope]time.Time{ScopeOf(quiet): seen, ScopeOf(live): goneNow}
+
+	inv := BuildWorkloadInventory(byType, goneNow, hw, nil, false)
+	require.Len(t, inv.Unread, 2, "fresh region keeps the type alive, a quiet region of the same connector and account stays unread")
+
+	// The service path builds the same scopes from the stored rows.
+	svc := goneService(t, runtimeRepo{fakeRepo: newFakeRepo()}, inventoriedECS, quiet, live)
+	inv, err := svc.WorkloadInventory(context.Background())
+	require.NoError(t, err)
+	require.Len(t, inv.Unread, 2)
+}
+
+// countingProofs records the size of every deletion-proof read.
+type countingProofs struct {
+	proofs
+	sizes *[]int
+}
+
+func (c countingProofs) AssetDeletions(ctx context.Context, ids []string) (map[string]time.Time, error) {
+	*c.sizes = append(*c.sizes, len(ids))
+	return c.proofs.AssetDeletions(ctx, ids)
+}
+
+// More stale runtimes than one proof read holds: every id is asked about, in
+// reads of at most deletionProofBatch ids.
+func TestService_WorkloadInventory_DeletionProofsAreReadInBatches(t *testing.T) {
+	old := goneNow.Add(-inventoryGoneAfter - 48*time.Hour)
+	assets := []Asset{inventoriedECS}
+	all := proofs{}
+	for i := range 1201 {
+		a := scoped(fmt.Sprintf("eks-%04d", i), "conn", "acct", old)
+		assets = append(assets, a)
+		all[a.ID] = old.Add(time.Hour)
+	}
+	svc := goneService(t, runtimeRepo{fakeRepo: newFakeRepo()}, assets...)
+	var sizes []int
+	svc.WithDeletionProofs(countingProofs{proofs: all, sizes: &sizes})
+
+	inv, err := svc.WorkloadInventory(context.Background())
+	require.NoError(t, err)
+	require.Empty(t, inv.Unread, "every stale runtime was asked about and proven deleted")
+	total := 0
+	for _, n := range sizes {
+		require.LessOrEqual(t, n, deletionProofBatch)
+		total += n
+	}
+	require.Equal(t, 1201, total)
 }

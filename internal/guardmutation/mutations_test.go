@@ -7858,15 +7858,15 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBuildWorkloadInventory_RevokedAccountRoleDoesNotHideItsClusters", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/deploy_state.go",
-		Old:  "return RuntimeScope{Type: a.Type, ConnectorID: a.Metadata[\"prov_connector_id\"], AccountID: a.AccountID}",
-		New:  "return RuntimeScope{Type: a.Type}",
+		Old:  "return RuntimeScope{Type: a.Type, ConnectorID: a.Metadata[\"prov_connector_id\"], AccountID: a.AccountID, Region: a.Region}",
+		New:  "return RuntimeScope{Type: a.Type, Region: a.Region}",
 		Why:  "liveness is judged per type for the whole estate, so a dead connector or a revoked account role drops its live uninventoried clusters from the gap",
 	},
 	{
 		Guard: "TestBuildWorkloadInventory_DeadConnectorDoesNotHideALiveCluster", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/deploy_state.go",
-		Old:  "return RuntimeScope{Type: a.Type, ConnectorID: a.Metadata[\"prov_connector_id\"], AccountID: a.AccountID}",
-		New:  "return RuntimeScope{Type: a.Type, AccountID: a.AccountID}",
+		Old:  "return RuntimeScope{Type: a.Type, ConnectorID: a.Metadata[\"prov_connector_id\"], AccountID: a.AccountID, Region: a.Region}",
+		New:  "return RuntimeScope{Type: a.Type, AccountID: a.AccountID, Region: a.Region}",
 		Why:  "liveness ignores the connector, so one live connector's fresh clusters of a type hide a dead connector's",
 	},
 	{
@@ -7885,9 +7885,9 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestService_WorkloadInventory_GoneUsesTheScopeHighWaterAndDeletionProofs", Pkg: "./internal/app/asset",
-		File: "internal/app/asset/deploy_state.go",
-		Old:  "if observedBeforeDeletion(lastSeen[id], at) {",
-		New:  "if at.After(time.Time{}) {",
+		File: "internal/app/asset/service_retirement.go",
+		Old:  "if !observedBeforeDeletion(a.LastSeen, proofs[a.ID]) {",
+		New:  "if false {",
 		Why:  "a deletion proof older than the last sighting still marks a cluster that reappeared as gone",
 	},
 	{
@@ -7900,9 +7900,23 @@ var mutations = []Mutation{
 	{
 		Guard: "TestService_WorkloadInventory_GoneUsesTheScopeHighWaterAndDeletionProofs", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/deploy_state.go",
-		Old:  "if s.deletionProofs != nil {\n\t\t\tfor start",
-		New:  "if false {\n\t\t\tfor start",
+		Old:  "if deleted, err = s.VerifyDeletedAssets(ctx, stale); err != nil {",
+		New:  "if err != nil {",
 		Why:  "the service never reads deletion proofs, so a deleted runtime with live peers elsewhere stays in the gap forever",
+	},
+	{
+		Guard: "TestBuildWorkloadInventory_QuietRegionStaysUnread", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/deploy_state.go",
+		Old:  "return RuntimeScope{Type: a.Type, ConnectorID: a.Metadata[\"prov_connector_id\"], AccountID: a.AccountID, Region: a.Region}",
+		New:  "return RuntimeScope{Type: a.Type, ConnectorID: a.Metadata[\"prov_connector_id\"], AccountID: a.AccountID}",
+		Why:  "liveness ignores the region, so a region the collector can no longer read ages against fresh peers elsewhere and its live uninventoried runtimes read as gone",
+	},
+	{
+		Guard: "TestService_WorkloadInventory_DeletionProofsAreReadInBatches", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_retirement.go",
+		Old:  "chunk := ids[start:min(start+deletionProofBatch, len(ids))]",
+		New:  "chunk := ids[start:]",
+		Why:  "the deletion-proof read is unbounded, so one IN clause carries every stale id",
 	},
 }
 

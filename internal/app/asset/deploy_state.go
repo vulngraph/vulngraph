@@ -106,16 +106,20 @@ const (
 )
 
 // RuntimeScope is the population a runtime is judged stale against: one type
-// as one connector collected it from one account. A connector that dies, or an
-// account whose role is revoked, ages only its own scope, so its runtimes stay
-// "not gone" while another connector or account keeps the same type fresh.
+// as one connector collected it from one account and region. A connector that
+// dies, an account whose role is revoked, or a region the collector can no
+// longer read (a region-scoped deny, a disabled opt-in region, a long regional
+// outage, a region dropped from the config) ages only its own scope, so its
+// runtimes stay "not gone" while another connector, account or region keeps the
+// same type fresh. A normal deletion of the only runtime in its region is caught
+// by the deletion proof a complete sweep records.
 type RuntimeScope struct {
-	Type, ConnectorID, AccountID string
+	Type, ConnectorID, AccountID, Region string
 }
 
 // ScopeOf is the scope a runtime asset belongs to.
 func ScopeOf(a Asset) RuntimeScope {
-	return RuntimeScope{Type: a.Type, ConnectorID: a.Metadata["prov_connector_id"], AccountID: a.AccountID}
+	return RuntimeScope{Type: a.Type, ConnectorID: a.Metadata["prov_connector_id"], AccountID: a.AccountID, Region: a.Region}
 }
 
 // UnreadRuntime is a container runtime with no workload inventory.
@@ -312,10 +316,8 @@ func (s *Service) readWorkloadInventory(ctx context.Context) (WorkloadInventory,
 	now := s.now()
 	byType := map[string][]Asset{}
 	var stale []string
-	lastSeen := map[string]time.Time{}
 	for _, a := range assets {
 		byType[a.Type] = append(byType[a.Type], a)
-		lastSeen[a.ID] = a.LastSeen
 		if !a.LastSeen.After(now.Add(-graphschema.EdgeFreshnessWindow)) {
 			stale = append(stale, a.ID)
 		}
@@ -327,19 +329,8 @@ func (s *Service) readWorkloadInventory(ctx context.Context) (WorkloadInventory,
 		if highWater, err = s.repo.RuntimeHighWaters(ctx); err != nil {
 			return WorkloadInventory{}, fmt.Errorf("WorkloadInventory: %w", err)
 		}
-		if s.deletionProofs != nil {
-			for start := 0; start < len(stale); start += 500 {
-				proofs, err := s.deletionProofs.AssetDeletions(ctx, stale[start:min(start+500, len(stale))])
-				if err != nil {
-					return WorkloadInventory{}, fmt.Errorf("WorkloadInventory: deletion proofs: %w", err)
-				}
-				for id, at := range proofs {
-					// A sighting at or after the proof means the id came back.
-					if observedBeforeDeletion(lastSeen[id], at) {
-						deleted[id] = true
-					}
-				}
-			}
+		if deleted, err = s.VerifyDeletedAssets(ctx, stale); err != nil {
+			return WorkloadInventory{}, fmt.Errorf("WorkloadInventory: deletion proofs: %w", err)
 		}
 	}
 	return BuildWorkloadInventory(byType, now, highWater, deleted, truncated), nil

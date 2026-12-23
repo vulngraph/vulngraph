@@ -230,12 +230,34 @@ func TestReconcileDeletions_PartialResultRetiresNothing(t *testing.T) {
 	}
 }
 
+// A budget cut holds the backfill; a sweep that is merely partial (a permission
+// gap) is not a cut and still completes it.
 func TestBackfilledChecksFP(t *testing.T) {
-	assert.Equal(t, "old", backfilledChecksFP("old", "new", true), "a partial sweep leaves the backfill pending")
-	assert.Equal(t, "new", backfilledChecksFP("old", "new", false))
+	assert.Equal(t, "old", backfilledChecksFP("old", "new", true), "a budget cut leaves the backfill pending")
+	assert.Equal(t, "new", backfilledChecksFP("old", "new", false), "a permission-gap partial sweep still completes it")
 }
 
 func TestRecheckedDay(t *testing.T) {
-	assert.Equal(t, "2026-12-22", recheckedDay("2026-12-22", "2026-12-23", true), "a partial sweep leaves the day's re-check pending")
-	assert.Equal(t, "2026-12-23", recheckedDay("2026-12-22", "2026-12-23", false))
+	assert.Equal(t, "2026-12-22", recheckedDay("2026-12-22", "2026-12-23", true), "a budget cut leaves the day's re-check pending")
+	assert.Equal(t, "2026-12-23", recheckedDay("2026-12-22", "2026-12-23", false), "a permission-gap partial sweep still advances the day")
+}
+
+// Only a collection that hit its deadline reports a note; the sync keys the
+// backfill and re-check holds on it, so a plain partial result must not.
+func TestCollectWithinBudget_OnlyADeadlineCutCarriesANote(t *testing.T) {
+	ctx, deadline := jobCtx(t, time.Minute)
+	var recorded recordedFindings
+
+	res, _, note, err := collectWithinBudget(ctx, deadline, &syncPhases{}, partialCollector{}, nil, &recorded, nil, nil, "conn")
+
+	require.NoError(t, err)
+	assert.True(t, res.Partial)
+	assert.Empty(t, note, "a permission-gap partial result is not a budget cut")
+}
+
+// partialCollector returns promptly with a result partial for a non-deadline reason.
+type partialCollector struct{}
+
+func (partialCollector) Collect(context.Context, map[string]string) (collect.Result, error) {
+	return collect.Result{Partial: true}, nil
 }

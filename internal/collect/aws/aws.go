@@ -633,7 +633,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	if regionalElapsed := time.Since(regionalStarted); regionalElapsed > slowCollectorThreshold {
 		log.FromContext(ctx).Warn().Str("account_id", accountID).Int("regions", len(regions)).
 			Dur("elapsed", regionalElapsed).
-			Msg("all-regions collection took longer than expected — global services (S3/IAM/Route53/SSO/SCP/CloudTrail) get whatever is left of the shared sync deadline, though they now run concurrently rather than queued behind each other")
+			Msg("all-regions collection took longer than expected — global services run after the regions, with whatever is left of the collection deadline, unless the last sweep left them unread and they ran first")
 	}
 
 	// Global services are best-effort per service (collectGlobalServices).

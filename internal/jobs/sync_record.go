@@ -71,20 +71,23 @@ func cleanNoOp(runErr error, skipped, partial, needBackfill bool) bool {
 }
 
 // backfilledChecksFP is the check-registry fingerprint to store after a sweep.
-// A partial sweep ran the new checks only on the assets it read, so it keeps the
-// stored one: the backfill stays pending until a complete sweep runs it on all.
-func backfilledChecksFP(stored, current string, partial bool) string {
-	if partial {
+// A sweep cut off by its collection deadline ran the new checks only on the
+// assets it read, so it keeps the stored one: the backfill stays pending until a
+// sweep that read everything runs it on all. Any other partial sweep (a role
+// missing one permission is partial on every sweep) must still complete it.
+func backfilledChecksFP(stored, current string, budgetCut bool) string {
+	if budgetCut {
 		return stored
 	}
 	return current
 }
 
 // recheckedDay is the UTC day to store as "time-dependent checks ran on every
-// asset". A partial sweep ran them only on the assets it read, so it keeps the
-// stored day and the next sweep re-checks again.
-func recheckedDay(stored, today string, partial bool) string {
-	if partial {
+// asset". A sweep cut off by its collection deadline ran them only on the
+// assets it read, so it keeps the stored day and the next sweep re-checks
+// again. A sweep that is partial for another reason still advances it.
+func recheckedDay(stored, today string, budgetCut bool) string {
+	if budgetCut {
 		return stored
 	}
 	return today

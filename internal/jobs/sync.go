@@ -262,6 +262,10 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// (an account's SCP set): the privesc findings it withheld must not be
 	// resolved for their absence, and the sweep is not a clean no-op.
 	partial := res.Partial
+	// budgetCut is only a collection that hit its deadline, not any best-effort skip:
+	// a role missing one permission is partial on every sweep and must still finish
+	// its backfill and daily re-check.
+	budgetCut := partialNote != ""
 	if runErr == nil {
 		stampProvenance(res.Assets, c)
 		if c.Type == connector.TypeAWS && w.assets != nil {
@@ -462,7 +466,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			// must not fail a successful sync; the next sweep retries.
 			reconcileResolvedFindings(ctx, w.findings, w.checks, checkTargets, recorded.emitted, partial)
 			if len(checkTargets) == len(res.Assets) {
-				day = recheckedDay(stored.day, today, partial) // the full registry, time-dependent checks included, just ran on every asset
+				day = recheckedDay(stored.day, today, budgetCut) // the full registry, time-dependent checks included, just ran on every asset
 			}
 		}
 	}
@@ -481,7 +485,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		if err != nil {
 			runErr = fmt.Errorf("Work: %w", err)
 		} else {
-			day = recheckedDay(stored.day, today, partial)
+			day = recheckedDay(stored.day, today, budgetCut)
 			findingCount += n
 		}
 	}
@@ -512,7 +516,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// fingerprint write failure must not fail a successful sync.
 	// A skipped sweep writes it only to advance the re-check day.
 	if runErr == nil && (!skipped || day != stored.day) {
-		newFP := combineSyncFingerprint(syncFingerprint{assetFP: asset.ConnectorFingerprint(res.Assets), checksFP: backfilledChecksFP(stored.checksFP, checksFP, partial), day: day})
+		newFP := combineSyncFingerprint(syncFingerprint{assetFP: asset.ConnectorFingerprint(res.Assets), checksFP: backfilledChecksFP(stored.checksFP, checksFP, budgetCut), day: day})
 		if err := w.connectors.UpdateSyncFingerprint(ctx, c.ID, newFP); err != nil {
 			logger.Warn().Err(err).Str("connector_id", c.ID).
 				Msg("sync: fingerprint update failed (next sweep will re-sync)")

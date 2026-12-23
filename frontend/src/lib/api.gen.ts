@@ -3412,7 +3412,7 @@ export interface components {
         IdentityHumans: {
             /** @description Console-capable, non-root principals deduplicated across accounts and sources — one person counts once. */
             distinct: number;
-            /** @description False when the people count is not measured. Either no source that could name a person was read (no IAM user whose console access is known and no directory identity is collected), or people sign in through SSO or SAML federation (`federation.sso_federation_roles`, `federation.sso_permission_sets`, `federation.sso_groups` or `federation.saml_federation_roles` nonzero) and no directory or identity provider naming them is collected. `distinct` then counts only the IAM console users named (a lower bound), and must read as unknown, never as the headcount. */
+            /** @description False when the people count is not measured. Either no source that could name a person was read (no IAM user whose console access is known and no directory identity is collected), or people sign in through SSO or SAML federation (`federation.sso_federation_roles`, `federation.sso_permission_sets`, `federation.sso_groups` or `federation.saml_federation_roles` nonzero) and the directory behind that path is not collected: Identity Center's users for SSO, the SAML provider's own directory (Okta, Google Workspace) for a role trusting it. A directory from elsewhere names other people. `distinct` then counts only the people the read sources named (a lower bound), and must read as unknown, never as the headcount. */
             distinct_known: boolean;
             /** @description Why `distinct` is not measured. Present only when `distinct_known` is false. */
             unknown_reason?: string;

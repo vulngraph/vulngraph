@@ -319,8 +319,8 @@ func (s *Service) rollUpExposure(ctx context.Context, path *SupplyChainPath) {
 // one that fails every sweep: coverage records only that a repository is
 // unread, not why or for how long. A stable group of failing repositories at or
 // under the tolerance therefore keeps a verdict reasoned at full coverage
-// cached, while the narrative, which reads RepoRead and not this bucket, says
-// unknown. The trade-off is deliberate: telling the two apart would need a
+// cached, while the narrative and the displayed exposure, which read RepoRead
+// and not this bucket, say unknown. The trade-off is deliberate: telling the two apart would need a
 // per-repository failure age in the coverage read.
 const sbomUnreadTolerance = 10
 

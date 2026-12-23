@@ -2,6 +2,7 @@ package respond
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -201,25 +202,36 @@ func TestFingerprintRepoRead(t *testing.T) {
 func TestSupplyChainExposureFingerprintIgnoresOneDeferredRepository(t *testing.T) {
 	pkg := finding.Finding{Source: "supply_chain", ResourceType: "package", ResourceID: "pkg:a"}
 	blast := fakeBlastRadius{br: asset.BlastRadius{Assets: []asset.Asset{{ID: pkg.ResourceID, Type: "package"}}}}
-	build := func(cov asset.RepoSBOMCoverage) ContextPack {
+	build := func(cov asset.RepoSBOMCoverage, exposure fakeLineage) ContextPack {
 		reader := &repositoryReads{
 			repos:    []asset.Edge{{SrcID: "org/a", SrcType: "github_repo"}, {SrcID: "org/b", SrcType: "github_repo"}},
 			targets:  []asset.Edge{{DstID: "prod/api", DstType: "k8s_deployment"}},
 			coverage: &cov, require: require.New(t),
 		}
-		pack, err := NewReadService(blast, nil, fakeLineage{}).WithRepositoryLineage(reader).Context(t.Context(), pkg)
+		pack, err := NewReadService(blast, nil, exposure).WithRepositoryLineage(reader).Context(t.Context(), pkg)
 		require.NoError(t, err)
 		return pack
 	}
-	complete := build(asset.RepoSBOMCoverage{Read: 950})
-	oneDeferred := build(asset.RepoSBOMCoverage{Read: 949, Unread: 1})
-	mostlyUnread := build(asset.RepoSBOMCoverage{Read: 800, Unread: 150})
+	oneDeferredCov, mostlyUnreadCov := asset.RepoSBOMCoverage{Read: 949, Unread: 1}, asset.RepoSBOMCoverage{Read: 800, Unread: 150}
+	complete := build(asset.RepoSBOMCoverage{Read: 950}, fakeLineage{})
+	oneDeferred := build(oneDeferredCov, fakeLineage{})
+	mostlyUnread := build(mostlyUnreadCov, fakeLineage{})
 
 	require.True(t, complete.Exposure.EdgeKnown)
 	require.False(t, oneDeferred.Exposure.EdgeKnown, "the displayed exposure stays unknown while any SBOM is unread")
 	require.Equal(t, complete.fingerprintExtra(), oneDeferred.fingerprintExtra())
 	require.NotEqual(t, complete.fingerprintExtra(), mostlyUnread.fingerprintExtra())
 	require.Contains(t, mostlyUnread.fingerprintExtra(), "exp:edge:unknown")
+
+	// The tolerance excuses a deferred SBOM, never a failed exposure read.
+	readFailed := build(oneDeferredCov, fakeLineage{outErr: errors.New("clickhouse: timeout")})
+	require.Contains(t, readFailed.fingerprintExtra(), "exp:edge:unknown", "a failed exposure read is never fingerprinted as clean")
+	// Positive exposure evidence is known whatever the coverage.
+	possible := build(mostlyUnreadCov, fakeLineage{out: exposureOf(asset.PublicAccessPossible)})
+	require.Contains(t, possible.fingerprintExtra(), "exp:edge:possible")
+	require.NotContains(t, possible.fingerprintExtra(), "exp:edge:unknown")
+	confirmed := build(mostlyUnreadCov, fakeLineage{out: exposureOf(asset.PublicAccessConfirmed)})
+	require.NotContains(t, confirmed.fingerprintExtra(), "exp:edge:unknown")
 	require.Contains(t, complete.SupplyChain.Summary(), "deployed (through a repository deployment link; no runtime evidence)",
 		"a repository deployment is not a count of runtime workloads")
 }

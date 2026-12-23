@@ -8291,6 +8291,27 @@ var mutations = []Mutation{
 			"fingerprint and sends each back to the LLM",
 	},
 	{
+		Guard: "TestSupplyChainExposureFingerprintIgnoresOneDeferredRepository", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "known, fpKnown = false, false",
+		New:  "known = false",
+		Why:  "a failed exposure read inside the SBOM tolerance is fingerprinted as clean, so a plan reasoned on a clean read is reused",
+	},
+	{
+		Guard: "TestSupplyChainExposureFingerprintIgnoresOneDeferredRepository", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "path.fingerprintExposureKnown = fpKnown || tier == asset.PublicAccessPossible",
+		New:  "path.fingerprintExposureKnown = fpKnown",
+		Why:  "a possible-tier exposure fingerprints as unknown when coverage is worse, re-reasoning a finding whose evidence did not change",
+	},
+	{
+		Guard: "TestSupplyChainExposureFingerprintIgnoresOneDeferredRepository", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "asset.PublicAccessConfirmed, true, true",
+		New:  "asset.PublicAccessConfirmed, true, false",
+		Why:  "a confirmed-exposed package fingerprints as unknown exposure whenever coverage is worse",
+	},
+	{
 		Guard: "TestRepositoryLineageSkipsTheCoverageReadWhenTruncated", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/repository_lineage.go",
 		Old:  "\tif path.RepoRead == LineageComplete {\n\t\tcoverage, coverageErr :=",

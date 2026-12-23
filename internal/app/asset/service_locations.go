@@ -106,16 +106,17 @@ func (s *Service) Locations(ctx context.Context, id string, f LocationsFilter) (
 }
 
 // installedImage shapes an image row as a location. A registry verdict is
-// read only while its listing is fresh (RegistryListingFresh): a listing's own
+// read only while its listing is fresh (CarriedFactFresh): a listing's own
 // row is as of its last_seen, a carried one as of in_registry_as_of. An older
-// verdict, or an unparseable listing time, is unknown.
+// verdict, or an unparseable listing time, is unknown. The push time is shown
+// whatever the verdict's age.
 func installedImage(id string, row Asset, now time.Time) InstalledImage {
 	asOf := row.Metadata[MetaInRegistryAsOf]
 	listedAt := row.LastSeen
 	if asOf != "" {
 		listedAt, _ = time.Parse(time.RFC3339, asOf)
 	}
-	listed := row.Metadata[MetaInRegistry] == "true" && RegistryListingFresh(listedAt, now)
+	listed := row.Metadata[MetaInRegistry] == "true" && CarriedFactFresh(listedAt, now)
 	im := InstalledImage{
 		ID:              id,
 		Digest:          row.Metadata["image_id"],
@@ -124,9 +125,11 @@ func installedImage(id string, row Asset, now time.Time) InstalledImage {
 		Provider:        row.Provider,
 		InRegistry:      listed,
 		InRegistryKnown: listed,
+		// A push time does not go stale; only the verdict expires.
+		PushedAt: row.Metadata[MetaPushedAt],
 	}
 	if listed {
-		im.PushedAt, im.InRegistryAsOf = row.Metadata[MetaPushedAt], asOf
+		im.InRegistryAsOf = asOf
 	}
 	// An image id is "image/<digest>", so the digest survives a missing row or
 	// a collector that did not record image_id.

@@ -4,6 +4,7 @@ package asset
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -60,10 +61,29 @@ func TestCarryForward_AgainstClickHouse(t *testing.T) {
 	require.Equal(t, listedAt.Format(time.RFC3339), byID[img].Metadata[MetaInRegistryAsOf])
 	require.Equal(t, ProviderKubernetes, byID[img].Provider, "the writer's own facts are its own")
 	require.Equal(t, ProviderGitHub, byID[pkg].Provider)
+	require.Equal(t, listedAt.Format(time.RFC3339), byID[pkg].Metadata[MetaProviderAsOf])
+
+	// The SBOM wrote the package at listedAt and never again: past the horizon
+	// an image scan's row no longer carries its provider.
+	svc.now = func() time.Time { return listedAt.Add(CarriedFactHorizon + time.Hour) }
+	time.Sleep(1100 * time.Millisecond)
+	require.NoError(t, svc.Ingest(ctx, []Asset{{ID: pkg, Type: "package", LastSeen: time.Now(), Metadata: map[string]string{}}}, nil))
+	rows, err = NewCHRepo(ch).ByIDs(ctx, []string{pkg})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Empty(t, rows[0].Provider, "a provider whose source stopped writing it clears after the horizon")
 }
 
-// A write whose stored-facts read fails must fail, not write without them.
-func TestCarryForward_ReadErrorFailsTheWrite(t *testing.T) {
+// failingCarryRepo is ClickHouse whose stored-facts read fails.
+type failingCarryRepo struct{ *CHRepo }
+
+func (failingCarryRepo) CarriedFacts(context.Context, []string) (map[string]CarriedFacts, error) {
+	return nil, errors.New("carried facts unavailable")
+}
+
+// A write whose stored-facts read fails still writes, without the facts: the
+// image then reads unknown, never false, and the sweep is not lost.
+func TestCarryForward_ReadErrorWritesWithoutFacts(t *testing.T) {
 	if os.Getenv("TEST_CLICKHOUSE_URL") == "" {
 		t.Skip("requires isolated migrated ClickHouse")
 	}
@@ -71,10 +91,21 @@ func TestCarryForward_ReadErrorFailsTheWrite(t *testing.T) {
 	defer cancel()
 	ch, err := db.NewCH(ctx, os.Getenv("TEST_CLICKHOUSE_URL"), 4)
 	require.NoError(t, err)
-	require.NoError(t, ch.Close())
+	defer ch.Close()
+	img := "carry-fail-" + uuid.NewString()
+	t.Cleanup(func() {
+		_ = ch.Exec(context.Background(), "DELETE FROM assets WHERE id = ? SETTINGS mutations_sync=1", img)
+	})
+	require.NoError(t, NewService(NewCHRepo(ch)).Ingest(ctx, []Asset{{ID: img, Type: "container_image", LastSeen: time.Now(),
+		Metadata: map[string]string{"image_id": "sha256:x", MetaInRegistry: "true"}}}, nil))
+	time.Sleep(1100 * time.Millisecond)
 
-	err = NewService(NewCHRepo(ch)).Ingest(ctx, []Asset{
-		{ID: "carry-closed-" + uuid.NewString(), Type: "container_image", LastSeen: time.Now(), Metadata: map[string]string{}},
-	}, nil)
-	require.ErrorContains(t, err, "carryForward")
+	svc := NewService(failingCarryRepo{NewCHRepo(ch)})
+	require.NoError(t, svc.Ingest(ctx, []Asset{{ID: img, Type: "container_image", LastSeen: time.Now(),
+		Metadata: map[string]string{"image_id": "sha256:x", "image_ref": "web:1"}}}, nil))
+	loc, err := svc.Locations(ctx, img, LocationsFilter{})
+	require.NoError(t, err)
+	require.Len(t, loc.Images, 1)
+	require.False(t, loc.Images[0].InRegistryKnown)
+	require.Equal(t, "web", loc.Images[0].Repository, "the pod row was written")
 }

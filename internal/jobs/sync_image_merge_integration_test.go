@@ -75,14 +75,14 @@ func TestSyncWorker_ImageRegistryFactsSurviveAWorkloadRow(t *testing.T) {
 }
 
 // podImageCollector is a Kubernetes-like connector: it runs the digest and
-// knows nothing about the registry.
-type podImageCollector struct{ digest string }
+// knows nothing about the registry. ref is what its pods report.
+type podImageCollector struct{ digest, ref string }
 
-func (s podImageCollector) Collect(context.Context, map[string]string) (collect.Result, error) {
+func (s *podImageCollector) Collect(context.Context, map[string]string) (collect.Result, error) {
 	now := time.Now()
 	return collect.Result{Assets: []asset.Asset{{
 		ID: collect.ImageAssetID(s.digest), Name: "web", Type: "container_image", Provider: asset.ProviderKubernetes,
-		Region: "prod-cluster", Metadata: map[string]string{"image_id": s.digest, "image_ref": "web:1.2.3", "cluster": "prod-cluster"},
+		Region: "prod-cluster", Metadata: map[string]string{"image_id": s.digest, "image_ref": s.ref, "cluster": "prod-cluster"},
 		DiscoveredAt: now, LastSeen: now,
 	}}}, nil
 }
@@ -113,21 +113,24 @@ func TestSyncWorker_ImageRegistryFactsSurviveAnotherConnector(t *testing.T) {
 	t.Cleanup(func() {
 		_ = ch.Exec(context.Background(), "ALTER TABLE assets DELETE WHERE id = ?", imageID)
 	})
-	sync := func(name string, c collect.Collector) connector.Connector {
+	create := func(name string) connector.Connector {
 		created, err := connSvc.Create(ctx, connector.TypeGitHub, name+suffix,
 			map[string]string{"app_id": "1", "installation_id": "2", "private_key_pem": "k"}, "")
 		require.NoError(t, err)
 		t.Cleanup(func() { _, _ = pool.Exec(context.Background(), "DELETE FROM connectors WHERE id = $1", created.ID) })
-		registry := collect.NewRegistry()
-		registry.Register(connector.TypeGitHub, c)
-		w := &SyncWorker{connectors: connSvc, registry: registry, assets: assetSvc, findings: findingSvc, checks: checks.Default()}
-		require.NoError(t, w.Work(ctx, &river.Job[SyncConnectorArgs]{Args: SyncConnectorArgs{ConnectorID: created.ID}}))
 		return created
 	}
-	sync("it-ecr-", ecsAfterECRCollector{digest: digest})
+	sync := func(c connector.Connector, col collect.Collector) {
+		registry := collect.NewRegistry()
+		registry.Register(connector.TypeGitHub, col)
+		w := &SyncWorker{connectors: connSvc, registry: registry, assets: assetSvc, findings: findingSvc, checks: checks.Default()}
+		require.NoError(t, w.Work(ctx, &river.Job[SyncConnectorArgs]{Args: SyncConnectorArgs{ConnectorID: c.ID}}))
+	}
+	sync(create("it-ecr-"), ecsAfterECRCollector{digest: digest})
 	time.Sleep(1100 * time.Millisecond) // a later write version than the ECR row's
-	pod := podImageCollector{digest: digest}
-	k8s := sync("it-k8s-", pod)
+	pod := &podImageCollector{digest: digest, ref: "web:1.2.3"}
+	k8s := create("it-k8s-")
+	sync(k8s, pod)
 
 	// The connector's stored hash is of what its collector saw, not of the
 	// carried row, so its next sweep's identical row is unchanged.
@@ -138,11 +141,21 @@ func TestSyncWorker_ImageRegistryFactsSurviveAnotherConnector(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, asset.ContentHash(fresh.Assets[0]), hashes[imageID].Hash)
 
-	// The change log does not record the carried registry facts as removed.
+	// A second sweep with a genuinely changed field writes the change log,
+	// diffing the stored (carried) row against the collector's: the change is
+	// logged, and the registry facts its row never had are not logged as removed.
+	time.Sleep(1100 * time.Millisecond)
+	pod.ref = "web:1.2.4"
+	sync(k8s, pod)
 	changes, err := assetSvc.ChangeLog(ctx, imageID, 100)
 	require.NoError(t, err)
-	for _, ch := range changes {
-		require.NotContains(t, []string{"meta:in_registry", "meta:pushed_at", "meta:in_registry_as_of"}, ch.Field)
+	var fields []string
+	for _, c := range changes {
+		fields = append(fields, c.Field)
+	}
+	require.Contains(t, fields, "meta:image_ref", "the change log was written for this sweep")
+	for _, f := range []string{"meta:in_registry", "meta:pushed_at", "meta:in_registry_as_of"} {
+		require.NotContains(t, fields, f)
 	}
 
 	got, err := assetSvc.Get(ctx, imageID)

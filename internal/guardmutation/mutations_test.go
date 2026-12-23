@@ -8373,7 +8373,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestIngest_CarriesForwardFactsTheWriterDoesNotKnow", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_carried.go",
-		Old:  "\treturn s.carryForward(ctx, assets)\n",
+		Old:  "\treturn s.carryForward(ctx, assets), nil\n",
 		New:  "\treturn assets, nil\n",
 		Why: "a Kubernetes or other-account workload's image row replaces the stored row whole and erases the ECR " +
 			"listing's in_registry and pushed_at; an image scan erases a package's SBOM provider",
@@ -8381,22 +8381,22 @@ var mutations = []Mutation{
 	{
 		Guard: "TestIngest_CarriesForwardFactsTheWriterDoesNotKnow", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_carried.go",
-		Old:  "\treturn listedAt.Unix() > 0 && now.Sub(listedAt) <= RegistryFactHorizon\n",
-		New:  "\treturn listedAt.Unix() > 0\n",
+		Old:  "\treturn at.Unix() > 0 && now.Sub(at) <= CarriedFactHorizon\n",
+		New:  "\treturn at.Unix() > 0\n",
 		Why:  "a registry listing of any age keeps vouching that the image is in the registry",
 	},
 	{
 		Guard: "TestLocations_RegistryVerdictKeepsUnknownApartFromFalse", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_carried.go",
-		Old:  "\treturn listedAt.Unix() > 0 && now.Sub(listedAt) <= RegistryFactHorizon\n",
-		New:  "\treturn listedAt.Unix() > 0\n",
+		Old:  "\treturn at.Unix() > 0 && now.Sub(at) <= CarriedFactHorizon\n",
+		New:  "\treturn at.Unix() > 0\n",
 		Why:  "a stored verdict of any age reads as in the registry",
 	},
 	{
 		Guard: "TestLocations_RegistryVerdictKeepsUnknownApartFromFalse", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_locations.go",
-		Old:  "\tlisted := row.Metadata[MetaInRegistry] == \"true\" && RegistryListingFresh(listedAt, now)\n",
-		New:  "\tlisted := row.Metadata[MetaInRegistry] == \"true\" && (RegistryListingFresh(listedAt, now) || true)\n",
+		Old:  "\tlisted := row.Metadata[MetaInRegistry] == \"true\" && CarriedFactFresh(listedAt, now)\n",
+		New:  "\tlisted := row.Metadata[MetaInRegistry] == \"true\" && (CarriedFactFresh(listedAt, now) || true)\n",
 		Why:  "a row carried at 71 hours and never rewritten reads in the registry until its TTL",
 	},
 	{
@@ -8424,8 +8424,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestIngest_DoesNotModifyTheCallersRows", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_carried.go",
-		Old:  "\ta.Metadata = maps.Clone(a.Metadata)\n",
-		New:  "\t_ = maps.Clone[map[string]string]\n",
+		Old:  "\tout := maps.Clone(m)\n",
+		New:  "\tout := m\n\t_ = maps.Clone[map[string]string]\n",
 		Why:  "carried facts are written into the caller's metadata maps",
 	},
 	{
@@ -8457,11 +8457,40 @@ var mutations = []Mutation{
 		Why:  "every carry refreshes the listing time, so an image deleted from the registry reads as listed for as long as a workload runs it",
 	},
 	{
-		Guard: "TestIngest_FailedStoredFactsReadFailsTheWrite", Pkg: "./internal/app/asset",
+		Guard: "TestIngest_FailedStoredFactsReadWritesWithoutThem", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_carried.go",
-		Old:  "\t\treturn nil, fmt.Errorf(\"carryForward: %w\", err)\n",
-		New:  "\t\t_ = fmt.Sprint(err)\n\t\treturn assets, nil\n",
-		Why:  "a failed read of the stored facts writes the row without them, silently turning in-registry into unknown",
+		Old:  "read as unknown\")\n\t\treturn assets\n",
+		New:  "read as unknown\")\n\t\treturn nil\n",
+		Why: "a failed stored-facts read drops the rows, so a sweep or an image scan loses its write over facts " +
+			"whose absence only makes the result unknown",
+	},
+	{
+		Guard: "TestIngest_CarriedProviderKeepsItsSourceTime", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_carried.go",
+		Old:  "\t\tif prev.Provider == \"\" || !CarriedFactFresh(prev.ProviderAt, now) {\n",
+		New:  "\t\tif prev.Provider == \"\" {\n",
+		Why:  "a provider whose source stopped writing the package is carried by every image scan forever",
+	},
+	{
+		Guard: "TestIngest_CarriesForwardFactsTheWriterDoesNotKnow", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_carried.go",
+		Old:  "\t\tif prev.Provider == \"\" || !CarriedFactFresh(prev.ProviderAt, now) {\n",
+		New:  "\t\tif prev.Provider == \"\" {\n",
+		Why:  "a provider whose source last wrote it past the horizon is still carried",
+	},
+	{
+		Guard: "TestIngest_CarriedProviderKeepsItsSourceTime", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_carried.go",
+		Old:  "MetaProviderAsOf, prev.ProviderAt.UTC().Format(time.RFC3339))",
+		New:  "MetaProviderAsOf, now.UTC().Format(time.RFC3339))",
+		Why:  "every carry refreshes the provider's source time, so a package the SBOM dropped stays github forever",
+	},
+	{
+		Guard: "TestDiffFields_CarriedProviderTimeIsNotARemoval", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/change.go",
+		Old:  "\tcase MetaInRegistryAsOf, MetaProviderAsOf:\n",
+		New:  "\tcase MetaInRegistryAsOf:\n",
+		Why:  "every image scan logs the carried provider_as_of as removed",
 	},
 }
 

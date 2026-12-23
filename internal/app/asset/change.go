@@ -86,20 +86,18 @@ func capChangeValue(v string) string {
 	return fmt.Sprintf("%s…[%dB sha256:%x]", v[:changeValueCap], len(v), sum[:4])
 }
 
-// diffMaps returns the union of keys whose values differ between two maps,
-// mapped to [oldValue, newValue]. A missing key reads as "".
 // carriedUnknown reports whether metadata key k, absent from next, is a
-// registry fact next's writer does not know rather than one it removed. The
-// stored row may carry a listing's facts (Service.carryForward) that a
-// workload's row never has: their absence there is unknown, not a change.
-// in_registry_as_of only ever exists on a carried row, so a listing's own row
-// lacking it is no change either.
+// carried fact next's writer does not know rather than one it removed. The
+// stored row may carry facts (Service.carryForward) that a workload's or an
+// image scan's row never has: their absence there is unknown, not a change.
+// in_registry_as_of and provider_as_of only ever exist on a carried row, so a
+// source's own row lacking them is no change either.
 func carriedUnknown(k string, next Asset) bool {
 	if _, present := next.Metadata[k]; present {
 		return false
 	}
 	switch k {
-	case MetaInRegistryAsOf:
+	case MetaInRegistryAsOf, MetaProviderAsOf:
 		return true
 	case MetaInRegistry, MetaPushedAt:
 		return next.Type == "container_image" && next.Metadata[MetaInRegistry] != "true"
@@ -107,6 +105,8 @@ func carriedUnknown(k string, next Asset) bool {
 	return false
 }
 
+// diffMaps returns the union of keys whose values differ between two maps,
+// mapped to [oldValue, newValue]. A missing key reads as "".
 func diffMaps(old, next map[string]string) map[string][2]string {
 	changed := map[string][2]string{}
 	for k, nv := range next {

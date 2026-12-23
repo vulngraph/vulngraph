@@ -13,7 +13,7 @@ import (
 // does not know.
 func TestIngest_CarriesForwardFactsTheWriterDoesNotKnow(t *testing.T) {
 	now := time.Now()
-	recent, stale := now.Add(-time.Hour), now.Add(-RegistryFactHorizon-time.Hour)
+	recent, stale := now.Add(-time.Hour), now.Add(-CarriedFactHorizon-time.Hour)
 	listed := func(seen time.Time) Asset {
 		return Asset{ID: "image/sha256:a", Type: "container_image", Provider: ProviderAWS, LastSeen: seen,
 			Metadata: map[string]string{MetaInRegistry: "true", MetaPushedAt: "2026-12-01T00:00:00Z"}}
@@ -26,7 +26,7 @@ func TestIngest_CarriesForwardFactsTheWriterDoesNotKnow(t *testing.T) {
 		return Asset{ID: "image/sha256:a", Type: "container_image", Provider: ProviderKubernetes, LastSeen: now, Metadata: m}
 	}
 	pkg := func(p Provider) *Asset {
-		return &Asset{ID: "pkg:npm/x@1", Type: "package", Provider: p, Metadata: map[string]string{}}
+		return &Asset{ID: "pkg:npm/x@1", Type: "package", Provider: p, LastSeen: recent, Metadata: map[string]string{}}
 	}
 	cases := []struct {
 		name         string
@@ -62,6 +62,17 @@ func TestIngest_CarriesForwardFactsTheWriterDoesNotKnow(t *testing.T) {
 			name: "a package writer that names a provider is not overridden", stored: pkg(ProviderGitHub),
 			incoming: *pkg(ProviderAWS), wantProvider: ProviderAWS,
 		},
+		{
+			name:     "a provider whose source stopped writing it past the horizon is not carried",
+			stored:   &Asset{ID: "pkg:npm/x@1", Type: "package", Provider: ProviderGitHub, LastSeen: stale, Metadata: map[string]string{}},
+			incoming: *pkg(""), wantProvider: "",
+		},
+		{
+			name: "a carried provider past the horizon is not carried again, however recent its row",
+			stored: &Asset{ID: "pkg:npm/x@1", Type: "package", Provider: ProviderGitHub, LastSeen: now,
+				Metadata: map[string]string{MetaProviderAsOf: stale.UTC().Format(time.RFC3339)}},
+			incoming: *pkg(""), wantProvider: "",
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -87,7 +98,7 @@ func TestIngest_DoesNotModifyTheCallersRows(t *testing.T) {
 	f := newFakeRepo()
 	f.assets["image/sha256:a"] = Asset{ID: "image/sha256:a", Type: "container_image", LastSeen: now.Add(-time.Hour),
 		Metadata: map[string]string{MetaInRegistry: "true", MetaPushedAt: "2026-12-01T00:00:00Z"}}
-	f.assets["pkg:npm/x@1"] = Asset{ID: "pkg:npm/x@1", Type: "package", Provider: ProviderGitHub, Metadata: map[string]string{}}
+	f.assets["pkg:npm/x@1"] = Asset{ID: "pkg:npm/x@1", Type: "package", Provider: ProviderGitHub, LastSeen: now.Add(-time.Hour), Metadata: map[string]string{}}
 	rows := []Asset{
 		{ID: "image/sha256:a", Type: "container_image", Provider: ProviderKubernetes, LastSeen: now, Metadata: map[string]string{"image_ref": "web:1"}},
 		{ID: "pkg:npm/x@1", Type: "package", Metadata: map[string]string{}},
@@ -151,13 +162,42 @@ func TestIngest_CarriedFactsKeepTheirListingTime(t *testing.T) {
 		"re-carrying must not refresh the listing time, or a deleted image stays listed forever")
 }
 
-func TestIngest_FailedStoredFactsReadFailsTheWrite(t *testing.T) {
+// The same for a package provider: once the SBOM stops writing the package,
+// image scans re-carry github only as of the SBOM's last write.
+func TestIngest_CarriedProviderKeepsItsSourceTime(t *testing.T) {
+	sourcedAt := time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Second)
+	f := newFakeRepo()
+	f.assets["pkg:npm/x@1"] = Asset{ID: "pkg:npm/x@1", Type: "package", Provider: ProviderGitHub, LastSeen: sourcedAt,
+		Metadata: map[string]string{}}
+	svc := NewService(f)
+	for range 2 {
+		row := Asset{ID: "pkg:npm/x@1", Type: "package", LastSeen: time.Now(), Metadata: map[string]string{}}
+		require.NoError(t, svc.Ingest(context.Background(), []Asset{row}, nil))
+	}
+	got := f.assets["pkg:npm/x@1"]
+	require.Equal(t, ProviderGitHub, got.Provider)
+	require.Equal(t, sourcedAt.Format(time.RFC3339), got.Metadata[MetaProviderAsOf],
+		"re-carrying must not refresh the source time, or a package the SBOM dropped stays github forever")
+
+	svc.now = func() time.Time { return sourcedAt.Add(CarriedFactHorizon + time.Hour) }
+	row := Asset{ID: "pkg:npm/x@1", Type: "package", LastSeen: time.Now(), Metadata: map[string]string{}}
+	require.NoError(t, svc.Ingest(context.Background(), []Asset{row}, nil))
+	require.Empty(t, f.assets["pkg:npm/x@1"].Provider, "past the horizon the provider clears")
+}
+
+// A failed stored-facts read does not lose the write: the rows are written
+// without carried facts, which read as unknown.
+func TestIngest_FailedStoredFactsReadWritesWithoutThem(t *testing.T) {
 	f := newFakeRepo()
 	f.carriedErr = errors.New("clickhouse: timeout")
-	row := Asset{ID: "image/sha256:a", Type: "container_image", Metadata: map[string]string{}}
-	err := NewService(f).Ingest(context.Background(), []Asset{row}, nil)
-	require.Error(t, err)
-	require.NotContains(t, f.assets, "image/sha256:a", "a row must not be written without its stored facts")
+	row := Asset{ID: "image/sha256:a", Type: "container_image", LastSeen: time.Now(), Metadata: map[string]string{"image_id": "sha256:a"}}
+	svc := NewService(f)
+	require.NoError(t, svc.Ingest(context.Background(), []Asset{row}, nil))
+	require.Contains(t, f.assets, "image/sha256:a")
+	require.NotContains(t, f.assets["image/sha256:a"].Metadata, MetaInRegistry)
+	l, err := svc.Locations(context.Background(), "image/sha256:a", LocationsFilter{})
+	require.NoError(t, err)
+	require.False(t, imageByID(t, l, "image/sha256:a").InRegistryKnown)
 }
 
 // The change log diffs the stored row, which may carry a listing's facts,
@@ -185,6 +225,19 @@ func TestDiffFields_CarriedRegistryFactsAreNotRemovals(t *testing.T) {
 			}
 			require.Equal(t, c.want, fields)
 		})
+	}
+}
+
+// A package row carried a provider; the image scan's row never has its time.
+func TestDiffFields_CarriedProviderTimeIsNotARemoval(t *testing.T) {
+	stored := Asset{ID: "pkg:npm/x@1", Type: "package", Provider: ProviderGitHub, Metadata: map[string]string{
+		"version": "1", MetaProviderAsOf: "2026-12-22T00:00:00Z",
+	}}
+	for _, next := range []Asset{
+		{ID: "pkg:npm/x@1", Type: "package", Metadata: map[string]string{"version": "1"}},
+		{ID: "pkg:npm/x@1", Type: "package", Provider: ProviderGitHub, Metadata: map[string]string{"version": "1"}},
+	} {
+		require.Empty(t, DiffFields(stored, next))
 	}
 }
 

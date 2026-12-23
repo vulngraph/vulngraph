@@ -251,7 +251,7 @@ func TestLocations_WorkloadClusterIsNeverARegion(t *testing.T) {
 // An image row without a registry verdict is unknown, not "not in a registry".
 func TestLocations_RegistryVerdictKeepsUnknownApartFromFalse(t *testing.T) {
 	now := time.Now()
-	fresh, stale := now.Add(-time.Hour), now.Add(-RegistryFactHorizon-time.Hour)
+	fresh, stale := now.Add(-time.Hour), now.Add(-CarriedFactHorizon-time.Hour)
 	cases := []struct {
 		name      string
 		verdict   string
@@ -292,9 +292,7 @@ func TestLocations_RegistryVerdictKeepsUnknownApartFromFalse(t *testing.T) {
 			require.Equal(t, c.wantIn, im.InRegistry)
 			require.Equal(t, c.wantKnown, im.InRegistryKnown)
 			require.Equal(t, c.wantAsOf, im.InRegistryAsOf)
-			if !c.wantKnown {
-				require.Empty(t, im.PushedAt, "an unknown verdict carries no push time")
-			}
+			require.Equal(t, "2026-12-01T00:00:00Z", im.PushedAt, "a push time does not expire with the verdict")
 			resp := ToLocationsResponse(l)
 			require.Equal(t, c.wantKnown, resp.Images[0].InRegistryKnown, "the wire carries the known flag")
 			require.Equal(t, c.wantAsOf, resp.Images[0].InRegistryAsOf)

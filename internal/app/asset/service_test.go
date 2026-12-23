@@ -95,7 +95,10 @@ func (f *fakeRepo) CarriedFacts(_ context.Context, ids []string) (map[string]Car
 		}
 		c := CarriedFacts{}
 		if slices.Contains(packageSourceProviders, string(a.Provider)) {
-			c.Provider = a.Provider
+			c.Provider, c.ProviderAt = a.Provider, a.LastSeen
+			if asOf, err := time.Parse(time.RFC3339, a.Metadata[MetaProviderAsOf]); err == nil {
+				c.ProviderAt = asOf
+			}
 		}
 		if a.Metadata[MetaInRegistry] == "true" {
 			c.RegistryListedAt, c.PushedAt = a.LastSeen, a.Metadata[MetaPushedAt]

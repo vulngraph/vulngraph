@@ -6,32 +6,43 @@ import (
 	"maps"
 	"slices"
 	"time"
+
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // MetaInRegistryAsOf is when the registry listing behind a carried
-// in_registry=true read the image (RFC 3339). A listing's own row has none.
-const MetaInRegistryAsOf = "in_registry_as_of"
+// in_registry=true read the image, and MetaProviderAsOf when the package
+// source behind a carried provider wrote it (RFC 3339). A source's own row has
+// neither: it is as of its last_seen.
+const (
+	MetaInRegistryAsOf = "in_registry_as_of"
+	MetaProviderAsOf   = "provider_as_of"
+)
 
-// RegistryFactHorizon bounds how long a registry listing vouches for an image
-// it returned: past it the facts are not carried onto rows that do not know
-// them, and a stored carried verdict reads as unknown.
-const RegistryFactHorizon = 72 * time.Hour
+// CarriedFactHorizon bounds how long a source vouches for a fact another
+// writer does not know: a registry listing for an image it returned, a package
+// source for the provider it wrote. Past it the fact is not carried onto rows
+// that do not know it, and a stored carried registry verdict reads as unknown.
+// A carry never refreshes the source's time, so a fact whose source stopped
+// writing it expires even while other writers keep rewriting the row.
+const CarriedFactHorizon = 72 * time.Hour
 
 // packageSourceProviders are the providers a real package source writes on a
 // package row: the repository SBOM (github) and VM inventories (aws, gcp,
 // azure). Only these are carried onto an image-scanned package row, which names
 // none. "kubernetes" is not one: earlier image scans stamped it on every
-// package they found, and carrying it would keep that guess forever. A carried
-// provider is sticky until its source rewrites the row.
+// package they found, and carrying it would keep that guess forever.
 var packageSourceProviders = []string{
 	string(ProviderGitHub), string(ProviderAWS), string(ProviderGCP), string(ProviderAzure),
 }
 
 // CarriedFacts are the stored facts of one asset id that a writer which does
 // not know them must not erase. Provider is the latest one a package source
-// wrote; RegistryListedAt is zero when no registry listing returned the image.
+// wrote, as of ProviderAt; RegistryListedAt is zero when no registry listing
+// returned the image.
 type CarriedFacts struct {
 	Provider         Provider
+	ProviderAt       time.Time
 	RegistryListedAt time.Time
 	PushedAt         string
 }
@@ -40,13 +51,13 @@ type CarriedFacts struct {
 // first observation is pinned and the facts their writer does not know are
 // carried forward onto copies, so the caller's rows, which the sync job hashes
 // and diffs as what the collector saw, keep only what the collector saw. An
-// interrupted or failed preparation fails the write.
+// interrupted preparation fails the write.
 func (s *Service) prepareWrite(ctx context.Context, assets []Asset) ([]Asset, error) {
 	s.pinFirstDiscoveredAt(ctx, assets)
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("observation interrupted: %w", err)
 	}
-	return s.carryForward(ctx, assets)
+	return s.carryForward(ctx, assets), nil
 }
 
 // carryForward returns assets with the facts their writer does not know
@@ -61,9 +72,10 @@ func (s *Service) prepareWrite(ctx context.Context, assets []Asset) ([]Asset, er
 //     package source recorded.
 //
 // assets is never modified: a row that gains a fact is a copy with its own
-// metadata map. A failed read fails the write: writing the rows without their
-// stored facts would turn "in a registry" into unknown, silently.
-func (s *Service) carryForward(ctx context.Context, assets []Asset) ([]Asset, error) {
+// metadata map. A failed read is logged and the rows are written without
+// carried facts, as pinFirstDiscoveredAt does: a missing carried fact reads
+// as unknown, never as false, and failing the write would lose the sweep.
+func (s *Service) carryForward(ctx context.Context, assets []Asset) []Asset {
 	var ids []string
 	for _, a := range assets {
 		if needsCarry(a) {
@@ -71,11 +83,13 @@ func (s *Service) carryForward(ctx context.Context, assets []Asset) ([]Asset, er
 		}
 	}
 	if len(ids) == 0 {
-		return assets, nil
+		return assets
 	}
 	stored, err := s.repo.CarriedFacts(ctx, ids)
 	if err != nil {
-		return nil, fmt.Errorf("carryForward: %w", err)
+		log.FromContext(ctx).Warn().Err(err).Int("rows", len(ids)).
+			Msg("asset: carried-facts lookup failed — rows written without them; their registry verdict and package provider read as unknown")
+		return assets
 	}
 	now := s.now()
 	var out []Asset // a copy of assets, made on the first carried fact
@@ -94,9 +108,9 @@ func (s *Service) carryForward(ctx context.Context, assets []Asset) ([]Asset, er
 		out[i] = carried
 	}
 	if out == nil {
-		return assets, nil
+		return assets
 	}
-	return out, nil
+	return out
 }
 
 func needsCarry(a Asset) bool {
@@ -112,20 +126,17 @@ func needsCarry(a Asset) bool {
 // withCarried returns a with prev's facts, and whether any was carried.
 func withCarried(a Asset, prev CarriedFacts, now time.Time) (Asset, bool) {
 	if a.Type == "package" {
-		if prev.Provider == "" {
+		if prev.Provider == "" || !CarriedFactFresh(prev.ProviderAt, now) {
 			return a, false
 		}
 		a.Provider = prev.Provider
+		a.Metadata = withMeta(a.Metadata, MetaProviderAsOf, prev.ProviderAt.UTC().Format(time.RFC3339))
 		return a, true
 	}
-	if !RegistryListingFresh(prev.RegistryListedAt, now) {
+	if !CarriedFactFresh(prev.RegistryListedAt, now) {
 		return a, false
 	}
-	a.Metadata = maps.Clone(a.Metadata)
-	if a.Metadata == nil {
-		a.Metadata = map[string]string{}
-	}
-	a.Metadata[MetaInRegistry] = "true"
+	a.Metadata = withMeta(a.Metadata, MetaInRegistry, "true")
 	a.Metadata[MetaInRegistryAsOf] = prev.RegistryListedAt.UTC().Format(time.RFC3339)
 	if a.Metadata[MetaPushedAt] == "" && prev.PushedAt != "" {
 		a.Metadata[MetaPushedAt] = prev.PushedAt
@@ -133,8 +144,18 @@ func withCarried(a Asset, prev CarriedFacts, now time.Time) (Asset, bool) {
 	return a, true
 }
 
-// RegistryListingFresh reports whether a listing at listedAt still vouches
-// for the image at now (RegistryFactHorizon). A zero time is no listing.
-func RegistryListingFresh(listedAt, now time.Time) bool {
-	return listedAt.Unix() > 0 && now.Sub(listedAt) <= RegistryFactHorizon
+// withMeta returns a copy of m with k set to v; m itself is never modified.
+func withMeta(m map[string]string, k, v string) map[string]string {
+	out := maps.Clone(m)
+	if out == nil {
+		out = map[string]string{}
+	}
+	out[k] = v
+	return out
+}
+
+// CarriedFactFresh reports whether a source that wrote a fact at `at` still
+// vouches for it at now (CarriedFactHorizon). A zero time is no source.
+func CarriedFactFresh(at, now time.Time) bool {
+	return at.Unix() > 0 && now.Sub(at) <= CarriedFactHorizon
 }

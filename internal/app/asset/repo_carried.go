@@ -12,16 +12,22 @@ import (
 
 // carriedFactsByIDs reads, per id, the facts a write that does not know them
 // must not erase (Service.carryForward): the latest provider a package source
-// wrote (packageSourceProviders), and the latest registry listing of an image
-// with the push time it reported. A row carried forward names its listing's
-// time in in_registry_as_of; a listing's own row is as of its last_seen.
-// Aggregated per id (argMax, ties broken by the value itself), never FINAL.
+// wrote (packageSourceProviders) and when it wrote it, and the latest registry
+// listing of an image with the push time it reported. A carried row names its
+// source's time (provider_as_of, in_registry_as_of); a source's own row is as
+// of its last_seen. Aggregated per id (argMax, ties broken by the value
+// itself), never FINAL.
 var carriedFactsByIDs = `SELECT id,
- argMaxIf(provider, (synced_at, provider), provider IN (` + quotedCSV(packageSourceProviders) + `)) AS last_provider,
+ argMaxIf(provider, (provider_at, provider), sourced) AS last_provider,
+ maxIf(provider_at, sourced) AS last_provider_at,
  maxIf(listed_at, listed) AS last_listed_at,
  argMaxIf(pushed_at, (listed_at, pushed_at), listed) AS last_pushed_at
 FROM (
- SELECT id, provider, synced_at,
+ SELECT id, provider,
+  provider IN (` + quotedCSV(packageSourceProviders) + `) AS sourced,
+  if(JSONExtractString(metadata, 'provider_as_of') != '',
+     parseDateTime64BestEffortOrZero(JSONExtractString(metadata, 'provider_as_of'), 9),
+     toDateTime64(last_seen, 9)) AS provider_at,
   JSONExtractString(metadata, 'in_registry') = 'true' AS listed,
   JSONExtractString(metadata, 'pushed_at') AS pushed_at,
   if(JSONExtractString(metadata, 'in_registry_as_of') != '',
@@ -48,8 +54,7 @@ func (r *CHRepo) CarriedFacts(ctx context.Context, ids []string) (map[string]Car
 }
 
 // carriedFactsTimeout bounds one batch, including its wait for a ClickHouse
-// slot: a write must not fail because the cluster is merely busy, the way the
-// write itself gets assetWriteBudget, but a read that cannot finish fails it.
+// slot, so a merely busy cluster does not drop the carried facts of a write.
 const carriedFactsTimeout = 60 * time.Second
 
 func (r *CHRepo) carriedFactsBatch(ctx context.Context, ids []string, out map[string]CarriedFacts) error {
@@ -59,11 +64,11 @@ func (r *CHRepo) carriedFactsBatch(ctx context.Context, ids []string, out map[st
 	return r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {
 			var id, provider, pushedAt string
-			var listedAt time.Time
-			if err := rows.Scan(&id, &provider, &listedAt, &pushedAt); err != nil {
+			var providerAt, listedAt time.Time
+			if err := rows.Scan(&id, &provider, &providerAt, &listedAt, &pushedAt); err != nil {
 				return fmt.Errorf("scan carried facts: %w", err)
 			}
-			out[id] = CarriedFacts{Provider: Provider(provider), RegistryListedAt: listedAt, PushedAt: pushedAt}
+			out[id] = CarriedFacts{Provider: Provider(provider), ProviderAt: providerAt, RegistryListedAt: listedAt, PushedAt: pushedAt}
 		}
 		return rows.Err()
 	}, fmt.Sprintf(carriedFactsByIDs, keys), args...)

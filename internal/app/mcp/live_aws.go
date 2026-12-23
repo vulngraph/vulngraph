@@ -76,7 +76,7 @@ func (c *LiveAWSCallerImpl) DescribeEC2Instance(ctx context.Context, connectorID
 		return nil, fmt.Errorf("DescribeEC2Instance: %w", err)
 	}
 	if len(out.Reservations) == 0 || len(out.Reservations[0].Instances) == 0 {
-		return nil, fmt.Errorf("DescribeEC2Instance: instance %q not found", instanceID)
+		return nil, fmt.Errorf("DescribeEC2Instance: instance %q: %w", instanceID, errLiveResourceNotFound)
 	}
 	inst := out.Reservations[0].Instances[0]
 
@@ -127,7 +127,7 @@ func (c *LiveAWSCallerImpl) DescribeSecurityGroup(ctx context.Context, connector
 		return nil, fmt.Errorf("DescribeSecurityGroup: %w", err)
 	}
 	if len(out.SecurityGroups) == 0 {
-		return nil, fmt.Errorf("DescribeSecurityGroup: SG %q not found", sgID)
+		return nil, fmt.Errorf("DescribeSecurityGroup: SG %q: %w", sgID, errLiveResourceNotFound)
 	}
 	sg := out.SecurityGroups[0]
 
@@ -542,7 +542,7 @@ func (c *LiveAWSCallerImpl) awsConfig(ctx context.Context, connectorID string) (
 
 	region := cfg["region"]
 	if region == "" {
-		return awssdk.Config{}, fmt.Errorf("awsConfig: connector %q has no region", connectorID)
+		return awssdk.Config{}, fmt.Errorf("awsConfig: connector %q has no region: %w", connectorID, errLiveCredentials)
 	}
 
 	opts := []func(*config.LoadOptions) error{config.WithRegion(region)}
@@ -550,7 +550,7 @@ func (c *LiveAWSCallerImpl) awsConfig(ctx context.Context, connectorID string) (
 	if keyID := cfg["aws_access_key_id"]; keyID != "" {
 		secret := cfg["aws_secret_access_key"]
 		if secret == "" {
-			return awssdk.Config{}, fmt.Errorf("awsConfig: connector %q: aws_secret_access_key required with aws_access_key_id", connectorID)
+			return awssdk.Config{}, fmt.Errorf("awsConfig: connector %q: aws_secret_access_key required with aws_access_key_id: %w", connectorID, errLiveCredentials)
 		}
 		opts = append(opts, config.WithCredentialsProvider(
 			credentials.NewStaticCredentialsProvider(keyID, secret, cfg["aws_session_token"]),
@@ -559,7 +559,7 @@ func (c *LiveAWSCallerImpl) awsConfig(ctx context.Context, connectorID string) (
 
 	awsCfg, err := config.LoadDefaultConfig(ctx, opts...)
 	if err != nil {
-		return awssdk.Config{}, fmt.Errorf("awsConfig: load: %w", err)
+		return awssdk.Config{}, fmt.Errorf("awsConfig: load: %w: %w", errLiveCredentials, err)
 	}
 
 	// An org child whose hub role trusts a principal assumes the hub role
@@ -574,7 +574,7 @@ func (c *LiveAWSCallerImpl) awsConfig(ctx context.Context, connectorID string) (
 	roleARN, externalID := liveRole(cfg)
 
 	if cfg["aws_access_key_id"] == "" && roleARN == "" {
-		return awssdk.Config{}, fmt.Errorf("awsConfig: connector %q: role_arn, readonly_role_arn, or aws_access_key_id is required", connectorID)
+		return awssdk.Config{}, fmt.Errorf("awsConfig: connector %q: role_arn, readonly_role_arn, or aws_access_key_id is required: %w", connectorID, errLiveCredentials)
 	}
 
 	if roleARN != "" {

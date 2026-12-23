@@ -124,8 +124,9 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	connectorSvc := connector.NewService(connector.NewPGRepo(pool), cipher).WithOrgDiscoverer(newAWSOrgDiscoverer())
 
 	// liveAWS makes real-time AWS API calls (IAM GetRole, …) using a connector's
-	// stored credentials. Mirrors the identical construction in serve.go (shared
-	// with MCP/chat) — the worker pod needs its own instance for VerifyCIRoleWorker.
+	// stored credentials. It is the only instance: connector roles trust only
+	// this pod's identity, so serve's live tools (MCP and chat) reach it over
+	// the internal RPC (mcp.LiveRPCHandler) instead of assuming roles themselves.
 	liveAWS := mcp.NewLiveAWSCaller(mcp.NewConnectorServiceAdapter(
 		func(ctx context.Context, id string) (map[string]string, error) {
 			c, err := connectorSvc.Get(ctx, id)
@@ -723,7 +724,12 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	if graphDB != nil {
 		rpcPort := envOr(getenv, "GRAPH_RPC_PORT", "8090")
 		safego(ctx, "graph-engine-internal-rpc", func() {
-			h := graphstore.NewHandler(graphDB)
+			// The live AWS reads ride the same listener and secret: connector
+			// roles trust only this pod's identity, so serve's live tools ask here.
+			h := internalRoutes{
+				graphstore.NewHandler(graphDB),
+				mcp.NewLiveRPCHandler(liveAWS, connectorSvc, getenv("GRAPH_RPC_SECRET")),
+			}
 			if err := graphstore.StartInternalServer(ctx, h, ":"+rpcPort, getenv("GRAPH_RPC_SECRET")); err != nil {
 				log.FromContext(ctx).Error().Err(err).Msg("graph engine: internal RPC server exited")
 			}
@@ -755,4 +761,13 @@ func worker(ctx context.Context, getenv func(string) string) error {
 // page and the enrich-stamped finding owner name the same team.
 func ownerTagKeys(getenv func(string) string) []string {
 	return asset.OwnerTagKeys(splitCSV(getenv("OWNER_TAG_KEYS")))
+}
+
+// internalRoutes mounts several route sets on the worker's internal RPC mux.
+type internalRoutes []interface{ Register(*http.ServeMux) }
+
+func (rs internalRoutes) Register(mux *http.ServeMux) {
+	for _, r := range rs {
+		r.Register(mux)
+	}
 }

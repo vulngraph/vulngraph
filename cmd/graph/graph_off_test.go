@@ -23,7 +23,7 @@ func TestServeGraphOffWarning(t *testing.T) {
 		want []string
 	}{
 		{name: "worker RPC", env: rpcWithSecret},
-		{name: "none", env: map[string]string{}, want: []string{"raw Cypher", "NL-to-Cypher"}},
+		{name: "none", env: map[string]string{}, want: []string{"raw Cypher", "NL-to-Cypher", "live AWS reads"}},
 		{name: "worker RPC without secret", env: rpcNoSecret, want: []string{"GRAPH_RPC_SECRET unset"}},
 	}
 	for _, tt := range tests {

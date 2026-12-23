@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
+	"github.com/vulngraph/vulngraph/internal/reason"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -76,6 +78,13 @@ func (w *RespondWorker) Work(ctx context.Context, job *river.Job[DecideArgs]) er
 		return river.JobCancel(fmt.Errorf("Work: %s: %w", job.Args.Finding.ID, respond.ErrAlertOnly))
 	}
 	d, err := w.respond.Decide(ctx, job.Args.Finding)
+	if errors.Is(err, reason.ErrNotConfigured) {
+		// Without an LLM no decision is made or recorded, so the finding stays
+		// undecided. Retrying cannot help; the next enrichment of the finding
+		// (on change, or the freshness backstop) enqueues a new decide once an
+		// LLM is configured.
+		return river.JobCancel(fmt.Errorf("Work: %s: %w", job.Args.Finding.ID, err))
+	}
 	if err != nil {
 		return fmt.Errorf("Work: %w", err)
 	}

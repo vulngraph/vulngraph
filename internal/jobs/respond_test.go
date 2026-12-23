@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/riverqueue/river"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
+	"github.com/vulngraph/vulngraph/internal/reason"
 )
 
 type fakeDecider struct {
@@ -36,4 +38,15 @@ func TestRespondWorker_DecideError(t *testing.T) {
 	w := &RespondWorker{respond: &fakeDecider{err: errors.New("llm down")}}
 	err := w.Work(context.Background(), &river.Job[DecideArgs]{Args: DecideArgs{Finding: finding.Finding{ID: "f1"}}})
 	require.ErrorContains(t, err, "Work")
+	var cancel *river.JobCancelError
+	require.False(t, errors.As(err, &cancel), "a real failure is returned normally so River retries it")
+}
+
+func TestRespondWorker_NoLLMConfiguredCancelsInsteadOfRetrying(t *testing.T) {
+	wrapped := fmt.Errorf("Decide: reason: %w", reason.ErrNotConfigured)
+	w := &RespondWorker{respond: &fakeDecider{err: wrapped}}
+	err := w.Work(context.Background(), &river.Job[DecideArgs]{Args: DecideArgs{Finding: finding.Finding{ID: "f1"}}})
+	var cancel *river.JobCancelError
+	require.True(t, errors.As(err, &cancel), "an unconfigured LLM cancels the job; retrying cannot help")
+	require.ErrorIs(t, err, reason.ErrNotConfigured)
 }

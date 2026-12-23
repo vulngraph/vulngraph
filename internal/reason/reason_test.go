@@ -342,7 +342,7 @@ func TestLLMDoer_NilSchemaRequestsNoReasoning(t *testing.T) {
 
 func TestLLMDoer_NilClientIsNotConfiguredError(t *testing.T) {
 	_, err := (&llmDoer{}).do(context.Background(), "s", "u")
-	require.ErrorIs(t, err, errNotConfigured)
+	require.ErrorIs(t, err, ErrNotConfigured)
 }
 
 // A truncated response must surface as a plain, distinguishable error rather

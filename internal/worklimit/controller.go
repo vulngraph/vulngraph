@@ -74,9 +74,9 @@ type Controller struct {
 	// heavyChecked marks a phase that passed CheckHeadroom, so it builds
 	// something. heavyDraining is set while it waits for light work to finish
 	// so that its replacement fits; light work is not admitted meanwhile.
-	heavyChecked, heavyDraining bool
-	// drainFloor is what a build that lost its drain needs, until a build of the
-	// class passes its headroom check.
+	heavyChecked, heavyDraining, heavyLost bool
+	// drainFloor is what a build that lost its drain needs. It applies to the
+	// next phase of the class only: that phase clears it unless it loses too.
 	drainFloor map[Class]int64
 	// pressureCancelled holds the leases the cancel mark has already cancelled.
 	pressureCancelled map[uint64]struct{}
@@ -311,7 +311,7 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 		c.heavy = class
 		c.heavyBase = c.status.MemoryUsedBytes
 		c.heavyProjected = c.heavyBase + c.lightPending + c.reserveFor(class)
-		c.heavyPeak, c.heavyChecked, c.heavyDraining = 0, false, false
+		c.heavyPeak, c.heavyChecked, c.heavyDraining, c.heavyLost = 0, false, false, false
 	} else {
 		if reason, cause := c.lightBlockedLocked(ticket); reason != "" {
 			return deferWork(reason, true, cause)
@@ -378,6 +378,11 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 				// measured peak is kept for the process: it may only rise.
 				if c.heavyChecked {
 					c.peak[class] = max(c.peak[class], c.heavyPeak)
+				}
+				// The floor lasts for one more phase. One that skipped the
+				// rebuild never reaches the headroom check that would clear it.
+				if !c.heavyLost {
+					delete(c.drainFloor, class)
 				}
 			}
 			cancel(nil)
@@ -472,6 +477,7 @@ func (c *Controller) CheckHeadroom(ctx context.Context, additional int64) error 
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		c.drainFloor[c.heavy] = max(additional, 0) + max(0, lastUsed-c.heavyBase)
+		c.heavyLost = true
 	}
 	for {
 		if err := ctx.Err(); err != nil {
@@ -497,8 +503,9 @@ func (c *Controller) CheckHeadroom(ctx context.Context, additional int64) error 
 			}
 			if !drainUntil.IsZero() {
 				// Only the memory the light work freed leaves the baseline; what
-				// the build itself already holds stays in its measured peak.
-				c.heavyBase -= max(0, drainStartUsed-used)
+				// the build itself already holds stays in its measured peak. The check
+				// failed at drainStartUsed and passes now, so usage has fallen.
+				c.heavyBase -= drainStartUsed - used
 				c.heavyPeak = max(0, used-c.heavyBase)
 			}
 			if lease {

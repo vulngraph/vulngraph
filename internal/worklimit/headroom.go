@@ -55,8 +55,8 @@ func (c *Controller) SetReserveFunc(class Class, size func() int64) {
 // the class measurably added while building. A measurement only ever rises, and
 // only a phase that built something records one, so a phase that skipped its
 // rebuild cannot make admission looser. A build that lost its drain raises the
-// reserve to what it needed until one passes its headroom check, so the next
-// admission drains instead of repeating the loss.
+// reserve to what it needed for the next phase of the class, so that admission
+// drains instead of repeating the loss.
 func (c *Controller) reserveFor(class Class) int64 {
 	r := max(c.reserve[class], c.peak[class], c.drainFloor[class])
 	if fn := c.reserveFn[class]; fn != nil {

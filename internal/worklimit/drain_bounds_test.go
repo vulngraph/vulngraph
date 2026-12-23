@@ -159,8 +159,9 @@ func TestLostDrainMakesNextAdmissionDrain(t *testing.T) {
 	release()
 
 	c.mu.Lock()
-	require.Empty(t, c.drainFloor, "a build that passed its check clears the floor")
+	floors := len(c.drainFloor)
 	c.mu.Unlock()
+	require.Zero(t, floors, "a build that passed its check clears the floor")
 }
 
 // A phase whose own deadline ends mid-drain is returned to the queue without
@@ -195,10 +196,135 @@ func TestReleaseForgetsPressureCancelledLease(t *testing.T) {
 	require.NoError(t, err)
 	setUsed(c, sample, sample.MemoryLimit*95/100)
 	c.mu.Lock()
-	require.Len(t, c.pressureCancelled, 1)
+	cancelled := len(c.pressureCancelled)
 	c.mu.Unlock()
+	require.Equal(t, 1, cancelled)
 	release()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	require.Empty(t, c.pressureCancelled)
+}
+
+// The floor lasts for one more phase. A phase that skips the rebuild never
+// reaches the headroom check, and must still clear it.
+func TestDrainFloorIsOneShot(t *testing.T) {
+	c, sample := ampleController(t)
+	c.drainMax = 20 * time.Millisecond
+	used := liveUsed(c, sample)
+	used.Store(1000 * mib)
+	c.Refresh()
+	releaseSync := admit(t, c, Sync, queued(t, c, Sync))
+	defer releaseSync()
+	floor := func() int64 {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.drainFloor[Graph]
+	}
+
+	ctx, release, err := c.tryAcquire(t.Context(), Graph, queued(t, c, Graph))
+	require.NoError(t, err)
+	used.Store(1500 * mib)
+	c.Refresh()
+	require.ErrorIs(t, c.CheckHeadroom(ctx, 2000*mib), ErrDeferred)
+	release()
+	require.Positive(t, floor(), "the lost drain left a floor")
+
+	// The next phase is admitted alone, builds nothing and releases cleanly.
+	releaseSync()
+	used.Store(100 * mib)
+	c.Refresh()
+	_, release, err = c.tryAcquire(t.Context(), Graph, queued(t, c, Graph))
+	require.NoError(t, err)
+	release()
+	require.Zero(t, floor(), "a phase that lost nothing clears the floor")
+}
+
+// A phase that loses its drain again keeps the floor for the one after it.
+func TestDrainFloorSurvivesAnotherLoss(t *testing.T) {
+	c, sample := ampleController(t)
+	c.drainMax = 20 * time.Millisecond
+	used := liveUsed(c, sample)
+	used.Store(1000 * mib)
+	c.Refresh()
+	releaseSync := admit(t, c, Sync, queued(t, c, Sync))
+	defer releaseSync()
+	for range 2 {
+		c.mu.Lock()
+		c.drainFloor[Graph] = 0
+		c.mu.Unlock()
+		used.Store(1000 * mib)
+		c.Refresh()
+		ctx, release, err := c.tryAcquire(t.Context(), Graph, queued(t, c, Graph))
+		require.NoError(t, err)
+		used.Store(1500 * mib)
+		c.Refresh()
+		require.ErrorIs(t, c.CheckHeadroom(ctx, 2000*mib), ErrDeferred)
+		release()
+		c.mu.Lock()
+		floor := c.drainFloor[Graph]
+		c.mu.Unlock()
+		require.Positive(t, floor)
+	}
+}
+
+func waitDraining(t *testing.T, c *Controller) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.heavyDraining
+	}, 5*time.Second, time.Millisecond)
+}
+
+// Light work grows while the build waits, so the peak seen against the old
+// baseline is too high. Once the drain is over the peak is what the build holds
+// above the rebased baseline.
+func TestDrainRebaseDiscardsPeakInflatedByLightWork(t *testing.T) {
+	c, sample := ampleController(t)
+	used := liveUsed(c, sample)
+	used.Store(1000 * mib) // a sync holding 1000 MiB
+	c.Refresh()
+	releaseSync := admit(t, c, Sync, queued(t, c, Sync))
+	ctx, releaseGraph, err := c.tryAcquire(t.Context(), Graph, queued(t, c, Graph))
+	require.NoError(t, err)
+	defer releaseGraph()
+	used.Store(1500 * mib) // the build has read 500 MiB
+	c.Refresh()
+	done := make(chan error, 1)
+	go func() { done <- c.CheckHeadroom(ctx, 1900*mib) }()
+	waitDraining(t, c)
+	used.Store(1900 * mib) // the light work grows by 400 MiB
+	c.Refresh()
+	used.Store(500 * mib) // then ends: the build's own memory is what is left
+	releaseSync()
+	c.Refresh()
+	require.NoError(t, <-done)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	require.Equal(t, 500*mib, c.heavyPeak, "the growth of the light work is not the build's")
+}
+
+// The baseline cannot push the peak below zero when usage at the drain's start
+// was already under the baseline the phase was admitted at.
+func TestDrainRebasePeakIsNeverNegative(t *testing.T) {
+	c, sample := ampleController(t)
+	used := liveUsed(c, sample)
+	used.Store(1000 * mib)
+	c.Refresh()
+	releaseSync := admit(t, c, Sync, queued(t, c, Sync))
+	ctx, releaseGraph, err := c.tryAcquire(t.Context(), Graph, queued(t, c, Graph))
+	require.NoError(t, err)
+	defer releaseGraph()
+	used.Store(800 * mib) // the sync already shrank by 200 MiB
+	c.Refresh()
+	done := make(chan error, 1)
+	go func() { done <- c.CheckHeadroom(ctx, 2600*mib) }()
+	waitDraining(t, c)
+	used.Store(300 * mib)
+	releaseSync()
+	c.Refresh()
+	require.NoError(t, <-done)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	require.GreaterOrEqual(t, c.heavyPeak, int64(0))
 }

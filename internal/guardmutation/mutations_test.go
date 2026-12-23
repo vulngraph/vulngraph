@@ -239,7 +239,6 @@ var mutations = []Mutation{
 		Old:  "drainUntil = minTime(drainUntil, deadline.Add(-c.buildReserve))", New: "_ = deadline",
 		Why: "a drain that runs into the job deadline leaves the build no time and fails it with a bare deadline error",
 	},
-
 	{
 		Guard: "TestPressureSpareEndsWhenCancelledLightWorkDoesNotReturn", Pkg: "./internal/worklimit",
 		File: "internal/worklimit/controller.go",
@@ -273,7 +272,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestDrainCompletionRebasesThePeakBaseline", Pkg: "./internal/worklimit",
 		File: "internal/worklimit/controller.go",
-		Old:  "c.heavyBase -= max(0, drainStartUsed-used)", New: "c.heavyBase = used + 0*drainStartUsed",
+		Old:  "c.heavyBase -= drainStartUsed - used", New: "c.heavyBase = used + 0*drainStartUsed",
 		Why: "rebasing to the current usage drops the build's own load-set memory from its measured peak",
 	},
 	{
@@ -281,6 +280,30 @@ var mutations = []Mutation{
 		File: "internal/worklimit/controller.go",
 		Old:  "\t\t\tdelete(c.pressureCancelled, id)\n", New: "",
 		Why: "cancelled leases accumulate for the life of the process",
+	},
+	{
+		Guard: "TestDrainFloorIsOneShot", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "\t\t\t\tif !c.heavyLost {\n\t\t\t\t\tdelete(c.drainFloor, class)\n\t\t\t\t}\n", New: "",
+		Why: "a floor left by a lost drain outlives phases that skip the rebuild and keeps deferring every graph admission beside light work",
+	},
+	{
+		Guard: "TestDrainFloorSurvivesAnotherLoss", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "\t\tc.heavyLost = true\n", New: "",
+		Why: "a build that loses its drain again would clear the floor on release and be admitted beside the same light work",
+	},
+	{
+		Guard: "TestDrainRebaseDiscardsPeakInflatedByLightWork", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "\t\t\t\tc.heavyPeak = max(0, used-c.heavyBase)\n", New: "",
+		Why: "the peak keeps the growth of light work seen while the build waited, overstating what the class needs",
+	},
+	{
+		Guard: "TestDrainRebasePeakIsNeverNegative", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "c.heavyPeak = max(0, used-c.heavyBase)", New: "c.heavyPeak = used - c.heavyBase",
+		Why: "a baseline above current usage would record a negative peak",
 	},
 	{
 		Guard: "TestKeyedClaimIsChargedAgainstHeadroom", Pkg: "./internal/worklimit",

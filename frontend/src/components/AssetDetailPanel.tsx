@@ -1,9 +1,10 @@
 import React, { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronUp, X, Sparkles, ExternalLink } from "lucide-react";
-import { useAsset, useAssetChanges, useBlastRadius, useFindings } from "../lib/queries";
+import { useAsset, useAssetChanges, useBlastRadius, useFindings, useGraphStatus } from "../lib/queries";
+import { REACH_NOT_MEASURED, reachMeasured } from "../lib/graphStatus";
 import { openAssistant } from "../lib/assistant";
-import { ScoreBadge, SeverityBadge } from "./ui";
+import { ErrorNote, ScoreBadge, SeverityBadge } from "./ui";
 import { MustFixBadge } from "./MustFixBadge";
 import { providerClass, typeMetaFor } from "../lib/assetMeta";
 import { SlideOver } from "./SlideOver";
@@ -292,6 +293,8 @@ export function AssetDetailPanel({ assetId, onClose }: Props) {
 function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void }) {
   const asset = useAsset(assetId);
   const blast = useBlastRadius(assetId, "out");
+  const graphStatus = useGraphStatus();
+  const reachKnown = reachMeasured(graphStatus.data, blast.isSuccess);
   const changes = useAssetChanges(assetId);
   const changeItems = changes.data?.changes ?? [];
   const findings = useFindings({ resource_id: assetId });
@@ -322,7 +325,9 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
   const findingTotal = a?.finding_count ?? topFindings.length;
   const findingsSummary = findings.isLoading
     ? "Loading…"
-    : findingTotal === 0
+    : findings.isError
+      ? "Findings unavailable"
+      : findingTotal === 0
       ? "No findings"
       : `${findingTotal} finding${findingTotal !== 1 ? "s" : ""}${worstFinding > 0 ? ` · worst ${worstFinding}` : ""}`;
 
@@ -330,9 +335,9 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
   const blastSummary = blast.isLoading
     ? "Loading…"
     : !blast.data
-      ? "—"
+      ? blast.isError ? REACH_NOT_MEASURED : "—"
       : blastOthers.length === 0
-        ? "No outbound reach"
+        ? reachKnown ? "No outbound reach" : REACH_NOT_MEASURED
         : `Reaches ${blastOthers.length}${blast.data.truncated ? "+" : ""} asset${blastOthers.length !== 1 ? "s" : ""}`;
 
   return (
@@ -461,7 +466,8 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
               {findings.isLoading && (
                 <span className="text-[11px] text-text-3">Loading…</span>
               )}
-              {!findings.isLoading && topFindings.length === 0 && (
+              {findings.isError && <ErrorNote message="Findings unavailable" />}
+              {!findings.isLoading && !findings.isError && topFindings.length === 0 && (
                 <span className="text-[11px] text-text-3">No findings.</span>
               )}
               {topFindings.map((f) => (
@@ -519,9 +525,10 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
               )}
               {!blast.isLoading && blast.data && blastOthers.length === 0 && (
                 <span className="text-[11px] text-text-3">
-                  No outbound reachability recorded.
+                  {reachKnown ? "No outbound reachability recorded." : `${REACH_NOT_MEASURED} — the graph is not ready.`}
                 </span>
               )}
+              {blast.isError && <ErrorNote message={REACH_NOT_MEASURED} />}
             </Disclosure>
 
             {/* Change history — collapsed by default, matches AssetDetail.tsx */}

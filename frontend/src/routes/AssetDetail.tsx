@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { useAsset, useBlastRadius, useFinding, useFindings, useAssetChanges } from "../lib/queries";
+import { useAsset, useBlastRadius, useFinding, useFindings, useAssetChanges, useGraphStatus } from "../lib/queries";
+import { REACH_NOT_MEASURED, reachMeasured } from "../lib/graphStatus";
 import type { Finding } from "../lib/api";
 import { BackLink, Card, Empty, ErrorNote, KevBadge, Loading, ScoreBadge, SeverityBadge } from "../components/ui";
 import { GraphView } from "../components/GraphView";
@@ -39,6 +40,8 @@ export function AssetDetail() {
     }
   }, [id]);
   const blast = useBlastRadius(id, blastDir);
+  const graphStatus = useGraphStatus();
+  const reachKnown = reachMeasured(graphStatus.data, blast.isSuccess);
   const findings = useFindings({ resource_id: id });
   const findingItems = findings.data?.pages.flatMap((p) => p.items) ?? [];
   // findingItems is a single ~200-row page of an infinite query never advanced
@@ -189,6 +192,7 @@ export function AssetDetail() {
             )}
           </h2>
           {findings.isLoading && <Loading />}
+          {findings.isError && <ErrorNote message="Findings unavailable — this is not evidence the asset has none." />}
           {findings.data && findingItems.length === 0 && <Empty message="No findings on this asset." />}
           {findingItems.length > 0 && (
             <div className="space-y-px">
@@ -225,7 +229,10 @@ export function AssetDetail() {
                 : `Through its ${blast.data.via_pods} pod${blast.data.via_pods !== 1 ? "s" : ""}: a workload's own row has no outgoing edges, its pods do.`}
             </p>
           )}
-          {blast.data && blast.data.assets.length <= 1 && (
+          {blast.data && blast.data.assets.length <= 1 && !reachKnown && (
+            <Empty message={`${REACH_NOT_MEASURED} — the graph is not ready, so an empty result is not evidence of isolation.`} />
+          )}
+          {blast.data && blast.data.assets.length <= 1 && reachKnown && (
             isIdentityAsset(asset.data?.type) ? (
               <div className="rounded-lg border border-border-subtle bg-surface p-4 text-[11px] text-text-2">
                 <span className="mb-1 block font-medium text-text">Identity asset</span>

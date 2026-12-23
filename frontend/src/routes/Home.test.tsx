@@ -165,3 +165,109 @@ test("with connectors configured it does not show the first-run prompt", async (
   expect(await screen.findByText("connectors synced")).toBeInTheDocument();
   expect(screen.queryByText("Connect your first source")).not.toBeInTheDocument();
 });
+
+const okConnector = { id: "c1", type: "aws", name: "aws-1", sync_status: "ok", last_synced_at: "2026-06-15T00:00:00Z", stale: false, partially_stale: false };
+const monitorOnlyClusters = { items: [
+  { check_id: "aws-privesc-01", title: "IAM expected", severity: "critical", source: "cspm", max_score: 20,
+    worst_band: "monitor", instances: 5, resources: 5, known_exploited: false, last_detected: "2026-06-10T00:00:00Z" },
+] };
+
+test.each([
+  ["stale", { stale: true }, "1 stale"],
+  ["partially stale", { partially_stale: true }, "1 partially stale"],
+])("a connector with sync ok but %s is not counted as synced and the banner is not an all-clear", async (_n, flags, sub) => {
+  server.use(
+    http.get("/api/connectors", () => HttpResponse.json([{ ...okConnector, ...flags }])),
+    http.get("/api/findings/clusters", () => HttpResponse.json(monitorOnlyClusters)),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+
+  expect(await screen.findByText("0/1")).toBeInTheDocument();
+  expect(screen.getByText(sub)).toBeInTheDocument();
+  expect(await screen.findByText(/connectors not fully synced/)).toBeInTheDocument();
+  expect(screen.queryByText(/No actionable findings right now/)).not.toBeInTheDocument();
+});
+
+test("a fully synced connector still reads as synced with the all-clear banner", async () => {
+  server.use(
+    http.get("/api/connectors", () => HttpResponse.json([okConnector])),
+    http.get("/api/findings/clusters", () => HttpResponse.json(monitorOnlyClusters)),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+  expect(await screen.findByText("1/1")).toBeInTheDocument();
+  expect(await screen.findByText(/No actionable findings right now/)).toBeInTheDocument();
+});
+
+test("a failed verdict queue shows an error, not 'No verdicts waiting'", async () => {
+  server.use(
+    http.get("/api/queue", () => HttpResponse.json({ detail: "boom" }, { status: 500 })),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+
+  expect(await screen.findByText("Could not load the verdict queue")).toBeInTheDocument();
+  expect(screen.queryByText("No verdicts waiting")).not.toBeInTheDocument();
+  expect(screen.queryByText(/nothing parked for you/)).not.toBeInTheDocument();
+});
+
+test("a failed findings summary shows an error, not 'Nothing needs a fix right now'", async () => {
+  server.use(
+    http.get("/api/findings/summary", () => HttpResponse.json({ detail: "boom" }, { status: 500 })),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+
+  expect((await screen.findAllByText("Could not load findings")).length).toBeGreaterThan(0);
+  expect(screen.queryByText("Nothing needs a fix right now")).not.toBeInTheDocument();
+});
+
+test("an empty queue that loaded still reads as no verdicts waiting", async () => {
+  server.use(...baseHandlers());
+  renderApp("/");
+  expect(await screen.findByText("No verdicts waiting")).toBeInTheDocument();
+});
+
+test("unscored findings with an empty page band say not scored yet, never nothing needs a fix", async () => {
+  server.use(
+    http.get("/api/findings/summary", () => HttpResponse.json({ total: 40, by_severity: {}, by_band: {} })),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+
+  expect(await screen.findByText("40 findings not scored yet")).toBeInTheDocument();
+  expect(screen.queryByText("Nothing needs a fix right now")).not.toBeInTheDocument();
+  expect(screen.queryByText(/No open finding scores/)).not.toBeInTheDocument();
+});
+
+test("a fully scored account with an empty page band keeps the all-clear card", async () => {
+  server.use(
+    http.get("/api/findings/summary", () =>
+      HttpResponse.json({ total: 10, by_severity: {}, by_band: { high: 4, pipeline: 3, monitor: 3 } })),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+  expect(await screen.findByText("Nothing needs a fix right now")).toBeInTheDocument();
+});
+
+test("a ready graph with almost no nodes beside a real inventory says correlation is pending", async () => {
+  server.use(
+    ...baseHandlers(),
+    http.get("/api/graph/status", () => HttpResponse.json({ ready: true, state: "ready", node_count: 2 })),
+  );
+  renderApp("/");
+  expect(await screen.findByText(/graph not built from your inventory yet \(correlation pending\)/)).toBeInTheDocument();
+});
+
+test("a ready graph far smaller than the inventory is not flagged when it has real nodes", async () => {
+  server.use(
+    ...baseHandlers(),
+    http.get("/api/graph/status", () => HttpResponse.json({ ready: true, state: "ready", node_count: 300 })),
+    http.get("/api/graph/stats", () =>
+      HttpResponse.json({ nodes: { assets: 300, roles: 0, repos: 0 }, last_rebuilt: "2026-10-01T12:00:00Z", ready: true })),
+  );
+  renderApp("/");
+  expect(await screen.findByText(/^300 nodes/)).toBeInTheDocument();
+  expect(screen.queryByText(/correlation pending/)).not.toBeInTheDocument();
+});

@@ -137,3 +137,33 @@ test("shows the pull request an agent opened for the finding", async () => {
   expect(await screen.findByText("Resolved after PR #7 merged")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "acme-corp/infra #7" })).toBeInTheDocument();
 });
+
+function withBlast(blast: Record<string, unknown>) {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/f1", () => HttpResponse.json({ ...context, blast })),
+    http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })),
+    http.get("/api/assets/i-123/blast-radius", () =>
+      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, assets: [], edges: [] }),
+    ),
+    http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false })),
+  );
+}
+
+test.each([
+  ["known omitted", { count: 0 }],
+  ["known false", { count: 0, known: false }],
+])("zero blast with %s reads as unmeasured, never isolated", async (_n, blast) => {
+  withBlast(blast);
+  renderApp("/investigate/findings/f1");
+
+  expect(await screen.findByText("Blast radius unmeasured")).toBeInTheDocument();
+  expect(screen.queryByText(/Isolated/)).not.toBeInTheDocument();
+});
+
+test("zero blast measured as known reads as isolated", async () => {
+  withBlast({ count: 0, known: true });
+  renderApp("/investigate/findings/f1");
+
+  expect(await screen.findByText(/Isolated — no reachable assets/)).toBeInTheDocument();
+});

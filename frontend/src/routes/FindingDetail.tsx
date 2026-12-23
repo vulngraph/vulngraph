@@ -220,8 +220,8 @@ export function FindingDetail() {
             )}
             {(f.blast.count ?? 0) === 0 && (
               <div className="text-[11px] text-text-3 mt-1">
-                {f.blast.known === false ? (
-                  <span className="text-amber" title="The blast-radius walk failed — this is not evidence the resource is isolated.">
+                {f.blast.known !== true ? (
+                  <span className="text-amber" title="The blast-radius walk did not report a measurement — this is not evidence the resource is isolated.">
                     Blast radius unmeasured
                   </span>
                 ) : (

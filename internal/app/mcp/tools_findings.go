@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/vulngraph/vulngraph/internal/app/assetctx"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -13,6 +14,13 @@ import (
 type FindingSummarizer interface {
 	Summary(ctx context.Context, f finding.Filter) (finding.Summary, error)
 }
+
+// list_findings' page size: the default is small enough that a page of rows
+// fits under maxResultBytes, and the maximum is what still fits at all.
+const (
+	defaultFindingsLimit = 50
+	maxFindingsLimit     = 100
+)
 
 var listFindingsArgs = listArgs{
 	strs:  []string{"source", "resource_id", "check_id", "owner", "environment", "sort", "cursor"},
@@ -27,7 +35,8 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			"pass next_cursor back as cursor for the next page (absent on the last page). " +
 			"Each row carries its suppression standing: is_suppressed / exception_expired are only present when suppression_known is true; " +
 			"suppression_known false means NOT MEASURED, never 'not suppressed'. " +
-			"Resolved findings are left out unless include_resolved is true.",
+			"Resolved findings are left out unless include_resolved is true. " +
+			"Rows leave out the long free text (description, remediation, metadata): get_finding_context returns them for one finding.",
 		InputSchema: objSchema(map[string]any{
 			"source":           strProp("filter by source (cspm, supply_chain; nuclei is historical)"),
 			"severity":         strProp("filter by severity: critical, high, medium, low or info"),
@@ -40,13 +49,19 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			"safe":             boolProp("only findings classed safe to fix"),
 			"include_resolved": boolProp("also return findings that have been resolved (default false)"),
 			"sort":             strProp("score (highest enriched score first, the default) or detected (newest first)"),
-			"limit":            intProp("page size (default and maximum 200)"),
+			"limit":            intProp(fmt.Sprintf("page size (1-%d, default %d)", maxFindingsLimit, defaultFindingsLimit)),
 			"cursor":           strProp("next_cursor of the previous page"),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			q, err := listFindingsArgs.query(args)
 			if err != nil {
 				return nil, fmt.Errorf("list_findings: %w", err)
+			}
+			if !q.Has("limit") {
+				q.Set("limit", strconv.Itoa(defaultFindingsLimit))
+			}
+			if n, _ := strconv.Atoi(q.Get("limit")); n < 1 || n > maxFindingsLimit {
+				return nil, fmt.Errorf("list_findings: %w: limit must be between 1 and %d", errInvalidParams, maxFindingsLimit)
 			}
 			if raw := args["severity"]; raw != nil {
 				s, _ := raw.(string)
@@ -70,7 +85,11 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			if err != nil {
 				return nil, fmt.Errorf("list_findings: %w", err)
 			}
-			out := map[string]any{"findings": h.findingRows(ctx, fs), "count": len(fs)}
+			rows := h.findingRows(ctx, fs)
+			for i := range rows {
+				rows[i].Description, rows[i].Remediation, rows[i].Metadata = "", "", nil
+			}
+			out := map[string]any{"findings": rows, "count": len(fs)}
 			if next := finding.NextCursor(fs, f); next != "" {
 				out["next_cursor"] = next
 			}

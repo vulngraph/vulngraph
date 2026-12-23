@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/assetctx"
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
@@ -175,7 +177,6 @@ func TestListFindings_Params(t *testing.T) {
 		"include_resolved":                         {map[string]any{"include_resolved": true}, []string{"f1", "f2", "f3", "f5", "f4"}},
 		"filters combine":                          {map[string]any{"include_resolved": true, "check_id": "c1", "owner": "payments"}, []string{"f1", "f5"}},
 		"limit":                                    {map[string]any{"limit": 2}, []string{"f1", "f2"}},
-		"limit 0 is the default":                   {map[string]any{"limit": 0}, []string{"f1", "f2", "f3", "f4"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := callListFindings(t, viewerCtx(), h, tc.args)
@@ -192,6 +193,7 @@ func TestListFindings_PassesTheFilterTheRESTHandlerBuilds(t *testing.T) {
 	rpc(t, h, toolCall(t, "list_findings", map[string]any{}))
 	assert.True(t, got.SortByScore, "score desc is the default, as on GET /api/findings")
 	assert.False(t, got.IncludeResolved)
+	assert.Equal(t, defaultFindingsLimit, got.Limit, "the default page fits under the response cap")
 
 	rpc(t, h, toolCall(t, "list_findings", map[string]any{
 		"owner": "@acme/Payments", "min_score": 40, "must_fix": true, "safe": true, "limit": 5, "cursor": "c", "sort": "detected",
@@ -212,6 +214,8 @@ func TestListFindings_InvalidParams(t *testing.T) {
 		"min_score negative":      {"min_score": -1},
 		"min_score string":        {"min_score": "high"},
 		"limit negative":          {"limit": -1},
+		"limit zero":              {"limit": 0},
+		"limit over the maximum":  {"limit": maxFindingsLimit + 1},
 		"limit string":            {"limit": "5"},
 		"must_fix string":         {"must_fix": "yes"},
 		"safe number":             {"safe": 1},
@@ -394,4 +398,61 @@ func TestGetFindingsSummary_MatchesREST(t *testing.T) {
 	var rest map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &rest))
 	assert.Equal(t, rest, fencedBody(t, rpcCtx(t, viewerCtx(), h, toolCall(t, "get_findings_summary", map[string]any{}))))
+}
+
+// realisticFindings is a repo of n findings sized like a real estate's: long
+// titles, ARNs, advisory descriptions, remediation text and scanner metadata.
+func realisticFindings(n int) *memFindingRepo {
+	repo := &memFindingRepo{accounts: map[string]string{}}
+	for i := range n {
+		id := fmt.Sprintf("%064x", i)
+		repo.rows = append(repo.rows, finding.Finding{
+			ID: id, Source: "supply_chain", Type: "vulnerability", Severity: finding.SeverityHigh,
+			Title:        fmt.Sprintf("CVE-2026-%05d in libexample-%d: heap overflow in the request parser allows remote code execution", i, i),
+			Description:  strings.Repeat("A crafted request makes the parser write past the end of its buffer. ", 12),
+			ResourceType: "package", ResourceID: fmt.Sprintf("pkg:deb/debian/libexample-%d@1.2.3-4+deb12u%d?arch=amd64", i, i),
+			ResourceName: fmt.Sprintf("libexample-%d", i), Region: "eu-west-1", CheckID: fmt.Sprintf("CVE-2026-%05d", i),
+			Remediation: strings.Repeat("Upgrade libexample to 1.2.4 or later and rebuild the images that ship it. ", 6),
+			Metadata:    map[string]string{"references": strings.Repeat("https://security-tracker.example/CVE ", 10), "fixed_version": "1.2.4"},
+			DetectedAt:  findingsT0, FirstDetectedAt: findingsT0, EnrichedAt: findingsT0,
+			Score: uint8(90 - i%50), ScoreBand: "high", SafetyClass: "caution", FixTarget: "repo:acme/platform-images",
+			MustFixClass: "elevated", MustFixReason: "internet-reachable (2 hops) · blast 42",
+			OwnerTeam: "platform", OwnerSource: "codeowners", OwnerConfidence: "high", Environment: "prod",
+			LastObservedAt: findingsT0,
+		})
+	}
+	return repo
+}
+
+// The default page, and the largest page limit allows, fit under the response
+// cap whole; the full rows the tool leaves out would not.
+func TestListFindings_DefaultPageFitsTheCap(t *testing.T) {
+	repo := realisticFindings(300)
+	h, _ := findingsHandler(repo)
+	for name, tc := range map[string]struct {
+		args map[string]any
+		want int
+	}{
+		"default":       {map[string]any{}, defaultFindingsLimit},
+		"maximum limit": {map[string]any{"limit": maxFindingsLimit}, maxFindingsLimit},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resp := rpcCtx(t, viewerCtx(), h, toolCall(t, "list_findings", tc.args))
+			require.Len(t, resp.Result.(map[string]any)["content"].([]any), 1, "no truncation notice")
+			out := fencedBody(t, resp)
+			require.NotContains(t, out, truncatedKey)
+			require.Len(t, out["findings"], tc.want)
+			require.NotEmpty(t, out["next_cursor"], "a full page pages on")
+			row := out["findings"].([]any)[0].(map[string]any)
+			for _, long := range []string{"description", "remediation", "metadata"} {
+				require.NotContains(t, row, long, "list rows leave the long text to get_finding_context")
+			}
+			require.Contains(t, row, "title")
+			require.Contains(t, row, "suppression_known")
+		})
+	}
+
+	full, err := json.Marshal(assetctx.Unmeasured(repo.rows[:finding.DefaultLimit]))
+	require.NoError(t, err)
+	require.Greater(t, len(full), maxResultBytes, "the fixture is sized like a real estate: the REST default page of full rows overflows")
 }

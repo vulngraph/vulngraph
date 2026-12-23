@@ -8499,6 +8499,41 @@ var mutations = []Mutation{
 		New:  "if ctxErr := ctx.Err(); ctxErr != nil && false {",
 		Why:  "a sync cancelled while the carried facts are read still writes, under its detached budget, and erases the stored registry facts",
 	},
+	{
+		Guard: "TestCapResult", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/result_cap.go",
+		Old:  "\tif fields, ok := decodeFields(payload); ok {\n",
+		New:  "\tif fields, ok := decodeFields(payload); ok {\n\t\treturn string(payload[:maxResultBytes]), noticeFor(t)\n",
+		Why:  "an over-cap MCP result is cut at a byte offset, so the client receives invalid JSON that does not say how to page",
+	},
+	{
+		Guard: "TestCapResult", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/result_cap.go",
+		Old:  "\t\tif f.key == \"next_cursor\" {\n\t\t\tt.NextCursorDropped = true\n\t\t\tcontinue\n\t\t}\n",
+		New:  "",
+		Why:  "a shortened page keeps its next_cursor, so paging on silently skips the rows the cap dropped",
+	},
+	{
+		Guard: "TestListFindings_DefaultPageFitsTheCap", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_findings.go",
+		Old:  "\t\t\t\trows[i].Description, rows[i].Remediation, rows[i].Metadata = \"\", \"\", nil\n",
+		New:  "\t\t\t\t_ = rows[i]\n",
+		Why:  "list_findings rows carry every finding's description, remediation and metadata, so a default page overflows the response cap",
+	},
+	{
+		Guard: "TestListDecisions_DefaultPageFitsTheCap", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_decisions.go",
+		Old:  "const defaultDecisionsLimit = 25\n",
+		New:  "const defaultDecisionsLimit = 100\n",
+		Why:  "list_decisions with no arguments asks for the REST page size, which overflows the response cap",
+	},
+	{
+		Guard: "TestListDecisions_DefaultPageIsLean", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_decisions.go",
+		Old:  "\t\t\tif !details {\n",
+		New:  "\t\t\tif !details && false {\n",
+		Why:  "every default list_decisions row carries its raw audit details, the bulk of an oversized page",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

@@ -32,6 +32,11 @@ const coldStartNote = "confidence_reason cold_start means cold start (no outcome
 	"Denials alone can move the band only to low, so for a resource type with no executor action (an IAM role, say) confidence cannot rise above low: denying its proposals does not make the escalations stop. " +
 	"thin_history means some outcomes but too few, measured means the band rests on enough evidence, unknown means the record or lookup does not say."
 
+// defaultDecisionsLimit is list_decisions' page size when none is asked for:
+// small enough that a page of decisions, each with its fix guidance, fits
+// under maxResultBytes.
+const defaultDecisionsLimit = 25
+
 // WithDecisions registers the read-only decision trail and review queue tools.
 func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler {
 	h.register(tool{
@@ -52,20 +57,30 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 	h.register(tool{
 		Name: "list_decisions",
 		Description: "One page of the agent decision trail, newest first, as GET /api/decisions: each decision's action, actor, target finding (title and resource), " +
-			"the fix guidance if one fits, its confidence_reason and its details. " + coldStartNote + " next_cursor is present when more remain; pass it as cursor for the next page. Read only.",
+			"the fix guidance if one fits and its confidence_reason. details (the decision's raw audit record: rationale, concerns, plan notes) and target_remediation " +
+			"are left out unless include_details is true; get_finding_context carries the full reasoning of one finding. " + coldStartNote +
+			" next_cursor is present when more remain; pass it as cursor for the next page. Read only.",
 		InputSchema: objSchema(map[string]any{
-			"limit":  intProp("page size (1-100, default 100)"),
-			"cursor": strProp("next_cursor from the previous page"),
+			"limit":           intProp(fmt.Sprintf("page size (1-%d, default %d)", respond.DecisionsPageLimit, defaultDecisionsLimit)),
+			"cursor":          strProp("next_cursor from the previous page"),
+			"include_details": boolProp("also return each decision's details and target_remediation (default false; use a small limit)"),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			limit, err := optionalInt(args, "limit")
 			if err != nil {
 				return nil, fmt.Errorf("list_decisions: %w", err)
 			}
-			if limit < 0 || limit > respond.DecisionsPageLimit {
+			if args["limit"] == nil {
+				limit = defaultDecisionsLimit
+			}
+			if limit < 1 || limit > respond.DecisionsPageLimit {
 				return nil, fmt.Errorf("list_decisions: %w: limit must be between 1 and %d", errInvalidParams, respond.DecisionsPageLimit)
 			}
 			cursor, err := optionalString(args, "cursor")
+			if err != nil {
+				return nil, fmt.Errorf("list_decisions: %w", err)
+			}
+			details, err := optionalBool(args, "include_details")
 			if err != nil {
 				return nil, fmt.Errorf("list_decisions: %w", err)
 			}
@@ -75,6 +90,11 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 			}
 			if err != nil {
 				return nil, fmt.Errorf("list_decisions: %w", err)
+			}
+			if !details {
+				for i := range page.Items {
+					page.Items[i].Details, page.Items[i].TargetRemediation = "", ""
+				}
 			}
 			return page, nil
 		},

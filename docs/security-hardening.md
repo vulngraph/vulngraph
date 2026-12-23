@@ -936,7 +936,7 @@ Mitigations, in order of value:
    the write path (the scanner has no cloud identity at all). Setting
    `serveName` without `ExecutorServiceAccount` makes the hub trust refuse
    serve, which then has no cloud identity (connector Test and Approve & run
-   fail). serve itself still holds the write path: this narrows
+   fail; live reads keep working, since the worker makes them). serve itself still holds the write path: this narrows
    who can bypass the approval rules, it does not remove the bypass. IRSA,
    `aws.enabled` web identity and `TrustType=principal` cannot do this; there
    serve and the worker share one identity.

@@ -664,7 +664,8 @@ container), `secret-key` (32-byte base64; encrypts connector credentials
 and alert-channel secrets at rest and signs second-admin approval grants),
 `llm-api-key` (the LLM provider key, from `secret.llmApiKey`, or the deprecated
 `secret.anthropicApiKey`), `graph-rpc-secret` (shared-secret auth on the internal graph engine
-RPC port, read as `GRAPH_RPC_SECRET`; `secret.graphRpcSecretKey` renames the key, e.g. for an
+RPC port, which also carries the live AWS reads serve's MCP and chat tools ask the worker to make,
+read as `GRAPH_RPC_SECRET`; `secret.graphRpcSecretKey` renames the key, e.g. for an
 out-of-band Secret made for an earlier release), plus `postgres-password`,
 `postgres-superuser-password`, `postgres-scanner-password`,
 `clickhouse-password`, `clickhouse-migrate-password` and

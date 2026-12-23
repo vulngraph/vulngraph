@@ -248,7 +248,9 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 // non-zero recorded count that differs from the live one is an older but
 // plausible measurement and stands.
 func reconcileBlast(r *Reasoning, live respond.BlastSummary) {
-	if r.BlastRadiusKnown && r.BlastRadius == 0 && live.Known && live.Count > 0 {
+	// A recorded zero for a type the graph does not walk was never a
+	// measurement: decisions made before the walk said so recorded one.
+	if r.BlastRadiusKnown && r.BlastRadius == 0 && (live.Known && live.Count > 0 || live.UnmeasuredReason != "") {
 		r.BlastRadiusKnown = false
 	}
 }

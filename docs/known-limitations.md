@@ -56,6 +56,11 @@ limits are in [capabilities](capabilities.md).
   are not modelled, so the queries can miss real paths. Blast radius and risk propagation still
   walk security-group membership both ways, so they can count members of one group that cannot
   reach each other: an upper bound, not a path.
+- **Some asset types have no blast radius.** The walk follows only relationships the graph
+  loads, so it cannot leave a package, a subnet, a cloud account or a data class, and it has no
+  edge from an Elastic IP to the instance it is attached to. For those types the blast radius is
+  reported unmeasured, with the reason, never as 0. A package's reach is read through
+  `repository_lineage` and its install locations instead.
 - **Internet exposure is "confirmed" only at the network layers Vulngraph reads.** An EC2
   edge marked `public_access=confirmed` means a public address, a security group rule open to
   the internet on that port, and an observed public route. An unread route or security-group

@@ -3,6 +3,7 @@ package respond
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -220,15 +221,24 @@ func (s *Service) WithExecutorCapability(c ActionApplicability) *Service {
 // never read as evidence there was nothing to see. The caller cannot reach the
 // count without also being handed the known-ness.
 func (s *Service) blastRadiusFor(ctx context.Context, resourceID string) (radius asset.BlastRadius, known bool) {
-	if br, err := s.blast.BlastRadius(ctx, resourceID, blastDepth); err == nil {
+	br, err := s.blast.BlastRadius(ctx, resourceID, blastDepth)
+	if err == nil {
 		return br, true
+	}
+	if errors.Is(err, asset.ErrBlastUnwalkable) {
+		// The seed is real, but its type has no walk: keep the seed (it carries
+		// the provenance) and report the radius unmeasured. summarizeBlast says why.
+		return br, false
 	}
 	resolved, err := s.blast.ResolveID(ctx, resourceID)
 	if err != nil || resolved == resourceID {
 		// Not fatal, but not a measurement either: the action is sized by a human.
 		return asset.BlastRadius{}, false
 	}
-	br, err := s.blast.BlastRadius(ctx, resolved, blastDepth)
+	br, err = s.blast.BlastRadius(ctx, resolved, blastDepth)
+	if errors.Is(err, asset.ErrBlastUnwalkable) {
+		return br, false
+	}
 	if err != nil {
 		return asset.BlastRadius{}, false
 	}

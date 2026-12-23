@@ -334,6 +334,9 @@ func publicRepositoryNote(e respond.ExposureFlags) string {
 // unknown, never as "0 reachable assets".
 func blastLine(bl respond.BlastSummary) string {
 	if !bl.Known {
+		if bl.UnmeasuredReason != "" {
+			return "- Blast radius: unmeasured — " + fence(bl.UnmeasuredReason) + " — this is NOT an empty blast radius; do not describe it as 0 reachable assets\n"
+		}
 		return "- Blast radius: unknown (lookup failed — this is NOT an empty blast radius)\n"
 	}
 	line := fmt.Sprintf("- Blast radius: %d reachable asset(s)", bl.Count)

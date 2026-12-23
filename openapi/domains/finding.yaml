@@ -689,6 +689,14 @@ components:
                 False means this live walk failed, so count is left at its
                 zero value — render as "unmeasured", never as a measured
                 "0 reachable assets".
+            unmeasured_reason:
+              type: string
+              description: >-
+                Present only when known is false and the cause is structural:
+                the graph does not walk the resource's type (a package, an
+                Elastic IP, a subnet, an account), so its blast radius is
+                unmeasured. For a package it also names the repository_lineage
+                reach when there is any.
             by_type: { type: object, additionalProperties: { type: integer } }
             can_assume: { type: array, items: { type: string } }
             truncated: { type: boolean }

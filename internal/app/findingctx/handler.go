@@ -242,10 +242,13 @@ type blastResp struct {
 	// value): false means the LIVE walk this response was built from failed,
 	// so Count is left at its zero value and the UI must render "unmeasured"
 	// rather than a measured "0 reachable assets".
-	Known     bool           `json:"known"`
-	ByType    map[string]int `json:"by_type,omitempty"`
-	CanAssume []string       `json:"can_assume,omitempty"`
-	Truncated bool           `json:"truncated"`
+	Known bool `json:"known"`
+	// UnmeasuredReason, only when known is false, says why the radius was not
+	// measured when the graph does not walk the resource's type.
+	UnmeasuredReason string         `json:"unmeasured_reason,omitempty"`
+	ByType           map[string]int `json:"by_type,omitempty"`
+	CanAssume        []string       `json:"can_assume,omitempty"`
+	Truncated        bool           `json:"truncated"`
 	// GraphAssets and GraphEdges carry the raw BFS result so the finding-detail
 	// page can render the blast-radius graph without a second API call.
 	GraphAssets []blastAssetResp `json:"graph_assets,omitempty"`
@@ -384,11 +387,12 @@ func ToResponse(fc FindingContext) Response {
 			EdgeTier:          edgeTier(fc.Exposure),
 		},
 		Blast: blastResp{
-			Count:     fc.Blast.Count,
-			Known:     fc.Blast.Known,
-			ByType:    fc.Blast.ByType,
-			CanAssume: fc.Blast.CanAssume,
-			Truncated: fc.Blast.Truncated,
+			Count:            fc.Blast.Count,
+			Known:            fc.Blast.Known,
+			UnmeasuredReason: fc.Blast.UnmeasuredReason,
+			ByType:           fc.Blast.ByType,
+			CanAssume:        fc.Blast.CanAssume,
+			Truncated:        fc.Blast.Truncated,
 
 			GraphAssetsTotal:     fc.Blast.GraphAssetsTotal,
 			GraphEdgesTotal:      fc.Blast.GraphEdgesTotal,

@@ -225,7 +225,11 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 					"not measured: the blast-radius walk is not limited to this credential's accounts; use run_cypher, which is"
 				return out, nil
 			}
-			br, err := assets.BlastRadius(ctx, id, 2)
+			br, err := assets.BlastRadius(ctx, id, graphschema.BlastDepth)
+			if reason := asset.BlastUnwalkableReason(err); reason != "" {
+				out["blast_radius_known"], out["blast_radius_reason"] = false, reason
+				return out, nil
+			}
 			if err != nil {
 				log.FromContext(ctx).Warn().Err(err).Str("asset_id", id).Msg("mcp: get_asset_context blast radius unavailable")
 				out["blast_radius_known"], out["blast_radius_reason"] = false, "the blast-radius walk failed"

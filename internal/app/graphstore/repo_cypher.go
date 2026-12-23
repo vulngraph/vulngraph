@@ -5,8 +5,60 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
+
+const (
+	blastSeedLabelQuery = `MATCH (n) WHERE n.id = $id RETURN label(n) LIMIT 1`
+	blastSeedTypeQuery  = `MATCH (n:Asset) WHERE n.id = $id RETURN n.type LIMIT 1`
+)
+
+// blastSeedWalkable proves the seed is a loaded node of a type the graph can
+// walk out of: ErrBlastSeedMissing when it is absent, a
+// *asset.BlastUnwalkableError when its label (or, on Asset, its type) has no
+// walkable exit.
+func blastSeedWalkable(q GraphQuerier, seedID string) error {
+	label, present, err := firstString(q, blastSeedLabelQuery, seedID)
+	if err != nil {
+		return err
+	}
+	if !present {
+		return ErrBlastSeedMissing
+	}
+	if why := graphschema.BlastUnwalkedLabelReason(label); why != "" {
+		return &asset.BlastUnwalkableError{Type: label, Why: why}
+	}
+	if label != NodeAsset {
+		return nil
+	}
+	typ, _, err := firstString(q, blastSeedTypeQuery, seedID)
+	if err != nil {
+		return err
+	}
+	return asset.BlastUnwalkable(typ)
+}
+
+// firstString reads the first column of the first row, if there is one.
+func firstString(q GraphQuerier, query, id string) (string, bool, error) {
+	rows, err := q.Query(query, map[string]any{"id": id})
+	if err != nil {
+		return "", false, fmt.Errorf("firstString: %w", err)
+	}
+	defer rows.Close()
+	if !rows.HasNext() {
+		return "", false, nil
+	}
+	vals, err := rows.Next()
+	if err != nil {
+		return "", false, fmt.Errorf("firstString: %w", err)
+	}
+	if len(vals) == 0 {
+		return "", true, nil
+	}
+	return strVal(vals[0]), true, nil
+}
 
 // runBlastRadiusNamedQuery dispatches "blast_radius" and "full_blast_radius_3hop"
 // to blastRadiusGraph instead of executing their catalog Query string: that

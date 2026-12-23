@@ -203,6 +203,12 @@ func (b BlastRadius) Evaluate(ctx context.Context, f finding.Finding) (Factor, b
 		return Factor{}, false, nil
 	}
 	n, bd, err := b.countWithBreakdown(ctx, f.ResourceID)
+	if reason := asset.BlastUnwalkableReason(err); reason != "" {
+		// Structural, not a failed read: retrying cannot measure it, so it is
+		// not reported as an unmeasured source (which re-enriches every 30
+		// minutes). The factor adds nothing and says why, never "0 reachable".
+		return Factor{Source: sourceBlastRadius, Detail: "unmeasured: " + reason}, true, nil
+	}
 	if err != nil {
 		return Factor{}, false, fmt.Errorf("blast radius: %w", err)
 	}
@@ -296,6 +302,9 @@ func (b BlastRadius) countWithBreakdown(ctx context.Context, resourceID string) 
 			return 0, nil, fmt.Errorf("graph engine holds no nodes yet: %w", ErrSourceNotReady)
 		}
 		n, err := b.Counter.BlastRadiusCount(ctx, resourceID, blastDepth)
+		if errors.Is(err, asset.ErrBlastUnwalkable) {
+			return 0, nil, err // ClickHouse walks the same types, so it cannot answer either
+		}
 		if err == nil {
 			if bd := b.confirmBreakdown(ctx, resourceID, n); bd != nil {
 				return bd.Total, bd, nil

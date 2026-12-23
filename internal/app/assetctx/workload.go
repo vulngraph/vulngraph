@@ -8,6 +8,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -81,7 +82,7 @@ func (s *Service) addWorkloadBlast(ctx context.Context, out map[string]any, a as
 	info["pods"], info["pods_total"], info["pods_truncated"] = ids, total, podsCut
 
 	reach, truncated, edges, err := w.reach(ctx, pods, func(ctx context.Context, id string) (asset.BlastRadius, error) {
-		return w.graph.BlastRadius(ctx, id, 3)
+		return w.graph.BlastRadius(ctx, id, graphschema.BlastDepth)
 	})
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Str("asset_id", a.ID).Msg("assetctx: workload reach unavailable")

@@ -2,6 +2,7 @@ package enrich
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -260,6 +261,10 @@ func assessMustFix(ctx context.Context, f finding.Finding, seed asset.Asset, rea
 		// log rather than removing the signal.
 		if n, err := blast.BlastRadiusCount(ctx, f.ResourceID, blastDepth); err == nil {
 			in.blast, in.blastKnown = n, true
+		} else if errors.Is(err, asset.ErrBlastUnwalkable) {
+			// Structural and expected for every such finding: unmeasured, not a fault.
+			log.FromContext(ctx).Debug().Err(err).Str("resource_id", f.ResourceID).
+				Msg("must_fix: the graph does not walk this resource type, blast axis unmeasured")
 		} else {
 			log.FromContext(ctx).Warn().Err(err).Str("resource_id", f.ResourceID).
 				Msg("must_fix: blast radius walk failed, blast axis unmeasured")

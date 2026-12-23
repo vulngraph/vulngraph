@@ -11,6 +11,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/runtimeevent"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 	"github.com/vulngraph/vulngraph/internal/estatescope"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -366,7 +367,11 @@ func (s *Service) addBlast(ctx context.Context, out map[string]any, a asset.Asse
 	if s.workloads != nil && isWorkload(a) {
 		return s.addWorkloadBlast(ctx, out, a, maxBR)
 	}
-	br, err := s.assets.BlastRadius(ctx, a.ID, 3)
+	br, err := s.assets.BlastRadius(ctx, a.ID, graphschema.BlastDepth)
+	if reason := asset.BlastUnwalkableReason(err); reason != "" {
+		out["blast_radius_known"], out["blast_radius_reason"] = false, reason
+		return "blast radius unmeasured (" + reason + ")"
+	}
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Str("asset_id", a.ID).Msg("assetctx: investigate blast radius unavailable")
 		out["blast_radius_known"], out["blast_radius_reason"] = false, "the blast-radius walk failed"

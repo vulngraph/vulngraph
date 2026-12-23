@@ -9,6 +9,8 @@ package alertctx
 import (
 	"errors"
 	"time"
+
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // Bounds on one request and its response.
@@ -20,7 +22,7 @@ const (
 	MaxTypes             = 10
 	maxFieldLen          = 200
 	findingsFetchLimit   = 200
-	blastDepth           = 3
+	blastDepth           = graphschema.BlastDepth
 	candidateIDLimit     = 200
 	subLookupConcurrency = 4
 )

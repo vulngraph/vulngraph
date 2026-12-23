@@ -42,6 +42,9 @@ func (s *Service) fill(ctx context.Context, wg *sync.WaitGroup, sem chan struct{
 	})
 	spawn(ctx, wg, sem, "blast", func(reason string) { ac.Blast = Blast{Availability: Availability{Reason: reason}} }, func() string {
 		br, err := s.blast.BlastRadius(ctx, a.ID, blastDepth)
+		if reason := asset.BlastUnwalkableReason(err); reason != "" {
+			return reason
+		}
 		if err != nil {
 			log.FromContext(ctx).Error().Err(err).Str("asset_id", a.ID).Msg("alertctx: blast radius failed")
 			return failBlast

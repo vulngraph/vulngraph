@@ -454,6 +454,10 @@ func (h *Handler) BlastRadius(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.NotFound("asset not found"))
 		return
 	}
+	if reason := BlastUnwalkableReason(err); reason != "" {
+		errs.WriteHTTPError(w, errs.Unprocessable(reason))
+		return
+	}
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Str("asset_id", id).Msg("blast radius failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to compute blast radius"))
@@ -474,6 +478,10 @@ func (h *Handler) BlastRadius(w http.ResponseWriter, r *http.Request) {
 	risk := h.riskFor(r.Context(), idsOf(br.Assets))
 	for _, a := range br.Assets {
 		resp.Assets = append(resp.Assets, toAssetResponse(a, risk[a.ID]))
+	}
+	// The graph view draws the sentinels its edges end at; counts never include them.
+	for _, a := range br.Sentinels {
+		resp.Assets = append(resp.Assets, toAssetResponse(a, AssetRisk{}))
 	}
 	for _, e := range br.Edges {
 		resp.Edges = append(resp.Edges, edgeResponse{SrcID: e.SrcID, DstID: e.DstID, EdgeType: e.EdgeType})

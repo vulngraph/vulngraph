@@ -3,6 +3,8 @@ package asset
 import (
 	"context"
 	"fmt"
+
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 type blastWalk struct {
@@ -13,6 +15,11 @@ type blastWalk struct {
 
 // BlastRadiusDir performs a bounded BFS, then hydrates the selected nodes once.
 // Traversal depends only on edge endpoints; hydration never changes its reach.
+//
+// An attacker-direction walk from a seed whose type the graph cannot walk
+// (graphschema.BlastUnwalkedReason) is not run: it returns the seed alone and
+// a *BlastUnwalkableError, because its empty reach would read as "touches
+// nothing". Sentinel nodes the walk reaches go to Sentinels, never Assets.
 func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth int, dir Direction) (BlastRadius, error) {
 	if maxDepth <= 0 {
 		maxDepth = defaultMaxDepth
@@ -22,6 +29,11 @@ func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth in
 		return BlastRadius{}, fmt.Errorf("BlastRadius: seed: %w", err)
 	}
 	result := BlastRadius{SeedID: seedID, Assets: []Asset{seed}, MaxDepth: maxDepth}
+	if dir == DirAttack {
+		if err := BlastUnwalkable(seed.Type); err != nil {
+			return result, fmt.Errorf("BlastRadius: %w", err)
+		}
+	}
 	walk, err := s.walkBlastRadius(ctx, seedID, maxDepth, dir)
 	result.Edges, result.Truncated = walk.edges, walk.truncated
 	if err != nil {
@@ -45,6 +57,10 @@ func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth in
 		if !ok {
 			a = Asset{ID: ep.id, Type: ep.typ}
 		}
+		if graphschema.IsSentinelNodeType(a.Type) {
+			result.Sentinels = append(result.Sentinels, a)
+			continue
+		}
 		result.Assets = append(result.Assets, a)
 	}
 	return result, nil
@@ -56,6 +72,13 @@ func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth in
 func (s *Service) BlastRadiusAccounts(ctx context.Context, seedID string, maxDepth int) (BlastAccountCounts, error) {
 	if maxDepth <= 0 {
 		maxDepth = defaultMaxDepth
+	}
+	seed, err := s.repo.GetAsset(ctx, seedID)
+	if err != nil {
+		return BlastAccountCounts{}, fmt.Errorf("BlastRadiusAccounts: seed: %w", err)
+	}
+	if err := BlastUnwalkable(seed.Type); err != nil {
+		return BlastAccountCounts{}, fmt.Errorf("BlastRadiusAccounts: %w", err)
 	}
 	walk, err := s.walkBlastRadius(ctx, seedID, maxDepth, DirAttack)
 	if err != nil {
@@ -71,8 +94,12 @@ func (s *Service) BlastRadiusAccounts(ctx context.Context, seedID string, maxDep
 	if _, ok := accounts[seedID]; !ok {
 		return BlastAccountCounts{}, fmt.Errorf("BlastRadiusAccounts: seed: %w", ErrNotFound)
 	}
-	out := BlastAccountCounts{Total: len(walk.nodes), ByAccount: map[string]int{}, Truncated: walk.truncated}
+	out := BlastAccountCounts{ByAccount: map[string]int{}, Truncated: walk.truncated}
 	for i, ep := range walk.nodes {
+		if graphschema.IsSentinelNodeType(ep.typ) {
+			continue
+		}
+		out.Total++
 		key := accounts[ep.id]
 		if key == "" {
 			// The full walk includes its seed at index zero. Preserve its

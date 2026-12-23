@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/cypher"
 	"github.com/vulngraph/vulngraph/internal/estatescope"
@@ -107,22 +108,23 @@ func (s *Service) BlastRadiusCount(ctx context.Context, seedID string, depth int
 		return 0, ErrEngineUnavailable
 	}
 	if adj != nil {
-		if _, loaded := adj.meta[seedID]; !loaded {
+		m, loaded := adj.meta[seedID]
+		if !loaded {
 			return 0, ErrBlastSeedMissing
+		}
+		// A type the graph cannot walk out of counts zero by construction,
+		// and zero reads as "touches nothing".
+		if err := asset.BlastUnwalkable(m.typ); err != nil {
+			return 0, fmt.Errorf("BlastRadiusCount: %w", err)
 		}
 		return adj.count(ctx, seedID, depth)
 	}
 	var count int
 	err := s.withRead(ctx, blastRadiusTimeout, func(q GraphQuerier) error {
-		rows, err := q.Query(`MATCH (n) WHERE n.id = $id RETURN n.id LIMIT 1`, map[string]any{"id": seedID})
-		if err != nil {
+		if err := blastSeedWalkable(q, seedID); err != nil {
 			return err
 		}
-		present := rows.HasNext()
-		rows.Close()
-		if !present {
-			return ErrBlastSeedMissing
-		}
+		var err error
 		count, err = blastRadiusCount(q, seedID, depth)
 		return err
 	})

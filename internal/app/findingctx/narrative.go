@@ -84,7 +84,9 @@ func buildNarrative(pack respond.ContextPack) string {
 	}
 
 	// 3. Reachability / blast radius.
-	if !pack.Blast.Known {
+	if !pack.Blast.Known && pack.Blast.UnmeasuredReason != "" {
+		s = append(s, "The blast radius is unmeasured: "+pack.Blast.UnmeasuredReason+".")
+	} else if !pack.Blast.Known {
 		s = append(s, "The blast radius is unmeasured.")
 	} else if pack.Blast.Count > 0 {
 		reach := fmt.Sprintf("An attacker who compromised it could reach %d other asset%s", pack.Blast.Count, plural(pack.Blast.Count))

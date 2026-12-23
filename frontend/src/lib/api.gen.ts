@@ -3867,6 +3867,8 @@ export interface components {
                 count?: number;
                 /** @description False means this live walk failed, so count is left at its zero value — render as "unmeasured", never as a measured "0 reachable assets". */
                 known?: boolean;
+                /** @description Present only when known is false and the cause is structural: the graph does not walk the resource's type (a package, an Elastic IP, a subnet, an account), so its blast radius is unmeasured. For a package it also names the repository_lineage reach when there is any. */
+                unmeasured_reason?: string;
                 by_type?: {
                     [key: string]: number;
                 };

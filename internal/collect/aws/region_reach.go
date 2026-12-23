@@ -5,36 +5,42 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
-	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/smithy-go"
 	"github.com/aws/smithy-go/middleware"
 
 	"github.com/vulngraph/vulngraph/internal/collect"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// A region whose EC2 endpoint this network cannot connect to (an egress
+// A region whose endpoints this network cannot connect to (an egress
 // firewall that drops the traffic, a missing route, a resolver that does not
-// know the name, a proxy that cannot reach it) used to cost each of its EC2
+// know the name, a proxy that cannot reach them) used to cost each of its
 // calls three dial timeouts, and one such region held the sweep for most of
-// its budget. probeRegion makes one light EC2 call per region before its
-// fan-out. When that call cannot connect, the region's EC2 tasks do not run;
-// its other services still do, because egress filtered by hostname, or
-// PrivateLink without an EC2 endpoint, can leave them reachable, and a call
-// that cannot connect costs them two connect timeouts at most
-// (capConnectRetries). The region is then never stamped read, and the note
-// says what was unreachable (unreachableRegions). Every outcome but a failure
-// to connect, AccessDenied included, reached the endpoint, and the region runs
-// as before.
+// its budget. probeRegion makes two light calls per region before its
+// fan-out, at once and each bounded: one to the region's EC2 endpoint, one to
+// another of its endpoints (Lambda's). Egress filtered by hostname, or
+// PrivateLink without an EC2 endpoint, can leave one reachable and not the
+// other, so:
 //
-// The probe is the one judge of EC2, not a count of failed task calls: it is
-// itself retried once, so a lone dropped SYN does not cost a healthy region
-// its EC2 inventory.
+//   - neither connects: none of the region's tasks run;
+//   - only EC2 does not: every task that calls the EC2 endpoint is skipped
+//     (the inline EC2 tasks and the catalogue's ec2Host services), the rest
+//     run, each call that cannot connect capped at two attempts
+//     (capConnectRetries);
+//   - only the other does not: nothing is skipped on that basis, since EC2
+//     answered.
+//
+// A region with anything skipped is never stamped read, and the note says
+// what was unreachable (unreachableRegions). Every outcome but a failure to
+// connect, AccessDenied included, reached the endpoint. Each probe is itself
+// retried once, so a lone dropped SYN does not cost a healthy region a read.
 
 // maxConnectAttempts is how many attempts one AWS call makes while each of
 // them fails to connect. The SDK's standard retryer would make all of its
@@ -88,65 +94,97 @@ func (e noMoreConnectAttempts) Error() string        { return e.err.Error() }
 func (e noMoreConnectAttempts) Unwrap() error        { return e.err }
 func (e noMoreConnectAttempts) RetryableError() bool { return false }
 
-// proxyConnectRefused is an HTTPS proxy's answer to CONNECT saying it could
-// not reach the endpoint itself. net/http reports a refused CONNECT as a bare
-// error carrying the status text, so the transport's hook
-// (proxyConnectResponse) types it first.
-type proxyConnectRefused struct{ status string }
-
-func (e proxyConnectRefused) Error() string { return "proxy CONNECT refused: " + e.status }
-
-// proxyConnectResponse is the collector transport's OnProxyConnectResponse:
-// 502, 503 and 504 are the proxy failing to reach the endpoint, a network
-// path fault. Any other answer (407 for missing proxy credentials among
-// them) is left to net/http.
-func proxyConnectResponse(_ context.Context, _ *url.URL, _ *http.Request, resp *http.Response) error {
-	switch resp.StatusCode {
-	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		return proxyConnectRefused{status: resp.Status}
-	}
-	return nil
-}
-
-// probeSlack is the probe's allowance beyond its connect attempts, for the
+// probeSlack is a probe's allowance beyond its connect attempts, for the
 // retryer's backoff between them (up to 2 s before the second attempt).
 const probeSlack = 5 * time.Second
 
-// probeTimeout bounds the probe as a whole. A connection a proxy holds open
-// without answering CONNECT gets no connect timeout of ours (net/http gives a
-// CONNECT a minute), so without this bound a held CONNECT would cost a
-// region's every call that minute, three times.
+// probeTimeout bounds each probe as a whole, so a call held some way the
+// connect timeouts do not see still gets a verdict in time.
 func probeTimeout() time.Duration {
 	return maxConnectAttempts*awsConnectTimeout + probeSlack
 }
 
-// probeResult is what the probe found. cut: the caller's context ended, so it
-// found nothing. credentials: the call could not get credentials, because
-// STS could not be reached; class says how, and it is no verdict on the
-// region. Otherwise a non-empty class is how the region's EC2 endpoint could
-// not be reached, and "" means it was reached.
-type probeResult struct {
-	class       string
-	credentials bool
-	cut         bool
+// regionProbe is what the probes found. cut: the caller's context ended, so
+// they found nothing. credentials: a call could not get credentials because
+// STS could not be reached (how, in that case), which is no verdict on the
+// region. Otherwise ec2 and other say how the region's EC2 endpoint and its
+// other probed endpoint could not be reached, "" when they were.
+type regionProbe struct {
+	ec2, other, credentials string
+	cut                     bool
 }
 
-// probeRegion calls DescribeRegions for the region itself on its EC2
-// endpoint: the lightest EC2 call there is, needing no permission to prove
-// the endpoint reachable, since a refusal is an answer. A probe that ran out
-// its own timeout without one did not get a connection answered in time.
-func probeRegion(ctx context.Context, client ec2API, region string) probeResult {
+// probeRegion probes the region's EC2 endpoint and, when other is set, its
+// Lambda endpoint, at once. DescribeRegions for the region itself and
+// Lambda's GetAccountSettings are the lightest calls the two have, and need
+// no permission to prove an endpoint reachable: a refusal is an answer.
+func probeRegion(ctx context.Context, client ec2API, other func(context.Context) error, region string) regionProbe {
+	var (
+		wg               sync.WaitGroup
+		ec2Class, oClass string
+		ec2STS, oSTS     bool
+	)
+	run := func(class *string, viaSTS *bool, call func(context.Context) error) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() {
+				if rec := recover(); rec != nil {
+					log.FromContext(ctx).Error().Interface("panic", rec).Str("region", region).Msg("region probe panicked; endpoint taken as reachable")
+				}
+			}()
+			*class, *viaSTS = probeOne(ctx, call)
+		}()
+	}
+	run(&ec2Class, &ec2STS, func(pctx context.Context) error {
+		_, err := client.DescribeRegions(pctx, &ec2.DescribeRegionsInput{RegionNames: []string{region}})
+		return err
+	})
+	if other != nil {
+		run(&oClass, &oSTS, other)
+	}
+	wg.Wait()
+	switch {
+	case ctx.Err() != nil:
+		return regionProbe{cut: true}
+	case ec2STS:
+		return regionProbe{credentials: ec2Class}
+	case oSTS:
+		return regionProbe{credentials: oClass}
+	}
+	return regionProbe{ec2: ec2Class, other: oClass}
+}
+
+// probeOne runs one probe call under probeTimeout: how it could not connect
+// ("" when it got an answer, or the caller's context ended), and whether that
+// was STS failing to give it credentials. A call that ran out the bound
+// without an answer did not get a connection answered in time.
+func probeOne(ctx context.Context, call func(context.Context) error) (class string, viaSTS bool) {
 	pctx, cancel := context.WithTimeout(ctx, probeTimeout())
 	defer cancel()
-	_, err := client.DescribeRegions(pctx, &ec2.DescribeRegionsInput{RegionNames: []string{region}})
+	err := call(pctx)
 	if ctx.Err() != nil {
-		return probeResult{cut: true}
+		return "", false
 	}
-	class := connectFailure(err)
+	class = connectFailure(err)
 	if class == "" && err != nil && pctx.Err() != nil {
 		class = fmt.Sprintf("no answer within %s", probeTimeout())
 	}
-	return probeResult{class: class, credentials: class != "" && fromSTS(err)}
+	return class, class != "" && fromSTS(err)
+}
+
+// lambdaProbe is the second probe's call for a region: Lambda runs in every
+// commercial region, and GetAccountSettings reads nothing but the account's
+// limits.
+func lambdaProbe(rcfg map[string]string) func(context.Context) error {
+	return func(ctx context.Context) error {
+		awsCfg, err := baseConfig(ctx, rcfg)
+		if err != nil {
+			return fmt.Errorf("lambdaProbe: %w", err)
+		}
+		_, err = lambda.NewFromConfig(awsCfg).GetAccountSettings(ctx, &lambda.GetAccountSettingsInput{})
+		return err
+	}
 }
 
 // fromSTS reports whether err is a failed STS call somewhere in its chain:
@@ -172,29 +210,29 @@ func unreachableReason(class string) string {
 // egressAdvice ends every note about an unreachable endpoint.
 const egressAdvice = "check the collector's egress (firewall, proxy, routes, DNS), not the connector's permissions"
 
-// regionReach is one region whose EC2 endpoint the probe could not reach:
-// how, and how many of the region's other tasks ran and could not connect
-// either.
+// regionReach is one region the probes found unreachable in part or whole:
+// how its EC2 endpoint failed, how its other probed endpoint failed ("" when
+// it answered, and then the region's non-EC2 tasks ran), and how many of
+// those tasks ran and could not connect either.
 type regionReach struct {
-	class          string
+	ec2, other     string
 	others, failed int
 }
 
-// unreachableRegions maps each region whose EC2 endpoint the probe could not
-// reach this sweep to what happened there. The region loop is sequential, so
-// it needs no lock.
-type unreachableRegions map[string]regionReach
-
-// add records a region after its other tasks ran: failures are theirs.
-func (u unreachableRegions) add(region, class string, others int, failures []regionFailure) {
-	r := regionReach{class: class, others: others}
+// connectFailures counts the failures that were failures to connect.
+func connectFailures(failures []regionFailure) int {
+	n := 0
 	for _, f := range failures {
 		if connectFailure(f.err) != "" {
-			r.failed++
+			n++
 		}
 	}
-	u[region] = r
+	return n
 }
+
+// unreachableRegions maps each region the probes found unreachable this sweep
+// to what happened there. The region loop is sequential, so it needs no lock.
+type unreachableRegions map[string]regionReach
 
 // apply flags the sweep partial and says, in the connector's note, which
 // regions were not fully read and that the cause is the collector's network,
@@ -207,9 +245,13 @@ func (u unreachableRegions) apply(result *collect.Result) {
 	named := make([]string, len(regions))
 	for i, region := range regions {
 		r := u[region]
-		named[i] = fmt.Sprintf("%s (%s)", region, r.class)
-		if r.others > 0 {
-			named[i] = fmt.Sprintf("%s (%s; %d of its %d other service reads could not connect either)", region, r.class, r.failed, r.others)
+		switch {
+		case r.other != "":
+			named[i] = fmt.Sprintf("%s (EC2 endpoint: %s; Lambda endpoint: %s; nothing in it read)", region, r.ec2, r.other)
+		case r.others > 0:
+			named[i] = fmt.Sprintf("%s (EC2 endpoint: %s; %d of its %d other service reads could not connect either)", region, r.ec2, r.failed, r.others)
+		default:
+			named[i] = fmt.Sprintf("%s (EC2 endpoint: %s)", region, r.ec2)
 		}
 	}
 	noun := "regions"
@@ -218,7 +260,7 @@ func (u unreachableRegions) apply(result *collect.Result) {
 	}
 	result.Partial = true
 	result.PartialReasons = append(result.PartialReasons, fmt.Sprintf(
-		"%d %s not fully read, the EC2 endpoint unreachable from the collector's network: %s; %s",
+		"%d %s not fully read, unreachable from the collector's network: %s; %s",
 		len(regions), noun, strings.Join(named, ", "), egressAdvice))
 }
 

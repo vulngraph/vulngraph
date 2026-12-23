@@ -3,12 +3,14 @@ package aws
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,6 +25,7 @@ import (
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/collect"
 )
 
@@ -67,6 +70,7 @@ func TestConnectFailure(t *testing.T) {
 		{"the proxy refuses the connection", proxyErr(&net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}), "proxy unreachable: connection refused"},
 		{"the proxy's name does not resolve", proxyErr(&net.DNSError{Err: "no such host", Name: "proxy.internal", IsNotFound: true}), "proxy unreachable: DNS lookup failed"},
 		{"a local fault dialling the proxy", proxyErr(&net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("socket", syscall.EMFILE)}), ""},
+		{"the proxy holds the CONNECT", sdkSendErr(proxyConnectTimeout{after: 10 * time.Second}), "the proxy did not answer CONNECT within 10s"},
 		{"the proxy cannot reach the endpoint", sdkSendErr(proxyConnectRefused{status: "502 Bad Gateway"}), "the proxy could not reach the endpoint (502 Bad Gateway)"},
 		{"STS could not be reached", sdkSendErr(sts), "connection refused"},
 		{"a read timeout reached the endpoint", sdkSendErr(&net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}), ""},
@@ -105,25 +109,32 @@ func (p probeEC2) DescribeRegions(context.Context, *ec2.DescribeRegionsInput, ..
 func TestProbeRegion(t *testing.T) {
 	stsRefused := sdkSendErr(&smithy.OperationError{ServiceID: "STS", OperationName: "AssumeRole",
 		Err: &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}})
+	answer := func(err error) func(context.Context) error { return func(context.Context) error { return err } }
+	denied := &smithy.GenericAPIError{Code: "UnauthorizedOperation"}
 	tests := []struct {
-		name string
-		err  error
-		want probeResult
+		name   string
+		ec2Err error
+		other  func(context.Context) error
+		want   regionProbe
 	}{
-		{"an answer", nil, probeResult{}},
-		{"a refusal is an answer", &smithy.GenericAPIError{Code: "UnauthorizedOperation"}, probeResult{}},
-		{"EC2 unreachable", refusedErr, probeResult{class: "connection refused"}},
-		{"STS unreachable is no verdict on the region", stsRefused, probeResult{class: "connection refused", credentials: true}},
+		{"an answer", nil, nil, regionProbe{}},
+		{"a refusal is an answer", denied, answer(denied), regionProbe{}},
+		{"EC2 unreachable, no second probe", refusedErr, nil, regionProbe{ec2: "connection refused"}},
+		{"EC2 unreachable, Lambda answers", refusedErr, answer(nil), regionProbe{ec2: "connection refused"}},
+		{"Lambda unreachable, EC2 answers", nil, answer(refusedErr), regionProbe{other: "connection refused"}},
+		{"both unreachable", refusedErr, answer(dialErr(os.ErrDeadlineExceeded)), regionProbe{ec2: "connection refused", other: "connection timed out"}},
+		{"STS unreachable is no verdict on the region", stsRefused, answer(nil), regionProbe{credentials: "connection refused"}},
+		{"STS unreachable from the second probe", nil, answer(stsRefused), regionProbe{credentials: "connection refused"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, probeRegion(t.Context(), probeEC2{fakeEC2: &fakeEC2{}, err: tt.err}, "r1"))
+			require.Equal(t, tt.want, probeRegion(t.Context(), probeEC2{fakeEC2: &fakeEC2{}, err: tt.ec2Err}, tt.other, "r1"))
 		})
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	require.Equal(t, probeResult{cut: true}, probeRegion(ctx, probeEC2{fakeEC2: &fakeEC2{}, err: refusedErr}, "r1"), "no verdict once the caller's context has ended")
+	require.Equal(t, regionProbe{cut: true}, probeRegion(ctx, probeEC2{fakeEC2: &fakeEC2{}, err: refusedErr}, answer(refusedErr), "r1"), "no verdict once the caller's context has ended")
 }
 
 // heldEC2 holds the probe until its context ends, or held passes: a proxy
@@ -146,8 +157,8 @@ func (h heldEC2) DescribeRegions(ctx context.Context, _ *ec2.DescribeRegionsInpu
 func TestProbeRegion_BoundedByItsOwnTimeout(t *testing.T) {
 	lowConnectTimeout(t, 10*time.Millisecond)
 	started := time.Now()
-	got := probeRegion(t.Context(), heldEC2{fakeEC2: &fakeEC2{}, held: 30 * time.Second}, "r1")
-	require.Equal(t, probeResult{class: "no answer within " + probeTimeout().String()}, got)
+	got := probeRegion(t.Context(), heldEC2{fakeEC2: &fakeEC2{}, held: 30 * time.Second}, nil, "r1")
+	require.Equal(t, regionProbe{ec2: "no answer within " + probeTimeout().String()}, got)
 	require.Less(t, time.Since(started), probeTimeout()+time.Second)
 }
 
@@ -163,15 +174,20 @@ func TestUnreachableRegionsApply(t *testing.T) {
 	require.False(t, none.Partial)
 	require.Empty(t, none.PartialReasons)
 
-	u := unreachableRegions{}
-	u.add("me-south-1", "connection timed out", 3, []regionFailure{{err: refusedErr}, {err: refusedErr}, {err: &smithy.GenericAPIError{Code: "AccessDenied"}}})
-	u.add("me-central-1", "DNS lookup failed", 0, nil)
+	failures := []regionFailure{{err: refusedErr}, {err: refusedErr}, {err: &smithy.GenericAPIError{Code: "AccessDenied"}}}
+	u := unreachableRegions{
+		"me-south-1":   {ec2: "connection timed out", others: 3, failed: connectFailures(failures)},
+		"me-central-1": {ec2: "DNS lookup failed"},
+		"il-central-1": {ec2: "connection timed out", other: "connection timed out"},
+	}
 	var res collect.Result
 	u.apply(&res)
 	require.True(t, res.Partial)
 	require.Equal(t, []string{
-		"2 regions not fully read, the EC2 endpoint unreachable from the collector's network: me-central-1 (DNS lookup failed), " +
-			"me-south-1 (connection timed out; 2 of its 3 other service reads could not connect either); " + egressAdvice,
+		"3 regions not fully read, unreachable from the collector's network: " +
+			"il-central-1 (EC2 endpoint: connection timed out; Lambda endpoint: connection timed out; nothing in it read), " +
+			"me-central-1 (EC2 endpoint: DNS lookup failed), " +
+			"me-south-1 (EC2 endpoint: connection timed out; 2 of its 3 other service reads could not connect either); " + egressAdvice,
 	}, res.PartialReasons)
 }
 
@@ -243,9 +259,9 @@ func neverAccepting(t *testing.T) string {
 	return l.Addr().String()
 }
 
-// holdingProxy accepts connections and never answers them: a proxy that holds
-// a CONNECT open.
-func holdingProxy(t *testing.T) string {
+// holdingProxy accepts connections, counting them in accepted, and never
+// answers them: a proxy that holds a CONNECT open.
+func holdingProxy(t *testing.T, accepted *atomic.Int32) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -257,6 +273,7 @@ func holdingProxy(t *testing.T) string {
 			if err != nil {
 				return
 			}
+			accepted.Add(1)
 			mu.Lock()
 			held = append(held, c)
 			mu.Unlock()
@@ -347,6 +364,21 @@ func TestCapConnectRetries(t *testing.T) {
 		})
 	}
 
+	// Every collector call goes through this client, so a proxy holding
+	// CONNECT costs any of them two connect timeouts, not three of net/http's
+	// minutes.
+	t.Run("a proxy that holds the CONNECT", func(t *testing.T) {
+		var accepted atomic.Int32
+		client := endpointEC2(t, staticKeys, "https://ec2.me-south-1.amazonaws.com", viaProxy(holdingProxy(t, &accepted)))
+		started := time.Now()
+		_, err := client.DescribeRegions(t.Context(), &ec2.DescribeRegionsInput{})
+		took := time.Since(started)
+		require.Equal(t, "the proxy did not answer CONNECT within 200ms", connectFailure(err), "%v", err)
+		require.Equal(t, int32(maxConnectAttempts), accepted.Load())
+		t.Logf("held CONNECT gave up after %s", took)
+		require.Less(t, took, maxConnectAttempts*awsConnectTimeout+3*time.Second)
+	})
+
 	t.Run("an endpoint that answers 503 keeps the retryer's attempts", func(t *testing.T) {
 		var calls atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -394,9 +426,9 @@ func TestCollect_UnreachableRegionIsSkippedFast(t *testing.T) {
 		{"proxy answers 502", func(t *testing.T, _ *atomic.Int32) *ec2.Client {
 			return endpointEC2(t, staticKeys, awsHost, viaProxy(badGatewayProxy(t)))
 		}, -1, "the proxy could not reach the endpoint (502 Bad Gateway)"},
-		{"proxy holds the CONNECT", func(t *testing.T, _ *atomic.Int32) *ec2.Client {
-			return endpointEC2(t, staticKeys, awsHost, viaProxy(holdingProxy(t)))
-		}, -1, "no answer within " + probeTimeout().String()},
+		{"proxy holds the CONNECT", func(t *testing.T, d *atomic.Int32) *ec2.Client {
+			return endpointEC2(t, staticKeys, awsHost, viaProxy(holdingProxy(t, d)))
+		}, maxConnectAttempts, "the proxy did not answer CONNECT within 200ms"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var dials atomic.Int32
@@ -426,19 +458,50 @@ func TestCollect_UnreachableRegionIsSkippedFast(t *testing.T) {
 			}
 			require.Contains(t, completedScopes(res), "eu-west-1/ec2:security-groups")
 			require.Equal(t, []string{
-				"1 region not fully read, the EC2 endpoint unreachable from the collector's network: me-south-1 (" + tt.class + "); " + egressAdvice,
+				"1 region not fully read, unreachable from the collector's network: me-south-1 (EC2 endpoint: " + tt.class + "); " + egressAdvice,
 			}, res.PartialReasons)
 			require.NotContains(t, strings.Join(res.PartialReasons, " "), "127.0.0.1", "no address in the note")
 		})
 	}
 }
 
-// With EC2 unreachable the region's other services still run: egress filtered
-// by hostname can leave them reachable. Here they cannot connect either, and
-// the note counts them; GuardDuty's listing is unread for the network, and
-// its finding says to fix the egress, not to grant permissions.
-func TestCollect_EC2UnreachableRegionStillReadsItsOtherServices(t *testing.T) {
+// ec2APIVersion is in the body of every EC2 query-protocol request.
+const ec2APIVersion = "Version=2016-11-15"
+
+// answeringEndpoint answers every request 400 and records the EC2 requests
+// among them, by action.
+func answeringEndpoint(t *testing.T) (endpoint string, ec2Actions func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var actions []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), ec2APIVersion) {
+			v, _ := url.ParseQuery(string(body))
+			mu.Lock()
+			actions = append(actions, v.Get("Action"))
+			mu.Unlock()
+		}
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(actions)
+	}
+}
+
+// With only EC2 unreachable, every task on the EC2 endpoint is skipped, the
+// catalogue's ec2Host services included, and the rest run: egress filtered by
+// hostname can leave them reachable.
+func TestCollect_EC2UnreachableRegionSkipsEveryEC2Task(t *testing.T) {
 	noNetworkCfg(t)
+	endpoint, ec2Actions := answeringEndpoint(t)
+	t.Setenv("AWS_ENDPOINT_URL", endpoint)
+	// GuardDuty alone cannot connect either, so its listing is unread for the
+	// network.
+	t.Setenv("AWS_ENDPOINT_URL_GUARDDUTY", "http://"+closedPort(t))
 	c := &Collector{newClient: func(_ context.Context, cfg map[string]string) (ec2API, string, error) {
 		if cfg["region"] == "me-south-1" {
 			return probeEC2{fakeEC2: fakeRegion(), err: refusedErr}, "me-south-1", nil
@@ -446,32 +509,82 @@ func TestCollect_EC2UnreachableRegionStillReadsItsOtherServices(t *testing.T) {
 		return fakeRegion(), cfg["region"], nil
 	}}
 
-	res, err := c.Collect(t.Context(), map[string]string{"role_arn": "arn:aws:iam::111122223333:role/graph", "regions": "me-south-1"})
+	cfg := staticKeysFor("111122223333")
+	cfg["regions"] = "me-south-1"
+	res, err := c.Collect(t.Context(), cfg)
 
 	require.NoError(t, err)
+	require.Empty(t, ec2Actions(), "no EC2 call ran in the region")
+	var gd *finding.Finding
+	for i := range res.Findings {
+		if res.Findings[i].CheckID == guardDutyListingUnreadCheckID {
+			gd = &res.Findings[i]
+		}
+	}
+	require.NotNil(t, gd, "the GuardDuty listing that could not connect is unread")
+	require.Contains(t, gd.Description, "me-south-1: endpoint unreachable from the collector's network: connection refused")
+	require.Contains(t, gd.Remediation, "Let the collector's network reach GuardDuty in me-south-1")
 	require.NotContains(t, res.ReadScopes, "me-south-1")
 	require.Empty(t, res.UnreadScopes)
 	var note string
 	for _, r := range res.PartialReasons {
-		if strings.Contains(r, "EC2 endpoint unreachable") {
+		if strings.Contains(r, "unreachable from the collector's network") {
 			note = r
 		}
 	}
-	require.Contains(t, note, "me-south-1 (connection refused; ")
-	require.Contains(t, note, "other service reads could not connect either")
+	require.Regexp(t, `me-south-1 \(EC2 endpoint: connection refused; [1-9]\d* of its \d+ other service reads could not connect either\)`, note,
+		"GuardDuty's reads are counted; the rest answered")
 	for _, e := range res.CompletedEnumerations {
 		require.False(t, strings.HasPrefix(e.Scope, "me-south-1/ec2:"), "no EC2 listing ran: %s", e.Scope)
 	}
-	var gd *string
-	for _, f := range res.Findings {
-		if f.CheckID == guardDutyListingUnreadCheckID {
-			gd = &f.Remediation
-			require.Contains(t, f.Description, "me-south-1: endpoint unreachable from the collector's network")
+}
+
+// A region neither of whose probed endpoints connects is skipped whole, within
+// the probe's bound: none of its tasks run (Lambda's endpoint is dialled once,
+// by the probe), and the note names both endpoints.
+func TestCollect_FullyUnreachableRegionIsSkippedWhole(t *testing.T) {
+	noNetworkCfg(t)
+	lowConnectTimeout(t, 200*time.Millisecond)
+	var lambdaConns atomic.Int32
+	t.Setenv("AWS_ENDPOINT_URL_LAMBDA", "http://"+holdingProxy(t, &lambdaConns))
+	c := &Collector{newClient: func(_ context.Context, cfg map[string]string) (ec2API, string, error) {
+		if cfg["region"] == "me-south-1" {
+			return probeEC2{fakeEC2: fakeRegion(), err: refusedErr}, "me-south-1", nil
+		}
+		return fakeRegion(), cfg["region"], nil
+	}}
+
+	res, err := c.Collect(t.Context(), map[string]string{"aws_access_key_id": "AKIA", "aws_secret_access_key": "secret", "regions": "me-south-1"})
+
+	require.NoError(t, err)
+	t.Logf("fully unreachable region skipped after %s (probe bound %s)", res.ScopeDurations["me-south-1"], probeTimeout())
+	require.Less(t, res.ScopeDurations["me-south-1"], probeTimeout()+time.Second)
+	require.Equal(t, int32(1), lambdaConns.Load(), "only the probe reached for Lambda: the region's Lambda task did not run")
+	require.NotContains(t, res.ReadScopes, "me-south-1")
+	var note string
+	for _, r := range res.PartialReasons {
+		if strings.Contains(r, "unreachable from the collector's network") {
+			note = r
 		}
 	}
-	require.NotNil(t, gd, "the GuardDuty listing that could not connect is unread")
-	require.Contains(t, *gd, "Let the collector's network reach GuardDuty in me-south-1")
-	require.NotContains(t, *gd, "Grant the connector's role")
+	require.Contains(t, note, "me-south-1 (EC2 endpoint: connection refused; Lambda endpoint: no answer within "+probeTimeout().String()+"; nothing in it read)")
+}
+
+// A GuardDuty listing that could not connect is unread for the network: the
+// finding says so, and tells the owner to fix the egress there, permissions
+// only where a permission was the problem.
+func TestGuardDutyUnread_UnreachableListingNamesTheEgress(t *testing.T) {
+	u := &guardDutyUnread{regions: map[string]string{}}
+	u.failed("me-south-1", refusedErr)
+	u.failed("eu-west-1", &smithy.GenericAPIError{Code: "AccessDeniedException"})
+	var res collect.Result
+	u.apply(&res, "111122223333", time.Now())
+	require.Len(t, res.Findings, 1)
+	f := res.Findings[0]
+	require.Contains(t, f.Description, "me-south-1: endpoint unreachable from the collector's network: connection refused")
+	require.Contains(t, f.Remediation, "Grant the connector's role guardduty:ListDetectors, ListFindings and GetFindings in eu-west-1,")
+	require.Contains(t, f.Remediation, "Let the collector's network reach GuardDuty in me-south-1")
+	require.NotContains(t, f.Remediation, "in eu-west-1, me-south-1", "no permission advice for the unreachable region")
 }
 
 // STS that cannot be reached for credentials is no region's fault: the sweep

@@ -189,8 +189,9 @@ var awsReadTimeout = time.Minute
 // planned general default.
 const slowReadTimeout = 5 * time.Minute
 
-// awsConnectTimeout bounds the TCP dial and the TLS handshake of one attempt
-// (the SDK's defaults are 30 s and 10 s). An AWS endpoint that can be reached
+// awsConnectTimeout bounds the TCP dial, the TLS handshake and, behind a
+// proxy, the wait for its answer to CONNECT, of one attempt (the SDK's
+// defaults are 30 s, 10 s and net/http's minute). An AWS endpoint that can be reached
 // at all connects in well under a second; one that has not connected in 10 s
 // sits behind a network path that drops the traffic, and the probe that finds
 // it (probeRegion) should not wait three times longer to say so. A var, not a
@@ -198,8 +199,9 @@ const slowReadTimeout = 5 * time.Minute
 var awsConnectTimeout = 10 * time.Second
 
 // awsHTTPClient is the collector's HTTP client: awsConnectTimeout for the dial
-// and the TLS handshake, a typed error for a proxy that could not reach the
-// endpoint (proxyConnectResponse), awsReadTimeout as the idle-read window, and
+// the TLS handshake and a proxy's CONNECT (boundProxyConnect), a typed error
+// for a proxy that could not reach the endpoint (proxyConnectResponse),
+// awsReadTimeout as the idle-read window, and
 // pooled connections dropped after half of it.
 //
 // It stays a plain *awshttp.BuildableClient, not a type of our own: the SDK
@@ -211,6 +213,9 @@ func awsHTTPClient() *awshttp.BuildableClient {
 		WithTransportOptions(func(tr *http.Transport) {
 			tr.TLSHandshakeTimeout = awsConnectTimeout
 			tr.OnProxyConnectResponse = proxyConnectResponse
+			// After the dialer options: a later WithDialerOptions would
+			// replace DialContext and drop the bound.
+			tr.DialContext = boundProxyConnect(tr.DialContext)
 		})
 	return withReadWindow(c, awsReadTimeout)
 }

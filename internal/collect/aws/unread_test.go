@@ -190,7 +190,9 @@ func TestCollect_OverBudgetScopeDoesNotStarveTheOthers(t *testing.T) {
 // that ran to the end of a live context, failures and all, are read.
 func TestCollect_GlobalServicesAreUnreadOnlyWhenCut(t *testing.T) {
 	noNetworkCfg(t)
-	cfg := map[string]string{"role_arn": "arn:aws:iam::123456789012:role/graph", "regions": "r1"}
+	// Static keys, not a role: with a role, the dead endpoint is STS too, and
+	// a sweep that cannot get credentials stops (TestCollect_STSUnreachableStopsTheSweepOnce).
+	cfg := map[string]string{"aws_access_key_id": "AKIA", "aws_secret_access_key": "secret", "regions": "r1"}
 	sts := &fakeSTS{account: "123456789012"}
 
 	t.Run("deadline before global services", func(t *testing.T) {

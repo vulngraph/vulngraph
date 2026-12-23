@@ -3,6 +3,7 @@ package aws
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"strings"
@@ -86,6 +87,10 @@ func connectFailure(err error) string {
 	var refused proxyConnectRefused
 	if errors.As(err, &refused) {
 		return "the proxy could not reach the endpoint (" + refused.status + ")"
+	}
+	var held proxyConnectTimeout
+	if errors.As(err, &held) {
+		return fmt.Sprintf("the proxy did not answer CONNECT within %s", held.after)
 	}
 	var opErr *net.OpError
 	if errors.As(err, &opErr) && opErr.Op == "proxyconnect" {

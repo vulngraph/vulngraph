@@ -266,22 +266,34 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		if err != nil {
 			return collect.Result{}, fmt.Errorf("Collect: region %s: %w", region, err)
 		}
-		probe := probeRegion(ctx, client, region)
+		// The second probe needs credentials, and so do the tasks it speaks for.
+		var otherProbe func(context.Context) error
+		if hasCreds {
+			otherProbe = lambdaProbe(rcfg)
+		}
+		probe := probeRegion(ctx, client, otherProbe, region)
 		if probe.cut {
 			swept.notStarted(scopes[i:])
 			break
 		}
-		if probe.credentials {
+		if probe.credentials != "" {
 			// No region can be read without credentials; the scopes left are
 			// unread, and the note says so once.
 			swept.notStarted(scopes[i:])
-			credentialsUnreachable(&result, probe.class, len(scopes)-i)
-			log.FromContext(ctx).Warn().Str("account_id", accountID).Str("reason", probe.class).
+			credentialsUnreachable(&result, probe.credentials, len(scopes)-i)
+			log.FromContext(ctx).Warn().Str("account_id", accountID).Str("reason", probe.credentials).
 				Msg("STS endpoint unreachable from the collector's network: credentials could not be obtained; sweep stopped")
 			break
 		}
-		// ec2Down: the region's EC2 tasks do not run; its other services do.
-		ec2Down := probe.class
+		if probe.ec2 != "" && probe.other != "" {
+			scopeDurations[region] = time.Since(regionStarted)
+			unreachable[region] = regionReach{ec2: probe.ec2, other: probe.other}
+			log.FromContext(ctx).Warn().Str("region", region).Str("account_id", accountID).Str("reason", unreachableReason(probe.ec2)).
+				Msg("region unreachable from the collector's network (EC2 and Lambda endpoints): not read, nothing in it marked complete")
+			continue
+		}
+		// ec2Down: the tasks on the region's EC2 endpoint do not run; the rest do.
+		ec2Down := probe.ec2
 		if ec2Down != "" {
 			log.FromContext(ctx).Warn().Str("region", region).Str("account_id", accountID).Str("reason", unreachableReason(ec2Down)).
 				Msg("region's EC2 endpoint is unreachable from the collector's network: its EC2 reads are skipped, the region is not stamped read")
@@ -588,7 +600,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 			// not prevent the others from running.
 			tasks = append(tasks, regionalServiceTasks(ctx, rcfg, region, accountID, now, regionalHooks{
 				skip: regionSkip, complete: complete,
-				notOffered: ledger.notOffered, unproven: ledger.unproven,
+				notOffered: ledger.notOffered, unproven: ledger.unproven, skipEC2: ec2Down != "",
 				add: func(more []asset.Asset, partial bool, proven string) {
 					resultMu.Lock()
 					defer resultMu.Unlock()
@@ -638,7 +650,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 			leads = false
 		} else {
 			swept.skipped(region, ctx.Err())
-			unreachable.add(region, ec2Down, len(tasks), regionFailures)
+			unreachable[region] = regionReach{ec2: ec2Down, others: len(tasks), failed: connectFailures(regionFailures)}
 		}
 
 		denied, failures := ledger.settle(len(tasks), regionFailures, tally)

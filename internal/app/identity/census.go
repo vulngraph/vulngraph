@@ -290,7 +290,7 @@ func buildCensus(in censusInput, now time.Time) Census {
 			staleByType["iam_user"]++
 		}
 	}
-	accounts := in.StaleAccounts
+	accounts := append([]StaleAccount{}, in.StaleAccounts...)
 	sort.Slice(accounts, func(i, j int) bool {
 		if accounts[i].Count != accounts[j].Count {
 			return accounts[i].Count > accounts[j].Count

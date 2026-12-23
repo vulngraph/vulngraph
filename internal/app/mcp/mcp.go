@@ -18,7 +18,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/assetctx"
@@ -154,6 +153,16 @@ type tool struct {
 	InputSchema map[string]any `json:"inputSchema"`
 	handler     func(ctx context.Context, args map[string]any) (any, error)
 	limit       limitClass // per-user budget the tool spends from (limits.go)
+	pages       string     // the result list its cursor pages; set exactly when the tool takes a cursor
+	// pageUnit is the entry key whose distinct values limit counts, when limit
+	// does not count entries (list_note_suggestions counts accounts).
+	pageUnit string
+	// pagedWhen reports whether a call's form takes cursor and limit; nil means
+	// every form does. narrow, when set, is the truncation advice on how to
+	// narrow a call, built from its own arguments; nil names the schema's
+	// filters the call did not pass.
+	pagedWhen func(args map[string]any) bool
+	narrow    func(args map[string]any) string
 }
 
 // Handler is the MCP JSON-RPC endpoint.
@@ -173,6 +182,8 @@ type Handler struct {
 	skills          SkillSource              // investigation skills; nil => no skill tools and no skills hint
 	locations       LocationsReader          // package/image install locations; nil => locations known=false
 	packageFindings assetctx.PackageFindings // findings on an image's or VM's packages; nil => package_findings known=false
+	assetDetails    AssetDetailSource        // owner and exposure tier on get_asset_context; nil => both left out
+	assetRisk       AssetRiskReader          // finding risk on get_asset_context; nil => risk_known=false
 }
 
 func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingContextReader, comp ComplianceComputer, graph GraphExplorer, cypher GraphCypher, stats GraphStats, suppress SuppressionWriter, liveAWS LiveAWSCaller, connectors ConnectorLister, exec ActionExecutor) *Handler {
@@ -215,7 +226,10 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 		Name: "get_asset_context",
 		Description: "Asset details plus its blast radius: blast_radius counts the OTHER assets reachable from it " +
 			"(never the asset itself). blast_radius_truncated true means the walk hit its node budget, so the count is " +
-			"a lower bound; blast_radius_known false means NOT MEASURED, never 'none'. " + fixLocationDescription +
+			"a lower bound; blast_radius_known false means NOT MEASURED, never 'none'. reachable lists the highest-risk of them, at most " +
+			fmt.Sprint(maxContextReachable) + " (reachable_truncated true means more were left out; blast_radius still counts them all, and " + reachableRestHint + "). " +
+			"asset is the shape of GET /api/assets/{id}: owner is absent when it could not be resolved (and for an account-limited credential), exposure_tier unknown when its read failed, " +
+			"and risk_known false means finding_count, max_score and risk_band were NOT MEASURED. " + fixLocationDescription +
 			" " + knowledgeDescription + " " + precedentsDescription + " " + locationsDescription + " " + packageFindingsDescription + " The integration point for external triage tools.",
 		InputSchema: objSchema(map[string]any{"asset_id": strProp("the asset id")}, "asset_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
@@ -232,7 +246,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			if err != nil {
 				return nil, err
 			}
-			out := map[string]any{"asset": a}
+			out := map[string]any{"asset": h.assetDetail(ctx, a)}
 			repos, reposKnown := h.addFixLocation(ctx, out, a)
 			h.addKnowledge(ctx, out, a, repos, reposKnown)
 			h.addPrecedents(ctx, out, a, findings)
@@ -254,14 +268,25 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			out["blast_radius_known"] = true
 			out["blast_radius"] = len(reachable)
 			out["blast_radius_truncated"] = br.Truncated
-			out["reachable"] = reachable
+			shown, cut := boundReachable(reachable)
+			out["reachable"], out["reachable_truncated"] = shown, cut
+			if cut {
+				out["reachable_rest"] = reachableRestHint
+			}
 			return out, nil
 		},
 	})
 	h.registerListFindings(findings)
 	h.register(tool{
-		Name:        "get_finding_context",
-		Description: "Full context for one finding: the reasoning decision (action + rationale), blast radius, provenance (who owns it, where it was deployed from), the score-factor breakdown, its notes (context only; status proposed means no person has confirmed it; NotesKnown false means not read, never 'no notes'), CodeLinks (the same check's IaC finding in the repository whose Terraform state owns the resource, or for an IaC finding the live findings on the resources it declares; CodeLinksKnown false means not read), and peer findings on the same resource, and FactorsKnown and ReasoningKnown (false means that read failed: absent factors or reasoning is then not 'no breakdown' or 'never reasoned'), CVE.EPSSKnown (false means no EPSS score, never a 0% probability), and a skills hint (names of investigation skills that may fit; skills_known false means not read). Use this to judge whether a finding is real and what it can reach.",
+		Name: "get_finding_context",
+		Description: "Full context for one finding, in the snake_case shape of GET /api/findings/{id}: the reasoning decision (action + rationale), blast radius, provenance (who owns it, where it was deployed from), the score-factor breakdown, its notes (context only; status proposed means no person has confirmed it; notes_known false means not read, never 'no notes'), code_links (the same check's IaC finding in the repository whose Terraform state owns the resource, or for an IaC finding the live findings on the resources it declares; code_links_known false means not read), and peer findings on the same resource, and factors_known and reasoning_known (false means that read failed: absent factors or reasoning is then not 'no breakdown' or 'never reasoned'). " +
+			"It carries the finding's lifecycle (first_detected_at, last_observed_at, resolved_at, resolution_reason) and metadata (scanner-native context such as a secret's validity). " +
+			"notes holds at most " + fmt.Sprint(maxContextNotes) + " and code_links at most " + fmt.Sprint(maxContextCodeLinks) +
+			" (notes_truncated and code_links_truncated say more exist; list_notes reads every note), and the blast graph at most " +
+			fmt.Sprint(maxContextGraphAssets) + " assets (the seed, then highest risk first) and " + fmt.Sprint(maxContextGraphEdges) + " edges among them (blast.graph_*_truncated; the totals cover the whole walk). " +
+			"exposure.edge_known false means the exposed_to_internet read failed, so internet_facing false is then NOT MEASURED; edge_tier is present only when it is true. " +
+			"cve carries EPSS, KEV and the fixed version for a CVE finding (cve.epss_known false means no EPSS score, never a 0% probability); identity the role a workload executes as; supply_chain the repositories and workloads behind repository_lineage, at most " +
+			fmt.Sprint(maxContextLineage) + " of each (repo_ids_truncated and workloads_truncated say more exist); and a skills hint (names of investigation skills that may fit; skills_known false means not read). Use this to judge whether a finding is real and what it can reach.",
 		InputSchema: objSchema(map[string]any{"finding_id": strProp("the finding id")}, "finding_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			id, _ := args["finding_id"].(string)
@@ -550,35 +575,21 @@ func (h *Handler) call(ctx context.Context, params json.RawMessage) (any, *rpcEr
 	// Every result is fenced, the same way the chat agent fences its tool
 	// results: finding titles, resource names, tags and live cloud responses
 	// are attacker-influenceable, and the client is usually an LLM.
-	payload, _ := json.Marshal(result)
-	text, notice := capResult(string(payload))
+	payload, err := json.Marshal(result)
+	if err != nil {
+		log.FromContext(ctx).Error().Err(err).Str("tool", p.Name).Msg("mcp tool result could not be encoded")
+		return map[string]any{
+			"isError": true,
+			"content": []map[string]any{{"type": "text", "text": "tool execution failed"}},
+		}, nil
+	}
+	text, notice := capResult(payload, shapeOf(t, p.Arguments))
 	content := []map[string]any{{"type": "text", "text": promptfence.Fence(text)}}
 	if notice != "" {
 		// Outside the fence, so data inside it cannot fake or suppress it.
 		content = append(content, map[string]any{"type": "text", "text": notice})
 	}
 	return map[string]any{"content": content}, nil
-}
-
-// maxResultBytes caps the JSON payload of one tool result before fencing.
-// Fence escaping can still grow the final text, so it bounds the payload, not
-// the bytes sent. A result is read by an LLM with a finite context window, so
-// an oversized one is cut and flagged rather than sent whole.
-const maxResultBytes = 100 << 10
-
-// capResult cuts payload to maxResultBytes on a rune boundary. When it cuts,
-// it also returns a notice for the caller to send outside the fence. It runs
-// before promptfence.Fence, so the fence's closing marker is added after the
-// cut and can never be lost to it.
-func capResult(payload string) (text, notice string) {
-	if len(payload) <= maxResultBytes {
-		return payload, ""
-	}
-	cut := maxResultBytes
-	for cut > 0 && !utf8.RuneStart(payload[cut]) {
-		cut--
-	}
-	return payload[:cut], fmt.Sprintf("[truncated: result was %d bytes; showing the first %d. Narrow the query or add a limit.]", len(payload), cut)
 }
 
 // friendlyNamesInstruction keeps an agent's messages readable to the person who

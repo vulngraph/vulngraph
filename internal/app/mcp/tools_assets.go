@@ -21,7 +21,8 @@ var searchAssetsArgs = listArgs{
 
 func (h *Handler) registerSearchAssets(assets AssetReader) {
 	h.register(tool{
-		Name: "search_assets",
+		Name:  "search_assets",
+		pages: "assets",
 		Description: "Search for assets by any identifier: IP address, hostname, EC2 instance ID, ARN, resource type, or free text, " +
 			"with the filters of the Assets page. Returns matching assets with their risk scores, one page at a time: " +
 			"pass next_cursor back as cursor for the next page (absent on the last page). " +

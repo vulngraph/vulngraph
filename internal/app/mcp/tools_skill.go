@@ -169,22 +169,15 @@ func investigationContext(bundle map[string]any) skill.MatchContext {
 	return c
 }
 
-// findingContextOut is get_finding_context's result plus the skills hint.
-type findingContextOut struct {
-	findingctx.FindingContext
-	Skills      []string `json:"skills,omitempty"`
-	SkillsKnown *bool    `json:"skills_known,omitempty"`
-}
-
 // withSkillHints adds the skills hint to a finding's context. Its asset type
 // is the finding's resource type.
-func (h *Handler) withSkillHints(ctx context.Context, fc findingctx.FindingContext) any {
+func (h *Handler) withSkillHints(ctx context.Context, fc findingctx.FindingContext) findingContextResult {
+	out := newFindingContextResult(fc)
 	if h.skills == nil {
-		return fc
+		return out
 	}
 	hint := map[string]any{}
 	h.addSkillHints(ctx, hint, skill.MatchContext{CheckIDs: []string{fc.Finding.CheckID}, AssetType: fc.Finding.ResourceType})
-	out := findingContextOut{FindingContext: fc}
 	out.Skills, _ = hint["skills"].([]string)
 	if known, ok := hint["skills_known"].(bool); ok {
 		out.SkillsKnown = &known

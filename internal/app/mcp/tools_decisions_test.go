@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,19 +100,105 @@ func queueItems() []govern.QueueItem {
 func TestListDecisions_MatchesREST(t *testing.T) {
 	fx := newDecisionFixture(fakeTrail{events: trailEvents(2)}, fakeQueue{})
 
-	got := fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", nil))
+	got := fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"limit": respond.DecisionsPageLimit, "include_details": true}))
 	rest := restBody(t, fx.rest.ListDecisions, "/api/decisions")
 	require.Equal(t, rest, any(got))
 	require.Len(t, got["items"], 2)
 	require.Equal(t, "Public bucket", got["items"].([]any)[0].(map[string]any)["target_title"], "targets are resolved to findings")
-	require.Equal(t, respond.DecisionsPageLimit, *fx.gotLim, "the default page is the REST default")
+	require.Equal(t, respond.DecisionsPageLimit, *fx.gotLim)
+}
+
+// With no arguments the page is smaller than REST's and leaves out the raw
+// details, so it fits under the response cap; include_details brings them back.
+func TestListDecisions_DefaultPageIsLean(t *testing.T) {
+	fx := newDecisionFixture(fakeTrail{events: trailEvents(2)}, fakeQueue{})
+
+	fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"limit": 0}))
+	require.Equal(t, defaultDecisionsLimit, *fx.gotLim, "limit 0 is the default page")
+	got := fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", nil))
+	require.Equal(t, defaultDecisionsLimit, *fx.gotLim)
+	for _, it := range got["items"].([]any) {
+		require.NotContains(t, it, "details")
+		require.Contains(t, it, "confidence_reason")
+	}
+	full := fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"include_details": true}))
+	require.Equal(t, `{"action_class":"observe"}`, full["items"].([]any)[0].(map[string]any)["details"])
+}
+
+// remediatedFindings resolves every target to a finding with realistic text.
+type remediatedFindings struct{}
+
+func (remediatedFindings) ByIDs(_ context.Context, ids []string) ([]finding.Finding, error) {
+	out := make([]finding.Finding, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, finding.Finding{
+			ID: id, Title: strings.Repeat("S3 bucket allows public read access through its bucket policy ", 2),
+			ResourceID:    "arn:aws:s3:::" + strings.Repeat("acme-prod-data-", 4) + id,
+			MustFixReason: "internet-reachable (2 hops) · KEV · blast 42",
+			Remediation:   strings.Repeat("Remove the public principal from the bucket policy and enable Block Public Access. ", 12),
+		})
+	}
+	return out, nil
+}
+
+// A full default page of realistically sized decisions fits under the cap
+// whole, with no truncation, and so does one with its details.
+func TestListDecisions_DefaultPageFitsTheCap(t *testing.T) {
+	details := `{"action_class":"modify","outcome":"escalated","confidence_band":"insufficient","sample_count":0,` +
+		`"summary":"` + strings.Repeat("restrict the bucket policy ", 8) + `","rationale":"` + strings.Repeat("the bucket is public and holds data; ", 40) +
+		`","cove_concerns":["` + strings.Repeat("the policy may serve a website ", 6) + `"],"escalation_reason":"insufficient_confidence"}`
+	events := make([]respond.AuditEvent, respond.DecisionsPageLimit)
+	base := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	for i := range events {
+		events[i] = respond.AuditEvent{
+			ID: fmt.Sprintf("decision-%04d-%s", i, strings.Repeat("x", 24)), TS: base.Add(-time.Duration(i) * time.Minute),
+			Actor: "agent", Action: "decision", TargetType: "finding", TargetID: fmt.Sprintf("finding-%04d-%s", i, strings.Repeat("y", 40)),
+			Details: details,
+		}
+	}
+	lim := 0
+	trail := clampedTrail{events: events, log: &reads{}, gotLim: &lim}
+	h := newHandler().WithDecisions(respond.NewHandler(trail, remediatedFindings{}), fakeQueue{log: &reads{}, gotClass: new(string)})
+	for name, args := range map[string]map[string]any{
+		"default":              nil,
+		"default with details": {"include_details": true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resp := callTool(t, viewerCtx(), h, "list_decisions", args)
+			require.Nil(t, resp.Error)
+			require.Len(t, resp.Result.(map[string]any)["content"].([]any), 1, "no truncation notice")
+			got := fencedBody(t, resp)
+			require.Len(t, got["items"], defaultDecisionsLimit)
+			require.NotContains(t, got, truncatedKey)
+			require.Contains(t, got, "next_cursor")
+		})
+	}
+
+	// The fixture is sized like a real trail: the REST page size overflows the cap.
+	resp := callTool(t, viewerCtx(), h, "list_decisions", map[string]any{"limit": respond.DecisionsPageLimit, "include_details": true})
+	require.Len(t, resp.Result.(map[string]any)["content"].([]any), 2, "the oversized page is cut and noticed")
+	got := fencedBody(t, resp)
+	require.Contains(t, got, truncatedKey)
+	require.NotContains(t, got, "next_cursor", "a cursor that would skip the cut rows is dropped")
+}
+
+// clampedTrail serves the page the limit asks for, as the repo does.
+type clampedTrail fakeTrail
+
+func (c clampedTrail) ListDecisions(ctx context.Context, ts time.Time, id string, limit int, f respond.DecisionFilter) ([]respond.AuditEvent, error) {
+	events, err := fakeTrail(c).ListDecisions(ctx, ts, id, limit, f)
+	return events[:min(limit, len(events))], err
+}
+
+func (c clampedTrail) DecisionsSummary(ctx context.Context) (respond.DecisionsSummary, error) {
+	return fakeTrail(c).DecisionsSummary(ctx)
 }
 
 func TestListDecisions_PagesWithTheCursor(t *testing.T) {
 	events := trailEvents(2)
 	fx := newDecisionFixture(fakeTrail{events: events}, fakeQueue{})
 
-	page := fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"limit": 2}))
+	page := fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"limit": 2, "include_details": true}))
 	require.Equal(t, 2, *fx.gotLim)
 	cursor, ok := page["next_cursor"].(string)
 	require.True(t, ok, "a full page carries next_cursor")
@@ -125,6 +213,7 @@ func TestListDecisions_InvalidParams(t *testing.T) {
 	fx := newDecisionFixture(fakeTrail{events: trailEvents(1)}, fakeQueue{})
 	for name, args := range map[string]map[string]any{
 		"negative limit":      {"limit": -1},
+		"details not a bool":  {"include_details": "yes"},
 		"limit over the page": {"limit": respond.DecisionsPageLimit + 1},
 		"limit not a number":  {"limit": "ten"},
 		"cursor not a string": {"cursor": 5},

@@ -49,7 +49,7 @@ func TestRepositoryLineageResponse_CarriesDeployState(t *testing.T) {
 			DeployState: asset.DeployUnknown, InventoryGap: "1 container runtime has no workload inventory (1 eks_cluster)",
 		},
 	}
-	out := toResponse(FindingContext{ContextPack: pack}).RepositoryLineage
+	out := ToResponse(FindingContext{ContextPack: pack}).RepositoryLineage
 	require.Equal(t, "unknown", out.DeployState)
 	require.Contains(t, out.InventoryGap, "no workload inventory")
 }

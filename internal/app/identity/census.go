@@ -27,6 +27,12 @@ type Humans struct {
 	// Distinct is the number of PEOPLE: console-capable, non-root principals
 	// deduplicated by NormalizeHuman across accounts and sources.
 	Distinct int `json:"distinct"`
+	// DistinctKnown pairs with Distinct: false means no source that could
+	// name a person was read (no IAM user whose console access is known and no
+	// directory identity), so Distinct 0 is NOT MEASURED, never "no people".
+	// UnknownReason says why.
+	DistinctKnown bool   `json:"distinct_known"`
+	UnknownReason string `json:"unknown_reason,omitempty"`
 	// WithCorporateEmail is how many of Distinct were identified by an
 	// email-shaped name — the subset we can tie to a directory account.
 	WithCorporateEmail int `json:"with_corporate_email"`
@@ -213,6 +219,7 @@ func buildCensus(in censusInput, now time.Time) Census {
 		}
 	}
 	c.Humans.Distinct = len(humanKeys)
+	c.Humans.DistinctKnown, c.Humans.UnknownReason = humansMeasured(in)
 	c.Humans.WithCorporateEmail = len(humanEmailKeys)
 	c.Humans.ByProvider = byProvider
 	c.Humans.Excluded.ProgrammaticDistinct = len(progKeys)
@@ -307,6 +314,26 @@ func buildCensus(in censusInput, now time.Time) Census {
 		StaleAccounts: accounts,
 	}
 	return c
+}
+
+// humansMeasured reports whether the people count rests on a read source: a
+// collected directory identity, or an IAM user whose console access was read
+// (a person or a key-only user). The root principal comes from the account
+// summary alone and a user with unread console access names nobody, so neither
+// is a measurement. Otherwise it says why the count is unknown.
+func humansMeasured(in censusInput) (bool, string) {
+	if len(in.DirectoryIdentities) > 0 {
+		return true, ""
+	}
+	for _, p := range in.Principals {
+		if c := ClassifyPrincipal(p); c == ClassHumanConsole || c == ClassProgrammatic {
+			return true, ""
+		}
+	}
+	if len(in.Principals) > 0 {
+		return false, "no IAM user's console access was read (only account roots, or users whose login profile could not be read) and no directory identities are collected"
+	}
+	return false, "no identity source is collected: no AWS IAM users and no directory identities (Identity Center, Okta, Google Workspace, GitHub)"
 }
 
 // isEmailShaped reports whether a name is a usable email address (something

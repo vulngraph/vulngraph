@@ -20,7 +20,9 @@ type Handler struct {
 
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 
-type response struct {
+// Response is the wire shape of GET /api/findings/{id}, shared with the MCP
+// get_finding_context tool.
+type Response struct {
 	ID             string    `json:"id"`
 	Source         string    `json:"source"`
 	Type           string    `json:"type"`
@@ -37,6 +39,20 @@ type response struct {
 	ScoreBand      string    `json:"score_band"`
 	KnownExploited bool      `json:"known_exploited"`
 	DetectedAt     time.Time `json:"detected_at"`
+	// Lifecycle, as the findings list serves it: first_detected_at is the
+	// first observation (detected_at is the latest), and resolved_at with
+	// resolution_reason say whether and why the finding stopped being observed.
+	// Each is absent when never set.
+	FirstDetectedAt  *time.Time               `json:"first_detected_at,omitempty"`
+	LastObservedAt   *time.Time               `json:"last_observed_at,omitempty"`
+	ResolvedAt       *time.Time               `json:"resolved_at,omitempty"`
+	ResolutionReason finding.ResolutionReason `json:"resolution_reason,omitempty"`
+	// FixTarget is enrich's compact "where to fix" hint, e.g. "repo:org/name".
+	FixTarget string `json:"fix_target,omitempty"`
+	// Metadata is the scanner-native context with no column of its own (e.g. a
+	// secret's validity, which feeds must_fix_class); matched_url, evidence and
+	// references below are read from it.
+	Metadata map[string]string `json:"metadata,omitempty"`
 
 	// Enrichment verdicts. must_fix_class and safety_class are not omitempty:
 	// "" is a real verdict on both, and must be read against enrichment_state
@@ -63,6 +79,9 @@ type response struct {
 	SuppressionExpiresAt *time.Time `json:"suppression_expires_at,omitempty"`
 	SuppressionReason    string     `json:"suppression_reason,omitempty"`
 	SuppressedBy         string     `json:"suppressed_by,omitempty"`
+	SuppressedAt         *time.Time `json:"suppressed_at,omitempty"`
+	SuppressionReviewed  *time.Time `json:"suppression_last_reviewed_at,omitempty"`
+	SuppressionReviewer  string     `json:"suppression_reviewed_by,omitempty"`
 
 	// Notes are context people (or agents, until confirmed) attached to the
 	// finding; they never change the score or the suppression. notes_known=false
@@ -177,6 +196,17 @@ type repositoryLineageResp struct {
 	// omitted when the coverage read failed or was skipped, because the count is
 	// then unknown, not zero.
 	WithoutSBOM *int `json:"repositories_without_sbom,omitempty"`
+	// SBOMRead and SBOMUnread count the repositories whose SBOM was and was
+	// not read; omitted, like repositories_without_sbom, when coverage is unknown.
+	SBOMRead   *int `json:"repositories_sbom_read,omitempty"`
+	SBOMUnread *int `json:"repositories_sbom_unread,omitempty"`
+	// WorkloadsRunning counts the workloads with runtime evidence (a fresh
+	// runs_image or runs_package edge), unlike a repository deployment link.
+	WorkloadsRunning int `json:"workloads_running"`
+	// ExposureTier is the strongest internet exposure among the workloads,
+	// present only when ExposureKnown: an unread lineage is unmeasured, never none.
+	ExposureTier  string `json:"exposure_tier,omitempty"`
+	ExposureKnown bool   `json:"exposure_known"`
 }
 
 type exposureResp struct {
@@ -195,6 +225,12 @@ type exposureResp struct {
 	// off the finding's already-persisted must_fix_class/must_fix_reason (no
 	// extra graph read).
 	InternetReachable bool `json:"internet_reachable"`
+	// EdgeKnown is false when the resource's exposed_to_internet edges could
+	// not be read: internet_facing false is then unmeasured, not "not exposed".
+	// EdgeTier is the strongest tier the read found (confirmed, possible or
+	// none), present only when EdgeKnown.
+	EdgeKnown bool   `json:"edge_known"`
+	EdgeTier  string `json:"edge_tier,omitempty"`
 }
 
 type blastResp struct {
@@ -218,7 +254,12 @@ type blastResp struct {
 	GraphEdgeCounts      map[string]int `json:"graph_edge_counts,omitempty"`
 	GraphAssetsTruncated bool           `json:"graph_assets_truncated"`
 	GraphEdgesTruncated  bool           `json:"graph_edges_truncated"`
+	// TopReachable is the highest-risk reachable assets, at most maxTopReachable.
+	TopReachable []blastAssetResp `json:"top_reachable,omitempty"`
 }
+
+// maxTopReachable bounds blast.top_reachable: the pack reads the top 5 reachable assets.
+const maxTopReachable = 5
 
 type blastAssetResp struct {
 	ID    string `json:"id"`
@@ -242,18 +283,33 @@ type provenanceResp struct {
 	AgeBucket        string `json:"age_bucket,omitempty"`
 	SourceRepo       string `json:"source_repo,omitempty"`
 	SourceConfidence string `json:"source_confidence,omitempty"`
+	// SourceReason is why the deploying-repo link was graded below high.
+	// SourceCandidates is how many repos hold the strongest link: 0 none, 1
+	// source_repo, more than 1 an unresolved tie (source_repo is then empty).
+	SourceReason     string `json:"source_reason,omitempty"`
+	SourceCandidates int    `json:"source_candidates"`
+	// ClassifiedEnvironment is the environment classifier's verdict on the
+	// resource, which the safety band decides on; environment above is the
+	// owner's own tag value. ClassifiedEnvironmentSource names the evidence.
+	ClassifiedEnvironment       string `json:"classified_environment,omitempty"`
+	ClassifiedEnvironmentSource string `json:"classified_environment_source,omitempty"`
 }
 
 type factorResp struct {
-	Source string `json:"source"`
-	Points int    `json:"points"`
-	Floor  int    `json:"floor,omitempty"`
-	Detail string `json:"detail,omitempty"`
+	Source    string `json:"source"`
+	Points    int    `json:"points"`
+	Floor     int    `json:"floor,omitempty"`
+	Ceiling   int    `json:"ceiling,omitempty"`
+	Suppress  bool   `json:"suppress,omitempty"`
+	RootCause bool   `json:"root_cause,omitempty"`
+	Detail    string `json:"detail,omitempty"`
 }
 
 type peerResp struct {
 	Type      string `json:"type"`
 	CheckID   string `json:"check_id"`
+	Title     string `json:"title,omitempty"`
+	Score     uint8  `json:"score"`
 	ScoreBand string `json:"score_band,omitempty"`
 }
 
@@ -270,7 +326,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to load finding"))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, toResponse(fc))
+	writeJSON(r.Context(), w, http.StatusOK, ToResponse(fc))
 }
 
 // enrichedTime maps the unset/sentinel enriched_at to nil so JSON omits it
@@ -284,14 +340,18 @@ func enrichedTime(t time.Time) *time.Time {
 	return &t
 }
 
-func toResponse(fc FindingContext) response {
+// ToResponse maps a finding's context to its wire shape.
+func ToResponse(fc FindingContext) Response {
 	f := fc.Finding
-	out := response{
+	out := Response{
 		ID: f.ID, Source: f.Source, Type: f.Type, Severity: string(f.Severity),
 		Title: f.Title, Description: f.Description, ResourceType: f.ResourceType,
 		ResourceID: f.ResourceID, ResourceName: f.ResourceName, Region: f.Region,
 		CheckID: f.CheckID, Remediation: f.Remediation, Score: f.Score,
 		ScoreBand: f.ScoreBand, KnownExploited: f.KnownExploited, DetectedAt: f.DetectedAt,
+		FirstDetectedAt: enrichedTime(f.FirstDetectedAt), LastObservedAt: enrichedTime(f.LastObservedAt),
+		ResolvedAt: enrichedTime(f.ResolvedAt), ResolutionReason: f.ResolutionReason,
+		FixTarget: f.FixTarget, Metadata: f.Metadata,
 		EnrichmentState: f.EnrichmentStateAt(time.Now()), EnrichedAt: enrichedTime(f.EnrichedAt),
 		MustFixClass: f.MustFixClass, MustFixReason: f.MustFixReason, SafetyClass: f.SafetyClass,
 		MatchedURL: f.Metadata["matched_url"], Evidence: f.Metadata["evidence"],
@@ -316,6 +376,8 @@ func toResponse(fc FindingContext) response {
 			// transitive bit on its own when it is the reason must_fix_reason
 			// carries reachability evidence that InternetFacing didn't capture.
 			InternetReachable: fc.Exposure.InternetFacing || transitivelyReachable(f),
+			EdgeKnown:         fc.Exposure.EdgeKnown,
+			EdgeTier:          edgeTier(fc.Exposure),
 		},
 		Blast: blastResp{
 			Count:     fc.Blast.Count,
@@ -329,16 +391,8 @@ func toResponse(fc FindingContext) response {
 			GraphEdgeCounts:      fc.Blast.GraphEdgeCounts,
 			GraphAssetsTruncated: fc.Blast.GraphAssetsTruncated,
 			GraphEdgesTruncated:  fc.Blast.GraphEdgesTruncated,
-			GraphAssets: func() []blastAssetResp {
-				if len(fc.Blast.GraphAssets) == 0 {
-					return nil
-				}
-				out := make([]blastAssetResp, len(fc.Blast.GraphAssets))
-				for i, a := range fc.Blast.GraphAssets {
-					out[i] = blastAssetResp{ID: a.ID, Name: a.Name, Type: a.Type, Score: a.Score}
-				}
-				return out
-			}(),
+			TopReachable:         blastAssets(fc.Blast.TopReachable[:min(len(fc.Blast.TopReachable), maxTopReachable)]),
+			GraphAssets:          blastAssets(fc.Blast.GraphAssets),
 			GraphEdges: func() []blastEdgeResp {
 				if len(fc.Blast.GraphEdges) == 0 {
 					return nil
@@ -355,6 +409,9 @@ func toResponse(fc FindingContext) response {
 			Region: fc.Provenance.Region, Owner: fc.Provenance.Owner,
 			Environment: fc.Provenance.Environment, AgeBucket: fc.Provenance.AgeBucket,
 			SourceRepo: fc.Provenance.SourceRepo, SourceConfidence: fc.Provenance.SourceConfidence,
+			SourceReason: fc.Provenance.SourceReason, SourceCandidates: fc.Provenance.SourceCandidates,
+			ClassifiedEnvironment:       string(fc.Provenance.Env.Env),
+			ClassifiedEnvironmentSource: fc.Provenance.Env.Source,
 		},
 		Impact: impactResp{
 			Dependents:      fc.Impact.Dependents,
@@ -368,6 +425,9 @@ func toResponse(fc FindingContext) response {
 		out.SuppressionExpiresAt = enrichedTime(sup.Suppression.ExpiresAt)
 		out.SuppressionReason = sup.Suppression.Reason
 		out.SuppressedBy = sup.Suppression.SuppressedBy
+		out.SuppressedAt = enrichedTime(sup.Suppression.SuppressedAt)
+		out.SuppressionReviewed = enrichedTime(sup.Suppression.LastReviewedAt)
+		out.SuppressionReviewer = sup.Suppression.ReviewedBy
 	}
 	if fc.Reasoning != nil {
 		out.Reasoning = &reasoningResp{
@@ -381,23 +441,50 @@ func toResponse(fc FindingContext) response {
 		}
 	}
 	for _, ft := range fc.Factors {
-		out.Factors = append(out.Factors, factorResp{Source: ft.Source, Points: ft.Points, Floor: ft.Floor, Detail: ft.Detail})
+		out.Factors = append(out.Factors, factorResp{
+			Source: ft.Source, Points: ft.Points, Floor: ft.Floor, Ceiling: ft.Ceiling,
+			Suppress: ft.Suppress, RootCause: ft.RootCause, Detail: ft.Detail,
+		})
 	}
 	for _, p := range fc.Peers {
-		out.Peers = append(out.Peers, peerResp{Type: p.Type, CheckID: p.CheckID, ScoreBand: p.ScoreBand})
+		out.Peers = append(out.Peers, peerResp{Type: p.Type, CheckID: p.CheckID, Title: p.Title, Score: p.Score, ScoreBand: p.ScoreBand})
 	}
 	if sc := fc.SupplyChain; sc != nil {
 		out.RepositoryLineage = &repositoryLineageResp{
 			RepoRead: sc.RepoRead, WorkloadRead: sc.WorkloadRead,
 			Repositories: len(sc.RepoIDs), Workloads: len(sc.Workloads),
 			DeployState: string(sc.State()), InventoryGap: sc.InventoryGap,
+			WorkloadsRunning: sc.Running, ExposureKnown: sc.ExposureKnown,
+		}
+		if sc.ExposureKnown {
+			out.RepositoryLineage.ExposureTier = sc.ExposureTier
 		}
 		if sc.SBOMKnown {
-			n := int(sc.SBOM.NotEnabled)
+			n, read, unread := int(sc.SBOM.NotEnabled), int(sc.SBOM.Read), int(sc.SBOM.Unread)
 			out.RepositoryLineage.WithoutSBOM = &n
+			out.RepositoryLineage.SBOMRead, out.RepositoryLineage.SBOMUnread = &read, &unread
 		}
 	}
 
+	return out
+}
+
+// edgeTier is the exposure edge tier, or "" when the edge read did not complete.
+func edgeTier(e respond.ExposureFlags) string {
+	if !e.EdgeKnown {
+		return ""
+	}
+	return e.EdgeTier
+}
+
+func blastAssets(refs []respond.AssetRef) []blastAssetResp {
+	if len(refs) == 0 {
+		return nil
+	}
+	out := make([]blastAssetResp, len(refs))
+	for i, a := range refs {
+		out[i] = blastAssetResp{ID: a.ID, Name: a.Name, Type: a.Type, Score: a.Score}
+	}
 	return out
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/compliance"
+	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/findingctx"
@@ -253,7 +255,7 @@ func TestToolsCall_GetAssetContext_BlastKnownness(t *testing.T) {
 	text := call(fakeAssets{truncated: true})
 	require.Contains(t, text, `"blast_radius_truncated":true`, "a budget-cut walk is a lower bound")
 	require.Contains(t, text, `"blast_radius":2`)
-	require.Contains(t, text, `"reachable":[{"ID":"a"`, "the seed is not listed as reachable")
+	require.Contains(t, text, `"reachable":[{"id":"a"`, "the seed is not listed as reachable")
 
 	text = call(fakeAssets{blastErr: errors.New("walk failed")})
 	require.Contains(t, text, `"blast_radius_known":false`)
@@ -439,9 +441,71 @@ func TestGetFindingContextRepositoryLineage(t *testing.T) {
 	r := rpc(t, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_finding_context","arguments":{"finding_id":"f1"}}}`)
 	require.Nil(t, r.Error)
 	text := r.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	var result struct{ SupplyChain respond.SupplyChainPath }
+	var result struct {
+		SupplyChain       supplyChainResult `json:"supply_chain"`
+		RepositoryLineage struct {
+			RepoRead     respond.LineageRead `json:"repo_read"`
+			WorkloadRead respond.LineageRead `json:"workload_read"`
+			Repositories int                 `json:"repositories_observed"`
+		} `json:"repository_lineage"`
+	}
 	require.NoError(t, json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimPrefix(text, promptfence.Open), promptfence.Close)), &result))
-	require.Equal(t, *reader.path, result.SupplyChain)
+	require.Equal(t, supplyChainResult{
+		RepoIDs: []string{"org/repo"}, Workloads: []workloadResult{},
+		RepoRead: respond.LineageTruncated, WorkloadRead: respond.LineageUnavailable,
+	}, result.SupplyChain)
+	require.Equal(t, respond.LineageTruncated, result.RepositoryLineage.RepoRead)
+	require.Equal(t, respond.LineageUnavailable, result.RepositoryLineage.WorkloadRead)
+	require.Equal(t, 1, result.RepositoryLineage.Repositories)
+}
+
+// get_finding_context is shaped by snake_case response structs, never by the
+// domain structs' Go field names, and bounds the supply-chain ids it lists.
+func TestGetFindingContext_KeysAreSnakeCase(t *testing.T) {
+	repos := make([]string, maxContextLineage+3)
+	for i := range repos {
+		repos[i] = fmt.Sprintf("org/repo-%d", i)
+	}
+	fc := findingctx.FindingContext{
+		ContextPack: respond.ContextPack{
+			Finding: finding.Finding{ID: "f1", Title: "Log4Shell", CheckID: "CVE-2021-44228", Severity: finding.SeverityCritical,
+				ResourceID: "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1", Metadata: map[string]string{"Evidence": "x"}},
+			Blast: respond.BlastSummary{Count: 3, Known: true, ByType: map[string]int{"ec2_instance": 3},
+				GraphAssets: []respond.AssetRef{{ID: "i-1", Type: "ec2_instance"}}, GraphEdges: []respond.EdgeRef{{SrcID: "a", DstID: "b", EdgeType: "can_reach"}}},
+			Peers:        []respond.PeerSummary{{Type: "vulnerability", CheckID: "CVE-2021-45046"}},
+			Provenance:   respond.Provenance{Connector: "aws", AccountID: "111"},
+			Impact:       respond.ImpactAssessment{Dependents: 2, DependentsKnown: true, FixLocation: respond.FixLocation{Kind: "source_repo", Repo: "org/app"}},
+			FactorsKnown: true,
+			CVE:          &respond.CVEContext{CVEID: "CVE-2021-44228", EPSSKnown: false, KEV: true, FixedVersion: "2.17.1"},
+			Identity:     &respond.IdentityLinks{ExecutesAsID: "arn:aws:iam::111:role/app", AttachedRoleIDs: []string{"r1"}},
+			SupplyChain: &respond.SupplyChainPath{RepoIDs: repos, Workloads: []respond.WorkloadSummary{{ID: "w1", Type: "k8s_deployment"}},
+				Running: 1, RepoRead: respond.LineageComplete, WorkloadRead: respond.LineageComplete},
+		},
+		Reasoning:      &findingctx.Reasoning{ActionClass: "modify", Summary: "upgrade", CoVeConcerns: []string{"c"}},
+		ReasoningKnown: true,
+		Factors:        []enrich.Factor{{Source: "kev", Points: 30}},
+		NotesKnown:     true,
+		CodeLinksKnown: true,
+		CodeLinks:      []findingctx.CodeLink{{FindingID: "f2", Source: "iac", Repo: "org/infra"}},
+	}
+	h := NewHandler(fakeAssets{}, fakeFindings{}, fixedFindingCtx{fc}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil)
+	out := fencedBody(t, rpc(t, h, toolCall(t, "get_finding_context", map[string]any{"finding_id": "f1"})))
+	requireSnakeCaseKeys(t, out, "$")
+	require.Equal(t, "f1", out["id"])
+	require.Equal(t, true, out["reasoning_known"])
+	cve := out["cve"].(map[string]any)
+	require.Equal(t, false, cve["epss_known"])
+	require.NotContains(t, cve, "epss", "an unread EPSS score is absent, never 0")
+	sc := out["supply_chain"].(map[string]any)
+	require.Len(t, sc["repo_ids"], maxContextLineage)
+	require.Equal(t, true, sc["repo_ids_truncated"])
+	require.Equal(t, false, sc["workloads_truncated"])
+}
+
+type fixedFindingCtx struct{ fc findingctx.FindingContext }
+
+func (f fixedFindingCtx) Context(context.Context, string) (findingctx.FindingContext, error) {
+	return f.fc, nil
 }
 
 func TestFixLocationIsExplainedToAgents(t *testing.T) {

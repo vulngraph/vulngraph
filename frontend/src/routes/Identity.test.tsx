@@ -10,31 +10,34 @@ import { renderApp } from "../test/render";
 // account roots and key-only service users excluded, workload identities
 // across multiple providers, and IAM roles split between workload identities
 // and the human SSO federation surface.
+const censusHumans = {
+  distinct: 150,
+  distinct_known: true,
+  with_corporate_email: 100,
+  console_principals: 400,
+  by_provider: { aws: 150 },
+  excluded: {
+    root_principals: 40,
+    programmatic: 300,
+    programmatic_distinct: 250,
+    console_access_unknown: 0,
+    inactive_principals: 50,
+  },
+  federation: {
+    directory_identities: 0,
+    directory_by_provider: {},
+    sso_permission_sets: 250,
+    sso_groups: 150,
+    sso_group_assignments: 100,
+    sso_user_assignments: 0,
+    sso_federation_roles: 300,
+  },
+};
+
 function censusHandler(overrides: Record<string, unknown> = {}) {
   return http.get("/api/identity/summary", () =>
     HttpResponse.json({
-      humans: {
-        distinct: 150,
-        with_corporate_email: 100,
-        console_principals: 400,
-        by_provider: { aws: 150 },
-        excluded: {
-          root_principals: 40,
-          programmatic: 300,
-          programmatic_distinct: 250,
-          console_access_unknown: 0,
-          inactive_principals: 50,
-        },
-        federation: {
-          directory_identities: 0,
-          directory_by_provider: {},
-          sso_permission_sets: 250,
-          sso_groups: 150,
-          sso_group_assignments: 100,
-          sso_user_assignments: 0,
-          sso_federation_roles: 300,
-        },
-      },
+      humans: censusHumans,
       workloads: {
         total: 5000,
         by_provider: { aws: 3000, gcp: 1700, kubernetes: 280, azure: 20 },
@@ -99,6 +102,25 @@ test("Identity tiles report the backend census, not asset-row arithmetic", async
   expect(screen.getByText("10,000")).toBeInTheDocument();
   expect(screen.getByText("AWS IAM roles by purpose")).toBeInTheDocument();
   expect(screen.getByText(/300 SSO \(human\)/)).toBeInTheDocument();
+});
+
+// With no identity source collected the people count was never measured: the
+// tile says unknown and why, never "0 people".
+test("Identity people tile shows unknown when the count was not measured", async () => {
+  const reason = "no identity source is collected: no AWS IAM users and no directory identities";
+  server.use(
+    meHandler("viewer"),
+    censusHandler({ humans: { ...censusHumans, distinct: 0, distinct_known: false, unknown_reason: reason } }),
+    emptyAssetsHandler(),
+  );
+
+  renderApp("/investigate/identity");
+
+  expect(await screen.findByText("unknown")).toBeInTheDocument();
+  expect(screen.getByText(new RegExp(`not measured: ${reason}`))).toBeInTheDocument();
+  expect(screen.queryByText(/with a corporate email/)).not.toBeInTheDocument();
+  expect(screen.getByText(/the people count above is not measured/)).toBeInTheDocument();
+  expect(screen.queryByText(/above are IAM console users only/)).not.toBeInTheDocument();
 });
 
 // A 60-day-stale account cannot silently inflate a figure the page calls current.

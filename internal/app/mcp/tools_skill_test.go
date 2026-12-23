@@ -276,7 +276,7 @@ func TestGetFindingContext_HintsByCheckAndResourceType(t *testing.T) {
 		WithSkills(skill.NewService(repo, builtins))
 	out := decodeFenced(t, callTool(t, viewerCtx(), h, "get_finding_context", map[string]any{"finding_id": "f1"}))
 	require.Equal(t, []any{"check-skill", "type-skill", "find-fix-location"}, out["skills"])
-	require.Contains(t, out, "Finding", "the rest of the context is unchanged")
+	require.Equal(t, "f1", out["id"], "the rest of the context is unchanged")
 
 	plain := NewHandler(fakeAssets{}, fakeFindings{}, fakeFindingCtx{f: f}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil)
 	out = decodeFenced(t, callTool(t, viewerCtx(), plain, "get_finding_context", map[string]any{"finding_id": "f1"}))

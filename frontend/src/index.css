@@ -1,72 +1,231 @@
 @import "tailwindcss";
 
-/* Vulngraph design system: dark-first, teal accent, depth
-   through tonal opacity layering — never drop shadows on content. */
+/* Vulngraph design tokens.
+   Dark-first, teal accent, depth through tonal opacity layering over a
+   teal/sky mesh; shadows only on overlays. Three themes, chosen in lib/theme.ts
+   and applied as attributes on <html>:
+     data-theme="dark"                         Dark (default)
+     data-theme="light" data-light="vulngraph" Light · Vulngraph (cool slate)
+     data-theme="light" data-light="neutral"   Light · Neutral (white, grey)
+   Every text token below is checked for WCAG AA in theme-contrast.test.ts. */
+
+/* ── Scale tokens (theme-independent) ─────────────────────────────────────── */
 :root {
+  --fs-2xs: 11px; --lh-2xs: 16px;
+  --fs-xs: 12px;  --lh-xs: 16px;
+  --fs-sm: 13px;  --lh-sm: 20px;
+  --fs-base: 14px; --lh-base: 22px;
+  --fs-md: 16px;  --lh-md: 24px;
+  --fs-lg: 20px;  --lh-lg: 28px;
+  --fs-xl: 22px;  --lh-xl: 30px;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --space-5: 20px; --space-6: 24px; --space-8: 32px;
+  --sidebar-w: 240px;
+  --sidebar-w-rail: 60px;
+  --topbar-h: 56px;
+  /* Room under page content so the assistant button never covers it. */
+  --fab-clearance: 96px;
+}
+
+/* ── Dark ─────────────────────────────────────────────────────────────────── */
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
   --graph-bg: #050507;
+  --graph-mesh:
+    radial-gradient(60% 50% at 15% 0%, rgba(13, 148, 136, 0.15), transparent),
+    radial-gradient(50% 50% at 100% 100%, rgba(14, 165, 233, 0.08), transparent);
   --graph-surface: rgba(255, 255, 255, 0.025);
   --graph-surface-2: rgba(255, 255, 255, 0.045);
   --graph-surface-3: rgba(255, 255, 255, 0.065);
   --graph-surface-4: rgba(255, 255, 255, 0.085);
-  /* Semantic aliases */
   --graph-surface-hover: rgba(255, 255, 255, 0.085);
+  --graph-card: rgba(255, 255, 255, 0.035);
+  --graph-glass: rgba(255, 255, 255, 0.045);
+  --graph-glass-1: rgba(255, 255, 255, 0.025);
+  --graph-glass-3: rgba(255, 255, 255, 0.065);
+  --graph-panel-bg: #09090c;
+  --graph-panel-border: rgba(255, 255, 255, 0.11);
+  --graph-chrome: rgba(5, 5, 7, 0.72);
+  --graph-sidebar: rgba(5, 5, 7, 0.72);
+  --graph-thead: #09090c;
+  --graph-input-bg: rgba(9, 9, 11, 0.6);
+  --graph-btn-bg: transparent;
   --graph-border: rgba(255, 255, 255, 0.07);
-  --graph-border-2: rgba(255, 255, 255, 0.1);
-  --graph-border-hover: rgba(255, 255, 255, 0.1);
+  --graph-border-2: rgba(255, 255, 255, 0.11);
+  --graph-border-hover: rgba(255, 255, 255, 0.11);
   --graph-text: #f4f4f5;
-  --graph-text-2: rgba(255, 255, 255, 0.65);
-  /* 0.55 keeps text-3 above 4.5:1 (WCAG AA) on bg and the surface washes. */
-  --graph-text-3: rgba(255, 255, 255, 0.55);
-  --graph-teal: #0d9488;
-  --graph-emerald: #10b981;
-  --graph-amber: #f59e0b;
-  --graph-red: #ef4444;
-  --graph-sky: #0ea5e9;
-  --graph-orange: #f97316;
+  --graph-text-2: rgba(255, 255, 255, 0.68);
+  --graph-text-3: rgba(255, 255, 255, 0.56);
+  /* Teal for text, icons and focus rings; the CTA uses the darker solid pair. */
+  --graph-teal: #2dd4bf;
+  --graph-teal-solid-a: #0f766e;
+  --graph-teal-solid-b: #115e59;
+  --graph-teal-tint: rgba(13, 148, 136, 0.14);
+  --graph-teal-line: rgba(45, 212, 191, 0.45);
+  --graph-emerald: #34d399;
+  --graph-amber: #fbbf24;
+  --graph-red: #f87171;
+  --graph-sky: #38bdf8;
+  --graph-orange: #fb923c;
+  --graph-overlay: rgba(0, 0, 0, 0.55);
+  --graph-shadow-card: none;
+  --graph-shadow-pop: 0 8px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --graph-shadow-drawer: -12px 0 64px rgba(0, 0, 0, 0.45);
   --graph-glow-teal: 0 0 12px rgba(13, 148, 136, 0.4);
   --graph-glow-sm: 0 0 6px rgba(13, 148, 136, 0.25);
-  --graph-panel-bg: rgba(5, 5, 7, 0.97);
-  --graph-panel-border: rgba(255, 255, 255, 0.08);
+  /* Status chips: foreground, fill, border. */
+  --st-crit-fg: #f87171; --st-crit-bg: rgba(239, 68, 68, 0.12);  --st-crit-bd: rgba(239, 68, 68, 0.32);
+  --st-high-fg: #fb923c; --st-high-bg: rgba(249, 115, 22, 0.12); --st-high-bd: rgba(249, 115, 22, 0.32);
+  --st-med-fg: #fbbf24;  --st-med-bg: rgba(245, 158, 11, 0.11);  --st-med-bd: rgba(245, 158, 11, 0.3);
+  --st-low-fg: rgba(255, 255, 255, 0.68); --st-low-bg: rgba(255, 255, 255, 0.05); --st-low-bd: rgba(255, 255, 255, 0.12);
+  --st-ok-fg: #34d399;   --st-ok-bg: rgba(16, 185, 129, 0.11);   --st-ok-bd: rgba(16, 185, 129, 0.3);
+  --st-info-fg: #38bdf8; --st-info-bg: rgba(14, 165, 233, 0.12); --st-info-bd: rgba(14, 165, 233, 0.32);
+  --st-unk-fg: #a5b4fc;  --st-unk-bg: rgba(99, 102, 241, 0.1);   --st-unk-bd: rgba(129, 140, 248, 0.55);
+  --st-unk-stripe: rgba(129, 140, 248, 0.14);
+  /* Graph canvas. Edge hues live in components/graph/palette.ts (React Flow
+     needs literal colours for its arrowhead markers). */
+  --g-canvas: rgba(255, 255, 255, 0.02);
+  --g-dot: rgba(255, 255, 255, 0.1);
+  --g-node: #0e0e11;
+  --g-node-bd: rgba(255, 255, 255, 0.07);
+  --g-node-fg: #e8e8ea;
+  --g-node-sub: rgba(255, 255, 255, 0.58);
+  --g-node-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  --g-label-bg: rgba(10, 10, 13, 0.88);
+  --g-r-crit: #f87171; --g-r-high: #fb923c; --g-r-med: #fbbf24; --g-r-low: #2dd4bf;
+  --g-unscored: #3f3f46;
+  --g-hue-l: 60%;
+  --g-glow-toxic: 0 0 14px 1px rgba(248, 113, 113, 0.55);
+  --g-glow-exploit: 0 0 12px 1px rgba(248, 113, 113, 0.4);
+  --g-glow-kev: 0 0 12px 1px rgba(251, 191, 36, 0.45);
+  --g-glow-exposed: 0 0 12px 1px rgba(251, 146, 60, 0.4);
 }
 
-/* Light mode — toggle by adding class="light" to <html>. All dark rgba(255,255,255,...)
-   surfaces flip to rgba(0,0,0,...); text inverts; background goes to near-white.
-   Teal and the semantic hues darken in light mode — the dark-theme values sit at
-   1.9–3.4:1 on the light ground, well below AA. */
-html.light {
-  --graph-bg: #f0f4f8;
-  --graph-surface: rgba(0, 0, 0, 0.04);
-  --graph-surface-2: rgba(0, 0, 0, 0.06);
-  --graph-surface-3: rgba(0, 0, 0, 0.09);
-  --graph-surface-4: rgba(0, 0, 0, 0.12);
-  --graph-surface-hover: rgba(0, 0, 0, 0.12);
-  --graph-border: rgba(0, 0, 0, 0.1);
-  --graph-border-2: rgba(0, 0, 0, 0.16);
-  --graph-border-hover: rgba(0, 0, 0, 0.16);
+/* ── Light · Vulngraph: slate page, tinted sidebar, solid white cards ─────── */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --graph-bg: #eef2f6;
+  --graph-mesh:
+    radial-gradient(60% 45% at 12% 0%, rgba(13, 148, 136, 0.06), transparent),
+    radial-gradient(45% 45% at 100% 100%, rgba(14, 165, 233, 0.04), transparent);
+  --graph-surface: rgba(15, 23, 42, 0.025);
+  --graph-surface-2: rgba(15, 23, 42, 0.04);
+  --graph-surface-3: rgba(15, 23, 42, 0.06);
+  --graph-surface-4: rgba(15, 23, 42, 0.08);
+  --graph-surface-hover: rgba(15, 23, 42, 0.08);
+  --graph-card: #ffffff;
+  --graph-glass: #ffffff;
+  --graph-glass-1: #ffffff;
+  --graph-glass-3: #f8fafc;
+  --graph-panel-bg: #ffffff;
+  --graph-panel-border: #c9d2dc;
+  --graph-chrome: rgba(255, 255, 255, 0.78);
+  --graph-sidebar: #e1e8ef;
+  --graph-thead: #f6f8fa;
+  --graph-input-bg: #ffffff;
+  --graph-btn-bg: #ffffff;
+  --graph-border: #dde3ea;
+  --graph-border-2: #c9d2dc;
+  --graph-border-hover: #c9d2dc;
   --graph-text: #0f172a;
-  --graph-text-2: rgba(0, 0, 0, 0.68);
-  --graph-text-3: rgba(0, 0, 0, 0.6);
+  --graph-text-2: #334155;
+  --graph-text-3: #526072;
   --graph-teal: #0f766e;
+  --graph-teal-tint: rgba(13, 148, 136, 0.09);
+  --graph-teal-line: rgba(15, 118, 110, 0.35);
   --graph-emerald: #047857;
-  --graph-amber: #b45309;
-  --graph-red: #dc2626;
+  --graph-amber: #92400e;
+  --graph-red: #b91c1c;
   --graph-sky: #0369a1;
-  --graph-orange: #c2410c;
-  --graph-panel-bg: rgba(255, 255, 255, 0.97);
-  --graph-panel-border: rgba(0, 0, 0, 0.1);
+  --graph-orange: #9a3d0b;
+  --graph-overlay: rgba(15, 23, 42, 0.28);
+  --graph-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --graph-shadow-pop: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+  --graph-shadow-drawer: -16px 0 40px rgba(15, 23, 42, 0.12);
+  --st-crit-fg: #a61b1b; --st-crit-bg: #fcefef; --st-crit-bd: #efc4c4;
+  --st-high-fg: #9a3d0b; --st-high-bg: #fcf2e9; --st-high-bd: #ecceb2;
+  --st-med-fg: #7a4a04;  --st-med-bg: #faf4e3;  --st-med-bd: #e6d29c;
+  --st-low-fg: #3b4756;  --st-low-bg: #f1f4f7;  --st-low-bd: #d6dde5;
+  --st-ok-fg: #11673f;   --st-ok-bg: #ecf6f0;   --st-ok-bd: #bcdcc8;
+  --st-info-fg: #1c5796; --st-info-bg: #edf3fa; --st-info-bd: #c2d4ea;
+  --st-unk-fg: #4338a8;  --st-unk-bg: #f4f3fc;  --st-unk-bd: #a29cd8;
+  --st-unk-stripe: rgba(99, 102, 241, 0.06);
+  --g-canvas: #fbfcfd;
+  --g-dot: rgba(15, 23, 42, 0.11);
+  --g-node: #ffffff;
+  --g-node-bd: #d6dde5;
+  --g-node-fg: #0f172a;
+  --g-node-sub: #5b6878;
+  --g-node-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+  --g-label-bg: rgba(255, 255, 255, 0.96);
+  --g-r-crit: #dc2626; --g-r-high: #ea580c; --g-r-med: #ca8a04; --g-r-low: #0d9488;
+  --g-unscored: #a3afbd;
+  --g-hue-l: 42%;
+  /* Glows read as smudges on white; light themes use soft rings instead. */
+  --g-glow-toxic: 0 0 0 3px rgba(220, 38, 38, 0.16);
+  --g-glow-exploit: 0 0 0 3px rgba(220, 38, 38, 0.12);
+  --g-glow-kev: 0 0 0 3px rgba(202, 138, 4, 0.16);
+  --g-glow-exposed: 0 0 0 3px rgba(234, 88, 12, 0.12);
+  /* Tailwind palette shades used for the assistant, attack paths and asset
+     types are tuned for dark ground; darken them on light. */
+  --color-purple-400: #7e22ce;
+  --color-purple-500: #7e22ce;
+  --color-violet-300: #6d28d9;
+  --color-violet-400: #6d28d9;
+  --color-violet-500: #6d28d9;
+  --color-fuchsia-300: #a21caf;
+  --color-fuchsia-400: #a21caf;
+  --color-blue-400: #1d4ed8;
+  --color-emerald-200: #047857;
+  --color-emerald-300: #047857;
+  --color-emerald-400: #047857;
 }
 
-/* Light mode body — swap teal/sky mesh for softer warm gradients */
-html.light body {
-  background-image:
-    radial-gradient(60% 50% at 15% 0%, rgba(13, 148, 136, 0.06), transparent),
-    radial-gradient(50% 50% at 100% 100%, rgba(14, 165, 233, 0.04), transparent);
-}
-
-/* Light mode — panel and overlay surfaces use CSS vars instead of hardcoded rgba */
-html.light .glass {
-  background: rgba(255, 255, 255, 0.7);
-  border-color: rgba(0, 0, 0, 0.08);
+/* ── Light · Neutral: white ground, #fafafa sidebar, grey borders ─────────── */
+:root[data-theme="light"][data-light="neutral"] {
+  --graph-bg: #ffffff;
+  --graph-mesh: none;
+  --graph-surface: rgba(0, 0, 0, 0.02);
+  --graph-surface-2: rgba(0, 0, 0, 0.035);
+  --graph-surface-3: rgba(0, 0, 0, 0.05);
+  --graph-surface-4: rgba(0, 0, 0, 0.07);
+  --graph-surface-hover: rgba(0, 0, 0, 0.05);
+  --graph-card: #ffffff;
+  --graph-glass-3: #fafafa;
+  --graph-panel-bg: #ffffff;
+  --graph-panel-border: #d4d4d4;
+  --graph-chrome: #ffffff;
+  --graph-sidebar: #fafafa;
+  --graph-thead: #fafafa;
+  --graph-muted: #f5f5f5;
+  --graph-border: #e5e5e5;
+  --graph-border-2: #d4d4d4;
+  --graph-border-hover: #d4d4d4;
+  --graph-text: #0a0a0a;
+  --graph-text-2: #404040;
+  /* #737373 would be 4.4:1 on the #f5f5f5 muted fill; #5f5f5f clears AA. */
+  --graph-text-3: #5f5f5f;
+  --graph-teal-tint: rgba(13, 148, 136, 0.08);
+  --graph-overlay: rgba(0, 0, 0, 0.25);
+  --graph-shadow-card: none;
+  --graph-shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.06);
+  --graph-shadow-drawer: -12px 0 32px rgba(0, 0, 0, 0.1);
+  --st-crit-fg: #b91c1c; --st-crit-bg: #fef2f2; --st-crit-bd: #fecaca;
+  --st-high-fg: #c2410c; --st-high-bg: #fff7ed; --st-high-bd: #fed7aa;
+  --st-med-fg: #92400e;  --st-med-bg: #fffbeb;  --st-med-bd: #fde68a;
+  --st-low-fg: #404040;  --st-low-bg: #f5f5f5;  --st-low-bd: #e5e5e5;
+  --st-ok-fg: #166534;   --st-ok-bg: #f0fdf4;   --st-ok-bd: #bbf7d0;
+  --st-info-fg: #1d4ed8; --st-info-bg: #eff6ff; --st-info-bd: #bfdbfe;
+  --st-unk-fg: #4338ca;  --st-unk-bg: #f5f5ff;  --st-unk-bd: #a5b4fc;
+  --g-canvas: #fafafa;
+  --g-dot: rgba(0, 0, 0, 0.1);
+  --g-node: #ffffff;
+  --g-node-bd: #e5e5e5;
+  --g-node-fg: #0a0a0a;
+  --g-node-sub: #5f5f5f;
+  --g-node-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  --g-unscored: #a1a1a1;
 }
 
 @theme {
@@ -74,6 +233,8 @@ html.light .glass {
   --color-surface: var(--graph-surface);
   --color-surface-2: var(--graph-surface-2);
   --color-surface-3: var(--graph-surface-3);
+  --color-card: var(--graph-card);
+  --color-panel: var(--graph-panel-bg);
   --color-border-subtle: var(--graph-border);
   --color-border-strong: var(--graph-border-2);
   --color-text: var(--graph-text);
@@ -88,8 +249,18 @@ html.light .glass {
   --font-display: "Instrument Sans Variable", ui-sans-serif, system-ui, sans-serif;
   --font-body: "Instrument Sans Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  /* Radii: badges 4, buttons 8, inputs 10, cards 12, dialogs and panels 16. */
+  --radius-badge: 4px;
+  --radius-btn: 8px;
+  --radius-input: 10px;
+  --radius-card: 12px;
+  --radius-panel: 16px;
+  --shadow-pop: var(--graph-shadow-pop);
+  --shadow-drawer: var(--graph-shadow-drawer);
+  --shadow-card: var(--graph-shadow-card);
 }
 
+/* ── Base ─────────────────────────────────────────────────────────────────── */
 html,
 body,
 #root {
@@ -99,13 +270,12 @@ body,
 body {
   margin: 0;
   background-color: var(--graph-bg);
-  /* Mesh: teal 15% + sky 8% radial gradients on the root canvas only. */
-  background-image:
-    radial-gradient(60% 50% at 15% 0%, rgba(13, 148, 136, 0.15), transparent),
-    radial-gradient(50% 50% at 100% 100%, rgba(14, 165, 233, 0.08), transparent);
+  background-image: var(--graph-mesh);
   background-attachment: fixed;
   color: var(--graph-text);
   font-family: var(--font-body);
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
   font-feature-settings: "tnum" 1; /* tabular-nums for aligned figures */
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -120,39 +290,53 @@ h4 {
   letter-spacing: -0.025em;
 }
 
-/* Glass surface tiers — a layered glass system. */
-.glass {
-  background: var(--graph-surface-2);
+/* A visible ring on every keyboard-focused control, in every theme. */
+:focus-visible {
+  outline: 2px solid var(--graph-teal);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--graph-surface-4);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--graph-border-2);
+}
+
+/* ── Surfaces ─────────────────────────────────────────────────────────────── */
+/* Glass tiers: translucent on dark, solid white cards on light. */
+.glass,
+.glass-1,
+.glass-2,
+.glass-3,
+.glass-card,
+.glass-panel {
+  background: var(--graph-glass);
   backdrop-filter: blur(20px) saturate(160%);
   -webkit-backdrop-filter: blur(20px) saturate(160%);
   border: 1px solid var(--graph-border);
-  box-shadow: 0 2px 8px rgba(0,0,0,0.18);
+  box-shadow: var(--graph-shadow-card);
 }
-.glass-1 {
-  background: var(--graph-surface);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  border: 1px solid var(--graph-border);
-  box-shadow: 0 2px 8px rgba(0,0,0,0.18);
-}
+.glass-1 { background: var(--graph-glass-1); }
+.glass-3 { background: var(--graph-glass-3); }
 .glass-card {
-  background: var(--graph-surface-2);
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  border: 1px solid var(--graph-border);
-  box-shadow: 0 2px 8px rgba(0,0,0,0.15);
   transition: background 0.15s ease-out, border-color 0.15s ease-out;
 }
 .glass-card:hover {
-  background: var(--graph-surface-3);
+  background: var(--graph-glass-3);
   border-color: var(--graph-border-hover);
 }
 .glass-panel {
-  background: var(--graph-surface-2);
-  backdrop-filter: blur(12px) saturate(140%);
-  -webkit-backdrop-filter: blur(12px) saturate(140%);
-  border: 1px solid var(--graph-border);
-  border-radius: 16px;
+  border-radius: var(--radius-panel);
+}
+.glass-inner {
+  background: var(--graph-surface);
+  border-bottom: 1px solid var(--graph-border);
 }
 
 /* Interactive lift on clickable cards/rows. */
@@ -163,64 +347,271 @@ h4 {
 .card-hover:hover {
   background: var(--graph-surface-hover);
   border-color: var(--graph-border-hover);
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35), var(--graph-glow-sm);
+  box-shadow: var(--graph-shadow-pop);
   transform: translateY(-1px);
 }
 
-/* Teal CTA: vulngraph's gradient + glow on hover. */
-.btn-teal {
-  background: linear-gradient(135deg, #0d9488, #0f766e);
-  color: #f4f4f5;
-  transition: box-shadow 0.2s ease, transform 0.1s ease;
+/* ── Buttons ──────────────────────────────────────────────────────────────── */
+/* Teal CTA: the gradient starts at #0f766e so white text clears 5.4:1. */
+.btn-teal,
+.btn-primary {
+  background-color: var(--graph-teal-solid-a);
+  background-image: linear-gradient(135deg, var(--graph-teal-solid-a), var(--graph-teal-solid-b));
+  color: #ffffff;
+  transition: box-shadow 0.2s ease, transform 0.1s ease, opacity 0.15s ease;
 }
-.btn-teal:hover {
+.btn-teal:hover,
+.btn-primary:hover {
   box-shadow: 0 0 20px rgba(13, 148, 136, 0.25), 0 0 40px rgba(13, 148, 136, 0.1);
 }
-.btn-teal:active {
+.btn-teal:active,
+.btn-primary:active {
   transform: scale(0.98);
 }
+.btn-primary {
+  border: 1px solid transparent;
+  border-radius: var(--radius-btn);
+  padding: 7px 14px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+.btn-teal:disabled,
+.btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
 
-/* Unified input style. */
+.btn-ghost {
+  background: var(--graph-btn-bg);
+  color: var(--graph-text-2);
+  border: 1px solid var(--graph-border-2);
+  border-radius: var(--radius-btn);
+  padding: 7px 14px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.btn-ghost:hover { background: var(--graph-surface-2); color: var(--graph-text); }
+
+.btn-danger {
+  background: var(--st-crit-bg);
+  color: var(--st-crit-fg);
+  border: 1px solid var(--st-crit-bd);
+  border-radius: var(--radius-btn);
+  padding: 7px 14px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  transition: background 0.15s ease;
+}
+.btn-danger:hover { background: color-mix(in srgb, var(--st-crit-fg) 16%, transparent); }
+
+/* ── Inputs ───────────────────────────────────────────────────────────────── */
 .graph-input {
-  background: rgba(9, 9, 11, 0.6);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 10px;
-  color: #e4e4e7;
-  font-size: 13px;
-  padding: 8px 12px;
+  background: var(--graph-input-bg);
+  border: 1px solid var(--graph-border-2);
+  border-radius: var(--radius-input);
+  color: var(--graph-text);
+  font-size: var(--fs-sm);
+  padding: var(--space-2) var(--space-3);
+  min-width: 0;
   transition: border-color 0.15s ease-out, box-shadow 0.15s ease-out;
 }
-.graph-input::placeholder { color: #52525b; }
+.graph-input::placeholder { color: var(--graph-text-3); }
 .graph-input:focus {
   outline: none;
-  border-color: rgba(13, 148, 136, 0.5);
-  box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.08);
+  border-color: var(--graph-teal-line);
+  box-shadow: 0 0 0 3px var(--graph-teal-tint);
 }
 .graph-input:disabled { opacity: 0.5; cursor: not-allowed; }
+select option { background: var(--graph-panel-bg); color: var(--graph-text); }
 
-/* Slim teal-on-hover scrollbars (vulngraph). */
-::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+/* ── Status chips ─────────────────────────────────────────────────────────── */
+/* 4px radius, hairline tinted border, 11px uppercase. Unknown is never grey or
+   green: indigo, dashed, hatched, so "no data" can't pass for "clean". */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 6px;
+  border: 1px solid;
+  border-radius: var(--radius-badge);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-::-webkit-scrollbar-thumb {
-  background: #27272a;
-  border-radius: 4px;
+.chip-crit { color: var(--st-crit-fg); background: var(--st-crit-bg); border-color: var(--st-crit-bd); }
+.chip-high { color: var(--st-high-fg); background: var(--st-high-bg); border-color: var(--st-high-bd); }
+.chip-med  { color: var(--st-med-fg);  background: var(--st-med-bg);  border-color: var(--st-med-bd); }
+.chip-low  { color: var(--st-low-fg);  background: var(--st-low-bg);  border-color: var(--st-low-bd); }
+.chip-ok   { color: var(--st-ok-fg);   background: var(--st-ok-bg);   border-color: var(--st-ok-bd); }
+.chip-info { color: var(--st-info-fg); background: var(--st-info-bg); border-color: var(--st-info-bd); }
+.chip-unk {
+  color: var(--st-unk-fg);
+  border-color: var(--st-unk-bd);
+  border-style: dashed;
+  background: repeating-linear-gradient(135deg, var(--st-unk-bg) 0 6px, var(--st-unk-stripe) 6px 12px);
 }
-::-webkit-scrollbar-thumb:hover {
-  background: #3f3f46;
+.chip-none { color: var(--graph-text-3); background: transparent; border-color: var(--graph-border-2); }
+
+/* ── Tables ───────────────────────────────────────────────────────────────── */
+/* Shared look for every data table: sticky uppercase header, hairline rows,
+   ellipsis in cells marked .truncate (with a title tooltip from <Truncate>). */
+.vg-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--graph-border);
+  border-radius: var(--radius-card);
+  background: var(--graph-card);
+  box-shadow: var(--graph-shadow-card);
+}
+.vg-table-wrap table th {
+  background: var(--graph-thead);
+  color: var(--graph-text-3);
+  font-size: var(--fs-2xs);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.vg-table-wrap table tbody tr:hover > td { background: var(--graph-surface-2); }
+
+/* ── Overlays: dialogs, drawers, popovers ─────────────────────────────────── */
+/* Every overlay is a solid panel (never translucent over content), sized to the
+   viewport, and lets every text node wrap anywhere — a 90-character ARN breaks
+   inside the box instead of running past its edge. */
+.vg-overlay-text,
+.vg-overlay-text * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.vg-popover {
+  background: var(--graph-panel-bg);
+  color: var(--graph-text);
+  border: 1px solid var(--graph-panel-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--graph-shadow-pop);
+  max-width: calc(100vw - 16px);
+  max-height: min(70vh, 480px);
+  overflow-y: auto;
+}
+.vg-scrim {
+  background: var(--graph-overlay);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
 }
 
-/* ReactFlow zoom controls — dark-theme them so they don't render as glaring
-   white buttons on the dark canvas (the library default is light). */
+/* Slide-over drawer — the single shared right-hand panel (SlideOver.tsx). */
+@keyframes slide-over-in {
+  from { transform: translateX(100%); opacity: 0; }
+  to   { transform: translateX(0);    opacity: 1; }
+}
+.slide-over-panel {
+  background: var(--graph-panel-bg);
+  border-left: 1px solid var(--graph-panel-border);
+  box-shadow: var(--graph-shadow-drawer);
+  animation: slide-over-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ── App shell ────────────────────────────────────────────────────────────── */
+.vg-sidebar {
+  background: var(--graph-sidebar);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border-right: 1px solid var(--graph-border);
+}
+.vg-topbar {
+  height: var(--topbar-h);
+  background: var(--graph-chrome);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border-bottom: 1px solid var(--graph-border);
+}
+:root[data-light="neutral"] .vg-topbar,
+:root[data-light="neutral"] .vg-sidebar {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.vg-wordmark-accent { color: var(--graph-teal); }
+/* #0f766e is 4.4:1 on the tinted light sidebar; one step darker clears AA. */
+:root[data-theme="light"] .vg-wordmark-accent { color: #0b5f58; }
+.vg-nav-item {
+  color: var(--graph-text-2);
+  border: 1px solid transparent;
+}
+.vg-nav-item:hover {
+  background: var(--graph-surface-3);
+  color: var(--graph-text);
+}
+.vg-nav-item[aria-current="page"] {
+  background: var(--graph-teal-tint);
+  border-color: rgba(13, 148, 136, 0.22);
+  color: var(--graph-text);
+}
+.vg-nav-item[aria-current="page"] svg { color: var(--graph-teal); }
+:root[data-theme="light"] .vg-nav-item:hover { background: rgba(255, 255, 255, 0.6); }
+:root[data-theme="light"] .vg-nav-item[aria-current="page"] {
+  background: #ffffff;
+  border-color: var(--graph-border);
+  box-shadow: var(--graph-shadow-card);
+}
+:root[data-light="neutral"] .vg-nav-item:hover,
+:root[data-light="neutral"] .vg-nav-item[aria-current="page"] {
+  background: #f0f0f0;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+/* Segmented control (theme switcher). */
+.vg-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--graph-border);
+  border-radius: var(--radius-btn);
+  background: var(--graph-surface);
+}
+.vg-seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0 var(--space-2);
+  border-radius: 6px;
+  color: var(--graph-text-3);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+.vg-seg button:hover { color: var(--graph-text-2); }
+.vg-seg button[aria-pressed="true"] { background: var(--graph-surface-4); color: var(--graph-text); }
+.vg-seg button[aria-pressed="true"] svg { color: var(--graph-teal); }
+:root[data-theme="light"] .vg-seg { background: #e4e9ef; border-color: transparent; }
+:root[data-light="neutral"] .vg-seg { background: var(--graph-muted); }
+:root[data-theme="light"] .vg-seg button[aria-pressed="true"] {
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1);
+}
+
+/* ── ReactFlow ────────────────────────────────────────────────────────────── */
+/* Theme the zoom controls so they don't render as the library's white boxes. */
 .react-flow__controls {
+  /* Sit above the legend chip that shares the bottom-left corner. */
+  margin-bottom: 40px;
   box-shadow: none;
   border: 1px solid var(--graph-border);
   border-radius: 6px;
   overflow: hidden;
 }
 .react-flow__controls-button {
-  background: var(--graph-surface-3);
+  background: var(--graph-panel-bg);
   border-bottom: 1px solid var(--graph-border);
   color: var(--graph-text-2);
   fill: var(--graph-text-2);
@@ -235,6 +626,9 @@ h4 {
   max-width: 12px;
   max-height: 12px;
 }
+.react-flow__minimap {
+  background: var(--graph-panel-bg);
+}
 
 /* Nodes are read-only (nodesConnectable=false) — hide the connection handle
    dots so they don't add visual noise, especially on edgeless grids. */
@@ -243,63 +637,12 @@ h4 {
   pointer-events: none;
 }
 
-/* ── Additional glass tiers ─────────────────────────────────────────────── */
-.glass-2 {
-  background: var(--graph-surface-2);
-  backdrop-filter: blur(32px) saturate(180%);
-  -webkit-backdrop-filter: blur(32px) saturate(180%);
-  border: 1px solid var(--graph-border);
-  box-shadow: 0 4px 16px rgba(0,0,0,0.25);
+/* Edge labels: on white the edge hues are too light for 10px text, so light
+   themes keep the hue on a thick left border and set the word in ink. */
+:root[data-theme="light"] .vg-edge-label:not([data-on-path="true"]) {
+  color: var(--graph-text-2) !important;
+  border-left-width: 3px !important;
 }
-.glass-3 {
-  background: var(--graph-surface-3);
-  backdrop-filter: blur(48px) saturate(200%);
-  -webkit-backdrop-filter: blur(48px) saturate(200%);
-  border: 1px solid var(--graph-border);
-  box-shadow: 0 8px 32px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.04);
-}
-.glass-inner {
-  background: var(--graph-surface);
-  border-bottom: 1px solid var(--graph-border);
-}
-
-/* ── Button variants ─────────────────────────────────────────────────────── */
-.btn-primary {
-  background: var(--graph-teal);
-  color: #fff;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  padding: 7px 14px;
-  font-size: 13px;
-  font-weight: 500;
-  transition: box-shadow 0.15s ease, opacity 0.15s ease;
-}
-.btn-primary:hover { opacity: 0.9; box-shadow: var(--graph-glow-sm); }
-.btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
-
-.btn-ghost {
-  background: transparent;
-  color: var(--graph-text-2);
-  border: 1px solid var(--graph-border);
-  border-radius: 8px;
-  padding: 7px 14px;
-  font-size: 13px;
-  font-weight: 500;
-  transition: background 0.15s ease, border-color 0.15s ease;
-}
-.btn-ghost:hover { background: var(--graph-surface-2); border-color: var(--graph-border-hover); color: var(--graph-text); }
-
-.btn-danger {
-  background: rgba(239,68,68,0.1);
-  color: #ef4444;
-  border: 1px solid rgba(239,68,68,0.25);
-  border-radius: 8px;
-  padding: 7px 14px;
-  font-size: 13px;
-  font-weight: 500;
-  transition: background 0.15s ease;
-}
-.btn-danger:hover { background: rgba(239,68,68,0.18); }
 
 /* ── Shimmer hover — used on decision/activity cards ───────────────────── */
 @keyframes shimmer-sweep {
@@ -314,7 +657,7 @@ h4 {
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(105deg, transparent 40%, rgba(255,255,255,0.04) 50%, transparent 60%);
+  background: linear-gradient(105deg, transparent 40%, var(--graph-surface-2) 50%, transparent 60%);
   background-size: 200% 100%;
   opacity: 0;
   transition: opacity 0.15s ease;
@@ -349,30 +692,33 @@ h4 {
   box-shadow: 0 0 0 1px rgba(249,115,22,0.12), 0 2px 8px rgba(249,115,22,0.06);
 }
 
+/* ── Phone (≤ 767px) ──────────────────────────────────────────────────────── */
+@media (max-width: 767px) {
+  /* The sidebar is a drawer over the page here, so it needs a solid fill. */
+  .vg-sidebar { background: var(--graph-panel-bg); }
+  /* Popovers detach from their trigger and span the screen, so a menu opened
+     near the right edge can never run off it. */
+  .vg-popover {
+    position: fixed !important;
+    top: calc(var(--topbar-h) + 8px) !important;
+    left: 8px !important;
+    right: 8px !important;
+    bottom: auto !important;
+    width: auto !important;
+    max-width: none;
+  }
+  /* The minimap would cover a third of a phone-sized canvas. */
+  .react-flow__minimap { display: none; }
+  /* Wide tables keep their key columns; cells marked .vg-col-optional drop. */
+  .vg-col-optional { display: none; }
+}
+
 /* ── Reduced motion — silence perpetual animation for users who ask for it ── */
 @media (prefers-reduced-motion: reduce) {
   .activity-conic-border::before,
   .activity-shimmer-hover::after,
-  .animate-pulse {
+  .animate-pulse,
+  .slide-over-panel {
     animation: none !important;
   }
-}
-
-/* ── Slide-over drawer — the single shared right-hand panel (SlideOver.tsx) ─
-   One keyframe for every drawer; panel chrome uses the themed panel vars so the
-   drawer is not a dark island in light mode. */
-@keyframes slide-over-in {
-  from { transform: translateX(100%); opacity: 0; }
-  to   { transform: translateX(0);    opacity: 1; }
-}
-.slide-over-panel {
-  background: var(--graph-panel-bg);
-  border-left: 1px solid var(--graph-panel-border);
-  box-shadow: -12px 0 64px rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  animation: slide-over-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-@media (prefers-reduced-motion: reduce) {
-  .slide-over-panel { animation: none !important; }
 }

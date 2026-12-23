@@ -67,6 +67,9 @@ export default defineConfig(({ mode }) => {
       environment: "jsdom",
       globals: true,
       setupFiles: ["./src/test/setup.ts"],
+      // themeContrast.test.ts reads the design tokens from index.css; vitest
+      // otherwise serves every stylesheet as an empty module.
+      css: { include: [/src\/index\.css/] },
       // Above the 5s async-util timeout in setup.ts, so a slow lookup fails
       // with its own message rather than as a test timeout.
       testTimeout: 15000,

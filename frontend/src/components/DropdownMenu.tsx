@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
+import { useKeepOnScreen } from "./useKeepOnScreen";
 
 // DropdownMenu — a dependency-free popover menu primitive.
 //
@@ -88,6 +89,8 @@ export function DropdownMenu({
   const rootRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useKeepOnScreen(panelRef, open);
   const menuId = useId();
 
   const filtered = useMemo(() => {
@@ -230,6 +233,7 @@ export function DropdownMenu({
 
       {open && (
         <div
+          ref={panelRef}
           id={menuId}
           role="menu"
           onKeyDown={onPanelKeyDown}

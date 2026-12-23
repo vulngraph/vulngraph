@@ -3,7 +3,7 @@
 // overlay carries the containment class, and the stylesheet rules behind that
 // class (wrap anywhere, viewport-capped size, scroll instead of spill).
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import css from "../index.css?raw";
 import { SlideOver } from "./SlideOver";
 import { DropdownMenu } from "./DropdownMenu";
@@ -32,12 +32,31 @@ describe("stylesheet", () => {
     expect(r).toContain("overflow-y: auto");
   });
 
-  test("on a phone, popovers span the screen instead of hanging off an edge", () => {
-    const phone = css.slice(css.indexOf("@media (max-width: 767px)"));
-    const r = phone.slice(phone.indexOf(".vg-popover {"), phone.indexOf("}", phone.indexOf(".vg-popover {")));
-    expect(r).toContain("position: fixed !important");
-    expect(r).toContain("left: 8px !important");
-    expect(r).toContain("right: 8px !important");
+});
+
+describe("popovers stay next to their trigger and on screen", () => {
+  function rect(left: number, width: number): DOMRect {
+    return { left, right: left + width, width, top: 40, bottom: 240, height: 200, x: left, y: 40, toJSON: () => ({}) } as DOMRect;
+  }
+
+  test.each([
+    ["off the right edge", 900, 256, `${1024 - 8 - (900 + 256)}px`],
+    ["off the left edge", -40, 256, "48px"],
+    ["already on screen", 100, 256, ""],
+  ])("a menu %s is shifted just enough", (_case, left, width, translate) => {
+    const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute("role") === "menu" ? rect(left, width) : rect(0, 0);
+    });
+    try {
+      render(<DropdownMenu label="Preset" items={[{ id: "a", label: ARN }]} onSelect={() => {}} />);
+      fireEvent.click(screen.getByRole("button", { name: /Preset/ }));
+      const menu = screen.getByRole("menu");
+      // Still anchored to the trigger: no fixed positioning, only a sideways nudge.
+      expect(menu).toHaveClass("absolute", "top-full");
+      expect(menu.style.translate).toBe(translate);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

@@ -706,17 +706,6 @@ select option { background: var(--graph-panel-bg); color: var(--graph-text); }
 @media (max-width: 767px) {
   /* The sidebar is a drawer over the page here, so it needs a solid fill. */
   .vg-sidebar { background: var(--graph-panel-bg); }
-  /* Popovers detach from their trigger and span the screen, so a menu opened
-     near the right edge can never run off it. */
-  .vg-popover {
-    position: fixed !important;
-    top: calc(var(--topbar-h) + 8px) !important;
-    left: 8px !important;
-    right: 8px !important;
-    bottom: auto !important;
-    width: auto !important;
-    max-width: none;
-  }
   /* The minimap would cover a third of a phone-sized canvas. */
   .react-flow__minimap { display: none; }
   /* Wide tables keep their key columns; cells marked .vg-col-optional drop. */

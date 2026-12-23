@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Star, Clock, Bell } from "lucide-react";
 import { useCreateSavedQuery, useAlertChannels, type SavedQueryInput } from "../lib/queries";
 import { SCHEDULES } from "./SavedDetections";
+import { useKeepOnScreen } from "./useKeepOnScreen";
 
 export type SavedQuery = { name: string; cypher: string };
 
@@ -36,6 +37,8 @@ export function SaveQueryDialog({
   const [alertOnChange, setAlertOnChange] = useState(false);
   const [channelIDs, setChannelIDs] = useState<string[]>([]);
   const nameRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useKeepOnScreen(panelRef, open);
 
   const create = useCreateSavedQuery();
   const { data: channelsData } = useAlertChannels();
@@ -109,6 +112,7 @@ export function SaveQueryDialog({
 
       {open && (
         <div
+          ref={panelRef}
           onKeyDown={(e) => {
             if (e.key === "Escape") close();
             if (e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT") confirm();

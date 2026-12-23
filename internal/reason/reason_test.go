@@ -45,6 +45,12 @@ func (f *fakeDoer) doJSON(_ context.Context, _, user string, schema map[string]a
 	return f.reply, f.err
 }
 
+// The decide job cancels on this sentinel, so it must survive Reason's wrapping.
+func TestReason_NilClientReturnsErrNotConfigured(t *testing.T) {
+	_, err := New(nil, "").Reason(context.Background(), respond.ContextPack{})
+	require.ErrorIs(t, err, ErrNotConfigured)
+}
+
 func TestBuildPrompt_IncludesFindingAndGraphContext(t *testing.T) {
 	p := buildPrompt(respond.ContextPack{
 		Finding: finding.Finding{
@@ -342,7 +348,7 @@ func TestLLMDoer_NilSchemaRequestsNoReasoning(t *testing.T) {
 
 func TestLLMDoer_NilClientIsNotConfiguredError(t *testing.T) {
 	_, err := (&llmDoer{}).do(context.Background(), "s", "u")
-	require.ErrorIs(t, err, errNotConfigured)
+	require.ErrorIs(t, err, ErrNotConfigured)
 }
 
 // A truncated response must surface as a plain, distinguishable error rather

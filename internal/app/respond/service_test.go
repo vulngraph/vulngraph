@@ -174,6 +174,15 @@ func TestDecide_ReasonerError(t *testing.T) {
 	require.ErrorContains(t, err, "llm down")
 }
 
+// A reasoner's sentinel must stay matchable through Decide: the decide job
+// cancels instead of retrying on the reason package's not-configured error.
+func TestDecide_ReasonerErrorKeepsSentinel(t *testing.T) {
+	errSentinel := errors.New("reasoner sentinel")
+	svc := NewService(fakeReasoner{err: errSentinel}, fakeGate{}, fakeConfidence{}, fakeBlast{}, &fakeAudit{}, nil, nil, nil)
+	_, err := svc.Decide(context.Background(), aFinding)
+	require.ErrorIs(t, err, errSentinel)
+}
+
 func TestDecide_NoResourceSkipsBlastRadius(t *testing.T) {
 	svc, _ := newSvc(policy.Decision{NeedsApproval: true}, memory.BandHigh, 5)
 	d, err := svc.Decide(context.Background(), finding.Finding{ID: "f2"}) // no ResourceID

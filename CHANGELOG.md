@@ -9,6 +9,9 @@ contain breaking changes; they are called out in its entry.
 
 ### Fixed
 - The AWS SSM compliance read sent a `ResourceType` filter that AWS rejects on `ListResourceComplianceSummaries`, so every Patch and Association listing failed and no instance ever got a compliance verdict. It now filters by compliance type only and keeps the `ManagedInstance` summaries itself, and the test fake rejects filter keys AWS does not accept.
+- With no LLM provider configured (the default), every finding's decide job failed and was retried with backoff, producing a steady stream of errored jobs. The job is now cancelled instead, with no decision recorded, and a finding is decided at its next enrichment once a provider is configured. See [LLM providers](docs/llm-providers.md).
+- With no LLM provider configured (the default), every finding's decide job failed and was retried with backoff, producing a steady stream of errored jobs. The job is now cancelled instead, with no decision recorded, and once a provider is configured a finding is re-decided when it next changes, or when the sweep re-enriches it after `ENRICH_MAX_AGE`; a large backlog drains over several sweeps. See [LLM providers](docs/llm-providers.md).
+- The blast-radius score source logged a warning per finding when the graph engine had not yet loaded a finding's resource, the normal state between a sync and the next graph rebuild (thousands of lines on a first sync). That case now logs at debug level; other engine errors still warn, and the ClickHouse fallback and scores are unchanged.
 
 ## [0.1.4] - 2026-12-22
 

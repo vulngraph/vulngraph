@@ -5289,6 +5289,7 @@
         "module:cmd/graph/ecr_tokens.go",
         "module:cmd/graph/keys.go",
         "module:cmd/graph/engine_blast.go",
+        "module:cmd/graph/engine_blast_count.go",
         "module:cmd/graph/engine_risk.go",
         "module:cmd/graph/llm.go",
         "module:cmd/graph/nodeposture.go",

@@ -485,9 +485,9 @@ type llmDoer struct {
 	model  string // "" = the provider's default model
 }
 
-// errNotConfigured is returned when a reasoning call is made with no LLM
+// ErrNotConfigured is returned when a reasoning call is made with no LLM
 // provider configured, so the failure names the cause instead of panicking.
-var errNotConfigured = errors.New("reason: no LLM provider configured (set LLM_PROVIDER/LLM_API_KEY or ANTHROPIC_API_KEY)")
+var ErrNotConfigured = errors.New("reason: no LLM provider configured (set LLM_PROVIDER/LLM_API_KEY or ANTHROPIC_API_KEY)")
 
 // do delegates to doJSON(nil), so GraphTranslator/CypherTranslator get
 // extractReplyText's StopReason handling too: a truncated or refused reply
@@ -513,7 +513,7 @@ func (d *llmDoer) do(ctx context.Context, system, user string) (string, error) {
 // translators never pay that latency/cost.
 func (d *llmDoer) doJSON(ctx context.Context, system, user string, schema map[string]any) (string, error) {
 	if d.client == nil {
-		return "", errNotConfigured
+		return "", ErrNotConfigured
 	}
 	req := llm.Request{
 		Model: d.model,

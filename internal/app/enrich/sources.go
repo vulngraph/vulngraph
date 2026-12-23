@@ -2,6 +2,7 @@ package enrich
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -257,7 +258,13 @@ func (b BlastRadius) countWithBreakdown(ctx context.Context, resourceID string) 
 			}
 			return n, nil, nil
 		}
-		log.FromContext(ctx).Warn().Err(err).Str("resource_id", resourceID).
+		// A seed outside the loaded topology is the normal state between a sync
+		// and the next graph rebuild; ClickHouse answers it below.
+		lvl := log.FromContext(ctx).Warn()
+		if errors.Is(err, ErrBlastSeedUnloaded) {
+			lvl = log.FromContext(ctx).Debug()
+		}
+		lvl.Err(err).Str("resource_id", resourceID).
 			Msg("blast_radius: graph engine count failed, falling back to ClickHouse")
 	}
 	if b.Provider == nil {

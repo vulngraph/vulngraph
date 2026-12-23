@@ -4,7 +4,10 @@ Vulngraph uses an LLM for remediation reasoning, the severity adjudicator, natur
 graph query translation, the investigation chat, plan refinement, CT-log phishing triage
 and advisory drift analysis. **All of it is optional** — with no provider configured
 those features are off (503 / heuristic triage) and inventory, graph, checks, scanning and
-scoring all run normally.
+scoring all run normally. Findings are scored but not reasoned about: the decide job for a
+finding is cancelled (not retried) and no decision is recorded, and once a provider is
+configured a finding is re-decided when it next changes, or when the sweep re-enriches it
+after `ENRICH_MAX_AGE` (24h by default); a large backlog drains over several sweeps.
 
 Providers connect through one of two backends (design: [ADR 084](adr/084-provider-neutral-llm-seam.md)).
 Protocol compatibility does not establish model quality; verify the capabilities below for your endpoint.

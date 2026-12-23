@@ -164,16 +164,16 @@ const ProvenanceConnectorKey = "prov_connector_id"
 const SecretValidityKey = "secret_validity"
 
 // EscalationKey is the Metadata key on a ciem_privesc finding giving the
-// engine's escalation verdict: EscalationProven, EscalationDisproven (every
-// principal an assume-chain path reaches was read and none is more privileged)
-// or EscalationUnknown (one was not read, or is outside the connector).
-// Absent — a finding the CIEM engine wrote before it stamped this — reads as
-// the earlier behaviour, an escalation. EscalationDetailKey says why.
+// engine's escalation verdict: EscalationProven, or EscalationUnknown for an
+// assume-chain path (sts:AssumeRole, a trust-policy rewrite) that reaches no
+// principal known to be more privileged. There is no "disproven": proving a
+// path reaches nothing new needs data the collectors do not read. Absent — a
+// finding the CIEM engine wrote before it stamped this — reads as the earlier
+// behaviour, an escalation. EscalationDetailKey says why.
 const (
 	EscalationKey       = "escalation"
 	EscalationDetailKey = "escalation_detail"
 	EscalationProven    = "proven"
-	EscalationDisproven = "disproven"
 	EscalationUnknown   = "unknown"
 )
 

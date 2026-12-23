@@ -43,11 +43,6 @@ const (
 // assets — a reachable, exploitable, but dead-end resource isn't top priority.
 const mustFixBlastThreshold = 5
 
-// disprovenPrivescReason is the routine verdict for an assume-chain privesc path
-// the CIEM engine disproved: every principal it reaches was read and none
-// holds more privilege, so it adds no authority.
-const disprovenPrivescReason = "privilege-escalation technique that reaches no more privilege: every principal it reaches was read and none holds more than this one"
-
 // unknownEscalationDetail is the must-fix reason fragment for an assume-chain
 // path whose target privilege was not read. It is weighed as exploitable but
 // held at elevated: promoting it would claim an escalation nobody measured,
@@ -106,8 +101,6 @@ type mustFixInputs struct {
 	// (privescEscalation). Exploitable, but never promoted past elevated
 	// unless KEV or an active threat says it is already being exploited.
 	escalationUnknown bool
-	// escalationDisproven: a privesc path the engine disproved. Not exploitable.
-	escalationDisproven bool
 }
 
 // IsIdentityResource reports whether a resource is a principal rather than a
@@ -230,14 +223,13 @@ func assessMustFix(ctx context.Context, f finding.Finding, seed asset.Asset, rea
 	activeThreat := isThreatFinding(f) && threatFloor(f) >= ThresholdPage
 	escalation := privescEscalation(f)
 	in := mustFixInputs{
-		kev:                 f.KnownExploited,
-		activeThreat:        activeThreat,
-		exploitable:         f.KnownExploited || escalation == finding.EscalationProven || escalation == finding.EscalationUnknown || activeThreat,
-		present:             isPresent(seed, now),
-		controlled:          isControlled(ctx, seed, f, sso),
-		identity:            IsIdentityResource(f.ResourceType),
-		escalationUnknown:   escalation == finding.EscalationUnknown,
-		escalationDisproven: escalation == finding.EscalationDisproven,
+		kev:               f.KnownExploited,
+		activeThreat:      activeThreat,
+		exploitable:       f.KnownExploited || escalation != "" || activeThreat,
+		present:           isPresent(seed, now),
+		controlled:        isControlled(ctx, seed, f, sso),
+		identity:          IsIdentityResource(f.ResourceType),
+		escalationUnknown: escalation == finding.EscalationUnknown,
 	}
 	// Only ask the network-reachability BFS about a resource type where that
 	// question is meaningful (IsNetworkReachableResource) or an identity (its
@@ -681,9 +673,6 @@ func classifyMustFix(in mustFixInputs) (class, reason string) {
 		// mustFixBlastThreshold assets: weighed and not promoted, but "not
 		// exploitable" would be false.
 		return MustFixRoutine, "privilege escalation path without the reach or blast radius to promote it"
-	}
-	if in.escalationDisproven {
-		return MustFixRoutine, disprovenPrivescReason
 	}
 	return MustFixRoutine, "no urgency evidence: not exploitable (no KEV, no privilege escalation path)"
 }

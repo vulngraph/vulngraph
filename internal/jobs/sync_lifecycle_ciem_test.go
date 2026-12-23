@@ -80,8 +80,8 @@ func TestReconcileResolvedFindings_PartialResolvesNotApplicablePrincipals(t *tes
 // enrichment reads, and a change in that verdict is a change enrichment
 // re-reads: must-fix weighs it.
 func TestCIEMFindings_StampEscalationProof(t *testing.T) {
-	require.Equal(t, []string{finding.EscalationProven, finding.EscalationDisproven, finding.EscalationUnknown},
-		[]string{ciem.EscalationProven, ciem.EscalationDisproven, ciem.EscalationUnknown})
+	require.Equal(t, []string{finding.EscalationProven, finding.EscalationUnknown},
+		[]string{ciem.EscalationProven, ciem.EscalationUnknown})
 	got := ciemFindings([]ciem.PrivescFinding{
 		{PrincipalID: "r1", RuleID: "aws-privesc-15", Escalation: ciem.EscalationUnknown, EscalationDetail: "target tier unknown"},
 		{PrincipalID: "r2", RuleID: "aws-privesc-06", Escalation: ciem.EscalationProven},
@@ -120,7 +120,7 @@ func (s storedPrincipals) ByIDs(_ context.Context, ids []string) ([]asset.Asset,
 
 // A sweep's AssumeRole into another account's role is decided by what that
 // account's connector already read and graded, and a failed read leaves it
-// unknown, never disproven.
+// unknown.
 func TestAnalyzeIAM_CrossAccountAssumeChainUsesStoredGrades(t *testing.T) {
 	const acct, other = "111111111111", "999999999999"
 	target := "arn:aws:iam::" + other + ":role/deployer"

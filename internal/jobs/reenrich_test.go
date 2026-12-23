@@ -325,7 +325,7 @@ func TestReenrichWorker_VersionChangeMidPassRestarts(t *testing.T) {
 	// Round 253 of a chain that started under an old (or unstamped, pre-fix)
 	// version, still carrying a 5-day-old cutoff.
 	job := &river.Job[ReenrichAllArgs]{Args: ReenrichAllArgs{
-		Round: 253, Skips: 0, Cutoff: staleCutoff.Unix(), Version: "v12",
+		Round: 253, Skips: 0, Cutoff: staleCutoff.Unix(), Version: "v0-stale",
 	}}
 	require.NoError(t, w.Work(context.Background(), job))
 

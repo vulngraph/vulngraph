@@ -17,9 +17,9 @@ func (b fixedBlast) BlastRadiusCount(context.Context, string, int) (int, error) 
 
 // The live shape: role staging-web, aws-privesc-15 (sts:AssumeRole), a modeled
 // internet path, blast radius 9. Its only assumable target had an unknown
-// privilege tier. Unknown is weighed (elevated, never routine) but not promoted
-// to must_fix; only a disproven escalation drops the urgency; a finding the old
-// engine wrote without a verdict keeps the earlier treatment.
+// privilege tier. Unknown is weighed (elevated), never promoted to must_fix and
+// never dropped to routine for being unknown. A finding the old engine wrote
+// without a verdict keeps the earlier treatment.
 func TestAssessMustFix_EscalationVerdictDecidesPromotion(t *testing.T) {
 	now := time.Now()
 	seed := asset.Asset{
@@ -43,9 +43,9 @@ func TestAssessMustFix_EscalationVerdictDecidesPromotion(t *testing.T) {
 		wantReason string
 	}{
 		{"assume-chain to an unread target (live)", privesc("aws-privesc-15", finding.EscalationUnknown), MustFixElevated, unknownEscalationDetail},
-		{"assume-chain disproven", privesc("aws-privesc-15", finding.EscalationDisproven), MustFixRoutine, disprovenPrivescReason},
 		{"assume-chain to a known admin", privesc("aws-privesc-15", finding.EscalationProven), MustFix, "active privilege-escalation path"},
 		{"written before the verdict existed", privesc("aws-privesc-15", ""), MustFix, "active privilege-escalation path"},
+		{"unrecognised verdict value reads as before", privesc("aws-privesc-15", "disproven"), MustFix, "active privilege-escalation path"},
 		{"grant-writing technique", privesc("aws-privesc-06", finding.EscalationProven), MustFix, "active privilege-escalation path"},
 	}
 	for _, tc := range tests {
@@ -56,10 +56,10 @@ func TestAssessMustFix_EscalationVerdictDecidesPromotion(t *testing.T) {
 		})
 	}
 
-	t.Run("unknown with no reach or blast is never routine for being unknown", func(t *testing.T) {
+	t.Run("unknown with no reach or blast keeps the earlier routine reason", func(t *testing.T) {
 		class, reason := assessMustFix(context.Background(), privesc("aws-privesc-15", finding.EscalationUnknown), seed, nil, nil, nil, nil, nil, now)
 		require.Equal(t, MustFixRoutine, class)
-		require.NotEqual(t, disprovenPrivescReason, reason, "unknown is weighed as the earlier path, not as disproven")
+		require.Equal(t, "privilege escalation path without the reach or blast radius to promote it", reason)
 	})
 }
 
@@ -77,10 +77,9 @@ func TestPrivescEscalation(t *testing.T) {
 		want string
 	}{
 		{"proven", ciemF(finding.EscalationProven), finding.EscalationProven},
-		{"disproven", ciemF(finding.EscalationDisproven), finding.EscalationDisproven},
 		{"unknown", ciemF(finding.EscalationUnknown), finding.EscalationUnknown},
 		{"no stamp reads as before", ciemF(""), finding.EscalationProven},
-		{"non-CIEM privesc producer", finding.Finding{Type: "k8s_rbac", CheckID: "k8s-rbac-privesc-escalate", Metadata: map[string]string{finding.EscalationKey: finding.EscalationDisproven}}, finding.EscalationProven},
+		{"non-CIEM privesc producer", finding.Finding{Type: "k8s_rbac", CheckID: "k8s-rbac-privesc-escalate", Metadata: map[string]string{finding.EscalationKey: finding.EscalationUnknown}}, finding.EscalationProven},
 		{"not privesc", finding.Finding{Type: "ciem_privesc", CheckID: "aws-s3-public"}, ""},
 	}
 	for _, tc := range tests {

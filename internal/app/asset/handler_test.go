@@ -57,6 +57,34 @@ func TestListAcceptsBareSortRisk(t *testing.T) {
 	}
 }
 
+// A malformed query parameter is a 400, never an unfiltered page: the caller
+// trusts that the page it got is the page it asked for. Matches GET /api/findings.
+func TestListRejectsInvalidParams(t *testing.T) {
+	h := NewHandler(nil, nil) // svc is nil: validation must reject before it is touched.
+	for _, q := range []string{
+		"exposed=maybe",
+		"sort=bogus",
+		"limit=abc",
+		"limit=-1",
+		"min_score=abc",
+		"min_score=-5",
+	} {
+		w := httptest.NewRecorder()
+		h.List(w, httptest.NewRequest(http.MethodGet, "/api/assets?"+q, nil))
+		require.Equal(t, http.StatusBadRequest, w.Code, "?%s must be rejected", q)
+		require.Contains(t, w.Header().Get("Content-Type"), "application/problem+json", "?%s", q)
+	}
+}
+
+func TestListAcceptsValidParams(t *testing.T) {
+	h := NewHandler(nil, nil)
+	for _, q := range []string{"sort=risk&exposed=false&limit=5", "sort=risk&min_score=0"} {
+		w := httptest.NewRecorder()
+		h.List(w, httptest.NewRequest(http.MethodGet, "/api/assets?"+q, nil))
+		require.Equal(t, http.StatusOK, w.Code, "?%s", q)
+	}
+}
+
 func TestUnsupportedRiskParams(t *testing.T) {
 	// Stable order, so the error message is deterministic.
 	got := unsupportedRiskParams(url.Values{

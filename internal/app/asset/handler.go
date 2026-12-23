@@ -117,7 +117,12 @@ type assetSummaryResponse struct {
 // finding rollup so the danger of a row is visible without opening it.
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	if q.Get("sort") == "risk" {
+	sort := q.Get("sort")
+	if sort != "" && sort != "risk" {
+		errs.WriteHTTPError(w, errs.InvalidInput("sort must be risk"))
+		return
+	}
+	if sort == "risk" {
 		// The risk view is a single ranked page over the whole estate — it is built
 		// from RiskiestResources, not from the inventory query, so NONE of the
 		// inventory filters reach it. Reject rather than silently drop them: a
@@ -140,17 +145,30 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		AccountID: q.Get("account_id"),
 		Search:    q.Get("q"),
 		Cursor:    q.Get("cursor"),
-		Exposed:   q.Get("exposed") == "true",
+	}
+	if raw := q.Get("exposed"); raw != "" {
+		exposed, err := strconv.ParseBool(raw)
+		if err != nil {
+			errs.WriteHTTPError(w, errs.InvalidInput("exposed must be true or false"))
+			return
+		}
+		f.Exposed = exposed
 	}
 	if raw := q.Get("limit"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			f.Limit = n
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			errs.WriteHTTPError(w, errs.InvalidInput("limit must be a non-negative integer"))
+			return
 		}
+		f.Limit = n
 	}
 	if raw := q.Get("min_score"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			f.MinScore = n
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			errs.WriteHTTPError(w, errs.InvalidInput("min_score must be a non-negative integer"))
+			return
 		}
+		f.MinScore = n
 	}
 
 	assets, err := h.svc.List(r.Context(), f)

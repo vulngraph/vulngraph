@@ -3,6 +3,7 @@ package aws
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"sync"
 	"time"
 
@@ -119,7 +120,7 @@ func buildConfig(ctx context.Context, cfg map[string]string) (awssdk.Config, err
 func identityConfig(ctx context.Context, cfg map[string]string) (awssdk.Config, error) {
 	opts := []func(*config.LoadOptions) error{
 		config.WithRegion(cfg["region"]),
-		config.WithHTTPClient(awshttp.NewBuildableClient().WithReadTimeout(awsReadTimeout)),
+		config.WithHTTPClient(awsHTTPClient()),
 	}
 	if keyID := cfg["aws_access_key_id"]; keyID != "" {
 		secret := cfg["aws_secret_access_key"]
@@ -150,6 +151,21 @@ func identityConfig(ctx context.Context, cfg map[string]string) (awssdk.Config, 
 // endpoint costs a call a few minutes at most, not the sweep. A var, not a
 // const, so tests can lower it.
 var awsReadTimeout = time.Minute
+
+// awsHTTPClient is the collector's HTTP client: awsReadTimeout as the idle-read
+// window, and pooled connections dropped after half of it.
+//
+// The window is a read deadline on the connection, renewed by every read, and
+// net/http's read loop starts its next read the moment a connection goes back
+// to the pool. So a request sent on a connection that sat idle t seconds gets
+// only awsReadTimeout-t for its first byte, and one idle almost the whole
+// window times out at once (retryably, but an attempt lost). Closing idle
+// connections at awsReadTimeout/2 means a reused connection always leaves a
+// request at least half the window.
+func awsHTTPClient() *awshttp.BuildableClient {
+	return awshttp.NewBuildableClient().WithReadTimeout(awsReadTimeout).
+		WithTransportOptions(func(tr *http.Transport) { tr.IdleConnTimeout = awsReadTimeout / 2 })
+}
 
 // keyHubRoleARN is the hub role an aws_org connector names when its hub trusts
 // a principal (TrustType=principal) rather than handing graph a hub session

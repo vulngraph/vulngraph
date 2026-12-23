@@ -457,6 +457,9 @@ type guardDutyUnread struct {
 	mu       sync.Mutex
 	regions  map[string]string
 	complete int
+	// regionsUnknown: the sweep did not enumerate the account's regions (it
+	// fell back to the base region), so the regions it ran are not all of them.
+	regionsUnknown bool
 }
 
 func (u *guardDutyUnread) note(region, reason string) {
@@ -512,7 +515,8 @@ func guardDutyErrReason(err error) string {
 //
 // It runs after the sweep's unread scopes are in result: a region the deadline
 // cut off or never let start has no GuardDuty verdict at all, so a sweep that
-// left any scope unread closes nothing, whatever the regions it did read said.
+// left any scope unread closes nothing, whatever the regions it did read said,
+// and neither does one that could not enumerate the account's regions.
 func (u *guardDutyUnread) apply(result *collect.Result, accountID string, now time.Time) {
 	id := dbutil.DeterministicID(guardDutyListingUnreadCheckID, accountID)
 	u.mu.Lock()
@@ -521,7 +525,7 @@ func (u *guardDutyUnread) apply(result *collect.Result, accountID string, now ti
 		// Closed only by a sweep that read at least one region's listing in
 		// full, and every scope it set out to: one that read none (no
 		// credentials, no region) or stopped short proves nothing.
-		if u.complete > 0 && len(result.UnreadScopes) == 0 {
+		if u.complete > 0 && len(result.UnreadScopes) == 0 && !u.regionsUnknown {
 			result.ClosedFindings = append(result.ClosedFindings, collect.FindingClosure{
 				ID: id, Source: "aws_guardduty", Reason: finding.ReasonFixed,
 				Note: fmt.Sprintf("GuardDuty listing read in full in %d region(s); the sweep left no region unread", u.complete),

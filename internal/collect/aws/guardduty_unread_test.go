@@ -61,20 +61,22 @@ func TestGuardDutyUnread(t *testing.T) {
 // is not clean.
 func TestGuardDutyUnread_UnreadScopesCloseNothing(t *testing.T) {
 	tests := []struct {
-		name       string
-		listed     int
-		unread     []string
-		wantClosed bool
+		name           string
+		listed         int
+		unread         []string
+		regionsUnknown bool
+		wantClosed     bool
 	}{
-		{"every scope read, listings complete", 2, nil, true},
-		{"never-started regions", 2, []string{"sa-east-1", "me-south-1"}, false},
-		{"a region cut midway", 1, []string{"ap-northeast-1"}, false},
-		{"global services unread", 3, []string{globalServicesScope}, false},
-		{"no listing read", 0, nil, false},
+		{"every scope read, listings complete", 2, nil, false, true},
+		{"never-started regions", 2, []string{"sa-east-1", "me-south-1"}, false, false},
+		{"a region cut midway", 1, []string{"ap-northeast-1"}, false, false},
+		{"global services unread", 3, []string{globalServicesScope}, false, false},
+		{"no listing read", 0, nil, false, false},
+		{"region enumeration fell back to the base region", 1, nil, true, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			u := &guardDutyUnread{regions: map[string]string{}}
+			u := &guardDutyUnread{regions: map[string]string{}, regionsUnknown: tt.regionsUnknown}
 			for range tt.listed {
 				u.listed()
 			}

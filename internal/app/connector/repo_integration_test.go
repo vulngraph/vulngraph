@@ -369,9 +369,9 @@ func TestPGRepo_DiskScanMode(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 }
 
-// Unread scopes keep their order (the next sweep reads them in it), replace
-// the previous sweep's, and an empty list clears them.
-func TestPGRepo_UnreadScopes_RoundTrip(t *testing.T) {
+// A scope's last full read is restamped by each sweep that reads it, scopes
+// a sweep did not read keep theirs, and the rows go with the connector.
+func TestPGRepo_ScopeReads_RoundTrip(t *testing.T) {
 	ctx := context.Background()
 	pool, err := db.NewPool(ctx, "postgres://graph:graph@localhost:5432/graph?sslmode=disable", db.MaxConnsWorker)
 	require.NoError(t, err)
@@ -388,17 +388,24 @@ func TestPGRepo_UnreadScopes_RoundTrip(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	got, err := svc.UnreadScopes(ctx, created.ID)
+	got, err := svc.ScopeReads(ctx, created.ID)
 	require.NoError(t, err)
-	require.Nil(t, got, "a connector that never recorded any has none")
+	require.Empty(t, got, "a connector that never read a scope in full has none")
 
-	require.NoError(t, svc.RecordUnreadScopes(ctx, created.ID, []string{"us-west-2", "global services", "me-south-1"}, time.Now()))
-	got, err = svc.UnreadScopes(ctx, created.ID)
+	first := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	require.NoError(t, svc.RecordScopeReads(ctx, created.ID, []string{"us-west-2", "global services"}, first))
+	second := first.Add(time.Hour)
+	require.NoError(t, svc.RecordScopeReads(ctx, created.ID, []string{"global services", "me-south-1"}, second))
+	got, err = svc.ScopeReads(ctx, created.ID)
 	require.NoError(t, err)
-	require.Equal(t, []string{"us-west-2", "global services", "me-south-1"}, got)
+	require.Len(t, got, 3)
+	require.True(t, got["us-west-2"].Equal(first), "a scope the second sweep did not read keeps its read")
+	require.True(t, got["global services"].Equal(second), "a scope read again is restamped")
+	require.True(t, got["me-south-1"].Equal(second))
 
-	require.NoError(t, svc.RecordUnreadScopes(ctx, created.ID, nil, time.Now()))
-	got, err = svc.UnreadScopes(ctx, created.ID)
+	_, err = pool.Exec(ctx, "DELETE FROM connectors WHERE id = $1", created.ID)
 	require.NoError(t, err)
-	require.Empty(t, got)
+	var left int
+	require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM connector_scope_reads WHERE connector_id = $1", created.ID).Scan(&left))
+	require.Zero(t, left, "a deleted connector's scope reads go with it")
 }

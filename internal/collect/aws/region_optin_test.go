@@ -93,3 +93,17 @@ func TestCollect_NotOptedInRegionIsNotSwept(t *testing.T) {
 		require.NotContains(t, s, "me-south-1", "nothing in a region that was not read may be marked complete")
 	}
 }
+
+// A sweep whose configured regions are all not opted in read no region: it is
+// partial and says why, never an empty clean sweep.
+func TestCollect_NoEnabledConfiguredRegionIsPartial(t *testing.T) {
+	c := &Collector{newClient: regionClient("eu-west-1",
+		optInEC2{fakeEC2: fakeRegion(), status: map[string]string{"me-south-1": notOptedIn, "ap-east-1": notOptedIn}})}
+
+	res, err := c.Collect(t.Context(), map[string]string{"region": "eu-west-1", "regions": "me-south-1,ap-east-1"})
+
+	require.NoError(t, err)
+	require.True(t, res.Partial)
+	require.Contains(t, res.PartialReasons, noEnabledRegionReason)
+	require.Empty(t, res.CompletedEnumerations)
+}

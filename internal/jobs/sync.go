@@ -193,14 +193,14 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// recorded keeps the changes and IDs of this sweep's findings once their
 	// payloads are released (sync_findings.go).
 	var recorded recordedFindings
-	cfg := withUnreadScopes(ctx, w.connectors, c.ID, withConnectorID(configWithProvenCapabilities(ctx, w.connectors, c), c.ID))
+	cfg := withScopeReads(ctx, w.connectors, c.ID, withConnectorID(configWithProvenCapabilities(ctx, w.connectors, c), c.ID))
 	var phases syncPhases
 	defer phases.log(logger, c.ID, start)
 	res, streamed, partialNote, runErr := collectWithinBudget(ctx, collectionDeadline(ctx, start), &phases, collector, cfg, &recorded, w.findings, w.suppressions, c.ID)
-	// A failed collection reports nothing about what it read; the last sweep's
-	// unread scopes stay first in line.
+	// A failed collection reports nothing about what it read; every scope
+	// keeps its previous read time.
 	if runErr == nil {
-		recordUnreadScopes(ctx, w.connectors, c.ID, cfg, res.UnreadScopes)
+		recordScopeReads(ctx, w.connectors, c.ID, res.ReadScopes, start)
 	}
 	// What the collector returned is in memory from here: its findings until
 	// they are recorded (sync_findings.go), the rest until this job returns.

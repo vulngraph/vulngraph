@@ -2,8 +2,10 @@ package aws
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -110,11 +112,11 @@ func TestBaseConfig_SilentEndpointFailsFast(t *testing.T) {
 	awsReadTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { awsReadTimeout = prev })
 
-	cfg, err := buildConfig(context.Background(), map[string]string{
+	cfg, err := buildConfig(t.Context(), map[string]string{
 		"region": "eu-west-1", "aws_access_key_id": "AKIA", "aws_secret_access_key": "secret",
 	})
 	require.NoError(t, err)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	started := time.Now()
 	_, err = ec2.NewFromConfig(cfg).DescribeRegions(ctx, &ec2.DescribeRegionsInput{})
@@ -122,4 +124,42 @@ func TestBaseConfig_SilentEndpointFailsFast(t *testing.T) {
 	var timeout *awshttp.ResponseTimeoutError
 	require.ErrorAs(t, err, &timeout)
 	require.Less(t, time.Since(started), 5*time.Second, "the attempt gave up on the silent connection, not at the caller's deadline")
+}
+
+// The idle-read window starts when a connection goes back to the pool, so a
+// request on a connection that idled most of it would time out before a
+// prompt-enough answer. Idle connections are dropped at half the window: the
+// second request here gets a fresh connection and its full window.
+func TestBaseConfig_PooledConnectionKeepsHalfTheWindow(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 2 {
+			time.Sleep(300 * time.Millisecond)
+		}
+		_, _ = io.WriteString(w, "ok")
+	}))
+	t.Cleanup(srv.Close)
+	noNetworkCfg(t)
+	prev := awsReadTimeout
+	awsReadTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { awsReadTimeout = prev })
+
+	cfg, err := buildConfig(t.Context(), map[string]string{
+		"region": "eu-west-1", "aws_access_key_id": "AKIA", "aws_secret_access_key": "secret",
+	})
+	require.NoError(t, err)
+	get := func() error {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL, nil)
+		require.NoError(t, err)
+		resp, err := cfg.HTTPClient.Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		_, err = io.ReadAll(resp.Body)
+		return err
+	}
+	require.NoError(t, get())
+	time.Sleep(350 * time.Millisecond) // idle past half the window: 350+300 ms of silence > 500 ms on a reused connection
+	require.NoError(t, get(), "the idle connection was dropped, so the slow answer arrives on a fresh one within its window")
 }

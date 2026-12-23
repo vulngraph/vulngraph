@@ -244,10 +244,10 @@ WHERE k.connector_id = @connector_id::uuid AND k.scope = @scope AND k.kube_syste
   AND starts_with(d.asset_id, k.scope || '/pod/')
   AND substring(d.asset_id FROM length(k.scope) + 6) ~ '^[^/]+/[^/]+$';
 
--- name: SetConnectorUnreadScopes :exec
-INSERT INTO connector_unread_scopes (connector_id, scopes, recorded_at)
-VALUES ($1, $2, $3)
-ON CONFLICT (connector_id) DO UPDATE SET scopes = EXCLUDED.scopes, recorded_at = EXCLUDED.recorded_at;
+-- name: RecordConnectorScopeReads :exec
+INSERT INTO connector_scope_reads (connector_id, scope, read_at)
+SELECT @connector_id::uuid, unnest(@scopes::text[]), @read_at::timestamptz
+ON CONFLICT (connector_id, scope) DO UPDATE SET read_at = EXCLUDED.read_at;
 
--- name: GetConnectorUnreadScopes :one
-SELECT scopes FROM connector_unread_scopes WHERE connector_id = $1;
+-- name: ListConnectorScopeReads :many
+SELECT scope, read_at FROM connector_scope_reads WHERE connector_id = $1;

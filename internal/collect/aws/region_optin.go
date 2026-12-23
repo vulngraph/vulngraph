@@ -6,6 +6,7 @@ import (
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 
+	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -13,6 +14,17 @@ import (
 // me-south-1 or ap-east-1) the account has not enabled: it holds nothing the
 // connector could read, and every call there is refused.
 const notOptedIn = "not-opted-in"
+
+// noEnabledRegionReason is the connector note for a sweep that had no region
+// to read.
+const noEnabledRegionReason = "none of the configured regions is enabled in this AWS account (opt-in status not-opted-in); no region was read"
+
+// markNoEnabledRegion flags a sweep whose configured regions were all dropped
+// by withoutDisabled: it read no region at all, which is not a clean sweep.
+func markNoEnabledRegion(result *collect.Result) {
+	result.Partial = true
+	result.PartialReasons = append(result.PartialReasons, noEnabledRegionReason)
+}
 
 // withoutDisabled drops from a configured region list the regions the account
 // has not opted in to, so they are not swept as if they were readable. They

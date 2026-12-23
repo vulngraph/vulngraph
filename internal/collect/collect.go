@@ -8,6 +8,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -82,9 +86,15 @@ type Result struct {
 	// collection deadline stopped the collector from fully reading. Set only
 	// together with Partial, and only to explain it: sync records the count and
 	// names on the connector so an operator can tell a slow account from a
-	// permission gap. The order is the one the next sweep should read them in:
-	// sync stores the list and hands it back through UnreadScopesConfigKey.
+	// permission gap.
 	UnreadScopes []string
+
+	// ReadScopes names the scopes this sweep read in full: the collection
+	// deadline did not cut them off (a scope whose calls failed for any other
+	// reason still counts). Sync stamps them as read now and hands every
+	// scope's last full read back through ScopeReadsConfigKey, so the next
+	// sweep reads the least recently read scopes first.
+	ReadScopes []string
 
 	// ScopeDurations is the wall clock each scope took to collect (AWS: per
 	// region, plus "global services"), for the sync's one timing summary line.
@@ -158,11 +168,39 @@ const ProvenCapabilitiesConfigKey = "proven_capabilities"
 // sweeps keyed by connector. Absent when Collect is called outside a sync.
 const ConnectorIDConfigKey = "connector_id"
 
-// UnreadScopesConfigKey is the cfg key internal/jobs/sync.go sets to the
-// comma-separated Result.UnreadScopes of the connector's previous sweep, so a
-// collector can start with what that sweep's deadline left unread. Absent when
-// the previous sweep read everything, or outside a sync.
-const UnreadScopesConfigKey = "unread_scopes"
+// ScopeReadsConfigKey is the cfg key internal/jobs/sync.go sets to when each
+// of the connector's scopes was last read in full (Result.ReadScopes), in
+// EncodeScopeReads form. A scope absent from it was never read in full.
+// Absent outside a sync.
+const ScopeReadsConfigKey = "scope_reads"
+
+// EncodeScopeReads renders scope read times for ScopeReadsConfigKey as
+// "scope=unixnano" pairs joined by commas, sorted by scope.
+func EncodeScopeReads(reads map[string]time.Time) string {
+	pairs := make([]string, 0, len(reads))
+	for _, scope := range slices.Sorted(maps.Keys(reads)) {
+		pairs = append(pairs, scope+"="+strconv.FormatInt(reads[scope].UnixNano(), 10))
+	}
+	return strings.Join(pairs, ",")
+}
+
+// DecodeScopeReads parses EncodeScopeReads' form. A malformed pair is left
+// out, so that scope reads as never read in full and goes first.
+func DecodeScopeReads(s string) map[string]time.Time {
+	out := map[string]time.Time{}
+	for pair := range strings.SplitSeq(s, ",") {
+		scope, ns, ok := strings.Cut(pair, "=")
+		if !ok {
+			continue
+		}
+		n, err := strconv.ParseInt(ns, 10, 64)
+		if err != nil {
+			continue
+		}
+		out[scope] = time.Unix(0, n)
+	}
+	return out
+}
 
 // ScopeEnumeration is one proven-complete listing: the collector read every
 // page of Types within Scope and swallowed no error, and Count is what it

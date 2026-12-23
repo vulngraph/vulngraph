@@ -113,6 +113,9 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		log.FromContext(ctx).Warn().Msg("region enumeration failed or returned no regions; falling back to configured base region only — sweep flagged partial")
 		result.Partial = true
 	}
+	if len(regions) == 0 {
+		markNoEnabledRegion(&result)
+	}
 
 	// Regions whose EKS ListClusters succeeded this sweep — see
 	// uninventoriedEKSClusterFindings for why a failed listing must not be read
@@ -231,18 +234,25 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 
 	// gdUnread is the regions whose GuardDuty listing was not proven complete;
 	// a region denied to the connector as a whole stays in it, saying so.
-	gdUnread := &guardDutyUnread{regions: map[string]string{}}
+	gdUnread := &guardDutyUnread{regions: map[string]string{}, regionsUnknown: regionsFellBack}
 	regionalStarted := time.Now()
-	// unread: scopes the ctx deadline cut off (regions not started or failed
-	// mid-fan-out, global services). Absent, not gone: never marked complete.
-	var unread sweepUnread
+	// unread: scopes the ctx deadline cut off (not started or failed midway);
+	// absent, not gone: never marked complete. read: the scopes it did not.
+	var read, unread []string
+	finished := func(scope string, cutOff bool) {
+		if cutOff {
+			unread = append(unread, scope)
+			return
+		}
+		read = append(read, scope)
+	}
 	scopeDurations := map[string]time.Duration{}
 	// Global services are one scope among the regions, run in turn, and only
 	// with credentials (collectGlobalServices needs them).
 	scopes := sweepScopes(cfg, regions, hasCreds)
 	for i, scope := range scopes {
 		if ctx.Err() != nil {
-			unread.notStarted = append(unread.notStarted, scopes[i:]...)
+			unread = append(unread, scopes[i:]...)
 			break
 		}
 		if scope == globalServicesScope {
@@ -250,9 +260,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 				collectGlobalServices(ctx, cfg, accountID, now, skip, tally, &resultMu, &result)
 			})
 			scopeDurations[globalServicesScope] = took
-			if cutOff {
-				unread.cut = append(unread.cut, globalServicesScope)
-			}
+			finished(globalServicesScope, cutOff)
 			continue
 		}
 		region := scope
@@ -604,9 +612,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		result.Edges = append(result.Edges, pkgEdges...)
 
 		scopeDurations[region] = time.Since(regionStarted)
-		if regionCut.hit.Load() {
-			unread.cut = append(unread.cut, region)
-		}
+		finished(region, regionCut.hit.Load())
 
 		denied, failures := ledger.settle(len(tasks), regionFailures, tally)
 		ledger.warnWithdrawn(ctx, region)
@@ -630,9 +636,9 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	if regionalElapsed := time.Since(regionalStarted); regionalElapsed > slowCollectorThreshold {
 		log.FromContext(ctx).Warn().Str("account_id", accountID).Int("regions", len(regions)).
 			Dur("elapsed", regionalElapsed).
-			Msg("all-regions collection took longer than expected (global services included) — scopes the last sweep left unread ran first, then the regions, then global services")
+			Msg("all-regions collection took longer than expected (global services included) — the least recently read scopes ran first")
 	}
-	recordUnread(ctx, accountID, unread, scopeDurations, &result)
+	recordScopes(ctx, accountID, read, unread, scopeDurations, &result)
 
 	// Every call AWS refused, none failing for any other reason: the connector
 	// cannot read this account at all, which is an error to fix, not a sweep

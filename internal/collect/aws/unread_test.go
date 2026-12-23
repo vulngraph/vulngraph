@@ -2,10 +2,11 @@ package aws
 
 import (
 	"context"
-	"slices"
-	"strings"
+	"fmt"
+	"math/rand/v2"
 	"sync"
 	"testing"
+	"time"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
@@ -40,10 +41,8 @@ func fakeRegion() *fakeEC2 {
 
 // A region whose calls were interrupted by the deadline is named unread; one
 // that finished before it is not, even when the deadline arrived right after.
-// The regions that never started are named first: that is the order the next
-// sweep reads them in.
 func TestCollect_RegionCutMidwayIsNamedUnread(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	c := &Collector{newClient: regionClient("r1", cuttingEC2{fakeEC2: fakeRegion(), cancel: cancel})}
 
@@ -51,167 +50,226 @@ func TestCollect_RegionCutMidwayIsNamedUnread(t *testing.T) {
 
 	require.NoError(t, err)
 	require.True(t, res.Partial)
-	require.Equal(t, []string{"r2", "r1"}, res.UnreadScopes)
+	require.Equal(t, []string{"r1", "r2"}, res.UnreadScopes)
+	require.Empty(t, res.ReadScopes, "a scope cut midway was not read in full")
 }
 
 // Global services are unread only when they did not run or were cut off. Ones
-// that ran to the end of a live context, failures and all, are not.
+// that ran to the end of a live context, failures and all, are read.
 func TestCollect_GlobalServicesAreUnreadOnlyWhenCut(t *testing.T) {
 	noNetworkCfg(t)
 	cfg := map[string]string{"role_arn": "arn:aws:iam::123456789012:role/graph", "regions": "r1"}
 	sts := &fakeSTS{account: "123456789012"}
 
 	t.Run("deadline before global services", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		c := withSTS(&Collector{newClient: regionClient("r1", cuttingEC2{fakeEC2: fakeRegion(), cancel: cancel})}, sts)
 		res, err := c.Collect(ctx, cfg)
 		require.NoError(t, err)
-		require.Equal(t, []string{globalServicesScope, "r1"}, res.UnreadScopes)
+		require.Equal(t, []string{"r1", globalServicesScope}, res.UnreadScopes)
 	})
 
 	t.Run("live context", func(t *testing.T) {
 		c := withSTS(&Collector{newClient: regionClient("r1", fakeRegion())}, sts)
-		res, err := c.Collect(context.Background(), cfg)
+		res, err := c.Collect(t.Context(), cfg)
 		require.NoError(t, err)
 		require.True(t, res.Partial, "the global services failed against the dead endpoint")
 		require.Empty(t, res.UnreadScopes, "failing is not being cut off")
+		require.ElementsMatch(t, []string{"r1", globalServicesScope}, res.ReadScopes)
 		require.Contains(t, res.ScopeDurations, globalServicesScope)
 	})
 }
 
-// sweepRecorder is a Collector whose regions record the order they start in
-// and whose stalling regions end the sweep's deadline as soon as they run.
-type sweepRecorder struct {
-	mu      sync.Mutex
-	order   []string
-	cancel  context.CancelFunc
-	stalled map[string]bool
+// budgetedSweeps runs Collect sweeps over regions that each cost a fixed share
+// of a per-sweep budget; the region that overspends it is cut midway, as the
+// collection deadline does. Each sweep's ReadScopes are stamped with the sweep
+// number and handed to the next sweep the way sync does.
+type budgetedSweeps struct {
+	mu     sync.Mutex
+	cost   map[string]float64
+	budget float64
+	spent  float64
+	cancel context.CancelFunc
+	order  []string
+	reads  map[string]time.Time
+	n      int
 }
 
-func (s *sweepRecorder) collector() *Collector {
+type budgetEC2 struct {
+	*fakeEC2
+	s      *budgetedSweeps
+	region string
+}
+
+func (b budgetEC2) DescribeSecurityGroups(ctx context.Context, in *ec2.DescribeSecurityGroupsInput, opts ...func(*ec2.Options)) (*ec2.DescribeSecurityGroupsOutput, error) {
+	b.s.mu.Lock()
+	b.s.spent += b.s.cost[b.region]
+	over := b.s.spent > b.s.budget
+	b.s.mu.Unlock()
+	if over {
+		b.s.cancel()
+		return nil, ctx.Err()
+	}
+	return b.fakeEC2.DescribeSecurityGroups(ctx, in, opts...)
+}
+
+func (s *budgetedSweeps) collector() *Collector {
 	return &Collector{newClient: func(_ context.Context, cfg map[string]string) (ec2API, string, error) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
 		region := cfg["region"]
 		if region == "base" { // the opt-in status lookup, not a sweep of a region
 			return fakeRegion(), region, nil
 		}
+		s.mu.Lock()
 		s.order = append(s.order, region)
-		if s.stalled[region] {
-			return cuttingEC2{fakeEC2: fakeRegion(), cancel: s.cancel}, region, nil
-		}
-		return fakeRegion(), region, nil
+		s.mu.Unlock()
+		return budgetEC2{fakeEC2: fakeRegion(), s: s, region: region}, region, nil
 	}}
 }
 
-// sweep runs one Collect with a fresh deadline, handing it the previous
-// sweep's unread scopes the way sync does.
-func (s *sweepRecorder) sweep(t *testing.T, c *Collector, regions string, prevUnread []string) (order, unread []string) {
+// sweep runs one sweep and returns the scopes it read in full.
+func (s *budgetedSweeps) sweep(t *testing.T, c *Collector, regions string) (order, read []string) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	s.mu.Lock()
-	s.order, s.cancel = nil, cancel
+	s.order, s.spent, s.cancel = nil, 0, cancel
 	s.mu.Unlock()
-	cfg := map[string]string{"region": "base", "regions": regions}
-	if len(prevUnread) > 0 {
-		cfg[collect.UnreadScopesConfigKey] = strings.Join(prevUnread, ",")
-	}
+	cfg := map[string]string{"region": "base", "regions": regions, collect.ScopeReadsConfigKey: collect.EncodeScopeReads(s.reads)}
 	res, err := c.Collect(ctx, cfg)
 	require.NoError(t, err)
-	return s.order, res.UnreadScopes
-}
-
-// A sweep that always ends at the deadline must not read the same head of the
-// region list every time: the next one starts with what was left unread.
-func TestCollect_NextSweepStartsWithTheScopesTheLastOneLeftUnread(t *testing.T) {
-	s := &sweepRecorder{stalled: map[string]bool{"r2": true}}
-	c := s.collector()
-
-	order, unread := s.sweep(t, c, "r1,r2,r3", nil)
-	require.Equal(t, []string{"r1", "r2"}, order, "the first sweep is cut off in r2")
-	require.Equal(t, []string{"r3", "r2"}, unread, "r3 never started, r2 was cut midway")
-
-	s.stalled = nil
-	order, unread = s.sweep(t, c, "r1,r2,r3", unread)
-	require.Equal(t, []string{"r3", "r2", "r1"}, order, "what the last sweep left unread leads, in its recorded order")
-	require.Empty(t, unread)
-
-	order, _ = s.sweep(t, c, "r1,r2,r3", unread)
-	require.Equal(t, []string{"r1", "r2", "r3"}, order, "a complete sweep forgets the rotation")
-}
-
-// A region that stalls every time it runs is cut midway every sweep. Were it
-// to lead the next sweep, it would spend that sweep's budget too and leave
-// every region behind it unread for good; it goes after the regions that never
-// started, so no other region is unread two sweeps in a row.
-func TestCollect_StallingRegionDoesNotStarveTheOthers(t *testing.T) {
-	regions := []string{"a", "stall", "b", "c"}
-	s := &sweepRecorder{stalled: map[string]bool{"stall": true}}
-	c := s.collector()
-
-	var prev []string
-	unreadIn := make([][]string, 6)
-	for i := range unreadIn {
-		_, prev = s.sweep(t, c, strings.Join(regions, ","), prev)
-		unreadIn[i] = prev
-		require.Contains(t, prev, "stall", "sweep %d: the stalling region is never read", i)
+	s.n++
+	if s.reads == nil {
+		s.reads = map[string]time.Time{}
 	}
-	for i := 1; i < len(unreadIn); i++ {
-		for _, r := range regions {
-			if r == "stall" {
-				continue
+	for _, scope := range res.ReadScopes {
+		s.reads[scope] = time.Unix(int64(s.n), 0)
+	}
+	return s.order, res.ReadScopes
+}
+
+// The next sweep starts with the scopes read least recently, and a scope never
+// read in full goes first.
+func TestCollect_NextSweepStartsWithTheLeastRecentlyRead(t *testing.T) {
+	s := &budgetedSweeps{cost: map[string]float64{"r1": 1, "r2": 1, "r3": 1}, budget: 1.5}
+	c := s.collector()
+
+	order, read := s.sweep(t, c, "r1,r2,r3")
+	require.Equal(t, []string{"r1", "r2"}, order, "the first sweep is cut off in r2")
+	require.Equal(t, []string{"r1"}, read)
+
+	order, read = s.sweep(t, c, "r1,r2,r3")
+	require.Equal(t, []string{"r2", "r3"}, order, "never-read r2 and r3 lead, in the plain order")
+	require.Equal(t, []string{"r2"}, read)
+
+	s.budget = 10
+	order, _ = s.sweep(t, c, "r1,r2,r3")
+	require.Equal(t, []string{"r3", "r1", "r2"}, order, "then least recently read first")
+}
+
+// Five equal scopes and a budget for two and a half: an order of "never
+// started, then the one cut midway, then the rest" settles into a two-sweep
+// cycle that cuts the same scope every time and never reads it. Least recently
+// read first reads every scope within ceil(5/2)+1 sweeps.
+func TestCollect_EqualScopesHalfBudgetReadsEveryScope(t *testing.T) {
+	regions := []string{"a", "b", "c", "d", "e"}
+	s := &budgetedSweeps{cost: map[string]float64{}, budget: 2.5}
+	for _, r := range regions {
+		s.cost[r] = 1
+	}
+	c := s.collector()
+
+	readBy := map[string]int{}
+	for sweep := 1; sweep <= 8; sweep++ {
+		_, read := s.sweep(t, c, "a,b,c,d,e")
+		for _, r := range read {
+			if _, ok := readBy[r]; !ok {
+				readBy[r] = sweep
 			}
-			require.False(t, slices.Contains(unreadIn[i-1], r) && slices.Contains(unreadIn[i], r),
-				"%s unread in sweeps %d and %d: %v then %v", r, i-1, i, unreadIn[i-1], unreadIn[i])
+		}
+	}
+	for _, r := range regions {
+		require.Contains(t, readBy, r, "%s never read in full", r)
+		require.LessOrEqual(t, readBy[r], 4, "%s first read in sweep %d", r, readBy[r])
+	}
+}
+
+// simulateSweeps plays sweeps with fixed per-scope costs against a budget, in
+// sweepScopes order: a scope is read in full when it fits in what is left, the
+// first that does not is cut, and the rest never start. It returns, per
+// scope, the sweeps that read it.
+func simulateSweeps(scopes []string, cost map[string]int, budget, sweeps int) map[string][]int {
+	reads := map[string]time.Time{}
+	readIn := map[string][]int{}
+	for sweep := 1; sweep <= sweeps; sweep++ {
+		cfg := map[string]string{collect.ScopeReadsConfigKey: collect.EncodeScopeReads(reads)}
+		spent := 0
+		for _, scope := range sweepScopes(cfg, scopes, false) {
+			spent += cost[scope]
+			if spent > budget {
+				break
+			}
+			reads[scope] = time.Unix(int64(sweep), 0)
+			readIn[scope] = append(readIn[scope], sweep)
+		}
+	}
+	return readIn
+}
+
+// Across random fixed costs, every scope is read in full within
+// ceil(N/k)+1 sweeps of its last read (or of the start), k being how many
+// scopes any sweep is sure to fit.
+func TestSweepScopes_EveryScopeReadInTurn(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	for trial := range 500 {
+		n := 2 + rng.IntN(24)
+		scopes := make([]string, n)
+		cost := map[string]int{}
+		maxCost, total := 0, 0
+		for i := range scopes {
+			scopes[i] = fmt.Sprintf("s%02d", i)
+			cost[scopes[i]] = 1 + rng.IntN(10)
+			maxCost = max(maxCost, cost[scopes[i]])
+			total += cost[scopes[i]]
+		}
+		budget := maxCost + rng.IntN(total)
+		k := budget / maxCost
+		bound := (n+k-1)/k + 1
+		const sweeps = 60
+		readIn := simulateSweeps(scopes, cost, budget, sweeps)
+		for _, s := range scopes {
+			last := 0
+			for _, sweep := range readIn[s] {
+				require.LessOrEqual(t, sweep-last, bound,
+					"trial %d: %s (cost %d) waited %d sweeps, bound %d (n=%d budget=%d)", trial, s, cost[s], sweep-last, bound, n, budget)
+				last = sweep
+			}
+			require.Less(t, sweeps-last, bound,
+				"trial %d: %s (cost %d) unread since sweep %d of %d, bound %d (n=%d budget=%d)", trial, s, cost[s], last, sweeps, bound, n, budget)
 		}
 	}
 }
 
 func TestSweepScopes(t *testing.T) {
 	regions := []string{"a", "b", "c", "d"}
+	at := func(sec int64) time.Time { return time.Unix(sec, 0) }
 	tests := []struct {
 		name       string
-		prev       string
+		reads      map[string]time.Time
 		withGlobal bool
 		want       []string
 	}{
-		{"plain order, global services last", "", true, []string{"a", "b", "c", "d", globalServicesScope}},
-		{"no global services without credentials", "", false, []string{"a", "b", "c", "d"}},
-		{"unread first, in recorded order", "c,a", false, []string{"c", "a", "b", "d"}},
-		{"unread global services lead too", "d," + globalServicesScope + ",b", true, []string{"d", globalServicesScope, "b", "a", "c"}},
-		{"a recorded scope this sweep lacks is dropped", "gone,b", false, []string{"b", "a", "c", "d"}},
-		{"global services recorded but not run this sweep", globalServicesScope + ",c", false, []string{"c", "a", "b", "d"}},
-		{"duplicates and blanks ignored", " b ,,b,a", false, []string{"b", "a", "c", "d"}},
+		{"plain order, global services last", nil, true, []string{"a", "b", "c", "d", globalServicesScope}},
+		{"no global services without credentials", nil, false, []string{"a", "b", "c", "d"}},
+		{"never read first, then oldest", map[string]time.Time{"a": at(3), "b": at(1), "d": at(2)}, false, []string{"c", "b", "d", "a"}},
+		{"ties keep the plain order", map[string]time.Time{"a": at(5), "b": at(5), "c": at(5), "d": at(5)}, false, regions},
+		{"global services by their own read", map[string]time.Time{"a": at(2), "b": at(2), "c": at(2), "d": at(2), globalServicesScope: at(1)}, true, []string{globalServicesScope, "a", "b", "c", "d"}},
+		{"a read of a scope this sweep lacks is ignored", map[string]time.Time{"gone": at(1), "a": at(2)}, false, []string{"b", "c", "d", "a"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := map[string]string{collect.UnreadScopesConfigKey: tt.prev}
+			cfg := map[string]string{collect.ScopeReadsConfigKey: collect.EncodeScopeReads(tt.reads)}
 			require.Equal(t, tt.want, sweepScopes(cfg, regions, tt.withGlobal))
-		})
-	}
-}
-
-func TestSweepUnread_NeverStartedBeforeCut(t *testing.T) {
-	tests := []struct {
-		name string
-		u    sweepUnread
-		want []string
-	}{
-		{"nothing unread", sweepUnread{}, nil},
-		{"only never started", sweepUnread{notStarted: []string{"b", "c"}}, []string{"b", "c"}},
-		{"only cut", sweepUnread{cut: []string{"a"}}, []string{"a"}},
-		{"never started lead", sweepUnread{cut: []string{"a"}, notStarted: []string{"b", globalServicesScope}}, []string{"b", globalServicesScope, "a"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := tt.u.scopes()
-			if len(tt.want) == 0 {
-				require.Empty(t, got)
-				return
-			}
-			require.Equal(t, tt.want, got)
 		})
 	}
 }

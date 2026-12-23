@@ -29,7 +29,7 @@ type fakeRepo struct {
 	provenCapabilities map[string]map[ProvenCapability]time.Time
 	collecting         map[string][]string
 	orgAccounts        map[string]map[string]OrgAccount
-	unreadScopes       map[string][]string
+	scopeReads         map[string]map[string]time.Time
 	// beforeReseal, when set, runs inside ResealConfig before the
 	// compare — it simulates a concurrent writer landing mid-rewrap.
 	beforeReseal func(id string)
@@ -229,16 +229,21 @@ func (f *fakeRepo) ListProvenCapabilities(_ context.Context, connectorID string)
 	return out, nil
 }
 
-func (f *fakeRepo) SetUnreadScopes(_ context.Context, connectorID string, scopes []string, _ time.Time) error {
-	if f.unreadScopes == nil {
-		f.unreadScopes = map[string][]string{}
+func (f *fakeRepo) RecordScopeReads(_ context.Context, connectorID string, scopes []string, at time.Time) error {
+	if f.scopeReads == nil {
+		f.scopeReads = map[string]map[string]time.Time{}
 	}
-	f.unreadScopes[connectorID] = scopes
+	if f.scopeReads[connectorID] == nil {
+		f.scopeReads[connectorID] = map[string]time.Time{}
+	}
+	for _, s := range scopes {
+		f.scopeReads[connectorID][s] = at
+	}
 	return nil
 }
 
-func (f *fakeRepo) UnreadScopes(_ context.Context, connectorID string) ([]string, error) {
-	return f.unreadScopes[connectorID], nil
+func (f *fakeRepo) ScopeReads(_ context.Context, connectorID string) (map[string]time.Time, error) {
+	return f.scopeReads[connectorID], nil
 }
 
 func newTestService(t *testing.T) (*Service, *fakeRepo) {

@@ -400,31 +400,28 @@ func (r *PGRepo) ListProvenCapabilities(ctx context.Context, connectorID string)
 	return out, nil
 }
 
-// SetUnreadScopes stores the scopes a connector's last sweep left unread, in
-// the order its next sweep should read them; an empty list clears them.
-func (r *PGRepo) SetUnreadScopes(ctx context.Context, connectorID string, scopes []string, at time.Time) error {
-	if scopes == nil {
-		scopes = []string{}
-	}
-	err := r.q.SetConnectorUnreadScopes(ctx, sqlcgen.SetConnectorUnreadScopesParams{
-		ConnectorID: connectorID, Scopes: scopes, RecordedAt: at,
+// RecordScopeReads stamps each scope as read in full at at.
+func (r *PGRepo) RecordScopeReads(ctx context.Context, connectorID string, scopes []string, at time.Time) error {
+	err := r.q.RecordConnectorScopeReads(ctx, sqlcgen.RecordConnectorScopeReadsParams{
+		ConnectorID: connectorID, Scopes: scopes, ReadAt: at,
 	})
 	if err != nil {
-		return fmt.Errorf("SetUnreadScopes: %w", err)
+		return fmt.Errorf("RecordScopeReads: %w", err)
 	}
 	return nil
 }
 
-// UnreadScopes returns what SetUnreadScopes last stored; nil when nothing was.
-func (r *PGRepo) UnreadScopes(ctx context.Context, connectorID string) ([]string, error) {
-	scopes, err := r.q.GetConnectorUnreadScopes(ctx, connectorID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
+// ScopeReads returns when each of a connector's scopes was last read in full.
+func (r *PGRepo) ScopeReads(ctx context.Context, connectorID string) (map[string]time.Time, error) {
+	rows, err := r.q.ListConnectorScopeReads(ctx, connectorID)
 	if err != nil {
-		return nil, fmt.Errorf("UnreadScopes: %w", err)
+		return nil, fmt.Errorf("ScopeReads: %w", err)
 	}
-	return scopes, nil
+	out := make(map[string]time.Time, len(rows))
+	for _, row := range rows {
+		out[row.Scope] = row.ReadAt
+	}
+	return out, nil
 }
 
 // SetEnabled enables or disables a connector. Discovery uses it on org

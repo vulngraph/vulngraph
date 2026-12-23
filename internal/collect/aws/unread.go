@@ -3,7 +3,6 @@ package aws
 import (
 	"context"
 	"slices"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -13,44 +12,22 @@ import (
 
 type skipFunc = func(err error, region, what string)
 
-// sweepScopes is the order one sweep reads its scopes in. The plain order is
-// the regions as listed, then global services (withGlobal). The scopes the
-// previous sweep left unread (cfg's collect.UnreadScopesConfigKey, which sync
-// stores between sweeps) come first, in the order that sweep recorded them,
-// so a sweep that always ends at the deadline does not leave the same tail
-// unread every time. A recorded scope this sweep does not have is dropped.
+// sweepScopes is the order one sweep reads its scopes in: least recently read
+// in full first (cfg's collect.ScopeReadsConfigKey, which sync keeps between
+// sweeps), a scope never read in full before all others, ties in the plain
+// order — the regions as listed, then global services (withGlobal). Each sweep
+// reads at least the oldest scopes it has time for, so a sweep that always
+// ends at the deadline still reads every scope in turn, none left unread for
+// more than about N/k sweeps (N scopes, k read per sweep). A scope that stalls
+// stays oldest and leads every sweep, but awsReadTimeout bounds what it costs.
 func sweepScopes(cfg map[string]string, regions []string, withGlobal bool) []string {
-	plain := slices.Clone(regions)
+	out := slices.Clone(regions)
 	if withGlobal {
-		plain = append(plain, globalServicesScope)
+		out = append(out, globalServicesScope)
 	}
-	out := make([]string, 0, len(plain))
-	for s := range strings.SplitSeq(cfg[collect.UnreadScopesConfigKey], ",") {
-		if s = strings.TrimSpace(s); slices.Contains(plain, s) && !slices.Contains(out, s) {
-			out = append(out, s)
-		}
-	}
-	for _, s := range plain {
-		if !slices.Contains(out, s) {
-			out = append(out, s)
-		}
-	}
+	reads := collect.DecodeScopeReads(cfg[collect.ScopeReadsConfigKey])
+	slices.SortStableFunc(out, func(a, b string) int { return reads[a].Compare(reads[b]) })
 	return out
-}
-
-// sweepUnread is what a sweep's deadline left unread: the scope it cut off
-// midway (regions run one at a time, so at most one region, or global
-// services) and the scopes it never let start.
-type sweepUnread struct {
-	cut, notStarted []string
-}
-
-// scopes lists the unread scopes in the order the next sweep should read them:
-// the ones that never started before the one cut midway. A scope that stalls is
-// cut midway every time, so leading with it would spend each sweep's budget on
-// it and leave every scope behind it unread for good.
-func (u sweepUnread) scopes() []string {
-	return append(slices.Clone(u.notStarted), u.cut...)
 }
 
 // deadlineCut records whether any failure arrived after ctx had ended, i.e.
@@ -76,14 +53,15 @@ func runScope(ctx context.Context, skip skipFunc, fn func(skip skipFunc)) (cutOf
 	return cut.hit.Load(), time.Since(started)
 }
 
-// recordUnread records what the sweep left unread: the sweep is partial and
-// the result names the scopes, in the order the next sweep should read them.
-func recordUnread(ctx context.Context, accountID string, unread sweepUnread, durations map[string]time.Duration, result *collect.Result) {
-	if scopes := unread.scopes(); len(scopes) > 0 {
-		log.FromContext(ctx).Warn().Str("account_id", accountID).Strs("unread", scopes).
+// recordScopes records which scopes the sweep read in full and which its
+// deadline left unread; any unread scope makes the sweep partial.
+func recordScopes(ctx context.Context, accountID string, read, unread []string, durations map[string]time.Duration, result *collect.Result) {
+	if len(unread) > 0 {
+		log.FromContext(ctx).Warn().Str("account_id", accountID).Strs("unread", unread).
 			Msg("collection stopped by its deadline; these scopes were not fully read — sweep flagged partial")
 		result.Partial = true
-		result.UnreadScopes = scopes
+		result.UnreadScopes = unread
 	}
+	result.ReadScopes = read
 	result.ScopeDurations = durations
 }

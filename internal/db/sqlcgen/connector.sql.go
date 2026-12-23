@@ -220,17 +220,6 @@ func (q *Queries) GetConnectorAssetHashes(ctx context.Context, connectorID strin
 	return items, nil
 }
 
-const getConnectorUnreadScopes = `-- name: GetConnectorUnreadScopes :one
-SELECT scopes FROM connector_unread_scopes WHERE connector_id = $1
-`
-
-func (q *Queries) GetConnectorUnreadScopes(ctx context.Context, connectorID string) ([]string, error) {
-	row := q.db.QueryRow(ctx, getConnectorUnreadScopes, connectorID)
-	var scopes []string
-	err := row.Scan(&scopes)
-	return scopes, err
-}
-
 const hasKubernetesInventoryScope = `-- name: HasKubernetesInventoryScope :one
 SELECT EXISTS(SELECT 1 FROM kubernetes_inventory_scopes WHERE connector_id = $1::uuid)
 `
@@ -316,6 +305,35 @@ func (q *Queries) ListAWSOrgAccounts(ctx context.Context, orgConnectorID string)
 			&i.ChildLastSuccessAt,
 			&i.ChildCreatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listConnectorScopeReads = `-- name: ListConnectorScopeReads :many
+SELECT scope, read_at FROM connector_scope_reads WHERE connector_id = $1
+`
+
+type ListConnectorScopeReadsRow struct {
+	Scope  string
+	ReadAt time.Time
+}
+
+func (q *Queries) ListConnectorScopeReads(ctx context.Context, connectorID string) ([]ListConnectorScopeReadsRow, error) {
+	rows, err := q.db.Query(ctx, listConnectorScopeReads, connectorID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListConnectorScopeReadsRow
+	for rows.Next() {
+		var i ListConnectorScopeReadsRow
+		if err := rows.Scan(&i.Scope, &i.ReadAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -607,6 +625,23 @@ func (q *Queries) RecordAssetDeletions(ctx context.Context, arg RecordAssetDelet
 	return items, nil
 }
 
+const recordConnectorScopeReads = `-- name: RecordConnectorScopeReads :exec
+INSERT INTO connector_scope_reads (connector_id, scope, read_at)
+SELECT $1::uuid, unnest($2::text[]), $3::timestamptz
+ON CONFLICT (connector_id, scope) DO UPDATE SET read_at = EXCLUDED.read_at
+`
+
+type RecordConnectorScopeReadsParams struct {
+	ConnectorID string
+	Scopes      []string
+	ReadAt      time.Time
+}
+
+func (q *Queries) RecordConnectorScopeReads(ctx context.Context, arg RecordConnectorScopeReadsParams) error {
+	_, err := q.db.Exec(ctx, recordConnectorScopeReads, arg.ConnectorID, arg.Scopes, arg.ReadAt)
+	return err
+}
+
 const recordProvenCapability = `-- name: RecordProvenCapability :exec
 INSERT INTO connector_proven_capabilities (connector_id, capability, first_proven_at)
 VALUES ($1, $2, $3)
@@ -766,23 +801,6 @@ func (q *Queries) SetConnectorSyncResult(ctx context.Context, arg SetConnectorSy
 		arg.CleanNoOp,
 		arg.Partial,
 	)
-	return err
-}
-
-const setConnectorUnreadScopes = `-- name: SetConnectorUnreadScopes :exec
-INSERT INTO connector_unread_scopes (connector_id, scopes, recorded_at)
-VALUES ($1, $2, $3)
-ON CONFLICT (connector_id) DO UPDATE SET scopes = EXCLUDED.scopes, recorded_at = EXCLUDED.recorded_at
-`
-
-type SetConnectorUnreadScopesParams struct {
-	ConnectorID string
-	Scopes      []string
-	RecordedAt  time.Time
-}
-
-func (q *Queries) SetConnectorUnreadScopes(ctx context.Context, arg SetConnectorUnreadScopesParams) error {
-	_, err := q.db.Exec(ctx, setConnectorUnreadScopes, arg.ConnectorID, arg.Scopes, arg.RecordedAt)
 	return err
 }
 

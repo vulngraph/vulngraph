@@ -98,7 +98,7 @@ components:
         account_id: { type: string }
         outcome:
           type: string
-          description: 'ok | empty | permission_denied | config_error | api_error | store_error. Empty string = no attempt recorded in this process.'
+          description: 'ok | empty | permission_denied | config_error | credential_error | api_error | store_error. Empty string = no attempt recorded in this process.'
         detail: { type: string, description: 'The underlying error, when there was one.' }
         attempt_at: { type: string, format: date-time }
         snapshots_stored: { type: integer }

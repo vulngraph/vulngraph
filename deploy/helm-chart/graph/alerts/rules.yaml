@@ -922,8 +922,9 @@ groups:
       # an unbounded run of consecutive syncs and nobody notices, because
       # graph_connector_stale cannot see it:
       # Stale() reads LastSuccessAt, which keeps advancing on a Partial-but-
-      # runErr-nil sync, sync_status stays "ok", and sync_error stays empty the
-      # whole time. A sustained Partial streak gates off deletion detection AND
+      # runErr-nil sync and sync_status stays "ok" the whole time; sync_error
+      # stays empty too, except for a collection that ran out of its time budget,
+      # which records that as a note. A sustained Partial streak gates off deletion detection AND
       # finding auto-resolution (internal/jobs/sync.go), so this alone can leave
       # findings on assets that no longer exist open indefinitely. The connector
       # domain's own PartiallyStale (internal/app/connector/domain.go) flags at
@@ -1611,7 +1612,7 @@ groups:
           description: >-
             The loop runs on startup and every 6h, so two intervals with zero ok
             outcomes means every AWS connector is failing. Read the outcome label to
-            see which class (permission_denied, config_error, api_error, store_error)
+            see which class (permission_denied, config_error, credential_error, api_error, store_error)
             and graph_cost_last_success_timestamp_seconds to see whether any connector
             ever stored a snapshot in this process's lifetime.
 

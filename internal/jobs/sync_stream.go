@@ -43,10 +43,10 @@ type streamedFindings struct {
 //
 // The collector's error is returned as it came: it is stored on the connector
 // and shown to whoever owns it.
-func collectInventory(ctx context.Context, collector collect.Collector, cfg map[string]string, recorded *recordedFindings, rec findingRecorder, carrier SuppressionCarrier, connectorID string) (collect.Result, streamedFindings, error) {
+func collectInventory(ctx, collectCtx context.Context, collector collect.Collector, cfg map[string]string, recorded *recordedFindings, rec findingRecorder, carrier SuppressionCarrier, connectorID string) (collect.Result, streamedFindings, error) {
 	streamer, ok := collector.(collect.FindingStreamer)
 	if !ok {
-		res, err := collector.Collect(ctx, cfg)
+		res, err := collector.Collect(collectCtx, cfg)
 		if verifyErr := collect.RequireKubernetesIdentity(ctx); verifyErr != nil {
 			if err == nil {
 				err = verifyErr
@@ -58,7 +58,7 @@ func collectInventory(ctx context.Context, collector collect.Collector, cfg map[
 	stream := streamedFindings{used: true}
 	diff := observationDiff(map[string]bool{})
 	var emitErr error
-	res, err := streamer.CollectStream(ctx, cfg, func(batch []finding.Finding) error {
+	res, err := streamer.CollectStream(collectCtx, cfg, func(batch []finding.Finding) error {
 		if emitErr != nil {
 			return emitErr
 		}

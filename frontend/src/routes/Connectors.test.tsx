@@ -307,3 +307,31 @@ test("disk scan: a server refusal renders visibly", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Save disk scan mode" }));
   expect(await screen.findByText(/dedicated disk scan role/)).toBeInTheDocument();
 });
+
+test("an ok sync with a sync_error note renders as a partial sync, not a failure", async () => {
+  const note = "collection exceeded its time budget (20m0s); 2 scopes not read: r2, r3";
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/connectors", () => HttpResponse.json([{ ...conn, sync_error: note }])),
+  );
+
+  renderWithClient(<ConnectorsSection />);
+
+  expect(await screen.findByText(note)).toBeInTheDocument();
+  expect(screen.getByText(/Partial sync:/)).toBeInTheDocument();
+  expect(screen.queryByText(/Sync failed:/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Check your credentials/)).not.toBeInTheDocument();
+});
+
+test("a failed sync still renders as a failure", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/connectors", () => HttpResponse.json([{ ...conn, sync_status: "error", sync_error: "assume role denied" }])),
+  );
+
+  renderWithClient(<ConnectorsSection />);
+
+  expect(await screen.findByText("assume role denied")).toBeInTheDocument();
+  expect(screen.getByText(/Sync failed:/)).toBeInTheDocument();
+  expect(screen.queryByText(/Partial sync:/)).not.toBeInTheDocument();
+});

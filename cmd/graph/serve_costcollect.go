@@ -141,6 +141,12 @@ func startCostCollectLoop(ctx context.Context, enabled bool, connectorSvc *conne
 					Str("connector_id", c.ID).Str("account_id", accountID).
 					Str("required_permission", costdata.RequiredIAMPermission).
 					Msg("cost collect: AWS denied Cost Explorer; grant the permission to the connector role or cost panels stay empty")
+			case costdata.IsCredentialError(err):
+				// Not a Cost Explorer permission problem: the call never left
+				// the hub with usable credentials.
+				log.FromContext(ctx).Error().Err(err).
+					Str("connector_id", c.ID).Str("account_id", accountID).
+					Msg("cost collect: could not obtain AWS credentials for the connector; check the hub identity and the connector role's trust policy (Cost Explorer permissions were not evaluated)")
 			case err != nil:
 				log.FromContext(ctx).Error().Err(err).
 					Str("connector_id", c.ID).Str("outcome", st.Outcome).

@@ -81,3 +81,47 @@ func TestCollect_RegionEnumerationFailure_MarksPartial(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, res.Partial, "a fallback region list must flag the sweep partial")
 }
+
+// cancelingEC2 ends the collection's deadline while the first region is being read.
+type cancelingEC2 struct {
+	*fakeEC2
+	cancel context.CancelFunc
+}
+
+func (c cancelingEC2) DescribeSecurityGroups(ctx context.Context, in *ec2.DescribeSecurityGroupsInput, opts ...func(*ec2.Options)) (*ec2.DescribeSecurityGroupsOutput, error) {
+	c.cancel()
+	return c.fakeEC2.DescribeSecurityGroups(ctx, in, opts...)
+}
+
+// A collection whose deadline arrives mid-sweep returns what it read, flagged
+// partial, names the regions it never started, and claims no completeness for
+// them: their stored assets must not read as deleted.
+func TestCollect_DeadlineStopsTheSweepButKeepsWhatWasRead(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f := cancelingEC2{
+		fakeEC2: &fakeEC2{
+			sgPages:       []*ec2.DescribeSecurityGroupsOutput{{SecurityGroups: []ec2types.SecurityGroup{{GroupId: awssdk.String("sg-r1")}}}},
+			instancePages: []*ec2.DescribeInstancesOutput{{}},
+		},
+		cancel: cancel,
+	}
+	c := &Collector{newClient: func(context.Context, map[string]string) (ec2API, string, error) {
+		return f, "r1", nil
+	}}
+
+	res, err := c.Collect(ctx, map[string]string{"regions": "r1,r2,r3"})
+
+	require.NoError(t, err, "a deadline-cut sweep keeps its result")
+	require.True(t, res.Partial)
+	require.ElementsMatch(t, []string{"r2", "r3"}, res.UnreadScopes, "r1 finished before the deadline, so it is not unread")
+	require.Contains(t, res.ScopeDurations, "r1", "the region that ran is timed")
+	for _, se := range res.CompletedEnumerations {
+		require.NotRegexp(t, `^r[23]/`, se.Scope, "an unread region must not claim a complete scope")
+	}
+	var ids []string
+	for _, a := range res.Assets {
+		ids = append(ids, a.ID)
+	}
+	require.Contains(t, ids, "sg-r1")
+}

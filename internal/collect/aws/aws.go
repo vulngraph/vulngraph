@@ -61,10 +61,15 @@ type Collector struct {
 	// it: instances then carry no package_inventory key, which reads as unknown.
 	newSSM    func(ctx context.Context, cfg map[string]string) (ssmInventoryAPI, error)
 	inventory *inventoryCache
+	unread    unreadMemory
 	// advisory is the advisory sources this deployment queries: a VM whose
 	// distribution's source is switched off is stamped unmatchable.
 	advisory distro.Sources
 }
+
+// globalServicesScope names the non-regional services (IAM, Route53, S3, SSO,
+// SCPs, CloudTrail) in Result.UnreadScopes and Result.ScopeDurations.
+const globalServicesScope = "global services"
 
 // New builds the collector. advisory names the switched-on advisory feeds
 // (jobs.Feeds.AdvisorySources).
@@ -229,7 +234,31 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// a region denied to the connector as a whole stays in it, saying so.
 	gdUnread := &guardDutyUnread{regions: map[string]string{}}
 	regionalStarted := time.Now()
-	for _, region := range regions {
+	// unread: scopes the ctx deadline cut off (regions not started or failed
+	// mid-fan-out, global services). Absent, not gone: never marked complete.
+	var unread []string
+	scopeDurations := map[string]time.Duration{}
+	connectorID, regions, globalFirst := c.unread.plan(cfg, regions)
+	runGlobals := func() {
+		if !hasCreds {
+			return
+		}
+		cutOff, took := runScope(ctx, skip, func(skip skipFunc) {
+			collectGlobalServices(ctx, cfg, accountID, now, skip, tally, &resultMu, &result)
+		})
+		scopeDurations[globalServicesScope] = took
+		if cutOff {
+			unread = append(unread, globalServicesScope)
+		}
+	}
+	if globalFirst {
+		runGlobals()
+	}
+	for i, region := range regions {
+		if ctx.Err() != nil {
+			unread = append(unread, regions[i:]...)
+			break
+		}
 		regionStarted := time.Now()
 		rcfg := withRegion(cfg, region)
 		client, _, err := c.newClient(ctx, rcfg)
@@ -254,7 +283,9 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		if hasCreds {
 			inventory = c.startRegionInventory(ctx, rcfg, accountID, region, invBudget, now)
 		}
+		var regionCut deadlineCut
 		regionSkip := func(err error, _, what string) {
+			regionCut.observe(ctx)
 			tally.failed(err)
 			failuresMu.Lock()
 			regionFailures = append(regionFailures, regionFailure{err: err, what: what})
@@ -575,6 +606,11 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		result.Assets = append(result.Assets, pkgAssets...)
 		result.Edges = append(result.Edges, pkgEdges...)
 
+		scopeDurations[region] = time.Since(regionStarted)
+		if regionCut.hit.Load() {
+			unread = append(unread, region)
+		}
+
 		denied, failures := ledger.settle(len(tasks), regionFailures, tally)
 		ledger.warnWithdrawn(ctx, region)
 		if denied {
@@ -597,16 +633,14 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	if regionalElapsed := time.Since(regionalStarted); regionalElapsed > slowCollectorThreshold {
 		log.FromContext(ctx).Warn().Str("account_id", accountID).Int("regions", len(regions)).
 			Dur("elapsed", regionalElapsed).
-			Msg("all-regions collection took longer than expected — global services (S3/IAM/Route53/SSO/SCP/CloudTrail) get whatever is left of the shared sync deadline, though they now run concurrently rather than queued behind each other")
+			Msg("all-regions collection took longer than expected — global services run after the regions, with whatever is left of the collection deadline, unless the last sweep left them unread and they ran first")
 	}
 
-	// Global services — IAM, Route53, S3, SSO, SCPs and CloudTrail are not regional.
-	// Each is best-effort: a permission gap or transient error on one must not
-	// discard the entire account inventory or cancel the connector. See
-	// collectGlobalServices (globalservices.go).
-	if hasCreds {
-		collectGlobalServices(ctx, cfg, accountID, now, skip, tally, &resultMu, &result)
+	// Global services are best-effort per service (collectGlobalServices).
+	if !globalFirst {
+		runGlobals()
 	}
+	c.unread.finish(ctx, connectorID, accountID, unread, scopeDurations, &result)
 
 	// Every call AWS refused, none failing for any other reason: the connector
 	// cannot read this account at all, which is an error to fix, not a sweep

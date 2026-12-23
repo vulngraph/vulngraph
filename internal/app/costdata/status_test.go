@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -73,11 +74,34 @@ func TestClassifyCollectError(t *testing.T) {
 		{"wrapped api error", errors.Join(errors.New("Collect"), apiErr{"AccessDeniedException"}), OutcomePermissionDenied},
 		{"message-only denial", errors.New("operation error Cost Explorer: not authorized to perform ce:GetCostAndUsage"), OutcomePermissionDenied},
 		{"plain failure", errors.New("dial tcp: timeout"), OutcomeAPIError},
+		{
+			"credential refresh failure with no API error",
+			errors.New("GetCostAndUsage: get identity: get credentials: failed to refresh cached credentials, no EC2 IMDS role found, request canceled"),
+			OutcomeCredentialError,
+		},
+		{
+			"credential refresh failure that reads as a denial",
+			errors.New("operation error Cost Explorer: GetCostAndUsage, get identity: get credentials: failed to refresh cached credentials, operation error STS: AssumeRole, api error AccessDenied: not authorized to perform sts:AssumeRole"),
+			OutcomeCredentialError,
+		},
+		{
+			"typed STS denial under a Cost Explorer call",
+			&smithy.OperationError{ServiceID: "Cost Explorer", OperationName: "GetCostAndUsage", Err: fmt.Errorf("get identity: %w", &smithy.OperationError{ServiceID: "STS", OperationName: "AssumeRole", Err: apiErr{"AccessDenied"}})},
+			OutcomeCredentialError,
+		},
+		{
+			"typed Cost Explorer denial",
+			&smithy.OperationError{ServiceID: "Cost Explorer", OperationName: "GetCostAndUsage", Err: apiErr{"AccessDeniedException"}},
+			OutcomePermissionDenied,
+		},
+		{"transport failure naming no denial", fmt.Errorf("GetCostAndUsage: %w", context.DeadlineExceeded), OutcomeAPIError},
+		{"throttled Cost Explorer call", &smithy.OperationError{ServiceID: "Cost Explorer", OperationName: "GetCostAndUsage", Err: apiErr{"ThrottlingException"}}, OutcomeAPIError},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			require.Equal(t, c.want, ClassifyCollectError(c.err))
 			require.Equal(t, c.want == OutcomePermissionDenied, IsPermissionDenied(c.err))
+			require.Equal(t, c.want == OutcomeCredentialError, IsCredentialError(c.err))
 		})
 	}
 }

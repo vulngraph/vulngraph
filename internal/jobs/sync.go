@@ -88,9 +88,10 @@ type SyncWorker struct {
 
 // Timeout overrides River's default 1-minute timeout. Large AWS accounts with
 // thousands of resources take 5-10 min to collect; GCP with many projects
-// similarly. 30 minutes gives headroom without risking indefinitely stuck jobs.
+// similarly. The last syncWriteReserve of it is kept for the write phase:
+// collection stops earlier (see collectWithinBudget).
 func (SyncWorker) Timeout(_ *river.Job[SyncConnectorArgs]) time.Duration {
-	return 30 * time.Minute
+	return syncJobTimeout
 }
 
 func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]) error {
@@ -193,7 +194,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// payloads are released (sync_findings.go).
 	var recorded recordedFindings
 	cfg := withConnectorID(configWithProvenCapabilities(ctx, w.connectors, c), c.ID)
-	res, streamed, runErr := collectInventory(ctx, collector, cfg, &recorded, w.findings, w.suppressions, c.ID)
+	var phases syncPhases
+	defer phases.log(logger, c.ID, start)
+	res, streamed, partialNote, runErr := collectWithinBudget(ctx, collectionDeadline(ctx, start), &phases, collector, cfg, &recorded, w.findings, w.suppressions, c.ID)
 	// What the collector returned is in memory from here: its findings until
 	// they are recorded (sync_findings.go), the rest until this job returns.
 	// Tell admission the peak, so it does not start more large syncs than the
@@ -259,6 +262,10 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// (an account's SCP set): the privesc findings it withheld must not be
 	// resolved for their absence, and the sweep is not a clean no-op.
 	partial := res.Partial
+	// budgetCut is only a collection that hit its deadline, not any best-effort skip:
+	// a role missing one permission is partial on every sweep and must still finish
+	// its backfill and daily re-check.
+	budgetCut := partialNote != ""
 	if runErr == nil {
 		stampProvenance(res.Assets, c)
 		if c.Type == connector.TypeAWS && w.assets != nil {
@@ -296,7 +303,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			// assets from the graph. The asset service leaves it out only while
 			// the identical rows it wrote last are younger than
 			// asset.RestampWriteInterval, and reports that as stamped == false.
+			stopWrite := phases.time(&phases.write)
 			stamped, runErr = w.assets.IngestStamped(connectorLoadSet(ctx, c.ID), restampLastSeen(res.Assets, time.Now()), res.Edges)
+			stopWrite()
 			msg := "connector sync: no changes — skipped enrich, re-stamped assets + edges"
 			if runErr == nil && !stamped {
 				msg = "connector sync: no changes — skipped enrich; assets + edges were written recently and keep those stamps"
@@ -309,6 +318,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			// Load current hashes from Postgres (indexed read, O(connector size))
 			// instead of from ClickHouse (full table scan, O(total assets)).
 			var diffErr error
+			stopDiff := phases.time(&phases.diff)
 			currentHashes, diffErr = w.connectors.GetAssetHashes(ctx, c.ID)
 			if diffErr != nil {
 				// Diff query failed — fall back to full write (all assets changed).
@@ -333,6 +343,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 				// the drift timeline can show exactly what changed. Best-effort.
 				w.writeAssetChangeLog(ctx, c.ID, res.Assets, changedExistingIDs)
 			}
+			stopDiff()
 			changedAssets = len(toIngest)
 			logger.Debug().Str("connector_id", c.ID).
 				Int("total", len(res.Assets)).Int("changed", changedAssets).
@@ -343,7 +354,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			// (changedAssetIDs below) — that is the expensive half the diff exists
 			// to skip. It must not also decide what gets re-OBSERVED: see
 			// restampLastSeen.
+			stopWrite := phases.time(&phases.write)
 			stamped, runErr = w.assets.IngestStamped(connectorLoadSet(ctx, c.ID), restampLastSeen(res.Assets, time.Now()), res.Edges)
+			stopWrite()
 		}
 	}
 
@@ -453,7 +466,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			// must not fail a successful sync; the next sweep retries.
 			reconcileResolvedFindings(ctx, w.findings, w.checks, checkTargets, recorded.emitted, partial)
 			if len(checkTargets) == len(res.Assets) {
-				day = today // the full registry, time-dependent checks included, just ran on every asset
+				day = recheckedDay(stored.day, today, budgetCut) // the full registry, time-dependent checks included, just ran on every asset
 			}
 		}
 	}
@@ -472,7 +485,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		if err != nil {
 			runErr = fmt.Errorf("Work: %w", err)
 		} else {
-			day = today
+			day = recheckedDay(stored.day, today, budgetCut)
 			findingCount += n
 		}
 	}
@@ -503,7 +516,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// fingerprint write failure must not fail a successful sync.
 	// A skipped sweep writes it only to advance the re-check day.
 	if runErr == nil && (!skipped || day != stored.day) {
-		newFP := combineSyncFingerprint(syncFingerprint{assetFP: asset.ConnectorFingerprint(res.Assets), checksFP: checksFP, day: day})
+		newFP := combineSyncFingerprint(syncFingerprint{assetFP: asset.ConnectorFingerprint(res.Assets), checksFP: backfilledChecksFP(stored.checksFP, checksFP, budgetCut), day: day})
 		if err := w.connectors.UpdateSyncFingerprint(ctx, c.ID, newFP); err != nil {
 			logger.Warn().Err(err).Str("connector_id", c.ID).
 				Msg("sync: fingerprint update failed (next sweep will re-sync)")
@@ -553,84 +566,14 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		// this sweep proved it fully enumerated, collect.Result.
 		// CompletedEnumerations) is an ADDITIONAL narrowing on top of it, not a
 		// replacement — see findDeletedAssets' doc comment.
-		covered := coveredScopes(res.CompletedEnumerations)
 		if c.Type == connector.TypeKubernetes && !res.Partial && currentHashes != nil {
 			if err := w.addQuarantinedPods(ctx, c, res, currentHashes); err != nil {
 				logger.Warn().Err(err).Str("connector_id", c.ID).Msg("sync: quarantined pod recovery deferred until the next complete enumeration")
 				deletionWork = true
 			}
 		}
-		decision := findDeletedAssets(currentHashes, res.Assets, covered)
-		absentCount := decision.Considered
-		canReconcile := !res.Partial
-		if c.Type == connector.TypeOCI {
-			decision = ociTerminalDecision(currentHashes, res)
-			// An explicit terminal state remains evidence when a sibling scope fails.
-			canReconcile = !res.Partial || len(decision.Candidates) > 0
-		}
-		deletionWork = deletionWork || len(decision.Candidates) > 0
-		deletedIDs, confirmationErr := confirmedDeletionBatch(ctx, w.connectors, c.ID, decision, canReconcile && currentHashes != nil, start)
-		if confirmationErr != nil {
-			deletionWork = true
-			logger.Warn().Err(confirmationErr).Msg("sync: deletion confirmation failed; no hashes pruned")
-		}
-		// candidatesKnown/deletionCandidates feed recordDeletionSignal, which
-		// publishes graph_sync_deletion_candidates{completeness=...}. The value
-		// differs by branch on purpose — see recordDeletionSignal's doc comment
-		// for the full reasoning:
-		//   - res.Partial: EVERY absent hash (decision.Considered) is refused
-		//     by the outer partial gate regardless of type/scope, so the raw
-		//     count IS the honest "refused" volume.
-		//   - !res.Partial: only deletedIDs passed confirmation and were attempted;
-		//     decision.Considered also counts rows this sweep intentionally
-		//     left alone (untyped, uncovered, or over-cap-refused), so
-		//     publishing it into the "complete"/acted bucket would overstate
-		//     what happened. len(deletedIDs) is the attempted volume.
-		deletionCandidates, candidatesKnown = absentCount, currentHashes != nil
-		if canReconcile {
-			deletionCandidates = len(deletedIDs)
-			if res.Partial {
-				// Partial-sweep telemetry counts refused absences. OCI terminal proofs
-				// are positive observations and handled separately from those absences.
-				deletionCandidates = absentCount - len(deletedIDs)
-				logger.Info().Int("terminal_proofs", len(deletedIDs)).Msg("sync: OCI reported terminal resources during partial collection")
-			}
-			for offset := 0; offset < len(deletedIDs); offset += deletionCap {
-				applyDeletions(ctx, w.connectors, w.findings, c.ID, deletedIDs[offset:min(offset+deletionCap, len(deletedIDs))], start)
-			}
-			// A connector whose collector declares no scope that forget's audited
-			// allow-list accepts (see coveredScopes)
-			// completes every sweep clean and yet reconciles nothing at all for
-			// the affected types: covered==nil (or missing the right (region,
-			// type) key) makes every candidate of that type "unscoped" forever.
-			// That is the deliberate, safe interim state, but it must be VISIBLE
-			// rather than silently inert — an operator watching only
-			// deletion_candidates{completeness="complete"} drop to 0 for a whole
-			// connector would otherwise have no explanation for it. untyped vs
-			// uncovered are logged separately because they point at different
-			// fixes: untyped means the collector stored the asset without a type,
-			// uncovered means no scope has proven this (region, type) complete
-			// THIS sweep (structural, until MarkComplete coverage grows).
-			if decision.Considered > 0 && len(deletedIDs) < decision.Considered {
-				logger.Info().Str("connector_id", c.ID).
-					Int("candidates", decision.Considered).
-					Int("untyped", decision.UnscopedNoType).
-					Int("uncovered", decision.UnscopedUncovered).
-					Int("accepted", len(deletedIDs)).
-					Msg("sync: some deletion candidates suppressed — untyped means the collector stored no asset_type for that row, uncovered means no completed scope proved that (region, type) enumerated this sweep")
-			}
-			if decision.Refused > 0 {
-				logger.Info().Str("connector_id", c.ID).
-					Int("candidates", decision.Refused).Int("confirmed_batch", len(deletedIDs)).
-					Int("pending", decision.Refused-len(deletedIDs)).
-					Msg("sync: large deletion set requires repeated complete absence; draining confirmed batches")
-			}
-		} else {
-			logger.Info().Str("connector_id", c.ID).
-				Int("deletion_candidates", decision.Considered).
-				Int("completed_scopes", len(res.CompletedEnumerations)).
-				Msg("sync: partial collection — skipping deletion reconciliation (absent≠deleted)")
-		}
+		out := reconcileDeletions(ctx, w.connectors, w.findings, c.ID, c.Type, res, currentHashes, start, deletionWork)
+		deletionCandidates, candidatesKnown, deletionWork = out.candidates, out.known, out.work
 
 		if len(changedAssetIDs) > 0 {
 			ids := make([]string, 0, len(changedAssetIDs))
@@ -654,7 +597,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	}
 
 	runErr = syncOutcome(ctx, runErr)
-	if recErr := recordSync(ctx, w.connectors, c.ID, runErr, cleanNoOp(runErr, skipped, partial, needBackfill) && !deletionWork, partial); recErr != nil {
+	if recErr := recordSyncNoted(ctx, w.connectors, c.ID, runErr, partialNote, cleanNoOp(runErr, skipped, partial, needBackfill) && !deletionWork, partial); recErr != nil {
 		logger.Error().Err(recErr).Msg("record sync failed")
 		if job.Args.ConnectorReceipt {
 			return errors.Join(runErr, recErr)

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
@@ -69,6 +70,17 @@ type Result struct {
 	// inside a non-partial sweep it narrows deletion to the (region, type)
 	// pairs a scope proved complete.
 	Partial bool
+
+	// UnreadScopes names the scopes (AWS: regions and "global services") a
+	// collection deadline stopped the collector from fully reading. Set only
+	// together with Partial, and only to explain it: sync records the count and
+	// names on the connector so an operator can tell a slow account from a
+	// permission gap.
+	UnreadScopes []string
+
+	// ScopeDurations is the wall clock each scope took to collect (AWS: per
+	// region, plus "global services"), for the sync's one timing summary line.
+	ScopeDurations map[string]time.Duration
 
 	// CompletedEnumerations lists the scopes whose enumeration this sweep can
 	// PROVE was complete: every page was read and no error was swallowed, so

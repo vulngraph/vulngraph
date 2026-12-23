@@ -588,7 +588,15 @@ func (s *Service) AssetDeletions(ctx context.Context, ids []string) (map[string]
 // as fully healthy via LastSuccessAt alone (Connector.PartiallyStale is the
 // fix — it reads PartialStreak instead).
 func (s *Service) RecordSync(ctx context.Context, id string, runErr error, at time.Time, cleanNoOp, partial bool) error {
-	status, msg := SyncOK, ""
+	return s.RecordSyncNoted(ctx, id, runErr, "", at, cleanNoOp, partial)
+}
+
+// RecordSyncNoted is RecordSync plus note: why a successful sync was partial
+// (for example "collection exceeded its time budget"). The note is stored as
+// sync_error beside an OK status, so the connector page explains the partial
+// flag; an actual failure keeps its own error text instead.
+func (s *Service) RecordSyncNoted(ctx context.Context, id string, runErr error, note string, at time.Time, cleanNoOp, partial bool) error {
+	status, msg := SyncOK, note
 	if runErr != nil {
 		status, msg = SyncError, runErr.Error()
 	}

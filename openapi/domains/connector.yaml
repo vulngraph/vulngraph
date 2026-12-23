@@ -199,7 +199,7 @@ components:
       properties:
         enabled: { type: boolean }
         sync_status: { $ref: '#/components/schemas/SyncStatus' }
-        sync_error: { type: string }
+        sync_error: { type: string, description: 'Why the last sync failed; beside sync_status ok, a partial-sync note.' }
         last_success_at: { type: string, format: date-time }
         stale: { type: boolean }
     OrgAccount:
@@ -267,7 +267,7 @@ components:
         enabled: { type: boolean }
         event_source: { type: string }
         sync_status: { $ref: '#/components/schemas/SyncStatus' }
-        sync_error: { type: string }
+        sync_error: { type: string, description: 'Why the last sync failed. Beside sync_status ok it is instead a partial-sync note (for example the collection time budget ran out and some regions were not read): the sync succeeded and stored what it read, and clients must not present it as a failure.' }
         last_synced_at: { type: string, format: date-time, description: 'Last sync attempt (success or failure).' }
         last_success_at: { type: string, format: date-time, description: 'Last sync that completed without error; null until the first success.' }
         stale: { type: boolean, description: 'Enabled connector has not SUCCEEDED within the staleness window — surfaces a collector that has silently stopped working, including one that keeps attempting but errors every time.' }

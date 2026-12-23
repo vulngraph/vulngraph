@@ -24,7 +24,7 @@ const recordSyncTimeout = 5 * time.Second
 // *connector.Service so a unit test can supply a trivial fake without
 // implementing connector.Repo's full (unexported-return-type) interface.
 type syncRecorder interface {
-	RecordSync(ctx context.Context, id string, runErr error, at time.Time, cleanNoOp, partial bool) error
+	RecordSyncNoted(ctx context.Context, id string, runErr error, note string, at time.Time, cleanNoOp, partial bool) error
 }
 
 // recordSync persists a sync outcome on a context detached from the job's own
@@ -36,11 +36,16 @@ type syncRecorder interface {
 // automated health signal (LastSuccessAt) never sees that a phase kept
 // getting skipped.
 func recordSync(ctx context.Context, connectors syncRecorder, id string, runErr error, cleanNoOp, partial bool) error {
+	return recordSyncNoted(ctx, connectors, id, runErr, "", cleanNoOp, partial)
+}
+
+// recordSyncNoted is recordSync with the reason a successful sync was partial.
+func recordSyncNoted(ctx context.Context, connectors syncRecorder, id string, runErr error, note string, cleanNoOp, partial bool) error {
 	runErr = syncOutcome(ctx, runErr)
 	cleanNoOp = cleanNoOp && runErr == nil
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordSyncTimeout)
 	defer cancel()
-	return connectors.RecordSync(writeCtx, id, runErr, time.Now(), cleanNoOp, partial)
+	return connectors.RecordSyncNoted(writeCtx, id, runErr, note, time.Now(), cleanNoOp, partial)
 }
 
 // Best-effort tail work can observe cancellation after mandatory writes have
@@ -63,6 +68,29 @@ func syncOutcome(ctx context.Context, runErr error) error {
 // here instead of silently over-extending the backoff).
 func cleanNoOp(runErr error, skipped, partial, needBackfill bool) bool {
 	return runErr == nil && skipped && !partial && !needBackfill
+}
+
+// backfilledChecksFP is the check-registry fingerprint to store after a sweep.
+// A sweep cut off by its collection deadline ran the new checks only on the
+// assets it read, so it keeps the stored one: the backfill stays pending until a
+// sweep that read everything runs it on all. Any other partial sweep (a role
+// missing one permission is partial on every sweep) must still complete it.
+func backfilledChecksFP(stored, current string, budgetCut bool) string {
+	if budgetCut {
+		return stored
+	}
+	return current
+}
+
+// recheckedDay is the UTC day to store as "time-dependent checks ran on every
+// asset". A sweep cut off by its collection deadline ran them only on the
+// assets it read, so it keeps the stored day and the next sweep re-checks
+// again. A sweep that is partial for another reason still advances it.
+func recheckedDay(stored, today string, budgetCut bool) string {
+	if budgetCut {
+		return stored
+	}
+	return today
 }
 
 // checksFPSep separates the asset fingerprint from the check-registry

@@ -58,12 +58,16 @@ Two account-level prerequisites beyond IAM, both one-time:
 The collect loop never fails silently — every outcome is logged and counted:
 
 - Metric `graph_cost_collect_total{outcome="permission_denied"}` (also
-  `config_error`, `api_error`, `empty`, `store_error`, `connector_list_error`,
+  `config_error`, `credential_error`, `api_error`, `empty`, `store_error`, `connector_list_error`,
   `no_aws_connectors`, `ok`), and `graph_cost_last_success_timestamp_seconds`
   per connector (`internal/obs/metrics.go`).
 - Log line `cost collect: AWS denied Cost Explorer; grant the permission to the
   connector role or cost panels stay empty`, carrying `connector_id`,
-  `account_id` and `required_permission`.
+  `account_id` and `required_permission`. It is logged only when Cost Explorer
+  itself refused the call. If the connector's credentials could not be obtained
+  or refreshed (a role trust problem, an unreachable metadata endpoint), the log
+  says so and the outcome is `credential_error`: granting the Cost Explorer
+  permission does not fix that.
 - API `GET /api/cost/status` — per-connector outcome, stored row count, and the
   required permission string. The Cost page renders this verbatim, so a denial
   reads as a denial instead of "no cost anomalies".

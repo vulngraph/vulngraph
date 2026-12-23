@@ -87,7 +87,10 @@ func TestCollectWithinBudget_DeadlineLeavesWritePhaseItsBudget(t *testing.T) {
 	require.Len(t, res.Assets, 1, "what was collected is kept")
 	assert.Contains(t, note, "collection exceeded its time budget")
 	assert.Contains(t, note, "3 scopes not read: r2, r3, global services")
-	assert.GreaterOrEqual(t, phases.collect, 50*time.Millisecond-time.Millisecond)
+	// Collection starts a little after the 50 ms deadline is set, so it runs
+	// for less than the whole window; on a busy runner noticeably less. It
+	// must have run until the deadline cut it, not returned at once.
+	assert.Greater(t, phases.collect, 10*time.Millisecond, "collection ran until the deadline cut it")
 }
 
 // A cut-off collection retires nothing outside the scope it finished: the

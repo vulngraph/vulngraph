@@ -172,11 +172,13 @@ func (w *AdjudicateWorker) Work(ctx context.Context, _ *river.Job[AdjudicateArgs
 		// it (the identity category-error trap) is flagged instead of accepted.
 		facts := belief.GroundingFacts{
 			ExposureConfirmed: pack.Exposure.InternetFacing,
-			// A failed peer-findings query (or a failed context assembly
-			// entirely, in which case pack is the zero value) must not read
-			// the same as "queried and found no exposure peer" — see
-			// ExposureFlags.PeersKnown's doc.
-			ExposurePeersKnown: pack.Exposure.PeersKnown,
+			// A failed peer-findings or exposure-edge query (or a failed context
+			// assembly entirely, in which case pack is the zero value) must not
+			// read the same as "queried and found no exposure" — see
+			// ExposureFlags.Measured.
+			ExposurePeersKnown:      pack.Exposure.Measured(),
+			ExposureEdgeUnknown:     !pack.Exposure.EdgeKnown,
+			ExposurePeersIncomplete: !pack.Exposure.PeersKnown,
 			// A failed blast walk renders as "unknown", never 0. A finding with no
 			// resource has nothing to walk — the not-applicable case, like an
 			// unwired witness provider below.

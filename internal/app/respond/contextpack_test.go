@@ -116,7 +116,17 @@ func TestBuildContextPack_NoSeed_EmptyProvenance(t *testing.T) {
 	require.Equal(t, Provenance{}, pack.Provenance, "no seed asset => empty provenance, graceful degrade")
 }
 
-type fakeLineage struct{ edges []asset.Edge }
+// fakeLineage answers inbound reads with edges and EdgesOut with out, or with
+// outErr when set.
+type fakeLineage struct {
+	edges  []asset.Edge
+	out    []asset.Edge
+	outErr error
+}
+
+func (f fakeLineage) EdgesOut(context.Context, string, string) ([]asset.Edge, error) {
+	return f.out, f.outErr
+}
 
 func (f fakeLineage) EdgesInto(context.Context, string, string) ([]asset.Edge, error) {
 	return f.edges, nil
@@ -420,4 +430,77 @@ func TestProvenanceOwner_UsesConfiguredTagKeys(t *testing.T) {
 			require.Equal(t, tt.want, svc.provenanceOf(asset.Asset{Tags: tt.tags}).Owner)
 		})
 	}
+}
+
+func exposedEdge(props map[string]string) asset.Edge {
+	return asset.Edge{SrcID: "svc", DstID: "internet", EdgeType: "exposed_to_internet", Properties: props}
+}
+
+// A service behind an internet-facing load balancer carries an
+// exposed_to_internet edge and no exposure finding. The pack must read it as
+// exposed, and must never state "not internet-facing" when the edge read failed.
+func TestBuildContextPack_ExposureFromGraphEdge(t *testing.T) {
+	possible := map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessPossible}
+	none := map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessNone}
+	tests := []struct {
+		name       string
+		lineage    Lineage
+		resourceID string
+		wantFacing bool
+		wantTier   string
+		wantKnown  bool
+		wantRender string
+	}{
+		{"confirmed edge, no exposure finding", fakeLineage{out: []asset.Edge{exposedEdge(nil)}}, "svc", true, asset.PublicAccessConfirmed, true, "true"},
+		{"possible tier is not confirmed", fakeLineage{out: []asset.Edge{exposedEdge(possible)}}, "svc", false, asset.PublicAccessPossible, true, "possible"},
+		{"strongest tier wins", fakeLineage{out: []asset.Edge{exposedEdge(possible), exposedEdge(nil)}}, "svc", true, asset.PublicAccessConfirmed, true, "true"},
+		{"observed none tier", fakeLineage{out: []asset.Edge{exposedEdge(none)}}, "svc", false, asset.PublicAccessNone, true, "false"},
+		{"read, no edge", fakeLineage{}, "svc", false, asset.PublicAccessNone, true, "false"},
+		{"edge read failed", fakeLineage{outErr: errors.New("clickhouse: timeout")}, "svc", false, "", false, "unknown"},
+		{"no lineage seam", nil, "svc", false, "", false, "unknown"},
+		{"no resource has nothing to read", nil, "", false, asset.PublicAccessNone, true, "false"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := &Service{now: func() time.Time { return provNow }, lineage: tt.lineage}
+			pack := svc.buildContextPack(context.Background(), finding.Finding{ID: "f1", ResourceID: tt.resourceID}, asset.BlastRadius{}, true, []finding.Finding{}, true)
+			require.Equal(t, tt.wantFacing, pack.Exposure.InternetFacing)
+			require.Equal(t, tt.wantTier, pack.Exposure.EdgeTier)
+			require.Equal(t, tt.wantKnown, pack.Exposure.EdgeKnown)
+			facing, _ := pack.Exposure.Observations()
+			require.Equal(t, tt.wantRender, facing)
+		})
+	}
+}
+
+func TestExposureFlags_Observations(t *testing.T) {
+	tests := []struct {
+		name       string
+		flags      ExposureFlags
+		wantFacing string
+		wantPriv   string
+	}{
+		{"peers read, edge unread, none seen", ExposureFlags{PeersKnown: true}, "unknown", "false"},
+		{"edge read, peers unread, none seen", ExposureFlags{EdgeKnown: true}, "unknown", "unknown"},
+		{"both read, none seen", ExposureFlags{PeersKnown: true, EdgeKnown: true}, "false", "false"},
+		{"positive stands when evidence is partial", ExposureFlags{InternetFacing: true, Privileged: true}, "true", "true"},
+		{"possible edge", ExposureFlags{EdgeKnown: true, EdgeTier: asset.PublicAccessPossible}, "possible", "unknown"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			facing, priv := tt.flags.Observations()
+			require.Equal(t, tt.wantFacing, facing)
+			require.Equal(t, tt.wantPriv, priv)
+		})
+	}
+}
+
+// An unmeasured or possible exposure is a different reasoning context from a
+// measured "none": the cached plan must not be reused across them.
+func TestFingerprintExtra_TracksExposureEdgeState(t *testing.T) {
+	measured := ContextPack{Exposure: ExposureFlags{PeersKnown: true, EdgeKnown: true, EdgeTier: asset.PublicAccessNone}}
+	unread := ContextPack{Exposure: ExposureFlags{PeersKnown: true}}
+	possible := ContextPack{Exposure: ExposureFlags{PeersKnown: true, EdgeKnown: true, EdgeTier: asset.PublicAccessPossible}}
+	require.NotEqual(t, measured.fingerprintExtra(), unread.fingerprintExtra())
+	require.NotEqual(t, measured.fingerprintExtra(), possible.fingerprintExtra())
 }

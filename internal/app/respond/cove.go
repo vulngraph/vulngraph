@@ -157,7 +157,9 @@ func exposureConcern(br asset.BlastRadius, blastKnown bool, exposure ExposureFla
 	case seedPublicIP(br) != "":
 		return fmt.Sprintf("an internet-facing asset (%s)", seedPublicIP(br))
 	case exposure.InternetFacing:
-		return "an internet-facing asset (exposure confirmed by a peer finding)"
+		return "an internet-facing asset (exposure confirmed by an exposure edge or a peer finding)"
+	case exposure.PossiblyExposed():
+		return "an asset the internet may reach (possible-tier exposure edge)"
 	case !blastKnown:
 		return "an asset with exposure unmeasured (blast radius not walked)"
 	case len(br.Assets) > 0 && asset.PublicIPUnread(br.Assets[0]):

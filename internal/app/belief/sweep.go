@@ -285,11 +285,11 @@ func (a *Adjudicator) cachedFresh(ctx context.Context, findingID, fp string) (Be
 // omitting them left exactly that transition invisible to the cache for up
 // to RevalidateAfter.
 func (c Candidate) fingerprint() string {
-	sum := sha256.Sum256(fmt.Appendf(nil, "%d\x00%s\x00%s\x00%t\x00%t\x00%t\x00%t\x00%t\x00%t\x00%t\x00%t\x00%s\x00%s",
+	sum := sha256.Sum256(fmt.Appendf(nil, "%d\x00%s\x00%s\x00%t\x00%t\x00%t\x00%t\x00%t\x00%t\x00%t\x00%t\x00%t\x00%t\x00%s\x00%s",
 		c.Input.RawScore, c.Input.RawBand, c.DeterministicSeverity,
 		c.Facts.PublicAccessConfirmed, c.Facts.ExposedEdgePresent,
 		c.Facts.ExposureConfirmed, c.Facts.ReachabilityEvidenced,
-		c.Facts.PublicAccessKnown, c.Facts.ExposedEdgeKnown, c.Facts.ExposurePeersKnown, c.Facts.BlastKnown,
+		c.Facts.PublicAccessKnown, c.Facts.ExposedEdgeKnown, c.Facts.ExposurePeersKnown, c.Facts.BlastKnown, c.Facts.ExposureEdgeUnknown, c.Facts.ExposurePeersIncomplete,
 		c.Facts.ReachabilityReason, c.Input.Context))
 	return hex.EncodeToString(sum[:8])
 }

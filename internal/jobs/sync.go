@@ -243,7 +243,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// connector synced per worker process; every other connector's unchanged
 	// assets would never be re-checked, so newly deployed checks with real
 	// violations would produce zero findings on every connector but the first.
-	checksFP := w.checks.Fingerprint()
+	checksFP := w.backfillChecksFingerprint()
 	needBackfill := false
 	// stored is what the last successful sweep recorded; day is the UTC day
 	// the time-dependent checks last ran on every asset, advanced below only

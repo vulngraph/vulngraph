@@ -102,3 +102,74 @@ func TestServiceBlastMethods_NotBuiltFallsOpen(t *testing.T) {
 	_, _, ok = svc.TryBlastNeighbors([]string{"i-1"})
 	require.False(t, ok)
 }
+
+// A loaded node that lost a walkable neighbour to pruning is a lower bound; one
+// whose edges were all kept, or whose lost edge is not walkable from it, is not.
+func TestBuildBlastAdjacency_PrunedNeighbourMarksLowerBound(t *testing.T) {
+	assets := []asset.Asset{
+		{ID: "i-1", Type: "ec2_instance", Provider: "aws"},
+		{ID: "i-2", Type: "ec2_instance", Provider: "aws"},
+		{ID: "sg-1", Type: "security_group", Provider: "aws"},
+	}
+	edges := []asset.Edge{
+		{SrcID: "i-1", SrcType: "ec2_instance", DstID: "sg-1", DstType: "security_group", EdgeType: "connected_via_sg"},
+		{SrcID: "i-1", SrcType: "ec2_instance", DstID: "gone", DstType: "dns_record", EdgeType: "connected_via_sg"},
+	}
+	svc := &Service{}
+	svc.blastAdj.Store(buildBlastAdjacency(assets, edges))
+
+	lower, ok := svc.BlastLowerBound([]string{"i-1"})
+	require.True(t, ok)
+	require.True(t, lower, "i-1 lost a neighbour to a pruned endpoint")
+	require.Len(t, svc.blastAdj.Load().out["i-1"], 1, "the kept neighbour is still walkable")
+
+	lower, ok = svc.BlastLowerBound([]string{"i-2", "sg-1"})
+	require.True(t, ok)
+	require.False(t, lower, "no walkable edge was dropped for these")
+
+	_, ok = (&Service{}).BlastLowerBound([]string{"i-1"})
+	require.False(t, ok, "no build yet")
+}
+
+// The walk also follows an edge backwards, so a pruned source marks the loaded
+// destination of a bidirectional edge.
+func TestBuildBlastAdjacency_PrunedSourceMarksLoadedDestination(t *testing.T) {
+	assets := []asset.Asset{{ID: "role-2", Type: "iam_role", Provider: "aws"}}
+	edges := []asset.Edge{
+		{SrcID: "role-gone", SrcType: "iam_role", DstID: "role-2", DstType: "iam_role", EdgeType: "can_assume"},
+	}
+	svc := &Service{}
+	svc.blastAdj.Store(buildBlastAdjacency(assets, edges))
+
+	lower, ok := svc.BlastLowerBound([]string{"role-2"})
+	require.True(t, ok)
+	require.True(t, lower)
+}
+
+// TryBlastExpand answers neighbours and the lower-bound flag from one load of
+// the adjacency, and agrees with the two single-purpose accessors.
+func TestTryBlastExpand_NeighboursAndLowerBoundFromOneLoad(t *testing.T) {
+	assets := []asset.Asset{
+		{ID: "i-1", Type: "ec2_instance", Provider: "aws"},
+		{ID: "sg-1", Type: "security_group", Provider: "aws"},
+	}
+	edges := []asset.Edge{
+		{SrcID: "i-1", SrcType: "ec2_instance", DstID: "sg-1", DstType: "security_group", EdgeType: "connected_via_sg"},
+		{SrcID: "i-1", SrcType: "ec2_instance", DstID: "gone", DstType: "dns_record", EdgeType: "connected_via_sg"},
+	}
+	svc := &Service{}
+	svc.blastAdj.Store(buildBlastAdjacency(assets, edges))
+
+	gotEdges, gotNodes, lower, ok := svc.TryBlastExpand([]string{"i-1"})
+	require.True(t, ok)
+	require.True(t, lower)
+	require.Len(t, gotEdges, 1)
+	require.Len(t, gotNodes, 1)
+
+	_, _, lower, ok = svc.TryBlastExpand([]string{"sg-1"})
+	require.True(t, ok)
+	require.False(t, lower)
+
+	_, _, _, ok = (&Service{}).TryBlastExpand([]string{"i-1"})
+	require.False(t, ok, "no build yet")
+}

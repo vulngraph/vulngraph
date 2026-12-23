@@ -61,6 +61,10 @@ type blastNodeMeta struct {
 type blastAdjacency struct {
 	out  map[string][]blastNeighbor
 	meta map[string]blastNodeMeta
+	// pruned holds the loaded nodes that lost a walkable neighbour because its
+	// far endpoint was pruned (filterEngineAssets). Their out-lists are a lower
+	// bound, so a walk through one is not a measurement of what they reach.
+	pruned map[string]bool
 }
 
 // buildBlastAdjacency builds the retained adjacency from the exact
@@ -88,16 +92,25 @@ func buildBlastAdjacency(assets []asset.Asset, edges []asset.Edge) *blastAdjacen
 	}
 
 	out := make(map[string][]blastNeighbor)
+	pruned := make(map[string]bool)
 	for _, e := range edges {
 		rel := relTableForEdge(e)
 		if rel == "" {
 			continue // not loaded into the graph engine — never a real BlastRadius hop today
 		}
-		if classifyRelEndpoints(engineRelSpec[rel], e.SrcID, e.DstID, nil, nodeLabels) != relRowLoads {
-			continue // one endpoint pruned by filterEngineAssets — COPY would drop this edge too
-		}
 		dir := blastWalkDir(e.EdgeType)
 		if dir == graphschema.DirNone {
+			continue
+		}
+		if classifyRelEndpoints(engineRelSpec[rel], e.SrcID, e.DstID, nil, nodeLabels) != relRowLoads {
+			// One endpoint pruned by filterEngineAssets — COPY would drop this
+			// edge too. The loaded endpoint now under-reports what it reaches.
+			if dir != graphschema.DirReverse {
+				pruned[e.SrcID] = true
+			}
+			if dir != graphschema.DirForward {
+				pruned[e.DstID] = true
+			}
 			continue
 		}
 		if dir != graphschema.DirReverse {
@@ -107,7 +120,7 @@ func buildBlastAdjacency(assets []asset.Asset, edges []asset.Edge) *blastAdjacen
 			out[e.DstID] = append(out[e.DstID], blastNeighbor{id: e.SrcID, edgeType: e.EdgeType, reversed: true})
 		}
 	}
-	return &blastAdjacency{out: out, meta: meta}
+	return &blastAdjacency{out: out, meta: meta, pruned: pruned}
 }
 
 // nodeIDs is the membership side of the reach cache. Reuse the adjacency's
@@ -162,9 +175,23 @@ func (s *Service) BlastSeed(seedID string) (asset.Asset, bool) {
 // (adjacency is nil) — the caller falls back to the ClickHouse BFS exactly as
 // a graph engine neighbour-walk failure did.
 func (s *Service) TryBlastNeighbors(ids []string) (edges []asset.Edge, nodes []asset.Asset, ok bool) {
+	edges, nodes, _, ok = s.TryBlastExpand(ids)
+	return edges, nodes, ok
+}
+
+// TryBlastExpand is TryBlastNeighbors plus whether any of ids lost a walkable
+// neighbour to pruning, both taken from one load of the adjacency so a
+// topology swap cannot mix generations between the two answers.
+func (s *Service) TryBlastExpand(ids []string) (edges []asset.Edge, nodes []asset.Asset, lowerBound, ok bool) {
 	adj := s.blastAdj.Load()
 	if adj == nil {
-		return nil, nil, false
+		return nil, nil, false, false
+	}
+	for _, id := range ids {
+		if adj.pruned[id] {
+			lowerBound = true
+			break
+		}
 	}
 	seenNode := make(map[string]bool, len(ids))
 	for _, id := range ids {
@@ -181,7 +208,23 @@ func (s *Service) TryBlastNeighbors(ids []string) (edges []asset.Edge, nodes []a
 			nodes = append(nodes, s.assetFromMeta(nb.id, adj))
 		}
 	}
-	return edges, nodes, true
+	return edges, nodes, lowerBound, true
+}
+
+// BlastLowerBound reports whether any of ids lost a walkable neighbour to
+// pruning, so a walk expanding it undercounts. ok=false means no topology build
+// has completed yet.
+func (s *Service) BlastLowerBound(ids []string) (lowerBound, ok bool) {
+	adj := s.blastAdj.Load()
+	if adj == nil {
+		return false, false
+	}
+	for _, id := range ids {
+		if adj.pruned[id] {
+			return true, true
+		}
+	}
+	return false, true
 }
 
 // count uses a single immutable adjacency for every hop, so a graph swap cannot

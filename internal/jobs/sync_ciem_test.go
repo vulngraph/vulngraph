@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"strings"
 	"testing"
 	"time"
@@ -243,4 +246,66 @@ func TestFetchSCPAssets_SkipsAccountsCarryingTheirOwn(t *testing.T) {
 		[]asset.Asset{awsRole("arn:role/a"), readOnlySCP(t)})
 	require.NoError(t, err)
 	require.Empty(t, remote)
+}
+
+// CIEM findings are re-evaluated only for changed assets, so a change to CIEM
+// logic must reach unchanged ones through the backfill fingerprint. The check
+// registry's own fingerprint sees none of it.
+func TestSyncChecksFingerprint_ChangesWithCIEMLogicVersion(t *testing.T) {
+	require.NotEmpty(t, ciem.LogicVersion)
+	base := syncChecksFingerprint("registry-fp", "v1")
+	require.Equal(t, base, syncChecksFingerprint("registry-fp", "v1"), "stable for identical inputs")
+	require.NotEqual(t, base, syncChecksFingerprint("registry-fp", "v2"), "a CIEM logic bump must force a backfill")
+	require.NotEqual(t, base, syncChecksFingerprint("other-registry-fp", "v1"), "a registry change must still force one")
+	require.NotContains(t, syncChecksFingerprint("registry-fp", "v1"), "|", "the fingerprint is stored between separators")
+}
+
+// The worker's backfill fingerprint must carry the CIEM logic version: the
+// registry's fingerprint alone sees no CIEM change, so a rule change would
+// never reconcile findings on unchanged assets.
+func TestSyncWorker_BackfillChecksFingerprintCarriesCIEMLogicVersion(t *testing.T) {
+	reg := checks.NewRegistry()
+	reg.Register(checks.Check{ID: "test-check-1"})
+	w := &SyncWorker{checks: reg}
+
+	got := w.backfillChecksFingerprint()
+	require.NotEqual(t, reg.Fingerprint(), got, "the registry fingerprint alone misses CIEM changes")
+	require.Equal(t, syncChecksFingerprint(reg.Fingerprint(), ciem.LogicVersion), got)
+	require.NotEqual(t, syncChecksFingerprint(reg.Fingerprint(), ciem.LogicVersion+"-next"), got,
+		"a CIEM logic version bump must change what the worker compares")
+
+	reg.Register(checks.Check{ID: "test-check-2"})
+	require.NotEqual(t, got, w.backfillChecksFingerprint(), "a registry change must still change it")
+}
+
+// Work compares and stores the backfill fingerprint, and it needs a database to
+// run, so this pins its call site structurally: sync.go reads the fingerprint
+// only through backfillChecksFingerprint and never straight from the registry.
+func TestSyncWork_UsesTheBackfillChecksFingerprint(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "sync.go", nil, 0)
+	require.NoError(t, err)
+
+	var viaMethod, direct int
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		switch sel.Sel.Name {
+		case "backfillChecksFingerprint":
+			viaMethod++
+		case "Fingerprint":
+			if inner, ok := sel.X.(*ast.SelectorExpr); ok && inner.Sel.Name == "checks" {
+				direct++
+			}
+		}
+		return true
+	})
+	require.Equal(t, 1, viaMethod, "Work must take its backfill fingerprint from backfillChecksFingerprint")
+	require.Zero(t, direct, "the registry's own fingerprint misses CIEM logic changes; use backfillChecksFingerprint")
 }

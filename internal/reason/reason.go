@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/internal/llm"
@@ -55,7 +56,7 @@ const systemPrompt = `You are a cloud security reasoner for a connected asset gr
 - Enriched risk score with a per-source breakdown explaining WHY the score is what it is
 - The blast radius (what the resource can reach), with privilege-escalation paths
 - The other findings on the same resource, sorted by severity
-- Exposure flags (internet-facing, privileged) derived from graph topology
+- Exposure flags (internet-facing, privileged) derived from the resource's exposed_to_internet graph edges and the exposure findings on it. internet_facing=true is confirmed exposure, "possible" is configuration that permits exposure without proving it, "false" means both sources were read and show none, and "unknown" means the evidence was not read
 - Provenance (connector/account/region, owner, environment, lifecycle stage)
 - For CVE findings: EPSS exploitation probability, KEV status, fix version, and OSV advisory
 - For workload assets: the IAM execution identity, attached roles, and repos with federated OIDC access
@@ -133,6 +134,9 @@ func (r *Reasoner) Reason(ctx context.Context, pack respond.ContextPack) (respon
 		log.FromContext(ctx).Warn().
 			Msg("reason: plan came back with an empty summary or rationale — retrying once")
 		plan, err = r.reasonOnce(ctx, system, user)
+		if errors.Is(err, errEmptyPlanField) {
+			err = fmt.Errorf("%w: %w", ErrUnusablePlan, err)
+		}
 	}
 	if err != nil {
 		return respond.Plan{}, err
@@ -307,11 +311,12 @@ func buildPrompt(pack respond.ContextPack) string {
 	return b.String()
 }
 
-// exposureLine renders the exposure flags. They are derived from the peer
-// findings, so when that read failed a false flag is unmeasured, not clean.
+// exposureLine renders the exposure flags. They are derived from the resource's
+// exposed_to_internet edges and its peer findings, so when either read failed a
+// false flag is unmeasured, not clean.
 func exposureLine(e respond.ExposureFlags) string {
-	if !e.PeersKnown && !e.InternetFacing && !e.Privileged {
-		return "- Exposure: unknown (peer-findings evidence unavailable or incomplete)\n"
+	if !e.Measured() && !e.InternetFacing && !e.Privileged && !e.PossiblyExposed() {
+		return "- Exposure: unknown (exposure-edge or peer-findings evidence unavailable or incomplete)\n"
 	}
 	facing, privileged := e.Observations()
 	return fmt.Sprintf("- Exposure: internet_facing=%s, privileged=%s\n", facing, privileged)
@@ -454,19 +459,63 @@ func parsePlan(text string) (respond.Plan, error) {
 	if !validClass(class) {
 		return respond.Plan{}, fmt.Errorf("parsePlan: unknown action_class %q", p.ActionClass)
 	}
-	if p.Summary == "" {
+	if strings.TrimSpace(p.Summary) == "" {
 		return respond.Plan{}, fmt.Errorf("parsePlan: empty summary: %w", errEmptyPlanField)
 	}
-	if p.Rationale == "" {
+	if strings.TrimSpace(p.Rationale) == "" {
 		return respond.Plan{}, fmt.Errorf("parsePlan: empty rationale: %w", errEmptyPlanField)
+	}
+	if !substantive(p.Summary, minSummaryChars) {
+		return respond.Plan{}, fmt.Errorf("parsePlan: placeholder summary %q: %w", p.Summary, errEmptyPlanField)
+	}
+	if !substantive(p.Rationale, minRationaleChars) {
+		return respond.Plan{}, fmt.Errorf("parsePlan: placeholder rationale %q: %w", p.Rationale, errEmptyPlanField)
 	}
 	return respond.Plan{ActionClass: class, Summary: p.Summary, Rationale: p.Rationale}, nil
 }
 
-// errEmptyPlanField is the sentinel behind parsePlan's empty-summary/
-// empty-rationale errors — Reason checks for it via errors.Is to decide
+// ErrUnusablePlan is Reason's answer when the model returned an empty or
+// placeholder summary or rationale twice. The model, not the transport,
+// declined to produce a plan, so the caller records no decision and does not
+// retry: the finding stays undecided until it is next enriched.
+var ErrUnusablePlan = errors.New("reason: the model returned no usable plan")
+
+// errEmptyPlanField is the sentinel behind parsePlan's empty or placeholder
+// summary/rationale errors — Reason checks for it via errors.Is to decide
 // whether a failure is worth its one retry.
-var errEmptyPlanField = errors.New("reason: plan has empty summary or rationale")
+var errEmptyPlanField = errors.New("reason: plan has an empty or placeholder summary or rationale")
+
+// A summary is one line and a rationale cites graph signals, so a reply with
+// fewer letters and digits than this carries no plan: the output schema is
+// satisfied by "x", and an action class alone must not pass as a reasoned
+// decision.
+const (
+	minSummaryChars   = 8
+	minRationaleChars = 16
+)
+
+// placeholderTexts are what a model emits to satisfy the schema without
+// saying anything, including the schema's own field names echoed back.
+var placeholderTexts = map[string]bool{
+	"n/a": true, "na": true, "none": true, "null": true, "nil": true,
+	"tbd": true, "todo": true, "string": true, "summary": true, "rationale": true,
+	"placeholder": true, "unknown": true, "no summary": true, "no rationale": true,
+}
+
+// substantive reports whether text has at least minChars letters or digits and
+// is not a bare placeholder.
+func substantive(text string, minChars int) bool {
+	if placeholderTexts[strings.ToLower(strings.Trim(strings.TrimSpace(text), ".!"))] {
+		return false
+	}
+	n := 0
+	for _, r := range text {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			n++
+		}
+	}
+	return n >= minChars
+}
 
 func validClass(c respond.ActionClass) bool {
 	switch c {

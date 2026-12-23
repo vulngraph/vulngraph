@@ -43,6 +43,13 @@ type Mutation struct {
 // still applied and verified independently.
 var mutations = []Mutation{
 	{
+		Guard: "TestSyncWork_UsesTheBackfillChecksFingerprint", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync.go",
+		Old:  "\tchecksFP := w.backfillChecksFingerprint()\n",
+		New:  "\tchecksFP := w.checks.Fingerprint()\n",
+		Why:  "a CIEM logic change never reaches the backfill fingerprint, so open privesc findings on unchanged assets are never reconciled",
+	},
+	{
 		Guard: "TestCanonicalTablesMatchMigrations", Pkg: "./migrations/clickhouse",
 		File: "migrations/clickhouse/precise_versions_canonical.go",
 		Old:  "INDEX idx_edge_type edge_type TYPE set(128) GRANULARITY 1", New: "INDEX idx_edge_type edge_type TYPE set(64) GRANULARITY 1",

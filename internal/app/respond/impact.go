@@ -186,8 +186,9 @@ func (imp ImpactAssessment) PromptLines() []string {
 //   - observe never changes anything → always safe.
 //   - a destructive action (isolate/destroy) on something depended-on (or with
 //     unknown dependents), in prod or an unknown environment, or with public
-//     access evidence or an incomplete peer-finding read → risky. A complete
-//     peer read measures finding coverage, not provider-wide reachability.
+//     access evidence (confirmed or possible), or an incomplete peer-finding or
+//     exposure-edge read → risky. A complete peer read measures finding
+//     coverage, not provider-wide reachability.
 //   - otherwise, an action on an unused resource MEASURED to have no
 //     dependents → safe. Unknown dependents never reach safe.
 //   - everything else → caution (verify before acting).
@@ -196,7 +197,7 @@ func safetyBand(action ActionClass, imp ImpactAssessment, exp ExposureFlags, pro
 		return SafetySafe
 	}
 	destructive := action == ClassIsolate || action == ClassDestroy
-	if destructive && (!imp.DependentsKnown || imp.Dependents > 0 || prov.Env.Env.TreatAsProd() || exp.InternetFacing || !exp.PeersKnown) {
+	if destructive && (!imp.DependentsKnown || imp.Dependents > 0 || prov.Env.Env.TreatAsProd() || exp.InternetFacing || exp.PossiblyExposed() || !exp.Measured()) {
 		return SafetyRisky
 	}
 	if imp.DependentsKnown && imp.Dependents == 0 && imp.Unused {

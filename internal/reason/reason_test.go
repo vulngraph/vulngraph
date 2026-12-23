@@ -80,7 +80,7 @@ func TestBuildPrompt_NothingBurger(t *testing.T) {
 	p := buildPrompt(respond.ContextPack{
 		Finding:      finding.Finding{Title: "low-risk", ResourceID: "arn:x"},
 		Blast:        respond.BlastSummary{Count: 0, Known: true},
-		Exposure:     respond.ExposureFlags{PeersKnown: true},
+		Exposure:     respond.ExposureFlags{PeersKnown: true, EdgeKnown: true},
 		Impact:       respond.ImpactAssessment{DependentsKnown: true},
 		FactorsKnown: true,
 	})
@@ -102,7 +102,7 @@ func TestBuildPrompt_UnknownSignalsRenderAsUnknown(t *testing.T) {
 	})
 	require.Contains(t, p, "Blast radius: unknown (lookup failed")
 	require.NotContains(t, p, "0 reachable asset(s)")
-	require.Contains(t, p, "Exposure: unknown (peer-findings evidence unavailable")
+	require.Contains(t, p, "Exposure: unknown (exposure-edge or peer-findings evidence unavailable")
 	require.NotContains(t, p, "internet_facing=false")
 	require.Contains(t, p, "Other findings on this resource: unknown (peer inventory incomplete)")
 	require.NotContains(t, p, "No other findings on this resource")
@@ -201,17 +201,23 @@ func TestParsePlan(t *testing.T) {
 		want    respond.ActionClass
 		wantErr bool
 	}{
-		{"plain json", `{"action_class":"remediate","summary":"patch it","rationale":"why"}`, respond.ClassRemediate, false},
-		{"fenced json", "```json\n{\"action_class\":\"observe\",\"summary\":\"fine\",\"rationale\":\"why\"}\n```", respond.ClassObserve, false},
-		{"prose around json", `Here is the plan: {"action_class":"isolate","summary":"cut it off","rationale":"why"} done`, respond.ClassIsolate, false},
+		{"plain json", `{"action_class":"remediate","summary":"patch the package","rationale":"KEV listed and reachable from the internet"}`, respond.ClassRemediate, false},
+		{"fenced json", "```json\n{\"action_class\":\"observe\",\"summary\":\"no action needed\",\"rationale\":\"no exposure and a low blast radius\"}\n```", respond.ClassObserve, false},
+		{"prose around json", `Here is the plan: {"action_class":"isolate","summary":"cut it off from the network","rationale":"internet-facing with a privesc path"} done`, respond.ClassIsolate, false},
 		// A trailing sentence after the JSON object that itself contains a brace
 		// pair must not corrupt the parse: json.Decoder reads exactly one JSON
 		// value and ignores everything after it, so trailing prose (braces and
 		// all) is inert.
-		{"trailing prose containing its own braces", `{"action_class":"isolate","summary":"cut it off","rationale":"why"} Why this matters: {the identity} is compromised.`, respond.ClassIsolate, false},
-		{"unknown class", `{"action_class":"nuke","summary":"x","rationale":"why"}`, "", true},
-		{"empty summary", `{"action_class":"observe","summary":"","rationale":"why"}`, "", true},
-		{"empty rationale", `{"action_class":"observe","summary":"fine","rationale":""}`, "", true},
+		{"trailing prose containing its own braces", `{"action_class":"isolate","summary":"cut it off from the network","rationale":"internet-facing with a privesc path"} Why this matters: {the identity} is compromised.`, respond.ClassIsolate, false},
+		{"unknown class", `{"action_class":"nuke","summary":"remove the rule","rationale":"open to the world on port 22"}`, "", true},
+		{"empty summary", `{"action_class":"observe","summary":"","rationale":"no exposure and a low blast radius"}`, "", true},
+		{"empty rationale", `{"action_class":"observe","summary":"no action needed","rationale":""}`, "", true},
+		{"placeholder summary", `{"action_class":"observe","summary":"x","rationale":"no exposure and a low blast radius"}`, "", true},
+		{"placeholder rationale", `{"action_class":"observe","summary":"no action needed","rationale":"x"}`, "", true},
+		{"schema field name echoed back", `{"action_class":"observe","summary":"summary","rationale":"rationale"}`, "", true},
+		{"punctuation is not a plan", `{"action_class":"observe","summary":"........","rationale":"----------------"}`, "", true},
+		{"whitespace only summary", `{"action_class":"observe","summary":"   ","rationale":"no exposure and a low blast radius"}`, "", true},
+		{"short but real summary passes", `{"action_class":"observe","summary":"No action","rationale":"no exposure and a low blast radius"}`, respond.ClassObserve, false},
 		{"not json", `I cannot help with that`, "", true},
 	}
 	for _, tt := range tests {
@@ -228,12 +234,12 @@ func TestParsePlan(t *testing.T) {
 }
 
 func TestReason_HappyPath(t *testing.T) {
-	doer := &fakeDoer{reply: `{"action_class":"modify","summary":"tighten SG","rationale":"too open"}`}
+	doer := &fakeDoer{reply: `{"action_class":"modify","summary":"tighten the security group","rationale":"port 22 is open to the world"}`}
 	r := &Reasoner{doer: doer}
 	p, err := r.Reason(context.Background(), respond.ContextPack{Finding: finding.Finding{Title: "open sg"}})
 	require.NoError(t, err)
 	require.Equal(t, respond.ClassModify, p.ActionClass)
-	require.Equal(t, "too open", p.Rationale)
+	require.Equal(t, "port 22 is open to the world", p.Rationale)
 	require.Contains(t, doer.gotUser, "open sg", "the built prompt reaches the model")
 }
 
@@ -248,7 +254,7 @@ func TestReason_DoerError(t *testing.T) {
 // output-format guarantee that GraphTranslator/CypherTranslator (still on
 // do) do not need.
 func TestReason_UsesPlanOutputSchema(t *testing.T) {
-	doer := &fakeDoer{reply: `{"action_class":"observe","summary":"fine","rationale":"no meaningful exposure"}`}
+	doer := &fakeDoer{reply: `{"action_class":"observe","summary":"no action needed","rationale":"no meaningful exposure"}`}
 	r := &Reasoner{doer: doer}
 	_, err := r.Reason(context.Background(), respond.ContextPack{})
 	require.NoError(t, err)
@@ -259,15 +265,15 @@ func TestReason_UsesPlanOutputSchema(t *testing.T) {
 // (adjudicate_test.go) for Reason's symmetric errEmptyPlanField retry.
 func TestReason_RetriesOnceAfterEmptyPlanFieldThenSucceeds(t *testing.T) {
 	doer := &fakeDoer{replies: []string{
-		`{"action_class":"observe","summary":"","rationale":"why"}`,
-		`{"action_class":"observe","summary":"fine","rationale":"why"}`,
+		`{"action_class":"observe","summary":"","rationale":"no exposure and a low blast radius"}`,
+		`{"action_class":"observe","summary":"no action needed","rationale":"no exposure and a low blast radius"}`,
 	}}
 	r := &Reasoner{doer: doer}
 
 	p, err := r.Reason(context.Background(), respond.ContextPack{})
 	require.NoError(t, err)
 	require.Equal(t, respond.ClassObserve, p.ActionClass)
-	require.Equal(t, "fine", p.Summary)
+	require.Equal(t, "no action needed", p.Summary)
 	require.Equal(t, 2, doer.calls, "one empty-field reply must cost exactly one retry, not more")
 }
 
@@ -275,8 +281,8 @@ func TestReason_RetriesOnceAfterEmptyPlanFieldThenSucceeds(t *testing.T) {
 // (adjudicate_test.go): the retry itself must not retry again.
 func TestReason_TwoConsecutiveEmptyPlanFieldRepliesFailsOnce(t *testing.T) {
 	doer := &fakeDoer{replies: []string{
-		`{"action_class":"observe","summary":"","rationale":"why"}`,
-		`{"action_class":"observe","summary":"","rationale":"why"}`,
+		`{"action_class":"observe","summary":"","rationale":"no exposure and a low blast radius"}`,
+		`{"action_class":"observe","summary":"","rationale":"no exposure and a low blast radius"}`,
 	}}
 	r := &Reasoner{doer: doer}
 
@@ -578,4 +584,112 @@ func TestBuildPromptRepositoryLookupStates(t *testing.T) {
 	require.Contains(t, prompt, "Runtime package presence needs separate evidence")
 	require.Contains(t, prompt, "workload lookup was truncated")
 	require.NotContains(t, prompt, "package is deployed")
+}
+
+// internet_facing=false is a measured claim and the system prompt lets the
+// model observe on it, so it may render only when both the exposure edges and
+// the peer findings were read. A possible-tier edge is "possible", never false.
+func TestBuildPrompt_ExposureRendering(t *testing.T) {
+	tests := []struct {
+		name  string
+		flags respond.ExposureFlags
+		want  string
+		not   string
+	}{
+		{"confirmed edge", respond.ExposureFlags{InternetFacing: true, PeersKnown: true, EdgeKnown: true, EdgeTier: "confirmed"}, "internet_facing=true", "internet_facing=false"},
+		{"possible edge", respond.ExposureFlags{PeersKnown: true, EdgeKnown: true, EdgeTier: "possible"}, "internet_facing=possible", "internet_facing=false"},
+		{"measured none", respond.ExposureFlags{PeersKnown: true, EdgeKnown: true, EdgeTier: "none"}, "internet_facing=false", "internet_facing=unknown"},
+		{"edge read failed", respond.ExposureFlags{PeersKnown: true}, "Exposure: unknown (exposure-edge or peer-findings", "internet_facing=false"},
+		{"peers unread", respond.ExposureFlags{EdgeKnown: true}, "Exposure: unknown (exposure-edge or peer-findings", "internet_facing=false"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := buildPrompt(respond.ContextPack{Finding: finding.Finding{Title: "x", ResourceID: "arn:x"}, Exposure: tt.flags})
+			require.Contains(t, p, tt.want)
+			require.NotContains(t, p, tt.not)
+		})
+	}
+}
+
+func TestSystemPrompt_ExposureSourceIsTruthful(t *testing.T) {
+	require.NotContains(t, systemPrompt, "derived from graph topology")
+	require.Contains(t, systemPrompt, "exposed_to_internet graph edges")
+	require.Contains(t, systemPrompt, `"unknown" means the evidence was not read`)
+}
+
+// A placeholder summary ("x") satisfies the output schema but carries no plan.
+// It takes the same single retry an empty one does.
+func TestReason_PlaceholderSummaryRetriesOnceThenSucceeds(t *testing.T) {
+	doer := &fakeDoer{replies: []string{
+		`{"action_class":"observe","summary":"x","rationale":"no exposure and a low blast radius"}`,
+		`{"action_class":"observe","summary":"no action needed","rationale":"no exposure and a low blast radius"}`,
+	}}
+	r := &Reasoner{doer: doer}
+
+	p, err := r.Reason(context.Background(), respond.ContextPack{})
+	require.NoError(t, err)
+	require.Equal(t, "no action needed", p.Summary)
+	require.Equal(t, 2, doer.calls, "one placeholder reply must cost exactly one retry")
+}
+
+// Two placeholder replies fail the decision: no plan is recorded, so the
+// finding stays undecided instead of carrying an action class with no reasoning.
+func TestReason_TwoPlaceholderRepliesFailTheDecision(t *testing.T) {
+	doer := &fakeDoer{replies: []string{
+		`{"action_class":"observe","summary":"x","rationale":"x"}`,
+		`{"action_class":"observe","summary":"x","rationale":"x"}`,
+	}}
+	r := &Reasoner{doer: doer}
+
+	plan, err := r.Reason(context.Background(), respond.ContextPack{})
+	require.ErrorIs(t, err, errEmptyPlanField)
+	require.ErrorIs(t, err, ErrUnusablePlan)
+	require.ErrorContains(t, err, "placeholder summary")
+	require.Equal(t, respond.Plan{}, plan)
+	require.Equal(t, 2, doer.calls, "the retry itself must not retry again")
+}
+
+func TestSubstantive(t *testing.T) {
+	tests := []struct {
+		text string
+		min  int
+		want bool
+	}{
+		{"x", minSummaryChars, false},
+		{"", minSummaryChars, false},
+		{"n/a", minSummaryChars, false},
+		{"rationale", minSummaryChars, false},
+		{"Placeholder.", minSummaryChars, false},
+		{"!!!!!!!!!!!!", minSummaryChars, false},
+		{"seven77", minSummaryChars, false},
+		{"eight888", minSummaryChars, true},
+		{"No action", minSummaryChars, true},
+		{"patch the package to 3.1.2", minSummaryChars, true},
+		{"sufficient rationale", minRationaleChars, true},
+		{"too short rationale", minRationaleChars + 2, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.text, func(t *testing.T) {
+			require.Equal(t, tt.want, substantive(tt.text, tt.min))
+		})
+	}
+}
+
+// Only a model that declined twice is an unusable plan: a transport failure or
+// malformed JSON stays a plain, retryable error.
+func TestReason_OnlyTwiceRejectedPlanIsUnusable(t *testing.T) {
+	transport := &Reasoner{doer: &fakeDoer{err: errors.New("rate limited")}}
+	_, err := transport.Reason(context.Background(), respond.ContextPack{})
+	require.NotErrorIs(t, err, ErrUnusablePlan)
+
+	malformed := &Reasoner{doer: &fakeDoer{reply: `not json`}}
+	_, err = malformed.Reason(context.Background(), respond.ContextPack{})
+	require.NotErrorIs(t, err, ErrUnusablePlan)
+
+	oneBad := &Reasoner{doer: &fakeDoer{replies: []string{
+		`{"action_class":"observe","summary":"x","rationale":"x"}`,
+		`not json`,
+	}}}
+	_, err = oneBad.Reason(context.Background(), respond.ContextPack{})
+	require.NotErrorIs(t, err, ErrUnusablePlan)
 }

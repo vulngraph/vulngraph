@@ -175,12 +175,23 @@ func PublicIPUnread(a Asset) bool { return a.Metadata[MetaPublicIPKnown] == "fal
 // that would name its dependents were never emitted this sweep.
 const MetaAccessorsKnown = "accessors_known"
 
-// DependentsUnread reports whether a's inbound dependent edges are incomplete
-// because the collector could not read them. A dependents count taken from the
-// graph for such an asset is a lower bound, not a measurement: it must never
-// support "nothing relies on this".
+// DependentsUnread reports whether a's inbound dependent edges are incomplete,
+// because the collector could not read them or because the dependents are
+// invisible to us by construction (an AWS service-linked role). A dependents
+// count taken from the graph for such an asset is a lower bound, not a
+// measurement: it must never support "nothing relies on this".
 func DependentsUnread(a Asset) bool {
-	return a.Metadata[MetaAccessorsKnown] == "false"
+	return a.Metadata[MetaAccessorsKnown] == "false" || IsAWSServiceLinkedRole(a)
+}
+
+// IsAWSServiceLinkedRole reports whether a is an IAM role under the reserved
+// /aws-service-role/ path. Only its AWS service assumes it, and AWS depends on
+// it from inside the service, with no edge in our graph. Deliberately looser
+// than a strict ARN grammar check: for "do dependents exist?" a false positive
+// reads as unknown, a false negative as safe to change.
+func IsAWSServiceLinkedRole(a Asset) bool {
+	return a.Type == "iam_role" &&
+		(strings.Contains(a.ID, ":role/aws-service-role/") || strings.HasPrefix(a.Metadata["path"], "/aws-service-role/"))
 }
 
 // Base-image identity of a container_image, as the image-vuln sweep recorded

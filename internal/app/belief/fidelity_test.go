@@ -169,3 +169,38 @@ func TestCorroborationConflict_SourceNeverCollidesWithModelEvidence(t *testing.T
 		require.Equal(t, corroborationGateSource, ev.Source)
 	}
 }
+
+// A demotion that cannot be corroborated says which half of the exposure
+// evidence was not measured: the edge, the peers, or both. Either way the gate
+// flags it.
+func TestCorroborationConflict_NamesTheUnmeasuredExposureEvidence(t *testing.T) {
+	base := GroundingFacts{PublicAccessKnown: true, ExposedEdgeKnown: true, BlastKnown: true}
+	verdict := finding.SeverityLow
+
+	for _, tc := range []struct {
+		name         string
+		edge, peers  bool
+		wantFact     string
+		wantInClause string
+	}{
+		{"peers only", false, true, "exposure_peer_evidence=incomplete", "peer-exposure evidence was incomplete"},
+		{"edge only", true, false, "exposure_edge=unknown", "read failed or is unavailable"},
+		{"both", true, true, "exposure_edge_and_peer_evidence=unknown", "neither the exposure edge nor the peer findings"},
+		{"neither flag set (legacy caller)", false, false, "exposure_peer_evidence=incomplete", "peer-exposure evidence was incomplete"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := base
+			f.ExposureEdgeUnknown, f.ExposurePeersIncomplete = tc.edge, tc.peers
+			conflict, ev := corroborationConflict(verdict, f)
+			require.True(t, conflict)
+			require.Equal(t, tc.wantFact, ev.Fact)
+			require.Contains(t, ev.Clause, tc.wantInClause)
+		})
+	}
+
+	measured := base
+	measured.ExposurePeersKnown = true
+	measured.ExposureEdgeUnknown = true
+	ok, _ := corroborationConflict(verdict, measured)
+	require.False(t, ok, "the cause flags never make the gate fire when the exposure was measured")
+}

@@ -34,6 +34,8 @@ func TestCandidateFingerprint_KnownBitFlipChangesFingerprint(t *testing.T) {
 		{"ExposedEdgeKnown", func(f *GroundingFacts) { f.ExposedEdgeKnown = false }},
 		{"ExposurePeersKnown", func(f *GroundingFacts) { f.ExposurePeersKnown = false }},
 		{"BlastKnown", func(f *GroundingFacts) { f.BlastKnown = false }},
+		{"ExposureEdgeUnknown", func(f *GroundingFacts) { f.ExposureEdgeUnknown = true }},
+		{"ExposurePeersIncomplete", func(f *GroundingFacts) { f.ExposurePeersIncomplete = true }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := base

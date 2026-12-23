@@ -63,6 +63,13 @@ type GroundingFacts struct {
 	PublicAccessKnown  bool
 	ExposedEdgeKnown   bool
 	ExposurePeersKnown bool
+	// ExposureEdgeUnknown and ExposurePeersIncomplete name which half of the
+	// exposure evidence was not measured when ExposurePeersKnown is false, so
+	// the flagged conflict blames the right read: the exposure edge (its read
+	// failed or no reader is wired), the peer findings, or both. They never
+	// make the gate more lenient: ExposurePeersKnown alone decides that.
+	ExposureEdgeUnknown     bool
+	ExposurePeersIncomplete bool
 	// BlastKnown is false when the blast-radius walk behind the context the
 	// adjudicator read failed: the rendered radius is then "unknown", not 0,
 	// and a demotion that may have leaned on a small radius cannot be
@@ -124,6 +131,18 @@ func corroborationConflict(verdict finding.Severity, f GroundingFacts) (bool, Ev
 			Clause: "CORROBORATION GATE (not part of the adjudicator's own reasoning): this demotion is contradicted by a co-located internet-exposure signal on this resource",
 			Source: corroborationGateSource,
 			Fact:   "exposure=internet_facing",
+		}
+	case !f.ExposurePeersKnown && f.ExposureEdgeUnknown && f.ExposurePeersIncomplete:
+		return true, Evidence{
+			Clause: "CORROBORATION GATE (not part of the adjudicator's own reasoning): neither the exposure edge nor the peer findings were measured — this demotion cannot be corroborated as safe and is flagged for review rather than read as 'no exposure'",
+			Source: corroborationGateSource,
+			Fact:   "exposure_edge_and_peer_evidence=unknown",
+		}
+	case !f.ExposurePeersKnown && f.ExposureEdgeUnknown:
+		return true, Evidence{
+			Clause: "CORROBORATION GATE (not part of the adjudicator's own reasoning): the exposure edge is unknown (its read failed or is unavailable) — this demotion cannot be corroborated as safe and is flagged for review rather than read as 'no exposure edge'",
+			Source: corroborationGateSource,
+			Fact:   "exposure_edge=unknown",
 		}
 	case !f.ExposurePeersKnown:
 		return true, Evidence{

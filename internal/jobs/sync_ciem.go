@@ -2,6 +2,8 @@ package jobs
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"time"
 
@@ -11,6 +13,20 @@ import (
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
+
+// syncChecksFingerprint is the fingerprint whose change forces a full-asset
+// backfill: the check registry's, plus the CIEM logic version, whose rules
+// live outside the registry.
+func syncChecksFingerprint(registry, ciemVersion string) string {
+	sum := sha256.Sum256([]byte(registry + "\x00ciem:" + ciemVersion))
+	return hex.EncodeToString(sum[:8])
+}
+
+// backfillChecksFingerprint is the fingerprint this worker compares against a
+// connector's stored one to decide on a full-asset check backfill.
+func (w *SyncWorker) backfillChecksFingerprint() string {
+	return syncChecksFingerprint(w.checks.Fingerprint(), ciem.LogicVersion)
+}
 
 // assetReader loads stored organization-policy evidence for the sweep.
 type assetReader interface {

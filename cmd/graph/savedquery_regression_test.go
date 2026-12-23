@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"path/filepath"
@@ -98,17 +99,26 @@ func TestGraphAnswers(t *testing.T) {
 		require.NoError(t, err)
 		ans["PropagatedRiskScores"] = scores
 		hops := &engineGraphCtx{graph: svc}
-		blast := &engineBlastProvider{graph: svc}
+		blast := &engineBlastProvider{graph: svc, assets: seedOnlyConfirmer{svc: svc}}
 		for _, id := range ids {
 			h, ok, err := hops.InternetHops(t.Context(), id)
 			ans["InternetHops "+id] = []any{h, ok, err}
 			// A seed outside the retained adjacency falls back to ClickHouse,
-			// which this test has none of.
+			// which this test has none of. A loaded seed with no neighbour is
+			// confirmed by ClickHouse too; seedOnlyConfirmer stands in for a
+			// ClickHouse that agrees, so the golden pins the adjacency answer.
 			if _, loaded := svc.BlastSeed(id); !loaded {
 				continue
 			}
 			for depth := 1; depth <= 3; depth++ {
 				br, err := blast.BlastRadius(t.Context(), id, depth)
+				if errors.Is(err, errNeedsClickHouse) {
+					// A walk through a pruned neighbour is ClickHouse's answer,
+					// not the adjacency's. Pinned, so a seed starting or ceasing
+					// to need it shows up in the golden diff.
+					ans[fmt.Sprintf("BlastRadius %s %d", id, depth)] = "needs_clickhouse"
+					continue
+				}
 				if err != nil {
 					ans[fmt.Sprintf("BlastRadius %s %d", id, depth)] = err.Error()
 					continue
@@ -130,6 +140,25 @@ func TestGraphAnswers(t *testing.T) {
 	}
 	golden.Check(t, filepath.Join("testdata", "golden", "graph_answers.json"), got, *updateGolden)
 }
+
+// errNeedsClickHouse marks a walk the adjacency could not answer alone.
+var errNeedsClickHouse = errors.New("answered by ClickHouse, which this test has none of")
+
+// seedOnlyConfirmer is a ClickHouse stand-in that agrees with the adjacency
+// when the seed is there and reaches nothing, and has no answer otherwise (a
+// walk that lost neighbours to pruning is ClickHouse's to measure).
+type seedOnlyConfirmer struct{ svc *graphstore.Service }
+
+func (c seedOnlyConfirmer) BlastRadius(_ context.Context, seedID string, maxDepth int) (asset.BlastRadius, error) {
+	seed, _ := c.svc.BlastSeed(seedID)
+	_, nodes, _ := c.svc.TryBlastNeighbors([]string{seedID})
+	if lowerBound, _ := c.svc.BlastLowerBound([]string{seedID}); lowerBound || len(nodes) > 0 {
+		return asset.BlastRadius{}, errNeedsClickHouse
+	}
+	return asset.BlastRadius{SeedID: seedID, Assets: []asset.Asset{seed}, MaxDepth: maxDepth}, nil
+}
+
+func (c seedOnlyConfirmer) ResolveID(_ context.Context, id string) (string, error) { return id, nil }
 
 func compareStrings(a, b string) int {
 	switch {

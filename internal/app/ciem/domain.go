@@ -7,6 +7,15 @@ package ciem
 
 import "time"
 
+// LogicVersion identifies the CIEM detection semantics: which principals raise
+// paths, at what severity, and with what score. The sync worker folds it into
+// the per-connector backfill fingerprint, because CIEM findings are only
+// re-evaluated for changed assets and the check registry's fingerprint sees
+// none of this logic. Bump it whenever a change here would add, remove or
+// re-grade a finding on an asset that itself has not changed.
+// v2: service-linked roles that only their service can assume raise no paths.
+const LogicVersion = "v2"
+
 // Principal types.
 const (
 	PrincipalUser           = "user"

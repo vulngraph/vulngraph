@@ -36,6 +36,7 @@ func goldenCases() []goldenCase {
 		if !cases[i].unmeasured {
 			p := &cases[i].pack
 			p.Blast.Known, p.Exposure.PeersKnown, p.FactorsKnown, p.Impact.DependentsKnown = true, true, true, true
+			p.Exposure.EdgeKnown = true
 		}
 	}
 	return cases

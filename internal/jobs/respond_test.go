@@ -50,3 +50,17 @@ func TestRespondWorker_NoLLMConfiguredCancelsInsteadOfRetrying(t *testing.T) {
 	require.True(t, errors.As(err, &cancel), "an unconfigured LLM cancels the job; retrying cannot help")
 	require.ErrorIs(t, err, reason.ErrNotConfigured)
 }
+
+// A model that returns an unusable plan twice must not burn River's retry
+// budget (two LLM calls per attempt) on the same prompt: the job is cancelled,
+// no decision is recorded, and the next enrichment decides the finding again.
+func TestRespondWorker_UnusablePlanCancelsInsteadOfRetrying(t *testing.T) {
+	wrapped := fmt.Errorf("Decide: reason: %w", fmt.Errorf("%w: %w", reason.ErrUnusablePlan, errors.New("placeholder summary")))
+	decider := &fakeDecider{err: wrapped}
+	w := &RespondWorker{respond: decider}
+	err := w.Work(context.Background(), &river.Job[DecideArgs]{Args: DecideArgs{Finding: finding.Finding{ID: "f1"}}})
+	var cancel *river.JobCancelError
+	require.True(t, errors.As(err, &cancel), "an unusable plan cancels the job; the same prompt will not improve")
+	require.ErrorIs(t, err, reason.ErrUnusablePlan)
+	require.Equal(t, "f1", decider.got.ID)
+}

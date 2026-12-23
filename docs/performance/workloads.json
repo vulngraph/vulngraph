@@ -6238,6 +6238,7 @@
         "module:internal/app/mcp/tools_investigate.go",
         "module:internal/app/mcp/tools_knowledge.go",
         "module:internal/app/mcp/tools_list_args.go",
+        "module:internal/app/mcp/tools_locations.go",
         "module:internal/app/mcp/tools_note.go",
         "module:internal/app/mcp/tools_notes_read.go",
         "module:internal/app/mcp/tools_ops.go",

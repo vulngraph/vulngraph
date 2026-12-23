@@ -1632,7 +1632,8 @@ groups:
           description: >-
             The job runs about 30 minutes after worker start and every 6h, so two intervals with zero ok
             outcomes means every AWS connector is failing. Read the outcome label to
-            see which class (permission_denied, config_error, credential_error, api_error, store_error)
+            see which class (permission_denied, config_error, credential_error, api_error, store_error,
+            or not_attempted when runs keep ending before they reach a connector)
             and graph_cost_last_success_timestamp_seconds to see whether any connector
             ever stored a snapshot in this process's lifetime.
 

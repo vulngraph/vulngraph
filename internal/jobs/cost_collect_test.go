@@ -25,8 +25,12 @@ func (f *fakeCostConnectors) List(context.Context, bool) ([]connector.Connector,
 	return f.list, f.listErr
 }
 
-func (f *fakeCostConnectors) Get(_ context.Context, id string) (connector.Connector, error) {
+// Get fails on a done context, as the real config read does.
+func (f *fakeCostConnectors) Get(ctx context.Context, id string) (connector.Connector, error) {
 	f.gets = append(f.gets, id)
+	if err := ctx.Err(); err != nil {
+		return connector.Connector{}, err
+	}
 	if err := f.getErr[id]; err != nil {
 		return connector.Connector{}, err
 	}
@@ -46,6 +50,8 @@ type fakeCostCollector struct {
 	recorded     []costdata.CollectStatus
 	notAttempted []string
 	runs         []bool
+	// onCollect runs inside Collect, e.g. to cancel the run mid-way.
+	onCollect func()
 }
 
 func (f *fakeCostCollector) Statuses(context.Context) ([]costdata.CollectStatus, error) {
@@ -54,6 +60,9 @@ func (f *fakeCostCollector) Statuses(context.Context) ([]costdata.CollectStatus,
 
 func (f *fakeCostCollector) Collect(_ context.Context, connectorID, accountID string, _ awssdk.Config) (costdata.CollectStatus, error) {
 	f.collected = append(f.collected, collectCall{connectorID, accountID})
+	if f.onCollect != nil {
+		f.onCollect()
+	}
 	err := f.results[connectorID]
 	st := costdata.CollectStatus{ConnectorID: connectorID, AccountID: accountID, Outcome: costdata.ClassifyCollectError(err)}
 	if o, ok := f.outcomes[connectorID]; ok {
@@ -320,4 +329,49 @@ func TestCostCollectWorker_LogsNameTheFix(t *testing.T) {
 	})
 	require.Contains(t, out, `"required_permission":"ce:GetCostAndUsage"`)
 	require.Contains(t, out, "trust policy")
+}
+
+// A deploy cancels the run after its soft stop. The loop stops there and the
+// remaining connectors keep their status: started on the dead context, their
+// config read would fail and be recorded as a false config_error.
+func TestCostCollectWorker_CancelledRunLeavesTheRestUntouched(t *testing.T) {
+	conns := &fakeCostConnectors{list: []connector.Connector{
+		{ID: "c-1", Type: connector.TypeAWS}, {ID: "c-2", Type: connector.TypeAWS}, {ID: "c-3", Type: connector.TypeAWS},
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	costs := &fakeCostCollector{onCollect: cancel}
+	m := &fakeCostMetrics{}
+
+	err := newCostWorker(conns, costs, m, okAWSConfig).Work(ctx, nil)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, []string{"c-1"}, conns.gets, "no connector is started after the cancel")
+	require.Empty(t, costs.recorded, "nothing is recorded as a config error")
+	require.Empty(t, costs.notAttempted, "the remaining connectors are left untouched")
+	require.Equal(t, []string{costdata.OutcomeOK}, m.outcomes)
+}
+
+// A context error is never a config error, wherever it surfaces: a config read
+// cut off by cancellation, and a Cost Explorer call cancelled mid-way (which
+// returns no outcome), leave the stored status and the metric alone.
+func TestCostCollectWorker_ContextErrorIsNeverAConfigError(t *testing.T) {
+	conns := &fakeCostConnectors{}
+	costs := &fakeCostCollector{}
+	m := &fakeCostMetrics{}
+	w := newCostWorker(conns, costs, m, okAWSConfig)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	w.collectOne(ctx, "c-1")
+	require.Equal(t, []string{"c-1"}, conns.gets)
+	require.Empty(t, costs.recorded)
+	require.Empty(t, m.outcomes)
+
+	cancelled := &fakeCostCollector{
+		results:  map[string]error{"c-2": context.Canceled},
+		outcomes: map[string]string{"c-2": ""},
+	}
+	m = &fakeCostMetrics{}
+	newCostWorker(&fakeCostConnectors{}, cancelled, m, okAWSConfig).collectOne(context.Background(), "c-2")
+	require.Len(t, cancelled.collected, 1)
+	require.Empty(t, m.outcomes, "no outcome was classified, so none is counted")
 }

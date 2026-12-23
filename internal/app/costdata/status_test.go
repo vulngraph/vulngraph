@@ -235,8 +235,7 @@ func TestCollect_EmptyResultIsNotSuccess(t *testing.T) {
 // wrapped, never swallowed.
 func TestCollect_ErrorIsClassifiedAndRecorded(t *testing.T) {
 	svc := NewService(&fakeRepo{})
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // force the SDK call to fail fast without network access
+	ctx := expiredCtx(t) // the SDK call fails fast without network access
 
 	st, err := svc.Collect(ctx, "c-1", "1234567890", awssdk.Config{Region: "us-east-1"})
 	require.Error(t, err)
@@ -257,8 +256,7 @@ func TestRecordStatus_StoreFailureIsReturned(t *testing.T) {
 	err := svc.RecordStatus(context.Background(), CollectStatus{ConnectorID: "c-1", Outcome: OutcomeConfigError})
 	require.ErrorContains(t, err, "pg down")
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	ctx := expiredCtx(t)
 	_, err = svc.Collect(ctx, "c-1", "", awssdk.Config{Region: "us-east-1"})
 	require.ErrorContains(t, err, "pg down", "the Cost Explorer error and the lost status are both reported")
 }
@@ -331,8 +329,7 @@ func TestNewStatusResponse_CollectionState(t *testing.T) {
 // timeout leaves an old "ok" on the Cost page.
 func TestCollect_StatusIsWrittenAfterTheAttemptTimedOut(t *testing.T) {
 	repo := &fakeRepo{}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	ctx := expiredCtx(t)
 	st, err := NewService(repo).Collect(ctx, "c-1", "", awssdk.Config{Region: "us-east-1"})
 	require.Error(t, err)
 	require.NoError(t, repo.statusCtxErr, "the status write ran on the cancelled context")
@@ -349,4 +346,26 @@ func TestBilled(t *testing.T) {
 	} {
 		require.Equalf(t, want, Billed(outcome), "outcome %q", outcome)
 	}
+}
+
+// expiredCtx is a context whose deadline has passed: the timed-out attempt,
+// which is recorded.
+func expiredCtx(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	t.Cleanup(cancel)
+	return ctx
+}
+
+// A cancelled call (a deploy's shutdown) is not a Cost Explorer failure: it
+// returns no outcome and stores none, so the connector keeps its last status
+// instead of a billed-looking api_error that the next run would skip for 5h.
+func TestCollect_CancelledStoresNothing(t *testing.T) {
+	repo := &fakeRepo{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	st, err := NewService(repo).Collect(ctx, "c-1", "", awssdk.Config{Region: "us-east-1"})
+	require.Error(t, err)
+	require.Empty(t, st.Outcome)
+	require.Empty(t, repo.statuses)
 }

@@ -50,7 +50,8 @@ func NewService(repo Repo) *Service {
 // It returns the classified CollectStatus as well as the error, and stores that
 // status, so a caller cannot accidentally reduce a permission denial to "nothing
 // happened". A status that cannot be stored is part of the returned error, with
-// the outcome still set. A nil error with Outcome == OutcomeEmpty is a real
+// the outcome still set. A cancelled call returns no outcome and stores none. A
+// nil error with Outcome == OutcomeEmpty is a real
 // outcome, not a success: SaveSnapshots is a no-op on an empty batch, so before
 // this the "the API returned nothing" case was indistinguishable from a healthy
 // collection.
@@ -63,6 +64,12 @@ func (s *Service) Collect(ctx context.Context, connectorID, accountID string, aw
 
 	entries, err := collectaws.FetchCostByService(ctx, awsCfg, 30)
 	if err != nil {
+		// Cancelled (a shutdown), not timed out: nothing is known about the
+		// connector, so no outcome is classified or stored. A deadline is a real
+		// timeout and is recorded below.
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return st, fmt.Errorf("Collect: %w", err)
+		}
 		st.Outcome = ClassifyCollectError(err)
 		return st, fmt.Errorf("Collect: %w", errors.Join(err, s.saveStatus(ctx, st)))
 	}

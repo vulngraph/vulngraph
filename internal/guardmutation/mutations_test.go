@@ -4285,6 +4285,29 @@ var mutations = []Mutation{
 			"pulled and billed again on every run and every leader election",
 	},
 	{
+		Guard: "TestCostCollectWorker_CancelledRunLeavesTheRestUntouched", Pkg: "./internal/jobs",
+		File: "internal/jobs/cost_collect.go",
+		Old:  "\t\tif err := ctx.Err(); err != nil {\n",
+		New:  "\t\tif err := ctx.Err(); err != nil && false {\n",
+		Why: "a deploy's cancel does not stop the run, so every remaining connector is started on the dead " +
+			"context, its config read fails, and each is reported as a config error until the next run",
+	},
+	{
+		Guard: "TestCostCollectWorker_ContextErrorIsNeverAConfigError", Pkg: "./internal/jobs",
+		File: "internal/jobs/cost_collect.go",
+		Old:  "\tif ctx.Err() != nil {\n\t\tlog.FromContext(ctx).Warn().Err(cause)",
+		New:  "\tif false {\n\t\tlog.FromContext(ctx).Warn().Err(cause)",
+		Why:  "a config read cut off by cancellation is recorded as config_error (\"connector config unusable\")",
+	},
+	{
+		Guard: "TestCollect_CancelledStoresNothing", Pkg: "./internal/app/costdata",
+		File: "internal/app/costdata/service.go",
+		Old:  "\t\tif errors.Is(ctx.Err(), context.Canceled) {\n",
+		New:  "\t\tif false {\n",
+		Why: "a Cost Explorer call cancelled by shutdown is stored as api_error, which counts as billed, so the " +
+			"connector is skipped as recently collected for 5 hours",
+	},
+	{
 		Guard: "TestCostCollectWorker_LeastRecentlyAttemptedFirst", Pkg: "./internal/jobs",
 		File: "internal/jobs/cost_collect.go",
 		Old:  "\tleastRecentlyAttemptedFirst(due, statuses)\n",

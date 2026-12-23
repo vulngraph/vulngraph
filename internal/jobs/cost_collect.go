@@ -154,6 +154,15 @@ func (w *CostCollectWorker) Work(ctx context.Context, _ *river.Job[CostCollectAr
 
 	deadline, hasDeadline := ctx.Deadline()
 	for i, id := range due {
+		// A cancelled run (a deploy's SIGTERM, after the soft stop) stops here
+		// and leaves the remaining connectors' status as it was: starting them
+		// would fail their config read on the dead context and record a false
+		// config error.
+		if err := ctx.Err(); err != nil {
+			log.FromContext(ctx).Warn().Int("connectors", len(due)-i).
+				Msg("cost collect: run cancelled; the remaining connectors keep their last status")
+			return fmt.Errorf("cost_collect: %w", err)
+		}
 		if hasDeadline && time.Until(deadline) < costCollectPerConnector {
 			w.notAttempted(ctx, due[i:])
 			return nil
@@ -235,6 +244,12 @@ func (w *CostCollectWorker) collectOne(parent context.Context, connectorID strin
 		return
 	}
 	st, err := w.deps.Costs.Collect(ctx, connectorID, accountID, awsCfg)
+	if st.Outcome == "" {
+		// Cancelled mid-call: no outcome was classified or stored.
+		logger.Warn().Err(err).Str("connector_id", connectorID).
+			Msg("cost collect: cancelled during the Cost Explorer call; status left as it was")
+		return
+	}
 	w.metrics.ObserveCostCollect(st.Outcome)
 	switch st.Outcome {
 	case costdata.OutcomePermissionDenied:
@@ -270,7 +285,16 @@ func (w *CostCollectWorker) collectOne(parent context.Context, connectorID strin
 
 // configError reports a connector whose config never produced an AWS config,
 // so Collect was never reached.
+//
+// A failure because the context ended (the run was cancelled, or this
+// connector's budget ran out mid-read) says nothing about the config, so it is
+// logged and the stored status is left as it was.
 func (w *CostCollectWorker) configError(ctx context.Context, st costdata.CollectStatus, cause error) {
+	if ctx.Err() != nil {
+		log.FromContext(ctx).Warn().Err(cause).Str("connector_id", st.ConnectorID).
+			Msg("cost collect: connector config read cut off by cancellation; status left as it was")
+		return
+	}
 	w.metrics.ObserveCostCollect(costdata.OutcomeConfigError)
 	st.Outcome = costdata.OutcomeConfigError
 	logger := log.FromContext(ctx)

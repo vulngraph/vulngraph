@@ -8146,8 +8146,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestRepositoryLineageResponseCarriesTheRepositoriesWithoutAnSBOM", Pkg: "./internal/app/findingctx",
 		File: "internal/app/findingctx/handler.go",
-		Old:  ", WithoutSBOM: int(sc.SBOM.NotEnabled),",
-		New:  ",",
+		Old:  "\t\t\tout.RepositoryLineage.WithoutSBOM = &n\n",
+		New:  "\t\t\t_ = n\n",
 		Why: "the count of repositories without a dependency graph never reaches the API, so a client cannot tell " +
 			"uncovered repositories from clean ones",
 	},

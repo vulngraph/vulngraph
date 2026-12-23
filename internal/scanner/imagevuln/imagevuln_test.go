@@ -80,6 +80,12 @@ func TestScanImage_EmitsFindingsAssetsEdges(t *testing.T) {
 	// gets a package asset + a runs_package edge from the image node.
 	require.Len(t, res.Assets, 3)
 	require.Len(t, res.Edges, 3)
+	// A package node is shared by every image that ships it: one image's ref,
+	// or a provider guessed for all of them, would misdescribe it.
+	for _, a := range res.Assets {
+		require.NotContains(t, a.Metadata, "image_ref", a.ID)
+		require.Empty(t, a.Provider, "no one provider describes a package every image ships")
+	}
 	for _, e := range res.Edges {
 		require.Equal(t, "runs_package", e.EdgeType)
 		require.Equal(t, "image/sha256:abc123", e.SrcID)

@@ -21,7 +21,7 @@ const pkgAsset = {
   last_seen: "2026-06-10T00:00:00Z",
   environment: "unknown",
   environment_source: "",
-  metadata: { image_ref: "111122223333.dkr.ecr.eu-west-1.amazonaws.com/example/app", version: "1.2.0" },
+  metadata: { image_ref: "111122223333.dkr.ecr.eu-west-1.amazonaws.com/example/app", version: "1.2.0", provider_as_of: "2026-06-09T00:00:00Z" },
 };
 
 const runningImage = {
@@ -33,6 +33,7 @@ const runningImage = {
   region: "eu-west-1",
   provider: "aws",
   in_registry: true,
+  in_registry_known: true,
   running_count: 2,
   running_known: true,
   running: [{ id: "pod/1", type: "k8s_pod", name: "app-1", cluster: "prod-cluster", namespace: "web" }],
@@ -48,6 +49,7 @@ const registryImage = {
   region: "eu-west-1",
   provider: "aws",
   in_registry: true,
+  in_registry_known: true,
   running_count: 0,
   running_known: true,
   running: [],
@@ -97,6 +99,7 @@ test("a package page shows where it is installed instead of a provider, account 
   expect(screen.queryByText("Cluster")).not.toBeInTheDocument();
   expect(screen.queryByText(/dkr\.ecr.*example\/app$/)).not.toBeInTheDocument();
   expect(screen.queryByText("Image ref")).not.toBeInTheDocument();
+  expect(screen.queryByText("Provider as of")).not.toBeInTheDocument();
   // The version is still the package's own fact.
   expect(screen.getByText("1.2.0")).toBeInTheDocument();
 });

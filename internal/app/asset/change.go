@@ -44,6 +44,9 @@ func DiffFields(old, next Asset) []FieldChange {
 		add("tag:"+k, ov[0], ov[1])
 	}
 	for k, ov := range diffMaps(old.Metadata, next.Metadata) {
+		if carriedUnknown(k, next) {
+			continue
+		}
 		add("meta:"+k, ov[0], ov[1])
 	}
 
@@ -81,6 +84,25 @@ func capChangeValue(v string) string {
 	}
 	sum := sha256.Sum256([]byte(v))
 	return fmt.Sprintf("%s…[%dB sha256:%x]", v[:changeValueCap], len(v), sum[:4])
+}
+
+// carriedUnknown reports whether metadata key k, absent from next, is a
+// carried fact next's writer does not know rather than one it removed. The
+// stored row may carry facts (Service.carryForward) that a workload's or an
+// image scan's row never has: their absence there is unknown, not a change.
+// in_registry_as_of and provider_as_of only ever exist on a carried row, so a
+// source's own row lacking them is no change either.
+func carriedUnknown(k string, next Asset) bool {
+	if _, present := next.Metadata[k]; present {
+		return false
+	}
+	switch k {
+	case MetaInRegistryAsOf, MetaProviderAsOf:
+		return true
+	case MetaInRegistry, MetaPushedAt:
+		return next.Type == "container_image" && next.Metadata[MetaInRegistry] != "true"
+	}
+	return false
 }
 
 // diffMaps returns the union of keys whose values differ between two maps,

@@ -3,6 +3,7 @@ package aws
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -18,7 +19,9 @@ import (
 // Registry images become container_image assets so the image-vulnerability
 // sweep scans them whether or not a workload runs them yet. The same digest
 // keys the same node as a running image (collect.ImageAssetID), so an image
-// that is also deployed is one node, not two.
+// that is also deployed is one node, not two; collect.MergeImageAssets and
+// asset.Service's write keep this listing's registry facts on it when a
+// workload's row for the digest is written too.
 //
 // The bounds are a safety valve on API calls and scan load, not a completeness
 // claim: a repository's newest ecrImagesPerRepo pushes are listed, at most
@@ -73,7 +76,7 @@ func collectECRImageList(ctx context.Context, client ecrImagesAPI, region, accou
 				}
 				a := collect.ImageAsset(collect.RunningImage{Ref: uri + tagSuffix(img.ImageTags), Digest: digest},
 					asset.ProviderAWS, region, accountID, now)
-				a.Metadata["in_registry"] = "true"
+				a.Metadata[asset.MetaInRegistry] = "true"
 				if img.ImagePushedAt != nil {
 					a.Metadata["pushed_at"] = img.ImagePushedAt.UTC().Format(time.RFC3339)
 				}
@@ -97,13 +100,15 @@ func joinFailed(failed []string) error {
 	return fmt.Errorf("collectECRImageList: images unreadable in %d repositories: %s", len(failed), strings.Join(failed, ", "))
 }
 
-// tagSuffix names the newest tag after the repository so the display name is
-// useful; the digest, not the tag, is the identity.
+// tagSuffix names one of the image's tags after the repository so the display
+// name is useful; the digest, not the tag, is the identity. ECR returns a
+// digest's tags in no defined order, so the lowest sorted tag is taken: the
+// same image always gets the same name.
 func tagSuffix(tags []string) string {
 	if len(tags) == 0 {
 		return ""
 	}
-	return ":" + tags[0]
+	return ":" + slices.Min(tags)
 }
 
 func newestImages(ctx context.Context, client ecrImagesAPI, repo string, limit int) ([]ecrtypes.ImageDetail, error) {

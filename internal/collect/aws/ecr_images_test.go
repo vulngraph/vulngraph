@@ -74,3 +74,18 @@ func TestCollectECRImageList_BoundsPerRepo(t *testing.T) {
 	assert.Len(t, got, ecrImagesPerRepo)
 	assert.Equal(t, "image/sha256:000", got[0].ID)
 }
+
+func TestTagSuffix_IsIndependentOfTagOrder(t *testing.T) {
+	cases := []struct {
+		tags []string
+		want string
+	}{
+		{nil, ""},
+		{[]string{"v2"}, ":v2"},
+		{[]string{"v2", "latest", "v10"}, ":latest"},
+		{[]string{"v10", "v2", "latest"}, ":latest"},
+	}
+	for _, c := range cases {
+		assert.Equal(t, c.want, tagSuffix(c.tags), "%v", c.tags)
+	}
+}

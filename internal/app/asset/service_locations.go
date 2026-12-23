@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Locations reads where a package is installed (the container images with a
@@ -70,7 +71,7 @@ func (s *Service) Locations(ctx context.Context, id string, f LocationsFilter) (
 		byID[r.ID] = r
 	}
 	for _, imageID := range imageIDs {
-		im := installedImage(imageID, byID[imageID])
+		im := installedImage(imageID, byID[imageID], s.now())
 		// An image whose row is missing has no account to prove it in scope.
 		if len(f.AccountIn) > 0 && !slices.Contains(f.AccountIn, im.AccountID) {
 			continue
@@ -104,15 +105,31 @@ func (s *Service) Locations(ctx context.Context, id string, f LocationsFilter) (
 	return out, nil
 }
 
-func installedImage(id string, row Asset) InstalledImage {
+// installedImage shapes an image row as a location. A registry verdict is
+// read only while its listing is fresh (CarriedFactFresh): a listing's own
+// row is as of its last_seen, a carried one as of in_registry_as_of. An older
+// verdict, or an unparseable listing time, is unknown. The push time is shown
+// whatever the verdict's age.
+func installedImage(id string, row Asset, now time.Time) InstalledImage {
+	asOf := row.Metadata[MetaInRegistryAsOf]
+	listedAt := row.LastSeen
+	if asOf != "" {
+		listedAt, _ = time.Parse(time.RFC3339, asOf)
+	}
+	listed := row.Metadata[MetaInRegistry] == "true" && CarriedFactFresh(listedAt, now)
 	im := InstalledImage{
-		ID:         id,
-		Digest:     row.Metadata["image_id"],
-		AccountID:  row.AccountID,
-		Region:     row.Region,
-		Provider:   row.Provider,
-		InRegistry: row.Metadata["in_registry"] == "true",
-		PushedAt:   row.Metadata["pushed_at"],
+		ID:              id,
+		Digest:          row.Metadata["image_id"],
+		AccountID:       row.AccountID,
+		Region:          row.Region,
+		Provider:        row.Provider,
+		InRegistry:      listed,
+		InRegistryKnown: listed,
+		// A push time does not go stale; only the verdict expires.
+		PushedAt: row.Metadata[MetaPushedAt],
+	}
+	if listed {
+		im.InRegistryAsOf = asOf
 	}
 	// An image id is "image/<digest>", so the digest survives a missing row or
 	// a collector that did not record image_id.
@@ -155,7 +172,7 @@ func (s *Service) attachRunning(ctx context.Context, out *Locations, accountIn [
 			continue
 		}
 		byImage[e.DstID] = append(byImage[e.DstID], RunningWorkload{
-			ID: w.ID, Type: w.Type, Name: w.Name, Cluster: w.Region,
+			ID: w.ID, Type: w.Type, Name: w.Name, Cluster: workloadCluster(w),
 			Namespace: w.Metadata["namespace"], AccountID: w.AccountID,
 		})
 	}
@@ -167,6 +184,23 @@ func (s *Service) attachRunning(ctx context.Context, out *Locations, accountIn [
 		out.Images[i].Running = running[:min(len(running), maxRunningShown)]
 	}
 	return nil
+}
+
+// workloadCluster names the cluster a workload runs in: an ECS service's
+// cluster (the name in its recorded cluster ARN), or a Kubernetes workload's
+// cluster, which the Kubernetes collector records as the asset's region. Any
+// other workload has no cluster, and its region is never reported as one.
+func workloadCluster(w Asset) string {
+	if c := w.Metadata["cluster"]; c != "" {
+		if _, name, ok := strings.Cut(c, ":cluster/"); ok && name != "" {
+			return name
+		}
+		return c
+	}
+	if w.Provider == ProviderKubernetes {
+		return w.Region
+	}
+	return ""
 }
 
 // attachOwners fills each image's linked repositories from its fresh defined_in

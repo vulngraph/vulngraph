@@ -61,6 +61,34 @@ test("renders an asset and its blast radius", async () => {
   expect(screen.queryByText(/Isolated/)).not.toBeInTheDocument();
 });
 
+test("an image page hides the raw registry verdict, which may have expired, but keeps the push time", async () => {
+  const image = {
+    ...asset,
+    id: "img-1",
+    name: "web",
+    type: "container_image",
+    metadata: {
+      image_ref: "web:1",
+      in_registry: "true",
+      in_registry_as_of: "2026-01-01T00:00:00Z",
+      pushed_at: "2025-12-31T00:00:00Z",
+    },
+  };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/img-1", () => HttpResponse.json(image)),
+    http.get("/api/assets/img-1/blast-radius", () =>
+      HttpResponse.json({ seed_id: "img-1", max_depth: 2, truncated: false, assets: [image], edges: [] }),
+    ),
+  );
+  renderApp("/investigate/assets/img-1");
+
+  expect(await screen.findByText("Pushed at")).toBeInTheDocument();
+  expect(screen.getByText("Image ref")).toBeInTheDocument();
+  expect(screen.queryByText("In registry")).not.toBeInTheDocument();
+  expect(screen.queryByText("In registry as of")).not.toBeInTheDocument();
+});
+
 function diskScanAsset(diskScan: Record<string, unknown>) {
   server.use(
     meHandler("viewer"),

@@ -140,8 +140,8 @@ func PURLVersion(purlType, version string) string {
 // Provider is descriptive on a package node, never a key: package assets are
 // keyed by purl and are already written by three producers that each stamp a
 // different provider (the repo SBOM collector writes github, the image scanner
-// writes kubernetes). An asset type absent here yields an empty provider rather
-// than a guess.
+// writes none, and the asset write then keeps the stored one). An asset type
+// absent here yields an empty provider rather than a guess.
 var vmProviders = map[string]asset.Provider{
 	"ec2_instance": asset.ProviderAWS,
 	"gce_instance": asset.ProviderGCP,

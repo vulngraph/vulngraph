@@ -215,6 +215,10 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	}
 	if runErr == nil {
 		w.inventory.apply(ctx, c, &res)
+		// One row per image before anything hashes or writes them: a registry
+		// listing's row and a workload's row for the same digest would otherwise
+		// race, and the last one written erases the other's facts.
+		res.Assets = collect.MergeImageAssets(res.Assets)
 	}
 	var findingCount, changedAssets int
 	var skipped bool

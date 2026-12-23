@@ -10,6 +10,18 @@ import (
 // defined: only packages and container images have them.
 var ErrNoLocations = errors.New("asset: locations are defined for packages and container images only")
 
+// MetaInRegistry is "true" on a container_image row a registry listing
+// returned. Absent is unknown, never "not in a registry": a workload running an
+// image says nothing about the registry it came from, and a listing that did
+// not return a digest does not prove it absent (the listing and the workload
+// are read at different moments, and a multi-arch image's platform digest may
+// not be listed as its own image). MetaPushedAt is the push time that listing
+// reported.
+const (
+	MetaInRegistry = "in_registry"
+	MetaPushedAt   = "pushed_at"
+)
+
 const (
 	// DefaultLocationImages and MaxLocationImages bound how many images one
 	// locations read returns; a package shipped in more is reported truncated.
@@ -87,8 +99,15 @@ type InstalledImage struct {
 	AccountID  string
 	Region     string
 	Provider   Provider
-	InRegistry bool
-	PushedAt   string
+	// InRegistry and InRegistryKnown are true when a registry listing returned
+	// the image. Otherwise both are false and the registry state is unknown:
+	// nothing here proves an image absent from a registry.
+	// InRegistryAsOf is set when the verdict was carried from an earlier
+	// listing onto a row another writer wrote: when that listing read the image.
+	InRegistry      bool
+	InRegistryKnown bool
+	InRegistryAsOf  string
+	PushedAt        string
 	// RunningCount is the number of live workloads with a fresh runs_image
 	// edge to the image; Running lists the first few. RunningKnown is false
 	// when the workload read was cut short and found none for this image.
@@ -101,6 +120,8 @@ type InstalledImage struct {
 }
 
 // RunningWorkload is a workload (pod, ECS service, ...) running an image.
+// Cluster is the ECS or Kubernetes cluster it runs in, empty when it runs in
+// none or none is recorded; it is never a region.
 type RunningWorkload struct {
 	ID        string
 	Type      string

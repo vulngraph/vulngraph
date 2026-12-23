@@ -61,7 +61,10 @@ export function AssetDetail() {
   const classification = useAssetClassification(id);
   const classes = (classification.data?.classes ?? []).filter(Boolean);
   const contextEntries = Object.entries(asset.data?.metadata ?? {}).filter(
-    ([k, v]) => v && !(isPackage && PACKAGE_HIDDEN_METADATA.has(k)),
+    ([k, v]) =>
+      v &&
+      !(isPackage && PACKAGE_HIDDEN_METADATA.has(k)) &&
+      !(asset.data?.type === "container_image" && IMAGE_HIDDEN_METADATA.has(k)),
   );
 
   function openChat() {
@@ -308,7 +311,15 @@ export function AssetDetail() {
 // Image coordinates the single package asset cannot honestly carry: they belong
 // to whichever image wrote the asset last. Each image's own page and the
 // Installed-in table show them per image.
-const PACKAGE_HIDDEN_METADATA = new Set(["image_ref", "image_id", "in_registry", "pushed_at", "cluster"]);
+// provider_as_of is the bookkeeping time of a carried provider, not a fact
+// about the package.
+const PACKAGE_HIDDEN_METADATA = new Set(["image_ref", "image_id", "in_registry", "pushed_at", "cluster", "provider_as_of"]);
+
+// A stored registry verdict expires 72 hours after its listing, which the raw
+// metadata cannot show: an expired in_registry would still read "true". The
+// locations read (GET /api/assets/{id}/locations) gives the checked verdict.
+// The push time does not go stale and stays shown.
+const IMAGE_HIDDEN_METADATA = new Set(["in_registry", "in_registry_as_of"]);
 
 function probeOf<T>(q: { isError: boolean; data?: T }, count: (d: T) => number): Probe {
   if (q.isError) return { status: "error", count: 0 };

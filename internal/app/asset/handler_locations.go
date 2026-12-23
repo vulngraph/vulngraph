@@ -37,8 +37,12 @@ type locationImage struct {
 	AccountID  string `json:"account_id,omitempty"`
 	Region     string `json:"region,omitempty"`
 	Provider   string `json:"provider,omitempty"`
-	InRegistry bool   `json:"in_registry"`
-	PushedAt   string `json:"pushed_at,omitempty"`
+	// InRegistryKnown false means no registry listing returned the image: the
+	// registry state is unknown, and in_registry false is not a measurement.
+	InRegistry      bool   `json:"in_registry"`
+	InRegistryKnown bool   `json:"in_registry_known"`
+	InRegistryAsOf  string `json:"in_registry_as_of,omitempty"`
+	PushedAt        string `json:"pushed_at,omitempty"`
 	// RunningKnown false means the workload read was cut short and found none
 	// for this image: running_count 0 is then not a measurement.
 	RunningCount int                   `json:"running_count"`
@@ -81,7 +85,7 @@ func ToLocationsResponse(l Locations) LocationsResponse {
 		out := locationImage{
 			ID: im.ID, Repository: im.Repository, Tag: im.Tag, Digest: im.Digest,
 			AccountID: im.AccountID, Region: im.Region, Provider: string(im.Provider),
-			InRegistry: im.InRegistry, PushedAt: im.PushedAt,
+			InRegistry: im.InRegistry, InRegistryKnown: im.InRegistryKnown, InRegistryAsOf: im.InRegistryAsOf, PushedAt: im.PushedAt,
 			RunningCount: im.RunningCount, RunningKnown: im.RunningKnown,
 			Running:    make([]runningWorkloadResp, 0, len(im.Running)),
 			OwnerKnown: len(im.Owners) > 0, Owners: make([]imageOwnerResponse, 0, len(im.Owners)),

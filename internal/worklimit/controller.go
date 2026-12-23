@@ -23,9 +23,10 @@ const (
 )
 
 // Controller is process-local: one instance must be shared by queues and graph
-// startup/recovery paths. Heavy phases drain earlier work before starting.
-// This is deliberately conservative; larger containers do not silently permit
-// overlapping full graph replacements and correlation indexes.
+// startup/recovery paths. At most one heavy phase runs at a time. It starts
+// beside light work only while fresh memory telemetry shows headroom for its
+// reservation plus a light allowance; otherwise it drains admitted work and runs
+// alone. Unknown or stale telemetry admits nothing.
 type Controller struct {
 	mu            sync.Mutex
 	read          func() (Sample, error)
@@ -42,6 +43,7 @@ type Controller struct {
 	tuneSample    Sample
 	waitOrder     uint64
 	lastDeferred  time.Time
+	lastOrdered   time.Time
 	changed       chan struct{}
 	reclaimMemory func()
 	reclaiming    bool
@@ -54,11 +56,23 @@ type Controller struct {
 	// the sum claimed by keyed work now running. See RunKeyedBefore.
 	held     map[string]int64
 	reserved int64
+	// reserve is the memory a heavy class claims at admission, and peak is what
+	// its last execution measurably added. See headroom.go.
+	reserve map[Class]int64
+	peak    map[Class]int64
+	// heavyBase and heavyProjected are the used memory at the running heavy
+	// phase's admission and its projection; heavyPeak is the most it has added.
+	heavyBase, heavyProjected, heavyPeak int64
+	// lightPending is the allowance of light work admitted since the last
+	// sample, which that sample cannot show yet.
+	lightPending int64
 }
 
 func New(read func() (Sample, error)) *Controller {
 	return &Controller{read: read, now: time.Now, active: map[uint64]context.CancelCauseFunc{},
 		classes: map[Class]int{}, waiting: map[*waitTicket]Class{}, held: map[string]int64{},
+		reserve:       map[Class]int64{Graph: defaultGraphReserve, Correlate: defaultCorrelateReserve, Bulk: defaultBulkReserve},
+		peak:          map[Class]int64{},
 		changed:       make(chan struct{}),
 		reclaimMemory: debug.FreeOSMemory,
 		status:        Status{State: "unknown", Reason: "resource telemetry has not been read"}}
@@ -115,6 +129,10 @@ func (c *Controller) Refresh() {
 	c.status.ObservedAt = sample.At
 	c.status.MemoryLimitBytes, c.status.MemoryUsedBytes = sample.MemoryLimit, sample.MemoryUsed
 	c.status.CPUQuota = sample.CPUQuota
+	c.lightPending = 0
+	if c.heavy != "" {
+		c.heavyPeak = max(c.heavyPeak, sample.MemoryUsed-c.heavyBase)
+	}
 	c.status.CPUKnown = false
 	c.status.CPUUtilization = 0
 	if sample.MemoryLimit <= 0 {
@@ -171,6 +189,9 @@ func (c *Controller) Refresh() {
 			c.setLimited("throttled", "CPU pressure; increase worker CPU for more concurrency", now)
 		} else {
 			c.status.State, c.status.Reason = "ready", "work admitted within configured capacity"
+			if !c.lastOrdered.IsZero() && now.Sub(c.lastOrdered) <= RetryAfter {
+				c.status.Reason = "work is waiting its turn behind earlier work; memory and CPU are not limiting"
+			}
 			c.status.LimitedSince = time.Time{}
 		}
 	}
@@ -203,18 +224,21 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
-	deferWork := func(reason string, waitForSlot bool) (context.Context, func(), error) {
-		c.status.Deferred++
-		c.lastDeferred = now
-		if c.status.RequiredFreeBytes == 0 && !c.paused {
-			c.setLimited("throttled", reason, now)
+	deferWork := func(reason string, waitForSlot bool, cause refusalCause) (context.Context, func(), error) {
+		if cause == causeOrdering {
+			c.lastOrdered = now
+		} else {
+			c.lastDeferred = now
+			if c.status.RequiredFreeBytes == 0 && !c.paused {
+				c.setLimited("throttled", reason, now)
+			}
 		}
 		return nil, nil, &deferral{reason: reason, waitForSlot: waitForSlot}
 	}
 	// An indivisible blocked graph must not keep the drain preference: sync and
 	// correlation can still make progress between bounded graph retry probes.
 	if c.status.RequiredFreeBytes > 0 && class == Graph && now.Sub(c.blockedAt) < time.Minute {
-		return deferWork("previous graph allocation could not fit; waiting before retry", false)
+		return deferWork("previous graph allocation could not fit; waiting before retry", false, causeResource)
 	}
 	if _, exists := c.waiting[ticket]; !exists {
 		c.waitOrder++
@@ -222,46 +246,45 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 		c.waiting[ticket] = class
 	}
 	if c.reclaiming {
-		return deferWork("memory reclamation is still running", false)
+		return deferWork("memory reclamation is still running", false, causeResource)
 	}
 	if c.paused || c.status.ObservedAt.IsZero() || now.Sub(c.status.ObservedAt) > 2*time.Second {
-		return deferWork("resource pressure or unknown telemetry", false)
-	}
-	if c.heavy != "" {
-		return deferWork("a heavy phase is active", true)
+		return deferWork("resource pressure or unknown telemetry", false, causeResource)
 	}
 	if isHeavy(class) {
-		if len(c.active) != 0 {
-			return deferWork("draining active work before heavy phase", true)
+		if c.heavy != "" {
+			return deferWork("another heavy phase is running", true, causeOrdering)
+		}
+		if len(c.active) != 0 && !c.heavyFitsLocked(class) {
+			return deferWork("draining active work: not enough memory headroom to run the heavy phase beside it", true, causeResource)
 		}
 		if class == Bulk {
 			for other := range c.waiting {
 				if other.priority {
-					return deferWork("a graph build with nothing to serve is waiting", true)
+					return deferWork("a graph build with nothing to serve is waiting", true, causeOrdering)
 				}
 			}
 		}
 		passFrom := c.firstPassableOrderLocked(ticket)
 		for other := range c.waiting {
 			if other.order < ticket.order && other.order < passFrom {
-				return deferWork("earlier work is waiting before heavy phase", true)
+				return deferWork("earlier work is waiting before heavy phase", true, causeOrdering)
 			}
 		}
 		c.heavy = class
+		c.heavyBase = c.status.MemoryUsedBytes
+		c.heavyProjected = c.heavyBase + c.lightPending + c.reserveFor(class)
+		c.heavyPeak = 0
 	} else {
-		// Only the finite light cohort already waiting before a heavy ticket
-		// may enter. Later light arrivals cannot keep that heavy job draining.
-		for other, otherClass := range c.waiting {
-			if isHeavy(otherClass) && other.order < ticket.order {
-				return deferWork("draining for an earlier heavy phase", true)
-			}
+		if reason, cause := c.lightBlockedLocked(ticket); reason != "" {
+			return deferWork(reason, true, cause)
 		}
 		limit := c.status.EnrichConcurrency
 		if class == Sync {
 			limit = c.status.SyncConcurrency
 		}
 		if c.classes[class] >= limit {
-			return deferWork("adaptive concurrency limit", true)
+			return deferWork("adaptive concurrency limit", true, causeResource)
 		}
 		if ticket.key != "" {
 			claim := c.held[ticket.key]
@@ -273,15 +296,16 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 			if claim > 0 {
 				for other := range c.waiting {
 					if other.reserveRefused && other.order < ticket.order {
-						return deferWork("an earlier large sync is waiting for running syncs to release their results", true)
+						return deferWork("an earlier large sync is waiting for running syncs to release their results", true, causeResource)
 					}
 				}
 			}
 			if !c.reserveLocked(claim) {
 				ticket.reserveRefused = true
-				return deferWork("large syncs are running; waiting for their results to be released", true)
+				return deferWork("large syncs are running; waiting for their results to be released", true, causeResource)
 			}
 		}
+		c.lightPending += lightAllowance
 	}
 	delete(c.waiting, ticket)
 	c.next++
@@ -306,7 +330,10 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 				c.reserved -= claim.bytes
 			}
 			if isHeavy(class) {
-				c.heavy = ""
+				c.heavy, c.heavyProjected = "", 0
+				if c.heavyPeak > 0 {
+					c.peak[class] = c.heavyPeak
+				}
 			}
 			cancel(nil)
 			c.notifyLocked()

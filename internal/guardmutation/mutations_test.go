@@ -156,6 +156,48 @@ var mutations = []Mutation{
 		Why: "a snoozed job cannot leave a drain reservation that blocks useful work while no live heavy waiter exists",
 	},
 	{
+		Guard: "TestHeavyAdmissionBesideLightWork", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/headroom.go",
+		Old:  "\tif limit <= 0 {\n\t\treturn 0, false\n\t}\n", New: "\tif limit <= 0 {\n\t\treturn 1 << 62, true\n\t}\n",
+		Why: "a worker with no measurable memory limit must not count as having plenty of headroom for a heavy phase",
+	},
+	{
+		Guard: "TestHeavyAdmissionBesideLightWork", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/headroom.go",
+		Old:  "\treturn known && room >= c.reserveFor(class)+lightAllowance\n", New: "\t_, _ = room, known\n\treturn true\n",
+		Why: "a heavy phase admitted beside light work without measured headroom can push the worker past its memory pause mark",
+	},
+	{
+		Guard: "TestUnknownTelemetryAdmitsNothing", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  " || now.Sub(c.status.ObservedAt) > 2*time.Second {\n\t\treturn deferWork(\"resource pressure", New: " {\n\t\treturn deferWork(\"resource pressure",
+		Why: "a stale memory reading must not be treated as current headroom when admitting work",
+	},
+	{
+		Guard: "TestLaterLightWorkBesideWaitingHeavyPhase", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/headroom.go",
+		Old:  "\t\t\tneed = max(need, c.reserveFor(class))\n", New: "\t\t\tneed = max(need, 0*c.reserveFor(class))\n",
+		Why: "light work that ignores a draining heavy phase keeps taking its memory, so the heavy phase never starts",
+	},
+	{
+		Guard: "TestWaitingLightWorkPrecedesLaterHeavyPhase", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "\t\t\tif other.order < ticket.order && other.order < passFrom {\n", New: "\t\t\tif false && other.order < ticket.order && other.order < passFrom {\n",
+		Why: "heavy phases that overtake earlier light waiters starve light work when they arrive back to back",
+	},
+	{
+		Guard: "TestLiveWaitIsNotCountedAsDeferral", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "\t\tif cause == causeOrdering {\n", New: "\t\tc.status.Deferred++\n\t\tif cause == causeOrdering {\n",
+		Why: "counting every retry of a live wait as a deferral reports Postgres churn that is not happening and hides real deferrals",
+	},
+	{
+		Guard: "TestHeavyWaitingForHeavyDoesNotReportThrottled", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "\t\tif cause == causeOrdering {\n", New: "\t\tif false {\n",
+		Why: "reporting a plain wait for earlier work as throttled tells an operator memory or CPU is limiting when nothing is",
+	},
+	{
 		Guard: "TestCapacityMiddlewareDefersBeforeCollectorAndPreservesRealErrors", Pkg: "./internal/jobs",
 		File: "internal/jobs/capacity.go",
 		Old:  "\t\terr = m.controller.RunKeyedBefore(ctx, class, latestStart, heldKey(job), inner)\n",

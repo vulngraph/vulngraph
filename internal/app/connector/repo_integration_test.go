@@ -368,3 +368,54 @@ func TestPGRepo_DiskScanMode(t *testing.T) {
 	err = svc.SetDiskScanMode(ctx, "00000000-0000-0000-0000-000000000000", diskscan.DiskScanModeOff, "", admin)
 	require.ErrorIs(t, err, ErrNotFound)
 }
+
+// A scope's last full read is restamped by each sweep that reads it, scopes
+// a sweep did not read keep theirs, and the rows go with the connector.
+func TestPGRepo_ScopeReads_RoundTrip(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, "postgres://graph:graph@localhost:5432/graph?sslmode=disable", db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	cipher, err := NewCipher(testKey(t))
+	require.NoError(t, err)
+	svc := NewService(NewPGRepo(pool), cipher)
+
+	created, err := svc.Create(ctx, TypeAWS, "it-unread-"+time.Now().Format("150405.000000"),
+		map[string]string{"role_arn": "arn:aws:iam::1:role/x", "region": "eu-west-1"}, "")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := pool.Exec(ctx, "DELETE FROM connectors WHERE id = $1", created.ID)
+		require.NoError(t, err)
+	})
+
+	got, err := svc.ScopeReads(ctx, created.ID)
+	require.NoError(t, err)
+	require.Empty(t, got, "a connector that never read a scope in full has none")
+
+	first := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	require.NoError(t, svc.RecordScopeReads(ctx, created.ID, []string{"us-west-2", "global services"}, first))
+	second := first.Add(time.Hour)
+	require.NoError(t, svc.RecordScopeReads(ctx, created.ID, []string{"global services", "me-south-1"}, second))
+	got, err = svc.ScopeReads(ctx, created.ID)
+	require.NoError(t, err)
+	require.Len(t, got, 3)
+	require.True(t, got["us-west-2"].Equal(first), "a scope the second sweep did not read keeps its read")
+	require.True(t, got["global services"].Equal(second), "a scope read again is restamped")
+	require.True(t, got["me-south-1"].Equal(second))
+
+	// A scope named twice is one row, not a refused statement.
+	third := second.Add(time.Hour)
+	require.NoError(t, svc.RecordScopeReads(ctx, created.ID, []string{"eu-west-1", "eu-west-1"}, third))
+	// A sweep that started earlier but finished later never moves a read back.
+	require.NoError(t, svc.RecordScopeReads(ctx, created.ID, []string{"eu-west-1", "us-west-2"}, second))
+	got, err = svc.ScopeReads(ctx, created.ID)
+	require.NoError(t, err)
+	require.True(t, got["eu-west-1"].Equal(third), "an older stamp does not overwrite a newer one")
+	require.True(t, got["us-west-2"].Equal(second), "a newer stamp still moves an older one forward")
+
+	_, err = pool.Exec(ctx, "DELETE FROM connectors WHERE id = $1", created.ID)
+	require.NoError(t, err)
+	var left int
+	require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM connector_scope_reads WHERE connector_id = $1", created.ID).Scan(&left))
+	require.Zero(t, left, "a deleted connector's scope reads go with it")
+}

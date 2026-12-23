@@ -243,3 +243,16 @@ WHERE k.connector_id = @connector_id::uuid AND k.scope = @scope AND k.kube_syste
   AND d.retired_at IS NULL AND d.kubernetes_scope_unverified
   AND starts_with(d.asset_id, k.scope || '/pod/')
   AND substring(d.asset_id FROM length(k.scope) + 6) ~ '^[^/]+/[^/]+$';
+
+-- name: RecordConnectorScopeReads :exec
+-- DISTINCT: a scope named twice would make ON CONFLICT DO UPDATE touch its row
+-- twice, which Postgres refuses for the whole statement. GREATEST: a sweep
+-- that started earlier but finished later never moves a scope's read back.
+INSERT INTO connector_scope_reads (connector_id, scope, read_at)
+SELECT DISTINCT @connector_id::uuid, s.scope, @read_at::timestamptz
+FROM unnest(@scopes::text[]) AS s(scope)
+ON CONFLICT (connector_id, scope) DO UPDATE
+SET read_at = GREATEST(connector_scope_reads.read_at, EXCLUDED.read_at);
+
+-- name: ListConnectorScopeReads :many
+SELECT scope, read_at FROM connector_scope_reads WHERE connector_id = $1;

@@ -1383,6 +1383,7 @@
       "entries": [
         "collection:internal/collect/aws:Collect",
         "collection:internal/collect/aws:collectAll",
+        "collection:internal/collect/aws:collectorBuilt",
         "collection:internal/collect/aws:collectECR",
         "collection:internal/collect/aws:collectECRImageList",
         "collection:internal/collect/aws:collectECRImages",
@@ -1397,6 +1398,7 @@
         "collector:TypeAWS",
         "module:internal/collect/aws/aws.go",
         "module:internal/collect/aws/unread.go",
+        "module:internal/collect/aws/regions.go",
         "module:internal/collect/aws/localstack_fixture_integration.go",
         "module:internal/collect/aws/crossasset.go",
         "module:internal/collect/aws/each_bounded.go",
@@ -6590,6 +6592,7 @@
         "migration:migrations/postgres/00037_code_fix_link_checks.sql",
         "migration:migrations/postgres/00038_code_fix_tags_precedents.sql",
         "migration:migrations/postgres/00039_llm_usage_price_source.sql",
+        "migration:migrations/postgres/00040_connector_scope_reads.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

@@ -6,12 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
 	"github.com/rs/zerolog"
 
 	"github.com/vulngraph/vulngraph/internal/collect"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // syncJobTimeout is the River timeout of one sync. River starts it inside the
@@ -67,6 +69,47 @@ func collectWithinBudget(ctx context.Context, deadline time.Time, phases *syncPh
 	}
 	res.Partial = true
 	return res, streamed, budgetNote(budget, res.UnreadScopes), nil
+}
+
+// scopeReadStore keeps when each of a connector's scopes was last read in
+// full (connector.Service).
+type scopeReadStore interface {
+	ScopeReads(ctx context.Context, connectorID string) (map[string]time.Time, error)
+	RecordScopeReads(ctx context.Context, connectorID string, scopes []string, at time.Time) error
+}
+
+// withScopeReads returns a copy of cfg carrying when each of the connector's
+// scopes was last read in full (collect.ScopeReadsConfigKey), so the collector
+// reads the least recently read first. Kept across worker restarts, unlike
+// anything the collector could hold itself. A read failure only loses that
+// order: the sweep runs in its plain order, and what it leaves unread is
+// reported as ever.
+func withScopeReads(ctx context.Context, store scopeReadStore, connectorID string, cfg map[string]string) map[string]string {
+	reads, err := store.ScopeReads(ctx, connectorID)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("connector_id", connectorID).
+			Msg("sync: scope read times unreadable — collecting in the plain order")
+		return cfg
+	}
+	if len(reads) == 0 {
+		return cfg
+	}
+	out := maps.Clone(cfg)
+	out[collect.ScopeReadsConfigKey] = collect.EncodeScopeReads(reads)
+	return out
+}
+
+// recordScopeReads stamps the scopes this sweep read in full as read at at. A
+// failure leaves their previous stamps, so they may run early next sweep: a
+// scheduling order, not a claim about the inventory.
+func recordScopeReads(ctx context.Context, store scopeReadStore, connectorID string, read []string, at time.Time) {
+	if len(read) == 0 {
+		return
+	}
+	if err := store.RecordScopeReads(ctx, connectorID, read, at); err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("connector_id", connectorID).
+			Msg("sync: recording scope reads failed — those scopes keep their previous read times")
+	}
 }
 
 func budgetNote(budget time.Duration, unread []string) string {

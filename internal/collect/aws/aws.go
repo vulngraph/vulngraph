@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -61,7 +60,6 @@ type Collector struct {
 	// it: instances then carry no package_inventory key, which reads as unknown.
 	newSSM    func(ctx context.Context, cfg map[string]string) (ssmInventoryAPI, error)
 	inventory *inventoryCache
-	unread    unreadMemory
 	// advisory is the advisory sources this deployment queries: a VM whose
 	// distribution's source is switched off is stamped unmatchable.
 	advisory distro.Sources
@@ -114,6 +112,9 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		log.FromContext(ctx).Warn().Msg("region enumeration failed or returned no regions; falling back to configured base region only — sweep flagged partial")
 		result.Partial = true
 	}
+	if len(regions) == 0 {
+		markNoEnabledRegion(&result)
+	}
 
 	// Regions whose EKS ListClusters succeeded this sweep — see
 	// uninventoriedEKSClusterFindings for why a failed listing must not be read
@@ -141,8 +142,8 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// resultMu guards every write to result/eksListedRegions from here on: the
 	// region loop below fans its per-region collector calls out across
 	// goroutines (see regionConcurrency), so skip() and every task that
-	// mutates result must take the lock. The global-services block after the
-	// region loop stays sequential and pays the same lock for consistency —
+	// mutates result must take the lock. The global-services scope in the same
+	// loop stays sequential and pays the same lock for consistency —
 	// negligible cost, one code path to reason about instead of two.
 	var resultMu sync.Mutex
 
@@ -232,33 +233,28 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 
 	// gdUnread is the regions whose GuardDuty listing was not proven complete;
 	// a region denied to the connector as a whole stays in it, saying so.
-	gdUnread := &guardDutyUnread{regions: map[string]string{}}
+	gdUnread := &guardDutyUnread{regions: map[string]string{}, regionsUnknown: regionsFellBack}
 	regionalStarted := time.Now()
-	// unread: scopes the ctx deadline cut off (regions not started or failed
-	// mid-fan-out, global services). Absent, not gone: never marked complete.
-	var unread []string
+	// Which scopes the deadline cut off and which to stamp as read (sweepLedger).
+	var swept sweepLedger
 	scopeDurations := map[string]time.Duration{}
-	connectorID, regions, globalFirst := c.unread.plan(cfg, regions)
-	runGlobals := func() {
-		if !hasCreds {
-			return
-		}
-		cutOff, took := runScope(ctx, skip, func(skip skipFunc) {
-			collectGlobalServices(ctx, cfg, accountID, now, skip, tally, &resultMu, &result)
-		})
-		scopeDurations[globalServicesScope] = took
-		if cutOff {
-			unread = append(unread, globalServicesScope)
-		}
-	}
-	if globalFirst {
-		runGlobals()
-	}
-	for i, region := range regions {
+	// Global services are one scope among the regions, run in turn, and only
+	// with credentials (collectGlobalServices needs them).
+	scopes := sweepScopes(cfg, regions, hasCreds)
+	for i, scope := range scopes {
 		if ctx.Err() != nil {
-			unread = append(unread, regions[i:]...)
+			swept.notStarted(scopes[i:])
 			break
 		}
+		if scope == globalServicesScope {
+			took, cut := runScope(ctx, skip, func(skip skipFunc) {
+				collectGlobalServices(ctx, cfg, accountID, now, skip, tally, &resultMu, &result)
+			})
+			scopeDurations[globalServicesScope] = took
+			swept.finish(globalServicesScope, cut, i == 0)
+			continue
+		}
+		region := scope
 		regionStarted := time.Now()
 		rcfg := withRegion(cfg, region)
 		client, _, err := c.newClient(ctx, rcfg)
@@ -283,9 +279,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		if hasCreds {
 			inventory = c.startRegionInventory(ctx, rcfg, accountID, region, invBudget, now)
 		}
-		var regionCut deadlineCut
 		regionSkip := func(err error, _, what string) {
-			regionCut.observe(ctx)
 			tally.failed(err)
 			failuresMu.Lock()
 			regionFailures = append(regionFailures, regionFailure{err: err, what: what})
@@ -607,9 +601,9 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		result.Edges = append(result.Edges, pkgEdges...)
 
 		scopeDurations[region] = time.Since(regionStarted)
-		if regionCut.hit.Load() {
-			unread = append(unread, region)
-		}
+		// Cut when the deadline has passed by now, not only when a call said so:
+		// many tasks swallow errors or return partial results without one.
+		swept.finish(region, ctx.Err(), i == 0)
 
 		denied, failures := ledger.settle(len(tasks), regionFailures, tally)
 		ledger.warnWithdrawn(ctx, region)
@@ -633,14 +627,9 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	if regionalElapsed := time.Since(regionalStarted); regionalElapsed > slowCollectorThreshold {
 		log.FromContext(ctx).Warn().Str("account_id", accountID).Int("regions", len(regions)).
 			Dur("elapsed", regionalElapsed).
-			Msg("all-regions collection took longer than expected — global services run after the regions, with whatever is left of the collection deadline, unless the last sweep left them unread and they ran first")
+			Msg("all-regions collection took longer than expected (global services included) — the least recently read scopes ran first")
 	}
-
-	// Global services are best-effort per service (collectGlobalServices).
-	if !globalFirst {
-		runGlobals()
-	}
-	c.unread.finish(ctx, connectorID, accountID, unread, scopeDurations, &result)
+	swept.record(ctx, accountID, scopeDurations, &result)
 
 	// Every call AWS refused, none failing for any other reason: the connector
 	// cannot read this account at all, which is an error to fix, not a sweep
@@ -664,64 +653,6 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	}
 
 	return result, nil
-}
-
-// regionsFor returns the regions to scan. An explicit "regions" config (CSV)
-// wins; otherwise it enumerates the account's enabled regions via
-// DescribeRegions, falling back to the single base "region" if enumeration
-// returns nothing (e.g. unit tests, or a transient failure).
-//
-// The second return value reports whether the returned list is a FALLBACK —
-// not a real enumeration — rather than the account's true enabled-region
-// set. A fallback list must never be read as "the missing regions hold
-// nothing": the caller must flag the sweep partial, or a silent shrink of
-// the region set would look, in aggregate, like a full account enumeration.
-func (c *Collector) regionsFor(ctx context.Context, cfg map[string]string) ([]string, bool, error) {
-	if v := strings.TrimSpace(cfg["regions"]); v != "" {
-		var out []string
-		for r := range strings.SplitSeq(v, ",") {
-			if r = strings.TrimSpace(r); r != "" {
-				out = append(out, r)
-			}
-		}
-		if len(out) > 0 {
-			return out, false, nil
-		}
-	}
-
-	client, base, err := c.newClient(ctx, cfg)
-	if err != nil {
-		return nil, false, err
-	}
-	out, err := client.DescribeRegions(ctx, &ec2.DescribeRegionsInput{})
-	if err != nil || out == nil || len(out.Regions) == 0 {
-		if base == "" {
-			return nil, false, fmt.Errorf("regionsFor: no region configured and enumeration failed: %w", err)
-		}
-		// Only a genuine DescribeRegions error is a fallback that must flag
-		// the sweep partial: it silently shrinks the region set out from
-		// under the caller. A nil error with zero regions is the enumeration
-		// legitimately succeeding at "nothing" (also the shape unit tests
-		// use to opt out of multi-region enumeration) — that is not a
-		// truncated read, so it is not flagged.
-		return []string{base}, err != nil, nil
-	}
-	regions := make([]string, 0, len(out.Regions))
-	for _, r := range out.Regions {
-		if n := awssdk.ToString(r.RegionName); n != "" {
-			regions = append(regions, n)
-		}
-	}
-	return regions, false, nil
-}
-
-// withRegion returns a copy of cfg with the region overridden, so each region's
-// clients (built from cfg via baseConfig) target that region.
-func withRegion(cfg map[string]string, region string) map[string]string {
-	out := make(map[string]string, len(cfg)+1)
-	maps.Copy(out, cfg)
-	out["region"] = region
-	return out
 }
 
 // ec2HttpTokens returns the IMDSv2 enforcement status from instance metadata

@@ -400,6 +400,30 @@ func (r *PGRepo) ListProvenCapabilities(ctx context.Context, connectorID string)
 	return out, nil
 }
 
+// RecordScopeReads stamps each scope as read in full at at.
+func (r *PGRepo) RecordScopeReads(ctx context.Context, connectorID string, scopes []string, at time.Time) error {
+	err := r.q.RecordConnectorScopeReads(ctx, sqlcgen.RecordConnectorScopeReadsParams{
+		ConnectorID: connectorID, Scopes: scopes, ReadAt: at,
+	})
+	if err != nil {
+		return fmt.Errorf("RecordScopeReads: %w", err)
+	}
+	return nil
+}
+
+// ScopeReads returns when each of a connector's scopes was last read in full.
+func (r *PGRepo) ScopeReads(ctx context.Context, connectorID string) (map[string]time.Time, error) {
+	rows, err := r.q.ListConnectorScopeReads(ctx, connectorID)
+	if err != nil {
+		return nil, fmt.Errorf("ScopeReads: %w", err)
+	}
+	out := make(map[string]time.Time, len(rows))
+	for _, row := range rows {
+		out[row.Scope] = row.ReadAt
+	}
+	return out, nil
+}
+
 // SetEnabled enables or disables a connector. Discovery uses it on org
 // children; disabling never deletes the child or its collected data.
 func (r *PGRepo) SetEnabled(ctx context.Context, id string, enabled bool) error {

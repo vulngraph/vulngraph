@@ -3,12 +3,16 @@ package aws
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"sync"
+	"time"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
+	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 )
 
@@ -115,7 +119,10 @@ func buildConfig(ctx context.Context, cfg map[string]string) (awssdk.Config, err
 // static keys if present, else the default chain (OIDC), and the hub hop when
 // hub_role_arn is set.
 func identityConfig(ctx context.Context, cfg map[string]string) (awssdk.Config, error) {
-	opts := []func(*config.LoadOptions) error{config.WithRegion(cfg["region"])}
+	opts := []func(*config.LoadOptions) error{
+		config.WithRegion(cfg["region"]),
+		config.WithHTTPClient(awsHTTPClient()),
+	}
 	if keyID := cfg["aws_access_key_id"]; keyID != "" {
 		secret := cfg["aws_secret_access_key"]
 		if secret == "" {
@@ -134,6 +141,87 @@ func identityConfig(ctx context.Context, cfg map[string]string) (awssdk.Config, 
 	}
 	return awsCfg, nil
 }
+
+// awsReadTimeout is how long an AWS call's connection may go silent before the
+// attempt fails. The SDK sets no such bound for these services, so a region
+// whose endpoint accepts a request and never answers held its call, its
+// region's fan-out and the whole sweep until the collection deadline, leaving
+// every scope after it unread. The window resets on every byte received, so a
+// large page that is still arriving is unaffected; a timed-out attempt is
+// retried within the SDK's bounded attempts (three by default), so one silent
+// endpoint costs a call a few minutes at most, not the sweep. A var, not a
+// const, so tests can lower it.
+//
+// It is well below the defaults the SDK plans to apply itself (opt-in today
+// via AWS_ENABLE_DEFAULT_SOCKET_TIMEOUT_2026: 5 minutes in general, 15 for EC2,
+// CloudWatch and other services with long-hold operations, none for EBS, S3,
+// Lambda and other streaming-input services). Those ceilings serve callers
+// that long-poll, wait or upload; the collector only lists and describes, and
+// three attempts of 15 minutes would outlast the 20-minute collection budget.
+// A minute is far above a describe call's normal first byte. Through a reused
+// connection the first byte gets at least half the window (awsHTTPClient), so
+// an answer slower than about 30 s there is retried, once more per attempt.
+// The calls that can take that long to start answering get slowReadTimeout.
+var awsReadTimeout = time.Minute
+
+// slowReadTimeout is the window for the calls that compute before they answer,
+// so their first byte can plausibly take more than half a minute: Cost
+// Explorer's GetCostAndUsage and IAM's account-wide reads
+// (GetAccountAuthorizationDetails, the credential report). It is the SDK's own
+// planned general default.
+const slowReadTimeout = 5 * time.Minute
+
+// awsHTTPClient is the collector's HTTP client: awsReadTimeout as the idle-read
+// window, and pooled connections dropped after half of it.
+//
+// It stays a plain *awshttp.BuildableClient, not a type of our own: the SDK
+// configures only that type further (AWS_CA_BUNDLE's root CAs, through
+// WithTransportOptions), and refuses to load a config with any other.
+func awsHTTPClient() *awshttp.BuildableClient {
+	return withReadWindow(awshttp.NewBuildableClient(), awsReadTimeout)
+}
+
+// withReadWindow is c with window as its idle-read timeout.
+//
+// The window is a read deadline on the connection, renewed by every read, and
+// net/http's read loop starts its next read the moment a connection goes back
+// to the pool. So a request sent on a connection that sat idle t seconds gets
+// only window-t for its first byte, and one idle almost the whole window times
+// out at once (retryably, but an attempt lost). Closing idle connections at
+// window/2 means a reused connection always leaves a request at least half
+// the window.
+func withReadWindow(c *awshttp.BuildableClient, window time.Duration) *awshttp.BuildableClient {
+	return c.WithReadTimeout(window).
+		WithTransportOptions(func(tr *http.Transport) { tr.IdleConnTimeout = window / 2 })
+}
+
+// collectorBuilt reports whether c is the client awsHTTPClient built, as the
+// SDK left it: the read timeout is a field only the collector sets to
+// awsReadTimeout. The SDK's own default is a *BuildableClient too, without it.
+func collectorBuilt(c awssdk.HTTPClient) (*awshttp.BuildableClient, bool) {
+	b, ok := c.(*awshttp.BuildableClient)
+	if !ok {
+		return nil, false
+	}
+	d, set := b.GetReadTimeout()
+	return b, set && d == awsReadTimeout
+}
+
+// withSlowReads is the collector's own HTTP client with slowReadTimeout in
+// place of awsReadTimeout, every other setting (root CAs included) kept. Any
+// other client (the SDK default, a protocol fixture's) is returned as is. The
+// copy has a connection pool of its own, which the few slow calls can afford.
+func withSlowReads(c awssdk.HTTPClient) awssdk.HTTPClient {
+	if b, ours := collectorBuilt(c); ours {
+		return withReadWindow(b, slowReadTimeout)
+	}
+	return c
+}
+
+// slowIAMReads is a per-call option giving one IAM call slowReadTimeout (see
+// there). Only the account-wide reads take it: every other IAM call keeps the
+// minute, so a silent IAM endpoint cannot hold global services for long.
+func slowIAMReads(o *iam.Options) { o.HTTPClient = withSlowReads(o.HTTPClient) }
 
 // keyHubRoleARN is the hub role an aws_org connector names when its hub trusts
 // a principal (TrustType=principal) rather than handing graph a hub session

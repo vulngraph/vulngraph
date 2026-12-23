@@ -35,7 +35,7 @@ func FetchCostByService(ctx context.Context, cfg awssdk.Config, days int) ([]Cos
 	start := now.AddDate(0, 0, -days).Format("2006-01-02")
 	end := now.Format("2006-01-02")
 
-	client := costexplorer.NewFromConfig(cfg)
+	client := costexplorer.NewFromConfig(cfg, func(o *costexplorer.Options) { o.HTTPClient = withSlowReads(o.HTTPClient) })
 	return fetchCostByService(ctx, client, start, end)
 }
 

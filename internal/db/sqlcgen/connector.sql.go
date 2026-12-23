@@ -315,6 +315,35 @@ func (q *Queries) ListAWSOrgAccounts(ctx context.Context, orgConnectorID string)
 	return items, nil
 }
 
+const listConnectorScopeReads = `-- name: ListConnectorScopeReads :many
+SELECT scope, read_at FROM connector_scope_reads WHERE connector_id = $1
+`
+
+type ListConnectorScopeReadsRow struct {
+	Scope  string
+	ReadAt time.Time
+}
+
+func (q *Queries) ListConnectorScopeReads(ctx context.Context, connectorID string) ([]ListConnectorScopeReadsRow, error) {
+	rows, err := q.db.Query(ctx, listConnectorScopeReads, connectorID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListConnectorScopeReadsRow
+	for rows.Next() {
+		var i ListConnectorScopeReadsRow
+		if err := rows.Scan(&i.Scope, &i.ReadAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listConnectors = `-- name: ListConnectors :many
 SELECT id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at FROM connectors ORDER BY type, name
 `
@@ -594,6 +623,28 @@ func (q *Queries) RecordAssetDeletions(ctx context.Context, arg RecordAssetDelet
 		return nil, err
 	}
 	return items, nil
+}
+
+const recordConnectorScopeReads = `-- name: RecordConnectorScopeReads :exec
+INSERT INTO connector_scope_reads (connector_id, scope, read_at)
+SELECT DISTINCT $1::uuid, s.scope, $2::timestamptz
+FROM unnest($3::text[]) AS s(scope)
+ON CONFLICT (connector_id, scope) DO UPDATE
+SET read_at = GREATEST(connector_scope_reads.read_at, EXCLUDED.read_at)
+`
+
+type RecordConnectorScopeReadsParams struct {
+	ConnectorID string
+	ReadAt      time.Time
+	Scopes      []string
+}
+
+// DISTINCT: a scope named twice would make ON CONFLICT DO UPDATE touch its row
+// twice, which Postgres refuses for the whole statement. GREATEST: a sweep
+// that started earlier but finished later never moves a scope's read back.
+func (q *Queries) RecordConnectorScopeReads(ctx context.Context, arg RecordConnectorScopeReadsParams) error {
+	_, err := q.db.Exec(ctx, recordConnectorScopeReads, arg.ConnectorID, arg.ReadAt, arg.Scopes)
+	return err
 }
 
 const recordProvenCapability = `-- name: RecordProvenCapability :exec

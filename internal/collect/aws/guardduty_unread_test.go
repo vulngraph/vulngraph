@@ -56,6 +56,44 @@ func TestGuardDutyUnread(t *testing.T) {
 	require.Empty(t, none.ClosedFindings, "a sweep that read no listing proves nothing")
 }
 
+// A sweep that left any scope unread has no GuardDuty verdict for it, so it
+// closes nothing, even when every region it did read listed in full: unknown
+// is not clean.
+func TestGuardDutyUnread_UnreadScopesCloseNothing(t *testing.T) {
+	tests := []struct {
+		name           string
+		listed         int
+		unread         []string
+		regionsUnknown bool
+		wantClosed     bool
+	}{
+		{"every scope read, listings complete", 2, nil, false, true},
+		{"never-started regions", 2, []string{"sa-east-1", "me-south-1"}, false, false},
+		{"a region cut midway", 1, []string{"ap-northeast-1"}, false, false},
+		{"global services unread", 3, []string{globalServicesScope}, false, false},
+		{"no listing read", 0, nil, false, false},
+		{"region enumeration fell back to the base region", 1, nil, true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			u := &guardDutyUnread{regions: map[string]string{}, regionsUnknown: tt.regionsUnknown}
+			for range tt.listed {
+				u.listed()
+			}
+			r := collect.Result{UnreadScopes: tt.unread}
+			u.apply(&r, "111122223333", time.Now())
+			require.Empty(t, r.Findings, "nothing failed: no listing-unread finding is opened")
+			if !tt.wantClosed {
+				require.Empty(t, r.ClosedFindings)
+				return
+			}
+			require.Len(t, r.ClosedFindings, 1)
+			require.Equal(t, fmt.Sprintf("GuardDuty listing read in full in %d region(s); the sweep left no region unread", tt.listed),
+				r.ClosedFindings[0].Note, "the note claims only the regions read")
+		})
+	}
+}
+
 // The reason is the AWS error code and status, never the message with its
 // request id, so the finding does not change on every sweep.
 func TestGuardDutyErrReason(t *testing.T) {

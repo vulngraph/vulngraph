@@ -44,8 +44,8 @@ func TestCollect_ScansEveryEnabledRegion(t *testing.T) {
 		"security groups collected from both enabled regions, labeled per region")
 }
 
-// An explicit "regions" config overrides enumeration (and DescribeRegions is
-// not consulted).
+// An explicit "regions" config overrides enumeration (DescribeRegions is
+// consulted only for opt-in status, see TestWithoutDisabled).
 func TestRegionsFor_ExplicitOverride(t *testing.T) {
 	c := &Collector{newClient: func(context.Context, map[string]string) (ec2API, string, error) {
 		return &fakeEC2{}, "eu-west-1", nil
@@ -114,7 +114,8 @@ func TestCollect_DeadlineStopsTheSweepButKeepsWhatWasRead(t *testing.T) {
 
 	require.NoError(t, err, "a deadline-cut sweep keeps its result")
 	require.True(t, res.Partial)
-	require.ElementsMatch(t, []string{"r2", "r3"}, res.UnreadScopes, "r1 finished before the deadline, so it is not unread")
+	require.Equal(t, []string{"r1", "r2", "r3"}, res.UnreadScopes,
+		"the deadline passed while r1 ran, so r1 is unread too, though its listings here all returned")
 	require.Contains(t, res.ScopeDurations, "r1", "the region that ran is timed")
 	for _, se := range res.CompletedEnumerations {
 		require.NotRegexp(t, `^r[23]/`, se.Scope, "an unread region must not claim a complete scope")

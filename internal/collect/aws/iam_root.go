@@ -90,12 +90,12 @@ func rootHasVirtualMFA(ctx context.Context, c rootDetailAPI, partition, accountI
 // credential report CSV.
 func credentialReport(ctx context.Context, c rootDetailAPI) ([]byte, bool) {
 	for i := 0; i < credReportPollAttempts; i++ {
-		gen, err := c.GenerateCredentialReport(ctx, &iam.GenerateCredentialReportInput{})
+		gen, err := c.GenerateCredentialReport(ctx, &iam.GenerateCredentialReportInput{}, slowIAMReads)
 		if err != nil || gen == nil {
 			return nil, false
 		}
 		if gen.State == iamtypes.ReportStateTypeComplete {
-			rep, err := c.GetCredentialReport(ctx, &iam.GetCredentialReportInput{})
+			rep, err := c.GetCredentialReport(ctx, &iam.GetCredentialReportInput{}, slowIAMReads)
 			if err != nil || rep == nil {
 				return nil, false
 			}

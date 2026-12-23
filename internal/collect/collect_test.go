@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -155,4 +156,22 @@ func TestFindingStreamer_EmitErrorStopsTheCollection(t *testing.T) {
 	})
 	require.ErrorIs(t, err, full)
 	require.Equal(t, 2, s.emitted, "no batch is emitted after the failure")
+}
+
+func TestScopeReads_RoundTrip(t *testing.T) {
+	reads := map[string]time.Time{
+		"us-east-1":       time.Unix(1700000000, 123),
+		"global services": time.Unix(1600000000, 0),
+	}
+	enc := EncodeScopeReads(reads)
+	require.Equal(t, "global services=1600000000000000000,us-east-1=1700000000000000123", enc, "sorted, so the cfg is stable")
+	got := DecodeScopeReads(enc)
+	require.Len(t, got, 2)
+	for scope, at := range reads {
+		require.True(t, got[scope].Equal(at), scope)
+	}
+
+	require.Empty(t, DecodeScopeReads(""))
+	require.Equal(t, map[string]time.Time{"b": time.Unix(0, 5)}, DecodeScopeReads("a,b=5,c=x"),
+		"a malformed pair is left out, so that scope reads as never read and goes first")
 }

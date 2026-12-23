@@ -61,6 +61,8 @@ type Repo interface {
 	AssetDeletions(ctx context.Context, ids []string) (map[string]time.Time, error)
 	RecordProvenCapability(ctx context.Context, connectorID string, capability ProvenCapability, at time.Time) error
 	ListProvenCapabilities(ctx context.Context, connectorID string) ([]ProvenCapability, error)
+	RecordScopeReads(ctx context.Context, connectorID string, scopes []string, at time.Time) error
+	ScopeReads(ctx context.Context, connectorID string) (map[string]time.Time, error)
 	SetEnabled(ctx context.Context, id string, enabled bool) error
 	// DeleteOrg deletes an aws_org connector and disables its children
 	// atomically.
@@ -700,6 +702,25 @@ func (s *Service) ListProvenCapabilities(ctx context.Context, connectorID string
 		return nil, fmt.Errorf("ListProvenCapabilities: %w", err)
 	}
 	return caps, nil
+}
+
+// RecordScopeReads stamps the scopes connectorID's sweep read in full (the
+// collection deadline did not cut them off) as read at at.
+func (s *Service) RecordScopeReads(ctx context.Context, connectorID string, scopes []string, at time.Time) error {
+	if err := s.repo.RecordScopeReads(ctx, connectorID, scopes, at); err != nil {
+		return fmt.Errorf("RecordScopeReads: %w", err)
+	}
+	return nil
+}
+
+// ScopeReads returns when each of connectorID's scopes was last read in full;
+// a scope never read in full is absent.
+func (s *Service) ScopeReads(ctx context.Context, connectorID string) (map[string]time.Time, error) {
+	reads, err := s.repo.ScopeReads(ctx, connectorID)
+	if err != nil {
+		return nil, fmt.Errorf("ScopeReads: %w", err)
+	}
+	return reads, nil
 }
 
 // SetMode upgrades or downgrades a connector between read_only and read_write.

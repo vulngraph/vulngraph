@@ -98,7 +98,7 @@ func readAuthorizationDetails(ctx context.Context, c iamAccountWideAPI, accountI
 		page, err := c.GetAccountAuthorizationDetails(ctx, &iam.GetAccountAuthorizationDetailsInput{
 			Filter: []iamtypes.EntityType{iamtypes.EntityTypeGroup, iamtypes.EntityTypeLocalManagedPolicy},
 			Marker: marker,
-		})
+		}, slowIAMReads)
 		if err != nil {
 			return nil, nil, fmt.Errorf("readAuthorizationDetails: iam:GetAccountAuthorizationDetails: %w", err)
 		}

@@ -84,7 +84,8 @@ func regionalServiceTasks(ctx context.Context, cfg map[string]string, region, ac
 			switch {
 			case errors.Is(err, errCapabilityUnproven):
 				h.unproven()
-			case err != nil && svc.regionLimited && !overridden && endpointNotFound(err, svc.host(region)):
+			case err != nil && svc.regionLimited && !overridden &&
+				(errors.Is(err, errServiceNotSetUp) || endpointNotFound(err, svc.host(region))):
 				h.notOffered(err, svc.name+" service")
 			case err != nil:
 				h.skip(err, region, svc.name+" service")

@@ -173,6 +173,15 @@ const (
 	// Absent: the files were not read.
 	MetaDiskContainerImages = "disk_container_images"
 
+	// MetaUserDataSecrets and its siblings list the credentials a collector
+	// found on a workload, as variable names or "rule:fingerprint" pairs. They
+	// feed exposed_secret nodes and the secret checks; CredentialMetadataKeys
+	// keeps them off the wire.
+	MetaUserDataSecrets = "userdata_secrets"
+	MetaPlaintextEnv    = "plaintext_secret_env"
+	MetaMetadataSecrets = "metadata_secrets"
+	MetaConfigSecrets   = "config_secrets"
+
 	DiskContentsComplete   = "complete"
 	DiskContentsIncomplete = "incomplete"
 
@@ -531,3 +540,26 @@ var (
 	ErrWorkloadPods = errors.New("asset: workload pods unreadable")
 	ErrWorkloadWalk = errors.New("asset: workload pod walk failed")
 )
+
+// CredentialMetadataKeys are the metadata keys that list a workload's
+// credentials. Each one is a finding's detail, read by the secret checks and
+// turned into exposed_secret nodes; none belongs in an asset response.
+var CredentialMetadataKeys = []string{
+	MetaUserDataSecrets, MetaPlaintextEnv, MetaMetadataSecrets, MetaConfigSecrets, MetaDiskSecrets,
+}
+
+// WireMetadata is m without the credential keys, for any response that serves
+// an asset's metadata. m itself is not changed.
+func WireMetadata(m map[string]string) map[string]string {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	for _, k := range CredentialMetadataKeys {
+		delete(out, k)
+	}
+	return out
+}

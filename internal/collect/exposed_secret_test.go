@@ -51,6 +51,14 @@ func TestAddExposedSecrets_UserData(t *testing.T) {
 	}
 }
 
+// Every key a credential is read from is one the asset responses drop: a new
+// source that is not listed there would serve its credentials on every asset read.
+func TestSecretSourcesAreKeptOffTheWire(t *testing.T) {
+	for _, src := range secretSources {
+		assert.Contains(t, asset.CredentialMetadataKeys, src.key)
+	}
+}
+
 // Applying the pass twice (a collector, then the disk overlay) must not repeat a node.
 func TestAddExposedSecrets_IsIdempotent(t *testing.T) {
 	res := &Result{Assets: []asset.Asset{{ID: "vm", Type: "ec2_instance", Metadata: map[string]string{"disk_secrets": "github-token:0123456789abcdef:/home/a/.env"}}}}

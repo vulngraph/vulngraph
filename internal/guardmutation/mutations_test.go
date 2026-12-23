@@ -9899,6 +9899,34 @@ var mutations = []Mutation{
 		New:  "",
 		Why:  "a principal whose permissions CIEM read and raised privesc candidates from is stamped no_permission_data because its SCP coverage was unread",
 	},
+	{
+		Guard: "TestInvestigateResource_WireShapeIsSnakeCaseWithoutCredentials", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_investigate.go",
+		Old:  "\t\t\th.toWire(ctx, out, a)\n",
+		New:  "",
+		Why:  "investigate_resource serves the domain asset, blast assets and edges with their Go field names and the asset's raw credential metadata",
+	},
+	{
+		Guard: "TestAssetResponse_DropsCredentialMetadata", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/handler.go",
+		Old:  "Metadata: WireMetadata(a.Metadata)",
+		New:  "Metadata: a.Metadata",
+		Why:  "every asset response serves the userdata_secrets and other credential keys a collector stamped on the row",
+	},
+	{
+		Guard: "TestSecretSourcesAreKeptOffTheWire", Pkg: "./internal/collect",
+		File: "internal/app/asset/domain.go",
+		Old:  "MetaConfigSecrets, MetaDiskSecrets,\n}",
+		New:  "MetaConfigSecrets,\n}",
+		Why:  "a credential source the asset responses do not drop serves the secrets found on a VM disk on every asset read",
+	},
+	{
+		Guard: "TestCompactInvestigation_SeedAssetDropsCredentialMetadata", Pkg: "./internal/app/chat",
+		File: "internal/app/chat/tools_assetctx.go",
+		Old:  "capStringMap(asset.WireMetadata(a.Metadata))",
+		New:  "capStringMap(a.Metadata)",
+		Why:  "the chat investigation hands the model the asset's credential metadata",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

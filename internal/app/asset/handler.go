@@ -520,7 +520,7 @@ func toAssetResponse(a Asset, risk AssetRisk) AssetResponse {
 		PublicIP: a.PublicIP, PrivateIP: a.PrivateIP, Domain: a.Domain,
 		RiskScore:    a.RiskScore,
 		FindingCount: risk.Count, MaxScore: risk.MaxScore, RiskBand: risk.Band,
-		Tags: a.Tags, Metadata: a.Metadata, LastSeen: a.LastSeen,
+		Tags: a.Tags, Metadata: WireMetadata(a.Metadata), LastSeen: a.LastSeen,
 	}
 }
 

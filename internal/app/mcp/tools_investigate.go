@@ -66,9 +66,41 @@ func (h *Handler) WithResourceResolver(r ResourceResolver, inv Investigator) *Ha
 				return nil, fmt.Errorf("investigate_resource: %w", err)
 			}
 			out := inv.Investigate(ctx, a, m, intArg(args, "max_blast_radius", 20))
-			h.addSkillHints(ctx, out, investigationContext(out))
+			skills := investigationContext(out)
+			h.toWire(ctx, out, a)
+			h.addSkillHints(ctx, out, skills)
 			return out, nil
 		},
 	})
 	return h
+}
+
+// edgeWire is one blast-radius edge on the wire, as GET /api/assets/{id}/blast-radius.
+type edgeWire struct {
+	SrcID    string `json:"src_id"`
+	DstID    string `json:"dst_id"`
+	EdgeType string `json:"edge_type"`
+}
+
+// toWire replaces the domain values in an investigation bundle with the
+// response shapes get_asset_context serves: the asset block of
+// GET /api/assets/{id} (credential metadata dropped, risk_known beside the
+// risk), reachable assets as reachable rows and edges as edge rows. A domain
+// struct would serve its Go field names and its raw metadata.
+func (h *Handler) toWire(ctx context.Context, out map[string]any, a asset.Asset) {
+	out["asset"] = h.assetDetail(ctx, a)
+	if reach, ok := out["blast_radius_assets"].([]asset.Asset); ok {
+		rows := make([]reachableAsset, len(reach))
+		for i, r := range reach {
+			rows[i] = reachableAsset{ID: r.ID, Name: r.Name, Type: r.Type, Provider: string(r.Provider), AccountID: r.AccountID, RiskScore: r.RiskScore}
+		}
+		out["blast_radius_assets"] = rows
+	}
+	if edges, ok := out["blast_radius_edges"].([]asset.Edge); ok {
+		rows := make([]edgeWire, len(edges))
+		for i, e := range edges {
+			rows[i] = edgeWire{SrcID: e.SrcID, DstID: e.DstID, EdgeType: e.EdgeType}
+		}
+		out["blast_radius_edges"] = rows
+	}
 }

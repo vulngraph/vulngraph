@@ -36,6 +36,32 @@ func TestAssetResponse_Environment(t *testing.T) {
 	}
 }
 
+// The credentials a collector stamped on an asset are a finding's detail and
+// never leave in an asset response; every other key passes through and the
+// stored row is not changed.
+func TestAssetResponse_DropsCredentialMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   map[string]string
+		want map[string]string
+	}{
+		{"nil stays nil", nil, nil},
+		{"no credentials", map[string]string{"instance_id": "i-1"}, map[string]string{"instance_id": "i-1"}},
+		{"user data", map[string]string{"instance_id": "i-1", MetaUserDataSecrets: "private-key:aaaa"}, map[string]string{"instance_id": "i-1"}},
+		{"read and clean is still dropped", map[string]string{MetaUserDataSecrets: ""}, map[string]string{}},
+		{"every source", map[string]string{
+			MetaPlaintextEnv: "DB_PASSWORD", MetaMetadataSecrets: "a:b", MetaConfigSecrets: "c:d", MetaDiskSecrets: "e:f:/p", "disk_scan": "scanned",
+		}, map[string]string{"disk_scan": "scanned"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := Asset{ID: "a", Metadata: tc.in}
+			before := len(tc.in)
+			require.Equal(t, tc.want, toAssetResponse(a, AssetRisk{}).Metadata)
+			require.Len(t, a.Metadata, before, "the stored row is not changed")
+		})
+	}
+}
+
 // The single-asset read serves the resolved owner; a failed resolution omits it
 // rather than reporting the asset as unowned.
 func TestGet_Owner(t *testing.T) {

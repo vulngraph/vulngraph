@@ -492,7 +492,7 @@ func compactSeedAsset(a asset.Asset) (c compactAsset, truncated bool) {
 	}
 	var tagsCut, metaCut bool
 	c.Tags, tagsCut = capStringMap(a.Tags)
-	c.Metadata, metaCut = capStringMap(a.Metadata)
+	c.Metadata, metaCut = capStringMap(asset.WireMetadata(a.Metadata))
 	return c, tagsCut || metaCut
 }
 

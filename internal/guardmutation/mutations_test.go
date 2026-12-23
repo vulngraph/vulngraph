@@ -9752,6 +9752,20 @@ var mutations = []Mutation{
 		New:  "if partial && !isRegistryCheck(registry, f.CheckID) {",
 		Why:  "a privesc finding on a service-linked role the engine now skips stays open forever, because large accounts sweep partial and the CIEM backfill runs once",
 	},
+	{
+		Guard: "TestForeignAccountTrustWithoutExternalID_InOrganization", Pkg: "./internal/checks",
+		File: "internal/checks/aws_iam_external_id.go",
+		Old:  "\t\t\tif read && management != \"\" && m[1] == management {\n",
+		New:  "\t\t\tif false && read && management != \"\" && m[1] == management {\n",
+		Why:  "a role trusting its own organization's management account (AWS's StackSets pattern) is reported as trusting a third party",
+	},
+	{
+		Guard: "TestForeignAccountTrustWithoutExternalID_InOrganization", Pkg: "./internal/checks",
+		File: "internal/checks/aws_iam_external_id.go",
+		Old:  "if m == nil || m[1] == a.AccountID || serviceLinkedPrincipal.MatchString(p) {",
+		New:  "if m == nil || m[1] == a.AccountID {",
+		Why:  "a trusted service-linked role, whose credentials only its AWS service holds, is reported as a confused-deputy third party",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

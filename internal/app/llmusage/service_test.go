@@ -284,21 +284,27 @@ func TestSummary_DefaultPriceFromStoredProvenance(t *testing.T) {
 }
 
 func TestChargedCost_DefaultPriced(t *testing.T) {
-	svc := NewService(&fakeRepo{}, PriceTable{"cheap": {Input: 1, Output: 1}, "pricey": {Input: 100, Output: 100}}, Budget{})
+	svc := NewService(&fakeRepo{}, PriceTable{
+		"cheap": {Input: 1, Output: 1}, "pricey": {Input: 100, Output: 100}, "at-default": DefaultPrice,
+	}, Budget{})
 	u := llm.Usage{InputTokens: 10, OutputTokens: 10}
 	tests := []struct {
 		name, requested, served string
+		usage                   llm.Usage
 		wantDefaulted           bool
 	}{
-		{"served is priced", "", "cheap", false},
-		{"served is not priced", "", "alias", true},
-		{"unpriced request is dearer than the priced alias it was served as", "unpriced", "cheap", true},
-		{"priced request is dearer than the unpriced alias", "pricey", "alias", false},
-		{"same model", "cheap", "cheap", false},
+		{"served is priced", "", "cheap", u, false},
+		{"served is not priced", "", "alias", u, true},
+		{"unpriced request is dearer than the priced alias it was served as", "unpriced", "cheap", u, true},
+		{"priced request is dearer than the unpriced alias", "pricey", "alias", u, false},
+		{"same model", "cheap", "cheap", u, false},
+		{"tie: a table price equal to the default accounts for the cost", "at-default", "alias", u, false},
+		{"tie the other way round", "alias", "at-default", u, false},
+		{"no tokens on an unpriced model charges nothing at the default", "", "alias", llm.Usage{}, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, defaulted := svc.chargedCost(tc.requested, tc.served, u)
+			_, defaulted := svc.chargedCost(tc.requested, tc.served, tc.usage)
 			require.Equal(t, tc.wantDefaulted, defaulted)
 		})
 	}

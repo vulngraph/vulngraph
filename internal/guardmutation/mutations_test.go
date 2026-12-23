@@ -194,6 +194,30 @@ var mutations = []Mutation{
 		Why:  "spend charged at the default price before LLM_PRICES named the model disappears from the report",
 	},
 	{
+		Guard: "TestQueue_UnresolvedResourceTypeIsUnknownNotColdStart", Pkg: "./internal/app/govern",
+		File: "internal/app/govern/service.go",
+		Old:  "\t\tif k.resourceType == \"\" {\n", New: "\t\tif false && k.resourceType == \"\" {\n",
+		Why: "a cluster whose findings did not resolve to a resource type is labelled cold start instead of unknown",
+	},
+	{
+		Guard: "TestQueueResponse_ReasonWithoutKnownConfidenceIsUnknown", Pkg: "./internal/app/govern",
+		File: "internal/app/govern/handler.go",
+		Old:  "\t\tif !it.ConfidenceKnown || reason == \"\" {\n", New: "\t\tif reason == \"\" {\n",
+		Why: "a queue item whose confidence lookup is not known still shows the reason it carries",
+	},
+	{
+		Guard: "TestChargedCost_DefaultPriced", Pkg: "./internal/app/llmusage",
+		File: "internal/app/llmusage/service.go",
+		Old:  "\t\tcase reqCost == cost && reqKnown:\n", New: "\t\tcase false && reqKnown:\n",
+		Why: "a cost a table price accounts for is reported as charged at the default price on a tie",
+	},
+	{
+		Guard: "TestChargedCost_DefaultPriced", Pkg: "./internal/app/llmusage",
+		File: "internal/app/llmusage/service.go",
+		Old:  "\tif cost == 0 {\n\t\tdefaulted = false\n\t}\n", New: "",
+		Why: "a call that cost nothing lists its model under default_price_used_for_models with no spend",
+	},
+	{
 		Guard: "TestUnknownTelemetryAdmitsNothing", Pkg: "./internal/worklimit",
 		File: "internal/worklimit/controller.go",
 		Old:  " || now.Sub(c.status.ObservedAt) > 2*time.Second {\n\t\treturn deferWork(\"resource pressure", New: " {\n\t\treturn deferWork(\"resource pressure",

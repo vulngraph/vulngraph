@@ -68,8 +68,8 @@ type Record struct {
 	Usage        llm.Usage
 	Failed       bool
 	CostMicroUSD int64
-	// DefaultPriced: the cost was charged at DefaultPrice because the price
-	// table had no price for the model.
+	// DefaultPriced: a non-zero cost was charged at DefaultPrice because the
+	// price table had no price for the model.
 	DefaultPriced bool
 }
 

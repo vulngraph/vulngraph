@@ -104,6 +104,8 @@ func (s *Service) record(ctx context.Context, p Purpose, userID string, provider
 //
 // defaulted reports whether the charged cost came from DefaultPrice: the
 // dearer lookup was a default one. On a tie a table price accounts for it.
+// A call that costs nothing (no tokens, as a call failed before any usage)
+// was charged nothing at the fallback, so it is not default-priced.
 func (s *Service) chargedCost(requested, served string, usage llm.Usage) (cost int64, defaulted bool) {
 	price, known := s.prices.Lookup(served)
 	cost, defaulted = price.CostMicroUSD(usage), !known
@@ -116,6 +118,9 @@ func (s *Service) chargedCost(requested, served string, usage llm.Usage) (cost i
 		case reqCost == cost && reqKnown:
 			defaulted = false
 		}
+	}
+	if cost == 0 {
+		defaulted = false
 	}
 	return cost, defaulted
 }

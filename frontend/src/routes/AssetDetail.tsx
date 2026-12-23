@@ -189,8 +189,9 @@ export function AssetDetail() {
             )}
           </h2>
           {findings.isLoading && <Loading />}
-          {findings.data && findingItems.length === 0 && <Empty message="No findings on this asset." />}
-          {findingItems.length > 0 && (
+          {findings.isError && <ErrorNote message="Findings unavailable — this is not evidence the asset has none." />}
+          {findings.data && !findings.isError && findingItems.length === 0 && <Empty message="No findings on this asset." />}
+          {!findings.isError && findingItems.length > 0 && (
             <div className="space-y-px">
               {findingItems.map((f) => (
                 <AssetFindingRow key={f.id} finding={f} />
@@ -203,7 +204,7 @@ export function AssetDetail() {
           <div ref={blastRef} id="blast-radius" className="mb-2 mt-6 flex items-center gap-3 scroll-mt-16">
             <h2 className="font-display text-sm text-text">
               Blast radius
-              {blast.data && <span className="ml-2 text-[11px] text-text-3">{blast.data.assets.length - 1} connected</span>}
+              <span className="ml-2 text-[11px] text-text-3">{blast.data ? `${blast.data.assets.length - 1} connected` : "—"}</span>
             </h2>
             {!isIdentityAsset(asset.data?.type) && (
               <div className="ml-auto flex items-center gap-1">
@@ -217,7 +218,7 @@ export function AssetDetail() {
             )}
           </div>
           {blast.isLoading && <Loading />}
-          {blast.isError && <ErrorNote message={(blast.error as Error).message} />}
+          {blast.isError && <ErrorNote message={`Reachability not measured: ${(blast.error as Error).message}`} />}
           {blast.data?.via_pods !== undefined && (
             <p className="mb-2 text-[11px] text-text-3">
               {blast.data.via_pods === 0

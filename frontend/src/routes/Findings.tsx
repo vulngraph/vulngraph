@@ -415,8 +415,7 @@ function ClusterView({ band, source, provider, category, search }: { band: strin
 
   // Apply client-side filters
   const sq = search.trim().toLowerCase();
-  const filtered = all.filter((c) => {
-    if (isFilterBand(band) && !bandAtLeast(c.worst_band, band)) return false;
+  const passesOtherFilters = (c: (typeof all)[number]) => {
     if (source && (c.source ?? "") !== source) return false;
     if (!matchesProvider(provider, c.check_id, c.source ?? "")) return false;
     if (sq && !c.title.toLowerCase().includes(sq) && !c.check_id.toLowerCase().includes(sq)) return false;
@@ -425,7 +424,16 @@ function ClusterView({ band, source, provider, category, search }: { band: strin
       if (cat?.test && !cat.test(c.check_id.toLowerCase())) return false;
     }
     return true;
+  };
+  const filtered = all.filter((c) => {
+    if (isFilterBand(band) && !bandAtLeast(c.worst_band, band)) return false;
+    return passesOtherFilters(c);
   });
+  // A band filter ranks an unscored cluster (no band yet, still enriching)
+  // below every band, so it vanishes with no sign it exists.
+  const unscoredHidden = isFilterBand(band)
+    ? all.filter((c) => !c.worst_band && passesOtherFilters(c)).length
+    : 0;
 
   const expectedCount = filtered.filter((c) => c.worst_band === "monitor").length;
   const clusters = showExpected ? filtered : filtered.filter((c) => c.worst_band !== "monitor");
@@ -457,6 +465,11 @@ function ClusterView({ band, source, provider, category, search }: { band: strin
               {showExpected ? "▾ hide" : "▸ show"} {expectedCount} scored under {SCORE_THRESHOLDS.pipeline}
             </button>
           )}
+        </div>
+      )}
+      {!isLoading && !isError && unscoredHidden > 0 && (
+        <div role="status" className="mb-3 text-[11px] text-amber">
+          {unscoredHidden} unscored {unscoredHidden === 1 ? "issue" : "issues"} hidden by this filter — scoring is still running.
         </div>
       )}
       {isLoading && <Loading />}

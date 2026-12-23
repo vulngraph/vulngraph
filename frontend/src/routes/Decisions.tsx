@@ -291,7 +291,8 @@ export function Decisions() {
       {outcome === "needs_action" && (
         <div className="mb-6">
           {queue.isLoading && <Loading />}
-          {queueItems.length === 0 && !queue.isLoading && (
+          {queue.isError && <ErrorNote message="Could not load the decision queue — this is not evidence nothing is waiting." />}
+          {queueItems.length === 0 && !queue.isLoading && !queue.isError && (
             <div className="rounded-lg border border-border-subtle bg-surface p-6 text-center text-xs text-text-3">
               No decisions waiting for action. Nothing runs without an approval, so anything proposed will appear here.
             </div>

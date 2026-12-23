@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { api, type GraphResult, type GraphStatus, type NLResult } from "../lib/api";
-import { graphNotReadyNotice } from "../lib/graphStatus";
+import { useAssetSummary } from "../lib/queries";
+import { graphNotReadyNotice, graphUnbuiltNotice, GRAPH_TRIVIAL_NODES } from "../lib/graphStatus";
 import { Empty, ErrorNote, KevBadge } from "../components/ui";
 import { scoreTone } from "../lib/format";
 import { NLQBar } from "../components/NLQBar";
@@ -218,9 +219,10 @@ export function Explore() {
     staleTime: 5_000,
   });
   // A status read that failed is unknown, not ready.
-  const graphNotice = graphNotReadyNotice(
-    graphStatus.isError ? { ready: false, state: "unknown" } : graphStatus.data,
-  );
+  const assetSummary = useAssetSummary();
+  const graphNotice =
+    graphNotReadyNotice(graphStatus.isError ? { ready: false, state: "unknown" } : graphStatus.data) ??
+    graphUnbuiltNotice(graphStatus.data, assetSummary.data?.total);
 
   // Track which library queries errored this session. A crashing query poisons
   // the session for all subsequent queries, so we mark it and prevent re-clicking.
@@ -433,6 +435,7 @@ export function Explore() {
       {/* Results */}
       <GraphResult
         result={result}
+        graphNodeCount={graphStatus.data?.ready ? graphStatus.data.node_count : undefined}
         navigate={navigate}
         onQueryFromNode={(id) => {
           // Seed the console with the node's outgoing neighbourhood over the Asset-sourced
@@ -488,7 +491,7 @@ function mergeGraph(base: GraphResult, extraNodes: GResultNode[], extraEdges: GR
   return { nodes, edges, truncated: base.truncated, columns: base.columns, rows: base.rows };
 }
 
-function GraphResult({ result, centerId, navigate, onQueryFromNode, onLimit50 }: { result?: GraphResult; centerId?: string; navigate: ReturnType<typeof useNavigate>; onQueryFromNode?: (id: string) => void; onLimit50?: () => void }) {
+function GraphResult({ result, graphNodeCount, centerId, navigate, onQueryFromNode, onLimit50 }: { result?: GraphResult; graphNodeCount?: number; centerId?: string; navigate: ReturnType<typeof useNavigate>; onQueryFromNode?: (id: string) => void; onLimit50?: () => void }) {
   const [groupBy, setGroupBy] = useState<GroupBy>("none");
   const [viewMode, setViewMode] = useState<"graph" | "table">("graph");
   const [extra, setExtra] = useState<{ nodes: GResultNode[]; edges: GResultEdge[] }>({ nodes: [], edges: [] });
@@ -580,7 +583,12 @@ function GraphResult({ result, centerId, navigate, onQueryFromNode, onLimit50 }:
       {isScalar ? (
         <ScalarResult columns={merged.columns ?? []} rows={scalarRows} />
       ) : merged.nodes.length === 0 ? (
-        <Empty message="No results. Try a different query or check the graph schema — node labels include Asset, Repo, IamRole and K8sWorkload." />
+        <Empty message={
+          "No results. Try a different query or check the graph schema — node labels include Asset, Repo, IamRole and K8sWorkload." +
+          (graphNodeCount !== undefined && graphNodeCount < GRAPH_TRIVIAL_NODES
+            ? ` The graph holds only ${graphNodeCount} asset node${graphNodeCount === 1 ? "" : "s"}, so this may be an empty graph rather than an empty match.`
+            : "")
+        } />
       ) : viewMode === "table" ? (
         <ResultTable nodes={merged.nodes} edges={merged.edges} navigate={navigate} />
       ) : tooMany ? (

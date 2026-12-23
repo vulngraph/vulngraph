@@ -2,8 +2,9 @@ import React, { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronUp, X, Sparkles, ExternalLink } from "lucide-react";
 import { useAsset, useAssetChanges, useBlastRadius, useFindings } from "../lib/queries";
+import { REACH_NOT_MEASURED } from "../lib/graphStatus";
 import { openAssistant } from "../lib/assistant";
-import { ScoreBadge, SeverityBadge } from "./ui";
+import { ErrorNote, ScoreBadge, SeverityBadge } from "./ui";
 import { MustFixBadge } from "./MustFixBadge";
 import { providerClass, typeMetaFor } from "../lib/assetMeta";
 import { SlideOver } from "./SlideOver";
@@ -322,7 +323,9 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
   const findingTotal = a?.finding_count ?? topFindings.length;
   const findingsSummary = findings.isLoading
     ? "Loading…"
-    : findingTotal === 0
+    : findings.isError
+      ? "Findings unavailable"
+      : findingTotal === 0
       ? "No findings"
       : `${findingTotal} finding${findingTotal !== 1 ? "s" : ""}${worstFinding > 0 ? ` · worst ${worstFinding}` : ""}`;
 
@@ -330,7 +333,7 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
   const blastSummary = blast.isLoading
     ? "Loading…"
     : !blast.data
-      ? "—"
+      ? blast.isError ? REACH_NOT_MEASURED : "—"
       : blastOthers.length === 0
         ? "No outbound reach"
         : `Reaches ${blastOthers.length}${blast.data.truncated ? "+" : ""} asset${blastOthers.length !== 1 ? "s" : ""}`;
@@ -461,7 +464,8 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
               {findings.isLoading && (
                 <span className="text-[11px] text-text-3">Loading…</span>
               )}
-              {!findings.isLoading && topFindings.length === 0 && (
+              {findings.isError && <ErrorNote message="Findings unavailable" />}
+              {!findings.isLoading && !findings.isError && topFindings.length === 0 && (
                 <span className="text-[11px] text-text-3">No findings.</span>
               )}
               {topFindings.map((f) => (
@@ -522,6 +526,7 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
                   No outbound reachability recorded.
                 </span>
               )}
+              {blast.isError && <ErrorNote message={REACH_NOT_MEASURED} />}
             </Disclosure>
 
             {/* Change history — collapsed by default, matches AssetDetail.tsx */}

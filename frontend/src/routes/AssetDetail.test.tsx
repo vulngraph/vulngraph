@@ -244,3 +244,30 @@ test("an asset without via_pods has no pods line", async () => {
   expect(await screen.findByText(/Isolated/)).toBeInTheDocument();
   expect(screen.queryByText(/Through its/)).not.toBeInTheDocument();
 });
+
+test("a successful empty reach is isolated whatever the graph engine's state (the walk does not use it)", async () => {
+  workloadBlast(() => HttpResponse.json({ seed_id: "k-1", max_depth: 3, truncated: false, assets: [workload], edges: [] }));
+  server.use(http.get("/api/graph/status", () => HttpResponse.json({ ready: false, state: "not_configured" })));
+  renderApp("/investigate/assets/k-1");
+
+  expect(await screen.findByText(/Isolated/)).toBeInTheDocument();
+  expect(screen.queryByText(/not measured/)).not.toBeInTheDocument();
+});
+
+test("a failed reach query is not shown as isolation", async () => {
+  workloadBlast(() => HttpResponse.json({ detail: "walk failed" }, { status: 503 }));
+  renderApp("/investigate/assets/k-1");
+
+  expect(await screen.findByText(/Reachability not measured: .*walk failed/)).toBeInTheDocument();
+  expect(screen.queryByText(/Isolated/)).not.toBeInTheDocument();
+  expect(screen.queryByText("0 connected")).not.toBeInTheDocument();
+});
+
+test("a failed findings fetch says findings are unavailable, not that there are none", async () => {
+  workloadBlast(() => HttpResponse.json({ seed_id: "k-1", max_depth: 3, truncated: false, assets: [workload], edges: [] }));
+  server.use(http.get("/api/findings", () => HttpResponse.json({ detail: "boom" }, { status: 500 })));
+  renderApp("/investigate/assets/k-1");
+
+  expect(await screen.findByText(/Findings unavailable/)).toBeInTheDocument();
+  expect(screen.queryByText("No findings on this asset.")).not.toBeInTheDocument();
+});

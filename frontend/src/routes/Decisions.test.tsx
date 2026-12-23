@@ -242,3 +242,17 @@ test("splits the escalation-reasons banner honestly and renders an unknown reaso
   // The old blanket message must be gone.
   expect(screen.queryByText(/Most escalations:/)).not.toBeInTheDocument();
 });
+
+test("a failed queue shows an error, not 'No decisions waiting'", async () => {
+  server.use(
+    meHandler("viewer"),
+    decisionsHandler(),
+    http.get("/api/queue", () => HttpResponse.json({ detail: "boom" }, { status: 500 })),
+  );
+  renderApp("/decisions");
+  await screen.findByText("Escalated remediate");
+  fireEvent.change(screen.getByLabelText("Show:"), { target: { value: "needs_action" } });
+
+  expect(await screen.findByText(/Could not load the decision queue/)).toBeInTheDocument();
+  expect(screen.queryByText(/No decisions waiting for action/)).not.toBeInTheDocument();
+});

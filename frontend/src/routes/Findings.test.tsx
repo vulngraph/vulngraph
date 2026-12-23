@@ -482,3 +482,21 @@ test("owner and environment filters go server-side and list instances, with owne
   expect(screen.getByText(/owner\/environment filters list instances/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Export CSV" })).toBeInTheDocument();
 });
+
+test("a band filter says how many unscored issues it hides", async () => {
+  const cluster = (check_id: string, title: string, worst_band: string, max_score: number) =>
+    ({ ...sampleCluster, check_id, title, worst_band, max_score, known_exploited: false });
+  server.use(meHandler("viewer"), ...grouped([
+    cluster("c-page", "Page cluster", "page", 90),
+    cluster("c-new", "Unscored cluster", "", 0),
+  ]));
+
+  renderApp("/investigate/findings");
+  await openAllView();
+  expect(await screen.findByText("Unscored cluster")).toBeInTheDocument();
+  expect(screen.queryByText(/unscored issue.* hidden by this filter/)).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "High" }));
+  expect(await screen.findByText(/1 unscored issue hidden by this filter/)).toBeInTheDocument();
+  expect(screen.queryByText("Unscored cluster")).not.toBeInTheDocument();
+});

@@ -25,7 +25,7 @@ import { tierQueue } from "../components/queue";
 import { OUTCOME_META } from "../lib/actions";
 import { timeAgo as timeAgoBase, scoreToBand, SCORE_THRESHOLDS } from "../lib/format";
 import { openAssistant } from "../lib/assistant";
-import { graphStateLabel } from "../lib/graphStatus";
+import { graphStateLabel, graphUnbuiltNotice } from "../lib/graphStatus";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 
@@ -67,9 +67,22 @@ export function Home() {
   // "perfectly healthy" during an outage. connError is checked everywhere
   // okConn/totalConn/pendingConn feed a verdict below.
   const connError = connectors.isError;
-  const okConn = connectors.data?.filter((c) => c.sync_status === "ok").length ?? 0;
-  const totalConn = connectors.data?.length ?? 0;
+  // "Synced" means a sync succeeded recently and completely: sync_status stays
+  // "ok" for a connector that is stale or keeps skipping part of its collection.
+  const connList = connectors.data ?? [];
+  const okConn = connList.filter((c) => c.sync_status === "ok" && !c.stale && !c.partially_stale).length;
+  const totalConn = connList.length;
   const pendingConn = totalConn - okConn;
+  const pendingSyncConn = connList.filter((c) => c.sync_status === "pending").length;
+  const failedConn = connList.filter((c) => c.sync_status === "error").length;
+  const staleConn = connList.filter((c) => c.sync_status === "ok" && c.stale).length;
+  const partialConn = connList.filter((c) => c.sync_status === "ok" && !c.stale && c.partially_stale).length;
+  const connIssues = [
+    pendingSyncConn > 0 && `${fmt(pendingSyncConn)} pending sync`,
+    failedConn > 0 && `${fmt(failedConn)} failed`,
+    staleConn > 0 && `${fmt(staleConn)} stale`,
+    partialConn > 0 && `${fmt(partialConn)} partially stale`,
+  ].filter(Boolean).join(" · ");
   // Nothing connected yet: every zero on this page is "no data", not "all clear".
   const firstRun = connectors.isSuccess && totalConn === 0;
 
@@ -84,6 +97,11 @@ export function Home() {
   const decisionsSummary = useDecisionsSummary();
   const awaitingApproval = decisionsSummary.data?.parked_for_approval ?? 0;
   const escalatedTotal = decisionsSummary.data?.escalated ?? 0;
+  const learnFact = decisionsSummary.isError
+    ? "unavailable"
+    : decisionsSummary.data
+      ? `${fmt(awaitingApproval)} awaiting approval · ${fmt(escalatedTotal)} escalated`
+      : "—";
 
   const topClusters = (clusters.data?.items ?? [])
     .filter((c) => c.worst_band !== "monitor")
@@ -164,10 +182,21 @@ export function Home() {
           headline={
             page === 1 ? "finding needs a fix now" : "findings need a fix now"
           }
-          zero={summary.data != null && page === 0}
-          zeroHeadline="Nothing needs a fix right now"
+          state={summary.isError ? "error" : summary.isSuccess ? "ready" : "loading"}
+          errorLabel="Could not load findings"
+          zero={summary.isSuccess && page === 0}
+          caution={unenriched > 0}
+          zeroHeadline={
+            unenriched > 0
+              ? `${fmt(unenriched)} finding${unenriched === 1 ? "" : "s"} not scored yet`
+              : "Nothing needs a fix right now"
+          }
           sub={`Scored ${SCORE_THRESHOLDS.page} or above: the highest risk band.`}
-          zeroSub={`No open finding scores ${SCORE_THRESHOLDS.page} or above.`}
+          zeroSub={
+            unenriched > 0
+              ? "Scoring runs after sync — this is not an all-clear until it finishes."
+              : `No open finding scores ${SCORE_THRESHOLDS.page} or above.`
+          }
           cta="Start fixing"
           href="/investigate/findings"
           icon={ShieldAlert}
@@ -175,7 +204,9 @@ export function Home() {
         <ActionCard
           value={fmt(patternCount)}
           headline={patternCount === 1 ? "verdict awaits you" : "verdicts await you"}
-          zero={queueItems.length === 0}
+          state={queue.isError ? "error" : queue.isSuccess ? "ready" : "loading"}
+          errorLabel="Could not load the verdict queue"
+          zero={queue.isSuccess && queueItems.length === 0}
           zeroHeadline="No verdicts waiting"
           sub={`Covering ${fmt(queueItems.length)} agent proposal${queueItems.length === 1 ? "" : "s"} — denials and the fixes you run teach it what to propose.`}
           zeroSub="The agent has nothing parked for you."
@@ -202,7 +233,7 @@ export function Home() {
         <MetricCard
           value={`${fmt(okConn)}/${fmt(totalConn)}`}
           label="connectors synced"
-          sub={pendingConn > 0 ? `${fmt(pendingConn)} pending sync` : `synced ${timeAgo(lastSync ?? undefined)}`}
+          sub={pendingConn > 0 ? connIssues : `synced ${timeAgo(lastSync ?? undefined)}`}
           accent={pendingConn > 0 ? "amber" : "emerald"}
           error={connError}
           errorLabel="Could not verify connector status"
@@ -253,7 +284,7 @@ export function Home() {
         </section>
       )}
 
-      {topClusters.length === 0 && !clusters.isLoading && !firstRun && (
+      {topClusters.length === 0 && !clusters.isLoading && !clusters.isError && !firstRun && (
         connError ? (
           // Connector status is unknown, not confirmed healthy — never let this
           // fall through to the emerald "everything's fine" copy below.
@@ -263,7 +294,7 @@ export function Home() {
           </div>
         ) : pendingConn > 0 ? (
           <div className="rounded-lg border border-amber/30 bg-amber/5 px-4 py-3 text-[13px] text-amber">
-            No findings shown — {fmt(pendingConn)} connector{pendingConn !== 1 ? "s" : ""} pending sync.{" "}
+            No findings shown — connectors not fully synced ({connIssues}).{" "}
             <Link to="/settings" className="underline hover:text-amber/80">Check connectors →</Link>
           </div>
         ) : (
@@ -319,7 +350,9 @@ export function Home() {
         <LoopLink
           name="Correlate"
           fact={
-            graphNodes
+            graphUnbuiltNotice(graphStatus.data, assetTotal)
+              ? "graph not built from your inventory yet (correlation pending)"
+              : graphNodes
               ? `${graphNodes} nodes${assetTotal != null ? ` · ${fmt(assetTotal)} assets` : ""}`
               : graphStateLabel(graphStatus.data)
           }
@@ -332,11 +365,7 @@ export function Home() {
         />
         <LoopLink
           name="Learn"
-          fact={
-            decisionsSummary.data
-              ? `${fmt(awaitingApproval)} awaiting approval · ${fmt(escalatedTotal)} escalated`
-              : "—"
-          }
+          fact={learnFact}
           href="/decisions"
         />
       </div>
@@ -542,7 +571,7 @@ function DriftRow({ event: e }: { event: DriftEvent }) {
 // plain sentence, one call to action. Amber framing when work exists, quiet
 // emerald when the answer is "nothing".
 function ActionCard({
-  value, headline, sub, zeroHeadline, zeroSub, cta, href, icon: Icon, zero,
+  value, headline, sub, zeroHeadline, zeroSub, cta, href, icon: Icon, zero, state, errorLabel, caution = false,
 }: {
   value: string;
   headline: string;
@@ -553,11 +582,31 @@ function ActionCard({
   href: string;
   icon: ElementType;
   zero: boolean;
+  state: "loading" | "ready" | "error";
+  errorLabel: string;
+  // caution: the zero state is not an all-clear (data still arriving), so it
+  // keeps the amber framing.
+  caution?: boolean;
 }) {
-  const frame = zero
+  if (state !== "ready") {
+    const failed = state === "error";
+    return (
+      <Link
+        to={href}
+        className={`flex items-center gap-4 rounded-xl border px-4 py-4 transition-colors ${failed ? "border-red/30 bg-red/10" : "border-border-subtle"}`}
+      >
+        <Icon className={`h-5 w-5 shrink-0 ${failed ? "text-red" : "text-text-3"}`} />
+        <span className={`text-[15px] font-medium ${failed ? "text-red" : "text-text-3"}`}>
+          {failed ? errorLabel : "Loading…"}
+        </span>
+      </Link>
+    );
+  }
+  const calm = zero && !caution;
+  const frame = calm
     ? "border-emerald/25 hover:bg-emerald/5"
     : "border-amber/40 bg-amber/5 hover:bg-amber/10";
-  const valueColor = zero ? "text-emerald" : "text-amber";
+  const valueColor = calm ? "text-emerald" : "text-amber";
   return (
     <Link to={href} className={`flex items-center gap-4 rounded-xl border px-4 py-4 transition-colors ${frame}`}>
       <Icon className={`h-5 w-5 shrink-0 ${valueColor}`} />
@@ -566,7 +615,7 @@ function ActionCard({
           {!zero && (
             <span className={`font-display text-3xl font-semibold leading-none tabular-nums ${valueColor}`}>{value}</span>
           )}
-          <span className={`text-[15px] font-medium ${zero ? "text-emerald" : "text-text"}`}>
+          <span className={`text-[15px] font-medium ${calm ? "text-emerald" : zero ? "text-amber" : "text-text"}`}>
             {zero ? zeroHeadline : headline}
           </span>
         </span>

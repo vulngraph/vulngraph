@@ -31,3 +31,30 @@ export function graphStateLabel(status: GraphStatus | undefined): string {
       return "graph status unknown";
   }
 }
+
+// A graph engine loads only assets that have relationships, so a node count far
+// below the inventory size is normal. What is not normal is a "ready" graph with
+// almost no nodes next to a real inventory: an inventory of this size always
+// has some relationships, so the graph was built from nothing and correlation
+// has not run yet. The thresholds are deliberately loose to avoid false alarms.
+export const GRAPH_TRIVIAL_NODES = 5;
+export const GRAPH_MIN_INVENTORY = 25;
+
+export const GRAPH_UNBUILT_NOTICE =
+  "Graph holds almost no assets compared with your inventory — correlation may not have run yet.";
+
+// graphUnbuiltNotice is the notice for a ready-but-hollow graph, or null when
+// the graph is not ready (graphNotReadyNotice covers that) or a count is unread.
+export function graphUnbuiltNotice(
+  status: GraphStatus | undefined,
+  assetTotal: number | undefined,
+): string | null {
+  if (!status?.ready || status.node_count === undefined || assetTotal === undefined) return null;
+  if (assetTotal < GRAPH_MIN_INVENTORY || status.node_count >= GRAPH_TRIVIAL_NODES) return null;
+  return GRAPH_UNBUILT_NOTICE;
+}
+
+// The blast-radius walk runs over stored edges, not the graph engine, so a
+// successful response is a measurement whatever the engine's state; only a
+// failed query leaves reach unmeasured.
+export const REACH_NOT_MEASURED = "Reachability not measured: the query failed";

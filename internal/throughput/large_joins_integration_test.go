@@ -193,6 +193,8 @@ func largeJoinOracle(n uint64, stamp int64, source string) (finding.Summary, []f
 		summary.ByEnvironment[env]++
 		if band != "" {
 			summary.ByBand[band]++
+		} else {
+			summary.Unenriched++
 		}
 		key := fmt.Sprintf("large-check-%d", i%100)
 		c := clusters[key]

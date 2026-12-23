@@ -440,6 +440,7 @@ func exposedEdge(props map[string]string) asset.Edge {
 // exposed_to_internet edge and no exposure finding. The pack must read it as
 // exposed, and must never state "not internet-facing" when the edge read failed.
 func TestBuildContextPack_ExposureFromGraphEdge(t *testing.T) {
+	confirmed := map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}
 	possible := map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessPossible}
 	none := map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessNone}
 	tests := []struct {
@@ -451,9 +452,10 @@ func TestBuildContextPack_ExposureFromGraphEdge(t *testing.T) {
 		wantKnown  bool
 		wantRender string
 	}{
-		{"confirmed edge, no exposure finding", fakeLineage{out: []asset.Edge{exposedEdge(nil)}}, "svc", true, asset.PublicAccessConfirmed, true, "true"},
+		{"confirmed edge, no exposure finding", fakeLineage{out: []asset.Edge{exposedEdge(confirmed)}}, "svc", true, asset.PublicAccessConfirmed, true, "true"},
+		{"untiered edge is possible, not confirmed", fakeLineage{out: []asset.Edge{exposedEdge(nil)}}, "svc", false, asset.PublicAccessPossible, true, "possible"},
 		{"possible tier is not confirmed", fakeLineage{out: []asset.Edge{exposedEdge(possible)}}, "svc", false, asset.PublicAccessPossible, true, "possible"},
-		{"strongest tier wins", fakeLineage{out: []asset.Edge{exposedEdge(possible), exposedEdge(nil)}}, "svc", true, asset.PublicAccessConfirmed, true, "true"},
+		{"strongest tier wins", fakeLineage{out: []asset.Edge{exposedEdge(possible), exposedEdge(confirmed)}}, "svc", true, asset.PublicAccessConfirmed, true, "true"},
 		{"observed none tier", fakeLineage{out: []asset.Edge{exposedEdge(none)}}, "svc", false, asset.PublicAccessNone, true, "false"},
 		{"read, no edge", fakeLineage{}, "svc", false, asset.PublicAccessNone, true, "false"},
 		{"edge read failed", fakeLineage{outErr: errors.New("clickhouse: timeout")}, "svc", false, "", false, "unknown"},

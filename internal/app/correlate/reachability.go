@@ -31,7 +31,7 @@ import (
 //     tier.
 //   - Managed services: any asset with Metadata["public"]=="true" is intrinsically
 //     reachable (Cloud SQL/Run/Functions, GCP Forwarding Rules, API Gateway, ECS,
-//     Lambda, Azure WebApp/AppGateway/Storage/SQL).
+//     Lambda, CloudFront distributions, Azure WebApp/AppGateway/Storage/SQL).
 type InternetReachability struct{}
 
 func (InternetReachability) Name() string { return "internet_reachability" }
@@ -41,7 +41,7 @@ func (InternetReachability) InterestedIn() []string {
 		"ec2_instance", "security_group", "gce_instance", "gcp_firewall", "gcp_effective_firewalls",
 		"oci_instance", "azure_vm", "azure_public_ip",
 		"cloudsql_instance", "cloudrun_service", "cloud_function",
-		"gcp_forwarding_rule", "api_gateway", "ecs_service", "lambda_function",
+		"gcp_forwarding_rule", "api_gateway", "ecs_service", "lambda_function", "cloudfront_distribution",
 		"azure_webapp", "azure_app_gateway", "azure_storage_account", "azure_sql_server",
 		"load_balancer", "k8s_ingress",
 		// eks_cluster/gke_cluster/s3_bucket/gcs_bucket/rds_instance: these are all

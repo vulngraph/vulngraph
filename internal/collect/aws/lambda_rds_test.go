@@ -19,9 +19,11 @@ import (
 )
 
 type fakeLambda struct {
-	fns    []lambdatypes.FunctionConfiguration
-	urls   map[string]string // functionName → URL (empty = no URL configured)
-	urlErr error             // returned instead of ResourceNotFoundException when set
+	fns  []lambdatypes.FunctionConfiguration
+	urls map[string]string // functionName → URL (empty = no URL configured)
+	// extraURLs adds configs beyond the one urls implies (alias URLs, AWS_IAM URLs).
+	extraURLs map[string][]lambdatypes.FunctionUrlConfig
+	urlErr    error // returned by ListFunctionUrlConfigs when set
 }
 
 func (f *fakeLambda) ListFunctions(context.Context, *lambda.ListFunctionsInput, ...func(*lambda.Options)) (*lambda.ListFunctionsOutput, error) {
@@ -32,19 +34,20 @@ func (f *fakeLambda) GetPolicy(_ context.Context, _ *lambda.GetPolicyInput, _ ..
 	return nil, fmt.Errorf("ResourceNotFoundException: no policy")
 }
 
-func (f *fakeLambda) GetFunctionUrlConfig(_ context.Context, in *lambda.GetFunctionUrlConfigInput, _ ...func(*lambda.Options)) (*lambda.GetFunctionUrlConfigOutput, error) {
+func (f *fakeLambda) ListFunctionUrlConfigs(_ context.Context, in *lambda.ListFunctionUrlConfigsInput, _ ...func(*lambda.Options)) (*lambda.ListFunctionUrlConfigsOutput, error) {
 	name := awssdk.ToString(in.FunctionName)
-	if url, ok := f.urls[name]; ok && url != "" {
-		return &lambda.GetFunctionUrlConfigOutput{
-			FunctionUrl: awssdk.String(url),
-			AuthType:    lambdatypes.FunctionUrlAuthTypeNone,
-		}, nil
-	}
 	if f.urlErr != nil {
 		return nil, f.urlErr
 	}
-	// No URL configured: the real SDK returns the typed ResourceNotFoundException.
-	return nil, &lambdatypes.ResourceNotFoundException{Message: awssdk.String("no function url")}
+	var cfgs []lambdatypes.FunctionUrlConfig
+	if url := f.urls[name]; url != "" {
+		cfgs = append(cfgs, lambdatypes.FunctionUrlConfig{
+			FunctionArn: awssdk.String("arn:aws:lambda:eu-west-1:111:function:" + name),
+			FunctionUrl: awssdk.String(url),
+			AuthType:    lambdatypes.FunctionUrlAuthTypeNone,
+		})
+	}
+	return &lambda.ListFunctionUrlConfigsOutput{FunctionUrlConfigs: append(cfgs, f.extraURLs[name]...)}, nil
 }
 
 func TestCollectLambdaFunctions(t *testing.T) {
@@ -276,4 +279,74 @@ func TestCollectLambdaFunctions_URLReadErrorLeavesAuthTypeUnknown(t *testing.T) 
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.NotContains(t, got[0].Metadata, "url_auth_type", "an unreadable URL config must stay unknown, not read as no URL")
+	require.NotContains(t, got[0].Metadata, "url_qualifiers")
+}
+
+func TestCollectLambdaFunctions_AliasURL(t *testing.T) {
+	const arn = "arn:aws:lambda:eu-west-1:111:function:api"
+	aliasURL := func(auth lambdatypes.FunctionUrlAuthType) lambdatypes.FunctionUrlConfig {
+		return lambdatypes.FunctionUrlConfig{
+			FunctionArn: awssdk.String(arn + ":live"),
+			FunctionUrl: awssdk.String("https://alias123.lambda-url.eu-west-1.on.aws/"),
+			AuthType:    auth,
+		}
+	}
+	latest := map[string]string{"api": "https://latest1.lambda-url.eu-west-1.on.aws/"}
+	for _, tc := range []struct {
+		name       string
+		urls       map[string]string
+		extra      []lambdatypes.FunctionUrlConfig
+		wantAuth   string
+		wantPublic string
+		wantQuals  string
+	}{
+		{"alias URL only, NONE", nil, []lambdatypes.FunctionUrlConfig{aliasURL(lambdatypes.FunctionUrlAuthTypeNone)}, "NONE", "true", "live"},
+		{"LATEST URL only, NONE", latest, nil, "NONE", "true", "$LATEST"},
+		{"LATEST and alias URLs, alias NONE", latest, []lambdatypes.FunctionUrlConfig{aliasURL(lambdatypes.FunctionUrlAuthTypeNone)}, "NONE", "true", "$LATEST,live"},
+		{"alias URL only, AWS_IAM", nil, []lambdatypes.FunctionUrlConfig{aliasURL(lambdatypes.FunctionUrlAuthTypeAwsIam)}, "AWS_IAM", "false", "live"},
+		{"no URLs", nil, nil, "", "false", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeLambda{
+				fns:       []lambdatypes.FunctionConfiguration{{FunctionName: awssdk.String("api"), FunctionArn: awssdk.String(arn)}},
+				urls:      tc.urls,
+				extraURLs: map[string][]lambdatypes.FunctionUrlConfig{"api": tc.extra},
+			}
+			got, err := collectLambdaFunctions(context.Background(), f, "eu-west-1", "111", time.Now())
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			authType, observed := got[0].Metadata["url_auth_type"]
+			require.True(t, observed, "a successful list is an observation, even when empty")
+			require.Equal(t, tc.wantAuth, authType)
+			require.Equal(t, tc.wantPublic, got[0].Metadata["public"])
+			require.Equal(t, tc.wantQuals, got[0].Metadata["url_qualifiers"])
+		})
+	}
+}
+
+func TestCollectLambdaFunctions_URLsPaginate(t *testing.T) {
+	f := &pagedURLLambda{fakeLambda: fakeLambda{fns: []lambdatypes.FunctionConfiguration{{FunctionName: awssdk.String("api")}}}}
+	got, err := collectLambdaFunctions(context.Background(), f, "eu-west-1", "111", time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "NONE", got[0].Metadata["url_auth_type"], "a NONE URL on page two must be seen")
+	require.Equal(t, 2, f.calls)
+}
+
+// pagedURLLambda serves an AWS_IAM URL on page one and a NONE alias URL on page two.
+type pagedURLLambda struct {
+	fakeLambda
+	calls int
+}
+
+func (p *pagedURLLambda) ListFunctionUrlConfigs(_ context.Context, in *lambda.ListFunctionUrlConfigsInput, _ ...func(*lambda.Options)) (*lambda.ListFunctionUrlConfigsOutput, error) {
+	p.calls++
+	if in.Marker == nil {
+		return &lambda.ListFunctionUrlConfigsOutput{
+			NextMarker:         awssdk.String("p2"),
+			FunctionUrlConfigs: []lambdatypes.FunctionUrlConfig{{AuthType: lambdatypes.FunctionUrlAuthTypeAwsIam}},
+		}, nil
+	}
+	return &lambda.ListFunctionUrlConfigsOutput{
+		FunctionUrlConfigs: []lambdatypes.FunctionUrlConfig{{AuthType: lambdatypes.FunctionUrlAuthTypeNone}},
+	}, nil
 }

@@ -19,7 +19,7 @@ import (
 
 type lambdaAPI interface {
 	ListFunctions(context.Context, *lambda.ListFunctionsInput, ...func(*lambda.Options)) (*lambda.ListFunctionsOutput, error)
-	GetFunctionUrlConfig(context.Context, *lambda.GetFunctionUrlConfigInput, ...func(*lambda.Options)) (*lambda.GetFunctionUrlConfigOutput, error)
+	ListFunctionUrlConfigs(context.Context, *lambda.ListFunctionUrlConfigsInput, ...func(*lambda.Options)) (*lambda.ListFunctionUrlConfigsOutput, error)
 	GetPolicy(context.Context, *lambda.GetPolicyInput, ...func(*lambda.Options)) (*lambda.GetPolicyOutput, error)
 }
 
@@ -87,28 +87,7 @@ func collectLambdaFunctions(ctx context.Context, client lambdaAPI, region, accou
 				a.Metadata["plaintext_secret_env"] = strings.Join(names, ",")
 			}
 
-			// Best-effort: fetch the function URL if one exists. A missing URL
-			// (ResourceNotFoundException) is normal and is recorded as an empty
-			// url_auth_type so a finding for a since-removed URL can close; any
-			// other error leaves the key absent (unknown).
-			urlOut, urlErr := client.GetFunctionUrlConfig(ctx, &lambda.GetFunctionUrlConfigInput{
-				FunctionName: &name,
-			})
-			var noURL *lambdatypes.ResourceNotFoundException
-			if errors.As(urlErr, &noURL) {
-				a.Metadata["url_auth_type"] = ""
-			}
-			if urlErr == nil {
-				fnURL := awssdk.ToString(urlOut.FunctionUrl)
-				if fnURL != "" {
-					a.Endpoint = fnURL
-					a.Domain = urlDomain(fnURL)
-					// AuthType NONE = unauthenticated internet access.
-					// AWS_IAM = signed requests only — still reachable but requires creds.
-					a.Metadata["public"] = fmt.Sprintf("%t", urlOut.AuthType == lambdatypes.FunctionUrlAuthTypeNone)
-					a.Metadata["url_auth_type"] = string(urlOut.AuthType)
-				}
-			}
+			applyLambdaURLs(ctx, client, name, &a)
 
 			// Check the resource-based policy for an open-ended principal set. An
 			// Allow with Principal "*" or a NotPrincipal, under no condition that
@@ -144,6 +123,87 @@ func collectLambdaFunctions(ctx context.Context, client lambdaAPI, region, accou
 		}
 		marker = out.NextMarker
 	}
+}
+
+// applyLambdaURLs records the function's URLs on a. A URL can be configured on
+// $LATEST or on any alias, and an unqualified read sees only $LATEST, so every
+// URL is listed. Any AuthType NONE URL makes the function public. url_auth_type
+// is NONE, else AWS_IAM, else empty (no URL: a read answer, so a finding for a
+// since-removed URL can close). url_qualifiers names where the URLs live. A list
+// error leaves both keys absent (unknown) unless a NONE URL was already seen:
+// that much is a confirmed exposure.
+func applyLambdaURLs(ctx context.Context, client lambdaAPI, name string, a *asset.Asset) {
+	urls, err := listLambdaURLs(ctx, client, name)
+	var noFn *lambdatypes.ResourceNotFoundException
+	if errors.As(err, &noFn) {
+		err = nil
+	}
+	var open *lambdatypes.FunctionUrlConfig
+	for i := range urls {
+		if urls[i].AuthType == lambdatypes.FunctionUrlAuthTypeNone {
+			open = &urls[i]
+			break
+		}
+	}
+	if err != nil && open == nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("lambda: function URLs unreadable; url_auth_type omitted")
+		return
+	}
+	qualifiers := make([]string, 0, len(urls))
+	for _, u := range urls {
+		qualifiers = append(qualifiers, lambdaURLQualifier(awssdk.ToString(u.FunctionArn)))
+	}
+	authType := ""
+	switch {
+	case open != nil:
+		authType = string(lambdatypes.FunctionUrlAuthTypeNone)
+	case len(urls) > 0:
+		authType = string(lambdatypes.FunctionUrlAuthTypeAwsIam)
+	}
+	a.Metadata["url_auth_type"] = authType
+	a.Metadata["url_qualifiers"] = strings.Join(qualifiers, ",")
+	a.Metadata["public"] = fmt.Sprintf("%t", open != nil)
+	shown := open
+	if shown == nil && len(urls) > 0 {
+		shown = &urls[0]
+	}
+	if shown != nil {
+		if fnURL := awssdk.ToString(shown.FunctionUrl); fnURL != "" {
+			a.Endpoint = fnURL
+			a.Domain = urlDomain(fnURL)
+		}
+	}
+}
+
+func listLambdaURLs(ctx context.Context, client lambdaAPI, name string) ([]lambdatypes.FunctionUrlConfig, error) {
+	var (
+		urls   []lambdatypes.FunctionUrlConfig
+		marker *string
+	)
+	for {
+		out, err := client.ListFunctionUrlConfigs(ctx, &lambda.ListFunctionUrlConfigsInput{FunctionName: &name, Marker: marker})
+		if err != nil {
+			return urls, fmt.Errorf("ListFunctionUrlConfigs: %w", err)
+		}
+		urls = append(urls, out.FunctionUrlConfigs...)
+		if lastPage(out.NextMarker) {
+			return urls, nil
+		}
+		if err := checkTokenAdvanced(marker, out.NextMarker); err != nil {
+			return urls, fmt.Errorf("ListFunctionUrlConfigs: %w", err)
+		}
+		marker = out.NextMarker
+	}
+}
+
+// lambdaURLQualifier returns the alias a function ARN names, or $LATEST for an
+// unqualified ARN.
+func lambdaURLQualifier(arn string) string {
+	parts := strings.Split(arn, ":")
+	if len(parts) > 7 && parts[7] != "" {
+		return parts[7]
+	}
+	return "$LATEST"
 }
 
 // lambdaPolicyVerdict is the outcome of reading one function's resource policy.

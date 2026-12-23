@@ -217,12 +217,11 @@ func distributionAsset(d cftypes.DistributionSummary, accountID string, now time
 	if d.Aliases != nil && len(d.Aliases.Items) > 0 {
 		name = d.Aliases.Items[0]
 	}
+	enabled := awssdk.ToBool(d.Enabled)
 	meta := map[string]string{
-		"distribution_id": awssdk.ToString(d.Id),
-		"enabled":         strconv.FormatBool(awssdk.ToBool(d.Enabled)),
-		// Every distribution answers on its public *.cloudfront.net name.
-		"public":                         "true",
-		"public_access":                  asset.PublicAccessPossible,
+		"distribution_id":                awssdk.ToString(d.Id),
+		"enabled":                        strconv.FormatBool(enabled),
+		"public":                         strconv.FormatBool(enabled),
 		"web_acl_id":                     awssdk.ToString(d.WebACLId),
 		"has_s3_origin":                  strconv.FormatBool(hasS3Origin(d)),
 		"viewer_http_behaviors":          strings.Join(viewerHTTPBehaviors(d), ","),
@@ -230,6 +229,14 @@ func distributionAsset(d cftypes.DistributionSummary, accountID string, now time
 		"custom_origins_unencrypted":     strings.Join(unencryptedCustomOrigins(d), ","),
 		"custom_origins_sslv3":           strings.Join(sslv3CustomOrigins(d), ","),
 		"lambda_url_origins_without_oac": strings.Join(lambdaURLOriginsWithoutOAC(d), ","),
+	}
+	// An enabled distribution answers on its public *.cloudfront.net name; a
+	// disabled one serves nothing. WAF and origin access are not graded here, so
+	// an enabled one is possible, never confirmed.
+	if enabled {
+		meta["public_access"] = asset.PublicAccessPossible
+	} else {
+		meta["public_access"] = asset.PublicAccessNone
 	}
 	if d.OriginGroups != nil {
 		meta["origin_group_count"] = strconv.Itoa(int(awssdk.ToInt32(d.OriginGroups.Quantity)))

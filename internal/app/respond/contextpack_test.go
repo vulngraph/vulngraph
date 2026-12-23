@@ -432,6 +432,29 @@ func TestProvenanceOwner_UsesConfiguredTagKeys(t *testing.T) {
 	}
 }
 
+// A public repository discloses source: the github-public-repo finding, on
+// the finding itself or as a peer, is the public_repository signal and never
+// internet exposure, so an IaC finding in a public repo is not internet-facing.
+func TestBuildContextPack_PublicRepositoryIsNotInternetFacing(t *testing.T) {
+	const repoID = "org/zmij"
+	public := finding.Finding{ID: "pub", Source: "cspm", Type: "exposure", CheckID: "github-public-repo", ResourceID: repoID, Severity: finding.SeverityMedium}
+	iac := finding.Finding{ID: "iac-1", Source: "iac", ResourceType: "github_repo", ResourceID: repoID}
+	svc := &Service{now: func() time.Time { return provNow }}
+	for name, tc := range map[string]struct {
+		f     finding.Finding
+		peers []finding.Finding
+	}{
+		"as a peer":      {iac, []finding.Finding{iac, public}},
+		"as the finding": {public, []finding.Finding{public}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pack := svc.buildContextPack(context.Background(), tc.f, asset.BlastRadius{}, true, tc.peers, true)
+			require.False(t, pack.Exposure.InternetFacing)
+			require.True(t, pack.Exposure.PublicRepository)
+		})
+	}
+}
+
 func exposedEdge(props map[string]string) asset.Edge {
 	return asset.Edge{SrcID: "svc", DstID: "internet", EdgeType: "exposed_to_internet", Properties: props}
 }

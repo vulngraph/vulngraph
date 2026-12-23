@@ -214,6 +214,9 @@ type exposureResp struct {
 	PeersKnown     bool `json:"peers_known"`
 	InternetFacing bool `json:"internet_facing"`
 	Privileged     bool `json:"privileged"`
+	// PublicRepository is a public repository: its source is disclosed, which
+	// is not internet exposure, so internet_facing stays false for it.
+	PublicRepository bool `json:"public_repository"`
 	// InternetReachable is the TRANSITIVE signal: the enrich pipeline's
 	// internet-hops BFS (internal/app/enrich/sources_reach.go) found this
 	// finding reachable from an internet-exposed asset within the
@@ -369,9 +372,10 @@ func ToResponse(fc FindingContext) Response {
 		CodeLinksKnown:   fc.CodeLinksKnown,
 		CodeLinks:        codeLinkResponses(fc.CodeLinks),
 		Exposure: exposureResp{
-			PeersKnown:     fc.Exposure.PeersKnown,
-			InternetFacing: fc.Exposure.InternetFacing,
-			Privileged:     fc.Exposure.Privileged,
+			PeersKnown:       fc.Exposure.PeersKnown,
+			InternetFacing:   fc.Exposure.InternetFacing,
+			Privileged:       fc.Exposure.Privileged,
+			PublicRepository: fc.Exposure.PublicRepository,
 			// Direct facing already implies reachable; only worth asserting the
 			// transitive bit on its own when it is the reason must_fix_reason
 			// carries reachability evidence that InternetFacing didn't capture.

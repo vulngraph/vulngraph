@@ -203,8 +203,23 @@ func internetReachCovers(f finding.Finding, hops int, hopsOK bool) bool {
 
 // ConfirmsResourceExposure reports whether a current finding provides direct
 // public-access evidence for the resource whose context is being assembled.
+//
+// A public repository is not one: its visibility discloses source, but nothing
+// in it is a runtime the internet can reach (ConfirmsPublicRepository).
 func ConfirmsResourceExposure(f finding.Finding, resourceID string) bool {
-	return resourceID != "" && f.ResourceID == resourceID && !f.Resolved() && isExposure(f)
+	return resourceID != "" && f.ResourceID == resourceID && !f.Resolved() && isExposure(f) && !isSourceDisclosure(f)
+}
+
+// ConfirmsPublicRepository reports whether a current finding says the
+// repository whose context is being assembled is public: source disclosure, a
+// signal of its own, never internet exposure.
+func ConfirmsPublicRepository(f finding.Finding, resourceID string) bool {
+	return resourceID != "" && f.ResourceID == resourceID && !f.Resolved() && isSourceDisclosure(f)
+}
+
+// isSourceDisclosure identifies the public-repository check.
+func isSourceDisclosure(f finding.Finding) bool {
+	return f.Source == "cspm" && f.CheckID == "github-public-repo"
 }
 
 // isExposure identifies CSPM checks whose observed configuration establishes a

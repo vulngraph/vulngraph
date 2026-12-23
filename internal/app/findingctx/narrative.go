@@ -73,6 +73,9 @@ func buildNarrative(pack respond.ContextPack) string {
 	default:
 		s = append(s, "The findings reviewed contain no confirmation of direct public access.")
 	}
+	if pack.Exposure.PublicRepository {
+		s = append(s, "The repository is public, so its source is disclosed; that is not public access to a running resource.")
+	}
 	if pack.Exposure.Privileged && !pack.Exposure.InternetFacing {
 		s = append(s, "A peer finding identifies a privilege-escalation path.")
 	}

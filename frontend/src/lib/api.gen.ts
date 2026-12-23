@@ -3850,6 +3850,8 @@ export interface components {
                 /** @description The resource peer read completed below its cap or no resource applies. When false, a missing flag is unmeasured. */
                 peers_known?: boolean;
                 privileged?: boolean;
+                /** @description A current github-public-repo finding: the repository's source is disclosed. Never counted as internet_facing, since a public repository is not a reachable runtime. */
+                public_repository?: boolean;
                 /** @description The resource's exposed_to_internet edges were read. When false, internet_facing false is unmeasured, not 'not exposed'. */
                 edge_known?: boolean;
                 /**

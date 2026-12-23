@@ -10067,6 +10067,27 @@ var mutations = []Mutation{
 		New:  "",
 		Why:  "the per-repo fallback never records what each repository's secret-scanning read answered",
 	},
+	{
+		Guard: "TestBuildContextPack_PublicRepositoryIsNotInternetFacing", Pkg: "./internal/app/respond",
+		File: "internal/app/enrich/sources_graph.go",
+		Old:  "isExposure(f) && !isSourceDisclosure(f)",
+		New:  "isExposure(f)",
+		Why:  "a public repository's visibility reads as public access, so an IaC finding in it shows internet_facing true and tops a worklist that promises to exclude internet-facing resources",
+	},
+	{
+		Guard: "TestBuildContextPack_PublicRepositoryIsNotInternetFacing", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/contextpack.go",
+		Old:  "\t\t\tcase enrich.ConfirmsPublicRepository(p, f.ResourceID):\n\t\t\t\tpack.Exposure.PublicRepository = true\n",
+		New:  "",
+		Why:  "a public-repository peer finding is dropped, so the source disclosure is never shown",
+	},
+	{
+		Guard: "TestPublicRepositoryIsNotInternetFacing", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/handler.go",
+		Old:  "\t\t\tPublicRepository: fc.Exposure.PublicRepository,\n",
+		New:  "",
+		Why:  "the finding context never says the repository is public",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

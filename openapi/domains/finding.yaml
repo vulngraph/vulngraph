@@ -671,6 +671,7 @@ components:
             internet_reachable: { type: boolean, description: "Public access evidence or a modeled path in the stored urgency assessment." }
             peers_known: { type: boolean, description: "The resource peer read completed below its cap or no resource applies. When false, a missing flag is unmeasured." }
             privileged: { type: boolean }
+            public_repository: { type: boolean, description: "A current github-public-repo finding: the repository's source is disclosed. Never counted as internet_facing, since a public repository is not a reachable runtime." }
             edge_known: { type: boolean, description: "The resource's exposed_to_internet edges were read. When false, internet_facing false is unmeasured, not 'not exposed'." }
             edge_tier: { type: string, enum: [confirmed, possible, none], description: "Strongest exposed_to_internet tier the edge read found. Present only when edge_known is true." }
         blast:

@@ -220,6 +220,7 @@ export function ExposureEvidence({ exposure }: { exposure?: FindingContext["expo
       ? <Pill label="public access observed" className="border-amber/30 bg-amber/10 text-amber" />
       : exposure.internet_reachable && <Pill label="modeled internet path" className="border-amber/30 bg-amber/10 text-amber" />}
     {exposure.privileged && <Pill label="privilege-escalation finding" className="border-amber/30 bg-amber/10 text-amber" />}
+    {exposure.public_repository && <Pill label="public repository (source disclosed)" className="border-line text-text-2" />}
     {exposure.peers_known === false && <Pill label="peer evidence incomplete" className="border-line text-text-3" />}
   </>;
 }

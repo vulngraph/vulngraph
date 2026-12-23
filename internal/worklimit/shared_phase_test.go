@@ -145,8 +145,8 @@ func TestSharedPhaseDrainsLightWorkInsteadOfFailing(t *testing.T) {
 	case <-time.After(20 * time.Millisecond):
 	}
 
-	releaseSync()
 	used.Store(100 * mib)
+	releaseSync()
 	c.Refresh()
 	require.NoError(t, <-done)
 	require.Zero(t, c.Status().RequiredFreeBytes)

@@ -75,6 +75,9 @@ type Controller struct {
 	// something. heavyDraining is set while it waits for light work to finish
 	// so that its replacement fits; light work is not admitted meanwhile.
 	heavyChecked, heavyDraining bool
+	// drainFloor is what a build that lost its drain needs, until a build of the
+	// class passes its headroom check.
+	drainFloor map[Class]int64
 	// pressureCancelled holds the leases the cancel mark has already cancelled.
 	pressureCancelled map[uint64]struct{}
 	// drainMax bounds how long a heavy phase waits for light work to finish.
@@ -89,7 +92,7 @@ func New(read func() (Sample, error)) *Controller {
 		classes: map[Class]int{}, waiting: map[*waitTicket]Class{}, held: map[string]int64{},
 		reserve: map[Class]int64{Graph: defaultGraphReserve, Correlate: defaultCorrelateReserve, Bulk: defaultBulkReserve},
 		peak:    map[Class]int64{}, reserveFn: map[Class]func() int64{},
-		pressureCancelled: map[uint64]struct{}{}, drainMax: drainMax, buildReserve: buildReserve,
+		pressureCancelled: map[uint64]struct{}{}, drainFloor: map[Class]int64{}, drainMax: drainMax, buildReserve: buildReserve,
 		changed:       make(chan struct{}),
 		reclaimMemory: debug.FreeOSMemory,
 		status:        Status{State: "unknown", Reason: "resource telemetry has not been read"}}
@@ -461,9 +464,19 @@ func (c *Controller) CheckHeadroom(ctx context.Context, additional int64) error 
 		}()
 	}
 	var drainUntil time.Time
+	var drainStartUsed, lastUsed int64
+	// loseDrain remembers what this build needed beside what it already held,
+	// so the next admission of the class drains at admission instead of being
+	// admitted beside the same light work to lose again.
+	loseDrain := func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.drainFloor[c.heavy] = max(additional, 0) + max(0, lastUsed-c.heavyBase)
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			if !drainUntil.IsZero() {
+				loseDrain()
 				return c.countedAdmissionError(err)
 			}
 			return err
@@ -471,6 +484,7 @@ func (c *Controller) CheckHeadroom(ctx context.Context, additional int64) error 
 		c.Refresh()
 		c.mu.Lock()
 		limit, used := c.status.MemoryLimitBytes, c.status.MemoryUsedBytes
+		lastUsed = used
 		if c.status.State == "unknown" {
 			c.status.Deferred++
 			c.mu.Unlock()
@@ -482,8 +496,13 @@ func (c *Controller) CheckHeadroom(ctx context.Context, additional int64) error 
 				c.status.RequiredFreeBytes = 0
 			}
 			if !drainUntil.IsZero() {
-				// What the light work held is gone: measure the build from here.
-				c.heavyBase, c.heavyPeak = used, 0
+				// Only the memory the light work freed leaves the baseline; what
+				// the build itself already holds stays in its measured peak.
+				c.heavyBase -= max(0, drainStartUsed-used)
+				c.heavyPeak = max(0, used-c.heavyBase)
+			}
+			if lease {
+				delete(c.drainFloor, c.heavy)
 			}
 			c.heavyChecked = lease || c.heavyChecked
 			c.mu.Unlock()
@@ -491,6 +510,7 @@ func (c *Controller) CheckHeadroom(ctx context.Context, additional int64) error 
 		}
 		if lease && len(c.active) > 1 {
 			if drainUntil.IsZero() {
+				drainStartUsed = used
 				drainUntil = time.Now().Add(c.drainMax)
 				if deadline, ok := ctx.Deadline(); ok {
 					drainUntil = minTime(drainUntil, deadline.Add(-c.buildReserve))
@@ -500,6 +520,7 @@ func (c *Controller) CheckHeadroom(ctx context.Context, additional int64) error 
 			if wait <= 0 {
 				c.status.Deferred++
 				c.mu.Unlock()
+				loseDrain()
 				return fmt.Errorf("%w: light work did not finish in time for the replacement to fit", ErrDeferred)
 			}
 			c.heavyDraining = true

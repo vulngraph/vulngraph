@@ -239,12 +239,7 @@ var mutations = []Mutation{
 		Old:  "drainUntil = minTime(drainUntil, deadline.Add(-c.buildReserve))", New: "_ = deadline",
 		Why: "a drain that runs into the job deadline leaves the build no time and fails it with a bare deadline error",
 	},
-	{
-		Guard: "TestDrainCompletionRebasesThePeakBaseline", Pkg: "./internal/worklimit",
-		File: "internal/worklimit/controller.go",
-		Old:  "\t\t\t\tc.heavyBase, c.heavyPeak = used, 0\n", New: "\t\t\t\t_ = used\n",
-		Why: "the build's measured peak would include the memory the drained light work held, understating the reservation",
-	},
+
 	{
 		Guard: "TestPressureSpareEndsWhenCancelledLightWorkDoesNotReturn", Pkg: "./internal/worklimit",
 		File: "internal/worklimit/controller.go",
@@ -256,6 +251,36 @@ var mutations = []Mutation{
 		File: "internal/worklimit/controller.go",
 		Old:  "\t\t\tc.status.Deferred++\n\t\t\tc.mu.Unlock()\n\t\t\treturn fmt.Errorf(\"%w: native allocation headroom is unknown\"", New: "\t\t\tc.mu.Unlock()\n\t\t\treturn fmt.Errorf(\"%w: native allocation headroom is unknown\"",
 		Why: "a headroom check refused for unknown telemetry is returned for a retry without being counted",
+	},
+	{
+		Guard: "TestLostDrainMakesNextAdmissionDrain", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "c.drainFloor[c.heavy] = max(additional, 0) + max(0, lastUsed-c.heavyBase)", New: "_, _ = additional, lastUsed",
+		Why: "a build that lost its drain is admitted again beside the same light work, re-reads the load set and loses again",
+	},
+	{
+		Guard: "TestLostDrainMakesNextAdmissionDrain", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/headroom.go",
+		Old:  "max(c.reserve[class], c.peak[class], c.drainFloor[class])", New: "max(c.reserve[class], c.peak[class])",
+		Why: "the floor left by a lost drain would not raise the next reservation, so admission would not drain",
+	},
+	{
+		Guard: "TestDeadlineDuringDrainDefersAndRemembersTheLoss", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "\t\t\t\tloseDrain()\n\t\t\t\treturn c.countedAdmissionError(err)\n", New: "\t\t\t\treturn err\n",
+		Why: "a deadline that ends a drain would return a bare context error, spend a River attempt and forget what the build needed",
+	},
+	{
+		Guard: "TestDrainCompletionRebasesThePeakBaseline", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "c.heavyBase -= max(0, drainStartUsed-used)", New: "c.heavyBase = used + 0*drainStartUsed",
+		Why: "rebasing to the current usage drops the build's own load-set memory from its measured peak",
+	},
+	{
+		Guard: "TestReleaseForgetsPressureCancelledLease", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "\t\t\tdelete(c.pressureCancelled, id)\n", New: "",
+		Why: "cancelled leases accumulate for the life of the process",
 	},
 	{
 		Guard: "TestKeyedClaimIsChargedAgainstHeadroom", Pkg: "./internal/worklimit",

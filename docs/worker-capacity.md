@@ -41,8 +41,11 @@ on memory, not on a fixed rule:
   retry or reporting `capacity_blocked`, and checks again. The wait lasts at most
   five minutes, and ends five minutes before the build's own deadline so the build
   keeps time to run. If light work is still running then, the build goes back to
-  the queue without spending a retry, light work resumes, and the build is
-  admitted again later. Only a build that is alone and still lacks headroom is
+  the queue without spending a retry and light work resumes. The worker remembers
+  how much that build needed, so its next admission does not start beside the same
+  light work: it waits at admission, where no new light work is admitted, until
+  enough memory is free or it runs alone. A build that then passes its check
+  clears the memory of that loss. Only a build that is alone and still lacks headroom is
   refused. If memory reaches the 90% cancel mark while a build runs beside light
   work, the light work is cancelled first and the build is spared for that one
   sample. If pressure persists at the next sample the build is cancelled too, even

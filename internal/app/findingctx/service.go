@@ -216,8 +216,23 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 			SafetyBand: liveSafetyBand(reasonEntry, pack),
 			DecidedAt:  reasonEntry.DecidedAt,
 		}
+		reconcileBlast(out.Reasoning, pack.Blast)
 	}
 	return out, nil
+}
+
+// reconcileBlast withdraws a recorded blast radius of zero that the live walk
+// contradicts. The decision and this view walk the graph separately (the worker
+// over its in-memory topology, this read over ClickHouse), so a decision can
+// record "touches nothing" for a resource whose live walk reaches assets. Which
+// walk is right is not knowable here, and zero is the reading most likely to get
+// a risky change approved, so the decision's count becomes unknown instead. A
+// non-zero recorded count that differs from the live one is an older but
+// plausible measurement and stands.
+func reconcileBlast(r *Reasoning, live respond.BlastSummary) {
+	if r.BlastRadiusKnown && r.BlastRadius == 0 && live.Known && live.Count > 0 {
+		r.BlastRadiusKnown = false
+	}
 }
 
 // liveSafetyBand recomputes the safety band from the finding's current impact and

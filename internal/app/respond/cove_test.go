@@ -190,7 +190,7 @@ func TestCoVe_Check3_UnmeasuredBlastEscalatesDestructive(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := verify(Plan{ActionClass: tt.class}, finding.Finding{Score: 20}, tt.br, tt.known, ExposureFlags{PeersKnown: true}, highConf())
+			r := verify(Plan{ActionClass: tt.class}, finding.Finding{Score: 20}, tt.br, tt.known, ExposureFlags{PeersKnown: true, EdgeKnown: true}, highConf())
 			require.Equal(t, tt.escalate, r.escalate, concatConcerns(r))
 			if tt.concern != "" {
 				require.Contains(t, concatConcerns(r), tt.concern)
@@ -203,10 +203,26 @@ func TestCoVe_Check3_UnmeasuredBlastEscalatesDestructive(t *testing.T) {
 // a peer finding confirming exposure is the internet-facing evidence.
 func TestCoVe_Check3_InternetFacingWithoutPublicIP(t *testing.T) {
 	br := seed(asset.Asset{ID: "i-1", Tags: map[string]string{"environment": "dev"}}, 0)
-	r := verify(Plan{ActionClass: ClassDestroy}, finding.Finding{Score: 20}, br, true, ExposureFlags{InternetFacing: true, PeersKnown: true}, highConf())
+	r := verify(Plan{ActionClass: ClassDestroy}, finding.Finding{Score: 20}, br, true, ExposureFlags{InternetFacing: true, PeersKnown: true, EdgeKnown: true}, highConf())
 	require.True(t, r.escalate)
-	require.Contains(t, concatConcerns(r), "internet-facing asset (exposure confirmed by a peer finding)")
+	require.Contains(t, concatConcerns(r), "internet-facing asset (exposure confirmed by an exposure edge or a peer finding)")
 
 	remediate := verify(Plan{ActionClass: ClassRemediate}, finding.Finding{Score: 20}, br, true, ExposureFlags{InternetFacing: true}, highConf())
+	require.False(t, remediate.escalate, "Check 3 gates destructive classes only")
+}
+
+// Possible-tier exposure is configuration that permits internet reach: a
+// destructive action on it is escalated, and the concern says "possible".
+func TestCoVe_Check3_PossibleExposureEscalatesDestructive(t *testing.T) {
+	br := seed(asset.Asset{ID: "svc-1", Tags: map[string]string{"environment": "dev"}}, 0)
+	possible := ExposureFlags{PeersKnown: true, EdgeKnown: true, EdgeTier: asset.PublicAccessPossible}
+	r := verify(Plan{ActionClass: ClassIsolate}, finding.Finding{Score: 20}, br, true, possible, highConf())
+	require.True(t, r.escalate)
+	require.Contains(t, concatConcerns(r), "possible-tier exposure edge")
+
+	none := ExposureFlags{PeersKnown: true, EdgeKnown: true, EdgeTier: asset.PublicAccessNone}
+	require.False(t, verify(Plan{ActionClass: ClassIsolate}, finding.Finding{Score: 20}, br, true, none, highConf()).escalate)
+
+	remediate := verify(Plan{ActionClass: ClassRemediate}, finding.Finding{Score: 20}, br, true, possible, highConf())
 	require.False(t, remediate.escalate, "Check 3 gates destructive classes only")
 }

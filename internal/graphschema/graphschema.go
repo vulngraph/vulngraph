@@ -1066,7 +1066,9 @@ var IdentityAssetTypes = []string{
 //   - binds            a RoleBinding references this Role
 //   - targets          a Service routes here — the Kubernetes analogue of
 //     dns_points_to
-//   - accesses_secret  an iam_role or service account reads this secret; deleting
+//   - routes_to        a k8s ingress or an AWS load balancer forwards traffic
+//     here (the LB to ecs_service hop)
+//   - accesses_secret an iam_role or service account reads this secret; deleting
 //     or rotating it breaks that workload
 //   - depends_on / runs_package  the SBOM and image edges into a package
 //
@@ -1077,7 +1079,7 @@ var IdentityAssetTypes = []string{
 // count is not answerable at all.
 var DependentEdgeTypes = []string{
 	"dns_points_to", "executes_as", "federated_access",
-	"can_assume", "has_role", "binds", "targets", "accesses_secret",
+	"can_assume", "has_role", "binds", "targets", "routes_to", "accesses_secret",
 	"depends_on", "runs_package",
 }
 

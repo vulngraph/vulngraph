@@ -143,6 +143,12 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 			continue
 		}
 
+		if isServiceOnlyLinkedRole(a) {
+			logger.Debug().Str("asset_id", a.ID).
+				Msg("ciem: AWS service-linked role assumable only by its service; no attacker can hold its credentials, skipping privesc paths")
+			continue
+		}
+
 		paths := DetectPrivescPaths(principal, perms)
 		if len(paths) == 0 {
 			continue
@@ -301,6 +307,19 @@ func entryCap(a asset.Asset) uint8 {
 		return 60
 	}
 	return 0
+}
+
+// isServiceOnlyLinkedRole reports an AWS service-linked role whose trust policy
+// admits only AWS service principals. The service holds the credential and the
+// permissions are the ones AWS wrote for it, so no attacker reaches the role and
+// a path from it is not an escalation anyone can take (its IAM permissions are
+// scoped, for example, to the roles AWS itself reserves for IAM Identity
+// Center). Both facts are required: a role under the reserved path whose trust
+// entry is anything else, or was not read, still raises its paths, and so does
+// a customer workload role, which is service-only too but whose credential a
+// compromised workload does yield.
+func isServiceOnlyLinkedRole(a asset.Asset) bool {
+	return isAWSServiceLinkedRole(a) && a.Metadata["trust_entry"] == TrustEntryServiceOnly
 }
 
 // severityRank orders the bands so a cap can be applied by comparison.

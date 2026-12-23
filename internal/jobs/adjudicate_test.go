@@ -146,7 +146,7 @@ type fakeAssembler struct{ calls int }
 
 func (a *fakeAssembler) Context(context.Context, finding.Finding) (respond.ContextPack, error) {
 	a.calls++
-	return respond.ContextPack{Exposure: respond.ExposureFlags{PeersKnown: true}, Blast: respond.BlastSummary{Known: true}}, nil
+	return respond.ContextPack{Exposure: respond.ExposureFlags{PeersKnown: true, EdgeKnown: true}, Blast: respond.BlastSummary{Known: true}}, nil
 }
 
 // recordingSampler records every input it is asked to sample and returns Low
@@ -368,7 +368,7 @@ func (failedPeersAssembler) Context(context.Context, finding.Finding) (respond.C
 type failedBlastAssembler struct{}
 
 func (failedBlastAssembler) Context(context.Context, finding.Finding) (respond.ContextPack, error) {
-	return respond.ContextPack{Exposure: respond.ExposureFlags{PeersKnown: true}}, nil
+	return respond.ContextPack{Exposure: respond.ExposureFlags{PeersKnown: true, EdgeKnown: true}}, nil
 }
 
 // TestAdjudicateWorker_FailedBlastWalkFlagsForReview: an unmeasured blast
@@ -531,4 +531,62 @@ func TestUnobservedExposureWitnessInPrompt(t *testing.T) {
 	require.Contains(t, msg, "internet_facing=unknown, privileged=true")
 	require.Contains(t, msg, "no successful independent observation")
 	require.NotContains(t, msg, "present=false")
+}
+
+// failedEdgeAssembler is a successful assembly whose exposure-edge read failed
+// while the peer read succeeded.
+type failedEdgeAssembler struct{}
+
+func (failedEdgeAssembler) Context(context.Context, finding.Finding) (respond.ContextPack, error) {
+	return respond.ContextPack{Exposure: respond.ExposureFlags{PeersKnown: true}, Blast: respond.BlastSummary{Known: true}}, nil
+}
+
+// A failed exposure-edge read flags the demotion for review and the recorded
+// evidence names the edge read, not the peer findings.
+func TestAdjudicateWorker_FailedExposureEdgeReadFlagsForReviewAndSaysSo(t *testing.T) {
+	src, store := eligibleFindings(
+		finding.Finding{ID: "f1", ResourceID: "arn:ecs:service", Title: "service", Score: 95, ScoreBand: "page"},
+	)
+	w := &AdjudicateWorker{
+		findings:    src,
+		assembler:   failedEdgeAssembler{},
+		adjudicator: belief.NewAdjudicator(store, &recordingSampler{}, belief.DefaultSweepConfig()),
+	}
+	require.NoError(t, w.Work(context.Background(), &river.Job[AdjudicateArgs]{}))
+	require.Len(t, store.saved, 1)
+	flagged := store.saved[0]
+	require.Equal(t, belief.StatusProposed, flagged.Status)
+	var facts []string
+	for _, e := range flagged.Evidence {
+		facts = append(facts, e.Fact)
+	}
+	require.Contains(t, facts, "exposure_edge=unknown")
+	require.NotContains(t, facts, "exposure_peer_evidence=incomplete")
+}
+
+// failedBothAssembler is a successful assembly whose peer and exposure-edge
+// reads both failed.
+type failedBothAssembler struct{}
+
+func (failedBothAssembler) Context(context.Context, finding.Finding) (respond.ContextPack, error) {
+	return respond.ContextPack{Blast: respond.BlastSummary{Known: true}}, nil
+}
+
+// With both reads unmeasured the recorded evidence blames neither one alone.
+func TestAdjudicateWorker_BothExposureReadsFailedNamesBoth(t *testing.T) {
+	src, store := eligibleFindings(
+		finding.Finding{ID: "f1", ResourceID: "arn:ecs:service", Title: "service", Score: 95, ScoreBand: "page"},
+	)
+	w := &AdjudicateWorker{
+		findings:    src,
+		assembler:   failedBothAssembler{},
+		adjudicator: belief.NewAdjudicator(store, &recordingSampler{}, belief.DefaultSweepConfig()),
+	}
+	require.NoError(t, w.Work(context.Background(), &river.Job[AdjudicateArgs]{}))
+	require.Len(t, store.saved, 1)
+	var facts []string
+	for _, e := range store.saved[0].Evidence {
+		facts = append(facts, e.Fact)
+	}
+	require.Contains(t, facts, "exposure_edge_and_peer_evidence=unknown")
 }

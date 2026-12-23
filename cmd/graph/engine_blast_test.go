@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -94,6 +95,7 @@ type stubBlastGraph struct {
 	edges          []asset.Edge
 	nodes          []asset.Asset
 	hopUnavailable bool
+	lowerBound     bool // the frontier lost neighbours to pruning
 }
 
 func (s *stubBlastGraph) BlastSeed(string) (asset.Asset, bool) {
@@ -103,20 +105,24 @@ func (s *stubBlastGraph) BlastSeed(string) (asset.Asset, bool) {
 	return s.seed, s.seedOK
 }
 
-func (s *stubBlastGraph) TryBlastNeighbors([]string) ([]asset.Edge, []asset.Asset, bool) {
+func (s *stubBlastGraph) TryBlastExpand([]string) ([]asset.Edge, []asset.Asset, bool, bool) {
 	if !s.built || s.hopUnavailable {
-		return nil, nil, false
+		return nil, nil, false, false
 	}
-	return s.edges, s.nodes, true
+	return s.edges, s.nodes, s.lowerBound, true
 }
 
 type stubBlastAssets struct {
 	br    asset.BlastRadius
+	err   error
 	calls int
 }
 
 func (s *stubBlastAssets) BlastRadius(_ context.Context, seedID string, _ int) (asset.BlastRadius, error) {
 	s.calls++
+	if s.err != nil {
+		return asset.BlastRadius{}, s.err
+	}
 	br := s.br
 	br.SeedID = seedID
 	return br, nil
@@ -183,4 +189,80 @@ func TestEngineBlastProvider_HopUnavailableAndNotBuiltFallBack(t *testing.T) {
 	_, err = p.BlastRadius(context.Background(), "i-1", 2)
 	require.NoError(t, err)
 	require.Equal(t, 2, assets.calls)
+}
+
+// An empty adjacency walk is not proof the seed touches nothing: the retained
+// adjacency drops edges whose far endpoint was pruned. ClickHouse decides, and
+// a seed it does not hold either is unmeasured, never a zero radius.
+func TestEngineBlastProvider_SeedOnlyWalkIsConfirmedByClickHouse(t *testing.T) {
+	seedOnly := &stubBlastGraph{built: true, seed: asset.Asset{ID: "svc-1", Type: "ecs_service"}, seedOK: true}
+
+	t.Run("ClickHouse finds neighbours the adjacency lacks", func(t *testing.T) {
+		assets := &stubBlastAssets{br: asset.BlastRadius{
+			Assets: []asset.Asset{{ID: "svc-1", Type: "ecs_service"}, {ID: "role-1", Type: "iam_role"}, {ID: "sg-1", Type: "security_group"}},
+		}}
+		p := &engineBlastProvider{graph: seedOnly, assets: assets}
+		br, err := p.BlastRadius(context.Background(), "svc-1", 2)
+		require.NoError(t, err)
+		require.Equal(t, 1, assets.calls)
+		require.Len(t, br.Assets, 3)
+	})
+
+	t.Run("seed missing in ClickHouse too is an error, not a zero radius", func(t *testing.T) {
+		assets := &stubBlastAssets{err: asset.ErrNotFound}
+		p := &engineBlastProvider{graph: seedOnly, assets: assets}
+		_, err := p.BlastRadius(context.Background(), "svc-1", 2)
+		require.ErrorIs(t, err, asset.ErrNotFound)
+	})
+
+	t.Run("both agree the seed touches nothing", func(t *testing.T) {
+		assets := &stubBlastAssets{br: asset.BlastRadius{Assets: []asset.Asset{{ID: "svc-1", Type: "ecs_service"}}}}
+		p := &engineBlastProvider{graph: seedOnly, assets: assets}
+		br, err := p.BlastRadius(context.Background(), "svc-1", 2)
+		require.NoError(t, err)
+		require.Len(t, br.Assets, 1)
+	})
+}
+
+// A seed that kept one neighbour and lost three to pruning would otherwise
+// report a measured count of one. The walk falls back to ClickHouse, which
+// holds the pruned assets, and an unmeasured result is an error, not the count.
+func TestEngineBlastProvider_PrunedNeighboursFallBackToClickHouse(t *testing.T) {
+	pruned := &stubBlastGraph{
+		built: true, lowerBound: true,
+		seed:   asset.Asset{ID: "svc-1", Type: "ecs_service"},
+		seedOK: true,
+		edges:  []asset.Edge{{SrcID: "svc-1", DstID: "role-1", EdgeType: "executes_as"}},
+		nodes:  []asset.Asset{{ID: "role-1", Type: "iam_role"}},
+	}
+
+	t.Run("ClickHouse holds the full radius", func(t *testing.T) {
+		full := asset.BlastRadius{Assets: []asset.Asset{
+			{ID: "svc-1"}, {ID: "role-1"}, {ID: "sg-1"}, {ID: "sg-2"}, {ID: "sg-3"},
+		}}
+		assets := &stubBlastAssets{br: full}
+		p := &engineBlastProvider{graph: pruned, assets: assets}
+		br, err := p.BlastRadius(context.Background(), "svc-1", 2)
+		require.NoError(t, err)
+		require.Equal(t, 1, assets.calls)
+		require.Len(t, br.Assets, 5, "the lower-bound adjacency count must not be the answer")
+	})
+
+	t.Run("ClickHouse failing too is unmeasured", func(t *testing.T) {
+		assets := &stubBlastAssets{err: errors.New("clickhouse: timeout")}
+		p := &engineBlastProvider{graph: pruned, assets: assets}
+		_, err := p.BlastRadius(context.Background(), "svc-1", 2)
+		require.Error(t, err)
+	})
+
+	t.Run("no pruning keeps the in-memory walk", func(t *testing.T) {
+		clean := *pruned
+		clean.lowerBound = false
+		assets := &stubBlastAssets{}
+		p := &engineBlastProvider{graph: &clean, assets: assets}
+		br, err := p.BlastRadius(context.Background(), "svc-1", 1)
+		require.NoError(t, err)
+		require.Zero(t, assets.calls)
+		require.Len(t, br.Assets, 2)
+	})
 }

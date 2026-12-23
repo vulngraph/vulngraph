@@ -162,10 +162,10 @@ type blastGraph interface {
 	// seedID is not a loaded node (pruned, unknown, or no build has completed
 	// yet) — the caller falls back to the ClickHouse BFS.
 	BlastSeed(seedID string) (asset.Asset, bool)
-	// TryBlastNeighbors returns the outbound edges and reached-node assets for
+	// TryBlastExpand returns the outbound edges and reached-node assets for
 	// the given frontier, or ok=false when the retained adjacency has not been
 	// built yet — the caller falls back to the ClickHouse BFS.
-	TryBlastNeighbors(ids []string) (edges []asset.Edge, nodes []asset.Asset, ok bool)
+	TryBlastExpand(ids []string) (edges []asset.Edge, nodes []asset.Asset, lowerBound, ok bool)
 }
 
 // blastAssets is the ClickHouse surface engineBlastProvider falls back to.
@@ -215,11 +215,20 @@ func (k *engineBlastProvider) BlastRadius(ctx context.Context, seedID string, ma
 	var allEdges []asset.Edge
 
 	for depth := 0; depth < maxDepth && len(frontier) > 0; depth++ {
-		kEdges, kNodes, ok := k.graph.TryBlastNeighbors(frontier)
+		kEdges, kNodes, lowerBound, ok := k.graph.TryBlastExpand(frontier)
 		if !ok {
 			log.FromContext(ctx).Warn().
 				Str("seed_id", seedID).Int("depth", depth).
 				Msg("engine_blast: retained adjacency unavailable mid-walk, falling back to CH BFS")
+			return k.assets.BlastRadius(ctx, seedID, maxDepth)
+		}
+		if lowerBound {
+			// The adjacency dropped an edge to a pruned asset here, so what it
+			// reaches is a lower bound. ClickHouse holds the pruned assets; when
+			// it fails too the walk errors and the radius is unmeasured, never
+			// a count that reads as complete.
+			log.FromContext(ctx).Debug().Str("seed_id", seedID).Int("depth", depth).
+				Msg("engine_blast: adjacency lost neighbours to pruning, falling back to CH BFS")
 			return k.assets.BlastRadius(ctx, seedID, maxDepth)
 		}
 
@@ -241,6 +250,18 @@ func (k *engineBlastProvider) BlastRadius(ctx context.Context, seedID string, ma
 
 		allEdges = append(allEdges, kEdges...)
 		frontier = nextFrontier
+	}
+
+	// A seed with no walkable neighbour is "touches nothing" only if the
+	// topology that produced it is complete. The retained adjacency drops edges
+	// whose far endpoint was pruned, so its empty answer can contradict the
+	// authoritative ClickHouse graph (two for the finding context, zero for the
+	// decision). ClickHouse confirms it; when the seed is missing there too the
+	// walk errors, and the caller reports the radius as unmeasured.
+	if len(allAssets) == 1 {
+		log.FromContext(ctx).Debug().Str("seed_id", seedID).
+			Msg("engine_blast: adjacency found no neighbours, confirming with the CH BFS")
+		return k.assets.BlastRadius(ctx, seedID, maxDepth)
 	}
 
 	return asset.BlastRadius{

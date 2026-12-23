@@ -116,6 +116,7 @@ func TestFindingDetailDestructiveSafetyUsesLiveExposureCoverage(t *testing.T) {
 		{respond.ClassIsolate, respond.SafetyRisky, respond.SafetySafe, true},
 	} {
 		pack.Exposure.PeersKnown = tc.peersKnown
+		pack.Exposure.EdgeKnown = true
 		reader := NewService(fakeFindings{f: f}, fakeContext{pack: pack}, fakeReason{entry: reasoncache.Entry{ActionClass: string(tc.action), SafetyBand: tc.cached}}, fakeFactors{})
 		fc, err := reader.Context(t.Context(), f.ID)
 		require.NoError(t, err)
@@ -123,5 +124,36 @@ func TestFindingDetailDestructiveSafetyUsesLiveExposureCoverage(t *testing.T) {
 		require.Equal(t, tc.want, out.Reasoning.SafetyBand)
 		require.Equal(t, tc.peersKnown, out.Exposure.PeersKnown)
 		require.False(t, out.Exposure.InternetFacing)
+	}
+}
+
+// The decision and the detail view walk the graph separately. A recorded
+// "0 reachable assets" that the live walk contradicts is withdrawn, because
+// zero is the reading most likely to get a risky change approved.
+func TestContext_RecordedZeroBlastContradictedByLiveWalkIsUnknown(t *testing.T) {
+	tests := []struct {
+		name      string
+		recorded  int
+		known     bool
+		live      respond.BlastSummary
+		wantKnown bool
+	}{
+		{"recorded zero, live reaches assets", 0, true, respond.BlastSummary{Count: 2, Known: true}, false},
+		{"recorded zero, live agrees", 0, true, respond.BlastSummary{Count: 0, Known: true}, true},
+		{"recorded zero, live walk unmeasured", 0, true, respond.BlastSummary{Count: 0, Known: false}, true},
+		{"recorded non-zero, live differs", 4, true, respond.BlastSummary{Count: 2, Known: true}, true},
+		{"recorded unknown stays unknown", 0, false, respond.BlastSummary{Count: 2, Known: true}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := finding.Finding{ID: "f1", ResourceID: "svc"}
+			pack := respond.ContextPack{Finding: f, Blast: tt.live}
+			entry := reasoncache.Entry{ActionClass: "remediate", BlastRadius: tt.recorded, BlastRadiusKnown: tt.known}
+			s := NewService(fakeFindings{f: f}, fakeContext{pack: pack}, fakeReason{entry: entry}, fakeFactors{})
+			fc, err := s.Context(t.Context(), f.ID)
+			require.NoError(t, err)
+			require.Equal(t, tt.wantKnown, fc.Reasoning.BlastRadiusKnown)
+			require.Equal(t, tt.live, fc.Blast, "the live walk is reported as measured")
+		})
 	}
 }

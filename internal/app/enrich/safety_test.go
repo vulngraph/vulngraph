@@ -247,6 +247,7 @@ func TestDependentEdgeTypes(t *testing.T) {
 		{"has_role", "an instance profile grants this role to a workload"},
 		{"binds", "a RoleBinding references this Role"},
 		{"targets", "a Service routes traffic to this workload"},
+		{"routes_to", "an ingress or an AWS load balancer forwards traffic to this service"},
 	}
 	for _, r := range required {
 		t.Run(r.edgeType, func(t *testing.T) {
@@ -345,6 +346,44 @@ func TestAssessSafety_UnreadDependentsCarryNoClass(t *testing.T) {
 			got := assessSafety(context.Background(), fakeSafetyProvider{seed: seed}, f, seed, now)
 			require.Equal(t, tc.want, got.Class)
 			require.Zero(t, got.Dependents)
+		})
+	}
+}
+
+// A load balancer forwarding to an ECS service is a dependent: before routes_to
+// was counted, the service reported dependents=0 and could grade safe.
+func TestAssessSafety_LoadBalancerRouteIsADependent(t *testing.T) {
+	now := time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC)
+	f := finding.Finding{ResourceID: "svc", ResourceType: "ecs_service"}
+	seed := asset.Asset{ID: "svc", Type: "ecs_service", LastSeen: now.Add(-time.Hour)}
+	p := fakeSafetyProvider{seed: seed, into: map[string][]asset.Edge{
+		"routes_to": {{SrcID: "alb", DstID: "svc", EdgeType: "routes_to"}},
+	}}
+	got := assessSafety(context.Background(), p, f, seed, now)
+	require.Equal(t, 1, got.Dependents)
+	require.Equal(t, SafetyRisky, got.Class)
+}
+
+// AWS depends on a service-linked role from inside the service, so zero inbound
+// edges in our graph says nothing about who relies on it: no class, never safe.
+func TestAssessSafety_ServiceLinkedRoleCarriesNoClass(t *testing.T) {
+	now := time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name string
+		id   string
+		path string
+		want string
+	}{
+		{"service-linked by ARN", "arn:aws:iam::111122223333:role/aws-service-role/elasticloadbalancing.amazonaws.com/AWSServiceRoleForElasticLoadBalancing", "", ""},
+		{"service-linked by path metadata", "AWSServiceRoleForExample", "/aws-service-role/example.amazonaws.com/", ""},
+		{"ordinary role", "arn:aws:iam::111122223333:role/deploy", "/", SafetySafe},
+		{"service-role path is not service-linked", "arn:aws:iam::111122223333:role/service-role/app", "/service-role/", SafetySafe},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := finding.Finding{ResourceID: tc.id, ResourceType: "iam_role"}
+			seed := asset.Asset{ID: tc.id, Type: "iam_role", LastSeen: now.Add(-time.Hour), Metadata: map[string]string{"path": tc.path}}
+			got := assessSafety(context.Background(), fakeSafetyProvider{seed: seed}, f, seed, now)
+			require.Equal(t, tc.want, got.Class)
 		})
 	}
 }

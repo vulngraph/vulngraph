@@ -85,6 +85,14 @@ func (w *RespondWorker) Work(ctx context.Context, job *river.Job[DecideArgs]) er
 		// LLM is configured.
 		return river.JobCancel(fmt.Errorf("Work: %s: %w", job.Args.Finding.ID, err))
 	}
+	if errors.Is(err, reason.ErrUnusablePlan) {
+		// The model answered twice without a usable plan. Retrying spends two
+		// more LLM calls per attempt on the same prompt; no decision is
+		// recorded, and the next enrichment of the finding decides it again.
+		log.FromContext(ctx).Warn().Err(err).Str("finding_id", job.Args.Finding.ID).
+			Msg("decide: the model returned no usable plan twice; no decision recorded")
+		return river.JobCancel(fmt.Errorf("Work: %s: %w", job.Args.Finding.ID, err))
+	}
 	if err != nil {
 		return fmt.Errorf("Work: %w", err)
 	}

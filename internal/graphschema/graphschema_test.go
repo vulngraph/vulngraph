@@ -203,6 +203,15 @@ func TestClaimEdgeTypesAreNeverWalked(t *testing.T) {
 	}
 }
 
+// A load balancer or ingress forwarding to a resource is something that relies
+// on it. Missing from the list, a routed-to ECS service reads as having no
+// dependents.
+func TestDependentEdgeTypesIncludeRoutesTo(t *testing.T) {
+	assert.Contains(t, DependentEdgeTypes, "routes_to")
+	assert.NotContains(t, DependentEdgeTypes, "owns", "account ownership is not a runtime dependency")
+	assert.NotContains(t, DependentEdgeTypes, "deploys_to", "the deploying repo is the fix owner, not a dependent")
+}
+
 // TestReachRelsIncludeRerouteTargets pins that ReachRels includes reroute
 // targets, not just each edge type's default Rel — the K8s reroute targets
 // carry the entire k8s half of the reach graph, and a rel absent from the set

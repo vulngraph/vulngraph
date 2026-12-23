@@ -9,6 +9,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/belief"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/respond"
 )
 
 // ADR 103: an alert-only runtime sensor finding never reaches scoring,
@@ -30,7 +31,7 @@ func TestRespondWorker_CancelsAlertOnly(t *testing.T) {
 	d := &fakeDecider{}
 	w := respondWorker(d, alertOnlyFinding())
 	err := w.Work(context.Background(), &river.Job[DecideArgs]{Args: DecideArgs{Finding: alertOnlyFinding()}})
-	require.Error(t, err)
+	require.ErrorIs(t, err, respond.ErrAlertOnly, "cancelled before the re-read, on the snapshot")
 	require.Empty(t, d.got.ID, "never decided on")
 }
 

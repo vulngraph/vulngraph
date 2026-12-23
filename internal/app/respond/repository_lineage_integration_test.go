@@ -41,7 +41,7 @@ func TestRepositoryDeploymentBoundedClickHouseReads(t *testing.T) {
 		(?,'github_repo',?,'k8s_pod','deploys_to',now()-INTERVAL 3 DAY),
 		(?,'github_repo',?,'package','depends_on',now()-INTERVAL 3 DAY)`,
 		prefix+"0", prefix+"w0", prefix+"0", prefix+"old", prefix+"old", pkg)
-	s := packSvc().WithRepositoryLineage(asset.NewService(asset.NewCHRepo(ch)))
+	s := packSvc().WithRepositoryLineage(fullSBOMCoverage{asset.NewService(asset.NewCHRepo(ch))})
 	sc := s.buildSupplyChainPath(ctx, pkg)
 	require.Equal(t, LineageComplete, sc.RepoRead)
 	require.Equal(t, LineageComplete, sc.WorkloadRead)
@@ -57,4 +57,14 @@ func TestRepositoryDeploymentBoundedClickHouseReads(t *testing.T) {
 	require.Equal(t, LineageTruncated, sc.WorkloadRead)
 	require.Len(t, sc.RepoIDs, maxRepos)
 	require.Len(t, sc.Workloads, maxWorkloads)
+}
+
+// fullSBOMCoverage reads the edges from ClickHouse but reports every repository
+// SBOM read. Coverage is estate-wide, so this test cannot seed it without
+// racing other tests on the shared database, and it is about bounded edge
+// reads, not coverage (TestRepositoryLineage* covers that).
+type fullSBOMCoverage struct{ *asset.Service }
+
+func (fullSBOMCoverage) RepoSBOMCoverage(context.Context) (asset.RepoSBOMCoverage, error) {
+	return asset.RepoSBOMCoverage{Read: 1}, nil
 }

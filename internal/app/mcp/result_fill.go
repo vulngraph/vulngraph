@@ -8,7 +8,9 @@ import "encoding/json"
 // A list whose next entry does not fit stops; stopped lists are retried after
 // any list grows, since a list that becomes complete drops its part of the
 // notice. Each step costs one notice, not one result: size counts the bytes
-// encodeFields would write from the kept counts.
+// encodeFields would write from the kept counts. The count assumes input
+// produced by encoding/json (no repeated keys, no whitespace), which is what
+// every tool result is.
 //
 // The slices are indexed by field; only the entries of lists are used.
 type fill struct {
@@ -134,13 +136,12 @@ func (f *fill) encode() []byte {
 	return encodeFields(out, f.state())
 }
 
-// run fills the lists, and reports false when even every list empty, with
-// its flags, is over the cap.
+// run fills the lists from the empty state, accepting each entry whose
+// resulting state fits, and reports whether the final state fits. The empty
+// state itself may be over the cap while a state holding data is not: a list
+// that becomes complete drops its part of the notice.
 func (f *fill) run() bool {
 	f.flagEntriesOverCap()
-	if f.size() > maxResultBytes {
-		return false
-	}
 	blocked := make([]bool, len(f.fields))
 	for {
 		next := -1
@@ -153,7 +154,7 @@ func (f *fill) run() bool {
 			}
 		}
 		if next < 0 {
-			return true
+			return f.size() <= maxResultBytes
 		}
 		f.kept[next]++
 		if f.size() > maxResultBytes {

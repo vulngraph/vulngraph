@@ -243,6 +243,13 @@ func requireFillProperties(t *testing.T, in []byte, s resultShape) *fill {
 	f, out, ok := fillOf(t, in, s)
 	if !ok {
 		require.Contains(t, text, "even with every list emptied")
+		// Notice-only only when no state holding an entry fits: from empty, the
+		// fill accepts any single entry whose state fits.
+		for _, i := range f.lists {
+			probe := make([]int, len(f.fields))
+			probe[i] = 1
+			require.Greater(t, f.sizeOf(probe, f.overCap), maxResultBytes, "a state keeping %s's first entry fits", f.fields[i].key)
+		}
 		return nil
 	}
 	require.Equal(t, text, string(out))
@@ -328,6 +335,14 @@ func TestCapResult_RandomNearCapShapes(t *testing.T) {
 				list[i] = strings.Repeat(string(rune('a'+l)), 1+rng.IntN(1500))
 			}
 			obj[fmt.Sprintf("l%d", l)] = list
+		}
+		if seed%3 == 0 {
+			// A one-entry list beside an entry that can never fit and bulk right
+			// at the cap: the empty state can be over while keeping the small
+			// list (which then drops its part of the notice) is not.
+			obj["a"] = []int{1}
+			obj["b"] = []string{strings.Repeat("x", maxResultBytes+10)}
+			obj["filler"] = strings.Repeat("f", maxResultBytes-300-rng.IntN(300))
 		}
 		in, err := json.Marshal(obj)
 		require.NoError(t, err)

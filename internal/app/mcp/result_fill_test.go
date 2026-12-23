@@ -25,6 +25,32 @@ func TestCapResult_FlagsAreCountedInTheEmptyState(t *testing.T) {
 	requireFillProperties(t, in, shapeWith("", "source"))
 }
 
+// Regression: the empty state is over the cap, but keeping a's one entry
+// completes a, drops its part of the notice and fits, so the result keeps it
+// rather than falling back to the notice alone.
+func TestCapResult_AStateWithDataCanFitWhenEmptyDoesNot(t *testing.T) {
+	in, err := json.Marshal(map[string]any{
+		"a":      []int{1},
+		"b":      []string{strings.Repeat("x", maxResultBytes+10)},
+		"filler": strings.Repeat("f", maxResultBytes-418),
+	})
+	require.NoError(t, err)
+	s := shapeWith("", "source")
+	fields, ok := decodeFields(in)
+	require.True(t, ok)
+	empty := newFill(fields, truncation{ResultBytes: len(in), MaxBytes: maxResultBytes}, s)
+	empty.flagEntriesOverCap()
+	require.Greater(t, empty.size(), maxResultBytes, "the empty state is over the cap")
+
+	f := requireFillProperties(t, in, s)
+	require.NotNil(t, f, "a state holding data fits, so the result is not the notice alone")
+	text, _ := capResult(in, s)
+	var out map[string]any
+	require.NoError(t, json.Unmarshal([]byte(text), &out))
+	require.Equal(t, []any{float64(1)}, out["a"])
+	require.Contains(t, out, "filler")
+}
+
 // Regression: a list's flag does not depend on the order lists are probed in,
 // and every list ends empty only when each holds an entry over the cap.
 func TestCapResult_FlagsDoNotDependOnOrder(t *testing.T) {

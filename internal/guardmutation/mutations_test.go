@@ -8782,9 +8782,9 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCapResult_NonListBulkIsNamed", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/result_fill.go",
-		Old:  "\tif f.size() > maxResultBytes {\n\t\treturn false\n\t}\n",
-		New:  "",
-		Why:  "a result whose bulk is outside its lists is still sent over the cap, with its entries blamed for it",
+		Old:  "\t\t\treturn f.size() <= maxResultBytes\n",
+		New:  "\t\t\treturn true\n",
+		Why:  "a result whose bulk is outside its lists is sent over the cap instead of a notice naming that bulk",
 	},
 	{
 		Guard: "TestResultShape_Filters", Pkg: "./internal/app/mcp",
@@ -8824,9 +8824,9 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCapResult_FlagsAreCountedInTheEmptyState", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/result_fill.go",
-		Old:  "\tf.flagEntriesOverCap()\n\tif f.size() > maxResultBytes {\n\t\treturn false\n\t}\n",
-		New:  "\tif f.size() > maxResultBytes {\n\t\treturn false\n\t}\n\tf.flagEntriesOverCap()\n",
-		Why:  "the empty state is checked before its flags lengthen the notice, so a result whose lists are all over the cap is sent over it",
+		Old:  "\t\t\treturn f.size() <= maxResultBytes\n",
+		New:  "\t\t\treturn true\n",
+		Why:  "a final state still over the cap (the empty state with its flags) is sent instead of the notice alone",
 	},
 	{
 		Guard: "TestCapResult_FlagsDoNotDependOnOrder", Pkg: "./internal/app/mcp",
@@ -8841,6 +8841,13 @@ var mutations = []Mutation{
 		Old:  "\t\t\tf.hasNext, f.cursor = true, member+len(fl.raw)\n\t\t\tcontinue\n",
 		New:  "\t\t\tf.hasNext, f.cursor = true, member+len(fl.raw)\n",
 		Why:  "a next_cursor holding an array is counted twice and refilled like a list, so the counted size is off and the cursor is cut",
+	},
+	{
+		Guard: "TestCapResult_AStateWithDataCanFitWhenEmptyDoesNot", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/result_fill.go",
+		Old:  "\tf.flagEntriesOverCap()\n\tblocked := make([]bool, len(f.fields))\n",
+		New:  "\tf.flagEntriesOverCap()\n\tif f.size() > maxResultBytes {\n\t\treturn false\n\t}\n\tblocked := make([]bool, len(f.fields))\n",
+		Why:  "an empty state over the cap gives the notice alone, though keeping a small list's entries completes it, shortens the notice and fits",
 	},
 }
 

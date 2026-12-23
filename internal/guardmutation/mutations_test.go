@@ -5358,7 +5358,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestGraphQuery_IsLimitedPerUser", Pkg: "./internal/app/mcp",
-		File: "internal/app/mcp/mcp.go",
+		File: "internal/app/mcp/tools_graph_query.go",
 		Old:  "\t\tlimit:       limitLLM,\n",
 		New:  "",
 		Why:  "an unlimited LLM-backed MCP tool lets any viewer drain the interactive budget that also halts background work",
@@ -9926,6 +9926,34 @@ var mutations = []Mutation{
 		Old:  "capStringMap(asset.WireMetadata(a.Metadata))",
 		New:  "capStringMap(a.Metadata)",
 		Why:  "the chat investigation hands the model the asset's credential metadata",
+	},
+	{
+		Guard: "TestGraphQuery_ReturnsWhatRan", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_graph_query.go",
+		Old:  "TranslationPath: pathSpec, Spec: &spec, Warnings: specWarnings(q, spec)}",
+		New:  "TranslationPath: pathSpec}",
+		Why:  "graph_query answers without the spec it ran, so a caller cannot see that a translated question dropped its filter",
+	},
+	{
+		Guard: "TestFilterWarnings", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_graph_query.go",
+		Old:  "if !containsAny(q, f.terms) || containsAny(text, f.evidence) {",
+		New:  "if !containsAny(q, f.terms) || containsAny(text, nil) {",
+		Why:  "a query that applies the question's filter is warned about as if it had dropped it",
+	},
+	{
+		Guard: "TestSpecWarnings_ATraversalIsNotAFilter", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_graph_query.go",
+		Old:  "if len(w) == 0 && len(filterWarnings(question, \"\")) > 0 {",
+		New:  "if false {",
+		Why:  "a spec that traverses the exposure edge reads as filtered by exposure, though it returns every seed it matched",
+	},
+	{
+		Guard: "TestGraphPrompt_PropertyQuestionsLeaveTheSpecPath", Pkg: "./internal/reason",
+		File: "internal/reason/translate.go",
+		Old:  "- ` + specCannotFilter + `\n",
+		New:  "",
+		Why:  "the spec translator seeds a property question by type, so 'which EC2 instances are exposed' answers 'which EC2 instances exist'",
 	},
 }
 

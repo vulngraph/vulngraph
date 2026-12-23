@@ -188,14 +188,23 @@ func (t *CypherTranslator) TranslateToCypher(ctx context.Context, nl string) (st
 // fallback.
 var graphSystemPrompt = `You translate a security analyst's question about a cloud asset graph into a JSON GraphQuerySpec. Respond with ONLY the JSON object:
 {"seed":{"ids":[],"types":[],"provider":""},"traverse":[{"edge_types":[],"direction":"out|in|both","max_hops":1}],"max_nodes":500,"max_edges":2000}
-- seed selects starting assets: by explicit "ids", or by "types" (e.g. ec2_instance, security_group, gce_instance, github_repo, vpc_network) and/or "provider" (aws|gcp|github). At least one of ids/types/provider is required.
+- seed selects starting assets: by explicit "ids", or by "types" (e.g. ec2_instance, security_group, gce_instance, github_repo, vpc_network) and/or "provider" (aws|gcp|github). At least one of ids/types/provider is required, except for the empty seed below.
 - traverse is ordered hops; edge_types must use exact PascalCase rel table names: ` + expandRelNames() + `. Omit edge_types to follow any of these edges.
 - Keep max_hops small (1-3). Omit fields you don't need.
+- ` + specCannotFilter + `
 Examples:
   "which security groups protect my EC2 instances?" → {"seed":{"types":["ec2_instance"],"provider":"aws"},"traverse":[{"edge_types":["ProtectedBy"],"direction":"out","max_hops":1}],"max_nodes":500,"max_edges":2000}
   "what can this role access?" → {"seed":{"ids":["<role-id>"],"types":[]},"traverse":[{"edge_types":["Accesses"],"direction":"out","max_hops":2}],"max_nodes":500,"max_edges":2000}
   "what runs inside this VPC?" → {"seed":{"types":["vpc_network"],"provider":"gcp"},"traverse":[{"edge_types":["Accesses"],"direction":"in","max_hops":1}],"max_nodes":500,"max_edges":2000}
   "which assets execute as this role?" → {"seed":{"ids":["<role-id>"],"types":[]},"traverse":[{"edge_types":["ExecutesAs","HasRole"],"direction":"in","max_hops":1}],"max_nodes":500,"max_edges":2000}`
+
+// specCannotFilter keeps a property question off the spec path: a spec
+// returns every seed it matched, so "which EC2 instances are exposed" as a
+// type seed answers "which EC2 instances exist". An empty seed is ErrNoSeed,
+// which sends the question to the Cypher translator, where the filter can be
+// written.
+const specCannotFilter = `A spec cannot filter assets by a property or condition: every seed it matches is returned, whether or not a traversal reaches anything from it. ` +
+	`If the question restricts assets by a property or condition (internet exposure, public, risk score, KEV or exploitability, encryption, age, a count), respond with {"seed":{}} so it is answered another way.`
 
 // expandRelNames renders the structured-expand rel set for graphSystemPrompt.
 func expandRelNames() string {

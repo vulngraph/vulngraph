@@ -73,6 +73,7 @@ func listComplianceSummaries(ctx context.Context, client ssmComplianceAPI, ctype
 	var token *string
 	for range ssmComplianceMaxPages {
 		page, err := client.ListResourceComplianceSummaries(ctx, &ssm.ListResourceComplianceSummariesInput{
+			MaxResults: awssdk.Int32(50),
 			Filters: []ssmtypes.ComplianceStringFilter{
 				{Key: awssdk.String("ComplianceType"), Type: ssmtypes.ComplianceQueryOperatorTypeEqual, Values: []string{ctype}},
 			},

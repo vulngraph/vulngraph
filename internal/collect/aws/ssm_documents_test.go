@@ -116,13 +116,11 @@ func TestReadRegionSettingsIncludesSSMServiceSettings(t *testing.T) {
 	require.Error(t, err, "every read denied is still a skipped collector")
 }
 
-// ssmComplianceFilterKeys are the filter keys AWS accepts on
-// ListResourceComplianceSummaries; any other key is an InvalidFilter 400.
-var ssmComplianceFilterKeys = map[string]bool{
-	"ComplianceType": true, "Status": true, "OverallSeverity": true,
-	"ExecutionId": true, "ExecutionType": true, "ExecutionTime": true,
-	"DocumentName": true, "Title": true, "SourceId": true, "SourceType": true,
-}
+// ssmComplianceFilterKeys is the one filter key the collector may send on
+// ListResourceComplianceSummaries. The API reference does not list valid keys;
+// ComplianceType is the documented one, and AWS rejects ResourceType with an
+// InvalidFilter 400, so the fake refuses every other key.
+var ssmComplianceFilterKeys = map[string]bool{"ComplianceType": true}
 
 func (f *fakeSSM) ListResourceComplianceSummaries(_ context.Context, in *ssm.ListResourceComplianceSummariesInput, _ ...func(*ssm.Options)) (*ssm.ListResourceComplianceSummariesOutput, error) {
 	var ctype string

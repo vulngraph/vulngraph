@@ -119,6 +119,30 @@ func TestImageVulnWorker_RecordsBaseIdentity(t *testing.T) {
 	require.Empty(t, byID["image/sha256:bbb"].BaseOS)
 }
 
+// An image whose OCI source names a repository gets a declared_image_source
+// row for the image_ownership rule; one naming none gets no row, so its
+// repository stays unknown rather than recorded as none.
+func TestImageVulnWorker_RecordsTheImageSource(t *testing.T) {
+	images := &fakeImageStore{imgs: []asset.Asset{
+		{ID: "image/sha256:aaa", Type: "container_image", Metadata: map[string]string{"image_id": "sha256:aaa", "image_ref": "ghcr.io/example-org/api:1"}},
+		{ID: "image/sha256:bbb", Type: "container_image", Metadata: map[string]string{"image_id": "sha256:bbb", "image_ref": "ghcr.io/example-org/web:1"}},
+	}}
+	scanner := &fakeImageScanner{byDigest: map[string]imagevuln.Result{
+		"sha256:aaa": {Source: imagevuln.SourceIdentity{Repo: "example-org/api", Revision: "abcdef0", Origin: imagevuln.SourceOriginLabel}},
+		"sha256:bbb": {},
+	}}
+	ing := &fakeIngester{}
+	w := &ImageVulnWorker{scanner: scanner, images: images, assets: ing, findings: &fakeFindingStore{}}
+	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshImageVulnArgs]{}))
+
+	require.Len(t, ing.assets, 1)
+	a := ing.assets[0]
+	require.Equal(t, asset.ImageSourceID("image/sha256:aaa"), a.ID)
+	require.Equal(t, asset.TypeDeclaredImageSource, a.Type)
+	require.Equal(t, map[string]string{"target_id": "image/sha256:aaa", "repo": "example-org/api",
+		asset.MetaImageSourceCommit: "abcdef0", asset.MetaImageSourceOrigin: asset.ImageSourceLabel}, a.Metadata)
+}
+
 type fakeExecRecorder struct {
 	mu   sync.Mutex
 	sets map[string]imagevuln.Executables

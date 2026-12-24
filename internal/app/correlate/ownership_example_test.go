@@ -43,7 +43,7 @@ func TestUndeclaredExposedExampleListsTheDeclarableTypes(t *testing.T) {
 		"declared_identity.go"}, producers, "a defined_in producer changed: classify its source types here")
 
 	notAssetSources := map[string]bool{
-		"declared_tf_resource": true, "declared_k8s_workload": true, "declared_image_build": true, "declared_image_commit": true,
+		"declared_tf_resource": true, "declared_k8s_workload": true, "declared_image_build": true, "declared_image_commit": true, "declared_image_source": true,
 		"github_repo": true, "iam_role": true, // IamRole label: DefinedInIamRole
 		"k8s_deployment": true, "k8s_statefulset": true, "k8s_daemonset": true, "k8s_job": true, // K8sWorkload label
 	}

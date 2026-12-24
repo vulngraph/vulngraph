@@ -979,8 +979,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestNonInventoryTypesCoversEveryDeclaredProducer", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/repo.go",
-		Old:  "\t\"declared_image_build\",\n\t\"declared_image_commit\",\n\t\"declared_k8s_workload\",",
-		New:  "\t\"declared_image_commit\",\n\t\"declared_k8s_workload\",",
+		Old:  "\t\"declared_image_build\",\n\t\"declared_image_commit\",\n\t\"declared_image_source\",\n\t\"declared_k8s_workload\",",
+		New:  "\t\"declared_image_commit\",\n\t\"declared_image_source\",\n\t\"declared_k8s_workload\",",
 		Why: "an IaC declaration type missing from NonInventoryTypes is counted as a resource we own AND " +
 			"double-counts the real resource it declares — declared_image_build and declared_cloud_identity " +
 			"were exactly that gap, parsed YAML/TF declarations shown as the Assets page's blank-provider pill",
@@ -988,9 +988,16 @@ var mutations = []Mutation{
 	{
 		Guard: "TestNonInventoryTypesCoversEveryDeclaredProducer", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/repo.go",
-		Old:  "\t\"declared_image_build\",\n\t\"declared_image_commit\",\n\t\"declared_k8s_workload\",",
-		New:  "\t\"declared_image_build\",\n\t\"declared_k8s_workload\",",
+		Old:  "\t\"declared_image_build\",\n\t\"declared_image_commit\",\n\t\"declared_image_source\",\n\t\"declared_k8s_workload\",",
+		New:  "\t\"declared_image_build\",\n\t\"declared_image_source\",\n\t\"declared_k8s_workload\",",
 		Why:  "an image's commit check is a record about a tag, not a resource: counted as inventory it adds a phantom asset per checked image",
+	},
+	{
+		Guard: "TestNonInventoryTypesCoversEveryDeclaredProducer", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo.go",
+		Old:  "\t\"declared_image_build\",\n\t\"declared_image_commit\",\n\t\"declared_image_source\",\n\t\"declared_k8s_workload\",",
+		New:  "\t\"declared_image_build\",\n\t\"declared_image_commit\",\n\t\"declared_k8s_workload\",",
+		Why:  "an image's OCI source label is a record about a digest, not a resource: counted as inventory it adds a phantom asset per labelled image",
 	},
 
 	// ── router, correlate load view, periodic registry ──────────────────
@@ -10359,8 +10366,32 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSBOMReadAllowed", Pkg: "./internal/collect/github",
 		File: "internal/collect/github/sbom_budget.go",
-		Old:  "\treturn remaining-sbomCallsPerRead > max(sbomBudgetFloorMin, limit/sbomBudgetFloorShare)\n", New: "\treturn remaining|limit >= 0\n",
+		Old:  "\tfloor := max(sbomBudgetFloorMin, limit/sbomBudgetFloorShare)\n", New: "\tfloor := limit * 0\n",
 		Why: "the SBOM reads spend the REST budget the source scan running beside them needs",
+	},
+	{
+		Guard: "TestSBOMReadAllowed", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom_budget.go",
+		Old:  "\t\tfloor = sbomGuaranteedFloor\n", New: "\t\t_ = sbomGuaranteedFloor\n",
+		Why: "a source scan that spends the window down to its floor leaves every sweep with no SBOM read: \"SBOM read for 0 of 960\"",
+	},
+	{
+		Guard: "TestSBOMReserve", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom_budget.go",
+		Old:  "\treserve := min(max(left/sbomReserveShare, 2*sbomReportTimeout), sbomReserveMax)\n", New: "\treserve := left * 0\n",
+		Why: "the SBOMs read after the source scan get no share of the sweep, so a scan that runs to the deadline leaves them none",
+	},
+	{
+		Guard: "TestReadRepositories_SBOMsAfterTheScanKeepTheirShare", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sweep_read.go",
+		Old:  "\t\tif stop, ok := stopAt(ctx, time.Now()); ok && len(after) > 0 {\n", New: "\t\tif stop, ok := stopAt(ctx, time.Now()); ok && len(after) < 0 {\n",
+		Why: "the source scan runs to the sweep's deadline and the SBOMs that wait for it are never read",
+	},
+	{
+		Guard: "TestCollect_SBOMReserveCutIsACutSweep", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/github.go",
+		Old:  "\tif ctx.Err() != nil || repoReads.sourcesCut {\n", New: "\tif ctx.Err() != nil {\n",
+		Why: "a source scan stopped at the SBOM reserve reports every repository read and claims its listings complete, retiring what it never read",
 	},
 	{
 		Guard: "TestRateStateIsKeptPerResource", Pkg: "./internal/collect/github",

@@ -17,7 +17,7 @@ Follow the result to **acme-corp/ai-gateway**. The second service, **support-bot
 
 ## Decide what the path proves
 
-A package's **Installed in** list (and `locations` in the MCP `get_asset_context`) names the repository linked to each image and how: `image_ref` when a repository names the image in its deploy configuration, or `tag_commit` when the image's tag (a commit prefix or `sha-<prefix>`) names exactly one commit in one of the installation's repositories, committed before the image was pushed. An image with no link reads unknown, with what was searched ([capabilities](../capabilities.md#tracing-a-package-to-its-image-and-repository)).
+A package's **Installed in** list (and `locations` in the MCP `get_asset_context`) names the repository linked to each image and how: `image_ref` when a repository names the image in its deploy configuration, or `tag_commit` when the image's tag (a commit prefix or `sha-<prefix>`) names exactly one commit in one of the installation's repositories, committed before the image was pushed, or `oci_label` when the image's `org.opencontainers.image.source` names the repository (with the `org.opencontainers.image.revision` commit). An image with no link reads unknown, with what was searched ([capabilities](../capabilities.md#tracing-a-package-to-its-image-and-repository)).
 
 The image-to-package edge tells you what inventory found. The exposure edge describes collected configuration. To determine whether a CVE applies, check the installed version and affected range. To attribute an exact release, confirm the build digest and deployment record in your release system.
 

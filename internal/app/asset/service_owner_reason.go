@@ -25,10 +25,6 @@ func (s *Service) ImageTagCandidates(ctx context.Context, connectorID string, li
 // more than was read.
 const ownerReasonUnread = "why no repository is linked could not be read"
 
-// ownerReasonOCI closes every reason: no collector reads an image's OCI
-// source labels.
-const ownerReasonOCI = "OCI source labels are not collected"
-
 // ConnectorNames returns each connector's display name by id, so a reason names
 // the connector a person configured rather than its id.
 type ConnectorNames func(ctx context.Context) (map[string]string, error)
@@ -44,7 +40,9 @@ func (s *Service) WithConnectorNames(fn ConnectorNames) *Service {
 type lineageEvidence struct {
 	coverage map[string]RepoImageCoverage // by GitHub connector
 	checks   map[string][]Asset           // commit checks by image id
-	liveRepo map[string]bool              // matched repositories still listed
+	liveRepo map[string]bool              // matched or named repositories still listed
+	sources  map[string]Asset             // OCI source rows by image id
+	scanned  map[string]bool              // images a scan has read
 	names    map[string]string            // connector display names by id
 }
 
@@ -71,7 +69,7 @@ func (s *Service) fillOwnerReasons(ctx context.Context, out *Locations) {
 			im.OwnerReason = ownerReasonUnread
 			continue
 		}
-		im.OwnerReason = ownerReason(im.Tag, ev.checks[im.ID], ev)
+		im.OwnerReason = ownerReason(im.Tag, ev.checks[im.ID], ev) + "; " + sourceReason(im.ID, ev)
 	}
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Msg("Locations: image lineage evidence unreadable; owner reason unknown")
@@ -87,7 +85,11 @@ func (s *Service) readLineageEvidence(ctx context.Context, imageIDs []string) (l
 	if err != nil {
 		return lineageEvidence{}, fmt.Errorf("commit checks: %w", err)
 	}
-	ev := lineageEvidence{coverage: cov, checks: map[string][]Asset{}, liveRepo: map[string]bool{}}
+	sources, scanned, err := s.repo.ImageSourceReads(ctx, imageIDs)
+	if err != nil {
+		return lineageEvidence{}, fmt.Errorf("image sources: %w", err)
+	}
+	ev := lineageEvidence{coverage: cov, checks: map[string][]Asset{}, liveRepo: map[string]bool{}, sources: sources, scanned: scanned}
 	if s.connectorNames != nil {
 		// A name is a courtesy: an unread one falls back to the id.
 		if names, err := s.connectorNames(ctx); err == nil {
@@ -101,6 +103,11 @@ func (s *Service) readLineageEvidence(ctx context.Context, imageIDs []string) (l
 		ev.checks[r.Metadata["target_id"]] = append(ev.checks[r.Metadata["target_id"]], r)
 		if r.Metadata[MetaImageCommitVerdict] == ImageCommitMatch && r.Metadata["repo"] != "" {
 			matched = append(matched, r.Metadata["repo"])
+		}
+	}
+	for _, src := range sources {
+		if repo := src.Metadata["repo"]; repo != "" {
+			matched = append(matched, repo)
 		}
 	}
 	if len(matched) > 0 {
@@ -117,8 +124,8 @@ func (s *Service) readLineageEvidence(ctx context.Context, imageIDs []string) (l
 
 // ownerReason states every lineage path that was tried for an image and why
 // none linked it, per GitHub connector: the repositories naming its path (with
-// how many were not read) and its tag as a commit; then the OCI labels
-// Vulngraph does not collect. A connector's match that another connector
+// how many were not read) and its tag as a commit; sourceReason adds the
+// image's OCI source label. A connector's match that another connector
 // contradicts (a second match, or an ambiguous tag) says it linked nothing.
 func ownerReason(tag string, checks []Asset, ev lineageEvidence) string {
 	byConnector := map[string]Asset{}
@@ -159,7 +166,22 @@ func ownerReason(tag string, checks []Asset, ev lineageEvidence) string {
 		parts = append(parts, fmt.Sprintf("GitHub connector %s: %s, and %s", connectorLabel(id, ev.names),
 			pathReason(ev.coverage[id]), tagReason(tag, check, checked, ev.liveRepo, blocked)))
 	}
-	return strings.Join(append(parts, ownerReasonOCI), "; ")
+	return strings.Join(parts, "; ")
+}
+
+// sourceReason says what the image's OCI source label named, or why it was not
+// read: an image never scanned has labels nobody has looked at.
+func sourceReason(imageID string, ev lineageEvidence) string {
+	src, ok := ev.sources[imageID]
+	switch repo := src.Metadata["repo"]; {
+	case ok && repo != "" && !ev.liveRepo[repo]:
+		return fmt.Sprintf("its OCI source label names %s, which is not in the GitHub inventory, so nothing is linked", repo)
+	case ok && repo != "":
+		return fmt.Sprintf("its OCI source label names %s; the link appears after the next correlation", repo)
+	case ev.scanned[imageID]:
+		return "its OCI source label (org.opencontainers.image.source) names no GitHub repository"
+	}
+	return "its OCI source label has not been read: the image has not been scanned"
 }
 
 // connectorLabel names a connector by its configured name, or by its short id

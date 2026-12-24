@@ -58,6 +58,8 @@ type Collector struct {
 	client *http.Client
 	// sbomWait is a test clock seam; nil uses a context-aware timer.
 	sbomWait func(context.Context, time.Duration) error
+	// sourcesStop is a test seam for sbomReserve; nil uses it.
+	sourcesStop func(context.Context, time.Time) (time.Time, bool)
 	// baseURL is the default endpoint; a connector may override it per call via
 	// cfg["base_url"] (GHES). Tests set it directly. It is never mutated by Collect.
 	baseURL string
@@ -385,9 +387,10 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 			result.MarkComplete(installationID+"/github:pats", []string{"github_pat"}, orgScopeCount(orgs.Assets, "github_pat"))
 		}
 	}
-	if ctx.Err() != nil {
-		// The collection deadline (or a cancellation) ended the sweep: keep what
-		// it read through every phase, and say what it did not.
+	if ctx.Err() != nil || repoReads.sourcesCut {
+		// The collection deadline (or a cancellation, or the time held back for
+		// the SBOM reads) ended the sweep: keep what it read through every
+		// phase, and say what it did not.
 		read := readRepos(repos, sources.Read)
 		closures := append(slices.Clone(ghasClosed), workflowClosures(baseURL, read, prior, workflows, appInventory)...)
 		return cutResult(result, repos, sources.Read, closures, cutPhase), nil

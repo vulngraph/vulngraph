@@ -42,7 +42,7 @@ func TestLocations_OwnerReasonStatesTheEvidencePerConnector(t *testing.T) {
 			`(2 read in part, 9 not read), and tag "c0ffee1" matches no commit on the default branch of the 51 repositories its installation can read; `+
 			`GitHub connector "example org app": no workflow, compose file or other file naming this image path was found in the 3 repositories it read, `+
 			`and tag "c0ffee1" looks like a commit SHA but has not been checked against its commits yet; `+
-			"OCI source labels are not collected",
+			"its OCI source label has not been read: the image has not been scanned",
 		imageByID(t, l, "image/sha256:bbb").OwnerReason)
 }
 
@@ -70,7 +70,7 @@ func TestLocations_OwnerReasonUnreadEvidence(t *testing.T) {
 func TestOwnerReason(t *testing.T) {
 	cov := map[string]RepoImageCoverage{"conn-a": {Read: 5}}
 	live := map[string]bool{"example-corp/a": true, "example-corp/b": true}
-	require.Equal(t, `no GitHub connector has read any repository; tag "abc1234" looks like a commit SHA but has not been checked against its commits yet; OCI source labels are not collected`,
+	require.Equal(t, `no GitHub connector has read any repository; tag "abc1234" looks like a commit SHA but has not been checked against its commits yet`,
 		ownerReason("abc1234", nil, lineageEvidence{}))
 	matchA := commitCheckRow("conn-a", "img", ImageCommitMatch, "repo", "example-corp/a", MetaImageCommitSHA, "abc1234ff")
 
@@ -148,4 +148,36 @@ func TestImageTag(t *testing.T) {
 	path, tag = ImageTag("localhost:5000/app")
 	require.Equal(t, "localhost:5000/app", path)
 	require.Empty(t, tag)
+}
+
+// The OCI source clause says what the image's own label named, or why it was
+// never read: an unscanned image's labels are unknown, not empty.
+func TestSourceReason(t *testing.T) {
+	src := Asset{ID: ImageSourceID("img"), Type: TypeDeclaredImageSource, Metadata: map[string]string{"target_id": "img", "repo": "example-corp/api"}}
+	for _, tc := range []struct {
+		name string
+		ev   lineageEvidence
+		want string
+	}{
+		{"never scanned", lineageEvidence{}, "its OCI source label has not been read: the image has not been scanned"},
+		{"scanned, no label", lineageEvidence{scanned: map[string]bool{"img": true}},
+			"its OCI source label (org.opencontainers.image.source) names no GitHub repository"},
+		{"names a repository not in inventory", lineageEvidence{scanned: map[string]bool{"img": true}, sources: map[string]Asset{"img": src}},
+			"its OCI source label names example-corp/api, which is not in the GitHub inventory, so nothing is linked"},
+		{"names a listed repository", lineageEvidence{sources: map[string]Asset{"img": src}, liveRepo: map[string]bool{"example-corp/api": true}},
+			"its OCI source label names example-corp/api; the link appears after the next correlation"},
+	} {
+		t.Run(tc.name, func(t *testing.T) { require.Equal(t, tc.want, sourceReason("img", tc.ev)) })
+	}
+}
+
+// A scanned image's label is read through the locations path: its reason
+// names what the label said.
+func TestLocations_OwnerReasonNamesTheOCISource(t *testing.T) {
+	f := locationsFixture()
+	f.scannedImages = map[string]bool{"image/sha256:bbb": true}
+	l, err := NewService(f).Locations(context.Background(), testPkgID, LocationsFilter{})
+	require.NoError(t, err)
+	require.Contains(t, imageByID(t, l, "image/sha256:bbb").OwnerReason,
+		"its OCI source label (org.opencontainers.image.source) names no GitHub repository")
 }

@@ -176,7 +176,7 @@ dispatch:
 			count(sbomSkipped, len(toRead)-i)
 			break dispatch
 		}
-		if cache.enabled() && !sbomReadAllowed(ctx, token) {
+		if cache.enabled() && !sbomReadAllowed(ctx, token, i) {
 			<-sem
 			count(sbomSkipped, len(toRead)-i)
 			break dispatch

@@ -169,6 +169,9 @@ type Result struct {
 	Edges    []asset.Edge
 	// Base is what the scan learned about the image's base (baseimage.go).
 	Base BaseIdentity
+	// Source is the repository and commit the image says it was built from
+	// (imagesource.go).
+	Source SourceIdentity
 	// OSCVEGap is the image's OS coverage gap (asset.CVEGap*), "" when its OS
 	// packages are matched in full — the caller then resolves any coverage
 	// finding an earlier scan left open (OSCoverageFindingID).
@@ -240,6 +243,7 @@ func (s *Scanner) ScanImage(ctx context.Context, digest, ref string) (Result, er
 		res.ContentComplete = content.Complete
 	}
 	res.Base = identifyBase(root, eco)
+	res.Source = identifySource(root)
 	if gap != "" {
 		res.Findings = append(res.Findings, osCoverageFinding(imgID, ref, eco, gap, detail, now))
 	}

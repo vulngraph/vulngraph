@@ -13,6 +13,7 @@ const (
 	cutBeforeSources = "before the repository source scan"
 	cutInSources     = "during the repository source scan"
 	cutInSBOM        = "during the dependency (SBOM) reads"
+	cutAtSBOMReserve = "during the repository source scan, at the time held back for the dependency (SBOM) reads"
 )
 
 // sweepOrder is the order one sweep reads its repositories in: least recently

@@ -164,9 +164,11 @@ type Graph struct {
 	// harvested from repo text; containerImagesByPath indexes the live images by
 	// their tag-free path so one declaration links every deployed tag/digest of
 	// that image at once. declaredImageCommits are the images whose tag was
-	// checked against the installation's commits, one row per image.
+	// checked against the installation's commits, one row per image;
+	// declaredImageSources the images whose OCI source label a scan read.
 	declaredImageBuilds   []asset.Asset
 	declaredImageCommits  []asset.Asset
+	declaredImageSources  []asset.Asset
 	containerImagesByPath map[string][]asset.Asset
 
 	// Generic asset-by-id index, keyed by the live asset's own ID (which for
@@ -301,6 +303,8 @@ func NewGraph(assets []asset.Asset) Graph {
 			g.declaredImageBuilds = append(g.declaredImageBuilds, a)
 		case asset.TypeDeclaredImageCommit:
 			g.declaredImageCommits = append(g.declaredImageCommits, a)
+		case asset.TypeDeclaredImageSource:
+			g.declaredImageSources = append(g.declaredImageSources, a)
 		case "container_image":
 			// Keyed on the tag-free path: a live image asset exists per digest,
 			// but a repo declares the path once.
@@ -768,6 +772,9 @@ func (g Graph) DeclaredImageBuilds() []asset.Asset { return g.declaredImageBuild
 
 // DeclaredImageCommits returns the commit checks of image tags.
 func (g Graph) DeclaredImageCommits() []asset.Asset { return g.declaredImageCommits }
+
+// DeclaredImageSources returns the OCI source labels image scans read.
+func (g Graph) DeclaredImageSources() []asset.Asset { return g.declaredImageSources }
 
 // ContainerImagesByPath returns the live container_image assets whose tag-free
 // path equals path — every deployed tag and digest of one image.

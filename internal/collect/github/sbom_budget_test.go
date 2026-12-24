@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -380,4 +381,74 @@ func TestCollect_RepositoryWithoutTheDependencyGraphIsNotAReasonToBePartial(t *t
 	for _, reason := range result.PartialReasons {
 		require.NotContains(t, reason, "SBOM")
 	}
+}
+
+// TestReadRepositories_SBOMsAfterTheScanKeepTheirShare pins the SBOM lane: a
+// source scan that would run to the sweep's deadline stops at the time held
+// back for the SBOMs that wait for it, those are still read, and the sweep is
+// cut there as if the deadline had ended it.
+func TestReadRepositories_SBOMsAfterTheScanKeepTheirShare(t *testing.T) {
+	srv := fakeGitHubWithSBOM(t, 2, map[string][]string{
+		"org/repo0": {"pkg:npm/lodash@4.17.21"},
+		"org/repo1": {"pkg:npm/left-pad@1.3.0"},
+	})
+	c := newTestCollector(srv)
+	reserveLane(c, "org/repo1")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute) // room for a report (sbomReportTimeout)
+	defer cancel()
+	repos := []repo{{FullName: "org/repo0", Name: "repo0", DefaultBranch: "main"}, {FullName: "org/repo1", Name: "repo1", DefaultBranch: "main"}}
+	// A store whose heads read answered for none: every SBOM waits for the scan.
+	cache := derivationCache{store: newFakeDerivationStore(), connectorID: "conn-lane"}
+	out := c.readRepositories(ctx, newSweepPhases(), srv.URL, "ghs_installation_token", repos, nil, appInventory{}, "", cache)
+
+	require.NoError(t, ctx.Err(), "the sweep's own deadline did not end it")
+	require.True(t, out.sourcesCut, "the scan stopped at the SBOM reserve")
+	require.Equal(t, cutAtSBOMReserve, out.cutPhase)
+	require.Positive(t, out.sbomRollup.read, "the SBOMs after the scan were read in their own share: %+v", out.sbomRollup)
+	require.Equal(t, "complete", out.sbomCoverage["org/repo0"])
+}
+
+// reserveLane makes c hold back the sweep's last moments for the SBOM reads
+// (300ms in) and blocks the named repository's scan until its context ends,
+// or five seconds: a scan that would take the rest of the sweep, which a
+// collector without the reserve finishes, and the test then fails.
+func reserveLane(c *Collector, slow string) {
+	c.sourcesStop = func(_ context.Context, now time.Time) (time.Time, bool) { return now.Add(300 * time.Millisecond), true }
+	tree := c.workflowTree
+	c.workflowTree = func(rctx context.Context, baseURL, token string, r repo) ([]string, bool) {
+		if r.FullName == slow {
+			select {
+			case <-rctx.Done():
+			case <-time.After(5 * time.Second):
+			}
+			return nil, false
+		}
+		return tree(rctx, baseURL, token, r)
+	}
+}
+
+// TestCollect_SBOMReserveCutIsACutSweep: a source scan stopped at the time held
+// back for the SBOMs cuts the sweep exactly as its deadline would: the
+// repository it did not finish is unread, nothing is proven complete, and the
+// next sweep continues.
+func TestCollect_SBOMReserveCutIsACutSweep(t *testing.T) {
+	c := newTestCollector(fakeGitHub(t, 2))
+	c.SetDerivationStore(newFakeDerivationStore()) // no heads read: every SBOM waits for the scan
+	c.sourceScanConcurrency = 1
+	reserveLane(c, "org/repo1")
+	cfg := validConfig(t)
+	cfg[collect.ConnectorIDConfigKey] = "conn-reserve"
+	cfg[collect.ScopeReadsConfigKey] = collect.EncodeScopeReads(map[string]time.Time{"org/repo1": time.Now()})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+	defer cancel()
+
+	res, err := c.Collect(ctx, cfg)
+	require.NoError(t, err)
+	require.NoError(t, ctx.Err(), "the sweep's own deadline did not end it")
+	require.True(t, res.Partial)
+	require.Equal(t, []string{"org/repo1"}, res.UnreadScopes)
+	require.Equal(t, []string{"org/repo0"}, res.ReadScopes)
+	require.Empty(t, res.CompletedEnumerations, "a cut sweep proves no listing complete")
+	require.Contains(t, res.PartialReasons, cutReason(cutAtSBOMReserve, 1, 2))
+	require.True(t, res.BudgetOnly, "the reserve is a budget: %q", res.PartialReasons)
 }

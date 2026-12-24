@@ -220,18 +220,50 @@ func TestSBOMReadAllowed(t *testing.T) {
 		resp.Header.Set("X-RateLimit-Limit", strconv.Itoa(limit))
 		getRateState(token).update(resp)
 	}
-	require.True(t, sbomReadAllowed(t.Context(), token), "no response has reported a budget yet")
+	past := sbomGuaranteedReads // reads past the guaranteed few
+	require.True(t, sbomReadAllowed(t.Context(), token, past), "no response has reported a budget yet")
 	set(5000, 12500)
-	require.True(t, sbomReadAllowed(t.Context(), token))
+	require.True(t, sbomReadAllowed(t.Context(), token, past))
 	set(12500/sbomBudgetFloorShare+sbomCallsPerRead, 12500)
-	require.False(t, sbomReadAllowed(t.Context(), token), "the floor is kept for the source scan")
+	require.False(t, sbomReadAllowed(t.Context(), token, past), "the floor is kept for the source scan")
+	require.True(t, sbomReadAllowed(t.Context(), token, 0), "the first reads of a pass are not starved by the scan")
+	require.True(t, sbomReadAllowed(t.Context(), token, sbomGuaranteedReads-1))
 	set(sbomBudgetFloorMin, 1000)
-	require.False(t, sbomReadAllowed(t.Context(), token), "a small window keeps the fixed floor")
+	require.False(t, sbomReadAllowed(t.Context(), token, past), "a small window keeps the fixed floor")
+	set(sbomGuaranteedFloor+sbomCallsPerRead, 12500)
+	require.False(t, sbomReadAllowed(t.Context(), token, 0), "a guaranteed read still leaves the hard floor")
 
 	set(5000, 12500)
 	ctx, cancel := context.WithTimeout(t.Context(), sbomReportTimeout/2)
 	defer cancel()
-	require.False(t, sbomReadAllowed(ctx, token), "a read the sweep has no time to finish is not started")
+	require.False(t, sbomReadAllowed(ctx, token, 0), "a read the sweep has no time to finish is not started")
+}
+
+func TestSBOMReserve(t *testing.T) {
+	now := time.Now()
+	at := func(left time.Duration) (time.Duration, bool) {
+		ctx, cancel := context.WithDeadline(t.Context(), now.Add(left))
+		defer cancel()
+		stop, ok := sbomReserve(ctx, now)
+		return now.Add(left).Sub(stop), ok
+	}
+	_, ok := sbomReserve(t.Context(), now)
+	require.False(t, ok, "a sweep with no deadline holds nothing back")
+	for _, tc := range []struct {
+		left, reserve time.Duration
+		ok            bool
+	}{
+		{20 * time.Minute, 4 * time.Minute, true},
+		{60 * time.Minute, sbomReserveMax, true},
+		{10 * time.Minute, 2 * sbomReportTimeout, true},
+		{6 * time.Minute, 0, false},
+	} {
+		reserve, ok := at(tc.left)
+		require.Equal(t, tc.ok, ok, tc.left)
+		if ok {
+			require.Equal(t, tc.reserve, reserve, tc.left)
+		}
+	}
 }
 
 // GraphQL and REST are separate budgets: a GraphQL answer must not overwrite

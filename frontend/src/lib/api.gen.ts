@@ -3131,14 +3131,16 @@ export interface components {
         ImageOwner: {
             id: string;
             name: string;
-            /** @description How the link was derived (the defined_in edge's provenance), e.g. image_ref (a repository file names the image path) or tag_commit (the image tag is a commit of the repository). */
+            /** @description How the link was derived (the defined_in edge's provenance), e.g. image_ref (a repository file names the image path), tag_commit (the image tag is a commit of the repository) or oci_label (the image's org.opencontainers.image.source names the repository). */
             provenance: string;
-            /** @description The link's grade. A tag_commit link is low from a 7-9 character commit prefix and medium from 10 characters. */
+            /** @description The link's grade. A tag_commit link is low from a 7-9 character commit prefix and medium from 10 characters. An oci_label link is medium from a manifest annotation and low from a config label alone, which an image can inherit from its base. */
             confidence?: string;
             /** @description For a tag_commit link: the image tag that is the commit. */
             tag?: string;
             /** @description For a tag_commit link: how many repositories of the GitHub installation the commit search covered; the commit was the only one the tag names among them. */
             searched_repos?: string;
+            /** @description The commit the link names: the matched commit of a tag_commit link, or the org.opencontainers.image.revision of an oci_label link. Absent when the link names none. */
+            commit?: string;
         };
         /** @description One row per image digest; several tags of the same digest are one image and show one tag. */
         InstalledImage: {

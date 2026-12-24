@@ -14,6 +14,10 @@ export function provenanceLabel(o: ImageOwner): string {
       const among = o.searched_repos ? `, the only commit it names among the ${o.searched_repos} repositories searched` : "";
       return `the image tag ${o.tag ?? ""} is a commit of the repository${among}`;
     }
+    case "oci_label": {
+      const commit = o.commit ? `, commit ${o.commit.slice(0, 12)}` : "";
+      return `the image's OCI source label names the repository${commit}`;
+    }
     default: return o.provenance;
   }
 }

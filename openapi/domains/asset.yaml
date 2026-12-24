@@ -656,10 +656,11 @@ components:
       properties:
         id: { type: string }
         name: { type: string }
-        provenance: { type: string, description: 'How the link was derived (the defined_in edge''s provenance), e.g. image_ref (a repository file names the image path) or tag_commit (the image tag is a commit of the repository).' }
-        confidence: { type: string, description: 'The link''s grade. A tag_commit link is low from a 7-9 character commit prefix and medium from 10 characters.' }
+        provenance: { type: string, description: 'How the link was derived (the defined_in edge''s provenance), e.g. image_ref (a repository file names the image path), tag_commit (the image tag is a commit of the repository) or oci_label (the image''s org.opencontainers.image.source names the repository).' }
+        confidence: { type: string, description: 'The link''s grade. A tag_commit link is low from a 7-9 character commit prefix and medium from 10 characters. An oci_label link is medium from a manifest annotation and low from a config label alone, which an image can inherit from its base.' }
         tag: { type: string, description: 'For a tag_commit link: the image tag that is the commit.' }
         searched_repos: { type: string, description: 'For a tag_commit link: how many repositories of the GitHub installation the commit search covered; the commit was the only one the tag names among them.' }
+        commit: { type: string, description: 'The commit the link names: the matched commit of a tag_commit link, or the org.opencontainers.image.revision of an oci_label link. Absent when the link names none.' }
     AssetChangeList:
       type: object
       required: [changes]

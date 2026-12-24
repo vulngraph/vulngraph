@@ -145,6 +145,10 @@ type repositoryReads struct {
 	sbomRollup   sbomRollup
 	// cutPhase is where the sweep was when its context ended.
 	cutPhase string
+	// sourcesCut is whether the source scan stopped at the time held back for
+	// the SBOM reads after it (sbomReserve): the sweep is cut there exactly as
+	// if its own deadline had ended it.
+	sourcesCut bool
 	// sbomPanicked is whether the SBOM phase panicked as a whole.
 	sbomPanicked bool
 }
@@ -197,10 +201,23 @@ func (c *Collector) readRepositories(ctx context.Context, phases *sweepPhases, b
 	func() {
 		sourcesCtx, done := phases.phase(ctx, "sources")
 		defer done()
+		// The SBOMs read after the scan get their own share of the sweep: a
+		// scan that ran to the deadline left them none, every sweep.
+		stopAt := sbomReserve
+		if c.sourcesStop != nil {
+			stopAt = c.sourcesStop
+		}
+		if stop, ok := stopAt(ctx, time.Now()); ok && len(after) > 0 {
+			var cancel context.CancelFunc
+			sourcesCtx, cancel = context.WithDeadline(sourcesCtx, stop)
+			defer cancel()
+		}
 		out.sources = c.collectRepositorySources(sourcesCtx, baseURL, token, repos, prior, apps, stateAccountID, cache)
 		out.cutPhase = cutInSBOM
 		if ctx.Err() != nil {
 			out.cutPhase = cutInSources
+		} else if sourcesCtx.Err() != nil {
+			out.cutPhase, out.sourcesCut = cutAtSBOMReserve, true
 		}
 	}()
 	wg.Wait()

@@ -45,6 +45,12 @@ import (
 // 10-character prefix, "low" below: a tag is set by whoever pushed, so the
 // commit proves the source, not the builder).
 // A tag that merely looks like a SHA links nothing.
+//
+// The third join is by the image's own word: a declared_image_source row says
+// the image's org.opencontainers.image.source names a GitHub repository the
+// graph holds (provenance "oci_label", with the commit from .revision). An
+// annotation is the image's own and grades medium; a config label alone grades
+// low, because an image whose build set none inherits its base image's.
 type ImageOwnership struct{}
 
 func (ImageOwnership) Name() string { return "image_ownership" }
@@ -52,7 +58,7 @@ func (ImageOwnership) Name() string { return "image_ownership" }
 // github_repo is the edge's destination, resolved through RepoByFullName: a
 // declaration whose repo row is not in the view emits nothing.
 func (ImageOwnership) InterestedIn() []string {
-	return []string{"declared_image_build", asset.TypeDeclaredImageCommit, "container_image", "github_repo"}
+	return []string{"declared_image_build", asset.TypeDeclaredImageCommit, asset.TypeDeclaredImageSource, "container_image", "github_repo"}
 }
 
 func (r ImageOwnership) Correlate(g Graph) []asset.Edge {
@@ -123,7 +129,47 @@ func (ImageOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 				}
 			}
 		}
-		imageCommitEdges(g, yield)
+		if !imageCommitEdges(g, yield) {
+			return
+		}
+		imageSourceEdges(g, yield)
+	}
+}
+
+// imageSourceEdges links each image to the repository its OCI source label
+// names, when that repository is in the graph. The source is set by whoever
+// pushed the image, so it is never graded high.
+func imageSourceEdges(g Graph, yield func(asset.Edge) bool) {
+	rows := slices.Clone(g.DeclaredImageSources())
+	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
+	for _, d := range rows {
+		img, ok := g.AssetByID(d.Metadata["target_id"])
+		if !ok || img.Type != "container_image" {
+			continue
+		}
+		repo, ok := g.RepoByFullName(d.Metadata["repo"])
+		if !ok {
+			continue
+		}
+		confidence := confidenceLow
+		if d.Metadata["source_origin"] == asset.ImageSourceAnnotation {
+			confidence = confidenceMedium
+		}
+		if !yield(asset.Edge{
+			SrcID: img.ID, SrcType: "container_image",
+			DstID: repo.ID, DstType: "github_repo",
+			EdgeType: EdgeDefinedIn,
+			Properties: map[string]string{
+				"origin":        edgeOrigin,
+				"rule":          "image_ownership",
+				"confidence":    confidence,
+				"provenance":    "oci_label",
+				"commit":        d.Metadata["commit"],
+				"source_origin": d.Metadata["source_origin"],
+			},
+		}) {
+			return
+		}
 	}
 }
 
@@ -131,8 +177,9 @@ func (ImageOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 // commit's repository, when exactly one GitHub connector matched it and no
 // connector found the tag ambiguous: two installations disagreeing, or one
 // seeing a second commit, means the tag names no single repository. The grade
-// follows the prefix length (asset.StrongCommitPrefix).
-func imageCommitEdges(g Graph, yield func(asset.Edge) bool) {
+// follows the prefix length (asset.StrongCommitPrefix). It reports false when
+// yield asked to stop.
+func imageCommitEdges(g Graph, yield func(asset.Edge) bool) bool {
 	byImage := map[string][]asset.Asset{}
 	var images []string
 	for _, d := range g.DeclaredImageCommits() {
@@ -186,7 +233,8 @@ func imageCommitEdges(g Graph, yield func(asset.Edge) bool) {
 				"searched_repos": match.Metadata["searched_repos"],
 			},
 		}) {
-			return
+			return false
 		}
 	}
+	return true
 }

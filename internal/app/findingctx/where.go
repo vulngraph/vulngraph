@@ -590,6 +590,9 @@ func packageOriginLine(fc FindingContext, scoped bool) WhereLine {
 				seen = append(seen, name)
 				links = append(links, assetLink(name, o.ID))
 				how := ownerProvenanceWords(o.Provenance, name)
+				if o.Commit != "" {
+					how += ", commit " + o.Commit[:min(len(o.Commit), 12)]
+				}
 				if o.Confidence != "" {
 					how += "; " + o.Confidence + " confidence"
 				}
@@ -638,6 +641,8 @@ func ownerProvenanceWords(provenance, repo string) string {
 		return "Terraform in " + repo + " declares it"
 	case "gh_workflow":
 		return "a workflow in " + repo + " references it"
+	case "oci_label":
+		return "the image's OCI source label names " + repo
 	}
 	return "a link whose derivation is not recorded"
 }

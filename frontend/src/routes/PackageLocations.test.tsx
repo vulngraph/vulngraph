@@ -56,7 +56,7 @@ const registryImage = {
   running: [],
   owner_known: false,
   owners: [],
-  owner_reason: "no workflow, compose file or other file naming this image path was found in the 40 repositories it read (9 not read); the image has no tag to match to a commit; OCI source labels are not collected",
+  owner_reason: "no workflow, compose file or other file naming this image path was found in the 40 repositories it read (9 not read); the image has no tag to match to a commit; its OCI source label (org.opencontainers.image.source) names no GitHub repository",
 };
 
 const locations = {

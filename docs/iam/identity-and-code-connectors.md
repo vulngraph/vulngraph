@@ -93,7 +93,13 @@ longest ago first (never-attempted first), at most 400 a sweep; a repository
 whose tree is unchanged is served from its stored SBOM and costs nothing. A read
 starts only while the sweep has time to finish it and the installation's REST
 budget, as GitHub last reported it, stays above a fifth of the hourly window (at
-least 500 requests), which the source scan needs. The rest wait for a later
+least 500 requests), which the source scan needs; the first 25 reads of each pass
+need only 100 requests left, so a source scan that spends the window down to its
+floor cannot leave a sweep with no SBOM read. A repository whose tree the sweep
+learns only from its source scan has its SBOM read after the scan, and the scan
+stops early enough to leave those reads their own share of the sweep (a fifth of
+the time left, from 4 to 6 minutes); a scan cut there continues with the rest
+next sweep, as a scan cut by the time budget does. The rest wait for a later
 sweep, a repository without the dependency graph (404) is asked again after 12
 hours, and any other failed read after one hour. When GitHub rate limits a read,
 the sweep stops asking. The connector's note counts the outcomes ("SBOM read for

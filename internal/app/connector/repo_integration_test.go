@@ -5,7 +5,9 @@ package connector
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -164,6 +166,67 @@ func TestPGRepo_PartialStreak_TransitionsAcrossRealPostgres(t *testing.T) {
 	got, err = svc.Get(ctx, created.ID)
 	require.NoError(t, err)
 	require.Zero(t, got.PartialStreak, "a non-Partial sync resets the streak, even though it's unrelated to cleanNoOp/SyncStreak")
+}
+
+// An interrupted sync keeps the last success, the partial streak and cause in
+// the real query; a second interruption in a row is stored as an error.
+func TestPGRepo_InterruptedSync_AcrossRealPostgres(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, "postgres://graph:graph@localhost:5432/graph?sslmode=disable", db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	cipher, err := NewCipher(testKey(t))
+	require.NoError(t, err)
+	svc := NewService(NewPGRepo(pool), cipher)
+
+	name := "it-interrupted-" + time.Now().Format("150405.000000")
+	created, err := svc.Create(ctx, TypeAWS,
+		name, map[string]string{"role_arn": "arn:aws:iam::1:role/x", "region": "eu-west-1"}, "")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := pool.Exec(ctx, "DELETE FROM connectors WHERE id = $1", created.ID)
+		require.NoError(t, err)
+	})
+
+	success := time.Now().Add(-time.Hour).UTC().Truncate(time.Microsecond)
+	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, nil, "read 1 of 2", success, false, true, PartialCauseBudget))
+	cut := fmt.Errorf("%w: %w", ErrSyncInterrupted, context.Canceled)
+
+	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, cut, "", time.Now(), false, false, ""))
+	got, err := svc.Get(ctx, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, SyncInterrupted, got.SyncStatus)
+	require.True(t, success.Equal(*got.LastSuccessAt), "an interruption is not a success")
+	require.EqualValues(t, 1, got.PartialStreak)
+	require.Equal(t, PartialCauseBudget, got.PartialCause)
+
+	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, cut, "", time.Now(), false, false, ""))
+	got, err = svc.Get(ctx, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, SyncError, got.SyncStatus, "a second interruption in a row surfaces")
+	require.True(t, strings.HasPrefix(got.SyncError, InterruptedRepeatedly))
+	require.True(t, success.Equal(*got.LastSuccessAt))
+
+	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, cut, "", time.Now(), false, false, ""))
+	got, err = svc.Get(ctx, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, SyncError, got.SyncStatus, "a third interruption stays surfaced")
+	require.True(t, strings.HasPrefix(got.SyncError, InterruptedRepeatedly))
+
+	// A real error followed by an interruption keeps the real error.
+	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, errors.New("AccessDenied"), "", time.Now(), false, false, ""))
+	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, cut, "", time.Now(), false, false, ""))
+	got, err = svc.Get(ctx, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, SyncError, got.SyncStatus)
+	require.Equal(t, "AccessDenied", got.SyncError)
+
+	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, nil, "", time.Now(), false, false, ""))
+	got, err = svc.Get(ctx, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, SyncOK, got.SyncStatus)
+	require.Zero(t, got.PartialStreak)
 }
 
 // TestPGRepo_EveryValidTypeCanActuallyBeCreated guards against drift between

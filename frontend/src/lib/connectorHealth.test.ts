@@ -4,9 +4,9 @@ import { HEALTH_TONE, countConnectorHealth, lastFullReads, syncFailureAdvice } f
 // Home's "N/M synced" is counts.ok over the list; every connector lands in
 // exactly one bucket, so the chips and Home's issue line add up to the total.
 test("every connector lands in exactly one bucket", () => {
-  const list = (["ok", "in_progress", "partial", "partial", "stale", "error", "pending", "disabled"] as const).map((health) => ({ health }));
+  const list = (["ok", "in_progress", "partial", "partial", "stale", "error", "pending", "interrupted", "disabled"] as const).map((health) => ({ health }));
   const counts = countConnectorHealth(list);
-  expect(counts).toEqual({ ok: 1, in_progress: 1, partial: 2, stale: 1, pending: 1, error: 1, disabled: 1 });
+  expect(counts).toEqual({ ok: 1, in_progress: 1, partial: 2, stale: 1, pending: 1, error: 1, interrupted: 1, disabled: 1 });
   expect(Object.values(counts).reduce((a, b) => a + b, 0)).toBe(list.length);
 });
 
@@ -37,6 +37,7 @@ test("credential advice only for credential or permission errors", () => {
 test("in progress is amber, partial is red with real failures", () => {
   expect(HEALTH_TONE.in_progress).toBe("warning");
   expect(HEALTH_TONE.pending).toBe("warning");
+  expect(HEALTH_TONE.interrupted).toBe("warning");
   for (const h of ["partial", "stale", "error"] as const) expect(HEALTH_TONE[h], h).toBe("error");
 });
 

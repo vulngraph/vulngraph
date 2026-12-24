@@ -62,13 +62,18 @@ type FixRepo struct {
 	Source      string `json:"source,omitempty"` // the correlator rule that drew the edge
 	InInventory bool   `json:"in_inventory"`     // false: the repo's CODEOWNERS could not be consulted
 	Codeowners  string `json:"codeowners"`       // one of the Codeowners* states
-	Team        string `json:"codeowners_team,omitempty"`
-	Pattern     string `json:"codeowners_pattern,omitempty"`
+	// Team is the CODEOWNERS owner as it is reached (OwnerContact): an email
+	// stays an email, so whoever reads the plan can contact it.
+	Team    string `json:"codeowners_team,omitempty"`
+	Pattern string `json:"codeowners_pattern,omitempty"`
 }
 
 // FixWinner is the routed owner.
 type FixWinner struct {
-	Team       string      `json:"team,omitempty"`
+	Team string `json:"team,omitempty"`
+	// Contact is Team as it is reached: an owner written as an email keeps
+	// its address here, while Team is the canonical key it is routed on.
+	Contact    string      `json:"contact,omitempty"`
 	Source     OwnerSource `json:"source"`
 	Confidence string      `json:"confidence,omitempty"`
 	Evidence   string      `json:"evidence,omitempty"`
@@ -79,7 +84,7 @@ type FixWinner struct {
 // should hold the CODEOWNERS of every repo in ev.DefinedIn it could read.
 func ResolveFixLocation(a Asset, ev OwnershipEvidence, tagKeys []string) FixLocation {
 	w := ResolveOwnership(a, ev, tagKeys)
-	fl := FixLocation{Known: true, Winner: &FixWinner{Team: w.Team, Source: w.Source, Confidence: w.Confidence, Evidence: w.Evidence}}
+	fl := FixLocation{Known: true, Winner: &FixWinner{Team: w.Team, Contact: w.Contact, Source: w.Source, Confidence: w.Confidence, Evidence: w.Evidence}}
 
 	var tagTeam string
 	if v, k := TagOwner(a, tagKeys); v != "" {
@@ -104,7 +109,7 @@ func ResolveFixLocation(a Asset, ev OwnershipEvidence, tagKeys []string) FixLoca
 		// Only the strongest claims can contradict the tag: a weaker claim (a
 		// shared module, say) naming another team is context, not a conflict.
 		strongest := EdgeConfidenceRank(e) == EdgeConfidenceRank(edges[0])
-		if strongest && tagTeam != "" && r.Team != "" && r.Team != tagTeam {
+		if strongest && tagTeam != "" && r.Team != "" && NormalizeOwner(r.Team) != tagTeam {
 			reasons = append(reasons, fmt.Sprintf("tag %s names %q but CODEOWNERS in %s names %q", fl.TagOwner.Key, fl.TagOwner.Team, r.Repo, r.Team))
 		}
 		fl.Repos = append(fl.Repos, r)
@@ -123,7 +128,7 @@ func ResolveFixLocation(a Asset, ev OwnershipEvidence, tagKeys []string) FixLoca
 func codeownersFor(repo Asset, path string) (state, team, pattern string) {
 	if rules := repo.Metadata[MetaCodeowners]; rules != "" {
 		if owner, pat, found := ParseCodeowners(rules).Owner(path); found {
-			return CodeownersMatched, clipFix(NormalizeOwner(owner)), clipFix(pat)
+			return CodeownersMatched, clipFix(OwnerContact(owner)), clipFix(pat)
 		}
 		return CodeownersNoMatch, "", ""
 	}

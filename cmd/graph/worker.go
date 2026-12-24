@@ -665,7 +665,9 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	// never change, which is most of them.
 	jobs.TriggerFullPassIfVersionChanged(ctx, pool, enrichCacheSvc)
 
-	if err := client.Start(ctx); err != nil {
+	// The job contexts carry ctx's shutdown signal, so a sync the shutdown
+	// cuts off records as interrupted, not failed.
+	if err := client.Start(jobs.WithShutdownSignal(ctx)); err != nil {
 		return fmt.Errorf("worker: start: %w", err)
 	}
 	if id := getenv("AWS_RULE_EVENT_CONNECTOR_ID"); id != "" {

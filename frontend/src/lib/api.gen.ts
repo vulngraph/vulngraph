@@ -2873,6 +2873,8 @@ export interface components {
             is_admin?: boolean;
             /** @description Present only when is_admin is true and the principal holds narrow Denies beside its grant (a region lock, a CloudTrail guardrail): the denied actions, comma-separated, "(conditional)" marking a Condition-gated one. */
             admin_denies?: string;
+            /** @description Present (true) only beside admin_known false, when the principal's identity and boundary policies grant administrator authority and only its organization's service control policies, which were not read, keep the verdict unknown: admin policies, admin unconfirmed. Never admin. */
+            admin_unless_scp?: boolean;
         };
         /** @description The asset's worst open finding (by score, a KEV breaking ties) and the signals across all its open findings. max_score on the row is this finding's score. */
         AssetWhy: {
@@ -5702,11 +5704,19 @@ export interface components {
             /** @description The server's own deterministic check, independent of the model: each filter the question states (internet exposure, world-open ingress (0.0.0.0/0), known exploited (KEV), encryption, admin) that the query's MATCH patterns and WHERE conditions do not apply. The result then answers a broader question. */
             unapplied_filters: {
                 name: string;
-                /** @description How to apply the filter when the query language hides it (world-open ingress is an ExposedToInternet edge's via; admin exists only on permission sets). Absent when there is nothing to add. */
+                /** @description How to apply the filter when the query language hides it (world-open ingress is an ExposedToInternet edge's via; admin is admin_known = 1 AND is_admin = 1). Absent when there is nothing to add. */
                 hint?: string;
             }[];
             /** @description True when the question asks about internet exposure and the query filters on exposed, which is 1 only for CONFIRMED exposure: possible-tier assets are left out. */
             confirmed_only_exposure: boolean;
+            /** @description Present on an admin question whose query applies the AWS role and user admin signal: the roles and users whose own and boundary policies grant admin while their organization's SCPs were not read (admin_unless_scp = 1). They are never counted as admin. The count is estate-wide, not narrowed to the question's own filters (an account, a name). known false means the count could not be read in full, so the answer may leave such principals out; it is never zero. */
+            admin_unconfirmed?: {
+                known: boolean;
+                roles: number;
+                users: number;
+                /** @description The sentence to show beside the answer, for example "3 roles have admin policies; admin unconfirmed because SCPs were not read". Absent when there is nothing to say. */
+                note?: string;
+            };
             /** @description Rows the Cypher query returned, counted before nodes and edges were deduplicated, so a caller can tell the query's LIMIT was reached. Absent when not counted (a traversal, or an older worker): unknown, not 0. */
             result_rows?: number;
         };
@@ -5917,18 +5927,21 @@ export interface components {
         };
         /** @enum {string} */
         ConnectorType: "aws" | "aws_org" | "gcp" | "github" | "kubernetes" | "okta" | "google_workspace" | "azure" | "cloudflare" | "oci" | "demo";
-        /** @enum {string} */
-        SyncStatus: "pending" | "ok" | "error";
         /**
-         * @description connector.Health: ok only when an enabled connector's last sync completed, is fresh and left no partial-sync note. in_progress when the note's only cause is a budget (partial_cause). disabled is a connector an admin turned off; it counts in no other bucket.
+         * @description interrupted: a worker shutdown (a deploy or restart) cut the last sync off. last_success_at does not move, and a second interruption in a row is stored as error, so a sync that never gets to finish surfaces.
          * @enum {string}
          */
-        ConnectorHealth: "ok" | "in_progress" | "partial" | "stale" | "pending" | "error" | "disabled";
+        SyncStatus: "pending" | "ok" | "error" | "interrupted";
         /**
-         * @description Why the last sync finished partial, present only when a budget alone explains it. budget: the collection time budget, a per-sweep read budget or the provider's rate limit ran out; the sync read some scopes in full and every scope it left unread was read in full within the staleness window, so the next sync continues with the rest. unreachable: as budget, with AWS regions the collector's network could not reach among the unread scopes. Absent for a permission gap, a failed read or an unclassified cause, which stay partial.
+         * @description connector.Health: ok only when an enabled connector's last sync completed, is fresh and left no partial-sync note. in_progress when the note's only cause is a budget (partial_cause). interrupted when a worker shutdown (a deploy or restart) cut the last sync off: not synced and not failing, retried by the next sweep. disabled is a connector an admin turned off; it counts in no other bucket.
          * @enum {string}
          */
-        PartialCause: "budget" | "unreachable";
+        ConnectorHealth: "ok" | "in_progress" | "partial" | "stale" | "pending" | "error" | "interrupted" | "disabled";
+        /**
+         * @description Why the last sync finished partial, present only when a budget alone explains it. budget: the collection time budget, a per-sweep read budget or the provider's rate limit ran out; the sync read some scopes in full and every scope it left unread was read in full within the staleness window, so the next sync continues with the rest. unreachable: as budget, with AWS regions the collector's network could not reach among the unread scopes. backlog: a budget alone cut the sync, which read some scopes in full, but some scope it left unread was not read in full within the staleness window (or ever): health stays partial, and successive syncs read the least recently read scopes first, so the remedy is more syncs, not a fix. Absent for a permission gap, a failed read or an unclassified cause, which stay partial.
+         * @enum {string}
+         */
+        PartialCause: "budget" | "unreachable" | "backlog";
         ScopeRead: {
             /** @description An AWS region, "global services", or a GitHub repository full name. */
             scope: string;
@@ -5963,7 +5976,7 @@ export interface components {
             stale: boolean;
             /** @description Enabled connector has racked up several consecutive Partial syncs — a best-effort collector (e.g. one AWS global service) keeps skipping. Distinct from stale: a Partial sync still succeeds overall (sync_status stays ok, last_success_at still advances), so this is the only signal that catches it. */
             partially_stale: boolean;
-            /** @description The one definition of a synced connector, which Home and the connectors page both count with. ok only when the last sync completed, is fresh and left no partial-sync note; in_progress when it is partial only because a budget ran out (partial_cause budget or unreachable); partial when sync_status is ok but partially_stale is true or sync_error carries a partial-sync note for any other cause (a missing permission, a failed read); stale when no sync succeeded inside the staleness window; disabled when an admin turned it off. */
+            /** @description The one definition of a synced connector, which Home and the connectors page both count with. ok only when the last sync completed, is fresh and left no partial-sync note; in_progress when it is partial only because a budget ran out (partial_cause budget or unreachable); partial when sync_status is ok but partially_stale is true or sync_error carries a partial-sync note for any other cause (a missing permission, a failed read); stale when no sync succeeded inside the staleness window; interrupted when a worker shutdown cut the last sync off (retried by the next sweep; stale still outranks it); disabled when an admin turned it off. */
             health: components["schemas"]["ConnectorHealth"];
             partial_cause?: components["schemas"]["PartialCause"];
             /** @description When the collection scopes read longest ago were last read in full, oldest first, at most 50. Only on GET /api/connectors. */

@@ -31,6 +31,16 @@ type nlResponse struct {
 	// ConfirmedOnlyExposure: the question asks about internet exposure and the
 	// query filters on exposed, which keeps only the confirmed tier.
 	ConfirmedOnlyExposure bool `json:"confirmed_only_exposure"`
+	// AdminUnconfirmed: on an admin question about AWS roles and users, the
+	// principals with admin policies whose SCPs were not read. Absent otherwise.
+	AdminUnconfirmed *adminUnconfirmedResp `json:"admin_unconfirmed,omitempty"`
+}
+
+type adminUnconfirmedResp struct {
+	Known bool   `json:"known"`
+	Roles int    `json:"roles"`
+	Users int    `json:"users"`
+	Note  string `json:"note,omitempty"`
 }
 
 type unappliedFilterResp struct {
@@ -76,6 +86,10 @@ func (h *Handler) NL(w http.ResponseWriter, r *http.Request) {
 	for _, f := range tr.UnappliedFilters {
 		filters = append(filters, unappliedFilterResp(f))
 	}
+	var unconfirmed *adminUnconfirmedResp
+	if a := tr.AdminUnconfirmed; a != nil {
+		unconfirmed = &adminUnconfirmedResp{Known: a.Known, Roles: a.Roles, Users: a.Users, Note: a.Note()}
+	}
 	writeJSON(r.Context(), w, http.StatusOK, nlResponse{
 		graphResultResponse:   h.withAddresses(r.Context(), res),
 		GeneratedCypher:       tr.Cypher,
@@ -83,6 +97,7 @@ func (h *Handler) NL(w http.ResponseWriter, r *http.Request) {
 		NotApplied:            notApplied,
 		UnappliedFilters:      filters,
 		ConfirmedOnlyExposure: tr.ConfirmedOnlyExposure,
+		AdminUnconfirmed:      unconfirmed,
 	})
 }
 

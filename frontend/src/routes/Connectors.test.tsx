@@ -341,6 +341,27 @@ test("a budget-limited sync renders as in progress, with its last full reads", a
   expect(screen.getByText(/org\/a:/)).toBeInTheDocument();
 });
 
+// A deploy that cut a sync off is amber "interrupted, retrying", never a red
+// "Sync failed", and the last successful sync time is the one shown.
+test("a sync a worker restart cut off renders as interrupted, not failed", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/connectors", () =>
+      HttpResponse.json([{
+        ...conn, sync_status: "interrupted", health: "interrupted",
+        sync_error: "connector: sync interrupted by a worker shutdown: load-set marker: begin: context canceled",
+      }]),
+    ),
+  );
+
+  renderWithClient(<ConnectorsSection />);
+
+  expect(await screen.findByText(/Interrupted, retrying:/)).toBeInTheDocument();
+  expect(screen.getByText(/the next sweep retries it/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "interrupted (1)" })).toBeInTheDocument();
+  expect(screen.queryByText(/Sync failed:/)).not.toBeInTheDocument();
+});
+
 test("in progress says when the last full reads could not be loaded", async () => {
   server.use(
     meHandler("viewer"),
@@ -371,6 +392,38 @@ test("an ok sync with a sync_error note renders as a partial sync, not a failure
   expect(screen.queryByText("ok")).not.toBeInTheDocument();
   expect(screen.queryByText(/Sync failed:/)).not.toBeInTheDocument();
   expect(screen.queryByText(/Check your credentials/)).not.toBeInTheDocument();
+});
+
+// A GitHub sync its budget cut, with repositories never read in full, is
+// partial; the advice is more sweeps, never "needs a fix".
+test("a budget backlog says the rest is read over the next sweeps, not that it needs a fix", async () => {
+  const note = "collection stopped during the repository source scan: read 100 of 1073 repositories; the next sync continues with the rest (973 not read this sweep are read first)";
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/connectors", () =>
+      HttpResponse.json([{ ...conn, type: "github", sync_error: note, health: "partial", partial_cause: "backlog" }]),
+    ),
+  );
+
+  renderWithClient(<ConnectorsSection />);
+
+  expect(await screen.findByText(note)).toBeInTheDocument();
+  expect(screen.getByText(/Partial sync:/)).toBeInTheDocument();
+  expect(screen.getByText(/the remaining repositories are read over the next sweeps, least recently read first/)).toBeInTheDocument();
+  expect(screen.queryByText(/needs a fix/)).not.toBeInTheDocument();
+});
+
+test("a partial sync with no budget cause still says it needs a fix", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/connectors", () =>
+      HttpResponse.json([{ ...conn, sync_error: "iam: AccessDenied on GetAccountAuthorizationDetails", health: "partial" }]),
+    ),
+  );
+
+  renderWithClient(<ConnectorsSection />);
+
+  expect(await screen.findByText(/needs a fix \(a permission, a failed read, a part too big for the sync's budget\)/)).toBeInTheDocument();
 });
 
 test("a failed sync still renders as a failure", async () => {

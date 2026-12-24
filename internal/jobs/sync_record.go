@@ -7,6 +7,8 @@ package jobs
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -62,7 +64,7 @@ func syncNote(budgetNote string, reasons []string, more ...string) string {
 // recordSyncNoted is recordSync with the reason a successful sync was partial,
 // and whether a budget alone explains it (syncPartialCause).
 func recordSyncNoted(ctx context.Context, connectors syncRecorder, id string, runErr error, note string, cleanNoOp, partial bool, cause connector.PartialCause) error {
-	runErr = syncOutcome(ctx, runErr)
+	runErr = interruptedOutcome(ctx, syncOutcome(ctx, runErr))
 	cleanNoOp = cleanNoOp && runErr == nil
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordSyncTimeout)
 	defer cancel()
@@ -76,6 +78,68 @@ func syncOutcome(ctx context.Context, runErr error) error {
 		return runErr
 	}
 	return context.Cause(ctx)
+}
+
+// shutdownKey holds the worker process's shutdown channel (WithShutdownSignal).
+type shutdownKey struct{}
+
+// WithShutdownSignal records ctx's own Done channel as the process shutdown
+// signal for every job context River derives from it. River detaches the job
+// contexts from the start context (SoftStopTimeout) but keeps its values, so a
+// job can tell the worker's own shutdown from any other cancellation.
+func WithShutdownSignal(ctx context.Context) context.Context {
+	return context.WithValue(ctx, shutdownKey{}, ctx.Done())
+}
+
+// shuttingDown reports whether the worker process has begun shutting down.
+func shuttingDown(ctx context.Context) bool {
+	done, _ := ctx.Value(shutdownKey{}).(<-chan struct{})
+	if done == nil {
+		return false
+	}
+	select {
+	case <-done:
+		return true
+	default:
+		return false
+	}
+}
+
+// interruptedOutcome marks a failed sync whose job context was cancelled
+// because the worker is shutting down (a deploy, a restart) as interrupted: the
+// connector reads "interrupted, retrying", not a failed sync, and its last
+// success does not move. Only a cancellation qualifies, and only one that is
+// the whole failure (onlyCanceled): a deadline, or a real failure joined with
+// the cancellation, stays an error, as does any failure while the process is
+// up.
+func interruptedOutcome(ctx context.Context, runErr error) error {
+	if runErr == nil || !errors.Is(ctx.Err(), context.Canceled) || !shuttingDown(ctx) || !onlyCanceled(runErr) {
+		return runErr
+	}
+	return fmt.Errorf("%w: %w", connector.ErrSyncInterrupted, runErr)
+}
+
+// onlyCanceled reports whether every branch of err's tree ends in
+// context.Canceled: a wrapped cancellation does, an errors.Join (or a
+// multi-%w) of a cancellation and a real failure does not.
+func onlyCanceled(err error) bool {
+	for err != nil {
+		if multi, ok := err.(interface{ Unwrap() []error }); ok {
+			branches := multi.Unwrap()
+			for _, b := range branches {
+				if !onlyCanceled(b) {
+					return false
+				}
+			}
+			return len(branches) > 0
+		}
+		next := errors.Unwrap(err)
+		if next == nil {
+			return errors.Is(err, context.Canceled)
+		}
+		err = next
+	}
+	return false
 }
 
 // cleanNoOp reports whether a sync qualifies to advance the connector's

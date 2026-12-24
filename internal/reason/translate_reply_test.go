@@ -49,6 +49,8 @@ func TestParseCypherReply(t *testing.T) {
 // check in explore) must be revisited, so this fails.
 func TestCypherPromptAdminRuleMatchesTheSchema(t *testing.T) {
 	require.Contains(t, cypherSystemPrompt, "admin where admin_known = 1 AND is_admin = 1")
+	require.Contains(t, cypherSystemPrompt, "admin_unless_scp = 1 (only beside admin_known = 0)")
+	require.Contains(t, cypherSystemPrompt, "admin unconfirmed, NEVER admin")
 	role, ok := graphschema.NodeLabelByName(graphschema.NodeIamRole)
 	require.True(t, ok)
 	var adminProps []string
@@ -57,7 +59,7 @@ func TestCypherPromptAdminRuleMatchesTheSchema(t *testing.T) {
 			adminProps = append(adminProps, p.Name)
 		}
 	}
-	require.ElementsMatch(t, []string{"is_admin", "admin_known"}, adminProps, "IamRole's admin properties changed: teach the prompt the new ones")
+	require.ElementsMatch(t, []string{"is_admin", "admin_known", "admin_unless_scp"}, adminProps, "IamRole's admin properties changed: teach the prompt the new ones")
 	for _, r := range graphschema.LoadedRels() {
 		if r.From == graphschema.NodeIamRole || r.To == graphschema.NodeIamRole {
 			require.NotContains(t, strings.ToLower(r.Name), "admin", "a loaded IamRole edge now records admin: teach the prompt to use it")

@@ -260,3 +260,21 @@ func TestCodeownersFor_CarriedForwardRulesAreUnknown(t *testing.T) {
 		require.Empty(t, pattern)
 	}
 }
+
+// A CODEOWNERS owner written as an email stays contactable in the fix
+// location (the codeowners team and the winner's contact), while the winner's
+// team is the canonical key, and a tag naming the same person by handle is no
+// conflict.
+func TestResolveFixLocation_EmailOwnerStaysContactable(t *testing.T) {
+	repo := Asset{ID: "org/infra", Type: "github_repo", Metadata: map[string]string{MetaCodeowners: "* Jane.Doe@example.com\n"}}
+	ev := OwnershipEvidence{DefinedIn: []Edge{{DstID: repo.ID, EdgeType: EdgeTypeDefinedIn, Properties: map[string]string{"confidence": "high", "path": "main.tf"}}},
+		Repos: map[string]Asset{repo.ID: repo}}
+	fl := ResolveFixLocation(Asset{ID: "r", Tags: map[string]string{"owner": "jane.doe"}}, ev, nil)
+	require.Len(t, fl.Repos, 1)
+	assert.Equal(t, "jane.doe@example.com", fl.Repos[0].Team)
+	assert.False(t, fl.Conflict, "the tag and CODEOWNERS name the same owner: %s", fl.ConflictReason)
+
+	fl = ResolveFixLocation(Asset{ID: "r"}, ev, nil)
+	assert.Equal(t, "jane.doe", fl.Winner.Team)
+	assert.Equal(t, "jane.doe@example.com", fl.Winner.Contact)
+}

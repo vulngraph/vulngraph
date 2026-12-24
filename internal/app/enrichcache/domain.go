@@ -123,7 +123,10 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // v21: a known-exploited CVE the distribution rates unimportant or negligible
 // is held in the high band (below page) and is elevated, not must_fix, with a
 // reason naming the distribution and the package it rated.
-const LogicVersion = "v21"
+// v22: an owner is stored in one canonical form (asset.NormalizeOwner): an
+// email is its local part, so the same person tagged by handle and by email
+// is one owner; findings whose stored owner was an email re-enrich once.
+const LogicVersion = "v22"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

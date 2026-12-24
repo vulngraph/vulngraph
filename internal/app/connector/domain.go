@@ -83,7 +83,24 @@ const (
 	SyncPending SyncStatus = "pending"
 	SyncOK      SyncStatus = "ok"
 	SyncError   SyncStatus = "error"
+	// SyncInterrupted is a sync the worker's own shutdown cut off (a deploy or
+	// a restart), recorded from ErrSyncInterrupted. It is not a success:
+	// last_success_at stays where it was. It never replaces a real error,
+	// and a second interruption in a row, or any later one, is stored as
+	// SyncError with InterruptedRepeatedly leading its text
+	// (SetConnectorSyncResult), so a worker that never stays up long enough to
+	// finish a sync surfaces and stays surfaced.
+	SyncInterrupted SyncStatus = "interrupted"
 )
+
+// InterruptedRepeatedly leads the sync_error of a connector whose syncs keep
+// being cut off by worker shutdowns. The SQL in SetConnectorSyncResult writes
+// and matches the same text.
+const InterruptedRepeatedly = "interrupted by worker shutdowns in a row"
+
+// ErrSyncInterrupted marks a sync run the worker's shutdown cut off, so the
+// connector records it as interrupted rather than failed.
+var ErrSyncInterrupted = errors.New("connector: sync interrupted by a worker shutdown")
 
 // Mode describes what the connector's cloud credentials permit.
 // Connectors start read_only (safe default); an admin explicitly upgrades
@@ -160,8 +177,9 @@ type Connector struct {
 	PartialStreak int32
 
 	// PartialCause is why the last sync finished partial when a budget alone
-	// explains it (PartialCauseBudget, PartialCauseUnreachable); "" when the
-	// sync was complete, failed, or partial for anything else.
+	// explains it (PartialCauseBudget, PartialCauseUnreachable,
+	// PartialCauseBacklog); "" when the sync was complete, failed, or partial
+	// for anything else.
 	PartialCause PartialCause
 }
 
@@ -196,10 +214,18 @@ const (
 	// PartialCauseUnreachable: as budget, with (AWS) regions whose endpoints
 	// the collector's network could not reach among the unread scopes.
 	PartialCauseUnreachable PartialCause = "unreachable"
+	// PartialCauseBacklog: a budget alone cut the sync, which read some scopes
+	// in full, but a scope it left unread has not been read in full within
+	// DefaultStaleAfter (or ever, on an older connector): an installation too
+	// large for one budget that successive sweeps read, least recently read
+	// first. The connector stays partial, since coverage is behind, but the
+	// remedy is more sweeps, not a fix.
+	PartialCauseBacklog PartialCause = "backlog"
 )
 
 // Budget reports whether the cause is a budget (or an unreachable region),
-// the only causes a partial sync reads as in progress for.
+// the only causes a partial sync reads as in progress for. PartialCauseBacklog
+// is not: coverage is behind the staleness window, so it stays partial.
 func (p PartialCause) Budget() bool {
 	return p == PartialCauseBudget || p == PartialCauseUnreachable
 }
@@ -263,6 +289,9 @@ const (
 	HealthStale   Health = "stale"
 	HealthPending Health = "pending"
 	HealthError   Health = "error"
+	// HealthInterrupted is a sync the worker's shutdown cut off: not failing,
+	// not synced, retried by the next sweep (SyncInterrupted).
+	HealthInterrupted Health = "interrupted"
 	// HealthDisabled is a connector an admin turned off: it is not synced and
 	// not failing, so it counts in no health bucket.
 	HealthDisabled Health = "disabled"
@@ -270,13 +299,15 @@ const (
 
 // Healths is every Health value, for a tally that must give each one a
 // bucket. TestHealthsListsEveryHealth keeps it complete.
-var Healths = []Health{HealthOK, HealthInProgress, HealthPartial, HealthStale, HealthPending, HealthError, HealthDisabled}
+var Healths = []Health{HealthOK, HealthInProgress, HealthPartial, HealthStale, HealthPending, HealthError, HealthInterrupted, HealthDisabled}
 
 // Health classifies the connector. A note beside SyncOK is the partial-sync
 // note (a skipped region, a missing permission), so it is partial even before
 // the streak reaches PartiallyStale; in progress only when the last sync
 // recorded a budget as its whole cause. Disabled, an error, pending and stale
 // outrank both, so in progress never hides a sync that stopped working.
+// Interrupted ranks below stale: interruptions that keep the last success
+// older than DefaultStaleAfter read stale.
 func (c Connector) Health(now time.Time) Health {
 	switch {
 	case !c.Enabled:
@@ -287,6 +318,8 @@ func (c Connector) Health(now time.Time) Health {
 		return HealthPending
 	case c.Stale(now, DefaultStaleAfter):
 		return HealthStale
+	case c.SyncStatus == SyncInterrupted:
+		return HealthInterrupted
 	case c.PartiallyStale(DefaultPartialStreakThreshold) || c.SyncError != "":
 		if c.PartialCause.Budget() {
 			return HealthInProgress

@@ -139,6 +139,7 @@ const graphQueryDescription = "Answer a natural-language question about the asse
 	"or nl_cypher (model-written Cypher, in cypher; spec_skipped says why the spec path did not answer, e.g. a relationship question seeded by type). " +
 	"warnings name a filter the question states (internet exposure, world-open ingress, KEV, encryption, admin) that the query does not apply, or an exposure filter kept to the confirmed tier: " +
 	"the result then answers a different question. Internet exposure means every tier; exposed = 1 is confirmed only. " +
+	"On an admin question about AWS roles and users, a warning counts the principals whose policies grant admin while their SCPs were not read (admin_unless_scp): admin unconfirmed, never admin, and not in the answer. " +
 	"Check spec or cypher before relying on the answer; run_cypher runs a query you wrote."
 
 func (h *Handler) registerGraphQuery(graph GraphExplorer, cypher GraphCypher) {
@@ -184,9 +185,13 @@ func (h *Handler) registerGraphQuery(graph GraphExplorer, cypher GraphCypher) {
 			if nlErr != nil {
 				return nil, fmt.Errorf("graph_query: %w", nlErr)
 			}
+			warnings := filterWarnings(q, explore.CypherFilterText(tr.Cypher))
+			if a := tr.AdminUnconfirmed; a != nil && a.Note() != "" {
+				warnings = append(warnings, a.Note())
+			}
 			return graphQueryResponse{
 				Result: result, TranslationPath: pathCypher, Cypher: tr.Cypher, SpecSkipped: skipped,
-				Warnings: filterWarnings(q, explore.CypherFilterText(tr.Cypher)),
+				Warnings: warnings,
 			}, nil
 		},
 	})

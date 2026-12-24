@@ -132,14 +132,17 @@ func describeListeners(ctx context.Context, client elbv2API, arn string) ([]elbv
 //     (Gateway Load Balancer) carries no client session and is not listed.
 //   - tls_listener_policies: "PROTO:port=SslPolicy" of every HTTPS/TLS listener.
 //   - http_listeners_without_https_redirect (ALB only): ports of HTTP
-//     listeners that forward traffic or never redirect to HTTPS. Omitted when
-//     any of their rule listings failed — one unread listener leaves the
-//     balancer unknown, not clean.
+//     listeners that forward traffic or never redirect to HTTPS, "none" when
+//     every HTTP listener redirects (or there is none), and
+//     http_listeners_with_https_redirect the ports of those that redirect, or
+//     "none". Both are omitted when any rule listing failed — one unread
+//     listener leaves the balancer unknown, not clean — so an absent key is
+//     the only "unread", and it can never be mistaken for a clean balancer.
 //
-// An empty value is an observation ("none"), written only after the listing
-// succeeded.
+// An empty value of the other keys is an observation ("none"), written only
+// after the listing succeeded.
 func listenerPosture(ctx context.Context, client elbv2API, lbType string, listeners []elbv2types.Listener) map[string]string {
-	var plaintext, policies, noRedirect []string
+	var plaintext, policies, noRedirect, redirect []string
 	redirectKnown := true
 	sort.Slice(listeners, func(i, j int) bool { return awssdk.ToInt32(listeners[i].Port) < awssdk.ToInt32(listeners[j].Port) })
 	for _, l := range listeners {
@@ -162,7 +165,9 @@ func listenerPosture(ctx context.Context, client elbv2API, lbType string, listen
 			redirectKnown = false
 			continue
 		}
-		if !redirectsToHTTPS(l.DefaultActions, rules) {
+		if redirectsToHTTPS(l.DefaultActions, rules) {
+			redirect = append(redirect, port)
+		} else {
 			noRedirect = append(noRedirect, port)
 		}
 	}
@@ -172,9 +177,20 @@ func listenerPosture(ctx context.Context, client elbv2API, lbType string, listen
 		"tls_listener_policies": strings.Join(policies, ","),
 	}
 	if lbType == string(elbv2types.LoadBalancerTypeEnumApplication) && redirectKnown {
-		meta["http_listeners_without_https_redirect"] = strings.Join(noRedirect, ",")
+		meta["http_listeners_without_https_redirect"] = portList(noRedirect)
+		meta["http_listeners_with_https_redirect"] = portList(redirect)
 	}
 	return meta
+}
+
+// portList renders listener ports for the HTTPS-redirect keys: "none" for no
+// port, so a read that found none is never the empty value of a key that was
+// not read.
+func portList(ports []string) string {
+	if len(ports) == 0 {
+		return "none"
+	}
+	return strings.Join(ports, ",")
 }
 
 func describeRules(ctx context.Context, client elbv2API, listenerARN string) ([]elbv2types.Rule, error) {

@@ -153,6 +153,12 @@ func TestProposeCodeFix_TakesTheRepoAndPathFromThePlan(t *testing.T) {
 	pr := &fakeProposer{}
 	resp := rpcCtx(t, adminCtx(), codeFixHandler(cf, pr), agentToolCall("propose_code_fix",
 		`{"finding_id":"f1","summary":"close 22","patch_summary":"remove the rule","rationale":"open to the world","repo":"evil/elsewhere","path":"x.tf"}`))
+	require.NotNil(t, resp.Error)
+	assert.Equal(t, codeInvalidParams, resp.Error.Code, "repo and path are not the agent's to choose")
+	assert.Empty(t, pr.got.FindingID)
+
+	resp = rpcCtx(t, adminCtx(), codeFixHandler(cf, pr), agentToolCall("propose_code_fix",
+		`{"finding_id":"f1","summary":"close 22","patch_summary":"remove the rule","rationale":"open to the world"}`))
 	require.Nil(t, resp.Error)
 	assert.Equal(t, agentwork.NewCodeFix{
 		FindingID: "f1", Repo: "acme-corp/infra", Path: "modules/net/main.tf", Reviewers: "network",

@@ -11,10 +11,14 @@ package asset
 // boundary or the organization's SCPs could not be read or evaluated well
 // enough to tell: unknown is never written as "not admin". admin_denies lists
 // the narrow Denies an admin holds (a region lock, a CloudTrail guardrail).
+// admin_unless_scp is "true" beside admin_known "false" when the identity and
+// boundary policies grant admin and only the organization's unread SCPs keep
+// the verdict unknown: admin policies, admin unconfirmed, never admin.
 const (
-	MetaIsAdmin     = "is_admin"
-	MetaAdminKnown  = "admin_known"
-	MetaAdminDenies = "admin_denies"
+	MetaIsAdmin        = "is_admin"
+	MetaAdminKnown     = "admin_known"
+	MetaAdminDenies    = "admin_denies"
+	MetaAdminUnlessSCP = "admin_unless_scp"
 )
 
 // AdminSignalApplies reports whether a is a principal the admin signal is
@@ -31,4 +35,11 @@ func AdminVerdict(a Asset) (isAdmin, known bool) {
 		return false, false
 	}
 	return a.Metadata[MetaIsAdmin] == "true", true
+}
+
+// AdminUnlessSCP reports an AWS role or user whose admin signal is unknown
+// only because its organization's SCPs were not read: its identity and
+// boundary policies grant admin. It is never admin.
+func AdminUnlessSCP(a Asset) bool {
+	return AdminSignalApplies(a) && a.Metadata[MetaAdminKnown] != "true" && a.Metadata[MetaAdminUnlessSCP] == "true"
 }

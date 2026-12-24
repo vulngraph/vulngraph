@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
 var (
@@ -210,7 +212,15 @@ func (c Channel) ownerScopeAdmits(n Notification) bool {
 	if c.RouteUnowned && n.Unowned {
 		return true
 	}
-	return n.Owner != "" && containsFold(c.OwnerTeams, n.Owner)
+	return n.Owner != "" && containsOwner(c.OwnerTeams, n.Owner)
+}
+
+// containsOwner compares owners by their canonical key on both sides
+// (asset.NormalizeOwner), so a channel saved before the key changed, or a
+// finding not yet re-enriched into it, still meets the same owner.
+func containsOwner(list []string, owner string) bool {
+	key := asset.NormalizeOwner(owner)
+	return slices.ContainsFunc(list, func(s string) bool { return asset.NormalizeOwner(s) == key })
 }
 
 // envScopeAdmits applies the environment scope. "unknown" is a value an

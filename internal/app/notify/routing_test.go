@@ -57,6 +57,34 @@ func TestChannelAccepts_OwnerAndEnvironmentScope(t *testing.T) {
 	}
 }
 
+// A channel saved with an email scope before owners were stored in one
+// canonical form still takes that person's findings, and a channel saved in
+// the canonical form takes a finding not yet re-enriched into it: owners are
+// compared by their canonical key on both sides.
+func TestDispatch_PreexistingEmailScopedChannelStillRoutes(t *testing.T) {
+	for name, tc := range map[string]struct{ scope, owner string }{
+		"email-scoped channel, canonical finding owner": {"Jane.Doe@example.com", "jane.doe"},
+		"canonical channel, email finding owner":        {"jane.doe", "jane.doe@example.com"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := &fakeRepo{channels: []Channel{
+				{ID: "jane", Type: TypeSlack, Enabled: true, OwnerTeams: []string{tc.scope}},
+				{ID: "triage", Type: TypeSlack, Enabled: true, RouteUnowned: true},
+			}}
+			poster := &fakePoster{}
+			svc := &Service{repo: repo, slack: poster, now: time.Now}
+
+			svc.Dispatch(context.Background(), Notification{EventType: EventFinding, Severity: SeverityHigh, Owner: tc.owner, Environment: "prod"})
+
+			var ids []string
+			for _, ch := range poster.sent {
+				ids = append(ids, ch.ID)
+			}
+			assert.Equal(t, []string{"jane"}, ids, "the owner's channel, not the unowned default")
+		})
+	}
+}
+
 // An unowned finding reaches the configured default channel and no team's.
 func TestDispatch_UnownedFindingRoutesToDefaultChannel(t *testing.T) {
 	repo := &fakeRepo{channels: []Channel{

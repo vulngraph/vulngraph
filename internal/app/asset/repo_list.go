@@ -255,9 +255,10 @@ func tagPred(t TagFilter) pred {
 }
 
 // ownerTagCond is TagOwner then NormalizeOwner in SQL: the first owner key
-// with a non-blank value, lower-cased, with "@org/team" reduced to "team" and
-// a user handle's "@" dropped. The keys are bound, never interpolated; the
-// caller appends the normalised team as the last arg.
+// with a non-blank value, lower-cased, with "@org/team" reduced to "team", a
+// user handle's "@" dropped and an email reduced to its local part. The keys
+// are bound, never interpolated; the caller appends the normalised team as the
+// last arg.
 func ownerTagCond(keys []string) (string, []any) {
 	expr, args := ownerTagExpr(keys)
 	return expr + " = ?", args
@@ -272,10 +273,18 @@ func ownerTagExpr(keys []string) (string, []any) {
 		parts = append(parts, "trimBoth(tags[?]) != ''", "trimBoth(tags[?])")
 		args = append(args, k, k)
 	}
-	raw := "lower(multiIf(" + strings.Join(parts, ", ") + ", ''))"
-	expr := "if(startsWith(" + raw + ", '@'), arrayElement(splitByChar('/', substring(" + raw + ", 2)), -1), " + raw + ")"
-	return expr, append(append(append([]any{}, args...), args...), args...)
+	// The raw owner is computed once and named by an inline alias
+	// (ownerRawAlias), which the rest of the expression reads: its keys are
+	// bound once, then the email pattern.
+	raw := "(lower(multiIf(" + strings.Join(parts, ", ") + ", '')) AS " + ownerRawAlias + ")"
+	expr := "if(startsWith(" + raw + ", '@'), arrayElement(splitByChar('/', substring(" + ownerRawAlias + ", 2)), -1), " +
+		"if(match(" + ownerRawAlias + ", ?), arrayElement(splitByChar('@', " + ownerRawAlias + "), 1), " + ownerRawAlias + "))"
+	return expr, append(args, ownerEmailRE)
 }
+
+// ownerRawAlias names the raw tag owner inside ownerTagExpr. An owner
+// expression appears at most once per query, so the alias never collides.
+const ownerRawAlias = "vg_owner_raw"
 
 // listKeys builds the page-key SELECT (type, id, synced_at of the current
 // versions) and its args: the predicates over the key source, the keyset

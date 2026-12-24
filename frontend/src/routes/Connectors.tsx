@@ -103,8 +103,20 @@ const HEALTH_CHIPS: { key: ConnectorHealth; label: string }[] = [
   { key: "stale", label: "stale" },
   { key: "pending", label: "pending" },
   { key: "error", label: "errored" },
+  { key: "interrupted", label: "interrupted" },
   { key: "disabled", label: "disabled" },
 ];
+
+// partialAdvice is the next step under a partial sync, by its cause. A backlog
+// is a budget alone with coverage behind: more sweeps read the rest, oldest
+// first. Only a gap nobody classified as a budget needs a fix.
+function partialAdvice(c: Pick<Connector, "partial_cause" | "type">): string {
+  const parts = c.type === "github" ? "repositories" : "parts";
+  if (c.partial_cause === "backlog") {
+    return `What was read is stored; nothing outside it was retired. Only a time or rate budget cut this sync short, but some ${parts} have not been read in full for over 24 hours (or ever): the remaining ${parts} are read over the next sweeps, least recently read first.`;
+  }
+  return "What was read is stored; nothing outside it was retired. What was not read needs a fix (a permission, a failed read, a part too big for the sync's budget), not another sync.";
+}
 
 // SyncNote clamps a long note (every unread region is named) to three lines
 // with a toggle to read it whole.
@@ -257,7 +269,7 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
         <div className="mt-2 rounded border border-[var(--st-crit-bd)] bg-[var(--st-crit-bg)] px-2.5 py-1.5 text-[11px]">
           <span className="font-medium text-[var(--st-crit-fg)]">Partial sync: </span>
           <SyncNote text={c.sync_error} />
-          <p className="mt-1 text-text-3">What was read is stored; nothing outside it was retired. What was not read needs a fix (a permission, a failed read), not another sync.</p>
+          <p className="mt-1 text-text-3">{partialAdvice(c)}</p>
           <FullReads connector={c} />
         </div>
       )}
@@ -267,7 +279,18 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
           Partial sync: recent syncs keep finishing partial, and the collector did not report why.
         </p>
       )}
-      {c.sync_error && c.sync_status !== "ok" && (
+      {c.sync_status === "interrupted" && (
+        <div className="mt-2 rounded border border-[var(--st-med-bd)] bg-[var(--st-med-bg)] px-2.5 py-1.5 text-[11px]">
+          <span className="font-medium text-[var(--st-med-fg)]">Interrupted, retrying: </span>
+          {c.sync_error && <SyncNote text={c.sync_error} />}
+          <p className="mt-1 text-text-3">
+            A worker restart (a deploy) cut this sync off. It is not a failure and not a success: the last
+            successful sync time above is unchanged, the next sweep retries it, and a second interruption in a row
+            shows as an error.
+          </p>
+        </div>
+      )}
+      {c.sync_error && c.sync_status !== "ok" && c.sync_status !== "interrupted" && (
         <div className="mt-2 rounded border border-[var(--st-crit-bd)] bg-[var(--st-crit-bg)] px-2.5 py-1.5 text-[11px]">
           <span className="font-medium text-[var(--st-crit-fg)]">Sync failed: </span>
           <SyncNote text={c.sync_error} />

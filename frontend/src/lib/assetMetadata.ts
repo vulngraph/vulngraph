@@ -42,7 +42,7 @@ const INTERNAL_KEYS = new Set(["context_repo_id", "organization_membership", "tr
 // row from the asset's own fields. They are bookkeeping only beside
 // admin_known: a Google Workspace identity carries an is_admin of its own,
 // a fact about the person that stays a row.
-const ADMIN_SIGNAL_KEYS = new Set(["admin_denies", "admin_known", "is_admin"]);
+const ADMIN_SIGNAL_KEYS = new Set(["admin_denies", "admin_known", "admin_unless_scp", "is_admin"]);
 
 function isInternal(key: string, adminSignal: boolean): boolean {
   return key.startsWith("prov_") || key.endsWith("_snapshot") || INTERNAL_KEYS.has(key) || (adminSignal && ADMIN_SIGNAL_KEYS.has(key));

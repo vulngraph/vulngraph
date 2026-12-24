@@ -47,10 +47,11 @@ connector has one `health`, used by the connector chips, the AWS Organizations p
 |---|---|
 | `ok` | The last sync completed and left no note, and a sync succeeded within 24 hours |
 | `in_progress` | Shown amber. The last sync finished partial only because a budget ran out: the collection time budget, the per-sweep SBOM read budget or GitHub's rate limit, or (AWS) regions the collector's network cannot reach. It read some parts in full, and every part it left unread (an unreachable region included) was read in full within 24 hours, so the next sync continues with the rest (for example `read 400 of 1000 repositories; the next sync continues with the rest`). `partial_cause` says `budget` or `unreachable`, and the connectors page lists when each part (region, repository) was last read in full |
-| `partial` | Shown red. The last sync finished but its note names something no budget explains (a missing permission, a failed read, or a cause nobody classified), or three syncs in a row were partial; also a budget-limited sync that read nothing in full or left a part unread for over 24 hours (a region unreachable that long is noted "region X unreachable since …"), and an SBOM still in its retry delay after a failed read |
+| `partial` | Shown red. The last sync finished but its note names something no budget explains (a missing permission, a failed read, or a cause nobody classified), or three syncs in a row were partial; also a budget-limited sync that read nothing in full or left a part unread for over 24 hours (a region unreachable that long is noted "region X unreachable since …"), and an SBOM still in its retry delay after a failed read. When a budget alone cut a sync that read some parts in full and the parts behind are not unreachable regions, `partial_cause` is `backlog` and the Connectors page says the remaining parts are read over the next sweeps, least recently read first, rather than that they need a fix. A backlog needs the sync to read the head of its order: when the part read longest ago stays unread past 24 hours while newer parts are read (one repository too big for the budget), the connector stays `partial` with no cause and its note names that part and says further syncs will not read it |
 | `stale` | No successful sync within 24 hours (of creation, for one that never succeeded) |
 | `pending` | No sync has finished yet |
-| `error` | The last sync failed |
+| `error` | The last sync failed, or two syncs in a row were interrupted |
+| `interrupted` | Shown amber, "interrupted, retrying". A worker shutdown (a deploy or a restart) cut the last sync off. It is neither a success nor a failure: `last_success_at` stays where it was, the next sweep retries it, a second interruption in a row is `error`, and `stale` still outranks it |
 | `disabled` | Turned off by an admin; counted in no other bucket |
 
 For an `in_progress` or `partial` connector the Connectors page lists when each part (a region or a
@@ -193,7 +194,12 @@ or a grant is nearly as wide (`*:*`, `*` on `arn:*`), when the SCPs over a `*` g
 read, or when a privilege-relevant Deny is Condition-gated, limited to some resources (a
 Resource list or a NotResource), or one of `sts:AssumeRole` or `organizations:*` alone. A
 principal whose grants hold nothing as wide as `*` on `*` is known not admin even when its
-boundary or SCPs were not read: those only ever narrow a grant. The CIEM `admin` privilege tier
+boundary or SCPs were not read: those only ever narrow a grant. In a member account whose SCPs
+the connector cannot read, a principal whose own, group and boundary policies grant admin, and
+which only the unread SCPs keep unknown, carries `admin_unless_scp` true (the API and the graph's
+`IamRole` nodes, where it is 1 only beside `admin_known = 0`). It is admin unconfirmed, never
+admin: an admin question in Ask AI or `graph_query` answers with the known admins and says how
+many roles and users have admin policies while their SCPs were not read. The CIEM `admin` privilege tier
 judges Denies by the same rule, Condition-gated ones included, so an AdministratorAccess role
 under a guardrail Deny or a region lock is an admin source (no self-escalation findings, never
 `can_escalate_to_admin`) and an admin target (a chain into it is a proven escalation). A
@@ -323,7 +329,8 @@ most findings and the finding filters (KEV, must-fix, risk band) are cut from th
 - **Each row explains itself**: the risk as the worst finding's score with the open finding count,
   **Why** (the worst finding's title and CVE, KEV, the must-fix class and its evidence, such as
   "internet-reachable · KEV · blast 42"), the owner and where it came from (tag, CODEOWNERS or the
-  declaring repository), the environment, the account by name where one is known, the region and the
+  declaring repository; owners are lower-cased, a team handle `@org/team` is the team and an email is
+  its local part, so a person tagged `owner=jane.doe` and `owner=Jane.Doe@example.com` is one owner), the environment, the account by name where one is known, the region and the
   exposure. A part that could not be read says unknown, never zero or none.
 - **A package says where it lives**: "In 3 images · 1 host · 0 repos", running yes, no or unknown with
   the reason (installed on a host, whose processes are not collected; only a repository dependency; a

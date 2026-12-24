@@ -4392,6 +4392,7 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "module:internal/app/explore/admin_unconfirmed.go",
         "module:internal/app/explore/domain.go",
         "module:internal/app/explore/dspm.go",
         "module:internal/app/explore/fallback_repo.go",
@@ -6351,6 +6352,7 @@
       "status": "unmeasured",
       "entries": [
         "module:internal/app/mcp/annotations.go",
+        "module:internal/app/mcp/args_check.go",
         "module:internal/app/mcp/limits.go",
         "module:internal/app/mcp/live_arn.go",
         "module:internal/app/mcp/live_aws.go",
@@ -6724,6 +6726,7 @@
         "migration:migrations/postgres/00045_enrichment_pending_change_origin.sql",
         "migration:migrations/postgres/00046_osv_rescan_unsourced_binaries.sql",
         "migration:migrations/postgres/00047_connector_partial_cause.sql",
+        "migration:migrations/postgres/00048_alert_channel_owner_keys.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

@@ -354,6 +354,8 @@ func (sec *ConnectorsSection) countHealth(h connector.Health) {
 		sec.Pending++
 	case connector.HealthError:
 		sec.Errored++
+	case connector.HealthInterrupted:
+		sec.Interrupted++
 	case connector.HealthDisabled:
 	}
 }

@@ -207,7 +207,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			fmt.Sprint(maxContextReachable) + " (reachable_truncated true means more were left out; blast_radius still counts them all, and " + reachableRestHint + "). " +
 			"asset is the shape of GET /api/assets/{id}: owner is absent when it could not be resolved (and for an account-limited credential), exposure_tier unknown when its read failed, " +
 			"and risk_known false means finding_count, max_score and risk_band were NOT MEASURED. " +
-			"On an AWS IAM role or user, admin_known false means its admin signal is UNKNOWN (a policy, boundary or SCP was not fully read), never 'not admin'; is_admin is present only beside admin_known true, and admin_denies names the narrow Denies an admin holds (a region lock, a guardrail). " + fixLocationDescription +
+			"On an AWS IAM role or user, admin_known false means its admin signal is UNKNOWN (a policy, boundary or SCP was not fully read), never 'not admin'; is_admin is present only beside admin_known true, and admin_denies names the narrow Denies an admin holds (a region lock, a guardrail); admin_unless_scp true (beside admin_known false) means its own and boundary policies grant admin and only the unread SCPs keep it unknown: admin unconfirmed, never admin. " + fixLocationDescription +
 			" " + knowledgeDescription + " " + precedentsDescription + " " + locationsDescription + " " + packageFindingsDescription + " The integration point for external triage tools.",
 		InputSchema: objSchema(map[string]any{"asset_id": strProp("the asset id")}, "asset_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
@@ -493,6 +493,9 @@ func (h *Handler) call(ctx context.Context, params json.RawMessage) (any, *rpcEr
 	}
 	if msg := toolRefusal(ctx, p.Name); msg != "" {
 		return nil, &rpcError{Code: codeForbidden, Message: msg}
+	}
+	if err := checkArgs(t, p.Arguments); err != nil {
+		return nil, &rpcError{Code: codeInvalidParams, Message: err.Error()}
 	}
 	if rerr := h.checkLimit(ctx, t); rerr != nil {
 		return nil, rerr

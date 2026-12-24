@@ -85,7 +85,8 @@ func TestLBInternetFacing_EveryTypeGenericText(t *testing.T) {
 // One root cause, one finding: an ALB HTTP listener is the redirect check's,
 // and a redirect-only HTTP listener is reported by neither.
 func TestELBListenerChecksDoNotOverlap(t *testing.T) {
-	redirectOnly := lbAsset(map[string]string{"type": "application", "plaintext_listeners": "HTTP:80", "http_listeners_without_https_redirect": ""})
+	redirectOnly := lbAsset(map[string]string{"type": "application", "plaintext_listeners": "HTTP:80",
+		"http_listeners_without_https_redirect": "none", "http_listeners_with_https_redirect": "80"})
 	require.False(t, awsELBPlaintextListener.Violates(redirectOnly), "ELB.18's ALB half is folded into the redirect check")
 	require.False(t, awsELBHTTPNoHTTPSRedirect.Violates(redirectOnly))
 
@@ -95,6 +96,32 @@ func TestELBListenerChecksDoNotOverlap(t *testing.T) {
 
 	// Network/Classic balancers have no redirect verdict; the redirect check never applies to them.
 	require.False(t, awsELBHTTPNoHTTPSRedirect.Violates(lbAsset(map[string]string{"type": "network", "http_listeners_without_https_redirect": "80"})))
+}
+
+// "none" is the observation that every HTTP listener redirects; an absent
+// value is unread, and a legacy empty value cannot tell the two apart, so
+// neither settles the check: an unread balancer never reads as clean.
+func TestELBHTTPRedirect_UnreadIsNeverClean(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		meta                map[string]string
+		violates, evaluable bool
+	}{
+		{"every HTTP listener redirects", map[string]string{"type": "application", "http_listeners_without_https_redirect": "none", "http_listeners_with_https_redirect": "80"}, false, true},
+		{"no HTTP listener", map[string]string{"type": "application", "http_listeners_without_https_redirect": "none", "http_listeners_with_https_redirect": "none"}, false, true},
+		{"one forwards", map[string]string{"type": "application", "http_listeners_without_https_redirect": "8080", "http_listeners_with_https_redirect": "80"}, true, true},
+		{"rules unread", map[string]string{"type": "application", "plaintext_listeners": "HTTP:80"}, false, false},
+		{"legacy empty value", map[string]string{"type": "application", "http_listeners_without_https_redirect": ""}, false, false},
+		{"a network balancer", map[string]string{"type": "network"}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, ok := Default().ByID(awsELBHTTPNoHTTPSRedirect.ID)
+			require.True(t, ok)
+			a := lbAsset(tc.meta)
+			require.Equal(t, tc.violates, c.Violates(a))
+			require.Equal(t, tc.evaluable, c.Evaluable(a))
+		})
+	}
 }
 
 func TestELBDesyncAndInvalidHeaderStepAside(t *testing.T) {

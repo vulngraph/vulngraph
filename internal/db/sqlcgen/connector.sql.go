@@ -817,19 +817,27 @@ func (q *Queries) SetConnectorSyncFingerprint(ctx context.Context, arg SetConnec
 
 const setConnectorSyncResult = `-- name: SetConnectorSyncResult :exec
 UPDATE connectors
-SET sync_status = $2,
-    sync_error = $3,
-    last_synced_at = $4,
-    last_success_at = COALESCE($5, last_success_at),
-    sync_streak = CASE WHEN $6::boolean THEN sync_streak + 1 ELSE 0 END,
-    partial_streak = CASE WHEN $7::boolean THEN partial_streak + 1 ELSE 0 END,
-    partial_cause = $8,
+SET sync_status = CASE
+        WHEN $1::text <> 'interrupted' THEN $1::text
+        WHEN sync_status IN ('interrupted', 'error') THEN 'error'
+        ELSE 'interrupted' END,
+    sync_error = CASE
+        WHEN $1::text <> 'interrupted' THEN $2::text
+        WHEN sync_status = 'error' AND sync_error NOT LIKE 'interrupted by worker shutdowns in a row%' THEN sync_error
+        WHEN sync_status IN ('interrupted', 'error')
+            THEN 'interrupted by worker shutdowns in a row, so no sync has finished since the last success: ' || $2::text
+        ELSE $2::text END,
+    last_synced_at = $3,
+    last_success_at = COALESCE($4, last_success_at),
+    sync_streak = CASE WHEN $5::boolean THEN sync_streak + 1 ELSE 0 END,
+    partial_streak = CASE WHEN $1::text = 'interrupted' THEN partial_streak
+        WHEN $6::boolean THEN partial_streak + 1 ELSE 0 END,
+    partial_cause = CASE WHEN $1::text = 'interrupted' THEN partial_cause ELSE $7 END,
     updated_at = now()
-WHERE id = $1
+WHERE id = $8
 `
 
 type SetConnectorSyncResultParams struct {
-	ID            string
 	SyncStatus    string
 	SyncError     string
 	LastSyncedAt  pgtype.Timestamptz
@@ -837,6 +845,7 @@ type SetConnectorSyncResultParams struct {
 	CleanNoOp     bool
 	Partial       bool
 	PartialCause  string
+	ID            string
 }
 
 // last_success_at is advanced only on a successful sync: callers pass the sync
@@ -856,9 +865,16 @@ type SetConnectorSyncResultParams struct {
 //
 // partial_cause is why this sync was partial when a budget alone explains it
 // ('budget' or 'unreachable'), empty otherwise. See Connector.PartialCause.
+//
+// An 'interrupted' sync (the worker's shutdown cut it off) keeps the partial
+// streak and cause: it read nothing new about them. It never replaces a real
+// error: a prior 'error' that is not itself a repeated interruption keeps its
+// status and text, so an AccessDenied is not hidden behind "retrying". A
+// second interruption in a row, or any later one while the status is the
+// repeated-interruption error, is stored as 'error', so a sync that never
+// gets to finish surfaces and stays surfaced (connector.InterruptedRepeatedly).
 func (q *Queries) SetConnectorSyncResult(ctx context.Context, arg SetConnectorSyncResultParams) error {
 	_, err := q.db.Exec(ctx, setConnectorSyncResult,
-		arg.ID,
 		arg.SyncStatus,
 		arg.SyncError,
 		arg.LastSyncedAt,
@@ -866,6 +882,7 @@ func (q *Queries) SetConnectorSyncResult(ctx context.Context, arg SetConnectorSy
 		arg.CleanNoOp,
 		arg.Partial,
 		arg.PartialCause,
+		arg.ID,
 	)
 	return err
 }

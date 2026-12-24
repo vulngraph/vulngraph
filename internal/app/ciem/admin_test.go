@@ -98,6 +98,8 @@ func TestAnalyze_AdminVerdict(t *testing.T) {
 		return orgAsset(t, orgMember(orgLevel(adminAccount, "r-root", scp), orgLevel("r-root", "", orgFullDocument)))
 	}
 	unknown := AdminVerdict{}
+	// Unknown only because the SCPs were not read: admin policies, unconfirmed.
+	unlessSCP := AdminVerdict{UnlessSCP: true}
 	admin := AdminVerdict{IsAdmin: true, Known: true}
 	notAdmin := AdminVerdict{Known: true}
 	const slr = "arn:aws:iam::111:role/aws-service-role/sso.amazonaws.com/AWSServiceRoleForSSO"
@@ -184,7 +186,19 @@ func TestAnalyze_AdminVerdict(t *testing.T) {
 			meta: map[string]string{"permission_boundary_complete": "false"}, org: &standalone, want: unknown},
 		{name: "boundary unread over a read-only grant", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowS3Read)) },
 			meta: map[string]string{"permission_boundary_complete": "false"}, org: &standalone, want: notAdmin},
-		{name: "SCP unknown over *:*", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) }, want: unknown},
+		{name: "SCP unknown over *:*", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) }, want: unlessSCP},
+		{name: "SCP unknown over *:* with a narrow deny", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyS3Delete)) }, want: unlessSCP},
+		{name: "SCP unknown over a user's *:* through a group", typ: "iam_user", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowS3Read)) },
+			meta: map[string]string{MetaGroupPolicies: policySet(t, policyEntry(t, "identity", allowAll))}, want: unlessSCP},
+		// Only the unread SCPs may be what keeps it unknown.
+		{name: "SCP unknown and the boundary unread", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
+			meta: map[string]string{"permission_boundary_complete": "false"}, want: unknown},
+		{name: "SCP unknown and a conditional iam deny", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyIAMNoMFA)) }, want: unknown},
+		{name: "SCP unknown and an iam:* deny", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyIAM)) }, want: unknown},
+		{name: "SCP unknown and a boundary capping to s3", pol: func(t *testing.T) string {
+			return policySet(t, policyEntry(t, "identity", allowAll), policyEntry(t, "boundary", allowStatement("s3:*", "*")))
+		}, want: notAdmin},
+		{name: "SCP unknown and a conditional *:* grant", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAllMFA)) }, want: unknown},
 		{name: "SCP unknown over a read-only grant", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowS3Read)) }, want: notAdmin},
 		{name: "SCP read and permitting everything", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
 			org: ptr(memberCapped(orgFullDocument)), want: admin},
@@ -229,6 +243,12 @@ func TestAnalyze_AdminVerdict(t *testing.T) {
 			require.Equal(t, strings.Join(tc.want.Denies, ", "), stamped[0].Metadata[asset.MetaAdminDenies])
 			if !known {
 				require.NotContains(t, stamped[0].Metadata, asset.MetaIsAdmin, "an unknown principal carries no is_admin to misread")
+			}
+			if tc.want.UnlessSCP {
+				require.Equal(t, "true", stamped[0].Metadata[asset.MetaAdminUnlessSCP])
+				require.False(t, isAdmin, "admin unless SCP is never admin")
+			} else {
+				require.NotContains(t, stamped[0].Metadata, asset.MetaAdminUnlessSCP)
 			}
 		})
 	}

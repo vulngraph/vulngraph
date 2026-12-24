@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -36,7 +37,10 @@ const (
 type Ownership struct {
 	// Team is the normalised owner (NormalizeOwner). Empty unless Source is a
 	// resolving tier.
-	Team       string
+	Team string
+	// Contact is the same owner as it can be reached (OwnerContact): an email
+	// stays an email. Empty when Team is.
+	Contact    string
 	Source     OwnerSource
 	Confidence string
 	// Evidence is the exact claim, for an operator asking "why this team":
@@ -89,11 +93,34 @@ func TagOwner(a Asset, keys []string) (value, key string) {
 	return "", ""
 }
 
-// NormalizeOwner folds an owner label into the form owners are stored, filtered
-// and routed on: trimmed and lower-cased, with a CODEOWNERS team handle reduced
-// to the team name ("@acme/payments" → "payments") so it meets the same team's
-// `team=payments` tag. A user handle loses only its "@".
+// emailOwner matches an owner written as an email address: one "@" between a
+// local part and a dotted domain, no slash or space. ownerEmailRE is the same
+// pattern for ClickHouse's match() (ownerTagExpr).
+var emailOwner = regexp.MustCompile(ownerEmailRE)
+
+const ownerEmailRE = `^[^@/\s]+@[^@/\s]+\.[^@/\s]+$`
+
+// NormalizeOwner folds an owner label into the one canonical key owners are
+// stored, filtered, counted and routed on: OwnerContact, with an email reduced
+// to its local part ("jane.doe@example.com" → "jane.doe") so the person tagged
+// by email in one place and by handle in another is one owner, not two. An
+// installation is one organization, so two people sharing a local part across
+// domains is the rarer error than one person split in two. The key is not an
+// address: where an owner is shown to be contacted, use OwnerContact.
 func NormalizeOwner(v string) string {
+	v = OwnerContact(v)
+	if emailOwner.MatchString(v) {
+		v, _, _ = strings.Cut(v, "@")
+	}
+	return v
+}
+
+// OwnerContact is an owner label in the form a person reaches it by: trimmed
+// and lower-cased, a CODEOWNERS team handle reduced to the team name
+// ("@acme/payments" → "payments", so it meets the same team's
+// `team=payments` tag), a user handle without its "@", and an email kept
+// whole.
+func OwnerContact(v string) string {
 	v = strings.ToLower(strings.TrimSpace(v))
 	if strings.HasPrefix(v, "@") {
 		v = strings.TrimPrefix(v, "@")
@@ -128,12 +155,12 @@ type OwnershipEvidence struct {
 // Pure: the caller fetches the evidence (Service.ResolveOwner).
 func ResolveOwnership(a Asset, ev OwnershipEvidence, tagKeys []string) Ownership {
 	if v, k := TagOwner(a, tagKeys); v != "" {
-		return Ownership{Team: NormalizeOwner(v), Source: OwnerSourceTag, Confidence: OwnerConfidenceHigh, Evidence: "tag:" + k}
+		return Ownership{Team: NormalizeOwner(v), Contact: OwnerContact(v), Source: OwnerSourceTag, Confidence: OwnerConfidenceHigh, Evidence: "tag:" + k}
 	}
 	if a.Type == "github_repo" {
 		if owner, pattern, ok := ParseCodeowners(a.Metadata[MetaCodeowners]).Owner(""); ok {
 			return Ownership{
-				Team: NormalizeOwner(owner), Source: OwnerSourceCodeowners, Confidence: OwnerConfidenceMedium,
+				Team: NormalizeOwner(owner), Contact: OwnerContact(owner), Source: OwnerSourceCodeowners, Confidence: OwnerConfidenceMedium,
 				Evidence: "codeowners:" + a.ID + ":" + pattern,
 			}
 		}
@@ -159,13 +186,14 @@ func ResolveOwnership(a Asset, ev OwnershipEvidence, tagKeys []string) Ownership
 				c = OwnerConfidenceMedium
 			}
 			return Ownership{
-				Team: NormalizeOwner(owner), Source: OwnerSourceCodeowners, Confidence: c,
+				Team: NormalizeOwner(owner), Contact: OwnerContact(owner), Source: OwnerSourceCodeowners, Confidence: c,
 				Evidence: "codeowners:" + e.DstID + ":" + pattern,
 			}
 		}
 	}
+	repoOwner := "repo:" + strings.ToLower(e.DstID)
 	return Ownership{
-		Team: "repo:" + strings.ToLower(e.DstID), Source: OwnerSourceIaC, Confidence: conf,
+		Team: repoOwner, Contact: repoOwner, Source: OwnerSourceIaC, Confidence: conf,
 		Evidence: "defined_in:" + e.DstID,
 	}
 }

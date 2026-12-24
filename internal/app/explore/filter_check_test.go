@@ -63,6 +63,9 @@ func TestUnappliedFilters_Admin(t *testing.T) {
 			"MATCH (r:IamRole)-[e:CanEscalateTo]->(t:IamRole) WHERE t.is_admin = 1 RETURN r,e,t", []string{"admin"}},
 		{"the known flag only returned", "admin roles",
 			"MATCH (r:IamRole) WHERE r.is_admin = 1 RETURN r, r.admin_known", []string{"admin"}},
+		// admin_unless_scp is admin unconfirmed: it never applies admin.
+		{"admin unless SCP is not admin", "which roles are admin",
+			"MATCH (r:IamRole) WHERE r.admin_unless_scp = 1 RETURN r", []string{"admin"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got []string

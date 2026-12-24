@@ -12,7 +12,7 @@ import (
 
 const fixLocationDescription = "fix_location says where the team would fix the asset: tag_owner, the repos that declare it " +
 	"(path, confidence, correlator, CODEOWNERS team and pattern), conflict and conflict_reason when the evidence disagrees, " +
-	"and winner, the routed owner. declared_team and declared_repo are what a person declared (a knowledge item with its own use, " +
+	"and winner, the routed owner (team is its canonical key, an email reduced to its local part; contact is how to reach it, an email kept whole). declared_team and declared_repo are what a person declared (a knowledge item with its own use, " +
 	"which is the only measure of how far to rely on it): the graph's evidence above does not use them, so when they differ from " +
 	"winner or repos, report both. declared_known false means the declarations were NOT READ. " +
 	"known false means NOT MEASURED, never 'no owner'. " +

@@ -112,6 +112,10 @@ func (s *Service) TranslateAndRunCypher(ctx context.Context, runner CypherRunner
 	if err != nil {
 		return Result{}, tr, fmt.Errorf("TranslateAndRunCypher: execute: %w", err)
 	}
+	if AsksIAMAdmin(nl, filterText) {
+		a := UnconfirmedAdmins(ctx, runner)
+		tr.AdminUnconfirmed = &a
+	}
 	return res, tr, nil
 }
 

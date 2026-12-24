@@ -84,15 +84,20 @@ func collectWithinBudget(ctx context.Context, deadline time.Time, phases *syncPh
 // syncPartialCause is the connector's PartialCause for a successful sync:
 // set only when the collection was partial for budgets alone (onlyBudget:
 // partial, and nothing the sync itself added, such as unread CIEM evidence)
-// and made progress. Progress is at least one scope read in full, and no
-// scope left unread that went unread for longer than
-// connector.DefaultStaleAfter: one that has (or was never read, on a
-// connector older than that) is not being reached in turn, and that is a
-// gap, not progress. An unreachable region is held to the same age: one an
-// egress rule always blocks is never read, so after the window it is
-// partial (unreachableSince says since when). reads are the scope reads
-// the sweep started from; when they could not be loaded the age of every
-// unread scope is unknown, and unknown is not progress.
+// and made progress, at least one scope read in full. A scope left unread
+// that went unread for longer than connector.DefaultStaleAfter (or was never
+// read, on a connector older than that) makes it PartialCauseBacklog: the
+// budget is still the whole cause and successive sweeps read the least
+// recently read scopes first (the collectors' sweep order), but coverage is
+// behind the window, so the connector stays partial. It is a backlog only
+// while the sweep reads the head of that order: when the least recently read
+// scope stays unread past the window (stuckScopes, one repository too big for
+// the budget), more sweeps will not reach it, and that is a gap with its own
+// note. An unreachable region past the window is a gap too: one an egress rule
+// always blocks is never read by another sweep (unreachableSince says since
+// when). reads are the scope reads the sweep started from; when they could not
+// be loaded the age of every unread scope is unknown, and unknown is not
+// progress.
 func syncPartialCause(res collect.Result, onlyBudget bool, reads scopeReadTimes, created, now time.Time) connector.PartialCause {
 	if !onlyBudget || !res.BudgetOnly || len(res.ReadScopes) == 0 {
 		return ""
@@ -100,10 +105,21 @@ func syncPartialCause(res collect.Result, onlyBudget bool, reads scopeReadTimes,
 	if !reads.known && len(res.UnreadScopes) > 0 {
 		return ""
 	}
+	behind := false
 	for _, s := range res.UnreadScopes {
-		if now.Sub(lastFullRead(reads.at, s, created)) > connector.DefaultStaleAfter {
+		if now.Sub(lastFullRead(reads.at, s, created)) <= connector.DefaultStaleAfter {
+			continue
+		}
+		if slices.Contains(res.UnreachableScopes, s) {
 			return ""
 		}
+		behind = true
+	}
+	if behind {
+		if len(stuckScopes(res, reads, created, now)) > 0 {
+			return ""
+		}
+		return connector.PartialCauseBacklog
 	}
 	if len(res.UnreachableScopes) > 0 {
 		return connector.PartialCauseUnreachable
@@ -156,6 +172,69 @@ func unreachableSince(res collect.Result, reads scopeReadTimes, created, now tim
 		}
 	}
 	return strings.Join(parts, "; ")
+}
+
+// stuckScopes are the scopes at the head of the sweep order (least recently
+// read, a never-read scope counting from the connector's creation) that the
+// sweep left unread past connector.DefaultStaleAfter while it read none of
+// that head: each sweep starts with them and its budget runs out before they
+// finish, so further sweeps will not read them either. Unreachable regions
+// are left to unreachableSince, and unknown read times decide nothing.
+func stuckScopes(res collect.Result, reads scopeReadTimes, created, now time.Time) []string {
+	if !reads.known || len(res.UnreadScopes) == 0 {
+		return nil
+	}
+	var head time.Time
+	first := true
+	for _, s := range slices.Concat(res.ReadScopes, res.UnreadScopes) {
+		if slices.Contains(res.UnreachableScopes, s) {
+			continue
+		}
+		if at := lastFullRead(reads.at, s, created); first || at.Before(head) {
+			head, first = at, false
+		}
+	}
+	if first || now.Sub(head) <= connector.DefaultStaleAfter {
+		return nil
+	}
+	for _, s := range res.ReadScopes {
+		if !lastFullRead(reads.at, s, created).After(head) {
+			return nil // the sweep read the head: the rest is a backlog
+		}
+	}
+	var out []string
+	for _, s := range res.UnreadScopes {
+		if !slices.Contains(res.UnreachableScopes, s) && !lastFullRead(reads.at, s, created).After(head) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// maxStuckNamed bounds how many stuck scopes the note names.
+const maxStuckNamed = 5
+
+// stuckNote is the connector's note for stuckScopes, "" when none: it says
+// that more sweeps will not read them, so the budget alone is not progress.
+func stuckNote(res collect.Result, reads scopeReadTimes, created, now time.Time) string {
+	stuck := stuckScopes(res, reads, created, now)
+	if len(stuck) == 0 {
+		return ""
+	}
+	named := stuck
+	if len(named) > maxStuckNamed {
+		named = named[:maxStuckNamed]
+	}
+	since := "never read in full"
+	if at, ok := reads.at[stuck[0]]; ok {
+		since = "not read in full since " + at.UTC().Format(time.RFC3339)
+	}
+	more := ""
+	if len(stuck) > len(named) {
+		more = fmt.Sprintf(" and %d more", len(stuck)-len(named))
+	}
+	return fmt.Sprintf("%s%s %s: each sync starts with them and its budget runs out before they are read, "+
+		"so further syncs will not read them; give the collection more time or leave them out", strings.Join(named, ", "), more, since)
 }
 
 // scopeReadStore keeps when each of a connector's scopes was last read in

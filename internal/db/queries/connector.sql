@@ -49,16 +49,33 @@ RETURNING prev.mode AS previous_mode;
 --
 -- partial_cause is why this sync was partial when a budget alone explains it
 -- ('budget' or 'unreachable'), empty otherwise. See Connector.PartialCause.
+--
+-- An 'interrupted' sync (the worker's shutdown cut it off) keeps the partial
+-- streak and cause: it read nothing new about them. It never replaces a real
+-- error: a prior 'error' that is not itself a repeated interruption keeps its
+-- status and text, so an AccessDenied is not hidden behind "retrying". A
+-- second interruption in a row, or any later one while the status is the
+-- repeated-interruption error, is stored as 'error', so a sync that never
+-- gets to finish surfaces and stays surfaced (connector.InterruptedRepeatedly).
 UPDATE connectors
-SET sync_status = $2,
-    sync_error = $3,
-    last_synced_at = $4,
+SET sync_status = CASE
+        WHEN sqlc.arg('sync_status')::text <> 'interrupted' THEN sqlc.arg('sync_status')::text
+        WHEN sync_status IN ('interrupted', 'error') THEN 'error'
+        ELSE 'interrupted' END,
+    sync_error = CASE
+        WHEN sqlc.arg('sync_status')::text <> 'interrupted' THEN sqlc.arg('sync_error')::text
+        WHEN sync_status = 'error' AND sync_error NOT LIKE 'interrupted by worker shutdowns in a row%' THEN sync_error
+        WHEN sync_status IN ('interrupted', 'error')
+            THEN 'interrupted by worker shutdowns in a row, so no sync has finished since the last success: ' || sqlc.arg('sync_error')::text
+        ELSE sqlc.arg('sync_error')::text END,
+    last_synced_at = sqlc.arg('last_synced_at'),
     last_success_at = COALESCE(sqlc.narg('last_success_at'), last_success_at),
     sync_streak = CASE WHEN sqlc.arg('clean_no_op')::boolean THEN sync_streak + 1 ELSE 0 END,
-    partial_streak = CASE WHEN sqlc.arg('partial')::boolean THEN partial_streak + 1 ELSE 0 END,
-    partial_cause = sqlc.arg('partial_cause'),
+    partial_streak = CASE WHEN sqlc.arg('sync_status')::text = 'interrupted' THEN partial_streak
+        WHEN sqlc.arg('partial')::boolean THEN partial_streak + 1 ELSE 0 END,
+    partial_cause = CASE WHEN sqlc.arg('sync_status')::text = 'interrupted' THEN partial_cause ELSE sqlc.arg('partial_cause') END,
     updated_at = now()
-WHERE id = $1;
+WHERE id = sqlc.arg('id');
 
 -- name: SetConnectorSyncFingerprint :exec
 -- Update the connector-level content fingerprint after a successful sync.

@@ -1,0 +1,119 @@
+package mcp
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+)
+
+// everyToolHandler registers every optional tool. The argument gate runs before
+// a tool's handler, so the sources are never called and can be nil.
+func everyToolHandler() *Handler {
+	cypher := &fakeCypher{}
+	return NewHandler(fakeAssets{}, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, cypher, fakeGraphStats{}, &fakeSuppress{}, &recordingCaller{}, &fakeConnectorLister{}, &fakeExecutor{}).
+		WithLimits(unlimited{}, unlimited{}).
+		WithAgentWork(nil, &fakeApproved{}).
+		WithAlertContext(nil).
+		WithAssetSummary(nil).
+		WithCodeFix(nil, &fakeProposer{}).
+		WithDecisions(nil, nil).
+		WithDiskScan(nil, nil).
+		WithDriftAnalysis(nil).
+		WithFindingSummary(nil).
+		WithIntel(nil).
+		WithPackageInventory(nil).
+		WithResourceResolver(nil, nil).
+		WithKnowledge(nil).
+		WithAssetList(nil).
+		WithNotes(nil).
+		WithNoteReads(nil).
+		WithDriftEvents(nil).
+		WithSuppressionList(nil).
+		WithEstateOverview(nil).
+		WithProposals(nil).
+		WithResourceRefresh(nil, nil, nil, unlimited{}).
+		WithRuntimeExpected(nil).
+		WithSkills(nil).
+		WithIdentitySummary(nil).
+		WithDSPMSummary(cypher).
+		WithCostSummary(nil, nil).
+		WithLLMUsage(nil).
+		WithFindingClusters(nil).
+		WithBeliefs(nil).
+		WithSavedQueries(nil).
+		WithPolicy(nil)
+}
+
+// TestEveryToolRefusesUnknownArguments walks every tool in the source: an
+// argument its schema does not name is invalid params naming the key and the
+// valid ones, never a silently unfiltered answer.
+func TestEveryToolRefusesUnknownArguments(t *testing.T) {
+	h := everyToolHandler()
+	for _, lit := range toolLiterals(t) {
+		_, ok := h.tools[lit.name]
+		require.Truef(t, ok, "tool %s (%s) is not registered by everyToolHandler: wire its With... call", lit.name, lit.pos)
+	}
+	for _, name := range h.order {
+		tl := h.tools[name]
+		t.Run(name, func(t *testing.T) {
+			resp := rpcCtx(t, adminCtx(), h, toolCall(t, name, map[string]any{"not_an_argument": "x"}))
+			require.NotNilf(t, resp.Error, "%s accepted an argument it does not declare", name)
+			assert.Equal(t, codeInvalidParams, resp.Error.Code)
+			assert.Contains(t, resp.Error.Message, `"not_an_argument"`)
+			props, _ := tl.InputSchema["properties"].(map[string]any)
+			for prop := range props {
+				assert.Containsf(t, resp.Error.Message, prop, "the refusal lists the valid argument %s", prop)
+			}
+		})
+	}
+}
+
+// TestEveryToolRefusesAnEmptyOptionalString: an optional string sent as ""
+// is refused (never read as "no filter"); cursor alone is exempt.
+func TestEveryToolRefusesAnEmptyOptionalString(t *testing.T) {
+	h := everyToolHandler()
+	for _, name := range h.order {
+		tl := h.tools[name]
+		props, _ := tl.InputSchema["properties"].(map[string]any)
+		required := map[string]bool{}
+		if req, ok := tl.InputSchema["required"].([]string); ok {
+			for _, r := range req {
+				required[r] = true
+			}
+		}
+		for prop, schema := range props {
+			s, _ := schema.(map[string]any)
+			if s["type"] != "string" || required[prop] || prop == "cursor" {
+				continue
+			}
+			t.Run(name+"/"+prop, func(t *testing.T) {
+				resp := rpcCtx(t, adminCtx(), h, toolCall(t, name, map[string]any{prop: ""}))
+				require.NotNil(t, resp.Error)
+				assert.Equal(t, codeInvalidParams, resp.Error.Code)
+				assert.Contains(t, resp.Error.Message, prop+" is empty")
+			})
+		}
+	}
+}
+
+// The prod shape: list_findings with asset_id (its filter is resource_id).
+func TestListFindings_AssetIDIsRefusedNotIgnored(t *testing.T) {
+	got := recordingFindings{got: new(finding.Filter)}
+	h := NewHandler(fakeAssets{}, got, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
+		WithLimits(unlimited{}, unlimited{})
+	resp := rpc(t, h, toolCall(t, "list_findings", map[string]any{"asset_id": "asset-1"}))
+	require.NotNil(t, resp.Error)
+	assert.Equal(t, codeInvalidParams, resp.Error.Code)
+	assert.Contains(t, resp.Error.Message, "resource_id", "the refusal names the filter the caller meant")
+	assert.Empty(t, got.got.ResourceID, "list_findings was not run")
+
+	resp = rpc(t, h, toolCall(t, "list_findings", map[string]any{"must_fix_class": ""}))
+	require.NotNil(t, resp.Error)
+	assert.Contains(t, resp.Error.Message, "must_fix_class is empty")
+
+	resp = rpc(t, h, toolCall(t, "list_findings", map[string]any{"cursor": ""}))
+	require.Nil(t, resp.Error, "an empty cursor is the first page")
+}

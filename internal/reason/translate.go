@@ -193,7 +193,7 @@ ORDER BY grp
 const cypherPromptRules = `
 RULES:
 - Reply in the REPLY FORMAT above — no other explanation, no markdown fences
-- Admin: an AWS IAM role or user is admin where admin_known = 1 AND is_admin = 1; never write is_admin alone (admin_known = 0 is unknown, not "not admin") and never approximate admin with a risk score. An Identity Center permission set is admin where grants_admin = 1 on PermissionSet, or by the GrantsAdmin edge. Admin of a GCP or Azure identity is not recorded: list it under NOT_APPLIED
+- Admin: an AWS IAM role or user is admin where admin_known = 1 AND is_admin = 1; never write is_admin alone (admin_known = 0 is unknown, not "not admin") and never approximate admin with a risk score. admin_unless_scp = 1 (only beside admin_known = 0) is a role or user whose own policies grant admin while its SCPs were not read: admin unconfirmed, NEVER admin. Never count it as admin; only a question about unconfirmed or possible admins filters on it, and the INTERPRETATION then says unconfirmed. An Identity Center permission set is admin where grants_admin = 1 on PermissionSet, or by the GrantsAdmin edge. Admin of a GCP or Azure identity is not recorded: list it under NOT_APPLIED
 - For "how many"/"count"/"total"/"average" questions, use an aggregate (count/sum/avg/min/max) with an AS alias and RETURN the scalar — do NOT return whole nodes. Aggregate results come back as a table, not a graph. An aggregate RETURN needs no LIMIT
 - To break a count down by a dimension, RETURN the grouping key plus the aggregate (e.g. RETURN a.provider AS provider, count(*) AS n)
 - Always add LIMIT (max 200) for queries that RETURN nodes/edges

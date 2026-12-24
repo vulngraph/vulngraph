@@ -9,12 +9,16 @@ export type ConnectorHealth = Connector["health"];
 // region the collector cannot reach) that the next sync continues. partial is
 // red: something left unread for any other cause (a missing permission, a
 // failed read, or one nobody classified), which amber must not hide.
+// interrupted is amber: a worker restart (a deploy) cut the last sync off; the
+// next sweep retries it, and a second interruption in a row comes back as error.
 export const HEALTH_TONE: Record<ConnectorHealth, "ok" | "warning" | "error"> = {
-  ok: "ok", in_progress: "warning", partial: "error", stale: "error", pending: "warning", error: "error", disabled: "warning",
+  ok: "ok", in_progress: "warning", partial: "error", stale: "error", pending: "warning", error: "error",
+  interrupted: "warning", disabled: "warning",
 };
 
 export const HEALTH_LABEL: Record<ConnectorHealth, string> = {
-  ok: "ok", in_progress: "in progress", partial: "partial", stale: "stale", pending: "pending", error: "error", disabled: "disabled",
+  ok: "ok", in_progress: "in progress", partial: "partial", stale: "stale", pending: "pending", error: "error",
+  interrupted: "interrupted, retrying", disabled: "disabled",
 };
 
 type ScopeRead = NonNullable<Connector["scope_reads"]>[number];
@@ -53,7 +57,9 @@ export function syncFailureAdvice(error: string): string {
 }
 
 export function countConnectorHealth(list: Pick<Connector, "health">[]): Record<ConnectorHealth, number> {
-  const counts: Record<ConnectorHealth, number> = { ok: 0, in_progress: 0, partial: 0, stale: 0, pending: 0, error: 0, disabled: 0 };
+  const counts: Record<ConnectorHealth, number> = {
+    ok: 0, in_progress: 0, partial: 0, stale: 0, pending: 0, error: 0, interrupted: 0, disabled: 0,
+  };
   for (const c of list) counts[c.health]++;
   return counts;
 }

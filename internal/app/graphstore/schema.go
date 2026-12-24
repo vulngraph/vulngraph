@@ -39,7 +39,7 @@ CREATE NODE TABLE IF NOT EXISTS IamRole(
     score INT32, type STRING, region STRING,
     exposed INT32, has_kev INT32, exploitable INT32, toxic_combo INT32,
     max_score INT32, privesc_count INT32, internet_hops INT32,
-    trust_entry STRING, is_admin INT32, admin_known INT32,
+    trust_entry STRING, is_admin INT32, admin_known INT32, admin_unless_scp INT32,
     PRIMARY KEY(id)
 );
 CREATE NODE TABLE IF NOT EXISTS K8sWorkload(
@@ -157,7 +157,7 @@ func splitDDL(ddl string) []string {
 // All field names match the schema DDL columns exactly.
 var nodeUnwindQ = map[string]string{
 	NodeAsset:       `UNWIND $rows AS r CREATE (:Asset {id: r.id, name: r.name, type: r.type, provider: r.provider, region: r.region, account_id: r.account_id, score: r.score, exposed: r.exposed, has_kev: r.has_kev, exploitable: r.exploitable, toxic_combo: r.toxic_combo, max_score: r.max_score, privesc_count: r.privesc_count, internet_hops: r.internet_hops, encrypted: r.encrypted, public: r.public, public_tier: r.public_tier, expires_at: r.expires_at, days_until_expiry: r.days_until_expiry, expiring_soon: r.expiring_soon})`,
-	NodeIamRole:     `UNWIND $rows AS r CREATE (:IamRole {id: r.id, name: r.name, provider: r.provider, account_id: r.account_id, score: r.score, type: r.type, region: r.region, exposed: r.exposed, has_kev: r.has_kev, exploitable: r.exploitable, toxic_combo: r.toxic_combo, max_score: r.max_score, privesc_count: r.privesc_count, internet_hops: r.internet_hops, trust_entry: r.trust_entry, is_admin: r.is_admin, admin_known: r.admin_known})`,
+	NodeIamRole:     `UNWIND $rows AS r CREATE (:IamRole {id: r.id, name: r.name, provider: r.provider, account_id: r.account_id, score: r.score, type: r.type, region: r.region, exposed: r.exposed, has_kev: r.has_kev, exploitable: r.exploitable, toxic_combo: r.toxic_combo, max_score: r.max_score, privesc_count: r.privesc_count, internet_hops: r.internet_hops, trust_entry: r.trust_entry, is_admin: r.is_admin, admin_known: r.admin_known, admin_unless_scp: r.admin_unless_scp})`,
 	NodeRepo:        `UNWIND $rows AS r CREATE (:Repo {id: r.id, name: r.name, provider: r.provider})`,
 	NodePackage:     `UNWIND $rows AS r CREATE (:Package {id: r.id, name: r.name, ecosystem: r.ecosystem, version: r.version, score: r.score, has_kev: r.has_kev, exploitable: r.exploitable, cve_id: r.cve_id, epss_score: r.epss_score})`,
 	NodeK8sWorkload: `UNWIND $rows AS r CREATE (:K8sWorkload {id: r.id, name: r.name, type: r.type, provider: r.provider, region: r.region, account_id: r.account_id, score: r.score, exposed: r.exposed, has_kev: r.has_kev, exploitable: r.exploitable, toxic_combo: r.toxic_combo, max_score: r.max_score, privesc_count: r.privesc_count, internet_hops: r.internet_hops})`,

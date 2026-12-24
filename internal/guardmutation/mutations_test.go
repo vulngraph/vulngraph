@@ -14498,6 +14498,21 @@ var mutations = []Mutation{
 		New:  "\t\tif stale < 0 {\n",
 		Why:  "a pass marks the corpus converged while findings enriched by a pod on the old version still serve the old verdict",
 	},
+	// ── A logic bump reaches known-exploited findings first ────────────────
+	{
+		Guard: "TestReenrichWorker_KEVFindingsFirst", Pkg: "./internal/jobs",
+		File: "internal/jobs/reenrich.go",
+		Old:  "\tpage := w.findings.OpenKEVIDsBehindCutoff\n",
+		New:  "\tpage := w.findings.OpenIDsBehindCutoff\n",
+		Why:  "a Debian-unimportant KEV keeps its page band for hours while an id-ordered pass works through everything else first",
+	},
+	{
+		Guard: "TestReenrichWorker_KEVFindingsFirst", Pkg: "./internal/jobs",
+		File: "internal/jobs/reenrich.go",
+		Old:  "\t\topts.Priority = enrichSweepPriority\n",
+		New:  "",
+		Why:  "the KEV walk's jobs wait behind the whole corpus pass at the lowest priority",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

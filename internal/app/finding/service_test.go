@@ -195,6 +195,10 @@ func (f *fakeRepo) OpenKeysByConnector(_ context.Context, source, connectorID st
 // condition (an empty page means the walk is past the end) is exercised against
 // realistic data — and so the ordering is by id, which is what makes the walk
 // converge even when every candidate shares an enriched_at.
+func (f *fakeRepo) OpenKEVIDsBehindCutoff(context.Context, time.Time, string, int) ([]string, error) {
+	return nil, nil
+}
+
 func (f *fakeRepo) OpenIDsBehindCutoff(_ context.Context, cutoff time.Time, afterID string, limit int) ([]string, error) {
 	var ids []string
 	for _, fnd := range f.stored {

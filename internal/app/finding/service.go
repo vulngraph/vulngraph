@@ -38,6 +38,7 @@ type Repo interface {
 	// OpenIDsBehindCutoff walks the corpus for a full re-enrichment pass, ordered
 	// by id from a caller-held cursor (see reenrich.go).
 	OpenIDsBehindCutoff(ctx context.Context, cutoff time.Time, afterID string, limit int) ([]string, error)
+	OpenKEVIDsBehindCutoff(ctx context.Context, cutoff time.Time, afterID string, limit int) ([]string, error)
 	SourceActivity(ctx context.Context) ([]SourceActivity, error)
 }
 

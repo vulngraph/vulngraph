@@ -115,6 +115,11 @@ type ReenrichAllArgs struct {
 	// because findings still carried an older logic version after a walk
 	// converged (Work). It also keeps a restarted round's args distinct.
 	Restarts int `json:"restarts,omitempty"`
+	// Corpus is true once the known-exploited findings are walked: a pass
+	// walks them first (false), then every open finding from the start. A
+	// logic change is most likely to move a KEV finding's band, and in id
+	// order a stale page-band verdict could wait the whole pass.
+	Corpus bool `json:"corpus,omitempty"`
 }
 
 func (ReenrichAllArgs) Kind() string { return "reenrich_all" }
@@ -135,6 +140,7 @@ func (ReenrichAllArgs) InsertOpts() river.InsertOpts {
 // finding.Service implements it.
 type reenrichPager interface {
 	OpenIDsBehindCutoff(ctx context.Context, cutoff time.Time, afterID string, limit int) ([]string, error)
+	OpenKEVIDsBehindCutoff(ctx context.Context, cutoff time.Time, afterID string, limit int) ([]string, error)
 }
 
 // fullPassMarker records which enrichment LogicVersion the corpus has been fully
@@ -219,9 +225,20 @@ func (w *ReenrichWorker) Work(ctx context.Context, job *river.Job[ReenrichAllArg
 		}
 	}
 
-	ids, err := w.findings.OpenIDsBehindCutoff(ctx, cutoff, args.AfterID, reenrichChunk)
+	page := w.findings.OpenKEVIDsBehindCutoff
+	if args.Corpus {
+		page = w.findings.OpenIDsBehindCutoff
+	}
+	ids, err := page(ctx, cutoff, args.AfterID, reenrichChunk)
 	if err != nil {
 		return fmt.Errorf("ReenrichWorker: %w", err)
+	}
+	if len(ids) == 0 && !args.Corpus {
+		// Every known-exploited finding is enqueued: walk the whole corpus
+		// from the start, under the same cutoff.
+		next := nextRound(args, cutoff, false, "")
+		next.Corpus = true
+		return w.schedule(ctx, next)
 	}
 	if len(ids) == 0 {
 		if w.cache == nil {
@@ -243,7 +260,7 @@ func (w *ReenrichWorker) Work(ctx context.Context, job *river.Job[ReenrichAllArg
 			}
 			logger.Warn().Int("stale", stale).Int("restarts", args.Restarts).
 				Msg("reenrich: walk converged but findings still carry an older logic version — walking again from a fresh cutoff")
-			return w.schedule(ctx, ReenrichAllArgs{Round: round + 1, Version: args.Version, Restarts: args.Restarts + 1})
+			return w.schedule(ctx, ReenrichAllArgs{Round: round + 1, Version: args.Version, Restarts: args.Restarts + 1, Corpus: true})
 		}
 		// The walk has passed the last open finding behind the cutoff: converged.
 		logger.Info().Int("rounds", round).Str("logic_version", enrichcache.LogicVersion).
@@ -257,7 +274,7 @@ func (w *ReenrichWorker) Work(ctx context.Context, job *river.Job[ReenrichAllArg
 		return nil
 	}
 
-	enqueued := w.enqueue(ctx, ids)
+	enqueued := w.enqueue(ctx, ids, args.Corpus)
 	logger.Info().
 		Int("round", round).Int("candidates", len(ids)).Int("enqueued", enqueued).
 		Time("cutoff", cutoff).
@@ -301,8 +318,13 @@ const reenrichPriority = enrichSweepPriority + 1
 // reenrichInsertParams builds the per-finding InsertMany params for a round, each
 // at reenrichPriority. Pulled out as its own pure function so the priority can be
 // asserted on directly without needing a real river client in a test.
-func reenrichInsertParams(ids []string) []river.InsertManyParams {
+func reenrichInsertParams(ids []string, corpus bool) []river.InsertManyParams {
 	opts := &river.InsertOpts{Priority: reenrichPriority}
+	if !corpus {
+		// A known-exploited finding's stale band is the one a person acts on
+		// first: it waits only behind fresh changes, level with the drift sweep.
+		opts.Priority = enrichSweepPriority
+	}
 	params := make([]river.InsertManyParams, 0, len(ids))
 	for _, id := range ids {
 		params = append(params, river.InsertManyParams{Args: EnrichArgs{FindingID: id}, InsertOpts: opts})
@@ -314,13 +336,13 @@ func reenrichInsertParams(ids []string) []river.InsertManyParams {
 // failed insert is logged and skipped rather than failing the round: the next round
 // will see the finding again, because its enriched_at is still behind the cutoff.
 // That self-healing is why this can afford to be best-effort.
-func (w *ReenrichWorker) enqueue(ctx context.Context, ids []string) int {
+func (w *ReenrichWorker) enqueue(ctx context.Context, ids []string, corpus bool) int {
 	client, err := river.ClientFromContextSafely[pgx.Tx](ctx)
 	if err != nil {
 		log.FromContext(ctx).Error().Err(err).Msg("reenrich: no river client in context")
 		return 0
 	}
-	params := reenrichInsertParams(ids)
+	params := reenrichInsertParams(ids, corpus)
 	// One bounded InsertMany avoids a round trip per finding.
 	inserted, err := client.InsertMany(ctx, params)
 	if err != nil {

@@ -1,21 +1,22 @@
-import { useRef, useState } from "react";
-import { Sparkles, Loader2, ArrowRight, X } from "lucide-react";
-import { api, type NLResult } from "../lib/api";
+import { useMemo, useRef, useState } from "react";
+import { AlertTriangle, ArrowRight, Loader2, Sparkles, X } from "lucide-react";
+import { APIError, type NLResult } from "../lib/api";
+import { askGraph } from "../lib/queries";
 import { NODE_LABELS } from "../lib/queryLibrary";
+import { describeCypher, summarizeResult, unappliedParts, type QueryShape } from "../lib/nlAnswer";
 
-// ── NLQBar — natural language → Cypher ───────────────────────────────────────
+// ── NLQBar — ask the graph in plain English ──────────────────────────────────
 // Posts the question to POST /api/graph/nl, the one server-side NL→Cypher path
 // (the server owns the schema prompt — the frontend must not carry a copy).
-// The response carries `generated_cypher` plus the executed result, so we show
-// the Cypher for review first and only hand it to the caller when the analyst
-// confirms with "Run in graph". The already-computed result is passed along as
-// the third onQuery argument so callers can skip re-executing it.
-
-const NL_PATH = "/api/graph/nl";
-const MAX_NODES = 500;
-const MAX_EDGES = 2000;
+// The server runs the generated Cypher, so the result is handed straight to the
+// page (onQuery) and answered here in words. The answer is built from the rows
+// that came back and from the query text, never from the model's prose; the
+// model's own reading of the question is shown beside it, labelled as such,
+// with every part of the question the query did not apply.
 
 interface Props {
+  // onQuery receives the Cypher that ran, the question it answers, and the
+  // already-computed result, so callers need not execute it again.
   onQuery: (cypher: string, label: string, result?: NLResult) => void;
   placeholder?: string;
   className?: string;
@@ -23,148 +24,193 @@ interface Props {
 
 type Status = "idle" | "loading" | "done" | "error";
 
-// Describes what the server-side run returned, so the preview says more than
-// just "here's some Cypher".
-function summarize(res: NLResult): string {
-  const rows = res.rows?.length ?? 0;
-  if ((res.nodes?.length ?? 0) === 0 && rows > 0) {
-    return `${rows} row${rows === 1 ? "" : "s"}${res.truncated ? " (capped)" : ""}`;
+type Answered = { question: string; cypher: string; result: NLResult; shape: QueryShape };
+
+// errorHint says what a person can do about a failed question.
+export function errorHint(err: unknown): string {
+  const status = err instanceof APIError ? err.status : 0;
+  switch (status) {
+    case 400:
+      return "Ask AI needs an LLM provider; an admin can configure one (LLM_PROVIDER / LLM_API_KEY).";
+    case 429:
+      return "Too many questions in a short time — wait a moment and ask again.";
+    case 503:
+    case 504:
+      return "This is not about your question — try again shortly, or ask an admin to check the AI provider and graph engine.";
+    default:
+      return `Try naming what you're after — the graph knows ${NODE_LABELS.join(", ")}.`;
   }
-  const n = res.nodes?.length ?? 0;
-  const e = res.edges?.length ?? 0;
-  return `${n} node${n === 1 ? "" : "s"} · ${e} edge${e === 1 ? "" : "s"}${res.truncated ? " (capped)" : ""}`;
+}
+
+function shapeLine(shape: QueryShape): string {
+  const parts: string[] = [];
+  if (shape.patterns.length > 0) parts.push(shape.patterns.join("; "));
+  if (shape.where) parts.push(`where ${shape.where}`);
+  if (shape.orderBy) parts.push(`sorted by ${shape.orderBy}`);
+  if (shape.limit !== undefined) parts.push(`at most ${shape.limit}`);
+  return parts.join(" · ");
 }
 
 export function NLQBar({ onQuery, placeholder, className = "" }: Props) {
   const [input, setInput] = useState("");
   const [status, setStatus] = useState<Status>("idle");
-  const [preview, setPreview] = useState<{ cypher: string; label: string; result: NLResult } | null>(null);
-  const [error, setError] = useState("");
+  const [answered, setAnswered] = useState<Answered | null>(null);
+  const [error, setError] = useState<{ message: string; hint: string } | null>(null);
+  const [asked, setAsked] = useState("");
   const abortRef = useRef<AbortController | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  async function submit(question: string) {
-    question = question.trim();
+  const canAsk = input.trim() !== "" && status !== "loading";
+
+  async function submit() {
+    const question = input.trim();
     if (!question || status === "loading") return;
 
     setStatus("loading");
-    setPreview(null);
-    setError("");
+    setError(null);
+    setAsked(question);
 
     abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
 
     try {
-      const data = await api.post<NLResult>(
-        NL_PATH,
-        { question, max_nodes: MAX_NODES, max_edges: MAX_EDGES },
-        { signal: ctrl.signal },
-      );
+      const data = await askGraph(question, ctrl.signal);
       const cypher = (data.generated_cypher ?? "").trim();
-      if (!cypher) {
-        throw new Error("No Cypher came back — try rephrasing the question");
-      }
-
-      setPreview({ cypher, label: summarize(data), result: data });
+      if (!cypher) throw new Error("The AI returned no query for this question.");
+      const shape = describeCypher(cypher);
+      setAnswered({ question, cypher, result: data, shape });
       setStatus("done");
+      onQuery(cypher, question, data);
     } catch (err: unknown) {
-      if ((err as Error).name === "AbortError") { setStatus("idle"); return; }
-      setError((err as Error).message ?? "Unknown error");
+      if ((err as Error).name === "AbortError") {
+        setStatus(answered ? "done" : "idle");
+        return;
+      }
+      setError({ message: (err as Error).message || "Ask AI failed for an unknown reason.", hint: errorHint(err) });
       setStatus("error");
     }
   }
 
-  function handleKey(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      submit(input);
-    }
-  }
-
-  function runPreview() {
-    if (!preview) return;
-    onQuery(preview.cypher, preview.label, preview.result);
-    setInput("");
-    setPreview(null);
-    setStatus("idle");
+  function stop() {
+    abortRef.current?.abort();
   }
 
   function dismiss() {
-    abortRef.current?.abort();
     setStatus("idle");
-    setPreview(null);
-    setError("");
+    setAnswered(null);
+    setError(null);
     inputRef.current?.focus();
   }
 
+  const answer = useMemo(() => (answered ? summarizeResult(answered.result, answered.shape) : null), [answered]);
+  const unapplied = useMemo(() => (answered ? unappliedParts(answered.result) : []), [answered]);
+
   return (
     <div className={`rounded-xl border border-border-subtle bg-surface ${className}`}>
-      {/* Input row */}
-      <div className="flex items-center gap-2 px-3 py-2">
-        <Sparkles className="h-3.5 w-3.5 shrink-0 text-purple-400" />
+      <form
+        className="flex items-center gap-2 px-3 py-2"
+        onSubmit={(e) => { e.preventDefault(); void submit(); }}
+      >
+        <Sparkles className="h-3.5 w-3.5 shrink-0 text-purple-400" aria-hidden />
         <input
           ref={inputRef}
           type="text"
+          aria-label="Ask AI a question about the graph"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          onKeyDown={handleKey}
           placeholder={placeholder ?? "Ask AI — e.g. 'show me Lambdas whose roles can escalate to another role'"}
-          disabled={status === "loading"}
-          className="flex-1 bg-transparent text-[12px] text-text placeholder-text-3 focus:outline-none disabled:opacity-50"
+          readOnly={status === "loading"}
+          className="flex-1 bg-transparent text-[12px] text-text placeholder-text-3 focus:outline-none"
         />
         {status === "loading" ? (
-          <button onClick={dismiss} className="flex items-center gap-1 text-[11px] text-text-3 hover:text-text-2">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            <span>stop</span>
-          </button>
+          <span className="flex items-center gap-2 text-[11px] text-text-2" role="status">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-purple-400" aria-hidden />
+            Asking…
+            <button type="button" onClick={stop} className="text-text-3 underline hover:text-text-2">stop</button>
+          </span>
         ) : (
           <button
-            onClick={() => submit(input)}
-            disabled={!input.trim()}
-            className="flex items-center gap-1 rounded border border-purple-400/30 bg-purple-400/10 px-2 py-1 text-[11px] font-medium text-purple-400 transition-opacity hover:opacity-80 disabled:opacity-30"
+            type="submit"
+            disabled={!canAsk}
+            title={canAsk ? "Ask AI (Enter)" : "Type a question first"}
+            className={`flex items-center gap-1 rounded px-2.5 py-1 text-[11px] font-medium transition-colors ${
+              canAsk
+                ? "bg-purple-500 text-white hover:bg-purple-400"
+                : "cursor-not-allowed border border-border-subtle text-text-3"
+            }`}
           >
-            Generate <ArrowRight className="h-3 w-3" />
+            Ask AI <ArrowRight className="h-3 w-3" aria-hidden />
           </button>
         )}
-      </div>
+      </form>
 
-      {/* Preview: generated query + run button */}
-      {status === "done" && preview && (
-        <div className="border-t border-border-subtle px-3 py-2">
+      {status === "error" && error && (
+        <div className="border-t border-border-subtle px-3 py-2" role="alert">
           <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <p className="mb-1 text-[11px] text-text-3 leading-snug">{preview.label}</p>
-              <pre className="overflow-x-auto rounded bg-surface-2 px-2 py-1.5 font-mono text-[11px] text-teal leading-relaxed">
-                {preview.cypher}
-              </pre>
-            </div>
-            <button onClick={dismiss} className="shrink-0 mt-0.5 text-text-3 hover:text-text-2">
-              <X className="h-3.5 w-3.5" />
-            </button>
+            <p className="text-[11px] text-red">
+              <span className="font-medium">Ask AI failed:</span> {error.message}
+            </p>
+            <button onClick={dismiss} aria-label="Dismiss" className="shrink-0 text-text-3 hover:text-text-2"><X className="h-3.5 w-3.5" /></button>
           </div>
-          <div className="mt-2 flex justify-end">
-            <button
-              onClick={runPreview}
-              className="btn-teal flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-medium"
-            >
-              <Sparkles className="h-3 w-3" />
-              Run in graph
-            </button>
-          </div>
+          <p className="mt-1 text-[11px] text-text-3">{error.hint}</p>
+          <p className="mt-1 text-[11px] text-text-3">Question: “{asked}”</p>
         </div>
       )}
 
-      {/* Error — with the graph's node vocabulary as a rephrasing hint */}
-      {status === "error" && (
-        <div className="border-t border-border-subtle px-3 py-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-red">{error}</span>
-            <button onClick={dismiss} className="shrink-0 text-text-3 hover:text-text-2"><X className="h-3.5 w-3.5" /></button>
+      {answered && answer && status !== "error" && (
+        <div className="space-y-2 border-t border-border-subtle px-3 py-2 text-[12px]" aria-live="polite">
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-[11px] text-text-3">
+              You asked: <span className="text-text-2">“{answered.question}”</span>
+            </p>
+            <button onClick={dismiss} aria-label="Dismiss answer" className="shrink-0 text-text-3 hover:text-text-2"><X className="h-3.5 w-3.5" /></button>
           </div>
-          <p className="mt-1 text-[11px] text-text-3">
-            Try naming what you're after — the graph knows {NODE_LABELS.join(", ")}.
-          </p>
+
+          <div>
+            <p className="font-medium text-text">{answer.headline}</p>
+            {answer.details.length > 0 && (
+              <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] text-text-2">
+                {answer.details.map((d, i) => <li key={i}>{d}</li>)}
+              </ul>
+            )}
+            {answer.capNote && <p className="mt-1 text-[11px] text-amber">{answer.capNote}</p>}
+          </div>
+
+          <dl className="space-y-1 text-[11px]">
+            {answered.result.interpretation && (
+              <div>
+                <dt className="inline text-text-3">Looking for (the AI's reading): </dt>
+                <dd className="inline text-text-2">{answered.result.interpretation}</dd>
+              </div>
+            )}
+            <div>
+              <dt className="inline text-text-3">What the query checked: </dt>
+              <dd className="inline text-text-2">{shapeLine(answered.shape) || "see the query below"}</dd>
+            </div>
+          </dl>
+
+          {unapplied.length > 0 && (
+            <div className="rounded border border-amber/30 bg-amber/10 px-2 py-1.5 text-[11px] text-amber">
+              <p className="flex items-center gap-1 font-medium">
+                <AlertTriangle className="h-3 w-3" aria-hidden /> Not applied — this answers a broader question than you asked
+              </p>
+              <ul className="mt-0.5 space-y-0.5">
+                {unapplied.map((u) => (
+                  <li key={`${u.source}-${u.term}`}>
+                    “{u.term}”: {u.reason}{u.source === "check" ? " (checked against the query)" : " (the AI's note)"}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <details>
+            <summary className="cursor-pointer text-[11px] text-text-3 hover:text-text-2">Generated Cypher</summary>
+            <pre className="mt-1 overflow-x-auto rounded bg-surface-2 px-2 py-1.5 font-mono text-[11px] leading-relaxed text-teal">
+              {answered.cypher}
+            </pre>
+          </details>
         </div>
       )}
     </div>

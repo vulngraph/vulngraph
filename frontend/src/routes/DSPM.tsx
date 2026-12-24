@@ -4,7 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import {
   ChevronRight, Database, Eye, FlaskConical, Info, Lock, Network,
 } from "lucide-react";
-import { api, errorMessage, type GraphResult } from "../lib/api";
+import { api, errorMessage, type GraphResult, type NLResult } from "../lib/api";
 import type { GraphNode, GraphEdge, DSPMSummary } from "../lib/api";
 import { useQuery } from "@tanstack/react-query";
 import { GraphView } from "../components/GraphView";
@@ -104,9 +104,16 @@ function DataGraph() {
     runQuery.mutate(activePreset.cypher);
   }, [activeId]);
 
-  function handleNLQ(cypher: string, label: string) {
+  // Ask AI already ran the query server-side: adopt its result rather than
+  // executing the same Cypher twice.
+  function handleNLQ(cypher: string, label: string, nlResult?: NLResult) {
     setNlqLabel(label);
-    runQuery.mutate(cypher);
+    if (nlResult) {
+      runQuery.reset();
+      setResult(nlResult);
+    } else {
+      runQuery.mutate(cypher);
+    }
   }
 
   const gvNodes = useMemo(
@@ -117,6 +124,7 @@ function DataGraph() {
         sub: n.type,
         provider: n.provider,
         account: n.account_id,
+        region: n.region,
         risk: n.max_score,
         exposed: n.exposed,
         hasKev: n.has_kev,
@@ -180,6 +188,7 @@ function DataGraph() {
         )}
         {result && result.nodes.length > 0 && (
           <GraphView
+            viewKey="dspm"
             nodes={gvNodes}
             edges={gvEdges}
             height={500}

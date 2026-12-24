@@ -360,6 +360,7 @@ export function FindingDetail() {
             </div>
           ) : blastAssets.length > 3 ? (
             <GraphView
+              viewKey="finding-blast"
               centerId={f.resource_id}
               nodes={blastAssets.map((a) => ({
                 id: a.id ?? "", label: a.name || a.id || "",

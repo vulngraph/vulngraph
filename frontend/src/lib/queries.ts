@@ -24,6 +24,8 @@ import {
   type RuntimeEventExpected,
   type AssetPage,
   type AssetSummary,
+  type AssetFindingCounts,
+  type NLResult,
   type AssetLocations,
   type PackageFindingsRollup,
   type BlastRadius,
@@ -705,6 +707,46 @@ export function useAssets(filter: AssetFilter = {}) {
     if (staleCursor) void qc.resetQueries({ queryKey: JSON.parse(keyHash), exact: true });
   }, [staleCursor, keyHash, qc]);
   return q;
+}
+
+// FINDING_COUNT_BATCH is the server's per-request id cap
+// (POST /api/assets/finding-counts).
+const FINDING_COUNT_BATCH = 1000;
+
+// FindingCountsByID is the open-finding rollup for a set of assets. known is
+// false when any batch's rollup could not be read: every count is then
+// unmeasured, never 0.
+export type FindingCountsByID = { known: boolean; byId: Map<string, AssetFindingCounts["counts"][number]> };
+
+// useAssetFindingCounts reads the open-finding rollup for the assets a graph
+// result already holds (its table view). ids are batched to the server's cap.
+export function useAssetFindingCounts(ids: string[], enabled = true) {
+  const sorted = [...new Set(ids)].sort();
+  return useQuery({
+    queryKey: ["asset-finding-counts", sorted],
+    enabled: enabled && sorted.length > 0,
+    staleTime: 60_000,
+    queryFn: async (): Promise<FindingCountsByID> => {
+      const batches: string[][] = [];
+      for (let i = 0; i < sorted.length; i += FINDING_COUNT_BATCH) batches.push(sorted.slice(i, i + FINDING_COUNT_BATCH));
+      const pages = await Promise.all(
+        batches.map((b) => api.post<AssetFindingCounts>("/api/assets/finding-counts", { ids: b })),
+      );
+      const byId = new Map<string, AssetFindingCounts["counts"][number]>();
+      for (const p of pages) for (const c of p.counts) byId.set(c.id, c);
+      return { known: pages.every((p) => p.known), byId };
+    },
+  });
+}
+
+// NL_QUERY_CAPS bound what an Ask AI question may return.
+const NL_QUERY_CAPS = { max_nodes: 500, max_edges: 2000 };
+
+// askGraph sends a natural-language question to POST /api/graph/nl, the one
+// server-side NL→Cypher path (the server owns the schema prompt), and returns
+// the generated Cypher with its executed result. signal lets a person stop it.
+export function askGraph(question: string, signal?: AbortSignal): Promise<NLResult> {
+  return api.post<NLResult>("/api/graph/nl", { question, ...NL_QUERY_CAPS }, { signal });
 }
 
 // useAssetSummary fetches inventory counts by provider/type — drives the filters.

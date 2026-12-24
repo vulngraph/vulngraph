@@ -396,7 +396,7 @@ function AttackSurface() {
     () =>
       (result?.nodes ?? []).map((n) => ({
         id: n.id, label: n.name || n.id, sub: n.type, provider: n.provider,
-        account: n.account_id, risk: n.max_score, exposed: n.exposed,
+        account: n.account_id, region: n.region, risk: n.max_score, exposed: n.exposed,
         hasKev: n.has_kev, exploitable: n.exploitable, toxicCombo: n.toxic_combo,
       })),
     [result],
@@ -446,6 +446,7 @@ function AttackSurface() {
         )}
         {result && result.nodes.length > 0 && (
           <GraphView
+            viewKey="domains"
             nodes={gvNodes}
             edges={gvEdges}
             height={460}

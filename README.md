@@ -60,7 +60,8 @@ notifications from your cloud providers.
   person approves, denies or asks for changes; other agents can review it. An approved fix runs once,
   on AWS with a session limited to that action on that resource. No fix runs without a
   person's approval, and every step is audited.
-- **Put AI to work on the evidence.** Investigation chat and natural-language graph queries are built in.
+- **Put AI to work on the evidence.** Investigation chat and natural-language graph queries are built in;
+  a question is answered in words from the rows it returned, and says what part of it the graph could not apply.
   Admins can verify uncertain evidence with audited, read-only cloud calls.
 - **Inspect the evidence.** Coverage and observation times show what each finding is based on, and
   missing data is reported as unknown, never as clean: a blast radius no current correlation sweep

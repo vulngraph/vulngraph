@@ -5,7 +5,7 @@ import {
   AlertTriangle, Bot, ChevronRight, GitBranch, Globe, KeyRound,
   Network, Shield, ShieldAlert, Swords, Users, Zap,
 } from "lucide-react";
-import { api, errorMessage, type GraphResult, type IdentityCensus } from "../lib/api";
+import { api, errorMessage, type GraphResult, type IdentityCensus, type NLResult } from "../lib/api";
 import type { Asset } from "../lib/api";
 import { useAssets, useIdentityCensus } from "../lib/queries";
 import { GraphView } from "../components/GraphView";
@@ -215,9 +215,16 @@ function IdentityGraph({ census }: { census?: IdentityCensus }) {
     runQuery.mutate(activePreset.cypher);
   }, [activeId]);
 
-  function handleNLQ(cypher: string, label: string) {
+  // Ask AI already ran the query server-side: adopt its result rather than
+  // executing the same Cypher twice.
+  function handleNLQ(cypher: string, label: string, nlResult?: NLResult) {
     setNlqLabel(label);
-    runQuery.mutate(cypher);
+    if (nlResult) {
+      runQuery.reset();
+      setResult(nlResult);
+    } else {
+      runQuery.mutate(cypher);
+    }
   }
 
   const gvNodes = useMemo(
@@ -228,6 +235,7 @@ function IdentityGraph({ census }: { census?: IdentityCensus }) {
         sub: n.type,
         provider: n.provider,
         account: n.account_id,
+        region: n.region,
         risk: n.max_score,
         exposed: n.exposed,
         hasKev: n.has_kev,
@@ -321,6 +329,7 @@ function IdentityGraph({ census }: { census?: IdentityCensus }) {
         )}
         {result && result.nodes.length > 0 && (
           <GraphView
+            viewKey="identity"
             nodes={gvNodes}
             edges={gvEdges}
             height={520}

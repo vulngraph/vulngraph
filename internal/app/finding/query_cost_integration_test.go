@@ -34,7 +34,7 @@ func baselineDashboardSummary(ctx context.Context, ch *db.CH, query string, args
 			if err := rows.Scan(&severity, &band, &owner, &env, &n); err != nil {
 				return err
 			}
-			out.add(Severity(severity), band, owner, env, "", int(n))
+			out.add(Severity(severity), band, owner, env, "", false, int(n))
 		}
 		return rows.Err()
 	}, query, args...)

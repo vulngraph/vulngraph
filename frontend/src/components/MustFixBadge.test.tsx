@@ -24,7 +24,7 @@ test("routine on an observed-exposed resource never reads not urgent", () => {
 
 test("must fix covers an observed active compromise on its own", () => {
   render(<MustFixBadge cls="must_fix" state="enriched" />);
-  expect(screen.getByText(/Must fix/).closest("span")).toHaveAttribute(
+  expect(screen.getByText(/Urgent/).closest("span")).toHaveAttribute(
     "title",
     expect.stringMatching(/observed active compromise[^;]*whatever its reach or blast radius/),
   );

@@ -6,6 +6,7 @@ import {
   useFindingClusters,
   useFinding,
   useFindings,
+  useFindingSummary,
   useIsAdmin,
   useSuppressFinding,
   useUnsuppressFinding,
@@ -96,22 +97,28 @@ function isCVE(checkID: string): boolean {
   return /^CVE-\d{4}-\d+$/i.test(checkID);
 }
 
-type FindingView = "mustFix" | "startHere" | "all";
+export type FindingView = "urgent" | "quickWins" | "all";
 
-const FINDING_VIEWS: { id: FindingView; label: string }[] = [
-  { id: "mustFix",   label: "Must-fix class" },
-  { id: "startHere", label: "Start here" },
+export const FINDING_VIEWS: { id: FindingView; label: string }[] = [
+  { id: "urgent",    label: "Urgent" },
+  { id: "quickWins", label: "Quick wins" },
   { id: "all",       label: "All" },
 ];
 
-// ?view= aliases. signals/hygiene/timeline are the All view with a filter or a
-// sort applied, so they map onto All plus the filter they name. (Drift is its
-// own route; ?view=drift lands on All.)
+// ?view= aliases. The old tab names (mustFix, startHere) map to the tabs that
+// replaced them, so a saved link still lands where it pointed.
+// signals/hygiene/timeline are the All view with a filter or a sort applied, so
+// they map onto All plus the filter they name. (Drift is its own route;
+// ?view=drift lands on All.)
 const VIEW_ALIASES: Record<string, { view: FindingView; band?: string; sort?: FindingSort }> = {
-  signals:  { view: "all", band: "high" },   // High and above
-  hygiene:  { view: "all", sort: "detected" },
-  timeline: { view: "all", sort: "detected" },
-  drift:    { view: "all" },
+  mustFix:   { view: "urgent" },
+  mustfix:   { view: "urgent" },
+  startHere: { view: "quickWins" },
+  starthere: { view: "quickWins" },
+  signals:   { view: "all", band: "high" },   // High and above
+  hygiene:   { view: "all", sort: "detected" },
+  timeline:  { view: "all", sort: "detected" },
+  drift:     { view: "all" },
 };
 
 type FindingSort = "score" | "detected";
@@ -125,6 +132,9 @@ const SORTS: { value: FindingSort; label: string }[] = [
 // no mirrored component state to drift out of sync with it.
 type Filters = {
   view: FindingView;
+  // viewNamed: the URL named a view (or an alias). An unnamed view is the
+  // default, which resolveView settles once the Urgent count is known.
+  viewNamed: boolean;
   band: string;
   source: string;
   provider: string;
@@ -135,31 +145,34 @@ type Filters = {
   // checks is an exact check_id set (comma-separated in the URL): a link that
   // counts several checks lands on exactly those, never a substring search.
   checks: string[];
+  // mustFixClass is one urgency class (the URL's `class`), listed as
+  // instances: an Urgent empty state links its elevated set here.
+  mustFixClass: string;
   sort: FindingSort;
   grouped: boolean;
 };
 
 // LIST_FILTER_KEYS are the filters a deep link into Findings can name.
-const LIST_FILTER_KEYS = ["band", "source", "provider", "category", "owner", "environment", "q", "checks"];
+const LIST_FILTER_KEYS = ["band", "source", "provider", "category", "owner", "environment", "q", "checks", "class"];
 
 // parseFilters reads every filter off the router's parsed search object (NOT the
 // raw query string: the router JSON-encodes values, so a literal "0" round-trips
 // as %220%22), applying the ?view= alias mapping so an alias lands somewhere
 // equivalent.
-function parseFilters(sp: Record<string, unknown>): Filters {
+export function parseFilters(sp: Record<string, unknown>): Filters {
   const str = (k: string) => (sp[k] == null ? "" : String(sp[k]));
   const raw = str("view");
   const alias = VIEW_ALIASES[raw];
-  // A link that names a filter but no view opens All: Must fix and Start here
+  // A link that names a filter but no view opens All: Urgent and Quick wins
   // are pre-filtered worklists, so landing on either could hide what the link
   // named.
-  const fallback: FindingView = LIST_FILTER_KEYS.some((k) => str(k) !== "") ? "all" : "mustFix";
-  const view: FindingView =
-    alias?.view ??
-    (raw === "startHere" || raw === "all" || raw === "mustFix" ? (raw as FindingView) : fallback);
+  const filtered = LIST_FILTER_KEYS.some((k) => str(k) !== "");
+  const named: FindingView | undefined =
+    alias?.view ?? (raw === "urgent" || raw === "quickWins" || raw === "all" ? raw : undefined);
   const sortParam = str("sort");
   return {
-    view,
+    view: named ?? (filtered ? "all" : "urgent"),
+    viewNamed: named !== undefined || filtered,
     band: str("band") || alias?.band || "",
     source: str("source"),
     provider: str("provider"),
@@ -168,9 +181,22 @@ function parseFilters(sp: Record<string, unknown>): Filters {
     environment: str("environment"),
     q: str("q"),
     checks: str("checks").split(",").map((c) => c.trim()).filter(Boolean),
+    mustFixClass: str("class"),
     sort: sortParam === "detected" ? "detected" : sortParam === "score" ? "score" : alias?.sort ?? "score",
     grouped: str("grouped") !== "false",
   };
+}
+
+// resolveView settles an unnamed view: Urgent, unless it is known to be empty,
+// when All is the default (an empty Urgent tab is not where to start).
+export function resolveView(f: Filters, urgentCount: number | undefined): FindingView {
+  if (f.viewNamed) return f.view;
+  return urgentCount === 0 ? "all" : "urgent";
+}
+
+// tabCount is a tab label's count, or nothing while the count is unknown.
+function tabCount(n: number | undefined): string {
+  return n === undefined ? "" : ` (${n.toLocaleString()})`;
 }
 
 export function Findings() {
@@ -180,16 +206,30 @@ export function Findings() {
   // shareable/bookmarkable and survives reload. No filter may also live in
   // useState mirrored from the URL: that is two sources of truth for one value.
   const f = useMemo(() => parseFilters(location.search as Record<string, unknown>), [location.search]);
-  const { view, band, source, provider, category, owner, environment, q, checks, sort, grouped } = f;
+  // The tab counts are the summary's: Urgent is the must_fix class, Quick wins
+  // the open findings classed safe to fix at or above the pipeline band, the
+  // same predicates the tabs list.
+  const summary = useFindingSummary();
+  const counts: Record<FindingView, number | undefined> = {
+    // No class breakdown is unknown, not an empty Urgent set.
+    urgent: summary.data?.by_must_fix_class ? summary.data.by_must_fix_class.must_fix ?? 0 : undefined,
+    quickWins: summary.data?.quick_wins,
+    all: summary.data?.total,
+  };
+  const view = resolveView(f, counts.urgent);
+  const { band, source, provider, category, owner, environment, q, checks, sort, grouped } = f;
   // Owner/environment filter server-side on the instance list; the grouped view
   // is built from per-check clusters that carry no owner, so either filter
   // lists instances rather than silently ignoring it.
-  const routed = !!(owner || environment);
+  const mustFixClass = f.mustFixClass;
+  const routed = !!(owner || environment || mustFixClass);
 
   // Latest parsed search, so a setParam called from a debounced callback doesn't
   // write from a closure that captured an older location.
   const searchRef = useRef(location.search as Record<string, unknown>);
   searchRef.current = location.search as Record<string, unknown>;
+  const viewRef = useRef(view);
+  viewRef.current = view;
 
   // setParams updates one or more filters in the URL ("" clears) and navigates.
   function setParams(updates: Record<string, string | boolean>) {
@@ -198,9 +238,9 @@ export function Findings() {
       if (value === "") delete next[key]; else next[key] = value;
     }
     // A filtered URL without a view opens All (parseFilters), so a filter set
-    // on the default Must fix tab names the tab to stay on it.
-    if (parseFilters(searchRef.current).view === "mustFix" && next.view == null && LIST_FILTER_KEYS.some((k) => next[k] != null && next[k] !== "")) {
-      next.view = "mustFix";
+    // on a tab the URL does not name writes the tab to stay on it.
+    if (next.view == null && LIST_FILTER_KEYS.some((k) => next[k] != null && next[k] !== "")) {
+      next.view = viewRef.current;
     }
     void navigate({ to: "/investigate/findings", search: next as Record<string, string> });
   }
@@ -215,11 +255,10 @@ export function Findings() {
   const allOnly = view !== "all" && (isFilterBand(band) || checks.length > 0);
   const shared = { source, provider, category, owner, environment, q };
 
-  // Must fix is the default view only when no filter is set, so with one set
-  // the tab names itself in the URL.
+  // A chosen tab always names itself: the default depends on the Urgent count,
+  // so an unnamed URL could move under the reader.
   function switchView(v: FindingView) {
-    const filtered = LIST_FILTER_KEYS.some((k) => searchRef.current[k] != null && searchRef.current[k] !== "");
-    setParam("view", v === "mustFix" && !filtered ? "" : v);
+    setParam("view", v);
   }
 
   // Search input: local state for keystroke responsiveness, debounced into the
@@ -248,7 +287,7 @@ export function Findings() {
   function clearAll() {
     committedQ.current = "";
     setQInput("");
-    void navigate({ to: "/investigate/findings", search: view === "mustFix" ? {} : { view } });
+    void navigate({ to: "/investigate/findings", search: { view } });
   }
 
   return (
@@ -272,7 +311,7 @@ export function Findings() {
                 : "border-transparent text-text-3 hover:text-text-2"
             }`}
           >
-            {v.label}
+            {v.label}{tabCount(counts[v.id])}
           </button>
         ))}
       </div>
@@ -362,7 +401,13 @@ export function Findings() {
               <button onClick={() => setParam("checks", "")} aria-label="Clear the check filter" className="hover:text-red">✕</button>
             </span>
           )}
-          {(band || source || provider || category || owner || environment || qInput || checks.length > 0) && (
+          {mustFixClass && (
+            <span className="inline-flex items-center gap-1 rounded border border-teal/60 bg-teal/5 px-2 py-0.5 text-[11px] text-teal">
+              class: {mustFixClass}
+              <button onClick={() => setParam("class", "")} aria-label="Clear the class filter" className="hover:text-red">✕</button>
+            </span>
+          )}
+          {(band || source || provider || category || owner || environment || mustFixClass || qInput || checks.length > 0) && (
             <button
               onClick={clearAll}
               className="text-[11px] text-text-3 hover:text-red transition-colors"
@@ -386,8 +431,8 @@ export function Findings() {
                 </select>
               )}
               {routed ? (
-                <span className="text-[11px] text-text-3" title="Grouped checks carry no owner or environment">
-                  owner/environment filters list instances
+                <span className="text-[11px] text-text-3" title="Grouped checks carry no owner, environment or urgency class">
+                  owner, environment and class filters list instances
                 </span>
               ) : (
                 <>
@@ -423,12 +468,12 @@ export function Findings() {
       )}
 
       {/* Main content — gated per view */}
-      {view === "mustFix" && <MustFixView filter={shared} />}
-      {view === "startHere" && <StartHereView filter={shared} />}
+      {view === "urgent" && <MustFixView filter={shared} />}
+      {view === "quickWins" && <StartHereView filter={shared} />}
       {view === "all" && (
         grouped && !routed
           ? <ClusterView band={band} source={source} provider={provider} category={category} search={q} checks={checks} />
-          : <InstanceView band={band} source={source} provider={provider} category={category} owner={owner} environment={environment} search={q} checks={checks} sort={sort} />
+          : <InstanceView band={band} source={source} provider={provider} category={category} owner={owner} environment={environment} mustFixClass={mustFixClass} search={q} checks={checks} sort={sort} />
       )}
     </div>
   );
@@ -753,7 +798,7 @@ function repoShort(repo: string): string {
 
 // ── Flat (all instances) view ─────────────────────────────────────────────────
 
-function InstanceView({ band, source, provider, category, owner, environment, search, checks = [], sort }: { band: string; source: string; provider: string; category: string; owner?: string; environment?: string; search: string; checks?: string[]; sort?: "score" | "detected" }) {
+function InstanceView({ band, source, provider, category, owner, environment, mustFixClass, search, checks = [], sort }: { band: string; source: string; provider: string; category: string; owner?: string; environment?: string; mustFixClass?: string; search: string; checks?: string[]; sort?: "score" | "detected" }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkReason, setBulkReason] = useState("");
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
@@ -768,6 +813,7 @@ function InstanceView({ band, source, provider, category, owner, environment, se
   if (sort) filter.sort = sort;
   if (owner) filter.owner = owner;
   if (environment) filter.environment = environment;
+  if (mustFixClass) filter.must_fix_class = mustFixClass;
   // Band → minScore mapping. The band pills and search live in the parent
   // toolbar; this view must not carry its own, which would shadow the parent
   // search and apply a second, different score threshold.

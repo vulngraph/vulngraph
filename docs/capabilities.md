@@ -287,7 +287,7 @@ or a non-test-mode credential leaked in a public repository). Vulngraph does not
 itself: a key is called live only when GitHub's secret-scanning validity check reports it
 `active`; with no verdict the reason says "validity unknown", and the key is still treated as
 urgent rather than safe.
-"Safe to fix" (and so the Start here list) needs positive evidence on every axis: the resource
+"Safe to fix" (and so the Findings Quick wins tab) needs positive evidence on every axis: the resource
 was seen in the last seven days, nothing in the graph depends on it, its tags classify it as
 non-production, and the reach walk measured no internet path to it. An unknown environment or
 reach is "verify first", never safe. Exposure checks, and findings on identities (the root
@@ -304,13 +304,13 @@ existing full-pass mechanism recalculates findings previously suppressed by name
 
 The must-fix class (`must_fix_class`, [ADR 044](adr/044-must-fix-prioritization.md)) is separate from
 the score band: a finding can score in the top band and not be `must_fix`, or be `must_fix` with a
-lower score. Home's fix-now card counts the top score band; the Findings **Must-fix class** tab
-lists `must_fix`. An empty tab says only that no finding is currently classed must-fix, counts the
+lower score. Home's top-band card counts the top score band and says it is not the Urgent set;
+Home's Urgent card and the Findings **Urgent** tab count and list `must_fix`. An empty tab says only that no finding is currently urgent, counts the
 findings with no class (never enriched, or classified fail-open on missing evidence) and the
-elevated ones, and says that is not evidence that nothing is reachable or exploitable
+elevated ones (linking the elevated set), and says that is not evidence that nothing is reachable or exploitable
 (`by_must_fix_class` in `GET /api/findings/summary`). A link into Findings that names a filter
 (a Home signal, Drift, Decisions, Posture) opens the **All** view, so the finding it points at is
-never hidden behind a pre-filtered tab.
+never hidden behind a pre-filtered tab; All is also the default when Urgent is empty.
 
 | Class | Shown as | Means |
 |---|---|---|
@@ -362,7 +362,7 @@ estate-wide. A package in a container image with no workload found and an unread
 `unknown`, which adds 10 points (a critical package reaches the pipeline band instead of staying
 in monitor). Proven absent adds nothing, and a package with no image lineage keeps the scoring it
 had. Moving packages into the pipeline band means one more reasoning job per finding each time the
-sweep re-queues it and more entries in Start here, so a first estate with many unread runtimes
+sweep re-queues it and more entries in Quick wins, so a first estate with many unread runtimes
 sees both rise; connecting a Kubernetes connector to each cluster brings them down. A
 known-exploited (KEV) package floors to the page band when deployed or unknown, and to the high
 band only when absent. The finding context reports `deploy_state`, the workloads running the

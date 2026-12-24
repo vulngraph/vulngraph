@@ -71,22 +71,20 @@ export function StartHereView({ filter = {} }: { filter?: FindingFilter }) {
       query={query}
       accent="teal"
       banner={
-        <div className="mb-3 rounded border border-teal/20 bg-teal/5 px-3 py-2 text-[11px] text-teal">
-          <span className="font-medium">Start here.</span> High-signal issues (score ≥ {START_HERE_MIN_SCORE} or known-exploited)
-          with <span className="font-medium">positive evidence it is safe to fix</span>: the resource is still live, nothing routes to or runs as it, it is tagged non-production, and the graph measured no internet path to it. Unknown environment or reach never qualifies, and neither do exposure checks or identities (root, users, roles).
-          Every row shows why it matters and why it won&apos;t break anything. Select and suppress in bulk once handled.
-        </div>
+        <p className="mb-3 text-[11px] text-text-2" title={`Findings scored ${START_HERE_MIN_SCORE} or more, classed safe to fix: the resource is still live, nothing routes to or runs as it, it is tagged non-production, and the graph measured no internet path to it. Exposure checks and identities (root, users, roles) never qualify.`}>
+          Low-risk fixes with evidence they&apos;re not internet-facing or production. Unknown never qualifies.
+        </p>
       }
       whyHeader={<>Why it&apos;s safe to fix</>}
       whyColumn={(f) => <WhySafe f={f} />}
       emptyState={isNarrowed(filter) ? (
-        <Empty message="No safe quick win matches these filters." />
+        <Empty message="No quick win matches these filters." />
       ) : (
-        <Empty message="No safe quick wins yet. As enrichment scores your environment, high-signal findings that are safe to fix land here — check back after the first sync completes." />
+        <Empty message="No quick wins. A finding lands here only with evidence that it is not internet-facing, not production and safe to fix; a finding whose environment or reach is unknown never does." />
       )}
       footer={(n) => (
         <>
-          <ShieldCheck className="h-3 w-3 text-teal" /> {n} safe quick win{n === 1 ? "" : "s"}
+          <ShieldCheck className="h-3 w-3 text-teal" /> {n} quick win{n === 1 ? "" : "s"}
         </>
       )}
     />

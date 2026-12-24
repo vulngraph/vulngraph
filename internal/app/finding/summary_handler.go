@@ -22,6 +22,8 @@ type SummaryResponse struct {
 	ByEnvironment map[string]int `json:"by_environment"`
 	// ByMustFixClass counts findings per must-fix class; "" is unclassified.
 	ByMustFixClass map[string]int `json:"by_must_fix_class"`
+	// QuickWins is the Findings Quick wins tab's count.
+	QuickWins int `json:"quick_wins"`
 	// RuntimeAlerts are the open runtime sensor alerts, counted apart from
 	// the findings above.
 	RuntimeAlerts int `json:"runtime_alerts"`
@@ -35,6 +37,7 @@ func NewSummaryResponse(sum Summary) SummaryResponse {
 		Total: sum.Total, BySeverity: map[string]int{}, ByBand: sum.ByBand, Unenriched: sum.Unenriched,
 		ByOwner: countsOrEmpty(sum.ByOwner), ByEnvironment: countsOrEmpty(sum.ByEnvironment),
 		ByMustFixClass: countsOrEmpty(sum.ByMustFixClass),
+		QuickWins:      sum.QuickWins,
 		RuntimeAlerts:  sum.RuntimeAlerts, ComputedAt: sum.ComputedAt.UTC(),
 	}
 	for sev, n := range sum.BySeverity {

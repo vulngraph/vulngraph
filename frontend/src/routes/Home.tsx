@@ -2,7 +2,7 @@ import { WorkerCapacityNotice } from "../components/WorkerCapacityNotice";
 import { useState, type ElementType } from "react";
 import { Link } from "@tanstack/react-router";
 import {
-  ShieldAlert, CheckCircle2, ShieldCheck, Plus, GitCompareArrows,
+  ShieldAlert, CheckCircle2, ShieldCheck, Plus, GitCompareArrows, Siren,
   MessageSquare, ChevronDown,
 } from "lucide-react";
 import {
@@ -64,6 +64,9 @@ export function Home() {
   const monitor = bands.monitor ?? 0;
   // Findings with no band yet (score=0, awaiting enrichment after sync), counted by the server.
   const unenriched = summary.data?.unenriched ?? 0;
+  // The Urgent tab's count: the must_fix class, the number the tab label shows.
+  // No class breakdown is unknown, not zero.
+  const urgentCount = summary.data?.by_must_fix_class ? summary.data.by_must_fix_class.must_fix ?? 0 : undefined;
 
   // A failed /api/connectors request must never collapse to the same 0/0 an
   // account with zero configured connectors would show — that reads as
@@ -190,12 +193,32 @@ export function Home() {
         </div>
       )}
 
-      {/* ── 1. What should I do right now? Exactly two doors. ── */}
-      <div className="grid gap-3 sm:grid-cols-2">
+      {/* ── 1. What should I do right now? The Urgent set, the top score band
+          (a different measure, labelled as one) and the verdict queue. ── */}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <ActionCard
+          value={urgentCount === undefined ? (summary.isError ? "—" : "…") : fmt(urgentCount)}
+          headline={urgentCount === 1 ? "urgent finding" : "urgent findings"}
+          state={summary.isError ? "error" : summary.isSuccess ? "ready" : "loading"}
+          errorLabel="Could not load findings"
+          zero={urgentCount === 0}
+          caution={unenriched > 0}
+          zeroHeadline="No urgent finding"
+          sub="Real attack path that is exploitable, an active threat, or a live leaked key: the Findings Urgent tab."
+          zeroSub={
+            unenriched > 0
+              ? `${fmt(unenriched)} finding${unenriched === 1 ? " is" : "s are"} not scored yet, so this is not an all-clear.`
+              : "Nothing is classed urgent. That is not evidence nothing is reachable or exploitable."
+          }
+          cta="Open Urgent"
+          href="/investigate/findings"
+          search={{ view: "urgent" }}
+          icon={Siren}
+        />
         <ActionCard
           value={summary.data ? fmt(page) : "…"}
           headline={
-            page === 1 ? "finding in the top risk band" : "findings in the top risk band"
+            `${page === 1 ? "finding" : "findings"} scored ${SCORE_THRESHOLDS.page}+ — score band, not the Urgent set`
           }
           state={summary.isError ? "error" : summary.isSuccess ? "ready" : "loading"}
           errorLabel="Could not load findings"
@@ -206,7 +229,7 @@ export function Home() {
               ? `${fmt(unenriched)} finding${unenriched === 1 ? "" : "s"} not scored yet`
               : "Nothing needs a fix right now"
           }
-          sub={`Scored ${SCORE_THRESHOLDS.page} or above. The Must-fix class on Findings is a separate, evidence-based set.`}
+          sub={`Scored ${SCORE_THRESHOLDS.page} or above. The Urgent tab on Findings is a separate, evidence-based set.`}
           zeroSub={
             unenriched > 0
               ? "Scoring runs after sync — this is not an all-clear until it finishes."

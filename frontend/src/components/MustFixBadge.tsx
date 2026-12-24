@@ -14,7 +14,7 @@ export type EnrichmentState = "never_enriched" | "stale" | "enriched";
 
 const MUST_FIX_META: Record<MustFixClass, { label: string; cls: string; icon: typeof Siren; title: string }> = {
   must_fix: {
-    label: "Must fix",
+    label: "Urgent",
     cls: "border-red/40 bg-red/15 text-red",
     icon: Siren,
     title:
@@ -25,7 +25,7 @@ const MUST_FIX_META: Record<MustFixClass, { label: string; cls: string; icon: ty
     cls: "border-amber/30 bg-amber/10 text-amber",
     icon: ArrowUpRight,
     title:
-      "High signal, not the full must-fix picture: exploitable and either internet-reachable or with a blast radius of 5+ assets; known-exploited or an active threat but short of must-fix; a confirmed malicious package, a known-exploited package (including one whose deployment is unknown — the reason says so), or vulnerable code or packages deployed to an internet-exposed workload; a non-test-mode credential (validity active or unknown) leaked in a private or internal repository; or a Kubernetes role granted to an identity outside the cluster or to 5+ subjects",
+      "High signal, not the full urgent picture: exploitable and either internet-reachable or with a blast radius of 5+ assets; known-exploited or an active threat but short of urgent; a confirmed malicious package, a known-exploited package (including one whose deployment is unknown — the reason says so), or vulnerable code or packages deployed to an internet-exposed workload; a non-test-mode credential (validity active or unknown) leaked in a private or internal repository; or a Kubernetes role granted to an identity outside the cluster or to 5+ subjects",
   },
   contained: {
     label: "Contained",
@@ -130,7 +130,13 @@ const MUST_FIX_ORDER: MustFixClass[] = ["must_fix", "elevated", "contained", "co
 // Callers show/hide it behind a "what do these mean?" toggle, matching Decisions.
 export function MustFixLegend() {
   return (
-    <div className="grid gap-2 rounded-lg border border-border-subtle bg-surface-2 p-3 sm:grid-cols-2 lg:grid-cols-5">
+    <div className="rounded-lg border border-border-subtle bg-surface-2 p-3">
+    <p className="mb-2 text-[11px] text-text-2">
+      The <span className="font-semibold">Urgent</span> tab lists the Urgent class. <span className="font-semibold">Quick wins</span> is
+      a different axis: low-risk fixes with evidence the resource is not internet-facing or production, whatever its class.
+      <span className="font-semibold"> All</span> lists everything. The Home top-band count is a score band, not the Urgent class.
+    </p>
+    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
       {MUST_FIX_ORDER.map((cls) => {
         const m = MUST_FIX_META[cls];
         const Icon = m.icon;
@@ -146,6 +152,7 @@ export function MustFixLegend() {
           </div>
         );
       })}
+    </div>
     </div>
   );
 }

@@ -3657,10 +3657,12 @@ export interface components {
             by_environment: {
                 [key: string]: number;
             };
-            /** @description Open findings per must-fix class (must_fix, elevated, contained, controlled, routine). The empty-string key counts findings with no class: never enriched, or the classifier failed open on missing evidence. An empty must-fix list is only an answer for the classified findings. */
+            /** @description Open findings per must-fix class (must_fix, elevated, contained, controlled, routine). The empty-string key counts findings with no class: never enriched, or the classifier failed open on missing evidence. An empty must-fix list is only an answer for the classified findings. The `must_fix` key is the Findings Urgent tab's count. */
             by_must_fix_class: {
                 [key: string]: number;
             };
+            /** @description Open findings classed safe to fix (`safety_class` safe) in the pipeline band or above: the Findings Quick wins tab's set (`safe=true` with `min_score` at the pipeline threshold). */
+            quick_wins: number;
         };
         /** @description All findings of one check collapsed into a single triage row. */
         FindingCluster: {

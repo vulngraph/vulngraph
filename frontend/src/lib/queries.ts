@@ -139,7 +139,8 @@ export type FindingFilter = {
   min_score?: number;
   sort?: "score" | "detected";
   safe?: boolean; // only structurally safe-to-fix findings (the "start here" worklist)
-  must_fix?: boolean; // only evidence-backed must-fix findings (the "must fix now" worklist)
+  must_fix?: boolean; // only evidence-backed must-fix findings (the Urgent tab)
+  must_fix_class?: string; // one urgency class: must_fix, elevated, contained or routine
   owner?: string; // owner team, or "unowned" (server-side; ADR 089)
   environment?: string; // prod | staging | dev | unknown (server-side)
   limit?: number; // page size; the API caps it. Used for cheap probes, not just paging.
@@ -178,6 +179,7 @@ export function useFindings(filter: FindingFilter = {}) {
       if (filter.sort === "detected") params.set("sort", "detected");
       if (filter.safe) params.set("safe", "true");
       if (filter.must_fix) params.set("must_fix", "true");
+      if (filter.must_fix_class) params.set("must_fix_class", filter.must_fix_class);
       if (filter.owner) params.set("owner", filter.owner);
       if (filter.environment) params.set("environment", filter.environment);
       if (filter.limit) params.set("limit", String(filter.limit));

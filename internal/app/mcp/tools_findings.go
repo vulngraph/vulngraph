@@ -37,7 +37,7 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			"Each row carries its suppression standing: is_suppressed / exception_expired are only present when suppression_known is true; " +
 			"suppression_known false means NOT MEASURED, never 'not suppressed'. " +
 			"Resolved findings are left out unless include_resolved is true. " +
-			"To enumerate a whole set (for example every must-fix finding, as the Must fix tab shows), page with cursor until next_cursor is absent; " +
+			"To enumerate a whole set (for example every must-fix finding, as the Findings Urgent tab shows), page with cursor until next_cursor is absent; " +
 			"count is the rows on this page, never the size of the set. " +
 			"Rows leave out the long free text (description, remediation, metadata): get_finding_context returns them for one finding.",
 		InputSchema: objSchema(map[string]any{
@@ -48,9 +48,9 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			"owner":            strProp("only findings of this owner team, or 'unowned' for findings whose owner resolved to nobody"),
 			"environment":      strProp("only findings on assets of this environment: prod, staging, dev or unknown"),
 			"min_score":        intProp("only findings with an enriched score of at least this, 0 to 100"),
-			"must_fix":         boolProp("only findings classed must-fix: the UI's Must fix tab (the same as must_fix_class must_fix)"),
-			"must_fix_class":   strProp("only findings of this urgency class: must_fix (the Must fix tab), elevated, contained or routine"),
-			"safe":             boolProp("only findings classed safe to fix"),
+			"must_fix":         boolProp("only findings classed must-fix: the UI's Urgent tab (the same as must_fix_class must_fix)"),
+			"must_fix_class":   strProp("only findings of this urgency class: must_fix (the Urgent tab), elevated, contained or routine"),
+			"safe":             boolProp("only findings classed safe to fix; with min_score 50 it is the UI's Quick wins tab"),
 			"include_resolved": boolProp("also return findings that have been resolved (default false)"),
 			"sort":             strProp("score (highest enriched score first, the default) or detected (newest first)"),
 			"limit":            intProp(fmt.Sprintf("page size (1-%d, default %d)", maxFindingsLimit, defaultFindingsLimit)),
@@ -115,7 +115,7 @@ func (h *Handler) findingRows(ctx context.Context, fs []finding.Finding) []asset
 func (h *Handler) WithFindingSummary(s FindingSummarizer) *Handler {
 	h.register(tool{
 		Name: "get_findings_summary",
-		Description: "The counts the Findings and Home pages show: open findings in total, by severity, by score band, by owner team, by environment and by must-fix class (the \"\" key is findings with no class), " +
+		Description: "The counts the Findings and Home pages show: open findings in total, by severity, by score band, by owner team, by environment and by must-fix class (the \"\" key is findings with no class; must_fix is the Urgent tab's count), quick_wins (the Quick wins tab's count: safe to fix, pipeline band or above), " +
 			"and unenriched (findings with no score yet: a score of 0 there is not a measurement). runtime_alerts are counted apart and are not in total. " +
 			"The counts are a snapshot read at computed_at, at most a few minutes old. Optional source narrows it. " +
 			"Not available to a credential limited to some accounts: the counts cover the whole estate.",

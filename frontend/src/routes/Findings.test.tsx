@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
+import { parseFilters, resolveView } from "./Findings";
 import scoreBands from "../generated/score-bands.json";
 
 function minScore(band: string): number {
@@ -283,7 +284,8 @@ test("Must fix shows an active compromise with its threat-based reason", async (
 
   expect(await screen.findByText("Credentials used outside AWS")).toBeInTheDocument();
   expect(screen.getByText(/must fix on the observed threat itself/)).toBeInTheDocument();
-  expect(screen.getByText("observed active compromise")).toBeInTheDocument();
+  expect(screen.getByText(/Real attack path that is exploitable, an active threat, or a live leaked key/)).toBeInTheDocument();
+  expect(screen.getByText("active threat", { selector: "[data-chip='why-urgent']" })).toBeInTheDocument();
 });
 
 // The search box wrote ?q= to the URL on every view, but only ClusterView/InstanceView
@@ -354,12 +356,18 @@ test("an empty Must fix list counts unclassified and elevated findings and asser
     })),
   );
 
-  renderApp("/investigate/findings");
+  // An empty Urgent tab is not the default (All is); a link to it still lands there.
+  renderApp("/investigate/findings?view=urgent");
 
-  const msg = await screen.findByText(/No finding is currently classed must-fix/);
-  expect(msg.textContent).toMatch(/30 findings have no must-fix class yet/);
+  const msg = await screen.findByText(/No finding is currently urgent/);
+  expect(msg.textContent).toMatch(/30 findings have no urgency class yet/);
   expect(msg.textContent).toMatch(/4 are elevated/);
   expect(msg.textContent).not.toMatch(/no finding is internet-reachable/i);
+  // The elevated set is one click away, listed as instances of that class.
+  const elevated = screen.getByRole("link", { name: /4 elevated: exploitable but reach or blast unknown/ });
+  const search = new URLSearchParams(elevated.getAttribute("href")?.split("?")[1]);
+  expect(search.get("view")).toBe("all");
+  expect(search.get("class")).toBe("elevated");
 });
 
 // A deep link that names a filter (Home signals, Drift, Decisions, Compliance,
@@ -397,7 +405,7 @@ test("Start here tab lists safe∩high-signal findings with their evidence", asy
   );
 
   renderApp("/investigate/findings");
-  fireEvent.click(await screen.findByRole("tab", { name: "Start here" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Quick wins" }));
 
   expect(await screen.findByText("EC2 instance has a public IP")).toBeInTheDocument();
   expect(screen.getByText("Safe to fix")).toBeInTheDocument();
@@ -435,8 +443,8 @@ test("the view switcher is three tabs — Signals/Hygiene/Timeline/Drift are gon
   renderApp("/investigate/findings");
 
   // The three that remain.
-  expect(await screen.findByRole("tab", { name: "Must-fix class" })).toBeInTheDocument();
-  expect(screen.getByRole("tab", { name: "Start here" })).toBeInTheDocument();
+  expect(await screen.findByRole("tab", { name: "Urgent" })).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "Quick wins" })).toBeInTheDocument();
   expect(screen.getByRole("tab", { name: "All" })).toBeInTheDocument();
   // Signals folded into the band filter; Hygiene/Timeline into the sort control;
   // Drift is its own route (/investigate/drift) under the Investigate sub-nav.
@@ -565,7 +573,7 @@ test("owner and environment filters go server-side and list instances, with owne
   await waitFor(() => {
     expect(seen.some((p) => p.get("owner") === "payments" && p.get("environment") === "prod")).toBe(true);
   });
-  expect(screen.getByText(/owner\/environment filters list instances/)).toBeInTheDocument();
+  expect(screen.getByText(/owner, environment and class filters list instances/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Export CSV" })).toBeInTheDocument();
 });
 
@@ -690,8 +698,8 @@ test("changing a filter on Must fix keeps the tab and filters the worklist", asy
 
   await waitFor(() =>
     expect(seen.some((p) => p.get("must_fix") === "true" && p.get("category") === "network")).toBe(true));
-  expect(screen.getByRole("tab", { name: "Must-fix class" })).toHaveAttribute("aria-selected", "true");
-  expect(await screen.findByText("No must-fix-class finding matches these filters.")).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "Urgent" })).toHaveAttribute("aria-selected", "true");
+  expect(await screen.findByText("No urgent finding matches these filters.")).toBeInTheDocument();
 });
 
 test("a worklist tab says the band and check filters apply on All only", async () => {
@@ -729,4 +737,52 @@ test("a long check id on a worklist row wraps", async () => {
   const cell = await screen.findByText(id);
   expect(cell).toHaveClass("break-all", "min-w-0");
   expect(cell.parentElement).toHaveClass("flex-wrap", "min-w-0");
+});
+
+// The tabs are Urgent, Quick wins and All, each with its count; the old view
+// names still land on the tabs that replaced them.
+test("old view names map to the new tabs", () => {
+  expect(parseFilters({ view: "mustFix" }).view).toBe("urgent");
+  expect(parseFilters({ view: "mustfix" }).view).toBe("urgent");
+  expect(parseFilters({ view: "startHere" }).view).toBe("quickWins");
+  expect(parseFilters({ view: "quickWins" }).view).toBe("quickWins");
+  expect(parseFilters({ view: "signals" })).toMatchObject({ view: "all", band: "high" });
+});
+
+test("the default tab is Urgent unless Urgent is known empty, and any filter opens All", () => {
+  expect(resolveView(parseFilters({}), 3)).toBe("urgent");
+  expect(resolveView(parseFilters({}), undefined)).toBe("urgent");
+  expect(resolveView(parseFilters({}), 0)).toBe("all");
+  expect(resolveView(parseFilters({ q: "x" }), 3)).toBe("all");
+  expect(resolveView(parseFilters({ view: "urgent" }), 0)).toBe("urgent");
+});
+
+test("each tab label carries its count, and an empty Urgent opens All", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/summary", () => HttpResponse.json({
+      ...emptySummary, total: 50, by_must_fix_class: { must_fix: 0, elevated: 2 }, quick_wins: 7,
+    })),
+    ...grouped([sampleCluster]),
+  );
+  renderApp("/investigate/findings");
+  expect(await screen.findByRole("tab", { name: "Urgent (0)" })).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "Quick wins (7)" })).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "All (50)" })).toHaveAttribute("aria-selected", "true");
+});
+
+test("a saved Start here link opens Quick wins with its explainer", async () => {
+  server.use(meHandler("viewer"));
+  renderApp("/investigate/findings?view=startHere");
+  expect(await screen.findByRole("tab", { name: /^Quick wins/ })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByText("Low-risk fixes with evidence they're not internet-facing or production. Unknown never qualifies.")).toBeInTheDocument();
+});
+
+test("why-urgent chips name the evidence the reason states", async () => {
+  const { urgentChips } = await import("../lib/urgency");
+  expect(urgentChips("modeled internet path (weighted distance 1) · known-exploited (KEV) · blast radius 7")).toEqual(["reach", "KEV", "blast 7"]);
+  expect(urgentChips("must fix on the observed threat itself, whatever its reach or blast radius · active compromise detected · blast radius unmeasured")).toEqual(["active threat"]);
+  expect(urgentChips("live credential exposed in org/repo — GitHub's validity check reports it active")).toEqual(["leaked live key"]);
+  expect(urgentChips("not reachable from the internet (exploitable from any internal foothold) · blast radius 3")).toEqual([]);
+  expect(urgentChips(undefined)).toEqual([]);
 });

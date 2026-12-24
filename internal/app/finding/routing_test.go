@@ -102,13 +102,27 @@ func TestFindingUnowned(t *testing.T) {
 
 func TestSummaryAdd_KeepsUnresolvedAndUnownedApart(t *testing.T) {
 	s := newSummary()
-	s.add(SeverityHigh, "page", "payments", "prod", "must_fix", 2)
-	s.add(SeverityLow, "", OwnerUnowned, "unknown", "", 3)
-	s.add(SeverityLow, "", "", "", "", 4)
+	s.add(SeverityHigh, "page", "payments", "prod", "must_fix", false, 2)
+	s.add(SeverityLow, "", OwnerUnowned, "unknown", "", false, 3)
+	s.add(SeverityLow, "", "", "", "", false, 4)
 	require.Equal(t, 9, s.Total)
 	require.Equal(t, map[string]int{"payments": 2, OwnerUnowned: 3, "": 4}, s.ByOwner)
 	require.Equal(t, map[string]int{"prod": 2, "unknown": 3, "": 4}, s.ByEnvironment)
 	require.Equal(t, map[string]int{"page": 2}, s.ByBand)
 	require.Equal(t, map[string]int{"must_fix": 2, "": 7}, s.ByMustFixClass, "unclassified findings keep their own bucket")
 	require.Equal(t, 7, s.Unenriched, "findings with no band are counted as unenriched")
+}
+
+// Quick wins counts what the Quick wins tab lists: classed safe, at or above
+// the pipeline band. A safe finding in the monitor band, or a banded one not
+// classed safe, is not a quick win.
+func TestSummaryAdd_QuickWinsAreSafeAtOrAbovePipeline(t *testing.T) {
+	s := newSummary()
+	s.add(SeverityHigh, "high", "", "dev", "routine", true, 2)
+	s.add(SeverityMedium, "pipeline", "", "dev", "routine", true, 1)
+	s.add(SeverityLow, "monitor", "", "dev", "routine", true, 5)
+	s.add(SeverityHigh, "page", "", "prod", "must_fix", false, 3)
+	s.add(SeverityLow, "", "", "", "", true, 4)
+	require.Equal(t, 3, s.QuickWins)
+	require.Equal(t, 3, NewSummaryResponse(s).QuickWins)
 }

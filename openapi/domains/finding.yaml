@@ -130,6 +130,10 @@ components:
             in: query
             description: Only these exact check ids, comma-separated (at most 200).
             schema: { type: string }
+          - name: limit
+            in: query
+            description: Return only the worst N clusters (default and maximum 500). Does not affect `total_checks`.
+            schema: { type: integer, minimum: 1, maximum: 500 }
         responses:
           '200':
             description: >-

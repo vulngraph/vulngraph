@@ -1623,6 +1623,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/queue/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Counts of the decision queue, without the queue
+         * @description The same queue GET /api/queue returns, counted: `proposals` is the queued clusters, `verdicts` the decisions they need once pattern groups (the Decisions page's grouping) count as one. A failed read is an error, never a zero count.
+         */
+        get: operations["getQueueSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/queue/resolve": {
         parameters: {
             query?: never;
@@ -5299,6 +5319,11 @@ export interface components {
         Queue: {
             items: components["schemas"]["QueueItem"][];
         };
+        /** @description The decision queue's counts. verdicts <= proposals. */
+        QueueSummary: {
+            proposals: number;
+            verdicts: number;
+        };
         /** @description A governor's verdict on a queued cluster. */
         ResolveRequest: {
             /** @description Every id must have a pending decision not already resolved at its current context fingerprint, all with one action class; otherwise 409. */
@@ -7779,6 +7804,8 @@ export interface operations {
                 q?: string;
                 /** @description Only these exact check ids, comma-separated (at most 200). */
                 checks?: string;
+                /** @description Return only the worst N clusters (default and maximum 500). Does not affect `total_checks`. */
+                limit?: number;
             };
             header?: never;
             path?: never;
@@ -9295,6 +9322,27 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getQueueSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The queue's counts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueSummary"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
         };
     };

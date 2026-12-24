@@ -6,6 +6,13 @@ import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
 import type { QueueItem } from "../lib/api";
 import { queueVerdicts } from "./queue";
+import sharedVerdictCasesJSON from "../../../internal/app/govern/testdata/queue_verdicts.json";
+
+const sharedVerdictCases = sharedVerdictCasesJSON as Array<{
+  name: string;
+  items: Array<{ check_id?: string; title: string; action_class: string; safety_band: string }>;
+  verdicts: number;
+}>;
 
 function item(over: Partial<QueueItem>): QueueItem {
   return {
@@ -255,4 +262,15 @@ test("queueVerdicts counts a pattern group once and never exceeds proposals", ()
   const got = queueVerdicts(many);
   expect(got.proposals).toBe(10);
   expect(got.verdicts).toBeLessThanOrEqual(got.proposals);
+});
+
+// The cases GET /api/queue/summary is tested against (Go: govern
+// TestSummarizeQueue_SharedCases). Home shows the server's count and links to
+// this page, so both must group the same way.
+test("queueVerdicts agrees with the server's queue summary on the shared cases", () => {
+  expect(sharedVerdictCases.length).toBeGreaterThan(0);
+  sharedVerdictCases.forEach((c, i) => {
+    const items = c.items.map((it, j) => item({ ...it, cluster_key: `k${i}-${j}` }));
+    expect(queueVerdicts(items), c.name).toEqual({ verdicts: c.verdicts, proposals: c.items.length });
+  });
 });

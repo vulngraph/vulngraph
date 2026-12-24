@@ -1,6 +1,7 @@
 package finding
 
 import (
+	"net/url"
 	"strings"
 	"testing"
 
@@ -22,6 +23,53 @@ func TestClustersQuery_GroupsBySourceAndCheck(t *testing.T) {
 			require.Contains(t, compact, "GROUP BY source,check_id", q)
 			require.NotContains(t, compact, "any(source)")
 			require.NotContains(t, compact, "uniq(resource_id)")
+		})
+	}
+}
+
+// ?limit= shortens the page and never lengthens it past clusterLimit; the
+// limit is the statement's last argument in both query forms.
+func TestClustersQuery_Limit(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		f    Filter
+		want int
+	}{
+		{"default", Filter{}, clusterLimit},
+		{"top few", Filter{Limit: 5}, 5},
+		{"filtered top few", Filter{Source: "cspm", Limit: 5}, 5},
+		{"at the cap", Filter{Limit: clusterLimit}, clusterLimit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, args := clustersQuery(tc.f)
+			require.Equal(t, tc.want, args[len(args)-1])
+		})
+	}
+}
+
+func TestParseClusterFilter_Limit(t *testing.T) {
+	for _, tc := range []struct {
+		query   string
+		want    int
+		wantErr bool
+	}{
+		{"", 0, false},
+		{"limit=5", 5, false},
+		{"limit=500", 500, false},
+		{"limit=0", 0, true},
+		{"limit=501", 0, true},
+		{"limit=x", 0, true},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			q, err := url.ParseQuery(tc.query)
+			require.NoError(t, err)
+			f, err := ParseClusterFilter(q)
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, f.Limit)
 		})
 	}
 }

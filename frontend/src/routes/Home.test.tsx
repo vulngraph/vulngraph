@@ -39,7 +39,7 @@ function baseHandlers() {
     http.get("/api/findings/clusters", () => HttpResponse.json(clusterData)),
     http.get("/api/assets/summary", () => HttpResponse.json(assetSummaryData)),
     http.get("/api/drift/events", () => HttpResponse.json(driftData)),
-    http.get("/api/queue", () => HttpResponse.json({ items: [] })),
+    http.get("/api/queue/summary", () => HttpResponse.json({ proposals: 0, verdicts: 0 })),
     // The must-fix worklist behind the "Fix now" action card.
     http.get("/api/findings", () =>
       HttpResponse.json({ items: [{ id: "mf1" }, { id: "mf2" }], next_cursor: "" })),
@@ -108,14 +108,8 @@ test("the top-band card links to the page band filter", async () => {
 // Home's verdict card counts the open queue; the footer counts the decision
 // trail. The two are labelled apart, and the trail is never "awaiting".
 test("the verdict card counts the queue and the trail reads as history", async () => {
-  const item = (key: string, check: string) => ({
-    cluster_key: key, title: check, check_id: check, action_class: "rotate", summary: "", outcome: "escalated",
-    confidence_band: "low", worst_score: 50, worst_band: "high", blast_radius: 1, blast_radius_known: true,
-    cove_concerns: [], safety_band: "review", unused_count: 0, count: 1, resources: [], finding_ids: [key],
-    confidence_reason: "unknown",
-  });
   server.use(
-    http.get("/api/queue", () => HttpResponse.json({ items: [item("a", "c1"), item("b", "c1"), item("c", "c2")] })),
+    http.get("/api/queue/summary", () => HttpResponse.json({ proposals: 3, verdicts: 2 })),
     http.get("/api/decisions/summary", () => HttpResponse.json({
       total: 2000, observed: 0, escalated: 1258, parked_for_approval: 30, suppressed_by_verdict: 0, quick_wins: 0,
       unique_resources: 0, action_classes: {}, confidence_bands: {}, escalation_reasons: {}, confidence_reasons: {},
@@ -279,7 +273,7 @@ test("a fully synced connector still reads as synced with the all-clear banner",
 
 test("a failed verdict queue shows an error, not 'No verdicts waiting'", async () => {
   server.use(
-    http.get("/api/queue", () => HttpResponse.json({ detail: "boom" }, { status: 500 })),
+    http.get("/api/queue/summary", () => HttpResponse.json({ detail: "boom" }, { status: 500 })),
     ...baseHandlers(),
   );
   renderApp("/");
@@ -442,4 +436,25 @@ test("tiles show no zeros while their data is loading", async () => {
   expect(await screen.findByText("connectors synced")).toBeInTheDocument();
   expect(screen.queryByText("0/0")).not.toBeInTheDocument();
   expect(screen.queryByText(/0 more in the pipeline/)).not.toBeInTheDocument();
+});
+
+// Home asks for counts and the few rows it shows, never the full lists behind
+// them: the queue's summary, five decisions, the worst clusters.
+test("Home requests only what it displays", async () => {
+  const urls: string[] = [];
+  server.events.on("request:start", ({ request }) => {
+    urls.push(new URL(request.url).pathname + new URL(request.url).search);
+  });
+  server.use(...baseHandlers());
+  renderApp("/");
+  expect(await screen.findByText("1/2")).toBeInTheDocument();
+  expect(await screen.findByText("HTTP/2 Stream Cancellation Attack")).toBeInTheDocument();
+  server.events.removeAllListeners();
+
+  expect(urls).toContain("/api/queue/summary");
+  expect(urls).not.toContain("/api/queue");
+  expect(urls).toContain("/api/decisions?limit=5");
+  expect(urls).not.toContain("/api/decisions");
+  expect(urls).toContain("/api/findings/clusters?limit=20");
+  expect(urls).not.toContain("/api/findings/clusters");
 });

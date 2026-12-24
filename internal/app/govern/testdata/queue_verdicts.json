@@ -1,0 +1,60 @@
+[
+  { "name": "empty queue", "items": [], "verdicts": 0 },
+  {
+    "name": "an exact pattern of two is one verdict",
+    "items": [
+      { "check_id": "c1", "title": "c1", "action_class": "rotate", "safety_band": "risky" },
+      { "check_id": "c1", "title": "c1", "action_class": "rotate", "safety_band": "risky" },
+      { "check_id": "c2", "title": "c2", "action_class": "rotate", "safety_band": "risky" }
+    ],
+    "verdicts": 2
+  },
+  {
+    "name": "the same check under another action class is another pattern",
+    "items": [
+      { "check_id": "c1", "title": "c1", "action_class": "rotate", "safety_band": "risky" },
+      { "check_id": "c1", "title": "c1", "action_class": "isolate", "safety_band": "risky" }
+    ],
+    "verdicts": 2
+  },
+  {
+    "name": "groups never mix safety tiers; an unknown band is its own tier",
+    "items": [
+      { "check_id": "c1", "title": "c1", "action_class": "rotate", "safety_band": "safe" },
+      { "check_id": "c1", "title": "c1", "action_class": "rotate", "safety_band": "risky" },
+      { "check_id": "c1", "title": "c1", "action_class": "rotate", "safety_band": "" },
+      { "check_id": "c1", "title": "c1", "action_class": "rotate", "safety_band": "review" }
+    ],
+    "verdicts": 3
+  },
+  {
+    "name": "a title family of three is one verdict, of two is two",
+    "items": [
+      { "check_id": "p1", "title": "Privesc: iam:PassRole", "action_class": "modify", "safety_band": "caution" },
+      { "check_id": "p2", "title": "Privesc: sts:AssumeRole", "action_class": "modify", "safety_band": "caution" },
+      { "check_id": "p3", "title": "Privesc : lambda", "action_class": "modify", "safety_band": "caution" },
+      { "check_id": "e1", "title": "Exposure: port 22", "action_class": "isolate", "safety_band": "caution" },
+      { "check_id": "e2", "title": "Exposure: port 3389", "action_class": "isolate", "safety_band": "caution" }
+    ],
+    "verdicts": 3
+  },
+  {
+    "name": "an item already in an exact pattern does not count toward a family",
+    "items": [
+      { "check_id": "p1", "title": "Privesc: a", "action_class": "modify", "safety_band": "risky" },
+      { "check_id": "p1", "title": "Privesc: a", "action_class": "modify", "safety_band": "risky" },
+      { "check_id": "p2", "title": "Privesc: b", "action_class": "modify", "safety_band": "risky" },
+      { "check_id": "p3", "title": "Privesc: c", "action_class": "modify", "safety_band": "risky" }
+    ],
+    "verdicts": 3
+  },
+  {
+    "name": "no check id: the title is the pattern; a leading colon is no family",
+    "items": [
+      { "title": "Open bucket", "action_class": "modify", "safety_band": "safe" },
+      { "title": "Open bucket", "action_class": "modify", "safety_band": "safe" },
+      { "title": ":x", "action_class": "modify", "safety_band": "safe" }
+    ],
+    "verdicts": 2
+  }
+]

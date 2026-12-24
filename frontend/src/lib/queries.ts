@@ -213,7 +213,9 @@ export function useFindingClusters(filter: FindingClusterFilter = {}) {
   return useQuery(findingClustersQuery(filter));
 }
 
-export type FindingClusterFilter = FindingCheckFilter & { source?: string };
+// limit asks for only the worst N clusters (1–500); total_checks still counts
+// them all.
+export type FindingClusterFilter = FindingCheckFilter & { source?: string; limit?: number };
 type FindingClusters = { items: FindingCluster[]; total_checks: number; truncated: boolean };
 
 function findingClustersQuery(filter: FindingClusterFilter) {
@@ -227,6 +229,7 @@ function findingClustersQuery(filter: FindingClusterFilter) {
       const params = new URLSearchParams();
       if (filter.source) params.set("source", filter.source);
       setCheckParams(params, filter);
+      if (filter.limit) params.set("limit", String(filter.limit));
       const qs = params.toString();
       return api.get<FindingClusters>(`/api/findings/clusters${qs ? `?${qs}` : ""}`);
     },
@@ -1388,6 +1391,17 @@ export function useQueue(actionClass?: string) {
   });
 }
 
+// QueueSummary mirrors GET /api/queue/summary: the open queue counted the way
+// queueVerdicts counts it, without sending the queue.
+export type QueueSummary = { proposals: number; verdicts: number };
+
+export function useQueueSummary() {
+  return useQuery({
+    queryKey: ["queue", "summary"],
+    queryFn: () => api.get<QueueSummary>("/api/queue/summary"),
+  });
+}
+
 export interface ResolveInput {
   finding_ids: string[];
   cluster_key?: string;
@@ -1421,6 +1435,15 @@ export function invalidateQueue(qc: ReturnType<typeof useQueryClient>) {
 // (count + latest). The Decisions route uses useDecisionsInfinite for paging.
 export function useDecisions() {
   return useQuery({ queryKey: ["decisions"], queryFn: () => api.get<DecisionPage>("/api/decisions") });
+}
+
+// useRecentDecisions reads only the newest `limit` decisions, for a reader that
+// shows a few rows rather than the trail.
+export function useRecentDecisions(limit: number) {
+  return useQuery({
+    queryKey: ["decisions", "recent", limit],
+    queryFn: () => api.get<DecisionPage>(`/api/decisions?limit=${limit}`),
+  });
 }
 
 // DecisionsSummary mirrors GET /api/decisions/summary — whole-trail aggregates

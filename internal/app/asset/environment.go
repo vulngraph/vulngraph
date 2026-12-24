@@ -55,6 +55,9 @@ const (
 const (
 	EnvSourceConnector        = "connector"
 	EnvSourceConnectorAccount = "connector_account"
+	// EnvSourceConflictDeclaredProd: the connector declares prod and the
+	// resource's own evidence names a non-production stage.
+	EnvSourceConflictDeclaredProd = "conflict:declared_prod"
 )
 
 // ParseDeclaredEnvironment is a declared environment value: prod, staging or
@@ -103,7 +106,9 @@ var negationTokens = map[string]bool{"non": true, "not": true, "nonprod": true, 
 //  3. the Kubernetes namespace (tag or metadata "namespace")
 //  4. the operator's declaration on the connector, for the asset's account or
 //     the connector as a whole (MetaDeclaredEnvironment, stamped at sync): a
-//     resource's own tag is more specific, so it wins
+//     resource's own tag is more specific, so it wins, except that a
+//     declared prod is never overridden by non-production evidence (the two
+//     then yield unknown, EnvSourceConflictDeclaredProd)
 //  5. the account id, when it is a name rather than a number (GCP project ids
 //     such as "acme-prod-1"; AWS account ids are numeric and say nothing)
 //
@@ -111,23 +116,24 @@ var negationTokens = map[string]bool{"non": true, "not": true, "nonprod": true, 
 // neither answer is trustworthy, and Unknown already fails closed wherever it
 // matters.
 func ClassifyEnvironment(a Asset) EnvClassification {
-	if c, ok := classifyKeyed(a.Tags, "tag"); ok {
-		return c
-	}
-	if c, ok := classifyKeyed(a.Metadata, "metadata"); ok {
-		return c
-	}
-	for _, ns := range []string{a.Tags["namespace"], a.Metadata["namespace"]} {
-		if env := classifyValue(ns); env != "" {
-			return EnvClassification{Env: env, Source: "namespace"}
+	declared, isDeclared := ParseDeclaredEnvironment(a.Metadata[MetaDeclaredEnvironment])
+	if c, ok := ownEnvironment(a); ok {
+		// A production declaration is never talked down by the resource's own
+		// non-production evidence: a namespace "dev-tools" or a tag tier=dev
+		// is weak beside an operator saying the account is prod, and a wrong
+		// non-prod answer lifts production caution. The two disagree, so the
+		// answer is unknown, which every guard treats as prod.
+		if isDeclared && declared == EnvProd && c.Env.Known() && c.Env != EnvProd {
+			return EnvClassification{Env: EnvUnknown, Source: EnvSourceConflictDeclaredProd}
 		}
+		return c
 	}
-	if env, ok := ParseDeclaredEnvironment(a.Metadata[MetaDeclaredEnvironment]); ok {
+	if isDeclared {
 		source := EnvSourceConnector
 		if a.Metadata[MetaDeclaredEnvironmentSource] == EnvSourceConnectorAccount {
 			source = EnvSourceConnectorAccount
 		}
-		return EnvClassification{Env: env, Source: source}
+		return EnvClassification{Env: declared, Source: source}
 	}
 	if hasLetter(a.AccountID) {
 		if env := classifyValue(a.AccountID); env != "" {
@@ -135,6 +141,23 @@ func ClassifyEnvironment(a Asset) EnvClassification {
 		}
 	}
 	return EnvClassification{Env: EnvUnknown}
+}
+
+// ownEnvironment is the resource's own evidence: tiers 1-3 of
+// ClassifyEnvironment. ok is false when none of them named a stage.
+func ownEnvironment(a Asset) (EnvClassification, bool) {
+	if c, ok := classifyKeyed(a.Tags, "tag"); ok {
+		return c, true
+	}
+	if c, ok := classifyKeyed(a.Metadata, "metadata"); ok {
+		return c, true
+	}
+	for _, ns := range []string{a.Tags["namespace"], a.Metadata["namespace"]} {
+		if env := classifyValue(ns); env != "" {
+			return EnvClassification{Env: env, Source: "namespace"}, true
+		}
+	}
+	return EnvClassification{}, false
 }
 
 // classifyKeyed classifies one key/value tier. ok is false when no

@@ -190,6 +190,24 @@ func (p pageRunners) ByIDs(ctx context.Context, ids []string) ([]asset.Asset, er
 	return pageByIDs(ctx, p.RunnerLineage, ids)
 }
 
+// LineageSources and LineageTargets share the keys pageLineage uses, so the
+// supply-chain walk and runner routing read a package's lineage once a page.
+func (p pageRunners) LineageSources(ctx context.Context, ids []string, edgeType string, limit int) ([]asset.Edge, bool, error) {
+	r, err := pageRead(ctx, p.RunnerLineage, "lineage_sources", pageIDs(edgeType+"\x00"+strconv.Itoa(limit), ids), nil, func() (edgesRead, error) {
+		e, t, err := p.RunnerLineage.LineageSources(ctx, ids, edgeType, limit)
+		return edgesRead{e, t}, err
+	})
+	return slices.Clone(r.edges), r.truncated, err
+}
+
+func (p pageRunners) LineageTargets(ctx context.Context, ids []string, edgeType string, limit int) ([]asset.Edge, bool, error) {
+	r, err := pageRead(ctx, p.RunnerLineage, "lineage_targets", pageIDs(edgeType+"\x00"+strconv.Itoa(limit), ids), nil, func() (edgesRead, error) {
+		e, t, err := p.RunnerLineage.LineageTargets(ctx, ids, edgeType, limit)
+		return edgesRead{e, t}, err
+	})
+	return slices.Clone(r.edges), r.truncated, err
+}
+
 func (p pageRunners) EdgesOutBatch(ctx context.Context, srcIDs []string, edgeType string) ([]asset.Edge, error) {
 	out, err := pageRead(ctx, p.RunnerLineage, "edges_out_batch", pageIDs(edgeType, srcIDs), nil, func() ([]asset.Edge, error) {
 		return p.RunnerLineage.EdgesOutBatch(ctx, srcIDs, edgeType)

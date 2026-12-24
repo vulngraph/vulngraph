@@ -26,6 +26,10 @@ const maxRoutingRunners = 200
 // is a defined_in read plus a repo read.
 const maxOwnerRunners = 5
 
+// maxImageTargets bounds the read of which images a package's workloads run;
+// a capped read leaves the environment unknown rather than non-production.
+const maxImageTargets = 1000
+
 // RunnerLineage reads what runs a package or an image. asset.Service
 // implements it.
 type RunnerLineage interface {
@@ -33,6 +37,7 @@ type RunnerLineage interface {
 	EdgesOutBatch(ctx context.Context, srcIDs []string, edgeType string) ([]asset.Edge, error)
 	ByIDs(ctx context.Context, ids []string) ([]asset.Asset, error)
 	LineageSources(ctx context.Context, ids []string, edgeType string, limit int) ([]asset.Edge, bool, error)
+	LineageTargets(ctx context.Context, ids []string, edgeType string, limit int) ([]asset.Edge, bool, error)
 }
 
 // WithPackageRunners routes supply-chain package findings to their runners'
@@ -46,14 +51,21 @@ func WithPackageRunners(r RunnerLineage) Option {
 // runners. Any failed read is an error — the caller leaves routing unresolved,
 // never "unowned".
 func (s *Service) packageRouting(ctx context.Context, f finding.Finding) (asset.Ownership, string, error) {
-	ids, _, err := s.packageSources(ctx, f.ResourceID, "runs_package", "depends_on")
+	runIDs, runComplete, err := s.packageSources(ctx, f.ResourceID, "runs_package")
 	if err != nil {
 		return asset.Ownership{}, "", fmt.Errorf("packageRouting: %w", err)
 	}
+	depIDs, _, err := s.packageSources(ctx, f.ResourceID, "depends_on")
+	if err != nil {
+		return asset.Ownership{}, "", fmt.Errorf("packageRouting: %w", err)
+	}
+	ids := uniqueStrings(append(append([]string{}, runIDs...), depIDs...))
+	sort.Strings(ids)
+	ids = ids[:min(len(ids), maxRoutingRunners)]
 	if len(ids) == 0 {
 		return asset.Ownership{Source: asset.OwnerSourceNone}, string(asset.EnvUnknown), nil
 	}
-	env, err := s.packageEnvironment(ctx, f.ResourceID)
+	env, err := s.runnersEnvironment(ctx, runIDs, runComplete)
 	if err != nil {
 		return asset.Ownership{}, "", fmt.Errorf("packageRouting: %w", err)
 	}
@@ -114,19 +126,15 @@ func (s *Service) packageEnvironment(ctx context.Context, packageID string) (ass
 	return s.runnersEnvironment(ctx, ids, complete)
 }
 
-// packageSources is the sources of the package's edges of the given types, in
-// id order, at most maxRoutingRunners; complete is false when the cap cut the
-// set.
-func (s *Service) packageSources(ctx context.Context, packageID string, edgeTypes ...string) ([]string, bool, error) {
-	var ids []string
-	for _, et := range edgeTypes {
-		edges, err := pageRunners{s.runners}.EdgesInto(ctx, packageID, et)
-		if err != nil {
-			return nil, false, fmt.Errorf("%s: %w", et, err)
-		}
-		ids = append(ids, uniqueSrcIDs(edges)...)
+// packageSources is the sources of the package's edges of one type, in id
+// order, at most maxRoutingRunners; complete is false when the cap cut the
+// set. Owner routing and the environment share the one runs_package read.
+func (s *Service) packageSources(ctx context.Context, packageID, edgeType string) ([]string, bool, error) {
+	edges, err := pageRunners{s.runners}.EdgesInto(ctx, packageID, edgeType)
+	if err != nil {
+		return nil, false, fmt.Errorf("%s: %w", edgeType, err)
 	}
-	ids = uniqueStrings(ids)
+	ids := uniqueStrings(uniqueSrcIDs(edges))
 	sort.Strings(ids)
 	complete := len(ids) <= maxRoutingRunners
 	return ids[:min(len(ids), maxRoutingRunners)], complete, nil
@@ -166,40 +174,56 @@ func (s *Service) runnersEnvironment(ctx context.Context, ids []string, complete
 }
 
 // imagesEnvironments is the environments that place a set of images: those
-// of the workloads that run any of them (runs_image, one batched read), plus
-// an image's own when it is production (an image declared prod stays prod).
-// Images no workload runs are placed by their own classification (a
-// registry's connector declaration, say). complete is false when the workload
-// read was capped or a workload is not in inventory.
+// of the workloads that run any of them (runs_image), plus an image's own when
+// it is production. An image no workload runs places nothing it can vouch
+// for: a missing runs_image edge is not evidence of where it runs, and its
+// own row usually carries only the registry account's declaration, so it
+// counts as unknown unless its own classification is production. complete is
+// false when a read was capped or a workload is not in inventory.
 func (s *Service) imagesEnvironments(ctx context.Context, images []asset.Asset) ([]asset.Environment, bool, error) {
 	ids := make([]string, len(images))
-	var envs []asset.Environment
 	for i, a := range images {
 		ids[i] = a.ID
-		if own := asset.ClassifyEnvironment(a).Env; own == asset.EnvProd {
-			envs = append(envs, own)
-		}
 	}
 	edges, truncated, err := pageRunners{s.runners}.LineageSources(ctx, ids, "runs_image", maxRoutingRunners)
 	if err != nil {
 		return nil, false, fmt.Errorf("image workloads: %w", err)
 	}
 	workloadIDs := uniqueSrcIDs(edges)
-	if len(workloadIDs) == 0 {
-		envs = envs[:0]
-		for _, a := range images {
-			envs = append(envs, asset.ClassifyEnvironment(a).Env)
+	complete := !truncated
+	var envs []asset.Environment
+	ran := map[string]bool{}
+	if len(workloadIDs) > 0 {
+		workloads, err := pageRunners{s.runners}.ByIDs(ctx, workloadIDs)
+		if err != nil {
+			return nil, false, fmt.Errorf("image workloads: %w", err)
 		}
-		return envs, !truncated, nil
+		complete = complete && len(workloads) == len(workloadIDs)
+		for _, w := range workloads {
+			envs = append(envs, asset.ClassifyEnvironment(w).Env)
+		}
+		// Which of the images those workloads run: an image none of them runs
+		// must still count, or a dev pod on one image would place a package
+		// that another, unplaced image also ships.
+		run, cut, err := pageRunners{s.runners}.LineageTargets(ctx, workloadIDs, "runs_image", maxImageTargets)
+		if err != nil {
+			return nil, false, fmt.Errorf("images run: %w", err)
+		}
+		complete = complete && !cut
+		for _, e := range run {
+			ran[e.DstID] = true
+		}
 	}
-	workloads, err := pageRunners{s.runners}.ByIDs(ctx, workloadIDs)
-	if err != nil {
-		return nil, false, fmt.Errorf("image workloads: %w", err)
+	for _, a := range images {
+		own := asset.ClassifyEnvironment(a).Env
+		switch {
+		case own == asset.EnvProd:
+			envs = append(envs, own)
+		case !ran[a.ID]:
+			envs = append(envs, asset.EnvUnknown)
+		}
 	}
-	for _, w := range workloads {
-		envs = append(envs, asset.ClassifyEnvironment(w).Env)
-	}
-	return envs, !truncated && len(workloads) == len(workloadIDs), nil
+	return envs, complete, nil
 }
 
 // envOfRunners is the environment a set of runners puts what they run in.

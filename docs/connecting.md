@@ -607,8 +607,10 @@ project or Azure subscription). An account entry wins over the whole-connector v
 child account uses its own declaration first, then its organization's. The next sync stamps the
 declaration on every asset the connector collects, and the findings on those assets are re-placed.
 A resource's own `env`/`environment`/`stage`/`tier` tag or Kubernetes namespace still wins over a
-declaration. Packages and container images take the environment of the hosts and workloads that run
-them. Without a declaration, a tag or a namespace the environment stays unknown, which every guard
+declaration, except that a declared prod is never talked down: an asset in a prod-declared account
+whose own evidence names another stage reads as unknown. Packages and container images take the
+environment of the hosts and workloads that run them; an image no workload runs is unknown unless it
+is itself tagged prod. Without a declaration, a tag or a namespace the environment stays unknown, which every guard
 treats as production; Vulngraph does not guess an environment from a resource or connector name.
 The same declaration is `PUT /api/connectors/{id}/environment` (admin session, not an API key).
 

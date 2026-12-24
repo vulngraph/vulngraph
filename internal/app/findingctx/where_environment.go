@@ -14,19 +14,25 @@ func environmentLine(fc FindingContext) WhereLine {
 	f := fc.Finding
 	c := fc.Provenance.Env
 	runsElsewhere := whereKind(f) == WhereKindPackage || whereKind(f) == WhereKindImage
+	// A package's or image's own row (c) says where it is stored, not where it
+	// runs: only routing's answer from its runners places it, so its own
+	// classification never stands in for that answer.
 	if env := f.Environment; env != "" && env != string(asset.EnvUnknown) {
 		switch {
-		case c.Env == asset.Environment(env) && c.Source != "":
-			return line(WhereKnown, env+" ("+envSourceWords(c.Source)+")")
 		case runsElsewhere:
 			return line(WhereKnown, env+" (where the workloads and hosts that run it run)")
+		case c.Env == asset.Environment(env) && c.Source != "":
+			return line(WhereKnown, env+" ("+envSourceWords(c.Source)+")")
 		}
 		return line(WhereKnown, env)
 	}
-	if c.Env.Known() {
+	if c.Env.Known() && !runsElsewhere {
 		return line(WhereKnown, string(c.Env)+" ("+envSourceWords(c.Source)+")")
 	}
-	if tier, ok := strings.CutPrefix(c.Source, "conflict:"); ok {
+	if c.Source == asset.EnvSourceConflictDeclaredProd && !runsElsewhere {
+		return unknown("its connector declares it prod but its own tags or namespace name another stage, so neither is trusted")
+	}
+	if tier, ok := strings.CutPrefix(c.Source, "conflict:"); ok && !runsElsewhere {
 		return unknown("the resource's " + tier + "s name different environments, so neither is trusted")
 	}
 	if f.Environment == "" {

@@ -136,10 +136,13 @@ reason and actor, and `suppression_known`. When the suppression store cannot be 
   real estate, so the connector carries an optional declaration (prod, staging or dev, plus an
   account map; `aws_org` children inherit their organization's). The sync stamps it into reserved
   `prov_environment` metadata, which `asset.ClassifyEnvironment` reads below tags, metadata and the
-  namespace and above a named account id, with source `connector` or `connector_account`. Names
-  are never read. Package findings at every score, and image findings, take their environment
+  namespace and above a named account id, with source `connector` or `connector_account`; a
+  declared prod against the resource's own non-production evidence is unknown
+  (`conflict:declared_prod`), never the weaker stage. Names are never read. Package findings at every score, and image findings, take their environment
   from the hosts and workloads that run them (`runs_package`, `runs_image`): production anywhere
   is production, and a non-production answer needs every runner read and classified, else it is
-  unknown. A repository that only depends on a package places nothing.
+  unknown. An image no workload runs is unknown unless its own classification is prod: a missing
+  `runs_image` edge is not evidence, and the registry account's declaration says where it is
+  stored, not where it runs. A repository that only depends on a package places nothing.
 - **A notification no channel accepts is counted** (`graph_notify_delivery_total` with status
   `no_recipient` and an empty channel) and logged at warn.

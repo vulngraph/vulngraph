@@ -53,7 +53,7 @@ system. At phone width tables keep their key columns and the page never scrolls 
 **Search** in the top bar (or **⌘K**, **Ctrl K** or **/**) finds pages by name and, from two characters,
 findings, assets and repositories; arrow keys move and Enter opens. **?** lists every keyboard shortcut,
 including the single keys that open pages (**h** for Home, **d** for Decisions and so on). Hovering a link
-to a finding or an asset starts loading it, so the page usually opens on its data.
+to an asset, or one of a findings list's first rows, starts loading it, so the page usually opens on its data.
 
 | Page | What it shows |
 |---|---|

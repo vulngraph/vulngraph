@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { server } from "../../test/setup";
 import { meHandler } from "../../test/handlers";
 import { renderApp } from "../../test/render";
-import { SETTINGS_SECTION_IDS } from "../../routes/Settings";
+import { SETTINGS_SECTION_IDS } from "../../routes/settingsSections";
 
 // A page that needs nothing from the API beyond the session, so these tests
 // exercise the shell alone.

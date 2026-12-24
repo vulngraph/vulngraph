@@ -6,7 +6,7 @@ import type { ComponentType } from "react";
 import {
   Activity, Crosshair, Database, DollarSign, GitCompare, Globe, Layers, Network, ShieldAlert, ShieldCheck, Users,
 } from "lucide-react";
-import { SETTINGS_SECTIONS, SETTINGS_SECTION_IDS, settingsSection } from "../../routes/Settings";
+import { SETTINGS_SECTIONS, SETTINGS_SECTION_IDS, settingsSection } from "../../routes/settingsSections";
 
 // The app sidebar's contents. Every page the router serves is one entry here;
 // Settings sections come from the Settings registry, so a new section shows up

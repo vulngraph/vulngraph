@@ -73,9 +73,15 @@ func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth in
 // walk, but reads only account IDs. Full asset metadata is unnecessary to count
 // independent accounts and can be much wider than the graph itself.
 func (s *Service) BlastRadiusAccounts(ctx context.Context, seedID string, maxDepth int) (BlastAccountCounts, error) {
-	seed, err := s.repo.GetAsset(ctx, seedID)
+	// The seed's type sets its depth and walkability; read only that, not the
+	// full row, whose metadata can be far wider than the walk.
+	seeds, err := s.repo.AccountTypesByIDs(ctx, []string{seedID})
 	if err != nil {
 		return BlastAccountCounts{}, fmt.Errorf("BlastRadiusAccounts: seed: %w", err)
+	}
+	seed, ok := seeds[seedID]
+	if !ok {
+		return BlastAccountCounts{}, fmt.Errorf("BlastRadiusAccounts: seed: %w", ErrNotFound)
 	}
 	if maxDepth <= 0 {
 		maxDepth = graphschema.BlastDepthFor(seed.Type)

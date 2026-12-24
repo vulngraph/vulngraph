@@ -115,6 +115,19 @@ func TestCleanPlanText(t *testing.T) {
 		{"pin the tag [v2]", "pin the tag [v2]"},
 		{"versions <2.0 and <none> are affected", "versions <2.0 and <none> are affected"},
 		{"a | b and <tag>", "a | b and <tag>"},
+		// A stray closer the text never opened, and invisible characters.
+		{"Nothing changes until a person approves running it.}", "Nothing changes until a person approves running it."},
+		{"Nothing changes until a person approves running it.}\u200b", "Nothing changes until a person approves running it."},
+		{"approve it.]} ", "approve it."},
+		{"zero\u200bwidth\ufeff text\u2060 stays readable", "zerowidth text stays readable"},
+		// A joiner or non-joiner between letters or emoji is content (an emoji
+		// ZWJ sequence, a Persian word's ZWNJ); one that joins nothing is not.
+		{"family \U0001F468\u200d\U0001F469\u200d\U0001F467 on call", "family \U0001F468\u200d\U0001F469\u200d\U0001F467 on call"},
+		{"\U0001F44B\U0001F3FD\u200d\u2642\ufe0f waves", "\U0001F44B\U0001F3FD\u200d\u2642\ufe0f waves"},
+		{"\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 is Persian", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 is Persian"},
+		{"\u200dleading and trailing joiners go\u200c", "leading and trailing joiners go"},
+		{"a standalone \u200d joiner goes", "a standalone  joiner goes"},
+		{"restrict {the policy}", "restrict {the policy}"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.in, func(t *testing.T) {

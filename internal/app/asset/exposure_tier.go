@@ -119,6 +119,29 @@ func ExposureEdgesTier(edges []Edge) string {
 	return tier
 }
 
+// ExposureClaims returns, for each of ids whose fresh exposed_to_internet
+// edges claim exposure, that claim (confirmed or possible): ExposureEdgesTier,
+// the rule the single-asset read applies, keeping only what is not none. An id with no claim is absent: telling none from
+// unknown needs the sweep and the row's write time, which the single-asset
+// read checks and a list page does not.
+func (s *Service) ExposureClaims(ctx context.Context, ids []string) (map[string]string, error) {
+	edges, err := s.repo.EdgesOutBatch(ctx, ids, "exposed_to_internet")
+	if err != nil {
+		return nil, fmt.Errorf("ExposureClaims: %w", err)
+	}
+	bySrc := map[string][]Edge{}
+	for _, e := range edges {
+		bySrc[e.SrcID] = append(bySrc[e.SrcID], e)
+	}
+	out := make(map[string]string, len(bySrc))
+	for id, es := range bySrc {
+		if tier := ExposureEdgesTier(es); tier != PublicAccessNone {
+			out[id] = tier
+		}
+	}
+	return out, nil
+}
+
 // AllEdges returns the full edge set plus truncation accounting, used by the
 // graph engine bulk sync to decide whether internet_hops may assert ReachNone.
 //

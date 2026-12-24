@@ -6,6 +6,7 @@ import { errorMessage, isUnauthorized, notifyUnauthorized, type QueueItem } from
 import { invalidateQueue, resolveDecision, useResolveDecision } from "../lib/queries";
 import { SafetyBadge } from "./SafetyBadge";
 import { timeAgo as timeAgoBase } from "../lib/format";
+import { findingsListSearch } from "../lib/findingLinks";
 import {
   ACTION_CLASSES,
   ACTION_LABELS,
@@ -297,7 +298,7 @@ export function PatternGroupCard({ group, isAdmin }: { group: QueueItem[]; isAdm
             <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] font-medium uppercase ${toneClasses.accent}`}>
               {labelAction(head.action_class)}
             </span>
-            <SafetyBadge band={head.safety_band} className="shrink-0" />
+            <SafetyBadge band={head.safety_band} actionClass={head.action_class} className="shrink-0" />
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-text-3">
             <span>{group.length} clusters · {findings} findings · {resources} resources</span>
@@ -411,7 +412,7 @@ export function QueueCard({ item: q, isAdmin }: { item: QueueItem; isAdmin: bool
                 {OUTCOME_META[q.outcome].label}
               </span>
             )}
-            <SafetyBadge band={q.safety_band} className="shrink-0" />
+            <SafetyBadge band={q.safety_band} actionClass={q.action_class} className="shrink-0" />
           </div>
           {/* Summary — always visible */}
           {q.summary && <p className="mt-1 text-[12px] leading-relaxed text-text">{q.summary}</p>}
@@ -474,7 +475,7 @@ export function QueueCard({ item: q, isAdmin }: { item: QueueItem; isAdmin: bool
               reasoning refreshed {timeAgo(q.decided_at)}
             </span>
             {q.check_id && (
-              <Link to="/investigate/findings" search={{ q: q.check_id } as Record<string, string>} className="text-teal hover:underline">
+              <Link to="/investigate/findings" search={findingsListSearch({ q: q.check_id })} className="text-teal hover:underline">
                 findings →
               </Link>
             )}

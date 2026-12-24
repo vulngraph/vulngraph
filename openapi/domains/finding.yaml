@@ -332,7 +332,7 @@ components:
         Aggregate counts of current findings (total, by severity, by score band, by owner, by environment).
         The counts are a shared snapshot read at `computed_at`; a snapshot is reused for a short time and
         is never served once it is more than five minutes old.
-      required: [total, by_severity, by_band, unenriched, by_owner, by_environment, runtime_alerts, computed_at]
+      required: [total, by_severity, by_band, unenriched, by_owner, by_environment, by_must_fix_class, runtime_alerts, computed_at]
       properties:
         total: { type: integer }
         runtime_alerts: { type: integer, description: 'Open runtime sensor alerts (ADR 103), counted apart: they are not in total or any breakdown.' }
@@ -358,6 +358,14 @@ components:
           type: object
           additionalProperties: { type: integer }
           description: Open findings per classified environment (prod, staging, dev, unknown); the empty-string key counts findings not yet stamped.
+        by_must_fix_class:
+          type: object
+          additionalProperties: { type: integer }
+          description: >-
+            Open findings per must-fix class (must_fix, elevated, contained, controlled, routine).
+            The empty-string key counts findings with no class: never enriched, or the classifier
+            failed open on missing evidence. An empty must-fix list is only an answer for the
+            classified findings.
     FindingOwnerSource:
       type: string
       description: >-
@@ -381,13 +389,17 @@ components:
     FindingCluster:
       type: object
       description: All findings of one check collapsed into a single triage row.
-      required: [check_id, title, severity, max_score, instances, resources, known_exploited, last_detected]
+      required: [check_id, title, severity, max_score, instances, resources, known_exploited, last_detected, remediation_differs]
       properties:
         check_id: { type: string }
         title: { type: string }
         severity: { $ref: '#/components/schemas/Severity' }
         source: { type: string }
-        remediation: { type: string }
+        remediation: { type: string, description: 'The fix every instance shares. Absent when the instances carry different fixes (see remediation_differs) or none.' }
+        remediation_differs:
+          type: boolean
+          description: True when the instances carry more than one remediation text, so no single fix describes the group; read each instance's own remediation.
+        top_finding_id: { type: string, description: "The highest-scored instance: the finding a cluster row's score describes." }
         max_score: { type: integer, minimum: 0, maximum: 100, description: Highest enriched score across the cluster's instances. }
         worst_band: { $ref: '#/components/schemas/ScoreBand' }
         instances: { type: integer, description: Total findings in the cluster. }

@@ -14,11 +14,15 @@ import (
 // under thousands of rows. A cluster carries the worst score/band across its
 // instances, how many there are, and how many distinct resources they hit.
 type Cluster struct {
-	CheckID        string
-	Title          string
-	Severity       Severity
-	Source         string
-	Remediation    string // how to fix it (representative; the "what to do")
+	CheckID     string
+	Title       string
+	Severity    Severity
+	Source      string
+	Remediation string // how to fix it, from the highest-scored instance
+	// Remediations is how many distinct remediation texts the instances carry.
+	// Above 1 the representative text is one instance's fix, not the cluster's.
+	Remediations   int
+	TopFindingID   string // the highest-scored instance, for a link to it
 	MaxScore       uint8  // highest enriched score across the cluster's instances
 	WorstBand      string // score band of the highest-scoring instance
 	Instances      int    // total findings in the cluster
@@ -46,7 +50,9 @@ const clustersByCheck = `SELECT
 		argMax(title, score)       AS title,
 		argMax(severity, score)    AS severity,
 		any(source)                AS source,
-		argMax(remediation, score) AS remediation,
+		argMax(fix, score)         AS remediation,
+		uniqExact(fix)             AS remediations,
+		argMax(id, score)          AS top_finding_id,
 		max(score)                 AS max_score,
 		argMax(score_band, score)  AS worst_band,
 		count()                    AS instances,
@@ -55,12 +61,13 @@ const clustersByCheck = `SELECT
 		max(detected_at)           AS last_detected,
 		count() OVER ()            AS total_checks
 	FROM (
-		SELECT legacy.check_id     AS check_id,
+		SELECT legacy.id           AS id,
+			legacy.check_id        AS check_id,
 			legacy.source          AS source,
 			legacy.resource_id     AS resource_id,
 			legacy.title           AS title,
 			legacy.severity        AS severity,
-			legacy.remediation     AS remediation,
+			legacy.remediation     AS fix,
 			fe.score                AS score,
 			fe.score_band           AS score_band,
 			fe.known_exploited      AS known_exploited,
@@ -126,9 +133,10 @@ func (r *CHRepo) Clusters(ctx context.Context, f Filter) ([]Cluster, int, error)
 				kev       uint8
 				instances uint64 // count() / uniq() are UInt64; downcast explicitly (CLAUDE.md)
 				resources uint64
+				fixes     uint64
 			)
 			if err := rows.Scan(
-				&c.CheckID, &c.Title, &severity, &c.Source, &c.Remediation,
+				&c.CheckID, &c.Title, &severity, &c.Source, &c.Remediation, &fixes, &c.TopFindingID,
 				&maxScore, &c.WorstBand, &instances, &resources, &kev, &c.LastDetected,
 				&totalChecks,
 			); err != nil {
@@ -138,6 +146,7 @@ func (r *CHRepo) Clusters(ctx context.Context, f Filter) ([]Cluster, int, error)
 			c.MaxScore = maxScore
 			c.Instances = int(instances)
 			c.Resources = int(resources)
+			c.Remediations = int(fixes)
 			c.KnownExploited = kev != 0
 			out = append(out, c)
 		}

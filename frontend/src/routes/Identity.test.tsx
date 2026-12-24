@@ -89,7 +89,7 @@ test("Identity tiles report the backend census, not asset-row arithmetic", async
   // People: the deduplicated headcount, with the raw row count still visible.
   expect(await screen.findByText("150")).toBeInTheDocument();
   expect(screen.getByText("People with cloud access")).toBeInTheDocument();
-  expect(screen.getByText(/400 IAM principals across accounts/)).toBeInTheDocument();
+  expect(screen.getByText(/400 IAM users with console sign-in, counted once per account \(roles are not counted here\)/)).toBeInTheDocument();
 
   // Every narrowed-away population is named rather than silently dropped.
   expect(screen.getByText(/40 account root/)).toBeInTheDocument();

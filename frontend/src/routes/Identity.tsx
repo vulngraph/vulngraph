@@ -408,7 +408,7 @@ function CensusTiles({ census }: { census: IdentityCensus }) {
             // Unmeasured, distinct is only the IAM console users the read sources
             // named: a lower bound, never the headcount.
             ...(!humans.distinct_known && humans.distinct > 0 ? [`at least ${humans.distinct} named by the sources read`] : []),
-            `${humans.console_principals} IAM principals across accounts`,
+            `${humans.console_principals} IAM user${humans.console_principals === 1 ? "" : "s"} with console sign-in, counted once per account (roles are not counted here)`,
             ...(humans.distinct_known ? [`${humans.with_corporate_email} with a corporate email`] : []),
             ...nonZeroEntries(humans.by_provider).map(([p, n]) => `${n} via ${providerLabel(p)}`),
           ]}

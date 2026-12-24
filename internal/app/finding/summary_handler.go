@@ -20,6 +20,8 @@ type SummaryResponse struct {
 	// the resolved-to-nobody one (see finding.Summary).
 	ByOwner       map[string]int `json:"by_owner"`
 	ByEnvironment map[string]int `json:"by_environment"`
+	// ByMustFixClass counts findings per must-fix class; "" is unclassified.
+	ByMustFixClass map[string]int `json:"by_must_fix_class"`
 	// RuntimeAlerts are the open runtime sensor alerts, counted apart from
 	// the findings above.
 	RuntimeAlerts int `json:"runtime_alerts"`
@@ -32,7 +34,8 @@ func NewSummaryResponse(sum Summary) SummaryResponse {
 	resp := SummaryResponse{
 		Total: sum.Total, BySeverity: map[string]int{}, ByBand: sum.ByBand, Unenriched: sum.Unenriched,
 		ByOwner: countsOrEmpty(sum.ByOwner), ByEnvironment: countsOrEmpty(sum.ByEnvironment),
-		RuntimeAlerts: sum.RuntimeAlerts, ComputedAt: sum.ComputedAt.UTC(),
+		ByMustFixClass: countsOrEmpty(sum.ByMustFixClass),
+		RuntimeAlerts:  sum.RuntimeAlerts, ComputedAt: sum.ComputedAt.UTC(),
 	}
 	for sev, n := range sum.BySeverity {
 		resp.BySeverity[string(sev)] = n

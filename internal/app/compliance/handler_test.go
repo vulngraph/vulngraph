@@ -20,7 +20,9 @@ func TestCoverageResponse_MapsEveryFieldAndKeepsListsLists(t *testing.T) {
 		Frameworks: []FrameworkCoverage{{Framework: FrameworkCIS, Total: 2, Passing: 1, NotAssessed: 1}},
 		Clouds: []CloudEvidence{
 			{Provider: "aws", Connectors: 1, HasInventory: true, EvidenceAsOf: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)},
-			{Provider: "gcp", Connectors: 1, HasInventory: true, Stale: true},
+			{Provider: "gcp", Connectors: 1, HasInventory: true, Stale: true, StaleConnectors: []StaleConnector{
+				{ID: "c-gcp", Name: "gcp-prod", Reason: StalePartial, PartialStreak: 4, LastSuccessAt: time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)},
+			}},
 		},
 	}
 
@@ -34,8 +36,10 @@ func TestCoverageResponse_MapsEveryFieldAndKeepsListsLists(t *testing.T) {
 		],
 		"frameworks": [{"framework": "CIS", "total": 2, "passing": 1, "failing": 0, "partial": 0, "not_assessed": 1}],
 		"clouds": [
-			{"provider": "aws", "connectors": 1, "has_inventory": true, "evidence_as_of": "2026-12-01T00:00:00Z", "stale": false},
-			{"provider": "gcp", "connectors": 1, "has_inventory": true, "evidence_as_of": null, "stale": true}
+			{"provider": "aws", "connectors": 1, "has_inventory": true, "evidence_as_of": "2026-12-01T00:00:00Z", "stale": false, "stale_connectors": []},
+			{"provider": "gcp", "connectors": 1, "has_inventory": true, "evidence_as_of": null, "stale": true, "stale_connectors": [
+				{"id": "c-gcp", "name": "gcp-prod", "reason": "partial_streak", "partial_streak": 4, "last_success_at": "2026-12-02T00:00:00Z"}
+			]}
 		]
 	}`, string(raw))
 

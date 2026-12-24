@@ -79,7 +79,7 @@ export function ProposedFix({ decision, detail }: { decision: Decision; detail: 
 
         <Row label="Safe to run?">
           <div className="flex flex-wrap items-center gap-2">
-            <SafetyBadge band={detail.safety_band} />
+            <SafetyBadge band={detail.safety_band} actionClass={detail.action_class} />
             {concerns.length > 0 && (
               <span className="text-[11px] text-amber">
                 {concerns.length} verification {concerns.length === 1 ? "concern" : "concerns"} — read them above

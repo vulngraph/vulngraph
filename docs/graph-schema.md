@@ -603,7 +603,7 @@ ORDER BY s.score DESC
 LIMIT 40
 ```
 
-**Full supply chain chain** (`supply-chain-full-attack-chain`). Repo → deploy → exposed workload → IAM role — the complete supply chain attack surface
+**Full supply chain attack path** (`supply-chain-full-attack-chain`). Repo → deploy → exposed workload → IAM role — the complete supply chain attack surface
 
 ```cypher
 MATCH (repo:Repo)-[d:DeploysTo]->(w:K8sWorkload)-[x:ExecutesAsK8sWorkload]->(role:IamRole)

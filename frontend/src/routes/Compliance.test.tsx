@@ -54,7 +54,7 @@ const COMPLIANCE = {
     { framework: "SOC2", total: 1, passing: 1, failing: 0, partial: 0, not_assessed: 0 },
     { framework: "HIPAA", total: 2, passing: 0, failing: 0, partial: 1, not_assessed: 1 },
   ],
-  clouds: [{ provider: "aws", connectors: 1, has_inventory: true, evidence_as_of: "2026-12-20T00:00:00Z", stale: false }],
+  clouds: [{ provider: "aws", connectors: 1, has_inventory: true, evidence_as_of: "2026-12-20T00:00:00Z", stale: false, stale_connectors: [] }],
 };
 
 const CLUSTERS = {
@@ -148,13 +148,21 @@ test("a control held back by stale cloud evidence says which cloud, and the bann
   const stale = {
     ...COMPLIANCE,
     controls: CONTROLS.map((c) => (c.control.id === "soc2-3-1" ? { ...c, stale_clouds: ["aws"] } : c)),
-    clouds: [{ provider: "aws", connectors: 1, has_inventory: true, evidence_as_of: null, stale: true }],
+    clouds: [{ provider: "aws", connectors: 9, has_inventory: true, evidence_as_of: null, stale: true, stale_connectors: [
+      { id: "c7", name: "aws-sandbox", reason: "partial_streak", partial_streak: 5, last_success_at: new Date(Date.now() - 2 * 3600_000).toISOString() },
+    ] }],
   };
   mockCompliance();
   server.use(http.get("/api/compliance", () => HttpResponse.json(stale)));
   renderApp("/compliance");
 
-  expect(await screen.findByTestId("stale-clouds")).toHaveTextContent("Evidence is stale for aws");
+  // The banner names the connector and why, and never calls a control that is
+  // failing on a live finding unassessed.
+  const banner = await screen.findByTestId("stale-clouds");
+  expect(banner).toHaveTextContent("Evidence is stale for aws");
+  expect(banner).toHaveTextContent("aws-sandbox finished partial 5 syncs in a row (last success 2h ago)");
+  expect(banner).toHaveTextContent("one failing on a live finding still shows failing");
+  expect(banner).not.toHaveTextContent("are not assessed until");
   fireEvent.click(screen.getByRole("button", { name: "Failing only" }));
   fireEvent.click(await screen.findByText("soc2-3", { selector: "span" }));
   expect(await screen.findByText("stale evidence: aws")).toBeInTheDocument();

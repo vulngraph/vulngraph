@@ -26,6 +26,11 @@ type Summary struct {
 	// ByEnvironment is keyed by prod|staging|dev|unknown, "" likewise unstamped.
 	ByOwner       map[string]int
 	ByEnvironment map[string]int
+	// ByMustFixClass counts open findings per must-fix class; "" is the
+	// findings with no class (never enriched, or the classifier failed open on
+	// missing evidence), kept so an empty must-fix list can say how much was
+	// never classed instead of reading as an all-clear.
+	ByMustFixClass map[string]int
 	// RuntimeAlerts counts the open alert-only findings (ADR 103). They are
 	// alerts, not findings to fix, so the counts above leave them out.
 	RuntimeAlerts int
@@ -51,9 +56,9 @@ type Summary struct {
 // so "unowned" and "not yet resolved" never share a bucket. The outer GROUP BY
 // is over four low-cardinality keys (owner teams number in the tens to
 // hundreds), so its state stays small at any corpus size.
-const summaryOpenFindings = `SELECT sev, band, owner, env, counted, count()
+const summaryOpenFindings = `SELECT sev, band, owner, env, mfc, counted, count()
 	FROM (
-		SELECT legacy.sev AS sev, fe.band AS band, fe.owner AS owner, fe.env AS env, legacy.counted AS counted
+		SELECT legacy.sev AS sev, fe.band AS band, fe.owner AS owner, fe.env AS env, fe.mfc AS mfc, legacy.counted AS counted
 		FROM (
 			SELECT id,
 				toUInt8(` + NotAlertOnlyCond + `) AS counted,
@@ -67,11 +72,11 @@ const summaryOpenFindings = `SELECT sev, band, owner, env, counted, count()
 		LEFT JOIN (
 			SELECT id, score_band AS band,
 				if(owner_source = 'none', '` + OwnerUnowned + `', owner_team) AS owner,
-				environment AS env
+				environment AS env, must_fix_class AS mfc
 			FROM finding_enrichment FINAL
 		) fe ON legacy.id = fe.id
 	)
-	GROUP BY sev, band, owner, env, counted`
+	GROUP BY sev, band, owner, env, mfc, counted`
 
 // Summary counts current open findings, grouped by severity, score band, owner
 // and environment. Filter.Source narrows it; other Filter fields are ignored (a
@@ -107,18 +112,18 @@ func (r *CHRepo) Summary(ctx context.Context, f Filter) (Summary, error) {
 	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {
 			var (
-				sev, band, owner, env string
-				counted               uint8
-				n                     uint64 // count() is UInt64; downcast explicitly (CLAUDE.md)
+				sev, band, owner, env, mfc string
+				counted                    uint8
+				n                          uint64 // count() is UInt64; downcast explicitly (CLAUDE.md)
 			)
-			if err := rows.Scan(&sev, &band, &owner, &env, &counted, &n); err != nil {
+			if err := rows.Scan(&sev, &band, &owner, &env, &mfc, &counted, &n); err != nil {
 				return fmt.Errorf("scan: %w", err)
 			}
 			if counted == 0 {
 				s.RuntimeAlerts += int(n)
 				continue
 			}
-			s.add(Severity(sev), band, owner, env, int(n))
+			s.add(Severity(sev), band, owner, env, mfc, int(n))
 		}
 		return rows.Err()
 	}, query, args...)
@@ -131,12 +136,12 @@ func (r *CHRepo) Summary(ctx context.Context, f Filter) (Summary, error) {
 func newSummary() Summary {
 	return Summary{
 		BySeverity: map[Severity]int{}, ByBand: map[string]int{},
-		ByOwner: map[string]int{}, ByEnvironment: map[string]int{},
+		ByOwner: map[string]int{}, ByEnvironment: map[string]int{}, ByMustFixClass: map[string]int{},
 	}
 }
 
 // add folds one grouped count into every breakdown.
-func (s *Summary) add(sev Severity, band, owner, env string, n int) {
+func (s *Summary) add(sev Severity, band, owner, env, mustFixClass string, n int) {
 	s.Total += n
 	s.BySeverity[sev] += n
 	if band != "" {
@@ -146,6 +151,7 @@ func (s *Summary) add(sev Severity, band, owner, env string, n int) {
 	}
 	s.ByOwner[owner] += n
 	s.ByEnvironment[env] += n
+	s.ByMustFixClass[mustFixClass] += n
 }
 
 // Summary reports aggregate counts of current findings for the overview. The

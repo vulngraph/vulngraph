@@ -45,7 +45,7 @@ func TestBlastRadius_UnwalkableSeedIsUnmeasured(t *testing.T) {
 			reason := BlastUnwalkableReason(err)
 			assert.Contains(t, reason, c.seedType)
 			assert.Contains(t, reason, c.reasonHas)
-			assert.Contains(t, reason, "unmeasured")
+			assert.Contains(t, err.Error(), "unmeasured")
 			// The seed is still returned: it carries the provenance.
 			require.Len(t, br.Assets, 1)
 			assert.Equal(t, "seed", br.Assets[0].ID)

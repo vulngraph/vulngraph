@@ -16,7 +16,7 @@ import {
 import { Button, Card, Empty, ErrorNote, Loading, StatusDot } from "../components/ui";
 import { ConfirmButton, FormField, FormActions } from "../components/form";
 import { timeAgo } from "../lib/format";
-import { HEALTH_TONE, countConnectorHealth, type ConnectorHealth } from "../lib/connectorHealth";
+import { HEALTH_TONE, countConnectorHealth, syncFailureAdvice, type ConnectorHealth } from "../lib/connectorHealth";
 import { ConnectorDiskScan } from "../components/ConnectorDiskScan";
 import { AwsOrgPanel, AwsOrgSetupGuide, generateExternalId } from "./AwsOrg";
 
@@ -221,7 +221,7 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
         <div className="mt-2 rounded border border-[var(--st-crit-bd)] bg-[var(--st-crit-bg)] px-2.5 py-1.5 text-[11px]">
           <span className="font-medium text-[var(--st-crit-fg)]">Sync failed: </span>
           <SyncNote text={c.sync_error} />
-          <p className="mt-1 text-text-3">Check your credentials and try syncing again.</p>
+          <p className="mt-1 text-text-3">{syncFailureAdvice(c.sync_error)}</p>
         </div>
       )}
       {c.type === "aws_org" && <AwsOrgPanel connector={c} isAdmin={isAdmin} />}

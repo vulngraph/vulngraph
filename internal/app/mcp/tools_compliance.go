@@ -111,7 +111,7 @@ func (h *Handler) registerCompliance(comp ComplianceComputer) {
 		pagedWhen: func(args map[string]any) bool { id, _ := args["framework"].(string); return id != "" },
 		narrow:    complianceNarrow,
 		Description: "Current CIS control coverage, with a per-framework passing/total rollup and each cloud's evidence health (clouds); " +
-			"a control whose cloud evidence is stale reads not_assessed, never passing, and names the cloud in stale_clouds. " +
+			"a control whose cloud evidence is stale never passes: with no failing finding it reads partial or not_assessed and names the cloud in stale_clouds, and one failing on a live finding reads failing; each cloud names the connectors that make it stale in stale_connectors. " +
 			"Only live evidence fails a control: declared_checks are checks with an open IaC finding (declared in code, no live evidence), " +
 			"never a failure, and a cloud with no connector or inventory stays out of scope whatever code declares. " +
 			"framework=<id> returns that framework's requirement-level status (each requirement's state, failing, declared and " +

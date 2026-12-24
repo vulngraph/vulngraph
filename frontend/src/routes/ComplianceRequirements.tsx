@@ -2,6 +2,7 @@ import { useState } from "react";
 import { complianceExportURL, useComplianceFramework, useComplianceFrameworks, useMe } from "../lib/queries";
 import type { ComplianceRequirement } from "../lib/api";
 import { Empty, ErrorNote, Loading } from "../components/ui";
+import { staleCloudReason } from "../lib/cloudEvidence";
 
 type State = ComplianceRequirement["state"];
 
@@ -143,7 +144,7 @@ export function ComplianceRequirements() {
             <div className="flex flex-wrap gap-3 border-b border-border-subtle px-4 py-2 text-[11px] text-text-3" aria-label="Cloud evidence">
               {detail.data.clouds.map((c) => (
                 <span key={c.provider} className={c.stale ? "text-amber" : undefined}>
-                  {c.provider}: {c.stale ? "stale or missing evidence" : "fresh"} · as of {asOf(c.evidence_as_of)}
+                  {c.provider}: {c.stale ? `stale (${staleCloudReason(c)})` : "fresh"} · as of {asOf(c.evidence_as_of)}
                 </span>
               ))}
             </div>

@@ -306,7 +306,7 @@ test("Must fix applies the ?q= search filter, not just the All tab", async () =>
     }),
   );
 
-  renderApp("/investigate/findings?q=S3+bucket");
+  renderApp("/investigate/findings?view=mustFix&q=S3+bucket");
 
   expect(await screen.findByText("S3 bucket is publicly readable")).toBeInTheDocument();
   expect(screen.queryByText("EC2 instance has a public IP")).not.toBeInTheDocument();
@@ -336,6 +336,47 @@ test("Must fix distinguishes an unenriched corpus from a genuinely clean one", a
 
   expect(await screen.findByText(/enrichment has not run/i)).toBeInTheDocument();
   expect(screen.queryByText(/Nothing meets the must-fix bar/i)).not.toBeInTheDocument();
+});
+
+// The enriched empty state claimed no finding was internet-reachable and
+// exploitable, while reach and blast were unknown for many. It says only that
+// nothing is classed must-fix, and counts what was never classed.
+test("an empty Must fix list counts unclassified and elevated findings and asserts no absence", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings", () =>
+      HttpResponse.json({ items: [], next_cursor: "" })),
+    http.get("/api/findings/summary", () => HttpResponse.json({
+      ...emptySummary, total: 50, by_must_fix_class: { "": 30, elevated: 4, routine: 16 },
+    })),
+  );
+
+  renderApp("/investigate/findings");
+
+  const msg = await screen.findByText(/No finding is currently classed must-fix/);
+  expect(msg.textContent).toMatch(/30 findings have no must-fix class yet/);
+  expect(msg.textContent).toMatch(/4 are elevated/);
+  expect(msg.textContent).not.toMatch(/no finding is internet-reachable/i);
+});
+
+// A deep link that names a filter (Home signals, Drift, Decisions, Compliance,
+// the verdict queue) opened the Must-fix tab, which could hide what was clicked.
+test("a deep link with a search and no view opens the All view", async () => {
+  server.use(meHandler("viewer"), ...grouped([sampleCluster]));
+
+  renderApp("/investigate/findings?q=aws-public-ip");
+
+  expect(await screen.findByRole("tab", { name: "All", selected: true })).toBeInTheDocument();
+  expect(await screen.findByText("EC2 instance has a public IP")).toBeInTheDocument();
+});
+
+// A group shows a fix only when its instances agree on it.
+test("a cluster whose instances carry different fixes says so instead of showing one", async () => {
+  server.use(meHandler("viewer"), ...grouped([{ ...sampleCluster, remediation_differs: true }]));
+
+  renderApp("/investigate/findings?view=all");
+
+  expect(await screen.findByText(/fixes differ per instance/)).toBeInTheDocument();
 });
 
 test("Start here tab lists safe∩high-signal findings with their evidence", async () => {

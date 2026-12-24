@@ -34,7 +34,7 @@ func baselineDashboardSummary(ctx context.Context, ch *db.CH, query string, args
 			if err := rows.Scan(&severity, &band, &owner, &env, &n); err != nil {
 				return err
 			}
-			out.add(Severity(severity), band, owner, env, int(n))
+			out.add(Severity(severity), band, owner, env, "", int(n))
 		}
 		return rows.Err()
 	}, query, args...)
@@ -198,6 +198,14 @@ func TestDashboardQueryCosts(t *testing.T) {
 							}
 						}
 						sortDashboardClusters(got)
+						// The baseline predates the agreement count and the top
+						// instance id; parity is on the columns both read.
+						for i := range got {
+							if candidate && got[i].Remediations != 1 {
+								return fmt.Errorf("cluster %s: every seeded instance shares one fix, got %d", got[i].CheckID, got[i].Remediations)
+							}
+							got[i].Remediations, got[i].TopFindingID = 0, ""
+						}
 						if gotTotal != total || !reflect.DeepEqual(wantClusters, got) {
 							return fmt.Errorf("cluster parity mismatch")
 						}

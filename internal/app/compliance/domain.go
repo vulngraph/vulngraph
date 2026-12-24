@@ -329,9 +329,34 @@ type CloudEvidence struct {
 	// connectors; zero when one never succeeded or none is configured.
 	EvidenceAsOf time.Time
 	// Stale: some connector is stale, partially failing or never synced, or
-	// there is no connector or no inventory. Its controls are evidence gaps.
+	// there is no connector or no inventory. Its controls are evidence gaps:
+	// staleness withholds passing, never a failure a live finding shows.
 	Stale bool
+	// StaleConnectors are the connectors that make the cloud stale, and why.
+	StaleConnectors []StaleConnector
+	// StaleReason is a cloud-level reason (StaleNoConnector, StaleNoInventory),
+	// "" when only connectors make it stale or it is not stale.
+	StaleReason string
 }
+
+// StaleConnector is one connector that makes its cloud's evidence stale.
+type StaleConnector struct {
+	ID   string
+	Name string
+	// Reason is StalePartial, StaleNoRecentSuccess or StaleNeverSynced.
+	Reason        string
+	PartialStreak int32
+	LastSuccessAt time.Time // zero when it never succeeded
+}
+
+// Why a connector or a cloud reads stale.
+const (
+	StalePartial         = "partial_streak"
+	StaleNoRecentSuccess = "no_recent_success"
+	StaleNeverSynced     = "never_synced"
+	StaleNoConnector     = "no_connector"
+	StaleNoInventory     = "no_inventory"
+)
 
 // FrameworkSummary is one framework's per-state requirement counts.
 type FrameworkSummary struct {

@@ -289,8 +289,8 @@ export function SafeToFixSection({ finding: f, className = "" }: { finding: Find
   return (
     <div className={`rounded-lg border border-border-subtle bg-surface p-3 ${className}`}>
       <div className="mb-2 flex items-center gap-2">
-        <span className="text-[11px] uppercase tracking-wide text-text-3">Safe to fix</span>
-        <SafetyBadge band={f.reasoning?.safety_band} />
+        <span className="text-[11px] uppercase tracking-wide text-text-3">{f.reasoning?.action_class === "observe" ? "Proposed action" : "Safe to fix"}</span>
+        <SafetyBadge band={f.reasoning?.safety_band} actionClass={f.reasoning?.action_class} />
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-2">
         {f.impact?.dependents_known === false ? (

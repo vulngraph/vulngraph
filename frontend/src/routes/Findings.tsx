@@ -25,6 +25,7 @@ import { MustFixBadge, MustFixLegend, StalenessNote } from "../components/MustFi
 import { assetTypeLabel, factorLabel } from "../lib/labels";
 import { SCORE_THRESHOLDS, bandAtLeast, bandLabel, bandTone, shortenId } from "../lib/format";
 import { EnvironmentBadge, ExportFindingsButton, OwnerBadge, OwnerEnvFilters } from "../components/Ownership";
+import { clusterFixText } from "../lib/findingLinks";
 
 function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
@@ -129,6 +130,9 @@ type Filters = {
   grouped: boolean;
 };
 
+// LIST_FILTER_KEYS are the filters a deep link into Findings can name.
+const LIST_FILTER_KEYS = ["band", "source", "provider", "category", "owner", "environment", "q"];
+
 // parseFilters reads every filter off the router's parsed search object (NOT the
 // raw query string: the router JSON-encodes values, so a literal "0" round-trips
 // as %220%22), applying the ?view= alias mapping so an alias lands somewhere
@@ -137,9 +141,13 @@ function parseFilters(sp: Record<string, unknown>): Filters {
   const str = (k: string) => (sp[k] == null ? "" : String(sp[k]));
   const raw = str("view");
   const alias = VIEW_ALIASES[raw];
+  // A link that names a filter but no view opens All: Must fix and Start here
+  // are pre-filtered worklists, so landing on either could hide what the link
+  // named.
+  const fallback: FindingView = LIST_FILTER_KEYS.some((k) => str(k) !== "") ? "all" : "mustFix";
   const view: FindingView =
     alias?.view ??
-    (raw === "startHere" || raw === "all" || raw === "mustFix" ? (raw as FindingView) : "mustFix");
+    (raw === "startHere" || raw === "all" || raw === "mustFix" ? (raw as FindingView) : fallback);
   const sortParam = str("sort");
   return {
     view,
@@ -193,8 +201,11 @@ export function Findings() {
     else setParams({ [key]: value, view: "all" });
   }
 
+  // Must fix is the default view only when no filter is set, so with one set
+  // the tab names itself in the URL.
   function switchView(v: FindingView) {
-    setParam("view", v === "mustFix" ? "" : v);
+    const filtered = LIST_FILTER_KEYS.some((k) => searchRef.current[k] != null && searchRef.current[k] !== "");
+    setParam("view", v === "mustFix" && !filtered ? "" : v);
   }
 
   // Search input: local state for keystroke responsiveness, debounced into the
@@ -516,6 +527,7 @@ function ClusterView({ band, source, provider, category, search }: { band: strin
 // Governance actions (approve/deny) live in Decisions only.
 function ClusterCard({ cluster: c, isAdmin }: { cluster: FindingCluster; isAdmin: boolean }) {
   const [open, setOpen] = useState(false);
+  const fix = clusterFixText(c);
   const isEnriching = (!c.max_score || c.max_score === 0) && c.instances > 0;
 
   const bandAccent = c.worst_band === 'page' ? '#ef4444' : c.worst_band === 'high' ? '#f97316' : c.worst_band === 'pipeline' ? '#f59e0b' : 'var(--graph-border)';
@@ -600,9 +612,9 @@ function ClusterCard({ cluster: c, isAdmin }: { cluster: FindingCluster; isAdmin
           )}
 
           {/* Remediation hint — visible without expanding */}
-          {c.remediation && (
-            <p className="mt-0.5 max-w-prose truncate text-[11px] text-text-3" title={c.remediation}>
-              <span className="text-teal">Fix: </span>{c.remediation}
+          {fix && (
+            <p className="mt-0.5 max-w-prose truncate text-[11px] text-text-3" title={fix}>
+              <span className="text-teal">Fix: </span>{fix}
             </p>
           )}
 
@@ -611,9 +623,9 @@ function ClusterCard({ cluster: c, isAdmin }: { cluster: FindingCluster; isAdmin
 
       {open && (
         <div className="border-t border-border-subtle/50 px-3 py-3">
-          {c.remediation && (
+          {fix && (
             <p className="mb-3 rounded border border-teal/20 bg-teal/5 px-2.5 py-2 text-[11px] leading-relaxed text-text-2">
-              <span className="font-medium text-teal">Fix: </span>{c.remediation}
+              <span className="font-medium text-teal">Fix: </span>{fix}
             </p>
           )}
           <div className="mb-3">
@@ -624,6 +636,7 @@ function ClusterCard({ cluster: c, isAdmin }: { cluster: FindingCluster; isAdmin
                 if ((c.max_score ?? 0) > 0) facts.push(`score: ${c.max_score}`);
                 if (c.known_exploited) facts.push("CISA KEV — known exploited");
                 if (c.remediation) facts.push(`suggested fix: ${c.remediation}`);
+                else if (c.remediation_differs) facts.push("the instances carry different fixes");
                 openAssistant({
                   subject: `Investigate finding: ${c.title}`,
                   facts,

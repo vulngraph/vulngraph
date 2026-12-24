@@ -217,9 +217,10 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 	out.FactorsKnown = factorsKnown
 	if reasonEntry.ActionClass != "" {
 		out.Reasoning = &Reasoning{
-			ActionClass:      reasonEntry.ActionClass,
-			Summary:          reasonEntry.Summary,
-			Rationale:        reasonEntry.Rationale,
+			ActionClass: reasonEntry.ActionClass,
+			// A cached plan recorded before plans were cleaned reads clean.
+			Summary:          respond.CleanPlanText(reasonEntry.Summary),
+			Rationale:        respond.CleanPlanText(reasonEntry.Rationale),
 			Outcome:          reasonEntry.Outcome,
 			ConfidenceBand:   reasonEntry.ConfidenceBand,
 			ConfidenceScore:  reasonEntry.ConfidenceScore,

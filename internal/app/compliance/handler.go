@@ -99,8 +99,14 @@ func NewCoverageResponse(c Coverage) CoverageResponse {
 func cloudResponses(clouds []CloudEvidence) []CloudResponse {
 	out := make([]CloudResponse, 0, len(clouds))
 	for _, c := range clouds {
+		stale := make([]StaleConnectorResponse, 0, len(c.StaleConnectors))
+		for _, sc := range c.StaleConnectors {
+			stale = append(stale, StaleConnectorResponse{ID: sc.ID, Name: sc.Name, Reason: sc.Reason,
+				PartialStreak: sc.PartialStreak, LastSuccessAt: timeOrNil(sc.LastSuccessAt)})
+		}
 		out = append(out, CloudResponse{Provider: c.Provider, Connectors: c.Connectors,
-			HasInventory: c.HasInventory, EvidenceAsOf: timeOrNil(c.EvidenceAsOf), Stale: c.Stale})
+			HasInventory: c.HasInventory, EvidenceAsOf: timeOrNil(c.EvidenceAsOf), Stale: c.Stale,
+			StaleConnectors: stale, StaleReason: c.StaleReason})
 	}
 	return out
 }
@@ -155,6 +161,18 @@ type CloudResponse struct {
 	HasInventory bool       `json:"has_inventory"`
 	EvidenceAsOf *time.Time `json:"evidence_as_of"`
 	Stale        bool       `json:"stale"`
+	// StaleConnectors names each connector that makes the cloud stale, and why.
+	StaleConnectors []StaleConnectorResponse `json:"stale_connectors"`
+	StaleReason     string                   `json:"stale_reason,omitempty"`
+}
+
+// StaleConnectorResponse is one connector behind a stale cloud.
+type StaleConnectorResponse struct {
+	ID            string     `json:"id"`
+	Name          string     `json:"name"`
+	Reason        string     `json:"reason"`
+	PartialStreak int32      `json:"partial_streak"`
+	LastSuccessAt *time.Time `json:"last_success_at"`
 }
 
 // FrameworkResponse is one framework with every requirement.

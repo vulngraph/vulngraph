@@ -155,7 +155,7 @@ func TestCloudsAreOneDefinitionAcrossViews(t *testing.T) {
 	fs, err = svc.Framework(context.Background(), "fw")
 	require.NoError(t, err)
 	require.Equal(t, cov.Clouds, fs.Clouds)
-	require.Equal(t, CloudEvidence{Provider: "github", Connectors: 1, EvidenceAsOf: syncedAt, Stale: true}, fs.Clouds[1])
+	require.Equal(t, CloudEvidence{Provider: "github", Connectors: 1, EvidenceAsOf: syncedAt, Stale: true, StaleReason: StaleNoInventory}, fs.Clouds[1])
 }
 
 // erroringProviders reads samples but cannot read which providers have

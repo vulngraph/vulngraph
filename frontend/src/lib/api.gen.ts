@@ -2727,7 +2727,7 @@ export interface components {
             environment_source: string;
             owner?: components["schemas"]["AssetOwner"];
             /**
-             * @description Internet exposure from the asset's fresh exposed_to_internet edges, served on the single-asset read only. `none` is a positive answer: the type is one the exposure rules evaluate, the asset's own metadata claims no exposure, and a completed full sweep, inside the freshness window, whose inventory view was taken after the asset's row was written found no edge. Anything less is `unknown`: an unreadable edge or sweep record, a type no rule evaluates, a resource the collector could not grade, or a stale or missing sweep. An edge with no tier counts as possible.
+             * @description Internet exposure from the asset's fresh exposed_to_internet edges. On a list row (GET /api/assets) only a claim is served, `confirmed` or `possible`, by the same rule as the single-asset read; an absent field there is no claim, not `none`, and an address or domain is never a claim. The `exposed` list filter selects the same claims. On the single-asset read `none` is a positive answer: the type is one the exposure rules evaluate, the asset's own metadata claims no exposure, and a completed full sweep, inside the freshness window, whose inventory view was taken after the asset's row was written found no edge. Anything less is `unknown`: an unreadable edge or sweep record, a type no rule evaluates, a resource the collector could not grade, or a stale or missing sweep. An edge with no tier counts as possible.
              * @enum {string}
              */
             exposure_tier?: "confirmed" | "possible" | "none" | "unknown";
@@ -3219,6 +3219,11 @@ export interface components {
             endpoint?: string;
             /** Format: date-time */
             detected_at: string;
+            /**
+             * Format: date-time
+             * @description The resource's own creation time, where its collector records one. A new_asset event's why says the resource was created only when this lies within a day before detected_at; otherwise, or when it is absent, the event is a first sighting, which may be a resource newly readable to the connector rather than a new one.
+             */
+            created_at?: string;
             /** @description Open findings on this asset. Meaningful only when findings_known is true. */
             findings_count: number;
             /** @description Worst enriched score (0 = none). Meaningful only when findings_known is true. */
@@ -3641,6 +3646,10 @@ export interface components {
             by_environment: {
                 [key: string]: number;
             };
+            /** @description Open findings per must-fix class (must_fix, elevated, contained, controlled, routine). The empty-string key counts findings with no class: never enriched, or the classifier failed open on missing evidence. An empty must-fix list is only an answer for the classified findings. */
+            by_must_fix_class: {
+                [key: string]: number;
+            };
         };
         /** @description All findings of one check collapsed into a single triage row. */
         FindingCluster: {
@@ -3648,7 +3657,12 @@ export interface components {
             title: string;
             severity: components["schemas"]["Severity"];
             source?: string;
+            /** @description The fix every instance shares. Absent when the instances carry different fixes (see remediation_differs) or none. */
             remediation?: string;
+            /** @description True when the instances carry more than one remediation text, so no single fix describes the group; read each instance's own remediation. */
+            remediation_differs: boolean;
+            /** @description The highest-scored instance: the finding a cluster row's score describes. */
+            top_finding_id?: string;
             /** @description Highest enriched score across the cluster's instances. */
             max_score: number;
             worst_band?: components["schemas"]["ScoreBand"];
@@ -4994,7 +5008,27 @@ export interface components {
              * @description Oldest last successful sync across the provider's connectors; null when one never synced.
              */
             evidence_as_of: string | null;
+            /** @description The cloud's evidence cannot vouch for a pass: one of its connectors is stale, keeps finishing partial or never synced, or it has no connector or no inventory. One stale connector makes the whole cloud stale, since checks are evaluated across the cloud and an unread account can hold a failing resource. Staleness only withholds passing: a control failing on a live finding still reads failing. */
             stale: boolean;
+            /** @description The connectors that make the cloud stale, and why. Empty when it is not stale or only stale_reason applies. */
+            stale_connectors: {
+                id: string;
+                name: string;
+                /**
+                 * @description `partial_streak`: its recent syncs keep finishing partial; `no_recent_success`: no successful sync within 24 hours; `never_synced`: no successful sync yet.
+                 * @enum {string}
+                 */
+                reason: "partial_streak" | "no_recent_success" | "never_synced";
+                /** @description Consecutive partial syncs. */
+                partial_streak: number;
+                /** Format: date-time */
+                last_success_at: string | null;
+            }[];
+            /**
+             * @description A cloud-level reason, when the cloud has inventory no enabled connector refreshes, or a connector that produced no inventory.
+             * @enum {string}
+             */
+            stale_reason?: "no_connector" | "no_inventory";
         };
         ComplianceCoverage: {
             total: number;

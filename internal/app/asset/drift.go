@@ -38,6 +38,10 @@ type DriftEvent struct {
 	Domain     string    `json:"domain,omitempty"`
 	Endpoint   string    `json:"endpoint,omitempty"`
 	DetectedAt time.Time `json:"detected_at"`
+	// CreatedAt is the resource's own creation time where its collector
+	// records one (metadata created_at or pod_created_at); nil when none was
+	// collected. It is what lets a first sighting say "created".
+	CreatedAt *time.Time `json:"created_at,omitempty"`
 	// Enrichment — added at query time. FindingsKnown is false when the
 	// findings lookup failed: FindingsCount and MaxScore are then 0 because
 	// nothing was read, not because the asset has no open findings.
@@ -76,7 +80,9 @@ SELECT
     argMax(private_ip, synced_at)  AS private_ip,
     argMax(domain, synced_at)      AS domain,
     argMax(endpoint, synced_at)    AS endpoint,
-    ` + firstDiscoveredAtAgg + ` AS detected_at
+    ` + firstDiscoveredAtAgg + ` AS detected_at,
+    argMax(if(JSONHas(metadata, 'created_at'), JSONExtractString(metadata, 'created_at'),
+        JSONExtractString(metadata, 'pod_created_at')), synced_at) AS created_raw
 FROM assets
 WHERE first_discovered_at >= now() - INTERVAL ? SECOND
   AND ` + inventoryReadCond + `
@@ -102,7 +108,8 @@ SELECT
     argMax(a.private_ip, a.synced_at)     AS private_ip,
     argMax(a.domain, a.synced_at)         AS domain,
     argMax(a.endpoint, a.synced_at)       AS endpoint,
-    max(e.synced_at)                      AS detected_at
+    max(e.synced_at)                      AS detected_at,
+    ''                                    AS created_raw
 FROM graph_edges e
 JOIN assets a ON e.src_id = a.id
 WHERE e.edge_type = 'exposed_to_internet'
@@ -150,16 +157,22 @@ func (r *CHRepo) ReadDrift(ctx context.Context, since time.Duration, limit int, 
 
 	scanRow := func(rows driver.Rows, kind DriftKind) error {
 		for rows.Next() {
-			var ev DriftEvent
+			var (
+				ev         DriftEvent
+				createdRaw string
+			)
 			if err := rows.Scan(
 				&ev.AssetID, &ev.AssetName, &ev.AssetType,
 				&ev.Provider, &ev.AccountID, &ev.Region,
 				&ev.PublicIP, &ev.PrivateIP, &ev.Domain, &ev.Endpoint,
-				&ev.DetectedAt,
+				&ev.DetectedAt, &createdRaw,
 			); err != nil {
 				return fmt.Errorf("scan %s: %w", kind, err)
 			}
 			ev.Kind = kind
+			if t, err := time.Parse(time.RFC3339, createdRaw); err == nil {
+				ev.CreatedAt = &t
+			}
 			events = append(events, ev)
 		}
 		return nil
@@ -288,6 +301,38 @@ func applyDriftFindings(events []DriftEvent, rows []driftFindingRow, known bool)
 	return events
 }
 
+// firstSeenAdvice is the review step for a newly seen asset of a type, worded
+// for a first sighting: it claims no creation or launch.
+var firstSeenAdvice = map[string]string{
+	"ec2_instance":        "verify it is expected and check its security groups",
+	"gce_instance":        "verify it is expected",
+	"load_balancer":       "review its listener rules and target group membership",
+	"rds_instance":        "verify its network access and encryption settings",
+	"s3_bucket":           "verify its public access settings and encryption",
+	"gcs_bucket":          "verify its public access settings and encryption",
+	"iam_role":            "review its attached policies and trust relationships",
+	"gcp_service_account": "review its roles and keys",
+	"dns_record":          "verify its target is owned and not susceptible to takeover",
+	"security_group":      "review its inbound and outbound rules",
+	"lambda_function":     "review its execution role permissions and triggers",
+}
+
+// whyFirstSeen explains a first sighting that no creation time places at the
+// sighting: the asset may be new, or newly readable to the connector.
+func whyFirstSeen(e DriftEvent) string {
+	var why string
+	if e.CreatedAt != nil {
+		why = fmt.Sprintf("First seen in this sync sweep; created %s, before the connector first read it, so it is newly readable (a region, account or permission read for the first time), not new.",
+			e.CreatedAt.UTC().Format("2006-01-02"))
+	} else {
+		why = "First seen in this sync sweep. Its creation time was not collected, so it may be new or newly readable to the connector (a region, account or permission read for the first time)."
+	}
+	if advice := firstSeenAdvice[e.AssetType]; advice != "" {
+		why += " Review: " + advice + "."
+	}
+	return why
+}
+
 // ImageTagMoved reports a container_image whose name changed. The image's id
 // is its content digest and its name the tag reference it was pulled by, so
 // the content did not change: the tag pointing at it did.
@@ -295,10 +340,27 @@ func (e DriftEvent) ImageTagMoved() bool {
 	return e.Kind == DriftKindChanged && e.AssetType == "container_image" && e.Field == "name"
 }
 
+// createdNearSighting is how long before its first sighting a resource's own
+// creation time may lie for the sighting to be read as its creation. A sweep
+// runs at least daily, so a resource created earlier than that was there to
+// be read before and was only newly readable (a region, account or permission
+// read for the first time).
+const createdNearSighting = 24 * time.Hour
+
+// createdAtSighting reports whether the asset's own creation time puts its
+// creation at its first sighting. Without a collected creation time it is
+// false: a first sighting is not evidence of a creation.
+func createdAtSighting(e DriftEvent) bool {
+	return e.CreatedAt != nil && !e.CreatedAt.Before(e.DetectedAt.Add(-createdNearSighting))
+}
+
 // whyDriftEvent returns a human-readable explanation of why this drift event occurred.
 func whyDriftEvent(e DriftEvent) string {
 	switch e.Kind {
 	case DriftKindNewAsset:
+		if !createdAtSighting(e) {
+			return whyFirstSeen(e)
+		}
 		switch e.AssetType {
 		case "github_repo":
 			return "New GitHub repository detected — first seen in this sync sweep."
@@ -326,7 +388,7 @@ func whyDriftEvent(e DriftEvent) string {
 		case "lambda_function":
 			return "New Lambda function deployed — review execution role permissions and triggers."
 		default:
-			return "Asset first seen in this sync sweep — recently created or newly discovered by the connector."
+			return "Asset created shortly before this sync sweep first saw it."
 		}
 	case DriftKindNewExposure:
 		if e.Field == "public_ip,name" {

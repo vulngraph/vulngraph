@@ -63,6 +63,10 @@ func Reconcile(in SeverityInputs, now time.Time) Belief {
 	}}
 	sev := bandToSeverity(in.Band)
 	claim := "score-derived true severity; no must-fix signal"
+	if in.MustFixClass == "" {
+		// Set before the floors append to it, so their clauses survive.
+		claim = "score-derived true severity; reach and exposure are unknown (no must-fix class: not classified, or its evidence was missing)"
+	}
 
 	switch in.MustFixClass {
 	case "controlled":
@@ -138,6 +142,19 @@ func Reconcile(in SeverityInputs, now time.Time) Belief {
 	// answer pending confirmation: proposed at medium confidence. A page floor
 	// (KEV, active compromise) is observed exploitation and confirms it.
 	confidence, status := ConfidenceHigh, StatusConfirmed
+	// A blank must-fix class is no verdict: the finding was not classified, or
+	// the classifier failed open on missing reach, exposure or deployment
+	// evidence. The severity is then the score's alone, and the belief must not
+	// read as confirmed reach. A page floor (KEV, active compromise) still
+	// confirms the severity; without one it is proposed at medium confidence.
+	if in.MustFixClass == "" {
+		ev = append(ev, Evidence{Clause: "no must-fix class: reach and exposure were not established", Source: "must_fix", Fact: "unclassified"})
+		if in.PageFloor {
+			claim += " — the severity is confirmed by a page-level signal (KEV / active compromise), not by reach"
+		} else {
+			confidence, status = ConfidenceMedium, StatusProposed
+		}
+	}
 	if (in.MustFixClass == "must_fix" || in.MustFixClass == "elevated") && enrich.ReachModeled(in.MustFixReason) && !in.PageFloor {
 		confidence, status = ConfidenceMedium, StatusProposed
 		claim += " — the internet path is modeled from the graph, not observed, so the verdict is not confirmed"

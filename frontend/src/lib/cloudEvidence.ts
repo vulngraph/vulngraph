@@ -1,0 +1,36 @@
+import type { ComplianceCoverage } from "./api";
+import { timeAgo } from "./format";
+
+export type ComplianceCloud = ComplianceCoverage["clouds"][number];
+
+// staleCloudReason says why one stale cloud's evidence cannot vouch for a
+// pass: each connector behind it and why (a partial streak, no recent
+// success, never synced), or the cloud-level reason.
+export function staleCloudReason(c: ComplianceCloud): string {
+  const parts = (c.stale_connectors ?? []).map((sc) => {
+    const last = sc.last_success_at ? `last success ${timeAgo(sc.last_success_at)}` : "no successful sync yet";
+    const name = sc.name || sc.id;
+    switch (sc.reason) {
+      case "partial_streak":
+        return `${name} finished partial ${sc.partial_streak} syncs in a row (${last})`;
+      case "no_recent_success":
+        return `${name} has not synced successfully in 24 hours (${last})`;
+      default:
+        return `${name} has not synced successfully yet`;
+    }
+  });
+  if (c.stale_reason === "no_connector") parts.push("no enabled connector refreshes its inventory");
+  if (c.stale_reason === "no_inventory") parts.push("its connector has produced no inventory");
+  return parts.length > 0 ? parts.join("; ") : "its connectors cannot vouch for the inventory";
+}
+
+// staleCloudsNotice is the banner for stale clouds. Staleness only withholds a
+// pass: a control with a failing live finding still reads failing, so the
+// notice never says such controls are not assessed.
+export function staleCloudsNotice(clouds: ComplianceCloud[]): string {
+  const stale = clouds.filter((c) => c.stale);
+  if (stale.length === 0) return "";
+  const why = stale.map((c) => `${c.provider}: ${staleCloudReason(c)}`).join(". ");
+  return `Evidence is stale for ${stale.map((c) => c.provider).join(", ")}. ${why}. ` +
+    `Until it syncs fully, a control that reads it cannot pass: with no failing finding it shows not assessed or partial; one failing on a live finding still shows failing.`;
+}

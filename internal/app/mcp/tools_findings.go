@@ -115,7 +115,7 @@ func (h *Handler) findingRows(ctx context.Context, fs []finding.Finding) []asset
 func (h *Handler) WithFindingSummary(s FindingSummarizer) *Handler {
 	h.register(tool{
 		Name: "get_findings_summary",
-		Description: "The counts the Findings and Home pages show: open findings in total, by severity, by score band, by owner team and by environment, " +
+		Description: "The counts the Findings and Home pages show: open findings in total, by severity, by score band, by owner team, by environment and by must-fix class (the \"\" key is findings with no class), " +
 			"and unenriched (findings with no score yet: a score of 0 there is not a measurement). runtime_alerts are counted apart and are not in total. " +
 			"The counts are a snapshot read at computed_at, at most a few minutes old. Optional source narrows it. " +
 			"Not available to a credential limited to some accounts: the counts cover the whole estate.",

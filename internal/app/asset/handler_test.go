@@ -277,6 +277,42 @@ func TestGet_ExposureTier(t *testing.T) {
 	require.Equal(t, PublicAccessPossible, exposureTierOf(t, repo, "a"))
 }
 
+// A list row's exposure claim comes from the same edges the asset read grades,
+// never from an address: an S3 bucket's domain showed an INTERNET badge on the
+// list while its detail panel said not internet-exposed.
+func TestList_ExposureClaimFollowsTheAssetReadRule(t *testing.T) {
+	repo := newFakeRepo()
+	repo.assets["bucket"] = Asset{ID: "bucket", Name: "bucket", Type: "s3_bucket", Domain: "bucket.s3.amazonaws.com"}
+	repo.assets["lb"] = Asset{ID: "lb", Name: "lb", Type: "load_balancer"}
+	repo.assets["graded-none"] = Asset{ID: "graded-none", Name: "graded-none", Type: "s3_bucket"}
+	repo.edges["lb"] = []Edge{{SrcID: "lb", EdgeType: "exposed_to_internet", DstID: "internet",
+		Properties: map[string]string{EdgePropPublicAccess: PublicAccessConfirmed}}}
+	repo.edges["graded-none"] = []Edge{{SrcID: "graded-none", EdgeType: "exposed_to_internet", DstID: "internet",
+		Properties: map[string]string{EdgePropPublicAccess: PublicAccessNone}}}
+
+	w := httptest.NewRecorder()
+	NewHandler(NewService(repo), nil).List(w, httptest.NewRequest(http.MethodGet, "/api/assets", nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var page assetPage
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+	got := map[string]string{}
+	for _, it := range page.Items {
+		got[it.ID] = it.ExposureTier
+	}
+	require.Equal(t, map[string]string{"bucket": "", "lb": PublicAccessConfirmed, "graded-none": ""}, got)
+}
+
+// The internet-facing filter reads an edge as none only where the Go read
+// does: decodeMap decodes a flat object of string values, or nothing, and an
+// edge it cannot decode is possible. Without the all-strings clause an edge
+// graded none beside a non-string property is dropped from the filter while
+// the list row and the asset read call it possibly exposed.
+func TestExposureClaimingIDs_NoneOnlyWhereTheGoReadDecodes(t *testing.T) {
+	require.Contains(t, exposureClaimingIDs, "arrayAll(kv -> JSONType(kv.2) = 'String', JSONExtractKeysAndValuesRaw(props))")
+	require.Nil(t, decodeMap(`{"public_access":"none","ports":[22]}`), "a non-string property fails the whole decode")
+	require.Equal(t, PublicAccessPossible, ExposureEdgeTier(decodeMap(`{"public_access":"none","ports":[22]}`)))
+}
+
 // A failed edge read is unknown, never none.
 func TestGet_ExposureTierUnreadableIsUnknown(t *testing.T) {
 	repo := newFakeRepo()

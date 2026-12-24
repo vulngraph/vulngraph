@@ -50,6 +50,11 @@ the sidebar opens from the menu button at the top left. The theme switcher is in
 **Settings → Appearance**: Light · Vulngraph, Light · Neutral, Dark, or System, which follows your operating
 system. At phone width tables keep their key columns and the page never scrolls sideways.
 
+**Search** in the top bar (or **⌘K**, **Ctrl K** or **/**) finds pages by name and, from two characters,
+findings, assets and repositories; arrow keys move and Enter opens. **?** lists every keyboard shortcut,
+including the single keys that open pages (**h** for Home, **d** for Decisions and so on). Hovering a link
+to a finding or an asset starts loading it, so the page usually opens on its data.
+
 | Page | What it shows |
 |---|---|
 | Home | The estate at a glance: the Urgent findings (the Findings Urgent tab), findings in the top score band (a band, not the Urgent set), connectors synced, posture (failing, partially assessed and not assessed controls apart) and the decisions waiting for a person |

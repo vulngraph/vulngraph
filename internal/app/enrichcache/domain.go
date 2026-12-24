@@ -126,7 +126,9 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // v22: an owner is stored in one canonical form (asset.NormalizeOwner): an
 // email is its local part, so the same person tagged by handle and by email
 // is one owner; findings whose stored owner was an email re-enrich once.
-const LogicVersion = "v22"
+// v23: a blast floor of 0 bounds nothing, so the must-fix reason says "blast
+// radius unmeasured: <why>" instead of "unmeasured beyond a floor of 0".
+const LogicVersion = "v23"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

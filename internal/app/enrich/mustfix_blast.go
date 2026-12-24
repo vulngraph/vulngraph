@@ -63,7 +63,9 @@ func blastMeasure(ctx context.Context, blast BlastRadiusCounter, resourceID stri
 }
 
 // blastClause is the blast part of the must-fix reason: the radius when it is
-// real blast, a floor named as one, or why it is unmeasured.
+// real blast, a floor named as one, or why it is unmeasured. A floor of 0
+// bounds nothing, so it is not named: the blast is unmeasured, and the reason
+// says why.
 func blastClause(in mustFixInputs) string {
 	switch {
 	case in.blastKnown && in.blast >= mustFixBlastThreshold && in.blastFloor != "":
@@ -72,6 +74,8 @@ func blastClause(in mustFixInputs) string {
 		return fmt.Sprintf("blast radius %d", in.blast)
 	case in.blastStale:
 		return blastStaleDetail
+	case in.blastFloor != "" && in.blast <= 0:
+		return blastUnmeasuredClause + ": " + in.blastFloor
 	case in.blastFloor != "":
 		return fmt.Sprintf("blast radius unmeasured beyond a floor of %d: %s", in.blast, in.blastFloor)
 	case !in.blastKnown:

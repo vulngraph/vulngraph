@@ -914,7 +914,7 @@ func TestClassifyMustFix_IdentityNotDemotedByNetworkUnreachability(t *testing.T)
 //
 // Set for enrichcache v17 (a blast count that is only a
 // floor below the threshold holds a privilege-escalation path at elevated).
-const classifyMustFixPin = "c0733546077058ceed2eeead72e3149968804cdaf513fae263791b36c5608758"
+const classifyMustFixPin = "0f19c40c1b6702ef9c8d6a01e4edd4340d76ac46d3494edee6a0969d991b5f21"
 
 func TestClassifyMustFixDecisionTableIsPinned(t *testing.T) {
 	bools := []bool{false, true}

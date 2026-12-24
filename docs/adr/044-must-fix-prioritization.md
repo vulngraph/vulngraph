@@ -357,7 +357,8 @@ rather than making every role unmeasured. The must-fix blast axis reads a floor 
 `mustFixBlastThreshold` as real blast, like any measured count of that size. A floor below the
 threshold is not a measurement of a small blast; it is unknown, as a stale walk is: a
 privilege-escalation path on it is `elevated`, not `routine`, and its reason says "blast radius
-unmeasured beyond a floor of N". A floor never promotes past what its own count earns. The
+unmeasured beyond a floor of N" (a floor of 0 bounds nothing, so it reads "blast radius
+unmeasured: <why>"). A floor never promotes past what its own count earns. The
 score's blast factor scores the floor's count with no same-account discount, since the missing
 grants may be in any account. Azure identities stay unmeasured (`blastSinkTypes`).
 

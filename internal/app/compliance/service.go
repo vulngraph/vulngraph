@@ -78,6 +78,38 @@ type Service struct {
 	open    OpenResources
 	conns   Connectors
 	now     func() time.Time
+	// optIn is the opt-in frameworks COMPLIANCE_FRAMEWORKS enables
+	// (WithFrameworkOptIn); none by default.
+	optIn []string
+}
+
+// WithFrameworkOptIn reports the opt-in frameworks fws (ParseFrameworkOptIn)
+// besides CIS and SOC2.
+func (s *Service) WithFrameworkOptIn(fws []string) *Service {
+	s.optIn = fws
+	return s
+}
+
+// reported is whether framework fw is reported: always for a framework that
+// is not opt-in, otherwise only when enabled.
+func (s *Service) reported(fw string) bool {
+	for _, opt := range optInFrameworks {
+		if fw == opt {
+			return slices.Contains(s.optIn, fw)
+		}
+	}
+	return true
+}
+
+// frameworks is the reported frameworks a control rolls up under.
+func (s *Service) frameworks(controlID string) []string {
+	var out []string
+	for _, fw := range frameworksFor(controlID) {
+		if s.reported(fw) {
+			out = append(out, fw)
+		}
+	}
+	return out
 }
 
 // NewService wires coverage. conns says which clouds are configured: a cloud
@@ -115,7 +147,7 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 	for _, c := range controls {
 		state := controlState(c, failingChecks, ev)
 		countState(&cov.Passing, &cov.Failing, &cov.Partial, &cov.NotAssessed, &cov.OutOfScope, state)
-		c.Frameworks = frameworksFor(c.ID)
+		c.Frameworks = s.frameworks(c.ID)
 		for _, fw := range c.Frameworks {
 			fc := fwCov[fw]
 			if fc == nil {
@@ -132,7 +164,7 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 		return Coverage{}, fmt.Errorf("Compute: %w", err)
 	}
 	// Stable framework order for the UI.
-	for _, fw := range []string{FrameworkCIS, FrameworkSOC2, FrameworkPCIDSS, FrameworkHIPAA} {
+	for _, fw := range frameworkOrder {
 		if fc := fwCov[fw]; fc != nil {
 			cov.Frameworks = append(cov.Frameworks, *fc)
 		}

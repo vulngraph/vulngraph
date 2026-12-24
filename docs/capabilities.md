@@ -196,7 +196,11 @@ check's findings. Controls that cannot be assessed yet are grouped apart, each w
 what unblocks it. A control whose every check reads a cloud with no connector and no inventory is
 `out_of_scope`, counted apart (`out_of_scope`) and listed collapsed at the bottom; it is never a pass
 and never a gap. Framework tags (CIS, SOC2, PCI-DSS, HIPAA) filter the page and show coverage
-counts, not a score; a framework with no control in scope is not offered.
+counts, not a score; a framework with no control in scope is not offered. PCI-DSS and HIPAA apply
+only where the estate holds cardholder data or protected health information, so they are reported
+only when `COMPLIANCE_FRAMEWORKS` names them ([configuration](configuration.md)). Unattached Elastic
+IPs (`aws-eip-unassociated`) are cost hygiene, not posture: the finding stays on the Findings page and
+counts toward no control.
 
 ## Vulnerabilities and supply chain
 

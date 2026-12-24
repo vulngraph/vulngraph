@@ -79,7 +79,9 @@ function declaredWithoutLiveEvidence(c: ControlStatus): boolean {
   return (c.state === "not_assessed" || c.state === "out_of_scope") && (c.declared_checks ?? []).length > 0;
 }
 
-function ComplianceLegend() {
+// ComplianceLegend explains the method and the frameworks this deployment
+// reports (PCI-DSS and HIPAA only when COMPLIANCE_FRAMEWORKS enables them).
+function ComplianceLegend({ frameworks }: { frameworks: string[] }) {
   return (
     <div className="space-y-3 rounded-lg border border-border-subtle bg-surface-2 p-3">
       <p className="text-[11px] leading-snug text-text-3">
@@ -94,7 +96,7 @@ function ComplianceLegend() {
         Controls for clouds with no connector are out of scope and kept apart.
       </p>
       <div className="grid gap-2 sm:grid-cols-2">
-        {Object.entries(FRAMEWORK_GLOSSARY).map(([fw, desc]) => (
+        {Object.entries(FRAMEWORK_GLOSSARY).filter(([fw]) => frameworks.includes(fw)).map(([fw, desc]) => (
           <div key={fw} className="flex items-start gap-2">
             <span className="mt-0.5 shrink-0 rounded border border-border-subtle bg-surface px-1.5 py-0.5 text-[11px] font-medium text-text">
               {fw}
@@ -197,7 +199,7 @@ export function Compliance() {
       </div>
       {showLegend && (
         <div className="mb-4">
-          <ComplianceLegend />
+          <ComplianceLegend frameworks={(data?.frameworks ?? []).map((f) => f.framework)} />
         </div>
       )}
       {noConnectors && <ConnectSourceNotice variant="banner" />}

@@ -20,6 +20,11 @@
 - name: FRAMEWORKS_DIR
   value: /etc/vulngraph/frameworks
 {{- end }}
+{{- if .Values.config.complianceFrameworks }}
+# serve-only: opt-in compliance frameworks (pci, hipaa) besides CIS and SOC2.
+- name: COMPLIANCE_FRAMEWORKS
+  value: {{ .Values.config.complianceFrameworks | quote }}
+{{- end }}
 {{- if .Values.config.requireAdminTotp }}
 # serve-only: TOTP is mandatory for admins on the password path.
 - name: REQUIRE_ADMIN_TOTP

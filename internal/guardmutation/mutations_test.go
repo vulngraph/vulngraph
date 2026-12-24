@@ -1349,6 +1349,13 @@ var mutations = []Mutation{
 		Why:  "an in-scope control nothing could assess (a stale cloud, unread evidence) filed as out of scope, so the gap it is disappears from view",
 	},
 	{
+		Guard: "TestCompute_OptInFrameworksAreOffByDefault", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service.go",
+		Old:  "return slices.Contains(s.optIn, fw)",
+		New:  "return true",
+		Why:  "a control tagged and rolled up under HIPAA or PCI-DSS on an estate nobody said holds PHI or cardholder data",
+	},
+	{
 		Guard: "TestCompute_FailingControlsNameTheirChecksAndResources", Pkg: "./internal/app/compliance",
 		File: "internal/app/compliance/service.go",
 		Old:  "fc.Resources, fc.ResourcesKnown = len(res), len(res) > 0",

@@ -323,6 +323,10 @@ config:
   # FRAMEWORKS_DIR; empty (default) means NIST SP 800-53 only. Create it with
   #   kubectl create configmap my-frameworks --from-file=acme.yaml
   frameworksConfigMap: ""
+  # Opt-in compliance frameworks reported besides CIS and SOC2: a
+  # comma-separated list of pci, hipaa (COMPLIANCE_FRAMEWORKS). Empty (default)
+  # reports neither; set only where the estate holds cardholder data or PHI.
+  complianceFrameworks: ""
   # Identity-Aware Proxy audience — set this if you're fronting graph with GCP
   # IAP instead of the cluster oauth2-proxy or Okta OIDC. Empty disables IAP
   # token verification. Behind IAP (or oauth2Proxy) password login is off

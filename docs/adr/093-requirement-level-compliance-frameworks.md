@@ -141,3 +141,10 @@ resource has a null count, never 0. The whole-cloud staleness rule above is unch
 estate the AWS cloud is stale because two of nine accounts keep finishing partial (one on an
 unrelated service in one region), and per-account precision would not change a result, since every
 AWS control spans every account.
+
+**Amendment (2026-12-24): PCI-DSS and HIPAA tags are opt-in.** The coarse view's PCI-DSS and HIPAA
+tags apply only where the estate holds cardholder data or protected health information, which no
+connector can show, for the same reason their requirement files left the build above. They are
+reported only when `COMPLIANCE_FRAMEWORKS` names them; CIS and SOC2 always are. The setting changes
+which tags are shown, never a control's state. CIS-AWS-5.4 (unattached Elastic IPs) is cost hygiene,
+evidences no framework clause, and is no longer a control.

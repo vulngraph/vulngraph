@@ -11,6 +11,9 @@ package compliance
 
 import (
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -32,6 +35,41 @@ const (
 	FrameworkPCIDSS = "PCI-DSS"
 	FrameworkHIPAA  = "HIPAA"
 )
+
+// frameworkOrder is the order frameworks are reported in.
+var frameworkOrder = []string{FrameworkCIS, FrameworkSOC2, FrameworkPCIDSS, FrameworkHIPAA}
+
+// optInFrameworks apply only where the estate holds the data they protect
+// (cardholder data, protected health information), which configuration cannot
+// show. They are reported only when COMPLIANCE_FRAMEWORKS names them; CIS and
+// SOC2 are always reported. The setting names a framework by its key here.
+var optInFrameworks = map[string]string{"pci": FrameworkPCIDSS, "hipaa": FrameworkHIPAA}
+
+// ErrUnknownFramework: COMPLIANCE_FRAMEWORKS names a framework that is not
+// opt-in.
+var ErrUnknownFramework = errors.New("compliance: unknown opt-in framework")
+
+// ParseFrameworkOptIn reads COMPLIANCE_FRAMEWORKS: a comma-separated list of
+// opt-in framework keys ("pci", "hipaa"; case and spaces ignored). Empty
+// enables none. An unknown key is an error, never ignored: a typo must not
+// silently leave a framework off.
+func ParseFrameworkOptIn(v string) ([]string, error) {
+	var out []string
+	for _, part := range strings.Split(v, ",") {
+		key := strings.ToLower(strings.TrimSpace(part))
+		if key == "" {
+			continue
+		}
+		fw, ok := optInFrameworks[key]
+		if !ok {
+			return nil, fmt.Errorf("ParseFrameworkOptIn %q (want pci, hipaa): %w", key, ErrUnknownFramework)
+		}
+		if !slices.Contains(out, fw) {
+			out = append(out, fw)
+		}
+	}
+	return out, nil
+}
 
 // EvidenceSpec says which inventory facts decide whether a check could
 // evaluate an asset, so the sample read keeps only those. A projected key's
@@ -114,7 +152,7 @@ var controlFrameworks = map[string][]string{
 	"CIS-K8S-5.1": fwAccess, "CIS-K8S-5.1.1": fwAccess, "CIS-K8S-5.2": fwAccess, "CIS-K8S-5.3": fwAccess,
 	// Misc
 	"CIS-GH-1.1":  {FrameworkSOC2, FrameworkCIS},
-	"CIS-AWS-5.4": fwNone, "SEC-DNS-1.1": fwNone,
+	"SEC-DNS-1.1": fwNone,
 }
 
 // frameworksFor returns the frameworks a control satisfies (CIS-only default).
@@ -141,7 +179,6 @@ var controls = []Control{
 	{ID: "SEC-AWS-NET-1.1", Title: "Security groups should not expose database ports to the internet", CheckIDs: []string{"aws-sg-open-database-ports"}},
 	{ID: "CIS-AWS-5.2", Title: "Subnets should not auto-assign public IPs", CheckIDs: []string{"aws-subnet-auto-assign-public-ip"}},
 	{ID: "CIS-AWS-5.3", Title: "Load balancers should not be directly internet-facing", CheckIDs: []string{"aws-alb-internet-facing"}},
-	{ID: "CIS-AWS-5.4", Title: "Elastic IPs should be attached to active resources", CheckIDs: []string{"aws-eip-unassociated"}},
 	// ── CIS GCP ──────────────────────────────────────────────────────────────
 	{ID: "CIS-GCP-4.1", Title: "Compute instances should not have public IPs", CheckIDs: []string{"gcp-gce-public-ip"}},
 	{ID: "CIS-GCP-5.1", Title: "GCS buckets should not be publicly accessible", CheckIDs: []string{"gcp-gcs-public-bucket"}},

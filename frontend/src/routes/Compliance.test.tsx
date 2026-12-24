@@ -24,9 +24,9 @@ function ctl(id: string, title: string, state: string, extra: Partial<Ctl> = {})
 }
 
 const CONTROLS: Ctl[] = [
-  ctl("CIS-AWS-5.4", "Elastic IPs attached", "failing", {
-    control: { id: "CIS-AWS-5.4", title: "Elastic IPs attached", check_ids: ["aws-eip-unassociated"], frameworks: [] },
-    failing_checks: [{ check_id: "aws-eip-unassociated", title: "EIP unassociated", severity: "low", remediation: "Release it.", resources: 40 }],
+  ctl("CIS-AWS-5.2", "Subnets do not auto-assign public IPs", "failing", {
+    control: { id: "CIS-AWS-5.2", title: "Subnets do not auto-assign public IPs", check_ids: ["aws-subnet-auto-assign-public-ip"], frameworks: [] },
+    failing_checks: [{ check_id: "aws-subnet-auto-assign-public-ip", title: "Subnet auto-assigns public IPs", severity: "low", remediation: "Turn it off.", resources: 40 }],
     failing_resources: 40,
   }),
   ctl("SOC2-CC6.3-AWS", "IAM principals hold no privesc", "failing", {
@@ -107,7 +107,7 @@ test("failing controls are ranked by severity, then resources, and say how many 
   renderApp("/compliance");
 
   const section = await screen.findByTestId("failing-section");
-  expect(rowTitles(section)).toEqual(["IAM principals hold no privesc", "EC2 not internet-exposed", "Elastic IPs attached"]);
+  expect(rowTitles(section)).toEqual(["IAM principals hold no privesc", "EC2 not internet-exposed", "Subnets do not auto-assign public IPs"]);
   const counts = within(section).getAllByTestId("failing-resources").map((e) => e.textContent);
   expect(counts).toEqual(["resources unknown", "70 resources", "40 resources"]);
 });
@@ -217,4 +217,20 @@ test("with no connectors the page says nothing has been evaluated", async () => 
   renderApp("/compliance");
 
   expect(await screen.findByText("Nothing is connected yet.")).toBeInTheDocument();
+});
+
+test("PCI-DSS and HIPAA appear only when the server reports them (COMPLIANCE_FRAMEWORKS)", async () => {
+  mockCompliance({
+    ...COMPLIANCE,
+    controls: CONTROLS.map((c) => ({ ...c, control: { ...c.control, frameworks: c.control.frameworks.filter((f) => f === "CIS" || f === "SOC2") } })),
+    frameworks: COMPLIANCE.frameworks.filter((f) => f.framework !== "HIPAA"),
+  });
+  renderApp("/compliance");
+
+  await screen.findByTestId("failing-section");
+  expect(screen.queryByRole("button", { name: /^HIPAA/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "what does this measure?" }));
+  expect(screen.getByText(/AICPA Trust Services Criteria/)).toBeInTheDocument();
+  expect(screen.queryByText(/protected health information/)).not.toBeInTheDocument();
+  expect(screen.queryByText("HIPAA")).not.toBeInTheDocument();
 });

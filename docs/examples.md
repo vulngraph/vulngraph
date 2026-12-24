@@ -27,11 +27,11 @@ LLM, the page says so, and the domain-monitor verdicts are fixed sample text.
    region, repository or file), whether it runs (from the resource's own run state, never from its
    presence in the inventory), whether it is internet-exposed, what it reaches, where it came from, its
    owner and the one-line fix, each with "unknown:" and the reason when the evidence is missing, and
-   "possibly:" when the configuration allows it but nothing confirms it. Below that come the verdict and the score broken into attack paths, blast radius, identity
-   hygiene and internet reach; the severity reasoning and the risk story sit under "How this was decided".
+   "possibly:" when the configuration allows it but nothing confirms it. Below that come the verdict and the score broken into its factors (base severity, blast radius,
+   internet reach and the rest); the severity reasoning and the risk story sit under "How this was decided".
    **Verify live** asks the cloud directly whether it is still true before anyone acts.
 
-   ![Finding detail for the escalation: Elevated, modeled internet path, the true severity and what it is grounded in, the risk story and why it scores 54](images/finding-detail-dark.png)
+   ![Finding detail for the escalation: the Where card (the acme-web role in demo-acme, reachable from an internet-exposed asset, reaching at least 2 other assets, no linked repository, owner and environment unknown, the fix), then Elevated, why it scores 54 and its fix safety](images/finding-detail-dark.png)
 
 4. **See what it touches.** From the web server, the blast radius reaches the admin role, its policies and a
    secret.
@@ -268,19 +268,21 @@ internet, so it does not appear.
 
 The Urgent tab holds only findings with an exploitable path from the internet and real blast radius, an observed active compromise such as stolen credentials in use, or a credential leaked in a public repository that is not known to be revoked. It is not the score band: [prioritisation](capabilities.md#prioritisation) lists every class. On the demo the `acme-web` escalation is Elevated: its role's blast radius is only known as a floor ("at least 2"), and a floor under 5 is unknown, not small.
 
-Open a finding to see its evidence: the severity reasoning, the graph facts it is grounded in, a plain
-risk story, and a score broken into attack paths, blast radius, identity hygiene and internet reach.
+Open a finding to see its evidence: the Where card (what is affected, where it is, whether it runs, its
+exposure and reach, where it came from, its owner and the fix), then the score broken into its factors
+(base severity, blast radius, internet reach and the rest), with the severity reasoning, the graph facts
+it is grounded in and the risk story under "How this was decided".
 **Verify live** asks the cloud directly whether it is still true.
 
-![Finding detail for the PassRole and RunInstances escalation: Elevated, the true severity, what it is grounded in, the risk story and why it scores 54](images/finding-detail-dark.png)
+![Finding detail for the PassRole and RunInstances escalation: the Where card, then Elevated and why it scores 54](images/finding-detail-dark.png)
 
 ## Blast radius of one asset
 
 ![Asset detail for acme-web-1: its details, tags, two findings and a blast radius of at least 5, a graph reaching the admin role, a policy and a secret](images/asset-detail-dark.png)
 
-![Assets filtered to internet-facing: ai-gateway and acme-web-1, whose risk 54 is the worst of its two own findings](images/assets-internet-facing-dark.png)
+![Assets on Cloud & infrastructure filtered to Exposure: either: ai-gateway and acme-web-1, both possibly internet-exposed, each row with why it is risky, where it lives, its owner and environment; acme-web-1's risk 54 is its worst of 2 findings](images/assets-internet-facing-dark.png)
 
-![Clip: the asset list filtered to internet-facing, then acme-web-1 opened in the side panel with its exposure, its findings and the assets it can reach](images/clip-assets-dark.gif)
+![Clip: the asset list filtered to either exposure tier, then acme-web-1 opened in the side panel with its exposure, its findings and the assets it can reach](images/clip-assets-dark.gif)
 
 ## What changed
 

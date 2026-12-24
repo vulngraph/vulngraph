@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { complianceExportURL, useComplianceFrameworkPages, useComplianceFrameworks, useMe } from "../lib/queries";
 import type { ComplianceRequirement } from "../lib/api";
 import { Empty, ErrorNote, Loading } from "../components/ui";
-import { staleCloudReason } from "../lib/cloudEvidence";
+import { excludedRegionsText, staleCloudReason } from "../lib/cloudEvidence";
 
 type State = ComplianceRequirement["state"];
 
@@ -157,6 +157,7 @@ export function ComplianceRequirements() {
               {first.clouds.map((c) => (
                 <span key={c.provider} className={c.stale ? "text-amber" : undefined}>
                   {c.provider}: {c.stale ? `stale (${staleCloudReason(c)})` : "fresh"} · as of {asOf(c.evidence_as_of)}
+                  {excludedRegionsText(c) && <span className="text-amber"> · {excludedRegionsText(c)}</span>}
                 </span>
               ))}
             </div>

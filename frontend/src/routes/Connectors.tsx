@@ -273,6 +273,21 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
           <FullReads connector={c} />
         </div>
       )}
+      {((c.unreachable_regions?.length ?? 0) > 0 || (c.excluded_regions?.length ?? 0) > 0) && (
+        <div className="mt-2 rounded border border-[var(--st-med-bd)] bg-[var(--st-med-bg)] px-2.5 py-1.5 text-[11px]" data-testid="coverage-gap">
+          <span className="font-medium text-[var(--st-med-fg)]">Coverage gap: </span>
+          {(c.unreachable_regions?.length ?? 0) > 0 && (
+            <span>
+              excluded as unreachable: {c.unreachable_regions?.join(", ")} (never read, and unreachable from the
+              collector&apos;s network for over a day; check its egress).{" "}
+            </span>
+          )}
+          {(c.excluded_regions?.length ?? 0) > 0 && (
+            <span>excluded by an admin: {c.excluded_regions?.join(", ")}. </span>
+          )}
+          <p className="mt-1 text-text-3">Nothing in these regions is collected or assessed; Posture names them beside every result for this cloud.</p>
+        </div>
+      )}
       {/* A streak recorded before partial syncs carried a note: never an empty explanation. */}
       {!c.sync_error && c.partially_stale && (
         <p className="mt-2 text-[11px] text-[var(--st-crit-fg)]">

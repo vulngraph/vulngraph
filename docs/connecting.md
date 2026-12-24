@@ -74,6 +74,15 @@ cause makes it `partial` (red). Either way its note names what was not read, whe
 `security group not fully read (eu-west-1): access denied (UnauthorizedOperation): the connector's role lacks the permission`.
 Nothing it did not read is retired or closed.
 
+**A region that can never be read.** A region that has never been read in full, is still unreachable more
+than 24 hours after the connector was added, and that nothing was collected from is excluded as
+unreachable. It is a known coverage gap, not a partial sync. The connector lists it under **Coverage gap**,
+Posture's **What is assessed** names it, and the auditor export adds it in an `excluded_regions` column. The
+cloud's controls are then evaluated over the regions that were read. Once the region can be reached and is
+read, the gap closes. To drop a region on purpose, set the optional `excluded_regions` field to a
+comma-separated list of region names, for example `me-south-1,ap-east-1`. Those regions are not collected,
+and Posture names them the same way.
+
 ### AWS changes from CloudTrail
 
 Nothing to set up. Every 5 minutes the worker reads each AWS account's CloudTrail event history

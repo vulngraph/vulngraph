@@ -282,6 +282,11 @@ func rollupRequirement(r frameworks.Requirement, ix frameworks.Index, est estate
 				continue
 			}
 			stale = stale || ce.Stale
+			for _, e := range ce.ExcludedRegions {
+				if gap := fmt.Sprintf("%s %s (%s)", p, e.Region, e.Reason); !slices.Contains(st.ExcludedRegions, gap) {
+					st.ExcludedRegions = append(st.ExcludedRegions, gap)
+				}
+			}
 			switch {
 			case ce.EvidenceAsOf.IsZero():
 				asOfKnown = false

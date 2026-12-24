@@ -181,6 +181,16 @@ type Connector struct {
 	// PartialCauseBacklog); "" when the sync was complete, failed, or partial
 	// for anything else.
 	PartialCause PartialCause
+
+	// ExcludedRegions and UnreachableRegions are the AWS regions the last
+	// successful sync left out as a known coverage gap, not a partial sync:
+	// the regions an admin excluded (ConfigKeyExcludedRegions) and the regions
+	// excluded as unreachable (never read in full, and unreachable from the
+	// collector's network more than DefaultStaleAfter after the connector was
+	// added). Whatever reads the connector as covering its cloud must name
+	// them, never present the cloud as wholly read.
+	ExcludedRegions    []string
+	UnreachableRegions []string
 }
 
 // ScopeRead is when one of a connector's collection scopes (an AWS region,

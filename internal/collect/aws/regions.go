@@ -144,3 +144,29 @@ func (c *Collector) withoutDisabled(ctx context.Context, cfg map[string]string, 
 	}
 	return kept
 }
+
+// excludedRegionsKey is the connector config key (connector.ConfigKeyExcludedRegions)
+// naming the regions an admin dropped from the collection on purpose.
+const excludedRegionsKey = "excluded_regions"
+
+// withoutExcluded drops the regions an admin excluded. They are not read and
+// nothing in them is marked complete, so their stored inventory is left
+// alone; the connector records them as a coverage gap, not as unread.
+func withoutExcluded(cfg map[string]string, regions []string) []string {
+	var excluded []string
+	for r := range strings.SplitSeq(cfg[excludedRegionsKey], ",") {
+		if r = strings.TrimSpace(r); r != "" {
+			excluded = append(excluded, r)
+		}
+	}
+	if len(excluded) == 0 {
+		return regions
+	}
+	kept := make([]string, 0, len(regions))
+	for _, r := range regions {
+		if !slices.Contains(excluded, r) {
+			kept = append(kept, r)
+		}
+	}
+	return kept
+}

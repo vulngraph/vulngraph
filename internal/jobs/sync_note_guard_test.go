@@ -13,7 +13,9 @@ import (
 // partial. A collector says so in Result.PartialReasons; a sync that records its
 // note from the deadline alone would show a connector missing a permission as
 // healthy; the same holds for the CIEM organization evidence the sync itself
-// reads. This reads sync.go because the call needs a live worker to exercise.
+// reads. This reads sync.go and sync_coverage.go because the call needs a live
+// worker to exercise: sync.go records what sweepRecordFor built, and
+// sweepRecordFor builds it from syncNote and syncPartialCause.
 func TestSyncRecordsTheCollectorsPartialReasons(t *testing.T) {
 	file, err := parser.ParseFile(token.NewFileSet(), "sync.go", nil, 0)
 	require.NoError(t, err)
@@ -29,26 +31,48 @@ func TestSyncRecordsTheCollectorsPartialReasons(t *testing.T) {
 		}
 		recorded++
 		require.Len(t, call.Args, 8)
-		note, ok := call.Args[4].(*ast.CallExpr)
-		require.True(t, ok, "the note passed to recordSyncNoted must be built by syncNote")
-		require.Equal(t, "syncNote", note.Fun.(*ast.Ident).Name)
-		require.Len(t, note.Args, 5)
-		reasons, ok := note.Args[1].(*ast.SelectorExpr)
-		require.True(t, ok)
-		require.Equal(t, "PartialReasons", reasons.Sel.Name, "syncNote must be given the collector's reasons")
-		ciem, ok := note.Args[2].(*ast.Ident)
-		require.True(t, ok)
-		require.Equal(t, "ciemUnread", ciem.Name, "a sweep CIEM made partial must say so, or it shows only the generic fallback")
-		since, ok := note.Args[3].(*ast.CallExpr)
-		require.True(t, ok)
-		require.Equal(t, "unreachableSince", since.Fun.(*ast.Ident).Name, "a region unreachable past the window must say since when")
-		stuck, ok := note.Args[4].(*ast.CallExpr)
-		require.True(t, ok)
-		require.Equal(t, "stuckNote", stuck.Fun.(*ast.Ident).Name, "a scope that never fits the budget must say further syncs will not read it")
-		cause, ok := call.Args[7].(*ast.CallExpr)
-		require.True(t, ok, "the partial cause passed to recordSyncNoted must be built by syncPartialCause")
-		require.Equal(t, "syncPartialCause", cause.Fun.(*ast.Ident).Name)
+		for i, field := range map[int]string{4: "note", 6: "partial", 7: "cause"} {
+			sel, ok := call.Args[i].(*ast.SelectorExpr)
+			require.True(t, ok, "recordSyncNoted records the sweep record built by sweepRecordFor")
+			require.Equal(t, field, sel.Sel.Name)
+		}
 		return true
 	})
 	require.Equal(t, 1, recorded, "sync.go records a sync's outcome in one place")
+
+	coverage, err := parser.ParseFile(token.NewFileSet(), "sync_coverage.go", nil, 0)
+	require.NoError(t, err)
+	var notes, causes int
+	ast.Inspect(coverage, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		name, ok := call.Fun.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		switch name.Name {
+		case "syncNote":
+			notes++
+			require.Len(t, call.Args, 5)
+			reasons, ok := call.Args[1].(*ast.SelectorExpr)
+			require.True(t, ok)
+			require.Equal(t, "PartialReasons", reasons.Sel.Name, "syncNote must be given the collector's reasons")
+			ciem, ok := call.Args[2].(*ast.Ident)
+			require.True(t, ok)
+			require.Equal(t, "ciemUnread", ciem.Name, "a sweep CIEM made partial must say so, or it shows only the generic fallback")
+			since, ok := call.Args[3].(*ast.CallExpr)
+			require.True(t, ok)
+			require.Equal(t, "unreachableSince", since.Fun.(*ast.Ident).Name, "a region unreachable past the window must say since when")
+			stuck, ok := call.Args[4].(*ast.CallExpr)
+			require.True(t, ok)
+			require.Equal(t, "stuckNote", stuck.Fun.(*ast.Ident).Name, "a scope that never fits the budget must say further syncs will not read it")
+		case "syncPartialCause":
+			causes++
+		}
+		return true
+	})
+	require.Equal(t, 1, notes, "the note is built by syncNote, in one place")
+	require.Equal(t, 1, causes, "the partial cause is built by syncPartialCause, in one place")
 }

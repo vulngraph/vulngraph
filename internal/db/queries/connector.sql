@@ -77,6 +77,14 @@ SET sync_status = CASE
     updated_at = now()
 WHERE id = sqlc.arg('id');
 
+-- name: SetConnectorExcludedRegions :exec
+-- The regions the last successful sync left out as a known coverage gap: an
+-- admin's excluded_regions and the regions excluded as unreachable.
+UPDATE connectors
+SET excluded_regions = sqlc.arg('excluded_regions')::text[],
+    unreachable_regions = sqlc.arg('unreachable_regions')::text[]
+WHERE id = sqlc.arg('id');
+
 -- name: SetConnectorSyncFingerprint :exec
 -- Update the connector-level content fingerprint after a successful sync.
 UPDATE connectors SET sync_fingerprint = $2, updated_at = now() WHERE id = $1;

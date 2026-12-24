@@ -279,6 +279,8 @@ type Connector struct {
 	DiskScanEnabledAt  pgtype.Timestamptz
 	DeletionObservedAt pgtype.Timestamptz
 	PartialCause       string
+	ExcludedRegions    []string
+	UnreachableRegions []string
 }
 
 type ConnectorAssetHash struct {

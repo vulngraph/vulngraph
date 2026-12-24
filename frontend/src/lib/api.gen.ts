@@ -1809,7 +1809,7 @@ export interface paths {
         };
         /**
          * Auditor CSV of one framework (analyst or admin)
-         * @description One row per requirement: framework, framework_version, requirement, title, status, mapped_controls, mapped_checks, failing_checks, unevaluated_checks, gaps, partial_mapping, evidence_gaps (list cells are "; "-separated), evidence_as_of ("unknown" when a cloud never synced), failing_resources (distinct resources with an open live finding for a failing check; "n/a" when a failing check's findings name no resource) and declared_in_code_checks (checks with an open IaC finding: declared in code, no live evidence, never a failure).
+         * @description One row per requirement: framework, framework_version, requirement, title, status, mapped_controls, mapped_checks, failing_checks, unevaluated_checks, gaps, partial_mapping, evidence_gaps (list cells are "; "-separated), evidence_as_of ("unknown" when a cloud never synced), failing_resources (distinct resources with an open live finding for a failing check; "n/a" when a failing check's findings name no resource) declared_in_code_checks (checks with an open IaC finding: declared in code, no live evidence, never a failure) and excluded_regions (the regions its clouds leave out as a known coverage gap, such as "aws me-south-1 (unreachable)": a pass covers the regions read, not these).
          */
         get: operations["exportComplianceFramework"];
         put?: never;
@@ -5448,6 +5448,17 @@ export interface components {
              * @enum {string}
              */
             stale_reason?: "no_connector" | "no_inventory";
+            /** @description Regions the cloud's connectors leave out as a known coverage gap. The cloud's controls evaluate over the regions that were read, so a pass never covers these: any statement of what is assessed must name them. */
+            excluded_regions: {
+                connector_id: string;
+                connector_name: string;
+                region: string;
+                /**
+                 * @description `unreachable`: never read in full and unreachable from the collector's network for more than a day; `excluded`: an admin excluded it (the connector's excluded_regions setting).
+                 * @enum {string}
+                 */
+                reason: "unreachable" | "excluded";
+            }[];
         };
         ComplianceCoverage: {
             total: number;
@@ -5986,6 +5997,10 @@ export interface components {
             scope_reads_total?: number;
             /** @description The scope reads could not be read; not the same as none. */
             scope_reads_unknown?: boolean;
+            /** @description AWS regions an admin excluded (the excluded_regions config key, a comma-separated list of region names): not collected, a known coverage gap Posture names. */
+            excluded_regions?: string[];
+            /** @description AWS regions excluded as unreachable: never read in full and unreachable from the collector's network for more than a day. The sync no longer counts them as partial; Posture names them as a coverage gap. */
+            unreachable_regions?: string[];
             mode: components["schemas"]["ConnectorMode"];
             /**
              * @description Agentless disk scan opt-in; off until an admin enables it (PUT /api/connectors/{id}/disk-scan).

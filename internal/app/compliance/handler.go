@@ -180,9 +180,13 @@ func cloudResponses(clouds []CloudEvidence) []CloudResponse {
 			stale = append(stale, StaleConnectorResponse{ID: sc.ID, Name: sc.Name, Reason: sc.Reason,
 				PartialStreak: sc.PartialStreak, LastSuccessAt: timeOrNil(sc.LastSuccessAt), Note: sc.Note})
 		}
+		excluded := make([]ExcludedRegionResponse, 0, len(c.ExcludedRegions))
+		for _, e := range c.ExcludedRegions {
+			excluded = append(excluded, ExcludedRegionResponse(e))
+		}
 		out = append(out, CloudResponse{Provider: c.Provider, Connectors: c.Connectors,
 			HasInventory: c.HasInventory, EvidenceAsOf: timeOrNil(c.EvidenceAsOf), Stale: c.Stale,
-			StaleConnectors: stale, StaleReason: c.StaleReason})
+			StaleConnectors: stale, StaleReason: c.StaleReason, ExcludedRegions: excluded})
 	}
 	return out
 }
@@ -240,6 +244,17 @@ type CloudResponse struct {
 	// StaleConnectors names each connector that makes the cloud stale, and why.
 	StaleConnectors []StaleConnectorResponse `json:"stale_connectors"`
 	StaleReason     string                   `json:"stale_reason,omitempty"`
+	// ExcludedRegions are the regions left out of the assessment as a known
+	// coverage gap (CloudEvidence.ExcludedRegions).
+	ExcludedRegions []ExcludedRegionResponse `json:"excluded_regions"`
+}
+
+// ExcludedRegionResponse is one region a connector leaves out.
+type ExcludedRegionResponse struct {
+	ConnectorID   string `json:"connector_id"`
+	ConnectorName string `json:"connector_name"`
+	Region        string `json:"region"`
+	Reason        string `json:"reason"`
 }
 
 // StaleConnectorResponse is one connector behind a stale cloud.
@@ -346,7 +361,7 @@ func NewFrameworkResponse(fs FrameworkStatus) FrameworkResponse {
 // exportHeader is the auditor CSV's columns.
 var exportHeader = []string{"framework", "framework_version", "requirement", "title", "status",
 	"mapped_controls", "mapped_checks", "failing_checks", "unevaluated_checks", "gaps", "partial_mapping", "evidence_gaps", "evidence_as_of", "failing_resources",
-	"declared_in_code_checks"}
+	"declared_in_code_checks", "excluded_regions"}
 
 // ExportFramework writes one framework as CSV for auditors: per requirement,
 // its status, mapped controls and checks, how many distinct resources fail
@@ -365,7 +380,7 @@ func (h *Handler) ExportFramework(w http.ResponseWriter, r *http.Request) {
 	for _, q := range fs.Requirements {
 		rows = append(rows, []string{fs.Name, fs.Version, q.ID, q.Title, q.State,
 			join(q.Controls), join(q.CheckIDs), join(q.FailingChecks), join(q.UnevaluatedChecks), join(q.Gaps), partialMapping(q.UnjoinedSourceChecks),
-			join(q.EvidenceGaps), asOfCell(q.EvidenceAsOf), resourcesCell(q), join(q.DeclaredChecks)})
+			join(q.EvidenceGaps), asOfCell(q.EvidenceAsOf), resourcesCell(q), join(q.DeclaredChecks), join(q.ExcludedRegions)})
 	}
 	for _, row := range rows {
 		for i := range row {

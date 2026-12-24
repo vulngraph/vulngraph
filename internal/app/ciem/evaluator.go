@@ -182,6 +182,13 @@ func wildcardMatchDP(pattern, value string) bool {
 //  4. Return explicit Deny statements as Deny-effect entries (applied per
 //     required action by the matcher, not subtracted here — deny always wins)
 func EvaluateEffectivePermissions(principal Principal) ([]EffectivePermission, error) {
+	return evaluatePermissions(principal, nil)
+}
+
+// evaluatePermissions is EvaluateEffectivePermissions. A non-nil conditional
+// receives every Condition-gated Deny instead of marking the result
+// approximate, for a caller that weighs those Denies itself (awsAdminVerdict).
+func evaluatePermissions(principal Principal, conditional *[]actionResource) ([]EffectivePermission, error) {
 	if len(principal.Policies) == 0 {
 		return nil, nil
 	}
@@ -207,7 +214,7 @@ func EvaluateEffectivePermissions(principal Principal) ([]EffectivePermission, e
 			continue
 		}
 		if policy.Type == PolicySCP && policy.SCPLevel != nil {
-			level := evaluateSCPLevel(*policy.SCPLevel)
+			level := evaluateSCPLevel(*policy.SCPLevel, conditional)
 			scpLevels = append(scpLevels, level)
 			allDenies = append(allDenies, level.denies...)
 			approximate = approximate || level.approximate || !level.complete
@@ -286,7 +293,11 @@ func EvaluateEffectivePermissions(principal Principal) ([]EffectivePermission, e
 				// ParseAWSPolicy specifically so this check can be made; only a
 				// Deny with no Condition at all is treated as unconditional.
 				if len(stmt.Conditions) > 0 {
-					approximate = true
+					if conditional != nil {
+						*conditional = append(*conditional, expandDenyActionsResources(stmt)...)
+					} else {
+						approximate = true
+					}
 					continue
 				}
 				allDenies = append(allDenies, expandDenyActionsResources(stmt)...)

@@ -98,6 +98,14 @@ RETURN a, r, b
 ORDER BY b.score DESC
 LIMIT 50
 
+// vulngraph-corpus: roles-escalating-to-admin
+MATCH (a:IamRole)-[r:CanEscalateTo|CanAssume]->(t:IamRole)
+WHERE t.admin_known = 1 AND t.is_admin = 1
+  AND NOT (a.admin_known = 1 AND a.is_admin = 1)
+RETURN a, r, t
+ORDER BY a.score DESC
+LIMIT 50
+
 // vulngraph-corpus: ciem-full-chain
 MATCH (w:Asset)-[r1:ExecutesAs|HasRole]->(role:IamRole)
 MATCH (role)-[r2:CanEscalateTo|CanAssume]->(target:IamRole)

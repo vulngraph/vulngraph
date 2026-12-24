@@ -98,8 +98,10 @@ func (idx *accountTrustIndex) account(accountID string) accountAssumeGrants {
 }
 
 // assumeGrantOf evaluates one principal's sts:AssumeRole permissions under its
-// account's SCPs. read is false when its identity policies were not read; the
-// grant is nil when it holds no Allow for the action.
+// account's SCPs. read is false when its identity policies, or a user's group
+// policies, were not read; the grant is nil when what was read holds no Allow
+// for the action. A user whose groups were not read keeps the grant its own
+// policies give, and its account's edges still say principals_complete=false.
 func assumeGrantOf(p asset.Asset, scps []collectedPolicy) (grant *assumeGrant, read bool) {
 	policies, ok := principalPolicySet(p, scps)
 	if !ok {
@@ -117,10 +119,11 @@ func assumeGrantOf(p asset.Asset, scps []collectedPolicy) (grant *assumeGrant, r
 			allowed = allowed || perm.Effect == ciem.EffectAllow
 		}
 	}
+	read = !groupPoliciesUnread(p)
 	if !allowed {
-		return nil, true
+		return nil, read
 	}
-	return &assumeGrant{principal: p, perms: assume}, true
+	return &assumeGrant{principal: p, perms: assume}, read
 }
 
 // newEvaluatedAccountTrustIndex is an index whose accounts are evaluated as

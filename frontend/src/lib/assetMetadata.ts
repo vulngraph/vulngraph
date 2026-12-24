@@ -17,6 +17,8 @@ const LABELS: Record<string, string> = {
   deploy_keys_write: "Deploy keys with write access",
   egress: "Egress rules",
   exec_role: "Execution role",
+  group_policies: "Group policies",
+  group_policies_complete: "Group policies read",
   image_id: "Image digest",
   ingress: "Ingress rules",
   last_used_days: "Last used (days ago)",
@@ -28,12 +30,22 @@ const LABELS: Record<string, string> = {
   url_qualifiers: "Function URL qualifiers",
 };
 
+// Policy lists (an IAM principal's own, and an IAM user's group policies)
+// read as the names of their policies, not as their documents.
+const POLICY_LIST_KEYS = new Set(["policies", "group_policies"]);
+
 // Keys that are bookkeeping, or whole recorded documents, rather than facts a
 // row can show.
 const INTERNAL_KEYS = new Set(["context_repo_id", "organization_membership", "trust_policy"]);
 
-function isInternal(key: string): boolean {
-  return key.startsWith("prov_") || key.endsWith("_snapshot") || INTERNAL_KEYS.has(key);
+// The CIEM admin signal's keys, which the page states as one Administrator
+// row from the asset's own fields. They are bookkeeping only beside
+// admin_known: a Google Workspace identity carries an is_admin of its own,
+// a fact about the person that stays a row.
+const ADMIN_SIGNAL_KEYS = new Set(["admin_denies", "admin_known", "is_admin"]);
+
+function isInternal(key: string, adminSignal: boolean): boolean {
+  return key.startsWith("prov_") || key.endsWith("_snapshot") || INTERNAL_KEYS.has(key) || (adminSignal && ADMIN_SIGNAL_KEYS.has(key));
 }
 
 // Firewall rules (security group, NSG, NACL) read as "tcp 22 from
@@ -179,10 +191,10 @@ export function metaValue(key: string, value: string): string {
     const n = parseInt(value, 10);
     return n === 0 ? "none" : `${n} active`;
   }
-  if (key === "policies" && value.startsWith("[")) {
+  if (POLICY_LIST_KEYS.has(key) && value.startsWith("[")) {
     try {
       const arr = JSON.parse(value) as Array<{ name?: string; arn?: string }>;
-      return arr.map((p) => p.name ?? p.arn ?? "?").join(", ") || value;
+      return arr.map((p) => p.name ?? p.arn ?? "?").join(", ") || (key === "group_policies" ? "none" : value);
     } catch {
       return value;
     }
@@ -200,14 +212,15 @@ export function presentMetadata(
 ): { rows: MetaRow[]; raw: [string, string][] } {
   const rows: MetaRow[] = [];
   const raw: [string, string][] = [];
+  const adminSignal = meta?.admin_known !== undefined;
   for (const [key, value] of Object.entries(meta ?? {})) {
     if (!value || hidden.has(key)) continue;
-    if (isInternal(key)) {
+    if (isInternal(key, adminSignal)) {
       raw.push([key, value]);
       continue;
     }
     const mono = key.split("_").some((w) => MONO_WORDS.has(w));
-    const items = key === "policies" ? null : structuredItems(key, value);
+    const items = POLICY_LIST_KEYS.has(key) ? null : structuredItems(key, value);
     if (items) {
       rows.push({ key, label: metaLabel(key), value: items.length === 0 ? "none" : "", mono, items });
       continue;

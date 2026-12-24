@@ -55,9 +55,9 @@ CYPHER:
 
 Never drop a condition silently: a word in the question that narrows the answer (admin, production, a name, a date, a count) is either applied in the query or listed under NOT_APPLIED. Never approximate a condition with a different one (for example, a risk score is not admin).
 
-Example reply:
+Example reply (to "which IAM roles created last week can escalate to another role"):
 INTERPRETATION: IAM roles with a CanEscalateTo privilege-escalation path to another IAM role, riskiest target first
-NOT_APPLIED: admin | no IamRole property or loaded edge records administrator permissions, so all escalation targets are shown
+NOT_APPLIED: created last week | no IamRole property records when a role was created, so roles of every age are shown
 CYPHER:
 MATCH (r:IamRole)-[e:CanEscalateTo]->(t:IamRole)
 RETURN r, e, t
@@ -99,6 +99,13 @@ Q: which IAM roles can escalate to another role
 A: MATCH (a:IamRole)-[r:CanEscalateTo]->(b:IamRole)
 RETURN a, r, b
 ORDER BY b.score DESC LIMIT 50
+
+Q: which IAM roles can escalate to admin
+A: MATCH (a:IamRole)-[r:CanEscalateTo|CanAssume]->(t:IamRole)
+WHERE t.admin_known = 1 AND t.is_admin = 1
+  AND NOT (a.admin_known = 1 AND a.is_admin = 1)
+RETURN a, r, t
+ORDER BY a.score DESC LIMIT 50
 
 Q: which github repos can assume AWS roles via OIDC
 A: MATCH (repo:Repo)-[f:FederatedAccess]->(role:IamRole)
@@ -186,7 +193,7 @@ ORDER BY grp
 const cypherPromptRules = `
 RULES:
 - Reply in the REPLY FORMAT above — no other explanation, no markdown fences
-- Admin: no IamRole property or loaded edge says a role holds administrator permissions (policy attachments are not loaded). Do not approximate admin; list it under NOT_APPLIED. Admin IS expressible for Identity Center permission sets: grants_admin = 1 on PermissionSet and the GrantsAdmin edge
+- Admin: an AWS IAM role or user is admin where admin_known = 1 AND is_admin = 1; never write is_admin alone (admin_known = 0 is unknown, not "not admin") and never approximate admin with a risk score. An Identity Center permission set is admin where grants_admin = 1 on PermissionSet, or by the GrantsAdmin edge. Admin of a GCP or Azure identity is not recorded: list it under NOT_APPLIED
 - For "how many"/"count"/"total"/"average" questions, use an aggregate (count/sum/avg/min/max) with an AS alias and RETURN the scalar — do NOT return whole nodes. Aggregate results come back as a table, not a graph. An aggregate RETURN needs no LIMIT
 - To break a count down by a dimension, RETURN the grouping key plus the aggregate (e.g. RETURN a.provider AS provider, count(*) AS n)
 - Always add LIMIT (max 200) for queries that RETURN nodes/edges

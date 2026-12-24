@@ -104,34 +104,33 @@ func principalTier(provider, roles string, perms []EffectivePermission, accountI
 	return tierNormal
 }
 
-// awsPrincipalTier requires an unrestricted grant before lowering severity on
-// the premise that the principal already holds admin authority. HasPermission
-// answers the weaker question of access somewhere: a narrow Deny can leave an
-// action available while restricting access to the very target a path reaches.
+// awsPrincipalTier is admin for an exact Allow of "*" on "*" that no Deny takes
+// away, judged as the admin signal judges it (judgeDenies): a narrow guardrail
+// Deny (organizations:LeaveOrganization, CloudTrail deletion) leaves the
+// principal admin, so it is not an escalation source against itself; a Deny
+// covering *, iam:*, the IAM write set or iam:PassRole, or a privilege-relevant
+// Deny limited to some resources, does not. HasPermission answers the weaker
+// question of access somewhere, which cannot prove admin. A Condition-gated Deny
+// leaves every Allow approximate here, so such a principal is never admin.
 func awsPrincipalTier(perms []EffectivePermission) privilegeTier {
-	admin := false
 	for _, p := range perms {
-		if p.Effect == EffectDeny {
+		if p.Effect != EffectDeny && !p.Approximate && allowsEverything(p) {
+			if v := judgeDenies(perms, nil); v.Known && v.IsAdmin {
+				return tierAdmin
+			}
 			return tierNormal
 		}
-		if p.Approximate || len(p.NotActions) > 0 || len(p.NotResources) > 0 {
-			continue
-		}
-		action := strings.ToLower(strings.TrimSpace(p.Action))
-		if action == "*" && (p.Resource == "*" || p.Resource == "") {
-			admin = true
-		}
-	}
-	if admin {
-		return tierAdmin
 	}
 	return tierNormal
 }
 
-// A grant-writing action cannot establish unrestricted escalation while an
+// A grant-writing action cannot establish escalation to admin while an
 // observed permissions boundary or SCP still caps that grant. Evaluate the
 // same guardrails against a hypothetical full identity grant to test the cap,
 // without treating cap Allows as permissions the identity currently holds.
+// The cap is judged as any grant is (awsPrincipalTier): a narrow guardrail
+// Deny, such as one on organizations:LeaveOrganization, does not stop the full
+// grant from being admin.
 func awsGuardrailsPermitAdmin(policies []Policy) bool {
 	caps := []Policy{{Type: PolicyIdentity, Document: `{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}`}}
 	for _, policy := range policies {

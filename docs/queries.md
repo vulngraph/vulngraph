@@ -353,6 +353,26 @@ ORDER BY b.score DESC
 LIMIT 50
 ```
 
+### Roles that can escalate to admin
+
+Roles and users, not admin themselves, with a CIEM escalation or trust-policy step to an AWS principal known to be admin. A principal whose admin signal is unknown (admin_known = 0) is never a target, so the list is a lower bound while any remain. The named query `roles_escalating_to_admin` follows up to two steps.
+
+```cypher
+MATCH (a:IamRole)-[r:CanEscalateTo|CanAssume]->(t:IamRole)
+WHERE t.admin_known = 1 AND t.is_admin = 1
+  AND NOT (a.admin_known = 1 AND a.is_admin = 1)
+RETURN a, r, t
+ORDER BY a.score DESC
+LIMIT 50
+```
+
+`is_admin` is CIEM's verdict on an AWS IAM role or user: 1 means an Allow of every action on every
+resource that no permissions boundary or SCP narrows and no Deny on a privilege-relevant action
+(IAM writes, `iam:PassRole`, `sts:AssumeRole`, Organizations) takes away; a narrow Deny such as a
+region lock leaves it 1 and is named in the asset's `admin_denies`. Read it only beside
+`admin_known = 1`: an unread policy, boundary or SCP leaves `admin_known = 0`, which is unknown, not
+"not admin".
+
 ### CIEM + CanAssume chain
 
 Workloads whose role can escalate to or assume another role via CIEM escalation or trust-policy assumption — highest-risk target first

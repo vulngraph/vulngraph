@@ -76,7 +76,7 @@ func TestAWSCeilingAndConditionalGrantsDoNotProveAdminReach(t *testing.T) {
 			}
 			raw, err := json.Marshal(policies)
 			require.NoError(t, err)
-			principal := asset.Asset{ID: "arn:aws:iam::111:user/operator", Type: "iam_user", Provider: asset.ProviderAWS, AccountID: "111", Metadata: map[string]string{"policies": string(raw), "permission_boundary_complete": "true"}}
+			principal := asset.Asset{ID: "arn:aws:iam::111:user/operator", Type: "iam_user", Provider: asset.ProviderAWS, AccountID: "111", Metadata: map[string]string{"policies": string(raw), "permission_boundary_complete": "true", MetaGroupPoliciesComplete: "true", MetaGroupPolicies: "[]"}}
 			evidence := AWSOrganizationEvidence{AccountID: "111", Applicability: "exempt", Reason: "standalone", Complete: true}
 			if tc.scp {
 				evidence = orgMember(orgLevel("111", "r-root", iamOnly), orgLevel("r-root", "", orgFullDocument))

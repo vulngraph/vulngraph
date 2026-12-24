@@ -412,7 +412,7 @@ func TestCompute_AssessmentNeedsAnEvaluableApplicableAsset(t *testing.T) {
 	// actually graded assesses them. One it never graded, or whose permission
 	// set it could not read, says nothing about escalation paths.
 	principal := func(tier string) asset.Asset {
-		md := map[string]string{"policies": "[]", ciem.MetaAWSOrganizationComplete: "true"}
+		md := map[string]string{"policies": "[]", ciem.MetaAWSOrganizationComplete: "true", ciem.MetaGroupPoliciesComplete: "true"}
 		if tier != "" {
 			md[ciem.MetaPrivilegeTier] = tier
 		}
@@ -435,7 +435,7 @@ func TestCompute_OneUnevaluableAssetBlocksAssessment(t *testing.T) {
 	}}
 	blindBucket := asset.Asset{Provider: asset.ProviderAWS, Type: "s3_bucket", Metadata: map[string]string{}}
 	graded := asset.Asset{Provider: asset.ProviderAWS, Type: "iam_user", Metadata: map[string]string{
-		ciem.MetaPrivilegeTier: ciem.TierStandard, ciem.MetaPrivilegeTierSource: ciem.TierSourceCIEM, "policies": "[]", ciem.MetaAWSOrganizationComplete: "true",
+		ciem.MetaPrivilegeTier: ciem.TierStandard, ciem.MetaPrivilegeTierSource: ciem.TierSourceCIEM, "policies": "[]", ciem.MetaAWSOrganizationComplete: "true", ciem.MetaGroupPoliciesComplete: "true",
 	}}
 	ungraded := asset.Asset{Provider: asset.ProviderAWS, Type: "iam_user", Metadata: map[string]string{
 		ciem.MetaPrivilegeTier: ciem.TierUnknown, ciem.MetaPrivilegeTierSource: ciem.TierSourceNoPermData,

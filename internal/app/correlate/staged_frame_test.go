@@ -73,6 +73,17 @@ func TestSplitFrameHeadOmitsOnlyIdentityPolicies(t *testing.T) {
 		require.Error(t, decodeStagedSourceFrame(data[:head], &whole), "%s: a whole read needs the tail", row.ID)
 		require.Error(t, decodeStagedSourceHead(data, &projected), "%s: a head read is exactly the head", row.ID)
 	}
+	// A user's group documents are as large as its own and leave the head too.
+	user := asset.Asset{ID: "grouped", Type: "iam_user", Metadata: map[string]string{"policies": policies, "group_policies": policies + "g", "group_policies_complete": "true"}}
+	data, head := appendStagedSourceFrame(nil, user)
+	require.Equal(t, byte(3), data[0])
+	require.Len(t, append(appendFrameString(nil, user.Metadata["policies"]), appendFrameString(nil, user.Metadata["group_policies"])...), len(data)-head)
+	var whole, projected asset.Asset
+	require.NoError(t, decodeStagedSourceFrame(data, &whole))
+	require.Equal(t, user, whole)
+	require.NoError(t, decodeStagedSourceHead(data[:head], &projected))
+	require.Equal(t, map[string]string{"group_policies_complete": "true"}, projected.Metadata)
+
 	for _, row := range []asset.Asset{
 		{ID: "legacy-role", Type: "iam_role", Metadata: map[string]string{"policies": policies}},
 		{ID: "sa", Type: "gcp_service_account", Metadata: map[string]string{"policies": policies}},

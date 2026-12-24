@@ -33,6 +33,11 @@ type iamAPI interface {
 	ListAttachedUserPolicies(context.Context, *iam.ListAttachedUserPoliciesInput, ...func(*iam.Options)) (*iam.ListAttachedUserPoliciesOutput, error)
 	ListUserPolicies(context.Context, *iam.ListUserPoliciesInput, ...func(*iam.Options)) (*iam.ListUserPoliciesOutput, error)
 	GetUserPolicy(context.Context, *iam.GetUserPolicyInput, ...func(*iam.Options)) (*iam.GetUserPolicyOutput, error)
+	// A user's groups and their policies (iam_user_groups.go).
+	ListGroupsForUser(context.Context, *iam.ListGroupsForUserInput, ...func(*iam.Options)) (*iam.ListGroupsForUserOutput, error)
+	ListAttachedGroupPolicies(context.Context, *iam.ListAttachedGroupPoliciesInput, ...func(*iam.Options)) (*iam.ListAttachedGroupPoliciesOutput, error)
+	ListGroupPolicies(context.Context, *iam.ListGroupPoliciesInput, ...func(*iam.Options)) (*iam.ListGroupPoliciesOutput, error)
+	GetGroupPolicy(context.Context, *iam.GetGroupPolicyInput, ...func(*iam.Options)) (*iam.GetGroupPolicyOutput, error)
 	ListMFADevices(context.Context, *iam.ListMFADevicesInput, ...func(*iam.Options)) (*iam.ListMFADevicesOutput, error)
 	GetLoginProfile(context.Context, *iam.GetLoginProfileInput, ...func(*iam.Options)) (*iam.GetLoginProfileOutput, error)
 	GetPolicy(context.Context, *iam.GetPolicyInput, ...func(*iam.Options)) (*iam.GetPolicyOutput, error)
@@ -227,8 +232,9 @@ func collectUsers(ctx context.Context, c iamAPI, cache *managedPolicyCache, acco
 		marker = out.Marker
 	}
 	reads := make([]userRead, len(listed))
+	groups := newGroupPolicyCache()
 	if err := forEachBounded(len(listed), iamConcurrency, func(i int) error {
-		reads[i] = readUser(ctx, c, cache, listed[i], accountID, now)
+		reads[i] = readUser(ctx, c, cache, groups, listed[i], accountID, now)
 		return nil
 	}); err != nil {
 		return nil, nil, fmt.Errorf("collectUsers: %w", err)
@@ -260,7 +266,7 @@ type userRead struct {
 	credGap, policyGap bool
 }
 
-func readUser(ctx context.Context, c iamAPI, cache *managedPolicyCache, u iamtypes.User, accountID string, now time.Time) userRead {
+func readUser(ctx context.Context, c iamAPI, cache *managedPolicyCache, groups *groupPolicyCache, u iamtypes.User, accountID string, now time.Time) userRead {
 	name := awssdk.ToString(u.UserName)
 	arn := awssdk.ToString(u.Arn)
 	pp := userPolicies(ctx, c, cache, name, arn, accountID, now)
@@ -286,6 +292,11 @@ func readUser(ctx context.Context, c iamAPI, cache *managedPolicyCache, u iamtyp
 	// published as the user's whole grant.
 	if pp.complete {
 		userMeta["policies"] = encodePolicies(policies)
+	}
+	groupDocs, groupsRead := userGroupPolicies(ctx, c, cache, groups, name)
+	userMeta[ciem.MetaGroupPoliciesComplete] = strconv.FormatBool(groupsRead)
+	if groupsRead {
+		userMeta[ciem.MetaGroupPolicies] = encodePolicies(groupDocs)
 	}
 	maps.Copy(userMeta, pp.grantMetadata())
 	if pp.complete && isAdminish(ctx, arn, policies) {

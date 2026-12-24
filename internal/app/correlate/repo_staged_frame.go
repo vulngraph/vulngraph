@@ -14,19 +14,28 @@ import (
 //
 // A row whose identity policies a projected read drops (projectsContextPolicies)
 // is a version 2 frame: the row without `policies`, then the policies alone.
+// A version 3 frame is an IAM user's whose group_policies follow them.
 // head is the length of everything before them, so a projected read reads and
 // decodes only the head, never the documents that are the bulk of the row.
 // For a version 1 frame head is the whole frame.
 func appendStagedSourceFrame(dst []byte, row asset.Asset) (frame []byte, head int) {
 	start := len(dst)
 	split := projectsContextPolicies(row)
+	_, groups := row.Metadata["group_policies"]
+	groups = split && groups
 	metadata := row.Metadata
-	if split {
+	switch {
+	case groups:
+		dst = append(dst, 3)
+	case split:
 		dst = append(dst, 2)
+	default:
+		dst = append(dst, 1)
+	}
+	if split {
 		metadata = maps.Clone(row.Metadata)
 		delete(metadata, "policies")
-	} else {
-		dst = append(dst, 1)
+		delete(metadata, "group_policies")
 	}
 	for _, value := range []string{row.ID, row.Name, row.Type, row.AccountID, row.PublicIP, row.PrivateIP, row.Domain} {
 		dst = appendFrameString(dst, value)
@@ -36,6 +45,9 @@ func appendStagedSourceFrame(dst []byte, row asset.Asset) (frame []byte, head in
 	head = len(dst) - start
 	if split {
 		dst = appendFrameString(dst, row.Metadata["policies"])
+	}
+	if groups {
+		dst = appendFrameString(dst, row.Metadata["group_policies"])
 	}
 	return dst, head
 }
@@ -128,10 +140,10 @@ func decodeStagedSourceHead(data []byte, row *asset.Asset) error {
 }
 
 func decodeFrame(data []byte, row *asset.Asset, headOnly bool) error {
-	if len(data) == 0 || (data[0] != 1 && data[0] != 2) {
+	if len(data) == 0 || data[0] < 1 || data[0] > 3 {
 		return fmt.Errorf("invalid staged source frame version")
 	}
-	split := data[0] == 2
+	split, groups := data[0] >= 2, data[0] == 3
 	r := stagedFrameReader{data: data[1:]}
 	*row = asset.Asset{ID: r.text(), Name: r.text(), Type: r.text(), AccountID: r.text(), PublicIP: r.text(), PrivateIP: r.text(), Domain: r.text()}
 	row.Tags, row.Metadata = r.values(), r.values()
@@ -141,6 +153,14 @@ func decodeFrame(data []byte, row *asset.Asset, headOnly bool) error {
 		}
 		if policies := r.text(); r.err == nil {
 			row.Metadata["policies"] = policies
+		}
+		if groups {
+			if _, duplicate := row.Metadata["group_policies"]; duplicate {
+				return fmt.Errorf("invalid split staged frame metadata")
+			}
+			if groupPolicies := r.text(); r.err == nil {
+				row.Metadata["group_policies"] = groupPolicies
+			}
 		}
 	}
 	if r.err != nil {

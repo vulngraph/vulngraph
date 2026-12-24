@@ -27,6 +27,9 @@ type AnalysisResult struct {
 	// Tiers is the privilege tier of every IAM asset in the input, keyed by
 	// asset id; StampTiers writes them onto the assets.
 	Tiers map[string]TierVerdict
+	// Admin is the admin signal of every AWS IAM role and user in the input,
+	// keyed by asset id; StampAdmin writes them onto the assets.
+	Admin map[string]AdminVerdict
 
 	// pending are the assume-chain findings, kept so ResolveExternalTargets
 	// can re-decide the unknown ones against other connectors' principals.
@@ -97,9 +100,13 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 	// aws-privesc-19/-28's scope names an EC2 instance, not a principal, so
 	// resolveTargetPrincipals can never resolve it; see resolveSSMInstanceTargets.
 	ec2Roles := ec2InstanceRoleByID(assets)
+	result.Admin = map[string]AdminVerdict{}
 	for _, a := range assets {
 		if !isIAMAsset(a.Type) {
 			continue
+		}
+		if asset.AdminSignalApplies(a) {
+			result.Admin[a.ID] = AdminVerdict{} // unknown until the evaluation below decides it
 		}
 		p, err := principalFromAsset(a)
 		if err != nil {
@@ -113,6 +120,9 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 		if err != nil {
 			unevaluable[a.ID] = true
 			continue // the main pass logs and skips this asset too
+		}
+		if asset.AdminSignalApplies(a) {
+			result.Admin[a.ID] = awsAdminVerdict(a, p, result.OrganizationPolicyCoverage[a.ID])
 		}
 		if a.Provider == asset.ProviderAWS {
 			adminEscalationProven[a.ID] = awsGuardrailsPermitAdmin(p.Policies)
@@ -201,6 +211,7 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 	result.Tiers = classifyTiers(assets, tierByAsset, pathsByAsset, adminEscalationProven, unevaluable)
 	// The analysis result carries the same tier interpretation as its scores.
 	StampTiers(result.ScoredAssets, result.Tiers)
+	StampAdmin(result.ScoredAssets, result.Admin)
 	return result
 }
 
@@ -504,8 +515,33 @@ func principalFromAsset(a asset.Asset) (Principal, error) {
 				p.Policies = append(p.Policies, Policy{Type: PolicyBoundary, Incomplete: true})
 			}
 		}
+		// Whatever its own policies hold, read or not, a user's groups count:
+		// unread, they are an unread policy (userGroupPolicies).
+		if a.Type == "iam_user" {
+			groups, err := userGroupPolicies(a)
+			if err != nil {
+				return Principal{}, fmt.Errorf("principalFromAsset %s: %w", a.ID, err)
+			}
+			p.Policies = append(p.Policies, groups...)
+		}
 	}
 	return p, nil
+}
+
+// userGroupPolicies returns what an IAM user holds through its groups. When
+// the memberships or group policies were not read (MetaGroupPoliciesComplete
+// not "true", a row stored before the collector read groups included), it is
+// an unread identity policy: the evaluation is approximate and the principal
+// is not graded (permissionDataObserved), never "nothing through its groups".
+func userGroupPolicies(a asset.Asset) ([]Policy, error) {
+	if a.Metadata[MetaGroupPoliciesComplete] != "true" {
+		return []Policy{{Name: "unread group policies", Type: PolicyIdentity, Incomplete: true}}, nil
+	}
+	groups, err := parsePolicies(a.Metadata[MetaGroupPolicies])
+	if err != nil {
+		return nil, fmt.Errorf("group policies: %w", err)
+	}
+	return groups, nil
 }
 
 func principalTypeFor(assetType string) string {

@@ -40,12 +40,12 @@ type Inventory interface {
 }
 
 // ciemEvidenceKeys are the metadata keys ciem.Graded reads.
-var ciemEvidenceKeys = []string{ciem.MetaAWSOrganizationComplete, ciem.MetaPrivilegeTier, "policies", "permissions", "role_grants", "roles_complete", "permissions_complete", "role_grants_complete"}
+var ciemEvidenceKeys = []string{ciem.MetaAWSOrganizationComplete, ciem.MetaGroupPoliciesComplete, ciem.MetaPrivilegeTier, "policies", "permissions", "role_grants", "roles_complete", "permissions_complete", "role_grants_complete"}
 
 // Grading now reads these values, including the structured Azure grant shape
 // and completeness. Permission strings separately collapse to empty/nonempty
 // in the inventory projection; their full action payload is not needed here.
-var ciemEvidenceValueKeys = []string{ciem.MetaAWSOrganizationComplete, ciem.MetaPrivilegeTier, "role_grants", "roles_complete", "permissions_complete", "role_grants_complete"}
+var ciemEvidenceValueKeys = []string{ciem.MetaAWSOrganizationComplete, ciem.MetaGroupPoliciesComplete, ciem.MetaPrivilegeTier, "role_grants", "roles_complete", "permissions_complete", "role_grants_complete"}
 
 // ciemScope is what a CIEM privilege-escalation rule evaluates. CIEM rule IDs
 // are stamped on findings but are not check-registry checks, so their scope is

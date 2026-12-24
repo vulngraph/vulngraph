@@ -27,6 +27,27 @@ describe("presentMetadata", () => {
     expect(byKey.handler).toBeUndefined();
   });
 
+  test("group policies read as their names, like the user's own", () => {
+    const { rows } = presentMetadata({
+      group_policies: '[{"name":"group admins: AdministratorAccess","document":"{}"},{"name":"group admins: deny-billing"}]',
+      group_policies_complete: "true",
+    });
+    const byKey = Object.fromEntries(rows.map((r) => [r.key, r]));
+    expect(byKey.group_policies).toMatchObject({ label: "Group policies", value: "group admins: AdministratorAccess, group admins: deny-billing" });
+    expect(byKey.group_policies.items).toBeUndefined();
+    expect(byKey.group_policies_complete.label).toBe("Group policies read");
+    expect(presentMetadata({ group_policies: "[]" }).rows[0].value).toBe("none");
+  });
+
+  test("the CIEM admin signal is bookkeeping, a Workspace identity's is_admin a fact", () => {
+    const aws = presentMetadata({ admin_known: "true", is_admin: "true", admin_denies: "s3:DeleteBucket" });
+    expect(aws.rows).toEqual([]);
+    expect(aws.raw.map(([k]) => k).sort()).toEqual(["admin_denies", "admin_known", "is_admin"]);
+    const workspace = presentMetadata({ is_admin: "true" });
+    expect(workspace.raw).toEqual([]);
+    expect(workspace.rows.map((r) => r.key)).toEqual(["is_admin"]);
+  });
+
   test("structured facts stay visible, one readable line per entry", () => {
     const { rows, raw } = presentMetadata({
       ingress: '[{"protocol":"tcp","from_port":22,"to_port":22,"cidrs":["0.0.0.0/0"]},{"protocol":"tcp","from_port":8000,"to_port":8100,"cidrs":["10.0.0.0/8","10.1.0.0/16"],"access":"allow","priority":100}]',

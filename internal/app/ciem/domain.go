@@ -26,7 +26,21 @@ import "time"
 // was not measured; and a principal whose identity policies already grant
 // everything raises no finding inside its account, only its assume chains out
 // of it.
-const LogicVersion = "v4"
+// v5: an IAM user's group policies join its own in every evaluation, and an
+// AWS principal holding an Allow of * on * beside only narrow Denies is admin
+// (admin tier, identity admin, admin target), so it raises no self-escalation
+// and an escalation into it grades can_escalate_to_admin.
+const LogicVersion = "v5"
+
+// An IAM user's group policies, kept apart from its own "policies" (posture
+// checks read those as direct grants). MetaGroupPolicies is the merged
+// policy list of every group the user is in; MetaGroupPoliciesComplete is
+// "true" only when the memberships and every group policy were read, and
+// MetaGroupPolicies is set only then.
+const (
+	MetaGroupPolicies         = "group_policies"
+	MetaGroupPoliciesComplete = "group_policies_complete"
+)
 
 // Principal types.
 const (

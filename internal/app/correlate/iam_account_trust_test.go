@@ -50,8 +50,11 @@ func verifiedPrincipal(id, assetType, accountID string, docs ...string) asset.As
 		policies = append(policies, collectedPolicy{Name: fmt.Sprintf("p%d", i), Type: "identity", Document: doc})
 	}
 	raw, _ := json.Marshal(policies)
-	return asset.Asset{ID: id, Type: assetType, Provider: asset.ProviderAWS, AccountID: accountID,
-		Metadata: map[string]string{"policies": string(raw), "permission_boundary_complete": "true"}}
+	meta := map[string]string{"policies": string(raw), "permission_boundary_complete": "true"}
+	if assetType == "iam_user" {
+		meta["group_policies_complete"], meta["group_policies"] = "true", "[]" // read: in no group
+	}
+	return asset.Asset{ID: id, Type: assetType, Provider: asset.ProviderAWS, AccountID: accountID, Metadata: meta}
 }
 
 func userA(name string, docs ...string) asset.Asset {

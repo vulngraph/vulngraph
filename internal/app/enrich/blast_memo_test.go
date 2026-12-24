@@ -15,30 +15,52 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
-// walkCounter is a ClickHouse stand-in that counts its walks.
-type walkCounter struct{ calls atomic.Int32 }
+// walkCounter is a ClickHouse stand-in that counts its walks; with err set
+// every walk fails.
+type walkCounter struct {
+	calls atomic.Int32
+	err   error
+}
 
 func (w *walkCounter) BlastRadius(_ context.Context, seedID string, _ int) (asset.BlastRadius, error) {
 	w.calls.Add(1)
+	if w.err != nil {
+		return asset.BlastRadius{}, w.err
+	}
 	return asset.BlastRadius{SeedID: seedID, Assets: []asset.Asset{{ID: seedID}, {ID: "a", AccountID: "1"}}}, nil
 }
 
 // The scoring source and the must-fix assessment size one finding's blast
-// radius with one walk, and the next finding walks its own.
+// radius with one walk, and the next finding walks its own. A walk that
+// fails is walked once too: the page memo never shares a failed read, so the
+// per-finding blastMemo is what keeps must-fix from walking it a second time.
 func TestEnrich_BlastRadiusWalksOncePerFinding(t *testing.T) {
-	seed := asset.Asset{ID: "i-1", Type: "ec2_instance", LastSeen: time.Now()}
-	ch := &walkCounter{}
-	blast := BlastRadius{Provider: ch}
-	svc := NewService(&fakeFindingWriter{}, &fakeSignalRepo{}, []Source{BaseSeverity{}, blast},
-		WithSafetyProvider(fakeSafetyProvider{seed: seed}),
-		WithMustFixProviders(fakeReach{hops: 1, ok: true}, blast),
-	)
-	for i := range 2 {
-		f := finding.Finding{ID: fmt.Sprintf("f-%d", i), Source: "cspm", Type: "misconfiguration", Severity: finding.SeverityHigh,
-			CheckID: "aws-ec2-x", ResourceType: "ec2_instance", ResourceID: "i-1"}
-		_, err := svc.Enrich(context.Background(), f)
-		require.NoError(t, err)
-		assert.EqualValues(t, i+1, ch.calls.Load(), "one walk per finding, shared by scoring and must-fix")
+	for _, c := range []struct {
+		name string
+		err  error
+	}{
+		{"measured", nil},
+		{"failed", errors.New("clickhouse: too many simultaneous queries")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			seed := asset.Asset{ID: "i-1", Type: "ec2_instance", LastSeen: time.Now()}
+			ch := &walkCounter{err: c.err}
+			blast := BlastRadius{Provider: ch}
+			svc := NewService(&fakeFindingWriter{}, &fakeSignalRepo{}, []Source{BaseSeverity{}, blast},
+				WithSafetyProvider(fakeSafetyProvider{seed: seed}),
+				WithMustFixProviders(fakeReach{hops: 1, ok: true}, blast),
+			)
+			for i := range 2 {
+				f := finding.Finding{ID: fmt.Sprintf("f-%d", i), Source: "cspm", Type: "misconfiguration", Severity: finding.SeverityHigh,
+					CheckID: "aws-ec2-x", ResourceType: "ec2_instance", ResourceID: "i-1"}
+				score, err := svc.Enrich(context.Background(), f)
+				require.NoError(t, err)
+				if c.err != nil {
+					require.Contains(t, score.Unmeasured, sourceBlastRadius)
+				}
+				assert.EqualValues(t, i+1, ch.calls.Load(), "one walk per finding, shared by scoring and must-fix")
+			}
+		})
 	}
 }
 

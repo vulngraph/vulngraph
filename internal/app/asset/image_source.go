@@ -3,9 +3,10 @@ package asset
 // TypeDeclaredImageSource is the row recording the repository and commit a
 // container image says it was built from, in its OCI
 // org.opencontainers.image.source and .revision annotations (or labels).
-// One row per image (ImageSourceID), written by the image scan; the
-// image_ownership correlate rule joins it to the repository it names,
-// (container_image)-[:defined_in {provenance: oci_label}]->(github_repo).
+// One row per image (ImageSourceID), written by the image scan. It is
+// unverified lineage, shown but never linked: whoever built the image set it,
+// and a config label is inherited from the base image. It only corroborates a
+// tag commit link (the image_ownership rule's oci_source=agrees).
 // A digest is immutable, so the row never changes: each rescan only refreshes
 // it, and it ages out with the table's TTL. An image with no row names no
 // repository, which is unknown, never "built from nothing".

@@ -6222,6 +6222,20 @@ var mutations = []Mutation{
 		Why:  "a package alert routes to whoever runs it most, not to the owner of the exposed host that makes it urgent",
 	},
 	{
+		Guard: "TestImageOwnership_OCISourceAloneLinksNothing", Pkg: "./internal/app/correlate",
+		File: "internal/app/correlate/image_ownership.go",
+		Old:  "\t\timageCommitEdges(g, yield)\n",
+		New:  "\t\timageCommitEdges(g, yield)\n\t\tfor _, d := range g.DeclaredImageSources() {\n\t\t\tif r, ok := g.RepoByFullName(d.Metadata[\"repo\"]); ok && !yield(asset.Edge{SrcID: d.Metadata[\"target_id\"], SrcType: \"container_image\", DstID: r.ID, DstType: \"github_repo\", EdgeType: EdgeDefinedIn}) {\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n",
+		Why:  "an OCI source label alone links an image to a repository, so a label inherited from a base image hands the derived image's exposure and ownership to the base repo",
+	},
+	{
+		Guard: "TestImageOwnership_AnnotationCorroboratesACommitMatch", Pkg: "./internal/app/correlate",
+		File: "internal/app/correlate/image_ownership.go",
+		Old:  "\treturn src.Metadata[\"source_origin\"] == asset.ImageSourceAnnotation &&\n",
+		New:  "\treturn src.Metadata[\"source_origin\"] != \"\" &&\n",
+		Why:  "a config label a base image may have set upgrades a commit link it cannot vouch for",
+	},
+	{
 		Guard: "TestRoutingOf_PackageEnvironmentFromRunners", Pkg: "./internal/app/enrich",
 		File: "internal/app/enrich/routing_package.go",
 		Old:  "\t\tcase !ran[a.ID]:\n\t\t\tenvs = append(envs, asset.EnvUnknown)\n",

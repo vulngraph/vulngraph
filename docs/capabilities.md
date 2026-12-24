@@ -293,10 +293,11 @@ account and region), whether any workload runs that image or it only sits in a r
 repository an ownership edge links to the image (`provenance` says how: a repository that names the
 image in its deploy config is `image_ref`, medium confidence; an image whose tag (a bare commit prefix, or
 `sha-<prefix>`) names exactly one commit, in exactly one of the installation's repositories, committed before
-the image was pushed, is `tag_commit`, low confidence for a 7 to 9 character prefix and medium from 10; an image
-whose `org.opencontainers.image.source` names a GitHub repository in the inventory is `oci_label`, with the
-`org.opencontainers.image.revision` commit, medium confidence from a manifest annotation and low from a config
-label alone, which an image can inherit from its base image). A tag
+the image was pushed, is `tag_commit`, low confidence for a 7 to 9 character prefix and medium from 10, or when
+the image's own `org.opencontainers.image.source` annotation names the same repository and its
+`org.opencontainers.image.revision` the same commit (`oci_source` `agrees`)). An OCI source alone links
+nothing: whoever built the image sets it, and a config label is inherited from the base image, so it is shown
+as unverified in the owner reason, never used as the owner. A tag
 that only looks like a commit SHA links nothing until GitHub's commit search finds that commit; a prefix that
 names two commits, a commit outside the installation, or commits from two GitHub connectors links nothing.
 Each GitHub connector checks at most 20 such tags a sweep, none while its repository listing is partial, and

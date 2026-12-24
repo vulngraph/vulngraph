@@ -154,10 +154,10 @@ func TestWhere_PackageRunsAndIsBuiltFromARepository(t *testing.T) {
 	assert.Equal(t, "linked to org/api (a file in org/api names this image; medium confidence)", w.Origin.Text)
 	assert.NotContains(t, w.Origin.Text, "build")
 
-	ims[0].Owners = []asset.ImageOwner{{ID: "org/api", Name: "org/api", Provenance: "oci_label", Confidence: "medium",
-		Commit: "0123456789abcdef0123456789abcdef01234567"}}
+	ims[0].Owners = []asset.ImageOwner{{ID: "org/api", Name: "org/api", Provenance: "tag_commit", Confidence: "medium",
+		Commit: "0123456789abcdef0123456789abcdef01234567", OCISource: "agrees"}}
 	w = buildWhere(installed(asset.Locations{Images: ims}), false)
-	assert.Equal(t, "linked to org/api (the image's OCI source label names org/api, commit 0123456789ab; medium confidence)", w.Origin.Text)
+	assert.Equal(t, "linked to org/api (the image tag is a commit of org/api, commit 0123456789ab, which the image's OCI source annotation also names; medium confidence)", w.Origin.Text)
 
 	// A real no needs every image measured, no other runner and the lineage
 	// saying absent.

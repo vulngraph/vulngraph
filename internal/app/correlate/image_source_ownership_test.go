@@ -10,49 +10,56 @@ import (
 	"github.com/vulngraph/vulngraph/internal/collect"
 )
 
-// An image whose OCI source names a repository in the graph links to it with
-// the commit it names: medium from a manifest annotation, low from a config
-// label alone, which may be the base image's.
-func TestImageOwnership_OCISourceLinksTheImage(t *testing.T) {
-	for _, tc := range []struct {
-		origin, confidence string
-	}{
-		{asset.ImageSourceAnnotation, "medium"},
-		{asset.ImageSourceLabel, "low"},
-	} {
-		t.Run(tc.origin, func(t *testing.T) {
+// An OCI source alone links nothing, label or annotation: it is set by whoever
+// built the image, and a label is inherited from the base image, so as a
+// defined_in edge it would name the base image's repository the owner and
+// hand it the derived image's exposure. It stays display-only lineage.
+func TestImageOwnership_OCISourceAloneLinksNothing(t *testing.T) {
+	for _, origin := range []string{asset.ImageSourceAnnotation, asset.ImageSourceLabel} {
+		t.Run(origin, func(t *testing.T) {
 			g := NewGraph([]asset.Asset{
 				liveImage("image/sha256:aaa", "ghcr.io/example-corp/payments-api:1.4.0"),
-				collect.ImageSourceAsset("image/sha256:aaa", "example-corp/payments-api", testImageSHA, tc.origin, time.Now()),
+				collect.ImageSourceAsset("image/sha256:aaa", "example-corp/payments-api", testImageSHA, origin, time.Now()),
 				repoAsset("example-corp/payments-api"),
 			})
-			edges := ImageOwnership{}.Correlate(g)
-			require.Len(t, edges, 1)
-			e := edges[0]
-			require.Equal(t, "image/sha256:aaa", e.SrcID)
-			require.Equal(t, "example-corp/payments-api", e.DstID)
-			require.Equal(t, EdgeDefinedIn, e.EdgeType)
-			require.Equal(t, "oci_label", e.Properties["provenance"])
-			require.Equal(t, tc.confidence, e.Properties["confidence"])
-			require.Equal(t, testImageSHA, e.Properties["commit"])
-			require.Equal(t, tc.origin, e.Properties["source_origin"])
+			require.Empty(t, ImageOwnership{}.Correlate(g))
 		})
 	}
 }
 
-// A source naming a repository the graph does not hold, or an image not in
-// the view, links nothing: the image's repository stays unknown.
-func TestImageOwnership_OCISourceWithoutBothEndsLinksNothing(t *testing.T) {
-	src := collect.ImageSourceAsset("image/sha256:aaa", "example-corp/payments-api", "", asset.ImageSourceAnnotation, time.Now())
+// A lone tag commit match is corroborated only by the image's own annotation
+// naming the same repository with an agreeing revision: then a short tag
+// prefix grades medium. A label, another repository or a disagreeing or short
+// revision leaves the commit link as the tag alone grades it.
+func TestImageOwnership_AnnotationCorroboratesACommitMatch(t *testing.T) {
+	const img, repo, tag = "image/sha256:aaa", "example-corp/payments-api", "abc1234"
 	for _, tc := range []struct {
-		name  string
-		input []asset.Asset
+		name, srcRepo, rev, origin string
+		confidence, agrees         string
 	}{
-		{"repository not in the graph", []asset.Asset{liveImage("image/sha256:aaa", "ghcr.io/example-corp/payments-api:1"), src}},
-		{"image not in the view", []asset.Asset{repoAsset("example-corp/payments-api"), src}},
+		{"annotation agrees", repo, testImageSHA, asset.ImageSourceAnnotation, "medium", "agrees"},
+		{"annotation with a long prefix agrees", repo, testImageSHA[:12], asset.ImageSourceAnnotation, "medium", "agrees"},
+		{"a label never corroborates", repo, testImageSHA, asset.ImageSourceLabel, "low", ""},
+		{"another repository", "example-corp/base-images", testImageSHA, asset.ImageSourceAnnotation, "low", ""},
+		{"a disagreeing revision", repo, "ffffffffffffffffffffffffffffffffffffffff", asset.ImageSourceAnnotation, "low", ""},
+		{"a revision too short to prove the commit", repo, testImageSHA[:7], asset.ImageSourceAnnotation, "low", ""},
+		{"no revision", repo, "", asset.ImageSourceAnnotation, "low", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Empty(t, ImageOwnership{}.Correlate(NewGraph(tc.input)))
+			g := NewGraph([]asset.Asset{
+				liveImage(img, "ghcr.io/example-corp/payments-api:"+tag),
+				imageCommitCheck("conn-a", img, asset.ImageCommitMatch, repo, tag),
+				collect.ImageSourceAsset(img, tc.srcRepo, tc.rev, tc.origin, time.Now()),
+				repoAsset(repo),
+				repoAsset("example-corp/base-images"),
+			})
+			edges := ImageOwnership{}.Correlate(g)
+			require.Len(t, edges, 1, "one link, the commit match's")
+			e := edges[0]
+			require.Equal(t, repo, e.DstID)
+			require.Equal(t, "tag_commit", e.Properties["provenance"])
+			require.Equal(t, tc.confidence, e.Properties["confidence"])
+			require.Equal(t, tc.agrees, e.Properties["oci_source"])
 		})
 	}
 }

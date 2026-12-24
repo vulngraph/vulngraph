@@ -175,13 +175,28 @@ func sourceReason(imageID string, ev lineageEvidence) string {
 	src, ok := ev.sources[imageID]
 	switch repo := src.Metadata["repo"]; {
 	case ok && repo != "" && !ev.liveRepo[repo]:
-		return fmt.Sprintf("its OCI source label names %s, which is not in the GitHub inventory, so nothing is linked", repo)
+		return fmt.Sprintf("its OCI source %s names %s (unverified), which is not in the GitHub inventory", ociSourceWord(src), repo)
 	case ok && repo != "":
-		return fmt.Sprintf("its OCI source label names %s; the link appears after the next correlation", repo)
+		return fmt.Sprintf("its OCI source %s names %s%s, unverified: whoever built the image sets it, and a label can be the base image's, so it links nothing until a commit check of the image's tag confirms that repository",
+			ociSourceWord(src), repo, ociRevisionWords(src))
 	case ev.scanned[imageID]:
 		return "its OCI source label (org.opencontainers.image.source) names no GitHub repository"
 	}
 	return "its OCI source label has not been read: the image has not been scanned"
+}
+
+func ociSourceWord(src Asset) string {
+	if src.Metadata[MetaImageSourceOrigin] == ImageSourceAnnotation {
+		return "annotation"
+	}
+	return "label"
+}
+
+func ociRevisionWords(src Asset) string {
+	if c := src.Metadata[MetaImageSourceCommit]; c != "" {
+		return " at commit " + c[:min(len(c), 12)]
+	}
+	return ""
 }
 
 // connectorLabel names a connector by its configured name, or by its short id

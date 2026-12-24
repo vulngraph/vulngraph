@@ -141,7 +141,9 @@ type RunningWorkload struct {
 // account of how it was derived; Confidence is its grade. Tag and
 // SearchedRepos are set for a tag_commit link: the tag that is the commit,
 // and how many repositories the search covered. Commit is the commit the link
-// names (tag_commit, oci_label), "" when it names none.
+// names, "" when it names none. OCISource is "agrees" when the image's own OCI
+// source annotation names the same repository and commit (it corroborates a
+// link; alone it never makes one).
 type ImageOwner struct {
 	ID            string
 	Name          string
@@ -150,6 +152,7 @@ type ImageOwner struct {
 	Tag           string
 	SearchedRepos string
 	Commit        string
+	OCISource     string
 }
 
 // splitImageName splits a container_image asset name ("registry/repo[:tag]")

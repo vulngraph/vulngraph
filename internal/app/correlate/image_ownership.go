@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
@@ -46,11 +47,16 @@ import (
 // commit proves the source, not the builder).
 // A tag that merely looks like a SHA links nothing.
 //
-// The third join is by the image's own word: a declared_image_source row says
-// the image's org.opencontainers.image.source names a GitHub repository the
-// graph holds (provenance "oci_label", with the commit from .revision). An
-// annotation is the image's own and grades medium; a config label alone grades
-// low, because an image whose build set none inherits its base image's.
+// An image's OCI source (declared_image_source: org.opencontainers.image.source
+// and .revision) links nothing on its own. It is set by whoever built the
+// image, and a config label is inherited from the base image when the build
+// sets none, so as a defined_in edge it would make the base image's repository
+// the derived image's owner (ResolveOwnership's declaring-repository tier) and
+// take the derived image's hop count (defined_in is Inherit). It is shown as
+// unverified lineage instead (asset.Service's owner reason). It counts only
+// as corroboration: a manifest annotation naming the same repository and a
+// revision that agrees with a lone tag commit match grades that commit link
+// medium, with oci_source=agrees.
 type ImageOwnership struct{}
 
 func (ImageOwnership) Name() string { return "image_ownership" }
@@ -129,47 +135,7 @@ func (ImageOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 				}
 			}
 		}
-		if !imageCommitEdges(g, yield) {
-			return
-		}
-		imageSourceEdges(g, yield)
-	}
-}
-
-// imageSourceEdges links each image to the repository its OCI source label
-// names, when that repository is in the graph. The source is set by whoever
-// pushed the image, so it is never graded high.
-func imageSourceEdges(g Graph, yield func(asset.Edge) bool) {
-	rows := slices.Clone(g.DeclaredImageSources())
-	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
-	for _, d := range rows {
-		img, ok := g.AssetByID(d.Metadata["target_id"])
-		if !ok || img.Type != "container_image" {
-			continue
-		}
-		repo, ok := g.RepoByFullName(d.Metadata["repo"])
-		if !ok {
-			continue
-		}
-		confidence := confidenceLow
-		if d.Metadata["source_origin"] == asset.ImageSourceAnnotation {
-			confidence = confidenceMedium
-		}
-		if !yield(asset.Edge{
-			SrcID: img.ID, SrcType: "container_image",
-			DstID: repo.ID, DstType: "github_repo",
-			EdgeType: EdgeDefinedIn,
-			Properties: map[string]string{
-				"origin":        edgeOrigin,
-				"rule":          "image_ownership",
-				"confidence":    confidence,
-				"provenance":    "oci_label",
-				"commit":        d.Metadata["commit"],
-				"source_origin": d.Metadata["source_origin"],
-			},
-		}) {
-			return
-		}
+		imageCommitEdges(g, yield)
 	}
 }
 
@@ -177,9 +143,14 @@ func imageSourceEdges(g Graph, yield func(asset.Edge) bool) {
 // commit's repository, when exactly one GitHub connector matched it and no
 // connector found the tag ambiguous: two installations disagreeing, or one
 // seeing a second commit, means the tag names no single repository. The grade
-// follows the prefix length (asset.StrongCommitPrefix). It reports false when
-// yield asked to stop.
-func imageCommitEdges(g Graph, yield func(asset.Edge) bool) bool {
+// follows the prefix length (asset.StrongCommitPrefix), raised to medium when
+// the image's own OCI annotation names the same repository and a revision
+// that agrees with the commit (ociSourceAgrees).
+func imageCommitEdges(g Graph, yield func(asset.Edge) bool) {
+	sources := map[string]asset.Asset{}
+	for _, d := range g.DeclaredImageSources() {
+		sources[d.Metadata["target_id"]] = d
+	}
 	byImage := map[string][]asset.Asset{}
 	var images []string
 	for _, d := range g.DeclaredImageCommits() {
@@ -215,26 +186,39 @@ func imageCommitEdges(g Graph, yield func(asset.Edge) bool) bool {
 			continue
 		}
 		tag := match.Metadata["tag"]
-		confidence := confidenceLow
+		props := map[string]string{
+			"origin":         edgeOrigin,
+			"rule":           "image_ownership",
+			"confidence":     confidenceLow,
+			"provenance":     "tag_commit",
+			"commit":         sha,
+			"tag":            tag,
+			"searched_repos": match.Metadata["searched_repos"],
+		}
 		if prefix, ok := asset.CommitPrefix(tag); ok && len(prefix) >= asset.StrongCommitPrefix {
-			confidence = confidenceMedium
+			props["confidence"] = confidenceMedium
+		}
+		if ociSourceAgrees(sources[id], match.Metadata["repo"], sha) {
+			props["confidence"], props["oci_source"] = confidenceMedium, "agrees"
 		}
 		if !yield(asset.Edge{
 			SrcID: img.ID, SrcType: "container_image",
 			DstID: repo.ID, DstType: "github_repo",
-			EdgeType: EdgeDefinedIn,
-			Properties: map[string]string{
-				"origin":         edgeOrigin,
-				"rule":           "image_ownership",
-				"confidence":     confidence,
-				"provenance":     "tag_commit",
-				"commit":         sha,
-				"tag":            tag,
-				"searched_repos": match.Metadata["searched_repos"],
-			},
+			EdgeType:   EdgeDefinedIn,
+			Properties: props,
 		}) {
-			return false
+			return
 		}
 	}
-	return true
+}
+
+// ociSourceAgrees reports whether an image's OCI source corroborates a commit
+// match: a manifest annotation (the image's own, never a label a base image
+// may have set) naming the same repository, with a revision that is the
+// matched commit or a prefix of it at least asset.StrongCommitPrefix long.
+func ociSourceAgrees(src asset.Asset, repo, sha string) bool {
+	rev := strings.ToLower(src.Metadata["commit"])
+	return src.Metadata["source_origin"] == asset.ImageSourceAnnotation &&
+		strings.EqualFold(src.Metadata["repo"], repo) &&
+		len(rev) >= asset.StrongCommitPrefix && strings.HasPrefix(strings.ToLower(sha), rev)
 }

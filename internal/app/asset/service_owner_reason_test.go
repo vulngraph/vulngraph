@@ -150,10 +150,13 @@ func TestImageTag(t *testing.T) {
 	require.Empty(t, tag)
 }
 
-// The OCI source clause says what the image's own label named, or why it was
-// never read: an unscanned image's labels are unknown, not empty.
+// The OCI source clause says what the image's own label named, that it is
+// unverified and links nothing, or why it was never read: an unscanned
+// image's labels are unknown, not empty.
 func TestSourceReason(t *testing.T) {
-	src := Asset{ID: ImageSourceID("img"), Type: TypeDeclaredImageSource, Metadata: map[string]string{"target_id": "img", "repo": "example-corp/api"}}
+	src := Asset{ID: ImageSourceID("img"), Type: TypeDeclaredImageSource, Metadata: map[string]string{"target_id": "img", "repo": "example-corp/api", MetaImageSourceOrigin: ImageSourceLabel}}
+	ann := Asset{ID: ImageSourceID("img"), Type: TypeDeclaredImageSource, Metadata: map[string]string{
+		"target_id": "img", "repo": "example-corp/api", MetaImageSourceOrigin: ImageSourceAnnotation, MetaImageSourceCommit: "0123456789abcdef0123"}}
 	for _, tc := range []struct {
 		name string
 		ev   lineageEvidence
@@ -163,9 +166,11 @@ func TestSourceReason(t *testing.T) {
 		{"scanned, no label", lineageEvidence{scanned: map[string]bool{"img": true}},
 			"its OCI source label (org.opencontainers.image.source) names no GitHub repository"},
 		{"names a repository not in inventory", lineageEvidence{scanned: map[string]bool{"img": true}, sources: map[string]Asset{"img": src}},
-			"its OCI source label names example-corp/api, which is not in the GitHub inventory, so nothing is linked"},
-		{"names a listed repository", lineageEvidence{sources: map[string]Asset{"img": src}, liveRepo: map[string]bool{"example-corp/api": true}},
-			"its OCI source label names example-corp/api; the link appears after the next correlation"},
+			"its OCI source label names example-corp/api (unverified), which is not in the GitHub inventory"},
+		{"a label naming a listed repository is unverified", lineageEvidence{sources: map[string]Asset{"img": src}, liveRepo: map[string]bool{"example-corp/api": true}},
+			"its OCI source label names example-corp/api, unverified: whoever built the image sets it, and a label can be the base image's, so it links nothing until a commit check of the image's tag confirms that repository"},
+		{"so is an annotation, with its revision", lineageEvidence{sources: map[string]Asset{"img": ann}, liveRepo: map[string]bool{"example-corp/api": true}},
+			"its OCI source annotation names example-corp/api at commit 0123456789ab, unverified: whoever built the image sets it, and a label can be the base image's, so it links nothing until a commit check of the image's tag confirms that repository"},
 	} {
 		t.Run(tc.name, func(t *testing.T) { require.Equal(t, tc.want, sourceReason("img", tc.ev)) })
 	}

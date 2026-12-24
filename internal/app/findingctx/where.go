@@ -593,6 +593,9 @@ func packageOriginLine(fc FindingContext, scoped bool) WhereLine {
 				if o.Commit != "" {
 					how += ", commit " + o.Commit[:min(len(o.Commit), 12)]
 				}
+				if o.OCISource == "agrees" {
+					how += ", which the image's OCI source annotation also names"
+				}
 				if o.Confidence != "" {
 					how += "; " + o.Confidence + " confidence"
 				}
@@ -641,8 +644,8 @@ func ownerProvenanceWords(provenance, repo string) string {
 		return "Terraform in " + repo + " declares it"
 	case "gh_workflow":
 		return "a workflow in " + repo + " references it"
-	case "oci_label":
-		return "the image's OCI source label names " + repo
+	case "tag_commit":
+		return "the image tag is a commit of " + repo
 	}
 	return "a link whose derivation is not recorded"
 }

@@ -157,9 +157,51 @@ func TestDistroEcosystems(t *testing.T) {
 			wantAlpine: "Alpine",
 		},
 		{
-			name:       "debian sid has no VERSION_ID",
+			name:       "debian without VERSION_ID or codename falls back to the unqualified ecosystem",
 			osRelease:  "ID=debian\nPRETTY_NAME=\"Debian GNU/Linux trixie/sid\"\n",
 			wantDebian: "Debian",
+			wantAlpine: "Alpine",
+		},
+		{
+			// testing and sid ship no VERSION_ID, only the codename of the
+			// release in preparation. The unqualified ecosystem would hold the
+			// image against every stable release's fixes.
+			name:       "debian testing keys on its codename",
+			osRelease:  "PRETTY_NAME=\"Debian GNU/Linux forky/sid\"\nNAME=\"Debian GNU/Linux\"\nVERSION_CODENAME=forky\nID=debian\n",
+			wantDebian: "Debian:14",
+			wantAlpine: "Alpine",
+		},
+		{
+			name:       "debian codename is case-insensitive and may be quoted",
+			osRelease:  "ID=debian\nVERSION_CODENAME=\"Trixie\"\n",
+			wantDebian: "Debian:13",
+			wantAlpine: "Alpine",
+		},
+		{
+			name:       "debian VERSION_ID wins over the codename",
+			osRelease:  "ID=debian\nVERSION_ID=\"12\"\nVERSION_CODENAME=trixie\n",
+			wantDebian: "Debian:12",
+			wantAlpine: "Alpine",
+		},
+		{
+			// A release OSV does not publish yet would return no advisories
+			// and read as clean; the union is over-inclusive, never silent.
+			name:       "unknown debian codename falls back to the unqualified ecosystem",
+			osRelease:  "ID=debian\nVERSION_CODENAME=duke\n",
+			wantDebian: "Debian",
+			wantAlpine: "Alpine",
+		},
+		{
+			name:       "debian derivative codename routes by ID_LIKE",
+			osRelease:  "ID=raspbian\nID_LIKE=debian\nVERSION_CODENAME=bookworm\n",
+			wantDebian: "Debian:12",
+			wantAlpine: "Alpine",
+		},
+		{
+			// Ubuntu's codename is Ubuntu's: it never maps to a Debian release.
+			name:       "ubuntu codename is not read as a debian release",
+			osRelease:  "ID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"24.04\"\nVERSION_CODENAME=noble\n",
+			wantDebian: "Ubuntu:24.04:LTS",
 			wantAlpine: "Alpine",
 		},
 	}

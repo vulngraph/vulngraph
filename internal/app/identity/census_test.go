@@ -340,6 +340,48 @@ func TestBuildCensus_WorkloadsAreCrossCloud(t *testing.T) {
 	assert.Equal(t, c.Workloads.Total, byType)
 }
 
+// Roles an EKS cluster's OIDC provider may assume, with no edge naming the
+// service account, are their own class: not proven workloads (outside Total),
+// not unattributed, and the reason says the cluster is not connected.
+func TestBuildCensus_EKSTrustOnlyRolesAreNamed(t *testing.T) {
+	irsa := func(name string) Role {
+		r := role("111122223333", name, fresh())
+		r.FederatedTrust = "oidc"
+		r.FederatedProvider = "arn:aws:iam::111122223333:oidc-provider/oidc.eks.eu-west-1.amazonaws.com/id/EXAMPLE0123"
+		return r
+	}
+	proven := irsa("proven-irsa")
+	in := censusInput{
+		WorkloadRoleIDs: map[string]bool{proven.ID: true},
+		Roles:           []Role{proven, irsa("app-a"), irsa("app-b"), role("1", "legacy-migration-2019", fresh())},
+	}
+
+	c := buildCensus(in, censusNow)
+
+	assert.Equal(t, map[string]int{"workload": 1, "workload_trust_only": 2, "unattributed": 1}, c.Roles.ByClass)
+	assert.Equal(t, 1, c.Workloads.Total, "trust alone proves no workload runs as the role")
+	assert.Equal(t, 2, c.Workloads.TrustOnlyRoles)
+	assert.Contains(t, c.Workloads.TrustOnlyUnknownReason, "2 roles trust an EKS cluster's OIDC provider, but no Kubernetes cluster is connected")
+
+	in.NativeWorkloads = []nativeWorkloadGroup{{Provider: "kubernetes", Type: "k8s_service_account", Count: 10}}
+	c = buildCensus(in, censusNow)
+	assert.Contains(t, c.Workloads.TrustOnlyUnknownReason, "no collected Kubernetes service account is annotated with them")
+
+	c = buildCensus(censusInput{WorkloadRoleIDs: map[string]bool{}}, censusNow)
+	assert.Empty(t, c.Workloads.TrustOnlyUnknownReason)
+}
+
+// EC2 instance-profile roles are workload identities: has_role is part of the
+// workload evidence the census reads, so the census and the page's workload
+// preset agree (TestWorkloadPresetMatchesTheCensus).
+func TestWorkloadRoleQueriesReadInstanceProfiles(t *testing.T) {
+	assert.Contains(t, WorkloadRoleEdgeTypes, "has_role")
+	for _, q := range []string{identityWorkloadRoles, identityRolesReferencedNotCollected} {
+		assert.Contains(t, q, workloadRoleEdgeCond)
+		assert.Contains(t, q, "src_type != 'human_identity'", "a person's federation is not a workload")
+	}
+}
+
 // A long-stale account must be reported, ranked, and capped — the mechanism
 // that stops a dead account inflating a "current" figure invisibly.
 func TestBuildCensus_StalenessIsExposed(t *testing.T) {

@@ -11338,6 +11338,20 @@ var mutations = []Mutation{
 		Why:  "every AWSReservedSSO_* role trusts SAML, so it is counted both as an SSO landing role and as a SAML federation role",
 	},
 	{
+		Guard: "TestWorkloadPresetMatchesTheCensus", Pkg: "./internal/app/identity",
+		File: "internal/app/identity/repo.go",
+		Old:  "var WorkloadRoleEdgeTypes = []string{\"executes_as\", \"has_role\", \"federated_access\"}\n",
+		New:  "var WorkloadRoleEdgeTypes = []string{\"executes_as\", \"federated_access\"}\n",
+		Why:  "EC2 instance-profile roles drop out of the workload census while the Identity page still draws them as workloads",
+	},
+	{
+		Guard: "TestBuildCensus_EKSTrustOnlyRolesAreNamed", Pkg: "./internal/app/identity",
+		File: "internal/app/identity/classify.go",
+		Old:  "\tcase TrustsEKSOIDC(r):\n\t\treturn RoleWorkloadTrustOnly\n",
+		New:  "",
+		Why:  "roles an EKS cluster's OIDC provider may assume fall into unattributed, with no reason that their cluster is not connected",
+	},
+	{
 		Guard: "TestBuildCensus_AdminGrantsUnconfirmedBySCPsAreListed", Pkg: "./internal/app/identity",
 		File: "internal/app/identity/admins.go",
 		Old:  "\t\tif s.Known && s.IsAdmin {\n",

@@ -134,6 +134,8 @@
   "frontend.cypher frontend/src/routes/Identity.tsx#privesc": "ok [\"a\",\"r\",\"b\"] rows=0 sha=e3b0c44298fc1c14",
   "frontend.cypher frontend/src/routes/Identity.tsx#shared-iam": "ok [\"role\",\"r\",\"a\"] rows=0 sha=e3b0c44298fc1c14",
   "frontend.cypher frontend/src/routes/Identity.tsx#workloads": "ok [\"w\",\"r\",\"role\"] rows=1 sha=989922fbd6da8ad8",
+  "frontend.cypher frontend/src/routes/Identity.tsx#workloads.1": "ok [\"w\",\"r\",\"role\"] rows=1 sha=e318e24ae70506cf",
+  "frontend.cypher frontend/src/routes/Identity.tsx#workloads.2": "ok [\"w\",\"r\",\"role\"] rows=1 sha=fbe8e4f58c789705",
   "named_queries.cypher attack_path_check": "ok [\"p\"] rows=1 sha=7040de8e84b3d868",
   "named_queries.cypher attack_path_check (typed params)": "ok [\"p\"] rows=1 sha=7040de8e84b3d868",
   "named_queries.cypher attack_path_internet_to_iam": "ok [\"entry\",\"role\",\"target\"] rows=1 sha=8155966a00246c5f",

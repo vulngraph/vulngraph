@@ -86,13 +86,26 @@ LIMIT 40`,
     id: "workloads",
     icon: Bot,
     label: "Workload identities",
-    description: "Lambdas, ECS tasks, K8s pods, GCE instances running as IAM roles — the non-human agent surface",
+    description: "Lambdas, ECS tasks, EC2 instance profiles, K8s service accounts and CI repos running as IAM roles — the roles the census counts as workload identities",
     color: "sky" as ColorKey,
     badge: "machine" as Badge,
+    // The census's own definition (identity.WorkloadRoleEdgeTypes, less a
+    // person's federation), one statement per source label;
+    // TestWorkloadPresetMatchesTheCensus pins the rel list.
     cypher: `MATCH (w:Asset)-[r:ExecutesAs|HasRole]->(role:IamRole)
 RETURN w, r, role
 ORDER BY role.score DESC
-LIMIT 100`,
+LIMIT 60
+;;
+MATCH (w:K8sWorkload)-[r:ExecutesAsK8sWorkload|FederatedAccessK8sWorkload]->(role:IamRole)
+RETURN w, r, role
+ORDER BY role.score DESC
+LIMIT 40
+;;
+MATCH (w:Repo)-[r:FederatedAccess]->(role:IamRole)
+RETURN w, r, role
+ORDER BY role.score DESC
+LIMIT 40`,
   },
   {
     id: "human",
@@ -253,7 +266,7 @@ function IdentityGraph({ census }: { census?: IdentityCensus }) {
   // when its source is a collected human identity: FederatedAccess from a repo,
   // a K8s service account or a GitHub workflow is CI/OIDC federation, not a person.
   const { humanEdges, oidcEdges } = countFederatedEdges(result);
-  const machineEdges = result?.edges.filter(e => e.edge_type === "ExecutesAs" || e.edge_type === "HasRole").length ?? 0;
+  const machineEdges = result?.edges.filter(e => e.edge_type === "ExecutesAs" || e.edge_type === "ExecutesAsK8sWorkload" || e.edge_type === "HasRole").length ?? 0;
 
   return (
     <div>
@@ -399,6 +412,7 @@ const providerLabel = (p: string) => PROVIDER_LABEL[p] ?? p;
 
 const ROLE_CLASS_LABEL: Record<string, string> = {
   workload: "workload",
+  workload_trust_only: "workload (trust only, cluster not connected)",
   human_federation: "SSO (human)",
   platform: "AWS/IaC plumbing",
   unattributed: "unattributed",
@@ -446,6 +460,8 @@ function CensusTiles({ census }: { census: IdentityCensus }) {
               ? [`${workloads.gcp_default_service_accounts} GCP auto-created defaults (included)`] : []),
             ...(workloads.roles_referenced_not_collected > 0
               ? [`${workloads.roles_referenced_not_collected} roles used by a workload but not collected`] : []),
+            ...(workloads.trust_only_roles > 0
+              ? [`${workloads.trust_only_roles} roles trusted by an EKS cluster, workload unknown`] : []),
           ]}
         />
 
@@ -458,6 +474,13 @@ function CensusTiles({ census }: { census: IdentityCensus }) {
           excluded={staleRoles > 0 ? [`${staleRoles} not seen in ${staleness.threshold_days}d`] : []}
         />
       </div>
+
+      {workloads.trust_only_unknown_reason && (
+        <div className="rounded-lg border border-border-subtle bg-surface px-3 py-2 text-[11px] text-text-3">
+          <span className="font-medium text-text-2">Workload (trust only, cluster not connected):</span>{" "}
+          {workloads.trust_only_unknown_reason}.
+        </div>
+      )}
 
       <AdminsNote admins={census.admins} />
       <StalenessBanner staleness={staleness} />

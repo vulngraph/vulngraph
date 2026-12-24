@@ -161,6 +161,30 @@ test("Identity shows no admin note when every admin grant is confirmed", async (
   expect(screen.queryByText(/hold an admin grant/)).not.toBeInTheDocument();
 });
 
+// Roles an EKS cluster may assume with no connected cluster are named as such,
+// not lost in "unattributed".
+test("Identity names EKS trust-only roles and why their workload is unknown", async () => {
+  const reason = "3 roles trust an EKS cluster's OIDC provider, but no Kubernetes cluster is connected";
+  server.use(
+    meHandler("viewer"),
+    censusHandler({
+      roles: { total: 10, by_class: { workload_trust_only: 3, unattributed: 7 }, stale_by_class: {} },
+      workloads: {
+        total: 0, by_provider: {}, by_type: { iam_role: 0 }, gcp_default_service_accounts: 0,
+        programmatic_iam_users: 0, roles_referenced_not_collected: 0,
+        trust_only_roles: 3, trust_only_unknown_reason: reason,
+      },
+    }),
+    emptyAssetsHandler(),
+  );
+
+  renderApp("/investigate/identity");
+
+  expect(await screen.findByText(/3 workload \(trust only, cluster not connected\)/)).toBeInTheDocument();
+  expect(screen.getByText(/3 roles trusted by an EKS cluster, workload unknown/)).toBeInTheDocument();
+  expect(screen.getByText(new RegExp(reason))).toBeInTheDocument();
+});
+
 // A 60-day-stale account cannot silently inflate a figure the page calls current.
 test("Identity warns that a stale account's identities are last-known state", async () => {
   server.use(meHandler("viewer"), censusHandler(), emptyAssetsHandler());

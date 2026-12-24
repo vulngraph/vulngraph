@@ -3813,10 +3813,14 @@ export interface components {
             gcp_default_service_accounts: number;
             /** @description Distinct access-key-only IAM users excluded from the human headcount and surfaced here instead, so they are not lost between the tiles. */
             programmatic_iam_users: number;
-            /** @description Roles a live executes_as/federated_access edge points at that have no inventory row — a workload running as an identity in an account we are not collecting. A coverage hole, not a rounding error. */
+            /** @description Roles a live executes_as/has_role/federated_access edge points at that have no inventory row — a workload running as an identity in an account we are not collecting. A coverage hole, not a rounding error. */
             roles_referenced_not_collected: number;
+            /** @description IAM roles in `roles.by_class.workload_trust_only`: an EKS cluster's OIDC provider may assume them, but no edge names the service account that does. Not in `total` (no workload is proven to run as them), reported here so they are not lost. */
+            trust_only_roles: number;
+            /** @description Why the trust-only roles have no proven workload (no Kubernetes cluster connected, or no collected service account references them). Present only when `trust_only_roles` is nonzero. */
+            trust_only_unknown_reason?: string;
         };
-        /** @description The AWS IAM role population split by what each role is FOR. Classes are mutually exclusive and exhaustive, so by_class sums to total. `human_federation` is AWSReservedSSO_*; `workload` is proven by an executes_as/federated_access edge; `platform` is AWS/IaC plumbing (service-linked, service-role/, CDK, CloudFormation, Control Tower); `unattributed` is the honest "we do not know who assumes this". */
+        /** @description The AWS IAM role population split by what each role is FOR. Classes are mutually exclusive and exhaustive, so by_class sums to total. `human_federation` is AWSReservedSSO_*; `workload` is proven by an executes_as, has_role (EC2 instance profile) or federated_access edge (a person's federation excluded); `workload_trust_only` trusts an EKS cluster's OIDC provider with no edge naming the service account (the cluster is not connected); `platform` is AWS/IaC plumbing (service-linked, service-role/, CDK, CloudFormation, Control Tower); `unattributed` is the honest "we do not know who assumes this". */
         IdentityRoles: {
             total: number;
             by_class: {

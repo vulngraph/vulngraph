@@ -76,7 +76,19 @@ LIMIT 40
 MATCH (w:Asset)-[r:ExecutesAs|HasRole]->(role:IamRole)
 RETURN w, r, role
 ORDER BY role.score DESC
-LIMIT 100
+LIMIT 60
+
+// vulngraph-corpus: frontend/src/routes/Identity.tsx#workloads.1
+MATCH (w:K8sWorkload)-[r:ExecutesAsK8sWorkload|FederatedAccessK8sWorkload]->(role:IamRole)
+RETURN w, r, role
+ORDER BY role.score DESC
+LIMIT 40
+
+// vulngraph-corpus: frontend/src/routes/Identity.tsx#workloads.2
+MATCH (w:Repo)-[r:FederatedAccess]->(role:IamRole)
+RETURN w, r, role
+ORDER BY role.score DESC
+LIMIT 40
 
 // vulngraph-corpus: frontend/src/routes/Identity.tsx#human
 MATCH (h:Repo)-[f:FederatedAccess]->(role:IamRole)

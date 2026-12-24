@@ -19,6 +19,8 @@ type Repo interface {
 	Clusters(ctx context.Context, f Filter) ([]Cluster, int, error)
 	RiskByResource(ctx context.Context, ids []string) (map[string]Risk, error)
 	RiskiestResources(ctx context.Context, limit int) ([]ResourceRisk, error)
+	RankResources(ctx context.Context, sel RankSelect) ([]RankedResource, error)
+	TopFindingByResource(ctx context.Context, ids []string) (map[string]TopFinding, error)
 	SignalsByResource(ctx context.Context) (map[string]ResourceSignals, error)
 	Get(ctx context.Context, id string) (Finding, error)
 	ByIDs(ctx context.Context, ids []string) ([]Finding, error)

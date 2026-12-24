@@ -25,6 +25,62 @@ func EncodeCursor(a Asset) string {
 		[]byte(cursorVersion + "|" + strconv.FormatInt(a.LastSeen.UnixNano(), 10) + "|" + a.ID))
 }
 
+// nameCursorVersion marks a cursor cut in name order (name ASC, id ASC):
+// "n|<base64 name>|<id>". The name is encoded because it may hold "|". A
+// cursor of one order is ErrBadCursor in the other.
+const nameCursorVersion = "n"
+
+// EncodeNameCursor returns a resume token for the last asset on a page
+// sorted by name.
+func EncodeNameCursor(a Asset) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(nameCursorVersion + "|" +
+		base64.RawURLEncoding.EncodeToString([]byte(a.Name)) + "|" + a.ID))
+}
+
+func decodeNameCursor(token string) (name, id string, err error) {
+	raw, e := base64.RawURLEncoding.DecodeString(token)
+	if e != nil {
+		return "", "", ErrBadCursor
+	}
+	fields := strings.SplitN(string(raw), "|", 3)
+	if len(fields) != 3 || fields[0] != nameCursorVersion {
+		return "", "", ErrBadCursor
+	}
+	n, e := base64.RawURLEncoding.DecodeString(fields[1])
+	if e != nil {
+		return "", "", ErrBadCursor
+	}
+	return string(n), fields[2], nil
+}
+
+// rankCursorVersion marks a cursor into a ranked order (risk, findings): the
+// offset of the next row in the ranking, "r|<order>|<offset>". The ranking is
+// read again for every page, so a page boundary shifts when the ranking does.
+const rankCursorVersion = "r"
+
+// EncodeRankCursor returns a resume token for a ranked order at offset.
+func EncodeRankCursor(order RankedSort, offset int) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(rankCursorVersion + "|" + string(order) + "|" + strconv.Itoa(offset)))
+}
+
+// DecodeRankCursor parses a token from EncodeRankCursor cut in order, or
+// ErrBadCursor.
+func DecodeRankCursor(order RankedSort, token string) (int, error) {
+	raw, e := base64.RawURLEncoding.DecodeString(token)
+	if e != nil {
+		return 0, ErrBadCursor
+	}
+	fields := strings.SplitN(string(raw), "|", 3)
+	if len(fields) != 3 || fields[0] != rankCursorVersion || fields[1] != string(order) {
+		return 0, ErrBadCursor
+	}
+	n, e := strconv.Atoi(fields[2])
+	if e != nil || n < 0 {
+		return 0, ErrBadCursor
+	}
+	return n, nil
+}
+
 // decodeCursor parses a token from EncodeCursor, or ErrBadCursor.
 func decodeCursor(token string) (lastSeen time.Time, id string, err error) {
 	raw, e := base64.RawURLEncoding.DecodeString(token)

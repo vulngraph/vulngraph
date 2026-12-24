@@ -24,8 +24,12 @@ var accountScopedTools = map[string]bool{
 	toolListSkills: true,
 	toolGetSkill:   true,
 	// Filtered to the accounts' assets.
-	"search_assets":     true,
-	"list_findings":     true,
+	"search_assets": true,
+	"list_findings": true,
+	// Filtered to the accounts' assets; rows carry no owner or footprint and
+	// the page no ranking count, which span every account (a truncation bit
+	// remains, no ids).
+	"list_assets":       true,
 	"get_asset_context": true,
 	// Events are filtered to the accounts' assets.
 	"list_drift_events": true,

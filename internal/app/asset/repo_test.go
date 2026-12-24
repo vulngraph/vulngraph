@@ -159,7 +159,9 @@ var livenessExemptAssetQueries = map[string]string{
 	"retireAssetVersions":        "a conditional DELETE applying complete-enumeration proof to all stored versions, not an inventory reader",
 	"retirementLastSeen":         "checks the latest observation against a deletion proof; includes every version to preserve resurrection",
 	"insertAssets":               "an INSERT, not a read",
-	"assetKeysByIDs":             "the id-set key source of listQuery, which wraps it in inventoryReadCond (TestAssetReadersApplyLiveness checks the composed listQuery for every filter, the id-set one included)",
+	"assetKeysWhere":             "the id-set key source of listQuery, which wraps it in inventoryReadCond (TestAssetReadersApplyLiveness checks the composed listQuery for every filter, the id-set one included)",
+	"indexedAssetIDs":            "the candidate ids of an indexed search predicate, read through the skip index; listQuery re-checks the predicate on the current version and applies inventoryReadCond to it (TestAssetReadersApplyLiveness checks the composed query)",
+	"cloudAccountNames":          "a label lookup over cloud_account anchor rows: an account whose anchor is stale is still that account, and no inventory row is listed from it",
 	"insertSweep":                "an INSERT into correlate_sweeps, not an assets read",
 	"latestSweep":                "reads correlate_sweeps, not the assets table",
 	"assetFirstSeen":             "asks when the asset was first observed, to judge whether a completed correlation sweep could have held it; it reads one id's history, not inventory, and a dead asset's blast walk must still answer.",
@@ -254,6 +256,16 @@ func TestAssetReadersApplyLiveness(t *testing.T) {
 		{IDIn: []string{"i-1"}, Provider: "aws", Search: "web", Cursor: cursor},
 		{Cursor: cursor},
 		{Provider: "aws", Type: "k8s_pod", Search: "prod", Exposed: true, MinScore: 70, Cursor: cursor},
+		{Kind: KindSoftware, Running: RunningFilter{State: RunningUnknown}},
+		{Kind: KindResource, Accounts: []string{"1"}, Regions: []string{"eu-west-1"}, SeenWithin: time.Hour},
+		{Term: mustSearch(t, "10.1.0.0/16")},
+		{Term: mustSearch(t, "10.1.2.3"), Cursor: cursor},
+		{Term: mustSearch(t, "i-0abc1234"), Sort: SortName},
+		{Term: mustSearch(t, "openssl@3.5"), Sort: SortName, Cursor: EncodeNameCursor(Asset{ID: "a", Name: "b"})},
+		{Tags: []TagFilter{{Key: "team", Value: "payments", HasValue: true}, {Key: "env"}}},
+		{Tags: []TagFilter{{Key: "team"}}, MinScore: 70},
+		{Owner: OwnerFilter{Team: "payments", Keys: DefaultOwnerTagKeys}, Exposure: PublicAccessPossible},
+		{IDIn: []string{"i-1"}, Term: mustSearch(t, "10.1.2.3"), Exposure: PublicAccessConfirmed},
 	} {
 		q, _, err := listQuery(f)
 		require.NoError(t, err)
@@ -264,11 +276,12 @@ func TestAssetReadersApplyLiveness(t *testing.T) {
 		// The page-key predicate must open with WHERE, including cursor pages.
 		// Hydration and the high-water subquery have separate predicates.
 		keySource := "FROM assets FINAL WHERE "
+		_, indexed := searchIndexed(f)
 		switch {
-		case len(f.IDIn) > 0:
-			keySource = "GROUP BY id) WHERE "
 		case f.MinScore > 0:
 			keySource = "FROM asset_current_with_derivations WHERE "
+		case len(f.IDIn) > 0 || indexed || pageFilter(f):
+			keySource = "GROUP BY id) WHERE "
 		}
 		require.Contains(t, q, keySource,
 			"listQuery(%+v) must open its predicate with WHERE: %s", f, q)
@@ -311,6 +324,24 @@ func TestAssetReadersApplyLiveness(t *testing.T) {
 				name, file, name)
 		}
 	}
+}
+
+func mustSearch(t *testing.T, s string) SearchTerm {
+	t.Helper()
+	term, err := ParseSearch(s)
+	require.NoError(t, err)
+	return term
+}
+
+// searchIndexed reports whether f carries a predicate read through an index.
+func searchIndexed(f Filter) (int, bool) {
+	n := 0
+	for _, p := range listPreds(f) {
+		if p.index != "" {
+			n++
+		}
+	}
+	return n, n > 0
 }
 
 // readsAssetsTable matches SQL that reads the assets table, as the FROM table
@@ -404,7 +435,7 @@ func TestListQuery_IDSetReadsArgMaxNotFinal(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, q, "FINAL WHERE")
 	require.Contains(t, q, "argMax(provider, synced_at) AS provider")
-	require.Contains(t, q, "FROM assets WHERE id IN (?, ?) GROUP BY id")
+	require.Contains(t, q, "FROM assets AS raw WHERE id IN (?, ?) GROUP BY id")
 	require.NotContains(t, q, "AS synced_at", "an alias named synced_at shadows the column inside every argMax (ClickHouse error 184)")
 	require.Equal(t, []any{"i-1", "i-2", "aws", assetPageLimit}, args)
 }

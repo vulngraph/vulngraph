@@ -353,3 +353,13 @@ limits are in [capabilities](capabilities.md).
   replica. A workload token can be exchanged repeatedly until it expires (no `jti` tracking). Identities
   have no settings page yet; manage them over the API. Azure managed-identity tokens (as opposed to
   AKS workload tokens) are not verified to work.
+- **The Assets page groups and filters some things a page at a time.** Binary packages of one
+  source package and version fold into one row when they are on the same page; a sibling on a later
+  page is a row of its own. The environment filter is decided per asset by the classifier, so it
+  reads up to 1,000 rows per page in the page's order, and a page it could not fill says so and
+  continues on Load more. The risk and finding-count sorts and the KEV, must-fix and risk-band
+  filters are cut from the estate-wide top 2,000 resources with open findings, and the page says
+  when the ranking stopped there; an asset ranked below them is not in those views even when it
+  matches every other filter. Network interfaces are not collected as
+  assets, so an interface's secondary addresses are not searchable; an Elastic IP is found by its
+  public address and by the private address it maps to.

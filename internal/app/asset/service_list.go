@@ -1,0 +1,399 @@
+package asset
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+)
+
+// RiskRanker ranks resources by their open findings and reads each one's
+// worst finding: the finding store's half of the Assets page. finding.Service
+// implements it (adapted at wiring, as RiskProvider is).
+type RiskRanker interface {
+	RankResources(ctx context.Context, sel RiskSelect, by RankedSort, limit int) ([]RankedRisk, error)
+	TopFindings(ctx context.Context, ids []string) (map[string]TopFinding, error)
+}
+
+// TopFinding is a resource's worst open finding and the signals across all of
+// its open findings, the "why" of its risk. Issues counts its findings
+// deduplicated by check id (the CVE); IssueKeys lists them up to a cap, which
+// IssuesCapped says was reached.
+type TopFinding struct {
+	FindingID     string
+	Title         string
+	CheckID       string
+	Score         uint8
+	KEV           bool
+	MustFixClass  string
+	MustFixReason string
+	AnyKEV        bool
+	MustFixCount  int
+	Issues        int
+	IssueKeys     []string
+	IssuesCapped  bool
+}
+
+// ListRepo is the storage the Assets page reads. CHRepo implements it.
+type ListRepo interface {
+	List(ctx context.Context, f Filter) ([]Asset, error)
+	ListScan(ctx context.Context, f Filter, n int) ([]Asset, error)
+	MatchingIDs(ctx context.Context, f Filter, limit int) ([]string, bool, error)
+	ByIDs(ctx context.Context, ids []string) ([]Asset, error)
+	PackageRunnerCounts(ctx context.Context, packageIDs []string) (map[string][]RunnerCount, error)
+	PackageRunningImages(ctx context.Context, packageIDs []string) (map[string]int, error)
+	ImageWorkloads(ctx context.Context, imageIDs []string) (map[string]RunnerCount, error)
+	AccountNames(ctx context.Context) (map[string]string, error)
+	FacetDims(ctx context.Context) (FacetDims, error)
+	TagKeyFacets(ctx context.Context) ([]FacetCount, bool, error)
+	TagValueFacets(ctx context.Context, key string) ([]FacetCount, bool, error)
+	OwnerFacets(ctx context.Context, keys []string) ([]FacetCount, bool, error)
+}
+
+// ListedAsset is one row of the Assets page: the asset and what explains it.
+// Each part read separately says whether it was read: RiskKnown, TopKnown,
+// OwnerKnown and FootprintKnown false mean unmeasured, never "none".
+type ListedAsset struct {
+	Asset
+	Risk           AssetRisk
+	RiskKnown      bool
+	Top            *TopFinding // nil with TopKnown: no open finding
+	TopKnown       bool
+	Exposure       string // the exposure claim, confirmed or possible; "" is no claim
+	ExposureKnown  bool   // false: the claims could not be read, so "" is unmeasured
+	Owner          Ownership
+	OwnerKnown     bool
+	Footprint      *Footprint // packages and container images only
+	FootprintKnown bool
+	FootprintWhy   string // why FootprintKnown is false
+	Match          string // what the search matched, MatchedOn
+	Group          *SourceGroup
+	Members        []ListedAsset // the group's other binary packages
+}
+
+// Page is one page of the Assets list.
+type Page struct {
+	Items      []ListedAsset
+	NextCursor string
+	// RankWindow is how many ranked resources a risk or findings order
+	// covered; RankTruncated means the ranking stopped there, so lower-ranked
+	// assets are not in the order at all.
+	RankWindow    int
+	RankTruncated bool
+	// ScanPartial means an environment filter read its bound of rows before
+	// the page filled: NextCursor resumes the scan, and a short page is not
+	// the end of the list.
+	ScanPartial bool
+	// AccountNames names the accounts on the page; nil when unread.
+	AccountNames map[string]string
+}
+
+// Bounds of the page's reads.
+const (
+	// rankWindow is how many ranked resources a ranked order or a finding
+	// selection reads: the ids are bound into the inventory query.
+	rankWindow = 2000
+	// envScanRows is how many rows an environment filter classifies for one
+	// page.
+	envScanRows = 1000
+)
+
+var (
+	// ErrRankUnavailable is a ranked order or finding selection without the
+	// finding store.
+	ErrRankUnavailable = errors.New("asset: the finding ranking is not available")
+)
+
+// Lister serves the Assets page and the MCP list tool, so both answer the
+// same filters the same way.
+type Lister struct {
+	svc       *Service
+	repo      ListRepo
+	risk      RiskProvider
+	ranker    RiskRanker
+	ownerKeys []string
+	ranks     rankCache
+}
+
+// NewLister builds the Assets page reader. risk and ranker nil leave the
+// finding columns unmeasured and the ranked orders unavailable; ownerKeys nil
+// means DefaultOwnerTagKeys.
+func NewLister(svc *Service, repo ListRepo, risk RiskProvider, ranker RiskRanker, ownerKeys []string) *Lister {
+	if ownerKeys == nil {
+		ownerKeys = DefaultOwnerTagKeys
+	}
+	return &Lister{svc: svc, repo: repo, risk: risk, ranker: ranker, ownerKeys: ownerKeys}
+}
+
+// Page reads one page of the list. Every row is explained by batched reads,
+// never one read per row.
+func (l *Lister) Page(ctx context.Context, req ListRequest) (Page, error) {
+	f := req.Filter
+	if f.Owner.Team != "" {
+		f.Owner.Keys = l.ownerKeys
+	}
+	if f.Running.State != RunningAny {
+		gap := l.inventoryGap(ctx)
+		if f.Running.State == RunningNo && gap != "" {
+			return Page{}, fmt.Errorf("Page: %w", &RunningGapError{Gap: gap})
+		}
+		f.Running.NoMeasurable = gap == ""
+	}
+	var page Page
+	var err error
+	switch {
+	case req.Rank != "":
+		page, err = l.ranked(ctx, req, f)
+	case req.Risk.Any():
+		page, err = l.selected(ctx, req, f)
+	default:
+		page, err = l.keyset(ctx, f, req.Environment)
+	}
+	if err != nil {
+		return Page{}, err
+	}
+	l.explain(ctx, &page, f.Term, req.Rank != "")
+	page.Items = groupBySource(page.Items)
+	if req.Rank != "" || req.Risk.Any() {
+		page = l.scoped(f, page)
+	}
+	return page, nil
+}
+
+// scoped hides from an account-limited caller what the estate-wide ranking
+// would tell it about other accounts: the ranking is read across every
+// account, so its size and whether it was cut say how many resources
+// elsewhere have findings. Such a caller is always told the ranking may be
+// cut, which is true of every ranking it is served and says nothing.
+func (l *Lister) scoped(f Filter, page Page) Page {
+	if len(f.AccountIn) > 0 {
+		page.RankWindow, page.RankTruncated = 0, true
+	}
+	return page
+}
+
+// selected reads a page of the inventory narrowed to a finding selection's
+// first rankWindow resources, saying when the selection was cut there.
+func (l *Lister) selected(ctx context.Context, req ListRequest, f Filter) (Page, error) {
+	ids, truncated, err := l.riskIDs(ctx, req.Risk)
+	if err != nil {
+		return Page{}, err
+	}
+	f.IDIn = intersectIDs(f.IDIn, ids)
+	page := Page{Items: []ListedAsset{}}
+	if len(f.IDIn) > 0 {
+		if page, err = l.keyset(ctx, f, req.Environment); err != nil {
+			return Page{}, err
+		}
+	}
+	page.RankWindow, page.RankTruncated = len(ids), truncated
+	return page, nil
+}
+
+// riskIDs is the id set of a finding selection: its first rankWindow
+// resources, worst first, and whether more matched.
+func (l *Lister) riskIDs(ctx context.Context, sel RiskSelect) ([]string, bool, error) {
+	ranked, err := l.rank(ctx, sel, RankByRisk)
+	if err != nil {
+		return nil, false, err
+	}
+	truncated := len(ranked) > rankWindow
+	ranked = ranked[:min(len(ranked), rankWindow)]
+	return rankedIDs(ranked), truncated, nil
+}
+
+// rank reads the finding store's ranking for a selection and order, one past
+// the window to know it was cut. A page and the next ask for the same
+// ranking, so it is kept briefly (rankCache) rather than read per page.
+func (l *Lister) rank(ctx context.Context, sel RiskSelect, by RankedSort) ([]RankedRisk, error) {
+	if l.ranker == nil {
+		return nil, ErrRankUnavailable
+	}
+	if ranked, ok := l.ranks.get(sel, by, l.svc.now()); ok {
+		return ranked, nil
+	}
+	ranked, err := l.ranker.RankResources(ctx, sel, by, rankWindow+1)
+	if err != nil {
+		return nil, fmt.Errorf("Page: rank: %w", err)
+	}
+	l.ranks.put(sel, by, ranked, l.svc.now())
+	return ranked, nil
+}
+
+// keyset reads a page in last-seen or name order. An environment filter is
+// applied to a bounded scan in that order, since only ClassifyEnvironment
+// decides it.
+func (l *Lister) keyset(ctx context.Context, f Filter, env Environment) (Page, error) {
+	limit := pageLimit(f.Limit)
+	if env == "" {
+		rows, err := l.repo.List(ctx, f)
+		if err != nil {
+			return Page{}, fmt.Errorf("Page: %w", err)
+		}
+		page := Page{Items: listed(rows)}
+		if len(rows) == limit {
+			page.NextCursor = cursorFor(f.Sort, rows[len(rows)-1])
+		}
+		return page, nil
+	}
+	rows, err := l.repo.ListScan(ctx, f, envScanRows)
+	if err != nil {
+		return Page{}, fmt.Errorf("Page: %w", err)
+	}
+	var kept []Asset
+	for _, a := range rows {
+		if ClassifyEnvironment(a).Env != env {
+			continue
+		}
+		kept = append(kept, a)
+		if len(kept) == limit {
+			break
+		}
+	}
+	page := Page{Items: listed(kept)}
+	switch {
+	case len(kept) == limit:
+		page.NextCursor = cursorFor(f.Sort, kept[len(kept)-1])
+	case len(rows) == envScanRows:
+		page.NextCursor, page.ScanPartial = cursorFor(f.Sort, rows[len(rows)-1]), true
+	}
+	return page, nil
+}
+
+// ranked reads a page of a ranked order: the finding store's ranking,
+// intersected with the inventory filters (which also re-apply liveness, so a
+// finding on a deleted pod does not outrank live infrastructure), paged by
+// offset.
+func (l *Lister) ranked(ctx context.Context, req ListRequest, f Filter) (Page, error) {
+	offset := 0
+	if f.Cursor != "" {
+		var err error
+		if offset, err = DecodeRankCursor(req.Rank, f.Cursor); err != nil {
+			return Page{}, err
+		}
+	}
+	ranked, err := l.rank(ctx, req.Risk, req.Rank)
+	if err != nil {
+		return Page{}, err
+	}
+	page := Page{RankTruncated: len(ranked) > rankWindow}
+	ranked = ranked[:min(len(ranked), rankWindow)]
+	page.RankWindow = len(ranked)
+	if len(ranked) == 0 {
+		page.Items = []ListedAsset{}
+		return page, nil
+	}
+	ids := make([]string, len(ranked))
+	for i, rr := range ranked {
+		ids[i] = rr.ResourceID
+	}
+	f.Cursor, f.Sort = "", SortLastSeen
+	f.IDIn = intersectIDs(f.IDIn, ids)
+	if len(f.IDIn) == 0 {
+		page.Items = []ListedAsset{}
+		return page, nil
+	}
+	matching, _, err := l.repo.MatchingIDs(ctx, f, rankWindow)
+	if err != nil {
+		return Page{}, fmt.Errorf("Page: %w", err)
+	}
+	in := make(map[string]bool, len(matching))
+	for _, id := range matching {
+		in[id] = true
+	}
+	var ordered []RankedRisk
+	for _, rr := range ranked {
+		if in[rr.ResourceID] {
+			ordered = append(ordered, rr)
+		}
+	}
+	rows := map[string]Asset{}
+	if req.Environment != "" {
+		if rows, err = l.rowsByID(ctx, rankedIDs(ordered)); err != nil {
+			return Page{}, err
+		}
+		ordered = slices.DeleteFunc(ordered, func(rr RankedRisk) bool {
+			a, ok := rows[rr.ResourceID]
+			return !ok || ClassifyEnvironment(a).Env != req.Environment
+		})
+	}
+	limit := pageLimit(f.Limit)
+	end := min(offset+limit, len(ordered))
+	if offset >= end {
+		page.Items = []ListedAsset{}
+		return page, nil
+	}
+	window := ordered[offset:end]
+	if req.Environment == "" {
+		if rows, err = l.rowsByID(ctx, rankedIDs(window)); err != nil {
+			return Page{}, err
+		}
+	}
+	for _, rr := range window {
+		if a, ok := rows[rr.ResourceID]; ok {
+			page.Items = append(page.Items, ListedAsset{Asset: a, Risk: rr.AssetRisk, RiskKnown: true})
+		}
+	}
+	if end < len(ordered) {
+		page.NextCursor = EncodeRankCursor(req.Rank, end)
+	}
+	return page, nil
+}
+
+func (l *Lister) rowsByID(ctx context.Context, ids []string) (map[string]Asset, error) {
+	rows, err := l.repo.ByIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("Page: hydrate: %w", err)
+	}
+	out := make(map[string]Asset, len(rows))
+	for _, a := range rows {
+		out[a.ID] = a
+	}
+	return out, nil
+}
+
+// inventoryGap is the workload inventory's gap, "" when it is complete. An
+// unreadable inventory is a gap: nothing can then be shown as not running.
+func (l *Lister) inventoryGap(ctx context.Context) string {
+	inv, err := l.svc.WorkloadInventory(ctx)
+	if err != nil {
+		return "the workload inventory could not be read"
+	}
+	return inv.Gap()
+}
+
+func cursorFor(sort ListSort, a Asset) string {
+	if sort == SortName {
+		return EncodeNameCursor(a)
+	}
+	return EncodeCursor(a)
+}
+
+func listed(rows []Asset) []ListedAsset {
+	out := make([]ListedAsset, len(rows))
+	for i, a := range rows {
+		out[i] = ListedAsset{Asset: a}
+	}
+	return out
+}
+
+func rankedIDs(rs []RankedRisk) []string {
+	ids := make([]string, len(rs))
+	for i, rr := range rs {
+		ids[i] = rr.ResourceID
+	}
+	return ids
+}
+
+// intersectIDs narrows ids by an existing restriction; none means no
+// restriction, so ids stand.
+func intersectIDs(have, ids []string) []string {
+	if len(have) == 0 {
+		return ids
+	}
+	keep := make(map[string]bool, len(have))
+	for _, id := range have {
+		keep[id] = true
+	}
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !keep[id] })
+}

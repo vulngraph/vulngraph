@@ -24,7 +24,7 @@ func (h *Handler) registerSearchAssets(assets AssetReader) {
 		Name:        "search_assets",
 		Annotations: annRead,
 		pages:       "assets",
-		Description: "Search for assets by any identifier: IP address, hostname, EC2 instance ID, ARN, resource type, or free text, " +
+		Description: "Search for assets by any identifier: IP address, CIDR range (10.1.0.0/16), hostname, EC2 instance ID, ARN, image digest, package name@version, repository org/name, or free text, " +
 			"with the filters of the Assets page. Returns matching assets, one page at a time: " +
 			"pass next_cursor back as cursor for the next page (absent on the last page). " +
 			"Rows carry no finding counts or finding risk; use list_findings with resource_id or get_asset_context for those. " +
@@ -58,7 +58,9 @@ func (h *Handler) registerSearchAssets(assets AssetReader) {
 			if err != nil {
 				return nil, fmt.Errorf("search_assets: %w", err)
 			}
-			f.Search = q
+			if f.Term, err = asset.ParseSearch(q); err != nil {
+				return nil, fmt.Errorf("search_assets: %w: %s", errInvalidParams, err)
+			}
 			f.Limit = clamp(requested, 10, 1, 50)
 			f.AccountIn = scopeAccounts(ctx)
 			results, err := assets.List(ctx, f)

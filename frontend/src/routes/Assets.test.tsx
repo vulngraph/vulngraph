@@ -1,78 +1,226 @@
 import { http, HttpResponse } from "msw";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
 
-const summary = {
-  total: 3,
-  by_provider: { aws: 2, github: 1 },
-  by_type: { ec2_instance: 2, github_repo: 1 },
+const facets = {
+  total: 6,
+  kinds: [
+    { id: "resource", label: "Cloud & infrastructure", definition: "Deployed things in a cloud account or cluster.", count: 3 },
+    { id: "code", label: "Code", definition: "Source repositories and their CI workflows.", count: 1 },
+    { id: "software", label: "Software", definition: "Software versions found installed.", count: 2 },
+    { id: "identity", label: "Identities", definition: "Who or what can act.", count: 0 },
+  ],
+  by_provider: { aws: 3, github: 1, unattributed: 2 },
+  by_type: { ec2_instance: 2, github_repo: 1, package: 2 },
+  by_region: { "eu-west-1": 2 },
+  accounts: [{ id: "123456789012", name: "payments-prod", count: 2 }],
+  tag_keys: { known: true, truncated: false, items: [{ value: "team", count: 2 }] },
+  owners: { known: true, truncated: false, items: [{ value: "payments", count: 2 }] },
+  unknown_counts: ["environment", "running"],
 };
-const ec2 = { id: "i-1", name: "web", type: "ec2_instance", provider: "aws", region: "eu-west-1", public_ip: "203.0.113.3", account_id: "123456789012", graph_base_score: 0, risk_known: true, finding_count: 4, max_score: 86, risk_band: "page", last_seen: "2026-06-14T00:00:00Z" };
-const repo = { id: "org/app", name: "app", type: "github_repo", provider: "github", region: "global", graph_base_score: 0, risk_known: true, finding_count: 0, max_score: 0, last_seen: "2026-06-14T00:00:00Z" };
 
-test("filters assets by provider via the summary chips", async () => {
-  const seen: string[] = [];
+const base = {
+  graph_base_score: 0, risk_known: true, finding_count: 0, max_score: 0, last_seen: "2026-06-14T00:00:00Z",
+  environment: "unknown", environment_source: "", owner_known: false, why_known: true, exposure_known: true,
+};
+const ec2 = {
+  ...base, id: "i-1", name: "web", type: "ec2_instance", kind: "resource", provider: "aws", region: "eu-west-1",
+  public_ip: "203.0.113.3", account_id: "123456789012", account_name: "payments-prod", finding_count: 4, max_score: 86,
+  risk_band: "page", environment: "prod", environment_source: "tag:env", exposure_tier: "possible",
+  owner_known: true, owner: { team: "payments", source: "tag", evidence: "tag:team" },
+  why: { finding_id: "f-1", title: "OpenSSH regreSSHion", check_id: "CVE-2024-6387", score: 86, kev: true,
+    must_fix_class: "must_fix", must_fix_reason: "internet-reachable · KEV · blast 12", any_kev: true, must_fix_count: 1, issues: 4, issues_at_least: false },
+};
+const repo = { ...base, id: "org/app", name: "app", type: "github_repo", kind: "code", provider: "github", region: "global" };
+const footprint = { known: true, images: 3, hosts: 1, repos: 0, workloads: 0, running_images: 0, running: "unknown",
+  running_why: "installed on 1 host; whether a process loads it is not collected", top: [{ id: "image/sha256:aa", name: "registry.example/app:v1", type: "container_image" }] };
+const libssl = { ...base, id: "pkg:deb/debian/libssl3t64@3.5.6", name: "libssl3t64", type: "package", kind: "software", provider: "", region: "global",
+  finding_count: 12, max_score: 97, risk_band: "page", footprint, why: { ...ec2.why, title: "OpenSSL overflow", check_id: "CVE-2025-1", issues: 9 } };
+const openssl = {
+  ...libssl, id: "pkg:deb/debian/openssl@3.5.6", name: "openssl",
+  group: { label: "openssl 3.5.6", packages: ["openssl", "libssl3t64"], issues: 9, issues_known: true, issues_at_least: false },
+  members: [libssl],
+};
+
+function serve(list: (url: URL) => Record<string, unknown>) {
   server.use(
     meHandler("viewer"),
-    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
+    http.get("/api/assets/facets", () => HttpResponse.json(facets)),
+    http.get("/api/assets", ({ request }) => HttpResponse.json(list(new URL(request.url)))),
+  );
+}
+
+test("the page opens on cloud resources, defines each kind, and switches kind", async () => {
+  const kinds: string[] = [];
+  serve((u) => {
+    const k = u.searchParams.get("kind") ?? "";
+    kinds.push(k);
+    return { items: k === "code" ? [repo] : [ec2], sort: "last_seen" };
+  });
+
+  renderApp("/investigate/assets");
+
+  expect(await screen.findByText("web")).toBeInTheDocument();
+  expect(kinds[0]).toBe("resource");
+  expect(screen.getByText("Deployed things in a cloud account or cluster.")).toBeInTheDocument();
+  const tabs = screen.getByRole("tablist", { name: "Asset kind" });
+  fireEvent.click(within(tabs).getByRole("tab", { name: /Code/ }));
+  expect(await screen.findByText("app")).toBeInTheDocument();
+  expect(kinds).toContain("code");
+  expect(screen.getByText("Source repositories and their CI workflows.")).toBeInTheDocument();
+});
+
+test("a row explains its risk, owner, account, environment and exposure", async () => {
+  serve(() => ({ items: [ec2], sort: "last_seen" }));
+
+  renderApp("/investigate/assets");
+
+  const row = (await screen.findByText("web")).closest("tr")!;
+  const cells = within(row);
+  expect(cells.getByText("86")).toBeInTheDocument();
+  expect(cells.getByText("worst finding")).toBeInTheDocument();
+  expect(cells.getByText(/4 findings/)).toBeInTheDocument();
+  expect(cells.getByText("OpenSSH regreSSHion")).toBeInTheDocument();
+  expect(cells.getByText("CVE-2024-6387")).toBeInTheDocument();
+  expect(cells.getByText("must fix")).toBeInTheDocument();
+  expect(cells.getByText("internet-reachable · KEV · blast 12")).toBeInTheDocument();
+  expect(cells.getByText("payments")).toBeInTheDocument();
+  expect(cells.getByText("from tag")).toBeInTheDocument();
+  expect(cells.getByText("payments-prod")).toBeInTheDocument();
+  expect(cells.getByText("prod")).toBeInTheDocument();
+  expect(cells.getAllByText("Possibly internet-exposed").length).toBe(2); // the why factor and the exposure column
+  expect(cells.queryByText("internet?")).not.toBeInTheDocument();
+});
+
+test("an unread part says unknown, never zero or none", async () => {
+  const unread = { ...ec2, id: "i-2", name: "db", risk_known: false, owner_known: false, owner: undefined, why_known: false, why: undefined, exposure_tier: undefined, exposure_known: false };
+  const pkg = { ...libssl, id: "pkg:x", name: "zlib", footprint: { known: false, unknown_reason: "where it is installed could not be read", images: 0, hosts: 0, repos: 0, workloads: 0, running_images: 0, running: "unknown", top: [] } };
+  serve(() => ({ items: [unread, pkg], sort: "last_seen" }));
+
+  renderApp("/investigate/assets?kind=all");
+
+  const db = within((await screen.findByText("db")).closest("tr")!);
+  expect(db.getAllByText("unknown").length).toBeGreaterThanOrEqual(3);
+  expect(db.getByTitle("The exposure claims could not be read")).toBeInTheDocument();
+  expect(db.getByText("unknown (finding read failed)")).toBeInTheDocument();
+  const zlib = within(screen.getByText("zlib").closest("tr")!);
+  expect(zlib.getByText("unknown (where it is installed could not be read)")).toBeInTheDocument();
+  expect(zlib.queryByText(/0 images/)).not.toBeInTheDocument();
+});
+
+test("a package says where it is installed and folds its source package's binaries", async () => {
+  serve(() => ({ items: [openssl], sort: "risk", rank_window: 1, rank_truncated: false }));
+
+  renderApp("/investigate/assets?kind=software&sort=risk");
+
+  const row = within((await screen.findByText("openssl 3.5.6")).closest("tr")!);
+  expect(row.getByText("2 packages: openssl, libssl3t64")).toBeInTheDocument();
+  expect(row.getByText("In 3 images · 1 host · 0 repos")).toBeInTheDocument();
+  expect(row.getByText(/running: unknown \(installed on 1 host/)).toBeInTheDocument();
+  expect(row.getByText("registry.example/app:v1")).toBeInTheDocument();
+  expect(row.getByText(/9 CVEs/)).toBeInTheDocument();
+  expect(screen.queryByText("libssl3t64")).not.toBeInTheDocument();
+  fireEvent.click(row.getByRole("button", { name: /Show the source package's other binaries/ }));
+  expect(await screen.findByText("libssl3t64")).toBeInTheDocument();
+});
+
+test("filters and the search live in the URL and reach the request, in every sort", async () => {
+  const seen: URLSearchParams[] = [];
+  serve((u) => {
+    seen.push(u.searchParams);
+    return { items: [{ ...ec2, matched_on: "matched private IP 10.1.2.3 in 10.1.0.0/16" }], sort: u.searchParams.get("sort") ?? "last_seen", rank_window: 1 };
+  });
+
+  renderApp("/investigate/assets?sort=risk&provider=aws&account_id=123456789012");
+
+  expect(await screen.findByText("web")).toBeInTheDocument();
+  const first = seen[0]!;
+  expect(first.get("sort")).toBe("risk");
+  expect(first.get("provider")).toBe("aws");
+  expect(first.getAll("account_id")).toEqual(["123456789012"]);
+  expect(first.get("kind")).toBe("resource");
+
+  fireEvent.change(screen.getByLabelText("Search assets"), { target: { value: "10.1.0.0/16" } });
+  fireEvent.submit(screen.getByLabelText("Search assets").closest("form")!);
+  await waitFor(() => expect(seen.some((s) => s.get("q") === "10.1.0.0/16" && s.get("provider") === "aws")).toBe(true));
+  expect(await screen.findByText("matched private IP 10.1.2.3 in 10.1.0.0/16")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "KEV" }));
+  await waitFor(() => expect(seen.some((s) => s.get("kev") === "true" && s.get("q") === "10.1.0.0/16")).toBe(true));
+});
+
+test("the provider menu names assets tied to no cloud account", async () => {
+  serve(() => ({ items: [ec2], sort: "last_seen" }));
+  renderApp("/investigate/assets");
+  await screen.findByText("web");
+  fireEvent.click(screen.getByRole("button", { name: /Provider: all/ }));
+  expect(screen.getByRole("menuitemradio", { name: /no cloud account/ })).toBeInTheDocument();
+  expect(screen.queryByText("unattributed")).not.toBeInTheDocument();
+});
+
+test("CSV export reads every page with the view's filters", async () => {
+  const exports: URLSearchParams[] = [];
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/facets", () => HttpResponse.json(facets)),
     http.get("/api/assets", ({ request }) => {
-      const p = new URL(request.url).searchParams.get("provider") ?? "";
-      seen.push(p);
-      const items = p === "github" ? [repo] : p === "aws" ? [ec2] : [ec2, repo];
-      return HttpResponse.json({ items, next_cursor: "" });
+      const u = new URL(request.url);
+      if (u.searchParams.get("limit") === "100") exports.push(u.searchParams);
+      const second = u.searchParams.get("cursor") === "p2";
+      return HttpResponse.json({ items: [second ? { ...ec2, id: "i-9", name: "web-9" } : ec2], next_cursor: second ? "" : "p2", sort: "last_seen" });
+    }),
+  );
+  const downloads: string[] = [];
+  const origClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) { downloads.push(this.href); };
+  try {
+    renderApp("/investigate/assets?provider=aws");
+    await screen.findByText("web");
+    fireEvent.click(screen.getByRole("button", { name: /Export CSV/ }));
+    await waitFor(() => expect(exports).toHaveLength(2));
+    expect(exports.every((s) => s.get("provider") === "aws")).toBe(true);
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    const text = decodeURIComponent(downloads[0]!.replace(/^data:text\/csv;charset=utf-8,/, ""));
+    expect(text).toContain("web-9");
+    expect(text.split("\n")[0]).toContain("risk_worst_finding");
+  } finally {
+    HTMLAnchorElement.prototype.click = origClick;
+  }
+});
+
+// A cursor the server refuses (one cut before an upgrade changed the list
+// order) is not resent: the list restarts from its first page.
+test("a refused cursor restarts the list instead of resending it", async () => {
+  const cursors: string[] = [];
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/facets", () => HttpResponse.json(facets)),
+    http.get("/api/assets", ({ request }) => {
+      const c = new URL(request.url).searchParams.get("cursor") ?? "";
+      cursors.push(c);
+      if (c === "old") {
+        return HttpResponse.json({ title: "Bad Request", status: 400, detail: "invalid cursor" }, { status: 400 });
+      }
+      return HttpResponse.json({ items: [ec2], next_cursor: "old", sort: "last_seen" });
     }),
   );
 
   renderApp("/investigate/assets");
 
-  // Both assets show initially; provider chips render with counts.
+  fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+  await waitFor(() => expect(cursors).toEqual(["", "old", ""]));
   expect(await screen.findByText("web")).toBeInTheDocument();
-  expect(await screen.findByText("app")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "github (1)" })).toBeInTheDocument();
-  // The network column surfaces the public IP — the whole point of the richer row.
-  expect(screen.getByText("203.0.113.3")).toBeInTheDocument();
-
-  // The risk rollup shows on the row: the worst finding score + the count.
-  expect(screen.getByText("86")).toBeInTheDocument();
-
-  // Clicking the github chip scopes the list (and the request).
-  fireEvent.click(screen.getByRole("button", { name: "github (1)" }));
-  await waitFor(() => expect(seen).toContain("github"));
-  expect(await screen.findByText("app")).toBeInTheDocument();
-});
-
-// The INTERNET badge came from a public IP or domain, so an S3 bucket's
-// domain showed it while the asset's detail said not internet-exposed. The
-// badge follows the row's exposure claim, the rule the detail uses.
-test("the internet badge follows the exposure claim, not an address", async () => {
-  const bucket = { ...ec2, id: "b-1", name: "cdc-bucket", type: "s3_bucket", public_ip: undefined, domain: "cdc-bucket.s3.amazonaws.com" };
-  const lb = { ...ec2, id: "lb-1", name: "edge-lb", type: "load_balancer", public_ip: undefined, exposure_tier: "confirmed" };
-  server.use(
-    meHandler("viewer"),
-    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
-    http.get("/api/assets", () => HttpResponse.json({ items: [bucket, lb], next_cursor: "" })),
-  );
-
-  renderApp("/investigate/assets");
-
-  expect(await screen.findByText("cdc-bucket")).toBeInTheDocument();
-  expect(screen.getAllByTitle("Internet-exposed (confirmed)")).toHaveLength(1);
-  expect(screen.getByText("edge-lb").closest("tr")?.textContent).toMatch(/internet/i);
-  expect(screen.getByText("cdc-bucket").closest("tr")?.textContent).not.toMatch(/internet\b/i);
+  expect(cursors.filter((c) => c === "old")).toHaveLength(1);
 });
 
 // Two DNS records with one name (an A and an AAAA) read as duplicate rows;
 // each row names its record type.
 test("DNS records with one name show their record type", async () => {
   const rec = (id: string, type: string) => ({ ...ec2, id, name: "*.app.example.com", type: "dns_record", public_ip: undefined, metadata: { type } });
-  server.use(
-    meHandler("viewer"),
-    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
-    http.get("/api/assets", () => HttpResponse.json({ items: [rec("r-a", "A"), rec("r-aaaa", "AAAA")], next_cursor: "" })),
-  );
+  serve(() => ({ items: [rec("r-a", "A"), rec("r-aaaa", "AAAA")], sort: "last_seen" }));
 
   renderApp("/investigate/assets");
 
@@ -82,265 +230,93 @@ test("DNS records with one name show their record type", async () => {
 });
 
 // Sibling workflows share a long prefix, so a phone truncating the name shows
-// every row as "ClickHouse/zli…". The name wraps there instead, and the
-// lowest band keeps its own name rather than the severity word "low".
-test("a row shows the whole name on a phone and the monitor band by name", async () => {
-  const wf = {
-    ...repo, id: "wf-1", type: "github_workflow", name: "ClickHouse/zlib-ng/.github/workflows/release.yml",
-    finding_count: 2, max_score: 24, risk_band: "monitor",
-  };
-  server.use(
-    meHandler("viewer"),
-    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
-    http.get("/api/assets", () => HttpResponse.json({ items: [wf], next_cursor: "" })),
-  );
+// every row as "ClickHouse/zli…". The name wraps there instead.
+test("a row shows the whole name on a phone", async () => {
+  const wf = { ...repo, id: "wf-1", type: "github_workflow", name: "ClickHouse/zlib-ng/.github/workflows/release.yml" };
+  serve(() => ({ items: [wf], sort: "last_seen" }));
 
-  renderApp("/investigate/assets");
+  renderApp("/investigate/assets?kind=code");
 
   const name = await screen.findByText(wf.name);
   expect(name).toHaveClass("max-md:wrap-anywhere", "md:truncate");
-  expect(name).not.toHaveClass("truncate");
-  expect(screen.getByText("monitor")).toBeInTheDocument();
-  expect(screen.queryByText("low")).not.toBeInTheDocument();
   expect(screen.getByText("GitHub workflow")).toBeInTheDocument();
 });
 
-// A cursor the server refuses (one cut before an upgrade changed the list
-// order) is not resent: the list restarts from its first page.
-test("a refused cursor restarts the list instead of resending it", async () => {
-  const cursors: string[] = [];
-  server.use(
-    meHandler("viewer"),
-    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
-    http.get("/api/assets", ({ request }) => {
-      const c = new URL(request.url).searchParams.get("cursor") ?? "";
-      cursors.push(c);
-      if (c === "old") {
-        return HttpResponse.json({ title: "Bad Request", status: 400, detail: "invalid cursor" }, { status: 400 });
-      }
-      return HttpResponse.json({ items: [ec2], next_cursor: "old" });
-    }),
-  );
-
-  renderApp("/investigate/assets");
-
-  fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
-  await waitFor(() => expect(cursors).toEqual(["", "old", ""]));
-  expect(await screen.findByText("web")).toBeInTheDocument();
-  expect(await screen.findByRole("button", { name: "Load more" })).toBeInTheDocument();
-  expect(cursors.filter((c) => c === "old")).toHaveLength(1);
-});
-
-test("the searchable type dropdown scopes the list", async () => {
-  const seen: string[] = [];
-  server.use(
-    meHandler("viewer"),
-    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
-    http.get("/api/assets", ({ request }) => {
-      const t = new URL(request.url).searchParams.get("type") ?? "";
-      seen.push(t);
-      return HttpResponse.json({ items: t === "github_repo" ? [repo] : [ec2, repo], next_cursor: "" });
-    }),
-  );
-
-  renderApp("/investigate/assets");
-
-  await screen.findByText("web"); // wait for the summary counts to land
-  // Types live behind one dropdown now — no pill row, no "more…" select.
-  const trigger = await screen.findByRole("button", { name: /Type filter: all/ });
-  fireEvent.click(trigger);
-
-  // The search box filters items; the raw type id is matched as a keyword.
-  fireEvent.change(screen.getByPlaceholderText("search types…"), { target: { value: "github_repo" } });
-  const opts = screen.getAllByRole("menuitemradio");
-  expect(opts).toHaveLength(1);
-  fireEvent.click(opts[0]!);
-
-  await waitFor(() => expect(seen).toContain("github_repo"));
-  // Trigger reflects the active type and the menu closed.
-  expect(await screen.findByRole("button", { name: /Type filter: GitHub repository/ })).toBeInTheDocument();
-});
-
 test("row actions are reachable from a keyboard-focusable menu", async () => {
-  server.use(
-    meHandler("viewer"),
-    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
-    http.get("/api/assets", () => HttpResponse.json({ items: [ec2], next_cursor: "" })),
-  );
+  serve(() => ({ items: [ec2], sort: "last_seen" }));
 
   renderApp("/investigate/assets");
 
   await screen.findByText("web");
-  // The ⋯ trigger is a real button (was an opacity-0 hover-only div before).
   const actions = screen.getByRole("button", { name: "Actions for web" });
   expect(actions).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(actions);
-  expect(actions).toHaveAttribute("aria-expanded", "true");
   expect(screen.getByRole("menuitemradio", { name: /Detail/ })).toBeInTheDocument();
   expect(screen.getByRole("menuitemradio", { name: /Ask AI/ })).toBeInTheDocument();
 });
 
-test("the Riskiest toggle requests the risk-sorted inventory", async () => {
-  const sorts: string[] = [];
-  server.use(
-    meHandler("viewer"),
-    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
-    http.get("/api/assets", ({ request }) => {
-      sorts.push(new URL(request.url).searchParams.get("sort") ?? "");
-      return HttpResponse.json({ items: [ec2], next_cursor: "" });
-    }),
-  );
+test("the kind tabs move with the arrow keys and label their panel", async () => {
+  const kinds: string[] = [];
+  serve((u) => { kinds.push(u.searchParams.get("kind") ?? ""); return { items: [ec2], sort: "last_seen" }; });
 
   renderApp("/investigate/assets");
 
   await screen.findByText("web");
-  fireEvent.click(screen.getByRole("button", { name: "Riskiest" }));
-  await waitFor(() => expect(sorts).toContain("risk"));
+  const tabs = screen.getByRole("tablist", { name: "Asset kind" });
+  const resource = within(tabs).getByRole("tab", { name: /Cloud & infrastructure/ });
+  expect(resource).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", resource.id);
+  fireEvent.keyDown(resource, { key: "ArrowRight" });
+  await waitFor(() => expect(kinds).toContain("code"));
+  fireEvent.keyDown(resource, { key: "End" });
+  await waitFor(() => expect(within(tabs).getByRole("tab", { name: /All kinds/ })).toHaveAttribute("aria-selected", "true"));
 });
 
-test("Riskiest mode disables the provider pills instead of leaving them clickable-but-ignored", async () => {
+test("a ranked view says it is cut from the estate-wide top 2,000", async () => {
+  serve(() => ({ items: [ec2], sort: "risk", rank_window: 2000, rank_truncated: true }));
+  renderApp("/investigate/assets?sort=risk&provider=aws");
+  expect(await screen.findByText(/Limited to the estate-wide top 2,000 resources with open findings/)).toBeInTheDocument();
+});
+
+test("a tag's empty value is a tag of its own, not any value", async () => {
+  const tags: string[][] = [];
   server.use(
     meHandler("viewer"),
-    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
-    http.get("/api/assets", () => HttpResponse.json({ items: [ec2], next_cursor: "" })),
+    http.get("/api/assets/facets", () => HttpResponse.json(facets)),
+    http.get("/api/assets/tag-values", () => HttpResponse.json({ key: "team", truncated: false, values: [{ value: "", count: 1 }, { value: "payments", count: 2 }] })),
+    http.get("/api/assets", ({ request }) => {
+      tags.push(new URL(request.url).searchParams.getAll("tag"));
+      return HttpResponse.json({ items: [ec2], sort: "last_seen" });
+    }),
   );
-
   renderApp("/investigate/assets");
-
   await screen.findByText("web");
-  const githubPill = screen.getByRole("button", { name: "github (1)" });
-  expect(githubPill).not.toBeDisabled();
-
-  fireEvent.click(screen.getByRole("button", { name: "Riskiest" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Riskiest" })).toHaveAttribute("aria-pressed", "true"));
-
-  expect(screen.getByRole("button", { name: "github (1)" })).toBeDisabled();
-  expect(screen.getByText(/provider filter doesn't apply to Riskiest/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Add tag" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /team/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Tag: team=/ }));
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: /\(empty value\)/ }));
+  await waitFor(() => expect(tags.some((t) => t.includes("team="))).toBe(true));
+  expect(tags.some((t) => t.includes("team"))).toBe(false);
 });
 
-// Image-scanner packages carry no provider. The chip and the column name them
-// "unattributed" with the reason, never a blank "(1474)", and the chip filters
-// with the value the API lists them by.
-test("assets with no provider read as unattributed, not a blank chip", async () => {
-  const seen: string[] = [];
-  const pkg = { id: "pkg:npm/lodash@4.17.20", name: "lodash", type: "package", provider: "", region: "", graph_base_score: 0, risk_known: true, finding_count: 0, max_score: 0, last_seen: "2026-06-14T00:00:00Z" };
+test("an export that hits its request bound says it is incomplete and why", async () => {
   server.use(
     meHandler("viewer"),
-    http.get("/api/assets/summary", () => HttpResponse.json({ total: 3, by_provider: { aws: 2, unattributed: 1 }, by_type: { ec2_instance: 2, package: 1 } })),
+    http.get("/api/assets/facets", () => HttpResponse.json(facets)),
     http.get("/api/assets", ({ request }) => {
-      const p = new URL(request.url).searchParams.get("provider") ?? "";
-      seen.push(p);
-      return HttpResponse.json({ items: p === "unattributed" ? [pkg] : [ec2, pkg], next_cursor: "" });
+      const c = new URL(request.url).searchParams.get("cursor") ?? "0";
+      // An environment-filtered page can be empty and still continue.
+      return HttpResponse.json({ items: c === "0" ? [ec2] : [], next_cursor: String(Number(c) + 1), sort: "last_seen", scan_partial: true });
     }),
   );
-
-  renderApp("/investigate/assets");
-
-  const chip = await screen.findByRole("button", { name: "unattributed (1)" });
-  expect(chip).toHaveAttribute("title", expect.stringContaining("scanned container images"));
-  expect(screen.queryByRole("button", { name: " (1)" })).not.toBeInTheDocument();
-  expect(await screen.findByText("lodash")).toBeInTheDocument();
-  expect(screen.getByText("unattributed")).toHaveAttribute("title", expect.stringContaining("each image's provider"));
-
-  fireEvent.click(chip);
-  await waitFor(() => expect(seen).toContain("unattributed"));
-});
-
-// An asset's risk is its finding rollup. A medium finding under a 0 graph base
-// score still shows its score, and a rollup that could not be read says so
-// instead of showing the same dash as an asset with no findings.
-test("the Risk column is the finding rollup, and an unread rollup is unmeasured", async () => {
-  const medium = { ...ec2, id: "i-2", name: "medium-web", graph_base_score: 0, finding_count: 2, max_score: 50, risk_band: "monitor" };
-  const unread = { ...ec2, id: "i-3", name: "unread-web", risk_known: false, finding_count: 0, max_score: 0, risk_band: undefined };
-  server.use(
-    meHandler("viewer"),
-    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
-    http.get("/api/assets", () => HttpResponse.json({ items: [medium, unread], next_cursor: "" })),
-  );
-
-  renderApp("/investigate/assets");
-
-  expect(await screen.findByText("medium-web")).toBeInTheDocument();
-  expect(screen.getByText("50")).toBeInTheDocument();
-  expect(screen.getByText("unmeasured")).toBeInTheDocument();
-});
-
-// The min chip filtered graph_base_score, so "≥85" listed rows whose Risk
-// read 21-50. It now sends min_risk, the score the Risk column shows.
-test("the min risk chip filters the risk the list shows", async () => {
-  const seen: (string | null)[] = [];
-  server.use(
-    meHandler("viewer"),
-    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
-    http.get("/api/assets", ({ request }) => {
-      const params = new URL(request.url).searchParams;
-      seen.push(params.get("min_risk"));
-      expect(params.get("min_score")).toBeNull();
-      return HttpResponse.json({ items: [ec2], next_cursor: "" });
-    }),
-  );
-
-  renderApp("/investigate/assets");
-
-  expect(await screen.findByText("web")).toBeInTheDocument();
-  expect(screen.getByText("Min risk")).toBeInTheDocument();
-  expect(screen.queryByText("Min base score")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "≥85" }));
-  await waitFor(() => expect(seen).toContain("85"));
-});
-
-// An image row read "14 · 1 finding" while its page counted at least 325
-// findings on its packages: the row counts only the image's own findings, and
-// says so.
-test("an image row says its count is its own findings", async () => {
-  const image = { ...ec2, id: "sha256:abc", name: "app:1.2", type: "container_image", public_ip: undefined, finding_count: 1, max_score: 14 };
-  const bare = { ...ec2, id: "sha256:def", name: "base:3", type: "container_image", public_ip: undefined, finding_count: 0, max_score: 0 };
-  server.use(
-    meHandler("viewer"),
-    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
-    http.get("/api/assets", () => HttpResponse.json({ items: [image, bare, ec2], next_cursor: "" })),
-  );
-
-  renderApp("/investigate/assets");
-
-  expect(await screen.findByText("1 own finding")).toHaveAttribute("title", expect.stringContaining("findings on its packages"));
-  expect(screen.getByText("no own findings")).toBeInTheDocument();
-  // A VM hosts packages too.
-  expect(screen.getByText("4 own findings")).toBeInTheDocument();
-});
-
-// A private-zone record's name is not a public address: no globe, no link out.
-test("a private DNS record's name is shown as private", async () => {
-  const priv = { ...ec2, id: "r-p", name: "db.internal.example", type: "dns_record", public_ip: undefined, domain: "db.internal.example", metadata: { type: "A", private: "true" } };
-  const pub = { ...ec2, id: "r-q", name: "www.example.com", type: "dns_record", public_ip: undefined, domain: "www.example.com", metadata: { type: "CNAME", private: "false" } };
-  server.use(
-    meHandler("viewer"),
-    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
-    http.get("/api/assets", () => HttpResponse.json({ items: [priv, pub], next_cursor: "" })),
-  );
-
-  renderApp("/investigate/assets");
-
-  expect(await screen.findByTitle("db.internal.example (private DNS zone)")).toBeInTheDocument();
-  expect(screen.queryByTitle("Open db.internal.example in browser")).not.toBeInTheDocument();
-  expect(screen.getByTitle("Open www.example.com in browser")).toBeInTheDocument();
-});
-
-// Two tailscale packages read AWS beside UNATTRIBUTED image packages: a VM
-// inventory found them on an EC2 host. The chip says where a package's provider
-// comes from, so the difference reads as a source, not an owner.
-test("a package's provider chip names the package source", async () => {
-  const vmPkg = { id: "pkg:deb/ubuntu/tailscale@1.80.0", name: "tailscale", type: "package", provider: "aws", region: "global", graph_base_score: 0, risk_known: true, finding_count: 0, max_score: 0, last_seen: "2026-06-14T00:00:00Z" };
-  server.use(
-    meHandler("viewer"),
-    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
-    http.get("/api/assets", () => HttpResponse.json({ items: [vmPkg, ec2], next_cursor: "" })),
-  );
-
-  renderApp("/investigate/assets");
-
-  const row = (await screen.findByText("tailscale")).closest("tr")!;
-  expect(row.querySelector('[title*="VM inventory"]')).not.toBeNull();
-  // An instance's provider is its own: no package-source note.
-  expect(screen.getByText("web").closest("tr")!.querySelector('[title*="VM inventory"]')).toBeNull();
+  const origClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = () => {};
+  try {
+    renderApp("/investigate/assets?environment=prod");
+    await screen.findByText("web");
+    fireEvent.click(screen.getByRole("button", { name: /Export CSV/ }));
+    expect(await screen.findByText(/The export is incomplete: it stopped after 100 requests: the environment filter/)).toBeInTheDocument();
+  } finally {
+    HTMLAnchorElement.prototype.click = origClick;
+  }
 });

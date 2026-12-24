@@ -53,7 +53,8 @@ test("renders an asset and its blast radius", async () => {
   // the asset internet-facing.
   expect(screen.getByText("203.0.113.7")).toBeInTheDocument();
   expect(screen.getByText("10.0.1.5")).toBeInTheDocument();
-  expect(screen.getByText("internet-facing")).toBeInTheDocument();
+  expect(screen.getAllByText("Internet-exposed").length).toBeGreaterThan(0);
+  expect(screen.queryByText(/internet-facing/i)).not.toBeInTheDocument();
   expect(screen.getByText("Production (tag:env)")).toBeInTheDocument();
   // The asset's findings are listed (its real risk), linkable to the finding detail.
   expect(await screen.findByText("Public bucket")).toBeInTheDocument();
@@ -420,4 +421,38 @@ test("a failed findings fetch says findings are unavailable, not that there are 
 
   expect(await screen.findByText(/Findings unavailable/)).toBeInTheDocument();
   expect(screen.queryByText("No findings on this asset.")).not.toBeInTheDocument();
+});
+
+// The Assets list and the asset page read one exposure field and name it
+// with one function: an asset with a possible claim reads "Possibly
+// internet-exposed" in both places, never "INTERNET?" on its row and
+// "internet-facing" on its page (the demo's acme-web-1 did).
+test("the list row and the asset page name the same exposure the same way", async () => {
+  const possible = { ...asset, exposure_tier: "possible" };
+  const row = { ...possible, kind: "resource", owner_known: false, why_known: true, exposure_known: true };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/i-1", () => HttpResponse.json(possible)),
+    http.get("/api/assets/i-1/blast-radius", () =>
+      HttpResponse.json({ seed_id: "i-1", max_depth: 2, truncated: false, assets: [possible], sentinels: [], edges: [] })),
+    http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
+    http.get("/api/assets/facets", () => HttpResponse.json({
+      total: 1, kinds: [], by_provider: {}, by_type: {}, by_region: {}, accounts: [],
+      tag_keys: { known: true, truncated: false, items: [] }, owners: { known: true, truncated: false, items: [] }, unknown_counts: [],
+    })),
+    http.get("/api/assets", () => HttpResponse.json({ items: [row], sort: "last_seen" })),
+  );
+
+  const page = renderApp("/investigate/assets/i-1");
+  await screen.findByRole("heading", { name: "web-server" });
+  const pageLabels = screen.getAllByText("Possibly internet-exposed");
+  expect(pageLabels.length).toBeGreaterThan(0);
+  expect(screen.queryByText(/internet-facing/i)).not.toBeInTheDocument();
+  page.unmount();
+
+  renderApp("/investigate/assets");
+  const listRow = (await screen.findByText("web-server")).closest("tr")!;
+  expect(within(listRow).getByText("Possibly internet-exposed")).toBeInTheDocument();
+  expect(within(listRow).getByText("Possibly internet-exposed").title).toBe(pageLabels[0]!.closest("[title]")?.getAttribute("title"));
+  expect(listRow.textContent).not.toMatch(/internet\?/i);
 });

@@ -789,135 +789,33 @@ const selectHydratedAssets = `SELECT a.id, a.current.1, a.type, a.current.2, a.c
 
 const selectAssetPage = selectHydratedAssets + ` ORDER BY last_seen DESC,a.id ASC`
 
-// assetKeysByIDs collapses an id set's versions with argMax, keeping every
-// column the list filters, its search and its cursor read, under the column's
-// own name so the same conditions apply. The version is latest_synced_at, not
-// synced_at: an alias named synced_at would shadow the column inside every
-// argMax (ClickHouse error 184). %s is the id placeholder list.
-const assetKeysByIDs = `SELECT id, max(synced_at) AS latest_synced_at,
+const selectAssetPageByName = selectHydratedAssets + ` ORDER BY a.current.1 ASC,a.id ASC`
+
+// assetKeysWhere collapses the versions of the ids selected by %s (an id
+// placeholder list, an indexed candidate set, or both) with argMax, keeping
+// every column the list filters, its search and its cursors read, under the
+// column's own name so the same conditions apply. The version is
+// latest_synced_at, not synced_at: an alias named synced_at would shadow the
+// column inside every argMax (ClickHouse error 184). ClickHouse drops the
+// columns a page's predicates do not read, so tags is read only when a tag or
+// owner filter needs it.
+const assetKeysWhere = `SELECT id, max(synced_at) AS latest_synced_at,
  argMax(type, synced_at) AS type, argMax(name, synced_at) AS name, argMax(provider, synced_at) AS provider,
  argMax(region, synced_at) AS region, argMax(account_id, synced_at) AS account_id,
  argMax(private_ip, synced_at) AS private_ip, argMax(public_ip, synced_at) AS public_ip,
  argMax(domain, synced_at) AS domain, argMax(endpoint, synced_at) AS endpoint,
- argMax(last_seen, synced_at) AS last_seen
- FROM assets WHERE id IN (%s) GROUP BY id`
+ argMax(tags, synced_at) AS tags, argMax(last_seen, synced_at) AS last_seen
+ FROM assets AS raw WHERE %s GROUP BY id`
 
-// listQuery builds the inventory page SQL and its args. It is separate from List
-// so the query text is assertable without a database: listQuery is what
-// TestAssetReadersApplyLiveness inspects across every filter combination,
-// including the cursor path, where a WHERE-clause mistake produces
-// `assets FINAL AND (...)` on every page but the first.
-func listQuery(f Filter) (string, []any, error) {
-	// Every inventory read starts from the same gate — live resources, real
-	// resources (inventoryReadCond). It is FIRST in conds, so the WHERE clause is
-	// never empty and the cursor predicate is always an AND.
-	conds := []string{inventoryReadCond}
-	var args []any
-	if cond, arg := providerCond(f.Provider); cond != "" {
-		conds = append(conds, cond)
-		args = append(args, arg...)
-	}
-	if f.Type != "" {
-		conds = append(conds, "type = ?")
-		args = append(args, f.Type)
-	}
-	if f.Region != "" {
-		conds = append(conds, "region = ?")
-		args = append(args, f.Region)
-	}
-	if f.AccountID != "" {
-		conds = append(conds, "account_id = ?")
-		args = append(args, f.AccountID)
-	}
-	if len(f.AccountIn) > 0 {
-		ph, accountArgs := dbutil.CHIn(f.AccountIn)
-		conds = append(conds, "account_id IN ("+ph+")")
-		args = append(args, accountArgs...)
-	}
-	if f.Search != "" {
-		cond, searchArgs := assetSearchCondition(f.Search)
-		conds = append(conds, cond)
-		args = append(args, searchArgs...)
-	}
-
-	// With FINAL the table is already deduplicated — use WHERE/AND for all filters,
-	// no GROUP BY or HAVING needed.
-	if f.Exposed {
-		conds = append(conds, exposureClaimingIDs)
-	}
-	if f.MinScore > 0 {
-		conds = append(conds, "risk_score >= ?")
-		args = append(args, f.MinScore)
-	}
-
-	// conds is never empty (inventoryReadCond is always in it), so the WHERE is
-	// unconditional — and so is the cursor's AND below.
-	keys := "SELECT type, id, synced_at FROM assets FINAL"
-	switch {
-	case len(f.IDIn) > 0:
-		// An id set is a filtered read: argMax over those ids, never the
-		// filtered FINAL (CLAUDE.md). Its placeholders come first in the text,
-		// so its args are bound first.
-		ph, idArgs := dbutil.CHIn(f.IDIn)
-		keys = "SELECT type, id, latest_synced_at FROM (" + fmt.Sprintf(assetKeysByIDs, ph) + ")"
-		args = append(idArgs, args...)
-	case f.MinScore > 0:
-		keys = "SELECT type, id, synced_at FROM asset_current_with_derivations"
-	}
-	query := keys + " WHERE " + strings.Join(conds, " AND ")
-
-	// Keyset cursor: (last_seen DESC, id ASC) — same order as ORDER BY below.
-	if f.Cursor != "" {
-		ls, id, err := decodeCursor(f.Cursor)
-		if err != nil {
-			return "", nil, err
-		}
-		// last_seen is DateTime64(9), but clickhouse-go binds a time.Time as a
-		// seconds-precision DateTime: binding it would truncate the cursor's
-		// nanoseconds, so every remaining row sharing the page's last second
-		// (a whole sync batch) would compare below it and be skipped. The
-		// cursor is bound as epoch nanoseconds instead.
-		query += " AND (last_seen < fromUnixTimestamp64Nano(toInt64(?)) OR (last_seen = fromUnixTimestamp64Nano(toInt64(?)) AND id > ?))"
-		args = append(args, ls.UnixNano(), ls.UnixNano(), id)
-	}
-
-	limit := f.Limit
-	if limit <= 0 || limit > assetPageLimit {
-		limit = assetPageLimit
-	}
-	query += " ORDER BY last_seen DESC, id ASC LIMIT ?"
-	args = append(args, limit)
-	// Select page keys before hydrating wide metadata. Derived scores still
-	// participate in filtering before LIMIT; both reads share a storage snapshot.
-	return fmt.Sprintf(selectAssetPage, query), args, nil
-}
-
-// List returns assets matching the filter, newest first (last_seen DESC, id ASC), with
-// keyset pagination via Filter.Cursor. Live, real inventory only — see
-// inventoryReadCond.
+// List returns assets matching the filter in its order (newest first, or by
+// name), with keyset pagination via Filter.Cursor. Live, real inventory only —
+// see inventoryReadCond.
 func (r *CHRepo) List(ctx context.Context, f Filter) ([]Asset, error) {
-	qCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	// Server-side timeout: kills the ClickHouse query if it exceeds 12s,
-	// not just the Go-side wait.
-	qCtx = r.ch.WithQuerySettings(qCtx, map[string]any{"max_execution_time": 12})
-
 	query, args, err := listQuery(f)
 	if err != nil {
 		return nil, err
 	}
-
-	var assets []Asset
-	err = r.ch.Select(qCtx, func(rows driver.Rows) error {
-		for rows.Next() {
-			a, err := scanAsset(rows)
-			if err != nil {
-				return err
-			}
-			assets = append(assets, a)
-		}
-		return nil
-	}, query, args...)
+	assets, err := r.listRows(ctx, query, args)
 	if err != nil {
 		return nil, fmt.Errorf("List: %w", err)
 	}

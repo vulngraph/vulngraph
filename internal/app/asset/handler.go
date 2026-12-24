@@ -6,9 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/graphschema"
@@ -31,6 +29,8 @@ type AssetRisk struct {
 type RankedRisk struct {
 	ResourceID string
 	AssetRisk
+	HasKEV  bool
+	MustFix bool
 }
 
 // RiskProvider supplies per-resource finding rollups. finding.Service implements
@@ -44,6 +44,7 @@ type RiskProvider interface {
 type Handler struct {
 	svc          *Service
 	risk         RiskProvider
+	list         *Lister
 	ownerTagKeys []string // nil = DefaultOwnerTagKeys
 	workloads    WorkloadReacher
 }
@@ -61,6 +62,10 @@ type WorkloadReacher interface {
 func (h *Handler) WithWorkloadReach(w WorkloadReacher) *Handler { h.workloads = w; return h }
 
 func NewHandler(svc *Service, risk RiskProvider) *Handler { return &Handler{svc: svc, risk: risk} }
+
+// WithLister serves the Assets page list, facets and tag values. Without it
+// those routes answer 503.
+func (h *Handler) WithLister(l *Lister) *Handler { h.list = l; return h }
 
 // WithOwnerTagKeys sets the owner tag keys (OwnerTagKeys) — the same list the
 // enrich worker stamps finding owners with, so the asset page and its findings
@@ -119,285 +124,12 @@ type ownerResponse struct {
 	Evidence   string      `json:"evidence,omitempty"`
 }
 
-type assetPage struct {
-	Items      []AssetResponse `json:"items"`
-	NextCursor string          `json:"next_cursor,omitempty"`
-}
-
 // SummaryResponse is the wire shape of GET /api/assets/summary, shared with
 // the MCP get_asset_summary tool.
 type SummaryResponse struct {
 	Total      int            `json:"total"`
 	ByProvider map[string]int `json:"by_provider"`
 	ByType     map[string]int `json:"by_type"`
-}
-
-// List returns a filtered, paginated page of assets. Route:
-// GET /api/assets?provider&type&region&account_id&q&cursor&limit&sort.
-// sort=risk returns the assets carrying findings, worst-score first (the triage
-// view) — otherwise the keyset-paginated inventory, each row enriched with its
-// finding rollup so the danger of a row is visible without opening it.
-func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	f, err := ParseListFilter(q)
-	if err != nil {
-		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
-		return
-	}
-	if q.Get("sort") == "risk" {
-		// The risk view is a single ranked page over the whole estate — it is built
-		// from RiskiestResources, not from the inventory query, so NONE of the
-		// inventory filters reach it. Reject rather than silently drop them: a
-		// filter that appears to apply but doesn't is worse than an error on a
-		// security tool.
-		if bad := unsupportedRiskParams(q); len(bad) > 0 {
-			errs.WriteHTTPError(w, errs.InvalidInput(
-				"sort=risk ranks the whole estate and ignores inventory filters; remove "+
-					strings.Join(bad, ", ")+" or drop sort=risk"))
-			return
-		}
-		h.listByRisk(w, r)
-		return
-	}
-	minRisk, err := parseMinRisk(q)
-	if err != nil {
-		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
-		return
-	}
-	if minRisk > 0 && f.MinScore > 0 {
-		errs.WriteHTTPError(w, errs.InvalidInput("min_risk and min_score are different scores; use one"))
-		return
-	}
-	if minRisk > 0 {
-		ids, problem := h.idsAtRisk(r.Context(), minRisk)
-		if problem != nil {
-			errs.WriteHTTPError(w, problem)
-			return
-		}
-		if len(ids) == 0 {
-			writeJSON(r.Context(), w, http.StatusOK, assetPage{Items: []AssetResponse{}})
-			return
-		}
-		f.IDIn = ids
-	}
-
-	assets, err := h.svc.List(r.Context(), f)
-	if errors.Is(err, ErrBadCursor) {
-		errs.WriteHTTPError(w, errs.InvalidInput("invalid cursor"))
-		return
-	}
-	if err != nil {
-		log.FromContext(r.Context()).Error().Err(err).Msg("list assets failed")
-		errs.WriteHTTPError(w, errs.Internal("failed to list assets"))
-		return
-	}
-
-	risk, riskKnown := h.riskFor(r.Context(), idsOf(assets))
-	claims := h.exposureClaims(r.Context(), idsOf(assets))
-	page := assetPage{Items: make([]AssetResponse, len(assets))}
-	for i, a := range assets {
-		page.Items[i] = toAssetResponse(a, risk[a.ID], riskKnown)
-		page.Items[i].ExposureTier = claims[a.ID]
-	}
-	// A full page means there may be more — emit a resume cursor.
-	limit := f.Limit
-	if limit <= 0 || limit > assetPageLimit {
-		limit = assetPageLimit
-	}
-	if len(assets) == limit {
-		page.NextCursor = EncodeCursor(assets[len(assets)-1])
-	}
-	writeJSON(r.Context(), w, http.StatusOK, page)
-}
-
-// ParseListFilter validates the query of GET /api/assets and builds the
-// inventory Filter. A malformed value is an error, never an ignored parameter:
-// the caller trusts that the page it got is the page it asked for. It runs
-// before the sort=risk branch so both views reject the same bad input.
-func ParseListFilter(q url.Values) (Filter, error) {
-	if sort := q.Get("sort"); sort != "" && sort != "risk" {
-		return Filter{}, errors.New("sort must be risk")
-	}
-	f := Filter{
-		Provider:  q.Get("provider"),
-		Type:      q.Get("type"),
-		Region:    q.Get("region"),
-		AccountID: q.Get("account_id"),
-		Search:    q.Get("q"),
-		Cursor:    q.Get("cursor"),
-	}
-	if raw := q.Get("exposed"); raw != "" {
-		exposed, err := strconv.ParseBool(raw)
-		if err != nil {
-			return Filter{}, errors.New("exposed must be true or false")
-		}
-		f.Exposed = exposed
-	}
-	if raw := q.Get("limit"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 0 {
-			return Filter{}, errors.New("limit must be a non-negative integer")
-		}
-		f.Limit = n
-	}
-	if raw := q.Get("min_score"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 0 {
-			return Filter{}, errors.New("min_score must be a non-negative integer")
-		}
-		f.MinScore = n
-	}
-	return f, nil
-}
-
-// minRiskIDLimit bounds the assets a min_risk filter may select: the filter is
-// the id set of every resource scoring at least min_risk, bound into the
-// inventory query.
-const minRiskIDLimit = 2000
-
-// parseMinRisk reads min_risk, the floor on the finding risk (max_score) the
-// list shows as each asset's risk. 0 is no filter.
-func parseMinRisk(q url.Values) (uint8, error) {
-	raw := q.Get("min_risk")
-	if raw == "" {
-		return 0, nil
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n < 0 || n > 100 {
-		return 0, errors.New("min_risk must be an integer from 0 to 100")
-	}
-	return uint8(n), nil
-}
-
-// idsAtRisk returns the resources whose finding risk is at least minRisk:
-// the head of the worst-first ranking. More of them than the filter can bind
-// is an error, never a page cut short.
-func (h *Handler) idsAtRisk(ctx context.Context, minRisk uint8) ([]string, error) {
-	if h.risk == nil {
-		return nil, errs.Unavailable("min_risk needs the finding risk, which is not available")
-	}
-	ranked, err := h.risk.RiskiestResources(ctx, minRiskIDLimit+1)
-	if err != nil {
-		log.FromContext(ctx).Error().Err(err).Msg("min_risk: riskiest resources failed")
-		return nil, errs.Internal("failed to read finding risk")
-	}
-	var ids []string
-	for _, rr := range ranked {
-		if rr.MaxScore < minRisk {
-			break
-		}
-		ids = append(ids, rr.ResourceID)
-	}
-	if len(ids) > minRiskIDLimit {
-		return nil, errs.Unprocessable(fmt.Sprintf(
-			"more than %d resources have a risk of %d or more; raise min_risk, or use sort=risk for the worst-first ranking",
-			minRiskIDLimit, minRisk))
-	}
-	return ids, nil
-}
-
-// riskIgnoredParams are the query parameters the inventory list honours and the
-// risk view cannot. Kept next to Filter's construction above so a new filter
-// can't be added to one path and silently dropped by the other.
-var riskIgnoredParams = []string{
-	"provider", "type", "region", "account_id", "q", "exposed", "min_score", "min_risk", "cursor",
-}
-
-// unsupportedRiskParams returns which inventory filters were sent alongside
-// sort=risk, in a stable order (the error message is user-facing). An empty or
-// explicitly-false value is not a filter, so `exposed=false` passes.
-func unsupportedRiskParams(q url.Values) []string {
-	var bad []string
-	for _, p := range riskIgnoredParams {
-		v := q.Get(p)
-		if v == "" || v == "false" || v == "0" {
-			continue
-		}
-		bad = append(bad, p)
-	}
-	return bad
-}
-
-// listByRisk returns the assets that carry findings, worst-score first — the
-// triage view. The risky set is a small fraction of the inventory,
-// so it is a single ranked page, not keyset-paginated.
-//
-// The ranking comes from the finding store and the rows from ByIDs, so neither
-// half passes through inventoryReadCond — this is the one UI-facing asset read
-// whose liveness gate has to be applied in Go, via LiveIDs (which embeds the
-// same EphemeralLivenessCond, so "live" means one thing everywhere). Without it
-// the triage view is where dead pods reappear: a finding on a pod deleted weeks
-// ago outranks live infrastructure, and every asset row still exists to back it.
-func (h *Handler) listByRisk(w http.ResponseWriter, r *http.Request) {
-	if h.risk == nil {
-		writeJSON(r.Context(), w, http.StatusOK, assetPage{Items: []AssetResponse{}})
-		return
-	}
-	ranked, err := h.risk.RiskiestResources(r.Context(), assetPageLimit)
-	if err != nil {
-		log.FromContext(r.Context()).Error().Err(err).Msg("riskiest resources failed")
-		errs.WriteHTTPError(w, errs.Internal("failed to rank assets by risk"))
-		return
-	}
-	ids := make([]string, len(ranked))
-	for i, rr := range ranked {
-		ids[i] = rr.ResourceID
-	}
-	assets, err := h.svc.ByIDs(r.Context(), ids)
-	if err != nil {
-		log.FromContext(r.Context()).Error().Err(err).Msg("load risky assets failed")
-		errs.WriteHTTPError(w, errs.Internal("failed to load risky assets"))
-		return
-	}
-	byID := make(map[string]Asset, len(assets))
-	for _, a := range assets {
-		byID[a.ID] = a
-	}
-	// Drop corpses and IaC declarations, so this view answers the same question
-	// about "what exists" as the inventory list does. A LiveIDs failure degrades
-	// to the unfiltered ranking rather than 500ing: showing a stale row is bad,
-	// hiding the triage queue outright is worse.
-	if live, err := h.svc.LiveIDs(r.Context(), ids); err != nil {
-		log.FromContext(r.Context()).Warn().Err(err).
-			Msg("asset: risk view liveness filter failed; ranking may include deleted resources")
-	} else {
-		liveSet := make(map[string]struct{}, len(live))
-		for _, id := range live {
-			liveSet[id] = struct{}{}
-		}
-		for id, a := range byID {
-			_, ok := liveSet[id]
-			if !ok || isNonInventoryType(a.Type) {
-				delete(byID, id)
-			}
-		}
-	}
-	// Emit in the ranked order; skip ids that have findings but no asset row
-	// (e.g. a resource collected only as a finding target).
-	page := assetPage{Items: make([]AssetResponse, 0, len(ranked))}
-	claims := h.exposureClaims(r.Context(), ids)
-	for _, rr := range ranked {
-		a, ok := byID[rr.ResourceID]
-		if !ok {
-			continue
-		}
-		resp := toAssetResponse(a, rr.AssetRisk, true)
-		resp.ExposureTier = claims[a.ID]
-		page.Items = append(page.Items, resp)
-	}
-	writeJSON(r.Context(), w, http.StatusOK, page)
-}
-
-// exposureClaims is the exposure claim per listed asset. A failed read leaves
-// every row without one, which the list shows as no claim: it never reads as
-// "not exposed", which only the single-asset read can say.
-func (h *Handler) exposureClaims(ctx context.Context, ids []string) map[string]string {
-	claims, err := h.svc.ExposureClaims(ctx, ids)
-	if err != nil {
-		log.FromContext(ctx).Warn().Err(err).Msg("asset: list exposure claims unreadable; rows show no exposure claim")
-		return nil
-	}
-	return claims
 }
 
 // riskFor returns the finding rollup per asset id and whether it was read. No

@@ -138,14 +138,16 @@ const providerColor: Record<string, string> = {
 };
 
 // An asset with no provider of its own (the image scanner's packages) is
-// "unattributed", the label and filter value the API uses for it, never a
-// blank chip. Its locations each name the provider of the image it was in.
+// "unattributed" on the wire, the filter value the API uses for it. It reads
+// as what it is: software and code tied to no cloud account, never a blank
+// chip. Its locations each name the provider of the image it was in.
 export const UNATTRIBUTED_PROVIDER = "unattributed";
+export const UNATTRIBUTED_PROVIDER_LABEL = "no cloud account";
 export const UNATTRIBUTED_PROVIDER_TITLE =
-  "No provider of its own: a package found in scanned container images. Its locations list each image's provider.";
+  "Not tied to a cloud account: software and code, such as a package found in scanned container images. Its locations list each image's provider.";
 
 export function providerLabel(provider: string): string {
-  return provider || UNATTRIBUTED_PROVIDER;
+  return !provider || provider === UNATTRIBUTED_PROVIDER ? UNATTRIBUTED_PROVIDER_LABEL : provider;
 }
 
 // A package that names a provider has it from a package source that read it on

@@ -900,9 +900,9 @@ var mutations = []Mutation{
 	// ── asset inventory liveness ────────────────────────────────────────
 	{
 		Guard: "TestAssetReadersApplyLiveness", Pkg: "./internal/app/asset",
-		File: "internal/app/asset/repo.go",
-		Old:  "\tconds := []string{inventoryReadCond}",
-		New:  "\tconds := []string{\"1\"}",
+		File: "internal/app/asset/repo_list.go",
+		Old:  "\tpreds := []pred{{cond: inventoryReadCond}}",
+		New:  "\tpreds := []pred{{cond: \"1\"}}",
 		Why:  "the derived-state view must still apply inventory liveness before listing, filtering and pagination",
 	},
 	{
@@ -934,6 +934,41 @@ var mutations = []Mutation{
 		Old:  "    argMax(toUInt8(` + inventoryReadCond + `), synced_at) AS inventory,\n",
 		New:  "    toUInt8(1) AS inventory,\n",
 		Why:  "the Postgres-backed drift feed (the one serve uses) marks every asset as inventory, so dead pods and IaC declarations are listed",
+	},
+	{
+		Guard: "TestAssetReadersApplyLiveness", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo_facets.go",
+		Old:  "\t\tFROM assets FINAL WHERE ` + inventoryReadCond + `)\n\tGROUP BY GROUPING SETS ((provider), (type), (kind), (account_id), (region), ())",
+		New:  "\t\tFROM assets FINAL)\n\tGROUP BY GROUPING SETS ((provider), (type), (kind), (account_id), (region), ())",
+		Why:  "the filter chips count dead pods and IaC declarations, so a kind or account chip promises rows the list does not show",
+	},
+	{
+		Guard: "TestAssetReadersApplyLiveness", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo_facets.go",
+		Old:  "\tWHERE ` + inventoryReadCond + ` AND mapContains(cur_tags, ?)",
+		New:  "\tWHERE mapContains(cur_tags, ?)",
+		Why:  "the tag autocomplete offers values only deleted resources carry",
+	},
+	{
+		Guard: "TestSearchIndexExpressionsMatchMigration", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo_list.go",
+		Old:  "tagPairsExpr = `arrayMap((k, v) -> concat(k, '=', v)",
+		New:  "tagPairsExpr = `arrayMap((k, v) -> concat(k, ':', v)",
+		Why:  "the tag filter probes an expression no index was built on, so every tag search reads the table instead of the index",
+	},
+	{
+		Guard: "TestList_RiskOrderAppliesInventoryFilters", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_list.go",
+		Old:  "\t\tif in[rr.ResourceID] {\n",
+		New:  "\t\tif true || in[rr.ResourceID] {\n",
+		Why:  "the provider chip shows as applied in Riskiest while the ranking ignores it",
+	},
+	{
+		Guard: "TestEveryEmittedTypeHasAKind", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/domain_kind.go",
+		Old:  "\t\t\"human_identity\", \"identity\", ",
+		New:  "\t\t\"identity\", ",
+		Why:  "a type a collector writes with no kind falls among Cloud & infrastructure: people from Identity Center lead the Riskiest resources",
 	},
 	{
 		Guard: "TestNonInventoryTypesCoversEveryDeclaredProducer", Pkg: "./internal/app/asset",
@@ -3979,9 +4014,9 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestList_ExposureClaimFollowsTheAssetReadRule", Pkg: "./internal/app/asset",
-		File: "internal/app/asset/handler.go",
-		Old:  "\t\tpage.Items[i].ExposureTier = claims[a.ID]\n",
-		New:  "\t\t_ = claims\n\t\tif a.Domain != \"\" || a.PublicIP != \"\" {\n\t\t\tpage.Items[i].ExposureTier = PublicAccessConfirmed\n\t\t}\n",
+		File: "internal/app/asset/service_list_explain.go",
+		Old:  "\t\tit.Exposure = claims[it.ID]\n",
+		New:  "\t\t_ = claims\n\t\tif it.Domain != \"\" || it.PublicIP != \"\" {\n\t\t\tit.Exposure = PublicAccessConfirmed\n\t\t}\n",
 		Why:  "the asset list badges an S3 bucket internet-exposed for its domain while the asset read says not exposed",
 	},
 	{
@@ -10487,9 +10522,9 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestListQueryCursorBindsEpochNanoseconds", Pkg: "./internal/app/asset",
-		File: "internal/app/asset/repo.go",
-		Old:  "\tquery += \" ORDER BY last_seen DESC, id ASC LIMIT ?\"\n",
-		New:  "\tquery += \" ORDER BY last_seen DESC, id DESC LIMIT ?\"\n",
+		File: "internal/app/asset/repo_list.go",
+		Old:  "\torder := \" ORDER BY last_seen DESC, id ASC\"\n",
+		New:  "\torder := \" ORDER BY last_seen DESC, id DESC\"\n",
 		Why:  "a sync batch sharing one last_seen lists reverse-alphabetically, and the id-ascending cursor then skips or repeats rows",
 	},
 	{
@@ -12060,10 +12095,10 @@ var mutations = []Mutation{
 		Why:  "the re-stamp rows an earlier version wrote stay on the asset's change history",
 	},
 	{
-		Guard: "TestList_MinRiskFiltersTheShownRisk", Pkg: "./internal/app/asset",
-		File: "internal/app/asset/handler.go",
-		Old:  "\t\tf.IDIn = ids\n",
-		New:  "\t\t_ = ids\n",
+		Guard: "TestList_FindingFilters", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_list.go",
+		Old:  "\tf.IDIn = intersectIDs(f.IDIn, ids)\n\tpage := Page{Items: []ListedAsset{}}\n",
+		New:  "\t_ = ids\n\tpage := Page{Items: []ListedAsset{}}\n",
 		Why:  "the min risk chip lists the whole inventory whatever the risk it asks for",
 	},
 	{
@@ -12096,8 +12131,8 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestListQuery_IDSetReadsArgMaxNotFinal", Pkg: "./internal/app/asset",
-		File: "internal/app/asset/repo.go",
-		Old:  "\tcase len(f.IDIn) > 0:\n",
+		File: "internal/app/asset/repo_list.go",
+		Old:  "\tcase len(idWhere) > 0:\n",
 		New:  "\tcase false:\n",
 		Why:  "the min_risk id set lands on the filtered FINAL read, which full-scans the assets table",
 	},

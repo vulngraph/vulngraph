@@ -242,6 +242,7 @@ func (h Hit) Metadata() map[string]string {
 	if h.DistroRating != "" {
 		meta[finding.DistroSeverityKey] = h.DistroRating
 		meta[finding.RecordSeverityKey] = string(h.RecordSeverity)
+		meta[finding.DistroRatedPackageKey] = h.pkg.Name
 	}
 	if h.Disputed {
 		meta[finding.DisputedKey] = "true"

@@ -186,8 +186,10 @@ func TestHits_DistroRatingDecidesSeverity(t *testing.T) {
 			require.Equal(t, tt.wantRating, meta[finding.DistroSeverityKey])
 			if tt.wantRating != "" {
 				require.Equal(t, string(tt.wantRecord), meta[finding.RecordSeverityKey], "NVD's view stays visible")
+				require.Equal(t, tt.pkg.Name, meta[finding.DistroRatedPackageKey], "the rating names the package it is for")
 			} else {
 				require.NotContains(t, meta, finding.RecordSeverityKey)
+				require.NotContains(t, meta, finding.DistroRatedPackageKey)
 			}
 			require.Equal(t, tt.disputed, meta[finding.DisputedKey] == "true")
 		})

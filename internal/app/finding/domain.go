@@ -193,6 +193,10 @@ const (
 	// RecordSeverityKey is the severity the advisory's CVSS vector or GHSA label
 	// gives (NVD's view), set alongside DistroSeverityKey.
 	RecordSeverityKey = "cvss_severity"
+	// DistroRatedPackageKey is the package the distribution's rating is for,
+	// set alongside DistroSeverityKey: the source package for a family that
+	// rates source packages (Debian rates openssh, not openssh-client).
+	DistroRatedPackageKey = "distro_rated_package"
 	// DisputedKey is "true" when the CVE description carries the DISPUTED marker.
 	DisputedKey = "disputed"
 	// RelatedCVEsKey lists, comma-separated, upstream CVEs that are context,

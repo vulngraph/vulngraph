@@ -34,12 +34,12 @@ func negligibleDistroRating(r string) bool {
 }
 
 // kevDistroDownrated reports a known-exploited CVE whose distribution rates it
-// unimportant or negligible for the package it ships: an OpenSSH server CVE on
-// openssh-client, which ships no server. The exploitation CISA saw was of the
-// vulnerable code, and the distribution's own tracker says this package does
-// not carry it in a form that matters, so the finding drops out of the page
-// band. It is not routine and does not resolve: it stays open and elevated,
-// and its reason names who rated it and for what, so a person can check.
+// unimportant or negligible. The policy is to trust the distribution's rating
+// of its own build: the finding drops out of the page band, but it is not
+// routine and does not resolve; it stays open and elevated. The rating is for
+// the package the distribution rates, the source package in Debian and
+// Ubuntu (openssh, not openssh-client), and the reason says so, naming who
+// rated it and for what, so a person can check.
 func kevDistroDownrated(f finding.Finding) (reason string, ok bool) {
 	if !f.KnownExploited {
 		return "", false
@@ -49,6 +49,16 @@ func kevDistroDownrated(f finding.Finding) (reason string, ok bool) {
 		return "", false
 	}
 	return "KEV, but " + ratingDistro(f) + " rates it " + r + " for " + ratedPackage(f), true
+}
+
+// ratedPackage names the package the rating is for: the rated source package
+// when the advisory recorded it (finding.DistroRatedPackageKey), else the
+// source package of the installed one, named from the purl.
+func ratedPackage(f finding.Finding) string {
+	if p := f.Metadata[finding.DistroRatedPackageKey]; p != "" {
+		return "source package " + p
+	}
+	return "the source package of " + installedPackage(f)
 }
 
 // findingPurl is the package URL a package finding is about: the resource of
@@ -61,9 +71,9 @@ func findingPurl(f finding.Finding) string {
 	return f.Metadata["purl"]
 }
 
-// ratedPackage names the installed package a distribution rating is for, from
-// the finding's purl ("pkg:deb/debian/openssh-client@…" → openssh-client).
-func ratedPackage(f finding.Finding) string {
+// installedPackage names the installed package from the finding's purl
+// ("pkg:deb/debian/openssh-client@…" → openssh-client).
+func installedPackage(f finding.Finding) string {
 	p := findingPurl(f)
 	if i := strings.LastIndex(p, "/"); i >= 0 {
 		p = p[i+1:]

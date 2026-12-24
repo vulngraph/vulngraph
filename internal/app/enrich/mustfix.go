@@ -19,6 +19,13 @@ const (
 	MustFixElevated   = "elevated"   // high-signal but not all must-fix conditions met
 	MustFixContained  = "contained"  // definitively NOT internet-reachable (internal/lateral only)
 	MustFixControlled = "controlled" // an observed compensating control (isControlled) gates a non-exploited privesc path
+	// MustFixUnproven is a privilege-escalation path whose escalation nobody
+	// measured: an assume chain (sts:AssumeRole, a trust rewrite) whose target
+	// was not read to be more privileged, or whose trust was not read to admit
+	// the holder. It ranks below elevated: thousands of roles sharing one
+	// wildcard sts:AssumeRole grant held at elevated buried every proven path.
+	// It is not routine either, which would claim there is no escalation.
+	MustFixUnproven = "unproven"
 	// MustFixRoutine is the terminal verdict for a finding with no urgency evidence:
 	// not exploitable (no KEV, no privesc), and not provably unreachable either, so
 	// neither a promote nor the "contained" demote applies. A package that runs only
@@ -42,10 +49,10 @@ const (
 const mustFixBlastThreshold = 5
 
 // unknownEscalationDetail is the must-fix reason fragment for an assume-chain
-// path whose target privilege was not read. It is weighed as exploitable but
-// held at elevated: promoting it would claim an escalation nobody measured,
-// and routine would claim there is none.
-const unknownEscalationDetail = "privilege-escalation path whose target privilege was not read (held at elevated)"
+// path whose target privilege was not read. It is classed unproven: promoting
+// it would claim an escalation nobody measured, holding it at elevated ranks
+// it beside proven paths, and routine would claim there is none.
+const unknownEscalationDetail = "privilege-escalation path whose target privilege was not read (unproven, below elevated)"
 
 // maxMustFixHops: reachable-for-must-fix means within the attacker-movement depth
 // the graph computes (0 = direct .. maxReachDepth transitive).
@@ -267,6 +274,7 @@ func assessMustFix(ctx context.Context, f finding.Finding, seed asset.Asset, rea
 	}
 	measureMustFixBlast(ctx, f, blast, &in)
 	class, reason = classifyMustFix(in)
+	class, reason = rootConsoleFloor(f, seed, class, reason)
 	if class == MustFix && in.activeThreat && !in.kev && resourceGone(seed, now) && !isCredentialExfiltration(f) {
 		return MustFixElevated, goneHostThreatDetail
 	}
@@ -655,10 +663,13 @@ func classifyMustFix(in mustFixInputs) (class, reason string) {
 	// unmeasured walk), and it documents the intent explicitly rather than
 	// relying on an implicit "threshold happens to be positive" invariant
 	// a future edit could break without noticing.
-	// An escalation whose target privilege was not read is weighed, but only
-	// observed exploitation (KEV, an active threat) promotes it past elevated.
-	promotable := in.exploitable && (!in.escalationUnknown || exploited)
-	if in.reachKnown && in.reachable && promotable && in.blastKnown && in.blast >= mustFixBlastThreshold && in.present {
+	// An escalation whose target privilege was not read is weighed but not
+	// proven: its own class below elevated, whatever its reach or blast, and
+	// only observed exploitation (KEV, an active threat) lifts it.
+	if in.escalationUnknown && !exploited {
+		return MustFixUnproven, mustFixReason(in)
+	}
+	if in.reachKnown && in.reachable && in.exploitable && in.blastKnown && in.blast >= mustFixBlastThreshold && in.present {
 		return MustFix, mustFixReason(in)
 	}
 	// High-signal but not the full must-fix picture.

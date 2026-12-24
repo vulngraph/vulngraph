@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -107,6 +108,9 @@ func ciemFindings(fs []ciem.PrivescFinding, targets map[string]bool, now time.Ti
 		meta := map[string]string{finding.EscalationKey: f.Escalation}
 		if f.EscalationDetail != "" {
 			meta[finding.EscalationDetailKey] = f.EscalationDetail
+		}
+		if len(f.GrantedBy) > 0 {
+			meta[finding.GrantedByKey] = strings.Join(f.GrantedBy, "; ")
 		}
 		out = append(out, finding.Finding{
 			ID:           dbutil.DeterministicID(f.RuleID, f.PrincipalID),

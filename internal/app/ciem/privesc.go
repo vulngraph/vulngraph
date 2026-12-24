@@ -130,6 +130,7 @@ func DetectPrivescPaths(principal Principal, permissions []EffectivePermission) 
 				SourcePrincipal: principal.ARN,
 				Steps:           buildSteps(rule, principal),
 				Resources:       matchedResources(permissions, rule.RequiredActions),
+				GrantedBy:       grantingSources(permissions, rule.RequiredActions),
 			}
 			// Concrete targets are what the graph can hold. Resolve them for every
 			// rule, not only cross-principal ones: aws-privesc-13 (PassRole +

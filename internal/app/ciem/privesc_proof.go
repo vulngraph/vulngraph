@@ -310,4 +310,5 @@ func (r *AnalysisResult) ResolveExternalTargets(stored []asset.Asset) {
 		}
 		f.Escalation, f.EscalationDetail = pp.verdict(r.proof, external)
 	}
+	r.rescoreUnproven()
 }

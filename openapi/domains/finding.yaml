@@ -42,7 +42,7 @@ components:
           - name: must_fix_class
             in: query
             description: 'Only findings of this urgency class. `must_fix` is the same set as `must_fix=true`; combining `must_fix=true` with another class is a 400. A finding enrichment has not classified matches no class.'
-            schema: { type: string, enum: [must_fix, elevated, contained, routine] }
+            schema: { type: string, enum: [must_fix, elevated, unproven, contained, routine] }
           - name: include_resolved
             in: query
             description: '`true` includes auto-resolved findings (no longer observed by their emitting check, or resource deleted). Default excludes them.'
@@ -406,7 +406,7 @@ components:
           type: object
           additionalProperties: { type: integer }
           description: >-
-            Open findings per must-fix class (must_fix, elevated, contained, controlled, routine).
+            Open findings per must-fix class (must_fix, elevated, unproven, contained, controlled, routine).
             The empty-string key counts findings with no class: never enriched, or the classifier
             failed open on missing evidence. An empty must-fix list is only an answer for the
             classified findings. The `must_fix` key is the Findings Urgent tab's count.
@@ -455,6 +455,9 @@ components:
         resources: { type: integer, description: Distinct resources affected. }
         known_exploited: { type: boolean }
         last_detected: { type: string, format: date-time }
+        granted_by: { type: string, description: "On a privilege-escalation cluster: the policy statements that grant every instance (policy name, statement number and a content hash, '; '-joined). A check's escalation findings are clustered per grant, so one managed policy shared by many roles is one row." }
+        escalation_proven: { type: integer, minimum: 0, description: "On a privilege-escalation cluster: instances whose escalation is proven (the path reaches a more privileged principal that admits it)." }
+        escalation_unknown: { type: integer, minimum: 0, description: "On a privilege-escalation cluster: instances whose escalation is unknown (the target's privilege or trust was not read). Not proven, and not disproven." }
     Severity:
       type: string
       enum: [critical, high, medium, low, info]
@@ -516,7 +519,7 @@ components:
         fix_target: { type: string, description: 'Compact "where to fix" hint, e.g. "repo:org/name" or "console:acct:region".' }
         must_fix_class:
           type: string
-          enum: ['', must_fix, elevated, contained, controlled, routine]
+          enum: ['', must_fix, elevated, unproven, contained, controlled, routine]
           description: >
             Evidence-backed urgency, computed at enrich from reachability +
             exploitability + blast + compensating controls (not the score). Always
@@ -530,11 +533,15 @@ components:
             secret-scanning validity is `active` or unknown (the reason says which:
             "live" only for `active`). The same credential in a private or
             `internal` repository is `elevated`; a test-mode credential, or one
-            GitHub reports `inactive`, is `contained`. `routine` is the verdict
+            GitHub reports `inactive`, is `contained`. `unproven` is a
+            privilege-escalation path whose escalation nobody measured (an assume
+            chain whose target's privilege or trust was not read): weighed, never
+            promoted on reach or blast, and ranked below `elevated`; only KEV or an
+            active threat lifts it. `routine` is the verdict
             for "weighed, no urgency evidence" — no exploitability evidence (no
             KEV, no privilege-escalation path) and not provably contained —
             typically most findings; it is also the class of a
-            privilege-escalation path that is neither internet-reachable nor has a
+            proven privilege-escalation path that is neither internet-reachable nor has a
             measured blast radius of 5+ assets, and of a package
             that runs only on inventoried VMs, whose urgency is carried by its
             per-fleet vm_vuln finding. "" means enrichment has not run
@@ -690,7 +697,7 @@ components:
         enriched_at: { type: string, format: date-time, description: When enrichment last ran on this finding. Absent if it never has. }
         must_fix_class:
           type: string
-          enum: ['', must_fix, elevated, contained, controlled, routine]
+          enum: ['', must_fix, elevated, unproven, contained, controlled, routine]
           description: >
             Evidence-backed urgency, so the detail page can answer "why must I fix
             this?". See the Finding schema for what "" means.

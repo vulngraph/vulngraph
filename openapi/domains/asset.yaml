@@ -321,7 +321,7 @@ components:
         check_id: { type: string, description: The CVE for a supply-chain finding. }
         score: { type: integer, minimum: 0, maximum: 100 }
         kev: { type: boolean, description: This finding is known-exploited (CISA KEV). }
-        must_fix_class: { type: string, description: 'The finding''s urgency class: must_fix, elevated, contained, controlled or routine; empty when not yet classified.' }
+        must_fix_class: { type: string, description: 'The finding''s urgency class: must_fix, elevated, unproven, contained, controlled or routine; empty when not yet classified.' }
         must_fix_reason: { type: string, description: 'The compact evidence behind the class, e.g. "internet-reachable (2 hops) · KEV · blast 42".' }
         any_kev: { type: boolean, description: Any open finding on the asset is known-exploited. }
         must_fix_count: { type: integer }

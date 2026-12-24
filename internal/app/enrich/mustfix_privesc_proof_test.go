@@ -17,9 +17,10 @@ func (b fixedBlast) BlastRadiusCount(context.Context, string, int) (int, error) 
 
 // The live shape: role staging-web, aws-privesc-15 (sts:AssumeRole), a modeled
 // internet path, blast radius 9. Its only assumable target had an unknown
-// privilege tier. Unknown is weighed (elevated), never promoted to must_fix and
-// never dropped to routine for being unknown. A finding the old engine wrote
-// without a verdict keeps the earlier treatment.
+// privilege tier. Unknown is weighed in its own class (unproven, below
+// elevated), never promoted to must_fix, never held at elevated beside proven
+// paths and never dropped to routine for being unknown. A finding the old
+// engine wrote without a verdict keeps the earlier treatment.
 func TestAssessMustFix_EscalationVerdictDecidesPromotion(t *testing.T) {
 	now := time.Now()
 	seed := asset.Asset{
@@ -42,7 +43,7 @@ func TestAssessMustFix_EscalationVerdictDecidesPromotion(t *testing.T) {
 		wantClass  string
 		wantReason string
 	}{
-		{"assume-chain to an unread target (live)", privesc("aws-privesc-15", finding.EscalationUnknown), MustFixElevated, unknownEscalationDetail},
+		{"assume-chain to an unread target (live)", privesc("aws-privesc-15", finding.EscalationUnknown), MustFixUnproven, unknownEscalationDetail},
 		{"assume-chain to a known admin", privesc("aws-privesc-15", finding.EscalationProven), MustFix, "active privilege-escalation path"},
 		{"written before the verdict existed", privesc("aws-privesc-15", ""), MustFix, "active privilege-escalation path"},
 		{"unrecognised verdict value reads as before", privesc("aws-privesc-15", "disproven"), MustFix, "active privilege-escalation path"},
@@ -56,10 +57,10 @@ func TestAssessMustFix_EscalationVerdictDecidesPromotion(t *testing.T) {
 		})
 	}
 
-	t.Run("unknown with no reach or blast keeps the earlier routine reason", func(t *testing.T) {
+	t.Run("unknown with no reach or blast is unproven, never routine", func(t *testing.T) {
 		class, reason := assessMustFix(context.Background(), privesc("aws-privesc-15", finding.EscalationUnknown), seed, nil, nil, nil, nil, nil, now)
-		require.Equal(t, MustFixRoutine, class)
-		require.Equal(t, "privilege escalation path without the reach or blast radius to promote it", reason)
+		require.Equal(t, MustFixUnproven, class)
+		require.Contains(t, reason, unknownEscalationDetail)
 	})
 }
 

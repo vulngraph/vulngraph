@@ -28,6 +28,13 @@ type ClusterResponse struct {
 	Resources      int       `json:"resources"`
 	KnownExploited bool      `json:"known_exploited"`
 	LastDetected   time.Time `json:"last_detected"`
+	// GrantedBy, on a privilege-escalation cluster, is the policy statements
+	// that grant every instance: the cluster is that grant's.
+	GrantedBy string `json:"granted_by,omitempty"`
+	// EscalationProven and EscalationUnknown split a privilege-escalation
+	// cluster's instances by their verdict; both absent elsewhere.
+	EscalationProven  *int `json:"escalation_proven,omitempty"`
+	EscalationUnknown *int `json:"escalation_unknown,omitempty"`
 }
 
 // ClustersResponse is GET /api/findings/clusters. TotalChecks is the true
@@ -49,6 +56,11 @@ func NewClustersResponse(clusters []Cluster, totalChecks int) ClustersResponse {
 			TopFindingID: c.TopFindingID,
 			MaxScore:     c.MaxScore, WorstBand: c.WorstBand, Instances: c.Instances,
 			Resources: c.Resources, KnownExploited: c.KnownExploited, LastDetected: c.LastDetected,
+			GrantedBy: c.GrantedBy,
+		}
+		if c.EscalationProven+c.EscalationUnknown > 0 {
+			proven, unknown := c.EscalationProven, c.EscalationUnknown
+			out[i].EscalationProven, out[i].EscalationUnknown = &proven, &unknown
 		}
 	}
 	return ClustersResponse{Items: out, TotalChecks: totalChecks, Truncated: totalChecks > len(out)}

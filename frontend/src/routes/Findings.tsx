@@ -573,7 +573,7 @@ function ClusterView({ band, source, provider, category, search, checks = [] }: 
       )}
       <div aria-busy={stale || undefined} className={`space-y-2 transition-opacity ${stale ? "opacity-50" : ""}`}>
         {clusters.map((c) => (
-          <ClusterCard key={`${c.source}:${c.check_id}`} cluster={c} isAdmin={isAdmin} />
+          <ClusterCard key={`${c.source}:${c.check_id}:${c.granted_by ?? ""}`} cluster={c} isAdmin={isAdmin} />
         ))}
       </div>
     </>
@@ -660,6 +660,18 @@ function ClusterCard({ cluster: c, isAdmin }: { cluster: FindingCluster; isAdmin
               </Link>
             )}
           </div>
+
+          {c.granted_by && (
+            <p className="mt-0.5 text-[11px] text-text-3" title="Every instance of this row is granted by the same policy statement: fix it once">
+              granted by {c.granted_by}
+            </p>
+          )}
+          {c.escalation_proven != null && (
+            <p className="mt-0.5 text-[11px] text-text-3">
+              {c.escalation_proven.toLocaleString()} proven escalation{c.escalation_proven === 1 ? "" : "s"}
+              {" · "}{(c.escalation_unknown ?? 0).toLocaleString()} unproven (the target's privilege or trust was not read)
+            </p>
+          )}
 
           {/* Score drivers — explain why the score is high without expanding */}
           {!isEnriching && c.known_exploited && (

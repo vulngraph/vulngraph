@@ -1829,8 +1829,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestAdjudicationBacklogSQLMirrorsNeedsAdjudication", Pkg: "./internal/app/belief",
 		File: "internal/app/belief/repo.go",
-		Old:  "AND fe.must_fix_class IN ('', 'elevated', 'routine')",
-		New:  "AND fe.must_fix_class IN ('', 'elevated')",
+		Old:  "AND fe.must_fix_class IN ('', 'elevated', 'unproven', 'routine')",
+		New:  "AND fe.must_fix_class IN ('', 'elevated', 'unproven')",
 		Why: "an adjudicatable must-fix class missing from the backlog cursor's IN list makes the sweep select " +
 			"nothing while the Go gate still says adjudicate — how `routine` (the majority class) would have " +
 			"silently emptied the adjudicator's whole population",
@@ -12394,8 +12394,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestAssessMustFix_EscalationVerdictDecidesPromotion", Pkg: "./internal/app/enrich",
 		File: "internal/app/enrich/mustfix.go",
-		Old:  "promotable := in.exploitable && (!in.escalationUnknown || exploited)",
-		New:  "promotable := in.exploitable",
+		Old:  "\tif in.escalationUnknown && !exploited {\n\t\treturn MustFixUnproven, mustFixReason(in)\n\t}\n",
+		New:  "",
 		Why:  "an escalation whose target privilege nobody read is promoted to must_fix as an active privilege-escalation path",
 	},
 	{
@@ -14418,6 +14418,49 @@ var mutations = []Mutation{
 		Old:  "if p.WorkloadRead == LineageComplete && p.InventoryGap != \"\" {",
 		New:  "if false {",
 		Why:  "workload_read says complete beside a 26-runtime inventory gap and deploy_state unknown",
+	},
+	// ── Judgement: unproven escalations, shared grants, root without MFA ───
+	{
+		Guard: "TestAnalyze_UnknownEscalationScoresBelowProven", Pkg: "./internal/app/ciem",
+		File: "internal/app/ciem/unproven_score.go",
+		Old:  "return unknown[key] && !proven[key]",
+		New:  "return unknown[key] && false",
+		Why:  "thousands of roles sharing one wildcard sts:AssumeRole grant score like proven escalations and saturate the score >= 70 preset",
+	},
+	{
+		Guard: "TestAnalyze_UnknownEscalationScoresBelowProven", Pkg: "./internal/app/ciem",
+		File: "internal/app/ciem/privesc_proof.go",
+		Old:  "\t\tf.Escalation, f.EscalationDetail = pp.verdict(r.proof, external)\n\t}\n\tr.rescoreUnproven()\n",
+		New:  "\t\tf.Escalation, f.EscalationDetail = pp.verdict(r.proof, external)\n\t}\n",
+		Why:  "an escalation another connector's grades prove keeps the unproven score",
+	},
+	{
+		Guard: "TestAnalyze_FindingsNameTheirGrantingStatement", Pkg: "./internal/app/ciem",
+		File: "internal/app/ciem/evaluator.go",
+		Old:  "pairs := expandActionsResources(stmt, statementSource(policy.Name, i, stmt))",
+		New:  "pairs := expandActionsResources(stmt, policy.Name+string(rune('0'+0*i)))",
+		Why:  "a privilege-escalation finding names no grant, so 2441 roles sharing one managed policy are 2441 rows instead of one",
+	},
+	{
+		Guard: "TestClustersQuery_GroupsBySourceAndCheck", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/clusters.go",
+		Old:  "\tGROUP BY source, check_id, granted_by\n",
+		New:  "\tGROUP BY source, check_id\n",
+		Why:  "every privesc-15 role collapses into one check row whatever policy grants it, so the shared grant to fix is not named",
+	},
+	{
+		Guard: "TestNewClustersResponse_EscalationCountsApart", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/clusters_handler.go",
+		Old:  "if c.EscalationProven+c.EscalationUnknown > 0 {",
+		New:  "if false {",
+		Why:  "a privesc cluster reports 2727 instances with no split between the 87 proven and the unknown ones",
+	},
+	{
+		Guard: "TestAssessMustFix_RootConsoleWithoutMFAIsAtLeastElevated", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/mustfix.go",
+		Old:  "\tclass, reason = rootConsoleFloor(f, seed, class, reason)\n",
+		New:  "",
+		Why:  "the account root with a console password and no MFA is classed routine",
 	},
 }
 

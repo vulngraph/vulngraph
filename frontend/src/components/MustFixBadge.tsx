@@ -5,7 +5,7 @@ import { Siren, ArrowUpRight, ShieldCheck, Lock, HelpCircle } from "lucide-react
 // compensating controls (or, for a leaked secret, from whether it is a test-mode
 // key, GitHub's validity check, and who can read the repo), NOT from the score. It answers a different question to the
 // score band: "which of these do I fix RIGHT NOW".
-export type MustFixClass = "must_fix" | "elevated" | "contained" | "controlled" | "routine";
+export type MustFixClass = "must_fix" | "elevated" | "unproven" | "contained" | "controlled" | "routine";
 
 // EnrichmentState mirrors finding.EnrichmentState. It is what makes an empty
 // must_fix_class readable: blank + enriched is a real verdict, blank +
@@ -26,6 +26,13 @@ const MUST_FIX_META: Record<MustFixClass, { label: string; cls: string; icon: ty
     icon: ArrowUpRight,
     title:
       "High signal, not the full urgent picture: exploitable and either internet-reachable or with a blast radius of 5+ assets; known-exploited or an active threat but short of urgent; a confirmed malicious package, a known-exploited package (including one whose deployment is unknown — the reason says so), or vulnerable code or packages deployed to an internet-exposed workload; a non-test-mode credential (validity active or unknown) leaked in a private or internal repository; or a Kubernetes role granted to an identity outside the cluster or to 5+ subjects",
+  },
+  unproven: {
+    label: "Unproven",
+    cls: "border-border-subtle bg-surface-2 text-text-2",
+    icon: HelpCircle,
+    title:
+      "A privilege-escalation path whose escalation was not measured: an assume chain whose target's privilege or trust was not read. Weighed, never promoted on reach or blast radius, and ranked below Elevated; only a known-exploited CVE or an active threat lifts it. Not a verdict that there is no escalation",
   },
   contained: {
     label: "Contained",
@@ -48,13 +55,13 @@ const MUST_FIX_META: Record<MustFixClass, { label: string; cls: string; icon: ty
     cls: "border-border-subtle bg-surface text-text-3",
     icon: HelpCircle,
     title:
-      "Assessed for urgency, with no positive exploitability evidence found (no known-exploited CVE, no active threat and no privilege-escalation path); or a privilege-escalation path that is neither internet-reachable nor has a measured blast radius of 5+ assets; or a package that runs only on inventoried VMs, whose urgency is carried by its per-fleet VM finding. The score still carries this finding's risk.",
+      "Assessed for urgency, with no positive exploitability evidence found (no known-exploited CVE, no active threat and no privilege-escalation path); or a proven privilege-escalation path that is neither internet-reachable nor has a measured blast radius of 5+ assets; or a package that runs only on inventoried VMs, whose urgency is carried by its per-fleet VM finding. The score still carries this finding's risk.",
   },
 };
 
 function isMustFixClass(v?: string): v is MustFixClass {
   return (
-    v === "must_fix" || v === "elevated" || v === "contained" || v === "controlled" || v === "routine"
+    v === "must_fix" || v === "elevated" || v === "unproven" || v === "contained" || v === "controlled" || v === "routine"
   );
 }
 
@@ -122,7 +129,7 @@ export function MustFixBadge({
 
 // MUST_FIX_ORDER lists the tiers most- to least-urgent — the legend below
 // reads top to bottom in the same order a triager should work the queue.
-const MUST_FIX_ORDER: MustFixClass[] = ["must_fix", "elevated", "contained", "controlled", "routine"];
+const MUST_FIX_ORDER: MustFixClass[] = ["must_fix", "elevated", "unproven", "contained", "controlled", "routine"];
 
 // MustFixLegend spells out what the urgency tiers mean, the same way
 // queue.tsx's ActionClassLegend does for action classes — the badge label +
@@ -136,7 +143,7 @@ export function MustFixLegend() {
       a different axis: low-risk fixes with evidence the resource is not internet-facing or production, whatever its class.
       <span className="font-semibold"> All</span> lists everything. The Home top-band count is a score band, not the Urgent class.
     </p>
-    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-6">
       {MUST_FIX_ORDER.map((cls) => {
         const m = MUST_FIX_META[cls];
         const Icon = m.icon;

@@ -39,7 +39,7 @@ func TestEntryCap_ServiceNotCapped(t *testing.T) {
 	svc := asset.Asset{Type: "iam_role", Metadata: map[string]string{"trust_entry": "service"}}
 	require.Equal(t, uint8(0), entryCap(svc))
 	require.Equal(t, SeverityCritical, capSeverity(SeverityCritical, svc))
-	require.Equal(t, uint8(85), privescScore([]PrivescResult{{Rule: PrivescRule{Severity: SeverityCritical}}}, svc))
+	require.Equal(t, uint8(85), privescScore([]PrivescResult{{Rule: PrivescRule{Severity: SeverityCritical}}}, svc, nil))
 }
 
 func TestPrivescScore(t *testing.T) {
@@ -61,7 +61,7 @@ func TestPrivescScore(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, privescScore(tt.paths, tt.a))
+			require.Equal(t, tt.want, privescScore(tt.paths, tt.a, nil))
 		})
 	}
 }

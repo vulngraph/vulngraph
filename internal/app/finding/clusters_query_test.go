@@ -19,8 +19,11 @@ func TestClustersQuery_GroupsBySourceAndCheck(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			q, _ := clustersQuery(f)
 			// One spacing for both query forms: single spaces, none after a comma.
-			compact := strings.ReplaceAll(strings.Join(strings.Fields(q), " "), ", ", ",")
-			require.Contains(t, compact, "GROUP BY source,check_id", q)
+			compact := strings.ReplaceAll(strings.ReplaceAll(strings.Join(strings.Fields(q), " "), ", ", ","), " = ", "=")
+			require.Contains(t, compact, "GROUP BY source,check_id,granted_by", q,
+				"a privilege-escalation check clusters per granting statement: one shared policy is one row")
+			require.Contains(t, compact, "tags['"+GrantedByKey+"']")
+			require.Contains(t, compact, "countIf(escalation='"+EscalationUnknown+"')", "proven and unknown escalations are counted apart")
 			require.NotContains(t, compact, "any(source)")
 			require.NotContains(t, compact, "uniq(resource_id)")
 		})

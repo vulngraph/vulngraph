@@ -463,9 +463,10 @@ never hidden behind a pre-filtered tab; All is also the default when Urgent is e
 |---|---|---|
 | `must_fix` | Urgent | An internet-reachable attack path that is exploitable (known-exploited, an active threat or a proven privilege escalation) with a blast radius of 5 or more on a resource that still exists; an observed active compromise (GuardDuty credential exfiltration, malware, crypto mining or another critical threat detection) whatever its reach; or a non-test credential leaked in a public repository that GitHub has not reported revoked. |
 | `elevated` | Elevated | High-signal, but not every condition is known to hold. A known-exploited package whose deployment is unresolved is `elevated` with the unknown named, never blank. |
+| `unproven` | Unproven | A privilege-escalation path whose escalation was not measured (an assume chain whose target's privilege or trust was not read). Ranked below `elevated`, never promoted on reach or blast radius; only a known-exploited CVE or an active threat lifts it. Not a verdict that there is no escalation. |
 | `contained` | Contained | A measured absence of internet reach, or a leaked credential known not to work (a test-mode key, or one GitHub reports inactive). Reach needs positive evidence: a full exposure sweep within the 48-hour edge freshness window and no exposure claim in the resource's own metadata that no edge draws. The graph serves "not reached" only while the sweep behind its build is inside that window. A vulnerable package also needs runtime proof (below). Without that evidence the reach is unknown, never contained. |
 | `controlled` | Controlled | An observed compensating control gates a privilege-escalation path: a role whose assumption requires MFA or enters through a non-admin SSO permission set, or an inactive or MFA-gated user with no access key. Never applied to a known-exploited or active-threat finding. |
-| `routine` | Not urgent | No exploitability evidence (no KEV, no privilege-escalation path). It does not mean "not exploitable". A threat detection is never `routine`. |
+| `routine` | Not urgent | No exploitability evidence (no KEV, no privilege-escalation path). It does not mean "not exploitable". A threat detection is never `routine`, and neither is the account root user without MFA (`aws-iam-root-no-mfa`), which is at least `elevated`. |
 
 An assume-chain privilege escalation (`aws-privesc-15`, `-16`) carries an `escalation` verdict of
 `proven` or `unknown`: it is proven when a role it reaches is known to be admin and, for
@@ -475,8 +476,13 @@ escalation path of its own and grants nothing the principal does not already hol
 `sts:AssumeRole`, its trust refuses the principal); a pattern grant also needs the account's roles to
 have been listed in full that sweep (`role_listing_complete`). An unknown path names what was not
 measured in `escalation_detail` (a grant over accounts whose roles were not listed in full, a role not
-read, a role in another account, a role that can escalate further, a role granting more), and is held
-at `elevated`, never promoted to `must_fix` and never demoted for being unknown. A principal whose own
+read, a role in another account, a role that can escalate further, a role granting more), and is classed
+`unproven`, never promoted to `must_fix` and never demoted to `routine` for being unknown. An
+unproven path adds at most 40 to its principal's graph score, below any proven path, so the
+Identity page's "score ≥ 70" preset is not filled by unread targets. Every privilege-escalation
+finding names the policy statements that grant it (`granted_by`), and the Findings clusters group a
+check per grant, with `escalation_proven` and `escalation_unknown` counted apart: one managed policy
+attached to thousands of roles is one row to fix. A principal whose own
 identity policies already allow every action on every resource raises no privilege-escalation finding
 inside its account: its techniques there reach nothing it does not hold, and service control policies
 bind every principal of its account alike. Its assume chains into other or unlisted accounts are still

@@ -32,6 +32,17 @@ type Cluster struct {
 	Resources      int    // distinct resources affected
 	KnownExploited bool   // any instance is CISA-KEV
 	LastDetected   time.Time
+	// GrantedBy is the policy statements behind a privilege-escalation
+	// cluster (GrantedByKey): a check's instances are clustered per grant, so
+	// one managed policy shared by thousands of roles is one row to fix.
+	// Empty for every other check.
+	GrantedBy string
+	// EscalationProven and EscalationUnknown count the instances whose
+	// escalation verdict (EscalationKey) was proven and unknown; an instance
+	// with neither is not a privilege-escalation finding, or predates the
+	// verdict.
+	EscalationProven  int
+	EscalationUnknown int
 }
 
 // clustersByCheck groups deduplicated open findings by check into clusters.
@@ -63,6 +74,9 @@ const clustersByCheck = `SELECT
 		uniqExact(resource_id)     AS resources,
 		max(known_exploited)       AS kev,
 		max(detected_at)           AS last_detected,
+		granted_by,
+		countIf(escalation = '` + EscalationProven + `')  AS proven,
+		countIf(escalation = '` + EscalationUnknown + `') AS unproven,
 		count() OVER ()            AS total_checks
 	FROM (
 		SELECT legacy.id           AS id,
@@ -75,9 +89,13 @@ const clustersByCheck = `SELECT
 			fe.score                AS score,
 			fe.score_band           AS score_band,
 			fe.known_exploited      AS known_exploited,
-			legacy.detected_at      AS detected_at
+			legacy.detected_at      AS detected_at,
+			legacy.granted_by       AS granted_by,
+			legacy.escalation       AS escalation
 		FROM (
 			SELECT id, check_id, source, resource_id,
+				argMax(tags['` + GrantedByKey + `'], synced_at)  AS granted_by,
+				argMax(tags['` + EscalationKey + `'], synced_at) AS escalation,
 				argMax(title, synced_at)       AS title,
 				argMax(severity, synced_at)    AS severity,
 				argMax(remediation, synced_at) AS remediation,
@@ -97,7 +115,7 @@ const clustersByCheck = `SELECT
 			GROUP BY id
 		) fe ON legacy.id = fe.id
 	)
-	GROUP BY source, check_id
+	GROUP BY source, check_id, granted_by
 	ORDER BY max_score DESC, instances DESC
 	LIMIT ?`
 
@@ -134,11 +152,13 @@ func (r *CHRepo) Clusters(ctx context.Context, f Filter) ([]Cluster, int, error)
 				instances uint64 // count() / uniq() are UInt64; downcast explicitly (CLAUDE.md)
 				resources uint64
 				fixes     uint64
+				proven    uint64
+				unproven  uint64
 			)
 			if err := rows.Scan(
 				&c.CheckID, &c.Title, &severity, &c.Source, &c.Remediation, &fixes, &c.TopFindingID,
 				&maxScore, &c.WorstBand, &instances, &resources, &kev, &c.LastDetected,
-				&totalChecks,
+				&c.GrantedBy, &proven, &unproven, &totalChecks,
 			); err != nil {
 				return fmt.Errorf("scan: %w", err)
 			}
@@ -148,6 +168,7 @@ func (r *CHRepo) Clusters(ctx context.Context, f Filter) ([]Cluster, int, error)
 			c.Resources = int(resources)
 			c.Remediations = int(fixes)
 			c.KnownExploited = kev != 0
+			c.EscalationProven, c.EscalationUnknown = int(proven), int(unproven)
 			out = append(out, c)
 		}
 		return rows.Err()

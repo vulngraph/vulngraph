@@ -126,6 +126,13 @@ func Reconcile(in SeverityInputs, now time.Time) Belief {
 			reason = "partial must-fix conditions met"
 		}
 		ev = append(ev, Evidence{Clause: reason, Source: "must_fix", Fact: reason})
+	case "unproven":
+		claim = "unproven — a privilege-escalation path whose escalation was not measured (its target's privilege or trust was not read)"
+		reason := in.MustFixReason
+		if reason == "" {
+			reason = "unproven escalation recorded without a reason"
+		}
+		ev = append(ev, Evidence{Clause: reason, Source: "must_fix", Fact: reason})
 	}
 
 	// A page floor outranks the must-fix demotions, exactly as it outranks

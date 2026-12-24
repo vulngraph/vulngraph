@@ -130,7 +130,7 @@ const selectAdjudicationBacklog = `WITH adj AS (
 	) fe ON fe.id = legacy.id
 	WHERE legacy.resolved_at < toDateTime('2000-01-01 00:00:00')
 		AND fe.score >= ?
-		AND fe.must_fix_class IN ('', 'elevated', 'routine')
+		AND fe.must_fix_class IN ('', 'elevated', 'unproven', 'routine')
 		AND fe.enr_at >= toDateTime('2000-01-01 00:00:00')
 )
 SELECT e.id

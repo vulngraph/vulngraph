@@ -99,7 +99,7 @@ func TestAssessMustFix_StaleBlastIsNeverRoutine(t *testing.T) {
 		Metadata: map[string]string{"trust_entry": "service"}}
 	f := finding.Finding{ID: "f", Source: "cspm", Type: "ciem_privesc", CheckID: "aws-privesc-15",
 		ResourceID: seed.ID, ResourceType: "iam_role",
-		Metadata: map[string]string{finding.EscalationKey: finding.EscalationUnknown}}
+		Metadata: map[string]string{finding.EscalationKey: finding.EscalationProven}}
 
 	class, reason := assessMustFix(t.Context(), f, seed, nil, staleBlast{}, nil, nil, nil, now)
 	assert.Equal(t, MustFixElevated, class)

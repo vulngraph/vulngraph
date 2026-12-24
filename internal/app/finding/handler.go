@@ -73,7 +73,7 @@ type findingResponse struct {
 	FixTarget   string `json:"fix_target,omitempty"`
 
 	// Evidence-backed urgency:
-	// must_fix|elevated|contained|controlled|routine. "routine" means "weighed, no
+	// must_fix|elevated|unproven|contained|controlled|routine. "routine" means "weighed, no
 	// positive exploitability evidence" — a deliberate scope boundary, not a gap
 	// (mustfix.go) — and is the majority verdict. "" means enrichment has not run:
 	// read it together with enrichment_state.

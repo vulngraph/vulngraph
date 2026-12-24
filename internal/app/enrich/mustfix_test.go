@@ -912,9 +912,9 @@ func TestClassifyMustFix_IdentityNotDemotedByNetworkUnreachability(t *testing.T)
 //     constant;
 //   - unintended → you just changed the classifier by accident; fix the code.
 //
-// Set for enrichcache v23 (a blast floor of 0 reads "blast radius unmeasured:
-// <why>", never "unmeasured beyond a floor of 0").
-const classifyMustFixPin = "0f19c40c1b6702ef9c8d6a01e4edd4340d76ac46d3494edee6a0969d991b5f21"
+// Set for enrichcache v26 (an escalation nobody measured is unproven, below
+// elevated, whatever its reach or blast).
+const classifyMustFixPin = "2313bbf6ecfd61be22a9fb378c569fb0bca360f5ef58bbf82a99aa7eabd4bb4f"
 
 func TestClassifyMustFixDecisionTableIsPinned(t *testing.T) {
 	bools := []bool{false, true}

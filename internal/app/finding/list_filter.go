@@ -20,7 +20,7 @@ var validEnvironments = map[string]bool{"prod": true, "staging": true, "dev": tr
 // MustFixClasses are the urgency classes ?must_fix_class= accepts: the
 // classifier's verdicts (enrich.MustFix and its siblings). A finding enrich
 // has not classified has none and matches no class.
-var MustFixClasses = []string{"must_fix", "elevated", "contained", "routine"}
+var MustFixClasses = []string{"must_fix", "elevated", "unproven", "contained", "routine"}
 
 // ParseListFilter validates the query of GET /api/findings and builds the list
 // Filter. The REST handler and the MCP list_findings tool both call it, so the
@@ -50,7 +50,7 @@ func ParseListFilter(q url.Values) (Filter, error) {
 	}
 	if c := q.Get("must_fix_class"); c != "" {
 		if !slices.Contains(MustFixClasses, c) {
-			return Filter{}, errors.New("must_fix_class must be one of must_fix, elevated, contained, routine")
+			return Filter{}, errors.New("must_fix_class must be one of must_fix, elevated, unproven, contained, routine")
 		}
 		if f.MustFixOnly && c != "must_fix" {
 			return Filter{}, errors.New("must_fix=true selects must_fix_class must_fix; do not combine it with another class")

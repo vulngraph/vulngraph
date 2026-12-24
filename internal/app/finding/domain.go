@@ -117,7 +117,7 @@ type Finding struct {
 
 	// Evidence-backed urgency tier, computed at enrich from real
 	// reachability + exploitability + blast + compensating controls — NOT the score.
-	// "must_fix" | "elevated" | "contained" | "controlled" | "routine" | ""
+	// "must_fix" | "elevated" | "unproven" | "contained" | "controlled" | "routine" | ""
 	// (unenriched). "routine" is the classifier's fall-through — weighed, no urgency
 	// evidence — and is the MAJORITY verdict; it ranks below "contained".
 	MustFixClass  string
@@ -176,6 +176,12 @@ const (
 	EscalationProven    = "proven"
 	EscalationUnknown   = "unknown"
 )
+
+// GrantedByKey is the Metadata key on a ciem_privesc finding naming the
+// policy statements that grant the path ("<policy> statement <n> (<hash>)",
+// "; "-joined). One managed policy attached to thousands of roles is one
+// grant to fix: clusters group a check's findings by it.
+const GrantedByKey = "granted_by"
 
 // The validity values GitHub reports on a secret-scanning alert.
 const (

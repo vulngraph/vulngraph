@@ -3,18 +3,22 @@ package finding
 import (
 	"strings"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
-// ownerCond is the owner predicate over a stored owner_team expression: its
-// asset.OwnerFoldKey form (the team is stored NormalizeOwner'd, so only the
-// email domain is left to drop) in f.OwnerIn, else equal to f.Owner.
+// ownerCond is the owner predicate over a stored owner_team expression, in
+// asset.NormalizeOwner form: the team is stored OwnerContact'd at least, so
+// only an email's domain is left to drop (asset.OwnerKeySQL, the email
+// pattern bound). It must be one of f.OwnerIn, else equal to f.Owner.
 func ownerCond(col string, f Filter) (string, []any) {
-	if len(f.OwnerIn) == 0 {
-		return col + " = ?", []any{f.Owner}
+	key, keyArgs := asset.OwnerKeySQL(col)
+	want := f.OwnerIn
+	if len(want) == 0 {
+		want = []string{asset.NormalizeOwner(f.Owner)}
 	}
-	in, args := dbutil.CHIn(f.OwnerIn)
-	return "splitByChar('@', " + col + ")[1] IN (" + in + ")", args
+	in, args := dbutil.CHIn(want)
+	return key + " IN (" + in + ")", append(keyArgs, args...)
 }
 
 // routingHaving builds the finding_enrichment-side HAVING for List's owner and

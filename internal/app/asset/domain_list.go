@@ -38,12 +38,12 @@ type TagFilter struct {
 type OwnerFilter struct {
 	Team string
 	Keys []string
-	// MatchKeys are the OwnerFoldKey forms the owner must have: the alias
+	// MatchKeys are the NormalizeOwner keys the owner must have: the alias
 	// group of Team (OwnerAliases.MatchKeys). Empty means Team's own.
 	MatchKeys []string
 }
 
-// matchKeys is MatchKeys, defaulted to Team's own fold key.
+// matchKeys is MatchKeys, defaulted to Team's own NormalizeOwner key.
 func (o OwnerFilter) matchKeys() []string {
 	if len(o.MatchKeys) > 0 {
 		return o.MatchKeys
@@ -75,14 +75,14 @@ const (
 // inventory has a gap: nothing can be shown as not running.
 var ErrRunningUnmeasured = errors.New("asset: running=no is unmeasured")
 
-// ErrFilterSetTooLarge is a list read whose running or exposure filter
-// matched more graph edges than one read may hold in a set (listSetBytes):
-// the read failed rather than answer from a cut set.
-var ErrFilterSetTooLarge = errors.New("asset: the running or exposure filter matched too many graph edges")
+// ErrFilterSetTooLarge is a list read whose running, exposure or owner filter
+// matched more graph edges than one read may hold in a set (listSetRows,
+// listSetBytes): the read failed rather than answer from a cut set.
+var ErrFilterSetTooLarge = errors.New("asset: the running, exposure or owner filter matched too many graph edges")
 
 // FilterSetTooLargeDetail is what to tell a caller whose read hit
 // ErrFilterSetTooLarge.
-const FilterSetTooLargeDetail = "the running or exposure filter matched too many graph edges to evaluate; narrow by kind, type or account"
+const FilterSetTooLargeDetail = "the running, exposure or owner filter matched too many graph edges to evaluate; narrow by kind, type or account"
 
 // RunningGapError is ErrRunningUnmeasured with the inventory's gap.
 type RunningGapError struct{ Gap string }

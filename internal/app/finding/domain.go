@@ -423,7 +423,7 @@ type Filter struct {
 	// narrows to one classified environment (prod|staging|dev|unknown). Both read
 	// finding_enrichment, so a finding enrich has not reached yet matches neither.
 	Owner string
-	// OwnerIn, set by Service.List from Owner, are the asset.OwnerFoldKey
+	// OwnerIn, set by Service.List from Owner, are the asset.NormalizeOwner
 	// forms the stored owner must fold to: Owner's alias group, so a filter on
 	// any label of a team (or an email address without its domain) selects
 	// the findings stored under every other.

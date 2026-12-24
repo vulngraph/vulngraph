@@ -24,15 +24,16 @@ func securityGroup() stubOwnerConfig {
 }
 
 // An owner filter carrying its alias group matches the stored owner by its
-// fold key, so every label of the team (and an email without its domain)
-// selects the same findings.
+// NormalizeOwner key (asset.OwnerKeySQL, the email pattern bound), so every
+// label of the team, and an email without its domain, selects the same
+// findings.
 func TestRoutingHaving_OwnerAliasGroup(t *testing.T) {
 	got, args := routingHaving(Filter{Owner: "prodsec", OwnerIn: []string{"prodsec", "product-security"}})
-	require.Equal(t, " HAVING splitByChar('@', argMax(owner_team, enriched_at))[1] IN (?, ?)", got)
-	require.Equal(t, []any{"prodsec", "product-security"}, args)
+	require.Equal(t, " HAVING if(match(argMax(owner_team, enriched_at), ?), splitByChar('@', argMax(owner_team, enriched_at))[1], argMax(owner_team, enriched_at)) IN (?, ?)", got)
+	require.Equal(t, []any{asset.OwnerEmailPattern, "prodsec", "product-security"}, args)
 	match, margs := rankedMatch(Filter{Owner: "prodsec", OwnerIn: []string{"prodsec"}})
-	require.Equal(t, "splitByChar('@', owner_team)[1] IN (?)", match)
-	require.Equal(t, []any{"prodsec"}, margs)
+	require.Equal(t, "if(match(owner_team, ?), splitByChar('@', owner_team)[1], owner_team) IN (?)", match)
+	require.Equal(t, []any{asset.OwnerEmailPattern, "prodsec"}, margs)
 }
 
 func TestList_OwnerFilterCarriesTheAliasGroup(t *testing.T) {
@@ -66,4 +67,11 @@ func TestFoldOwners(t *testing.T) {
 
 	failing := NewService(&fakeRepo{}).WithOwnerConfig(stubOwnerConfig{err: errors.New("down")})
 	require.Equal(t, shared, failing.foldOwners(context.Background(), Summary{ByOwner: shared}).ByOwner)
+
+	// One owner in two forms is one owner, with or without alias groups, and
+	// even while the alias map is unreadable.
+	forms := map[string]int{"jane.doe@example.com": 2, "jane.doe": 1, "prodsec": 1}
+	require.Equal(t, map[string]int{"jane.doe": 3, "product-security": 1}, svc.foldOwners(context.Background(), Summary{ByOwner: forms}).ByOwner)
+	require.Equal(t, map[string]int{"jane.doe": 3, "prodsec": 1}, NewService(&fakeRepo{}).foldOwners(context.Background(), Summary{ByOwner: forms}).ByOwner)
+	require.Equal(t, map[string]int{"jane.doe": 3, "prodsec": 1}, failing.foldOwners(context.Background(), Summary{ByOwner: forms}).ByOwner)
 }

@@ -45,18 +45,20 @@ func (s *Service) withOwnerMatch(ctx context.Context, f Filter) (Filter, error) 
 	return f, nil
 }
 
-// foldOwners merges the owner facet's labels of one alias group under its
-// canonical name. The snapshot's map is shared, so the fold is a copy. An
-// unreadable alias map leaves the facet as stored: each count is still true
-// of the label it is keyed by.
+// foldOwners keys the owner facet by asset.NormalizeOwner (a row enriched
+// before the email fold may still hold "jane.doe@example.com") and merges the
+// labels of one alias group under its canonical name, so by_owner never lists
+// one owner in two forms. The snapshot's map is shared, so the fold is a copy.
+// An unreadable alias map still folds the forms; only the groups are left
+// unmerged, and each count is still true of the label it is keyed by.
 func (s *Service) foldOwners(ctx context.Context, sum Summary) Summary {
-	if s.ownerCfg == nil || len(sum.ByOwner) == 0 {
+	if len(sum.ByOwner) == 0 {
 		return sum
 	}
 	cfg, err := s.ownerConfig(ctx)
 	if err != nil {
-		log.FromContext(ctx).Warn().Err(err).Msg("findings summary: owners shown unfolded")
-		return sum
+		log.FromContext(ctx).Warn().Err(err).Msg("findings summary: owner alias groups not merged")
+		cfg = asset.OwnerConfig{}
 	}
 	folded := make(map[string]int, len(sum.ByOwner))
 	for owner, n := range sum.ByOwner {
@@ -64,7 +66,7 @@ func (s *Service) foldOwners(ctx context.Context, sum Summary) Summary {
 			folded[owner] += n
 			continue
 		}
-		folded[cfg.Aliases.Canonical(owner)] += n
+		folded[cfg.Aliases.Canonical(asset.NormalizeOwner(owner))] += n
 	}
 	if maps.Equal(folded, sum.ByOwner) {
 		return sum

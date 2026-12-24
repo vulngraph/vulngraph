@@ -35,14 +35,17 @@ func TestPGRepo_OwnerSettingsRoundTrip(t *testing.T) {
 		Aliases:   []asset.OwnerAliasGroup{{Canonical: "product-security", Aliases: []string{"prodsec", "security"}}},
 		UpdatedBy: "admin@example.com",
 	}
-	saved, err := repo.Put(ctx, want)
+	before, saved, err := repo.Put(ctx, want)
 	require.NoError(t, err)
+	require.Empty(t, before.Aliases, "nothing was saved before")
 	require.Equal(t, want.TagKeys, saved.TagKeys)
 	require.Equal(t, want.Aliases, saved.Aliases)
 	require.False(t, saved.UpdatedAt.IsZero())
 
-	_, err = repo.Put(ctx, Settings{UpdatedBy: "admin@example.com"})
+	before, _, err = repo.Put(ctx, Settings{UpdatedBy: "admin@example.com"})
 	require.NoError(t, err)
+	require.Equal(t, want.Aliases, before.Aliases, "the replaced configuration, read under the row lock")
+	require.Equal(t, want.TagKeys, before.TagKeys)
 	got, err := repo.Get(ctx)
 	require.NoError(t, err)
 	require.Empty(t, got.TagKeys, "a save replaces the whole configuration")

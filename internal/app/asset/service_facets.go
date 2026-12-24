@@ -63,12 +63,13 @@ func (l *Lister) ownerFacets(ctx context.Context) ([]FacetCount, bool, error) {
 	return foldOwnerFacets(raw, cfg.Aliases), truncated, nil
 }
 
-// foldOwnerFacets merges the counts of one alias group under its canonical
-// name, most used first, ties by name.
+// foldOwnerFacets keys every count by its owner's NormalizeOwner form, then
+// merges the labels of one alias group under its canonical name, most used
+// first, ties by name: by_owner never lists one owner in two forms.
 func foldOwnerFacets(raw []FacetCount, aliases OwnerAliases) []FacetCount {
 	byTeam := map[string]int{}
 	for _, c := range raw {
-		byTeam[aliases.Canonical(c.Value)] += c.Count
+		byTeam[aliases.Canonical(NormalizeOwner(c.Value))] += c.Count
 	}
 	out := make([]FacetCount, 0, len(byTeam))
 	for team, n := range byTeam {

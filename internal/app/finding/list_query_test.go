@@ -289,12 +289,12 @@ func TestRankedPagePlan(t *testing.T) {
 		"start here landing view": {Filter{SortByScore: true, SafeOnly: true, MinScore: 40},
 			filtered("score >= ? AND safety_class = 'safe'", uint8(40)), true},
 		"score band":  {Filter{SortByScore: true, MinScore: 60}, filtered("score >= ?", uint8(60)), true},
-		"owner team":  {Filter{SortByScore: true, Owner: "payments"}, filtered("owner_team = ?", "payments"), true},
+		"owner team":  {Filter{SortByScore: true, Owner: "payments"}, filtered("if(match(owner_team, ?), splitByChar('@', owner_team)[1], owner_team) IN (?)", asset.OwnerEmailPattern, "payments"), true},
 		"unowned":     {Filter{SortByScore: true, Owner: OwnerUnowned}, filtered("owner_source = 'none'"), true},
 		"environment": {Filter{SortByScore: true, Environment: "prod"}, filtered("environment = ?", "prod"), true},
 		"every enrichment filter": {Filter{SortByScore: true, MinScore: 1, SafeOnly: true, MustFixOnly: true, Owner: "payments", Environment: "prod"},
-			filtered("score >= ? AND safety_class = 'safe' AND must_fix_class = 'must_fix' AND owner_team = ? AND environment = ?",
-				uint8(1), "payments", "prod"), true},
+			filtered("score >= ? AND safety_class = 'safe' AND must_fix_class = 'must_fix' AND if(match(owner_team, ?), splitByChar('@', owner_team)[1], owner_team) IN (?) AND environment = ?",
+				uint8(1), asset.OwnerEmailPattern, "payments", "prod"), true},
 		"filtered small page": {Filter{SortByScore: true, MustFixOnly: true, Limit: 25, Cursor: cursor},
 			rankedPlan{limit: 25, candidates: rankedPageCandidates, match: "must_fix_class = 'must_fix'", exhaustible: true}, true},
 		"newest-first declines":          {Filter{Limit: 25}, rankedPlan{}, false},
@@ -362,9 +362,9 @@ func TestRankedMatchMirrorsFullQuery(t *testing.T) {
 		"score >= ?":                  {Filter{MinScore: 40}, "score >= ?"},
 		"safety_class = 'safe'":       {Filter{SafeOnly: true}, "safety_class = 'safe'"},
 		"must_fix_class = 'must_fix'": {Filter{MustFixOnly: true}, "must_fix_class = 'must_fix'"},
-		"owner_team = ?":              {Filter{Owner: "payments"}, "argMax(owner_team, enriched_at) = ?"},
-		"owner_source = 'none'":       {Filter{Owner: OwnerUnowned}, "argMax(owner_source, enriched_at) = 'none'"},
-		"environment = ?":             {Filter{Environment: "prod"}, "argMax(environment, enriched_at) = ?"},
+		"if(match(owner_team, ?), splitByChar('@', owner_team)[1], owner_team) IN (?)": {Filter{Owner: "payments"}, "if(match(argMax(owner_team, enriched_at), ?), splitByChar('@', argMax(owner_team, enriched_at))[1], argMax(owner_team, enriched_at)) IN (?)"},
+		"owner_source = 'none'": {Filter{Owner: OwnerUnowned}, "argMax(owner_source, enriched_at) = 'none'"},
+		"environment = ?":       {Filter{Environment: "prod"}, "argMax(environment, enriched_at) = ?"},
 	}
 	for match, tc := range cases {
 		t.Run(match, func(t *testing.T) {

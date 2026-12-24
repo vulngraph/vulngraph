@@ -19,7 +19,9 @@ const cacheTTL = 30 * time.Second
 // Repo stores the configuration. PGRepo implements it.
 type Repo interface {
 	Get(ctx context.Context) (Settings, error)
-	Put(ctx context.Context, s Settings) (Settings, error)
+	// Put replaces the configuration and returns the one it replaced, read
+	// under the same row lock, and the one stored.
+	Put(ctx context.Context, s Settings) (before, saved Settings, err error)
 }
 
 // KeySuggester counts the owner-like tag keys resolution does not consult
@@ -112,7 +114,7 @@ func (s *Service) Put(ctx context.Context, st Settings) (Settings, error) {
 	if err := asset.ValidateOwnerConfig(st.TagKeys, groups); err != nil {
 		return Settings{}, fmt.Errorf("Put: %w", err)
 	}
-	saved, err := s.repo.Put(ctx, Settings{TagKeys: st.TagKeys, Aliases: groups, UpdatedBy: actor(ctx)})
+	before, saved, err := s.repo.Put(ctx, Settings{TagKeys: st.TagKeys, Aliases: groups, UpdatedBy: actor(ctx)})
 	if err != nil {
 		return Settings{}, fmt.Errorf("Put: %w", err)
 	}
@@ -121,10 +123,28 @@ func (s *Service) Put(ctx context.Context, st Settings) (Settings, error) {
 	s.mu.Unlock()
 	if s.audit != nil {
 		s.audit.Record(ctx, AuditActionUpdate, AuditTarget, "owner_settings", map[string]any{
-			"tag_keys": saved.TagKeys, "alias_groups": len(saved.Aliases),
+			"before": auditValue(before), "after": auditValue(saved),
 		})
 	}
 	return saved, nil
+}
+
+// auditValue is a configuration as an audit row records it: the tag keys and
+// every alias group, never null.
+func auditValue(st Settings) map[string]any {
+	keys := st.TagKeys
+	if keys == nil {
+		keys = []string{}
+	}
+	groups := make([]map[string]any, 0, len(st.Aliases))
+	for _, g := range st.Aliases {
+		aliases := g.Aliases
+		if aliases == nil {
+			aliases = []string{}
+		}
+		groups = append(groups, map[string]any{"canonical": g.Canonical, "aliases": aliases})
+	}
+	return map[string]any{"tag_keys": keys, "alias_groups": groups}
 }
 
 // Suggestions are the owner-like tag keys on live assets that resolution does

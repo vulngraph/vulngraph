@@ -24,19 +24,47 @@ func securityAliases() OwnerAliases {
 	})
 }
 
-func TestOwnerFoldKey(t *testing.T) {
-	for _, tc := range []struct{ in, want string }{
-		{"prodsec", "prodsec"},
-		{" ProdSec ", "prodsec"},
-		{"@acme/product-security", "product-security"},
-		{"Jane.Doe@example.com", "jane.doe"},
-		{"jane.doe@corp.example", "jane.doe"},
-		{"@jane", "jane"},
-		{"repo:acme/app", "repo:acme/app"},
-		{"", ""},
+// One owner rule: every comparison, store and count keys on NormalizeOwner,
+// and OwnerContact keeps an email whole for the places a person is reached.
+func TestNormalizeOwner_OneRule(t *testing.T) {
+	for _, tc := range []struct{ in, key, contact string }{
+		{"prodsec", "prodsec", "prodsec"},
+		{" ProdSec ", "prodsec", "prodsec"},
+		{"@acme/product-security", "product-security", "product-security"},
+		{"Jane.Doe@example.com", "jane.doe", "jane.doe@example.com"},
+		{"jane.doe@corp.example", "jane.doe", "jane.doe@corp.example"},
+		{"@jane", "jane", "jane"},
+		{"repo:acme/app", "repo:acme/app", "repo:acme/app"},
+		{"team@nodot", "team@nodot", "team@nodot"},
+		{"a@b.c/d", "a@b.c/d", "a@b.c/d"},
+		{"", "", ""},
 	} {
-		require.Equal(t, tc.want, OwnerFoldKey(tc.in), tc.in)
+		require.Equal(t, tc.key, NormalizeOwner(tc.in), tc.in)
+		require.Equal(t, tc.contact, OwnerContact(tc.in), tc.in)
+		require.Equal(t, tc.key, NormalizeOwner(NormalizeOwner(tc.in)), "idempotent: %s", tc.in)
 	}
+}
+
+// The ClickHouse fold is the Go one: the same email pattern, bound as an arg.
+func TestOwnerKeySQL_BindsTheEmailPattern(t *testing.T) {
+	expr, args := OwnerKeySQL("owner_team")
+	require.Equal(t, "if(match(owner_team, ?), splitByChar('@', owner_team)[1], owner_team)", expr)
+	require.Equal(t, []any{ownerEmailRE}, args)
+	require.True(t, emailOwner.MatchString("jane.doe@example.com"))
+	require.False(t, emailOwner.MatchString("team@nodot"))
+}
+
+func TestFoldOwnerFacets_ListsEachOwnerOnce(t *testing.T) {
+	got := foldOwnerFacets([]FacetCount{
+		{Value: "jane.doe@example.com", Count: 3}, {Value: "jane.doe", Count: 2},
+		{Value: "prodsec", Count: 4}, {Value: "security", Count: 1}, {Value: "payments", Count: 5},
+	}, securityAliases())
+	require.Equal(t, []FacetCount{
+		{Value: "jane.doe", Count: 5}, {Value: "payments", Count: 5}, {Value: "product-security", Count: 5},
+	}, got)
+	require.Equal(t, []FacetCount{{Value: "ops", Count: 2}},
+		foldOwnerFacets([]FacetCount{{Value: "ops@example.com", Count: 1}, {Value: "ops", Count: 1}}, OwnerAliases{}),
+		"no alias groups: the two forms of one owner are still one")
 }
 
 func TestOwnerAliases_CanonicalAndMatchKeys(t *testing.T) {
@@ -191,7 +219,9 @@ func TestOwnerKeySuggestions_LeaveOutConsultedKeys(t *testing.T) {
 func TestOwnerCandidateCond_BindsEveryKey(t *testing.T) {
 	cond, args := ownerCandidateCond([]string{"owner", "team"}, []string{"prodsec", "security"})
 	require.Equal(t, strings.Count(cond, "?"), len(args))
-	require.Contains(t, cond, "splitByChar('@', ")
+	require.Contains(t, cond, "match("+ownerRawAlias+", ?)")
+	require.Contains(t, args, any(ownerEmailRE), "the email pattern is bound, never interpolated")
+	require.Equal(t, 1, strings.Count(cond, "AS "+ownerNormAlias), "the tag owner is computed once")
 	require.Contains(t, cond, "edge_type = 'defined_in'")
 	require.Contains(t, cond, "type = 'github_repo'")
 }

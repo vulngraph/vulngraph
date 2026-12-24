@@ -1032,7 +1032,7 @@ command) logs `AUDIT WRITE FAILED` at error level: alert on that line. The
 | `notify.channel_update` | `alert_channel` | `PUT /api/alerts/channels/{id}` | `type`, `name`, `enabled`, `slack_channel` (Slack), `webhook_host` only when the request replaces the webhook URL, and `secret_replaced` (a new bot token or webhook URL was stored) |
 | `notify.channel_delete` | `alert_channel` | `DELETE /api/alerts/channels/{id}` | `type`, `name`, `enabled`, `slack_channel` (Slack); no `webhook_host`, since the stored webhook URL stays sealed (the channel's `notify.channel_create` row names it) |
 | `policy.update` | `approval_policy` | `PUT /api/policy` | `before`, `after` (`suggest_threshold`, `action_rules`), read under the row lock of the update |
-| `owner_settings.update` | `owner_settings` | `PUT /api/settings/ownership` | `tag_keys`, `alias_groups` (how many) |
+| `owner_settings.update` | `owner_settings` | `PUT /api/settings/ownership` | `before`, `after` (each `tag_keys` and every `alias_groups` entry, `canonical` and `aliases`), the before value read under the row lock of the write |
 | `finding.resolve` | `finding` | `POST /api/findings/{id}/resolve` | `reason` (the person's text), `severity`, `score_band`, `must_fix_class` |
 | `finding.resolve_refused` | `finding` | the same route refused an API key for that finding (see API keys) | `refusal` |
 | `savedquery.create` / `savedquery.delete` | `saved_query` | `POST /api/saved-queries` / `DELETE /api/saved-queries/{id}` | `name`, `cypher`, `schedule`, `enabled`, `alert_on_change`, `alert_severity`, `alert_channel_ids` (for a delete, the definition it removed) |

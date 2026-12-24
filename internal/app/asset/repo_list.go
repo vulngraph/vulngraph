@@ -266,21 +266,21 @@ var ownerDeclaredIDs = `id IN (SELECT src_id FROM graph_edges WHERE edge_type = 
 	`' AND ` + graphschema.EdgeFreshnessCond + `)`
 
 // ownerCandidateCond selects the candidates of an owner filter: an owner tag
-// whose OwnerFoldKey is one of matchKeys (a tag owner IS the resolved owner),
-// or no owner tag on a repository (its own CODEOWNERS) or on a declared asset
-// (its declaring repository). Lister resolves the candidates and keeps those
-// whose resolved owner matches. The keys are bound, never interpolated.
+// whose NormalizeOwner key is one of matchKeys (a tag owner IS the resolved
+// owner), or no owner tag on a repository (its own CODEOWNERS) or on a
+// declared asset (its declaring repository). Lister resolves the candidates
+// and keeps those whose resolved owner matches. The tag owner is computed once
+// and named (ownerNormAlias); the keys are bound, never interpolated.
 func ownerCandidateCond(keys, matchKeys []string) (string, []any) {
 	expr, args := ownerTagExpr(keys)
 	in, inArgs := dbutil.CHIn(matchKeys)
-	cond := "(" + ownerFoldSQL(expr) + " IN (" + in + ") OR (" + expr +
+	cond := "(((" + expr + ") AS " + ownerNormAlias + ") IN (" + in + ") OR (" + ownerNormAlias +
 		" = '' AND (type = 'github_repo' OR " + ownerDeclaredIDs + ")))"
-	out := append(append(append([]any{}, args...), inArgs...), args...)
-	return cond, out
+	return cond, append(append([]any{}, args...), inArgs...)
 }
 
 // ownerTagExpr is the normalised tag owner of a row ("" when no owner key
-// has a value), and its args.
+// has a value), and its args: NormalizeOwner in ClickHouse.
 func ownerTagExpr(keys []string) (string, []any) {
 	var parts []string
 	var args []any
@@ -300,6 +300,9 @@ func ownerTagExpr(keys []string) (string, []any) {
 // ownerRawAlias names the raw tag owner inside ownerTagExpr. An owner
 // expression appears at most once per query, so the alias never collides.
 const ownerRawAlias = "vg_owner_raw"
+
+// ownerNormAlias names the normalised tag owner inside ownerCandidateCond.
+const ownerNormAlias = "vg_owner_norm"
 
 // listKeys builds the page-key SELECT (type, id, synced_at of the current
 // versions) and its args: the predicates over the key source, the keyset
@@ -500,20 +503,31 @@ func (r *CHRepo) MatchingIDs(ctx context.Context, f Filter, limit int) ([]string
 // listContext bounds one inventory read: the Go wait, and a server-side
 // limit that kills the ClickHouse query rather than leaving it running.
 //
-// The running and exposure filters are IN subqueries over graph_edges, whose
-// sets grow with the estate: a set past listSetBytes fails the read
-// (set_overflow_mode throw) rather than holding memory without a bound, and
-// never answers from a cut set.
+// The running, exposure and owner filters are IN subqueries over graph_edges
+// (the owner filter's is ownerDeclaredIDs), whose sets grow with the estate:
+// a set past listSetRows ids or listSetBytes fails the read
+// (set_overflow_mode throw, ErrFilterSetTooLarge) rather than holding memory
+// without a bound, and never answers from a cut set.
 func (r *CHRepo) listContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	qCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	return r.ch.WithQuerySettings(qCtx, map[string]any{
-		"max_execution_time": 12, "max_bytes_in_set": listSetBytes, "set_overflow_mode": "throw",
-	}), cancel
+	return r.ch.WithQuerySettings(qCtx, listQuerySettings()), cancel
 }
 
-// listSetBytes bounds one IN set of an inventory read: room for a few million
-// ids of the length assets have.
-const listSetBytes = 256 << 20
+// listQuerySettings are listContext's server-side bounds.
+func listQuerySettings() map[string]any {
+	return map[string]any{
+		"max_execution_time": 12, "max_rows_in_set": listSetRows, "max_bytes_in_set": listSetBytes,
+		"set_overflow_mode": "throw",
+	}
+}
+
+// Bounds of one IN set of an inventory read: listSetRows ids (the owner
+// filter's declared assets, the running filter's workloads), and room in
+// bytes for that many ids of the length assets have.
+const (
+	listSetRows  = 2_000_000
+	listSetBytes = 256 << 20
+)
 
 func (r *CHRepo) listRows(ctx context.Context, query string, args []any) ([]Asset, error) {
 	qCtx, cancel := r.listContext(ctx)

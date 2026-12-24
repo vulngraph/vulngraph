@@ -131,6 +131,19 @@ func OwnerContact(v string) string {
 	return v
 }
 
+// ownerKeySQL is NormalizeOwner's email step over a ClickHouse expression that
+// is already OwnerContact'd (a stored owner_team): an email reduced to its
+// local part. Its one arg is ownerEmailRE, bound, never interpolated.
+func ownerKeySQL(expr string) (string, []any) {
+	return "if(match(" + expr + ", ?), splitByChar('@', " + expr + ")[1], " + expr + ")", []any{ownerEmailRE}
+}
+
+// OwnerEmailPattern is ownerEmailRE, the arg OwnerKeySQL binds.
+const OwnerEmailPattern = ownerEmailRE
+
+// OwnerKeySQL is ownerKeySQL for other domains' stored owner columns.
+func OwnerKeySQL(expr string) (string, []any) { return ownerKeySQL(expr) }
+
 // OwnershipEvidence is the graph input ResolveOwnership weighs beyond the
 // asset's own tags.
 type OwnershipEvidence struct {

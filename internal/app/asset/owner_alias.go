@@ -66,26 +66,11 @@ func (c OwnerConfig) Keys(base []string) []string {
 	return out
 }
 
-// OwnerFoldKey is the form two owner labels are compared in when matching an
-// alias or a filter: NormalizeOwner, then an email address reduced to its local
-// part, so "Jane.Doe@example.com", "jane.doe@corp.example" and "jane.doe" are
-// the same person. It is used only for matching; stored owners keep their
-// NormalizeOwner form. ownerFoldSQL is the same fold in ClickHouse.
-func OwnerFoldKey(team string) string {
-	local, _, _ := strings.Cut(NormalizeOwner(team), "@")
-	return local
-}
-
-// ownerFoldSQL is OwnerFoldKey over an already-normalised owner expression.
-func ownerFoldSQL(expr string) string {
-	return "splitByChar('@', " + expr + ")[1]"
-}
-
 // OwnerAliases resolves any label of an alias group to the group: Canonical
 // renames it, MatchKeys lists every label a filter on it must accept.
 type OwnerAliases struct {
-	canonical map[string]string   // fold key → canonical (NormalizeOwner form)
-	members   map[string][]string // canonical → fold keys of the group, sorted
+	canonical map[string]string   // NormalizeOwner key → canonical (NormalizeOwner form)
+	members   map[string][]string // canonical → NormalizeOwner keys of the group, sorted
 }
 
 // NewOwnerAliases indexes validated groups (ValidateOwnerConfig).
@@ -94,7 +79,7 @@ func NewOwnerAliases(groups []OwnerAliasGroup) OwnerAliases {
 	for _, g := range groups {
 		canon := NormalizeOwner(g.Canonical)
 		for _, label := range append([]string{g.Canonical}, g.Aliases...) {
-			k := OwnerFoldKey(label)
+			k := NormalizeOwner(label)
 			if k == "" {
 				continue
 			}
@@ -114,17 +99,17 @@ func (a OwnerAliases) Canonical(team string) string {
 	if team == "" {
 		return team
 	}
-	if c, ok := a.canonical[OwnerFoldKey(team)]; ok {
+	if c, ok := a.canonical[NormalizeOwner(team)]; ok {
 		return c
 	}
 	return team
 }
 
-// MatchKeys are the fold keys an owner filter on team accepts: every label
-// of team's alias group, or team's own fold key when it is in none. Empty
+// MatchKeys are the NormalizeOwner keys an owner filter on team accepts: every
+// label of team's alias group, or team's own key when it is in none. Empty
 // for a blank team.
 func (a OwnerAliases) MatchKeys(team string) []string {
-	k := OwnerFoldKey(team)
+	k := NormalizeOwner(team)
 	if k == "" {
 		return nil
 	}
@@ -136,12 +121,12 @@ func (a OwnerAliases) MatchKeys(team string) []string {
 
 // OwnerMatches reports whether a resolved owner satisfies a filter's MatchKeys.
 func OwnerMatches(team string, matchKeys []string) bool {
-	k := OwnerFoldKey(team)
+	k := NormalizeOwner(team)
 	return k != "" && slices.Contains(matchKeys, k)
 }
 
 // ValidateOwnerConfig checks stored owner tag keys and alias groups: bounded
-// sizes, no blank or oversized label, and no label (by OwnerFoldKey) in two
+// sizes, no blank or oversized label, and no label (by NormalizeOwner) in two
 // groups — a label that names two teams names neither.
 func ValidateOwnerConfig(tagKeys []string, groups []OwnerAliasGroup) error {
 	if len(tagKeys) > MaxOwnerTagKeys {
@@ -162,7 +147,7 @@ func ValidateOwnerConfig(tagKeys []string, groups []OwnerAliasGroup) error {
 	if len(groups) > MaxOwnerAliasGroups {
 		return fmt.Errorf("%w: at most %d alias groups", ErrInvalidOwnerConfig, MaxOwnerAliasGroups)
 	}
-	owner := map[string]string{} // fold key → canonical of the group holding it
+	owner := map[string]string{} // NormalizeOwner key → canonical of the group holding it
 	for _, g := range groups {
 		if len(g.Aliases) == 0 {
 			return fmt.Errorf("%w: alias group %q has no aliases", ErrInvalidOwnerConfig, g.Canonical)
@@ -171,7 +156,7 @@ func ValidateOwnerConfig(tagKeys []string, groups []OwnerAliasGroup) error {
 			return fmt.Errorf("%w: alias group %q has more than %d aliases", ErrInvalidOwnerConfig, g.Canonical, MaxAliasesPerGroup)
 		}
 		for _, label := range append([]string{g.Canonical}, g.Aliases...) {
-			k := OwnerFoldKey(label)
+			k := NormalizeOwner(label)
 			switch {
 			case k == "":
 				return fmt.Errorf("%w: alias group %q has a blank label", ErrInvalidOwnerConfig, g.Canonical)

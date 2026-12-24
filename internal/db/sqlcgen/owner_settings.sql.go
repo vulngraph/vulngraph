@@ -34,6 +34,32 @@ func (q *Queries) GetOwnerSettings(ctx context.Context) (GetOwnerSettingsRow, er
 	return i, err
 }
 
+const getOwnerSettingsForUpdate = `-- name: GetOwnerSettingsForUpdate :one
+SELECT tag_keys, aliases, updated_by, updated_at FROM owner_settings WHERE id = 1 FOR UPDATE
+`
+
+type GetOwnerSettingsForUpdateRow struct {
+	TagKeys   []string
+	Aliases   []byte
+	UpdatedBy string
+	UpdatedAt time.Time
+}
+
+// The stored row under the lock the following Put takes in the same
+// transaction, so the audit row's before value is exact. pgx.ErrNoRows when
+// nothing was ever saved.
+func (q *Queries) GetOwnerSettingsForUpdate(ctx context.Context) (GetOwnerSettingsForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getOwnerSettingsForUpdate)
+	var i GetOwnerSettingsForUpdateRow
+	err := row.Scan(
+		&i.TagKeys,
+		&i.Aliases,
+		&i.UpdatedBy,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const putOwnerSettings = `-- name: PutOwnerSettings :one
 INSERT INTO owner_settings (id, tag_keys, aliases, updated_by, updated_at)
 VALUES (1, $1, $2, $3, now())

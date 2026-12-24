@@ -27,10 +27,11 @@ func (f *fakeRepo) Get(context.Context) (Settings, error) {
 	return f.saved, f.getErr
 }
 
-func (f *fakeRepo) Put(_ context.Context, s Settings) (Settings, error) {
+func (f *fakeRepo) Put(_ context.Context, s Settings) (Settings, Settings, error) {
 	s.UpdatedAt = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	before := f.saved
 	f.saved = s
-	return s, nil
+	return before, s, nil
 }
 
 type fakeSuggester struct{ counts []asset.FacetCount }
@@ -39,10 +40,14 @@ func (f fakeSuggester) OwnerKeySuggestions(context.Context) ([]asset.FacetCount,
 	return f.counts, true, nil
 }
 
-type fakeAudit struct{ actions []string }
+type fakeAudit struct {
+	actions []string
+	details []map[string]any
+}
 
-func (f *fakeAudit) Record(_ context.Context, action, _, _ string, _ map[string]any) {
+func (f *fakeAudit) Record(_ context.Context, action, _, _ string, details map[string]any) {
 	f.actions = append(f.actions, action)
+	f.details = append(f.details, details)
 }
 
 func signedIn() context.Context {
@@ -62,12 +67,22 @@ func TestPut_ValidatesTrimsAuditsAndRefreshesTheCache(t *testing.T) {
 	require.Equal(t, "product-security", saved.Aliases[0].Canonical)
 	require.Equal(t, []string{"prodsec", "security"}, saved.Aliases[0].Aliases)
 	require.Equal(t, []string{AuditActionUpdate}, audit.actions)
+	require.Equal(t, map[string]any{
+		"before": map[string]any{"tag_keys": []string{}, "alias_groups": []map[string]any{}},
+		"after": map[string]any{"tag_keys": []string{"owned_by"}, "alias_groups": []map[string]any{
+			{"canonical": "product-security", "aliases": []string{"prodsec", "security"}},
+		}},
+	}, audit.details[0], "the row records the alias groups and tag keys before and after")
+
+	_, err = svc.Put(signedIn(), Settings{TagKeys: []string{"squad"}})
+	require.NoError(t, err)
+	require.Equal(t, audit.details[0]["after"], audit.details[1]["before"], "the before value is the configuration it replaced")
 
 	cfg, err := svc.OwnerConfig(context.Background())
 	require.NoError(t, err)
 	require.Zero(t, repo.gets, "a save refreshes this pod's cache without a read")
-	require.Equal(t, "product-security", cfg.Aliases.Canonical("prodsec"))
-	require.Equal(t, []string{"owned_by"}, cfg.TagKeys)
+	require.Equal(t, "", cfg.Aliases.Canonical(""))
+	require.Equal(t, []string{"squad"}, cfg.TagKeys)
 }
 
 func TestPut_RefusesInvalidAndAPIKeys(t *testing.T) {

@@ -46,6 +46,9 @@ func (f *listFake) List(ctx context.Context, filter Filter) ([]Asset, error) {
 
 func (f *listFake) ListScan(ctx context.Context, filter Filter, n int) ([]Asset, error) {
 	filter.Limit = n
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	return f.fakeRepo.List(ctx, filter)
 }
 

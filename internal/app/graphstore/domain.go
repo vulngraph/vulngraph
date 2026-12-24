@@ -217,7 +217,7 @@ var SchemaVersion = registryFingerprint()
 
 // schemaLoadRevision is bumped for a loading-set change the registry and the
 // DDL do not show.
-const schemaLoadRevision = "7"
+const schemaLoadRevision = "8"
 
 func registryFingerprint() string {
 	h := sha256.New()

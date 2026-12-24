@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -49,4 +50,21 @@ func TestCorrelateWorker_PartialRequestsEngineRebuildOnlyWhenGraphIsEmpty(t *tes
 			require.Equal(t, tt.want, inserts)
 		})
 	}
+}
+
+// A failed full sweep still requests the graph sync: the graph is rebuilt only
+// on request, and without one it would keep serving the last good sweep's
+// "not reached" after that sweep has gone stale.
+func TestCorrelateWorker_FailedFullSweepRequestsEngineRebuild(t *testing.T) {
+	inserts := 0
+	w := &CorrelateWorker{
+		correlate: &fakeCorrelator{err: errors.New("staged rule can_assume: complete context bytes")},
+		engine:    EngineSyncFn(func(context.Context) error { return nil }),
+		insertRebuild: func(context.Context) error {
+			inserts++
+			return nil
+		},
+	}
+	require.Error(t, w.Work(t.Context(), correlateJob(time.Now(), nil)))
+	require.Equal(t, 1, inserts)
 }

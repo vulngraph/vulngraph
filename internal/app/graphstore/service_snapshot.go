@@ -154,6 +154,7 @@ func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) er
 	adj := buildBlastAdjacency(snap.Assets, snap.Edges)
 	s.blastAdj.Store(adj)
 	s.setLastHops(ov, snap.ReachComplete, adj.nodeIDs())
+	s.reachUntil.Store(reachClaimUntil(snap.ExposureSweptAt))
 	s.prewarmSignalCache(sigByResource)
 	s.resetSignalBaseline(sigByResource)
 

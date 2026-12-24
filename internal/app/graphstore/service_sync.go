@@ -233,6 +233,8 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 			// the graph is current, and the freshness gauge must not read as stale.
 			s.lastBuiltAt.Store(time.Now().UnixNano())
 			s.emptyConfirmed.Store(s.nodeCount.Load() == 0)
+			// The served graph is this load set, so this sweep now stands behind it.
+			s.reachUntil.Store(reachClaimUntil(edgeRes.ExposureSweptAt))
 			// The live graph holds this shape (topo digest matched), so it is a valid
 			// baseline. Recording it on the cheap paths too is what keeps the gate armed
 			// after a warm start, where the snapshot seeds a digest that then matches and
@@ -274,6 +276,7 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 		if refreshed {
 			s.lastDigest.Store(&dig)
 			s.lastBuiltAt.Store(time.Now().UnixNano())
+			s.reachUntil.Store(reachClaimUntil(edgeRes.ExposureSweptAt))
 			s.fidelity.publishedShape(cand)
 			clearRefusalRecord(refusalRecordPath(s.snapshotPath))
 			s.recordLoad(loadVersion)
@@ -346,6 +349,7 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	adj := buildBlastAdjacency(allAssets, allEdges)
 	s.blastAdj.Store(adj)
 	s.setLastHops(ov, reachComplete, adj.nodeIDs())
+	s.reachUntil.Store(reachClaimUntil(edgeRes.ExposureSweptAt))
 	s.prewarmSignalCache(sigByResource)
 	s.resetSignalBaseline(sigByResource)
 	s.endSignalChange()
@@ -378,6 +382,7 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 			Edges:              allEdges,
 			ReachComplete:      reachComplete,
 			ExposureView:       edgeRes.ExposureView,
+			ExposureSweptAt:    edgeRes.ExposureSweptAt,
 			EdgeFetchComplete:  edgeRes.FetchComplete(),
 			AssetFetchComplete: !assetRes.Truncated,
 		}

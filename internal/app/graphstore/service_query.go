@@ -386,7 +386,7 @@ func (s *Service) IsExposedEdge(ctx context.Context, id string) (bool, error) {
 // matchSeed, which runs one query for every seedable label.
 func (s *Service) NodeSignals(ctx context.Context, id string) (NodeSignals, error) {
 	if v, ok := s.nodeSignalsCache.Load(id); ok {
-		return v.(NodeSignals), nil
+		return s.servedReach(v.(NodeSignals)), nil
 	}
 	sig := NodeSignals{InternetHops: ReachUnknown}
 	found := false
@@ -413,7 +413,7 @@ func (s *Service) NodeSignals(ctx context.Context, id string) (NodeSignals, erro
 	if err == nil && found {
 		s.nodeSignalsCache.Store(id, sig)
 	}
-	return sig, err
+	return s.servedReach(sig), err
 }
 
 // TryNodeSignals is the non-blocking variant of NodeSignals: it returns
@@ -424,7 +424,7 @@ func (s *Service) NodeSignals(ctx context.Context, id string) (NodeSignals, erro
 // hits (the common case post-sync) never touch the pool.
 func (s *Service) TryNodeSignals(ctx context.Context, id string) (NodeSignals, error) {
 	if v, ok := s.nodeSignalsCache.Load(id); ok {
-		return v.(NodeSignals), nil
+		return s.servedReach(v.(NodeSignals)), nil
 	}
 	sig := NodeSignals{InternetHops: ReachUnknown}
 	found := false
@@ -451,7 +451,7 @@ func (s *Service) TryNodeSignals(ctx context.Context, id string) (NodeSignals, e
 	if err == nil && found {
 		s.nodeSignalsCache.Store(id, sig)
 	}
-	return sig, err
+	return s.servedReach(sig), err
 }
 
 // DeployedWorkloadExposed checks whether any workload deployed from the given

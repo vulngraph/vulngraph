@@ -49,6 +49,10 @@ type GraphSnapshot struct {
 	// snapshot) holds no asset: every node the walk does not reach is unknown
 	// until the next sync rebuilds.
 	ExposureView time.Time
+	// ExposureSweptAt is the writing build's asset.EdgeSyncResult.ExposureSweptAt,
+	// so a replay serves "not reached" only while that sweep is fresh. Zero (an
+	// older snapshot) vouches for nothing.
+	ExposureSweptAt time.Time
 	// EdgeFetchComplete is the writing build's asset.EdgeSyncResult.FetchComplete.
 	// Not implied by publication: a cold pod can publish a partial fetch.
 	EdgeFetchComplete bool

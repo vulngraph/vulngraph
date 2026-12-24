@@ -389,6 +389,36 @@ func (s *Service) lastReach() (reachOverlay, bool, []string) {
 	return s.lastOverlay, s.lastReachDone, s.lastNodeIDs
 }
 
+// reachClaimUntil is when the exposure sweep that completed at sweptAt leaves
+// the edge freshness window (asset.SweepFresh), as unix-nanos; 0 when no
+// sweep stood behind the build.
+func reachClaimUntil(sweptAt time.Time) int64 {
+	if sweptAt.IsZero() {
+		return 0
+	}
+	return sweptAt.Add(graphschema.EdgeFreshnessWindow).UnixNano()
+}
+
+// reachClaimed reports whether the sweep behind the served graph is still
+// fresh at now. The graph is rebuilt only when a sync runs, and correlation
+// that keeps failing triggers none, so a build's "not reached" would
+// otherwise outlive the sweep that stood behind it.
+func (s *Service) reachClaimed(now time.Time) bool {
+	until := s.reachUntil.Load()
+	return until != 0 && now.UnixNano() <= until
+}
+
+// servedReach is the chokepoint every NodeSignals answer passes: a node the
+// build measured as not reached (ReachNone) is unknown once the sweep behind
+// that measurement has gone stale, so must-fix never reads it as contained
+// and the reachability factor contributes nothing.
+func (s *Service) servedReach(sig NodeSignals) NodeSignals {
+	if sig.InternetHops == ReachNone && !s.reachClaimed(time.Now()) {
+		sig.InternetHops = ReachUnknown
+	}
+	return sig
+}
+
 // cachedSignals keeps rollup evidence for resources outside topology without
 // treating their absence as proof of safety.
 func (o reachOverlay) cachedSignals(id string, sig NodeSignals, rollup map[string]NodeSignals, notReached int, loaded bool) NodeSignals {

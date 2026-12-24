@@ -3,6 +3,7 @@ package graphstore
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -19,7 +20,7 @@ func (s stubAssets) ListAll(context.Context, asset.SyncProjection) (asset.AssetS
 type stubEdges struct{ e []asset.Edge }
 
 func (s stubEdges) AllEdges(context.Context, asset.SyncProjection) (asset.EdgeSyncResult, error) {
-	return asset.EdgeSyncResult{Edges: s.e, ExposureView: fixtureSweepView}, nil
+	return asset.EdgeSyncResult{Edges: s.e, ExposureView: fixtureSweepView, ExposureSweptAt: time.Now()}, nil
 }
 
 // VerifyDepartedAssets: no asset-table model in this stub, so nothing is ever

@@ -135,12 +135,14 @@ func TestAllEdges_ExposureView(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, out.ExposureUnswept)
 	assert.Equal(t, repo.sweep.ViewVersion, out.ExposureView)
+	assert.Equal(t, repo.sweep.CompletedAt, out.ExposureSweptAt, "the graph serves its not-reached only while this sweep is fresh")
 
 	repo.sweep = Sweep{}
 	out, err = NewService(repo).AllEdges(t.Context(), SyncProjection{})
 	require.NoError(t, err)
 	assert.True(t, out.ExposureUnswept)
 	assert.True(t, out.ExposureView.IsZero())
+	assert.True(t, out.ExposureSweptAt.IsZero())
 }
 
 func TestFirstSeenAfterView(t *testing.T) {

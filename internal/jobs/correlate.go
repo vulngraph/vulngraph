@@ -287,6 +287,14 @@ func (w *CorrelateWorker) workFull(ctx context.Context, refreshID int64) error {
 	n, err := w.sweep(ctx, true, run)
 	if err != nil {
 		w.metrics.ObserveCorrelateSweep("full", correlateSweepStatus(err))
+		// The graph is rebuilt only on request, so a failed sweep requests one
+		// too: the sync re-reads the sweep marker, and once no fresh sweep stands
+		// behind the edges, the rebuilt graph serves not-reached nodes as
+		// unknown rather than keeping the last good sweep's answer. Unchanged
+		// input costs only the read (the load digest skips the rebuild).
+		if refreshID == 0 {
+			w.enqueueEngineRebuild(ctx)
+		}
 		return fmt.Errorf("workFull: %w", err)
 	}
 

@@ -447,6 +447,11 @@ type EdgeSyncResult struct {
 	// (FirstSeenAfterView), so the reach walk reads it unknown, never
 	// unreachable, as SweepCovers does for its blast walk.
 	ExposureView time.Time
+	// ExposureSweptAt is when that sweep completed, zero when ExposureUnswept.
+	// A graph built from these edges may call a node unreachable only while
+	// the sweep is still fresh (SweepFresh): correlation that stops after the
+	// build leaves the build's answer standing with nothing behind it.
+	ExposureSweptAt time.Time
 }
 
 // FetchComplete reports whether the fetch covered every synced edge tier in

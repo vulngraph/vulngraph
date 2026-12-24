@@ -156,7 +156,7 @@ func (s *Service) runInventoryQuery(ctx context.Context, name string, params map
 		}
 		n.InternetHops = explore.ReachDistance{}
 		if cached, ok := s.nodeSignalsCache.Load(n.ID); ok {
-			sig := cached.(NodeSignals)
+			sig := s.servedReach(cached.(NodeSignals))
 			n.MaxScore = sig.MaxScore
 			n.HasKEV = sig.HasKEV
 			n.Exploitable = sig.Exploitable

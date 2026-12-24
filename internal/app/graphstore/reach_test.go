@@ -669,6 +669,7 @@ func TestSyncFromSources_PrewarmsFindingFreeNode(t *testing.T) {
 func TestFindingOnlyResourceKeepsUnknownReach(t *testing.T) {
 	s := &Service{}
 	s.setLastHops(reachOverlay{}, true, []string{"isolated"})
+	s.reachUntil.Store(reachClaimUntil(time.Now()))
 	s.blastAdj.Store(buildBlastAdjacency([]asset.Asset{{ID: "isolated", Type: "ec2_instance"}}, nil))
 	s.prewarmSignalCache(map[string]NodeSignals{"external": {PrivescCount: 1}})
 	check := func(wantCount int) {

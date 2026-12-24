@@ -280,3 +280,23 @@ decision reuses its cached plan only when its fingerprint without the blast walk
 recorded, notified, counted as a repeat or cached (`respond.freshnessOnly`). Any other change (band,
 KEV, check, exposure) reasons as usual. A resource the newest sweep has not reached is no outage. The class an
 outage can raise, `elevated`, does not alert.
+
+## Amendment (2026-12-24) — reach, supply-chain lineage and identity blast honesty
+
+A live MCP accuracy audit found three more ways a must-fix input read as a measurement when it
+was not one.
+
+**1. A served "not reached" outlived the sweep behind it.** The reach walk's `ReachNone` was
+gated on the exposure sweep being fresh when the graph was built, but the graph is rebuilt only
+when a sync is requested, and a failed full correlation sweep requested none. While correlation
+kept failing, the last good build kept serving `ReachNone`, and its findings stayed `contained`.
+
+Decision: the reach claim carries its own expiry. `asset.EdgeSyncResult.ExposureSweptAt` (also in
+the snapshot) is when the sweep behind the seeds completed; the graph serves a `ReachNone` only
+while that sweep is fresh (`asset.SweepFresh`), at the one chokepoint every node-signal read
+passes (`graphstore.Service.servedReach`). Past it the node is `ReachUnknown`, so the contained
+gate does not fire and the reachability factor contributes nothing. A failed full sweep also
+requests the graph sync, so the rebuilt graph's own rows (explore and Cypher read them) degrade
+too; an unchanged load set costs only the read. A node first seen after the sweep's view stays
+`ReachUnknown` as before (`asset.FirstSeenAfterView`, the predicate `asset.SweepCovers` applies to
+the blast walk). The graph schema load revision moved to 8.

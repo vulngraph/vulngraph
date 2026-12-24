@@ -160,6 +160,7 @@ func (s *Service) AllEdges(ctx context.Context, proj SyncProjection) (EdgeSyncRe
 	out.ExposureUnswept = err != nil || !SweepFresh(sweep, s.now())
 	if !out.ExposureUnswept {
 		out.ExposureView = sweep.ViewVersion
+		out.ExposureSweptAt = sweep.CompletedAt
 	}
 	return out, nil
 }

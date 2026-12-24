@@ -105,7 +105,9 @@ limits are in [capabilities](capabilities.md).
 - **"Contained" needs a recent exposure sweep.** The graph reach walk calls a node
   unreachable (must-fix `contained`) only when a full exposure sweep completed within the edge
   freshness window, the same evidence the asset exposure tier needs. Without one every node the
-  walk did not reach is unknown. A node whose own metadata claims exposure that no edge draws is
+  walk did not reach is unknown, and that holds while the graph is served as well as when it is
+  built: once the sweep behind the served graph is older than the window, every node it did not
+  reach is served as unknown until a rebuild. A node whose own metadata claims exposure that no edge draws is
   unknown too, and so is a node first seen after the sweep's inventory view. One gap remains:
   the exposure tier also reads unknown for an existing asset whose row was re-written after the
   latest sweep's view (a re-collected asset), while the walk, which reads first-seen times but not

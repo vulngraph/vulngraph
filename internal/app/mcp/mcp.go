@@ -144,6 +144,11 @@ type (
 	// ConnectorLister lists available connectors. connector.Service implements it.
 	ConnectorLister interface {
 		List(ctx context.Context, enabledOnly bool) ([]connector.Connector, error)
+		// AllScopeReads is each connector's oldest full scope reads.
+		AllScopeReads(ctx context.Context) (map[string]connector.ScopeReads, error)
+		// AWSConnectorAccounts maps each enabled AWS connector's account to
+		// the connector's id.
+		AWSConnectorAccounts(ctx context.Context) (map[string]string, error)
 	}
 	// ActionExecutor runs a cloud remediation action. *executor.Service satisfies it.
 	ActionExecutor interface {

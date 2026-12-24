@@ -11874,6 +11874,13 @@ var mutations = []Mutation{
 		Why:  "get_agent_queue and list_my_proposals say nothing when the read reached its limit, so a full page reads as the whole queue",
 	},
 	{
+		Guard: "TestListConnectors_ScopeReadsAndAccounts", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_cloud.go",
+		Old:  "\tresp := connector.ListResponses(all, reads, readsErr)\n",
+		New:  "\tresp := connector.ListResponses(all, reads, readsErr)[:0:0]\n\tresp = append(resp, connector.ListResponses(all, nil, nil)...)\n",
+		Why:  "list_connectors leaves out the scope reads GET /api/connectors carries, so an agent cannot see which region or repository a partial connector last read",
+	},
+	{
 		Guard: "TestEveryPagedToolPagesARealList", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_compliance.go",
 		Old:  "\t\treturn \"items\"\n",

@@ -78,9 +78,9 @@ func (p ChangeProbe) Scopes() []string {
 	return out
 }
 
-// probeIgnoredSources are services whose writes change nothing the inventory
+// probeIgnoredServices are services whose writes change nothing the inventory
 // holds: sign-in, session credentials and the console shell.
-var probeIgnoredSources = map[string]bool{
+var probeIgnoredServices = map[string]bool{
 	"sts.amazonaws.com":        true,
 	"signin.amazonaws.com":     true,
 	"sso-oauth.amazonaws.com":  true,
@@ -121,11 +121,11 @@ var probeIgnoredEvents = map[string]bool{
 	"athena.amazonaws.com/StartQueryExecution":                 true,
 }
 
-// probeGlobalSources are the services the global services scope reads
+// probeGlobalServices are the services the global services scope reads
 // (globalservices.go). Their events belong to that scope whichever region
 // CloudTrail records them in: Identity Center's in its home region, S3's in
 // the bucket's.
-var probeGlobalSources = map[string]bool{
+var probeGlobalServices = map[string]bool{
 	"iam.amazonaws.com":           true,
 	"organizations.amazonaws.com": true,
 	"route53.amazonaws.com":       true,
@@ -169,7 +169,7 @@ type cloudTrailRecord struct {
 // counts, so a format change can only bring syncs forward.
 func relevantWrite(ev cloudtrailtypes.Event, self probeIdentity) bool {
 	source, name := sdk.ToString(ev.EventSource), sdk.ToString(ev.EventName)
-	if ev.EventTime == nil || probeIgnoredSources[source] || probeIgnoredEvents[source+"/"+name] {
+	if ev.EventTime == nil || probeIgnoredServices[source] || probeIgnoredEvents[source+"/"+name] {
 		return false
 	}
 	var r cloudTrailRecord
@@ -234,7 +234,7 @@ type probeScopes struct {
 // scopeOf is the scope an event recorded in region belongs to, "" if none
 // the probe reads.
 func (s probeScopes) scopeOf(region, globalRegion, source string) string {
-	if s.global && probeGlobalSources[source] {
+	if s.global && probeGlobalServices[source] {
 		return globalServicesScope
 	}
 	if _, ok := s.cutoff[region]; ok {

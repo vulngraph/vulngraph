@@ -572,7 +572,7 @@ func TestCHRepo_ResolvedFindingsExcludedFromAggregates(t *testing.T) {
 	require.Zero(t, sum.BySeverity[SeverityCritical], "the resolved critical must not linger in the dashboard")
 	require.Equal(t, 1, sum.BySeverity[SeverityHigh])
 
-	clusters, totalChecks, err := repo.Clusters(ctx, Filter{Source: src})
+	clusters, totalChecks, err := repo.Clusters(ctx, Filter{Source: src}, ClusterPage{})
 	require.NoError(t, err)
 	require.Len(t, clusters, 1)
 	require.Equal(t, 1, totalChecks, "total_checks counts post-HAVING clusters, before the LIMIT")

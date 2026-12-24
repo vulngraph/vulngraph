@@ -7,6 +7,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -63,13 +64,17 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 		Annotations: annRead,
 		pages:       "items",
 		Description: "One page of the agent decision trail, newest first, as GET /api/decisions: each decision's action, actor, target finding (title and resource), " +
-			"the fix guidance if one fits and its confidence_reason. details (the decision's raw audit record: rationale, concerns, plan notes) and target_remediation " +
-			"are left out unless include_details is true; get_finding_context carries the full reasoning of one finding. " + coldStartNote +
+			"the fix guidance if one fits and its confidence_reason. details (the decision's audit record as an object: rationale, concerns, plan notes) and target_remediation " +
+			"are left out unless include_details is true; get_finding_context carries the full reasoning of one finding. " +
+			"target_id (a finding id), outcome and action_class narrow the read itself, so a filtered page is never a filter over a page already cut. " + coldStartNote +
 			" next_cursor is present when more remain; pass it as cursor for the next page. Read only.",
 		InputSchema: objSchema(map[string]any{
 			"limit":           intProp(fmt.Sprintf("page size (1-%d, default %d)", respond.DecisionsPageLimit, defaultDecisionsLimit)),
 			"cursor":          strProp("next_cursor from the previous page"),
 			"include_details": boolProp("also return each decision's details and target_remediation (default false; use a small limit)"),
+			"target_id":       strProp("optional: only decisions on this finding id"),
+			"outcome":         strProp("optional: observed, escalated, parked_for_approval, suppressed_by_verdict, needs_action (escalated or parked) or safe_to_fix"),
+			"action_class":    strProp("optional: observe, remediate, modify, isolate or destroy"),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			limit, err := optionalInt(args, "limit")
@@ -90,19 +95,22 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 			if err != nil {
 				return nil, fmt.Errorf("list_decisions: %w", err)
 			}
-			page, err := d.DecisionsPage(ctx, cursor, limit, respond.DecisionFilter{})
-			if errors.Is(err, respond.ErrInvalidCursor) {
-				return nil, fmt.Errorf("list_decisions: %w: cursor is not one this server issued", errInvalidParams)
-			}
-			if err != nil {
-				return nil, fmt.Errorf("list_decisions: %w", err)
-			}
-			if !details {
-				for i := range page.Items {
-					page.Items[i].Details, page.Items[i].TargetRemediation = "", ""
+			var filter respond.DecisionFilter
+			for key, dst := range map[string]*string{"target_id": &filter.TargetID, "outcome": &filter.Outcome, "action_class": &filter.ActionClass} {
+				if *dst, err = optionalString(args, key); err != nil {
+					return nil, fmt.Errorf("list_decisions: %w", err)
 				}
 			}
-			return page, nil
+			page, err := d.DecisionsPage(ctx, cursor, limit, filter)
+			switch {
+			case errors.Is(err, respond.ErrInvalidCursor):
+				return nil, fmt.Errorf("list_decisions: %w: cursor is not one this server issued", errInvalidParams)
+			case errors.Is(err, respond.ErrInvalidFilter):
+				return nil, fmt.Errorf("list_decisions: %w: %w", errInvalidParams, err)
+			case err != nil:
+				return nil, fmt.Errorf("list_decisions: %w", err)
+			}
+			return decisionsPage(page, details), nil
 		},
 	})
 	h.register(tool{
@@ -157,4 +165,37 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 		},
 	})
 	return h
+}
+
+// decisionRow is a decision as list_decisions returns it: details is the
+// audit record as an object, not a JSON string inside JSON.
+type decisionRow struct {
+	respond.DecisionResponse
+	Details json.RawMessage `json:"details,omitempty"`
+}
+
+// decisionsListPage is respond.DecisionsPage with decisionRow items.
+type decisionsListPage struct {
+	Items      []decisionRow `json:"items"`
+	NextCursor string        `json:"next_cursor,omitempty"`
+}
+
+// decisionsPage shapes a trail page for MCP. A details record that is not a
+// JSON object or array is kept as a JSON string, so nothing is dropped.
+func decisionsPage(page respond.DecisionsPage, withDetails bool) decisionsListPage {
+	out := decisionsListPage{Items: make([]decisionRow, len(page.Items)), NextCursor: page.NextCursor}
+	for i, d := range page.Items {
+		row := decisionRow{DecisionResponse: d}
+		switch {
+		case !withDetails:
+			row.TargetRemediation = ""
+		case json.Valid([]byte(d.Details)) && len(d.Details) > 0 && (d.Details[0] == '{' || d.Details[0] == '['):
+			row.Details = json.RawMessage(d.Details)
+		case d.Details != "":
+			row.Details, _ = json.Marshal(d.Details)
+		}
+		row.DecisionResponse.Details = ""
+		out.Items[i] = row
+	}
+	return out
 }

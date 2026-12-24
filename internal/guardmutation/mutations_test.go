@@ -11266,8 +11266,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestListDecisions_DefaultPageIsLean", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_decisions.go",
-		Old:  "\t\t\tif !details {\n",
-		New:  "\t\t\tif !details && false {\n",
+		Old:  "\t\tcase !withDetails:\n",
+		New:  "\t\tcase false:\n",
 		Why:  "every default list_decisions row carries its raw audit details, the bulk of an oversized page",
 	},
 	{
@@ -11844,6 +11844,34 @@ var mutations = []Mutation{
 		Old:  "\t\t\t\tout[\"next_cursor\"] = asset.EncodeDriftCursor(read.Next)\n",
 		New:  "",
 		Why:  "list_drift_events gives no cursor, so events past the cap in the window (215 of 422) cannot be reached",
+	},
+	{
+		Guard: "TestDecisionsPage_KeepsDetailsThatAreNotAnObject", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_decisions.go",
+		Old:  "\t\t\trow.Details = json.RawMessage(d.Details)\n",
+		New:  "\t\t\trow.Details, _ = json.Marshal(d.Details)\n",
+		Why:  "list_decisions returns details as a JSON string inside JSON, so an agent must parse it twice",
+	},
+	{
+		Guard: "TestListDecisions_FiltersReachTheTrail", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_decisions.go",
+		Old:  "page, err := d.DecisionsPage(ctx, cursor, limit, filter)",
+		New:  "page, err := d.DecisionsPage(ctx, cursor, limit, respond.DecisionFilter{})",
+		Why:  "list_decisions ignores target_id, outcome and action_class, so a filtered call returns the unfiltered trail",
+	},
+	{
+		Guard: "TestListFindingClusters_PagesByCursor", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_views.go",
+		Old:  "finding.ClusterPage{Offset: offset}",
+		New:  "finding.ClusterPage{}",
+		Why:  "list_finding_clusters' cursor reads the first page again, so the checks past the first page are unreachable",
+	},
+	{
+		Guard: "TestLimitedList_IsTheListEnvelope", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_agent.go",
+		Old:  "\"truncated\": len(items) >= limit}",
+		New:  "\"truncated\": limit < 0}",
+		Why:  "get_agent_queue and list_my_proposals say nothing when the read reached its limit, so a full page reads as the whole queue",
 	},
 	{
 		Guard: "TestEveryPagedToolPagesARealList", Pkg: "./internal/app/mcp",

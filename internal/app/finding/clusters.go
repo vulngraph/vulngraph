@@ -116,8 +116,15 @@ const clustersByCheck = `SELECT
 		) fe ON legacy.id = fe.id
 	)
 	GROUP BY source, check_id, granted_by
-	ORDER BY max_score DESC, instances DESC
-	LIMIT ?`
+	ORDER BY max_score DESC, instances DESC, source, check_id, granted_by
+	LIMIT ? OFFSET ?`
+
+// ClusterPage is where a page of the cluster list starts: after the first
+// Offset clusters (Filter.Limit sizes it). The list pages by offset because
+// its order is over aggregates.
+type ClusterPage struct {
+	Offset int
+}
 
 // clusterLimit caps the cluster list. The original "tens of distinct checks"
 // assumption is false at scale — every CVE is its own check_id, so the estate
@@ -130,15 +137,17 @@ const clusterLimit = 500
 // Clusters returns findings grouped by check, worst-score first, plus the true
 // number of clusters before the LIMIT so callers can disclose truncation.
 // f.Limit, when set, returns fewer than clusterLimit.
+// page selects the clusters; source and check id break score ties, so the
+// pages of an unchanged estate neither repeat nor skip a cluster.
 // Source, CheckIDIn, Category, Provider and Search narrow the instances; when
 // they do, the total is that of the narrowed set. Other Filter fields are
 // ignored (a per-check rollup filtered by score/severity would hide instances
 // that belong to the cluster).
-func (r *CHRepo) Clusters(ctx context.Context, f Filter) ([]Cluster, int, error) {
+func (r *CHRepo) Clusters(ctx context.Context, f Filter, page ClusterPage) ([]Cluster, int, error) {
 	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	query, args := clustersQuery(f)
+	query, args := clustersQuery(f, page)
 
 	var out []Cluster
 	var totalChecks uint64
@@ -183,7 +192,7 @@ func (r *CHRepo) Clusters(ctx context.Context, f Filter) ([]Cluster, int, error)
 // read; a filter narrows the aggregated rows first: identity columns directly,
 // and the search through the ids whose rows ever matched, rechecked on each
 // id's latest version.
-func clustersQuery(f Filter) (string, []any) {
+func clustersQuery(f Filter, page ClusterPage) (string, []any) {
 	var conds []string
 	var args []any
 	if f.Source != "" {
@@ -205,15 +214,16 @@ func clustersQuery(f Filter) (string, []any) {
 	if f.Limit > 0 && f.Limit < clusterLimit {
 		limit = f.Limit
 	}
+	offset := max(page.Offset, 0)
 	if len(conds) == 0 {
-		return clustersLatestRows, []any{limit}
+		return clustersLatestRows, []any{limit, offset}
 	}
 	query := fmt.Sprintf(clustersByCheck, "WHERE "+strings.Join(conds, " AND "), having)
-	return query, append(args, limit)
+	return query, append(args, limit, offset)
 }
 
 // Clusters returns findings grouped by check, worst-score first — the triage
 // view — plus the true cluster count before the LIMIT.
-func (s *Service) Clusters(ctx context.Context, f Filter) ([]Cluster, int, error) {
-	return s.repo.Clusters(ctx, f)
+func (s *Service) Clusters(ctx context.Context, f Filter, page ClusterPage) ([]Cluster, int, error) {
+	return s.repo.Clusters(ctx, f, page)
 }

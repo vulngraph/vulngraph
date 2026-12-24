@@ -9243,6 +9243,8 @@ export interface operations {
                 outcome?: "observed" | "escalated" | "parked_for_approval" | "suppressed_by_verdict" | "needs_action" | "safe_to_fix";
                 /** @description Filter to decisions whose plan has this action class. ANDs with outcome. An unrecognized value 400s. */
                 action_class?: "observe" | "remediate" | "modify" | "isolate" | "destroy";
+                /** @description Filter to decisions on this target (a finding id). ANDs with the other filters. */
+                target_id?: string;
             };
             header?: never;
             path?: never;

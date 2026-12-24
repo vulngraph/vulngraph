@@ -148,6 +148,16 @@ func workView(w agentwork.WorkItem) map[string]any {
 	return out
 }
 
+// limitedList is the list envelope of a tool that reads at most limit rows
+// and takes no cursor: items, and truncated when the read reached its limit,
+// so more may exist (narrow the call to read them).
+func limitedList(items []map[string]any, limit int) map[string]any {
+	if limit <= 0 || limit > agentwork.MaxListLimit {
+		limit = agentwork.MaxListLimit
+	}
+	return map[string]any{"items": items, "returned": len(items), "truncated": len(items) >= limit}
+}
+
 func workViews(items []agentwork.WorkItem) []map[string]any {
 	out := make([]map[string]any, len(items))
 	for i, w := range items {
@@ -238,7 +248,8 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 	h.register(tool{
 		Name:        "list_my_proposals",
 		Annotations: annRead,
-		Description: "Your proposals, newest first, optionally by status (pending, approved, denied, changes_requested, superseded, withdrawn, executing, executed, failed, outcome_unknown).",
+		Description: "Your proposals, newest first, optionally by status (pending, approved, denied, changes_requested, superseded, withdrawn, executing, executed, failed, outcome_unknown), as {items, returned, truncated}: " +
+			"truncated true means the read reached limit, so more may exist; narrow by status to read them.",
 		InputSchema: objSchema(map[string]any{
 			"statuses": strListProp("statuses to include; empty is all"),
 			"limit":    intProp(fmt.Sprintf("at most this many (1-%d)", agentwork.MaxListLimit)),
@@ -252,7 +263,7 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 			for i, p := range ps {
 				out[i] = proposalView(p)
 			}
-			return out, nil
+			return limitedList(out, intArg(args, "limit", 0)), nil
 		},
 	})
 	h.register(tool{
@@ -297,7 +308,7 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 		Annotations: annRead,
 		Description: "Your queue, oldest first: investigations people handed to agents (investigate), review requests for " +
 			"other agents' proposals (review), and decisions on your proposals (proposal_decided: approved ones say until when " +
-			"execute_proposal may run them). Claim an item before working on it.",
+			"execute_proposal may run them). Claim an item before working on it. Returns {items, returned, truncated}: truncated true means the read reached limit, so more may exist; narrow by kinds to read them.",
 		InputSchema: objSchema(map[string]any{
 			"kinds": strListProp("investigate, review, proposal_decided; empty is all"),
 			"limit": intProp(fmt.Sprintf("at most this many (1-%d)", agentwork.MaxListLimit)),
@@ -307,7 +318,7 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 			if err != nil {
 				return nil, agentWorkError("get_agent_queue", err)
 			}
-			return workViews(items), nil
+			return limitedList(workViews(items), intArg(args, "limit", 0)), nil
 		},
 	})
 	h.register(tool{

@@ -395,11 +395,11 @@ func TestLargeJoinCosts(t *testing.T) {
 							if mode == "candidate" && report.Experiment == "latest_enrichment_keys" {
 								rows, total, callErr = readJoinClustersCandidate(ctx, app, source, report.Experiment)
 							} else if currentProduction {
-								rows, total, callErr = findingRepo.Clusters(ctx, finding.Filter{Source: source})
+								rows, total, callErr = findingRepo.Clusters(ctx, finding.Filter{Source: source}, finding.ClusterPage{})
 							} else if mode == "candidate" && (report.Experiment == "enrichment_keys" || report.Experiment == "latest_rows") {
 								rows, total, callErr = readJoinClustersCandidate(ctx, app, source, report.Experiment)
 							} else if report.Experiment == "" {
-								rows, total, callErr = findingRepo.Clusters(ctx, finding.Filter{Source: source})
+								rows, total, callErr = findingRepo.Clusters(ctx, finding.Filter{Source: source}, finding.ClusterPage{})
 							} else {
 								rows, total, callErr = readJoinClustersCandidate(ctx, app, source, "baseline_rows")
 							}

@@ -16,7 +16,7 @@ type Repo interface {
 	List(ctx context.Context, f Filter) ([]Finding, error)
 	EnrichmentCandidates(ctx context.Context, f Filter) (EnrichmentPage, error)
 	Summary(ctx context.Context, f Filter) (Summary, error)
-	Clusters(ctx context.Context, f Filter) ([]Cluster, int, error)
+	Clusters(ctx context.Context, f Filter, page ClusterPage) ([]Cluster, int, error)
 	RiskByResource(ctx context.Context, ids []string) (map[string]Risk, error)
 	RiskiestResources(ctx context.Context, limit int) ([]ResourceRisk, error)
 	RankResources(ctx context.Context, sel RankSelect) ([]RankedResource, error)

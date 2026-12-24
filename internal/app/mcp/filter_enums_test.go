@@ -49,3 +49,15 @@ func TestFilterEnums_RefuseUnknownValuesAndNameTheAllowed(t *testing.T) {
 		})
 	}
 }
+
+// get_agent_queue and list_my_proposals answer in the list envelope, never a
+// bare array, and say when the read reached its limit.
+func TestLimitedList_IsTheListEnvelope(t *testing.T) {
+	rows := []map[string]any{{"id": "a"}, {"id": "b"}}
+	got := limitedList(rows, 2)
+	require.Equal(t, rows, got["items"])
+	require.Equal(t, 2, got["returned"])
+	require.Equal(t, true, got["truncated"], "a read that reached its limit may hold more")
+	require.Equal(t, false, limitedList(rows, 5)["truncated"])
+	require.Equal(t, false, limitedList(rows, 0)["truncated"], "no limit is the server's cap")
+}

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -18,18 +19,37 @@ import (
 // fakeTrail is the decision trail behind the real respond.Handler, so MCP and
 // REST are driven by one source.
 type fakeTrail struct {
-	events   []respond.AuditEvent
-	summary  respond.DecisionsSummary
-	hotspots []respond.EscalationHotspot
-	err      error
-	log      *reads
-	gotLim   *int
+	events    []respond.AuditEvent
+	summary   respond.DecisionsSummary
+	hotspots  []respond.EscalationHotspot
+	err       error
+	log       *reads
+	gotLim    *int
+	gotFilter *respond.DecisionFilter
 }
 
-func (f fakeTrail) ListDecisions(_ context.Context, _ time.Time, _ string, limit int, _ respond.DecisionFilter) ([]respond.AuditEvent, error) {
+func (f fakeTrail) ListDecisions(_ context.Context, _ time.Time, _ string, limit int, filter respond.DecisionFilter) ([]respond.AuditEvent, error) {
 	f.log.add("ListDecisions")
 	*f.gotLim = limit
+	if f.gotFilter != nil {
+		*f.gotFilter = filter
+	}
 	return f.events, f.err
+}
+
+// detailsAsObjects is a REST decisions page as list_decisions returns it:
+// each details string parsed into the object it holds.
+func detailsAsObjects(t *testing.T, page any) any {
+	t.Helper()
+	for _, it := range page.(map[string]any)["items"].([]any) {
+		row := it.(map[string]any)
+		if s, ok := row["details"].(string); ok {
+			var v any
+			require.NoError(t, json.Unmarshal([]byte(s), &v))
+			row["details"] = v
+		}
+	}
+	return page
 }
 
 func (f fakeTrail) DecisionsSummary(context.Context) (respond.DecisionsSummary, error) {
@@ -108,7 +128,7 @@ func TestListDecisions_MatchesREST(t *testing.T) {
 
 	got := fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"limit": respond.DecisionsPageLimit, "include_details": true}))
 	rest := restBody(t, fx.rest.ListDecisions, "/api/decisions")
-	require.Equal(t, rest, any(got))
+	require.Equal(t, detailsAsObjects(t, rest), any(got), "the REST page, with details an object rather than a JSON string")
 	require.Len(t, got["items"], 2)
 	require.Equal(t, "Public bucket", got["items"].([]any)[0].(map[string]any)["target_title"], "targets are resolved to findings")
 	require.Equal(t, respond.DecisionsPageLimit, *fx.gotLim)
@@ -128,7 +148,7 @@ func TestListDecisions_DefaultPageIsLean(t *testing.T) {
 		require.Contains(t, it, "confidence_reason")
 	}
 	full := fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"include_details": true}))
-	require.Equal(t, `{"action_class":"observe"}`, full["items"].([]any)[0].(map[string]any)["details"])
+	require.Equal(t, map[string]any{"action_class": "observe"}, full["items"].([]any)[0].(map[string]any)["details"], "details is an object, not a JSON string")
 }
 
 // remediatedFindings resolves every target to a finding with realistic text.
@@ -213,10 +233,32 @@ func TestListDecisions_PagesWithTheCursor(t *testing.T) {
 	cursor, ok := page["next_cursor"].(string)
 	require.True(t, ok, "a full page carries next_cursor")
 	rest := restBody(t, fx.rest.ListDecisions, "/api/decisions?limit=2")
-	require.Equal(t, rest, any(page))
+	require.Equal(t, detailsAsObjects(t, rest), any(page))
 
 	next := fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"limit": 5, "cursor": cursor}))
 	require.NotContains(t, next, "next_cursor", "a short page is the last one")
+}
+
+// target_id, outcome and action_class reach the trail's own query, so a
+// filtered page is not a filter over a page already cut.
+func TestListDecisions_FiltersReachTheTrail(t *testing.T) {
+	var filter respond.DecisionFilter
+	fx := newDecisionFixture(fakeTrail{events: trailEvents(1), gotFilter: &filter}, fakeQueue{})
+	fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"target_id": "fa", "outcome": "needs_action", "action_class": "isolate"}))
+	require.Equal(t, respond.DecisionFilter{TargetID: "fa", Outcome: "needs_action", ActionClass: "isolate"}, filter)
+
+	requireRPCError(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"outcome": "approved"}), codeInvalidParams)
+	requireRPCError(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"action_class": "nuke"}), codeInvalidParams)
+}
+
+// A details record that is not JSON is kept as a string, never dropped.
+func TestDecisionsPage_KeepsDetailsThatAreNotAnObject(t *testing.T) {
+	page := decisionsPage(respond.DecisionsPage{Items: []respond.DecisionResponse{{ID: "d1", Details: "legacy text"}, {ID: "d2", Details: `{"a":1}`}}}, true)
+	require.JSONEq(t, `"legacy text"`, string(page.Items[0].Details))
+	require.JSONEq(t, `{"a":1}`, string(page.Items[1].Details))
+	lean := decisionsPage(respond.DecisionsPage{Items: []respond.DecisionResponse{{ID: "d1", Details: `{"a":1}`, TargetRemediation: "fix"}}}, false)
+	require.Nil(t, lean.Items[0].Details)
+	require.Empty(t, lean.Items[0].TargetRemediation)
 }
 
 func TestListDecisions_InvalidParams(t *testing.T) {

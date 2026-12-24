@@ -31,6 +31,7 @@ var pagedCalls = []pagedCall{
 	{"get_compliance", map[string]any{"control": "CIS-AWS-4.1", "check_id": "aws-ec2-public-ip", "limit": 1}},
 	{"get_review_queue", map[string]any{"limit": 1}},
 	{"list_drift_events", map[string]any{"limit": 1}},
+	{"list_finding_clusters", map[string]any{"limit": 1}},
 }
 
 // pagedToolsHandler registers every paged tool over fakes that return at
@@ -41,7 +42,8 @@ func pagedToolsHandler() *Handler {
 	notes.page = note.SuggestionPage{Items: []note.Suggestion{sampleSuggestion()}, Next: "111"}
 	dec := newDecisionFixture(fakeTrail{events: trailEvents(3)}, fakeQueue{items: queueItems()})
 	drift := &fakeDrift{read: asset.DriftRead{Events: driftEvents(), Truncated: true, Next: asset.DriftKey{At: time.Now(), AssetID: "a3"}}}
-	return dec.h.WithNoteReads(notes).WithAssetList(&fakeLister{}).WithDriftEvents(drift)
+	clusters := fakeClusters{clusters: sampleClusters(), total: 40, gotSource: new(string), log: &reads{}}
+	return dec.h.WithNoteReads(notes).WithAssetList(&fakeLister{}).WithDriftEvents(drift).WithFindingClusters(clusters)
 }
 
 // Every paged tool's cursor pages a list the result really holds at its top

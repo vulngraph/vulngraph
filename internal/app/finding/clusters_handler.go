@@ -86,7 +86,7 @@ func (h *Handler) Clusters(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
 		return
 	}
-	clusters, totalChecks, err := h.svc.Clusters(r.Context(), f)
+	clusters, totalChecks, err := h.svc.Clusters(r.Context(), f, ClusterPage{})
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Msg("finding clusters failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to cluster findings"))

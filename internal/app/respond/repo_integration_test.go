@@ -102,8 +102,35 @@ func TestCHRepo_DecisionsSummary_HotspotsRespectLimitParameter(t *testing.T) {
 			got++
 		}
 		return nil
-	}, selectEscalationHotspots, 2))
+	}, selectEscalationHotspots, hotspotWindowDays, 2))
 	require.Equal(t, 2, got, "the LIMIT parameter must actually constrain the result count, not just accept an arg and ignore it")
+}
+
+// Escalations older than the hotspot window are not a hotspot: the panel is a
+// live "keeps coming back" signal, so a finding that stopped coming back drops
+// off it.
+func TestCHRepo_EscalationHotspots_HonourWindow(t *testing.T) {
+	ctx := context.Background()
+	ch, err := db.NewCH(ctx, "clickhouse://graph:graph@localhost:9000/graph", 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+	repo := NewCHRepo(ch)
+
+	target := "hotspot-old-" + time.Now().Format("150405.000000")
+	t.Cleanup(func() { _ = ch.Exec(ctx, "ALTER TABLE audit_events DELETE WHERE target_id = ?", target) })
+	old := time.Now().Add(-(hotspotWindowDays + 1) * 24 * time.Hour).Truncate(time.Second)
+	for i := 0; i < 3; i++ {
+		require.NoError(t, repo.Record(ctx, AuditEvent{
+			TS: old, Actor: "agent", Action: "decision",
+			TargetType: "finding", TargetID: target, Details: `{"outcome":"escalated"}`,
+		}))
+	}
+
+	hotspots, err := repo.EscalationHotspots(ctx)
+	require.NoError(t, err)
+	for _, h := range hotspots {
+		require.NotEqual(t, target, h.TargetID, "escalations older than the window are not a hotspot")
+	}
 }
 
 // Requires `docker compose up` and applied migrations (graph migrate).

@@ -10,22 +10,6 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// RepeatTracker records that Decide's cache-hit skip path took a
-// byte-identical repeat — the escalation-hotspot panel
-// (respond.Handler.DecisionsSummary) reads reasoncache's repeat counters
-// instead of the audit trail precisely because the skip path never writes
-// its own audit row, so something has to register the repeat or the panel
-// goes blind. reasoncache.Service implements it.
-//
-// Deliberately its OWN interface rather than a third method bolted onto
-// ReasoningCache: Get/Put are the stable read/write contract every existing
-// cache test double already satisfies, while this is a narrow, additive
-// telemetry side effect that only the skip path needs. Nil disables it (no
-// counting), matching every other optional seam on this Service.
-type RepeatTracker interface {
-	IncrementRepeat(ctx context.Context, findingID string) error
-}
-
 // patternVerdictApproved and patternVerdictDenied are the only verdict
 // strings Decide acts on. A third value ("risk_accepted") exists in
 // govern.Verdict but govern.PGRepo never writes it to pattern_verdicts (it
@@ -139,14 +123,6 @@ func (s *Service) WithPatternVerdicts(p PatternVerdicts) *Service {
 	return s
 }
 
-// WithRepeatTracker wires the reasoning-cache repeat counter so Decide's
-// cache-hit skip path registers each byte-identical repeat. Call before
-// Decide.
-func (s *Service) WithRepeatTracker(r RepeatTracker) *Service {
-	s.repeatTracker = r
-	return s
-}
-
 // decideSuppressedByVerdict finalizes a decision short-circuited by a DENIED
 // pattern verdict (see the pattern-verdict check in Decide). It is terminal:
 // no gate, no CoVe, no confidence lookup — a human already ruled on the whole
@@ -174,7 +150,7 @@ func (s *Service) decideSuppressedByVerdict(ctx context.Context, f finding.Findi
 	// The same repeat-dedup applies here, narrowed to what this branch's
 	// Decision actually depends on: there is no gate/CoVe/confidence in this
 	// path to compare. The safety band still reflects current evidence.
-	skipRecord := reused && cachedEntry.Outcome == string(d.Outcome) &&
+	skipRecord := sameEvidence(reused, fp, cachedEntry) && cachedEntry.Outcome == string(d.Outcome) &&
 		cachedEntry.ActionClass == string(plan.ActionClass) && cachedEntry.SafetyBand == d.SafetyBand
 	if !skipRecord {
 		if err := s.audit.Record(ctx, auditFor(d)); err != nil {

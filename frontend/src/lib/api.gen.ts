@@ -5063,6 +5063,7 @@ export interface components {
             };
             /** @description insufficient_confidence escalations made in cold start (no outcome history yet for their key). */
             cold_start_escalations: number;
+            /** @description Findings with three or more logged escalations in the last 30 days. A finding kept open on unchanged evidence is logged once, so re-confirming it never counts again. */
             hotspots: components["schemas"]["EscalationHotspot"][];
         };
         /** @description A follow-up question about the decision named in the path. */

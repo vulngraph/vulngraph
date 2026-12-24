@@ -44,22 +44,6 @@ func (q *Queries) GetReasoningCache(ctx context.Context, findingID string) (Reas
 	return i, err
 }
 
-const incrementReasoningCacheRepeat = `-- name: IncrementReasoningCacheRepeat :exec
-UPDATE reasoning_cache
-SET repeat_count = repeat_count + 1,
-    last_repeated_at = now()
-WHERE finding_id = $1
-`
-
-// Repeat counter: bumps it on respond.Decide's repeat-decision skip path so
-// "escalated N times running" survives even when the byte-identical repeat is
-// never itself written to the audit trail. Best-effort from the caller's side —
-// see reasoncache.Service.IncrementRepeat.
-func (q *Queries) IncrementReasoningCacheRepeat(ctx context.Context, findingID string) error {
-	_, err := q.db.Exec(ctx, incrementReasoningCacheRepeat, findingID)
-	return err
-}
-
 const listPendingReasoning = `-- name: ListPendingReasoning :many
 SELECT finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome, decided_at, confidence_band, confidence_score, effective_n, sample_count, blast_radius, cove_concerns, safety_band, repeat_count, last_repeated_at, escalation_reason, blast_radius_known, context_fingerprint, blast_radius_lower_bound FROM reasoning_cache
 WHERE outcome IN ('parked_for_approval', 'escalated')
@@ -81,58 +65,6 @@ type ListPendingReasoningParams struct {
 // capped scan window (mirrors respond.ListDecisions' filter-before-cap).
 func (q *Queries) ListPendingReasoning(ctx context.Context, arg ListPendingReasoningParams) ([]ReasoningCache, error) {
 	rows, err := q.db.Query(ctx, listPendingReasoning, arg.Limit, arg.ActionClass)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ReasoningCache
-	for rows.Next() {
-		var i ReasoningCache
-		if err := rows.Scan(
-			&i.FindingID,
-			&i.Fingerprint,
-			&i.PlanActionClass,
-			&i.PlanSummary,
-			&i.PlanRationale,
-			&i.Outcome,
-			&i.DecidedAt,
-			&i.ConfidenceBand,
-			&i.ConfidenceScore,
-			&i.EffectiveN,
-			&i.SampleCount,
-			&i.BlastRadius,
-			&i.CoveConcerns,
-			&i.SafetyBand,
-			&i.RepeatCount,
-			&i.LastRepeatedAt,
-			&i.EscalationReason,
-			&i.BlastRadiusKnown,
-			&i.ContextFingerprint,
-			&i.BlastRadiusLowerBound,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const topEscalatedRepeats = `-- name: TopEscalatedRepeats :many
-SELECT finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome, decided_at, confidence_band, confidence_score, effective_n, sample_count, blast_radius, cove_concerns, safety_band, repeat_count, last_repeated_at, escalation_reason, blast_radius_known, context_fingerprint, blast_radius_lower_bound FROM reasoning_cache
-WHERE outcome = 'escalated'
-ORDER BY repeat_count DESC
-LIMIT $1
-`
-
-// Repeat counter: replaces the ClickHouse selectEscalationHotspots leg of
-// DecisionsSummary. Repeats are not all individually audited (repeat-decision
-// skip), so the hotspot signal — a finding escalating over and over — comes
-// from this counter instead of counting audit rows.
-func (q *Queries) TopEscalatedRepeats(ctx context.Context, limit int32) ([]ReasoningCache, error) {
-	rows, err := q.db.Query(ctx, topEscalatedRepeats, limit)
 	if err != nil {
 		return nil, err
 	}

@@ -40,23 +40,3 @@ ON CONFLICT (finding_id) DO UPDATE SET
     decided_at         = EXCLUDED.decided_at,
     safety_band        = EXCLUDED.safety_band,
     escalation_reason  = EXCLUDED.escalation_reason;
-
--- name: IncrementReasoningCacheRepeat :exec
--- Repeat counter: bumps it on respond.Decide's repeat-decision skip path so
--- "escalated N times running" survives even when the byte-identical repeat is
--- never itself written to the audit trail. Best-effort from the caller's side —
--- see reasoncache.Service.IncrementRepeat.
-UPDATE reasoning_cache
-SET repeat_count = repeat_count + 1,
-    last_repeated_at = now()
-WHERE finding_id = $1;
-
--- name: TopEscalatedRepeats :many
--- Repeat counter: replaces the ClickHouse selectEscalationHotspots leg of
--- DecisionsSummary. Repeats are not all individually audited (repeat-decision
--- skip), so the hotspot signal — a finding escalating over and over — comes
--- from this counter instead of counting audit rows.
-SELECT * FROM reasoning_cache
-WHERE outcome = 'escalated'
-ORDER BY repeat_count DESC
-LIMIT $1;

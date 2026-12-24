@@ -1083,75 +1083,65 @@ func TestDecide_PatternDenied_ReusedEntry_PreservesMeasurements(t *testing.T) {
 	require.Equal(t, 11, refreshed.BlastRadius, "blast radius IS measured on the suppressed path too, reused or not")
 }
 
-// The reasoning cache's repeat counter has no other caller — this is the
-// wiring test proving it actually fires on the repeat-decision skip path,
-// and only there.
-type fakeRepeatTracker struct {
-	counts map[string]int
-}
-
-func newFakeRepeatTracker() *fakeRepeatTracker { return &fakeRepeatTracker{counts: map[string]int{}} }
-
-func (f *fakeRepeatTracker) IncrementRepeat(_ context.Context, findingID string) error {
-	f.counts[findingID]++
-	return nil
-}
-
-func TestDecide_RepeatTracker_IncrementsOnlyOnMatchedRepeat(t *testing.T) {
+// An unchanged finding with an open escalation is kept, never logged again:
+// every sweep re-decides it, and none of those re-decisions reaches the trail
+// or re-fires the webhook while its evidence stays the same.
+func TestDecide_UnchangedOpenEscalation_NeverLoggedAgain(t *testing.T) {
 	cache := newFakeCache()
-	tracker := newFakeRepeatTracker()
 	rsn := &countingReasoner{}
-	gate := policy.Decision{NeedsApproval: true}
+	audit := &fakeAudit{}
+	notifier := &fakeNotifier{}
+	gate := policy.Decision{Escalate: true}
 
-	build := func() *Service {
-		svc := NewService(rsn, fakeGate{decision: gate}, fakeConfidence{band: memory.BandHigh}, fakeBlast{n: 2},
-			&fakeAudit{}, cache, nil, nil).
-			WithRepeatTracker(tracker)
-		svc.now = func() time.Time { return time.Unix(1000, 0).UTC() }
-		return svc
+	for sweep := 0; sweep < 5; sweep++ {
+		d, err := cacheSvcGate(rsn, cache, gate, 2, audit, notifier).Decide(context.Background(), aFinding)
+		require.NoError(t, err)
+		require.Equal(t, OutcomeEscalated, d.Outcome)
 	}
-
-	// Fresh decision: not a repeat, counter must not move.
-	_, err := build().Decide(context.Background(), aFinding)
-	require.NoError(t, err)
-	require.Zero(t, tracker.counts[aFinding.ID], "a fresh (first-ever) decision is not a repeat")
-
-	// Byte-identical repeat: same finding, same context, same conclusion —
-	// the repeat-decision skip path fires, and the tracker must register it.
-	_, err = build().Decide(context.Background(), aFinding)
-	require.NoError(t, err)
-	require.Equal(t, 1, tracker.counts[aFinding.ID], "a matched repeat increments the tracker exactly once")
-
-	// A second byte-identical repeat increments again.
-	_, err = build().Decide(context.Background(), aFinding)
-	require.NoError(t, err)
-	require.Equal(t, 2, tracker.counts[aFinding.ID])
+	require.Len(t, audit.events, 1, "one escalation, however many sweeps re-decide it")
+	require.Equal(t, 1, notifier.calls, "a kept escalation is not re-notified")
 }
 
-// A diverging repeat (same fingerprint, different conclusion) is recorded
-// normally, not routed through the skip path — the tracker must not move.
-func TestDecide_RepeatTracker_NotIncrementedOnDivergingDecision(t *testing.T) {
+// The forced re-reason past maxCacheAge is not new evidence: the fingerprint
+// is unchanged, so a re-reasoned plan that reaches the same conclusion is kept
+// (its cache entry refreshed), not logged as a new escalation.
+func TestDecide_MaxCacheAgeReReason_SameEvidence_NotLoggedAgain(t *testing.T) {
 	cache := newFakeCache()
-	tracker := newFakeRepeatTracker()
 	rsn := &countingReasoner{}
+	audit := &fakeAudit{}
+	notifier := &fakeNotifier{}
+	gate := policy.Decision{Escalate: true}
 
-	svc1 := NewService(rsn, fakeGate{decision: policy.Decision{NeedsApproval: true}},
-		fakeConfidence{band: memory.BandHigh}, fakeBlast{n: 2}, &fakeAudit{}, cache, nil, nil).
-		WithRepeatTracker(tracker)
-	svc1.now = func() time.Time { return time.Unix(1000, 0).UTC() }
-	_, err := svc1.Decide(context.Background(), aFinding)
+	_, err := cacheSvcGate(rsn, cache, gate, 2, audit, notifier).Decide(context.Background(), aFinding)
 	require.NoError(t, err)
 
-	// Same fingerprint (unchanged finding), but the gate verdict now differs
-	// -> outcome diverges from the cached entry -> recorded fresh, not a skip.
-	svc2 := NewService(rsn, fakeGate{decision: policy.Decision{Escalate: true}},
-		fakeConfidence{band: memory.BandHigh}, fakeBlast{n: 2}, &fakeAudit{}, cache, nil, nil).
-		WithRepeatTracker(tracker)
-	svc2.now = func() time.Time { return time.Unix(1000, 0).UTC() }
-	_, err = svc2.Decide(context.Background(), aFinding)
+	later := cacheSvcGate(rsn, cache, gate, 2, audit, notifier)
+	reasonedAgainAt := time.Unix(1000, 0).UTC().Add(maxCacheAge + time.Hour)
+	later.now = func() time.Time { return reasonedAgainAt }
+	_, err = later.Decide(context.Background(), aFinding)
 	require.NoError(t, err)
 
-	require.Zero(t, tracker.counts[aFinding.ID], "a diverging decision is recorded, not skipped — the tracker must not fire")
+	require.Equal(t, 2, rsn.n, "past maxCacheAge the plan is reasoned again")
+	require.Len(t, audit.events, 1, "same evidence, same conclusion: not a new decision")
+	require.Equal(t, 1, notifier.calls)
+	require.Equal(t, reasonedAgainAt, cache.entries[aFinding.ID].DecidedAt,
+		"the kept escalation's entry is updated with the new reasoning time")
+}
+
+// The same re-reason whose conclusion changed is a new decision and is logged.
+func TestDecide_MaxCacheAgeReReason_ChangedConclusion_Records(t *testing.T) {
+	cache := newFakeCache()
+	rsn := &countingReasoner{}
+	audit := &fakeAudit{}
+
+	_, err := cacheSvcGate(rsn, cache, policy.Decision{Escalate: true}, 2, audit, nil).Decide(context.Background(), aFinding)
+	require.NoError(t, err)
+
+	later := cacheSvcGate(rsn, cache, policy.Decision{NeedsApproval: true}, 2, audit, nil)
+	later.now = func() time.Time { return time.Unix(1000, 0).UTC().Add(maxCacheAge + time.Hour) }
+	_, err = later.Decide(context.Background(), aFinding)
+	require.NoError(t, err)
+	require.Len(t, audit.events, 2, "a changed conclusion is recorded")
 }
 
 // TestConcernDigest_IgnoresVolatileNumbers: cove.go's concern strings

@@ -546,7 +546,6 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		Connectors: connectorSvc, SyncInterval: parseDuration(getenv("SYNC_INTERVAL")), TagKeys: ownerTagKeys(getenv),
 	})
 	respondHandler := respond.NewHandler(respond.NewCHRepo(ch), findingSvc).
-		WithRepeatHotspots(repeatHotspotsAdapter(reasonCacheSvc)).
 		WithRemediationGuide(respond.RemediationGuideFunc(remediationGuide))
 	samlDirectories, err := identity.ParseSAMLDirectories(getenv("IDENTITY_SAML_DIRECTORIES"))
 	if err != nil {

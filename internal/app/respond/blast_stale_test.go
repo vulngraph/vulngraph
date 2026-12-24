@@ -89,8 +89,7 @@ func (r *outageRig) outage() {
 }
 
 // outageRig is a decision service over a cache, a counting reasoner, a gate
-// and a blast walk the test switches, with its audit, notifier and repeat
-// counter.
+// and a blast walk the test switches, with its audit and notifier.
 type outageRig struct {
 	svc      *Service
 	cache    *fakeCache
@@ -99,16 +98,15 @@ type outageRig struct {
 	gate     *switchGate
 	audit    *fakeAudit
 	notifier *fakeNotifier
-	repeats  *fakeRepeatTracker
 	lineage  *switchLineage
 }
 
 func newOutageRig() *outageRig {
 	r := &outageRig{cache: newFakeCache(), rsn: &countingReasoner{}, blast: &switchBlast{fakeBlast: fakeBlast{n: 2}},
 		gate: &switchGate{d: policy.Decision{NeedsApproval: true}}, audit: &fakeAudit{}, notifier: &fakeNotifier{},
-		repeats: newFakeRepeatTracker(), lineage: &switchLineage{}}
+		lineage: &switchLineage{}}
 	r.svc = NewService(r.rsn, r.gate, fakeConfidence{band: memory.BandMedium}, r.blast, r.audit, r.cache, nil, r.lineage).
-		WithDecisionWebhook(r.notifier).WithRepeatTracker(r.repeats)
+		WithDecisionWebhook(r.notifier)
 	r.svc.now = func() time.Time { return time.Unix(1000, 0).UTC() }
 	return r
 }
@@ -141,7 +139,6 @@ func TestDecide_StaleBlastIsAFreshnessChangeOnly(t *testing.T) {
 	assert.False(t, d.BlastRadiusKnown, "the radius is still reported unmeasured")
 	assert.Len(t, r.audit.events, audits, "not recorded")
 	assert.Equal(t, notes, r.notifier.calls, "not notified")
-	assert.Zero(t, r.repeats.counts[aFinding.ID], "a freshness-only reuse is not a repeat")
 	assert.Equal(t, before, r.cache.entries[aFinding.ID], "the entry from before the outage stands")
 
 	r.blast.why, r.gate.d = "", policy.Decision{NeedsApproval: true}
@@ -221,8 +218,7 @@ func TestDecide_StaleBlastWithoutACachedPlanReasons(t *testing.T) {
 
 // An outage also turns an edgeless resource's exposure unknown, for want of a
 // fresh exposure sweep alone: with its blast walk, that is still a freshness
-// change, so the plan is reused with no LLM call, record, notification or
-// repeat.
+// change, so the plan is reused with no LLM call, record or notification.
 func TestDecide_OutageExposureUnknownIsAFreshnessChange(t *testing.T) {
 	r := newOutageRig()
 	r.decide(t, aFinding)
@@ -234,7 +230,6 @@ func TestDecide_OutageExposureUnknownIsAFreshnessChange(t *testing.T) {
 	assert.Equal(t, 1, r.rsn.n, "no LLM call")
 	assert.Len(t, r.audit.events, audits, "not recorded")
 	assert.Equal(t, notes, r.notifier.calls, "not notified")
-	assert.Zero(t, r.repeats.counts[aFinding.ID], "not a repeat")
 }
 
 // An exposure tier that changes on evidence during an outage is new context:

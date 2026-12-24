@@ -45,10 +45,6 @@ func (f *fakeRepo) Upsert(_ context.Context, e Entry) error {
 	return nil
 }
 
-func (f *fakeRepo) IncrementRepeat(context.Context, string) error { return nil }
-
-func (f *fakeRepo) TopEscalatedRepeats(context.Context, int) ([]Entry, error) { return nil, nil }
-
 func (f *fakeRepo) DeleteForFindings(_ context.Context, findingIDs []string) error {
 	for _, id := range findingIDs {
 		delete(f.entries, id)

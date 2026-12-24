@@ -176,9 +176,10 @@ Scoping and expiry: `TestDecide_PatternVerdict_ExpiredIsTreatedAsNotFound`,
 Measurement carry-forward: `TestDecide_PatternDenied_ReusedEntry_PreservesMeasurements`,
 exercising both the cache-hit and cache-miss paths.
 
-Repeat counter: `TestDecide_RepeatTracker_IncrementsOnlyOnMatchedRepeat`,
-`TestDecide_RepeatTracker_NotIncrementedOnDivergingDecision`; the reader is
-`reasoncache.Service.TopEscalatedRepeats`, wired in `serve.go` via `respond.RepeatHotspotsFunc`.
+Repeats on unchanged evidence: `TestDecide_UnchangedOpenEscalation_NeverLoggedAgain`,
+`TestDecide_MaxCacheAgeReReason_SameEvidence_NotLoggedAgain`. The reasoning cache's repeat
+counter, which counted kept re-confirmations as escalations, was removed; the hotspot panel
+counts logged escalations over the last 30 days.
 
 Cross-package pinning (`cmd/graph`): `TestPatternVerdictStrings_GovernAndRespondAgree`.
 

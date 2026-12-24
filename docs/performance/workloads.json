@@ -5377,7 +5377,6 @@
         "module:cmd/graph/keys.go",
         "module:cmd/graph/llm.go",
         "module:cmd/graph/nodeposture.go",
-        "module:cmd/graph/repeat_hotspots.go",
         "module:cmd/graph/runtime_wire.go",
         "module:cmd/graph/savedquery_export.go",
         "module:cmd/graph/savedquery_wire.go",

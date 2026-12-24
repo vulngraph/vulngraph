@@ -13021,16 +13021,16 @@ var mutations = []Mutation{
 	{
 		Guard: "TestDecide_StaleBlastIsAFreshnessChangeOnly", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/service.go",
-		Old:  "\tskipRecord := outage || reused &&",
-		New:  "\tskipRecord := reused &&",
+		Old:  "\tskipRecord := outage || sameEvidence(reused, fp, cachedEntry) &&",
+		New:  "\tskipRecord := sameEvidence(reused, fp, cachedEntry) &&",
 		Why:  "a conclusion that moved only because no sweep measured the blast radius is recorded and notified",
 	},
 	{
-		Guard: "TestDecide_StaleBlastIsAFreshnessChangeOnly", Pkg: "./internal/app/respond",
+		Guard: "TestDecide_MaxCacheAgeReReason_SameEvidence_NotLoggedAgain", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/service.go",
-		Old:  "\t} else if s.repeatTracker != nil && !outage {",
-		New:  "\t} else if s.repeatTracker != nil {",
-		Why:  "a plan reused only because the blast walk went stale is counted as an escalation repeat",
+		Old:  "\treturn reused || prior.FindingID != \"\" && prior.Fingerprint == fp",
+		New:  "\treturn reused",
+		Why:  "an unchanged escalated finding is logged and re-escalated again every time its plan ages past maxCacheAge",
 	},
 	{
 		Guard: "TestDecide_StaleBlastIsAFreshnessChangeOnly", Pkg: "./internal/app/respond",

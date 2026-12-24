@@ -10,12 +10,6 @@ type Repo interface {
 	// side, ahead of the cap — "" means unfiltered.
 	ListPending(ctx context.Context, limit int, actionClass string) ([]Entry, error)
 	Upsert(ctx context.Context, e Entry) error
-	// IncrementRepeat bumps repeat_count and stamps last_repeated_at = now()
-	// for findingID. See respond.RepeatTracker for the caller.
-	IncrementRepeat(ctx context.Context, findingID string) error
-	// TopEscalatedRepeats returns the escalated entries with the highest
-	// repeat count — the live hotspot signal the repeat counter exists to feed.
-	TopEscalatedRepeats(ctx context.Context, limit int) ([]Entry, error)
 	// DeleteForFindings removes cache entries for the given finding IDs,
 	// forcing a cache miss (and a fresh Decide) the next time each is
 	// enqueued. Targeted counterpart to PurgeAll; mirrors
@@ -49,19 +43,6 @@ func (s *Service) Put(ctx context.Context, e Entry) error {
 // ahead of the cap — "" means unfiltered.
 func (s *Service) ListPending(ctx context.Context, limit int, actionClass string) ([]Entry, error) {
 	return s.repo.ListPending(ctx, limit, actionClass)
-}
-
-// IncrementRepeat bumps the repeat counter for findingID. Satisfies
-// respond.RepeatTracker structurally, so respond can wire this Service in
-// without either package importing the other.
-func (s *Service) IncrementRepeat(ctx context.Context, findingID string) error {
-	return s.repo.IncrementRepeat(ctx, findingID)
-}
-
-// TopEscalatedRepeats returns the escalated entries with the highest repeat
-// count, newest-repeated-first isn't guaranteed — ordered by RepeatCount DESC.
-func (s *Service) TopEscalatedRepeats(ctx context.Context, limit int) ([]Entry, error) {
-	return s.repo.TopEscalatedRepeats(ctx, limit)
 }
 
 // DeleteForFindings removes cached entries for specific findings, forcing a

@@ -60,14 +60,18 @@ const (
 		)
 		GROUP BY outcome, safe, action_class, confidence_band, escalation_reason, samples_known, any_samples`
 
-	// selectEscalationHotspots finds findings escalated >= 3 times. LIMIT is a
-	// placeholder, not a bare literal: the live TopEscalatedRepeats path
-	// (handler.go) takes hotspotLimit as a real parameter, so a hardcoded LIMIT
-	// here would silently stop matching it on any change to that constant.
+	// selectEscalationHotspots finds findings escalated >= 3 times within the
+	// hotspot window. Each counted row is a logged decision, and Decide logs
+	// one only when the evidence or the conclusion changed (sameEvidence), so
+	// an unchanged finding kept open across sweeps is never counted again.
+	// The window keeps the panel a live signal: a finding that stopped
+	// coming back drops off it rather than staying there for the life of
+	// the trail.
 	selectEscalationHotspots = `SELECT target_id, count() AS n, max(ts) AS latest
 		FROM audit_events
 		WHERE action = 'decision'
 		  AND target_id != ''
+		  AND ts >= now() - toIntervalDay(?)
 		  AND JSONExtractString(details, 'outcome') = 'escalated'
 		GROUP BY target_id
 		HAVING n >= 3
@@ -91,11 +95,10 @@ const (
 	// DecisionsPageLimit is the largest decision-trail page, and the default.
 	DecisionsPageLimit = 100
 	// hotspotLimit caps the repeatedly-escalated findings the summary surfaces —
-	// a "these keep coming back" panel, not a list to page through. Passed as
-	// selectEscalationHotspots' own LIMIT parameter (not a hardcoded literal in
-	// the query text) so this constant and the CH fallback path can never drift
-	// apart.
+	// a "these keep coming back" panel, not a list to page through.
 	hotspotLimit = 5
+	// hotspotWindowDays is how far back the hotspot panel counts escalations.
+	hotspotWindowDays = 30
 )
 
 // CHRepo writes and reads the audit trail in ClickHouse.
@@ -192,7 +195,7 @@ const summaryTimeout = 10 * time.Second
 // the distinct-resource count, run concurrently (they are independent). Any
 // failed leg fails the call: a partial summary rendered as a complete one is
 // a degraded-input bug class. Hotspots are read apart (EscalationHotspots),
-// and only when the reasoning cache's repeat counters cannot answer.
+// concurrently with this call (Handler.DecisionsSummaryReport).
 func (r *CHRepo) DecisionsSummary(ctx context.Context) (DecisionsSummary, error) {
 	s := DecisionsSummary{ActionClasses: map[string]int{}, ConfidenceBands: map[string]int{},
 		EscalationReasons: map[string]int{}, ConfidenceReasons: map[string]int{}}
@@ -266,8 +269,9 @@ func (r *CHRepo) decisionUniqueResources(ctx context.Context) (int, error) {
 	return int(n), nil
 }
 
-// EscalationHotspots reads the findings escalated at least three times from
-// the audit trail, at most hotspotLimit of them, most escalated first.
+// EscalationHotspots reads the findings escalated at least three times in
+// the last hotspotWindowDays from the audit trail, at most hotspotLimit of
+// them, most escalated first.
 func (r *CHRepo) EscalationHotspots(ctx context.Context) ([]EscalationHotspot, error) {
 	qCtx, cancel := context.WithTimeout(ctx, summaryTimeout)
 	defer cancel()
@@ -283,7 +287,7 @@ func (r *CHRepo) EscalationHotspots(ctx context.Context) ([]EscalationHotspot, e
 			out = append(out, h)
 		}
 		return rows.Err()
-	}, selectEscalationHotspots, hotspotLimit)
+	}, selectEscalationHotspots, hotspotWindowDays, hotspotLimit)
 	if err != nil {
 		return nil, fmt.Errorf("EscalationHotspots: %w", err)
 	}

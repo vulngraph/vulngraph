@@ -336,7 +336,9 @@ function AssetRow({ a, onOpenPanel, onAskAI }: { a: Asset; onOpenPanel: () => vo
   const meta = typeMetaFor(a.type);
   const Icon = meta.icon;
   const findings = a.finding_count ?? 0;
-  const isExposed = !!(a.public_ip || a.domain);
+  // The list row carries the backend's exposure claim, by the rule the asset
+  // read uses; an address or domain is not one (an S3 bucket has a domain).
+  const exposureClaim = a.exposure_tier === "confirmed" || a.exposure_tier === "possible" ? a.exposure_tier : null;
   const isStale = a.last_seen && (Date.now() - new Date(a.last_seen).getTime()) > 7 * 24 * 60 * 60 * 1000;
   // Score 0 with findings present = enrichment in-flight (AHC hasn't scored them yet)
   const enrichmentPending = findings > 0 && (a.max_score ?? 0) === 0;
@@ -384,12 +386,12 @@ function AssetRow({ a, onOpenPanel, onAskAI }: { a: Asset; onOpenPanel: () => vo
                 ) : (
                   <ScoreBadge score={a.max_score ?? 0} band={a.risk_band} />
                 )}
-                {isExposed && (
+                {exposureClaim && (
                   <span
                     className="shrink-0 rounded border border-orange/30 bg-orange/10 px-1 py-0 text-[11px] font-semibold uppercase text-orange"
-                    title="Internet-exposed"
+                    title={exposureClaim === "confirmed" ? "Internet-exposed (confirmed)" : "Possibly internet-exposed"}
                   >
-                    internet
+                    {exposureClaim === "confirmed" ? "internet" : "internet?"}
                   </span>
                 )}
               </div>

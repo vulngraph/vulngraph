@@ -44,6 +44,26 @@ test("filters assets by provider via the summary chips", async () => {
   expect(await screen.findByText("app")).toBeInTheDocument();
 });
 
+// The INTERNET badge came from a public IP or domain, so an S3 bucket's
+// domain showed it while the asset's detail said not internet-exposed. The
+// badge follows the row's exposure claim, the rule the detail uses.
+test("the internet badge follows the exposure claim, not an address", async () => {
+  const bucket = { ...ec2, id: "b-1", name: "cdc-bucket", type: "s3_bucket", public_ip: undefined, domain: "cdc-bucket.s3.amazonaws.com" };
+  const lb = { ...ec2, id: "lb-1", name: "edge-lb", type: "load_balancer", public_ip: undefined, exposure_tier: "confirmed" };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
+    http.get("/api/assets", () => HttpResponse.json({ items: [bucket, lb], next_cursor: "" })),
+  );
+
+  renderApp("/investigate/assets");
+
+  expect(await screen.findByText("cdc-bucket")).toBeInTheDocument();
+  expect(screen.getAllByTitle("Internet-exposed (confirmed)")).toHaveLength(1);
+  expect(screen.getByText("edge-lb").closest("tr")?.textContent).toMatch(/internet/i);
+  expect(screen.getByText("cdc-bucket").closest("tr")?.textContent).not.toMatch(/internet\b/i);
+});
+
 // Sibling workflows share a long prefix, so a phone truncating the name shows
 // every row as "ClickHouse/zli…". The name wraps there instead, and the
 // lowest band keeps its own name rather than the severity word "low".

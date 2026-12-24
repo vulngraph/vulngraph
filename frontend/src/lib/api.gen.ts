@@ -2727,7 +2727,7 @@ export interface components {
             environment_source: string;
             owner?: components["schemas"]["AssetOwner"];
             /**
-             * @description Internet exposure from the asset's fresh exposed_to_internet edges, served on the single-asset read only. `none` is a positive answer: the type is one the exposure rules evaluate, the asset's own metadata claims no exposure, and a completed full sweep, inside the freshness window, whose inventory view was taken after the asset's row was written found no edge. Anything less is `unknown`: an unreadable edge or sweep record, a type no rule evaluates, a resource the collector could not grade, or a stale or missing sweep. An edge with no tier counts as possible.
+             * @description Internet exposure from the asset's fresh exposed_to_internet edges. On a list row (GET /api/assets) only a claim is served, `confirmed` or `possible`, by the same rule as the single-asset read; an absent field there is no claim, not `none`, and an address or domain is never a claim. The `exposed` list filter selects the same claims. On the single-asset read `none` is a positive answer: the type is one the exposure rules evaluate, the asset's own metadata claims no exposure, and a completed full sweep, inside the freshness window, whose inventory view was taken after the asset's row was written found no edge. Anything less is `unknown`: an unreadable edge or sweep record, a type no rule evaluates, a resource the collector could not grade, or a stale or missing sweep. An edge with no tier counts as possible.
              * @enum {string}
              */
             exposure_tier?: "confirmed" | "possible" | "none" | "unknown";

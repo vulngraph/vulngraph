@@ -14,6 +14,7 @@ const asset = {
   region: "eu-west-1",
   public_ip: "203.0.113.7",
   private_ip: "10.0.1.5",
+  exposure_tier: "confirmed",
   graph_base_score: 72, risk_known: true, finding_count: 1, max_score: 80,
   last_seen: "2026-06-10T00:00:00Z",
   environment: "prod",
@@ -48,7 +49,8 @@ test("renders an asset and its blast radius", async () => {
 
   // The asset name appears in the page heading (and again as a graph node).
   expect(await screen.findByRole("heading", { name: "web-server" })).toBeInTheDocument();
-  // Network addressing surfaces; a public IP marks the asset internet-facing.
+  // Network addressing surfaces; the exposure tier, not the address, marks
+  // the asset internet-facing.
   expect(screen.getByText("203.0.113.7")).toBeInTheDocument();
   expect(screen.getByText("10.0.1.5")).toBeInTheDocument();
   expect(screen.getByText("internet-facing")).toBeInTheDocument();

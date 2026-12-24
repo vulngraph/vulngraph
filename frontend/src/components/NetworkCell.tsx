@@ -8,8 +8,9 @@ export type NetworkAddress = {
   endpoint?: string;
 };
 
-// NetworkCell shows the most exposing address first: a public IP or domain marks
-// an internet-facing asset (teal globe); otherwise the private IP / endpoint; else —.
+// NetworkCell shows the most public address first: a public IP or domain (the
+// globe marks a public address, not an exposure verdict, which is the
+// exposure_tier's); otherwise the private IP / endpoint; else —.
 export function NetworkCell({ a }: { a: NetworkAddress }) {
   if (a.public_ip) {
     return (

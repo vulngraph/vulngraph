@@ -826,8 +826,7 @@ func listQuery(f Filter) (string, []any, error) {
 	// With FINAL the table is already deduplicated — use WHERE/AND for all filters,
 	// no GROUP BY or HAVING needed.
 	if f.Exposed {
-		conds = append(conds,
-			"id IN (SELECT DISTINCT src_id FROM graph_edges WHERE edge_type = 'exposed_to_internet' AND "+graphschema.EdgeFreshnessCond+")")
+		conds = append(conds, exposureClaimingIDs)
 	}
 	if f.MinScore > 0 {
 		conds = append(conds, "risk_score >= ?")

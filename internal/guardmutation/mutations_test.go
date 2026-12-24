@@ -3520,6 +3520,20 @@ var mutations = []Mutation{
 		Why:  "an attack walk of a package answers 500, hiding that its blast radius is structurally unmeasured",
 	},
 	{
+		Guard: "TestList_ExposureClaimFollowsTheAssetReadRule", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/handler.go",
+		Old:  "\t\tpage.Items[i].ExposureTier = claims[a.ID]\n",
+		New:  "\t\t_ = claims\n\t\tif a.Domain != \"\" || a.PublicIP != \"\" {\n\t\t\tpage.Items[i].ExposureTier = PublicAccessConfirmed\n\t\t}\n",
+		Why:  "the asset list badges an S3 bucket internet-exposed for its domain while the asset read says not exposed",
+	},
+	{
+		Guard: "TestList_ExposureClaimFollowsTheAssetReadRule", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/exposure_tier.go",
+		Old:  "\t\tif tier := ExposureEdgesTier(es); tier != PublicAccessNone {\n",
+		New:  "\t\tif tier := ExposureEdgesTier(es); true {\n",
+		Why:  "an asset whose only exposure edge is graded none is listed with a \"none\" claim, as if a list row could vouch for no exposure",
+	},
+	{
 		Guard: "TestNarrative_UnwalkableBlastSaysUnmeasuredOnce", Pkg: "./internal/app/findingctx",
 		File: "internal/app/asset/domain.go",
 		Old:  "\tif errors.As(err, &ue) {\n\t\treturn ue.Reason()\n\t}",
@@ -10913,9 +10927,23 @@ var mutations = []Mutation{
 	{
 		Guard: "TestReconcile_ModeledPathIsNotConfirmed", Pkg: "./internal/app/belief",
 		File: "internal/app/belief/reconcile.go",
-		Old:  "\t\tconfidence, status = ConfidenceMedium, StatusProposed\n",
-		New:  "\t\tconfidence, status = ConfidenceHigh, StatusConfirmed\n",
+		Old:  "!in.PageFloor {\n\t\tconfidence, status = ConfidenceMedium, StatusProposed\n",
+		New:  "!in.PageFloor {\n\t\tconfidence, status = ConfidenceHigh, StatusConfirmed\n",
 		Why:  "a must-fix resting on a modeled internet path is stamped confirmed at high confidence, as if the path had been observed",
+	},
+	{
+		Guard: "TestReconcile_BlankMustFixClassDoesNotConfirmReach", Pkg: "./internal/app/belief",
+		File: "internal/app/belief/reconcile.go",
+		Old:  "\t\t} else {\n\t\t\tconfidence, status = ConfidenceMedium, StatusProposed\n\t\t}\n",
+		New:  "\t\t}\n",
+		Why:  "a finding with no must-fix class reads as critical, confirmed at high confidence, while its reach and exposure are unknown",
+	},
+	{
+		Guard: "TestReconcile_BlankMustFixClassDoesNotConfirmReach", Pkg: "./internal/app/belief",
+		File: "internal/app/belief/reconcile.go",
+		Old:  "\tif in.MustFixClass == \"\" {\n",
+		New:  "\tif false {\n",
+		Why:  "the claim of an unclassified finding says \"no must-fix signal\", as if reach had been weighed",
 	},
 	{
 		Guard: "TestAnalyze_TierSourceNamesUnreadOrganizationPolicy", Pkg: "./internal/app/ciem",

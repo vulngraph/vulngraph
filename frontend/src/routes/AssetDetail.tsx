@@ -97,7 +97,7 @@ export function AssetDetail() {
           {(() => {
             const meta = typeMetaFor(asset.data.type);
             const Icon = meta.icon;
-            const internetFacing = Boolean(asset.data.public_ip || asset.data.domain);
+            const internetFacing = asset.data.exposure_tier === "confirmed" || asset.data.exposure_tier === "possible";
             return (
               <div className="mb-4 flex items-start justify-between gap-3">
               <div className="flex min-w-0 flex-1 items-center gap-3">

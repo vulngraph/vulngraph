@@ -104,9 +104,11 @@ type AssetResponse struct {
 	// not "unowned", which is an explicit source of "none".
 	Owner *ownerResponse `json:"owner,omitempty"`
 	// ExposureTier is the asset's internet exposure from its fresh
-	// exposed_to_internet edges: confirmed|possible|none|unknown. Served on the
-	// single-asset read only; "unknown" when the edges could not be read. An
-	// absent field means the read did not look, which is not "none".
+	// exposed_to_internet edges: confirmed|possible|none|unknown on the
+	// single-asset read ("unknown" when the edges could not be read). List rows
+	// carry only a claim, confirmed or possible, by the same rule; there an
+	// absent field is no claim, not "none". An absent field never means
+	// "none".
 	ExposureTier string `json:"exposure_tier,omitempty"`
 }
 
@@ -170,9 +172,11 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	}
 
 	risk, riskKnown := h.riskFor(r.Context(), idsOf(assets))
+	claims := h.exposureClaims(r.Context(), idsOf(assets))
 	page := assetPage{Items: make([]AssetResponse, len(assets))}
 	for i, a := range assets {
 		page.Items[i] = toAssetResponse(a, risk[a.ID], riskKnown)
+		page.Items[i].ExposureTier = claims[a.ID]
 	}
 	// A full page means there may be more — emit a resume cursor.
 	limit := f.Limit
@@ -304,14 +308,29 @@ func (h *Handler) listByRisk(w http.ResponseWriter, r *http.Request) {
 	// Emit in the ranked order; skip ids that have findings but no asset row
 	// (e.g. a resource collected only as a finding target).
 	page := assetPage{Items: make([]AssetResponse, 0, len(ranked))}
+	claims := h.exposureClaims(r.Context(), ids)
 	for _, rr := range ranked {
 		a, ok := byID[rr.ResourceID]
 		if !ok {
 			continue
 		}
-		page.Items = append(page.Items, toAssetResponse(a, rr.AssetRisk, true))
+		resp := toAssetResponse(a, rr.AssetRisk, true)
+		resp.ExposureTier = claims[a.ID]
+		page.Items = append(page.Items, resp)
 	}
 	writeJSON(r.Context(), w, http.StatusOK, page)
+}
+
+// exposureClaims is the exposure claim per listed asset. A failed read leaves
+// every row without one, which the list shows as no claim: it never reads as
+// "not exposed", which only the single-asset read can say.
+func (h *Handler) exposureClaims(ctx context.Context, ids []string) map[string]string {
+	claims, err := h.svc.ExposureClaims(ctx, ids)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("asset: list exposure claims unreadable; rows show no exposure claim")
+		return nil
+	}
+	return claims
 }
 
 // riskFor returns the finding rollup per asset id and whether it was read. No

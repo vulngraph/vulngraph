@@ -134,8 +134,12 @@ proposes: a state-changing action runs only after a person approves it.
 ## 5. Keep the data fresh
 
 Each connector fully re-syncs every 2 hours by default. Set `SYNC_INTERVAL` to change it: the scheduler
-checks every 15 minutes, so about 15 minutes is the fastest cadence, and quiet connectors back off, up to
+checks every 5 minutes, so about 5 minutes is the fastest cadence, and quiet connectors back off, up to
 12 hours. After every sync the graph is re-correlated and rebuilt.
+
+**AWS, from CloudTrail.** Between those syncs, every check also reads each AWS account's CloudTrail event
+history for writes since its regions were last read, and syncs a written account within minutes instead of
+at its next periodic sync ([how](connecting.md#aws-changes-from-cloudtrail)). It needs no setup.
 
 **GitHub, event-driven.** Set a `webhook_secret` on the GitHub connector, then add a GitHub webhook that posts
 to `https://<your-host>/api/webhooks/github/<connector-id>` with the same secret. A verified event syncs that

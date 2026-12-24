@@ -3,7 +3,7 @@
 These reads feed the CIS AWS Foundations (2.18, 3.1.3, 4.1, 4.3, 4.7–4.10,
 5.1–5.16) and AWS FSBP (CloudTrail.1, Config.1, EC2.6, ELB.5, APIGateway.1/9,
 NetworkFirewall.2, GuardDuty.1/5–13, Inspector.1–4, Macie.1/2) checks. They
-live in `internal/collect/aws/cloudtrail_selectors.go`, `cloudwatch_alarms.go`,
+live in `internal/collect/aws/cloudtrail_selectors.go`, `change_probe.go`, `cloudwatch_alarms.go`,
 `region_detection.go`, `guardduty_detector.go`, `vpc_flowlogs.go`,
 and, for the web front ends, the network collectors `elb_detail.go`,
 `elb_classic.go`, `apigateway_stages.go` and `networkfirewall.go`.
@@ -11,6 +11,7 @@ and, for the web front ends, the network collectors `elb_detail.go`,
 | Permission | Read | Granted by |
 |---|---|---|
 | `cloudtrail:GetEventSelectors` | each trail's management / S3 data event selectors (home region) | SecurityAudit |
+| `cloudtrail:LookupEvents` | write events since each scope's last read, per region, to sync a changed account early (`change_probe.go`; [AWS changes from CloudTrail](../connecting.md#aws-changes-from-cloudtrail)) | SecurityAudit |
 | `logs:DescribeMetricFilters` | metric filters on the multi-region trail's log group | SecurityAudit, ViewOnlyAccess (`logs:Describe*`) |
 | `cloudwatch:DescribeAlarms` | the region's metric alarms, matched to each filter's metric by name and namespace | SecurityAudit (`cloudwatch:Describe*`) |
 | `sns:ListSubscriptionsByTopic` | confirmed subscribers of each alarm topic | SecurityAudit, ViewOnlyAccess |
@@ -38,6 +39,7 @@ hand-written least-privilege policy needs:
       "Effect": "Allow",
       "Action": [
         "cloudtrail:GetEventSelectors",
+        "cloudtrail:LookupEvents",
         "logs:DescribeMetricFilters",
         "cloudwatch:DescribeAlarms",
         "sns:ListSubscriptionsByTopic",

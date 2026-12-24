@@ -183,7 +183,7 @@ func (q *Queries) LockEnrichmentShards(ctx context.Context, shards []int16) ([]E
 }
 
 const pendingEnrichmentPage = `-- name: PendingEnrichmentPage :many
-SELECT finding_id, source, revision FROM enrichment_pending
+SELECT finding_id, source, revision, change_origin_ms FROM enrichment_pending
 WHERE shard = $1 ORDER BY priority, revision LIMIT $2
 `
 
@@ -193,9 +193,10 @@ type PendingEnrichmentPageParams struct {
 }
 
 type PendingEnrichmentPageRow struct {
-	FindingID string
-	Source    string
-	Revision  int64
+	FindingID      string
+	Source         string
+	Revision       int64
+	ChangeOriginMs int64
 }
 
 func (q *Queries) PendingEnrichmentPage(ctx context.Context, arg PendingEnrichmentPageParams) ([]PendingEnrichmentPageRow, error) {
@@ -207,7 +208,12 @@ func (q *Queries) PendingEnrichmentPage(ctx context.Context, arg PendingEnrichme
 	var items []PendingEnrichmentPageRow
 	for rows.Next() {
 		var i PendingEnrichmentPageRow
-		if err := rows.Scan(&i.FindingID, &i.Source, &i.Revision); err != nil {
+		if err := rows.Scan(
+			&i.FindingID,
+			&i.Source,
+			&i.Revision,
+			&i.ChangeOriginMs,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -269,19 +275,25 @@ func (q *Queries) SaveEnrichmentScan(ctx context.Context, arg SaveEnrichmentScan
 }
 
 const upsertPendingEnrichmentBatch = `-- name: UpsertPendingEnrichmentBatch :exec
-INSERT INTO enrichment_pending (finding_id, source, shard, priority)
-SELECT unnest($1::text[]), unnest($2::text[]), unnest($3::smallint[]), $4
+INSERT INTO enrichment_pending (finding_id, source, shard, priority, change_origin_ms)
+SELECT unnest($1::text[]), unnest($2::text[]), unnest($3::smallint[]), $4, unnest($5::bigint[])
 ON CONFLICT (finding_id) DO UPDATE SET
     source = CASE WHEN EXCLUDED.source <> '' THEN EXCLUDED.source ELSE enrichment_pending.source END,
     priority = least(enrichment_pending.priority, EXCLUDED.priority),
+    change_origin_ms = CASE
+        WHEN enrichment_pending.change_origin_ms = 0 THEN EXCLUDED.change_origin_ms
+        WHEN EXCLUDED.change_origin_ms = 0 THEN enrichment_pending.change_origin_ms
+        ELSE least(enrichment_pending.change_origin_ms, EXCLUDED.change_origin_ms)
+    END,
     revision = nextval('enrichment_pending_revision')
 `
 
 type UpsertPendingEnrichmentBatchParams struct {
-	Ids      []string
-	Sources  []string
-	Shards   []int16
-	Priority int16
+	Ids           []string
+	Sources       []string
+	Shards        []int16
+	Priority      int16
+	ChangeOrigins []int64
 }
 
 func (q *Queries) UpsertPendingEnrichmentBatch(ctx context.Context, arg UpsertPendingEnrichmentBatchParams) error {
@@ -290,6 +302,7 @@ func (q *Queries) UpsertPendingEnrichmentBatch(ctx context.Context, arg UpsertPe
 		arg.Sources,
 		arg.Shards,
 		arg.Priority,
+		arg.ChangeOrigins,
 	)
 	return err
 }

@@ -383,12 +383,14 @@ func TestReenrichWorker_MatchingVersionCarriesCutoffForward(t *testing.T) {
 // same demoted priority so routine full-corpus convergence never competes
 // with ingest-time enrich or a KEV escalation for a worker slot.
 func TestReenrichInsertParams_DemotesPriority(t *testing.T) {
+	require.Greater(t, reenrichPriority, enrichSweepPriority)
+	require.LessOrEqual(t, reenrichPriority, 4, "River rejects a priority outside 1-4")
 	ids := []string{"f1", "f2", "f3"}
 	params := reenrichInsertParams(ids)
 	require.Len(t, params, len(ids))
 	for i, p := range params {
-		require.Equal(t, enrichSweepPriority, p.InsertOpts.Priority,
-			"reenrich-enqueued findings must be demoted off priority 1, or this pass keeps starving ingest-time enrich")
+		require.Equal(t, reenrichPriority, p.InsertOpts.Priority,
+			"reenrich-enqueued findings must rank below fresh changes and the drift sweep, or this pass delays both")
 		args, ok := p.Args.(EnrichArgs)
 		require.True(t, ok, "reenrich must enqueue EnrichArgs")
 		require.Equal(t, ids[i], args.FindingID, "ids must map to params in order")

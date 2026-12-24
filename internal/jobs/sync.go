@@ -32,6 +32,11 @@ type SyncConnectorArgs struct {
 	ConnectorID         string                   `json:"connector_id" river:"unique"`
 	TrackRefresh        bool                     `json:"track_refresh,omitempty" river:"unique"`
 	SecurityGroupChange *aws.SecurityGroupChange `json:"security_group_change,omitempty" river:"unique"`
+	// ChangedAt is the unix milliseconds of the earliest CloudTrail write a
+	// change probe found since the last read, 0 when no probe asked for this
+	// sync. Not part of the unique key: a queued sync absorbs a later probe's
+	// request and keeps its own, earlier, value.
+	ChangedAt int64 `json:"changed_at,omitempty"`
 }
 
 func (SyncConnectorArgs) Kind() string { return "sync_connector" }
@@ -97,6 +102,9 @@ func (SyncWorker) Timeout(_ *river.Job[SyncConnectorArgs]) time.Duration {
 func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]) error {
 	logger := log.FromContext(ctx)
 	start := time.Now()
+	// The findings this sync offers for enrichment carry the change a probe
+	// asked it to read, so their scoring is measured from that change.
+	ctx = withChangeOrigin(ctx, job.Args.ChangedAt)
 
 	c, err := w.connectors.Get(ctx, job.Args.ConnectorID)
 	if err != nil {
@@ -628,6 +636,12 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		Bool("skipped", skipped).
 		Dur("elapsed", time.Since(start)).
 		Msg("connector synced")
+	if job.Args.ChangedAt > 0 {
+		lag := time.Since(time.UnixMilli(job.Args.ChangedAt))
+		w.metrics.ObserveChangeLatency(obs.ChangeStageRecorded, lag.Seconds())
+		logger.Info().Str("connector_id", c.ID).Float64("latency_seconds", lag.Seconds()).
+			Msg("change latency: CloudTrail change to findings recorded")
+	}
 	if job.Args.ConnectorReceipt {
 		if partial {
 			return river.RecordOutput(ctx, "partial_inventory")

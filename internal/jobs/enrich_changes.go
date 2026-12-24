@@ -52,6 +52,9 @@ const enrichChangesMaxAttempts = 3
 type EnrichChangesArgs struct {
 	Batch string `json:"batch"`
 	After string `json:"after,omitempty"`
+	// ChangedAt is the change origin of the sync that recorded the batch
+	// (changeOriginFrom), 0 when none; admitted findings carry it.
+	ChangedAt int64 `json:"changed_at,omitempty"`
 }
 
 func (EnrichChangesArgs) Kind() string { return "enrich_changes" }
@@ -92,7 +95,7 @@ func (q pendingChangeQueue) Admit(ctx context.Context, inputs []enrichwork.Input
 }
 
 func (q pendingChangeQueue) Start(ctx context.Context, batch string) error {
-	if _, err := q.client.Insert(ctx, EnrichChangesArgs{Batch: batch}, nil); err != nil {
+	if _, err := q.client.Insert(ctx, EnrichChangesArgs{Batch: batch, ChangedAt: changeOriginFrom(ctx)}, nil); err != nil {
 		return fmt.Errorf("Start: %w", err)
 	}
 	return nil
@@ -177,8 +180,9 @@ func enqueueObservedChanges(ctx context.Context, recorder findingChangeRecorder,
 // backfill enumerates it; a changed one still carries its old score, so
 // nothing short of a drift check would — it must be kept.
 func offerObservedChanges(ctx context.Context, queue changeQueue, recorder findingChangeRecorder, changes finding.ObservedChanges, batch string) {
+	origin := changeOriginFrom(ctx)
 	admitUnenriched(ctx, queue, len(changes.New), func(i int) enrichwork.Input {
-		return enrichwork.Input{ID: changes.New[i].ID, Source: changes.New[i].Source}
+		return enrichwork.Input{ID: changes.New[i].ID, Source: changes.New[i].Source, ChangedAt: origin}
 	})
 	if len(changes.Changed) > 0 {
 		if err := recorder.RecordFindingChanges(ctx, batch, changes.Changed); err != nil {
@@ -252,7 +256,7 @@ func (w *EnrichChangesWorker) admitSlice(ctx context.Context, job *river.Job[Enr
 	if full {
 		delay = enrichChangesFullDelay
 	}
-	if err := queue.Continue(ctx, job, EnrichChangesArgs{Batch: job.Args.Batch, After: next}, delay); err != nil {
+	if err := queue.Continue(ctx, job, EnrichChangesArgs{Batch: job.Args.Batch, After: next, ChangedAt: job.Args.ChangedAt}, delay); err != nil {
 		return fmt.Errorf("Work: %w", err)
 	}
 	return nil
@@ -269,7 +273,7 @@ func admitChangedFindings(ctx context.Context, reader changedFindingReader, args
 			return next, false, fmt.Errorf("admitChangedFindings: %w", err)
 		}
 		err = admitEnrichmentKeys(ctx, len(page), func(i int) (enrichwork.Input, bool) {
-			return enrichwork.Input{ID: page[i].ID, Source: page[i].Source}, true
+			return enrichwork.Input{ID: page[i].ID, Source: page[i].Source, ChangedAt: args.ChangedAt}, true
 		}, func(end int, inputs []enrichwork.Input) error {
 			if err := queue.Admit(ctx, inputs); err != nil {
 				return err

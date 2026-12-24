@@ -28,8 +28,10 @@ deletion based on incomplete enumeration. This does not make every negative grap
 for example, relationship expiry after a long producer outage is still a freshness gap. Check
 [known limitations](known-limitations.md) and the source's last successful observation.
 
-**How fresh is the data?** Every connector fully re-syncs every 2 hours by default, as often as every 15
-minutes if you set `SYNC_INTERVAL`. Syncs enqueue/coalesce correlation and graph work. GitHub
+**How fresh is the data?** Every connector fully re-syncs every 2 hours by default, as often as every 5
+minutes if you set `SYNC_INTERVAL`. Syncs enqueue/coalesce correlation and graph work. An AWS account
+whose CloudTrail history shows a write since its last read syncs within minutes
+([AWS changes from CloudTrail](connecting.md#aws-changes-from-cloudtrail)). GitHub
 webhooks and [signed change notifications](connector-change-events.md) from a provider enqueue earlier
 syncs, an API call can do the same, and EC2 security-group rule changes can refresh one group from a
 queue. Queueing, collection, correlation and publication add latency; a trigger is not an instant fresh

@@ -14,6 +14,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/enrichcache"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/jobs/enrichwork"
+	"github.com/vulngraph/vulngraph/internal/obs"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -119,6 +120,7 @@ type EnrichWorker struct {
 	notify   NoticeDeliverer  // nil => no outbound alerting
 	carriers AlertCarrier     // nil => every alertable finding alerts for itself
 	sweep    CorrelationSweep // nil => correlation state omitted from fingerprint
+	metrics  *obs.Metrics     // nil => change latency not measured
 }
 
 // CorrelationSweep reports whether a current correlation sweep stands behind

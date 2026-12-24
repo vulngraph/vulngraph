@@ -57,6 +57,8 @@ type Metrics struct {
 
 	// deletion is the observe-only deletion signal — see metrics_deletion.go.
 	deletion deletionMetrics
+	// change is the change-to-finding latency — see metrics_change_latency.go.
+	change changeMetrics
 
 	checkEvaluable  *prometheus.GaugeVec
 	checkApplicable *prometheus.GaugeVec
@@ -192,12 +194,14 @@ func New() *Metrics {
 			Help: "Outbound alert-channel (Slack/webhook) delivery attempts by channel, event type, and terminal status (ok/error) — the aggregate signal for the outbound-alerting path, which otherwise shows failures only as log lines and notify.Channel's last_status column. Deliberately NOT labelled with channel_type: it is fixed for a given channel_id, so it adds no dimension channel_id doesn't already carry. GraphNotifyDeliveryFailing alerts on the error ratio summed across ALL channels, not per channel_id, so one channel with a revoked token/stale URL is a config problem that doesn't page forever.",
 		}, []string{"channel_id", "event_type", "status"}),
 		deletion:          newDeletionMetrics(),
+		change:            newChangeMetrics(),
 		baseImageRunning:  newBaseImageRunning(),
 		packageDepartures: newPackageDepartures(),
 		malFeedSkipped:    newMalFeedSkipped(),
 		evalByConnector:   map[string]map[string]CheckEvaluability{},
 	}
 	reg.MustRegister(m.deletion.collectors()...)
+	reg.MustRegister(m.change.collectors()...)
 	reg.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),

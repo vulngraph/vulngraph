@@ -193,7 +193,7 @@ serve-to-worker graph RPC, ignore them and never go through the proxy.
 
 | Variable | Process | Default | Format | Sensitive | Description |
 |---|---|---|---|---|---|
-| `SYNC_INTERVAL` | worker, scanner (schedule) | `2h` | duration | No | Cadence of the connector reconciliation sweep. Quiet connectors back off up to 6× this, never beyond 12h; values above 12h are effectively capped at 12h. |
+| `SYNC_INTERVAL` | worker, scanner (schedule) | `2h` | duration | No | Cadence of the connector reconciliation sweep, checked every 5 min. Quiet connectors back off up to 6× this, never beyond 12h; values above 12h are effectively capped at 12h. Each check also syncs an AWS account early when its CloudTrail history shows a write since its last read ([AWS changes from CloudTrail](connecting.md#aws-changes-from-cloudtrail)). |
 | `CORRELATE_INTERVAL` | worker, scanner (schedule) | `30m` | duration | No | Cadence of the whole-graph correlation sweep. |
 | `CORRELATE_INDEX_MIB` | worker | `512` | positive integer MiB | No | Logical budget for correlation source references and output deduplication indexes. This is not a Go heap/RSS cap. |
 | `CORRELATE_CONTEXT_MIB` | worker | `16` | positive integer MiB | No | Maximum complete context required by an indivisible correlation rule. An exceeded budget fails the pass instead of truncating input. |

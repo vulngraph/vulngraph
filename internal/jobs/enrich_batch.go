@@ -15,6 +15,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/enrichcache"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/jobs/enrichwork"
+	"github.com/vulngraph/vulngraph/internal/obs"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -100,12 +101,18 @@ func (b *batchEnrichmentProcessor) ProcessEnrichment(ctx context.Context, inputs
 		prepared = append(prepared, p)
 		toScore = append(toScore, f)
 	}
-	if len(toScore) == 0 {
-		return done, nil
+	if len(toScore) > 0 {
+		if err := b.score(ctx, scorer, prepared, toScore); err != nil {
+			return 0, err
+		}
 	}
-	if err := b.score(ctx, scorer, prepared, toScore); err != nil {
-		return 0, err
+	// Every handled input's finding is now current: scored, skipped as
+	// already current, resolved or deleted.
+	origins := make([]int64, done)
+	for i, input := range inputs[:done] {
+		origins[i] = input.ChangedAt
 	}
+	observeChangeLatency(ctx, b.worker.metrics, obs.ChangeStageScored, origins, b.clock())
 	return done, nil
 }
 

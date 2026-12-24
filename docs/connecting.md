@@ -73,6 +73,23 @@ sync is `partial`, and its note names what was not read, where and why, for exam
 `security group not fully read (eu-west-1): access denied (UnauthorizedOperation): the connector's role lacks the permission`.
 Nothing it did not read is retired or closed.
 
+### AWS changes from CloudTrail
+
+Nothing to set up. Every 5 minutes the worker reads each AWS account's CloudTrail event history
+(`cloudtrail:LookupEvents`, which `SecurityAudit` grants) for write calls since each scope (a region, or the
+global services) was last read in full, going back at most an hour. A write there schedules a full sync of
+the account, no sooner than 15 minutes after its last sync, so a busy account syncs at most about four times
+an hour. A change typically reaches its findings in 15 to 30 minutes: CloudTrail's own delivery (about 5
+minutes, up to 15), the next check, the sync, partial correlation and scoring.
+
+Failed calls and the writes AWS agents make continuously without changing a resource (log streams, SSM
+heartbeats and inventory, ECS state reports, KMS grants, sign-in and session calls) do not count. The
+history only brings a sync forward. A quiet history, or one the worker could not read in full (a denied or
+throttled call, more than 1,000 write events in the window), never postpones a sync: the account keeps its
+periodic schedule, and the scopes it could not read are logged and counted as `unread` in
+`graph_change_probe_scopes_total`. `graph_change_latency_seconds` measures each probed change from its
+CloudTrail event time to its findings being recorded (`findings_recorded`) and scored (`finding_scored`).
+
 ### Refresh an EC2 security group after a rule change
 
 Run one full sync first. Set `event_queue_name` on the AWS connector and

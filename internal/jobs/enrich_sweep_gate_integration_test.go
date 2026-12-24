@@ -21,7 +21,6 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/jobs/enrichwork"
-	"github.com/vulngraph/vulngraph/migrations"
 )
 
 // gatedSweepFixture is a corpus the drift walk enumerates, plus the two calls
@@ -67,10 +66,7 @@ func TestDriftSweepWalksSkipsOrRechecks(t *testing.T) {
 	require.NoError(t, err)
 	_, err = rm.Migrate(ctx, rivermigrate.DirectionUp, nil)
 	require.NoError(t, err)
-	data, err := migrations.FS.ReadFile("postgres/00012_enrichment_pending.sql")
-	require.NoError(t, err)
-	_, err = pool.Exec(ctx, strings.Split(string(data), "-- +goose Down")[0])
-	require.NoError(t, err)
+	applyPendingSchema(t, ctx, pool)
 
 	fixture := &gatedSweepFixture{batchSweepFixture: &batchSweepFixture{measured: map[string]int{}}}
 	for i := range 64 {

@@ -5645,10 +5645,10 @@ var mutations = []Mutation{
 		Why:  "a binNMU is asked at its binary version, which Debian's source-versioned records do not describe",
 	},
 	{
-		Guard: "TestOSVWorker_ReconcileSkipsSourceKeyedPackagesWithoutSourceName", Pkg: "./internal/jobs",
+		Guard: "TestOSVWorker_ReconcileOfSourceKeyedPackagesWithoutSourceName", Pkg: "./internal/jobs",
 		File: "internal/jobs/osv.go",
-		Old:  "				if !unsourced[purl] {\n",
-		New:  "				if unsourced[purl] || !unsourced[purl] {\n",
+		Old:  "&& raisedByQuery(f, askedUnsourced[f.ResourceID]):",
+		New:  ":",
 		Why: "a source-keyed binary asked by its own name (a lower bound) has the image scanner's findings " +
 			"resolved as fixed by the daily refresh",
 	},

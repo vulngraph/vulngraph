@@ -16,15 +16,18 @@ type countingLive struct {
 	fakeDeps
 	calls        int
 	hours, limit int
+	region       string
 }
 
-func (c *countingLive) DescribeEC2Instance(context.Context, string, string) (map[string]any, error) {
+func (c *countingLive) DescribeEC2Instance(_ context.Context, _, region, _ string) (map[string]any, error) {
 	c.calls++
+	c.region = region
 	return map[string]any{}, nil
 }
 
-func (c *countingLive) LookupCloudTrailEvents(_ context.Context, _, _ string, hours, limit int) ([]map[string]any, error) {
+func (c *countingLive) LookupCloudTrailEvents(_ context.Context, _, region, _ string, hours, limit int) (map[string]any, error) {
 	c.calls++
+	c.region = region
 	c.hours, c.limit = hours, limit
 	return nil, nil
 }
@@ -125,4 +128,20 @@ func TestCloudTrail_BoundsHoursAndLimit(t *testing.T) {
 	_, _ = svc.callTool(userCtx(auth.RoleAdmin), "get_cloudtrail_events", `{"connector_id":"c1","resource_id":"i-1","hours":500,"limit":1}`)
 	require.Equal(t, 72, live.hours)
 	require.Equal(t, 1, live.limit)
+}
+
+// The region a model passes reaches the live caller, which reads there
+// instead of the connector's home region.
+func TestLiveTools_PassTheRegion(t *testing.T) {
+	live := &countingLive{}
+	svc := liveSvc(live, &auditSink{})
+	_, isErr := svc.callTool(userCtx(auth.RoleAdmin), "live_aws_describe",
+		`{"connector_id":"c1","resource":"i-1","action":"describe_instance","region":"eu-west-1"}`)
+	require.False(t, isErr)
+	require.Equal(t, "eu-west-1", live.region)
+
+	_, isErr = svc.callTool(userCtx(auth.RoleAdmin), "get_cloudtrail_events",
+		`{"connector_id":"c1","resource_id":"i-1","region":"ap-south-1"}`)
+	require.False(t, isErr)
+	require.Equal(t, "ap-south-1", live.region)
 }

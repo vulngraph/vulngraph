@@ -14,6 +14,10 @@ func TestServeLiveReadsGoThroughTheWorker(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(serve), "mcp.NewLiveAWSCaller(", "serve must not assume connector roles itself")
 	require.Contains(t, string(serve), "mcp.NewLiveAWSRPCClient(")
+	// A connector syncs many regions: serve settles each read's region and
+	// account (mcp.LiveAWSTargeting) before the worker makes it.
+	require.Contains(t, string(serve), "mcp.NewLiveAWSTargeting(mcp.NewLiveAWSRPCClient(",
+		"serve's live reads go through region and account targeting")
 
 	worker, err := os.ReadFile("worker.go")
 	require.NoError(t, err)

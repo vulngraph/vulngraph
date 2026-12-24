@@ -468,9 +468,11 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// liveAWS is shared between MCP and chat — both can make real-time cloud
 	// calls. The worker makes them: connector roles trust only the worker's
 	// identity, so serve asks it over the internal RPC. No RPC, no live reads.
+	// Targeting sends each read to the resource's region and refuses one in
+	// another account than the connector's (a connector syncs many regions).
 	var liveAWS mcp.LiveAWSCaller
 	if url := getenv("GRAPH_RPC_URL"); url != "" {
-		liveAWS = mcp.NewLiveAWSRPCClient(url, getenv("GRAPH_RPC_SECRET"))
+		liveAWS = mcp.NewLiveAWSTargeting(mcp.NewLiveAWSRPCClient(url, getenv("GRAPH_RPC_SECRET")), assetSvc, connectorSvc)
 	}
 
 	// Live cloud reads (MCP and chat) are limited to LIVE_CLOUD_TOOLS_ROLE

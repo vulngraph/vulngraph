@@ -374,9 +374,37 @@ authenticated with `GRAPH_RPC_SECRET`). No role needs to trust `serve` for these
 `GRAPH_RPC_URL` the tools are not offered.
 
 The worker route runs only the listed read-only calls (EC2 `DescribeInstances` and
-`DescribeSecurityGroups`, IAM `ListRolePolicies` and `ListAttachedRolePolicies`, S3 `GetBucketLocation`
-and `GetBucketPolicy`, CloudTrail `LookupEvents`) for an enabled AWS connector; a disabled connector is
-refused. Each read has 20 seconds and a 2 MiB answer; a larger answer is refused, not cut short. The
+`DescribeSecurityGroups`, ELBv2 `DescribeLoadBalancers`, `DescribeLoadBalancerAttributes`,
+`DescribeListeners` and `DescribeRules`, IAM `ListRolePolicies` and `ListAttachedRolePolicies`, S3
+`GetBucketLocation` and `GetBucketPolicy`, CloudTrail `LookupEvents`) for an enabled AWS connector; a
+disabled connector is refused. The `GraphReadOnly` role's `SecurityAudit` policy grants all of them.
+
+A connector reads one account but syncs many regions, so each read goes to the resource's region:
+the `region` argument if given (an AWS region name such as `eu-west-1`; anything else is
+`invalid_argument`), else the region of an ARN passed as the resource, else the region the graph
+holds for the asset, else the connector's home region. The answer's `live_target` says which
+(`region_source`: `request`, `arn`, `graph`, `connector_default`, or `not_regional` for IAM and S3);
+a read that fell back to the home region carries `region_fallback: true` and a `note`, because a
+resource elsewhere is not found there. An ARN also gives the read its id (the group id, the instance
+id, the role name, the bucket name). When the ARN or the graph places the resource (S3 buckets and
+IAM roles included) in another account than the one the connector's role is in, the read is refused
+with `account_mismatch`, naming both accounts, instead of being made in the wrong account;
+`live_target.account_check` is `match`, `resource_account_unknown` or `connector_account_unknown` (a
+static key whose account is not recorded). `get_cloudtrail_events` is never refused for this: CloudTrail
+always searches the connector's own account, which `account_check: connector_account_searched` and
+`account_note` say. No events from a fallback region carry `empty_result_conclusive: false`: an empty
+answer there proves nothing. A credential failure in a region other than the connector's home says
+the region may not be enabled for the account (an opt-in region) or may be in another partition.
+`describe_bucket` reads the policy in the bucket's own region.
+
+`describe_load_balancer` takes an ELBv2 load balancer's ARN or name and returns its scheme, security
+groups and listeners, with each default action and rule spelled out (a redirect's protocol, port,
+host, path, query and status code), and `drop_invalid_header_fields` and `deletion_protection`. An
+attribute AWS did not return is `null` and named in `attributes_unreported`, never `false`. Each rule
+condition reports its own values (host header, path pattern, HTTP header with `header_name`, request
+method, source IP, query string as `query_strings`); one whose values AWS did not report carries
+`values_unreported: true`, never an empty list. A port, priority or `is_default` AWS left out is
+`null`. Only ELBv2 is read: a Classic Load Balancer ARN is refused as `invalid_argument`. Each read has 20 seconds and a 2 MiB answer; a larger answer is refused, not cut short. The
 route refuses every request without the RPC secret, including on a worker run with
 `GRAPH_RPC_INSECURE=true`, and refuses a request limited to some accounts.
 
@@ -387,7 +415,9 @@ up to `limit`.
 
 A failed read names its class and never the AWS error text: `credential_error` (the role could not
 be assumed or the connector's config is unusable), `permission_denied` (the role was assumed but
-does not allow the read), `not_found`, `throttled`, `invalid_argument`, `result_too_large` or
+does not allow the read), `not_found` (naming what was searched: "security group sg-… not found in
+eu-west-1 via connector X", and saying when the region was a fallback), `connector_not_found`,
+`account_mismatch`, `throttled`, `invalid_argument`, `result_too_large` or
 `upstream_error` (an AWS fault or a timeout). Two failures are the RPC's, not the read's:
 `live aws: the worker does not serve live reads` (the worker answered without the route: it is waiting
 for migrations or is older than `serve`) and `live aws: the worker did not answer the live read` (it is

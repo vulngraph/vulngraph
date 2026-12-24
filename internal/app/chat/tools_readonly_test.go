@@ -26,19 +26,22 @@ func (fakeDeps) Coverage(context.Context) (compliance.Coverage, error) {
 func (fakeDeps) RunCypher(context.Context, string) (explore.Result, error) {
 	return explore.Result{}, nil
 }
-func (fakeDeps) DescribeEC2Instance(context.Context, string, string) (map[string]any, error) {
+func (fakeDeps) DescribeEC2Instance(context.Context, string, string, string) (map[string]any, error) {
 	return nil, nil
 }
-func (fakeDeps) DescribeSecurityGroup(context.Context, string, string) (map[string]any, error) {
+func (fakeDeps) DescribeSecurityGroup(context.Context, string, string, string) (map[string]any, error) {
 	return nil, nil
 }
-func (fakeDeps) ListRolePolicies(context.Context, string, string) (map[string]any, error) {
+func (fakeDeps) ListRolePolicies(context.Context, string, string, string) (map[string]any, error) {
 	return nil, nil
 }
-func (fakeDeps) DescribeBucket(context.Context, string, string) (map[string]any, error) {
+func (fakeDeps) DescribeBucket(context.Context, string, string, string) (map[string]any, error) {
 	return nil, nil
 }
-func (fakeDeps) LookupCloudTrailEvents(context.Context, string, string, int, int) ([]map[string]any, error) {
+func (fakeDeps) DescribeLoadBalancer(context.Context, string, string, string) (map[string]any, error) {
+	return nil, nil
+}
+func (fakeDeps) LookupCloudTrailEvents(context.Context, string, string, string, int, int) (map[string]any, error) {
 	return nil, nil
 }
 func (fakeDeps) ListForChat(context.Context) ([]ConnInfo, error) { return nil, nil }

@@ -29,6 +29,7 @@ type recordingLive struct {
 	LiveAWSReader
 	calls        []string
 	hours, limit int
+	region       string
 	deadline     time.Duration
 	result       map[string]any
 	events       []map[string]any
@@ -42,28 +43,39 @@ func (f *recordingLive) record(ctx context.Context, name string) {
 	}
 }
 
-func (f *recordingLive) DescribeEC2Instance(ctx context.Context, _, _ string) (map[string]any, error) {
+func (f *recordingLive) DescribeEC2Instance(ctx context.Context, _, region, _ string) (map[string]any, error) {
 	f.record(ctx, "DescribeEC2Instance")
+	f.region = region
 	return f.result, f.err
 }
 
-func (f *recordingLive) DescribeSecurityGroup(ctx context.Context, _, _ string) (map[string]any, error) {
+func (f *recordingLive) DescribeSecurityGroup(ctx context.Context, _, region, _ string) (map[string]any, error) {
 	f.record(ctx, "DescribeSecurityGroup")
+	f.region = region
 	return f.result, f.err
 }
 
-func (f *recordingLive) ListRolePolicies(ctx context.Context, _, _ string) (map[string]any, error) {
+func (f *recordingLive) ListRolePolicies(ctx context.Context, _, region, _ string) (map[string]any, error) {
 	f.record(ctx, "ListRolePolicies")
+	f.region = region
 	return f.result, f.err
 }
 
-func (f *recordingLive) DescribeBucket(ctx context.Context, _, _ string) (map[string]any, error) {
+func (f *recordingLive) DescribeBucket(ctx context.Context, _, region, _ string) (map[string]any, error) {
 	f.record(ctx, "DescribeBucket")
+	f.region = region
 	return f.result, f.err
 }
 
-func (f *recordingLive) LookupCloudTrailEvents(ctx context.Context, _, _ string, hours, limit int) ([]map[string]any, error) {
+func (f *recordingLive) DescribeLoadBalancer(ctx context.Context, _, region, _ string) (map[string]any, error) {
+	f.record(ctx, "DescribeLoadBalancer")
+	f.region = region
+	return f.result, f.err
+}
+
+func (f *recordingLive) LookupCloudTrailEvents(ctx context.Context, _, region, _ string, hours, limit int) ([]map[string]any, error) {
 	f.record(ctx, "LookupCloudTrailEvents")
+	f.region = region
 	f.hours, f.limit = hours, limit
 	return f.events, f.err
 }
@@ -133,7 +145,7 @@ func TestLiveRPCActions_AreTheReadOnlyAllowList(t *testing.T) {
 	}
 	sort.Strings(names)
 	require.Equal(t, []string{
-		"describe_bucket", "describe_instance", "describe_security_group",
+		"describe_bucket", "describe_instance", "describe_load_balancer", "describe_security_group",
 		"list_role_policies", "lookup_cloudtrail_events",
 	}, names)
 }
@@ -171,6 +183,7 @@ func TestLiveRPC_RefusesActionsOutsideTheAllowList(t *testing.T) {
 	want := map[string]string{
 		"describe_instance": "DescribeEC2Instance", "describe_security_group": "DescribeSecurityGroup",
 		"list_role_policies": "ListRolePolicies", "describe_bucket": "DescribeBucket",
+		"describe_load_balancer":   "DescribeLoadBalancer",
 		"lookup_cloudtrail_events": "LookupCloudTrailEvents",
 	}
 	for action, method := range want {
@@ -188,7 +201,7 @@ func TestLiveRPC_ChecksTheConnector(t *testing.T) {
 		status int
 		class  LiveErrorClass
 	}{
-		"unknown":    {id: "nope", status: http.StatusNotFound, class: LiveErrNotFound},
+		"unknown":    {id: "nope", status: http.StatusNotFound, class: LiveErrConnectorNotFound},
 		"not AWS":    {id: "gh", status: http.StatusBadRequest, class: LiveErrInvalidArgument},
 		"disabled":   {id: "off", status: http.StatusBadRequest, class: LiveErrInvalidArgument},
 		"empty":      {id: "", status: http.StatusBadRequest, class: LiveErrInvalidArgument},
@@ -218,7 +231,7 @@ func TestLiveRPC_BoundsTheRequest(t *testing.T) {
 	for name, body := range map[string]any{
 		"overlong resource": liveRPCRequest{Action: "describe_bucket", ConnectorID: "c1", Resource: strings.Repeat("b", liveMaxResourceLen+1)},
 		"empty resource":    liveRPCRequest{Action: "describe_bucket", ConnectorID: "c1"},
-		"unknown field":     `{"action":"describe_bucket","connector_id":"c1","resource":"b","region":"us-east-1"}`,
+		"unknown field":     `{"action":"describe_bucket","connector_id":"c1","resource":"b","account":"123456789012"}`,
 		"oversize body":     `{"action":"describe_bucket","connector_id":"c1","resource":"` + strings.Repeat("b", liveRPCMaxBodyBytes) + `"}`,
 	} {
 		live := &recordingLive{}
@@ -285,7 +298,10 @@ func TestClassifyLiveAWSError(t *testing.T) {
 		"no such role":           {api("NoSuchEntity"), LiveErrNotFound},
 		"no such bucket":         {api("NoSuchBucket"), LiveErrNotFound},
 		"empty reservation":      {fmt.Errorf("x: %w", errLiveResourceNotFound), LiveErrNotFound},
-		"connector missing":      {fmt.Errorf("Get: %w", connector.ErrNotFound), LiveErrNotFound},
+		"connector missing":      {fmt.Errorf("Get: %w", connector.ErrNotFound), LiveErrConnectorNotFound},
+		"group not found":        {api("InvalidGroup.NotFound"), LiveErrNotFound},
+		"group id malformed":     {api("InvalidGroupId.Malformed"), LiveErrInvalidArgument},
+		"no such balancer":       {api("LoadBalancerNotFound"), LiveErrNotFound},
 		"throttled":              {api("Throttling"), LiveErrThrottled},
 		"request limit":          {api("RequestLimitExceeded"), LiveErrThrottled},
 		"malformed id":           {api("InvalidInstanceID.Malformed"), LiveErrInvalidArgument},
@@ -408,7 +424,7 @@ func TestLiveTools_CallThroughTheWorker(t *testing.T) {
 
 func TestLiveAWSRPCClient_ClassifiesTheWorkersAnswer(t *testing.T) {
 	live := &recordingLive{err: fmt.Errorf("x: %w", errLiveResourceNotFound)}
-	_, err := fakeWorker(t, live).DescribeSecurityGroup(context.Background(), "c1", "sg-1")
+	_, err := fakeWorker(t, live).DescribeSecurityGroup(context.Background(), "c1", "", "sg-1")
 	var le *LiveAWSError
 	require.ErrorAs(t, err, &le)
 	require.Equal(t, LiveErrNotFound, le.Class)
@@ -426,7 +442,7 @@ func TestLiveAWSRPCClient_ClassifiesTheWorkersAnswer(t *testing.T) {
 		"missing route": {NewLiveAWSRPCClient(srv.URL+"/elsewhere", liveTestSecret), errLiveRPCNotServed},
 		"unreachable":   {NewLiveAWSRPCClient("http://127.0.0.1:1", liveTestSecret), errLiveRPCUnclassified},
 	} {
-		_, err := tc.c.DescribeEC2Instance(context.Background(), "c1", "i-1")
+		_, err := tc.c.DescribeEC2Instance(context.Background(), "c1", "", "i-1")
 		require.ErrorIs(t, err, tc.want, name)
 		require.False(t, errors.As(err, &le), name)
 		require.NotContains(t, err.Error(), "127.0.0.1", "the worker's address never reaches the caller: %s", name)

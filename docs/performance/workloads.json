@@ -6348,10 +6348,13 @@
       "entries": [
         "module:internal/app/mcp/annotations.go",
         "module:internal/app/mcp/limits.go",
+        "module:internal/app/mcp/live_arn.go",
         "module:internal/app/mcp/live_aws.go",
+        "module:internal/app/mcp/live_aws_elb.go",
         "module:internal/app/mcp/live_aws_errors.go",
         "module:internal/app/mcp/live_rpc_client.go",
         "module:internal/app/mcp/live_rpc_handler.go",
+        "module:internal/app/mcp/live_target.go",
         "module:internal/app/mcp/mcp.go",
         "module:internal/app/mcp/tools_graph_query.go",
         "module:internal/app/mcp/result_cap.go",

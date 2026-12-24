@@ -65,8 +65,8 @@ func NewLiveAWSCaller(connectors connectorConfig) *LiveAWSCallerImpl {
 }
 
 // DescribeEC2Instance describes a single EC2 instance by instance ID.
-func (c *LiveAWSCallerImpl) DescribeEC2Instance(ctx context.Context, connectorID, instanceID string) (map[string]any, error) {
-	awsCfg, err := c.awsConfig(ctx, connectorID)
+func (c *LiveAWSCallerImpl) DescribeEC2Instance(ctx context.Context, connectorID, region, instanceID string) (map[string]any, error) {
+	awsCfg, err := c.awsConfig(ctx, connectorID, region)
 	if err != nil {
 		return nil, fmt.Errorf("DescribeEC2Instance: %w", err)
 	}
@@ -116,8 +116,8 @@ func (c *LiveAWSCallerImpl) DescribeEC2Instance(ctx context.Context, connectorID
 }
 
 // DescribeSecurityGroup returns the rules for one security group.
-func (c *LiveAWSCallerImpl) DescribeSecurityGroup(ctx context.Context, connectorID, sgID string) (map[string]any, error) {
-	awsCfg, err := c.awsConfig(ctx, connectorID)
+func (c *LiveAWSCallerImpl) DescribeSecurityGroup(ctx context.Context, connectorID, region, sgID string) (map[string]any, error) {
+	awsCfg, err := c.awsConfig(ctx, connectorID, region)
 	if err != nil {
 		return nil, fmt.Errorf("DescribeSecurityGroup: %w", err)
 	}
@@ -178,8 +178,8 @@ func (c *LiveAWSCallerImpl) DescribeSecurityGroup(ctx context.Context, connector
 }
 
 // ListRolePolicies returns both inline and attached policies for an IAM role.
-func (c *LiveAWSCallerImpl) ListRolePolicies(ctx context.Context, connectorID, roleName string) (map[string]any, error) {
-	awsCfg, err := c.awsConfig(ctx, connectorID)
+func (c *LiveAWSCallerImpl) ListRolePolicies(ctx context.Context, connectorID, region, roleName string) (map[string]any, error) {
+	awsCfg, err := c.awsConfig(ctx, connectorID, region)
 	if err != nil {
 		return nil, fmt.Errorf("ListRolePolicies: %w", err)
 	}
@@ -217,7 +217,7 @@ func (c *LiveAWSCallerImpl) ListRolePolicies(ctx context.Context, connectorID, r
 // credentials (GraphReadOnly in the role's account). The role name is
 // the last path element of the ARN's resource. Mirrors DescribeSecurityGroup.
 func (c *LiveAWSCallerImpl) GetRole(ctx context.Context, connectorID, roleARN string) (map[string]any, error) {
-	awsCfg, err := c.awsConfig(ctx, connectorID)
+	awsCfg, err := c.awsConfig(ctx, connectorID, "")
 	if err != nil {
 		return nil, fmt.Errorf("GetRole: %w", err)
 	}
@@ -255,13 +255,17 @@ func roleNameFromARN(arn string) string {
 	return res
 }
 
-// DescribeBucket returns location and policy for an S3 bucket.
-func (c *LiveAWSCallerImpl) DescribeBucket(ctx context.Context, connectorID, bucketName string) (map[string]any, error) {
-	awsCfg, err := c.awsConfig(ctx, connectorID)
+// DescribeBucket returns location and policy for an S3 bucket. The policy is
+// read in the bucket's own region (GetBucketLocation): S3 answers a policy
+// read sent to another region with a redirect, which would read as an
+// unknown policy for every bucket outside the connector's region.
+func (c *LiveAWSCallerImpl) DescribeBucket(ctx context.Context, connectorID, region, bucketName string) (map[string]any, error) {
+	awsCfg, err := c.awsConfig(ctx, connectorID, region)
 	if err != nil {
 		return nil, fmt.Errorf("DescribeBucket: %w", err)
 	}
-	client := s3.NewFromConfig(awsCfg)
+	usePathStyle := os.Getenv("AWS_ENDPOINT_URL_S3") != ""
+	client := s3.NewFromConfig(awsCfg, func(o *s3.Options) { o.UsePathStyle = usePathStyle })
 
 	locOut, err := client.GetBucketLocation(ctx, &s3.GetBucketLocationInput{
 		Bucket: awssdk.String(bucketName),
@@ -270,17 +274,17 @@ func (c *LiveAWSCallerImpl) DescribeBucket(ctx context.Context, connectorID, buc
 		return nil, fmt.Errorf("DescribeBucket: location: %w", err)
 	}
 
-	region := string(locOut.LocationConstraint)
-	if region == "" {
-		region = "us-east-1" // SDK returns "" for us-east-1
-	}
-
+	bucketRegion := bucketLocationRegion(string(locOut.LocationConstraint))
 	result := map[string]any{
 		"bucket_name": bucketName,
-		"region":      region,
+		"region":      bucketRegion,
 	}
 
-	policyOut, err := client.GetBucketPolicy(ctx, &s3.GetBucketPolicyInput{
+	policyClient := s3.NewFromConfig(awsCfg, func(o *s3.Options) {
+		o.Region = bucketRegion
+		o.UsePathStyle = usePathStyle
+	})
+	policyOut, err := policyClient.GetBucketPolicy(ctx, &s3.GetBucketPolicyInput{
 		Bucket: awssdk.String(bucketName),
 	})
 	maps.Copy(result, bucketPolicyFields(policyOut, err))
@@ -319,7 +323,7 @@ const s3GetObjectMaxBytes = 32 << 20 // 32 MiB
 // real AWS (default virtual-hosted addressing) and set by tests/S3-compatible
 // endpoints that only support path-style.
 func (c *LiveAWSCallerImpl) GetObject(ctx context.Context, connectorID, bucket, key string) ([]byte, error) {
-	awsCfg, err := c.awsConfig(ctx, connectorID)
+	awsCfg, err := c.awsConfig(ctx, connectorID, "")
 	if err != nil {
 		return nil, fmt.Errorf("GetObject: %w", err)
 	}
@@ -369,8 +373,12 @@ func (c *LiveAWSCallerImpl) resolveBucketRegion(ctx context.Context, awsCfg awss
 			Msg("GetObject: GetBucketLocation failed, falling back to connector region")
 		return fallbackRegion
 	}
-	region := string(out.LocationConstraint)
-	switch region {
+	return bucketLocationRegion(string(out.LocationConstraint))
+}
+
+// bucketLocationRegion is the region a GetBucketLocation constraint names.
+func bucketLocationRegion(constraint string) string {
+	switch constraint {
 	case "":
 		// AWS returns "" (not "us-east-1") for buckets in the US Standard region.
 		return "us-east-1"
@@ -378,7 +386,7 @@ func (c *LiveAWSCallerImpl) resolveBucketRegion(ctx context.Context, awsCfg awss
 		// Legacy constraint value for the original EU region.
 		return "eu-west-1"
 	default:
-		return region
+		return constraint
 	}
 }
 
@@ -390,8 +398,8 @@ const cloudTrailPageMax = 50
 const cloudTrailMaxPages = 8
 
 // LookupCloudTrailEvents returns recent CloudTrail events for a resource or principal.
-func (c *LiveAWSCallerImpl) LookupCloudTrailEvents(ctx context.Context, connectorID, resourceID string, hours, limit int) ([]map[string]any, error) {
-	awsCfg, err := c.awsConfig(ctx, connectorID)
+func (c *LiveAWSCallerImpl) LookupCloudTrailEvents(ctx context.Context, connectorID, region, resourceID string, hours, limit int) ([]map[string]any, error) {
+	awsCfg, err := c.awsConfig(ctx, connectorID, region)
 	if err != nil {
 		return nil, fmt.Errorf("LookupCloudTrailEvents: %w", err)
 	}
@@ -570,15 +578,22 @@ func liveRole(cfg map[string]string) (roleARN, externalID string) {
 	return roleARN, externalID
 }
 
-// awsConfig builds an AWS SDK config from the connector's stored credentials.
+// awsConfig builds an AWS SDK config from the connector's stored credentials,
+// for region when one is given (a multi-region connector's resource lives
+// outside its home region) and for the connector's home region otherwise.
 // Mirrors the pattern in internal/collect/aws/auth.go.
-func (c *LiveAWSCallerImpl) awsConfig(ctx context.Context, connectorID string) (awssdk.Config, error) {
+func (c *LiveAWSCallerImpl) awsConfig(ctx context.Context, connectorID, region string) (awssdk.Config, error) {
+	if region != "" && !validLiveRegion(region) {
+		return awssdk.Config{}, fmt.Errorf("awsConfig: region: %w", errLiveInvalidArgument)
+	}
 	cfg, err := c.connectors.GetConfig(ctx, connectorID)
 	if err != nil {
 		return awssdk.Config{}, fmt.Errorf("awsConfig: get connector %q: %w", connectorID, err)
 	}
 
-	region := cfg["region"]
+	if region == "" {
+		region = cfg["region"]
+	}
 	if region == "" {
 		return awssdk.Config{}, fmt.Errorf("awsConfig: connector %q has no region: %w", connectorID, errLiveCredentials)
 	}

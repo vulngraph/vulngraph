@@ -90,6 +90,28 @@ type RepoSBOMCoverage struct {
 // Total is every repository whose SBOM can be read.
 func (c RepoSBOMCoverage) Total() uint64 { return c.Read + c.Unread }
 
+// FullyRead reports whether every repository expected to have an SBOM had it
+// read, so a package's depends_on edges name every repository that declares
+// it. No repositories at all is no coverage, not full coverage.
+func (c RepoSBOMCoverage) FullyRead() bool { return c.Read > 0 && c.Unread == 0 }
+
+// runtimeOnlyPurlTypes are the purl types of distribution packages: a
+// package manager installs them into an image or onto a host, and the
+// repository dependency graph Vulngraph reads (manifest SBOMs) does not
+// declare them, so the runtime lineage (runs_package) is where they ship.
+var runtimeOnlyPurlTypes = []string{"apk", "deb", "rpm", "alpm"}
+
+// RuntimeOnlyPackage reports whether a package's deploy paths are its
+// runtime lineage alone (runtimeOnlyPurlTypes): an unread repository SBOM
+// lineage leaves no other path open for it, so where the runtime lineage
+// resolved, its exposure rests on that lineage. Any other package can also
+// ship through a repository that declares it, so an unread SBOM leaves its
+// exposure unknown.
+func RuntimeOnlyPackage(purl string) bool {
+	typ, _, _ := strings.Cut(strings.TrimPrefix(purl, "pkg:"), "/")
+	return strings.HasPrefix(purl, "pkg:") && slices.Contains(runtimeOnlyPurlTypes, typ)
+}
+
 // Sweep is the completion marker of one full correlation sweep. ViewVersion is
 // the derivation version taken before the sweep loaded its inventory view, so an
 // asset last seen at or after it was not evaluated.
@@ -447,6 +469,11 @@ type EdgeSyncResult struct {
 	// (FirstSeenAfterView), so the reach walk reads it unknown, never
 	// unreachable, as SweepCovers does for its blast walk.
 	ExposureView time.Time
+	// ExposureSweptAt is when that sweep completed, zero when ExposureUnswept.
+	// A graph built from these edges may call a node unreachable only while
+	// the sweep is still fresh (SweepFresh): correlation that stops after the
+	// build leaves the build's answer standing with nothing behind it.
+	ExposureSweptAt time.Time
 }
 
 // FetchComplete reports whether the fetch covered every synced edge tier in
@@ -534,6 +561,10 @@ type BlastRadius struct {
 	// no correlation sweep is current at all (SweepOutage): a freshness gap
 	// across the estate, not a change in what the resource reaches.
 	SweepOutage bool `json:",omitempty"`
+	// LowerBound, set on a measured radius, says why its count is a floor
+	// (BlastLowerBound): the walk holds an identity part of whose reach the
+	// graph does not model.
+	LowerBound string `json:",omitempty"`
 }
 
 // AccountType is an asset row's account and type, all the account summary of
@@ -550,6 +581,8 @@ type BlastAccountCounts struct {
 	Total     int
 	ByAccount map[string]int
 	Truncated bool
+	// LowerBound is BlastRadius.LowerBound for the same walk.
+	LowerBound string
 }
 
 // Filter narrows a List query. Zero values mean "no filter". Provider/Type/
@@ -718,51 +751,4 @@ func BlastUnwalkableReason(err error) string {
 		return ue.Reason()
 	}
 	return ""
-}
-
-// BlastStaleError is ErrBlastStale with why no sweep stands behind the walk.
-// Its message is the reason a caller shows a person.
-type BlastStaleError struct{ Why string }
-
-func (e *BlastStaleError) Error() string {
-	return "blast radius is unmeasured: " + e.Why
-}
-
-func (e *BlastStaleError) Unwrap() error { return ErrBlastStale }
-
-// Why a walk is stale (BlastStaleError.Why).
-const (
-	StaleNoSweep     = "no full correlation sweep has completed within the edge freshness window, so the edges a walk follows have aged out"
-	StaleMarkerError = "the correlation sweep marker could not be read"
-	StaleNewAsset    = "the asset was first seen after the newest full correlation sweep, which has not evaluated it yet"
-)
-
-// SweepOutage reports whether err is a stale walk for want of any current
-// correlation sweep (none within the freshness window, or the marker
-// unreadable), as opposed to one asset the newest sweep has not reached yet.
-// The first clears only when correlation recovers, the second at the next
-// sweep.
-func SweepOutage(err error) bool {
-	var se *BlastStaleError
-	return errors.As(err, &se) && se.Why != StaleNewAsset
-}
-
-// BlastStaleReason returns the person-facing reason carried by a stale-walk
-// error, or "" when err is not one.
-func BlastStaleReason(err error) string {
-	var se *BlastStaleError
-	if errors.As(err, &se) {
-		return se.Error()
-	}
-	return ""
-}
-
-// BlastUnmeasuredReason is the person-facing reason a walk measured nothing,
-// whether no walk can leave the seed or no current sweep stands behind it, or
-// "" when err is neither.
-func BlastUnmeasuredReason(err error) string {
-	if r := BlastUnwalkableReason(err); r != "" {
-		return r
-	}
-	return BlastStaleReason(err)
 }

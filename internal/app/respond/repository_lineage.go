@@ -81,6 +81,15 @@ type SupplyChainPath struct {
 	// exposureApplied records that the pack's exposure came from this path.
 	fingerprintExposureKnown bool
 	exposureApplied          bool
+	// runtimeOnly marks a distro package (asset.RuntimeOnlyPackage): it ships
+	// through the images and hosts that run it, so an unread repository SBOM
+	// lineage leaves no other deploy path open, and its exposure rests on the
+	// runtime lineage. Must-fix decides contained the same way.
+	runtimeOnly bool
+	// runtimeProven is asset.RuntimeProven over the walk: deployed, untruncated,
+	// and for an image every container runtime inventoried, so the workloads
+	// listed are every place it runs. Must-fix's contained needs the same.
+	runtimeProven bool
 }
 
 // applyExposure sets the workloads' rolled-up exposure as the package's own.
@@ -140,7 +149,8 @@ func readWorst(a, b LineageRead) LineageRead {
 }
 
 func (s *Service) buildSupplyChainPath(ctx context.Context, packageID string) *SupplyChainPath {
-	path := &SupplyChainPath{RepoRead: LineageUnavailable, WorkloadRead: LineageUnavailable, DeployState: asset.DeployUnknown}
+	path := &SupplyChainPath{RepoRead: LineageUnavailable, WorkloadRead: LineageUnavailable, DeployState: asset.DeployUnknown,
+		runtimeOnly: asset.RuntimeOnlyPackage(packageID)}
 	if s.repoLineage == nil || packageID == "" {
 		return path
 	}
@@ -281,20 +291,28 @@ func addWorkloadType(types map[string]string, id, typ string) {
 
 // deployState decides the tri-state. An unread lineage is unknown without
 // consulting the inventory: nothing was observed that coverage could vouch for.
+//
+// The inventory is also read for a running package in an image, for the
+// runtime proof (path.runtimeProven); a failed read then leaves it deployed
+// but unproven.
 func (s *Service) deployState(ctx context.Context, path *SupplyChainPath, ev asset.DeployEvidence) (asset.DeployState, string) {
 	if !ev.Running && (path.RepoRead == LineageUnavailable || path.WorkloadRead == LineageUnavailable) {
 		return asset.DeployUnknown, ""
 	}
 	var inv asset.WorkloadInventory
-	if !ev.Running && ev.ImageLineage && !ev.Truncated && s.inventory != nil {
+	if asset.NeedsInventory(ev) && s.inventory != nil {
 		var err error
 		if inv, err = s.inventory.WorkloadInventory(ctx); err != nil {
-			log.FromContext(ctx).Warn().Err(err).Msg("respond: workload inventory read failed — deploy state reported as unknown")
-			return asset.DeployUnknown, ""
+			log.FromContext(ctx).Warn().Err(err).Msg("respond: workload inventory read failed — deploy state or its runtime proof reported as unknown")
+			if !ev.Running {
+				return asset.DeployUnknown, ""
+			}
+			inv = asset.WorkloadInventory{}
 		}
 	}
+	path.runtimeProven = asset.RuntimeProven(ev, inv)
 	state := asset.ClassifyDeploy(ev, inv)
-	if state == asset.DeployUnknown {
+	if state == asset.DeployUnknown || state == asset.DeployDeployed && ev.ImageLineage && !path.runtimeProven {
 		return state, inv.Gap()
 	}
 	return state, ""
@@ -304,9 +322,15 @@ func (s *Service) deployState(ctx context.Context, path *SupplyChainPath, ev ass
 // the package. The package itself carries no exposed_to_internet edge, so
 // exposure can only come from where it runs.
 func (s *Service) rollUpExposure(ctx context.Context, path *SupplyChainPath) {
-	rest := path.WorkloadRead == LineageComplete && path.DeployState != asset.DeployUnknown
-	known := path.RepoRead == LineageComplete && rest
-	fpKnown := path.fingerprintRepoRead() == LineageComplete && rest
+	// A measured exposure needs every place the package runs: absent from
+	// every inventoried runtime, or deployed with the runtime proof. The same
+	// rule decides must-fix's contained (enrich supplyChainContained).
+	rest := path.WorkloadRead == LineageComplete && (path.DeployState == asset.DeployAbsent || path.runtimeProven)
+	// An unread SBOM lineage (LineageUnknown) is no gap for a distro package:
+	// its runtime lineage is its only deploy path.
+	sbomGapOnly := path.runtimeOnly && path.RepoRead == LineageUnknown
+	known := (path.RepoRead == LineageComplete || sbomGapOnly) && rest
+	fpKnown := (path.fingerprintRepoRead() == LineageComplete || sbomGapOnly) && rest
 	tier := asset.PublicAccessNone
 	for _, w := range path.Workloads {
 		t, ok, _ := s.exposureEdgeTier(ctx, w.ID)
@@ -366,7 +390,7 @@ func (p *SupplyChainPath) notCoveredSentence() string {
 // sbomFullyRead reports whether every repository expected to have an SBOM had
 // it read. No repositories at all is no coverage, not full coverage.
 func (p *SupplyChainPath) sbomFullyRead() bool {
-	return p.SBOMKnown && p.SBOM.Read > 0 && p.SBOM.Unread == 0
+	return p.SBOMKnown && p.SBOM.FullyRead()
 }
 
 // coverageSentence says how much of the estate's SBOMs stand behind the
@@ -401,6 +425,9 @@ func (p *SupplyChainPath) Summary() string {
 	}
 	if p.RepoRead == LineageUnknown {
 		parts = append(parts, p.coverageSentence())
+		if p.runtimeOnly {
+			parts = append(parts, "This is a distro package, which ships through the images and hosts that run it rather than repository manifests, so its exposure rests on the runtime lineage.")
+		}
 	}
 	if s := p.notCoveredSentence(); s != "" {
 		parts = append(parts, s)
@@ -429,6 +456,9 @@ func (p *SupplyChainPath) Summary() string {
 			parts = append(parts, fmt.Sprintf("Deploy state: deployed (%d %s run it at runtime).", p.Running, countNoun(p.Running, "workload", "workloads")))
 		} else {
 			parts = append(parts, "Deploy state: deployed (through a repository deployment link; no runtime evidence).")
+		}
+		if p.InventoryGap != "" {
+			parts = append(parts, "Other workloads may run it too: "+p.InventoryGap+".")
 		}
 	case asset.DeployAbsent:
 		parts = append(parts, "Deploy state: absent from every inventoried runtime. No workload was found running this package, and every container runtime Vulngraph collects has a workload inventory.")

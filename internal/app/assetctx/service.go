@@ -414,12 +414,13 @@ func (s *Service) addBlast(ctx context.Context, out map[string]any, a asset.Asse
 		return "blast radius unavailable"
 	}
 	out["blast_radius_depth"] = br.MaxDepth
-	return s.setBlast(ctx, out, ReachableFrom(br, a.ID), br.Truncated, br.Edges, maxBR)
+	return s.setBlast(ctx, out, ReachableFrom(br, a.ID), br.Truncated, br.LowerBound, br.Edges, maxBR)
 }
 
 // setBlast writes the reach fields for a list of reachable assets, the
-// listed ones worst finding first (RankReachable).
-func (s *Service) setBlast(ctx context.Context, out map[string]any, reachable []asset.Asset, truncated bool, edges []asset.Edge, maxBR int) string {
+// listed ones worst finding first (RankReachable). lowerBound is the walk's
+// asset.BlastRadius.LowerBound.
+func (s *Service) setBlast(ctx context.Context, out map[string]any, reachable []asset.Asset, truncated bool, lowerBound string, edges []asset.Edge, maxBR int) string {
 	rows, riskKnown, _ := RankReachable(ctx, s.risk, reachable, maxBR)
 	out["blast_radius_known"] = true
 	out["blast_radius_count"] = len(reachable)
@@ -427,11 +428,26 @@ func (s *Service) setBlast(ctx context.Context, out map[string]any, reachable []
 	out["blast_radius_assets"] = rows
 	out["blast_radius_risk_known"] = riskKnown
 	out["blast_radius_edges"] = edges
+	SetBlastLowerBound(out, asset.BlastRadius{LowerBound: lowerBound})
 	atLeast := ""
-	if truncated {
+	if truncated || lowerBound != "" {
 		atLeast = "at least "
 	}
-	return fmt.Sprintf("blast radius reaches %s%d assets", atLeast, len(reachable))
+	clause := fmt.Sprintf("blast radius reaches %s%d assets", atLeast, len(reachable))
+	if lowerBound != "" {
+		clause += " (" + lowerBound + ")"
+	}
+	return clause
+}
+
+// SetBlastLowerBound writes whether a known blast radius is only a floor:
+// blast_radius_lower_bound, always, and blast_radius_lower_bound_reason when
+// it is one (asset.BlastRadius.LowerBound).
+func SetBlastLowerBound(out map[string]any, br asset.BlastRadius) {
+	out["blast_radius_lower_bound"] = br.LowerBound != ""
+	if br.LowerBound != "" {
+		out["blast_radius_lower_bound_reason"] = br.LowerBound
+	}
 }
 
 // repoCandidates names the repos a fix location lists, marking those in its top confidence tier.

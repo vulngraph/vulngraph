@@ -54,7 +54,11 @@ type QueueItem struct {
 	// unmeasured cluster is shown to the governor as unmeasured, never as the
 	// smallest possible reach.
 	BlastRadiusKnown bool
-	CoVeConcerns     []string
+	// BlastRadiusLowerBound is true when any finding's walk was a floor
+	// (reasoncache.Entry.BlastRadiusLowerBound): that finding may reach more
+	// than the max, so the cluster's BlastRadius is "at least N" too.
+	BlastRadiusLowerBound bool
+	CoVeConcerns          []string
 	// SafetyBand is the most cautious "safe to fix" band across the cluster —
 	// safe|caution|risky (respond/impact.go). Advisory context for the approver.
 	SafetyBand string

@@ -45,8 +45,11 @@ func finish(ac *AssetContext) {
 		parts = append(parts, "blast radius unmeasured")
 	} else {
 		s := fmt.Sprintf("blast radius %d assets", ac.Blast.Count)
-		if ac.Blast.Truncated {
+		if ac.Blast.Truncated || ac.Blast.LowerBound != "" {
 			s = "blast radius at least " + fmt.Sprintf("%d assets", ac.Blast.Count)
+		}
+		if ac.Blast.LowerBound != "" {
+			s += " (" + ac.Blast.LowerBound + ")"
 		}
 		parts = append(parts, s)
 	}

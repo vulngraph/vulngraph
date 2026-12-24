@@ -64,6 +64,11 @@ func verify(plan Plan, f finding.Finding, br asset.BlastRadius, blastKnown bool,
 	if score := weightedBlastScore(br); score >= blastScoreThreshold {
 		concerns = append(concerns, fmt.Sprintf(
 			"weighted blast radius %.1f ≥ %.1f — human review mandatory", score, blastScoreThreshold))
+	} else if destructive(plan.ActionClass) && blastKnown && br.LowerBound != "" {
+		// A floor under the breaker is not a small reach: the breaker cannot
+		// clear what the walk could not model.
+		concerns = append(concerns, fmt.Sprintf(
+			"%s action whose blast radius is only a lower bound (%s) — the circuit breaker cannot clear it", plan.ActionClass, br.LowerBound))
 	}
 
 	// Check 2 — wide reach on a high-score finding. Excludes the seed asset

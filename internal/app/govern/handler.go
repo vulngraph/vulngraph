@@ -48,15 +48,19 @@ type QueueItemResponse struct {
 	// had a failed blast-radius walk — BlastRadius is a max across the
 	// cluster, so it must never be read as "small" when it's really
 	// "partially unmeasured".
-	BlastRadiusKnown bool      `json:"blast_radius_known"`
-	CoVeConcerns     []string  `json:"cove_concerns,omitempty"`
-	SafetyBand       string    `json:"safety_band,omitempty"`
-	UnusedCount      int       `json:"unused_count"`
-	Count            int       `json:"count"`
-	Resources        int       `json:"resources"`
-	FindingIDs       []string  `json:"finding_ids"`
-	SampleTargets    []string  `json:"sample_targets,omitempty"`
-	DecidedAt        time.Time `json:"decided_at"`
+	BlastRadiusKnown bool `json:"blast_radius_known"`
+	// BlastRadiusLowerBound is true when any finding's walk was a floor: the
+	// cluster reaches at least BlastRadius assets, maybe more (an AWS role's
+	// data-plane and out-of-inventory assume grants are not modelled).
+	BlastRadiusLowerBound bool      `json:"blast_radius_lower_bound"`
+	CoVeConcerns          []string  `json:"cove_concerns,omitempty"`
+	SafetyBand            string    `json:"safety_band,omitempty"`
+	UnusedCount           int       `json:"unused_count"`
+	Count                 int       `json:"count"`
+	Resources             int       `json:"resources"`
+	FindingIDs            []string  `json:"finding_ids"`
+	SampleTargets         []string  `json:"sample_targets,omitempty"`
+	DecidedAt             time.Time `json:"decided_at"`
 	// ConfidenceEffectiveN, ConfidenceGap, and Unlocks are the teaching-value
 	// annotation (empty/zero when no confidence reader is wired).
 	ConfidenceEffectiveN float64 `json:"confidence_effective_n"`
@@ -110,30 +114,31 @@ func NewQueueResponse(items []QueueItem) QueueResponse {
 		// A plan recorded before the reasoner cleaned plans can carry
 		// "…on it.”}<br>" residue in its summary; the response never shows it.
 		out.Items[i] = QueueItemResponse{
-			ClusterKey:           it.ClusterKey,
-			Title:                it.Title,
-			CheckID:              it.CheckID,
-			ActionClass:          it.ActionClass,
-			Summary:              respond.CleanPlanText(it.Summary),
-			Outcome:              it.Outcome,
-			ConfidenceBand:       it.ConfidenceBand,
-			WorstScore:           it.WorstScore,
-			WorstBand:            it.WorstBand,
-			BlastRadius:          it.BlastRadius,
-			BlastRadiusKnown:     it.BlastRadiusKnown,
-			CoVeConcerns:         it.CoVeConcerns,
-			SafetyBand:           it.SafetyBand,
-			UnusedCount:          it.UnusedCount,
-			Count:                it.Count,
-			Resources:            it.Resources,
-			FindingIDs:           it.FindingIDs,
-			SampleTargets:        it.SampleTargets,
-			DecidedAt:            it.DecidedAt,
-			ConfidenceEffectiveN: it.ConfidenceEffectiveN,
-			ConfidenceGap:        it.ConfidenceGap,
-			Unlocks:              it.Unlocks,
-			ConfidenceKnown:      it.ConfidenceKnown,
-			ConfidenceReason:     reason,
+			ClusterKey:            it.ClusterKey,
+			Title:                 it.Title,
+			CheckID:               it.CheckID,
+			ActionClass:           it.ActionClass,
+			Summary:               respond.CleanPlanText(it.Summary),
+			Outcome:               it.Outcome,
+			ConfidenceBand:        it.ConfidenceBand,
+			WorstScore:            it.WorstScore,
+			WorstBand:             it.WorstBand,
+			BlastRadius:           it.BlastRadius,
+			BlastRadiusKnown:      it.BlastRadiusKnown,
+			BlastRadiusLowerBound: it.BlastRadiusLowerBound,
+			CoVeConcerns:          it.CoVeConcerns,
+			SafetyBand:            it.SafetyBand,
+			UnusedCount:           it.UnusedCount,
+			Count:                 it.Count,
+			Resources:             it.Resources,
+			FindingIDs:            it.FindingIDs,
+			SampleTargets:         it.SampleTargets,
+			DecidedAt:             it.DecidedAt,
+			ConfidenceEffectiveN:  it.ConfidenceEffectiveN,
+			ConfidenceGap:         it.ConfidenceGap,
+			Unlocks:               it.Unlocks,
+			ConfidenceKnown:       it.ConfidenceKnown,
+			ConfidenceReason:      reason,
 		}
 	}
 	return out

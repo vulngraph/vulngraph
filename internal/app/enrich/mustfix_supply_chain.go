@@ -1,0 +1,45 @@
+package enrich
+
+import (
+	"context"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+)
+
+// supplyChainContained decides a package whose resolved lineages found no
+// internet path. Contained needs every place the package runs and every path
+// it could deploy by to have been read:
+//
+//   - the package is deployed and its walk found every place it runs
+//     (asset.RuntimeProven: untruncated, and for an image every container
+//     runtime inventoried). An image no workload runs is not "deployed but
+//     not reachable", and a package on an inventoried ECS service may also
+//     run on an EKS cluster nothing inventories;
+//   - the repository lineage was read in full, since a repository that
+//     declares the package may deploy it somewhere the runtime lineage does
+//     not see. A distro package (asset.RuntimeOnlyPackage) has no such path,
+//     so it stands on the runtime lineage alone, and the reason says so.
+//
+// Anything less is blank: its exposure is unknown, which the finding context
+// reports by the same rule (respond rollUpExposure).
+func supplyChainContained(ctx context.Context, f finding.Finding, scReach SupplyChainReachProvider) (class, reason string) {
+	if scReach == nil {
+		return "", ""
+	}
+	if proven, err := scReach.PackageRuntimeProven(ctx, f.ResourceID); err != nil || !proven {
+		return "", ""
+	}
+	read, err := scReach.RepoSBOMFullyRead(ctx)
+	switch {
+	case err == nil && read:
+		return MustFixContained, "package is deployed but not internet-reachable — internal/lateral risk only"
+	case asset.RuntimeOnlyPackage(f.ResourceID):
+		return MustFixContained, runtimeLineageContainedDetail
+	}
+	return "", ""
+}
+
+// runtimeLineageContainedDetail is the contained reason that rests on the
+// runtime lineage alone, with the repository SBOM lineage unread.
+const runtimeLineageContainedDetail = "distro package runs only on workloads with no modeled internet path, every container runtime inventoried — this rests on the runtime lineage (the container images and VMs that run it); the repository SBOM lineage is unread, and a distro package ships through images and hosts, not repository manifests — internal/lateral risk only"

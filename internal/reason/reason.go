@@ -340,6 +340,9 @@ func blastLine(bl respond.BlastSummary) string {
 		return "- Blast radius: unknown (lookup failed — this is NOT an empty blast radius)\n"
 	}
 	line := fmt.Sprintf("- Blast radius: %d reachable asset(s)", bl.Count)
+	if bl.LowerBound != "" {
+		line = fmt.Sprintf("- Blast radius: at least %d reachable asset(s) — a lower bound, not a small blast radius: %s", bl.Count, fence(bl.LowerBound))
+	}
 	if bl.Truncated {
 		line += " (truncated)"
 	}

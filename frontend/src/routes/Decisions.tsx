@@ -46,6 +46,8 @@ type DecisionDetail = {
   // blast_radius_known: false means the walk that produced blast_radius
   // failed, so the 0 in blast_radius is unknown, not a measurement.
   blast_radius_known?: boolean;
+  // blast_radius_lower_bound: true means blast_radius is a floor ("at least N").
+  blast_radius_lower_bound?: boolean;
   cove_concerns?: string[];
   safety_band?: string;
   fix_location?: FixLocation;
@@ -444,7 +446,15 @@ function DecisionCard({ decision: d, onSelect }: { decision: Decision; onSelect:
             {/* Blast radius badge */}
             {(detail.blast_radius ?? 0) > 0 && (
               <span className="rounded border border-amber/30 bg-amber/10 px-1.5 py-0.5 text-[11px] font-medium text-amber">
-                ↔ {detail.blast_radius} {detail.blast_radius === 1 ? "asset" : "assets"} at risk
+                ↔ {detail.blast_radius_lower_bound ? "at least " : ""}{detail.blast_radius} {detail.blast_radius === 1 ? "asset" : "assets"} at risk
+              </span>
+            )}
+            {(detail.blast_radius ?? 0) === 0 && detail.blast_radius_known !== false && detail.blast_radius_lower_bound && (
+              <span
+                className="rounded border border-amber/30 bg-amber/10 px-1.5 py-0.5 text-[11px] font-medium text-amber"
+                title="A lower bound: the walk holds an AWS IAM role or user, whose data-plane access and sts:AssumeRole grants on roles outside the inventory are not modelled."
+              >
+                blast radius at least 0 (a lower bound)
               </span>
             )}
             {(detail.blast_radius ?? 0) === 0 && detail.blast_radius_known === false && (

@@ -105,6 +105,28 @@ type SupplyChainExposure struct {
 	// Inventory decides whether "no workload runs this" is an observation.
 	// Optional: nil never proves absence, so such a package is deploy-unknown.
 	Inventory InventoryProvider
+	// Coverage says whether every repository SBOM was read (RepoSBOMFullyRead).
+	// Optional: nil never vouches for the repository lineage.
+	Coverage SBOMCoverageProvider
+}
+
+// SBOMCoverageProvider reports how many repository SBOMs were read. Satisfied
+// by asset.Service.
+type SBOMCoverageProvider interface {
+	RepoSBOMCoverage(context.Context) (asset.RepoSBOMCoverage, error)
+}
+
+// RepoSBOMFullyRead implements SupplyChainReachProvider: whether the
+// repository lineage names every repository that could ship a package.
+func (s SupplyChainExposure) RepoSBOMFullyRead(ctx context.Context) (bool, error) {
+	if s.Coverage == nil {
+		return false, nil
+	}
+	cov, err := s.Coverage.RepoSBOMCoverage(ctx)
+	if err != nil {
+		return false, fmt.Errorf("RepoSBOMFullyRead: %w", err)
+	}
+	return cov.FullyRead(), nil
 }
 
 func (SupplyChainExposure) Name() string { return "supply_chain_exposure" }
@@ -188,7 +210,10 @@ type deployResult struct {
 	de    deployExposure
 	state asset.DeployState
 	inv   asset.WorkloadInventory
-	err   error
+	// proven is asset.RuntimeProven over the walk: every place the package
+	// runs was found, so their exposure is its own.
+	proven bool
+	err    error
 }
 
 // deployMemo shares one walk per package between the sources of a single
@@ -220,25 +245,39 @@ func (s SupplyChainExposure) deployWalk(ctx context.Context, packageID string) (
 	}
 	res.once.Do(func() {
 		if res.de, res.err = s.packageDeployExposure(ctx, packageID); res.err == nil {
-			res.state, res.inv, res.err = s.deployState(ctx, res.de)
+			res.state, res.inv, res.proven, res.err = s.deployState(ctx, res.de)
 		}
 	})
 	return res, res.err
 }
 
-// deployState reads the inventory only when it can change the answer: a package
-// already running, never linked to an image, or on a truncated walk is decided
-// without it.
-func (s SupplyChainExposure) deployState(ctx context.Context, de deployExposure) (asset.DeployState, asset.WorkloadInventory, error) {
+// deployState reads the inventory only when it can change the answer or the
+// runtime proof (asset.NeedsInventory): a package never linked to an image, or
+// on a truncated walk, is decided without it. A package already running stays
+// deployed when the read fails, but is then not proven.
+func (s SupplyChainExposure) deployState(ctx context.Context, de deployExposure) (asset.DeployState, asset.WorkloadInventory, bool, error) {
 	ev := asset.DeployEvidence{Lineage: de.lineage, ImageLineage: de.imageLineage, Running: de.deployed, Truncated: de.truncated}
 	var inv asset.WorkloadInventory
-	if !ev.Running && ev.ImageLineage && !ev.Truncated && s.Inventory != nil {
+	if asset.NeedsInventory(ev) && s.Inventory != nil {
 		var err error
 		if inv, err = s.Inventory.WorkloadInventory(ctx); err != nil {
-			return asset.DeployUnknown, asset.WorkloadInventory{}, fmt.Errorf("deploy state: %w", err)
+			if !ev.Running {
+				return asset.DeployUnknown, asset.WorkloadInventory{}, false, fmt.Errorf("deploy state: %w", err)
+			}
+			inv = asset.WorkloadInventory{}
 		}
 	}
-	return asset.ClassifyDeploy(ev, inv), inv, nil
+	return asset.ClassifyDeploy(ev, inv), inv, asset.RuntimeProven(ev, inv), nil
+}
+
+// PackageRuntimeProven implements SupplyChainReachProvider: whether the
+// package's walk found every place it runs (asset.RuntimeProven).
+func (s SupplyChainExposure) PackageRuntimeProven(ctx context.Context, packageID string) (bool, error) {
+	w, err := s.deployWalk(ctx, packageID)
+	if err != nil {
+		return false, fmt.Errorf("PackageRuntimeProven: %w", err)
+	}
+	return w.proven, nil
 }
 
 // unknownDeployReason says why an unrun package is not proven absent, most

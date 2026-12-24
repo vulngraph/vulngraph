@@ -272,11 +272,19 @@ components:
         edge_type: { type: string }
     BlastRadius:
       type: object
-      required: [seed_id, max_depth, truncated, assets, sentinels, edges]
+      required: [seed_id, max_depth, truncated, assets, sentinels, edges, lower_bound]
       properties:
         seed_id: { type: string }
         max_depth: { type: integer, description: "The depth walked: the requested depth, or by default the seed's own (2, or 3 for a Kubernetes workload, whose pods reach their role through a service account)." }
         truncated: { type: boolean }
+        lower_bound:
+          type: boolean
+          description: >
+            True when the assets are only a floor of the reach: the walk holds an AWS IAM role or user, and the
+            data-plane access its identity policies grant (S3, DynamoDB, KMS and the like) and its sts:AssumeRole
+            grants on roles outside the inventory have no edge. A short list is then not "reaches little".
+            Set on an outward or attack walk only.
+        lower_bound_reason: { type: string, description: "Present when lower_bound is true: what the walk does not model." }
         sentinels:
           type: array
           description: >

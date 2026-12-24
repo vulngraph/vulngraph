@@ -11,6 +11,7 @@ export type FixDetail = {
   summary?: string;
   blast_radius?: number;
   blast_radius_known?: boolean;
+  blast_radius_lower_bound?: boolean;
   cove_concerns?: string[];
   safety_band?: string;
   fix_location?: FixLocation;
@@ -60,6 +61,10 @@ export function ProposedFix({ decision, detail }: { decision: Decision; detail: 
             </span>
           ) : detail.blast_radius === undefined ? (
             <span className="text-text-3">not recorded</span>
+          ) : detail.blast_radius_lower_bound ? (
+            <span className="text-amber" title="A lower bound: the walk holds an AWS IAM role or user, whose data-plane access and sts:AssumeRole grants on roles outside the inventory are not modelled.">
+              at least {detail.blast_radius} other {detail.blast_radius === 1 ? "asset" : "assets"} reachable from this resource (a lower bound)
+            </span>
           ) : (
             <span className="text-text-2">
               {detail.blast_radius} other {detail.blast_radius === 1 ? "asset" : "assets"} reachable from this resource

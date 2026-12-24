@@ -122,6 +122,11 @@ type Service struct {
 	emptyConfirmed  atomic.Bool  // two consecutive sweeps built the same empty graph: an empty estate, not a blip
 	lastBuiltAt     atomic.Int64 // unix-nanos of the last successful build (sync or snapshot)
 	reachComplete   atomic.Bool  // last build fetched every reach edge type and all assets untruncated (obs gauge)
+	// reachUntil is when the exposure sweep behind the served graph leaves the
+	// edge freshness window (unix-nanos; 0 = no sweep stood behind it). Past
+	// it, a node the build measured as not reached is served as unknown
+	// (servedReach). See reachClaimUntil.
+	reachUntil atomic.Int64
 	// edgeFetchComplete is the completeness signal — every synced edge tier fetched
 	// in full — which reachComplete must not be mistaken for. See
 	// asset.EdgeSyncResult.FetchComplete.
@@ -231,7 +236,7 @@ func (s *Service) EdgeSyncHealth() (reachComplete bool, truncatedTypes []string)
 	if v, ok := s.truncatedTypes.Load().([]string); ok {
 		truncatedTypes = v
 	}
-	return s.reachComplete.Load(), truncatedTypes
+	return s.reachComplete.Load() && s.reachClaimed(time.Now()), truncatedTypes
 }
 
 func (s *Service) storeLoadStats(ctx context.Context, st copyStats) {

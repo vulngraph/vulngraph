@@ -197,7 +197,7 @@ type fidelityEdges struct{ res asset.EdgeSyncResult }
 func (f *fidelityEdges) AllEdges(context.Context, asset.SyncProjection) (asset.EdgeSyncResult, error) {
 	res := f.res
 	if !res.ExposureUnswept && res.ExposureView.IsZero() {
-		res.ExposureView = fixtureSweepView
+		res.ExposureView, res.ExposureSweptAt = fixtureSweepView, time.Now()
 	}
 	return res, nil
 }

@@ -42,6 +42,26 @@ func TestToolsCall_GetAssetContext_UnwalkableBlastSaysWhy(t *testing.T) {
 	require.NotContains(t, text, `"blast_radius":`)
 }
 
+// floorAssets is a walk that holds an AWS identity: its count is a floor.
+type floorAssets struct{ fakeAssets }
+
+func (f floorAssets) BlastRadius(ctx context.Context, id string, depth int) (asset.BlastRadius, error) {
+	br, err := f.fakeAssets.BlastRadius(ctx, id, depth)
+	br.LowerBound = "assume grants are not modelled"
+	return br, err
+}
+
+// A blast radius that is a floor is never served as a plain small count.
+func TestToolsCall_GetAssetContext_LowerBoundSaysSo(t *testing.T) {
+	text := getAssetContextText(t, floorAssets{})
+	require.Contains(t, text, `"blast_radius_known":true`)
+	require.Contains(t, text, `"blast_radius_lower_bound":true`)
+	require.Contains(t, text, "assume grants are not modelled")
+
+	full := getAssetContextText(t, fakeAssets{})
+	require.Contains(t, full, `"blast_radius_lower_bound":false`)
+}
+
 func TestToolsCall_GetAssetContext_StaleBlastSaysWhy(t *testing.T) {
 	text := getAssetContextText(t, fakeAssets{blastErr: &asset.BlastStaleError{Why: asset.StaleNoSweep}})
 	require.Contains(t, text, `"blast_radius_known":false`)

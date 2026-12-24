@@ -96,7 +96,16 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // the edge freshness window, or the resource first seen after the newest
 // sweep's view) is unmeasured rather than counted, and a privilege-escalation
 // path whose blast was so unmeasured is elevated rather than routine.
-const LogicVersion = "v16"
+// v17: a supply-chain package is contained only when it runs on a workload,
+// its walk found every place it runs (untruncated, every container runtime
+// inventoried for an image: asset.RuntimeProven), and every deploy path was
+// read: the repository SBOM lineage in full, or, for a distro package, the
+// runtime lineage alone; otherwise it is blank (unknown). An AWS IAM role or
+// user blast radius is a floor (the graph does not model data-plane or
+// out-of-inventory assume grants): a blast floor below the must-fix threshold
+// is unknown, never a small blast, and the blast factor scores the floor's
+// own count with no same-account discount.
+const LogicVersion = "v17"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

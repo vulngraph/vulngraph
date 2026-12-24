@@ -89,6 +89,7 @@ type Service struct {
 	loadSet        LoadSetMarker // nil = load-set writes are not recorded
 	inventory      inventoryCache
 	sweepMarker    sweepMarkerCache
+	sbomCoverage   sbomCoverageCache
 }
 
 type DeletionProofs interface {

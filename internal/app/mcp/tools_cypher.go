@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/cypher"
@@ -54,6 +55,32 @@ func (h *Handler) registerValidateCypher() {
 			return map[string]any{"ok": res.OK, "errors": issues}, nil
 		},
 	})
+}
+
+// unsuppliedParams names the parameters a run_cypher query references. The
+// tool takes no parameter values, so each one is missing, and the engine would
+// fail the query with an internal error ("tool execution failed"); a named
+// query copied with its $id is the usual case. Empty when the query references
+// none, or does not lex (the engine then reports that).
+func unsuppliedParams(q string) string {
+	names, err := cypher.Parameters(q)
+	if err != nil || len(names) == 0 {
+		return ""
+	}
+	refs := make([]string, len(names))
+	for i, n := range names {
+		refs[i] = "$" + n
+	}
+	return fmt.Sprintf("the query references %s, but run_cypher takes no parameter values, so %s missing; "+
+		"write each value into the query as a literal (for example {id: 'the-id'} in place of {id: $id})",
+		strings.Join(refs, ", "), countWord(len(refs), "it is", "they are"))
+}
+
+func countWord(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 // cypherRPCError maps a Cypher tool's error to what the caller can act on: a

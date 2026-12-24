@@ -65,6 +65,22 @@ func TestBlastRadiusFor_UnwalkableSeedIsUnmeasuredWithReason(t *testing.T) {
 	}
 }
 
+// A measured walk that holds an AWS identity is a floor: the summary carries
+// it, and the decision fingerprint files it with the blast walk's own parts,
+// so a measured full count's fingerprint does not move.
+func TestSummarizeBlast_LowerBoundIsCarried(t *testing.T) {
+	br := asset.BlastRadius{Assets: []asset.Asset{{ID: "role", Type: "iam_role"}, {ID: "sec"}}, LowerBound: "assume grants are not modelled"}
+	s := summarizeBlast(br, true, reachRisk{})
+	assert.Equal(t, "assume grants are not modelled", s.LowerBound)
+	assert.Empty(t, summarizeBlast(br, false, reachRisk{}).LowerBound, "an unmeasured walk is no floor")
+
+	extra, sweep := ContextPack{Blast: s}.fingerprintParts()
+	assert.Contains(t, sweep, "blast:lower_bound")
+	assert.NotContains(t, extra, "blast:lower_bound")
+	_, full := ContextPack{Blast: BlastSummary{Known: true, Count: 1}}.fingerprintParts()
+	assert.NotContains(t, full, "blast:lower_bound")
+}
+
 // A failed walk carries no seed and so no structural reason: it stays the
 // plain "lookup failed" unknown.
 func TestSummarizeBlast_FailedWalkHasNoReason(t *testing.T) {

@@ -157,6 +157,8 @@ func summarizeBlast(br asset.BlastRadius, known bool, risk reachRisk) BlastSumma
 		// The walk error's reason, carried by blastRadiusFor; a failed walk
 		// has none.
 		s.UnmeasuredReason = br.UnmeasuredReason
+	} else {
+		s.LowerBound = br.LowerBound
 	}
 	for _, a := range reachable {
 		if a.Type != "" {

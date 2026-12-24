@@ -25,6 +25,9 @@ test("an empty blast radius is isolated only when measured and nothing points at
     [{ known: true, dependents: 3 }, "Nothing reachable from it, but not isolated: 3 dependents"],
     [{ known: true, dependentsKnown: false }, "Nothing reachable from it; what depends on it is unknown"],
     [{ known: true, dependents: 0, dependentsKnown: true }, "Isolated — no reachable assets"],
+    // An AWS identity's walk is a floor: its zero is never "isolated".
+    [{ known: true, dependentsKnown: true, lowerBoundReason: "assume grants are not modelled" },
+      "Nothing modelled is reachable from it, but that is a lower bound: assume grants are not modelled"],
   ];
   for (const [input, want] of cases) expect(emptyBlastText(input).text, JSON.stringify(input)).toBe(want);
   expect(emptyBlastText({ known: false }).tone).toBe("amber");

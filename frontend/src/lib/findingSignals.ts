@@ -29,6 +29,9 @@ export interface EmptyBlastInput {
   // unmeasuredReason is the API's blast.unmeasured_reason: why the graph
   // cannot walk this resource's type at all.
   unmeasuredReason?: string;
+  // lowerBoundReason is the API's blast.lower_bound_reason: the walk holds an
+  // AWS identity whose grants are not all modelled, so its zero is a floor.
+  lowerBoundReason?: string;
   dependents?: number;
   dependentsKnown?: boolean;
   installs?: number;
@@ -41,6 +44,9 @@ export interface EmptyBlastInput {
 export function emptyBlastText(b: EmptyBlastInput): { tone: "amber" | "muted"; text: string } {
   if (b.known !== true) {
     return { tone: "amber", text: b.unmeasuredReason ? `Blast radius unmeasured: ${b.unmeasuredReason}` : "Blast radius unmeasured" };
+  }
+  if (b.lowerBoundReason) {
+    return { tone: "amber", text: `Nothing modelled is reachable from it, but that is a lower bound: ${b.lowerBoundReason}` };
   }
   const inbound: string[] = [];
   if ((b.dependents ?? 0) > 0) inbound.push(`${b.dependents} dependent${b.dependents === 1 ? "" : "s"}`);

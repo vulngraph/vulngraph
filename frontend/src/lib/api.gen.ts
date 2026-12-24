@@ -2758,6 +2758,10 @@ export interface components {
             /** @description The depth walked: the requested depth, or by default the seed's own (2, or 3 for a Kubernetes workload, whose pods reach their role through a service account). */
             max_depth: number;
             truncated: boolean;
+            /** @description True when the assets are only a floor of the reach: the walk holds an AWS IAM role or user, and the data-plane access its identity policies grant (S3, DynamoDB, KMS and the like) and its sts:AssumeRole grants on roles outside the inventory have no edge. A short list is then not "reaches little". Set on an outward or attack walk only. */
+            lower_bound: boolean;
+            /** @description Present when lower_bound is true: what the walk does not model. */
+            lower_bound_reason?: string;
             /** @description Concept nodes the edges end at (the internet, the secret:* wildcard, data classes). They are drawn with the graph but are not assets, so no count includes them. */
             sentinels: {
                 id: string;
@@ -3380,6 +3384,10 @@ export interface components {
                 /** @description The reachable assets' finding rollup was read; false leaves top_reachable empty. */
                 risk_known: boolean;
                 truncated: boolean;
+                /** @description count is only a floor: the walk holds an AWS IAM role or user whose data-plane and out-of-inventory assume grants are not modelled. */
+                lower_bound?: boolean;
+                /** @description Present when lower_bound is true: what the walk does not model. */
+                lower_bound_reason?: string;
             };
             findings: {
                 known: boolean;
@@ -3870,6 +3878,8 @@ export interface components {
                 blast_radius_known?: boolean;
                 /** @description Present when a recorded blast radius of 0 was withdrawn against the live walk, and why (for example "blast walk failed"). */
                 blast_radius_unmeasured_reason?: string;
+                /** @description Present while blast_radius_known is true when the recorded radius is only a floor, as the live walk's is (blast.lower_bound), and what the walk does not model. */
+                blast_radius_lower_bound_reason?: string;
                 cove_concerns?: string[];
                 /** @description How risky applying the plan is — safe | caution | risky. */
                 safety_band?: string;
@@ -3902,6 +3912,10 @@ export interface components {
                 known?: boolean;
                 /** @description Present only when known is false and the cause is structural: the graph does not walk the resource's type (a package, an Elastic IP, a subnet, an account), so its blast radius is unmeasured. For a package it also names the repository_lineage reach when there is any. */
                 unmeasured_reason?: string;
+                /** @description True, with known true, when count is only a floor: the walk holds an AWS IAM role or user, and the data-plane access its identity policies grant and its sts:AssumeRole grants on roles outside the inventory are not modelled. A small count is then not "reaches little". */
+                lower_bound?: boolean;
+                /** @description Present when lower_bound is true: what the walk does not model. */
+                lower_bound_reason?: string;
                 /** @description The walk's assets had their finding rollup read, so max_score in graph_assets and top_reachable is each asset's worst open finding score. False means it was not read: every max_score there is an unread 0, and top_reachable is empty. */
                 risk_known?: boolean;
                 by_type?: {
@@ -4926,6 +4940,8 @@ export interface components {
             blast_radius: number;
             /** @description False when at least one finding in this cluster had a failed blast-radius walk. blast_radius is a max across the cluster's findings, so it must never be read as "small" when the true state is "partially unmeasured" — render as unmeasured, not a trustworthy 0. */
             blast_radius_known?: boolean;
+            /** @description True when any finding's blast-radius walk was a lower bound (it held an AWS IAM role or user, whose data-plane access and sts:AssumeRole grants on roles outside the inventory are not modelled): the cluster reaches at least blast_radius assets, maybe more. Render "at least N", never a small reach. */
+            blast_radius_lower_bound?: boolean;
             cove_concerns?: string[];
             /** @description Most cautious safe-to-fix band across the cluster — safe | caution | risky. */
             safety_band?: string;

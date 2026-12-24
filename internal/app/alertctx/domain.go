@@ -181,6 +181,8 @@ type Blast struct {
 	RiskKnown bool
 	// Truncated: the walk hit its node budget, or ByType / TopReachable were cut.
 	Truncated bool
+	// LowerBound says why Count is a floor (asset.BlastRadius.LowerBound).
+	LowerBound string
 }
 
 // FindingRef is one open finding, trimmed for transport.

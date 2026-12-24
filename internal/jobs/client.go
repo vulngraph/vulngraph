@@ -448,7 +448,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		enrich: deps.Enrich, findings: newEnrichFindingFetcher(deps.Findings), suppress: deps.Suppress,
 		cache: deps.EnrichCache, maxAge: deps.EnrichMaxAge,
 		graph: deps.GraphContext, now: time.Now, notify: noticeDeliverer(deps.Notify),
-		carriers: deps.AlertCarriers,
+		carriers: deps.AlertCarriers, sweep: correlationSweep(deps.Assets),
 	}, deps.Findings)
 	// metrics is not optional in practice: without it recordSweepPhase silently
 	// no-ops and the sweep-effectiveness signal — the whole point of which is that
@@ -616,4 +616,14 @@ func NewScanClient(pool *pgxpool.Pool, deps ScanDeps, cfg PeriodicConfig) (*rive
 		return nil, fmt.Errorf("NewScanClient: %w", err)
 	}
 	return client, nil
+}
+
+// correlationSweep returns nil, not a typed nil, when no asset service is
+// wired. The marker read is sticky (stickyCorrelation), so a failed read keeps
+// the last state the fingerprint hashed.
+func correlationSweep(assets *asset.Service) CorrelationSweep {
+	if assets == nil {
+		return nil
+	}
+	return &stickyCorrelation{src: assets}
 }

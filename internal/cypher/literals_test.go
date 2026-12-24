@@ -18,3 +18,14 @@ func TestStringLiterals(t *testing.T) {
 	_, err = StringLiterals("RETURN 'open")
 	require.Error(t, err)
 }
+
+func TestParameters(t *testing.T) {
+	got, err := Parameters("MATCH (a {id: $id})-[]->(b {id: $`dst id`}) WHERE a.x = $1 OR a.y = $id OR a.n = '$no' RETURN a // $no")
+	require.NoError(t, err)
+	require.Equal(t, []string{"id", "dst id", "1"}, got)
+	got, err = Parameters("RETURN 1")
+	require.NoError(t, err)
+	require.Empty(t, got)
+	_, err = Parameters("RETURN 'open")
+	require.Error(t, err)
+}

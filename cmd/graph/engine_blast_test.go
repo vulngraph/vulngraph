@@ -177,6 +177,26 @@ func TestEngineBlastProvider_LoadedSeedStaysInAdjacency(t *testing.T) {
 	require.Len(t, br.Edges, 1)
 }
 
+// The adjacency walk of a seed that executes as an AWS role is a floor, as
+// the ClickHouse walk of the same assets is; one without such an identity is not.
+func TestEngineBlastProvider_AWSIdentityIsALowerBound(t *testing.T) {
+	graph := &stubBlastGraph{
+		built:  true,
+		seed:   asset.Asset{ID: "i-1", Type: "ec2_instance", Provider: "aws"},
+		seedOK: true,
+		edges:  []asset.Edge{{SrcID: "i-1", DstID: "role-1", EdgeType: "executes_as"}},
+		nodes:  []asset.Asset{{ID: "role-1", Type: "iam_role"}},
+	}
+	br, err := (&engineBlastProvider{graph: graph, assets: &stubBlastAssets{}}).BlastRadius(context.Background(), "i-1", 1)
+	require.NoError(t, err)
+	require.NotEmpty(t, br.LowerBound)
+
+	graph.nodes = []asset.Asset{{ID: "sg-1", Type: "security_group"}}
+	br, err = (&engineBlastProvider{graph: graph, assets: &stubBlastAssets{}}).BlastRadius(context.Background(), "i-1", 1)
+	require.NoError(t, err)
+	require.Empty(t, br.LowerBound)
+}
+
 func TestEngineBlastProvider_HopUnavailableAndNotBuiltFallBack(t *testing.T) {
 	assets := &stubBlastAssets{br: asset.BlastRadius{Assets: []asset.Asset{{ID: "i-1"}}}}
 

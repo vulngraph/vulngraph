@@ -88,6 +88,9 @@ type BlastResponse struct {
 	TopReachable      []ReachableAssetResponse `json:"top_reachable"`
 	RiskKnown         bool                     `json:"risk_known"`
 	Truncated         bool                     `json:"truncated"`
+	// LowerBound: count is a floor, named by LowerBoundReason.
+	LowerBound       bool   `json:"lower_bound"`
+	LowerBoundReason string `json:"lower_bound_reason,omitempty"`
 }
 
 type FindingRefResponse struct {
@@ -165,6 +168,7 @@ func assetResponse(a AssetContext) AssetResponse {
 	b := a.Blast
 	r.Blast = BlastResponse{
 		Known: b.Known, UnavailableReason: b.Reason, Count: b.Count, Truncated: b.Truncated, RiskKnown: b.RiskKnown,
+		LowerBound: b.LowerBound != "", LowerBoundReason: b.LowerBound,
 		ByType: nonNilMap(b.ByType), TopReachable: make([]ReachableAssetResponse, 0, len(b.TopReachable)),
 	}
 	for _, t := range b.TopReachable {

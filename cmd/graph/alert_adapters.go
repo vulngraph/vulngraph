@@ -47,10 +47,7 @@ func (n *slackDecisionNotifier) Notify(ctx context.Context, f finding.Finding, d
 	if !d.Notifiable() {
 		return nil // a plain observe = nothing to do; don't alert
 	}
-	blast := "unmeasured"
-	if d.BlastRadiusKnown {
-		blast = fmt.Sprintf("%d assets", d.BlastRadius)
-	}
+	blast := decisionBlastText(d)
 	n.notify.Dispatch(ctx, notify.Notification{
 		EventType: notify.EventDecision,
 		Severity:  sevToNotify(f.Severity),
@@ -163,4 +160,16 @@ func (m multiApprovalNotifier) NotifyApproval(ctx context.Context, p govern.Appr
 		}
 	}
 	return errors.Join(errsOut...)
+}
+
+// decisionBlastText is the decision alert's blast radius: unmeasured when the
+// walk failed, "at least N" when it was a floor, never a bare small count.
+func decisionBlastText(d respond.Decision) string {
+	switch {
+	case !d.BlastRadiusKnown:
+		return "unmeasured"
+	case d.BlastRadiusLowerBound:
+		return fmt.Sprintf("at least %d assets (a lower bound)", d.BlastRadius)
+	}
+	return fmt.Sprintf("%d assets", d.BlastRadius)
 }

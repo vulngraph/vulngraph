@@ -120,6 +120,30 @@ func BlastUnwalkedReason(assetType string) string {
 	return ""
 }
 
+// blastLowerBoundTypes are identity types a walk can leave, but only along
+// part of what they grant: an AWS role or user reaches what has an edge
+// (accesses_secret, can_assume and can_escalate_to onto inventoried roles), and
+// nothing else. A walk that holds one counts at least what it reached, never
+// all of it, so its radius is a lower bound. Azure identities, which carry no
+// such edge at all, are blastSinkTypes instead.
+var blastLowerBoundTypes = map[string]string{
+	"iam_role": awsIdentityUnmodelled,
+	"iam_user": awsIdentityUnmodelled,
+}
+
+// BlastLowerBoundNote says what a lower-bound radius leaves out, for a
+// renderer that holds only the stored flag (a decision, a governance cluster)
+// and not the walk that set it. Every lower-bound type shares it today.
+const BlastLowerBoundNote = awsIdentityUnmodelled
+
+const awsIdentityUnmodelled = "data-plane access an AWS identity policy grants (S3, DynamoDB, KMS and the like) " +
+	"and sts:AssumeRole grants on roles outside the inventory are not modelled"
+
+// BlastLowerBoundReason returns why a blast-radius walk that holds an asset of
+// this type counts only a lower bound of its reach, or "" when the walk models
+// its grants in full.
+func BlastLowerBoundReason(assetType string) string { return blastLowerBoundTypes[assetType] }
+
 // LabelForAssetType is the node label the loader gives an asset type: its
 // NodeLabels entry, or the catch-all Asset label.
 func LabelForAssetType(assetType string) string {

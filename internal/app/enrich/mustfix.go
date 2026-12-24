@@ -2,7 +2,6 @@ package enrich
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -73,6 +72,15 @@ type SupplyChainReachProvider interface {
 	// only runners and are all carried by per-fleet vm_vuln findings, which
 	// then own its urgency (sources_supply_chain_vm.go).
 	FleetCanonical(ctx context.Context, f finding.Finding) (canonical bool, instances int, err error)
+	// RepoSBOMFullyRead reports whether every repository SBOM was read
+	// (asset.RepoSBOMCoverage.FullyRead), so the repository lineage names
+	// every repository that could ship a package. Without it a missing or
+	// partial repository lineage is unread, never "no repository ships it".
+	RepoSBOMFullyRead(ctx context.Context) (bool, error)
+	// PackageRuntimeProven reports whether the package is deployed and its
+	// walk found every place it runs (asset.RuntimeProven): untruncated, and
+	// for an image every container runtime inventoried. Contained needs it.
+	PackageRuntimeProven(ctx context.Context, packageID string) (bool, error)
 }
 
 // mustFixInputs are the evidence facts the pure classifier weighs.
@@ -93,6 +101,9 @@ type mustFixInputs struct {
 	// aged out or were never drawn, so a privilege-escalation path is held at
 	// elevated rather than read as routine on a blast nothing measured.
 	blastStale bool
+	// blastFloor is the lower-bound reason of a blast count that is only a
+	// floor (asset.BlastLowerBound); see measureMustFixBlast.
+	blastFloor string
 	controlled bool
 	kev        bool
 	// activeThreat: a behavioral detection floored to the page band (crypto
@@ -397,7 +408,7 @@ func assessSupplyChainMustFix(ctx context.Context, f finding.Finding, scReach Su
 		// a sample, not the "not internet-reachable" containment claims.
 		return "", ""
 	case imageKnown || repoKnown:
-		return MustFixContained, "package is deployed but not internet-reachable — internal/lateral risk only"
+		return supplyChainContained(ctx, f, scReach)
 	case f.KnownExploited:
 		return MustFixElevated, kevDeployUnknownDetail
 	}
@@ -696,7 +707,7 @@ func classifyMustFix(in mustFixInputs) (class, reason string) {
 	// too, where that framing is a category error.
 	// TestAssessMustFix_NonNetworkResourceNeverReachDemoted checks for exactly this
 	// phrase leaking.
-	if in.exploitable && in.blastStale {
+	if in.exploitable && (in.blastStale || in.blastFloor != "") {
 		// The blast that could promote it was not measured: never routine.
 		return MustFixElevated, mustFixReason(in)
 	}
@@ -747,12 +758,8 @@ func mustFixReason(in mustFixInputs) string {
 	} else if in.exploitable {
 		parts = append(parts, "active privilege-escalation path")
 	}
-	if in.blastKnown && in.blast >= mustFixBlastThreshold {
-		parts = append(parts, fmt.Sprintf("blast radius %d", in.blast))
-	} else if in.blastStale {
-		parts = append(parts, blastStaleDetail)
-	} else if !in.blastKnown {
-		parts = append(parts, "blast radius unmeasured")
+	if c := blastClause(in); c != "" {
+		parts = append(parts, c)
 	}
 	return strings.Join(parts, " · ")
 }

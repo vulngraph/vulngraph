@@ -23,3 +23,23 @@ func StringLiterals(q string) ([]Literal, error) {
 	}
 	return out, nil
 }
+
+// Parameters returns the distinct parameter names q references ($id gives
+// "id"), in text order, as the lexer reads them: a $ inside a string, a
+// comment or a backtick name is not one. The error is Parse's lexing error,
+// an *Error.
+func Parameters(q string) ([]string, error) {
+	toks, err := lex(q)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, t := range toks {
+		if t.kind == tokParam && !seen[t.text] {
+			seen[t.text] = true
+			out = append(out, t.text)
+		}
+	}
+	return out, nil
+}

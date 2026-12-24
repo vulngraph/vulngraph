@@ -44,6 +44,9 @@ type Entry struct {
 	// produced it failed, so BlastRadius is left at its zero value and must
 	// render as "unmeasured", not a measured "0 reachable assets".
 	BlastRadiusKnown bool
+	// BlastRadiusLowerBound, meaningful only with BlastRadiusKnown, says
+	// BlastRadius is a floor (respond.Decision.BlastRadiusLowerBound).
+	BlastRadiusLowerBound bool
 	// CoVeConcerns are the chain-of-verification guardrail concerns (step 6).
 	CoVeConcerns []string
 	// SafetyBand rates how likely applying the plan is to break something —

@@ -13,7 +13,7 @@ import (
 )
 
 const getReasoningCache = `-- name: GetReasoningCache :one
-SELECT finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome, decided_at, confidence_band, confidence_score, effective_n, sample_count, blast_radius, cove_concerns, safety_band, repeat_count, last_repeated_at, escalation_reason, blast_radius_known, context_fingerprint FROM reasoning_cache WHERE finding_id = $1
+SELECT finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome, decided_at, confidence_band, confidence_score, effective_n, sample_count, blast_radius, cove_concerns, safety_band, repeat_count, last_repeated_at, escalation_reason, blast_radius_known, context_fingerprint, blast_radius_lower_bound FROM reasoning_cache WHERE finding_id = $1
 `
 
 func (q *Queries) GetReasoningCache(ctx context.Context, findingID string) (ReasoningCache, error) {
@@ -39,6 +39,7 @@ func (q *Queries) GetReasoningCache(ctx context.Context, findingID string) (Reas
 		&i.EscalationReason,
 		&i.BlastRadiusKnown,
 		&i.ContextFingerprint,
+		&i.BlastRadiusLowerBound,
 	)
 	return i, err
 }
@@ -60,7 +61,7 @@ func (q *Queries) IncrementReasoningCacheRepeat(ctx context.Context, findingID s
 }
 
 const listPendingReasoning = `-- name: ListPendingReasoning :many
-SELECT finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome, decided_at, confidence_band, confidence_score, effective_n, sample_count, blast_radius, cove_concerns, safety_band, repeat_count, last_repeated_at, escalation_reason, blast_radius_known, context_fingerprint FROM reasoning_cache
+SELECT finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome, decided_at, confidence_band, confidence_score, effective_n, sample_count, blast_radius, cove_concerns, safety_band, repeat_count, last_repeated_at, escalation_reason, blast_radius_known, context_fingerprint, blast_radius_lower_bound FROM reasoning_cache
 WHERE outcome IN ('parked_for_approval', 'escalated')
   AND ($2::text IS NULL OR plan_action_class = $2)
 ORDER BY decided_at DESC
@@ -107,6 +108,7 @@ func (q *Queries) ListPendingReasoning(ctx context.Context, arg ListPendingReaso
 			&i.EscalationReason,
 			&i.BlastRadiusKnown,
 			&i.ContextFingerprint,
+			&i.BlastRadiusLowerBound,
 		); err != nil {
 			return nil, err
 		}
@@ -119,7 +121,7 @@ func (q *Queries) ListPendingReasoning(ctx context.Context, arg ListPendingReaso
 }
 
 const topEscalatedRepeats = `-- name: TopEscalatedRepeats :many
-SELECT finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome, decided_at, confidence_band, confidence_score, effective_n, sample_count, blast_radius, cove_concerns, safety_band, repeat_count, last_repeated_at, escalation_reason, blast_radius_known, context_fingerprint FROM reasoning_cache
+SELECT finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome, decided_at, confidence_band, confidence_score, effective_n, sample_count, blast_radius, cove_concerns, safety_band, repeat_count, last_repeated_at, escalation_reason, blast_radius_known, context_fingerprint, blast_radius_lower_bound FROM reasoning_cache
 WHERE outcome = 'escalated'
 ORDER BY repeat_count DESC
 LIMIT $1
@@ -158,6 +160,7 @@ func (q *Queries) TopEscalatedRepeats(ctx context.Context, limit int32) ([]Reaso
 			&i.EscalationReason,
 			&i.BlastRadiusKnown,
 			&i.ContextFingerprint,
+			&i.BlastRadiusLowerBound,
 		); err != nil {
 			return nil, err
 		}
@@ -173,9 +176,10 @@ const upsertReasoningCache = `-- name: UpsertReasoningCache :exec
 INSERT INTO reasoning_cache (
     finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome,
     confidence_band, confidence_score, effective_n, sample_count, blast_radius, blast_radius_known,
-    cove_concerns, decided_at, safety_band, escalation_reason, context_fingerprint
+    cove_concerns, decided_at, safety_band, escalation_reason, context_fingerprint,
+    blast_radius_lower_bound
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 ON CONFLICT (finding_id) DO UPDATE SET
     fingerprint        = EXCLUDED.fingerprint,
     context_fingerprint = EXCLUDED.context_fingerprint,
@@ -189,6 +193,7 @@ ON CONFLICT (finding_id) DO UPDATE SET
     sample_count       = EXCLUDED.sample_count,
     blast_radius       = EXCLUDED.blast_radius,
     blast_radius_known = EXCLUDED.blast_radius_known,
+    blast_radius_lower_bound = EXCLUDED.blast_radius_lower_bound,
     cove_concerns      = EXCLUDED.cove_concerns,
     decided_at         = EXCLUDED.decided_at,
     safety_band        = EXCLUDED.safety_band,
@@ -196,23 +201,24 @@ ON CONFLICT (finding_id) DO UPDATE SET
 `
 
 type UpsertReasoningCacheParams struct {
-	FindingID          string
-	Fingerprint        string
-	PlanActionClass    string
-	PlanSummary        string
-	PlanRationale      string
-	Outcome            string
-	ConfidenceBand     string
-	ConfidenceScore    float64
-	EffectiveN         float64
-	SampleCount        int32
-	BlastRadius        int32
-	BlastRadiusKnown   bool
-	CoveConcerns       []string
-	DecidedAt          time.Time
-	SafetyBand         string
-	EscalationReason   string
-	ContextFingerprint string
+	FindingID             string
+	Fingerprint           string
+	PlanActionClass       string
+	PlanSummary           string
+	PlanRationale         string
+	Outcome               string
+	ConfidenceBand        string
+	ConfidenceScore       float64
+	EffectiveN            float64
+	SampleCount           int32
+	BlastRadius           int32
+	BlastRadiusKnown      bool
+	CoveConcerns          []string
+	DecidedAt             time.Time
+	SafetyBand            string
+	EscalationReason      string
+	ContextFingerprint    string
+	BlastRadiusLowerBound bool
 }
 
 func (q *Queries) UpsertReasoningCache(ctx context.Context, arg UpsertReasoningCacheParams) error {
@@ -234,6 +240,7 @@ func (q *Queries) UpsertReasoningCache(ctx context.Context, arg UpsertReasoningC
 		arg.SafetyBand,
 		arg.EscalationReason,
 		arg.ContextFingerprint,
+		arg.BlastRadiusLowerBound,
 	)
 	return err
 }

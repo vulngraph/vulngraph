@@ -416,6 +416,9 @@ func clusterQueue(pending []reasoncache.Entry, byID map[string]finding.Finding) 
 		// untrustworthy — AND, not OR: one bad apple poisons the cluster's cap
 		// check, on purpose.
 		it.BlastRadiusKnown = it.BlastRadiusKnown && e.BlastRadiusKnown
+		// OR, not AND: one floor anywhere means the cluster's max may be
+		// exceeded by what that finding's walk could not model.
+		it.BlastRadiusLowerBound = it.BlastRadiusLowerBound || e.BlastRadiusLowerBound
 		it.SafetyBand = respond.WorstSafetyBand(it.SafetyBand, e.SafetyBand)
 		if f.Unused {
 			it.UnusedCount++

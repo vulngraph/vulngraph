@@ -206,14 +206,22 @@ func (s *Service) TryBlastExpand(ids []string) (edges []asset.Edge, nodes []asse
 	return edges, nodes, lowerBound, true
 }
 
-// count uses a single immutable adjacency for every hop, so a graph swap cannot
-// mix generations. Allocation is bounded by the same node cap as the native walk.
+// count is measure without its lower-bound reason.
 func (a *blastAdjacency) count(ctx context.Context, seed string, depth int) (int, error) {
+	n, _, err := a.measure(ctx, seed, depth)
+	return n, err
+}
+
+// measure uses a single immutable adjacency for every hop, so a graph swap
+// cannot mix generations. Allocation is bounded by the same node cap as the
+// native walk. lowerBound is asset.BlastLowerBound over every node the walk
+// holds, the seed among them, as the ClickHouse walk decides it.
+func (a *blastAdjacency) measure(ctx context.Context, seed string, depth int) (n int, lowerBound string, err error) {
 	if depth <= 0 || depth > 5 {
 		depth = 2
 	}
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	seen := map[string]bool{seed: true}
 	frontier := []string{seed}
@@ -223,12 +231,12 @@ func (a *blastAdjacency) count(ctx context.Context, seed string, depth int) (int
 			if a.pruned[id] {
 				// It lost a walkable neighbour to filterEngineAssets, so what it
 				// reaches here is a lower bound: ClickHouse holds the rest.
-				return 0, errPrunedReach
+				return 0, "", errPrunedReach
 			}
 			for i, neighbor := range a.out[id] {
 				if i%1024 == 0 {
 					if err := ctx.Err(); err != nil {
-						return 0, err
+						return 0, "", err
 					}
 				}
 				if seen[neighbor.id] {
@@ -236,7 +244,7 @@ func (a *blastAdjacency) count(ctx context.Context, seed string, depth int) (int
 				}
 				seen[neighbor.id] = true
 				if len(seen)-1 >= blastRadiusCountCap {
-					return blastRadiusCountCap, nil
+					return blastRadiusCountCap, a.lowerBound(seen), nil
 				}
 				next = append(next, neighbor.id)
 			}
@@ -244,11 +252,25 @@ func (a *blastAdjacency) count(ctx context.Context, seed string, depth int) (int
 		frontier = next
 	}
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	return countReached(seen, seed, func(id string) bool {
+	n, err = countReached(seen, seed, func(id string) bool {
 		return isSentinelID(id) || graphschema.IsSentinelNodeType(a.meta[id].typ)
 	})
+	if err != nil {
+		return 0, "", err
+	}
+	return n, a.lowerBound(seen), nil
+}
+
+// lowerBound is asset.BlastLowerBound over the types of the nodes in seen.
+func (a *blastAdjacency) lowerBound(seen map[string]bool) string {
+	for id := range seen {
+		if why := asset.BlastLowerBound(a.meta[id].typ); why != "" {
+			return why
+		}
+	}
+	return ""
 }
 
 // errPrunedReach: the walk expanded a node that lost a walkable neighbour to

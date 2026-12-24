@@ -136,6 +136,43 @@ func (s *Service) BlastRadiusCount(ctx context.Context, seedID string, depth int
 	return confirmedCount(count, err)
 }
 
+// BlastRadiusMeasure is BlastRadiusCount with the count's lower-bound reason
+// (asset.BlastLowerBound over the nodes the walk holds), "" when the walk
+// models every grant it holds. Only the retained adjacency knows the types of
+// what it reached: before one is built the seed is reported missing, so
+// ClickHouse, whose walk hydrates every type, answers instead.
+func (s *Service) BlastRadiusMeasure(ctx context.Context, seedID string, depth int) (int, string, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, "", err
+	}
+	if _, scoped := estatescope.From(ctx); scoped {
+		return 0, "", fmt.Errorf("BlastRadiusMeasure: %w", ErrScopeUnsupported)
+	}
+	s.mu.RLock()
+	open := s.db != nil
+	adj := s.blastAdj.Load()
+	s.mu.RUnlock()
+	if !open {
+		return 0, "", ErrEngineUnavailable
+	}
+	if adj == nil {
+		return 0, "", fmt.Errorf("BlastRadiusMeasure: no retained adjacency yet: %w", ErrBlastSeedMissing)
+	}
+	m, loaded := adj.meta[seedID]
+	if !loaded {
+		return 0, "", ErrBlastSeedMissing
+	}
+	if err := engineBlastSeed(m.typ); err != nil {
+		return 0, "", fmt.Errorf("BlastRadiusMeasure: %w", err)
+	}
+	n, lowerBound, err := adj.measure(ctx, seedID, seedDepth(depth, m.typ))
+	n, err = confirmedCount(n, onlySentinelsAsUnwalkable(err, m.typ))
+	if err != nil {
+		return 0, "", err
+	}
+	return n, lowerBound, nil
+}
+
 // confirmedCount hands ClickHouse (ErrBlastSeedMissing) every engine count
 // that may be short, as engineBlastProvider does: a walk through a node that
 // lost a neighbour to filterEngineAssets is a lower bound, and a zero is
@@ -178,7 +215,14 @@ func (s *Service) RunCypher(ctx context.Context, query string, maxNodes, maxEdge
 	return s.RunCypherBudget(queryCtx, query, QueryBudget{MaxNodes: maxNodes, MaxEdges: maxEdges}.Clamp())
 }
 
-// NodeCounts returns the count of Asset, IamRole, and Repo nodes in the graph.
+// countInventoryAssets counts the Asset nodes that are inventory: the internet
+// and wildcard-secret sentinels share the label but are seeded by the load,
+// not collected, so counting them makes the parts exceed the graph's node
+// count (NodeCount, the loaded assets).
+const countInventoryAssets = `MATCH (n:Asset) WHERE n.id <> '` + InternetNodeID + `' AND n.id <> '` + secretWildcardID + `' RETURN count(n) AS c LIMIT 1`
+
+// NodeCounts returns the count of Asset, IamRole, and Repo nodes in the graph,
+// the Asset count without the seeded sentinels (countInventoryAssets).
 // Called by the explore handler's GET /api/graph/stats endpoint.
 func (s *Service) NodeCounts(ctx context.Context) (assets, roles, repos int64, err error) {
 	err = s.withRead(ctx, defaultQueryTimeout, func(q GraphQuerier) error {
@@ -186,7 +230,7 @@ func (s *Service) NodeCounts(ctx context.Context) (assets, roles, repos int64, e
 			query string
 			dst   *int64
 		}{
-			{`MATCH (n:Asset) RETURN count(n) AS c LIMIT 1`, &assets},
+			{countInventoryAssets, &assets},
 			{`MATCH (n:IamRole) RETURN count(n) AS c LIMIT 1`, &roles},
 			{`MATCH (n:Repo) RETURN count(n) AS c LIMIT 1`, &repos},
 		} {
@@ -386,7 +430,7 @@ func (s *Service) IsExposedEdge(ctx context.Context, id string) (bool, error) {
 // matchSeed, which runs one query for every seedable label.
 func (s *Service) NodeSignals(ctx context.Context, id string) (NodeSignals, error) {
 	if v, ok := s.nodeSignalsCache.Load(id); ok {
-		return v.(NodeSignals), nil
+		return s.servedReach(v.(NodeSignals)), nil
 	}
 	sig := NodeSignals{InternetHops: ReachUnknown}
 	found := false
@@ -413,7 +457,7 @@ func (s *Service) NodeSignals(ctx context.Context, id string) (NodeSignals, erro
 	if err == nil && found {
 		s.nodeSignalsCache.Store(id, sig)
 	}
-	return sig, err
+	return s.servedReach(sig), err
 }
 
 // TryNodeSignals is the non-blocking variant of NodeSignals: it returns
@@ -424,7 +468,7 @@ func (s *Service) NodeSignals(ctx context.Context, id string) (NodeSignals, erro
 // hits (the common case post-sync) never touch the pool.
 func (s *Service) TryNodeSignals(ctx context.Context, id string) (NodeSignals, error) {
 	if v, ok := s.nodeSignalsCache.Load(id); ok {
-		return v.(NodeSignals), nil
+		return s.servedReach(v.(NodeSignals)), nil
 	}
 	sig := NodeSignals{InternetHops: ReachUnknown}
 	found := false
@@ -451,7 +495,7 @@ func (s *Service) TryNodeSignals(ctx context.Context, id string) (NodeSignals, e
 	if err == nil && found {
 		s.nodeSignalsCache.Store(id, sig)
 	}
-	return sig, err
+	return s.servedReach(sig), err
 }
 
 // DeployedWorkloadExposed checks whether any workload deployed from the given

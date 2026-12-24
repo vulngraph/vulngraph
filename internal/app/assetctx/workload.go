@@ -90,7 +90,7 @@ func (s *Service) addWorkloadBlast(ctx context.Context, out map[string]any, a as
 		return "blast radius unavailable, " + exposureClause(info)
 	}
 	partial := truncated || podsCut
-	part := s.setBlast(ctx, out, reach, partial, edges, maxBR)
+	part := s.setBlast(ctx, out, reach, partial, asset.BlastLowerBoundOf(reach), edges, maxBR)
 	s.imageFindings(ctx, reach, partial, info)
 	return part + ", " + exposureClause(info)
 }

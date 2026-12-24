@@ -27,6 +27,8 @@ type DecisionDetail = {
   // blast_radius_known: false means the walk that produced blast_radius
   // failed, so the radius is unknown, not 0.
   blast_radius_known?: boolean;
+  // blast_radius_lower_bound: true means blast_radius is a floor ("at least N").
+  blast_radius_lower_bound?: boolean;
   cove_concerns?: string[];
   safety_band?: string;
   fix_location?: FixLocation;

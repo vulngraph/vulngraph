@@ -106,6 +106,7 @@ func approvalPayload(in ResolveInput, clusterKey, actionClass string, entries []
 			p.BlastRadius = e.BlastRadius
 		}
 		p.BlastRadiusKnown = p.BlastRadiusKnown && e.BlastRadiusKnown
+		p.BlastRadiusLowerBound = p.BlastRadiusLowerBound || e.BlastRadiusLowerBound
 		for _, c := range e.CoVeConcerns {
 			concerns[c] = true
 		}

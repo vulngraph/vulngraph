@@ -116,8 +116,15 @@ type EnrichWorker struct {
 	graph    GraphContextProvider // nil => graph context omitted from fingerprint
 	maxAge   time.Duration        // freshness backstop; <=0 => defaultEnrichMaxAge
 	now      func() time.Time
-	notify   NoticeDeliverer // nil => no outbound alerting
-	carriers AlertCarrier    // nil => every alertable finding alerts for itself
+	notify   NoticeDeliverer  // nil => no outbound alerting
+	carriers AlertCarrier     // nil => every alertable finding alerts for itself
+	sweep    CorrelationSweep // nil => correlation state omitted from fingerprint
+}
+
+// CorrelationSweep reports whether a current correlation sweep stands behind
+// the graph's blast walks. asset.Service implements it.
+type CorrelationSweep interface {
+	CorrelationCurrent(ctx context.Context) (bool, error)
 }
 
 // clock returns the worker's time source, defaulting to time.Now so a

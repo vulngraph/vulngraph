@@ -160,6 +160,23 @@ type BlastRadiusCounter interface {
 	BlastRadiusCount(ctx context.Context, seedID string, depth int) (int, error)
 }
 
+// BlastRadiusMeasurer is a BlastRadiusCounter that also says when its count
+// is a floor (asset.BlastLowerBound: the walk holds an AWS identity part of
+// whose grants the graph does not model). lowerBound is "" for a full count.
+// The engine counter and BlastRadius implement it; a counter that does not is
+// read as a full count.
+type BlastRadiusMeasurer interface {
+	BlastRadiusMeasure(ctx context.Context, seedID string, depth int) (n int, lowerBound string, err error)
+}
+
+// blastCount is one walk's answer: the count, its account breakdown when one
+// was read, and its lower-bound reason.
+type blastCount struct {
+	n          int
+	bd         *BlastBreakdown
+	lowerBound string
+}
+
 // BlastRadius scores how many assets a finding's resource can reach — a wider
 // blast radius is riskier.
 //
@@ -219,11 +236,18 @@ func (b BlastRadius) BlastRadiusCount(ctx context.Context, seedID string, depth 
 	return n, err
 }
 
+// BlastRadiusMeasure is BlastRadiusCount with the count's lower-bound reason,
+// from the same memoized walk (BlastRadiusMeasurer).
+func (b BlastRadius) BlastRadiusMeasure(ctx context.Context, seedID string, depth int) (int, string, error) {
+	c, err := b.measure(ctx, seedID)
+	return c.n, c.lowerBound, err
+}
+
 func (b BlastRadius) Evaluate(ctx context.Context, f finding.Finding) (Factor, bool, error) {
 	if f.ResourceID == "" {
 		return Factor{}, false, nil
 	}
-	n, bd, err := b.countWithBreakdown(ctx, f.ResourceID)
+	c, err := b.measure(ctx, f.ResourceID)
 	if errors.Is(err, asset.ErrBlastStale) {
 		// Not structural: it clears when a sweep covers the resource, so the
 		// source is unmeasured and the finding is enriched again.
@@ -238,7 +262,14 @@ func (b BlastRadius) Evaluate(ctx context.Context, f finding.Finding) (Factor, b
 	if err != nil {
 		return Factor{}, false, fmt.Errorf("blast radius: %w", err)
 	}
-	pts, detail := blastPoints(n, bd)
+	if c.lowerBound != "" {
+		// A floor scores on what it reached and never on an account
+		// discount: the grants it misses may sit in any account, as a
+		// truncated walk's may. The detail says it is a floor.
+		pts, _ := blastPoints(c.n, nil)
+		return Factor{Source: sourceBlastRadius, Points: pts, Detail: asset.BlastAtLeast(c.n, c.lowerBound) + " reachable assets"}, true, nil
+	}
+	pts, detail := blastPoints(c.n, c.bd)
 	return Factor{
 		Source: sourceBlastRadius,
 		Points: pts,
@@ -277,6 +308,8 @@ type BlastBreakdown struct {
 	// common share no blast surface, so treating them as one cluster would
 	// discount unrelated exposure instead of a real identity mesh.
 	ByAccount map[string]int
+	// lowerBound is the same walk's asset.BlastLowerBound reason.
+	lowerBound string
 }
 
 // breakdownFromAssets groups a ClickHouse BlastRadius walk's reachable assets
@@ -320,11 +353,17 @@ func breakdownFromAssets(seedID string, assets []asset.Asset) BlastBreakdown {
 // and blastPoints scores on the raw count unchanged — absence of breakdown
 // evidence must never manufacture a discount.
 func (b BlastRadius) countWithBreakdown(ctx context.Context, resourceID string) (int, *BlastBreakdown, error) {
+	c, err := b.measure(ctx, resourceID)
+	return c.n, c.bd, err
+}
+
+// measure is countWithBreakdown with the walk's lower-bound reason.
+func (b BlastRadius) measure(ctx context.Context, resourceID string) (blastCount, error) {
 	return blastMemoFrom(ctx).count(ctx, resourceID, b.walkCount)
 }
 
 // walkCount is countWithBreakdown without the per-finding memo.
-func (b BlastRadius) walkCount(ctx context.Context, resourceID string) (int, *BlastBreakdown, error) {
+func (b BlastRadius) walkCount(ctx context.Context, resourceID string) (blastCount, error) {
 	askEngine := b.Counter != nil && b.Sweep != nil
 	if askEngine {
 		switch err := b.Sweep.BlastCorrelated(ctx, resourceID); {
@@ -333,7 +372,7 @@ func (b BlastRadius) walkCount(ctx context.Context, resourceID string) (int, *Bl
 			// sweep check, and nothing will ever correlate it.
 			askEngine = false
 		case err != nil:
-			return 0, nil, err
+			return blastCount{}, err
 		}
 	}
 	if askEngine {
@@ -341,17 +380,19 @@ func (b BlastRadius) walkCount(ctx context.Context, resourceID string) (int, *Bl
 		// walk the edges for each finding. The reach is unknown until the graph
 		// is built, so say so; the finding is re-enriched once it is.
 		if b.Graph != nil && b.Graph.NodeCount() == 0 {
-			return 0, nil, fmt.Errorf("graph engine holds no nodes yet: %w", ErrSourceNotReady)
+			return blastCount{}, fmt.Errorf("graph engine holds no nodes yet: %w", ErrSourceNotReady)
 		}
-		n, err := b.Counter.BlastRadiusCount(ctx, resourceID, blastDepth)
+		n, lowerBound, err := b.engineCount(ctx, resourceID)
 		if errors.Is(err, asset.ErrBlastUnwalkable) {
-			return 0, nil, err // ClickHouse walks the same types, so it cannot answer either
+			return blastCount{}, err // ClickHouse walks the same types, so it cannot answer either
 		}
 		if err == nil {
 			if bd := b.confirmBreakdown(ctx, resourceID, n); bd != nil {
-				return bd.Total, bd, nil
+				// The breakdown is the ClickHouse walk's own: its lower bound
+				// stands beside the engine's.
+				return blastCount{n: bd.Total, bd: bd, lowerBound: firstNonEmpty(lowerBound, bd.lowerBound)}, nil
 			}
-			return n, nil, nil
+			return blastCount{n: n, lowerBound: lowerBound}, nil
 		}
 		// A seed outside the loaded topology is the normal state between a sync
 		// and the next graph rebuild; ClickHouse answers it below.
@@ -366,18 +407,34 @@ func (b BlastRadius) walkCount(ctx context.Context, resourceID string) (int, *Bl
 			Msg("blast_radius: graph engine count failed, falling back to ClickHouse")
 	}
 	if b.Provider == nil {
-		return 0, nil, nil
+		return blastCount{}, nil
 	}
 	bd, truncated, err := b.accountBreakdown(ctx, resourceID)
 	if err != nil {
-		return 0, nil, err
+		return blastCount{}, err
 	}
 	if truncated {
 		// The visited assets are a lower bound, not an account distribution
 		// for the whole walk. A partial sample must never establish a discount.
-		return bd.Total, nil, nil
+		return blastCount{n: bd.Total, lowerBound: bd.lowerBound}, nil
 	}
-	return bd.Total, &bd, nil
+	return blastCount{n: bd.Total, bd: &bd, lowerBound: bd.lowerBound}, nil
+}
+
+// engineCount asks the engine counter, with its lower bound when it can say.
+func (b BlastRadius) engineCount(ctx context.Context, resourceID string) (int, string, error) {
+	if m, ok := b.Counter.(BlastRadiusMeasurer); ok {
+		return m.BlastRadiusMeasure(ctx, resourceID, blastDepth)
+	}
+	n, err := b.Counter.BlastRadiusCount(ctx, resourceID, blastDepth)
+	return n, "", err
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 // confirmBreakdown fetches the ClickHouse account breakdown for a graph-engine-driven
@@ -411,13 +468,15 @@ func (b BlastRadius) accountBreakdown(ctx context.Context, resourceID string) (B
 		if err != nil {
 			return BlastBreakdown{}, false, fmt.Errorf("blast account counts: %w", err)
 		}
-		return BlastBreakdown{Total: counts.Total, ByAccount: counts.ByAccount}, counts.Truncated, nil
+		return BlastBreakdown{Total: counts.Total, ByAccount: counts.ByAccount, lowerBound: counts.LowerBound}, counts.Truncated, nil
 	}
 	br, err := b.Provider.BlastRadius(ctx, resourceID, blastDepth)
 	if err != nil {
 		return BlastBreakdown{}, false, fmt.Errorf("blast radius: %w", err)
 	}
-	return breakdownFromAssets(resourceID, br.Assets), br.Truncated, nil
+	bd := breakdownFromAssets(resourceID, br.Assets)
+	bd.lowerBound = br.LowerBound
+	return bd, br.Truncated, nil
 }
 
 // blastPoints weights the reachable-asset count into a score contribution and

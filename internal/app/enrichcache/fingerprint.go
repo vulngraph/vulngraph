@@ -59,6 +59,13 @@ type FingerprintInput struct {
 	Escalation string
 	// PeerInputs captures measured peer evidence used by the scorer.
 	PeerInputs string
+	// CorrelationStale is set when the correlation sweep marker was read and
+	// no full sweep completed within the edge freshness window: every blast
+	// walk then reads unmeasured, and a finding scored before must re-score so
+	// its stored factors stop reporting the old count. Not hashed when false,
+	// so steady-state fingerprints are unchanged; an unreadable marker leaves
+	// it false (the scorer's unmeasured retry covers that visit).
+	CorrelationStale bool
 }
 
 // Fingerprint returns a stable hex sha256 over the canonical serialization of
@@ -150,6 +157,9 @@ func writeFingerprintBody(b *strings.Builder, in FingerprintInput) {
 		b.WriteString("escalation:")
 		b.WriteString(in.Escalation)
 		b.WriteByte('\n')
+	}
+	if in.CorrelationStale {
+		b.WriteString("correlation:stale\n")
 	}
 }
 

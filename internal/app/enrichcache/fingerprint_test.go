@@ -48,6 +48,7 @@ func TestFingerprint_InputChangesFlipHash(t *testing.T) {
 		"resource": func(i *FingerprintInput) { i.ResourceID = "i-2" },
 		"kev":      func(i *FingerprintInput) { i.KnownExploited = true },
 		"reach":    func(i *FingerprintInput) { i.ReachBucket = "1-3" },
+		"stale":    func(i *FingerprintInput) { i.CorrelationStale = true },
 	}
 	for name, mut := range cases {
 		in := base()

@@ -280,3 +280,91 @@ decision reuses its cached plan only when its fingerprint without the blast walk
 recorded, notified, counted as a repeat or cached (`respond.freshnessOnly`). Any other change (band,
 KEV, check, exposure) reasons as usual. A resource the newest sweep has not reached is no outage. The class an
 outage can raise, `elevated`, does not alert.
+
+## Amendment (2026-12-24) — reach, supply-chain lineage and identity blast honesty
+
+A live MCP accuracy audit found three more ways a must-fix input read as a measurement when it
+was not one.
+
+**1. A served "not reached" outlived the sweep behind it.** The reach walk's `ReachNone` was
+gated on the exposure sweep being fresh when the graph was built, but the graph is rebuilt only
+when a sync is requested, and a failed full correlation sweep requested none. While correlation
+kept failing, the last good build kept serving `ReachNone`, and its findings stayed `contained`.
+
+Decision: the reach claim carries its own expiry. `asset.EdgeSyncResult.ExposureSweptAt` (also in
+the snapshot) is when the sweep behind the seeds completed; the graph serves a `ReachNone` only
+while that sweep is fresh (`asset.SweepFresh`), at the one chokepoint every node-signal read
+passes (`graphstore.Service.servedReach`). Past it the node is `ReachUnknown`, so the contained
+gate does not fire and the reachability factor contributes nothing. A failed full sweep also
+requests the graph sync, so the rebuilt graph's own rows (explore and Cypher read them) degrade
+too; an unchanged load set costs only the read. A node first seen after the sweep's view stays
+`ReachUnknown` as before (`asset.FirstSeenAfterView`, the predicate `asset.SweepCovers` applies to
+the blast walk). The graph schema load revision moved to 8.
+
+**2. A supply-chain package was contained without its repository lineage.** A libcrypto3 CVE on
+an ECS Fargate service with no public IP was `contained` ("package is deployed but not
+internet-reachable") because its image lineage resolved and found no path, while the finding
+context said `repository_lineage.repo_read` unknown and `exposure_known` false. The repository
+walk returns nothing when no `depends_on` edge names the package, which cannot tell "no
+repository ships it" from "the repository SBOMs were not read", and a repository that declares
+a package may deploy it to a workload the runtime lineage never sees.
+
+Decision: `contained` needs every place the package runs, and every deploy path it could take,
+to have been read.
+- The package is deployed and its walk found every place it runs (`asset.RuntimeProven`): the
+  deploy state is `deployed`, no fan-out cap cut the walk, and when it ships in a container
+  image every container runtime has a workload inventory (`WorkloadInventory.Complete`). The
+  package node's graph reach is `ReachNone` whenever the walk did not reach it, whether or not
+  anything runs it, so that alone proves nothing: an image no workload runs is unknown, not
+  "deployed but not internet-reachable", and a package running on an inventoried ECS service
+  while an EKS cluster has no workload inventory may run there too. `ClassifyDeploy` still calls
+  such a package `deployed` for scoring (the score makes no containment claim, so it keeps the
+  one deploy state); only the proof is withheld. A failed inventory read withholds the proof
+  and leaves a running package deployed.
+- The runtime lineage (images and hosts, `runs_package`) found no internet path, as before,
+  and the repository SBOM lineage was read in full (`asset.RepoSBOMCoverage.FullyRead`:
+  every readable repository SBOM read). Then the `depends_on` edges name every repository that
+  declares it, and the verdict is the ordinary `contained`.
+- A distro package (`asset.RuntimeOnlyPackage`: purl type `apk`, `deb`, `rpm`, `alpm`) has no
+  repository path: a package manager installs it into an image or onto a host, and the
+  repository dependency graph Vulngraph reads is built from manifests. Its runtime lineage is
+  its only deploy path, so it may be `contained` on that lineage alone with the SBOMs unread,
+  and the reason says so: it rests on the runtime lineage (the images and VMs that run it), the
+  repository SBOM lineage is unread. This is the audit case. A repository that submits a distro
+  package to the dependency graph by hand is not read as a separate deploy path; where its
+  `depends_on` edge exists, the repository lineage still reports any exposed deployment.
+- Any other package with the SBOMs not all read is blank (unknown), not `contained`, whichever
+  lineage resolved. A known-exploited one stays `elevated` (the KEV rule runs first).
+
+The finding context decides `exposure_known` by the same rule (`respond` `rollUpExposure`): a
+measured exposure needs the package absent from every inventoried runtime or deployed with the
+runtime proof, and an unread SBOM lineage is no gap for a distro package. The lineage summary
+says its exposure rests on the runtime lineage, and names the inventory gap of a deployed
+package ("Other workloads may run it too: …").
+The coverage read is estate-wide and cached for a minute. The enrichment logic version moved
+to v17.
+
+**3. An identity's blast radius was a known count of what the graph models.** The only edges
+out of an AWS IAM role or user are secret access, `can_assume` (onto inventoried roles only)
+and `can_escalate_to`; identity-policy data-plane grants (`s3:*` on a bucket) and assume grants
+on roles outside the inventory are not drawn. Such a role reported `blast_radius 1, known: true`,
+which reads as "touches little".
+
+Decision: a walk that holds such an identity (`graphschema.BlastLowerBoundReason`), as the seed
+or as a role a workload executes as, counts a floor, flagged `lower_bound` with the reason on
+every surface (REST, finding and alert context, investigate, MCP, narrative, decide prompt, UI),
+rather than making every role unmeasured. The must-fix blast axis reads a floor of at least
+`mustFixBlastThreshold` as real blast, like any measured count of that size. A floor below the
+threshold is not a measurement of a small blast; it is unknown, as a stale walk is: a
+privilege-escalation path on it is `elevated`, not `routine`, and its reason says "blast radius
+unmeasured beyond a floor of N". A floor never promotes past what its own count earns. The
+score's blast factor scores the floor's count with no same-account discount, since the missing
+grants may be in any account. Azure identities stay unmeasured (`blastSinkTypes`).
+
+The flag outlives the walk wherever a count is kept: a decision stores it
+(`respond.Decision.BlastRadiusLowerBound`, the audit details, and
+`reasoning_cache.blast_radius_lower_bound`), so the adjudicator and refine prompts, the decision
+webhook and alert, and the governance queue and approval notifications all say "at least N". A
+cluster's max is a floor when any of its findings is (OR, where known-ness is an AND). A
+destructive plan on a floor under the CoVe circuit breaker's threshold is held for a person,
+since the breaker cannot clear what the walk did not model.

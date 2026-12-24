@@ -40,7 +40,7 @@ var (
 type equivEdges struct{ e []asset.Edge }
 
 func (s equivEdges) AllEdges(context.Context, asset.SyncProjection) (asset.EdgeSyncResult, error) {
-	return asset.EdgeSyncResult{Edges: s.e, ExposureView: equivSweepView}, nil
+	return asset.EdgeSyncResult{Edges: s.e, ExposureView: equivSweepView, ExposureSweptAt: time.Now()}, nil
 }
 
 func (s equivEdges) VerifyDepartedAssets(context.Context, []string) (map[string]bool, error) {

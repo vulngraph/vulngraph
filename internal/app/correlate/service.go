@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -331,20 +333,94 @@ func neededTypesFor(rules []Rule) []string {
 // dedupe can pick the best evidence for a link instead of the first. An edge
 // with no confidence property (most rules) ranks 0 and never displaces one that
 // has it.
+//
+// confidenceDeclared ranks with an absent confidence, on purpose: a workflow
+// declaration proves an intended target, not the grant, so it never displaces
+// the edge a rule derived from the grant itself (a trust policy). The two are
+// merged instead (mergeDuplicate), and on that tie the undeclared edge is the
+// base (outranks).
 var confidenceRank = map[string]int{
-	confidenceLow:    1,
-	confidenceMedium: 2,
-	confidenceHigh:   3,
+	confidenceDeclared: 0,
+	confidenceLow:      1,
+	confidenceMedium:   2,
+	confidenceHigh:     3,
+}
+
+// declarationKeys are the properties a CI workflow declaration adds to a link
+// (ciAccessEdge, declaredCIEdges). A duplicate derived from the grant carries
+// none of them, so merging keeps them rather than dropping the workflow that
+// declared the link.
+var declarationKeys = []string{"workflow_path", "evidence", "execution", "coverage", "condition"}
+
+// outranks reports whether a's evidence is the better base for a merged link
+// than b's: higher confidence, or equal confidence where b is only declared.
+func outranks(a, b asset.Edge) bool {
+	ra, rb := confidenceRank[a.Properties["confidence"]], confidenceRank[b.Properties["confidence"]]
+	if ra != rb {
+		return ra > rb
+	}
+	return b.Properties["confidence"] == confidenceDeclared && a.Properties["confidence"] != confidenceDeclared
+}
+
+// mergeDuplicate combines two derivations of one (SrcID, EdgeType, DstID)
+// link. graph_edges keys on that triple, so only one row survives either way;
+// it carries base's properties, the union of both provenances
+// (mergeProvenance), and any declaration key base lacks. Neither input's map
+// is modified.
+func mergeDuplicate(base, other asset.Edge) asset.Edge {
+	prov := mergeProvenance(base.Properties["provenance"], other.Properties["provenance"])
+	var add []string
+	for _, k := range declarationKeys {
+		if _, ok := base.Properties[k]; !ok && other.Properties[k] != "" {
+			add = append(add, k)
+		}
+	}
+	if prov == base.Properties["provenance"] && len(add) == 0 {
+		return base
+	}
+	props := make(map[string]string, len(base.Properties)+len(add)+1)
+	for k, v := range base.Properties {
+		props[k] = v
+	}
+	for _, k := range add {
+		props[k] = other.Properties[k]
+	}
+	if prov != "" {
+		props["provenance"] = prov
+	}
+	base.Properties = props
+	return base
+}
+
+// mergeProvenance is the union of two "+"-joined provenances, its parts sorted
+// so the result does not depend on which rule ran first:
+// "gh_workflow" and "trust_policy" give "gh_workflow+trust_policy".
+func mergeProvenance(a, b string) string {
+	if a == b {
+		return a
+	}
+	seen := map[string]bool{}
+	var parts []string
+	for _, p := range append(strings.Split(a, "+"), strings.Split(b, "+")...) {
+		if p != "" && !seen[p] {
+			seen[p] = true
+			parts = append(parts, p)
+		}
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, "+")
 }
 
 // dedupe collapses edges with the same (SrcID, EdgeType, DstID) — two rules or
 // two record values can derive the same link; the graph needs it once.
 //
-// The winner is the HIGHEST-confidence candidate, not the first one seen:
+// The base is the HIGHEST-confidence candidate, not the first one seen:
 // picking first-writer-wins would make the surviving evidence a function of
 // rule registration order rather than the quality of the evidence itself.
-// Ties (equal or absent confidence) keep the first, so the result stays
-// deterministic for rules that stamp no confidence at all.
+// Ties keep the first, except that a declared edge yields to the other
+// (outranks). The other derivation is merged in, not dropped: its provenance
+// and declaration keys survive (mergeDuplicate), so a repo whose workflow
+// declares a role its trust policy also admits reads gh_workflow+trust_policy.
 func dedupe(edges []asset.Edge) []asset.Edge {
 	at := make(map[string]int, len(edges))
 	out := edges[:0]
@@ -356,8 +432,10 @@ func dedupe(edges []asset.Edge) []asset.Edge {
 			out = append(out, e)
 			continue
 		}
-		if confidenceRank[e.Properties["confidence"]] > confidenceRank[out[i].Properties["confidence"]] {
-			out[i] = e
+		if outranks(e, out[i]) {
+			out[i] = mergeDuplicate(e, out[i])
+		} else {
+			out[i] = mergeDuplicate(out[i], e)
 		}
 	}
 	return out

@@ -2,6 +2,7 @@ package enrich
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -103,7 +104,59 @@ func TestAssessMustFix_ExposedECSServiceWithKEVPackage(t *testing.T) {
 		notKEV := f
 		notKEV.KnownExploited = false
 		class, _ = assessMustFix(context.Background(), notKEV, asset.Asset{}, nil, nil,
-			SupplyChainExposure{Graph: g, Reach: fakeReach{hops: reachNone, ok: true}}, nil, nil, time.Now())
-		require.Equal(t, MustFixContained, class)
+			SupplyChainExposure{Graph: g, Reach: fakeReach{hops: reachNone, ok: true}, Inventory: &fakeInventory{inv: ecsOnly}}, nil, nil, time.Now())
+		require.Equal(t, MustFixContained, class, "runs only on an inventoried ECS service with no internet path")
 	})
+}
+
+// Contained needs every place the package runs found. The graph reach of an
+// unreached package node is ReachNone whether or not anything runs it, so
+// that alone never proves containment: a package whose image also may run on
+// an EKS cluster nothing inventories, one whose image no workload runs, one
+// whose inventory could not be read, and one with no inventory wired are all
+// blank, never contained.
+func TestAssessMustFix_DistroPackageContainedNeedsRuntimeProof(t *testing.T) {
+	const pkg = "pkg:deb/debian/openssl@3.0.11-1~deb12u1"
+	f := finding.Finding{Source: "supply_chain", Type: "vulnerable_dependency", ResourceType: "package",
+		ResourceID: pkg, CheckID: "CVE-2023-0286", Severity: finding.SeverityHigh}
+	unreached := fakeReach{hops: reachNone, ok: true}
+	unreadEKS := asset.WorkloadInventory{Sources: 1, Unread: []asset.UnreadRuntime{{ID: "arn:aws:eks:eu-west-1:1:cluster/prod"}}}
+	running := containerWorkloadLineage(pkg, "image/sha256:abc", "arn:aws:ecs:eu-west-1:1:service/prod/worker", false)
+	unrun := containerWorkloadLineage(pkg, "image/sha256:abc", "arn:aws:ecs:eu-west-1:1:service/prod/worker", false)
+	delete(unrun.into, "image/sha256:abc") // the image is scanned, but no workload runs it
+	for _, tc := range []struct {
+		name string
+		sc   SupplyChainExposure
+		want string
+	}{
+		{"inventoried ECS only, no internet path", SupplyChainExposure{Graph: running, Reach: unreached, Inventory: &fakeInventory{inv: ecsOnly}}, MustFixContained},
+		{"an EKS cluster has no workload inventory", SupplyChainExposure{Graph: running, Reach: unreached, Inventory: &fakeInventory{inv: unreadEKS}}, ""},
+		{"inventory unreadable", SupplyChainExposure{Graph: running, Reach: unreached, Inventory: &fakeInventory{err: errors.New("ch down")}}, ""},
+		{"no inventory wired", SupplyChainExposure{Graph: running, Reach: unreached}, ""},
+		{"no workload runs the image", SupplyChainExposure{Graph: unrun, Reach: unreached, Inventory: &fakeInventory{inv: ecsOnly}}, ""},
+		{"no workload runs the image, an EKS cluster uninventoried", SupplyChainExposure{Graph: unrun, Reach: unreached, Inventory: &fakeInventory{inv: unreadEKS}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			class, reason := assessMustFix(context.Background(), f, asset.Asset{}, unreached, nil, tc.sc, nil, nil, time.Now())
+			require.Equal(t, tc.want, class, reason)
+		})
+	}
+}
+
+// Scoring keeps one deploy state: a running package is deployed whatever the
+// inventory says, and a failed inventory read only withholds the runtime
+// proof, never the score's deploy state.
+func TestPackageDeployState_RunningPackageIsDeployedButUnprovenWithoutInventory(t *testing.T) {
+	const pkg = "pkg:deb/debian/openssl@3.0.11-1~deb12u1"
+	g := containerWorkloadLineage(pkg, "image/sha256:abc", "arn:aws:ecs:eu-west-1:1:service/prod/worker", false)
+	sc := SupplyChainExposure{Graph: g, Reach: fakeReach{hops: reachNone, ok: true}, Inventory: &fakeInventory{err: errors.New("ch down")}}
+	state, _, err := sc.PackageDeployState(t.Context(), pkg)
+	require.NoError(t, err)
+	require.Equal(t, asset.DeployDeployed, state)
+	proven, err := sc.PackageRuntimeProven(t.Context(), pkg)
+	require.NoError(t, err)
+	require.False(t, proven)
+	sc.Inventory = &fakeInventory{inv: ecsOnly}
+	proven, _ = sc.PackageRuntimeProven(t.Context(), pkg)
+	require.True(t, proven)
 }

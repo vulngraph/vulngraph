@@ -46,41 +46,41 @@ func TestEnrich_BlastRadiusWalksOncePerFinding(t *testing.T) {
 // by its context, and nothing outside an enrichment is memoized.
 func TestBlastMemo(t *testing.T) {
 	calls := 0
-	walk := func(ctx context.Context, _ string) (int, *BlastBreakdown, error) {
+	walk := func(ctx context.Context, _ string) (blastCount, error) {
 		calls++
-		return calls, nil, ctx.Err()
+		return blastCount{n: calls}, ctx.Err()
 	}
 	ctx := withBlastMemo(context.Background())
-	n, _, err := blastMemoFrom(ctx).count(ctx, "r", walk)
+	n, err := blastMemoFrom(ctx).count(ctx, "r", walk)
 	require.NoError(t, err)
-	n2, _, _ := blastMemoFrom(ctx).count(ctx, "r", walk)
+	n2, _ := blastMemoFrom(ctx).count(ctx, "r", walk)
 	assert.Equal(t, n, n2, "the second reader reuses the walk")
-	_, _, _ = blastMemoFrom(ctx).count(ctx, "other", walk)
+	_, _ = blastMemoFrom(ctx).count(ctx, "other", walk)
 	assert.Equal(t, 2, calls, "a different resource walks its own")
 
 	cancelled, cancel := context.WithCancel(withBlastMemo(context.Background()))
 	cancel()
-	_, _, err = blastMemoFrom(cancelled).count(cancelled, "r", walk)
+	_, err = blastMemoFrom(cancelled).count(cancelled, "r", walk)
 	require.ErrorIs(t, err, context.Canceled)
-	_, _, _ = blastMemoFrom(cancelled).count(cancelled, "r", walk)
+	_, _ = blastMemoFrom(cancelled).count(cancelled, "r", walk)
 	assert.Equal(t, 4, calls, "a cancelled walk is not kept")
 
 	// A deadline the driver reports as a socket timeout is still the
 	// context's: the walk is not kept.
-	ioTimeout := func(_ context.Context, _ string) (int, *BlastBreakdown, error) {
+	ioTimeout := func(_ context.Context, _ string) (blastCount, error) {
 		calls++
-		return 0, nil, errors.New("read tcp: i/o timeout")
+		return blastCount{}, errors.New("read tcp: i/o timeout")
 	}
 	expired, cancelExpired := context.WithTimeout(withBlastMemo(context.Background()), 0)
 	defer cancelExpired()
 	<-expired.Done()
-	_, _, _ = blastMemoFrom(expired).count(expired, "r", ioTimeout)
-	_, _, _ = blastMemoFrom(expired).count(expired, "r", ioTimeout)
+	_, _ = blastMemoFrom(expired).count(expired, "r", ioTimeout)
+	_, _ = blastMemoFrom(expired).count(expired, "r", ioTimeout)
 	assert.Equal(t, 6, calls, "a walk whose context expired is not kept, whatever its error says")
 
 	none := context.Background()
-	_, _, _ = blastMemoFrom(none).count(none, "r", walk)
-	_, _, _ = blastMemoFrom(none).count(none, "r", walk)
+	_, _ = blastMemoFrom(none).count(none, "r", walk)
+	_, _ = blastMemoFrom(none).count(none, "r", walk)
 	assert.Equal(t, 8, calls, "no memo outside an enrichment")
 }
 

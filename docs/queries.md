@@ -524,7 +524,7 @@ GitHub Actions workflows that assume AWS roles / GCP SAs, from workflow config (
 
 ```cypher
 MATCH (r:Repo)-[e:FederatedAccess]->(role:IamRole)
-WHERE e.provenance IN ['gh_workflow', 'gh_workflow+live']
+WHERE e.provenance STARTS WITH 'gh_workflow'
 RETURN r.name AS repo, role.name AS role, e.provenance AS source
 ORDER BY repo LIMIT 200
 ```

@@ -252,7 +252,13 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 // plausible measurement and stands. A zero also cannot stand beside a live
 // walk that measured nothing: a recorded zero for a type the graph does not
 // walk was never a measurement, and a failed live walk cannot vouch for one.
+//
+// A known recorded radius of a resource whose live walk is a floor
+// (BlastSummary.LowerBound) is a floor too: both walk the same identities.
 func reconcileBlast(r *Reasoning, live respond.BlastSummary) {
+	if r.BlastRadiusKnown && live.Known && live.LowerBound != "" {
+		r.BlastRadiusLowerBoundReason = live.LowerBound
+	}
 	if !r.BlastRadiusKnown || r.BlastRadius != 0 {
 		return
 	}

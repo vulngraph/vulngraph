@@ -115,7 +115,7 @@ function partialAdvice(c: Pick<Connector, "partial_cause" | "type">): string {
   if (c.partial_cause === "backlog") {
     return `What was read is stored; nothing outside it was retired. Only a time or rate budget cut this sync short, but some ${parts} have not been read in full for over 24 hours (or ever): the remaining ${parts} are read over the next sweeps, least recently read first.`;
   }
-  return "What was read is stored; nothing outside it was retired. What was not read needs a fix (a permission, a failed read), not another sync.";
+  return "What was read is stored; nothing outside it was retired. What was not read needs a fix (a permission, a failed read, a part too big for the sync's budget), not another sync.";
 }
 
 // SyncNote clamps a long note (every unread region is named) to three lines

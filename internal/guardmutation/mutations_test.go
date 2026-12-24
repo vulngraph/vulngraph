@@ -10557,15 +10557,15 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSyncRecordsTheCollectorsPartialReasons", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync.go",
-		Old:  "syncNote(partialNote, res.PartialReasons, ciemUnread, unreachableSince(res, reads, c.CreatedAt, now))",
-		New:  "syncNote(partialNote, nil, ciemUnread, unreachableSince(res, reads, c.CreatedAt, now))",
+		Old:  "syncNote(partialNote, res.PartialReasons, ciemUnread, unreachableSince(",
+		New:  "syncNote(partialNote, nil, ciemUnread, unreachableSince(",
 		Why:  "a sync records its note from the deadline alone, so a connector missing a permission shows as healthy",
 	},
 	{
 		Guard: "TestSyncRecordsTheCollectorsPartialReasons", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync.go",
-		Old:  "syncNote(partialNote, res.PartialReasons, ciemUnread, unreachableSince(res, reads, c.CreatedAt, now))",
-		New:  "syncNote(partialNote, res.PartialReasons, \"\", unreachableSince(res, reads, c.CreatedAt, now))",
+		Old:  "syncNote(partialNote, res.PartialReasons, ciemUnread, unreachableSince(",
+		New:  "syncNote(partialNote, res.PartialReasons, \"\", unreachableSince(",
 		Why:  "a sweep CIEM made partial (its SCP evidence unreadable) records no reason, so the connector shows only the generic fallback note",
 	},
 	{
@@ -11389,8 +11389,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSyncPartialCause", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_budget.go",
-		Old:  "\tif behind {\n\t\treturn connector.PartialCauseBacklog\n",
-		New:  "\tif behind {\n\t\treturn \"\"\n",
+		Old:  "\t\treturn connector.PartialCauseBacklog\n",
+		New:  "\t\treturn \"\"\n",
 		Why:  "a budget backlog loses its cause, so the connector page tells a person a sync that only needs more sweeps needs a fix",
 	},
 	{
@@ -14145,6 +14145,27 @@ var mutations = []Mutation{
 		Old:  "|| !shuttingDown(ctx) || !onlyCanceled(runErr) {",
 		New:  "|| !shuttingDown(ctx) {",
 		Why:  "a deadline, or a real failure joined with the shutdown's cancellation, reads as interrupted, retrying instead of the failure it is",
+	},
+	{
+		Guard: "TestSyncRecordsTheCollectorsPartialReasons", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync.go",
+		Old:  ", stuckNote(res, reads, c.CreatedAt, now)),",
+		New:  ", \"\"),",
+		Why:  "a repository too big for the budget is left unnamed, so the connector never says further syncs will not read it",
+	},
+	{
+		Guard: "TestSyncPartialCause", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_budget.go",
+		Old:  "\t\tif len(stuckScopes(res, reads, created, now)) > 0 {\n",
+		New:  "\t\tif false && len(stuckScopes(res, reads, created, now)) > 0 {\n",
+		Why:  "a scope that never fits the budget reads as a backlog the next sweeps read, though every sweep stops at it",
+	},
+	{
+		Guard: "TestStuckNote", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_budget.go",
+		Old:  "\t\t\treturn nil // the sweep read the head: the rest is a backlog\n",
+		New:  "\t\t\tcontinue\n",
+		Why:  "a backlog the sweep is reading from its head is named stuck, so a healthy large installation is told to cut its repositories",
 	},
 }
 

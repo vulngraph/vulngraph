@@ -423,7 +423,7 @@ test("a partial sync with no budget cause still says it needs a fix", async () =
 
   renderWithClient(<ConnectorsSection />);
 
-  expect(await screen.findByText(/needs a fix \(a permission, a failed read\)/)).toBeInTheDocument();
+  expect(await screen.findByText(/needs a fix \(a permission, a failed read, a part too big for the sync's budget\)/)).toBeInTheDocument();
 });
 
 test("a failed sync still renders as a failure", async () => {

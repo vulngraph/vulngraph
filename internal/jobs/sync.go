@@ -640,7 +640,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	runErr = syncOutcome(ctx, runErr)
 	reads, now := scopeReadTimes{at: collect.DecodeScopeReads(cfg[collect.ScopeReadsConfigKey]), known: readsKnown}, time.Now()
 	if recErr := recordSyncNoted(ctx, w.connectors, c.ID, runErr,
-		syncNote(partialNote, res.PartialReasons, ciemUnread, unreachableSince(res, reads, c.CreatedAt, now)),
+		syncNote(partialNote, res.PartialReasons, ciemUnread, unreachableSince(res, reads, c.CreatedAt, now), stuckNote(res, reads, c.CreatedAt, now)),
 		cleanNoOp(runErr, skipped, partial, needBackfill) && !deletionWork, partial,
 		syncPartialCause(res, partial && ciemUnread == "", reads, c.CreatedAt, now)); recErr != nil {
 		logger.Error().Err(recErr).Msg("record sync failed")

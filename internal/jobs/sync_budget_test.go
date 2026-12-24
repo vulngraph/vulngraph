@@ -233,7 +233,7 @@ func TestCollectWithinBudget_UnawareCollectorCutAtDeadlineIsForcedPartial(t *tes
 func TestSyncPartialCause(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	recent, old := now.Add(-2*time.Hour), now.Add(-48*time.Hour)
-	reads := scopeReadTimes{known: true, at: map[string]time.Time{"org/a": recent, "org/b": recent, "org/stuck": old}}
+	reads := scopeReadTimes{known: true, at: map[string]time.Time{"org/a": recent, "org/b": recent, "org/stuck": old, "org/oldest": old.Add(-time.Hour)}}
 	budget := func(read, unread []string) collect.Result {
 		return collect.Result{Partial: true, BudgetOnly: true, ReadScopes: read, UnreadScopes: unread}
 	}
@@ -252,11 +252,16 @@ func TestSyncPartialCause(t *testing.T) {
 		{"read some, the rest recently read", budget([]string{"org/a"}, []string{"org/b"}), true, old, connector.PartialCauseBudget},
 		{"read all, a read budget deferred SBOMs", budget([]string{"org/a", "org/b"}, nil), true, old, connector.PartialCauseBudget},
 		{"read nothing is no progress", budget(nil, []string{"org/a"}), true, old, ""},
-		// A budget alone, but coverage is behind the window: a backlog the
-		// next sweeps read, not a gap needing a fix.
-		{"an unread scope left behind past the window", budget([]string{"org/a"}, []string{"org/stuck"}), true, old, connector.PartialCauseBacklog},
-		{"a never-read scope on an old connector", budget([]string{"org/a"}, []string{"org/new"}), true, old, connector.PartialCauseBacklog},
+		// A budget alone, coverage behind the window, and the sweep read the
+		// head of its order: a backlog the next sweeps read, not a gap.
+		{"a backlog read from its head", budget([]string{"org/oldest"}, []string{"org/stuck"}), true, old, connector.PartialCauseBacklog},
+		// The head itself left unread past the window: stuck, a gap.
+		{"an unread scope left behind past the window", budget([]string{"org/a"}, []string{"org/stuck"}), true, old, ""},
+		{"a never-read scope on an old connector", budget([]string{"org/a"}, []string{"org/new"}), true, old, ""},
 		{"a backlog with nothing read is no progress", budget(nil, []string{"org/new"}), true, old, ""},
+		// The head of the order (org/stuck, read longest ago) stayed unread
+		// while newer scopes were read: more sweeps will not reach it.
+		{"the head of the order stuck past the window is a gap", budget([]string{"org/a"}, []string{"org/stuck", "org/b"}), true, old, ""},
 		{"a never-read scope on a new connector", budget([]string{"org/a"}, []string{"org/new"}), true, recent, connector.PartialCauseBudget},
 		{"the collector named a gap", collect.Result{Partial: true, ReadScopes: []string{"org/a"}}, true, old, ""},
 		{"the sync added a cause (CIEM)", budget([]string{"org/a"}, nil), false, old, ""},
@@ -273,6 +278,11 @@ func TestSyncPartialCause(t *testing.T) {
 			assert.Equal(t, tc.want, syncPartialCause(tc.res, tc.onlyBudget, reads, tc.created, now))
 		})
 	}
+	t.Run("a never-read backlog read from its head is a backlog", func(t *testing.T) {
+		never := scopeReadTimes{known: true, at: map[string]time.Time{}}
+		assert.Equal(t, connector.PartialCauseBacklog,
+			syncPartialCause(budget([]string{"org/r1", "org/r2"}, []string{"org/r3", "org/r4"}), true, never, old, now))
+	})
 	t.Run("read times that could not be loaded leave the age unknown, not stale", func(t *testing.T) {
 		unknown := scopeReadTimes{}
 		assert.Empty(t, syncPartialCause(budget([]string{"org/a"}, []string{"org/b"}), true, unknown, recent, now),
@@ -280,6 +290,24 @@ func TestSyncPartialCause(t *testing.T) {
 		assert.Equal(t, connector.PartialCauseBudget, syncPartialCause(budget([]string{"org/a"}, nil), true, unknown, old, now),
 			"with nothing left unread no age is needed")
 	})
+}
+
+// One repository too big for the budget stays at the head of the order: the
+// note names it, says further syncs will not read it, and is empty for a
+// backlog read from its head.
+func TestStuckNote(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	stale := now.Add(-72 * time.Hour)
+	reads := scopeReadTimes{known: true, at: map[string]time.Time{"org/huge": stale, "org/a": now.Add(-time.Hour)}}
+	res := collect.Result{Partial: true, BudgetOnly: true, ReadScopes: []string{"org/a"}, UnreadScopes: []string{"org/huge"}}
+	note := stuckNote(res, reads, now.Add(-30*24*time.Hour), now)
+	assert.Contains(t, note, "org/huge not read in full since "+stale.Format(time.RFC3339))
+	assert.Contains(t, note, "further syncs will not read them")
+
+	never := scopeReadTimes{known: true, at: map[string]time.Time{}}
+	backlog := collect.Result{Partial: true, BudgetOnly: true, ReadScopes: []string{"org/r1"}, UnreadScopes: []string{"org/r2"}}
+	assert.Empty(t, stuckNote(backlog, never, now.Add(-30*24*time.Hour), now), "a backlog read from its head is not stuck")
+	assert.Empty(t, stuckNote(res, scopeReadTimes{}, now.Add(-30*24*time.Hour), now), "unknown read times decide nothing")
 }
 
 // delStore records every write deletion reconciliation could make.

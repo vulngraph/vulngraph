@@ -119,10 +119,18 @@ export function AppShell({ children }: { children: ReactNode }) {
         />
         {/* Bottom padding keeps the assistant's floating button off content. */}
         <main className="mx-auto w-full min-w-0 max-w-[1600px] px-3 pt-4 pb-[var(--fab-clearance)] sm:px-5 sm:pt-6">
-          {me.isError ? (
+          {/* Only a /me that never answered blocks the page: a background
+              refetch that fails keeps the session it had and the open page. */}
+          {me.isError && !user ? (
             <div className="space-y-3">
-              <ErrorNote message="Could not check your session. The server may be restarting." />
-              <Button onClick={() => void me.refetch()}>Try again</Button>
+              <ErrorNote message="Could not check your session. The server may be restarting, or the sign-in in front of Vulngraph has expired." />
+              <div className="flex gap-2">
+                <Button onClick={() => void me.refetch()}>Try again</Button>
+                {/* Behind an auth proxy an expired sign-in fails /me as a
+                    network error, not a 401; only a full page load reaches
+                    the proxy's sign-in. */}
+                <Button variant="primary" onClick={() => window.location.reload()}>Sign in again</Button>
+              </div>
             </div>
           ) : (
             <Suspense fallback={<PageSkeleton />}>{children}</Suspense>

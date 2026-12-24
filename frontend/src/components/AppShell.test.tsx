@@ -1,6 +1,6 @@
 import { delay, http, HttpResponse } from "msw";
-import { fireEvent, screen } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { act, fireEvent, screen } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
 import { server } from "../test/setup";
 import { renderApp } from "../test/render";
 
@@ -58,4 +58,34 @@ test("any other /me failure keeps the shell, says so, and can retry", async () =
   fail = false;
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByRole("region", { name: "Appearance" })).toBeInTheDocument();
+});
+
+test("behind an auth proxy, Sign in again reloads the page to reach its sign-in", async () => {
+  server.use(http.get("/api/auth/me", () => HttpResponse.error()), providers);
+  const reload = vi.fn();
+  const original = window.location;
+  Object.defineProperty(window, "location", { configurable: true, value: { ...original, reload } });
+  try {
+    renderApp(QUIET_PAGE);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in again" }));
+    expect(reload).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  } finally {
+    Object.defineProperty(window, "location", { configurable: true, value: original });
+  }
+});
+
+test("a background /me refetch that fails keeps the open page", async () => {
+  let fail = false;
+  server.use(
+    http.get("/api/auth/me", () =>
+      fail ? HttpResponse.error() : HttpResponse.json({ id: "u1", email: "viewer@example.com", role: "viewer" })),
+  );
+  const { client } = renderApp(QUIET_PAGE);
+  expect(await screen.findByRole("region", { name: "Appearance" })).toBeInTheDocument();
+  fail = true;
+  await act(() => client.refetchQueries({ queryKey: ["me"] }));
+  expect(client.getQueryState(["me"])?.status).toBe("error");
+  expect(screen.getByRole("region", { name: "Appearance" })).toBeInTheDocument();
+  expect(screen.queryByText(/Could not check your session/)).not.toBeInTheDocument();
 });

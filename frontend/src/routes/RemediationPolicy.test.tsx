@@ -111,3 +111,22 @@ test("a non-admin sees a read-only slider that stays in the tab order", async ()
   expect(suggestSlider).toHaveAttribute("aria-disabled", "true");
   expect(suggestSlider).not.toHaveAttribute("disabled");
 });
+
+// The shell draws before /api/auth/me answers; an admin's policy page must not
+// say "Read-only" in that window, and a viewer's must once /me says so.
+test("the read-only note waits for the session's role", async () => {
+  let answer: (role: "admin" | "viewer") => void = () => {};
+  const role = new Promise<"admin" | "viewer">((r) => (answer = r));
+  server.use(
+    http.get("/api/auth/me", async () => {
+      const r = await role;
+      return HttpResponse.json({ id: "u1", email: `${r}@example.com`, role: r });
+    }),
+    http.get("/api/policy", () => HttpResponse.json(basePolicy)),
+  );
+  renderWithClient(<PolicySection />);
+  expect(await screen.findByText("Observe")).toBeInTheDocument();
+  expect(screen.queryByText(/Read-only — admin access required/)).not.toBeInTheDocument();
+  answer("viewer");
+  expect(await screen.findByText(/Read-only — admin access required/)).toBeInTheDocument();
+});

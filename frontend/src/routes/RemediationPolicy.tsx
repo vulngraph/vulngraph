@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import type { ActionMode, UpdatePolicyPayload } from "../lib/api";
-import { useRemediationPolicy, useUpdatePolicy, useIsAdmin } from "../lib/queries";
+import { useMe, useRemediationPolicy, useUpdatePolicy, useIsAdmin } from "../lib/queries";
 import { ErrorNote, Loading } from "../components/ui";
 import { FormActions } from "../components/form";
 import { timeAgo } from "../lib/format";
@@ -42,6 +42,9 @@ function sameRules(a: Record<string, ActionMode> | undefined, b: Record<string, 
 
 export function PolicySection() {
   const isAdmin = useIsAdmin();
+  // The shell draws before /api/auth/me answers; until it does the role is
+  // unknown, and an admin must not be told the page is read-only.
+  const roleKnown = useMe().isSuccess;
   const { data: policy, isLoading, isError } = useRemediationPolicy();
   const update = useUpdatePolicy();
 
@@ -248,7 +251,7 @@ export function PolicySection() {
           )}
         </div>
       )}
-      {!isAdmin && (
+      {roleKnown && !isAdmin && (
         <p className="text-[11px] text-text-3">Read-only — admin access required to change the remediation policy.</p>
       )}
     </div>

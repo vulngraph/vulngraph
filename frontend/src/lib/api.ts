@@ -269,6 +269,7 @@ export type ConnectorType = Schemas["ConnectorType"];
 export type AssetDiskScan = Schemas["AssetDiskScan"];
 export type ConnectorDiskScan = Schemas["ConnectorDiskScan"];
 export type DiskScanMode = Schemas["DiskScanMode"];
+export type DeclaredEnvironment = Schemas["DeclaredEnvironment"];
 // aws_org connectors (ADR 091): discovered accounts and the connection test.
 export type OrgAccount = Schemas["OrgAccount"];
 export type OrgTestReport = Schemas["OrgTestReport"];

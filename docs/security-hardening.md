@@ -429,6 +429,8 @@ key and the route:
   or destroy a connector's assets, findings and edges.
 - `PUT /api/connectors/{id}/disk-scan`: a key cannot opt a connector into reading, or creating
   snapshots of, VM disks.
+- `PUT /api/connectors/{id}/environment`: a key cannot declare a production account
+  non-production, which would lift production caution from its assets.
 - `PUT /api/policy`: a key cannot loosen the approval policy.
 - `POST /api/alerts/channels`, `PUT`/`DELETE /api/alerts/channels/{id}`: a key
   cannot mute alerting (disable, narrow or delete a channel) or register an
@@ -999,6 +1001,7 @@ command) logs `AUDIT WRITE FAILED` at error level: alert on that line. The
 | `connector.create` | `connector` | `POST /api/connectors` (the children an `aws_org` connector's discovery creates are not rows) | `type`, `name`, `event_source`, `mode`, `config_keys` (key names only) |
 | `connector.mode_change` | `connector` | every `PUT /api/connectors/{id}/mode` that finds the connector, including a set to the mode it already had | `before`, `after` (`read_only` / `read_write`), read under the row lock of the update |
 | `connector.disk_scan_change` | `connector` | every `PUT /api/connectors/{id}/disk-scan` that changes the mode | `before`, `after` (`off` / `existing_snapshots` / `create_snapshots`), `role` (the disk-scan principal's identifier), `actor`, `at` |
+| `connector.environment_change` | `connector` | every `PUT /api/connectors/{id}/environment` that finds the connector | `before`, `after` (each `environment` and `accounts`), read under the row lock of the update |
 | `connector.delete` | `connector` | `DELETE /api/connectors/{id}` | `type`, `name`, `mode`, `children_disabled` (an `aws_org` connector's children) |
 | `connector.purge` | `connector` | `POST /api/connectors/{id}/purge` finished | `type`, `name`, `accounts`, `assets_deleted`, `findings_resolved`, `edges_deleted` |
 | `connector.purge_failed` | `connector` | a purge stopped part way | the same, counting what it had already removed, plus `error` |

@@ -290,6 +290,8 @@ paths:
     $ref: './domains/connector.yaml#/components/pathItems/syncConnector'
   /api/connectors/{id}/mode:
     $ref: './domains/connector.yaml#/components/pathItems/setConnectorMode'
+  /api/connectors/{id}/environment:
+    $ref: './domains/connector.yaml#/components/pathItems/setConnectorEnvironment'
   /api/connectors/{id}/disk-scan:
     $ref: './domains/diskscan.yaml#/components/pathItems/connectorDiskScan'
   /api/connectors/{id}/org-accounts:

@@ -186,7 +186,7 @@ export function FilterBar({ view, facets, onChange }: Props) {
           { id: "prod", label: "Production" },
           { id: "staging", label: "Staging" },
           { id: "dev", label: "Development" },
-          { id: "unknown", label: "Unknown", desc: "No environment tag, or tags that disagree" },
+          { id: "unknown", label: "Unknown", desc: "No environment tag, namespace or connector declaration, or tags that disagree" },
         ]),
         `Environment: ${view.environment || "any"}`,
         !!view.environment,

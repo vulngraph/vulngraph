@@ -568,6 +568,8 @@ func toStored(row sqlcgen.Connector) storedConnector {
 
 		DiskScanMode:      diskScanModeFromColumn(row.DiskScanMode),
 		DiskScanEnabledBy: row.DiskScanEnabledBy,
+
+		Environment: environmentFromColumns(row.Environment, row.AccountEnvironments),
 	}
 	if row.DiskScanEnabledAt.Valid {
 		t := row.DiskScanEnabledAt.Time

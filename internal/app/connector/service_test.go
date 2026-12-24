@@ -234,6 +234,17 @@ func (f *fakeRepo) SetMode(_ context.Context, id string, mode Mode) (Mode, error
 	return prev, nil
 }
 
+func (f *fakeRepo) SetEnvironment(_ context.Context, id string, d EnvironmentDeclaration) (EnvironmentDeclaration, error) {
+	sc, ok := f.rows[id]
+	if !ok {
+		return EnvironmentDeclaration{}, ErrNotFound
+	}
+	prev := sc.Environment
+	sc.Environment = d.Clone()
+	f.rows[id] = sc
+	return prev, nil
+}
+
 func (f *fakeRepo) RecordProvenCapability(_ context.Context, connectorID string, capability ProvenCapability, at time.Time) error {
 	caps, ok := f.provenCapabilities[connectorID]
 	if !ok {

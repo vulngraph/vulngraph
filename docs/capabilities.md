@@ -330,7 +330,8 @@ most findings and the finding filters (KEV, must-fix, risk band) are cut from th
   **Why** (the worst finding's title and CVE, KEV, the must-fix class and its evidence, such as
   "internet-reachable · KEV · blast 42"), the owner and where it came from (tag, CODEOWNERS or the
   declaring repository; owners are lower-cased, a team handle `@org/team` is the team and an email is
-  its local part, so a person tagged `owner=jane.doe` and `owner=Jane.Doe@example.com` is one owner), the environment, the account by name where one is known, the region and the
+  its local part, so a person tagged `owner=jane.doe` and `owner=Jane.Doe@example.com` is one owner), the environment and its source (a tag, the namespace, or the
+  [connector's declaration](connecting.md#declare-an-environment)), the account by name where one is known, the region and the
   exposure. A part that could not be read says unknown, never zero or none.
 - **A package says where it lives**: "In 3 images · 1 host · 0 repos", running yes, no or unknown with
   the reason (installed on a host, whose processes are not collected; only a repository dependency; a

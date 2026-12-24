@@ -77,6 +77,10 @@ type ConnectorResponse struct {
 	// DiskScanMode is the agentless disk-scan opt-in: "off" (the default),
 	// "existing_snapshots" or "create_snapshots".
 	DiskScanMode string `json:"disk_scan_mode"`
+	// Environment is the operator's declaration: prod, staging or dev for the
+	// whole connector, "" when none; AccountEnvironments per account id.
+	Environment         string            `json:"environment"`
+	AccountEnvironments map[string]string `json:"account_environments"`
 }
 
 // ScopeReadResponse is one scope's last full read.
@@ -295,6 +299,9 @@ func ToResponse(c Connector) ConnectorResponse {
 		UnreachableRegions: c.UnreachableRegions,
 		Mode:               string(c.Mode),
 		DiskScanMode:       diskScanModeName(c.DiskScanMode),
+
+		Environment:         string(c.Environment.Default),
+		AccountEnvironments: accountEnvironmentsWire(c.Environment.Accounts),
 	}
 }
 

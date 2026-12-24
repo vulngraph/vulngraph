@@ -7025,8 +7025,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestGet_OrgChildWithMissingOrgFails", Pkg: "./internal/app/connector",
 		File: "internal/app/connector/service_org.go",
-		Old:  "\tif errors.Is(err, ErrNotFound) {\n\t\treturn nil, fmt.Errorf(\"resolveChild: %w\", ErrOrgParentMissing)\n",
-		New:  "\tif errors.Is(err, ErrNotFound) {\n\t\treturn child, nil\n",
+		Old:  "\tif errors.Is(err, ErrNotFound) {\n\t\treturn nil, EnvironmentDeclaration{}, fmt.Errorf(\"resolveChild: %w\", ErrOrgParentMissing)\n",
+		New:  "\tif errors.Is(err, ErrNotFound) {\n\t\treturn child, EnvironmentDeclaration{}, nil\n",
 		Why:  "an orphaned child falls back to whatever ambient identity the pod has instead of failing",
 	},
 	{

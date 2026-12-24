@@ -683,20 +683,6 @@ func ownerSourceWords(source string) string {
 	return source
 }
 
-func environmentLine(fc FindingContext) WhereLine {
-	if env := fc.Finding.Environment; env != "" && env != string(asset.EnvUnknown) {
-		return line(WhereKnown, env)
-	}
-	if c := fc.Provenance.Env; c.Env != "" && c.Env != asset.EnvUnknown {
-		text := string(c.Env)
-		if c.Source != "" {
-			text += " (classified from " + c.Source + ")"
-		}
-		return line(WhereKnown, text)
-	}
-	return unknown("no environment tag or naming evidence")
-}
-
 func fixLine(fc FindingContext) WhereLine {
 	f := fc.Finding
 	if fix := firstSentence(f.Remediation); fix != "" {

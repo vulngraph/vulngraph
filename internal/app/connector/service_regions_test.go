@@ -134,7 +134,7 @@ func TestOrgChildrenInheritExcludedRegions(t *testing.T) {
 // A child created before its org excluded regions inherits them on read.
 func TestResolveChild_InheritsTheOrgsExcludedRegions(t *testing.T) {
 	svc, _, _, org := newOrgFixture(t, map[string]string{ConfigKeyExcludedRegions: "ap-east-1"})
-	resolved, err := svc.resolveChild(context.Background(), map[string]string{ChildKeyOrgConnectorID: org.ID, "role_arn": "r"})
+	resolved, _, err := svc.resolveChild(context.Background(), map[string]string{ChildKeyOrgConnectorID: org.ID, "role_arn": "r"})
 	require.NoError(t, err)
 	require.Equal(t, "ap-east-1", resolved[ConfigKeyExcludedRegions])
 }

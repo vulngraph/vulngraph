@@ -185,7 +185,7 @@ function AssetRowView({ a, accountNames, onOpen, member = false }: {
         <td className="vg-col-optional px-3 py-2 align-top"><OwnerCell a={a} /></td>
         <td className="vg-col-optional px-3 py-2 align-top">
           <span className={`text-[11px] ${a.environment === "unknown" ? "text-text-3" : "text-text-2"}`}
-            title={a.environment_source ? `From ${a.environment_source}` : "No environment tag, or tags that disagree"}>
+            title={a.environment_source ? `From ${a.environment_source}` : "No environment tag, namespace or connector declaration, or tags that disagree"}>
             {a.environment}
           </span>
         </td>

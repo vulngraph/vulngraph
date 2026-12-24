@@ -43,9 +43,10 @@ func (r seedRead) usable() bool {
 // distinct from a resolved "none"/"unknown". A failed graph read is never
 // reported as "unowned".
 func (s *Service) routingOf(ctx context.Context, f finding.Finding, seed seedRead, score uint8) (asset.Ownership, string) {
-	// Runner routing costs several graph reads per finding, so it runs only for a
-	// package finding scored into the high band or above — the only ones that
-	// can alert. Below that the purl keeps its own (unowned, unknown) routing.
+	// Runner owner routing costs several graph reads per finding, so it runs
+	// only for a package finding scored into the high band or above — the only
+	// ones that can alert. Below that the purl keeps its own owner, and only
+	// its environment is taken from its runners.
 	if isSupplyChainPackage(f) && s.runners != nil && s.owners != nil && score >= ThresholdHigh {
 		o, env, err := s.packageRouting(ctx, f)
 		if err != nil {
@@ -55,12 +56,7 @@ func (s *Service) routingOf(ctx context.Context, f finding.Finding, seed seedRea
 		}
 		return o, env
 	}
-	env := ""
-	if seed.usable() {
-		// A resource absent from inventory classifies as unknown: no tag, no
-		// namespace, no account says otherwise — a real answer, not a gap.
-		env = string(asset.ClassifyEnvironment(seed.asset).Env)
-	}
+	env := s.environmentOf(ctx, f, seed)
 	if s.owners == nil || !seed.usable() {
 		return asset.Ownership{}, env
 	}
@@ -80,4 +76,35 @@ func (s *Service) routingOf(ctx context.Context, f finding.Finding, seed seedRea
 		return asset.Ownership{}, env
 	}
 	return o, env
+}
+
+// environmentOf is the finding's environment, "" when a read it needs failed.
+// A package (a purl) and a container image run where their runners run, so
+// they take their runners' environments (runnersEnvironment); anything else
+// is classified from its own row. A resource absent from inventory classifies
+// as unknown: no tag, namespace or declaration says otherwise — a real
+// answer, not a gap.
+func (s *Service) environmentOf(ctx context.Context, f finding.Finding, seed seedRead) string {
+	var env asset.Environment
+	var err error
+	switch {
+	case isSupplyChainPackage(f) && s.runners != nil:
+		env, err = s.packageEnvironment(ctx, f.ResourceID)
+	case !seed.usable():
+		return ""
+	case seed.asset.Type == "container_image" && s.runners != nil:
+		var envs []asset.Environment
+		var complete bool
+		if envs, complete, err = s.imagesEnvironments(ctx, []asset.Asset{seed.asset}); err == nil {
+			env = envOfRunners(envs, complete)
+		}
+	default:
+		return string(asset.ClassifyEnvironment(seed.asset).Env)
+	}
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("finding_id", f.ID).
+			Msg("enrich: runner environment read failed; environment left unresolved")
+		return ""
+	}
+	return string(env)
 }

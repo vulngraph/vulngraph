@@ -156,18 +156,18 @@ func checkChildConfig(cfg map[string]string) error {
 }
 
 // resolveChild returns child with its org's hub credential, hub role and
-// ExternalId merged in. The org must exist and be an aws_org: anything else fails rather
+// ExternalId merged in, and the org's environment declaration. The org must exist and be an aws_org: anything else fails rather
 // than letting the child fall back to whatever ambient identity the pod has.
-func (s *Service) resolveChild(ctx context.Context, child map[string]string) (map[string]string, error) {
+func (s *Service) resolveChild(ctx context.Context, child map[string]string) (map[string]string, EnvironmentDeclaration, error) {
 	org, err := s.getStored(ctx, child[ChildKeyOrgConnectorID])
 	if errors.Is(err, ErrNotFound) {
-		return nil, fmt.Errorf("resolveChild: %w", ErrOrgParentMissing)
+		return nil, EnvironmentDeclaration{}, fmt.Errorf("resolveChild: %w", ErrOrgParentMissing)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("resolveChild: %w", err)
+		return nil, EnvironmentDeclaration{}, fmt.Errorf("resolveChild: %w", err)
 	}
 	if org.Type != TypeAWSOrg {
-		return nil, fmt.Errorf("resolveChild: %s is a %s connector: %w", org.ID, org.Type, ErrOrgParentMissing)
+		return nil, EnvironmentDeclaration{}, fmt.Errorf("resolveChild: %s is a %s connector: %w", org.ID, org.Type, ErrOrgParentMissing)
 	}
 	out := maps.Clone(child)
 	if org.Config[OrgKeyHubAuth] == HubAuthAccessKey {
@@ -185,7 +185,7 @@ func (s *Service) resolveChild(ctx context.Context, child map[string]string) (ma
 	if out["execute_role_arn"] != "" {
 		out["execute_external_id"] = org.Config[OrgKeyExternalID]
 	}
-	return out, nil
+	return out, org.Environment, nil
 }
 
 // getOrg loads an aws_org connector.

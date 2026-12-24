@@ -2187,6 +2187,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/connectors/{id}/environment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Declare the environment of a connector's assets, for the whole connector and per account (admin only)
+         * @description Replaces the whole declaration: what the body does not name is cleared ("" and {} clear it). The next sync stamps the declared value on every asset it collects; an entry for the asset's account wins over the connector-wide value, and for an aws_org child its own declaration wins over its organization's. A resource's own environment tag or Kubernetes namespace still wins over any declaration. Only prod, staging and dev are accepted. Session-only: a request authenticated with an API key is refused (403) before the body is read.
+         */
+        put: operations["setConnectorEnvironment"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/connectors/{id}/disk-scan": {
         parameters: {
             query?: never;
@@ -5969,6 +5989,11 @@ export interface components {
         };
         /** @enum {string} */
         ConnectorMode: "read_only" | "read_write";
+        /**
+         * @description The environment the operator declared for every asset of the connector; "" declares none.
+         * @enum {string}
+         */
+        DeclaredEnvironment: "" | "prod" | "staging" | "dev";
         Connector: {
             id: string;
             type: components["schemas"]["ConnectorType"];
@@ -6011,6 +6036,11 @@ export interface components {
              * @enum {string}
              */
             disk_scan_mode: "off" | "existing_snapshots" | "create_snapshots";
+            environment: components["schemas"]["DeclaredEnvironment"];
+            /** @description The operator's per-account environment declarations (PUT /api/connectors/{id}/environment); an entry wins over environment for that account. Empty when none. */
+            account_environments: {
+                [key: string]: "prod" | "staging" | "dev";
+            };
         };
         CreateConnectorRequest: {
             type: components["schemas"]["ConnectorType"];
@@ -10169,6 +10199,40 @@ export interface operations {
         };
         responses: {
             /** @description Mode updated. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setConnectorEnvironment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    environment?: components["schemas"]["DeclaredEnvironment"];
+                    /** @description Account id (AWS account id, GCP project id, Azure subscription id) to environment, at most 1000 entries. */
+                    account_environments?: {
+                        [key: string]: "prod" | "staging" | "dev";
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Declaration stored. */
             204: {
                 headers: {
                     [name: string]: unknown;

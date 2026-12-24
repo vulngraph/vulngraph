@@ -47,6 +47,9 @@ type Repo interface {
 	// SetDiskScan stores the disk-scan mode and who set it, and returns the
 	// mode it replaced, read under the same row lock.
 	SetDiskScan(ctx context.Context, id string, mode diskscan.DiskScanMode, by string, at time.Time) (diskscan.DiskScanMode, error)
+	// SetEnvironment stores the environment declaration and returns the one
+	// it replaced, read under the same row lock.
+	SetEnvironment(ctx context.Context, id string, d EnvironmentDeclaration) (EnvironmentDeclaration, error)
 	GetAssetHashes(ctx context.Context, connectorID string) (map[string]StoredAssetHash, error)
 	// CollectingAsset lists the enabled connectors whose sync currently
 	// collects assetID.
@@ -220,7 +223,7 @@ func (s *Service) Get(ctx context.Context, id string) (Connector, error) {
 		return Connector{}, fmt.Errorf("Get: %w", err)
 	}
 	if c.Type == TypeAWS && c.Config[ChildKeyOrgConnectorID] != "" {
-		if c.Config, err = s.resolveChild(ctx, c.Config); err != nil {
+		if c.Config, c.InheritedEnvironment, err = s.resolveChild(ctx, c.Config); err != nil {
 			return Connector{}, fmt.Errorf("Get: connector %s: %w", id, err)
 		}
 	}

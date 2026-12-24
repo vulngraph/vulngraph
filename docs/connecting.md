@@ -599,6 +599,19 @@ Periodic inventory works without an Oracle Function. On a build with the connect
 
 To verify delivery, make an authorized, reversible change to a test resource, such as renaming a test VM. Check the Function invocation, then the connector’s subsequent successful sync and the VM’s new name under the same OCID. An HTTP 202 acknowledges queue acceptance. Keep periodic reconciliation enabled for missed events.
 
+## Declare an environment
+
+Each connector card has an **Environment** section. An admin can declare prod, staging or dev for the
+whole connector, and for single accounts (one `account=prod|staging|dev` line per AWS account, GCP
+project or Azure subscription). An account entry wins over the whole-connector value, and an `aws_org`
+child account uses its own declaration first, then its organization's. The next sync stamps the
+declaration on every asset the connector collects, and the findings on those assets are re-placed.
+A resource's own `env`/`environment`/`stage`/`tier` tag or Kubernetes namespace still wins over a
+declaration. Packages and container images take the environment of the hosts and workloads that run
+them. Without a declaration, a tag or a namespace the environment stays unknown, which every guard
+treats as production; Vulngraph does not guess an environment from a resource or connector name.
+The same declaration is `PUT /api/connectors/{id}/environment` (admin session, not an API key).
+
 ## Refresh on change
 
 For GCP Pub/Sub, Azure Event Grid or another trusted event consumer, see the [connector change-event guide](connector-change-events.md).

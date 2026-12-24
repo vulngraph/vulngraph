@@ -32,7 +32,7 @@ const base = {
 };
 
 const owner = unknown("unowned: no owner tag, CODEOWNERS rule or declaring repository names one");
-const env = unknown("no environment tag or naming evidence");
+const env = unknown("checked env/environment/stage/tier tags and metadata, the Kubernetes namespace, an environment declared on the connector or for the account, and a named account id; resource names are not read; none names one");
 
 const kinds: Record<string, { finding: Record<string, unknown>; where: FindingWhere; expect: Record<string, string>; links: string[] }> = {
   package: {

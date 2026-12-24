@@ -40,6 +40,7 @@ import {
   type ComplianceFrameworkList,
   type Connector,
   type ConnectorDiskScan,
+  type DeclaredEnvironment,
   type DiskScanMode,
   type OrgAccount,
   type OrgTestReport,
@@ -1325,6 +1326,17 @@ export function useSetConnectorMode() {
   return useMutation({
     mutationFn: ({ id, mode }: { id: string; mode: "read_only" | "read_write" }) =>
       api.put<void>(`/api/connectors/${encodeURIComponent(id)}/mode`, { mode }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["connectors"] }),
+  });
+}
+
+// useSetConnectorEnvironment replaces a connector's environment declaration:
+// the whole-connector value and the per-account entries ("" and {} clear).
+export function useSetConnectorEnvironment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, environment, account_environments }: { id: string; environment: DeclaredEnvironment; account_environments: Record<string, Exclude<DeclaredEnvironment, "">> }) =>
+      api.put<void>(`/api/connectors/${encodeURIComponent(id)}/environment`, { environment, account_environments }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["connectors"] }),
   });
 }

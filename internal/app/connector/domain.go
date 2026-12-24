@@ -191,6 +191,12 @@ type Connector struct {
 	// cloud must name them, never present the cloud as wholly read.
 	ExcludedRegions    []string
 	UnreachableRegions []string
+	// Environment is the operator's environment declaration for this
+	// connector's assets (EnvironmentDeclaration).
+	Environment EnvironmentDeclaration
+	// InheritedEnvironment is an aws_org child's organization connector's
+	// declaration, set by Get only; the child's own Environment wins.
+	InheritedEnvironment EnvironmentDeclaration
 }
 
 // ScopeRead is when one of a connector's collection scopes (an AWS region,

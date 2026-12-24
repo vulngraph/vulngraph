@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/diskscan"
 	"github.com/vulngraph/vulngraph/internal/db"
 )
@@ -346,6 +347,45 @@ func TestPGRepo_SetModeReturnsThePreviousMode(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 	_, err = repo.SetMode(ctx, "not-a-uuid", ModeReadWrite)
 	require.ErrorIs(t, err, ErrNotFound)
+}
+
+func TestPGRepo_SetEnvironmentRoundTrips(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, "postgres://graph:graph@localhost:5432/graph?sslmode=disable", db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	cipher, err := NewCipher(testKey(t))
+	require.NoError(t, err)
+	repo := NewPGRepo(pool)
+	created, err := NewService(repo, cipher).Create(ctx, TypeAWS, "it-env-"+time.Now().Format("150405.000000"),
+		map[string]string{"role_arn": "arn:aws:iam::1:role/x", "region": "eu-west-1"}, "")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := pool.Exec(ctx, "DELETE FROM connectors WHERE id = $1", created.ID)
+		require.NoError(t, err)
+	})
+	require.True(t, created.Environment.Empty(), "a new connector declares nothing")
+
+	decl := EnvironmentDeclaration{Default: asset.EnvStaging, Accounts: map[string]asset.Environment{"123456789012": asset.EnvProd}}
+	prev, err := repo.SetEnvironment(ctx, created.ID, decl)
+	require.NoError(t, err)
+	require.True(t, prev.Empty())
+	stored, err := repo.Get(ctx, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, decl, stored.Environment)
+
+	prev, err = repo.SetEnvironment(ctx, created.ID, EnvironmentDeclaration{})
+	require.NoError(t, err)
+	require.Equal(t, decl, prev, "the replaced declaration, read under the row lock")
+	stored, err = repo.Get(ctx, created.ID)
+	require.NoError(t, err)
+	require.True(t, stored.Environment.Empty())
+
+	_, err = repo.SetEnvironment(ctx, "00000000-0000-0000-0000-000000000000", decl)
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = repo.SetEnvironment(ctx, created.ID, EnvironmentDeclaration{Default: "production"})
+	require.ErrorIs(t, err, ErrInvalidEnvironment)
 }
 
 // A sweep that could not read an asset's public IP keeps the stored address,

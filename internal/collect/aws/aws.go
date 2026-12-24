@@ -63,6 +63,9 @@ type Collector struct {
 	// advisory is the advisory sources this deployment queries: a VM whose
 	// distribution's source is switched off is stamped unmatchable.
 	advisory distro.Sources
+	// newOtherProbe builds a region's second probe (probeRegion). Nil is
+	// lambdaProbe; tests set it to fail one region's.
+	newOtherProbe func(rcfg map[string]string) func(context.Context) error
 }
 
 // globalServicesScope names the non-regional services (IAM, Route53, S3, SSO,
@@ -91,9 +94,14 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	now := time.Now()
 	hasCreds := cfg["role_arn"] != "" || cfg["aws_access_key_id"] != ""
 
+	// Credentials first, so nothing waits on an STS that does not answer
+	// (settleSweepCredentials).
+	if fault := settleSweepCredentials(ctx, cfg); fault != "" {
+		return collect.Result{}, fmt.Errorf("Collect: %s: credentials could not be obtained; %s", fault, egressAdvice)
+	}
 	accountID, err := c.resolveAccount(ctx, cfg)
 	if err != nil {
-		return collect.Result{}, fmt.Errorf("Collect: %w", err)
+		return collect.Result{}, fmt.Errorf("Collect: %w", withCredentialsFault(err))
 	}
 
 	regions, regionsFellBack, err := c.regionsFor(ctx, cfg)
@@ -241,6 +249,10 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// Global services are one scope among the regions, run in turn, and only
 	// with credentials (collectGlobalServices needs them).
 	scopes := sweepScopes(cfg, regions, hasCreds)
+	unreachable := unreachableRegions{}
+	// leads is true until a scope has run: the first one that does leads the
+	// sweep (sweepLedger.finish), however many unreachable regions came first.
+	leads := true
 	for i, scope := range scopes {
 		if ctx.Err() != nil {
 			swept.notStarted(scopes[i:])
@@ -251,7 +263,8 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 				collectGlobalServices(ctx, cfg, accountID, now, skip, tally, &resultMu, &result)
 			})
 			scopeDurations[globalServicesScope] = took
-			swept.finish(globalServicesScope, cut, i == 0)
+			swept.finish(globalServicesScope, cut, leads)
+			leads = false
 			continue
 		}
 		region := scope
@@ -260,6 +273,44 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		client, _, err := c.newClient(ctx, rcfg)
 		if err != nil {
 			return collect.Result{}, fmt.Errorf("Collect: region %s: %w", region, err)
+		}
+		// The second probe needs credentials, and so do the tasks it speaks for.
+		var otherProbe func(context.Context) error
+		if hasCreds {
+			otherProbe = lambdaProbe(rcfg)
+			if c.newOtherProbe != nil {
+				otherProbe = c.newOtherProbe(rcfg)
+			}
+		}
+		probe := probeWithCredentials(ctx, client, otherProbe, rcfg, region)
+		if probe.cut {
+			swept.notStarted(scopes[i:])
+			break
+		}
+		if probe.credentials != "" {
+			// No region can be read without credentials; the scopes left are
+			// unread, and the note says so once.
+			scopeDurations[region] = time.Since(regionStarted)
+			swept.notStarted(scopes[i:])
+			credentialsUnreachable(&result, probe.credentials, len(scopes)-i)
+			log.FromContext(ctx).Warn().Str("account_id", accountID).Str("reason", probe.credentials).
+				Msg("STS endpoint unreachable from the collector's network: credentials could not be obtained; sweep stopped")
+			break
+		}
+		if probe.ec2 != "" && probe.other != "" {
+			scopeDurations[region] = time.Since(regionStarted)
+			unreachable[region] = regionReach{ec2: probe.ec2, other: probe.other}
+			swept.skipped(region, nil)
+			gdUnread.unreachableRegion(region, probe.other)
+			log.FromContext(ctx).Warn().Str("region", region).Str("account_id", accountID).Str("reason", unreachableReason(probe.ec2)).
+				Msg("region unreachable from the collector's network (EC2 and Lambda endpoints): not read, nothing in it marked complete")
+			continue
+		}
+		// ec2Down: the tasks on the region's EC2 endpoint do not run; the rest do.
+		ec2Down := probe.ec2
+		if ec2Down != "" {
+			log.FromContext(ctx).Warn().Str("region", region).Str("account_id", accountID).Str("reason", unreachableReason(ec2Down)).
+				Msg("region's EC2 endpoint is unreachable from the collector's network: its EC2 reads are skipped, the region is not stamped read")
 		}
 
 		// regionSkip holds each failure until the whole region has run, so a
@@ -445,6 +496,9 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 				result.Assets = append(result.Assets, images...)
 			},
 		}
+		if ec2Down != "" {
+			tasks = nil
+		}
 
 		// ELBv2/Lambda/RDS/EKS need real creds; skipped when neither is present (unit tests).
 		if hasCreds {
@@ -540,7 +594,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 					gd, listed, err := collectGuardDuty(ctx, rcfg, region, now)
 					if err != nil {
 						regionSkip(err, region, "guardduty")
-						gdUnread.note(region, guardDutyErrReason(err))
+						gdUnread.failed(region, err)
 						return
 					}
 					resultMu.Lock()
@@ -560,7 +614,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 			// not prevent the others from running.
 			tasks = append(tasks, regionalServiceTasks(ctx, rcfg, region, accountID, now, regionalHooks{
 				skip: regionSkip, complete: complete,
-				notOffered: ledger.notOffered, unproven: ledger.unproven,
+				notOffered: ledger.notOffered, unproven: ledger.unproven, skipEC2: ec2Down != "",
 				add: func(more []asset.Asset, partial bool, proven string) {
 					resultMu.Lock()
 					defer resultMu.Unlock()
@@ -602,12 +656,20 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 
 		scopeDurations[region] = time.Since(regionStarted)
 		// Cut when the deadline has passed by now, not only when a call said so:
-		// many tasks swallow errors or return partial results without one.
-		swept.finish(region, ctx.Err(), i == 0)
+		// many tasks swallow errors or return partial results without one. A
+		// region whose EC2 endpoint was down is unread, never stamped read, and
+		// does not count as leading (sweepLedger.skipped).
+		if ec2Down == "" {
+			swept.finish(region, ctx.Err(), leads)
+			leads = false
+		} else {
+			swept.skipped(region, ctx.Err())
+			unreachable[region] = regionReach{ec2: ec2Down, others: len(tasks), failed: connectFailures(regionFailures)}
+		}
 
 		denied, failures := ledger.settle(len(tasks), regionFailures, tally)
 		ledger.warnWithdrawn(ctx, region)
-		if denied {
+		if reportDenied(denied, ec2Down) {
 			gdUnread.denied(region)
 			log.FromContext(ctx).Warn().Str("region", region).Str("account_id", accountID).
 				Int("calls", len(tasks)).Err(failures[0].err).
@@ -630,6 +692,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 			Msg("all-regions collection took longer than expected (global services included) — the least recently read scopes ran first")
 	}
 	swept.record(ctx, accountID, scopeDurations, &result)
+	unreachable.apply(&result)
 
 	// Every call AWS refused, none failing for any other reason: the connector
 	// cannot read this account at all, which is an error to fix, not a sweep

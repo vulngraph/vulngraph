@@ -82,12 +82,19 @@ type Result struct {
 	// explain it.
 	PartialReasons []string
 
-	// UnreadScopes names the scopes (AWS: regions and "global services") a
-	// collection deadline stopped the collector from fully reading. Set only
-	// together with Partial, and only to explain it: sync records the count and
-	// names on the connector so an operator can tell a slow account from a
-	// permission gap.
+	// UnreadScopes names the scopes (AWS: regions and "global services") the
+	// collector did not fully read: a collection deadline stopped it, (AWS)
+	// credentials could not be obtained, or the scope's endpoints could not be
+	// reached from the collector's network (UnreachableScopes). A scope read
+	// in part for a permission gap is not here. Set only together with
+	// Partial, and only to explain it: sync records the count and names on the
+	// connector so an operator can tell a slow account from a permission gap.
 	UnreadScopes []string
+
+	// UnreachableScopes are the UnreadScopes left unread because their
+	// endpoints could not be reached; PartialReasons explains them, so the
+	// budget note, which explains a deadline, leaves them out.
+	UnreachableScopes []string
 
 	// ReadScopes names the scopes this sweep read: the collection deadline did
 	// not cut them off (a scope whose calls failed for any other reason still

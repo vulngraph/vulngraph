@@ -3,6 +3,7 @@ package aws
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
+	"github.com/aws/smithy-go/middleware"
 )
 
 // BaseConfig is the exported form of baseConfig for use outside the collector package.
@@ -137,6 +139,7 @@ func identityConfig(ctx context.Context, cfg map[string]string) (awssdk.Config, 
 	opts := []func(*config.LoadOptions) error{
 		config.WithRegion(cfg["region"]),
 		config.WithHTTPClient(awsHTTPClient()),
+		config.WithAPIOptions([]func(*middleware.Stack) error{capConnectRetries}),
 	}
 	if keyID := cfg["aws_access_key_id"]; keyID != "" {
 		secret := cfg["aws_secret_access_key"]
@@ -186,14 +189,35 @@ var awsReadTimeout = time.Minute
 // planned general default.
 const slowReadTimeout = 5 * time.Minute
 
-// awsHTTPClient is the collector's HTTP client: awsReadTimeout as the idle-read
-// window, and pooled connections dropped after half of it.
+// awsConnectTimeout bounds the TCP dial, the TLS handshake and, behind a
+// proxy, the wait for its answer to CONNECT, of one attempt (the SDK's
+// defaults are 30 s, 10 s and net/http's minute). An AWS endpoint that can be reached
+// at all connects in well under a second; one that has not connected in 10 s
+// sits behind a network path that drops the traffic, and the probe that finds
+// it (probeRegion) should not wait three times longer to say so. A var, not a
+// const, so tests can lower it.
+var awsConnectTimeout = 10 * time.Second
+
+// awsHTTPClient is the collector's HTTP client: awsConnectTimeout for the dial
+// the TLS handshake and a proxy's CONNECT (boundProxyConnect), a typed error
+// for a proxy that could not reach the endpoint (proxyConnectResponse),
+// awsReadTimeout as the idle-read window, and
+// pooled connections dropped after half of it.
 //
 // It stays a plain *awshttp.BuildableClient, not a type of our own: the SDK
 // configures only that type further (AWS_CA_BUNDLE's root CAs, through
 // WithTransportOptions), and refuses to load a config with any other.
 func awsHTTPClient() *awshttp.BuildableClient {
-	return withReadWindow(awshttp.NewBuildableClient(), awsReadTimeout)
+	c := awshttp.NewBuildableClient().
+		WithDialerOptions(func(d *net.Dialer) { d.Timeout = awsConnectTimeout }).
+		WithTransportOptions(func(tr *http.Transport) {
+			tr.TLSHandshakeTimeout = awsConnectTimeout
+			tr.OnProxyConnectResponse = proxyConnectResponse
+			// After the dialer options: a later WithDialerOptions would
+			// replace DialContext and drop the bound.
+			tr.DialContext = boundProxyConnect(tr.DialContext)
+		})
+	return withReadWindow(c, awsReadTimeout)
 }
 
 // withReadWindow is c with window as its idle-read timeout.

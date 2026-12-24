@@ -548,6 +548,13 @@ func noNetworkCfg(t *testing.T) {
 	t.Setenv("AWS_MAX_ATTEMPTS", "1")
 }
 
+// staticKeysFor is a credentialed cfg for account that needs no STS: under
+// noNetworkCfg STS is dead too, and a role's sweep would stop for want of
+// credentials before any region ran.
+func staticKeysFor(account string) map[string]string {
+	return map[string]string{"aws_access_key_id": "AKIA", "aws_secret_access_key": "secret", "aws_account_id": account}
+}
+
 // The SSO access graph emits grants_access_to/grants_admin
 // edges pointing at "aws:<accountID>" cloud_account nodes. An account with zero
 // EC2 instances in every region must still get that anchor node, or those
@@ -558,7 +565,7 @@ func TestCollect_EmitsCloudAccountAnchor_EvenWithNoInstances(t *testing.T) {
 		sgPages:       []*ec2.DescribeSecurityGroupsOutput{{}},
 		instancePages: []*ec2.DescribeInstancesOutput{{}},
 	}
-	cfg := map[string]string{"role_arn": "arn:aws:iam::123456789012:role/graph"}
+	cfg := staticKeysFor("123456789012")
 
 	res, err := withFake(fake).Collect(context.Background(), cfg)
 	require.NoError(t, err)
@@ -595,7 +602,7 @@ func TestCollect_CloudAccountAnchor_NotDuplicatedAcrossRegions(t *testing.T) {
 			{RegionName: awssdk.String("eu-west-1")}, {RegionName: awssdk.String("us-east-1")},
 		}},
 	}
-	cfg := map[string]string{"role_arn": "arn:aws:iam::123456789012:role/graph"}
+	cfg := staticKeysFor("123456789012")
 
 	res, err := withFake(fake).Collect(context.Background(), cfg)
 	require.NoError(t, err)

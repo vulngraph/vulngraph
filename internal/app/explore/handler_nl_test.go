@@ -60,7 +60,7 @@ func TestNL_ReturnsInterpretationAndUnappliedParts(t *testing.T) {
 	filters := got["unapplied_filters"].([]any)
 	require.Len(t, filters, 1, "the check is the service's own, not the model's")
 	require.Equal(t, "admin", filters[0].(map[string]any)["name"])
-	require.Contains(t, filters[0].(map[string]any)["hint"], "permission sets")
+	require.Contains(t, filters[0].(map[string]any)["hint"], "admin_known = 1 AND is_admin = 1")
 	require.Equal(t, false, got["confirmed_only_exposure"])
 }
 

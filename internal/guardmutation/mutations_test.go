@@ -12090,9 +12090,23 @@ var mutations = []Mutation{
 	{
 		Guard: "TestFilterWarnings", Pkg: "./internal/app/mcp",
 		File: "internal/app/explore/filter_check.go",
-		Old:  "if !f.terms.MatchString(q) || slices.ContainsFunc(f.evidence, func(e string) bool { return tokens[e] }) {",
+		Old:  "if !f.terms.MatchString(q) || slices.ContainsFunc(f.evidence, func(e string) bool { return allTokens(tokens, e) }) {",
 		New:  "if !f.terms.MatchString(q) || slices.Contains(f.evidence, \"\") && len(tokens) > 0 {",
 		Why:  "a query that applies the question's filter is warned about as if it had dropped it",
+	},
+	{
+		Guard: "TestUnappliedFilters_Admin", Pkg: "./internal/app/explore",
+		File: "internal/app/explore/filter_check.go",
+		Old:  "\"grants_admin\", \"GrantsAdmin\", \"admin_known is_admin\"}",
+		New:  "\"grants_admin\", \"GrantsAdmin\", \"is_admin\"}",
+		Why:  "an admin question answered by is_admin alone passes without a warning, though it reads every principal whose admin signal is unknown as not admin",
+	},
+	{
+		Guard: "TestUnappliedFilters_Admin", Pkg: "./internal/app/explore",
+		File: "internal/app/explore/filter_check.go",
+		Old:  "\t\tif !tokens[e] {\n\t\t\treturn false\n",
+		New:  "\t\tif tokens[e] {\n\t\t\treturn true\n",
+		Why:  "an evidence group applies when any one of its identifiers appears, so is_admin without admin_known counts as the admin filter",
 	},
 	{
 		Guard: "TestSpecWarnings_ATraversalIsNotAFilter", Pkg: "./internal/app/mcp",
@@ -12363,8 +12377,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestUnappliedFilters_Admin", Pkg: "./internal/app/explore",
 		File: "internal/app/explore/filter_check.go",
-		Old:  "evidence: []string{\"grants_admin\", \"GrantsAdmin\"},",
-		New:  "evidence: []string{\"grants_admin\", \"GrantsAdmin\", \"score\"},",
+		Old:  "evidence: []string{\"grants_admin\", \"GrantsAdmin\", \"admin_known is_admin\"},",
+		New:  "evidence: []string{\"grants_admin\", \"GrantsAdmin\", \"admin_known is_admin\", \"score\"},",
 		Why:  "a risk-score filter reads as applying admin, so 'roles that can escalate to admin' answers every escalation without saying so",
 	},
 	{

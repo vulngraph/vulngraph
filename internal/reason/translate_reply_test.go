@@ -43,20 +43,24 @@ func TestParseCypherReply(t *testing.T) {
 	}
 }
 
-// The prompt's admin rule states facts about the registry: if an IamRole
-// property or a loaded policy edge ever records admin, the rule (and the
-// deterministic admin check in explore) must be revisited, so this fails.
+// The prompt's admin rule states facts about the registry: IamRole carries
+// exactly the is_admin/admin_known pair the rule names, and no loaded IamRole
+// edge records admin. If either changes, the rule (and the deterministic admin
+// check in explore) must be revisited, so this fails.
 func TestCypherPromptAdminRuleMatchesTheSchema(t *testing.T) {
-	require.Contains(t, cypherSystemPrompt, "Do not approximate admin; list it under NOT_APPLIED")
+	require.Contains(t, cypherSystemPrompt, "admin where admin_known = 1 AND is_admin = 1")
 	role, ok := graphschema.NodeLabelByName(graphschema.NodeIamRole)
 	require.True(t, ok)
+	var adminProps []string
 	for _, p := range role.Props {
-		require.NotContains(t, strings.ToLower(p.Name), "admin", "IamRole now has an admin property: teach the prompt to use it")
+		if strings.Contains(strings.ToLower(p.Name), "admin") {
+			adminProps = append(adminProps, p.Name)
+		}
 	}
+	require.ElementsMatch(t, []string{"is_admin", "admin_known"}, adminProps, "IamRole's admin properties changed: teach the prompt the new ones")
 	for _, r := range graphschema.LoadedRels() {
 		if r.From == graphschema.NodeIamRole || r.To == graphschema.NodeIamRole {
 			require.NotContains(t, strings.ToLower(r.Name), "admin", "a loaded IamRole edge now records admin: teach the prompt to use it")
-			require.NotContains(t, []string{"HasPolicy", "AllowsAction"}, r.Name, "policy edges are now loaded: the admin rule is stale")
 		}
 	}
 	ps, ok := graphschema.NodeLabelByName(graphschema.NodeSSOPermSet)

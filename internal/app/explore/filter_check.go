@@ -14,7 +14,9 @@ import (
 // the query language that apply it: node properties and rel tables from the
 // graphschema registry, or a quoted literal. terms match whole words in the
 // question; evidence matches whole identifiers in the query, so exposed_secret
-// is not exposed and internet_gateway is not 'internet'.
+// is not exposed and internet_gateway is not 'internet'. One evidence entry
+// may name several space-separated identifiers, which apply the filter only
+// together.
 type queryFilter struct {
 	name     string
 	terms    *regexp.Regexp
@@ -45,9 +47,9 @@ func quoted(vals []string) []string {
 
 // Question terms are word stems: internet-accessible, exposures and publicly
 // all state the exposure filter, and unencrypted the encryption one. Admin is
-// expressible only for Identity Center permission sets (grants_admin and the
-// GrantsAdmin edge): no IamRole property or loaded edge records administrator
-// permissions, so an admin question about roles always reports it unapplied.
+// applied by an Identity Center permission set's grants_admin or GrantsAdmin
+// edge, or by an IAM role's or user's is_admin read with admin_known: is_admin
+// alone reads an unknown principal's 0 as "not admin".
 var queryFilters = []queryFilter{
 	exposureFilter,
 	{name: "world-open ingress (0.0.0.0/0)",
@@ -63,8 +65,8 @@ var queryFilters = []queryFilter{
 		evidence: []string{"encrypted"}},
 	{name: "admin",
 		terms:    regexp.MustCompile(`(?i)\badmin\w*`),
-		evidence: []string{"grants_admin", "GrantsAdmin"},
-		hint:     "no IamRole property or loaded edge records administrator permissions; admin is expressible only for permission sets (grants_admin, GrantsAdmin)"},
+		evidence: []string{"grants_admin", "GrantsAdmin", "admin_known is_admin"},
+		hint:     "an IAM role or user is admin where admin_known = 1 AND is_admin = 1, an Identity Center permission set where grants_admin = 1 or by its GrantsAdmin edge"},
 }
 
 // UnappliedFilter is a filter the question states that the query does not
@@ -83,12 +85,23 @@ func UnappliedFilters(question, filterText string) []UnappliedFilter {
 	tokens := queryTokens(filterText)
 	var out []UnappliedFilter
 	for _, f := range queryFilters {
-		if !f.terms.MatchString(q) || slices.ContainsFunc(f.evidence, func(e string) bool { return tokens[e] }) {
+		if !f.terms.MatchString(q) || slices.ContainsFunc(f.evidence, func(e string) bool { return allTokens(tokens, e) }) {
 			continue
 		}
 		out = append(out, UnappliedFilter{Name: f.name, Hint: f.hint})
 	}
 	return out
+}
+
+// allTokens reports whether every space-separated identifier of an evidence
+// entry is in tokens.
+func allTokens(tokens map[string]bool, evidence string) bool {
+	for _, e := range strings.Fields(evidence) {
+		if !tokens[e] {
+			return false
+		}
+	}
+	return true
 }
 
 // ConfirmedOnlyExposure reports an exposure question whose query filters on

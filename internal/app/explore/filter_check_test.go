@@ -27,15 +27,19 @@ func TestFilterEvidenceIsTheSchemasOwn(t *testing.T) {
 		loaded[r.Name] = true
 	}
 	for _, f := range queryFilters {
-		for _, e := range f.evidence {
-			worldOpen := slices.Contains(graphschema.WorldOpenExposureVias, strings.Trim(e, "'"))
-			require.Truef(t, props[e] || loaded[e] || e == "'internet'" || worldOpen, "%s evidence %q is neither a queryable property, a loaded rel nor a world-open via", f.name, e)
+		for _, entry := range f.evidence {
+			for _, e := range strings.Fields(entry) {
+				worldOpen := slices.Contains(graphschema.WorldOpenExposureVias, strings.Trim(e, "'"))
+				require.Truef(t, props[e] || loaded[e] || e == "'internet'" || worldOpen, "%s evidence %q is neither a queryable property, a loaded rel nor a world-open via", f.name, e)
+			}
 		}
 	}
 }
 
-// Admin is reported unapplied unless the query filters on the one admin signal
-// the graph holds (permission sets); a risk score is not admin.
+// Admin is reported unapplied unless the query filters on an admin signal the
+// graph holds: a permission set's grants_admin or GrantsAdmin, or an IAM
+// role's is_admin read with admin_known. A risk score is not admin, and
+// is_admin alone reads an unknown principal as not admin.
 func TestUnappliedFilters_Admin(t *testing.T) {
 	for _, tc := range []struct {
 		name, question, query string
@@ -53,6 +57,12 @@ func TestUnappliedFilters_Admin(t *testing.T) {
 			"MATCH (ps:PermissionSet) RETURN ps, ps.grants_admin", []string{"admin"}},
 		{"no admin in the question", "roles that can escalate",
 			"MATCH (r:IamRole)-[e:CanEscalateTo]->(t:IamRole) RETURN r", nil},
+		{"is_admin with its known flag", "which IAM roles can escalate to admin",
+			"MATCH (r:IamRole)-[e:CanEscalateTo]->(t:IamRole) WHERE t.admin_known = 1 AND t.is_admin = 1 RETURN r,e,t", nil},
+		{"is_admin without its known flag", "which IAM roles can escalate to admin",
+			"MATCH (r:IamRole)-[e:CanEscalateTo]->(t:IamRole) WHERE t.is_admin = 1 RETURN r,e,t", []string{"admin"}},
+		{"the known flag only returned", "admin roles",
+			"MATCH (r:IamRole) WHERE r.is_admin = 1 RETURN r, r.admin_known", []string{"admin"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got []string

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { emptyBlastText, escalationAnswers, factorsAsOfLabel, identityRiskNote, regionRows } from "./findingSignals";
+import { detectionRows, emptyBlastText, escalationAnswers, factorsAsOfLabel, identityRiskNote, regionRows } from "./findingSignals";
 
 test("no assumable high-risk roles is an answer only for an Asset-labelled resource", () => {
   const cases: [string | undefined, string, boolean][] = [
@@ -60,4 +60,20 @@ test("an identity names privilege-escalation findings only when it has one", () 
 test("score factors are labelled with when they were recorded", () => {
   expect(factorsAsOfLabel(undefined)).toBe("scored at an unrecorded time");
   expect(factorsAsOfLabel(new Date(Date.now() - 2 * 3600 * 1000).toISOString())).toBe("as scored 2h ago");
+});
+
+// detected_at is re-stamped by each evaluation, so it is "Last evaluated";
+// "First detected" is first_detected_at. One row when they are the same.
+test("detection rows name the first detection and the latest evaluation apart", () => {
+  const fmt = (d: Date) => d.toISOString();
+  expect(detectionRows({ detected_at: "2026-12-24T09:39:00Z", first_detected_at: "2026-12-23T07:00:00Z" }, fmt)).toEqual([
+    { label: "First detected", value: "2026-12-23T07:00:00.000Z" },
+    { label: "Last evaluated", value: "2026-12-24T09:39:00.000Z" },
+  ]);
+  expect(detectionRows({ detected_at: "2026-12-24T09:39:00Z", first_detected_at: "2026-12-24T09:39:00Z" }, fmt)).toEqual([
+    { label: "First detected", value: "2026-12-24T09:39:00.000Z" },
+  ]);
+  expect(detectionRows({ detected_at: "2026-12-24T09:39:00Z" }, fmt)).toEqual([
+    { label: "Last evaluated", value: "2026-12-24T09:39:00.000Z" },
+  ]);
 });

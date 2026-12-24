@@ -57,3 +57,11 @@ test("a failed live walk is not offered as a comparison", () => {
 test("an unmeasured decision walk says so", () => {
   expect(blastStepDetail({ blast_radius: 0, blast_radius_known: false })).toMatch(/^Unmeasured/);
 });
+
+// A floor says so, a zero included: a role's "0 reachable" is at least 0.
+test("a lower-bound decision blast reads at least, a zero included", () => {
+  const detail = blastStepDetail({ blast_radius: 0, blast_radius_known: true, blast_radius_lower_bound_reason: "data-plane grants are not modelled" });
+  expect(detail).toMatch(/^at least 0 reachable assets/);
+  expect(detail).toContain("a lower bound: data-plane grants are not modelled");
+  expect(blastStepDetail({ blast_radius: 3, blast_radius_known: true })).toMatch(/^3 reachable assets/);
+});

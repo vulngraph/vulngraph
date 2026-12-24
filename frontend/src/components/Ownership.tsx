@@ -20,6 +20,17 @@ export function ownerLabel(f: Routed): string {
   return f.owner_team ?? "";
 }
 
+// ownerDisplay is how an owner key reads on a badge or in the filter. A
+// declaring repository ("repo:org/name", owner_source iac) is named as one, an
+// email is shown as the address, and a team as @team. An email and a team that
+// share a local part stay two owners: nothing here proves they are the same
+// person, so they are never merged.
+export function ownerDisplay(team: string): string {
+  if (team.startsWith("repo:")) return `repository: ${team.slice("repo:".length)}`;
+  if (team.includes("@")) return team;
+  return `@${team}`;
+}
+
 const SOURCE_TITLES: Record<string, string> = {
   tag: "from an owner/team tag on the resource",
   codeowners: "from CODEOWNERS of the repo that declares the resource",
@@ -44,7 +55,7 @@ export function OwnerBadge({ finding: f }: { finding: Routed }) {
       className="rounded border border-border-subtle bg-surface px-1 py-0.5 text-[11px] text-text-2"
       title={`Owner ${f.owner_team}${how ? ` — ${how}` : ""}${f.owner_confidence ? ` (${f.owner_confidence} confidence)` : ""}`}
     >
-      @{f.owner_team}
+      {ownerDisplay(f.owner_team)}
     </span>
   );
 }
@@ -103,7 +114,7 @@ export function OwnerEnvFilters({
         <option value="">All owners{pendingOwners ? ` (${pendingOwners} unresolved)` : ""}</option>
         {facetOptions(data?.by_owner, [UNOWNED]).map(([k, n]) => (
           <option key={k} value={k}>
-            {k === UNOWNED ? "Unowned" : `@${k}`} ({n})
+            {k === UNOWNED ? "Unowned" : ownerDisplay(k)} ({n})
           </option>
         ))}
       </select>

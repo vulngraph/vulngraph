@@ -41,7 +41,12 @@ export function blastStepDetail(r: Reasoning, live?: LiveBlast): string {
     live?.known && live.count !== blast
       ? ` The live walk now reaches ${live.count ?? 0}: the graph changed since.`
       : "";
-  return `${blast} reachable asset${blast === 1 ? "" : "s"}${when} — sizes the action and seeds the change fingerprint.${now}`;
+  // A floor (an AWS identity's unmodelled grants, a walk cut at its budget)
+  // says so, a zero included: "0 reachable" on a role reads as touches nothing.
+  const floor = r.blast_radius_lower_bound_reason;
+  const count = `${floor ? "at least " : ""}${blast} reachable asset${blast === 1 ? "" : "s"}`;
+  const why = floor ? ` (a lower bound: ${floor})` : "";
+  return `${count}${when}${why} — sizes the action and seeds the change fingerprint.${now}`;
 }
 
 export function ReasoningTrace({ reasoning, liveBlast }: { reasoning: Reasoning; liveBlast?: LiveBlast }) {

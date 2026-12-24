@@ -23,8 +23,20 @@ const STATUS_CLASS: Record<string, string> = {
   stale: "border-border-subtle bg-surface-3 text-text-3",
 };
 
-export function BeliefPanel({ belief }: { belief: Belief | null | undefined }) {
+// shownStatus is the status the chip may claim. A stored belief can say
+// confirmed while the finding page's live blast walk is unmeasured: confirmed
+// then holds only when a page floor (KEV, active compromise) confirmed the
+// severity by itself, and otherwise reads proposed.
+export function shownStatus(belief: Belief, blastUnmeasured: boolean): string {
+  if (belief.status !== "confirmed" || !blastUnmeasured) return belief.status;
+  const floored = (belief.evidence ?? []).some((e) => e.fact === "page_floor");
+  return floored ? "confirmed" : "proposed";
+}
+
+export function BeliefPanel({ belief, blastUnmeasured = false }: { belief: Belief | null | undefined; blastUnmeasured?: boolean }) {
   if (!belief) return null;
+  const status = shownStatus(belief, blastUnmeasured);
+  const downgraded = status !== belief.status;
 
   const adjudicated = belief.provenance === "adjudicator";
   // Same wording as the badge's title tooltip, but rendered inline — a hover-only
@@ -58,15 +70,16 @@ export function BeliefPanel({ belief }: { belief: Belief | null | undefined }) {
         <SeverityBadge severity={belief.severity} />
         <span
           className={`rounded border px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-wide ${
-            STATUS_CLASS[belief.status] ?? STATUS_CLASS.stale
+            STATUS_CLASS[status] ?? STATUS_CLASS.stale
           }`}
+          title={downgraded ? "The blast radius is unmeasured and no KEV or active-compromise floor confirms the severity, so it is not shown as confirmed" : undefined}
         >
-          {belief.status}
+          {status}
         </span>
         <span className="text-[11px] text-text-3">
           confidence{" "}
-          <span className={`font-medium ${CONFIDENCE_CLASS[belief.confidence] ?? "text-text-3"}`}>
-            {belief.confidence}
+          <span className={`font-medium ${CONFIDENCE_CLASS[downgraded ? "medium" : belief.confidence] ?? "text-text-3"}`}>
+            {downgraded && belief.confidence === "high" ? "medium" : belief.confidence}
           </span>
         </span>
       </div>

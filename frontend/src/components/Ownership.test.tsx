@@ -5,7 +5,7 @@ import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderWithClient } from "../test/render";
 import type { Finding } from "../lib/api";
-import { EnvironmentBadge, findingsToCSV, OwnerBadge, OwnerEnvFilters, ownerLabel } from "./Ownership";
+import { EnvironmentBadge, findingsToCSV, OwnerBadge, OwnerEnvFilters, ownerDisplay, ownerLabel } from "./Ownership";
 
 const base = {
   id: "f1", source: "cspm", type: "exposure", severity: "high", score: 70, title: "Public bucket, really",
@@ -78,4 +78,12 @@ test("owner and environment filters list facet counts and report changes", async
   expect(onChange).toHaveBeenCalledWith("owner", "unowned");
   fireEvent.change(screen.getByLabelText("Environment filter"), { target: { value: "prod" } });
   expect(onChange).toHaveBeenCalledWith("environment", "prod");
+});
+
+// A declaring repository is named as one, an email as the address, a team as
+// @team; an email and a team sharing a local part are never merged.
+test("owner display names repositories, emails and teams apart", () => {
+  expect(ownerDisplay("repo:clickhouse/infra")).toBe("repository: clickhouse/infra");
+  expect(ownerDisplay("alice@example.com")).toBe("alice@example.com");
+  expect(ownerDisplay("alice")).toBe("@alice");
 });

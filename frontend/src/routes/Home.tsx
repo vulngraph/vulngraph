@@ -269,11 +269,13 @@ export function Home() {
           errorLabel="Could not load compliance status"
           href="/compliance"
         />
+        {/* Until the connector list arrives there is no ratio: a 0/0 while
+            loading reads as "nothing connected". */}
         <MetricCard
-          value={`${fmt(okConn)}/${fmt(totalConn)}`}
+          value={connectors.data ? `${fmt(okConn)}/${fmt(totalConn)}` : "—"}
           label="connectors synced"
-          sub={pendingConn > 0 ? connIssues : `synced ${timeAgo(lastSync ?? undefined)}`}
-          accent={pendingConn > 0 ? "amber" : "emerald"}
+          sub={!connectors.data ? undefined : pendingConn > 0 ? connIssues : `synced ${timeAgo(lastSync ?? undefined)}`}
+          accent={!connectors.data ? "text" : pendingConn > 0 ? "amber" : "emerald"}
           error={connError}
           errorLabel="Could not verify connector status"
           href="/settings"
@@ -282,9 +284,11 @@ export function Home() {
           value={summary.data ? fmt(monitor) : "—"}
           label="findings scored below the pipeline threshold"
           sub={
-            unenriched > 500
-              ? `${fmt(unenriched)} still enriching`
-              : `${fmt(pipeline)} more in the pipeline`
+            !summary.data
+              ? undefined
+              : unenriched > 500
+                ? `${fmt(unenriched)} still enriching`
+                : `${fmt(pipeline)} more in the pipeline`
           }
           accent="text"
           error={summary.isError}

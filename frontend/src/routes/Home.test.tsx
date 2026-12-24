@@ -427,3 +427,17 @@ test("the Urgent card counts the must_fix class and opens the Urgent tab", async
   const band = screen.getByText("findings scored 81+ — score band, not the Urgent set").closest("a");
   expect(band).toHaveAttribute("href", "/investigate/findings?view=all&band=page&grouped=false");
 });
+
+// Before the connector list and the summary arrive, their tiles show no
+// numbers: a 0/0 or "0 more in the pipeline" while loading reads as data.
+test("tiles show no zeros while their data is loading", async () => {
+  server.use(
+    ...baseHandlers(),
+    http.get("/api/connectors", () => new Promise<never>(() => {})),
+    http.get("/api/findings/summary", () => new Promise<never>(() => {})),
+  );
+  renderApp("/");
+  expect(await screen.findByText("connectors synced")).toBeInTheDocument();
+  expect(screen.queryByText("0/0")).not.toBeInTheDocument();
+  expect(screen.queryByText(/0 more in the pipeline/)).not.toBeInTheDocument();
+});

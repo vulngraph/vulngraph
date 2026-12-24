@@ -13,8 +13,8 @@ import { SafetyBadge, FixLocationLine, fixSafetyStatement } from "./SafetyBadge"
 import { BeliefPanel } from "./BeliefPanel";
 import { SlideOver } from "./SlideOver";
 import { shortenId } from "../lib/format";
-import { factorLabel } from "../lib/labels";
-import { factorsAsOfLabel, regionRows } from "../lib/findingSignals";
+import { factorLabel, sourceLabel } from "../lib/labels";
+import { detectionRows, factorsAsOfLabel, regionRows } from "../lib/findingSignals";
 import { expiryBounds, expiryToISO } from "../lib/expiry";
 import { ExpiryPicker } from "./SuppressionExpiry";
 import { EnvironmentBadge, OwnerBadge } from "./Ownership";
@@ -59,7 +59,7 @@ function PanelBody({ findingId, onClose }: { findingId: string; onClose: () => v
               <div className="break-words font-display text-[14px] font-semibold leading-tight tracking-[-0.01em] text-text">
                 {f.title}
               </div>
-              <div className="mt-1 text-[11px] text-text-3">{f.source} · {f.check_id ?? f.type}</div>
+              <div className="mt-1 text-[11px] text-text-3">{sourceLabel(f.source)} · {f.check_id ?? f.type}</div>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
                 <ScoreBadge score={f.score} band={f.score_band} />
                 <SeverityBadge severity={f.severity} />
@@ -93,7 +93,7 @@ function PanelBody({ findingId, onClose }: { findingId: string; onClose: () => v
                 verdict, same as the full detail page. Leads the body
                 for the same reason it does there: it can re-frame the score
                 below. */}
-            <BeliefPanel belief={belief.data} />
+            <BeliefPanel belief={belief.data} blastUnmeasured={f.blast?.known === false} />
 
             {/* Risk story — the plain-English "why this matters", leads the body */}
             {f.narrative && (
@@ -136,7 +136,7 @@ function PanelBody({ findingId, onClose }: { findingId: string; onClose: () => v
                 <PanelRow label="Type" value={f.resource_type ?? f.type} />
                 {regionRows(f.region, f.provenance?.region).map((r) => <PanelRow key={r.label} label={r.label} value={r.value} />)}
                 {f.provenance?.account_id && <PanelRow label="Account" value={f.provenance.account_id} mono />}
-                <PanelRow label="Detected" value={new Date(f.detected_at).toLocaleString()} />
+                {detectionRows(f, (d) => d.toLocaleString()).map((r) => <PanelRow key={r.label} label={r.label} value={r.value} />)}
               </dl>
             </div>
 

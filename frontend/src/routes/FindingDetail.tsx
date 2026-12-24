@@ -3,7 +3,7 @@ import { ShieldCheck } from "lucide-react";
 import {
   useAssetLocations, useBelief, useEscalationPaths, useFinding,
 } from "../lib/queries";
-import { emptyBlastText, escalationAnswers, regionRows } from "../lib/findingSignals";
+import { detectionRows, emptyBlastText, escalationAnswers, regionRows } from "../lib/findingSignals";
 import { BackLink, Card, ErrorNote, KevBadge, Loading, ScoreBadge, SeverityBadge } from "../components/ui";
 import { MustFixBadge } from "../components/MustFixBadge";
 import { BeliefPanel } from "../components/BeliefPanel";
@@ -14,6 +14,7 @@ import {
   ExposureEvidence,
 } from "../components/FindingDetailPanel";
 import { Notes } from "../components/Notes";
+import { ownerDisplay } from "../components/Ownership";
 import { CodeFixLinks } from "../components/CodeFixLinks";
 import { PackageInstallSummary } from "../components/InstalledIn";
 import { isPackageId } from "../lib/locations";
@@ -97,7 +98,7 @@ export function FindingDetail() {
       {/* True-severity belief — the headline "is this REALLY this severe?" verdict
           with its grounded evidence chain. Leads the body: it frames the
           score factors below, and can re-frame the raw score itself. */}
-      <BeliefPanel belief={belief.data} />
+      <BeliefPanel belief={belief.data} blastUnmeasured={f.blast?.known === false} />
 
       {/* Attack-path narrative — the plain-English risk story, leads everything */}
       {f.narrative && (
@@ -204,7 +205,7 @@ export function FindingDetail() {
             <Row label="Type" value={f.resource_type ? assetTypeLabel(f.resource_type) : f.type} />
             {f.resource_name && <Row label="Name" value={f.resource_name} />}
             {regionRows(f.region, f.provenance.region).map((r) => <Row key={r.label} label={r.label} value={r.value} />)}
-            <Row label="Detected" value={new Date(f.detected_at).toLocaleString()} />
+            {detectionRows(f, (d) => d.toLocaleString()).map((r) => <Row key={r.label} label={r.label} value={r.value} />)}
           </dl>
         </Card>
 
@@ -364,12 +365,15 @@ export function FindingDetail() {
             {f.peers.map((p, i) => (
               <div key={`${p.check_id}-${i}`} className="flex flex-wrap items-center gap-2 rounded px-1 py-1 text-[11px] text-text-3">
                 <span className="min-w-0 font-mono text-text-2 wrap-anywhere">{p.check_id}</span>
+                {/* The peer's own severity, as its page shows it; the band
+                    chip beside it is its score's band, a different scale. */}
+                {p.severity && <SeverityBadge severity={p.severity} />}
                 {p.score_band && (
-                  <span className={`rounded border px-1 py-0.5 text-[11px] font-medium uppercase ${
+                  <span title="The band of this finding's risk score, not its detection severity" className={`rounded border px-1 py-0.5 text-[11px] font-medium ${
                     p.score_band === "page" ? "border-red/30 bg-red/10 text-red"
                     : p.score_band === "high" ? "border-orange/30 bg-orange/10 text-orange"
                     : "border-border-subtle bg-surface-3 text-text-3"
-                  }`}>{bandLabel(p.score_band) || p.score_band}</span>
+                  }`}>{`${p.score != null ? `score ${p.score} · ` : ""}${bandLabel(p.score_band) || p.score_band}`}</span>
                 )}
                 {p.type && <span className="text-[11px] text-text-3">{p.type}</span>}
               </div>
@@ -413,7 +417,7 @@ function routedOwner(f: FindingContext): string {
     const tagged = f.provenance.owner && f.provenance.owner !== "unknown" ? f.provenance.owner : "";
     return tagged || "not resolved yet";
   }
-  return `@${f.owner_team} (${f.owner_source}${f.owner_confidence ? `, ${f.owner_confidence}` : ""})`;
+  return `${ownerDisplay(f.owner_team)} (${f.owner_source}${f.owner_confidence ? `, ${f.owner_confidence}` : ""})`;
 }
 
 type BlastView = NonNullable<FindingContext["blast"]>;

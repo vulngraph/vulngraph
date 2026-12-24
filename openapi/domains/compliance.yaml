@@ -526,6 +526,13 @@ components:
             The check's default severity from the check catalog (or the CIEM
             rule): what the check can mean at worst, not how its findings were
             graded. graded says that.
+        severity:
+          type: string
+          deprecated: true
+          description: >-
+            Deprecated, removed after one release: catalog_severity under its
+            old name. It was never how the findings were graded; read
+            catalog_severity and graded.
         graded:
           oneOf:
             - { $ref: '#/components/schemas/GradedFindings' }

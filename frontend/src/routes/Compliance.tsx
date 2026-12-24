@@ -62,6 +62,14 @@ function gradedMax(f: FailingCheck): string {
   return f.graded?.max_severity ?? "";
 }
 
+// severityRank ranks a failing check by how its findings were graded. An
+// ungraded check (graded null) is unknown, not severity 0: it ranks at the
+// worst its catalog severity says it can mean, so an unread grading never
+// sorts a control below every measured one.
+function severityRank(f: FailingCheck): number {
+  return f.graded ? (SEVERITY_RANK[gradedMax(f)] ?? 0) : (SEVERITY_RANK[f.catalog_severity] ?? 0);
+}
+
 // countsLabel lists counts in a fixed order, then any key the order does not name.
 function countsLabel(counts: Record<string, number>, order: string[]): string {
   const keys = [...order.filter((k) => counts[k]), ...Object.keys(counts).filter((k) => !order.includes(k) && counts[k]).sort()];
@@ -84,7 +92,7 @@ function gradedLabel(f: FailingCheck): string {
 // none, after every measured one of the same severity), then the worst
 // enriched score.
 function impact(c: ControlStatus, clusters: Map<string, FindingCluster>): [number, number, number] {
-  const sev = Math.max(0, ...c.failing_checks.map((f) => SEVERITY_RANK[gradedMax(f)] ?? 0));
+  const sev = Math.max(0, ...c.failing_checks.map(severityRank));
   const score = Math.max(0, ...c.failing_checks.map((f) => clusters.get(f.check_id)?.max_score ?? 0));
   return [sev, c.failing_resources ?? -1, score];
 }

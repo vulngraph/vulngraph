@@ -82,12 +82,16 @@ type UnassessedCheckResponse struct {
 // severity; Graded is how its findings were actually graded, null when not
 // measured.
 type FailingCheckResponse struct {
-	CheckID         string                  `json:"check_id"`
-	Title           string                  `json:"title"`
-	CatalogSeverity string                  `json:"catalog_severity"`
-	Graded          *GradedFindingsResponse `json:"graded"`
-	Remediation     string                  `json:"remediation"`
-	Resources       *int                    `json:"resources"`
+	CheckID         string `json:"check_id"`
+	Title           string `json:"title"`
+	CatalogSeverity string `json:"catalog_severity"`
+	// Severity is CatalogSeverity under its old name, kept one release for
+	// callers that read it. Deprecated: read catalog_severity, and graded for
+	// how the findings were graded.
+	Severity    string                  `json:"severity"`
+	Graded      *GradedFindingsResponse `json:"graded"`
+	Remediation string                  `json:"remediation"`
+	Resources   *int                    `json:"resources"`
 	// Intended: resources the check fails on that an exception sets aside;
 	// resources leaves them out.
 	Intended int `json:"intended"`
@@ -159,7 +163,7 @@ func NewCoverageResponse(c Coverage, showCreators bool) CoverageResponse {
 func failingCheckResponses(fcs []FailingCheck) []FailingCheckResponse {
 	out := make([]FailingCheckResponse, 0, len(fcs))
 	for _, fc := range fcs {
-		out = append(out, FailingCheckResponse{CheckID: fc.CheckID, Title: fc.Title, CatalogSeverity: fc.CatalogSeverity,
+		out = append(out, FailingCheckResponse{CheckID: fc.CheckID, Title: fc.Title, CatalogSeverity: fc.CatalogSeverity, Severity: fc.CatalogSeverity,
 			Graded: gradedResponse(fc.Graded), Remediation: fc.Remediation, Resources: countOrNil(fc.Resources, fc.ResourcesKnown),
 			Intended: fc.Intended})
 	}

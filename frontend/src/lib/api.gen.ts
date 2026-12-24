@@ -5565,6 +5565,11 @@ export interface components {
         FailingCheck: {
             /** @description The check's default severity from the check catalog (or the CIEM rule): what the check can mean at worst, not how its findings were graded. graded says that. */
             catalog_severity: string;
+            /**
+             * @deprecated
+             * @description Deprecated, removed after one release: catalog_severity under its old name. It was never how the findings were graded; read catalog_severity and graded.
+             */
+            severity?: string;
             /** @description How the check's open live findings that no exception sets aside were graded; null when not measured, never an empty distribution. */
             graded: components["schemas"]["GradedFindings"] | null;
             /** @description Resources the check fails on that an unexpired exception sets aside for the control. They are not in resources. */

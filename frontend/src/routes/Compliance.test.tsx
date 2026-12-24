@@ -144,12 +144,12 @@ test("failing controls are ranked by graded severity, then resources, and say ho
   renderApp("/compliance");
 
   const section = await screen.findByTestId("failing-section");
-  // The IAM control's catalog-critical check has no grading: it ranks by the
-  // high its other check's findings were graded at, level with the subnets
-  // (catalog low, graded up to high), which win on a measured resource count.
-  expect(rowTitles(section)).toEqual(["Subnets do not auto-assign public IPs", "IAM principals hold no privesc", "EC2 not internet-exposed"]);
+  // The IAM control's catalog-critical check has no grading: unknown is not
+  // severity 0, so it ranks at the worst its catalog says it can mean, ahead
+  // of the subnets (graded up to high), which beat the low EC2 control.
+  expect(rowTitles(section)).toEqual(["IAM principals hold no privesc", "Subnets do not auto-assign public IPs", "EC2 not internet-exposed"]);
   const counts = within(section).getAllByTestId("failing-resources").map((e) => e.textContent);
-  expect(counts).toEqual(["40 resources", "resources unknown", "70 resources"]);
+  expect(counts).toEqual(["resources unknown", "40 resources", "70 resources"]);
 });
 
 test("a failing check shows how its findings were graded, and its catalog severity only as the catalog's", async () => {

@@ -14695,6 +14695,13 @@ var mutations = []Mutation{
 		New:  "c.LastSuccessAt == nil || connectorStaleReason(c, now)",
 		Why:  "two partial syncs that skipped a region move last_success_at, so that region's live buckets drop and its control reads passing",
 	},
+	{
+		Guard: "TestCoverageResponse_MapsEveryFieldAndKeepsListsLists", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/handler.go",
+		Old:  "CatalogSeverity: fc.CatalogSeverity, Severity: fc.CatalogSeverity,",
+		New:  "CatalogSeverity: fc.CatalogSeverity,",
+		Why:  "an external MCP agent reading failing_checks[].severity silently loses it the release it was renamed",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

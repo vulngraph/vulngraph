@@ -49,9 +49,9 @@ func TestCoverageResponse_MapsEveryFieldAndKeepsListsLists(t *testing.T) {
 				{"check_id": "gcp-gcs-public-bucket", "reason": "missing_evidence", "cloud": "gcp", "resource_type": "gcs_bucket", "evidence_keys": ["public_access"], "assets": 12, "asset_ids": ["b-1", "b-2"]}]},
 			{"control": {"id": "1.3", "title": "Public IPs", "check_ids": ["a", "b"], "frameworks": []}, "state": "failing", "passing": false, "stale_clouds": [], "declared_checks": [],
 				"failing_checks": [
-					{"check_id": "a", "title": "A", "catalog_severity": "high", "remediation": "fix a", "resources": 3, "intended": 1,
+					{"check_id": "a", "title": "A", "catalog_severity": "high", "severity": "high", "remediation": "fix a", "resources": 3, "intended": 1,
 						"graded": {"findings": 4, "by_severity": {"medium": 3, "high": 1}, "by_score_band": {"monitor": 4}, "unscored": 0, "max_severity": "high"}},
-					{"check_id": "b", "title": "B", "catalog_severity": "low", "graded": null, "remediation": "", "resources": null, "intended": 0}
+					{"check_id": "b", "title": "B", "catalog_severity": "low", "severity": "low", "graded": null, "remediation": "", "resources": null, "intended": 0}
 				], "failing_resources": null, "intended_resources": 1, "unassessed_checks": [], "exceptions": [
 					{"control_id": "1.3", "check_id": "a", "resource_id": "r9", "reason": "ingress", "created_by": "a@x", "created_at": "2026-12-01T00:00:00Z", "expires_at": "2027-03-01T00:00:00Z"}
 				]},

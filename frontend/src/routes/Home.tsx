@@ -217,7 +217,7 @@ export function Home() {
           zero={urgentCount === 0}
           caution={unenriched > 0}
           zeroHeadline="No urgent finding"
-          sub="Real attack path that is exploitable, an active threat, or a live leaked key: the Findings Urgent tab."
+          sub="Urgent: proven exploitable or actively attacked."
           zeroSub={
             unenriched > 0
               ? `${fmt(unenriched)} finding${unenriched === 1 ? " is" : "s are"} not scored yet, so this is not an all-clear.`
@@ -230,9 +230,7 @@ export function Home() {
         />
         <ActionCard
           value={summary.data ? fmt(page) : "…"}
-          headline={
-            `${page === 1 ? "finding" : "findings"} scored ${SCORE_THRESHOLDS.page}+ — score band, not the Urgent set`
-          }
+          headline={page === 1 ? "high-score finding" : "high-score findings"}
           state={summary.isError ? "error" : summary.isSuccess ? "ready" : "loading"}
           errorLabel="Could not load findings"
           zero={summary.isSuccess && page === 0}
@@ -242,7 +240,7 @@ export function Home() {
               ? `${fmt(unenriched)} finding${unenriched === 1 ? "" : "s"} not scored yet`
               : "Nothing needs a fix right now"
           }
-          sub={`Scored ${SCORE_THRESHOLDS.page} or above. The Urgent tab on Findings is a separate, evidence-based set.`}
+          sub={`High score (${SCORE_THRESHOLDS.page}+): highest risk scores, not yet proven.`}
           zeroSub={
             unenriched > 0
               ? "Scoring runs after sync — this is not an all-clear until it finishes."
@@ -295,7 +293,7 @@ export function Home() {
         />
         <MetricCard
           value={summary.data ? fmt(monitor) : "—"}
-          label="findings scored below the pipeline threshold"
+          label="lower-risk findings (monitor)"
           sub={
             !summary.data
               ? undefined

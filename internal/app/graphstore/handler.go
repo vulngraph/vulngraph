@@ -442,6 +442,8 @@ func (h *Handler) RunQuery(w http.ResponseWriter, r *http.Request) {
 		Nodes:     coalesceNodes(res.Nodes),
 		Edges:     coalesceEdges(res.Edges),
 		Truncated: res.Truncated,
+		Columns:   res.Columns,
+		Rows:      res.Rows,
 	})
 }
 

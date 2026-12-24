@@ -25,6 +25,9 @@ type viewLoader interface {
 // methods cannot write an inventory observation, even after a concurrent sync.
 type assetStore interface {
 	IngestEdges(ctx context.Context, edges []asset.Edge) error
+	// EdgesOutBatch reads the stored edges of one type from srcIDs, so a
+	// partial correlate keeps the evidence of producers it did not re-run.
+	EdgesOutBatch(ctx context.Context, srcIDs []string, edgeType string) ([]asset.Edge, error)
 	StaleExposureSources(ctx context.Context, before time.Time, candidates []string) ([]string, error)
 	RetractExposure(ctx context.Context, ids []string, before time.Time) error
 	BeginDerivedUpdate(context.Context) (time.Time, error)
@@ -287,7 +290,10 @@ func (s *Service) PartialCorrelate(ctx context.Context, changedIDs []string) (in
 	if err := ctx.Err(); err != nil {
 		return 0, fmt.Errorf("PartialCorrelate: %w", err)
 	}
-	edges = dedupe(edges)
+	edges, err = s.withStoredProvenance(ctx, dedupe(edges))
+	if err != nil {
+		return 0, fmt.Errorf("PartialCorrelate: %w", err)
+	}
 	if err := s.assets.IngestEdges(ctx, edges); err != nil {
 		return 0, fmt.Errorf("PartialCorrelate: ingest: %w", err)
 	}

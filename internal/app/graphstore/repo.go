@@ -15,7 +15,7 @@ import (
 // edge to every secret. TestSentinelIDsMatchCorrelate pins them to the ids the
 // secret_access rule writes.
 const (
-	secretWildcardID   = "secret:*"
+	secretWildcardID   = graphschema.SecretWildcardNodeID
 	secretWildcardType = "secret_wildcard"
 )
 

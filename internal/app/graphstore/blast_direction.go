@@ -43,6 +43,26 @@ func relWalk(relTable string) (out, in bool) {
 	return out, in
 }
 
+// blastWalkOutboundRels and blastWalkInboundRels are the rel tables a blast
+// walk follows outbound and inbound (relWalk), sorted. full_blast_radius_3hop
+// documents its walk with them.
+var blastWalkOutboundRels, blastWalkInboundRels = blastWalkRels()
+
+func blastWalkRels() (out, in []string) {
+	for rel := range engineRelSpec {
+		o, i := relWalk(rel)
+		if o {
+			out = append(out, rel)
+		}
+		if i {
+			in = append(in, rel)
+		}
+	}
+	sort.Strings(out)
+	sort.Strings(in)
+	return out, in
+}
+
 // blastHopQueries are the one-hop the graph engine queries a blast walk runs per frontier:
 // for every node label, one query over the loaded rel tables it is followed
 // OUT of and one over those it is followed IN to. Typed rel lists (never an

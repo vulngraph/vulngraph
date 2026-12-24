@@ -91,8 +91,6 @@ func countTypes(rows []asset.Asset, types ...string) int {
 	return n
 }
 
-func edgeKey(e asset.Edge) string { return e.SrcID + "|" + e.EdgeType + "|" + e.DstID }
-
 // A changed context row loads the page rows that read it and no others.
 func TestStagedPartialLoadsOnlyRowsReadingAChangedContextRow(t *testing.T) {
 	rows := partialReferenceFixture()

@@ -1,6 +1,22 @@
 package graphschema
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
+
+// WorldOpenExposureVias are the via values of an ExposedToInternet edge that a
+// firewall rule open to every address (0.0.0.0/0 or ::/0) produced: an AWS
+// security group, an Azure NSG or a GCP firewall rule. No edge runs from a
+// security group to the internet node, so a world-open rule is visible only as
+// the exposure edge of the asset it admits. correlate's
+// TestWorldOpenViasMatchSchema pins the list to the values it writes.
+var WorldOpenExposureVias = []string{"aws_sg_world_open", "azure_nsg_world_open", "gcp_firewall_open"}
+
+// WorldOpenViaList renders WorldOpenExposureVias as a Cypher list literal.
+func WorldOpenViaList() string {
+	return "['" + strings.Join(WorldOpenExposureVias, "', '") + "']"
+}
 
 // ExposureEvaluatedTypes are the asset types whose internet exposure the
 // correlate exposure rules evaluate: for these, "no exposed_to_internet edge"

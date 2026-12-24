@@ -139,3 +139,12 @@ func TestSentinelNodeTypes(t *testing.T) {
 	assert.False(t, IsSentinelNodeType("ec2_instance"))
 	assert.False(t, IsSentinelNodeType(""))
 }
+
+func TestIsSentinelNode(t *testing.T) {
+	for _, id := range []string{InternetNodeID, SecretWildcardNodeID, DataClassIDPrefix + "pii"} {
+		assert.True(t, IsSentinelNode(id, ""), id)
+	}
+	assert.True(t, IsSentinelNode("anything", "internet"), "a sentinel type is a sentinel whatever its id")
+	assert.False(t, IsSentinelNode("i-1", "ec2_instance"))
+	assert.False(t, IsSentinelNode("internet_gateway", ""), "an id that only starts with internet is a resource")
+}

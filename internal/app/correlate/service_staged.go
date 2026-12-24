@@ -227,7 +227,15 @@ func (s *Service) correlateStaged(ctx context.Context, rules []Rule, version tim
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	count, err := snapshot.Publish(ctx, func(edges []asset.Edge) error { return s.assets.IngestEdges(ctx, edges) },
+	count, err := snapshot.Publish(ctx, func(edges []asset.Edge) error {
+		if changed != nil {
+			var err error
+			if edges, err = s.withStoredProvenance(ctx, edges); err != nil {
+				return err
+			}
+		}
+		return s.assets.IngestEdges(ctx, edges)
+	},
 		func(annotations []asset.Annotation) error {
 			return s.assets.WriteAnnotations(ctx, version, annotations)
 		})

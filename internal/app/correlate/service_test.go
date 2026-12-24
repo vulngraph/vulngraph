@@ -17,6 +17,9 @@ type fakeLoader struct {
 	assets    []asset.Asset
 	truncated bool
 	err       error
+	// byID makes LoadByIDs return only the requested assets; otherwise it
+	// returns every asset, so a partial run treats all of them as changed.
+	byID bool
 }
 
 func (f fakeLoader) LoadView(context.Context) ([]asset.Asset, bool, error) {
@@ -27,14 +30,24 @@ func (f fakeLoader) LoadViewForTypes(_ context.Context, _ []string) ([]asset.Ass
 	return f.assets, f.truncated, f.err
 }
 
-func (f fakeLoader) LoadByIDs(_ context.Context, _ []string) ([]asset.Asset, error) {
-	return f.assets, f.err
+func (f fakeLoader) LoadByIDs(_ context.Context, ids []string) ([]asset.Asset, error) {
+	if !f.byID {
+		return f.assets, f.err
+	}
+	var out []asset.Asset
+	for _, a := range f.assets {
+		if slices.Contains(ids, a.ID) {
+			out = append(out, a)
+		}
+	}
+	return out, f.err
 }
 
 type fakeWriter struct {
 	got         []asset.Edge
 	annotations []asset.Annotation
 	err         error
+	readErr     error // fails EdgesOutBatch
 	// stale is what StaleExposureSources reports; retracted records each
 	// RetractExposure call's ids.
 	stale     []string
@@ -80,6 +93,30 @@ func (f *fakeWriter) WriteAnnotations(_ context.Context, _ time.Time, rows []ass
 	}
 	f.annotations = append(f.annotations, rows...)
 	return nil
+}
+
+// EdgesOutBatch reads back the stored edges: every earlier write, the latest
+// row per key, as graph_edges' argMax read does.
+func (f *fakeWriter) EdgesOutBatch(_ context.Context, srcIDs []string, edgeType string) ([]asset.Edge, error) {
+	if f.readErr != nil {
+		return nil, f.readErr
+	}
+	latest := map[string]asset.Edge{}
+	var order []string
+	for _, e := range f.got {
+		if e.EdgeType != edgeType || !slices.Contains(srcIDs, e.SrcID) {
+			continue
+		}
+		if _, ok := latest[edgeKey(e)]; !ok {
+			order = append(order, edgeKey(e))
+		}
+		latest[edgeKey(e)] = e
+	}
+	out := make([]asset.Edge, 0, len(order))
+	for _, k := range order {
+		out = append(out, latest[k])
+	}
+	return out, nil
 }
 
 func (f *fakeWriter) IngestEdges(_ context.Context, edges []asset.Edge) error {

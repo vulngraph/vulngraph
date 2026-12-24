@@ -14,6 +14,24 @@ var sentinelNodeTypeSet = sliceToSet(SentinelNodeTypes)
 // IsSentinelNodeType reports whether nodes of the type are sentinels, not inventory.
 func IsSentinelNodeType(assetType string) bool { return sentinelNodeTypeSet[assetType] }
 
+// The sentinel nodes' ids: one internet, one wildcard secret, and a data class
+// per classification under DataClassIDPrefix. graphstore seeds them under
+// these ids (TestSeededSentinelsAreSchemaSentinels).
+const (
+	InternetNodeID       = "internet"
+	SecretWildcardNodeID = "secret:*"
+	DataClassIDPrefix    = "dataclass:"
+)
+
+// IsSentinelNode reports whether a node is a sentinel, by its type or, for a
+// node read without one (an edge endpoint no inventory row describes), by its id.
+// A traversal never expands through one: every exposed asset shares the
+// internet node, so a walk through it reaches the whole internet-facing estate.
+func IsSentinelNode(id, assetType string) bool {
+	return IsSentinelNodeType(assetType) || id == InternetNodeID || id == SecretWildcardNodeID ||
+		strings.HasPrefix(id, DataClassIDPrefix)
+}
+
 // BlastDepth is how deep a blast-radius walk goes from a seed with no
 // identity indirection; BlastDepthFor gives the depth for a given seed.
 const BlastDepth = 2

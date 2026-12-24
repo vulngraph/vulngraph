@@ -233,7 +233,7 @@ func registryFingerprint() string {
 }
 
 // Sentinel node ID for the internet in ExposedToInternet edges.
-const InternetNodeID = "internet"
+const InternetNodeID = graphschema.InternetNodeID
 
 var (
 	ErrBlastSeedMissing  = errors.New("graphstore: blast seed outside loaded topology")

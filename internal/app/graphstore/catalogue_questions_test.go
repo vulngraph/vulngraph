@@ -480,7 +480,8 @@ func TestNewCatalogueQuestionsReturnExactlyTheirRows(t *testing.T) {
 		require.Empty(t, catalogueRows(t, ring, "exposure-not-measured"))
 	})
 
-	// -2 only reaches a served graph on a cold start: the fidelity gate refuses
+	// An incomplete edge read, one of the ways a node reads -2, reaches a served
+	// graph only on a cold start: the fidelity gate refuses
 	// a truncated fetch and publishes the same shape only once the refusal is
 	// older than minRepeatAge with nothing else being served.
 	partial, err := Open(128, 0, "")

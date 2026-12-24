@@ -64,7 +64,7 @@ there is one maintainer, nobody else reviews the maintainer's own changes
 - **Tests land in the same commit** as the code they cover.
 - **Hygiene.** No commented-out code, placeholder stubs or speculative
   abstractions (checked in review). Go files stay at or under 800 lines
-  (tests and generated code exempt; revive enforces it, and three legacy files
+  (tests and generated code exempt; revive enforces it, and two legacy files
   are grandfathered in `.golangci.yml`). Frontend files have no length limit.
 
 ## Prerequisites

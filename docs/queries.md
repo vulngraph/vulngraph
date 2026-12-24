@@ -254,7 +254,7 @@ LIMIT 50
 
 ### High-risk exposed
 
-Internet-facing assets with score ≥ 61 — your highest-priority attack surface
+Internet-facing assets (any exposure tier; exposed = 1 on a returned asset is confirmed) with graph risk score ≥ 61 — your highest-priority attack surface. Score is the graph risk score, propagated over the graph, not the worst finding's score (max_score).
 
 ```cypher
 MATCH (a:Asset)-[e:ExposedToInternet]->(:Asset {id: 'internet'})
@@ -277,7 +277,7 @@ LIMIT 50
 
 ### Exposed → high-risk role
 
-Internet-facing assets running as high-risk IAM roles — the most dangerous combination
+Internet-facing assets (any exposure tier; exposed = 1 on a returned asset is confirmed) running as high-risk IAM roles (graph risk score ≥ 70) — the most dangerous combination. Score is the graph risk score, propagated over the graph, not the worst finding's score (max_score).
 
 ```cypher
 MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
@@ -326,7 +326,7 @@ LIMIT 50
 
 ### Exposure not measured
 
-How many assets, identities and k8s workloads have internet reachability that could not be measured, by label and type. Unknown is not the same as safe. Non-empty only when a graph was published from an incomplete edge read, which happens only on a cold start with nothing else to serve: fix the build, not the assets.
+How many assets, identities and k8s workloads have internet reachability that was not measured, by label and type. Unknown is not the same as safe. A node is unknown when it is reached only past the measured depth (a possible-tier entry point's last move), when its own metadata claims an exposure no exposure edge draws, when it was first seen after the exposure sweep's inventory view (the next sweep measures it), or when the graph was published from an incomplete edge read. A few such rows are normal between sweeps. A resource the graph did not load is unknown too, and has no node to count here.
 
 ```cypher
 MATCH (a:Asset) WHERE a.internet_hops = -2
@@ -400,7 +400,7 @@ LIMIT 50
 
 ### High-risk roles
 
-IAM roles with risk score ≥ 81 — ranked by findings, escalation paths and neighbouring risk, not by the permissions they hold
+IAM roles with graph risk score ≥ 81 — ranked by findings, escalation paths and neighbouring risk, not by the permissions they hold. Score is the graph risk score, propagated over the graph, not the worst finding's score (max_score).
 
 ```cypher
 MATCH (r:IamRole)
@@ -424,7 +424,7 @@ LIMIT 50
 
 ### High-risk IAM users
 
-IAM users with score ≥ 61 — human identities with detected security issues
+IAM users with graph risk score ≥ 61 — human identities with detected security issues. Score is the graph risk score, propagated over the graph, not the worst finding's score (max_score).
 
 ```cypher
 MATCH (u:IamRole)
@@ -520,18 +520,24 @@ LIMIT 50
 
 ### Repos → roles their CI assumes
 
-GitHub Actions workflows that assume AWS roles / GCP SAs, from workflow config (not just trust policies)
+Repos whose GitHub Actions workflows assume AWS roles / GCP SAs, from workflow config (not just trust policies): the repo's own federated_access link, and the link of a workflow it holds (GitHubWorkflow → FederatedAccessAsset). provenance carries every source of the link, e.g. gh_workflow+trust_policy.
 
 ```cypher
 MATCH (r:Repo)-[e:FederatedAccess]->(role:IamRole)
-WHERE e.provenance STARTS WITH 'gh_workflow'
+WHERE e.provenance CONTAINS 'gh_workflow'
 RETURN r.name AS repo, role.name AS role, e.provenance AS source
-ORDER BY repo LIMIT 200
+UNION
+MATCH (r:Repo)-[:GitHubWorkflow]->(w:Asset)-[e:FederatedAccessAsset]->(role:IamRole)
+WHERE w.type = 'github_workflow' AND e.provenance CONTAINS 'gh_workflow'
+RETURN r.name AS repo, role.name AS role, e.provenance AS source
 ```
 
 A role whose trust policy also admits the repository keeps one edge with both derivations merged:
 `provenance` reads `gh_workflow+trust_policy` (or `gh_workflow+live+trust_policy`) and the edge keeps
-the workflow's `workflow_path` and `evidence`, so the `STARTS WITH` match finds it.
+the workflow's `workflow_path` and `evidence`, so the `CONTAINS` match finds it. A partial correlate (one
+connector's sync) re-derives the link from one rule only, and keeps the other derivation's provenance from
+the stored row rather than overwriting it. A workflow's own link to the role (`FederatedAccessAsset`, from the
+workflow node) is matched too.
 
 ### OIDC → role → escalation target
 
@@ -560,7 +566,7 @@ LIMIT 50
 
 ### Internet → workload → IAM → escalation target
 
-End-to-end attack path: internet entry point through an IAM role that can escalate to or assume another role — highest-risk target first
+End-to-end attack path: internet entry point (any exposure tier; exposed = 1 on a returned asset is confirmed) through an IAM role that can escalate to or assume another role — highest-risk target first. Score is the graph risk score, propagated over the graph, not the worst finding's score (max_score).
 
 ```cypher
 MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
@@ -571,9 +577,9 @@ ORDER BY target.score DESC
 LIMIT 25
 ```
 
-### Widest blast radius
+### Exposed assets and their neighbours
 
-Internet-facing assets with the most reachable neighbours — biggest impact if compromised
+Internet-facing assets (any exposure tier; exposed = 1 on a returned asset is confirmed) and the assets one hop away from them, highest graph risk score first. Ranked by score, not by neighbour count: blast_radius_deep counts what each reaches. Score is the graph risk score, propagated over the graph, not the worst finding's score (max_score).
 
 ```cypher
 MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
@@ -583,9 +589,9 @@ ORDER BY entry.score DESC
 LIMIT 30
 ```
 
-### Exposed workloads running as an escalating identity
+### Confirmed-exposed workloads running as an escalating identity
 
-Cloud workloads (EC2, Lambda, ECS and the like) with confirmed direct internet exposure that run as an identity with open privilege-escalation findings. Unlike the escalation-path questions it needs no escalation edge, so self-escalation techniques count, and unlike the high-risk-role question it does not depend on the score.
+Cloud workloads (EC2, Lambda, ECS and the like) with confirmed direct internet exposure that run as an identity with open privilege-escalation findings. Unlike the escalation-path questions it needs no escalation edge, so self-escalation techniques count, and unlike the high-risk-role question it does not depend on the graph risk score.
 
 ```cypher
 MATCH (a:Asset {exposed: 1})-[r:ExecutesAs|HasRole]->(role:IamRole)
@@ -599,7 +605,7 @@ LIMIT 50
 
 ### Repos → exposed K8s
 
-GitHub repos deploying directly to internet-exposed Kubernetes workloads
+GitHub repos deploying directly to internet-exposed Kubernetes workloads (any exposure tier; exposed = 1 on a returned asset is confirmed)
 
 ```cypher
 MATCH (r:Repo)-[d:DeploysTo]->(w:K8sWorkload)
@@ -611,7 +617,7 @@ LIMIT 40
 
 ### Repos → exposed services
 
-Repos deploying to internet-exposed ECS, Lambda, or Cloud Run services
+Repos deploying to internet-exposed ECS, Lambda, or Cloud Run services (any exposure tier; exposed = 1 on a returned asset is confirmed)
 
 ```cypher
 MATCH (r:Repo)-[d:DeploysToService]->(s:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
@@ -696,7 +702,7 @@ LIMIT 50
 
 ### Exposed K8s → IAM escalation
 
-Exposed pods whose cloud role can escalate to or assume another role — highest-risk target first
+Exposed pods (any exposure tier; exposed = 1 on a returned asset is confirmed) whose cloud role can escalate to or assume another role — highest-risk target first. Score is the graph risk score, propagated over the graph, not the worst finding's score (max_score).
 
 ```cypher
 MATCH (w:K8sWorkload)-[:ExecutesAsK8sWorkload]->(role:IamRole)
@@ -815,7 +821,7 @@ LIMIT 50
 
 ### Exposed workload → role → secret
 
-Internet-exposed compute that can read secrets via its IAM role — data exfiltration path
+Internet-exposed compute (any exposure tier; exposed = 1 on a returned asset is confirmed) that can read secrets via its IAM role — data exfiltration path
 
 ```cypher
 MATCH (w:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
@@ -839,9 +845,9 @@ LIMIT 50
 
 ## Blast radius
 
-### Highest blast radius
+### Highest-risk exposed assets
 
-Internet-exposed assets scoring ≥ 50 — widest potential impact if compromised
+Internet-exposed assets (any exposure tier; exposed = 1 on a returned asset is confirmed) with graph risk score ≥ 50, highest first. Ranked by score, not by blast radius: blast_radius_deep counts what each reaches. Score is the graph risk score, propagated over the graph, not the worst finding's score (max_score).
 
 ```cypher
 MATCH (n:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
@@ -881,7 +887,7 @@ LIMIT 50
 
 ### DNS → exposed targets
 
-DNS records pointing to internet-exposed assets — your externally-resolvable attack surface
+DNS records pointing to internet-exposed assets (any exposure tier; exposed = 1 on a returned asset is confirmed) — your externally-resolvable attack surface
 
 ```cypher
 MATCH (d:Asset)-[r:DnsPointsTo]->(target:Asset)
@@ -895,7 +901,7 @@ LIMIT 40
 
 ### IaC-orphan LBs
 
-Internet-exposed load balancers not deployed-to by any source repo — no IaC ownership, potential dead weight
+Internet-exposed load balancers (any exposure tier; exposed = 1 on a returned asset is confirmed) not deployed-to by any source repo — no IaC ownership, potential dead weight. Load balancers are possible-tier until a path evaluator proves them, so most return with exposed = 0.
 
 ```cypher
 MATCH (lb:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
@@ -910,7 +916,7 @@ LIMIT 50
 
 ### Zombie LBs
 
-DNS resolves to them, internet-exposed, but no IaC repo owns them and no SG protection — scanner-only traffic
+DNS resolves to them, internet-exposed (any exposure tier; exposed = 1 on a returned asset is confirmed), but no IaC repo owns them and no SG protection — scanner-only traffic
 
 ```cypher
 MATCH (dns:Asset)-[p:DnsPointsTo]->(lb:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
@@ -997,7 +1003,7 @@ ORDER BY repo
 
 ### internet-exposed workloads and who defines them
 
-Exposed k8s workloads joined to the repo that declares them — triage 'who fixes this?'.
+Exposed k8s workloads (any exposure tier; exposed = 1 on a returned asset is confirmed) joined to the repo that declares them — triage 'who fixes this?'.
 
 ```cypher
 MATCH (w:K8sWorkload)-[:DefinedInK8sWorkload]->(r:Repo)
@@ -1029,10 +1035,10 @@ ORDER BY repo LIMIT 200
 
 ### Exposed assets no repo declares
 
-Internet-facing resources of a type Vulngraph can tie to Terraform state or a manifest, but that no repository declares. It needs Terraform state or manifest ingest configured; without it every exposed asset of these types is listed. EC2 instances and security groups are never tied to a repo, so they are left out; exposed k8s workloads carry their own label.
+Internet-facing resources (any exposure tier; exposed = 1 on a returned asset is confirmed) of a type Vulngraph can tie to Terraform state or a manifest, but that no repository declares. It needs Terraform state or manifest ingest configured; without it every exposed asset of these types is listed. EC2 instances and security groups are never tied to a repo, so they are left out; exposed k8s workloads carry their own label.
 
 ```cypher
-MATCH (a:Asset {exposed: 1})
+MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE a.type IN ['api_gateway', 'azure_function', 'azure_sql_database', 'azure_sql_server', 'azure_storage_account',
     'azure_webapp', 'cloud_function', 'cloudrun_service', 'cloudsql_instance', 'container_image', 'dynamodb_table',
     'ecs_service', 'elasticache_cluster', 'gce_instance', 'gcp_forwarding_rule', 'k8s_service', 'lambda_function',

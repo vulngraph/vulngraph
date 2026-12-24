@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,8 +14,9 @@ import (
 
 func TestFilterWarnings(t *testing.T) {
 	const (
-		exposedQ = "MATCH (a:Asset {exposed: 1})-[r:ExposedToInternet]->(:Asset {id: 'internet'}) WHERE a.type = 'ec2_instance' RETURN a, r"
-		bare     = "MATCH (n:Asset) WHERE n.type = 'ec2_instance' RETURN n"
+		exposedQ   = "MATCH (a:Asset {exposed: 1})-[r:ExposedToInternet]->(:Asset {id: 'internet'}) WHERE a.type = 'ec2_instance' RETURN a, r"
+		everyTierQ = "MATCH (a:Asset)-[r:ExposedToInternet]->(:Asset {id: 'internet'}) WHERE a.type = 'ec2_instance' RETURN a, r"
+		bare       = "MATCH (n:Asset) WHERE n.type = 'ec2_instance' RETURN n"
 	)
 	for _, tc := range []struct {
 		name, question, query string
@@ -22,11 +24,21 @@ func TestFilterWarnings(t *testing.T) {
 	}{
 		{"no filter in the question", "which ec2 instances exist", `{"seed":{"types":["ec2_instance"]}}`, 0},
 
-		// Exposure: the exposed flag, the exposure rels and the internet sentinel apply it.
+		// Exposure: the exposure rels and the internet sentinel apply it at
+		// every tier; the exposed flag applies it at the confirmed tier only,
+		// which only a question about confirmed exposure asks for.
 		{"exposure dropped from a spec", "Which EC2 instances are directly exposed to the internet?", `{"seed":{"types":["ec2_instance"]}}`, 1},
 		{"exposure dropped from cypher", "which EC2 instances are exposed to the internet", bare, 1},
-		{"exposure applied by flag and rel", "which EC2 instances are exposed to the internet", exposedQ, 0},
-		{"exposure applied by the flag alone", "internet-facing assets", "MATCH (a:Asset) WHERE a.exposed = 1 RETURN a", 0},
+		{"exposure applied by the rel", "which EC2 instances are exposed to the internet", everyTierQ, 0},
+		{"exposure kept to the confirmed tier by flag and rel", "which EC2 instances are exposed to the internet", exposedQ, 1},
+		{"exposure kept to the confirmed tier by the flag alone", "internet-facing assets", "MATCH (a:Asset) WHERE a.exposed = 1 RETURN a", 1},
+		{"a confirmed question takes the flag", "assets with confirmed internet exposure", "MATCH (a:Asset) WHERE a.exposed = 1 RETURN a", 0},
+
+		// World-open ingress: only an exposure edge's via says a rule is open to
+		// every address; no security group has an edge to the internet.
+		{"world-open dropped", "Security groups open to 0.0.0.0/0", "MATCH (sg:Asset {type: 'security_group'})-[:ExposedToInternet]->(:Asset {id: 'internet'}) RETURN sg", 1},
+		{"world-open applied by the via", "Security groups open to 0.0.0.0/0",
+			"MATCH (a:Asset)-[e:ExposedToInternet]->(:Asset {id: 'internet'}) WHERE e.via IN ['aws_sg_world_open', 'azure_nsg_world_open', 'gcp_firewall_open'] RETURN a", 0},
 		{"exposure applied by the sentinel", "assets reachable from the internet", "MATCH (i:Asset {id: 'internet'})<-[r]-(a) RETURN a", 0},
 		{"exposure applied by a k8s rel", "exposed workloads", "MATCH (w)-[:ExposedToInternetK8sWorkload]->(i) RETURN w", 0},
 		{"exposure applied in a spec traversal", "exposed instances", `{"seed":{"types":["ec2_instance"]},"traverse":[{"edge_types":["ExposedToInternet"]}]}`, 0},
@@ -75,7 +87,7 @@ func TestFilterWarnings_QuestionStems(t *testing.T) {
 		"instances that face the internet", "list the exposures", "publicly accessible instances", "exposed instances",
 	} {
 		require.Len(t, filterWarnings(q, cypherFilterText(bare)), 1, q)
-		require.Empty(t, filterWarnings(q, cypherFilterText("MATCH (n:Asset {exposed: 1}) RETURN n")), q)
+		require.Empty(t, filterWarnings(q, cypherFilterText("MATCH (n:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'}) RETURN n")), q)
 	}
 	for _, q := range []string{"unencrypted volumes", "encryption at rest", "which disks are encrypted"} {
 		require.Len(t, filterWarnings(q, cypherFilterText(bare)), 1, q)
@@ -115,7 +127,8 @@ func TestCypherFilterText_OnlyMatchAndWhereFilter(t *testing.T) {
 		{"an escaped quote does not end the literal", `MATCH (n:Asset) RETURN n, 'it\'s where n.exposed' AS s`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := filterWarnings("exposed instances", cypherFilterText(tc.query))
+			// A confirmed question, so the flag is its whole filter.
+			got := filterWarnings("confirmed exposed instances", cypherFilterText(tc.query))
 			require.Equal(t, tc.warns, len(got) == 1)
 		})
 	}
@@ -136,7 +149,8 @@ func TestFilterEvidenceIsTheSchemasOwn(t *testing.T) {
 	}
 	for _, f := range queryFilters {
 		for _, e := range f.evidence {
-			require.Truef(t, props[e] || loaded[e] || e == "'internet'", "%s evidence %q is neither an Asset property nor a loaded rel", f.name, e)
+			worldOpen := slices.Contains(graphschema.WorldOpenExposureVias, strings.Trim(e, "'"))
+			require.Truef(t, props[e] || loaded[e] || e == "'internet'" || worldOpen, "%s evidence %q is neither an Asset property nor a loaded rel", f.name, e)
 		}
 	}
 }
@@ -207,8 +221,8 @@ func TestGraphQuery_ReturnsWhatRan(t *testing.T) {
 	require.Len(t, bfs["nodes"], 1)
 
 	for name, g := range map[string]pathGraph{
-		"no spec":         {specErr: explore.ErrNoSeed, cypher: "MATCH (a:Asset {exposed: 1})-[r:ExposedToInternet]->(:Asset {id: 'internet'}) RETURN a, r"},
-		"spec found none": {runErr: explore.ErrNoSeed, cypher: "MATCH (a:Asset {exposed: 1})-[r:ExposedToInternet]->(:Asset {id: 'internet'}) RETURN a, r"},
+		"no spec":         {specErr: explore.ErrNoSeed, cypher: "MATCH (a:Asset)-[r:ExposedToInternet]->(:Asset {id: 'internet'}) RETURN a, r"},
+		"spec found none": {runErr: explore.ErrNoSeed, cypher: "MATCH (a:Asset)-[r:ExposedToInternet]->(:Asset {id: 'internet'}) RETURN a, r"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			out := call(g)

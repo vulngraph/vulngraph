@@ -362,3 +362,15 @@ test("a belief evidence fact is not repeated, and a chip wraps", async () => {
   expect(chip).not.toHaveClass("whitespace-nowrap");
   expect(chip).toHaveClass("wrap-anywhere");
 });
+
+// While the finding loads, the page shows its shape and the way back, not a
+// bare "Loading…".
+test("a loading finding shows a detail skeleton under the back link", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/slow", () => new Promise<Response>(() => {})),
+  );
+  renderApp("/investigate/findings/slow");
+  expect(await screen.findByTestId("detail-skeleton")).toHaveAttribute("aria-busy", "true");
+  expect(screen.getByRole("button", { name: /Findings/ })).toBeInTheDocument();
+});

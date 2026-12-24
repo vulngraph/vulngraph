@@ -36,11 +36,15 @@ func (r *PGRepo) Upsert(ctx context.Context, findingID, clusterKey string, verdi
 	return nil
 }
 
-// ResolvedFingerprints maps each verdict-carrying finding id to the context
-// fingerprint captured when it was resolved, so the queue can re-surface findings
-// whose fingerprint has since changed.
-func (r *PGRepo) ResolvedFingerprints(ctx context.Context) (map[string]string, error) {
-	rows, err := r.q.ListResolvedVerdicts(ctx)
+// ResolvedFingerprints maps each of findingIDs that carries a verdict to the
+// context fingerprint captured when it was resolved, so the queue can
+// re-surface findings whose fingerprint has since changed. A finding with no
+// verdict is absent.
+func (r *PGRepo) ResolvedFingerprints(ctx context.Context, findingIDs []string) (map[string]string, error) {
+	if len(findingIDs) == 0 {
+		return map[string]string{}, nil
+	}
+	rows, err := r.q.ListResolvedVerdictsFor(ctx, findingIDs)
 	if err != nil {
 		return nil, fmt.Errorf("ResolvedFingerprints: %w", err)
 	}

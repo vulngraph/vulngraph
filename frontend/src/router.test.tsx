@@ -1,4 +1,5 @@
-import { screen, waitFor } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { server } from "./test/setup";
 import { meHandler } from "./test/handlers";
@@ -42,4 +43,29 @@ test.each([
   const { router } = renderApp(from);
   await waitFor(() => expect(router.state.location.pathname).toBe(to));
   expect(router.state.location.search).toMatchObject(search);
+});
+
+// Hovering a link to a finding warms its detail read, so the page opens on
+// cached data instead of waiting on /api/findings/{id}.
+test("hovering a finding link prefetches the finding", async () => {
+  let fetched = 0;
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/clusters", () =>
+      HttpResponse.json({
+        items: [{ check_id: "c1", title: "Open SSH", severity: "high", source: "cspm", max_score: 90, worst_band: "page",
+          instances: 1, resources: 1, known_exploited: false, last_detected: "2026-06-10T00:00:00Z", top_finding_id: "f-hover" }],
+        total_checks: 1, truncated: false,
+      })),
+    http.get("/api/findings/f-hover", () => {
+      fetched++;
+      return HttpResponse.json({ detail: "not needed" }, { status: 404 });
+    }),
+  );
+  const { client } = renderApp("/home");
+  const link = await screen.findByRole("link", { name: "Open SSH" });
+  expect(fetched).toBe(0);
+  fireEvent.mouseEnter(link);
+  await waitFor(() => expect(fetched).toBe(1));
+  expect(client.getQueryState(["finding", "f-hover"])).toBeDefined();
 });

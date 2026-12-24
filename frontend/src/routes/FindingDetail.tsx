@@ -4,7 +4,7 @@ import {
   useAssetLocations, useBelief, useEscalationPaths, useFinding,
 } from "../lib/queries";
 import { detectionRows, emptyBlastText, escalationAnswers, regionRows } from "../lib/findingSignals";
-import { BackLink, Card, ErrorNote, KevBadge, Loading, ScoreBadge, SeverityBadge } from "../components/ui";
+import { BackLink, Card, DetailSkeleton, ErrorNote, KevBadge, ScoreBadge, SeverityBadge } from "../components/ui";
 import { MustFixBadge } from "../components/MustFixBadge";
 import { BeliefPanel } from "../components/BeliefPanel";
 import { WhereCard } from "../components/WhereCard";
@@ -39,7 +39,12 @@ export function FindingDetail() {
   // Same key as PackageInstallSummary's read, so this shares its request.
   const locations = useAssetLocations(resourceId ?? "", isPackage);
 
-  if (q.isLoading) return <Loading />;
+  if (q.isLoading) return (
+    <div>
+      <BackLink to="/investigate/findings" label="Findings" />
+      <DetailSkeleton />
+    </div>
+  );
   if (q.isError) return <ErrorNote message={(q.error as Error).message} />;
   if (!q.data) return null;
 

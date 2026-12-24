@@ -149,8 +149,7 @@ func readWorst(a, b LineageRead) LineageRead {
 }
 
 func (s *Service) buildSupplyChainPath(ctx context.Context, packageID string) *SupplyChainPath {
-	path := &SupplyChainPath{RepoRead: LineageUnavailable, WorkloadRead: LineageUnavailable, DeployState: asset.DeployUnknown,
-		runtimeOnly: asset.RuntimeOnlyPackage(packageID)}
+	path := unreadSupplyChain(packageID)
 	if s.repoLineage == nil || packageID == "" {
 		return path
 	}
@@ -183,6 +182,13 @@ func (s *Service) buildSupplyChainPath(ctx context.Context, packageID string) *S
 	path.DeployState, path.InventoryGap = s.deployState(ctx, path, ev)
 	s.rollUpExposure(ctx, path)
 	return path
+}
+
+// unreadSupplyChain is a package's supply-chain path before any lineage is
+// read: every read unavailable and the deploy state unknown.
+func unreadSupplyChain(packageID string) *SupplyChainPath {
+	return &SupplyChainPath{RepoRead: LineageUnavailable, WorkloadRead: LineageUnavailable, DeployState: asset.DeployUnknown,
+		runtimeOnly: asset.RuntimeOnlyPackage(packageID)}
 }
 
 // readRepositoryPath is the SBOM lineage: package ← depends_on ← repo →

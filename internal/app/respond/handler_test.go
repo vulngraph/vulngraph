@@ -15,9 +15,13 @@ import (
 )
 
 type fakeDecisionLister struct {
-	events  []AuditEvent
-	summary DecisionsSummary
-	err     error
+	events   []AuditEvent
+	summary  DecisionsSummary
+	hotspots []EscalationHotspot
+	err      error
+	// hotspotReads counts EscalationHotspots calls: the trail count is the
+	// fallback, read only when the repeat counters cannot answer.
+	hotspotReads *int
 	// lastFilter records the filter the handler passed through on the most
 	// recent ListDecisions call, so tests can assert the query params were
 	// parsed and threaded down rather than silently dropped.
@@ -31,6 +35,13 @@ func (f *fakeDecisionLister) ListDecisions(_ context.Context, _ time.Time, _ str
 
 func (f fakeDecisionLister) DecisionsSummary(context.Context) (DecisionsSummary, error) {
 	return f.summary, f.err
+}
+
+func (f fakeDecisionLister) EscalationHotspots(context.Context) ([]EscalationHotspot, error) {
+	if f.hotspotReads != nil {
+		*f.hotspotReads++
+	}
+	return f.hotspots, f.err
 }
 
 type fakeFindings struct{ byID map[string]finding.Finding }
@@ -79,9 +90,8 @@ func TestDecisionsSummary_ResolvesHotspots(t *testing.T) {
 			ActionClasses:     map[string]int{"remediate": 500},
 			ConfidenceBands:   map[string]int{"insufficient": 800},
 			EscalationReasons: map[string]int{"insufficient_confidence": 850, "policy_blocked": 50, "pattern_denied": 6},
-			Hotspots: []EscalationHotspot{
-				{TargetID: "f1", Count: 33, Latest: time.Unix(0, 0).UTC()},
-			},
+		}, hotspots: []EscalationHotspot{
+			{TargetID: "f1", Count: 33, Latest: time.Unix(0, 0).UTC()},
 		}},
 		fakeFindings{byID: map[string]finding.Finding{
 			"f1": {ID: "f1", Title: "OsPackageVulnerability", ResourceID: "example-org/notify-server"},
@@ -182,6 +192,10 @@ func (f *clampingDecisionLister) ListDecisions(_ context.Context, _ time.Time, _
 
 func (f clampingDecisionLister) DecisionsSummary(context.Context) (DecisionsSummary, error) {
 	return DecisionsSummary{}, nil
+}
+
+func (f clampingDecisionLister) EscalationHotspots(context.Context) ([]EscalationHotspot, error) {
+	return nil, nil
 }
 
 // A ?limit over DecisionsPageLimit must not silently look "exhausted": the

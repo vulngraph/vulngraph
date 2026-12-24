@@ -233,6 +233,8 @@ paths:
 
   /api/queue:
     $ref: './domains/govern.yaml#/components/pathItems/getQueue'
+  /api/queue/summary:
+    $ref: './domains/govern.yaml#/components/pathItems/getQueueSummary'
   /api/queue/resolve:
     $ref: './domains/govern.yaml#/components/pathItems/resolveDecision'
   /api/queue/approve-link/{token}:

@@ -29,12 +29,8 @@ func (v *statefulVerdicts) Upsert(_ context.Context, findingID, _ string, _ Verd
 	return nil
 }
 
-func (v *statefulVerdicts) ResolvedFingerprints(context.Context) (map[string]string, error) {
-	out := make(map[string]string, len(v.resolved))
-	for k, fp := range v.resolved {
-		out[k] = fp
-	}
-	return out, nil
+func (v *statefulVerdicts) ResolvedFingerprints(_ context.Context, ids []string) (map[string]string, error) {
+	return askedOf(v.resolved, ids), nil
 }
 
 func s3Findings(ids ...string) fakeFindings {

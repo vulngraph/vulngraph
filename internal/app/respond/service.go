@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -558,72 +557,49 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 // Context assembles the connected-graph context for a finding without deciding
 // — the read path for the finding-detail view and MCP (reuses the same blast
 // walk + pack assembly Decide uses, so there is one source of context).
-// Unlike Decide (sequential pipeline), Context pre-fetches peers concurrently
-// with the blast walk — the expensive full-table peer scan does not add to
-// wall-clock time; it overlaps with the BFS.
+// Unlike Decide (sequential pipeline), Context overlaps the blast walk with
+// every read that needs only the finding (peers, exposure, supply chain,
+// dependents): wall-clock time is the walk and its seed reads, or the slowest
+// of the others, never their sum.
 func (s *Service) Context(ctx context.Context, f finding.Finding) (ContextPack, error) {
 	var (
 		br         asset.BlastRadius
 		blastKnown bool
-		peers      []finding.Finding
-		// A resource with no peer reader has unmeasured peer evidence.
-		// A finding without a resource has no peer set to consult.
-		peersKnown = f.ResourceID == "" || s.peers != nil
-		wg         sync.WaitGroup
+		in         packInputs
+		seed       seedInputs
 	)
-	logger := log.FromContext(ctx)
-
-	if f.ResourceID != "" {
-		wg.Go(func() {
-			// Best-effort: a panic in the blast walk must not crash the serve pod.
-			defer func() {
-				if r := recover(); r != nil {
-					logger.Error().Any("panic", r).Str("resource_id", f.ResourceID).Msg("respond: blast radius panicked; skipped")
-				}
-			}()
-			// Context is the read path: nothing gates on the radius here, so an
-			// unmeasured walk is reported rather than refused. It is still not
-			// dropped — "0 reachable assets" rendered into an LLM-facing pack is
-			// the same lie here as at the gate, just without the mutation — and
-			// blastKnown is carried into the pack (BlastSummary.Known) so the
-			// finding-detail UI can render "unmeasured" instead of a bare 0.
-			if br, blastKnown = s.blastRadiusFor(ctx, f.ResourceID); !blastKnown {
-				logger.Warn().Str("resource_id", f.ResourceID).
-					Msg("respond: blast radius unmeasured — context pack reports an unwalked radius")
+	readAll(ctx,
+		bestEffortRead{name: "blast radius", read: func() {
+			if f.ResourceID != "" {
+				br, blastKnown = s.contextBlast(ctx, f.ResourceID)
 			}
-		})
-		if s.peers != nil {
-			wg.Go(func() {
-				// A panicking reader produced no usable evidence.
-				defer func() {
-					if r := recover(); r != nil {
-						peersKnown = false
-						logger.Error().Any("panic", r).Str("resource_id", f.ResourceID).Msg("respond: peer fetch panicked; skipped")
-					}
-				}()
-				if p, err := s.peers.List(ctx, finding.Filter{ResourceID: f.ResourceID, Limit: finding.DefaultLimit}); err == nil {
-					peers = p
-				} else {
-					// A failed query must not read the same as "queried,
-					// found nothing" — carried into ExposureFlags.PeersKnown
-					// via buildContextPack below, then into
-					// GroundingFacts.ExposurePeersLookupFailed for the
-					// belief adjudicator's corroboration gate, exactly the
-					// same treatment the blast-radius walk already gets.
-					peersKnown = false
-					logger.Warn().Err(err).Str("resource_id", f.ResourceID).
-						Msg("respond: peer findings query failed — context pack reports an unqueried peer set")
-				}
-			})
-		}
-	}
-	wg.Wait()
+			seed = s.readSeedInputs(ctx, f, br)
+		}, unknown: func() { seed = seedInputs{} }},
+		bestEffortRead{name: "pack inputs", read: func() { in = s.readPackInputs(ctx, f, nil, false) },
+			unknown: func() { in = unreadPackInputs(f) }})
+	return s.assemblePack(f, br, blastKnown, in, seed), nil
+}
 
-	// Non-nil peers tells buildContextPack to skip its own fetch.
-	if peers == nil {
-		peers = []finding.Finding{}
+// contextBlast walks the resource's blast radius for the read path. Nothing
+// gates on the radius here, so an unmeasured walk is reported rather than
+// refused. It is still not dropped — "0 reachable assets" rendered into an
+// LLM-facing pack is the same lie here as at the gate, just without the
+// mutation — and known is carried into the pack (BlastSummary.Known) so the
+// finding-detail UI can render "unmeasured" instead of a bare 0. A panicking
+// walk is unmeasured too, and must not crash the serve pod.
+func (s *Service) contextBlast(ctx context.Context, resourceID string) (br asset.BlastRadius, known bool) {
+	logger := log.FromContext(ctx)
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Error().Any("panic", r).Str("resource_id", resourceID).Msg("respond: blast radius panicked; skipped")
+			br, known = asset.BlastRadius{}, false
+		}
+	}()
+	if br, known = s.blastRadiusFor(ctx, resourceID); !known {
+		logger.Warn().Str("resource_id", resourceID).
+			Msg("respond: blast radius unmeasured — context pack reports an unwalked radius")
 	}
-	return s.buildContextPack(ctx, f, br, blastKnown, peers, peersKnown), nil
+	return br, known
 }
 
 // planFor reuses the cached plan when the context fingerprint is unchanged

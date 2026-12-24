@@ -31,9 +31,10 @@ const panelAsset = {
 };
 
 function renderPanel() {
-  const router = createRouter({ routeTree, history: createMemoryHistory({ initialEntries: ["/login"] }) });
+  const client = testClient();
+  const router = createRouter({ routeTree, context: { queryClient: client }, history: createMemoryHistory({ initialEntries: ["/login"] }) });
   return render(
-    <QueryClientProvider client={testClient()}>
+    <QueryClientProvider client={client}>
       <RouterContextProvider router={router}>
         <AssetDetailPanel assetId="i-1" onClose={() => {}} />
       </RouterContextProvider>

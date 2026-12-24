@@ -213,7 +213,6 @@ type DecisionsSummary struct {
 	// excluding empty (a row without a reason is not counted as any reason
 	// rather than miscounted as one).
 	EscalationReasons map[string]int
-	Hotspots          []EscalationHotspot
 }
 
 // ClassCount is one group of the decision trail by action class, confidence
@@ -247,6 +246,37 @@ func (s *DecisionsSummary) Add(c ClassCount) {
 	if reason == memory.ReasonColdStart && c.EscalationReason == EscalationInsufficientConfidence {
 		s.ColdStartEscalations += c.N
 	}
+}
+
+// DecisionGroup is one group of the decision trail by outcome, whether its
+// safety band is safe, and everything ClassCount groups by: the one scan the
+// summary's totals and tallies are all derived from.
+type DecisionGroup struct {
+	Outcome string
+	Safe    bool
+	ClassCount
+}
+
+// AddGroup tallies one group into the totals and, through Add, the tallies.
+// A quick win is safe and not an observe, and was not suppressed by a
+// verdict: a denied pattern can carry safety=safe (it is forwarded, not
+// recomputed), and a human refused that action, so it is no quick win.
+func (s *DecisionsSummary) AddGroup(g DecisionGroup) {
+	s.Total += g.N
+	switch Outcome(g.Outcome) {
+	case OutcomeObserved:
+		s.Observed += g.N
+	case OutcomeEscalated:
+		s.Escalated += g.N
+	case OutcomeParked:
+		s.Parked += g.N
+	case OutcomeSuppressedByVerdict:
+		s.SuppressedByVerdict += g.N
+	}
+	if g.Safe && g.ActionClass != string(ClassObserve) && Outcome(g.Outcome) != OutcomeSuppressedByVerdict {
+		s.QuickWins += g.N
+	}
+	s.Add(g.ClassCount)
 }
 
 // ConfidenceReason is what a decision's band rested on, read from its audit

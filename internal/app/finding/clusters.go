@@ -111,6 +111,7 @@ const clusterLimit = 500
 
 // Clusters returns findings grouped by check, worst-score first, plus the true
 // number of clusters before the LIMIT so callers can disclose truncation.
+// f.Limit, when set, returns fewer than clusterLimit.
 // Source, CheckIDIn, Category, Provider and Search narrow the instances; when
 // they do, the total is that of the narrowed set. Other Filter fields are
 // ignored (a per-check rollup filtered by score/severity would hide instances
@@ -179,11 +180,15 @@ func clustersQuery(f Filter) (string, []any) {
 		having = " AND " + search
 		args = append(args, searchArgs...)
 	}
+	limit := clusterLimit
+	if f.Limit > 0 && f.Limit < clusterLimit {
+		limit = f.Limit
+	}
 	if len(conds) == 0 {
-		return clustersLatestRows, []any{clusterLimit}
+		return clustersLatestRows, []any{limit}
 	}
 	query := fmt.Sprintf(clustersByCheck, "WHERE "+strings.Join(conds, " AND "), having)
-	return query, append(args, clusterLimit)
+	return query, append(args, limit)
 }
 
 // Clusters returns findings grouped by check, worst-score first — the triage

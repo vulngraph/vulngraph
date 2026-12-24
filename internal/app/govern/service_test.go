@@ -3,6 +3,7 @@ package govern
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,11 +24,21 @@ func (f *fakeVerdicts) Upsert(_ context.Context, findingID, _ string, v Verdict,
 	f.upserts = append(f.upserts, findingID+":"+string(v)+":"+fingerprint)
 	return nil
 }
-func (f *fakeVerdicts) ResolvedFingerprints(_ context.Context) (map[string]string, error) {
-	if f.resolved == nil {
-		return map[string]string{}, nil
+
+// ResolvedFingerprints answers for the asked findings only, as the store does.
+func (f *fakeVerdicts) ResolvedFingerprints(_ context.Context, ids []string) (map[string]string, error) {
+	return askedOf(f.resolved, ids), nil
+}
+
+// askedOf is resolved narrowed to ids.
+func askedOf(resolved map[string]string, ids []string) map[string]string {
+	out := map[string]string{}
+	for _, id := range ids {
+		if fp, ok := resolved[id]; ok {
+			out[id] = fp
+		}
 	}
-	return f.resolved, nil
+	return out
 }
 
 type fakePending struct{ entries []reasoncache.Entry }
@@ -641,10 +652,13 @@ func TestQueue_UnlocksCountsCoKeyedClusters(t *testing.T) {
 // queue item — annotateTeachingValue must memoize the lookup.
 type countingConfidenceReader struct {
 	byKey map[string]memory.Confidence // key: actionClass+"|"+resourceType
+	mu    sync.Mutex                   // the queue looks keys up concurrently
 	calls map[string]int
 }
 
 func (f *countingConfidenceReader) Confidence(_ context.Context, actionClass, assetType string) (memory.Confidence, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.calls == nil {
 		f.calls = map[string]int{}
 	}

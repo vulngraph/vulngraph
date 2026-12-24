@@ -81,11 +81,20 @@ func ParseListFilter(q url.Values) (Filter, error) {
 }
 
 // ParseClusterFilter validates the query of GET /api/findings/clusters: the
-// source plus the check filters the list takes, under the same rules.
+// source plus the check filters the list takes, under the same rules, and an
+// optional ?limit= of 1 to clusterLimit worst clusters (a reader that shows the
+// top few need not download hundreds).
 func ParseClusterFilter(q url.Values) (Filter, error) {
 	f := Filter{Source: q.Get("source")}
 	if err := parseCheckFilters(q, &f); err != nil {
 		return Filter{}, err
+	}
+	if raw := q.Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > clusterLimit {
+			return Filter{}, fmt.Errorf("limit must be between 1 and %d", clusterLimit)
+		}
+		f.Limit = n
 	}
 	return f, nil
 }

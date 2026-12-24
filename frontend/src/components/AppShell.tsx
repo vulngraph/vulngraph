@@ -2,13 +2,15 @@ import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLogout, useMe } from "../lib/queries";
-import { onUnauthorized } from "../lib/api";
+import { isUnauthorized, onUnauthorized } from "../lib/api";
 import { handleUnauthorized } from "../lib/queryClient";
 import { takeReturnPath } from "../lib/returnTo";
 import { applyTheme, useTheme } from "../lib/theme";
 import { readPref, writePref } from "../lib/prefs";
 import { Login } from "../routes/Login";
-import { Loading } from "./ui";
+import { Button, ErrorNote, PageSkeleton } from "./ui";
+import { CommandPalette } from "./shell/CommandPalette";
+import { ShortcutHelp } from "./shell/ShortcutHelp";
 import { Sidebar } from "./shell/Sidebar";
 import { TopBar } from "./shell/TopBar";
 import { NAV_GROUPS } from "./shell/navItems";
@@ -31,6 +33,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { resolved } = useTheme();
   const [rail, setRail] = useState(() => readPref(RAIL_KEY) === "rail");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  // The two app-wide dialogs: the global search and the shortcut list.
+  const [overlay, setOverlay] = useState<"search" | "help" | null>(null);
+  const closeOverlay = useCallback(() => setOverlay(null), []);
 
   // Raw (non-Query) fetches report 401s through notifyUnauthorized; route
   // them through the same session-expiry path as queries and mutations.
@@ -56,9 +61,26 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      // Cmd-K / Ctrl-K opens the search from anywhere, a text field included.
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setOverlay((o) => (o === "search" ? null : "search"));
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement;
       if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable) return;
+      // An open dialog owns the keyboard; single keys must not act behind it.
+      if (document.querySelector('[aria-modal="true"]')) return;
+      if (e.key === "/") {
+        e.preventDefault();
+        setOverlay("search");
+        return;
+      }
+      if (e.key === "?") {
+        setOverlay("help");
+        return;
+      }
       if (e.key === "[") {
         toggleRail();
         return;
@@ -70,13 +92,17 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [navigate, toggleRail]);
 
-  if (me.isLoading) return <Loading />;
-  if (me.isError || !me.data) return <Login />;
+  // The shell draws at once: the sidebar, top bar and the page start while
+  // /api/auth/me is still in flight, so the page's own reads run alongside
+  // it. Only a 401 from /me swaps in the sign-in screen; any other failure
+  // keeps the shell and says so.
+  if (me.isError && isUnauthorized(me.error)) return <Login />;
+  const user = me.data;
 
   return (
     <div className="flex min-h-full">
       <Sidebar
-        isAdmin={me.data.role === "admin"}
+        isAdmin={user?.role === "admin"}
         rail={rail}
         onToggleRail={toggleRail}
         mobileOpen={mobileNavOpen}
@@ -84,19 +110,40 @@ export function AppShell({ children }: { children: ReactNode }) {
       />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar
-          email={me.data.email}
+          email={user?.email ?? ""}
           onSignOut={() => logout.mutate()}
           mobileNavOpen={mobileNavOpen}
           onOpenMobileNav={() => setMobileNavOpen(true)}
+          onOpenSearch={() => setOverlay("search")}
+          onOpenHelp={() => setOverlay("help")}
         />
         {/* Bottom padding keeps the assistant's floating button off content. */}
         <main className="mx-auto w-full min-w-0 max-w-[1600px] px-3 pt-4 pb-[var(--fab-clearance)] sm:px-5 sm:pt-6">
-          {children}
+          {/* Only a /me that never answered blocks the page: a background
+              refetch that fails keeps the session it had and the open page. */}
+          {me.isError && !user ? (
+            <div className="space-y-3">
+              <ErrorNote message="Could not check your session. The server may be restarting, or the sign-in in front of Vulngraph has expired." />
+              <div className="flex gap-2">
+                <Button onClick={() => void me.refetch()}>Try again</Button>
+                {/* Behind an auth proxy an expired sign-in fails /me as a
+                    network error, not a 401; only a full page load reaches
+                    the proxy's sign-in. */}
+                <Button variant="primary" onClick={() => window.location.reload()}>Sign in again</Button>
+              </div>
+            </div>
+          ) : (
+            <Suspense fallback={<PageSkeleton />}>{children}</Suspense>
+          )}
         </main>
       </div>
-      <Suspense fallback={null}>
-        <ChatPanel key={me.data.id} userId={me.data.id} />
-      </Suspense>
+      {overlay === "search" && <CommandPalette isAdmin={user?.role === "admin"} onClose={closeOverlay} />}
+      {overlay === "help" && <ShortcutHelp onClose={closeOverlay} />}
+      {user && (
+        <Suspense fallback={null}>
+          <ChatPanel key={user.id} userId={user.id} />
+        </Suspense>
+      )}
     </div>
   );
 }

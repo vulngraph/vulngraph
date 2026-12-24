@@ -72,3 +72,29 @@ func TestPGRepo_LinkNoncePurgeKeepsTheMargin(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, spent, "a row past the margin is purged")
 }
+
+// ResolvedFingerprints reads the verdicts of the asked findings only, and a
+// finding without a verdict is absent rather than resolved at "".
+func TestPGRepo_ResolvedFingerprintsReadsTheAskedFindings(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, "postgres://graph:graph@localhost:5432/graph?sslmode=disable", db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	repo := NewPGRepo(pool)
+
+	prefix := "resolved-fp-" + time.Now().Format("150405.000000") + "-"
+	asked, other, unresolved := prefix+"asked", prefix+"other", prefix+"unresolved"
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM decision_verdicts WHERE finding_id = ANY($1)", []string{asked, other})
+	})
+	require.NoError(t, repo.Upsert(ctx, asked, "c|remediate", VerdictDenied, "admin", "", "fp-asked"))
+	require.NoError(t, repo.Upsert(ctx, other, "c|remediate", VerdictDenied, "admin", "", "fp-other"))
+
+	got, err := repo.ResolvedFingerprints(ctx, []string{asked, unresolved})
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{asked: "fp-asked"}, got)
+
+	none, err := repo.ResolvedFingerprints(ctx, nil)
+	require.NoError(t, err)
+	require.Empty(t, none)
+}

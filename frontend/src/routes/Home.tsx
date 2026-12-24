@@ -9,19 +9,19 @@ import {
   useAssetSummary,
   useCompliance,
   useConnectors,
-  useDecisions,
   useDecisionsSummary,
   useDriftEvents,
   useFindingClusters,
   useFindingSummary,
   useGraphStats,
   useGraphStatus,
-  useQueue,
+  useQueueSummary,
+  usePrefetchFinding,
+  useRecentDecisions,
   type DriftEvent,
 } from "../lib/queries";
 import { ErrorNote, Loading, ScoreBadge } from "../components/ui";
 import { ConnectSourceNotice } from "../components/ConnectSourceNotice";
-import { queueVerdicts } from "../components/queue";
 import { OUTCOME_META } from "../lib/actions";
 import { timeAgo as timeAgoBase, scoreToBand, SCORE_THRESHOLDS } from "../lib/format";
 import { openAssistant } from "../lib/assistant";
@@ -30,6 +30,13 @@ import { countConnectorHealth } from "../lib/connectorHealth";
 import { clusterFixText, findingsListSearch } from "../lib/findingLinks";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
+
+const RECENT_DECISIONS = 5;
+// Signals shows the five worst clusters outside the monitor band. The server
+// sorts by score, worst first, and monitor is the lowest scored band, so the
+// top twenty always hold the scored ones; only still-unscored clusters
+// (score 0, sorted last) can fall past twenty monitor clusters.
+const HOME_CLUSTER_LIMIT = 20;
 
 // Every number on this page goes through fmt — an unseparated "12345" reads as
 // noise, "12,345" reads as a quantity.
@@ -42,12 +49,14 @@ const fmt = (n: number) => n.toLocaleString("en-US");
 // The four-stage pipeline strip is a single quiet footer line: its numbers all
 // live somewhere above, so as a grid of cells it was pure duplication.
 export function Home() {
+  // Home reads only what it shows: the queue's counts, not the queue; the five
+  // newest decisions, not a page of the trail; the worst clusters, not all.
   const summary = useFindingSummary();
-  const clusters = useFindingClusters();
+  const clusters = useFindingClusters({ limit: HOME_CLUSTER_LIMIT });
   const compliance = useCompliance();
   const connectors = useConnectors();
-  const decisions = useDecisions();
-  const queue = useQueue();
+  const decisions = useRecentDecisions(RECENT_DECISIONS);
+  const queue = useQueueSummary();
   const graphStatus = useGraphStatus();
   const graphStats = useGraphStats();
   const assetSummary = useAssetSummary();
@@ -131,15 +140,14 @@ export function Home() {
   // Latest decision, for the footer strip.
   const latestDec = decItems[0];
 
-  // Queue — items awaiting human approval.
-  const queueItems = queue.data?.items ?? [];
-
-  // Recent decisions for the decisions section (last 5).
-  const recentDecisions = decItems.slice(0, 5);
+  // Recent decisions for the decisions section.
+  const recentDecisions = decItems.slice(0, RECENT_DECISIONS);
 
   // Distinct verdicts the queue actually needs (pattern groups count as one) —
-  // "80 proposals" sounds like an afternoon; "5 verdicts" is the truth.
-  const { verdicts: patternCount } = queueVerdicts(queueItems);
+  // "80 proposals" sounds like an afternoon; "5 verdicts" is the truth. The
+  // server counts them as queueVerdicts does.
+  const patternCount = queue.data?.verdicts ?? 0;
+  const proposalCount = queue.data?.proposals ?? 0;
 
   const assetTotal = assetSummary.data?.total;
 
@@ -249,9 +257,9 @@ export function Home() {
           headline={patternCount === 1 ? "verdict awaits you" : "verdicts await you"}
           state={queue.isError ? "error" : queue.isSuccess ? "ready" : "loading"}
           errorLabel="Could not load the verdict queue"
-          zero={queue.isSuccess && queueItems.length === 0}
+          zero={queue.isSuccess && proposalCount === 0}
           zeroHeadline="No verdicts waiting"
-          sub={`Covering ${fmt(queueItems.length)} agent proposal${queueItems.length === 1 ? "" : "s"} — denials and the fixes you run teach it what to propose.`}
+          sub={`Covering ${fmt(proposalCount)} agent proposal${proposalCount === 1 ? "" : "s"} — denials and the fixes you run teach it what to propose.`}
           zeroSub="The agent has nothing parked for you."
           cta="Give verdicts"
           href="/decisions"
@@ -440,6 +448,8 @@ function SectionHeader({
 
 function ClusterRow({ cluster: c }: { cluster: import("../lib/api").FindingCluster }) {
   const [expanded, setExpanded] = useState(false);
+  // Signals is a handful of rows, each a primary link: warm the one pointed at.
+  const prefetch = usePrefetchFinding();
 
   // Score is zero but findings exist — enrichment still pending.
   const enriching = c.max_score === 0 && c.instances > 0;
@@ -481,6 +491,8 @@ function ClusterRow({ cluster: c }: { cluster: import("../lib/api").FindingClust
             <Link
               to="/investigate/findings/$id"
               params={{ id: c.top_finding_id }}
+              onMouseEnter={() => prefetch(c.top_finding_id!)}
+              onFocus={() => prefetch(c.top_finding_id!)}
               className="block truncate text-sm text-text hover:text-teal hover:underline"
             >
               {c.title}

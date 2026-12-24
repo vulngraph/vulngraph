@@ -9801,7 +9801,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestBuildContextPack_EPSSKnownOnlyFromALoadedScore", Pkg: "./internal/app/respond",
-		File: "internal/app/respond/contextpack.go",
+		File: "internal/app/respond/contextpack_build.go",
 		Old:  "if s.epss != nil && s.epss.Loaded() {",
 		New:  "if s.epss != nil {",
 		Why:  "a catalog that has not loaded yet answers no score, and the context reports EPSS as measured",
@@ -12460,7 +12460,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestBuildContextPack_PublicRepositoryIsNotInternetFacing", Pkg: "./internal/app/respond",
-		File: "internal/app/respond/contextpack.go",
+		File: "internal/app/respond/contextpack_build.go",
 		Old:  "\t\t\tcase enrich.ConfirmsPublicRepository(p, f.ResourceID):\n\t\t\t\tpack.Exposure.PublicRepository = true\n",
 		New:  "",
 		Why:  "a public-repository peer finding is dropped, so the source disclosure is never shown",
@@ -13419,7 +13419,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestSupplyChainExposureCarriesTheVerdictsModeledReach", Pkg: "./internal/app/respond",
-		File: "internal/app/respond/contextpack.go",
+		File: "internal/app/respond/contextpack_build.go",
 		Old:  "\t\t\t\tpack.SupplyChain.noteModeledReach()\n",
 		New:  "",
 		Why:  "a package elevated for a modeled internet path is shown in the same response with its workloads' exposure unknown",
@@ -14040,6 +14040,13 @@ var mutations = []Mutation{
 		Old:  "\"InvalidGroup.NotFound\": true, \"InvalidInstanceID.NotFound\": true,",
 		New:  "\"InvalidGroup.NotFound\": true, \"InvalidGroupId.Malformed\": true, \"InvalidInstanceID.NotFound\": true,",
 		Why:  "a malformed group id reads as a group missing from the region instead of the caller's invalid argument",
+	},
+	{
+		Guard: "TestSummarizeQueue_SharedCases", Pkg: "./internal/app/govern",
+		File: "internal/app/govern/verdicts.go",
+		Old:  "\t\tif n >= 3 {\n",
+		New:  "\t\tif n >= 2 {\n",
+		Why:  "Home's verdict count folds a title family of two into one verdict while the Decisions page it links to shows two",
 	},
 }
 

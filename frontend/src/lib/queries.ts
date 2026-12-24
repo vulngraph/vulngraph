@@ -1,7 +1,7 @@
 // TanStack Query hooks + mutations over the typed api client. queryOptions-style
 // factories keep keys and fetchers colocated.
-import { useEffect } from "react";
-import { queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect } from "react";
+import { keepPreviousData, queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { clearChatStorage } from "./chatStorage";
 import { assetViewQuery, type AssetSort, type AssetView } from "./assetListParams";
 import {
@@ -177,12 +177,51 @@ function setCheckParams(params: URLSearchParams, f: FindingCheckFilter) {
   if (f.checks && f.checks.length > 0) params.set("checks", f.checks.join(","));
 }
 
+// The global search (Cmd-K) asks for a handful of each kind. Findings need
+// MIN_FINDING_SEARCH characters (the server refuses fewer); assets take any.
+export const SEARCH_RESULTS = 5;
+
+export function useSearchFindings(q: string) {
+  const term = q.trim();
+  return useQuery({
+    queryKey: ["search", "findings", term],
+    queryFn: () =>
+      api.get<FindingPage>(`/api/findings?${new URLSearchParams({ q: term, limit: String(SEARCH_RESULTS) })}`),
+    enabled: [...term].length >= MIN_FINDING_SEARCH,
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
+
+// useSearchAssets searches one kind of asset: cloud resources or code
+// (repositories and workflows).
+export function useSearchAssets(q: string, kind: "resource" | "code") {
+  const term = q.trim();
+  return useQuery({
+    queryKey: ["search", "assets", kind, term],
+    queryFn: () =>
+      api.get<AssetPage>(`/api/assets?${new URLSearchParams({ q: term, kind, limit: String(SEARCH_RESULTS) })}`),
+    enabled: [...term].length >= MIN_FINDING_SEARCH,
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
+
 // useFindings pages through findings with keyset pagination: each page
 // carries a next_cursor, fed back as ?cursor= for the following page.
-export function useFindings(filter: FindingFilter = {}) {
+//
+// keepPrevious is opt-in, for a list whose filter the reader changes in place
+// (the worklist): the previous filter's rows stay up, flagged
+// isPlaceholderData, until the new first page lands, and the reader must show
+// them as stale. A view of one subject (an asset's findings) never opts in:
+// another subject's rows must never stand in for this one's.
+export type ListOptions = { keepPrevious?: boolean };
+
+export function useFindings(filter: FindingFilter = {}, { keepPrevious = false }: ListOptions = {}) {
   return useInfiniteQuery({
     queryKey: ["findings", filter],
     initialPageParam: "",
+    placeholderData: keepPrevious ? keepPreviousData : undefined,
     retry: false,
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams();
@@ -209,11 +248,15 @@ export function useFindings(filter: FindingFilter = {}) {
 
 // useFindingClusters fetches findings grouped by check (worst-score first) — the
 // triage view that collapses thousands of instances into the few dozen real issues.
-export function useFindingClusters(filter: FindingClusterFilter = {}) {
-  return useQuery(findingClustersQuery(filter));
+// keepPrevious as for useFindings: only the clusters view, whose filters the
+// reader changes in place, opts in.
+export function useFindingClusters(filter: FindingClusterFilter = {}, { keepPrevious = false }: ListOptions = {}) {
+  return useQuery({ ...findingClustersQuery(filter), placeholderData: keepPrevious ? keepPreviousData : undefined });
 }
 
-export type FindingClusterFilter = FindingCheckFilter & { source?: string };
+// limit asks for only the worst N clusters (1–500); total_checks still counts
+// them all.
+export type FindingClusterFilter = FindingCheckFilter & { source?: string; limit?: number };
 type FindingClusters = { items: FindingCluster[]; total_checks: number; truncated: boolean };
 
 function findingClustersQuery(filter: FindingClusterFilter) {
@@ -227,6 +270,7 @@ function findingClustersQuery(filter: FindingClusterFilter) {
       const params = new URLSearchParams();
       if (filter.source) params.set("source", filter.source);
       setCheckParams(params, filter);
+      if (filter.limit) params.set("limit", String(filter.limit));
       const qs = params.toString();
       return api.get<FindingClusters>(`/api/findings/clusters${qs ? `?${qs}` : ""}`);
     },
@@ -242,12 +286,35 @@ export function useFindingSummary() {
   });
 }
 
-export function useFinding(id: string) {
-  return useQuery({
+// findingQuery is shared by useFinding and the detail route's loader, which
+// warms it when a link to the finding is hovered or focused.
+export function findingQuery(id: string) {
+  return queryOptions({
     queryKey: ["finding", id],
     queryFn: () => api.get<FindingContext>(`/api/findings/${encodeURIComponent(id)}`),
     enabled: !!id,
   });
+}
+
+export function useFinding(id: string) {
+  return useQuery(findingQuery(id));
+}
+
+// A prefetched detail read counts as fresh for this long, so moving the
+// pointer back and forth over a list does not repeat it. GET
+// /api/findings/{id} runs the finding's blast walk, so it is warmed only for
+// a list's first rows (PREVIEW_PREFETCH_ROWS) and for a link that takes
+// keyboard focus, never for every link a pointer crosses.
+export const DETAIL_PREFETCH_STALE_MS = 60_000;
+export const PREVIEW_PREFETCH_ROWS = 10;
+
+export function prefetchFinding(qc: QueryClient, id: string) {
+  return qc.prefetchQuery({ ...findingQuery(id), staleTime: DETAIL_PREFETCH_STALE_MS });
+}
+
+export function usePrefetchFinding() {
+  const qc = useQueryClient();
+  return useCallback((id: string) => void prefetchFinding(qc, id), [qc]);
 }
 
 // useBelief fetches the belief engine's grounded true-severity belief for a
@@ -874,12 +941,22 @@ export function useLLMUsage(enabled: boolean) {
   });
 }
 
-export function useAsset(id: string) {
-  return useQuery({
+// assetQuery is shared by useAsset and the detail route's loader (see
+// findingQuery).
+export function assetQuery(id: string) {
+  return queryOptions({
     queryKey: ["asset", id],
     queryFn: () => api.get<Asset>(`/api/assets/${encodeURIComponent(id)}`),
     enabled: !!id,
   });
+}
+
+export function useAsset(id: string) {
+  return useQuery(assetQuery(id));
+}
+
+export function prefetchAsset(qc: QueryClient, id: string) {
+  return qc.prefetchQuery({ ...assetQuery(id), staleTime: DETAIL_PREFETCH_STALE_MS });
 }
 
 // useBlastRadius fetches the reachability graph for an asset. direction picks
@@ -1388,6 +1465,17 @@ export function useQueue(actionClass?: string) {
   });
 }
 
+// QueueSummary mirrors GET /api/queue/summary: the open queue counted the way
+// queueVerdicts counts it, without sending the queue.
+export type QueueSummary = { proposals: number; verdicts: number };
+
+export function useQueueSummary() {
+  return useQuery({
+    queryKey: ["queue", "summary"],
+    queryFn: () => api.get<QueueSummary>("/api/queue/summary"),
+  });
+}
+
 export interface ResolveInput {
   finding_ids: string[];
   cluster_key?: string;
@@ -1421,6 +1509,15 @@ export function invalidateQueue(qc: ReturnType<typeof useQueryClient>) {
 // (count + latest). The Decisions route uses useDecisionsInfinite for paging.
 export function useDecisions() {
   return useQuery({ queryKey: ["decisions"], queryFn: () => api.get<DecisionPage>("/api/decisions") });
+}
+
+// useRecentDecisions reads only the newest `limit` decisions, for a reader that
+// shows a few rows rather than the trail.
+export function useRecentDecisions(limit: number) {
+  return useQuery({
+    queryKey: ["decisions", "recent", limit],
+    queryFn: () => api.get<DecisionPage>(`/api/decisions?limit=${limit}`),
+  });
 }
 
 // DecisionsSummary mirrors GET /api/decisions/summary — whole-trail aggregates
@@ -1503,7 +1600,9 @@ export function useDecisionsInfinite(filter: DecisionFilter = {}) {
 }
 
 export function useCompliance() {
-  return useQuery({ queryKey: ["compliance"], queryFn: () => api.get<ComplianceCoverage>("/api/compliance") });
+  // Controls are evaluated per correlate sweep, so a two-minute-old read is
+  // as current as a new one most of the time.
+  return useQuery({ queryKey: ["compliance"], queryFn: () => api.get<ComplianceCoverage>("/api/compliance"), staleTime: 2 * 60_000 });
 }
 
 // Mark a failing resource intentionally out of one control's requirement

@@ -22,6 +22,24 @@ components:
           '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
 
+    getQueueSummary:
+      get:
+        operationId: getQueueSummary
+        tags: [govern]
+        summary: Counts of the decision queue, without the queue
+        description: >
+          The same queue GET /api/queue returns, counted: `proposals` is the
+          queued clusters, `verdicts` the decisions they need once pattern
+          groups (the Decisions page's grouping) count as one. A failed read is
+          an error, never a zero count.
+        responses:
+          '200':
+            description: The queue's counts.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/QueueSummary' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+
     resolveDecision:
       post:
         operationId: resolveDecision
@@ -173,6 +191,13 @@ components:
         items:
           type: array
           items: { $ref: '#/components/schemas/QueueItem' }
+    QueueSummary:
+      type: object
+      description: The decision queue's counts. verdicts <= proposals.
+      required: [proposals, verdicts]
+      properties:
+        proposals: { type: integer, minimum: 0 }
+        verdicts: { type: integer, minimum: 0 }
     QueueItem:
       type: object
       description: One pending decision cluster (check + action class) awaiting a verdict.

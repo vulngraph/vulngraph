@@ -9,7 +9,9 @@ ON CONFLICT (finding_id) DO UPDATE SET
     fingerprint = EXCLUDED.fingerprint,
     created_at  = EXCLUDED.created_at;
 
--- name: ListResolvedVerdicts :many
--- finding_id + the context fingerprint captured when the verdict was recorded, so
+-- name: ListResolvedVerdictsFor :many
+-- finding_id + the context fingerprint captured when the verdict was recorded,
+-- for the given findings only (primary-key lookups, never the whole table), so
 -- the queue can re-surface a resolved finding whose fingerprint has since changed.
-SELECT finding_id, fingerprint FROM decision_verdicts;
+SELECT finding_id, fingerprint FROM decision_verdicts
+WHERE finding_id = ANY(@finding_ids::text[]);

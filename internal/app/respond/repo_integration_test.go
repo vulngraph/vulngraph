@@ -86,9 +86,9 @@ func TestCHRepo_DecisionsSummary_HotspotsRespectLimitParameter(t *testing.T) {
 		}
 	}
 
-	s, err := repo.DecisionsSummary(ctx)
+	hotspots, err := repo.EscalationHotspots(ctx)
 	require.NoError(t, err)
-	require.LessOrEqual(t, len(s.Hotspots), hotspotLimit,
+	require.LessOrEqual(t, len(hotspots), hotspotLimit,
 		"more than hotspotLimit findings qualified as hotspots, but the summary must cap at hotspotLimit")
 
 	// hotspotLimit itself happens to equal the OLD hardcoded literal (5) today,
@@ -231,4 +231,59 @@ func TestCHRepo_ListDecisions_FiltersAndPaginate(t *testing.T) {
 			require.NotEqual(t, mine1[1].ID, e.ID, "page 2 must not repeat a page-1 row")
 		}
 	})
+}
+
+// TestCHRepo_DecisionGroups_DerivesTheSummary pins the one-scan grouped read
+// against real ClickHouse JSON parsing: totals, quick wins and every tally
+// come out of selectDecisionGroups as the per-field queries it replaced
+// produced them, scoped here to this test's rows. A null or absent
+// sample_count, or details that do not parse, is an unknown reason.
+func TestCHRepo_DecisionGroups_DerivesTheSummary(t *testing.T) {
+	ctx := context.Background()
+	ch, err := db.NewCH(ctx, "clickhouse://graph:graph@localhost:9000/graph", 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+	repo := NewCHRepo(ch)
+
+	prefix := "groups-test-" + time.Now().Format("150405.000000") + "-"
+	t.Cleanup(func() {
+		_ = ch.Exec(ctx, "ALTER TABLE audit_events DELETE WHERE target_id LIKE ?", prefix+"%")
+	})
+	details := []string{
+		`{"outcome":"escalated","action_class":"remediate","safety_band":"safe","confidence_band":"insufficient","escalation_reason":"insufficient_confidence","sample_count":0}`,
+		`{"outcome":"suppressed_by_verdict","action_class":"remediate","safety_band":"safe"}`,
+		`{"outcome":"observed","action_class":"observe","safety_band":"safe","confidence_band":"high","sample_count":9}`,
+		`{"outcome":"parked_for_approval","action_class":"isolate","safety_band":"caution","confidence_band":"insufficient","sample_count":2}`,
+		`not json`,
+		`{"confidence_band":"insufficient","sample_count":null}`,
+	}
+	ts := time.Now().Truncate(time.Second)
+	for i, d := range details {
+		require.NoError(t, repo.Record(ctx, AuditEvent{TS: ts.Add(time.Duration(i) * time.Second), Actor: "agent",
+			Action: "decision", TargetType: "finding", TargetID: prefix + string(rune('a'+i)), Details: d}))
+	}
+
+	scoped := strings.Replace(selectDecisionGroups, "WHERE action = 'decision'", "WHERE action = 'decision' AND target_id LIKE ?", 1)
+	require.NotEqual(t, selectDecisionGroups, scoped, "the scope predicate must apply")
+	s := DecisionsSummary{ActionClasses: map[string]int{}, ConfidenceBands: map[string]int{},
+		EscalationReasons: map[string]int{}, ConfidenceReasons: map[string]int{}}
+	require.NoError(t, repo.decisionGroups(ctx, &s, scoped, prefix+"%"))
+
+	require.Equal(t, 6, s.Total)
+	require.Equal(t, 1, s.Escalated)
+	require.Equal(t, 1, s.Observed)
+	require.Equal(t, 1, s.Parked)
+	require.Equal(t, 1, s.SuppressedByVerdict)
+	require.Equal(t, 1, s.QuickWins, "safe, not observe, not suppressed by a verdict")
+	require.Equal(t, map[string]int{"remediate": 2, "observe": 1, "isolate": 1}, s.ActionClasses)
+	require.Equal(t, map[string]int{"insufficient": 3, "high": 1}, s.ConfidenceBands)
+	require.Equal(t, map[string]int{EscalationInsufficientConfidence: 1}, s.EscalationReasons)
+	require.Equal(t, map[string]int{"cold_start": 1, "thin_history": 1, "measured": 1, "unknown": 3}, s.ConfidenceReasons)
+	require.Equal(t, 1, s.ColdStartEscalations)
+
+	// The whole-trail read runs both legs and keeps the tallies initialised.
+	whole, err := repo.DecisionsSummary(ctx)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, whole.Total, 6)
+	require.NotNil(t, whole.ConfidenceReasons)
 }

@@ -1,29 +1,40 @@
+import type { QueryClient } from "@tanstack/react-query";
 import {
-  createRootRoute,
+  createRootRouteWithContext,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   Outlet,
   redirect,
+  type RouteComponent,
 } from "@tanstack/react-router";
 import { AppShell } from "./components/AppShell";
-import { Home } from "./routes/Home";
-import { Findings } from "./routes/Findings";
-import { FindingDetail } from "./routes/FindingDetail";
-import { Assets } from "./routes/Assets";
-import { AssetDetail } from "./routes/AssetDetail";
-import { Decisions } from "./routes/Decisions";
-import { Compliance } from "./routes/Compliance";
-import { Explore } from "./routes/Explore";
-import { Settings } from "./routes/Settings";
-import { Cost } from "./routes/Cost";
-import { Identity } from "./routes/Identity";
-import { DSPM } from "./routes/DSPM";
-import { DomainMonitor } from "./routes/DomainMonitor";
-import { Drift } from "./routes/Drift";
-import { OAuthConsent } from "./routes/OAuthConsent";
+import { prefetchAsset, prefetchFinding } from "./lib/queries";
 import { NotFound } from "./routes/NotFound";
 
-const rootRoute = createRootRoute({
+// Every page is its own chunk, so the first load fetches the shell and the
+// page it lands on, not the whole app.
+const Home = lazyRouteComponent(() => import("./routes/Home"), "Home");
+const Findings = lazyRouteComponent(() => import("./routes/Findings"), "Findings");
+const FindingDetail = lazyRouteComponent(() => import("./routes/FindingDetail"), "FindingDetail");
+const Assets = lazyRouteComponent(() => import("./routes/Assets"), "Assets");
+const AssetDetail = lazyRouteComponent(() => import("./routes/AssetDetail"), "AssetDetail");
+const Decisions = lazyRouteComponent(() => import("./routes/Decisions"), "Decisions");
+const Compliance = lazyRouteComponent(() => import("./routes/Compliance"), "Compliance");
+const Explore = lazyRouteComponent(() => import("./routes/Explore"), "Explore");
+const Settings = lazyRouteComponent(() => import("./routes/Settings"), "Settings");
+const Cost = lazyRouteComponent(() => import("./routes/Cost"), "Cost");
+const Identity = lazyRouteComponent(() => import("./routes/Identity"), "Identity");
+const DSPM = lazyRouteComponent(() => import("./routes/DSPM"), "DSPM");
+const DomainMonitor = lazyRouteComponent(() => import("./routes/DomainMonitor"), "DomainMonitor");
+const Drift = lazyRouteComponent(() => import("./routes/Drift"), "Drift");
+const OAuthConsent = lazyRouteComponent(() => import("./routes/OAuthConsent"), "OAuthConsent");
+
+// The router carries the app's QueryClient so a route can warm the queries
+// its page reads.
+export type RouterContext = { queryClient: QueryClient };
+
+const rootRoute = createRootRouteWithContext<RouterContext>()({
   component: () => (
     <AppShell>
       <Outlet />
@@ -35,7 +46,7 @@ const rootRoute = createRootRoute({
 
 function route<const P extends string>(
   path: P,
-  component: () => React.ReactNode,
+  component: RouteComponent,
   parent: { id: string } = rootRoute,
 ) {
   return createRoute({ getParentRoute: () => parent as typeof rootRoute, path, component });
@@ -136,9 +147,31 @@ const investigateRoute = createRoute({
   },
 });
 
-function investigateChild<const P extends string>(path: P, component: () => React.ReactNode) {
+function investigateChild<const P extends string>(path: P, component: RouteComponent) {
   return createRoute({ getParentRoute: () => investigateRoute, path, component });
 }
+
+// Hovering or focusing a link to a detail page (defaultPreload "intent")
+// loads the page's chunk. The asset page's record, a plain row read, is warmed
+// then too. The finding page's read runs the blast walk, so the route warms it
+// on navigation only; the lists warm it for their first rows and focused
+// links (prefetchFinding). Never awaited: the page renders its skeleton at once.
+const findingDetailRoute = createRoute({
+  getParentRoute: () => investigateRoute,
+  path: "/findings/$id",
+  component: FindingDetail,
+  loader: ({ context, params, preload }) => {
+    if (!preload) void prefetchFinding(context.queryClient, params.id);
+  },
+});
+const assetDetailRoute = createRoute({
+  getParentRoute: () => investigateRoute,
+  path: "/assets/$id",
+  component: AssetDetail,
+  loader: ({ context, params }) => {
+    void prefetchAsset(context.queryClient, params.id);
+  },
+});
 
 
 export const routeTree = rootRoute.addChildren([
@@ -165,10 +198,10 @@ export const routeTree = rootRoute.addChildren([
   investigateRoute.addChildren([
     investigateChild("/graph", Explore),
     investigateChild("/findings", Findings),
-    investigateChild("/findings/$id", FindingDetail),
+    findingDetailRoute,
     investigateChild("/drift", Drift),
     investigateChild("/assets", Assets),
-    investigateChild("/assets/$id", AssetDetail),
+    assetDetailRoute,
     investigateChild("/identity", Identity),
     investigateChild("/dspm", DSPM),
     investigateChild("/domains", DomainMonitor),
@@ -176,7 +209,20 @@ export const routeTree = rootRoute.addChildren([
   ]),
 ]);
 
-export const router = createRouter({ routeTree });
+// routerOptions is shared with the test harness. Links preload on intent: the
+// target page's code chunk, and for detail pages their main read. The query
+// cache, not the router, decides freshness (defaultPreloadStaleTime 0).
+export const routerOptions = {
+  defaultPreload: "intent",
+  defaultPreloadStaleTime: 0,
+} as const;
+
+// context.queryClient is set by RouterProvider in main.tsx.
+export const router = createRouter({
+  routeTree,
+  ...routerOptions,
+  context: { queryClient: undefined as unknown as QueryClient },
+});
 
 declare module "@tanstack/react-router" {
   interface Register {

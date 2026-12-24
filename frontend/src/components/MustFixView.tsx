@@ -22,7 +22,7 @@ import { StalenessNote } from "./MustFixBadge";
 // the banner, the urgency evidence column, and the empty-state probe below.
 // filter is the toolbar's shared filters, applied on the server like All's.
 export function MustFixView({ filter = {} }: { filter?: FindingFilter }) {
-  const query = useFindings({ ...filter, must_fix: true, sort: "score" });
+  const query = useFindings({ ...filter, must_fix: true, sort: "score" }, { keepPrevious: true });
   const narrowed = isNarrowed(filter);
 
   // An empty must-fix list has two very different causes, which must not both

@@ -345,6 +345,7 @@ func newMux(h Handlers) *http.ServeMux {
 	}
 
 	mux.HandleFunc("GET /api/queue", authH.RequireAuth(h.Govern.Queue))
+	mux.HandleFunc("GET /api/queue/summary", authH.RequireAuth(h.Govern.QueueSummary))
 	mux.HandleFunc("POST /api/queue/resolve", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Govern.Resolve))))
 	// JIT email-link endpoints — NOT session-authed; the HMAC token is the credential.
 	// GET renders a confirmation page only (safe against link prefetch); the POST

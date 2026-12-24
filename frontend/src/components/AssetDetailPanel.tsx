@@ -4,7 +4,7 @@ import { ChevronDown, ChevronUp, X, Sparkles, ExternalLink } from "lucide-react"
 import { useAsset, useAssetChanges, useBlastRadius, useFindings } from "../lib/queries";
 import { REACH_NOT_MEASURED } from "../lib/graphStatus";
 import { openAssistant } from "../lib/assistant";
-import { ErrorNote, ScoreBadge, SeverityBadge } from "./ui";
+import { ErrorNote, ScoreBadge, SeverityBadge, Skeleton } from "./ui";
 import { MustFixBadge } from "./MustFixBadge";
 import { providerClass, providerLabel, providerTitle, typeMetaFor } from "../lib/assetMeta";
 import { SlideOver } from "./SlideOver";
@@ -323,7 +323,8 @@ interface Props {
 export function AssetDetailPanel({ assetId, onClose }: Props) {
   return (
     <SlideOver open={assetId !== null} onClose={onClose} title="Asset detail" width="520px">
-      {assetId && <PanelBody assetId={assetId} onClose={onClose} />}
+      {/* Keyed by asset: no state or read of one asset survives into the next. */}
+      {assetId && <PanelBody key={assetId} assetId={assetId} onClose={onClose} />}
     </SlideOver>
   );
 }
@@ -399,7 +400,7 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
               </div>
             </>
           ) : asset.isLoading ? (
-            <span className="text-[13px] text-text-3">Loading…</span>
+            <span aria-busy="true"><span className="sr-only">Loading…</span><Skeleton className="h-5 w-56" /></span>
           ) : (
             <span className="text-[13px] text-text-3">{assetId}</span>
           )}

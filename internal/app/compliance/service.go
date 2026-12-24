@@ -12,6 +12,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/ciem"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/checks"
+	"github.com/vulngraph/vulngraph/pkg/concurrent"
 )
 
 // CheckIDs supplies the check_ids that have open findings, split into live
@@ -140,25 +141,42 @@ func NewService(findings CheckIDs, inventory Inventory, registry *checks.Registr
 // Uses a distinct-check_id query so accuracy is not bounded by the findings
 // page size.
 func (s *Service) Compute(ctx context.Context) (Coverage, error) {
-	// Empty source = all sources; controls map to checks from cspm, ciem, k8s, etc.
-	open, err := s.findings.OpenCheckIDs(ctx, "")
-	if err != nil {
-		return Coverage{}, fmt.Errorf("Compute: %w", err)
-	}
-	ev, err := s.assessedChecks(ctx)
+	// The inventory assessment is independent of the findings side, which
+	// reads the open checks and the exceptions at once and then the live
+	// evidence they select: the two sides run at once.
+	var (
+		open     finding.OpenChecks
+		ev       assessment
+		exc      exceptionIndex
+		evidence liveEvidence
+	)
+	err := concurrent.Reads(ctx,
+		func(ctx context.Context) (err error) {
+			ev, err = s.assessedChecks(ctx)
+			return err
+		},
+		func(ctx context.Context) error {
+			err := concurrent.Reads(ctx,
+				func(ctx context.Context) (err error) {
+					// Empty source = all sources; controls map to checks from cspm, ciem, k8s, etc.
+					open, err = s.findings.OpenCheckIDs(ctx, "")
+					return err
+				},
+				func(ctx context.Context) (err error) {
+					exc, err = s.activeExceptions(ctx)
+					return err
+				})
+			if err != nil {
+				return err
+			}
+			evidence, err = s.readLiveEvidence(ctx, setOf(open.Live), exc)
+			return err
+		})
 	if err != nil {
 		return Coverage{}, fmt.Errorf("Compute: %w", err)
 	}
 
 	live, declared := setOf(open.Live), setOf(open.Declared)
-	exc, err := s.activeExceptions(ctx)
-	if err != nil {
-		return Coverage{}, fmt.Errorf("Compute: %w", err)
-	}
-	evidence, err := s.readLiveEvidence(ctx, live, exc)
-	if err != nil {
-		return Coverage{}, fmt.Errorf("Compute: %w", err)
-	}
 
 	cov := Coverage{Total: len(controls), Controls: make([]Status, 0, len(controls)), Clouds: sortedClouds(ev.clouds)}
 	// Per-framework rollup: a control counts toward every framework it satisfies.
@@ -335,11 +353,19 @@ func (s *Service) assessedChecks(ctx context.Context) (assessment, error) {
 	for _, c := range controls {
 		ids = append(ids, c.CheckIDs...)
 	}
-	samples, err := s.inventory.Samples(ctx, s.evidenceSpec(ids))
-	if err != nil {
-		return assessment{}, fmt.Errorf("assessedChecks: %w", err)
-	}
-	clouds, err := s.clouds(ctx)
+	var (
+		samples []asset.Asset
+		clouds  map[string]CloudEvidence
+	)
+	err := concurrent.Reads(ctx,
+		func(ctx context.Context) (err error) {
+			samples, err = s.inventory.Samples(ctx, s.evidenceSpec(ids))
+			return err
+		},
+		func(ctx context.Context) (err error) {
+			clouds, err = s.clouds(ctx)
+			return err
+		})
 	if err != nil {
 		return assessment{}, fmt.Errorf("assessedChecks: %w", err)
 	}

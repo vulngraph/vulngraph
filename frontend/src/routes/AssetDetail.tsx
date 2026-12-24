@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useAsset, useAssetLocations, useBlastRadius, useFinding, useFindings, useAssetChanges } from "../lib/queries";
 import type { Finding } from "../lib/api";
-import { BackLink, Card, Empty, ErrorNote, KevBadge, Loading, ScoreBadge, SeverityBadge } from "../components/ui";
+import { BackLink, Card, DetailSkeleton, Empty, ErrorNote, KevBadge, Loading, ScoreBadge, SeverityBadge } from "../components/ui";
 import { GraphView } from "../components/GraphView";
 import { GlobeIcon, headerTypeLabel, providerClass, providerLabel, providerTitle, typeMetaFor } from "../lib/assetMeta";
 import { timeAgo as timeAgoBase } from "../lib/format";
@@ -93,7 +93,7 @@ export function AssetDetail() {
     <div>
       <BackLink to="/investigate/assets" label="Assets" />
 
-      {asset.isLoading && <Loading />}
+      {asset.isLoading && <DetailSkeleton />}
       {asset.isError && <ErrorNote message={(asset.error as Error).message} />}
       {asset.data && (
         <>
@@ -369,7 +369,7 @@ function AssetFindingRow({ finding: f }: { finding: Finding }) {
 
       {open && (
         <div className="border-t border-border-subtle/40 px-3 pb-3 pt-2">
-          {detail.isLoading && <div className="text-[11px] text-text-3">Loading…</div>}
+          {detail.isLoading && <Loading rows={2} />}
           {ctx && (
             <div className="space-y-2">
               {ctx.remediation && (

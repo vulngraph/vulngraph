@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { server } from "../../test/setup";
 import { meHandler } from "../../test/handlers";
 import { renderApp } from "../../test/render";
-import { SETTINGS_SECTION_IDS } from "../../routes/Settings";
+import { SETTINGS_SECTION_IDS } from "../../routes/settingsSections";
 
 // A page that needs nothing from the API beyond the session, so these tests
 // exercise the shell alone.
@@ -13,8 +13,11 @@ beforeEach(() => {
   localStorage.clear();
 });
 
+// The shell draws before /api/auth/me answers; the signed-in email in the top
+// bar marks the session (and so the role's sidebar entries) as loaded.
 async function mainNav() {
-  return screen.findByRole("navigation", { name: "Main" });
+  await screen.findByTitle(/@example\.com$/);
+  return screen.getByRole("navigation", { name: "Main" });
 }
 
 // The sidebar's outer element: the drawer on a phone, the column on desktop.

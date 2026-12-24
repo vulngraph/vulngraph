@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import type { Finding } from "../lib/api";
-import { useBulkSuppress, useIsAdmin, type useFindings } from "../lib/queries";
+import { PREVIEW_PREFETCH_ROWS, useBulkSuppress, useIsAdmin, usePrefetchFinding, type useFindings } from "../lib/queries";
 import { useInfiniteSentinel } from "../lib/useInfiniteSentinel";
 import { ErrorNote, KevBadge, Loading, ScoreBadge } from "./ui";
 import { BulkSuppressBar, type BulkAccent } from "./BulkSuppressBar";
@@ -47,9 +47,13 @@ export function FindingWorklist({
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const bulk = useBulkSuppress();
+  const prefetch = usePrefetchFinding();
 
   const { data, isLoading, isError, error, hasNextPage, isFetchingNextPage } = query;
-  useInfiniteSentinel(sentinelRef, query);
+  // The previous filter's rows, kept up while the new filter's first page
+  // loads: dimmed and marked busy, and never paged further.
+  const stale = query.isPlaceholderData;
+  useInfiniteSentinel(sentinelRef, { ...query, hasNextPage: hasNextPage && !stale });
 
   const items = useMemo(
     () => (data?.pages.flatMap((p) => p.items) ?? []).filter((f) => !f.is_suppressed),
@@ -87,7 +91,8 @@ export function FindingWorklist({
 
       {isLoading && <Loading />}
       {isError && <ErrorNote message={(error as Error).message} />}
-      {!isLoading && !isError && items.length === 0 && emptyState}
+      {stale && items.length === 0 && <Loading rows={3} />}
+      {!isLoading && !isError && !stale && items.length === 0 && emptyState}
 
       {items.length > 0 && (
         <>
@@ -105,7 +110,11 @@ export function FindingWorklist({
             />
           )}
 
-          <table className="w-full border-collapse text-sm">
+          <table
+            aria-busy={stale || undefined}
+            data-stale={stale ? "true" : undefined}
+            className={`w-full border-collapse text-sm transition-opacity ${stale ? "opacity-50" : ""}`}
+          >
             <thead>
               <tr className="border-b border-border-subtle text-left text-[11px] uppercase text-text-3 max-md:flex">
                 {isAdmin && (
@@ -120,10 +129,13 @@ export function FindingWorklist({
               </tr>
             </thead>
             <tbody>
-              {items.map((f) => (
+              {items.map((f, i) => (
                 <tr
                   key={f.id}
                   onClick={() => setSelectedFindingId(f.id)}
+                  // The first rows are what a reader opens; warming every row a
+                  // pointer crosses would run a blast walk per row.
+                  onMouseEnter={i < PREVIEW_PREFETCH_ROWS ? () => prefetch(f.id) : undefined}
                   className="group cursor-pointer border-b border-border-subtle/50 align-top hover:bg-surface-2/40 max-md:flex max-md:flex-wrap max-md:items-start"
                 >
                   {isAdmin && (
@@ -148,6 +160,7 @@ export function FindingWorklist({
                         to="/investigate/findings/$id"
                         params={{ id: f.id }}
                         onClick={(e) => e.stopPropagation()}
+                        onFocus={() => prefetch(f.id)}
                         title="Open the full finding page"
                         className="text-[11px] text-text-3 hover:text-teal"
                       >

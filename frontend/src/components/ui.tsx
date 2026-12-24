@@ -127,12 +127,62 @@ export function Empty({ message }: { message: string }) {
   );
 }
 
-export function Loading() {
+// Skeleton is one placeholder bar. Loading states draw the shape of what is
+// coming instead of a word, so the page does not jump when data lands.
+export function Skeleton({ className = "" }: { className?: string }) {
+  return <span aria-hidden="true" className={`vg-skel block ${className}`} />;
+}
+
+// Loading is the default loading state: a few skeleton rows, announced once to
+// screen readers as "Loading…".
+export function Loading({ rows = 4, label = "Loading…" }: { rows?: number; label?: string }) {
   return (
-    <div className="p-10 text-center">
-      <div className="inline-flex items-center gap-2 text-[13px] text-text-3">
-        <span className="h-1.5 w-1.5 rounded-full bg-teal animate-pulse" />
-        Loading…
+    <div aria-busy="true" className="space-y-2.5 py-4" data-testid="loading">
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: rows }, (_, i) => (
+        <Skeleton key={i} className={i === 0 ? "h-4 w-2/5" : "h-9 w-full"} />
+      ))}
+    </div>
+  );
+}
+
+// PageSkeleton stands in for a whole page while its code or first data loads:
+// a title, a row of stat cards and a table.
+export function PageSkeleton({ label = "Loading…" }: { label?: string }) {
+  return (
+    <div aria-busy="true" data-testid="page-skeleton">
+      <span className="sr-only">{label}</span>
+      <Skeleton className="mb-2 h-6 w-48" />
+      <Skeleton className="mb-6 h-4 w-80 max-w-full" />
+      <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-20 rounded-card" />)}
+      </div>
+      <div className="space-y-2">
+        {[0, 1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-10" />)}
+      </div>
+    </div>
+  );
+}
+
+// DetailSkeleton stands in for a finding or asset page while its record
+// loads: the title, its chips, and the two columns of cards below.
+export function DetailSkeleton({ label = "Loading…" }: { label?: string }) {
+  return (
+    <div aria-busy="true" data-testid="detail-skeleton">
+      <span className="sr-only">{label}</span>
+      <Skeleton className="mb-3 h-7 w-3/5" />
+      <div className="mb-6 flex gap-2">
+        {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-5 w-16" />)}
+      </div>
+      <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
+        <div className="space-y-4">
+          <Skeleton className="h-40 rounded-card" />
+          <Skeleton className="h-28 rounded-card" />
+        </div>
+        <div className="space-y-4">
+          <Skeleton className="h-24 rounded-card" />
+          <Skeleton className="h-24 rounded-card" />
+        </div>
       </div>
     </div>
   );

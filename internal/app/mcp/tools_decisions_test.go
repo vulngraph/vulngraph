@@ -18,11 +18,12 @@ import (
 // fakeTrail is the decision trail behind the real respond.Handler, so MCP and
 // REST are driven by one source.
 type fakeTrail struct {
-	events  []respond.AuditEvent
-	summary respond.DecisionsSummary
-	err     error
-	log     *reads
-	gotLim  *int
+	events   []respond.AuditEvent
+	summary  respond.DecisionsSummary
+	hotspots []respond.EscalationHotspot
+	err      error
+	log      *reads
+	gotLim   *int
 }
 
 func (f fakeTrail) ListDecisions(_ context.Context, _ time.Time, _ string, limit int, _ respond.DecisionFilter) ([]respond.AuditEvent, error) {
@@ -34,6 +35,11 @@ func (f fakeTrail) ListDecisions(_ context.Context, _ time.Time, _ string, limit
 func (f fakeTrail) DecisionsSummary(context.Context) (respond.DecisionsSummary, error) {
 	f.log.add("DecisionsSummary")
 	return f.summary, f.err
+}
+
+func (f fakeTrail) EscalationHotspots(context.Context) ([]respond.EscalationHotspot, error) {
+	f.log.add("EscalationHotspots")
+	return f.hotspots, f.err
 }
 
 type trailFindings struct{}
@@ -194,6 +200,10 @@ func (c clampedTrail) DecisionsSummary(ctx context.Context) (respond.DecisionsSu
 	return fakeTrail(c).DecisionsSummary(ctx)
 }
 
+func (c clampedTrail) EscalationHotspots(ctx context.Context) ([]respond.EscalationHotspot, error) {
+	return fakeTrail(c).EscalationHotspots(ctx)
+}
+
 func TestListDecisions_PagesWithTheCursor(t *testing.T) {
 	events := trailEvents(2)
 	fx := newDecisionFixture(fakeTrail{events: events}, fakeQueue{})
@@ -230,9 +240,9 @@ func TestGetDecisionsSummary_MatchesREST(t *testing.T) {
 	summary := respond.DecisionsSummary{
 		Total: 10, Observed: 6, Escalated: 3, Parked: 1, QuickWins: 2, UniqueResources: 4,
 		ActionClasses: map[string]int{"observe": 6}, ConfidenceBands: map[string]int{"high": 7},
-		Hotspots: []respond.EscalationHotspot{{TargetID: "fa", Count: 4, Latest: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}},
 	}
-	fx := newDecisionFixture(fakeTrail{summary: summary}, fakeQueue{})
+	hotspots := []respond.EscalationHotspot{{TargetID: "fa", Count: 4, Latest: time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)}}
+	fx := newDecisionFixture(fakeTrail{summary: summary, hotspots: hotspots}, fakeQueue{})
 
 	got := fencedBody(t, callTool(t, viewerCtx(), fx.h, "get_decisions_summary", nil))
 	rest := restBody(t, fx.rest.DecisionsSummary, "/api/decisions/summary")
@@ -280,7 +290,7 @@ func TestDecisionTools_NeverMutate(t *testing.T) {
 		}
 	}
 	for _, called := range fx.log.got() {
-		require.Contains(t, []string{"ListDecisions", "DecisionsSummary", "Queue"}, called)
+		require.Contains(t, []string{"ListDecisions", "DecisionsSummary", "EscalationHotspots", "Queue"}, called)
 	}
 	for _, tl := range listedTools(t, adminCtx(), fx.h) {
 		require.NotContains(t, []string{"resolve_queue", "approve_decision", "deny_decision", "resolve_decision"}, tl)

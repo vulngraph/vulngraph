@@ -11,6 +11,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/memory"
 	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
+	"github.com/vulngraph/vulngraph/pkg/concurrent"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -22,9 +23,10 @@ const pendingScanLimit = 1000
 // Verdicts stores governor verdicts. PGRepo implements it.
 type Verdicts interface {
 	Upsert(ctx context.Context, findingID, clusterKey string, verdict Verdict, actor, note, fingerprint string) error
-	// ResolvedFingerprints maps a resolved finding id to the context fingerprint
-	// captured when its verdict was recorded (empty if none was known).
-	ResolvedFingerprints(ctx context.Context) (map[string]string, error)
+	// ResolvedFingerprints maps each of findingIDs that carries a verdict to
+	// the context fingerprint captured when its verdict was recorded (empty if
+	// none was known). A finding without a verdict is absent.
+	ResolvedFingerprints(ctx context.Context, findingIDs []string) (map[string]string, error)
 }
 
 // Pending reads the cached decisions awaiting a governor. reasoncache.Service
@@ -162,31 +164,52 @@ func (s *Service) Queue(ctx context.Context, actionClass string) ([]QueueItem, e
 	if err != nil {
 		return nil, fmt.Errorf("Queue: %w", err)
 	}
-	resolved, err := s.verdicts.ResolvedFingerprints(ctx)
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	ids := make([]string, len(entries))
+	for i, e := range entries {
+		ids[i] = e.FindingID
+	}
+
+	// The verdicts, the findings and the policy are independent reads of the
+	// pending set, so they run at once. The findings read covers entries a
+	// verdict then drops too; pendingScanLimit bounds it either way.
+	var (
+		resolved map[string]string
+		findings []finding.Finding
+		pol      *PolicySnapshot
+	)
+	err = concurrent.Reads(ctx,
+		func(ctx context.Context) (err error) {
+			resolved, err = s.verdicts.ResolvedFingerprints(ctx, ids)
+			return err
+		},
+		func(ctx context.Context) (err error) {
+			findings, err = s.findings.ByIDs(ctx, ids)
+			return err
+		},
+		func(ctx context.Context) error {
+			pol = s.readPolicy(ctx)
+			return nil
+		})
 	if err != nil {
 		return nil, fmt.Errorf("Queue: %w", err)
 	}
 
-	// Drop resolved decisions, then resolve the rest to finding context. A verdict
-	// holds only while the finding's context is unchanged: if the fingerprint has
-	// moved since the verdict (worsened — new exposure/KEV/privesc, a score-band
-	// shift), the standing verdict no longer applies and the finding re-surfaces.
-	var ids []string
+	// Drop resolved decisions. A verdict holds only while the finding's context
+	// is unchanged: if the fingerprint has moved since the verdict (worsened —
+	// new exposure/KEV/privesc, a score-band shift), the standing verdict no
+	// longer applies and the finding re-surfaces.
 	pending := entries[:0]
 	for _, e := range entries {
 		if fp, ok := resolved[e.FindingID]; ok && fp == e.Fingerprint {
 			continue
 		}
 		pending = append(pending, e)
-		ids = append(ids, e.FindingID)
 	}
 	if len(pending) == 0 {
 		return nil, nil
-	}
-
-	findings, err := s.findings.ByIDs(ctx, ids)
-	if err != nil {
-		return nil, fmt.Errorf("Queue: %w", err)
 	}
 	byID := make(map[string]finding.Finding, len(findings))
 	for _, f := range findings {
@@ -194,9 +217,23 @@ func (s *Service) Queue(ctx context.Context, actionClass string) ([]QueueItem, e
 	}
 
 	items, dominantResourceType := clusterQueue(pending, byID)
-	items = s.applyPolicyRules(ctx, items)
+	items = applyPolicyRules(pol, items)
 	items = s.annotateTeachingValue(ctx, items, dominantResourceType)
 	return items, nil
+}
+
+// readPolicy is the remediation policy, or nil when none is wired or it
+// cannot be read (applyPolicyRules then leaves every item as it is).
+func (s *Service) readPolicy(ctx context.Context) *PolicySnapshot {
+	if s.policy == nil {
+		return nil
+	}
+	pol, err := s.policy.Get(ctx)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("govern: policy unavailable; queue items keep their cached outcome")
+		return nil
+	}
+	return &pol
 }
 
 // applyPolicyRules re-labels each queue item's Outcome against the remediation
@@ -209,19 +246,15 @@ func (s *Service) Queue(ctx context.Context, actionClass string) ([]QueueItem, e
 //     below it escalates.
 //
 // Every outcome waits for a human: there is no rule under which a queue item
-// proceeds on its own (ADR 087). Best-effort — if the policy cannot be fetched
-// all items are returned unchanged.
+// proceeds on its own (ADR 087). Best-effort — without a policy (nil: none
+// wired, or it could not be fetched) all items are returned unchanged.
 //
 // This does NOT gate any real action: it runs after respond.Decide already
 // made and cached the gated decision for every item that reaches this
 // queue, and nothing reads the re-labeled Outcome to drive an executor.
-func (s *Service) applyPolicyRules(ctx context.Context, items []QueueItem) []QueueItem {
-	if s.policy == nil || len(items) == 0 {
+func applyPolicyRules(pol *PolicySnapshot, items []QueueItem) []QueueItem {
+	if pol == nil || len(items) == 0 {
 		return items
-	}
-	pol, err := s.policy.Get(ctx)
-	if err != nil {
-		return items // fail open: policy unavailable, show every item with its original outcome
 	}
 
 	out := items[:0]
@@ -283,16 +316,13 @@ func (s *Service) annotateTeachingValue(ctx context.Context, items []QueueItem, 
 		counts[keyOf(it)]++
 	}
 
-	// Memoize the confidence lookup per unique key: many queue items share the
-	// same (action class, dominant resource type) key (that's exactly what
-	// Unlocks measures), and each lookup is a Postgres round trip. A failed
-	// lookup must not be cached as a zero-value success, so the cache stores
-	// whether the lookup succeeded alongside the result.
-	type cachedConfidence struct {
-		conf memory.Confidence
-		ok   bool
-	}
-	cache := make(map[confKey]cachedConfidence, len(counts))
+	// One confidence lookup per unique key: many queue items share the same
+	// (action class, dominant resource type) key (that's exactly what Unlocks
+	// measures), and each lookup is a Postgres round trip, so the lookups run
+	// concurrently, bounded. A failed lookup must not be cached as a zero-value
+	// success, so the cache stores whether the lookup succeeded alongside the
+	// result. A key with no resource type is never looked up (see below).
+	cache := s.lookupConfidence(ctx, counts)
 
 	isHigh := make(map[confKey]bool, len(items))
 	for i := range items {
@@ -308,12 +338,7 @@ func (s *Service) annotateTeachingValue(ctx context.Context, items []QueueItem, 
 			// skip the lookup and leave the confidence unknown.
 			continue
 		}
-		cached, hit := cache[k]
-		if !hit {
-			conf, err := s.confidence.Confidence(ctx, k.actionClass, k.resourceType)
-			cached = cachedConfidence{conf: conf, ok: err == nil}
-			cache[k] = cached
-		}
+		cached := cache[k]
 		if !cached.ok {
 			// Best-effort: leave the CONFIDENCE fields at zero and leave
 			// ConfidenceKnown false, so neither the sort below nor the UI reads

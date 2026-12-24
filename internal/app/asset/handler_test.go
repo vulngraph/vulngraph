@@ -9,54 +9,11 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
-
-// TestListRejectsFiltersWithSortRisk pins the fix for a silently-dropped filter.
-//
-// sort=risk short-circuits into listByRisk, which ranks the whole estate from the
-// finding store — it never builds a Filter, so every inventory parameter sent
-// with it was ignored. min_score was the dangerous one: `?sort=risk&min_score=90`
-// answered 200 with the unfiltered top-100, which reads as "these are the assets
-// scoring 90+". On a security tool a filter that silently does nothing is worse
-// than an error, because the caller trusts the narrower claim.
-func TestListRejectsFiltersWithSortRisk(t *testing.T) {
-	// svc/risk are nil: the rejection must happen before either is touched.
-	h := NewHandler(nil, nil)
-
-	for _, q := range []string{
-		"sort=risk&min_score=90",
-		"sort=risk&provider=aws",
-		"sort=risk&type=k8s_pod",
-		"sort=risk&q=prod",
-		"sort=risk&exposed=true",
-		"sort=risk&cursor=abc",
-	} {
-		w := httptest.NewRecorder()
-		h.List(w, httptest.NewRequest(http.MethodGet, "/api/assets?"+q, nil))
-		require.Equal(t, http.StatusBadRequest, w.Code, "?%s must be rejected, not silently unfiltered", q)
-
-		var body map[string]any
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
-		require.Contains(t, w.Body.String(), "sort=risk",
-			"?%s: the error must say which combination is unsupported", q)
-	}
-}
-
-// A bare sort=risk, and the falsey forms of the boolean/numeric filters, are not
-// filters at all — they must still reach the risk view. This is what the UI
-// sends (frontend/src/routes/Assets.tsx builds either the risk filter or the
-// inventory filters, never both), so the rejection above must not break it.
-func TestListAcceptsBareSortRisk(t *testing.T) {
-	h := NewHandler(nil, nil) // risk == nil: listByRisk answers an empty page
-	for _, q := range []string{"sort=risk", "sort=risk&exposed=false", "sort=risk&min_score=0"} {
-		w := httptest.NewRecorder()
-		h.List(w, httptest.NewRequest(http.MethodGet, "/api/assets?"+q, nil))
-		require.Equal(t, http.StatusOK, w.Code, "?%s is the risk view with no filters and must be served", q)
-	}
-}
 
 // A malformed query parameter is a 400, never an unfiltered page: the caller
 // trusts that the page it got is the page it asked for. Matches GET /api/findings.
@@ -71,20 +28,23 @@ func TestListRejectsInvalidParams(t *testing.T) {
 		"min_score=-5",
 		"sort=risk&limit=abc",
 		"sort=risk&limit=-1",
+		"kind=database",
+		"running=maybe",
+		"tag==prod",
+		"seen_within=forever",
+		"seen_within=400d",
+		"environment=qa",
+		"exposure=public",
+		"risk_band=severe",
+		"risk_band=critical",
+		"kev=perhaps",
+		"min_risk=101",
+		"q=10.0.0.0/4",
 	} {
 		w := httptest.NewRecorder()
 		h.List(w, httptest.NewRequest(http.MethodGet, "/api/assets?"+q, nil))
 		require.Equal(t, http.StatusBadRequest, w.Code, "?%s must be rejected", q)
 		require.Contains(t, w.Header().Get("Content-Type"), "application/problem+json", "?%s", q)
-	}
-}
-
-func TestListAcceptsValidParams(t *testing.T) {
-	h := NewHandler(nil, nil)
-	for _, q := range []string{"sort=risk&exposed=false&limit=5", "sort=risk&min_score=0"} {
-		w := httptest.NewRecorder()
-		h.List(w, httptest.NewRequest(http.MethodGet, "/api/assets?"+q, nil))
-		require.Equal(t, http.StatusOK, w.Code, "?%s", q)
 	}
 }
 
@@ -97,34 +57,23 @@ func TestParseListFilter(t *testing.T) {
 		"min_score=70":              {MinScore: 70},
 		"exposed=false":             {Exposed: false},
 		"exposed=true":              {Exposed: true},
-		"type=iam_role&q=x&limit=5": {Type: "iam_role", Search: "x", Limit: 5},
+		"exposure=any":              {Exposed: true},
+		"exposure=confirmed":        {Exposure: PublicAccessConfirmed},
+		"type=iam_role&q=x&limit=5": {Type: "iam_role", Term: SearchTerm{Raw: "x", Kind: SearchText, Value: "x"}, Limit: 5},
+		"kind=software&sort=name":   {Kind: KindSoftware, Sort: SortName},
+		"account_id=1&account_id=2&region=eu-west-1": {Accounts: []string{"1", "2"}, Regions: []string{"eu-west-1"}},
+		"tag=team=payments&tag=env":                  {Tags: []TagFilter{{Key: "team", Value: "payments", HasValue: true}, {Key: "env"}}},
+		"tag=k=":                                     {Tags: []TagFilter{{Key: "k", Value: "", HasValue: true}}},
+		"seen_within=7d":                             {SeenWithin: 7 * 24 * time.Hour},
+		"seen_within=36h":                            {SeenWithin: 36 * time.Hour},
+		"running=yes":                                {Running: RunningFilter{State: RunningYes}},
+		"owner=%20payments%20":                       {Owner: OwnerFilter{Team: "payments"}},
 	} {
 		v, err := url.ParseQuery(q)
 		require.NoError(t, err)
 		got, err := ParseListFilter(v)
 		require.NoError(t, err, "?%s must be accepted", q)
 		require.Equal(t, want, got, "?%s", q)
-	}
-}
-
-func TestUnsupportedRiskParams(t *testing.T) {
-	// Stable order, so the error message is deterministic.
-	got := unsupportedRiskParams(url.Values{
-		"sort":      []string{"risk"},
-		"min_score": []string{"90"},
-		"provider":  []string{"aws"},
-	})
-	require.Equal(t, []string{"provider", "min_score"}, got)
-
-	require.Empty(t, unsupportedRiskParams(url.Values{"sort": []string{"risk"}}))
-	require.Empty(t, unsupportedRiskParams(url.Values{
-		"sort": []string{"risk"}, "exposed": []string{"false"}, "min_score": []string{"0"}, "q": []string{""},
-	}))
-
-	// Every filter the inventory path reads must be listed, or the next one added
-	// there will be silently dropped here again.
-	for _, p := range []string{"provider", "type", "region", "account_id", "q", "exposed", "min_score", "cursor"} {
-		require.Contains(t, riskIgnoredParams, p)
 	}
 }
 
@@ -290,11 +239,9 @@ func TestList_ExposureClaimFollowsTheAssetReadRule(t *testing.T) {
 	repo.edges["graded-none"] = []Edge{{SrcID: "graded-none", EdgeType: "exposed_to_internet", DstID: "internet",
 		Properties: map[string]string{EdgePropPublicAccess: PublicAccessNone}}}
 
-	w := httptest.NewRecorder()
-	NewHandler(NewService(repo), nil).List(w, httptest.NewRequest(http.MethodGet, "/api/assets", nil))
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	var page assetPage
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+	lf := &listFake{fakeRepo: repo}
+	code, page, body := getList(t, listHandler(lf, nil, nil), "")
+	require.Equal(t, http.StatusOK, code, body)
 	got := map[string]string{}
 	for _, it := range page.Items {
 		got[it.ID] = it.ExposureTier

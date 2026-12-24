@@ -117,6 +117,19 @@ func (f *fakeRepo) ByResourceIDs(_ context.Context, ids []string) ([]Finding, er
 	return out, nil
 }
 
+func (f *fakeRepo) RankResources(ctx context.Context, sel RankSelect) ([]RankedResource, error) {
+	ranked, _ := f.RiskiestResources(ctx, sel.Limit)
+	out := make([]RankedResource, len(ranked))
+	for i, rr := range ranked {
+		out[i] = RankedResource{ResourceRisk: rr}
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) TopFindingByResource(context.Context, []string) (map[string]TopFinding, error) {
+	return map[string]TopFinding{}, nil
+}
+
 func (f *fakeRepo) RiskiestResources(_ context.Context, limit int) ([]ResourceRisk, error) {
 	byRes, _ := f.RiskByResource(context.Background(), distinctResources(f.stored))
 	out := make([]ResourceRisk, 0, len(byRes))

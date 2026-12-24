@@ -222,6 +222,9 @@ export type DriftAnalysis = Schemas["DriftAnalysis"];
 export type DriftAnalysisList = Schemas["DriftAnalysisList"];
 export type Asset = Schemas["Asset"];
 export type AssetPage = Schemas["AssetPage"];
+export type AssetRow = Schemas["AssetRow"];
+export type AssetFacets = Schemas["AssetFacets"];
+export type AssetTagValues = Schemas["AssetTagValues"];
 export type AssetSummary = Schemas["AssetSummary"];
 export type AssetFindingCounts = Schemas["AssetFindingCounts"];
 // The identity census. Deliberately NOT derivable from AssetSummary.by_type —

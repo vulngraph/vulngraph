@@ -1,0 +1,435 @@
+package asset
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"sort"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+// listFake is the list storage over fakeRepo's assets: List's filtering is
+// fakeRepo's (provider, type, search, ids); the footprint and facet reads are
+// canned.
+type listFake struct {
+	*fakeRepo
+	runners    map[string][]RunnerCount
+	running    map[string]int
+	workloads  map[string]RunnerCount
+	names      map[string]string
+	runnersErr error
+	listCalls  []Filter
+}
+
+func newListFake() *listFake {
+	return &listFake{fakeRepo: newFakeRepo(), runners: map[string][]RunnerCount{}, running: map[string]int{},
+		workloads: map[string]RunnerCount{}, names: map[string]string{}}
+}
+
+func (f *listFake) List(ctx context.Context, filter Filter) ([]Asset, error) {
+	f.listCalls = append(f.listCalls, filter)
+	return f.fakeRepo.List(ctx, filter)
+}
+
+func (f *listFake) ListScan(ctx context.Context, filter Filter, n int) ([]Asset, error) {
+	filter.Limit = n
+	return f.fakeRepo.List(ctx, filter)
+}
+
+func (f *listFake) MatchingIDs(ctx context.Context, filter Filter, limit int) ([]string, bool, error) {
+	filter.Limit = 0
+	rows, err := f.fakeRepo.List(ctx, filter)
+	if err != nil {
+		return nil, false, err
+	}
+	ids := idsOf(rows)
+	return ids[:min(len(ids), limit)], len(ids) > limit, nil
+}
+
+func (f *listFake) PackageRunnerCounts(_ context.Context, ids []string) (map[string][]RunnerCount, error) {
+	return f.runners, f.runnersErr
+}
+
+func (f *listFake) PackageRunningImages(context.Context, []string) (map[string]int, error) {
+	return f.running, nil
+}
+
+func (f *listFake) ImageWorkloads(context.Context, []string) (map[string]RunnerCount, error) {
+	return f.workloads, nil
+}
+
+func (f *listFake) AccountNames(context.Context) (map[string]string, error) { return f.names, nil }
+
+func (f *listFake) FacetDims(context.Context) (FacetDims, error) {
+	d := FacetDims{ByProvider: map[string]int{}, ByType: map[string]int{}, ByKind: map[string]int{},
+		ByAccount: map[string]int{}, ByRegion: map[string]int{}}
+	for _, a := range f.assets {
+		d.Total++
+		d.ByProvider[string(a.Provider)]++
+		d.ByType[a.Type]++
+		d.ByKind[string(KindOf(a.Type))]++
+		d.ByAccount[a.AccountID]++
+		d.ByRegion[a.Region]++
+	}
+	return d, nil
+}
+
+func (f *listFake) TagKeyFacets(context.Context) ([]FacetCount, bool, error) {
+	return nil, false, errors.New("tag keys unreadable")
+}
+
+func (f *listFake) TagValueFacets(context.Context, string) ([]FacetCount, bool, error) {
+	return []FacetCount{{Value: "payments", Count: 2}}, false, nil
+}
+
+func (f *listFake) OwnerFacets(context.Context, []string) ([]FacetCount, bool, error) {
+	return []FacetCount{{Value: "payments", Count: 2}}, false, nil
+}
+
+// fakeRanker ranks by the given order; selections filter on its signals.
+type fakeRanker struct {
+	ranked []RankedRisk
+	top    map[string]TopFinding
+	err    error
+	limit  int
+	sel    RiskSelect
+	by     RankedSort
+}
+
+func (r *fakeRanker) RankResources(_ context.Context, sel RiskSelect, by RankedSort, limit int) ([]RankedRisk, error) {
+	r.limit, r.sel, r.by = limit, sel, by
+	if r.err != nil {
+		return nil, r.err
+	}
+	var out []RankedRisk
+	for _, rr := range r.ranked {
+		if (sel.KEV && !rr.HasKEV) || (sel.MustFix && !rr.MustFix) || rr.MaxScore < sel.MinScore ||
+			(sel.Band != "" && rr.Band != sel.Band) {
+			continue
+		}
+		out = append(out, rr)
+	}
+	if by == RankByFindings {
+		sort.SliceStable(out, func(i, j int) bool { return out[i].Count > out[j].Count })
+	}
+	return out[:min(limit, len(out))], nil
+}
+
+func (r *fakeRanker) TopFindings(context.Context, []string) (map[string]TopFinding, error) {
+	return r.top, r.err
+}
+
+func listHandler(lf *listFake, risk RiskProvider, ranker RiskRanker) *Handler {
+	svc := NewService(lf)
+	return NewHandler(svc, risk).WithLister(NewLister(svc, lf, risk, ranker, nil))
+}
+
+func getList(t *testing.T, h *Handler, query string) (int, AssetListResponse, string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.List(rec, httptest.NewRequest(http.MethodGet, "/api/assets?"+query, nil))
+	var page AssetListResponse
+	if rec.Code == http.StatusOK {
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &page))
+	}
+	return rec.Code, page, rec.Body.String()
+}
+
+func rowIDs(page AssetListResponse) []string {
+	ids := []string{}
+	for _, it := range page.Items {
+		ids = append(ids, it.ID)
+	}
+	return ids
+}
+
+// The risk order is the finding store's ranking narrowed by every inventory
+// filter, so a provider chip applies in Riskiest too, and a ranked resource
+// with no live inventory row is dropped.
+func TestList_RiskOrderAppliesInventoryFilters(t *testing.T) {
+	lf := newListFake()
+	lf.assets["pkg"] = Asset{ID: "pkg", Name: "brotli", Type: "package"}
+	lf.assets["lb"] = Asset{ID: "lb", Name: "lb", Type: "load_balancer", Provider: ProviderAWS}
+	lf.assets["vm"] = Asset{ID: "vm", Name: "vm", Type: "gce_instance", Provider: ProviderGCP}
+	ranker := &fakeRanker{ranked: []RankedRisk{
+		{ResourceID: "pkg", AssetRisk: AssetRisk{Count: 1, MaxScore: 97}},
+		{ResourceID: "gone", AssetRisk: AssetRisk{Count: 9, MaxScore: 95}},
+		{ResourceID: "vm", AssetRisk: AssetRisk{Count: 3, MaxScore: 90}},
+		{ResourceID: "lb", AssetRisk: AssetRisk{Count: 40, MaxScore: 80}},
+	}}
+	h := listHandler(lf, nil, ranker)
+
+	code, page, body := getList(t, h, "sort=risk")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Equal(t, []string{"pkg", "vm", "lb"}, rowIDs(page), "ranked order; the row-less id is dropped")
+	require.Equal(t, "risk", page.Sort)
+	require.NotNil(t, page.RankWindow)
+	require.True(t, page.Items[0].RiskKnown)
+	require.EqualValues(t, 97, page.Items[0].MaxScore)
+
+	_, page, _ = getList(t, h, "sort=risk&provider=aws")
+	require.Equal(t, []string{"lb"}, rowIDs(page), "the provider filter applies to the risk order")
+
+	_, page, _ = getList(t, h, "sort=findings")
+	require.Equal(t, []string{"lb", "vm", "pkg"}, rowIDs(page), "most findings first")
+	require.Equal(t, RankByFindings, ranker.by)
+	require.Equal(t, rankWindow+1, ranker.limit, "the ranking reads one past its window to know it was cut")
+}
+
+// A ranked order pages by offset; its cursor is refused by another order.
+func TestList_RiskOrderPages(t *testing.T) {
+	lf := newListFake()
+	ranker := &fakeRanker{}
+	for i := range 5 {
+		id := "a" + strconv.Itoa(i)
+		lf.assets[id] = Asset{ID: id, Name: id, Type: "ec2_instance"}
+		ranker.ranked = append(ranker.ranked, RankedRisk{ResourceID: id, AssetRisk: AssetRisk{Count: 1, MaxScore: uint8(90 - i)}})
+	}
+	h := listHandler(lf, nil, ranker)
+	_, first, _ := getList(t, h, "sort=risk&limit=2")
+	require.Equal(t, []string{"a0", "a1"}, rowIDs(first))
+	require.NotEmpty(t, first.NextCursor)
+	_, second, _ := getList(t, h, "sort=risk&limit=2&cursor="+first.NextCursor)
+	require.Equal(t, []string{"a2", "a3"}, rowIDs(second))
+	code, _, _ := getList(t, h, "sort=findings&limit=2&cursor="+first.NextCursor)
+	require.Equal(t, http.StatusBadRequest, code, "a risk cursor does not resume the findings order")
+}
+
+// A cursor resumes only the order it was cut in.
+func TestCursorsAreOrderBound(t *testing.T) {
+	a := Asset{ID: "id|with|bars", Name: "name|with|bars", LastSeen: time.Unix(1_700_000_000, 5).UTC()}
+	name, id, err := decodeNameCursor(EncodeNameCursor(a))
+	require.NoError(t, err)
+	require.Equal(t, a.Name, name)
+	require.Equal(t, a.ID, id)
+	_, _, err = decodeNameCursor(EncodeCursor(a))
+	require.ErrorIs(t, err, ErrBadCursor)
+	_, _, err = decodeCursor(EncodeNameCursor(a))
+	require.ErrorIs(t, err, ErrBadCursor)
+	_, _, err = decodeNameCursor(EncodeRankCursor(RankByRisk, 3))
+	require.ErrorIs(t, err, ErrBadCursor)
+	n, err := DecodeRankCursor(RankByRisk, EncodeRankCursor(RankByRisk, 3))
+	require.NoError(t, err)
+	require.Equal(t, 3, n)
+	_, err = DecodeRankCursor(RankByFindings, EncodeRankCursor(RankByRisk, 3))
+	require.ErrorIs(t, err, ErrBadCursor)
+	_, err = DecodeRankCursor(RankByRisk, EncodeCursor(a))
+	require.ErrorIs(t, err, ErrBadCursor)
+}
+
+// Without the finding store a ranked order or finding filter is unavailable,
+// never an unranked page.
+func TestList_RankedWithoutFindingStoreIsUnavailable(t *testing.T) {
+	h := listHandler(newListFake(), nil, nil)
+	for _, q := range []string{"sort=risk", "sort=findings", "kev=true", "min_risk=50", "risk_band=high", "must_fix=true"} {
+		code, _, _ := getList(t, h, q)
+		require.Equal(t, http.StatusServiceUnavailable, code, q)
+	}
+}
+
+// min_risk, kev, must_fix and risk_band select through the ranking and apply
+// in the default order too; more matches than the list can bind is a 422.
+func TestList_FindingFilters(t *testing.T) {
+	lf := newListFake()
+	lf.assets["kev"] = Asset{ID: "kev", Name: "kev", Type: "ec2_instance"}
+	lf.assets["mid"] = Asset{ID: "mid", Name: "mid", Type: "ec2_instance"}
+	lf.assets["clean"] = Asset{ID: "clean", Name: "clean", Type: "ec2_instance"}
+	ranker := &fakeRanker{ranked: []RankedRisk{
+		{ResourceID: "kev", AssetRisk: AssetRisk{Count: 1, MaxScore: 88, Band: "page"}, HasKEV: true},
+		{ResourceID: "mid", AssetRisk: AssetRisk{Count: 2, MaxScore: 60, Band: "pipeline"}, MustFix: true},
+	}}
+	h := listHandler(lf, nil, ranker)
+	for q, want := range map[string][]string{
+		"min_risk=85":        {"kev"},
+		"min_risk=50":        {"kev", "mid"},
+		"min_risk=95":        {},
+		"kev=true":           {"kev"},
+		"must_fix=true":      {"mid"},
+		"risk_band=pipeline": {"mid"},
+	} {
+		code, page, body := getList(t, h, q)
+		require.Equal(t, http.StatusOK, code, body)
+		require.ElementsMatch(t, want, rowIDs(page), q)
+	}
+	code, _, _ := getList(t, h, "min_risk=50&min_score=50")
+	require.Equal(t, http.StatusBadRequest, code, "two different scores")
+
+	many := &fakeRanker{}
+	for i := 0; i <= rankWindow; i++ {
+		many.ranked = append(many.ranked, RankedRisk{ResourceID: strconv.Itoa(i), AssetRisk: AssetRisk{MaxScore: 90}})
+	}
+	code, _, _ = getList(t, listHandler(lf, nil, many), "min_risk=50")
+	require.Equal(t, http.StatusUnprocessableEntity, code)
+
+	code, _, _ = getList(t, listHandler(lf, nil, &fakeRanker{err: errors.New("ch down")}), "min_risk=50")
+	require.Equal(t, http.StatusInternalServerError, code, "an unread ranking is an error, never an unfiltered page")
+}
+
+// Each row explains itself: the worst finding, the owner, the exposure claim,
+// the account's name, the kind, and what the search matched.
+func TestList_RowsExplainThemselves(t *testing.T) {
+	lf := newListFake()
+	lf.assets["i-0abc"] = Asset{ID: "i-0abc", Name: "web", Type: "ec2_instance", Provider: ProviderAWS,
+		AccountID: "111", PrivateIP: "10.1.2.3", Tags: map[string]string{"team": "Payments", "env": "prod"}}
+	lf.names["111"] = "payments-prod"
+	lf.edges["i-0abc"] = []Edge{{SrcID: "i-0abc", EdgeType: "exposed_to_internet", DstID: "internet",
+		Properties: map[string]string{EdgePropPublicAccess: PublicAccessPossible}}}
+	risk := stubRisk{byID: map[string]AssetRisk{"i-0abc": {Count: 12, MaxScore: 91, Band: "critical"}}}
+	ranker := &fakeRanker{top: map[string]TopFinding{"i-0abc": {
+		FindingID: "f1", Title: "OpenSSL buffer overflow", CheckID: "CVE-2025-0001", Score: 91, KEV: true,
+		MustFixClass: "must_fix", MustFixReason: "internet-reachable · KEV · blast 12", Issues: 10,
+	}}}
+	code, page, body := getList(t, listHandler(lf, risk, ranker), "q=10.1.0.0/16")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Len(t, page.Items, 1)
+	row := page.Items[0]
+	require.Equal(t, KindResource, row.Kind)
+	require.Equal(t, "payments-prod", row.AccountName)
+	require.Equal(t, PublicAccessPossible, row.ExposureTier)
+	require.True(t, row.WhyKnown)
+	require.Equal(t, "CVE-2025-0001", row.Why.CheckID)
+	require.True(t, row.Why.KEV)
+	require.Equal(t, 10, row.Why.Issues)
+	require.True(t, row.OwnerKnown)
+	require.Equal(t, "payments", row.Owner.Team)
+	require.Equal(t, OwnerSourceTag, row.Owner.Source)
+	require.Equal(t, EnvProd, row.Environment)
+	require.Equal(t, "matched private IP 10.1.2.3 in 10.1.0.0/16", row.MatchedOn)
+	require.Nil(t, row.Footprint, "an instance has no footprint")
+}
+
+// A package's row says where it is installed and whether it runs, and an
+// unread footprint is unknown, never "installed nowhere".
+func TestList_PackageFootprint(t *testing.T) {
+	lf := newListFake()
+	lf.assets["pkg:deb/debian/curl@8"] = Asset{ID: "pkg:deb/debian/curl@8", Name: "curl", Type: "package"}
+	lf.assets["image/sha256:aa"] = Asset{ID: "image/sha256:aa", Name: "registry.example/app:v1", Type: "container_image"}
+	lf.assets["vm-1"] = Asset{ID: "vm-1", Name: "build-host", Type: "ec2_instance"}
+	lf.runners["pkg:deb/debian/curl@8"] = []RunnerCount{
+		{Type: "container_image", Count: 4, Sample: []string{"image/sha256:aa"}},
+		{Type: "ec2_instance", Count: 2, Sample: []string{"vm-1"}},
+		{Type: "github_repo", Count: 1, Sample: []string{"org/repo"}},
+	}
+	lf.running["pkg:deb/debian/curl@8"] = 1
+	h := listHandler(lf, nil, nil)
+	code, page, body := getList(t, h, "type=package")
+	require.Equal(t, http.StatusOK, code, body)
+	fp := page.Items[0].Footprint
+	require.NotNil(t, fp)
+	require.True(t, fp.Known)
+	require.Equal(t, 4, fp.Images)
+	require.Equal(t, 2, fp.Hosts)
+	require.Equal(t, 1, fp.Repos)
+	require.Equal(t, "yes", fp.Running)
+	require.Equal(t, LocationResponse{ID: "image/sha256:aa", Name: "registry.example/app:v1", Type: "container_image"}, fp.Top[0])
+	require.Equal(t, LocationResponse{ID: "vm-1", Name: "build-host", Type: "ec2_instance"}, fp.Top[1])
+	require.Equal(t, LocationResponse{ID: "org/repo", Type: "github_repo"}, fp.Top[2], "an unread location keeps its id")
+
+	lf.runnersErr = errors.New("ch down")
+	_, page, _ = getList(t, h, "type=package")
+	fp = page.Items[0].Footprint
+	require.False(t, fp.Known)
+	require.Equal(t, "unknown", fp.Running)
+	require.NotEmpty(t, fp.UnknownReason)
+}
+
+// running=no is a measurement only with a complete workload inventory; with
+// a gap it is refused, saying the gap.
+func TestList_RunningNoNeedsACompleteInventory(t *testing.T) {
+	lf := newListFake()
+	code, _, body := getList(t, listHandler(lf, nil, nil), "running=no")
+	require.Equal(t, http.StatusUnprocessableEntity, code)
+	require.Contains(t, body, "no workload inventory source exists")
+}
+
+// Binary packages of one source package and version are one row, with their
+// findings deduplicated by CVE.
+func TestList_GroupsBinaryPackagesBySource(t *testing.T) {
+	lf := newListFake()
+	meta := func(name string) map[string]string {
+		return map[string]string{"ecosystem": "Debian:13", "package": name, "version": "3.5.6-1~deb13u1", "source_package": "openssl"}
+	}
+	for _, name := range []string{"openssl", "libssl3t64", "openssl-provider-legacy"} {
+		id := "pkg:deb/debian/" + name + "@3.5.6-1~deb13u1"
+		lf.assets[id] = Asset{ID: id, Name: name, Type: "package", Metadata: meta(name)}
+	}
+	lf.assets["pkg:npm/left-pad@1"] = Asset{ID: "pkg:npm/left-pad@1", Name: "left-pad", Type: "package",
+		Metadata: map[string]string{"ecosystem": "npm", "version": "1"}}
+	top := map[string]TopFinding{}
+	for id := range lf.assets {
+		top[id] = TopFinding{Title: "t", IssueKeys: []string{"CVE-1", "CVE-2"}, Issues: 2}
+	}
+	top["pkg:deb/debian/openssl@3.5.6-1~deb13u1"] = TopFinding{IssueKeys: []string{"CVE-1", "CVE-3"}, Issues: 2}
+	risk := stubRisk{byID: map[string]AssetRisk{}}
+	code, page, body := getList(t, listHandler(lf, risk, &fakeRanker{top: top}), "type=package")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Len(t, page.Items, 2, "three openssl binaries are one row beside left-pad")
+	var group *AssetRowResponse
+	for i := range page.Items {
+		if page.Items[i].Group != nil {
+			group = &page.Items[i]
+		}
+	}
+	require.NotNil(t, group)
+	require.Equal(t, "openssl 3.5.6-1~deb13u1", group.Group.Label)
+	require.Len(t, group.Group.Packages, 3)
+	require.Len(t, group.Members, 2)
+	require.True(t, group.Group.IssuesKnown)
+	require.Equal(t, 3, group.Group.Issues, "CVE-1, CVE-2 and CVE-3, each once")
+}
+
+// An environment filter is the Go classifier over a bounded scan.
+func TestList_EnvironmentFilter(t *testing.T) {
+	lf := newListFake()
+	lf.assets["p"] = Asset{ID: "p", Name: "p", Type: "ec2_instance", Tags: map[string]string{"env": "production"}}
+	lf.assets["d"] = Asset{ID: "d", Name: "d", Type: "ec2_instance", Tags: map[string]string{"stage": "dev"}}
+	lf.assets["u"] = Asset{ID: "u", Name: "u", Type: "ec2_instance"}
+	h := listHandler(lf, nil, nil)
+	for q, want := range map[string][]string{
+		"environment=prod":    {"p"},
+		"environment=dev":     {"d"},
+		"environment=unknown": {"u"},
+	} {
+		code, page, body := getList(t, h, q)
+		require.Equal(t, http.StatusOK, code, body)
+		require.Equal(t, want, rowIDs(page), q)
+		require.Empty(t, page.NextCursor, "the scan read every row")
+	}
+}
+
+// The filter facets say which counts are unknown rather than zero, and an
+// unread list facet is known false.
+func TestFacets(t *testing.T) {
+	lf := newListFake()
+	lf.assets["a"] = Asset{ID: "a", Type: "package"}
+	lf.assets["b"] = Asset{ID: "b", Type: "ec2_instance", Provider: ProviderAWS, AccountID: "111"}
+	lf.names["111"] = "payments-prod"
+	rec := httptest.NewRecorder()
+	listHandler(lf, nil, nil).Facets(rec, httptest.NewRequest(http.MethodGet, "/api/assets/facets", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var got FacetsResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Equal(t, 2, got.Total)
+	require.Equal(t, map[string]int{"aws": 1, ProviderUnattributed: 1}, got.ByProvider)
+	require.Len(t, got.Kinds, len(Kinds))
+	require.Equal(t, KindResource, got.Kinds[0].ID)
+	require.Equal(t, 1, got.Kinds[0].Count)
+	require.NotEmpty(t, got.Kinds[0].Definition)
+	require.Equal(t, []accountFacet{{ID: "111", Name: "payments-prod", Count: 1}}, got.Accounts)
+	require.False(t, got.TagKeys.Known, "an unread tag-key list is unknown, not empty")
+	require.True(t, got.Owners.Known)
+	require.Contains(t, got.Unknown, "environment")
+}
+
+// A list without its reader wired is 503, after the query is validated.
+func TestList_NotWiredIsUnavailable(t *testing.T) {
+	rec := httptest.NewRecorder()
+	NewHandler(nil, nil).List(rec, httptest.NewRequest(http.MethodGet, "/api/assets", nil))
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+}

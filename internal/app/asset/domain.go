@@ -606,6 +606,18 @@ type Filter struct {
 	IDIn   []string
 	Limit  int
 	Cursor string
+	// The Assets page filters (domain_list.go). Term is the parsed search;
+	// Search above stays the plain substring search older callers send.
+	Kind       Kind
+	Accounts   []string
+	Regions    []string
+	Term       SearchTerm
+	Tags       []TagFilter
+	Owner      OwnerFilter
+	Exposure   string // PublicAccessConfirmed or PublicAccessPossible; Exposed is either
+	SeenWithin time.Duration
+	Running    RunningFilter
+	Sort       ListSort
 }
 
 // Summary is the inventory breakdown that drives the asset filter UI: total

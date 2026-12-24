@@ -1,0 +1,417 @@
+package asset
+
+import (
+	"context"
+	"fmt"
+	"net/netip"
+	"strings"
+	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+
+	dbutil "github.com/vulngraph/vulngraph/pkg/db"
+)
+
+// The search index expressions. Each must be the expression its index in
+// migrations/clickhouse/00014_asset_search_indexes.sql was built on, text for
+// text: ClickHouse uses a skip index only for a predicate on the identical
+// expression (TestSearchIndexExpressionsMatchMigration pins them).
+const (
+	ipTokensExpr = `arrayConcat(if(isIPv4String(private_ip), [private_ip, concat(arrayStringConcat(arraySlice(splitByChar('.', private_ip), 1, 3), '.'), '.'), concat(arrayStringConcat(arraySlice(splitByChar('.', private_ip), 1, 2), '.'), '.'), concat(arrayStringConcat(arraySlice(splitByChar('.', private_ip), 1, 1), '.'), '.')], [lower(private_ip)]), if(isIPv4String(public_ip), [public_ip, concat(arrayStringConcat(arraySlice(splitByChar('.', public_ip), 1, 3), '.'), '.'), concat(arrayStringConcat(arraySlice(splitByChar('.', public_ip), 1, 2), '.'), '.'), concat(arrayStringConcat(arraySlice(splitByChar('.', public_ip), 1, 1), '.'), '.')], [lower(public_ip)]))`
+	tagPairsExpr = `arrayMap((k, v) -> concat(k, '=', v), mapKeys(tags), mapValues(tags))`
+	tagKeysExpr  = `mapKeys(tags)`
+)
+
+// indexedAssetIDs is the candidate set of an indexed predicate: the ids whose
+// stored versions match it, read without FINAL so the skip index prunes the
+// granules. Any version matching is enough to be a candidate; the list
+// re-checks the predicate on the current version, and gates it with
+// inventoryReadCond, so a candidate whose latest row no longer matches, or
+// that is not live inventory, is dropped there. %s is the predicate.
+const indexedAssetIDs = `SELECT id FROM assets WHERE %s`
+
+// pred is one SQL predicate and its args. index, when set, is an indexed
+// form selecting a superset of the matching ids (indexedAssetIDs).
+type pred struct {
+	cond      string
+	args      []any
+	index     string
+	indexArgs []any
+}
+
+// listPreds builds the inventory filter's predicates. inventoryReadCond comes
+// first, so the WHERE clause is never empty and every later clause is an AND.
+func listPreds(f Filter) []pred {
+	preds := []pred{{cond: inventoryReadCond}}
+	add := func(cond string, args ...any) { preds = append(preds, pred{cond: cond, args: args}) }
+	if cond, arg := providerCond(f.Provider); cond != "" {
+		add(cond, arg...)
+	}
+	if f.Kind != "" {
+		add(kindCond(f.Kind))
+	}
+	if f.Type != "" {
+		add("type = ?", f.Type)
+	}
+	if f.Region != "" {
+		add("region = ?", f.Region)
+	}
+	if len(f.Regions) > 0 {
+		ph, args := dbutil.CHIn(f.Regions)
+		add("region IN ("+ph+")", args...)
+	}
+	if f.AccountID != "" {
+		add("account_id = ?", f.AccountID)
+	}
+	if len(f.Accounts) > 0 {
+		ph, args := dbutil.CHIn(f.Accounts)
+		add("account_id IN ("+ph+")", args...)
+	}
+	if len(f.AccountIn) > 0 {
+		ph, args := dbutil.CHIn(f.AccountIn)
+		add("account_id IN ("+ph+")", args...)
+	}
+	if f.Search != "" {
+		cond, args := assetSearchCondition(f.Search)
+		add(cond, args...)
+	}
+	if p, ok := searchPred(f.Term); ok {
+		preds = append(preds, p)
+	}
+	for _, t := range f.Tags {
+		preds = append(preds, tagPred(t))
+	}
+	if f.Owner.Team != "" && len(f.Owner.Keys) > 0 {
+		cond, args := ownerTagCond(f.Owner.Keys)
+		add(cond, append(args, NormalizeOwner(f.Owner.Team))...)
+	}
+	switch {
+	case f.Exposure == PublicAccessConfirmed:
+		add(exposureConfirmedIDs)
+	case f.Exposure == PublicAccessPossible:
+		add(exposureClaimingIDs + " AND NOT " + exposureConfirmedIDs)
+	case f.Exposed:
+		add(exposureClaimingIDs)
+	}
+	if f.SeenWithin > 0 {
+		add("last_seen >= now() - INTERVAL ? SECOND", int64(f.SeenWithin/time.Second))
+	}
+	if f.Running.State != RunningAny {
+		add(runningCond(f.Running))
+	}
+	if f.MinScore > 0 {
+		add("risk_score >= ?", f.MinScore)
+	}
+	return preds
+}
+
+// kindCond selects a kind's types; resources are every type no other kind
+// lists. The type lists are hard-coded literals (KindTypes), never input.
+func kindCond(k Kind) string {
+	if k == KindResource {
+		var other []string
+		for _, kk := range []Kind{KindCode, KindSoftware, KindIdentity} {
+			other = append(other, KindTypes[kk]...)
+		}
+		return "type NOT IN (" + quotedCSV(other) + ")"
+	}
+	return "type IN (" + quotedCSV(KindTypes[k]) + ")"
+}
+
+// searchPred matches a parsed search. An address, an IPv4 range, an ARN, an
+// AWS id and an image digest are matched through an index (the address
+// tokens, or the id bloom filter); the rest are matched on the scanned row.
+func searchPred(t SearchTerm) (pred, bool) {
+	switch t.Kind {
+	case SearchNone:
+		return pred{}, false
+	case SearchIP:
+		return pred{
+			cond:  "(lower(private_ip) = ? OR lower(public_ip) = ?)",
+			args:  []any{t.Value, t.Value},
+			index: "has(" + ipTokensExpr + ", ?)", indexArgs: []any{t.Value},
+		}, true
+	case SearchCIDR:
+		return cidrPred(t.Prefix), true
+	case SearchARN:
+		ids := []any{t.Value}
+		if id, ok := ARNResourceID(t.Value); ok {
+			ids = append(ids, id)
+		}
+		ph := strings.TrimSuffix(strings.Repeat("?, ", len(ids)), ", ")
+		return pred{cond: "id IN (" + ph + ")", args: ids, index: "id IN (" + ph + ")", indexArgs: ids}, true
+	case SearchCloudID:
+		return pred{cond: "id = ?", args: []any{t.Value}, index: "id = ?", indexArgs: []any{t.Value}}, true
+	case SearchImageDigest:
+		ids := []any{"image/" + t.Value, t.Value}
+		return pred{cond: "id IN (?, ?)", args: ids, index: "id IN (?, ?)", indexArgs: ids}, true
+	case SearchImageRef:
+		return pred{cond: "type = 'container_image' AND positionCaseInsensitive(name, ?) > 0", args: []any{t.Raw}}, true
+	case SearchPackage:
+		return pred{
+			cond: "type = 'package' AND lower(name) = lower(?) AND positionCaseInsensitive(id, ?) > 0",
+			args: []any{t.Name, "@" + t.Version},
+		}, true
+	case SearchRepo:
+		return pred{cond: "(lower(name) = lower(?) OR id = ?)", args: []any{t.Raw, t.Raw}}, true
+	default: // text, hostname
+		cond, args := assetSearchCondition(t.Value)
+		return pred{cond: cond, args: args}, true
+	}
+}
+
+// cidrPred matches an address in a range. An IPv4 range of /8 or narrower is
+// one token of the address index (its /24, /16 or /8 prefix) and then the
+// exact check; an IPv6 range has no prefix tokens and is the exact check
+// alone. isIPAddressInRange throws on a string that is not an address, so an
+// empty or other-family column is checked as an address of the other family,
+// which no range contains.
+func cidrPred(p netip.Prefix) pred {
+	family, other := "isIPv4String", "'::'"
+	if p.Addr().Is6() {
+		family, other = "isIPv6String", "'0.0.0.0'"
+	}
+	in := func(col string) string {
+		return "isIPAddressInRange(if(" + family + "(" + col + "), " + col + ", " + other + "), ?)"
+	}
+	out := pred{cond: "(" + in("private_ip") + " OR " + in("public_ip") + ")", args: []any{p.String(), p.String()}}
+	if p.Addr().Is4() {
+		out.index, out.indexArgs = "has("+ipTokensExpr+", ?)", []any{ipv4PrefixToken(p)}
+	}
+	return out
+}
+
+// ipv4PrefixToken is the coarsest address-index token covering p: the /24,
+// /16 or /8 prefix of its address, as ipTokensExpr writes it ("10.1.").
+func ipv4PrefixToken(p netip.Prefix) string {
+	o := p.Addr().As4()
+	switch {
+	case p.Bits() >= 24:
+		return fmt.Sprintf("%d.%d.%d.", o[0], o[1], o[2])
+	case p.Bits() >= 16:
+		return fmt.Sprintf("%d.%d.", o[0], o[1])
+	default:
+		return fmt.Sprintf("%d.", o[0])
+	}
+}
+
+// tagPred matches a tag, through the tag-pair or tag-key index.
+func tagPred(t TagFilter) pred {
+	if !t.HasValue {
+		return pred{cond: "mapContains(tags, ?)", args: []any{t.Key}, index: "has(" + tagKeysExpr + ", ?)", indexArgs: []any{t.Key}}
+	}
+	return pred{
+		cond: "mapContains(tags, ?) AND tags[?] = ?", args: []any{t.Key, t.Key, t.Value},
+		index: "has(" + tagPairsExpr + ", ?)", indexArgs: []any{t.Key + "=" + t.Value},
+	}
+}
+
+// ownerTagCond is TagOwner then NormalizeOwner in SQL: the first owner key
+// with a non-blank value, lower-cased, with "@org/team" reduced to "team" and
+// a user handle's "@" dropped. The keys are bound, never interpolated; the
+// caller appends the normalised team as the last arg.
+func ownerTagCond(keys []string) (string, []any) {
+	expr, args := ownerTagExpr(keys)
+	return expr + " = ?", args
+}
+
+// ownerTagExpr is the normalised tag owner of a row ("" when no owner key
+// has a value), and its args.
+func ownerTagExpr(keys []string) (string, []any) {
+	var parts []string
+	var args []any
+	for _, k := range keys {
+		parts = append(parts, "trimBoth(tags[?]) != ''", "trimBoth(tags[?])")
+		args = append(args, k, k)
+	}
+	raw := "lower(multiIf(" + strings.Join(parts, ", ") + ", ''))"
+	expr := "if(startsWith(" + raw + ", '@'), arrayElement(splitByChar('/', substring(" + raw + ", 2)), -1), " + raw + ")"
+	return expr, append(append(append([]any{}, args...), args...), args...)
+}
+
+// listKeys builds the page-key SELECT (type, id, synced_at of the current
+// versions) and its args: the predicates over the key source, the keyset
+// cursor of the sort, the order and the limit.
+//
+// The key source is the FINAL table, except where a narrower one exists: an
+// explicit id set or an indexed predicate is read by argMax over just those
+// ids (a filtered FINAL would scan the table, CLAUDE.md), and a derived-score
+// floor reads the derivations view.
+func listKeys(f Filter, limit int) (string, []any, error) {
+	preds := listPreds(f)
+	var conds, idWhere []string
+	var args, idArgs []any
+	for _, p := range preds {
+		conds = append(conds, p.cond)
+		args = append(args, p.args...)
+		if p.index != "" {
+			idWhere = append(idWhere, "id IN ("+fmt.Sprintf(indexedAssetIDs, p.index)+")")
+			idArgs = append(idArgs, p.indexArgs...)
+		}
+	}
+	if len(f.IDIn) > 0 {
+		ph, ids := dbutil.CHIn(f.IDIn)
+		idWhere = append([]string{"id IN (" + ph + ")"}, idWhere...)
+		idArgs = append(ids, idArgs...)
+	}
+
+	keys := "SELECT type, id, synced_at FROM assets FINAL"
+	switch {
+	case f.MinScore > 0:
+		// The derived score lives in the view, so the id restriction is one
+		// more predicate on it.
+		keys = "SELECT type, id, synced_at FROM asset_current_with_derivations"
+		conds = append(conds, idWhere...)
+		args = append(args, idArgs...)
+	case len(idWhere) > 0:
+		// Its placeholders come first in the text, so its args are bound first.
+		keys = "SELECT type, id, latest_synced_at FROM (" + fmt.Sprintf(assetKeysWhere, strings.Join(idWhere, " AND ")) + ")"
+		args = append(idArgs, args...)
+	}
+	query := keys + " WHERE " + strings.Join(conds, " AND ")
+
+	order := " ORDER BY last_seen DESC, id ASC"
+	if f.Sort == SortName {
+		order = " ORDER BY name ASC, id ASC"
+	}
+	if f.Cursor != "" {
+		cond, cursorArgs, err := cursorCond(f.Sort, f.Cursor)
+		if err != nil {
+			return "", nil, err
+		}
+		query += " AND " + cond
+		args = append(args, cursorArgs...)
+	}
+	query += order + " LIMIT ?"
+	return query, append(args, limit), nil
+}
+
+// cursorCond is the keyset predicate resuming after a cursor of sort.
+func cursorCond(sort ListSort, cursor string) (string, []any, error) {
+	if sort == SortName {
+		name, id, err := decodeNameCursor(cursor)
+		if err != nil {
+			return "", nil, err
+		}
+		return "(name > ? OR (name = ? AND id > ?))", []any{name, name, id}, nil
+	}
+	ls, id, err := decodeCursor(cursor)
+	if err != nil {
+		return "", nil, err
+	}
+	// last_seen is DateTime64(9), but clickhouse-go binds a time.Time as a
+	// seconds-precision DateTime: binding it would truncate the cursor's
+	// nanoseconds, so every remaining row sharing the page's last second
+	// (a whole sync batch) would compare below it and be skipped. The
+	// cursor is bound as epoch nanoseconds instead.
+	return "(last_seen < fromUnixTimestamp64Nano(toInt64(?)) OR (last_seen = fromUnixTimestamp64Nano(toInt64(?)) AND id > ?))",
+		[]any{ls.UnixNano(), ls.UnixNano(), id}, nil
+}
+
+// listQuery builds the inventory page SQL and its args. It is separate from List
+// so the query text is assertable without a database: listQuery is what
+// TestAssetReadersApplyLiveness inspects across every filter combination,
+// including the cursor path, where a WHERE-clause mistake produces
+// `assets FINAL AND (...)` on every page but the first.
+func listQuery(f Filter) (string, []any, error) {
+	return listQueryN(f, pageLimit(f.Limit))
+}
+
+// listQueryN is listQuery for n rows: a page, or the bounded scan a filter
+// evaluated in Go reads (ListScan).
+func listQueryN(f Filter, n int) (string, []any, error) {
+	keys, args, err := listKeys(f, n)
+	if err != nil {
+		return "", nil, err
+	}
+	// Select page keys before hydrating wide metadata. Derived scores still
+	// participate in filtering before LIMIT; both reads share a storage snapshot.
+	page := selectAssetPage
+	if f.Sort == SortName {
+		page = selectAssetPageByName
+	}
+	return fmt.Sprintf(page, keys), args, nil
+}
+
+func pageLimit(limit int) int {
+	if limit <= 0 || limit > assetPageLimit {
+		return assetPageLimit
+	}
+	return limit
+}
+
+// MaxListScan bounds ListScan: the rows a filter evaluated in Go (the
+// environment classifier) may read for one page.
+const MaxListScan = 2000
+
+// ListScan returns up to n assets matching f in its order, n at most
+// MaxListScan, for a filter the caller applies in Go after the read.
+func (r *CHRepo) ListScan(ctx context.Context, f Filter, n int) ([]Asset, error) {
+	if n < 1 || n > MaxListScan {
+		return nil, fmt.Errorf("ListScan: invalid read bounds")
+	}
+	query, args, err := listQueryN(f, n)
+	if err != nil {
+		return nil, err
+	}
+	assets, err := r.listRows(ctx, query, args)
+	if err != nil {
+		return nil, fmt.Errorf("ListScan: %w", err)
+	}
+	return assets, nil
+}
+
+// MatchingIDs returns the ids of up to limit assets matching f (its sort and
+// cursor ignored), for a ranked order that intersects the finding store's
+// ranking with the inventory filters. truncated is true when more match.
+func (r *CHRepo) MatchingIDs(ctx context.Context, f Filter, limit int) ([]string, bool, error) {
+	f.Cursor, f.Sort = "", SortLastSeen
+	keys, args, err := listKeys(f, limit+1)
+	if err != nil {
+		return nil, false, err
+	}
+	qCtx, cancel := r.listContext(ctx)
+	defer cancel()
+	var ids []string
+	err = r.ch.Select(qCtx, func(rows driver.Rows) error {
+		for rows.Next() {
+			var (
+				typ, id string
+				at      time.Time
+			)
+			if err := rows.Scan(&typ, &id, &at); err != nil {
+				return fmt.Errorf("scan: %w", err)
+			}
+			ids = append(ids, id)
+		}
+		return rows.Err()
+	}, keys, args...)
+	if err != nil {
+		return nil, false, fmt.Errorf("MatchingIDs: %w", err)
+	}
+	return ids[:min(len(ids), limit)], len(ids) > limit, nil
+}
+
+// listContext bounds one inventory read: the Go wait, and a server-side
+// limit that kills the ClickHouse query rather than leaving it running.
+func (r *CHRepo) listContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	qCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	return r.ch.WithQuerySettings(qCtx, map[string]any{"max_execution_time": 12}), cancel
+}
+
+func (r *CHRepo) listRows(ctx context.Context, query string, args []any) ([]Asset, error) {
+	qCtx, cancel := r.listContext(ctx)
+	defer cancel()
+	var assets []Asset
+	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
+		for rows.Next() {
+			a, err := scanAsset(rows)
+			if err != nil {
+				return err
+			}
+			assets = append(assets, a)
+		}
+		return rows.Err()
+	}, query, args...)
+	return assets, err
+}

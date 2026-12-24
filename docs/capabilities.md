@@ -73,9 +73,9 @@ EC2 public addressing and a world-open security group without route evidence rem
 For mixed-confidence exposure, `ports` describes the edge's grade and `possible_ports` retains
 additional unconfirmed ports. Unmodeled non-transport protocol candidates remain possible.
 The Assets list badges a row from the same fresh `exposed_to_internet` edges and rule as the asset
-page (`exposure_tier` on `GET /api/assets` rows): **internet** for `confirmed`, **internet?** for
-`possible`. A public IP or a domain alone is not an exposure claim, so an S3 bucket's domain earns
-no badge.
+page (`exposure_tier` on `GET /api/assets` rows): **Internet-exposed** for `confirmed`, **Possibly
+internet-exposed** for `possible`, each with a tooltip saying which. A public IP or a domain alone is
+not an exposure claim, so an S3 bucket's domain earns no badge.
 
 These decisions describe the observed configuration. AWS NACLs remain outside the
 exposure calculation. GCE evaluates supported effective firewall policies in the
@@ -260,6 +260,43 @@ connector: how many repositories were read for files naming the image path and h
 tag's commit check found, and that OCI source labels are not collected. A list cut at its limit says so, with its counts as lower bounds. One row is one image digest, so several tags of the same digest show one tag. The
 same read is `GET /api/assets/{id}/locations`, and the MCP `get_asset_context` returns it as `locations`.
 
+### The Assets page
+
+The Assets page opens on **Cloud & infrastructure**, the deployed resources, and has a tab per kind,
+each defined on the page: **Code** (repositories and workflows), **Software** (packages and the
+container images that ship them) and **Identities** (roles, users, service accounts, SSO groups and
+permission sets, app installations and tokens). Every filter applies in every sort, Riskiest included.
+
+- **One search box**, matched on the server by shape: a name or id, an ARN or AWS id (`i-…`), an IP
+  address (private or public, Elastic IPs included), a CIDR such as `10.1.0.0/16` (assets with an
+  address in the range, through an address index), a DNS name or URL, an image digest or `repo:tag`, a
+  package `name@version` or a repository `org/name`. Each hit says what it matched, for example
+  "matched private IP 10.1.2.3 in 10.1.0.0/16".
+- **Filters** with estate-wide counts: kind, type, provider, account (by name and id, several at
+  once), region, owner (as tagged), environment, internet exposure, KEV, must-fix, risk band, tags
+  (`key=value` or a key, with autocomplete from the real keys and values), seen within, and for
+  software running yes/no/unknown. Environment, running and the finding filters have no count,
+  because each is decided per asset.
+- **Sorts**: riskiest (worst finding first), most findings, name and last seen. The ranked sorts
+  cover the 2,000 riskiest resources with open findings and say when the ranking stopped there.
+- **Each row explains itself**: the risk as the worst finding's score with the open finding count,
+  **Why** (the worst finding's title and CVE, KEV, the must-fix class and its evidence, such as
+  "internet-reachable · KEV · blast 42"), the owner and where it came from (tag, CODEOWNERS or the
+  declaring repository), the environment, the account by name where one is known, the region and the
+  exposure. A part that could not be read says unknown, never zero or none.
+- **A package says where it lives**: "In 3 images · 1 host · 0 repos", running yes, no or unknown with
+  the reason (installed on a host, whose processes are not collected; only a repository dependency; a
+  workload-inventory gap), and its top locations as links. Running is no only when every location is
+  an image no workload runs and the workload inventory is complete. Binary packages built from one
+  source package at one version (openssl, libssl3t64 and openssl-provider-legacy) are one expandable
+  row, with their findings counted once per CVE.
+- **The URL holds the whole view**, so a filtered view is shareable, and **Export CSV** exports every
+  row the view matches (up to 5,000), not just the loaded page.
+
+The same list is `GET /api/assets` (its counts `GET /api/assets/facets`) and the MCP `list_assets`
+tool, which takes the same search and filters: "assets with an IP in 10.1.0.0/16 in account X tagged
+team=payments" is one call. MCP `get_asset_context` carries the row's install summary as `installed_in`.
+
 ### Findings on an image's or host's packages
 
 Findings are keyed to the shared package asset, so a container image's or VM's own findings never include the
@@ -401,8 +438,8 @@ on such a floor gets a verification concern and goes to a person. See
 [known limitations](known-limitations.md).
 
 **An asset's risk is its findings.** The Assets page, asset detail and the investigation summary show
-the asset's risk as its worst open finding score (`max_score`), with `risk_known` false when that rollup
-could not be read. The graph's base score (80 for an open critical finding, 60 for high, a CIEM
+the asset's risk as its worst open finding score (`max_score`), labelled "worst finding" beside the
+open finding count, with `risk_known` false when that rollup could not be read. The graph's base score (80 for an open critical finding, 60 for high, a CIEM
 privilege-escalation score, otherwise 0) is served apart as `graph_base_score` and is not the asset's
 risk.
 

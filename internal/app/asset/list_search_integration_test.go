@@ -1,0 +1,210 @@
+//go:build integration
+
+package asset
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/db"
+)
+
+// The Assets page reads against ClickHouse: each search shape, tag, owner,
+// exposure tier, kind, running state, the name order, the footprint and
+// facet reads, and that an address or tag search probes its skip index.
+func TestCHRepo_AssetsPageReads(t *testing.T) {
+	ctx := context.Background()
+	ch, err := db.NewCH(ctx, "clickhouse://graph:graph@localhost:9000/graph", 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+	repo := NewCHRepo(ch)
+
+	p := "pg-" + time.Now().Format("150405.000000") + "-"
+	acctA, acctB := p+"acct-a", p+"acct-b"
+	now := time.Now().Truncate(time.Second)
+	web, eip, rds := p+"i-web", p+"eip", p+"rds"
+	pkg, img, wl, repoID := p+"pkg:deb/debian/openssl@3.5.6", p+"image/sha256:aa", p+"ecs-svc", p+"org/repo"
+	anchor := "aws:" + acctA
+	ids := []string{web, eip, rds, pkg, img, wl, repoID, anchor}
+	t.Cleanup(func() {
+		in := "'" + strings.Join(ids, "','") + "'"
+		_ = ch.Exec(ctx, "ALTER TABLE assets DELETE WHERE id IN ("+in+")")
+		_ = ch.Exec(ctx, "ALTER TABLE graph_edges DELETE WHERE src_id IN ("+in+") OR dst_id IN ("+in+")")
+	})
+	asset := func(a Asset) Asset { a.DiscoveredAt, a.LastSeen = now, now; return a }
+	require.NoError(t, repo.UpsertAssets(ctx, []Asset{
+		asset(Asset{ID: web, Name: p + "web", Type: "ec2_instance", Provider: ProviderAWS, Region: "eu-west-1", AccountID: acctA,
+			PrivateIP: "10.177.2.3", PublicIP: "203.0.113.77", Tags: map[string]string{"team": " Payments ", "env": "prod"}}),
+		asset(Asset{ID: eip, Name: p + "eip", Type: "elastic_ip", Provider: ProviderAWS, Region: "eu-west-1", AccountID: acctA,
+			PrivateIP: "10.177.9.9", PublicIP: "203.0.113.78", Metadata: map[string]string{"instance_id": web}}),
+		asset(Asset{ID: rds, Name: p + "rds", Type: "rds_instance", Provider: ProviderAWS, Region: "us-east-1", AccountID: acctB,
+			PrivateIP: "10.178.0.5", Tags: map[string]string{"owner": "@acme/Data"}}),
+		asset(Asset{ID: pkg, Name: p + "openssl", Type: "package", Metadata: map[string]string{"version": "3.5.6"}}),
+		asset(Asset{ID: img, Name: p + "registry.example/app:v1", Type: "container_image", Provider: ProviderAWS}),
+		asset(Asset{ID: wl, Name: p + "svc", Type: "ecs_service", Provider: ProviderAWS, AccountID: acctA}),
+		asset(Asset{ID: repoID, Name: p + "org/repo", Type: "github_repo", Provider: ProviderGitHub}),
+		asset(Asset{ID: anchor, Name: "payments-prod", Type: "cloud_account", Provider: ProviderAWS, AccountID: acctA}),
+	}))
+	require.NoError(t, repo.UpsertEdges(ctx, []Edge{
+		{SrcID: img, SrcType: "container_image", DstID: pkg, DstType: "package", EdgeType: "runs_package"},
+		{SrcID: repoID, SrcType: "github_repo", DstID: pkg, DstType: "package", EdgeType: "depends_on"},
+		{SrcID: wl, SrcType: "ecs_service", DstID: img, DstType: "container_image", EdgeType: "runs_image"},
+		{SrcID: web, SrcType: "ec2_instance", DstID: "internet", DstType: "internet", EdgeType: "exposed_to_internet",
+			Properties: map[string]string{EdgePropPublicAccess: PublicAccessPossible}},
+		{SrcID: rds, SrcType: "rds_instance", DstID: "internet", DstType: "internet", EdgeType: "exposed_to_internet",
+			Properties: map[string]string{EdgePropPublicAccess: PublicAccessConfirmed}},
+	}))
+
+	accounts := []string{acctA, acctB}
+	list := func(f Filter) []string {
+		t.Helper()
+		rows, err := repo.List(ctx, f)
+		require.NoError(t, err, "%+v", f)
+		out := []string{}
+		for _, a := range rows {
+			out = append(out, a.ID)
+		}
+		return out
+	}
+	term := func(s string) SearchTerm {
+		t.Helper()
+		st, err := ParseSearch(s)
+		require.NoError(t, err)
+		return st
+	}
+
+	require.ElementsMatch(t, []string{web}, list(Filter{Term: term("10.177.2.3"), Accounts: accounts}))
+	require.ElementsMatch(t, []string{eip}, list(Filter{Term: term("203.0.113.78"), Accounts: accounts}), "an Elastic IP by its public address")
+	require.ElementsMatch(t, []string{web, eip}, list(Filter{Term: term("10.177.0.0/16"), Accounts: accounts}))
+	require.ElementsMatch(t, []string{web, eip, rds}, list(Filter{Term: term("10.176.0.0/14"), Accounts: accounts}), "a range wider than /16 probes the /8 token")
+	require.ElementsMatch(t, []string{web}, list(Filter{Term: term("10.177.2.0/24"), Accounts: accounts}))
+	require.Empty(t, list(Filter{Term: term("10.179.0.0/16"), Accounts: accounts}))
+	require.ElementsMatch(t, []string{web}, list(Filter{Term: term(web)}), "an id")
+	require.ElementsMatch(t, []string{pkg}, list(Filter{Term: term(p + "openssl@3.5.6")}))
+	require.Empty(t, list(Filter{Term: term(p + "openssl@3.5.7")}), "another version")
+	require.ElementsMatch(t, []string{repoID}, list(Filter{Term: term(p + "org/repo")}))
+	require.ElementsMatch(t, []string{img}, list(Filter{Term: term(p + "registry.example/app:v1")}))
+
+	require.ElementsMatch(t, []string{web}, list(Filter{Tags: []TagFilter{{Key: "team", Value: " Payments ", HasValue: true}}, Accounts: accounts}))
+	require.ElementsMatch(t, []string{rds}, list(Filter{Tags: []TagFilter{{Key: "owner"}}, Accounts: accounts}))
+	require.Empty(t, list(Filter{Tags: []TagFilter{{Key: "team", Value: "payments", HasValue: true}}, Accounts: accounts}), "a tag value is exact")
+	// The owner filter is TagOwner then NormalizeOwner, in SQL.
+	keys := DefaultOwnerTagKeys
+	require.ElementsMatch(t, []string{web}, list(Filter{Owner: OwnerFilter{Team: "payments", Keys: keys}, Accounts: accounts}))
+	require.ElementsMatch(t, []string{rds}, list(Filter{Owner: OwnerFilter{Team: "data", Keys: keys}, Accounts: accounts}))
+
+	require.ElementsMatch(t, []string{rds}, list(Filter{Exposure: PublicAccessConfirmed, Accounts: accounts}))
+	require.ElementsMatch(t, []string{web}, list(Filter{Exposure: PublicAccessPossible, Accounts: accounts}))
+	require.ElementsMatch(t, []string{web, rds}, list(Filter{Exposed: true, Accounts: accounts}))
+
+	require.ElementsMatch(t, []string{pkg, img}, list(Filter{Kind: KindSoftware, Search: p}))
+	require.ElementsMatch(t, []string{repoID}, list(Filter{Kind: KindCode, Search: p}))
+	require.ElementsMatch(t, []string{pkg, img}, list(Filter{Running: RunningFilter{State: RunningYes}, Search: p}))
+	require.Empty(t, list(Filter{Running: RunningFilter{State: RunningUnknown}, Search: p}))
+	require.ElementsMatch(t, []string{web, eip}, list(Filter{Regions: []string{"eu-west-1"}, Accounts: accounts, Kind: KindResource}))
+	require.Len(t, list(Filter{Accounts: accounts, SeenWithin: time.Hour}), 5)
+
+	// The name order resumes from its cursor.
+	first, err := repo.List(ctx, Filter{Accounts: accounts, Sort: SortName, Limit: 2})
+	require.NoError(t, err)
+	require.Len(t, first, 2)
+	rest, err := repo.List(ctx, Filter{Accounts: accounts, Sort: SortName, Cursor: EncodeNameCursor(first[1])})
+	require.NoError(t, err)
+	var names []string
+	for _, a := range append(first, rest...) {
+		names = append(names, a.Name)
+	}
+	require.IsNonDecreasing(t, names)
+	require.Len(t, names, 5)
+
+	matching, truncated, err := repo.MatchingIDs(ctx, Filter{Accounts: accounts}, 3)
+	require.NoError(t, err)
+	require.Len(t, matching, 3)
+	require.True(t, truncated)
+	scan, err := repo.ListScan(ctx, Filter{Accounts: accounts}, MaxListScan)
+	require.NoError(t, err)
+	require.Len(t, scan, 5)
+
+	runners, err := repo.PackageRunnerCounts(ctx, []string{pkg})
+	require.NoError(t, err)
+	byType := map[string]int{}
+	for _, rc := range runners[pkg] {
+		byType[rc.Type] = rc.Count
+	}
+	require.Equal(t, map[string]int{"container_image": 1, "github_repo": 1}, byType)
+	running, err := repo.PackageRunningImages(ctx, []string{pkg})
+	require.NoError(t, err)
+	require.Equal(t, 1, running[pkg])
+	workloads, err := repo.ImageWorkloads(ctx, []string{img})
+	require.NoError(t, err)
+	require.Equal(t, RunnerCount{Count: 1, Sample: []string{wl}}, workloads[img])
+
+	dims, err := repo.FacetDims(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 4, dims.ByAccount[acctA], "web, eip, the service and the anchor")
+	require.Positive(t, dims.ByKind[string(KindSoftware)])
+	require.GreaterOrEqual(t, dims.Total, 8)
+	vals, _, err := repo.TagValueFacets(ctx, "team")
+	require.NoError(t, err)
+	require.Contains(t, vals, FacetCount{Value: " Payments ", Count: countOf(vals, " Payments ")})
+	owners, _, err := repo.OwnerFacets(ctx, keys)
+	require.NoError(t, err)
+	require.Positive(t, countOf(owners, "data"))
+	_, _, err = repo.TagKeyFacets(ctx)
+	require.NoError(t, err)
+	names2, err := repo.AccountNames(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "payments-prod", names2[acctA])
+
+	// An address and a tag search probe their skip index: the candidate read
+	// (which ClickHouse runs before the page query) names it in its plan.
+	for f, index := range map[*Filter]string{
+		{Term: term("10.177.2.3")}:                                     "idx_ip_tokens",
+		{Term: term("10.177.0.0/16")}:                                  "idx_ip_tokens",
+		{Tags: []TagFilter{{Key: "team", Value: "x", HasValue: true}}}: "idx_tag_pairs",
+		{Tags: []TagFilter{{Key: "team"}}}:                             "idx_tag_keys",
+	} {
+		var probed bool
+		for _, p := range listPreds(*f) {
+			if p.index == "" {
+				continue
+			}
+			plan := explain(t, ctx, ch, fmt.Sprintf(indexedAssetIDs, p.index), p.indexArgs)
+			require.Contains(t, plan, "Name: "+index, "%+v must probe %s:\n%s", *f, index, plan)
+			probed = true
+		}
+		require.True(t, probed, "%+v has an indexed predicate", *f)
+	}
+}
+
+func countOf(vals []FacetCount, v string) int {
+	for _, fc := range vals {
+		if fc.Value == v {
+			return fc.Count
+		}
+	}
+	return 0
+}
+
+func explain(t *testing.T, ctx context.Context, ch *db.CH, query string, args []any) string {
+	t.Helper()
+	var b strings.Builder
+	err := ch.Select(ctx, func(rows driver.Rows) error {
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				return fmt.Errorf("scan: %w", err)
+			}
+			b.WriteString(line + "\n")
+		}
+		return rows.Err()
+	}, "EXPLAIN indexes = 1 "+query, args...)
+	require.NoError(t, err)
+	return b.String()
+}

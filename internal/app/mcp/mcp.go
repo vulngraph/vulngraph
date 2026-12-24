@@ -185,6 +185,7 @@ type Handler struct {
 	gaps            note.GapSink             // where a fix-location lookup that found nothing is counted; nil => not counted
 	skills          SkillSource              // investigation skills; nil => no skill tools and no skills hint
 	locations       LocationsReader          // package/image install locations; nil => locations known=false
+	assetList       AssetLister              // list_assets and get_asset_context's installed_in; nil => neither
 	packageFindings assetctx.PackageFindings // findings on an image's or VM's packages; nil => package_findings known=false
 	assetDetails    AssetDetailSource        // owner and exposure tier on get_asset_context; nil => both left out
 	assetRisk       AssetRiskReader          // finding risk on get_asset_context; nil => risk_known=false
@@ -224,6 +225,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			h.addKnowledge(ctx, out, a, repos, reposKnown)
 			h.addPrecedents(ctx, out, a, findings)
 			h.addLocations(ctx, out, a)
+			h.addFootprint(ctx, out, a)
 			h.addPackageFindings(ctx, out, a)
 			br, measured := h.blastSection(ctx, id, out)
 			if !measured {

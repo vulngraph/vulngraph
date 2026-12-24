@@ -46,7 +46,10 @@ func (m *memAssetRepo) List(_ context.Context, f asset.Filter) ([]asset.Asset, e
 		case f.Provider != "" && string(a.Provider) != f.Provider,
 			f.Type != "" && a.Type != f.Type,
 			f.Region != "" && a.Region != f.Region,
+			len(f.Regions) > 0 && !contains(f.Regions, a.Region),
 			f.AccountID != "" && a.AccountID != f.AccountID,
+			len(f.Accounts) > 0 && !contains(f.Accounts, a.AccountID),
+			f.Term.Value != "" && !strings.Contains(a.Name, f.Term.Value),
 			len(f.AccountIn) > 0 && !contains(f.AccountIn, a.AccountID),
 			f.Exposed && !m.exposed[a.ID],
 			int(a.RiskScore) < f.MinScore,
@@ -79,6 +82,45 @@ func (m *memAssetRepo) List(_ context.Context, f asset.Filter) ([]asset.Asset, e
 		rows = rows[:f.Limit]
 	}
 	return rows, nil
+}
+
+// The list reads the REST handler's lister makes beyond List: nothing on
+// footprints, names or facets (the rows here are instances).
+func (m *memAssetRepo) ListScan(ctx context.Context, f asset.Filter, n int) ([]asset.Asset, error) {
+	f.Limit = n
+	return m.List(ctx, f)
+}
+
+func (m *memAssetRepo) MatchingIDs(ctx context.Context, f asset.Filter, limit int) ([]string, bool, error) {
+	rows, err := m.List(ctx, f)
+	var ids []string
+	for _, a := range rows {
+		ids = append(ids, a.ID)
+	}
+	return ids, false, err
+}
+
+func (m *memAssetRepo) PackageRunnerCounts(context.Context, []string) (map[string][]asset.RunnerCount, error) {
+	return nil, nil
+}
+func (m *memAssetRepo) PackageRunningImages(context.Context, []string) (map[string]int, error) {
+	return nil, nil
+}
+func (m *memAssetRepo) ImageWorkloads(context.Context, []string) (map[string]asset.RunnerCount, error) {
+	return nil, nil
+}
+func (m *memAssetRepo) AccountNames(context.Context) (map[string]string, error) { return nil, nil }
+func (m *memAssetRepo) FacetDims(context.Context) (asset.FacetDims, error) {
+	return asset.FacetDims{}, nil
+}
+func (m *memAssetRepo) TagKeyFacets(context.Context) ([]asset.FacetCount, bool, error) {
+	return nil, false, nil
+}
+func (m *memAssetRepo) TagValueFacets(context.Context, string) ([]asset.FacetCount, bool, error) {
+	return nil, false, nil
+}
+func (m *memAssetRepo) OwnerFacets(context.Context, []string) ([]asset.FacetCount, bool, error) {
+	return nil, false, nil
 }
 
 // memAssetRepoSummary is a summary-only source for tests that need the tool
@@ -270,10 +312,12 @@ func TestGetAssetSummary(t *testing.T) {
 	assert.Equal(t, map[string]any{"ec2_instance": float64(2), "s3_bucket": float64(1), "gcs_bucket": float64(1)}, out["by_type"])
 }
 
-func restAssets(t *testing.T, svc *asset.Service, query string) (ids []string, next string, status int) {
+func restAssets(t *testing.T, repo *memAssetRepo, query string) (ids []string, next string, status int) {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	asset.NewHandler(svc, nil).List(rec, httptest.NewRequest(http.MethodGet, "/api/assets?"+query, nil))
+	svc := asset.NewService(repo)
+	asset.NewHandler(svc, nil).WithLister(asset.NewLister(svc, repo, nil, nil, nil)).
+		List(rec, httptest.NewRequest(http.MethodGet, "/api/assets?"+query, nil))
 	if rec.Code != http.StatusOK {
 		return nil, "", rec.Code
 	}
@@ -293,7 +337,8 @@ func restAssets(t *testing.T, svc *asset.Service, query string) (ids []string, n
 // The MCP tool and the REST list return the same assets, in the same order,
 // with the same next cursor, for the same filters.
 func TestSearchAssets_MatchesRESTList(t *testing.T) {
-	h, svc := assetsHandler(testAssets())
+	repo := testAssets()
+	h, _ := assetsHandler(repo)
 	cursor := asset.EncodeCursor(asset.Asset{ID: "3", LastSeen: assetsT0.Add(3 * time.Hour)})
 	for name, tc := range map[string]struct {
 		query string
@@ -311,7 +356,7 @@ func TestSearchAssets_MatchesRESTList(t *testing.T) {
 		"next page":  {"q=web&limit=2&cursor=" + url.QueryEscape(cursor), map[string]any{"limit": 2, "cursor": cursor}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			wantIDs, wantNext, status := restAssets(t, svc, tc.query)
+			wantIDs, wantNext, status := restAssets(t, repo, tc.query)
 			require.Equal(t, http.StatusOK, status)
 			got := callSearchAssets(t, viewerCtx(), h, tc.args)
 			assert.Equal(t, wantIDs, got.ids)
@@ -321,7 +366,8 @@ func TestSearchAssets_MatchesRESTList(t *testing.T) {
 }
 
 func TestSearchAssets_RefusesWhatRESTRefuses(t *testing.T) {
-	h, svc := assetsHandler(testAssets())
+	repo := testAssets()
+	h, _ := assetsHandler(repo)
 	for name, tc := range map[string]struct {
 		query string
 		args  map[string]any
@@ -330,7 +376,7 @@ func TestSearchAssets_RefusesWhatRESTRefuses(t *testing.T) {
 		"cursor":    {"q=web&cursor=junk", map[string]any{"cursor": "junk"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, _, status := restAssets(t, svc, tc.query)
+			_, _, status := restAssets(t, repo, tc.query)
 			require.Equal(t, http.StatusBadRequest, status)
 			tc.args["query"] = "web"
 			resp := rpc(t, h, toolCall(t, "search_assets", tc.args))

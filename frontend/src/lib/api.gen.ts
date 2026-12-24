@@ -154,7 +154,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List assets, filtered + paginated */
+        /**
+         * The Assets page list, searched, filtered, sorted and paginated
+         * @description Every filter applies in every order. Live inventory only (dead ephemeral resources and IaC declarations are excluded). Each row explains itself: its worst finding (why), owner, environment, account name, exposure claim and, for a package or container image, where it is installed (footprint). Binary packages of one source package and version on the same page are one row (group, members).
+         */
         get: operations["listAssets"];
         put?: never;
         post?: never;
@@ -198,6 +201,43 @@ export interface paths {
          * @description The open-finding rollup for up to 1000 asset ids, for a view that already holds the assets (a graph result's table view). Read-only: POST only because the id list travels in the body. Every requested id is answered once; known false means the rollup could not be read, and the counts are then absent rather than 0.
          */
         post: operations["getAssetFindingCounts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/facets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Counts beside the Assets page filter chips
+         * @description Estate-wide counts of the live inventory by distinct id, not narrowed by the page's other filters. A filter whose count is not computed cheaply is listed in unknown_counts and has no count.
+         */
+        get: operations["getAssetFacets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/tag-values": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The most used values of one tag key, for the tag filter */
+        get: operations["getAssetTagValues"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2803,15 +2843,94 @@ export interface components {
             environment_source: string;
             owner?: components["schemas"]["AssetOwner"];
             /**
-             * @description Internet exposure from the asset's fresh exposed_to_internet edges. On a list row (GET /api/assets) only a claim is served, `confirmed` or `possible`, by the same rule as the single-asset read; an absent field there is no claim, not `none`, and an address or domain is never a claim. The `exposed` list filter selects the same claims. On the single-asset read `none` is a positive answer: the type is one the exposure rules evaluate, the asset's own metadata claims no exposure, and a completed full sweep, inside the freshness window, whose inventory view was taken after the asset's row was written found no edge. Anything less is `unknown`: an unreadable edge or sweep record, a type no rule evaluates, a resource the collector could not grade, or a stale or missing sweep. An edge with no tier counts as possible.
+             * @description Internet exposure from the asset's fresh exposed_to_internet edges. On a list row (GET /api/assets) only a claim is served, `confirmed` or `possible`, by the same rule as the single-asset read; an absent field there is no claim, not `none`, and an address or domain is never a claim. The `exposure` and `exposed` list filters select the same claims. On the single-asset read `none` is a positive answer: the type is one the exposure rules evaluate, the asset's own metadata claims no exposure, and a completed full sweep, inside the freshness window, whose inventory view was taken after the asset's row was written found no edge. Anything less is `unknown`: an unreadable edge or sweep record, a type no rule evaluates, a resource the collector could not grade, or a stale or missing sweep. An edge with no tier counts as possible.
              * @enum {string}
              */
             exposure_tier?: "confirmed" | "possible" | "none" | "unknown";
         };
-        /** @description A page of assets. next_cursor is present only when more may follow. */
+        /** @description The asset's worst open finding (by score, a KEV breaking ties) and the signals across all its open findings. max_score on the row is this finding's score. */
+        AssetWhy: {
+            finding_id: string;
+            title: string;
+            /** @description The CVE for a supply-chain finding. */
+            check_id?: string;
+            score: number;
+            /** @description This finding is known-exploited (CISA KEV). */
+            kev: boolean;
+            /** @description The finding's urgency class: must_fix, elevated, contained, controlled or routine; empty when not yet classified. */
+            must_fix_class?: string;
+            /** @description The compact evidence behind the class, e.g. "internet-reachable (2 hops) · KEV · blast 42". */
+            must_fix_reason?: string;
+            /** @description Any open finding on the asset is known-exploited. */
+            any_kev: boolean;
+            must_fix_count: number;
+            /** @description Open findings deduplicated by check id (CVE). */
+            issues: number;
+            issues_at_least: boolean;
+        };
+        /** @description Where a package or container image is: counts of fresh locations, the running verdict and the top locations. known false means it could not be read (unknown_reason says why); the counts are then not measurements. running is yes when a workload runs an image that ships the package (or the image itself); no only when every location is an image none of which runs and the workload inventory is complete; otherwise unknown with running_why (installed on hosts, whose processes are not collected; only a repository dependency; a workload-inventory gap; or no location recorded). */
+        AssetFootprint: {
+            known: boolean;
+            unknown_reason?: string;
+            /** @description Container images shipping the package. */
+            images: number;
+            /** @description Virtual machines and other non-image runners. */
+            hosts: number;
+            /** @description Repositories declaring it as a dependency. */
+            repos: number;
+            /** @description For a container image: the workloads running it. */
+            workloads: number;
+            running_images: number;
+            /** @enum {string} */
+            running: "yes" | "no" | "unknown";
+            running_why?: string;
+            top: {
+                id: string;
+                /** @description Absent when the location's row could not be read. */
+                name?: string;
+                type: string;
+            }[];
+        };
+        /** @description The source package a row stands for when several of its binary packages are on the page; issues are their open findings deduplicated by CVE across them. */
+        AssetSourceGroup: {
+            /** @description Source package and version, e.g. "openssl 3.5.6-1~deb13u1". */
+            label: string;
+            packages: string[];
+            issues: number;
+            /** @description False when a member's findings could not be read. */
+            issues_known: boolean;
+            issues_at_least: boolean;
+        };
+        /** @description An asset as a list row, with what explains it. */
+        AssetRow: components["schemas"]["Asset"] & {
+            /** @enum {string} */
+            kind: "resource" | "code" | "software" | "identity";
+            /** @description The account's name where its anchor row names it; absent means only the id is known. */
+            account_name?: string;
+            /** @description False when the owner could not be resolved: owner is then absent, which is not "unowned" (source none is). */
+            owner_known: boolean;
+            /** @description False when the worst finding could not be read: why is then absent, which is not "no findings". */
+            why_known: boolean;
+            why?: components["schemas"]["AssetWhy"];
+            footprint?: components["schemas"]["AssetFootprint"];
+            /** @description What the search matched on this row, e.g. "matched private IP 10.1.2.3 in 10.1.0.0/16". Absent with no search, or when the match is in a field the row does not show. */
+            matched_on?: string;
+            group?: components["schemas"]["AssetSourceGroup"];
+            /** @description The group's other binary packages, as rows. */
+            members?: components["schemas"]["AssetRow"][];
+        };
+        /** @description A page of the Assets list. next_cursor is present only when more may follow. */
         AssetPage: {
-            items: components["schemas"]["Asset"][];
+            items: components["schemas"]["AssetRow"][];
             next_cursor?: string;
+            /** @enum {string} */
+            sort: "last_seen" | "name" | "risk" | "findings";
+            /** @description For sort=risk or findings: how many ranked resources the order covered. Absent for an account-limited MCP caller. */
+            rank_window?: number;
+            /** @description The ranking stopped at its window (2000): lower-ranked assets are not in the order. */
+            rank_truncated?: boolean;
+            /** @description An environment filter read its bound of rows before the page filled; next_cursor continues the scan and a short page is not the end. */
+            scan_partial?: boolean;
         };
         /** @description Inventory counts total, by provider, and by type (drives the filter UI). */
         AssetSummary: {
@@ -2836,6 +2955,51 @@ export interface components {
                 /** @description Score band of the worst finding; absent with no findings. */
                 risk_band?: string;
             }[];
+        };
+        AssetFacetValue: {
+            value: string;
+            count: number;
+        };
+        AssetFacetList: {
+            /** @description False when the list could not be read: it is then unknown, not empty. */
+            known: boolean;
+            truncated: boolean;
+            items: components["schemas"]["AssetFacetValue"][];
+        };
+        AssetFacets: {
+            total: number;
+            /** @description Every kind, in page order, with its one-line definition. */
+            kinds: {
+                /** @enum {string} */
+                id: "resource" | "code" | "software" | "identity";
+                label: string;
+                definition: string;
+                count: number;
+            }[];
+            /** @description Keyed by provider; assets tied to no cloud account are under 'unattributed'. */
+            by_provider: {
+                [key: string]: number;
+            };
+            by_type: {
+                [key: string]: number;
+            };
+            by_region: {
+                [key: string]: number;
+            };
+            accounts: {
+                id: string;
+                name?: string;
+                count: number;
+            }[];
+            tag_keys: components["schemas"]["AssetFacetList"];
+            owners: components["schemas"]["AssetFacetList"];
+            /** @description The filters with no count here. */
+            unknown_counts: string[];
+        };
+        AssetTagValues: {
+            key: string;
+            truncated: boolean;
+            values: components["schemas"]["AssetFacetValue"][];
         };
         Edge: {
             src_id: string;
@@ -6671,23 +6835,46 @@ export interface operations {
     listAssets: {
         parameters: {
             query?: {
-                /** @description A provider, or 'unattributed' for assets with no provider (packages found in scanned container images). */
+                /** @description Search, matched by shape: an IP address (private or public), a CIDR such as 10.1.0.0/16 (assets with an address in the range; /8 or narrower for IPv4, /16 or narrower for IPv6, wider is a 400), an ARN or AWS id (i-..., sg-...), an image digest or repo:tag, a package name@version, a repository org/name, a DNS name or URL, or free text (a case-insensitive substring of name, id, addresses, domain and endpoint). Each row's matched_on names what matched. */
+                q?: string;
+                /** @description resource (cloud and cluster resources), code (repositories and workflows), software (packages and container images) or identity. */
+                kind?: "resource" | "code" | "software" | "identity";
+                /** @description A provider, or 'unattributed' for assets tied to no cloud account (packages found in scanned container images). */
                 provider?: string;
                 type?: string;
-                region?: string;
-                account_id?: string;
-                /** @description case-insensitive substring on name or id */
-                q?: string;
-                /** @description `true` restricts to assets with a fresh exposed_to_internet edge. */
+                /** @description Any of these regions; repeat the parameter for several. */
+                region?: string[];
+                /** @description Any of these accounts; repeat the parameter for several. */
+                account_id?: string[];
+                /** @description All of these tags, each key=value or key alone for any value; repeat the parameter for several. Matched through a tag index. */
+                tag?: string[];
+                /** @description The owner team as tagged (the first owner tag present, normalised as owners are: lower-case, "@org/team" reduced to "team"). CODEOWNERS and IaC owners are shown on rows but are not selectable here. */
+                owner?: string;
+                /** @description The classified environment. Decided per asset by the classifier, so it is applied to a bounded scan of rows in the page order (scan_partial says the scan stopped before the page filled). */
+                environment?: "prod" | "staging" | "dev" | "unknown";
+                /** @description `confirmed` or `possible` internet exposure claim from fresh exposed_to_internet edges, or `any` (either; the same as exposed=true). */
+                exposure?: "confirmed" | "possible" | "any";
+                /** @description `true` restricts to assets with an internet exposure claim (exposure=any). */
                 exposed?: boolean;
-                /** @description Minimum graph_base_score (60 = an open high or critical finding). Not supported with sort=risk (400). */
-                min_score?: number;
-                /** @description Minimum finding risk (max_score, the risk the list shows for each asset), 0-100. Selects the resources whose open findings score at least this much; more than 2000 of them is a 422 (raise it, or use sort=risk). Not supported with sort=risk or with min_score, a different score (400). */
+                /** @description Only assets with an open known-exploited (CISA KEV) finding. */
+                kev?: boolean;
+                /** @description Only assets with an open finding classed must_fix. */
+                must_fix?: boolean;
+                /** @description Only assets whose worst open finding is in this score band (page is the top band, then high, pipeline and monitor). */
+                risk_band?: "page" | "high" | "pipeline" | "monitor";
+                /** @description Minimum finding risk (max_score, the worst finding's score), 0-100. The finding filters (kev, must_fix, risk_band, min_risk) select through the finding store's ranking; more than 2000 matching resources is a 422. Not supported with min_score, a different score (400). */
                 min_risk?: number;
-                /** @description `risk` returns assets with findings, worst-score first (a single ranked page, no cursor); otherwise the keyset inventory. It ranks the whole estate, so combining it with any inventory filter (provider, type, region, account_id, q, exposed, min_score, min_risk, cursor) is a 400 rather than a silently unfiltered result. */
-                sort?: "risk";
+                /** @description Minimum graph_base_score (60 = an open high or critical finding). */
+                min_score?: number;
+                /** @description Last seen within a window: a whole number of days (7d) or a duration (36h), at most 180d. */
+                seen_within?: string;
+                /** @description Packages and container images by their running verdict (footprint.running). `no` needs a complete workload inventory: with a gap it is a 422 that names it, since nothing can then be shown as not running. */
+                running?: "yes" | "no" | "unknown";
+                /** @description `last_seen` (default, newest first), `name` (A to Z), `risk` (worst finding first) or `findings` (most open findings first). risk and findings rank the 2000 riskiest resources with open findings from the finding store, intersected with the filters; rank_truncated says the ranking stopped there, and assets without open findings are not in these orders. */
+                sort?: "last_seen" | "name" | "risk" | "findings";
+                /** @description Rows per page (default and maximum 100). */
                 limit?: number;
-                /** @description opaque keyset cursor from a prior page's next_cursor */
+                /** @description Opaque cursor from a prior page's next_cursor. A cursor resumes only the sort it was cut in; another is a 400. */
                 cursor?: string;
             };
             header?: never;
@@ -6759,6 +6946,53 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    getAssetFacets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The filter counts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetFacets"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getAssetTagValues: {
+        parameters: {
+            query: {
+                key: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key's values, most used first (at most 200). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetTagValues"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     getAsset: {

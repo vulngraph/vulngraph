@@ -30,6 +30,9 @@ func collectElasticIPs(ctx context.Context, client ec2API, region, accountID str
 			Region:    region,
 			AccountID: accountID,
 			PublicIP:  awssdk.ToString(addr.PublicIp),
+			// The network interface's address the EIP maps to, so a search for
+			// the private address finds the EIP beside the instance.
+			PrivateIP: awssdk.ToString(addr.PrivateIpAddress),
 			Tags:      tagMap(addr.Tags),
 			Metadata: map[string]string{
 				"association_id":       awssdk.ToString(addr.AssociationId),

@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { clearChatStorage } from "./chatStorage";
+import { assetViewQuery, type AssetSort, type AssetView } from "./assetListParams";
 import {
   api,
   APIError,
@@ -23,6 +24,9 @@ import {
   type NoteSuggestions,
   type RuntimeEventExpected,
   type AssetPage,
+  type AssetRow,
+  type AssetFacets,
+  type AssetTagValues,
   type AssetSummary,
   type AssetFindingCounts,
   type NLResult,
@@ -662,7 +666,7 @@ export interface AssetFilter {
   type?: string;
   region?: string;
   q?: string;
-  sort?: "risk";
+  sort?: AssetSort;
   exposed?: boolean;   // only internet-facing assets
   minRisk?: number;    // only assets whose finding risk (max_score, the Risk column) is >= minRisk
 }
@@ -747,6 +751,75 @@ const NL_QUERY_CAPS = { max_nodes: 500, max_edges: 2000 };
 // the generated Cypher with its executed result. signal lets a person stop it.
 export function askGraph(question: string, signal?: AbortSignal): Promise<NLResult> {
   return api.post<NLResult>("/api/graph/nl", { question, ...NL_QUERY_CAPS }, { signal });
+}
+
+// useAssetList pages through the Assets page's view (lib/assetListParams):
+// every filter, the search and the sort, as the URL holds them. A refused
+// cursor restarts the list, as useAssets does.
+export function useAssetList(view: AssetView) {
+  const qc = useQueryClient();
+  const base = assetViewQuery(view).toString();
+  const queryKey = ["asset-list", base];
+  const q = useInfiniteQuery({
+    queryKey,
+    retry: (count, e) => !isClientError(e) && count < 3,
+    initialPageParam: "",
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams(base);
+      if (pageParam) params.set("cursor", pageParam);
+      const qs = params.toString();
+      return api.get<AssetPage>(`/api/assets${qs ? `?${qs}` : ""}`);
+    },
+    getNextPageParam: (last) => last.next_cursor || undefined,
+  });
+  const staleCursor = q.isFetchNextPageError && isClientError(q.error);
+  const keyHash = JSON.stringify(queryKey);
+  useEffect(() => {
+    if (staleCursor) void qc.resetQueries({ queryKey: JSON.parse(keyHash), exact: true });
+  }, [staleCursor, keyHash, qc]);
+  return q;
+}
+
+// EXPORT_ROW_LIMIT bounds a CSV export: the pages are read one after another
+// with the view's filters, and an export that stops here says so.
+export const EXPORT_ROW_LIMIT = 5000;
+
+// fetchAssetsForExport reads every page of a view, up to EXPORT_ROW_LIMIT rows.
+export async function fetchAssetsForExport(view: AssetView): Promise<{ rows: AssetRow[]; truncated: boolean }> {
+  const rows: AssetRow[] = [];
+  let cursor = "";
+  for (;;) {
+    const params = assetViewQuery(view);
+    params.set("limit", "100");
+    if (cursor) params.set("cursor", cursor);
+    const page = await api.get<AssetPage>(`/api/assets?${params.toString()}`);
+    for (const r of page.items) {
+      rows.push(r);
+      for (const m of r.members ?? []) rows.push(m);
+    }
+    cursor = page.next_cursor ?? "";
+    if (!cursor) return { rows, truncated: false };
+    if (rows.length >= EXPORT_ROW_LIMIT) return { rows: rows.slice(0, EXPORT_ROW_LIMIT), truncated: true };
+  }
+}
+
+// useAssetFacets fetches the counts beside the Assets page's filter chips.
+export function useAssetFacets() {
+  return useQuery({
+    queryKey: ["asset-facets"],
+    queryFn: () => api.get<AssetFacets>("/api/assets/facets"),
+    staleTime: 60_000,
+  });
+}
+
+// useAssetTagValues fetches one tag key's values for the tag filter.
+export function useAssetTagValues(key: string) {
+  return useQuery({
+    queryKey: ["asset-tag-values", key],
+    queryFn: () => api.get<AssetTagValues>(`/api/assets/tag-values?key=${encodeURIComponent(key)}`),
+    enabled: key !== "",
+    staleTime: 60_000,
+  });
 }
 
 // useAssetSummary fetches inventory counts by provider/type — drives the filters.

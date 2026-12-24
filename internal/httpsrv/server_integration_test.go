@@ -83,7 +83,8 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 
 	authSvc := auth.NewService(auth.NewPGRepo(pool, cipher))
 	connSvc := connector.NewService(connector.NewPGRepo(pool), cipher)
-	assetSvc := asset.NewService(asset.NewCHRepo(ch))
+	assetRepo := asset.NewCHRepo(ch)
+	assetSvc := asset.NewService(assetRepo)
 	findingSvc := finding.NewService(finding.NewCHRepo(ch))
 	suppressSvc := suppress.NewService(suppress.NewPGRepo(pool)).WithAudit(suppress.NewCHAuditRepo(ch))
 	noteSvc := note.NewService(note.NewPGRepo(pool)).WithAudit(note.NewCHAuditRepo(ch))
@@ -122,9 +123,10 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 
 	srv := New(":0", Handlers{
 		// The tests log in many times; login brute-force limits are covered in auth.
-		Auth:            authHandler,
-		AgentIdentity:   agentidentity.NewHandler(agentSvc, authHandler.ClientAddr, auth.NewKeyedLimiter(1000, 1000)),
-		Asset:           asset.NewHandler(assetSvc, AssetRiskProvider(findingSvc)),
+		Auth:          authHandler,
+		AgentIdentity: agentidentity.NewHandler(agentSvc, authHandler.ClientAddr, auth.NewKeyedLimiter(1000, 1000)),
+		Asset: asset.NewHandler(assetSvc, AssetRiskProvider(findingSvc)).
+			WithLister(asset.NewLister(assetSvc, assetRepo, AssetRiskProvider(findingSvc), AssetRiskRanker(findingSvc), nil)),
 		DriftData:       asset.NewDriftHandlerWithPool(asset.NewCHRepo(ch), pool),
 		Connector:       connector.NewHandler(connSvc, jobs.NewEnqueuer(insertClient)),
 		Finding:         finding.NewHandler(findingSvc, suppressSvc),

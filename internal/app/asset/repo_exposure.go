@@ -27,6 +27,19 @@ const exposureClaimingIDs = `id IN (SELECT src_id FROM (
 		arrayAll(kv -> JSONType(kv.2) = 'String', JSONExtractKeysAndValuesRaw(props)) AND
 		JSONExtractString(arrayLast(kv -> kv.1 = 'public_access', JSONExtractKeysAndValuesRaw(props)).2) = 'none'))`
 
+// exposureConfirmedIDs selects the assets with a confirmed claim: some fresh
+// exposed_to_internet edge whose latest version decodes as the Go read
+// decodes it and grades public_access "confirmed" (ExposureEdgeTier). Every
+// other claim is possible, so possible-only is exposureClaimingIDs AND NOT
+// this; an undecodable edge is never confirmed.
+const exposureConfirmedIDs = `id IN (SELECT src_id FROM (
+		SELECT src_id, argMax(properties, synced_at) AS props FROM graph_edges
+		WHERE edge_type = 'exposed_to_internet' AND ` + graphschema.EdgeFreshnessCond + `
+		GROUP BY src_id, dst_id)
+	WHERE isValidJSON(props) AND JSONType(props) = 'Object'
+		AND arrayAll(kv -> JSONType(kv.2) = 'String', JSONExtractKeysAndValuesRaw(props))
+		AND JSONExtractString(arrayLast(kv -> kv.1 = 'public_access', JSONExtractKeysAndValuesRaw(props)).2) = 'confirmed')`
+
 // staleExposureSources lists assets holding a live internet exposure edge
 // version written before the cutoff.
 const staleExposureSources = `SELECT DISTINCT src_id FROM graph_edges

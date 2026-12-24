@@ -51,6 +51,9 @@ notifications from your cloud providers.
   then inspect the evidence and relationships behind the score.
 - **Investigate across systems.** Which exposed workload can reach an administrator role? Where is a
   vulnerable package running, and which repository ships it? Follow those relationships in one graph.
+- **Find any asset from what you hold.** One search takes a name, an ARN, an IP or a CIDR range, a DNS
+  name, an image digest or a package version. Each row says what the asset is, where it runs, who owns
+  it and why it is risky.
 - **Give agents the context, not the keys.** An MCP endpoint with an estate overview, one-call
   investigations, read-only Cypher and finding lists. Agents connect with OAuth (you approve each one
   and choose its role) or an API key, never with your cloud credentials, and can be limited to some

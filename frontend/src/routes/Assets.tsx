@@ -1,522 +1,182 @@
-import { useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
-import { useAssets, useAssetSummary, useFinding, type AssetFilter } from "../lib/queries";
-import { api, type Asset, type Finding } from "../lib/api";
-import { Button, Empty, ErrorNote, KevBadge, Loading, PageHeader, ScoreBadge, SeverityBadge } from "../components/ui";
-import { GlobeIcon, providerClass, providerLabel, providerTitle, typeMetaFor } from "../lib/assetMeta";
-import { timeAgo as timeAgoBase, bandTone, bandLabel, stripVersionSuffix } from "../lib/format";
 import { ChevronDown, ChevronRight, Download } from "lucide-react";
-import { assetTypeLabel, factorLabel } from "../lib/labels";
-import { DropdownMenu, type MenuItem } from "../components/DropdownMenu";
+import { fetchAssetsForExport, useAssetFacets, useAssetList, EXPORT_ROW_LIMIT } from "../lib/queries";
+import type { AssetRow } from "../lib/api";
+import { Button, Empty, ErrorNote, KevBadge, Loading, PageHeader, ScoreBadge } from "../components/ui";
+import { providerClass, providerLabel, providerTitle, typeMetaFor } from "../lib/assetMeta";
+import { timeAgo as timeAgoBase, stripVersionSuffix } from "../lib/format";
+import { assetTypeLabel } from "../lib/labels";
+import { DropdownMenu } from "../components/DropdownMenu";
 import { AssetDetailPanel } from "../components/AssetDetailPanel";
-import { NetworkCell } from "../components/NetworkCell";
 import { openAssistant } from "../lib/assistant";
 import { downloadCSV, toCSV } from "../lib/csv";
-import { hasPackageList } from "../lib/locations";
+import { assetViewToSearch, parseAssetView, type AssetView } from "../lib/assetListParams";
+import { FilterBar, KindTabs, SearchBox } from "../components/AssetFilters";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
+
+// RISK_TITLE explains the number on every row: it is the worst finding's
+// score, not a sum, which is why one KEV finding can outrank thousands.
+const RISK_TITLE =
+  "Risk is the score (0-100) of the asset's worst open finding, not a sum: one critical finding outranks many low ones. The count beside it is how many open findings it has.";
 
 export function Assets() {
   const { location } = useRouterState();
   const navigate = useNavigate();
-  const [provider, setProvider] = useState("");
-  const [type, setType] = useState("");
-  const [exposed, setExposed] = useState(false);
-  const [minRisk, setMinRisk] = useState(0);
-  const [search, setSearch] = useState("");
-  const [q, setQ] = useState("");
-  const [sort, setSort] = useState<"" | "risk">(
-    () => new URLSearchParams(location.search).get("sort") === "risk" ? "risk" : ""
-  );
+  const view = useMemo(() => parseAssetView(location.search as Record<string, unknown>), [location.search]);
+  const setView = (v: AssetView) => void navigate({ to: "/investigate/assets", search: assetViewToSearch(v) as Record<string, string> });
 
-  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
-  const summary = useAssetSummary();
+  const facets = useAssetFacets();
+  const list = useAssetList(view);
+  const items = list.data?.pages.flatMap((p) => p.items) ?? [];
+  const first = list.data?.pages[0];
+  const last = list.data?.pages[list.data.pages.length - 1];
+  const accountNames = new Map((facets.data?.accounts ?? []).filter((a) => a.name).map((a) => [a.id, a.name as string]));
+  const [selected, setSelected] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportNote, setExportNote] = useState("");
 
-  const filter: AssetFilter = {};
-  if (sort === "risk") {
-    filter.sort = "risk";
-  } else {
-    if (provider) filter.provider = provider;
-    if (type) filter.type = type;
-    if (q) filter.q = q;
-    if (exposed) filter.exposed = true;
-    if (minRisk > 0) filter.minRisk = minRisk;
+  async function exportCSV() {
+    setExporting(true);
+    setExportNote("");
+    try {
+      const { rows, truncated } = await fetchAssetsForExport(view);
+      const header = ["id", "name", "kind", "type", "provider", "account_id", "account_name", "region", "environment",
+        "owner", "owner_source", "exposure", "risk_worst_finding", "open_findings", "worst_finding", "worst_finding_cve", "kev",
+        "images", "hosts", "repos", "running", "last_seen"];
+      const csv = rows.map((a) => [
+        a.id, a.name, a.kind, a.type, providerLabel(a.provider), a.account_id ?? "", a.account_name ?? "", a.region ?? "",
+        a.environment, a.owner_known ? (a.owner?.team ?? "") : "unknown", a.owner?.source ?? "",
+        a.exposure_tier ?? "",
+        // An unmeasured risk is an empty cell, never a 0 that reads as "no risk".
+        a.risk_known ? a.max_score : "", a.risk_known ? a.finding_count : "",
+        a.why?.title ?? "", a.why?.check_id ?? "", a.why ? String(a.why.any_kev) : "",
+        a.footprint?.known ? a.footprint.images : "", a.footprint?.known ? a.footprint.hosts : "",
+        a.footprint?.known ? a.footprint.repos : "", a.footprint?.running ?? "", a.last_seen,
+      ]);
+      downloadCSV("assets.csv", toCSV(header, csv));
+      if (truncated) setExportNote(`Exported the first ${EXPORT_ROW_LIMIT.toLocaleString()} rows; narrow the filters for the rest.`);
+    } catch (e) {
+      setExportNote(`Export failed: ${(e as Error).message}`);
+    } finally {
+      setExporting(false);
+    }
   }
-  const { data, isLoading, isError, error, fetchNextPage, hasNextPage, isFetchingNextPage } = useAssets(filter);
-  const items = data?.pages.flatMap((p) => p.items) ?? [];
-
-  // Providers ranked by asset count. The head stays as pills (they fit on one
-  // line); the unbounded tail collapses into a dropdown so a long provider list
-  // can't wrap into three rows of chips.
-  const providers = summary.data ? Object.entries(summary.data.by_provider).sort((a, b) => b[1] - a[1]) : [];
-  const PROVIDER_PILLS = 4;
-  const headProviders = providers.slice(0, PROVIDER_PILLS);
-  const tailProviders = providers.slice(PROVIDER_PILLS);
-  const tailActive = tailProviders.some(([p]) => p === provider);
-
-  // Types are searchable in a single dropdown — ranked by count, since with a
-  // filter box the alphabetical ordering buys nothing.
-  const typeEntries = summary.data
-    ? Object.entries(summary.data.by_type).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    : [];
-  const typeItems: MenuItem[] = [
-    { id: "", label: "All types", meta: String(summary.data?.total ?? 0), checked: !type },
-    ...typeEntries.map(([t, n]) => ({
-      id: t,
-      label: assetTypeLabel(t),
-      meta: String(n),
-      checked: type === t,
-      keywords: t,
-    })),
-  ];
-
-  function exportCSV() {
-    const header = ["id", "name", "type", "provider", "region", "max_score"];
-    // An unmeasured risk is an empty cell, never a 0 that reads as "no risk".
-    const rows = items.map((a) => [a.id, a.name, a.type, providerLabel(a.provider), a.region ?? "", a.risk_known ? a.max_score : ""]);
-    downloadCSV("assets.csv", toCSV(header, rows));
-  }
-
-  // Infinite query only loads pages the user has fetched — an export while more
-  // pages remain is partial, so the label discloses that rather than reading
-  // "Export CSV" for what is really "export what happened to be loaded".
-  const exportLabel = hasNextPage ? `Export loaded (${items.length})` : "Export CSV";
 
   return (
     <div>
-      <div className="flex items-start justify-between gap-4 mb-1">
-        <PageHeader title="Assets" subtitle="Your inventory across AWS, GCP, GitHub, and Kubernetes — an asset's risk is its findings." />
+      <div className="mb-1 flex items-start justify-between gap-4">
+        <PageHeader
+          title="Assets"
+          subtitle="What Vulngraph inventories, by kind. An asset's risk is the score of its worst open finding (0-100); the count beside it is how many open findings it has."
+        />
         <button
-          onClick={exportCSV}
-          disabled={items.length === 0}
-          className="mt-1 flex shrink-0 items-center gap-1.5 rounded border border-border-subtle bg-bg px-2.5 py-1.5 text-[11px] text-text-3 hover:border-teal/40 hover:text-text-2 disabled:opacity-40 transition-colors"
-          title="Export current list as CSV"
+          onClick={() => void exportCSV()}
+          disabled={exporting || items.length === 0}
+          className="mt-1 flex shrink-0 items-center gap-1.5 rounded border border-border-subtle bg-bg px-2.5 py-1.5 text-[11px] text-text-3 transition-colors hover:border-teal/40 hover:text-text-2 disabled:opacity-40"
+          title="Export every row matching the current search and filters as CSV"
         >
           <Download className="h-3 w-3" />
-          {exportLabel}
+          {exporting ? "Exporting…" : "Export CSV"}
         </button>
       </div>
+      {exportNote && <p className="mb-2 text-[11px] text-amber">{exportNote}</p>}
 
-      {/* Mode toggle + provider filters always visible */}
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div className="flex gap-1">
-          <FilterBtn
-            label="All assets"
-            active={sort !== "risk"}
-            onClick={() => { setSort(""); navigate({ to: "/investigate/assets", search: {} }); }}
-          />
-          <FilterBtn
-            label="Riskiest"
-            active={sort === "risk"}
-            onClick={() => { setSort("risk"); navigate({ to: "/investigate/assets", search: { sort: "risk" } as Record<string,string> }); }}
-          />
-        </div>
+      <KindTabs view={view} facets={facets.data} onChange={setView} />
+      <SearchBox view={view} facets={facets.data} onChange={setView} />
+      <FilterBar view={view} facets={facets.data} onChange={setView} />
 
-        {/* Divider separates sort mode (orthogonal) from provider filter */}
-        <div className="h-3 w-px bg-border-subtle" />
-
-        {/* Provider filter — top providers stay as pills, the tail collapses into
-            a dropdown. In Riskiest mode the backend rejects sort=risk combined
-            with a provider filter, so the pills are disabled rather than left
-            clickable-but-ignored (a selected pill would otherwise look applied
-            while doing nothing). */}
-        <div className={`flex items-center gap-1 ${sort === "risk" ? "pointer-events-none opacity-40" : ""}`}>
-          <FilterBtn
-            label={`all (${summary.data?.total ?? 0})`}
-            active={!provider}
-            disabled={sort === "risk"}
-            onClick={() => setProvider("")}
-          />
-          {headProviders.map(([p, n]) => (
-            <FilterBtn
-              key={p}
-              label={`${providerLabel(p)} (${n})`}
-              title={providerTitle(p)}
-              active={provider === p}
-              disabled={sort === "risk"}
-              onClick={() => setProvider(provider === p ? "" : p)}
-            />
-          ))}
-          {tailProviders.length > 0 && (
-            <DropdownMenu
-              variant="ghost"
-              active={tailActive}
-              disabled={sort === "risk"}
-              panelWidth="w-56"
-              searchable={tailProviders.length > 8}
-              searchPlaceholder="filter providers…"
-              label={tailActive ? `${providerLabel(provider)} (${summary.data?.by_provider[provider]})` : `+${tailProviders.length} more`}
-              ariaLabel="More providers"
-              items={tailProviders.map(([p, n]) => ({
-                id: p,
-                label: providerLabel(p),
-                meta: String(n),
-                checked: provider === p,
-              }))}
-              onSelect={(id) => setProvider(provider === id ? "" : id)}
-            />
-          )}
-        </div>
-        {sort === "risk" && (
-          <span className="text-[11px] text-text-3">provider filter doesn&apos;t apply to Riskiest</span>
-        )}
-      </div>
-
-      {/* Type + search + special filters — only available outside risk mode */}
-      {sort !== "risk" && (
-        <div className="mb-4 space-y-2">
-          {/* Type filter — one searchable dropdown over every observed type */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <DropdownMenu
-              active={!!type}
-              searchable
-              searchPlaceholder="search types…"
-              panelWidth="w-72"
-              label={`Type: ${type ? assetTypeLabel(type) : "all"}`}
-              ariaLabel={`Type filter: ${type ? assetTypeLabel(type) : "all"}`}
-              items={typeItems}
-              onSelect={(id) => setType(id === type ? "" : id)}
-              emptyMessage="No matching type"
-            />
-          </div>
-
-          {/* Special filters row */}
-          <div className="flex flex-wrap items-center gap-3">
-            {/* Internet-facing toggle */}
-            <button
-              onClick={() => setExposed(!exposed)}
-              aria-pressed={exposed}
-              className={`flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] transition-colors ${
-                exposed
-                  ? "border-amber/50 bg-amber/10 text-amber"
-                  : "border-border-subtle bg-bg text-text-3 hover:text-text-2"
-              }`}
-            >
-              <GlobeIcon className={`h-3 w-3 ${exposed ? "text-amber" : ""}`} />
-              Internet-facing only
-            </button>
-
-            {/* Min score filter */}
-            <div className="flex items-center gap-1.5">
-              {/* min_risk filters the score the Risk column shows (max_score). */}
-              <span className="text-[11px] text-text-3" title="The asset's risk as the Risk column shows it: the highest score among its open findings.">Min risk</span>
-              {[0, 50, 70, 85].map((s) => (
-                <button
-                  key={s}
-                  onClick={() => setMinRisk(s)}
-                  aria-pressed={minRisk === s}
-                  className={`rounded border px-2 py-1 text-[11px] transition-colors ${
-                    minRisk === s
-                      ? "border-teal/50 bg-teal/10 text-teal"
-                      : "border-border-subtle bg-bg text-text-3 hover:text-text-2"
-                  }`}
-                >
-                  {s === 0 ? "any" : `≥${s}`}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Search */}
-          <form
-            onSubmit={(e) => { e.preventDefault(); setQ(search.trim()); }}
-            className="flex-1"
-          >
-            <div className="relative">
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="search name, id, or IP… (press enter)"
-                className="w-full rounded border border-border-subtle bg-bg px-3 py-1.5 pr-7 text-xs text-text outline-none focus:border-teal"
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => { setSearch(""); setQ(""); }}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-text-3 hover:text-text-2"
-                >✕</button>
-              )}
-            </div>
-          </form>
-        </div>
+      {first?.rank_truncated && (
+        <p className="mb-2 text-[11px] text-text-3">
+          This order ranks the {first.rank_window?.toLocaleString()} riskiest resources with open findings; assets ranked below them, and assets with no open findings, are not in it.
+        </p>
+      )}
+      {(view.sort === "risk" || view.sort === "findings") && !first?.rank_truncated && (
+        <p className="mb-2 text-[11px] text-text-3">Only assets with open findings are ranked.</p>
       )}
 
-      {isLoading && <Loading />}
-      {isError && <ErrorNote message={(error as Error).message} />}
-      {!isLoading && items.length === 0 && (
+      {list.isLoading && <Loading />}
+      {list.isError && <ErrorNote message={(list.error as Error).message} />}
+      {!list.isLoading && !list.isError && items.length === 0 && (
         <Empty message={
-          sort === "risk"
-            ? "No assets with scored findings yet — enrichment may be in progress. Check back after the next sync cycle."
-            : "No assets match. Adjust the filters, or add a connector and sync."
+          last?.scan_partial
+            ? "No match in the rows read so far. Load more continues the search."
+            : view.sort === "risk" || view.sort === "findings"
+              ? "No assets with open findings match. Enrichment may still be scoring findings."
+              : "No assets match. Adjust the search or filters, or add a connector and sync."
         } />
       )}
       {items.length > 0 && (
-        <>
-          <div className="vg-table-wrap">
-            {/* Fixed layout on a phone so the name column truncates instead of
-                pushing the row past the screen. */}
-            <table className="w-full border-collapse text-sm max-md:table-fixed">
-              <thead>
-                <tr className="border-b border-border-subtle text-left text-[11px] uppercase tracking-wide text-text-3">
-                  {/* Risk column header is a sort toggle */}
-                  <th className="px-3 py-2 font-medium max-md:w-[132px]">
-                    <button
-                      onClick={() => setSort(sort === "risk" ? "" : "risk")}
-                      className={`transition-colors hover:text-text-2 ${sort === "risk" ? "text-teal" : ""}`}
-                      title={sort === "risk" ? "Sort: riskiest first (click to clear)" : "Sort by risk"}
-                    >
-                      Risk {sort === "risk" ? "▼" : ""}
-                    </button>
-                  </th>
-                  <th className="px-3 py-2 font-medium">Name</th>
-                  <th className="vg-col-optional px-3 py-2 font-medium">Provider</th>
-                  <th className="vg-col-optional px-3 py-2 font-medium">Network</th>
-                  <th className="vg-col-optional px-3 py-2 text-right font-medium">Seen</th>
-                  <th className="px-3 py-2 font-medium w-0 max-md:w-11" />
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((a) => (
-                  <AssetRow
-                    key={a.id}
-                    a={a}
-                    onOpenPanel={() => setSelectedAssetId(a.id)}
-                    onAskAI={() => {
-                      const facts: string[] = [];
-                      if (a.type) facts.push(`type: ${a.type}`);
-                      if (a.provider) facts.push(`provider: ${a.provider}`);
-                      if ((a.max_score ?? 0) > 0) facts.push(`risk score: ${a.max_score}`);
-                      facts.push(`asset ID: ${a.id}`);
-                      openAssistant({
-                        subject: `Investigate asset: ${a.name || a.id}`,
-                        facts,
-                        question: "What is the risk? Run a graph query to find connections.",
-                      });
-                    }}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {hasNextPage && (
-            <div className="mt-4 flex justify-center">
-              <Button onClick={() => fetchNextPage()} disabled={isFetchingNextPage}>
-                {isFetchingNextPage ? "Loading…" : "Load more"}
-              </Button>
-            </div>
+        <div className="vg-table-wrap">
+          <table className="w-full border-collapse text-sm max-md:table-fixed">
+            <thead>
+              <tr className="border-b border-border-subtle text-left text-[11px] uppercase tracking-wide text-text-3">
+                <th className="px-3 py-2 font-medium max-md:w-[110px]" title={RISK_TITLE}>Risk</th>
+                <th className="px-3 py-2 font-medium">Asset</th>
+                <th className="vg-col-optional px-3 py-2 font-medium" title="The worst open finding and what makes it urgent">Why</th>
+                <th className="vg-col-optional px-3 py-2 font-medium">Where</th>
+                <th className="vg-col-optional px-3 py-2 font-medium">Owner</th>
+                <th className="vg-col-optional px-3 py-2 font-medium">Env</th>
+                <th className="vg-col-optional px-3 py-2 font-medium">Exposure</th>
+                <th className="vg-col-optional px-3 py-2 text-right font-medium">Seen</th>
+                <th className="w-0 px-3 py-2 font-medium max-md:w-11" />
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((a) => (
+                <AssetRowView key={a.id} a={a} accountNames={accountNames} onOpen={setSelected} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {list.hasNextPage && (
+        <div className="mt-4 flex flex-col items-center gap-1">
+          <Button onClick={() => void list.fetchNextPage()} disabled={list.isFetchingNextPage}>
+            {list.isFetchingNextPage ? "Loading…" : "Load more"}
+          </Button>
+          {last?.scan_partial && (
+            <span className="text-[11px] text-text-3">The environment filter reads rows in batches: this batch filled no more of the page.</span>
           )}
-        </>
+        </div>
       )}
 
-      <AssetDetailPanel
-        assetId={selectedAssetId}
-        onClose={() => setSelectedAssetId(null)}
-      />
+      <AssetDetailPanel assetId={selected} onClose={() => setSelected(null)} />
     </div>
   );
 }
 
-// useWorstFinding lazily fetches the highest-scored finding for an asset.
-// Only fires when `enabled` is true (row is expanded).
-function useWorstFinding(assetId: string, enabled: boolean) {
-  return useQuery({
-    queryKey: ["worst-finding", assetId],
-    queryFn: () =>
-      api
-        .get<{ items: Finding[] }>(`/api/findings?resource_id=${encodeURIComponent(assetId)}&limit=1`)
-        .then((r) => r.items[0] ?? null),
-    enabled,
-    staleTime: 60_000,
-  });
-}
-
-// The row's risk and count are the asset's own findings. An image's or a VM's
-// package findings are keyed to the shared package assets, and only its page
-// reads them.
-const PACKAGE_HOST_NOTE = "This asset's own findings only. The findings on its packages are not counted here: open the asset to see them.";
-
-function AssetRow({ a, onOpenPanel, onAskAI }: { a: Asset; onOpenPanel: () => void; onAskAI: () => void }) {
+function AssetRowView({ a, accountNames, onOpen, member = false }: {
+  a: AssetRow; accountNames: Map<string, string>; onOpen: (id: string) => void; member?: boolean;
+}) {
   const [open, setOpen] = useState(false);
-  const meta = typeMetaFor(a.type);
-  const Icon = meta.icon;
-  const findings = a.finding_count ?? 0;
-  const packageHost = hasPackageList(a.type);
-  // The list row carries the backend's exposure claim, by the rule the asset
-  // read uses; an address or domain is not one (an S3 bucket has a domain).
-  const exposureClaim = a.exposure_tier === "confirmed" || a.exposure_tier === "possible" ? a.exposure_tier : null;
-  const isStale = a.last_seen && (Date.now() - new Date(a.last_seen).getTime()) > 7 * 24 * 60 * 60 * 1000;
-  // Score 0 with findings present = enrichment in-flight (AHC hasn't scored them yet)
-  const enrichmentPending = findings > 0 && (a.max_score ?? 0) === 0;
-  // Pull a couple of high-signal tags (env/team) for inline context
-  const keyTags = a.tags
-    ? Object.entries(a.tags)
-        .filter(([k]) => /^(env|environment|team|service|app|component|tier)$/i.test(k))
-        .slice(0, 2)
-    : [];
-
-  // Normalise risk_band to a user-facing label
-  const bandText = bandLabel(a.risk_band);
-
-  // Worst finding — loaded lazily when the row is expanded
-  const { data: worstFinding, isLoading: wfLoading } = useWorstFinding(a.id, open && findings > 0);
-  // Full finding context (remediation + score factors) — only fetched once worstFinding.id is known
-  const { data: wfCtx } = useFinding(open && worstFinding ? worstFinding.id : "");
-
-  // Compact account display: last 12 chars is enough for AWS account IDs and GCP project IDs
-  const shortAccount = a.account_id ? truncTail(a.account_id, 12) : null;
-
+  const members = a.members ?? [];
   return (
-    <>
-      {/* Main row — clicking anywhere navigates to the asset except the expand toggle */}
+    <Fragment>
       <tr
-        className="group card-hover border-b border-border-subtle/40 last:border-0 cursor-pointer"
-        onClick={onOpenPanel}
+        className={`group card-hover cursor-pointer border-b border-border-subtle/40 last:border-0 ${member ? "bg-surface/40" : ""}`}
+        onClick={() => onOpen(a.id)}
         title="Open asset detail"
       >
-        {/* Risk — compact single-column layout: score + optional internet pill on row 1,
-            band label + finding count on row 2. Band label moved inline to save vertical
-            space (was stacked as 4 separate items, now 2 tight rows). */}
-        <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
-          {!a.risk_known ? (
-            <span className="text-[11px] text-text-3" title="The finding rollup could not be read">unmeasured</span>
-          ) : findings > 0 ? (
-            <div className="flex flex-col gap-0.5 items-start">
-              {/* Row 1: score badge + internet pill */}
-              {/* Wraps in the narrow phone column rather than spilling over. */}
-              <div className="flex max-w-full flex-wrap items-center gap-1">
-                {enrichmentPending ? (
-                  <span className="animate-pulse rounded border border-border-subtle bg-surface px-1.5 py-0.5 text-[11px] text-text-3">
-                    enriching…
-                  </span>
-                ) : (
-                  <ScoreBadge score={a.max_score ?? 0} band={a.risk_band} />
-                )}
-                {exposureClaim && (
-                  <span
-                    className="shrink-0 rounded border border-orange/30 bg-orange/10 px-1 py-0 text-[11px] font-semibold uppercase text-orange"
-                    title={exposureClaim === "confirmed" ? "Internet-exposed (confirmed)" : "Possibly internet-exposed"}
-                  >
-                    {exposureClaim === "confirmed" ? "internet" : "internet?"}
-                  </span>
-                )}
-              </div>
-              {/* Row 2: band label · N findings */}
-              {!enrichmentPending && (
-                <div className="flex items-center gap-1 text-[11px]">
-                  {bandText && (
-                    <span className={`font-medium ${bandTone(a.risk_band)}`}>{bandText}</span>
-                  )}
-                  {bandText && <span className="text-text-3">·</span>}
-                  <span className="text-text-3" title={packageHost ? PACKAGE_HOST_NOTE : undefined}>
-                    {findings} {packageHost ? "own " : ""}{findings === 1 ? "finding" : "findings"}
-                  </span>
-                </div>
-              )}
-            </div>
-          ) : packageHost ? (
-            <span className="text-[11px] text-text-3" title={PACKAGE_HOST_NOTE}>no own findings</span>
-          ) : (
-            <span className="text-[11px] text-text-3">—</span>
-          )}
+        <td className="px-3 py-2 align-top"><RiskCell a={a} /></td>
+        <td className="px-3 py-2 align-top">
+          <NameCell a={a} member={member} open={open} onToggle={members.length ? () => setOpen((v) => !v) : undefined} />
         </td>
-
-        {/* Name + type + region/account + stale badge + key tags */}
-        <td className="px-3 py-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            {/* Expand/collapse chevron */}
-            <button
-              onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
-              className="shrink-0 text-text-3 hover:text-text-2 transition-colors"
-              aria-label={open ? "Collapse row" : "Expand row"}
-            >
-              {open
-                ? <ChevronDown className="h-3 w-3" />
-                : <ChevronRight className="h-3 w-3" />
-              }
-            </button>
-
-            <span className="flex items-center gap-2 min-w-0">
-              <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${meta.bg}`}>
-                <Icon className={`h-3.5 w-3.5 ${meta.color}`} />
-              </span>
-              <span className="min-w-0">
-                <span className="flex items-center gap-1.5">
-                  {/* A phone shows the whole name, wrapped: siblings often share a
-                      long prefix (owner/repo/.github/workflows/…), so a
-                      truncated name hides the part that tells them apart. */}
-                  <span
-                    className="block min-w-0 font-medium text-text group-hover:text-teal transition-colors max-md:wrap-anywhere md:truncate"
-                    title={a.name || a.id}
-                  >
-                    {a.name || a.id}
-                  </span>
-                  {/* Version (+ commit date for pseudo-versions) differentiates identical-named packages */}
-                  {a.type === "package" && a.metadata?.version && (() => {
-                    const ver = cleanVersion(a.metadata.version);
-                    const date = versionDate(a.metadata.version);
-                    return (
-                      <span className="shrink-0 font-mono text-[11px] text-text-3">
-                        {ver}{date && <span className="ml-1 opacity-60">({date})</span>}
-                      </span>
-                    );
-                  })()}
-                  {/* One DNS name holds a record per type (A, AAAA, CNAME…), so the
-                      type is what tells two rows with one name apart. */}
-                  {a.type === "dns_record" && a.metadata?.type && (
-                    <span className="shrink-0 rounded border border-border-subtle bg-surface px-1 py-0 font-mono text-[11px] text-text-3">
-                      {a.metadata.type}
-                    </span>
-                  )}
-                  {isStale && (
-                    <span
-                      className="shrink-0 rounded border border-amber/20 bg-amber/5 px-1 py-0 text-[11px] font-medium text-amber"
-                      title={`Not seen in 7+ days — last seen ${timeAgo(a.last_seen)}`}
-                    >
-                      stale
-                    </span>
-                  )}
-                </span>
-                <span className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-[11px] text-text-3">{meta.label || assetTypeLabel(a.type)}</span>
-                  {/* Region + account inline — saves columns */}
-                  {a.region && (
-                    <span className="font-mono text-[11px] text-text-3">{a.region}</span>
-                  )}
-                  {shortAccount && (
-                    <span
-                      className="font-mono text-[11px] text-text-3"
-                      title={a.account_id}
-                    >
-                      {shortAccount}
-                    </span>
-                  )}
-                  {keyTags.map(([k, v]) => (
-                    <span key={k} className="rounded bg-surface-3 px-1 py-0 text-[11px] text-text-3" title={k}>
-                      {v}
-                    </span>
-                  ))}
-                </span>
-              </span>
-            </span>
-          </div>
+        <td className="vg-col-optional px-3 py-2 align-top"><WhyCell a={a} /></td>
+        <td className="vg-col-optional px-3 py-2 align-top" onClick={(e) => e.stopPropagation()}>
+          <WhereCell a={a} accountNames={accountNames} />
         </td>
-
-        <td className="vg-col-optional px-3 py-2">
-          <span
-            title={providerTitle(a.provider, a.type)}
-            className={`inline-flex rounded border px-1.5 py-0.5 text-[11px] font-medium uppercase ${providerClass(a.provider)}`}
-          >
-            {providerLabel(a.provider)}
+        <td className="vg-col-optional px-3 py-2 align-top"><OwnerCell a={a} /></td>
+        <td className="vg-col-optional px-3 py-2 align-top">
+          <span className={`text-[11px] ${a.environment === "unknown" ? "text-text-3" : "text-text-2"}`}
+            title={a.environment_source ? `From ${a.environment_source}` : "No environment tag, or tags that disagree"}>
+            {a.environment}
           </span>
         </td>
-        <td className="vg-col-optional px-3 py-2">
-          <NetworkCell a={a} />
-        </td>
-        <td className="vg-col-optional px-3 py-2 text-right text-[11px] text-text-3">{timeAgo(a.last_seen)}</td>
-        {/* Per-row actions — a keyboard-focusable ⋯ menu rather than hover-only
-            buttons, which were unreachable by keyboard and invisible on touch. */}
-        <td className="px-2 py-2" onClick={(e) => e.stopPropagation()}>
+        <td className="vg-col-optional px-3 py-2 align-top"><ExposureBadge tier={a.exposure_tier} /></td>
+        <td className="vg-col-optional px-3 py-2 text-right align-top text-[11px] text-text-3">{timeAgo(a.last_seen)}</td>
+        <td className="px-2 py-2 align-top" onClick={(e) => e.stopPropagation()}>
           <DropdownMenu
             variant="icon"
             align="right"
@@ -527,111 +187,172 @@ function AssetRow({ a, onOpenPanel, onAskAI }: { a: Asset; onOpenPanel: () => vo
               { id: "detail", label: "Detail", desc: "Open the asset detail panel" },
               { id: "ask", label: "Ask AI", desc: "Investigate this asset with AI" },
             ]}
-            onSelect={(id) => (id === "detail" ? onOpenPanel() : onAskAI())}
+            onSelect={(id) => (id === "detail" ? onOpen(a.id) : askAI(a))}
           />
         </td>
       </tr>
-
-      {/* Inline expand row — worst finding preview without full navigation */}
-      {open && (
-        <tr className="border-b border-border-subtle/40 bg-surface/50 last:border-0">
-          <td />
-          <td colSpan={5} className="px-3 py-2.5">
-            {wfLoading && (
-              <span className="text-[11px] text-text-3">Loading worst finding…</span>
-            )}
-            {!wfLoading && worstFinding && (
-              <div className="space-y-1.5">
-                {/* Top row: severity + title + KEV + score + check_id + "all findings" */}
-                <div className="flex items-center gap-2 flex-wrap">
-                  <Link
-                    to="/investigate/findings/$id"
-                    params={{ id: worstFinding.id }}
-                    className="flex items-center gap-2 min-w-0 group/wf"
-                  >
-                    <SeverityBadge severity={worstFinding.severity} />
-                    <span className="truncate text-[11px] text-text group-hover/wf:text-teal transition-colors font-medium">
-                      {worstFinding.title}
-                    </span>
-                  </Link>
-                  {worstFinding.known_exploited && <KevBadge className="shrink-0" />}
-                  {worstFinding.score > 0 && (
-                    <ScoreBadge score={worstFinding.score} band={worstFinding.score_band} />
-                  )}
-                  {worstFinding.check_id && (
-                    <span className="inline-flex rounded border border-border-subtle bg-surface px-1.5 py-0.5 font-mono text-[11px] text-text-3">{worstFinding.check_id}</span>
-                  )}
-                  <Link
-                    to="/investigate/assets/$id"
-                    params={{ id: a.id }}
-                    className="ml-auto shrink-0 text-[11px] text-text-3 hover:text-teal transition-colors"
-                  >
-                    all {findings} {findings === 1 ? "finding" : "findings"} →
-                  </Link>
-                </div>
-                {/* Remediation hint — most actionable context, shown once context loads */}
-                {wfCtx?.remediation && (
-                  <p className="text-[11px] text-text-3 leading-snug">
-                    <span className="text-teal">Fix: </span>{wfCtx.remediation.length > 140 ? wfCtx.remediation.slice(0, 138) + "…" : wfCtx.remediation}
-                  </p>
-                )}
-                {/* Score factors — compact inline why-score line */}
-                {wfCtx?.factors && wfCtx.factors.length > 0 && (
-                  <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-text-3">
-                    <span className="text-text-3 text-[11px] uppercase tracking-wide self-center">why {wfCtx.score}</span>
-                    {wfCtx.factors.map((f, i) => (
-                      <span key={i}>
-                        <span className="text-text-2">{factorLabel(f.source)}</span>
-                        {f.points != null && <span className="ml-1 tabular-nums text-text">{f.points >= 0 ? `+${f.points}` : f.points}</span>}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-            {!wfLoading && !worstFinding && findings > 0 && (
-              <span className="text-[11px] text-text-3">Finding data unavailable.</span>
-            )}
-            {!wfLoading && findings === 0 && (
-              <><span className="text-[11px] text-text-3">No findings on this asset. </span><Link to="/investigate/assets/$id" params={{ id: a.id }} className="text-[11px] text-teal hover:underline">View detail →</Link></>
-            )}
-          </td>
-        </tr>
-      )}
-    </>
+      {open && members.map((m) => (
+        <AssetRowView key={m.id} a={m} accountNames={accountNames} onOpen={onOpen} member />
+      ))}
+    </Fragment>
   );
 }
 
-// cleanVersion strips Go pseudo-version timestamps and hashes so "v0.0.0-20210813-hash" → "v0.0.0".
-// Returns the base semver. If the suffix had a date, also returns it for disambiguation.
-function cleanVersion(v: string): string {
-  return stripVersionSuffix(v);
+function askAI(a: AssetRow) {
+  const facts = [`type: ${a.type}`, `kind: ${a.kind}`, `asset ID: ${a.id}`];
+  if (a.provider) facts.push(`provider: ${a.provider}`);
+  if (a.risk_known && a.max_score > 0) facts.push(`worst finding score: ${a.max_score}`);
+  if (a.why?.title) facts.push(`worst finding: ${a.why.title}`);
+  openAssistant({ subject: `Investigate asset: ${a.name || a.id}`, facts, question: "What is the risk? Run a graph query to find connections." });
 }
 
-// versionDate extracts the date from a Go pseudo-version suffix: "20210813" → "2021-08-13".
-function versionDate(v: string): string | undefined {
-  const m = v.match(/-(\d{4})(\d{2})(\d{2})\d{6}-[0-9a-f]{12,}$/);
-  return m ? `${m[1]}-${m[2]}-${m[3]}` : undefined;
-}
-
-// truncTail keeps only the tail of long ids — shows last N chars with a leading ellipsis.
-// More readable for AWS account IDs (12 digits) and GCP project IDs.
-function truncTail(s: string, max: number): string {
-  if (!s) return "";
-  if (s.length <= max) return s;
-  return `…${s.slice(-max)}`;
-}
-
-function FilterBtn({ label, active, onClick, disabled, title }: { label: string; active: boolean; onClick: () => void; disabled?: boolean; title?: string }) {
+function RiskCell({ a }: { a: AssetRow }) {
+  if (!a.risk_known) {
+    return <span className="text-[11px] text-text-3" title="The finding rollup could not be read">unknown</span>;
+  }
+  if (a.finding_count === 0) return <span className="text-[11px] text-text-3" title="No open findings">—</span>;
+  const issues = a.group?.issues_known ? a.group.issues : a.why?.issues;
+  const deduped = issues != null && issues !== a.finding_count;
   return (
-    <button
-      title={title}
-      onClick={onClick}
-      disabled={disabled}
-      aria-pressed={active}
-      className={`rounded px-2 py-1 text-[11px] ${active ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"}`}
+    <div className="flex flex-col items-start gap-0.5" title={RISK_TITLE}>
+      {a.max_score > 0 ? <ScoreBadge score={a.max_score} band={a.risk_band} /> : (
+        <span className="rounded border border-border-subtle bg-surface px-1.5 py-0.5 text-[11px] text-text-3">scoring…</span>
+      )}
+      <span className="text-[10px] uppercase tracking-wide text-text-3">worst finding</span>
+      <span className="text-[11px] text-text-3">
+        {a.finding_count.toLocaleString()} {a.finding_count === 1 ? "finding" : "findings"}
+        {deduped && <span title="Distinct issues: findings deduplicated by CVE"> · {issues!.toLocaleString()}{a.group?.issues_at_least || a.why?.issues_at_least ? "+" : ""} CVEs</span>}
+      </span>
+    </div>
+  );
+}
+
+function NameCell({ a, member, open, onToggle }: { a: AssetRow; member: boolean; open: boolean; onToggle?: () => void }) {
+  const meta = typeMetaFor(a.type);
+  const Icon = meta.icon;
+  const version = a.type === "package" && a.metadata?.version ? stripVersionSuffix(a.metadata.version) : "";
+  return (
+    <div className={`flex min-w-0 items-start gap-2 ${member ? "pl-5" : ""}`}>
+      {onToggle ? (
+        <button onClick={(e) => { e.stopPropagation(); onToggle(); }} className="mt-1.5 shrink-0 text-text-3 hover:text-text-2"
+          aria-label={open ? "Hide the source package's other binaries" : "Show the source package's other binaries"}>
+          {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+        </button>
+      ) : <span className="w-3 shrink-0" />}
+      <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${meta.bg}`}>
+        <Icon className={`h-3.5 w-3.5 ${meta.color}`} />
+      </span>
+      <span className="min-w-0">
+        <span className="flex items-center gap-1.5">
+          <span className="block min-w-0 font-medium text-text transition-colors group-hover:text-teal max-md:wrap-anywhere md:truncate" title={a.name || a.id}>
+            {a.group ? a.group.label : a.name || a.id}
+          </span>
+          {!a.group && version && <span className="shrink-0 font-mono text-[11px] text-text-3">{version}</span>}
+          {a.type === "dns_record" && a.metadata?.type && (
+            <span className="shrink-0 rounded border border-border-subtle bg-surface px-1 py-0 font-mono text-[11px] text-text-3">{a.metadata.type}</span>
+          )}
+        </span>
+        <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-text-3">
+          <span>{meta.label || assetTypeLabel(a.type)}</span>
+          {a.group && <span title={a.group.packages.join(", ")}>{a.group.packages.length} packages: {a.group.packages.join(", ")}</span>}
+          <span title={providerTitle(a.provider, a.type)} className={`inline-flex rounded border px-1 text-[10px] font-medium uppercase ${providerClass(a.provider)}`}>
+            {providerLabel(a.provider)}
+          </span>
+        </span>
+        {a.matched_on && <span className="block text-[11px] text-teal">{a.matched_on}</span>}
+      </span>
+    </div>
+  );
+}
+
+function WhyCell({ a }: { a: AssetRow }) {
+  if (!a.why_known) return <span className="text-[11px] text-text-3" title="The worst finding could not be read">unknown (finding read failed)</span>;
+  const w = a.why;
+  if (!w) return <span className="text-[11px] text-text-3">—</span>;
+  const mustFix = w.must_fix_class === "must_fix";
+  return (
+    <div className="flex max-w-[320px] flex-col gap-0.5">
+      <Link to="/investigate/findings/$id" params={{ id: w.finding_id }} onClick={(e) => e.stopPropagation()}
+        className="truncate text-[12px] text-text hover:text-teal" title={w.title}>
+        {w.title}
+      </Link>
+      <span className="flex flex-wrap items-center gap-1 text-[11px] text-text-3">
+        {w.check_id && <span className="font-mono">{w.check_id}</span>}
+        {(w.kev || w.any_kev) && <KevBadge />}
+        {mustFix && <span className="rounded border border-red/30 bg-red/10 px-1 text-[10px] font-semibold uppercase text-red" title="Classed must-fix from reachability, exploitability and blast evidence">must fix</span>}
+        {a.exposure_tier && <span className="text-orange">{a.exposure_tier === "confirmed" ? "internet-exposed" : "possibly exposed"}</span>}
+        {w.must_fix_reason && <span title="The evidence behind the urgency class">{w.must_fix_reason}</span>}
+      </span>
+    </div>
+  );
+}
+
+function WhereCell({ a, accountNames }: { a: AssetRow; accountNames: Map<string, string> }) {
+  const fp = a.footprint;
+  if (fp) {
+    if (!fp.known) return <span className="text-[11px] text-text-3" title={fp.unknown_reason}>unknown ({fp.unknown_reason})</span>;
+    const parts = a.type === "container_image"
+      ? [`${fp.workloads} ${fp.workloads === 1 ? "workload" : "workloads"}`]
+      : [`${fp.images} ${fp.images === 1 ? "image" : "images"}`, `${fp.hosts} ${fp.hosts === 1 ? "host" : "hosts"}`, `${fp.repos} ${fp.repos === 1 ? "repo" : "repos"}`];
+    return (
+      <div className="flex max-w-[260px] flex-col gap-0.5 text-[11px]">
+        <span className="text-text-2">{a.type === "container_image" ? "Run by " : "In "}{parts.join(" · ")}</span>
+        <RunningBadge running={fp.running} why={fp.running_why} />
+        {fp.top.map((l) => (
+          <Link key={l.id} to="/investigate/assets/$id" params={{ id: l.id }} className="truncate text-text-3 hover:text-teal" title={`${assetTypeLabel(l.type)}: ${l.name || l.id}`}>
+            {l.name || l.id}
+          </Link>
+        ))}
+      </div>
+    );
+  }
+  const account = a.account_id ? (a.account_name || accountNames.get(a.account_id) || a.account_id) : "";
+  return (
+    <div className="flex flex-col gap-0.5 text-[11px]">
+      {account ? <span className="text-text-2" title={a.account_id}>{account}</span> : <span className="text-text-3">no account</span>}
+      {a.region && a.region !== "global" && <span className="font-mono text-text-3">{a.region}</span>}
+      {(a.private_ip || a.public_ip) && <span className="font-mono text-text-3">{a.public_ip || a.private_ip}</span>}
+    </div>
+  );
+}
+
+function RunningBadge({ running, why }: { running: string; why?: string }) {
+  const tone = running === "yes" ? "text-red" : running === "no" ? "text-text-2" : "text-text-3";
+  return (
+    <span className={tone} title={why || (running === "yes" ? "A live workload runs it" : "No live workload runs it, and the workload inventory is complete")}>
+      running: {running}{running === "unknown" && why ? ` (${why})` : ""}
+    </span>
+  );
+}
+
+const OWNER_SOURCE: Record<string, string> = { tag: "tag", codeowners: "CODEOWNERS", iac: "IaC repo", none: "" };
+
+function OwnerCell({ a }: { a: AssetRow }) {
+  if (!a.owner_known || !a.owner) return <span className="text-[11px] text-text-3" title="The owner could not be resolved">unknown</span>;
+  if (a.owner.source === "none") return <span className="text-[11px] text-text-3" title={a.owner.evidence || "No owner tag, CODEOWNERS rule or declaring repo"}>unowned</span>;
+  return (
+    <span className="flex flex-col text-[11px]" title={a.owner.evidence}>
+      <span className="text-text-2">{a.owner.team}</span>
+      <span className="text-text-3">from {OWNER_SOURCE[a.owner.source] ?? a.owner.source}</span>
+    </span>
+  );
+}
+
+// ExposureBadge names the claim in words: confirmed is "Internet-exposed",
+// possible is "Possibly internet-exposed"; no claim is not "not exposed".
+function ExposureBadge({ tier }: { tier?: string }) {
+  if (tier !== "confirmed" && tier !== "possible") {
+    return <span className="text-[11px] text-text-3" title="No exposure claim on this row; the asset page says whether it is measured as not exposed">—</span>;
+  }
+  const confirmed = tier === "confirmed";
+  return (
+    <span
+      className="inline-flex rounded border border-orange/30 bg-orange/10 px-1 text-[11px] font-medium text-orange"
+      title={confirmed
+        ? "Internet-exposed (confirmed): the exposure rules confirmed a path from the internet to it"
+        : "Possibly internet-exposed: the rules found a path from the internet that may be open, but could not confirm it"}
     >
-      {label}
-    </button>
+      {confirmed ? "Internet-exposed" : "Possibly internet-exposed"}
+    </span>
   );
 }

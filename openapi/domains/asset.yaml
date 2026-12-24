@@ -5,19 +5,34 @@ components:
       get:
         operationId: listAssets
         tags: [assets]
-        summary: List assets, filtered + paginated
+        summary: The Assets page list, searched, filtered, sorted and paginated
+        description: >-
+          Every filter applies in every order. Live inventory only (dead ephemeral resources and IaC
+          declarations are excluded). Each row explains itself: its worst finding (why), owner, environment,
+          account name, exposure claim and, for a package or container image, where it is installed (footprint).
+          Binary packages of one source package and version on the same page are one row (group, members).
         parameters:
-          - { name: provider, in: query, description: "A provider, or 'unattributed' for assets with no provider (packages found in scanned container images).", schema: { type: string } }
+          - { name: q, in: query, description: "Search, matched by shape: an IP address (private or public), a CIDR such as 10.1.0.0/16 (assets with an address in the range; /8 or narrower for IPv4, /16 or narrower for IPv6, wider is a 400), an ARN or AWS id (i-..., sg-...), an image digest or repo:tag, a package name@version, a repository org/name, a DNS name or URL, or free text (a case-insensitive substring of name, id, addresses, domain and endpoint). Each row's matched_on names what matched.", schema: { type: string } }
+          - { name: kind, in: query, description: 'resource (cloud and cluster resources), code (repositories and workflows), software (packages and container images) or identity.', schema: { type: string, enum: [resource, code, software, identity] } }
+          - { name: provider, in: query, description: "A provider, or 'unattributed' for assets tied to no cloud account (packages found in scanned container images).", schema: { type: string } }
           - { name: type, in: query, schema: { type: string } }
-          - { name: region, in: query, schema: { type: string } }
-          - { name: account_id, in: query, schema: { type: string } }
-          - { name: q, in: query, description: case-insensitive substring on name or id, schema: { type: string } }
-          - { name: exposed, in: query, description: '`true` restricts to assets with a fresh exposed_to_internet edge.', schema: { type: boolean } }
-          - { name: min_score, in: query, description: Minimum graph_base_score (60 = an open high or critical finding). Not supported with sort=risk (400)., schema: { type: integer, minimum: 0 } }
-          - { name: min_risk, in: query, description: "Minimum finding risk (max_score, the risk the list shows for each asset), 0-100. Selects the resources whose open findings score at least this much; more than 2000 of them is a 422 (raise it, or use sort=risk). Not supported with sort=risk or with min_score, a different score (400).", schema: { type: integer, minimum: 0, maximum: 100 } }
-          - { name: sort, in: query, description: '`risk` returns assets with findings, worst-score first (a single ranked page, no cursor); otherwise the keyset inventory. It ranks the whole estate, so combining it with any inventory filter (provider, type, region, account_id, q, exposed, min_score, min_risk, cursor) is a 400 rather than a silently unfiltered result.', schema: { type: string, enum: [risk] } }
-          - { name: limit, in: query, schema: { type: integer, minimum: 0 } }
-          - { name: cursor, in: query, description: opaque keyset cursor from a prior page's next_cursor, schema: { type: string } }
+          - { name: region, in: query, description: Any of these regions; repeat the parameter for several., schema: { type: array, items: { type: string } }, style: form, explode: true }
+          - { name: account_id, in: query, description: Any of these accounts; repeat the parameter for several., schema: { type: array, items: { type: string } }, style: form, explode: true }
+          - { name: tag, in: query, description: 'All of these tags, each key=value or key alone for any value; repeat the parameter for several. Matched through a tag index.', schema: { type: array, items: { type: string } }, style: form, explode: true }
+          - { name: owner, in: query, description: 'The owner team as tagged (the first owner tag present, normalised as owners are: lower-case, "@org/team" reduced to "team"). CODEOWNERS and IaC owners are shown on rows but are not selectable here.', schema: { type: string } }
+          - { name: environment, in: query, description: 'The classified environment. Decided per asset by the classifier, so it is applied to a bounded scan of rows in the page order (scan_partial says the scan stopped before the page filled).', schema: { type: string, enum: [prod, staging, dev, unknown] } }
+          - { name: exposure, in: query, description: '`confirmed` or `possible` internet exposure claim from fresh exposed_to_internet edges, or `any` (either; the same as exposed=true).', schema: { type: string, enum: [confirmed, possible, any] } }
+          - { name: exposed, in: query, description: '`true` restricts to assets with an internet exposure claim (exposure=any).', schema: { type: boolean } }
+          - { name: kev, in: query, description: Only assets with an open known-exploited (CISA KEV) finding., schema: { type: boolean } }
+          - { name: must_fix, in: query, description: Only assets with an open finding classed must_fix., schema: { type: boolean } }
+          - { name: risk_band, in: query, description: 'Only assets whose worst open finding is in this score band (page is the top band, then high, pipeline and monitor).', schema: { type: string, enum: [page, high, pipeline, monitor] } }
+          - { name: min_risk, in: query, description: "Minimum finding risk (max_score, the worst finding's score), 0-100. The finding filters (kev, must_fix, risk_band, min_risk) select through the finding store's ranking; more than 2000 matching resources is a 422. Not supported with min_score, a different score (400).", schema: { type: integer, minimum: 0, maximum: 100 } }
+          - { name: min_score, in: query, description: Minimum graph_base_score (60 = an open high or critical finding)., schema: { type: integer, minimum: 0 } }
+          - { name: seen_within, in: query, description: 'Last seen within a window: a whole number of days (7d) or a duration (36h), at most 180d.', schema: { type: string } }
+          - { name: running, in: query, description: "Packages and container images by their running verdict (footprint.running). `no` needs a complete workload inventory: with a gap it is a 422 that names it, since nothing can then be shown as not running.", schema: { type: string, enum: ['yes', 'no', unknown] } }
+          - { name: sort, in: query, description: "`last_seen` (default, newest first), `name` (A to Z), `risk` (worst finding first) or `findings` (most open findings first). risk and findings rank the 2000 riskiest resources with open findings from the finding store, intersected with the filters; rank_truncated says the ranking stopped there, and assets without open findings are not in these orders.", schema: { type: string, enum: [last_seen, name, risk, findings] } }
+          - { name: limit, in: query, description: Rows per page (default and maximum 100)., schema: { type: integer, minimum: 0 } }
+          - { name: cursor, in: query, description: "Opaque cursor from a prior page's next_cursor. A cursor resumes only the sort it was cut in; another is a 400.", schema: { type: string } }
         responses:
           '200':
             description: A page of assets.
@@ -27,6 +42,40 @@ components:
           '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '422': { $ref: '../openapi.yaml#/components/responses/UnprocessableEntity' }
+          '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
+
+    getAssetFacets:
+      get:
+        operationId: getAssetFacets
+        tags: [assets]
+        summary: Counts beside the Assets page filter chips
+        description: >-
+          Estate-wide counts of the live inventory by distinct id, not narrowed by the page's other filters.
+          A filter whose count is not computed cheaply is listed in unknown_counts and has no count.
+        responses:
+          '200':
+            description: The filter counts.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/AssetFacets' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
+
+    getAssetTagValues:
+      get:
+        operationId: getAssetTagValues
+        tags: [assets]
+        summary: The most used values of one tag key, for the tag filter
+        parameters:
+          - { name: key, in: query, required: true, schema: { type: string } }
+        responses:
+          '200':
+            description: The key's values, most used first (at most 200).
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/AssetTagValues' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
 
     getAssetsSummary:
@@ -223,13 +272,152 @@ components:
               risk_band: { type: string, description: "Score band of the worst finding; absent with no findings." }
     AssetPage:
       type: object
-      description: A page of assets. next_cursor is present only when more may follow.
-      required: [items]
+      description: A page of the Assets list. next_cursor is present only when more may follow.
+      required: [items, sort]
       properties:
         items:
           type: array
-          items: { $ref: '#/components/schemas/Asset' }
+          items: { $ref: '#/components/schemas/AssetRow' }
         next_cursor: { type: string }
+        sort: { type: string, enum: [last_seen, name, risk, findings] }
+        rank_window: { type: integer, description: 'For sort=risk or findings: how many ranked resources the order covered. Absent for an account-limited MCP caller.' }
+        rank_truncated: { type: boolean, description: 'The ranking stopped at its window (2000): lower-ranked assets are not in the order.' }
+        scan_partial: { type: boolean, description: 'An environment filter read its bound of rows before the page filled; next_cursor continues the scan and a short page is not the end.' }
+    AssetRow:
+      description: An asset as a list row, with what explains it.
+      allOf:
+        - { $ref: '#/components/schemas/Asset' }
+        - type: object
+          required: [kind, owner_known, why_known]
+          properties:
+            kind: { type: string, enum: [resource, code, software, identity] }
+            account_name: { type: string, description: "The account's name where its anchor row names it; absent means only the id is known." }
+            owner_known: { type: boolean, description: 'False when the owner could not be resolved: owner is then absent, which is not "unowned" (source none is).' }
+            why_known: { type: boolean, description: 'False when the worst finding could not be read: why is then absent, which is not "no findings".' }
+            why: { $ref: '#/components/schemas/AssetWhy' }
+            footprint: { $ref: '#/components/schemas/AssetFootprint' }
+            matched_on: { type: string, description: 'What the search matched on this row, e.g. "matched private IP 10.1.2.3 in 10.1.0.0/16". Absent with no search, or when the match is in a field the row does not show.' }
+            group: { $ref: '#/components/schemas/AssetSourceGroup' }
+            members:
+              type: array
+              description: The group's other binary packages, as rows.
+              items: { $ref: '#/components/schemas/AssetRow' }
+    AssetWhy:
+      type: object
+      description: The asset's worst open finding (by score, a KEV breaking ties) and the signals across all its open findings. max_score on the row is this finding's score.
+      required: [finding_id, title, score, kev, any_kev, must_fix_count, issues, issues_at_least]
+      properties:
+        finding_id: { type: string }
+        title: { type: string }
+        check_id: { type: string, description: The CVE for a supply-chain finding. }
+        score: { type: integer, minimum: 0, maximum: 100 }
+        kev: { type: boolean, description: This finding is known-exploited (CISA KEV). }
+        must_fix_class: { type: string, description: 'The finding''s urgency class: must_fix, elevated, contained, controlled or routine; empty when not yet classified.' }
+        must_fix_reason: { type: string, description: 'The compact evidence behind the class, e.g. "internet-reachable (2 hops) · KEV · blast 42".' }
+        any_kev: { type: boolean, description: Any open finding on the asset is known-exploited. }
+        must_fix_count: { type: integer }
+        issues: { type: integer, description: Open findings deduplicated by check id (CVE). }
+        issues_at_least: { type: boolean }
+    AssetFootprint:
+      type: object
+      description: >-
+        Where a package or container image is: counts of fresh locations, the running verdict and the top locations.
+        known false means it could not be read (unknown_reason says why); the counts are then not measurements.
+        running is yes when a workload runs an image that ships the package (or the image itself); no only when every
+        location is an image none of which runs and the workload inventory is complete; otherwise unknown with running_why
+        (installed on hosts, whose processes are not collected; only a repository dependency; a workload-inventory gap;
+        or no location recorded).
+      required: [known, images, hosts, repos, workloads, running_images, running, top]
+      properties:
+        known: { type: boolean }
+        unknown_reason: { type: string }
+        images: { type: integer, description: Container images shipping the package. }
+        hosts: { type: integer, description: Virtual machines and other non-image runners. }
+        repos: { type: integer, description: Repositories declaring it as a dependency. }
+        workloads: { type: integer, description: 'For a container image: the workloads running it.' }
+        running_images: { type: integer }
+        running: { type: string, enum: ['yes', 'no', unknown] }
+        running_why: { type: string }
+        top:
+          type: array
+          items:
+            type: object
+            required: [id, type]
+            properties:
+              id: { type: string }
+              name: { type: string, description: Absent when the location's row could not be read. }
+              type: { type: string }
+    AssetSourceGroup:
+      type: object
+      description: The source package a row stands for when several of its binary packages are on the page; issues are their open findings deduplicated by CVE across them.
+      required: [label, packages, issues, issues_known, issues_at_least]
+      properties:
+        label: { type: string, description: 'Source package and version, e.g. "openssl 3.5.6-1~deb13u1".' }
+        packages: { type: array, items: { type: string } }
+        issues: { type: integer }
+        issues_known: { type: boolean, description: False when a member's findings could not be read. }
+        issues_at_least: { type: boolean }
+    AssetFacets:
+      type: object
+      required: [total, kinds, by_provider, by_type, by_region, accounts, tag_keys, owners, unknown_counts]
+      properties:
+        total: { type: integer }
+        kinds:
+          type: array
+          description: Every kind, in page order, with its one-line definition.
+          items:
+            type: object
+            required: [id, label, definition, count]
+            properties:
+              id: { type: string, enum: [resource, code, software, identity] }
+              label: { type: string }
+              definition: { type: string }
+              count: { type: integer }
+        by_provider:
+          type: object
+          additionalProperties: { type: integer }
+          description: "Keyed by provider; assets tied to no cloud account are under 'unattributed'."
+        by_type: { type: object, additionalProperties: { type: integer } }
+        by_region: { type: object, additionalProperties: { type: integer } }
+        accounts:
+          type: array
+          items:
+            type: object
+            required: [id, count]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              count: { type: integer }
+        tag_keys: { $ref: '#/components/schemas/AssetFacetList' }
+        owners: { $ref: '#/components/schemas/AssetFacetList' }
+        unknown_counts:
+          type: array
+          description: The filters with no count here.
+          items: { type: string }
+    AssetFacetList:
+      type: object
+      required: [known, truncated, items]
+      properties:
+        known: { type: boolean, description: 'False when the list could not be read: it is then unknown, not empty.' }
+        truncated: { type: boolean }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AssetFacetValue' }
+    AssetFacetValue:
+      type: object
+      required: [value, count]
+      properties:
+        value: { type: string }
+        count: { type: integer }
+    AssetTagValues:
+      type: object
+      required: [key, truncated, values]
+      properties:
+        key: { type: string }
+        truncated: { type: boolean }
+        values:
+          type: array
+          items: { $ref: '#/components/schemas/AssetFacetValue' }
     AssetSummary:
       type: object
       description: Inventory counts total, by provider, and by type (drives the filter UI).
@@ -290,7 +478,7 @@ components:
             Internet exposure from the asset's fresh exposed_to_internet edges. On a list row
             (GET /api/assets) only a claim is served, `confirmed` or `possible`, by the same rule as
             the single-asset read; an absent field there is no claim, not `none`, and an address
-            or domain is never a claim. The `exposed` list filter selects the same claims. On the
+            or domain is never a claim. The `exposure` and `exposed` list filters select the same claims. On the
             single-asset read `none` is a positive answer: the type is one the exposure
             rules evaluate, the asset's own metadata claims no exposure, and a completed full sweep,
             inside the freshness window, whose inventory view was taken after the asset's row was

@@ -9,6 +9,35 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
+// A blank must-fix class read "CRITICAL, confirmed, high — no must-fix
+// signal" while deploy and exposure were unknown. The claim says reach is
+// unknown, and without a page floor the belief is proposed at medium.
+func TestReconcile_BlankMustFixClassDoesNotConfirmReach(t *testing.T) {
+	now := time.Unix(0, 0)
+	cases := []struct {
+		name           string
+		pageFloor      bool
+		wantConfidence string
+		wantStatus     string
+	}{
+		{"no floor", false, ConfidenceMedium, StatusProposed},
+		{"KEV page floor", true, ConfidenceHigh, StatusConfirmed},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			b := Reconcile(SeverityInputs{FindingID: "f", ResourceID: "pkg", Score: 97, Band: "page", PageFloor: c.pageFloor}, now)
+			require.Equal(t, finding.SeverityCritical, b.Severity)
+			require.Contains(t, b.Claim, "reach and exposure are unknown")
+			require.NotContains(t, b.Claim, "no must-fix signal")
+			require.Equal(t, c.wantConfidence, b.Confidence)
+			require.Equal(t, c.wantStatus, b.Status)
+			require.NoError(t, b.Validate())
+		})
+	}
+	routine := Reconcile(SeverityInputs{FindingID: "f", ResourceID: "r", Score: 80, Band: "page", MustFixClass: "routine"}, now)
+	require.Equal(t, StatusConfirmed, routine.Status, "a weighed routine verdict is a class, not missing evidence")
+}
+
 func TestReconcile(t *testing.T) {
 	now := time.Unix(0, 0)
 

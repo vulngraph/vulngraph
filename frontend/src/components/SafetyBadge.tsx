@@ -1,4 +1,4 @@
-import { GitBranch, Cloud, ShieldCheck, ShieldAlert, ShieldQuestion } from "lucide-react";
+import { GitBranch, Cloud, Eye, ShieldCheck, ShieldAlert, ShieldQuestion } from "lucide-react";
 
 // Safety band = how likely applying the fix is to break something (respond/impact.go).
 // The inverse of attack blast radius: "what depends on this that a fix could disrupt".
@@ -24,8 +24,20 @@ function isBand(v?: string): v is SafetyBand {
 }
 
 // SafetyBadge renders the safe-to-fix band as a colored pill. Renders nothing for
-// an unknown/empty band so callers can drop it in unconditionally.
-export function SafetyBadge({ band, className = "" }: { band?: string; className?: string }) {
+// an unknown/empty band so callers can drop it in unconditionally. The band
+// grades a change, so a decision that only observes (read-only) carries no
+// "safe to fix" claim: pass its action class and the pill says read-only.
+export function SafetyBadge({ band, actionClass, className = "" }: { band?: string; actionClass?: string; className?: string }) {
+  if (actionClass === "observe") {
+    return (
+      <span
+        className={`inline-flex items-center gap-1 rounded border border-border-subtle bg-surface-3 px-1.5 py-0.5 text-[11px] font-medium uppercase text-text-2 ${className}`}
+        title="Observe only reads: nothing is changed, so there is no fix whose safety to grade"
+      >
+        <Eye className="h-3 w-3" /> Read-only
+      </span>
+    );
+  }
   if (!isBand(band)) return null;
   const m = SAFETY_META[band];
   const Icon = m.icon;

@@ -457,7 +457,7 @@ function DecisionCard({ decision: d, onSelect }: { decision: Decision; onSelect:
             )}
 
             {/* Safety band — how risky the fix is to apply */}
-            <SafetyBadge band={detail.safety_band} />
+            <SafetyBadge band={detail.safety_band} actionClass={detail.action_class} />
 
             {/* Outcome badge */}
             <OutcomeBadge outcome={detail.outcome} />

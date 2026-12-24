@@ -180,8 +180,10 @@ Cypher, the graph answers.
 
 **Ask AI** (on Graph, Identity and Data) runs the question and answers it in words above the
 result. The answer is built from the rows the query returned, not from the model's prose: how many
-items of each type, the relationships between them, the riskiest and most-connected items by name,
-and a note when the query's `LIMIT` or the server's result cap was reached. Beside it:
+nodes of each type (the internet node is not counted), the relationships between them, the riskiest
+and most-connected nodes by name, and a note when the query's `LIMIT` or the server's result cap was
+reached. The `LIMIT` is judged from the engine's own row count (`result_rows`), because nodes and
+relationships are deduplicated across rows. Beside it:
 
 - **What the query checked**: the generated query's patterns, condition, sort order and limit,
   read from the Cypher itself.
@@ -189,7 +191,10 @@ and a note when the query's `LIMIT` or the server's result cap was reached. Besi
   the model's.
 - **Not applied**: any part of the question the query does not apply. The model lists what the
   graph cannot express, and the server checks independently whether a filter the question states
-  (internet exposure, KEV, encryption, admin) appears in the query's `MATCH` or `WHERE`. For
+  (internet exposure, world-open ingress such as 0.0.0.0/0, KEV, encryption, admin) appears in the
+  query's `MATCH` or `WHERE`; the server's checks are always shown, whatever the model said. An
+  exposure question whose query filters on `exposed` is flagged too: `exposed` is 1 only for
+  confirmed exposure, so possible-tier assets are left out. For
   example, "which IAM roles can escalate to admin" returns every `CanEscalateTo` path and says
   "admin" was not applied: no IAM role property or loaded edge records administrator permissions
   (policy attachments are not loaded). Admin can be expressed for Identity Center permission sets
@@ -202,7 +207,8 @@ provider erroring (503), or a timeout (504).
 
 Every graph result (Graph, Identity, Data, Domains, and the reach and blast-radius graphs on asset
 and finding pages) has a **Graph / Table** switch. The table lists each node's name (linked to its
-asset page), type, account, region, worst finding score and band, open-finding count and its
+asset page; the internet, wildcard-secret and data-class nodes have none), type, provider, account,
+region, worst finding score and band, open-finding count and its
 relationships in the result (`CanEscalateTo → break-glass`), with a second tab listing every
 relationship as source → relationship → target. It sorts by any column, pages at 50 rows, and
 takes the same search box and filter chips as the graph. The choice is remembered per page. With no

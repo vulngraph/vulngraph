@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type MouseEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import type { GraphViewEdge, GraphViewNode } from "../GraphView";
 import { NetworkCell } from "../NetworkCell";
 import { KevBadge } from "../ui";
@@ -13,7 +13,10 @@ import { shortenLabel, typeLabel } from "./labels";
 
 export const TABLE_PAGE_SIZE = 50;
 
-type NodeSortKey = "name" | "type" | "account" | "region" | "risk" | "graphScore" | "findings" | "rels";
+type Tab = "nodes" | "edges";
+const TABS: Tab[] = ["nodes", "edges"];
+
+type NodeSortKey = "name" | "type" | "provider" | "account" | "region" | "risk" | "graphScore" | "findings" | "rels";
 type EdgeSortKey = "from" | "rel" | "to";
 type Sort<K> = { key: K; dir: 1 | -1 } | null;
 
@@ -135,7 +138,7 @@ export function GraphTable({
   synthetic: Set<string>;
   onOpen?: (id: string) => void;
 }) {
-  const [tab, setTab] = useState<"nodes" | "edges">("nodes");
+  const [tab, setTab] = useState<Tab>("nodes");
   const [nodeSort, setNodeSort] = useState<Sort<NodeSortKey>>(null);
   const [edgeSort, setEdgeSort] = useState<Sort<EdgeSortKey>>({ key: "rel", dir: 1 });
   const [page, setPage] = useState(0);
@@ -186,6 +189,7 @@ export function GraphTable({
       switch (key) {
         case "name": return (n.label || n.id).toLowerCase();
         case "type": return n.sub;
+        case "provider": return n.provider;
         case "account": return n.account;
         case "region": return n.region;
         case "risk": return n.risk;
@@ -205,22 +209,39 @@ export function GraphTable({
     return [...visibleEdges].sort((a, b) => compare(val(a), val(b), dir));
   }, [visibleEdges, edgeSort, nodeById]);
 
+  const idBase = useId();
+  const tabRefs = useRef<Record<Tab, HTMLButtonElement | null>>({ nodes: null, edges: null });
+  // Arrow keys move between the tabs (WAI-ARIA tabs pattern).
+  function onTabKey(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "Home" && e.key !== "End") return;
+    e.preventDefault();
+    const i = TABS.indexOf(tab);
+    const next = e.key === "Home" ? 0 : e.key === "End" ? TABS.length - 1 : (i + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length;
+    setTab(TABS[next]);
+    tabRefs.current[TABS[next]]?.focus();
+  }
+
   const pageNodes = sortedNodes.slice(page * TABLE_PAGE_SIZE, (page + 1) * TABLE_PAGE_SIZE);
   const pageEdges = sortedEdges.slice(page * TABLE_PAGE_SIZE, (page + 1) * TABLE_PAGE_SIZE);
 
   return (
     <div className="rounded-lg border border-border-subtle">
-      <div role="tablist" className="flex items-center gap-1 border-b border-border-subtle px-2 py-1.5">
-        {([["nodes", `Nodes (${visible.length})`], ["edges", `Relationships (${visibleEdges.length})`]] as const).map(([t, label]) => (
-          <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-            className={`rounded px-2 py-0.5 text-[11px] ${tab === t ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"}`}>
-            {label}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center gap-2 border-b border-border-subtle px-2 py-1.5">
+        <div role="tablist" aria-label="Result table" onKeyDown={onTabKey} className="flex items-center gap-1">
+          {TABS.map((t) => (
+            <button key={t} ref={(el) => { tabRefs.current[t] = el; }} role="tab" id={`${idBase}-${t}-tab`}
+              aria-selected={tab === t} aria-controls={`${idBase}-${t}-panel`} tabIndex={tab === t ? 0 : -1}
+              onClick={() => setTab(t)}
+              className={`rounded px-2 py-0.5 text-[11px] ${tab === t ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"}`}>
+              {t === "nodes" ? `Nodes (${visible.length})` : `Relationships (${visibleEdges.length})`}
+            </button>
+          ))}
+        </div>
         {counts.isError && <span className="ml-auto text-[11px] text-amber">Finding counts could not be loaded</span>}
         {counts.data && !counts.data.known && <span className="ml-auto text-[11px] text-amber">Finding counts unmeasured: the finding store could not be read</span>}
       </div>
 
+      <div role="tabpanel" id={`${idBase}-${tab}-panel`} aria-labelledby={`${idBase}-${tab}-tab`}>
       {tab === "nodes" ? (
         visible.length === 0 ? (
           <p className="px-3 py-6 text-center text-[11px] text-text-3">No nodes match the filter.</p>
@@ -231,6 +252,7 @@ export function GraphTable({
                 <tr className="border-b border-border-subtle bg-surface">
                   <SortHeader k="name" label="Name" sort={nodeSort} onSort={(k) => setNodeSort((p) => nextSort(p, k))} />
                   <SortHeader k="type" label="Type" sort={nodeSort} onSort={(k) => setNodeSort((p) => nextSort(p, k))} />
+                  <SortHeader k="provider" label="Provider" sort={nodeSort} onSort={(k) => setNodeSort((p) => nextSort(p, k))} />
                   <SortHeader k="account" label="Account" sort={nodeSort} onSort={(k) => setNodeSort((p) => nextSort(p, k))} />
                   <SortHeader k="region" label="Region" sort={nodeSort} onSort={(k) => setNodeSort((p) => nextSort(p, k))} />
                   <SortHeader k="risk" label="Worst finding" title={RISK_TITLE} sort={nodeSort} onSort={(k) => setNodeSort((p) => nextSort(p, k))} />
@@ -251,6 +273,9 @@ export function GraphTable({
                         {n.label && n.label !== n.id && <div className="truncate font-mono text-[11px] text-text-3" title={n.id}>{n.id}</div>}
                       </td>
                       <td className="px-3 py-2 text-text-2">{n.sub ? typeLabel(n.sub) : ""}</td>
+                      <td className="px-3 py-2">
+                        {n.provider && <span className="rounded border border-border-subtle px-1.5 py-0.5 text-[11px] uppercase text-text-3">{n.provider}</span>}
+                      </td>
                       <td className="px-3 py-2 font-mono text-[11px] text-text-3">{n.account ?? ""}</td>
                       <td className="px-3 py-2 text-text-3">{n.region ?? ""}</td>
                       <td className="px-3 py-2"><RiskCell risk={n.risk} /></td>
@@ -315,6 +340,7 @@ export function GraphTable({
           <Pager page={page} total={sortedEdges.length} onPage={setPage} />
         </div>
       )}
+      </div>
     </div>
   );
 }

@@ -125,44 +125,28 @@ function cell(v: unknown): string {
   return String(v);
 }
 
-// summarizeResult answers in words from the rows the query returned: counts by
-// type and relationship, the riskiest and most-connected items by name, and
-// whether the result was capped. An empty result says so, plainly.
-export function summarizeResult(res: NLResult, shape: QueryShape): NLAnswer {
-  const nodes = res.nodes ?? [];
-  const edges = res.edges ?? [];
-  const rows = res.rows ?? [];
-  const capNotes: string[] = [];
-  if (res.truncated) capNotes.push("the server's result cap was reached");
-  const returned = Math.max(nodes.length, edges.length, rows.length);
-  if (shape.limit !== undefined && returned >= shape.limit) capNotes.push(`the query stops at LIMIT ${shape.limit}`);
-  const capNote = capNotes.length > 0 ? `This may not be everything: ${capNotes.join(" and ")}.` : undefined;
+// INTERNET_ID is the sentinel exposure edges point at: a place, not a resource
+// the query found, so it is never counted as a node.
+const INTERNET_ID = "internet";
 
-  if (nodes.length === 0 && rows.length > 0) {
-    const cols = res.columns?.length ? res.columns : Object.keys(rows[0] ?? {});
-    if (rows.length === 1 && cols.length === 1) {
-      return { headline: `${cols[0]}: ${cell(rows[0][cols[0]])}`, details: [], capNote };
+// capNoteFor says when the result may be partial. The engine's own row count
+// (result_rows) is what LIMIT bounds; nodes and edges are deduplicated across
+// rows, so without it the most that can be said is that the LIMIT may have
+// been reached.
+function capNoteFor(res: NLResult, shape: QueryShape): string | undefined {
+  const notes: string[] = [];
+  if (res.truncated) notes.push("the server's result cap was reached");
+  if (shape.limit !== undefined) {
+    if (res.result_rows !== undefined) {
+      if (res.result_rows >= shape.limit) notes.push(`the query returned its LIMIT of ${shape.limit} rows`);
+    } else if (Math.max(res.nodes?.length ?? 0, res.edges?.length ?? 0, res.rows?.length ?? 0) >= shape.limit) {
+      notes.push(`the query may have stopped at LIMIT ${shape.limit}`);
     }
-    return {
-      headline: `${plural(rows.length, "row")} returned.`,
-      details: rows.slice(0, TOP_N).map((r) => cols.map((c) => `${c}: ${cell(r[c])}`).join(" · ")),
-      capNote,
-    };
   }
-  if (nodes.length === 0) {
-    return { headline: "Nothing in the graph matches this query.", details: [], capNote };
-  }
+  return notes.length > 0 ? `This may not be everything: ${notes.join(" and ")}.` : undefined;
+}
 
-  const byType = new Map<string, number>();
-  for (const n of nodes) byType.set(n.type, (byType.get(n.type) ?? 0) + 1);
-  const typeParts = [...byType.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([t, c]) => `${assetTypeLabel(t)}: ${c}`);
-  const headline = `Found ${plural(nodes.length, "item")}${typeParts.length ? ` (${typeParts.join(", ")})` : ""}${
-    edges.length ? ` linked by ${plural(edges.length, "relationship")}` : ""
-  }.`;
-
-  const details: string[] = [];
+function relationshipLines(edges: NLResult["edges"]): string[] {
   const byRel = new Map<string, { n: number; src: Set<string>; dst: Set<string> }>();
   for (const e of edges) {
     const r = byRel.get(e.edge_type) ?? { n: 0, src: new Set(), dst: new Set() };
@@ -171,13 +155,60 @@ export function summarizeResult(res: NLResult, shape: QueryShape): NLAnswer {
     r.dst.add(e.dst_id);
     byRel.set(e.edge_type, r);
   }
-  for (const [rel, r] of [...byRel.entries()].sort((a, b) => b[1].n - a[1].n)) {
-    details.push(`${plural(r.n, `${rel} relationship`)} from ${plural(r.src.size, "source")} to ${plural(r.dst.size, "target")}.`);
+  return [...byRel.entries()]
+    .sort((a, b) => b[1].n - a[1].n)
+    .map(([rel, r]) => `${plural(r.n, rel + " relationship")} from ${plural(r.src.size, "source")} to ${plural(r.dst.size, "target")}.`);
+}
+
+// summarizeResult answers in words from the rows the query returned: counts by
+// type and relationship, the riskiest and most-connected nodes by name, and
+// whether the result was capped. An empty result says so, plainly.
+export function summarizeResult(res: NLResult, shape: QueryShape): NLAnswer {
+  const nodes = (res.nodes ?? []).filter((n) => n.id !== INTERNET_ID);
+  const edges = res.edges ?? [];
+  const rows = res.rows ?? [];
+  const capNote = capNoteFor(res, shape);
+
+  if (nodes.length === 0 && edges.length === 0 && rows.length > 0) {
+    const cols = res.columns?.length ? res.columns : Object.keys(rows[0] ?? {});
+    if (rows.length === 1 && cols.length === 1) {
+      return { headline: cols[0] + ": " + cell(rows[0][cols[0]]), details: [], capNote };
+    }
+    return {
+      headline: plural(rows.length, "row") + " returned.",
+      details: rows.slice(0, TOP_N).map((r) => cols.map((c) => c + ": " + cell(r[c])).join(" · ")),
+      capNote,
+    };
+  }
+  if (nodes.length === 0 && edges.length === 0) {
+    return { headline: "Nothing in the graph matches this query.", details: [], capNote };
+  }
+  if (nodes.length === 0) {
+    // The query returned relationships but not their endpoints: answer about
+    // the relationships, naming endpoints by id.
+    const ends = [...new Set(edges.flatMap((e) => [e.src_id, e.dst_id]))].filter((id) => id && id !== INTERNET_ID);
+    return {
+      headline: "Found " + plural(edges.length, "relationship") + "; the query returned no nodes, only the relationships between them.",
+      details: [
+        ...relationshipLines(edges),
+        ...(ends.length > 0 ? ["Between " + ends.slice(0, TOP_N).map((id) => shortenId(id, { maxLen: 48 })).join(", ") + (ends.length > TOP_N ? ", …" : "") + "."] : []),
+      ],
+      capNote,
+    };
   }
 
+  const byType = new Map<string, number>();
+  for (const n of nodes) byType.set(n.type, (byType.get(n.type) ?? 0) + 1);
+  const typeParts = [...byType.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([t, c]) => assetTypeLabel(t) + ": " + c);
+  const headline = "Found " + plural(nodes.length, "node") + (typeParts.length ? " (" + typeParts.join(", ") + ")" : "") +
+    (edges.length ? " linked by " + plural(edges.length, "relationship") : "") + ".";
+
+  const details = relationshipLines(edges);
   const risk = (n: (typeof nodes)[number]) => Math.max(n.max_score ?? 0, n.score ?? 0);
   const risky = nodes.filter((n) => risk(n) > 0).sort((a, b) => risk(b) - risk(a)).slice(0, TOP_N);
-  if (risky.length > 0) details.push(`Highest risk: ${risky.map((n) => `${nodeName(n)} (${risk(n)})`).join(", ")}.`);
+  if (risky.length > 0) details.push("Highest risk: " + risky.map((n) => nodeName(n) + " (" + risk(n) + ")").join(", ") + ".");
 
   if (edges.length > 0) {
     const degree = new Map<string, number>();
@@ -190,9 +221,9 @@ export function summarizeResult(res: NLResult, shape: QueryShape): NLAnswer {
       .filter(([id, d]) => d > 1 && byId.has(id))
       .sort((a, b) => b[1] - a[1])
       .slice(0, TOP_N);
-    if (hubs.length > 0) details.push(`Most connected: ${hubs.map(([id, d]) => `${nodeName(byId.get(id)!)} (${d})`).join(", ")}.`);
+    if (hubs.length > 0) details.push("Most connected: " + hubs.map(([id, d]) => nodeName(byId.get(id)!) + " (" + d + ")").join(", ") + ".");
   } else {
-    details.push(`Includes ${nodes.slice(0, TOP_N).map(nodeName).join(", ")}${nodes.length > TOP_N ? ", …" : ""}.`);
+    details.push("Includes " + nodes.slice(0, TOP_N).map(nodeName).join(", ") + (nodes.length > TOP_N ? ", …" : "") + ".");
   }
   return { headline, details, capNote };
 }
@@ -203,33 +234,31 @@ export type UnappliedPart = {
   term: string;
   reason: string;
   // source says who said so: "check" is the server's own comparison of the
-  // question's filter words against the query, "model" the AI's account.
+  // question against the query, "model" the AI's account.
   source: "check" | "model";
 };
 
-// A model term already covers a checked filter when it names the filter's key
-// word, so "admin" is listed once, not twice.
-const FILTER_KEYS: Record<string, RegExp> = {
-  "internet exposure": /internet|expos|public/i,
-  "known exploited (KEV)": /kev|exploit/i,
-  encryption: /encrypt/i,
-  admin: /admin/i,
-};
+const CHECK_REASON = "the question mentions it, but the query does not filter on it, so this answers a broader question";
 
+const CONFIRMED_ONLY_REASON =
+  "the query filters on exposed, which is 1 only for confirmed exposure: possible-tier assets (load balancers, ECS services and API gateways until a path is proven) are left out";
+
+// unappliedParts lists every part of the question the query does not apply.
+// The server's checks are always listed, whatever the model said: a model note
+// is dropped only when it names exactly the same term as a check.
 export function unappliedParts(res: NLResult): UnappliedPart[] {
-  const out: UnappliedPart[] = (res.not_applied ?? []).map((u) => ({
-    term: u.term,
-    reason: u.reason || "the graph has no way to express it",
-    source: "model" as const,
+  const checks: UnappliedPart[] = (res.unapplied_filters ?? []).map((f) => ({
+    term: f.name,
+    reason: f.hint ? CHECK_REASON + "; " + f.hint : CHECK_REASON,
+    source: "check" as const,
   }));
-  for (const f of res.unapplied_filters ?? []) {
-    const key = FILTER_KEYS[f] ?? new RegExp(f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-    if (out.some((u) => key.test(u.term))) continue;
-    out.push({
-      term: f,
-      reason: "the question mentions it, but the query does not filter on it, so this answers a broader question",
-      source: "check",
-    });
+  if (res.confirmed_only_exposure) {
+    checks.push({ term: "every exposure tier", reason: CONFIRMED_ONLY_REASON, source: "check" });
   }
-  return out;
+  const checked = new Set(checks.map((c) => c.term.trim().toLowerCase()));
+  const notes: UnappliedPart[] = (res.not_applied ?? [])
+    .filter((u) => !checked.has(u.term.trim().toLowerCase()))
+    .map((u) => ({ term: u.term, reason: u.reason || "the graph has no way to express it", source: "model" as const }));
+  return [...notes, ...checks];
 }
+

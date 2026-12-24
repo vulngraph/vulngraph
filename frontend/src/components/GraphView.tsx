@@ -14,7 +14,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useForceLayout } from "./graph/useForceLayout";
 import { computeAttackPaths, type AttackPath } from "./graph/attackPaths";
-import { edgeLabel, edgeType, shortenLabel, typeLabel } from "./graph/labels";
+import { edgeLabel, edgeType, isSentinelNode, shortenLabel, typeLabel } from "./graph/labels";
 import { AttackPathPanel } from "./graph/AttackPathPanel";
 import { NodeContextMenu, type MenuAction } from "./graph/NodeContextMenu";
 import { NodePeekPanel } from "./graph/NodePeekPanel";
@@ -176,8 +176,15 @@ export function GraphView({
 
   const [ownView, setOwnView] = useGraphViewMode(viewKey, nodes);
   const view = viewProp ?? ownView;
-  const setView = (v: GraphViewMode) => (onViewChange ? onViewChange(v) : setOwnView(v));
-  const synthetic = useMemo(() => new Set(nodes.filter((n) => n.synthetic).map((n) => n.id)), [nodes]);
+  // Switching views leaves fullscreen: it belongs to the canvas, and coming
+  // back to the graph should not reopen it over the page.
+  const setView = (v: GraphViewMode) => {
+    setFullscreen(false);
+    if (onViewChange) onViewChange(v);
+    else setOwnView(v);
+  };
+  // Nodes with no asset page: drawn without an asset behind them, or a sentinel.
+  const synthetic = useMemo(() => new Set(nodes.filter((n) => n.synthetic || isSentinelNode(n.id, n.sub)).map((n) => n.id)), [nodes]);
   // The canvas unmounts in table view: drop its instance so no timer or key
   // handler calls into a torn-down React Flow.
   useEffect(() => { if (view !== "graph") setRfApi(null); }, [view]);

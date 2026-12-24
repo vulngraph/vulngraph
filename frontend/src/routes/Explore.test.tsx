@@ -64,7 +64,7 @@ test("ask-in-English generates Cypher, runs it, and shows the query", async () =
   fireEvent.click(screen.getByRole("button", { name: /Ask AI/ }));
 
   // The answer comes from the returned rows, and the question stays.
-  expect(await screen.findByText(/Found 1 item/)).toBeInTheDocument();
+  expect(await screen.findByText(/Found 1 node/)).toBeInTheDocument();
   expect(screen.getByDisplayValue("exposed ec2 instances")).toBeInTheDocument();
 
   // Generated Cypher lands in the editor; results rendered.

@@ -31,7 +31,10 @@ export function errorHint(err: unknown): string {
   const status = err instanceof APIError ? err.status : 0;
   switch (status) {
     case 400:
-      return "Ask AI needs an LLM provider; an admin can configure one (LLM_PROVIDER / LLM_API_KEY).";
+      // A 400 is either the feature being off or the request itself.
+      return /not configured/i.test((err as Error).message)
+        ? "Ask AI needs an LLM provider; an admin can configure one (LLM_PROVIDER / LLM_API_KEY)."
+        : "The question was refused as sent — type a question and ask again.";
     case 429:
       return "Too many questions in a short time — wait a moment and ask again.";
     case 503:
@@ -196,8 +199,8 @@ export function NLQBar({ onQuery, placeholder, className = "" }: Props) {
                 <AlertTriangle className="h-3 w-3" aria-hidden /> Not applied — this answers a broader question than you asked
               </p>
               <ul className="mt-0.5 space-y-0.5">
-                {unapplied.map((u) => (
-                  <li key={`${u.source}-${u.term}`}>
+                {unapplied.map((u, i) => (
+                  <li key={i}>
                     “{u.term}”: {u.reason}{u.source === "check" ? " (checked against the query)" : " (the AI's note)"}
                   </li>
                 ))}

@@ -11,7 +11,7 @@ afterEach(() => window.localStorage.clear());
 const roles: GraphViewNode[] = [
   { id: "role-deployer", label: "deployer", sub: "iam_role", account: "111111111111", region: "us-east-1", risk: 82 },
   { id: "role-ci", label: "ci", sub: "iam_role", account: "111111111111", region: "us-east-1", risk: 40, hasKev: true },
-  { id: "role-target", label: "break-glass", sub: "iam_role", account: "222222222222", region: "eu-west-1" },
+  { id: "role-target", label: "break-glass", sub: "iam_role", provider: "aws", account: "222222222222", region: "eu-west-1", risk: 0 },
 ];
 const escalations: GraphViewEdge[] = [
   { source: "role-deployer", target: "role-target", label: "CanEscalateTo" },
@@ -67,7 +67,7 @@ test("a name opens the asset page through the caller", () => {
 test("columns sort, and the graph's search box and chips filter the table", () => {
   renderTable();
   fireEvent.click(screen.getByRole("button", { name: /Worst finding/ }));
-  expect(rowNames()).toEqual(["ci", "deployer", "break-glass"]);
+  expect(rowNames()).toEqual(["break-glass", "ci", "deployer"]);
   fireEvent.click(screen.getByRole("button", { name: /Worst finding/ }));
   expect(rowNames()).toEqual(["deployer", "ci", "break-glass"]);
 
@@ -119,4 +119,47 @@ test("the choice is remembered for the page", () => {
   expect(screen.getByRole("button", { name: "Table" })).toHaveAttribute("aria-pressed", "true");
   fireEvent.click(screen.getByRole("button", { name: "Graph" }));
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
+});
+
+test("a node measured with no findings shows no risk, never unmeasured", () => {
+  renderTable();
+  const cells = within(rowFor("break-glass")).getAllByRole("cell");
+  expect(cells[5]).toBeEmptyDOMElement();
+  expect(within(rowFor("break-glass")).getByText("aws")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Provider" })).toBeInTheDocument();
+});
+
+test("a data class or the wildcard secret has no asset page", () => {
+  renderTable({
+    nodes: [...roles, { id: "dataclass:pii", label: "dataclass:pii", sub: "data_class" }, { id: "secret:*", label: "secret:*", sub: "secret_wildcard" }],
+    edges: [...escalations, { source: "role-ci", target: "dataclass:pii", label: "ContainsData" }, { source: "role-ci", target: "secret:*", label: "AccessesSecret" }],
+  });
+  expect(screen.queryByRole("link", { name: "dataclass:pii" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "secret:*" })).not.toBeInTheDocument();
+  expect(nameLink("deployer")).toBeInTheDocument();
+});
+
+test("the tabs follow the tabs pattern: panel wiring and arrow keys", () => {
+  renderTable();
+  const nodesTab = screen.getByRole("tab", { name: /Nodes/ });
+  const panel = screen.getByRole("tabpanel");
+  expect(nodesTab).toHaveAttribute("aria-controls", panel.id);
+  expect(panel).toHaveAttribute("aria-labelledby", nodesTab.id);
+  fireEvent.keyDown(nodesTab, { key: "ArrowRight" });
+  const edgesTab = screen.getByRole("tab", { name: /Relationships/ });
+  expect(edgesTab).toHaveAttribute("aria-selected", "true");
+  expect(edgesTab).toHaveFocus();
+  fireEvent.keyDown(edgesTab, { key: "ArrowLeft" });
+  expect(screen.getByRole("tab", { name: /Nodes/ })).toHaveAttribute("aria-selected", "true");
+  // The finding-count status is not inside the tab list.
+  expect(within(screen.getByRole("tablist")).queryByText(/Finding counts/)).not.toBeInTheDocument();
+});
+
+test("switching to the table leaves fullscreen, so the graph comes back inline", () => {
+  const { container } = renderWithClient(<GraphView viewKey="fs" nodes={roles} edges={escalations} />);
+  fireEvent.click(screen.getByRole("button", { name: /Fullscreen/ }));
+  expect(container.querySelector(".fixed.inset-0")).not.toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Table" }));
+  fireEvent.click(screen.getByRole("button", { name: "Graph" }));
+  expect(container.querySelector(".fixed.inset-0")).toBeNull();
 });

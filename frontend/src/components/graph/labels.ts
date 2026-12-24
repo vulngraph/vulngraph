@@ -56,6 +56,14 @@ export function shortenLabel(label: string): string {
   return label;
 }
 
+// isSentinelNode mirrors graphschema.IsSentinelNode: the internet, the
+// wildcard secret and the data classes stand for a place or a class, not an
+// inventory asset, so they have no asset page and no findings.
+export function isSentinelNode(id: string, type?: string): boolean {
+  const s = schema.sentinels;
+  return (type !== undefined && s.types.includes(type)) || s.ids.includes(id) || s.id_prefixes.some((p) => id.startsWith(p));
+}
+
 // typeLabel names an asset type with the app-wide label (lib/labels.ts).
 export function typeLabel(type: string): string {
   return assetTypeLabel(type);

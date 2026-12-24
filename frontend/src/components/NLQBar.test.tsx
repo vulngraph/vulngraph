@@ -20,7 +20,9 @@ const answered = {
   generated_cypher: CYPHER,
   interpretation: "IAM roles with a CanEscalateTo path to another IAM role",
   not_applied: [{ term: "admin", reason: "no IamRole property records administrator permissions" }],
-  unapplied_filters: ["admin"],
+  unapplied_filters: [{ name: "admin", hint: "admin is expressible only for permission sets" }],
+  confirmed_only_exposure: false,
+  result_rows: 1,
 };
 
 function problem(status: number, detail: string) {
@@ -49,12 +51,14 @@ test("an answer is shown in words from the result, with the AI's reading and wha
   server.use(http.post("/api/graph/nl", () => HttpResponse.json(answered)));
   const { onQuery, input } = ask();
 
-  expect(await screen.findByText("Found 2 items (IAM role: 2) linked by 1 relationship.")).toBeInTheDocument();
+  expect(await screen.findByText("Found 2 nodes (IAM role: 2) linked by 1 relationship.")).toBeInTheDocument();
   expect(screen.getByText(/Highest risk: deployer \(82\)/)).toBeInTheDocument();
   expect(screen.getByText(answered.interpretation)).toBeInTheDocument();
   expect(screen.getByText(/IamRole —CanEscalateTo→ IamRole · sorted by t.score DESC · at most 50/)).toBeInTheDocument();
   expect(screen.getByText(/Not applied/)).toBeInTheDocument();
-  expect(screen.getByText(/“admin”: no IamRole property records administrator permissions/)).toBeInTheDocument();
+  // The model and the server both name "admin": listed once, as the server's check.
+  expect(screen.getAllByText(/^“admin”/)).toHaveLength(1);
+  expect(screen.getByText(/“admin”: the question mentions it.*permission sets \(checked against the query\)/)).toBeInTheDocument();
   // The question stays, both in the box (editable) and beside the answer.
   expect(input).toHaveValue(QUESTION);
   expect(screen.getByText(`“${QUESTION}”`)).toBeInTheDocument();
@@ -71,6 +75,7 @@ test("asking shows a loading state that can be stopped", async () => {
 
 test.each([
   [400, "NL query translation is not configured", /needs an LLM provider/],
+  [400, "question is required", /refused as sent/],
   [422, "the AI generated a query that is not read-only, so it was not run", /the graph knows/],
   [429, "Rate limited", /wait a moment/],
   [503, "the monthly AI budget is spent", /not about your question/],
@@ -90,4 +95,10 @@ test("a reply with no query is an error, not a silent no-op", async () => {
   server.use(http.post("/api/graph/nl", () => HttpResponse.json({ ...answered, generated_cypher: "" })));
   ask();
   expect(await screen.findByRole("alert")).toHaveTextContent("The AI returned no query for this question.");
+});
+
+test("an exposure answer kept to confirmed exposure says so", async () => {
+  server.use(http.post("/api/graph/nl", () => HttpResponse.json({ ...answered, not_applied: [], unapplied_filters: [], confirmed_only_exposure: true })));
+  ask();
+  expect(await screen.findByText(/“every exposure tier”: the query filters on exposed/)).toBeInTheDocument();
 });

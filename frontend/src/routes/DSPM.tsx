@@ -125,7 +125,7 @@ function DataGraph() {
         provider: n.provider,
         account: n.account_id,
         region: n.region,
-        risk: n.max_score,
+        risk: n.max_score ?? 0,
         exposed: n.exposed,
         hasKev: n.has_kev,
         exploitable: n.exploitable,

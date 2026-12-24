@@ -540,7 +540,7 @@ function GraphResult({ result, graphNodeCount, centerId, navigate, onQueryFromNo
   const gvNodes = useMemo<GraphViewNode[]>(
     () => (merged?.nodes ?? []).map((n) => ({
       id: n.id, label: n.name || n.id, sub: n.type, provider: n.provider, account: n.account_id, region: n.region,
-      risk: n.max_score, graphScore: n.score ?? 0, exposed: n.exposed, hasKev: n.has_kev, exploitable: n.exploitable, toxicCombo: n.toxic_combo,
+      risk: n.max_score ?? 0, graphScore: n.score ?? 0, exposed: n.exposed, hasKev: n.has_kev, exploitable: n.exploitable, toxicCombo: n.toxic_combo,
       network: n.public_ip || n.domain ? { public_ip: n.public_ip, domain: n.domain } : merged?.addresses_known ? {} : undefined,
       addressUnknown: !merged?.addresses_known,
     })),

@@ -18,9 +18,10 @@ LIMIT $1;
 INSERT INTO reasoning_cache (
     finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome,
     confidence_band, confidence_score, effective_n, sample_count, blast_radius, blast_radius_known,
-    cove_concerns, decided_at, safety_band, escalation_reason, context_fingerprint
+    cove_concerns, decided_at, safety_band, escalation_reason, context_fingerprint,
+    blast_radius_lower_bound
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 ON CONFLICT (finding_id) DO UPDATE SET
     fingerprint        = EXCLUDED.fingerprint,
     context_fingerprint = EXCLUDED.context_fingerprint,
@@ -34,6 +35,7 @@ ON CONFLICT (finding_id) DO UPDATE SET
     sample_count       = EXCLUDED.sample_count,
     blast_radius       = EXCLUDED.blast_radius,
     blast_radius_known = EXCLUDED.blast_radius_known,
+    blast_radius_lower_bound = EXCLUDED.blast_radius_lower_bound,
     cove_concerns      = EXCLUDED.cove_concerns,
     decided_at         = EXCLUDED.decided_at,
     safety_band        = EXCLUDED.safety_band,

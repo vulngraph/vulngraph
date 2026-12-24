@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/internal/llm"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -105,6 +106,9 @@ func refineBlastRadius(details map[string]any) string {
 		return "unmeasured"
 	case !known:
 		return "unmeasured (lookup failed)"
+	}
+	if floor, _ := details["blast_radius_lower_bound"].(bool); floor {
+		return fmt.Sprintf("at least %v assets (a lower bound: %s)", details["blast_radius"], graphschema.BlastLowerBoundNote)
 	}
 	return fmt.Sprintf("%v assets", details["blast_radius"])
 }

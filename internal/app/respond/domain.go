@@ -103,6 +103,11 @@ type Decision struct {
 	// measured "0 reachable assets" — the display-layer half of the same
 	// known-ness discipline blastRadiusFor applies wherever the radius goes.
 	BlastRadiusKnown bool
+	// BlastRadiusLowerBound, meaningful only with BlastRadiusKnown, says the
+	// count is a floor (asset.BlastRadius.LowerBound): the walk held an AWS IAM
+	// role or user whose data-plane and out-of-inventory assume grants are not
+	// modelled, so every renderer says "at least N".
+	BlastRadiusLowerBound bool
 	// CoVeConcerns are the chain-of-verification guardrail concerns. A
 	// non-empty list forced the outcome to escalation regardless of the gate.
 	CoVeConcerns []string

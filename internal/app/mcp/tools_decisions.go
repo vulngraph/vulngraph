@@ -103,7 +103,7 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 	h.register(tool{
 		Name: "get_review_queue",
 		Description: "The decisions awaiting a person's verdict, as GET /api/queue: clusters of findings with the proposed action class, outcome, worst score, " +
-			"blast radius (blast_radius_known false means not measured, never small) and confidence with its confidence_reason. " + coldStartNote + " READ ONLY: this tool cannot approve, deny or resolve anything; " +
+			"blast radius (blast_radius_known false means not measured, never small; blast_radius_lower_bound true means it is a floor, at least that many) and confidence with its confidence_reason. " + coldStartNote + " READ ONLY: this tool cannot approve, deny or resolve anything; " +
 			"only a signed-in person does that.",
 		InputSchema: objSchema(map[string]any{
 			"action_class": strProp("optional: only clusters of this action class (observe, remediate, modify, isolate or destroy)"),

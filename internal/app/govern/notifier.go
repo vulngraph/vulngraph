@@ -51,10 +51,14 @@ type ApprovalPayload struct {
 	// (see Resolve), so it must never be read as "small" when the true state
 	// is "partially unmeasured": a receiver may act on this payload, and the
 	// queue card (handler.go) carries the same flag.
-	BlastRadiusKnown bool     `json:"blast_radius_known"`
-	ConfidenceBand   string   `json:"confidence_band,omitempty"`
-	CoVeConcerns     []string `json:"cove_concerns,omitempty"`
-	SampleTargets    []string `json:"sample_targets,omitempty"`
+	BlastRadiusKnown bool `json:"blast_radius_known"`
+	// BlastRadiusLowerBound, additive, says BlastRadius is a floor: a finding's
+	// walk held an AWS IAM role or user whose data-plane and out-of-inventory
+	// assume grants are not modelled.
+	BlastRadiusLowerBound bool     `json:"blast_radius_lower_bound"`
+	ConfidenceBand        string   `json:"confidence_band,omitempty"`
+	CoVeConcerns          []string `json:"cove_concerns,omitempty"`
+	SampleTargets         []string `json:"sample_targets,omitempty"`
 }
 
 // HTTPApprovalNotifier POSTs approval payloads to a webhook URL. A receiver

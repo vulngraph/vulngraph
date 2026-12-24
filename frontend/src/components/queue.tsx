@@ -436,12 +436,17 @@ export function QueueCard({ item: q, isAdmin }: { item: QueueItem; isAdmin: bool
                 would render a confident "blast radius: 12" instead. */}
             {q.blast_radius > 0 && (
               <span className="text-amber">
-                blast radius: {q.blast_radius}
+                blast radius: {q.blast_radius_lower_bound ? "at least " : ""}{q.blast_radius}
                 {q.blast_radius_known === false && (
                   <span title="At least one OTHER finding in this cluster had a failed blast-radius walk — the true max may be higher than shown.">
                     {" "}(partially unmeasured)
                   </span>
                 )}
+              </span>
+            )}
+            {q.blast_radius === 0 && q.blast_radius_known !== false && q.blast_radius_lower_bound && (
+              <span className="text-amber" title="A lower bound: the walk holds an AWS IAM role or user, whose data-plane access and sts:AssumeRole grants on roles outside the inventory are not modelled.">
+                blast radius at least 0 (a lower bound)
               </span>
             )}
             {q.blast_radius === 0 && q.blast_radius_known === false && (

@@ -131,6 +131,11 @@ var blastLowerBoundTypes = map[string]string{
 	"iam_user": awsIdentityUnmodelled,
 }
 
+// BlastLowerBoundNote says what a lower-bound radius leaves out, for a
+// renderer that holds only the stored flag (a decision, a governance cluster)
+// and not the walk that set it. Every lower-bound type shares it today.
+const BlastLowerBoundNote = awsIdentityUnmodelled
+
 const awsIdentityUnmodelled = "data-plane access an AWS identity policy grants (S3, DynamoDB, KMS and the like) " +
 	"and sts:AssumeRole grants on roles outside the inventory are not modelled"
 

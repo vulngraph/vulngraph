@@ -15,6 +15,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // emailTemplate is the HTML body sent for each parked decision. Placeholders
@@ -183,8 +184,9 @@ func (n *EmailApprovalNotifier) Notify(ctx context.Context, f finding.Finding, d
 	}
 	req := approvalRequest{
 		Title: title, ActionClass: string(d.Plan.ActionClass), ConfidenceBand: d.ConfidenceBand,
-		BlastRadius: d.BlastRadius, BlastRadiusKnown: d.BlastRadiusKnown, WorstScore: f.Score,
-		Count: 1, Summary: d.Plan.Summary,
+		BlastRadius: d.BlastRadius, BlastRadiusKnown: d.BlastRadiusKnown, BlastRadiusLowerBound: d.BlastRadiusLowerBound,
+		WorstScore: f.Score,
+		Count:      1, Summary: d.Plan.Summary,
 	}
 	body := buildEmailBody(req, emailButtons{approveURL, approveLabel, denyURL, denyLabel})
 	msg := buildMIMEMessage(n.from, n.to, "[Vulngraph] Decision requires approval: "+title, body)
@@ -276,9 +278,11 @@ type approvalRequest struct {
 	ConfidenceBand   string
 	BlastRadius      int
 	BlastRadiusKnown bool
-	WorstScore       uint8
-	Count            int
-	Summary          string
+	// BlastRadiusLowerBound renders the count as "at least N".
+	BlastRadiusLowerBound bool
+	WorstScore            uint8
+	Count                 int
+	Summary               string
 }
 
 // blastRadiusText renders the human-facing blast radius, with an explicit
@@ -288,6 +292,9 @@ type approvalRequest struct {
 func blastRadiusText(r approvalRequest) string {
 	if !r.BlastRadiusKnown {
 		return strconv.Itoa(r.BlastRadius) + " (blast-radius walk failed — unmeasured)"
+	}
+	if r.BlastRadiusLowerBound {
+		return "at least " + strconv.Itoa(r.BlastRadius) + " (a lower bound: " + graphschema.BlastLowerBoundNote + ")"
 	}
 	return strconv.Itoa(r.BlastRadius)
 }

@@ -535,6 +535,12 @@ func TestRenderAdjudicationContext_BlastKnownness(t *testing.T) {
 	pack.Blast = respond.BlastSummary{Count: 7, Known: true, Truncated: true}
 	require.Contains(t, renderAdjudicationContext(f, pack, new(false)), "Blast radius: 7 reachable asset(s) (truncated)")
 
+	// A floor is never a bare count: a small one would read as "reaches little".
+	pack.Blast = respond.BlastSummary{Count: 1, Known: true, LowerBound: "data-plane grants are not modelled"}
+	got = renderAdjudicationContext(f, pack, new(false))
+	require.Contains(t, got, "Blast radius: at least 1 reachable asset(s) (a lower bound: data-plane grants are not modelled)")
+	require.NotContains(t, got, "Blast radius: 1 reachable")
+
 	f.ResourceID = ""
 	require.Contains(t, renderAdjudicationContext(f, respond.ContextPack{}, new(false)), "Blast radius: not applicable (no resource)")
 }

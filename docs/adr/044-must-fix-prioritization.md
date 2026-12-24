@@ -360,3 +360,11 @@ privilege-escalation path on it is `elevated`, not `routine`, and its reason say
 unmeasured beyond a floor of N". A floor never promotes past what its own count earns. The
 score's blast factor scores the floor's count with no same-account discount, since the missing
 grants may be in any account. Azure identities stay unmeasured (`blastSinkTypes`).
+
+The flag outlives the walk wherever a count is kept: a decision stores it
+(`respond.Decision.BlastRadiusLowerBound`, the audit details, and
+`reasoning_cache.blast_radius_lower_bound`), so the adjudicator and refine prompts, the decision
+webhook and alert, and the governance queue and approval notifications all say "at least N". A
+cluster's max is a floor when any of its findings is (OR, where known-ness is an AND). A
+destructive plan on a floor under the CoVe circuit breaker's threshold is held for a person,
+since the breaker cannot clear what the walk did not model.

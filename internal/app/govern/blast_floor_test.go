@@ -1,0 +1,65 @@
+package govern
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
+)
+
+// A cluster's blast radius is a max over its findings, so one floor anywhere
+// makes the max a floor too: the approval payload says so (OR, not AND), and
+// a cluster with no floor says false.
+func TestResolve_ApprovalPayloadCarriesBlastRadiusLowerBound(t *testing.T) {
+	resolve := func(entries []reasoncache.Entry) *fakeApprovalNotifier {
+		notifier := &fakeApprovalNotifier{}
+		finds := fakeFindings{byID: map[string]finding.Finding{
+			"f1": {ID: "f1", CheckID: "aws-privesc-16", ResourceID: "u1"},
+			"f2": {ID: "f2", CheckID: "aws-privesc-16", ResourceID: "u2"},
+		}}
+		s := svc(&fakeVerdicts{}, fakePending{entries: entries}, finds, &fakeOutcomes{}, &fakeAudit{}).WithApprovalNotifier(notifier)
+		require.NoError(t, s.Resolve(context.Background(), ResolveInput{
+			FindingIDs: []string{"f1", "f2"}, ActionClass: "modify", Verdict: VerdictApproved, Actor: "gov@x.example",
+		}))
+		return notifier
+	}
+	exact := reasoncache.Entry{FindingID: "f1", ActionClass: "modify", Summary: "s", ConfidenceBand: "high", BlastRadius: 12, BlastRadiusKnown: true}
+	floor := reasoncache.Entry{FindingID: "f2", ActionClass: "modify", Summary: "s", ConfidenceBand: "high", BlastRadius: 1, BlastRadiusKnown: true, BlastRadiusLowerBound: true}
+
+	got := resolve([]reasoncache.Entry{exact, floor}).got
+	require.Equal(t, 12, got.BlastRadius)
+	require.True(t, got.BlastRadiusLowerBound, "the floored finding may reach more than the max")
+
+	exact2 := exact
+	exact2.FindingID = "f2"
+	require.False(t, resolve([]reasoncache.Entry{exact, exact2}).got.BlastRadiusLowerBound)
+}
+
+// The queue card reads the same OR over the cluster.
+func TestClusterQueue_BlastRadiusLowerBound(t *testing.T) {
+	byID := map[string]finding.Finding{
+		"f1": {ID: "f1", CheckID: "aws-privesc-16", ResourceID: "u1"},
+		"f2": {ID: "f2", CheckID: "aws-privesc-16", ResourceID: "u2"},
+	}
+	items, _ := clusterQueue([]reasoncache.Entry{
+		{FindingID: "f1", ActionClass: "modify", BlastRadius: 12, BlastRadiusKnown: true},
+		{FindingID: "f2", ActionClass: "modify", BlastRadius: 1, BlastRadiusKnown: true, BlastRadiusLowerBound: true},
+	}, byID)
+	require.Len(t, items, 1)
+	require.Equal(t, 12, items[0].BlastRadius)
+	require.True(t, items[0].BlastRadiusKnown)
+	require.True(t, items[0].BlastRadiusLowerBound)
+}
+
+// The approval email is the human-authorization surface: a floor reads "at
+// least N" with what is not modelled, never a bare count.
+func TestBlastRadiusText_LowerBound(t *testing.T) {
+	require.Equal(t, "3", blastRadiusText(approvalRequest{BlastRadius: 3, BlastRadiusKnown: true}))
+	got := blastRadiusText(approvalRequest{BlastRadius: 1, BlastRadiusKnown: true, BlastRadiusLowerBound: true})
+	require.True(t, strings.HasPrefix(got, "at least 1 (a lower bound: "), got)
+	require.Contains(t, blastRadiusText(approvalRequest{BlastRadius: 0, BlastRadiusLowerBound: true}), "unmeasured")
+}

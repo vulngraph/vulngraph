@@ -335,6 +335,12 @@ func renderAdjudicationContext(f finding.Finding, pack respond.ContextPack, expo
 		fmt.Fprintf(&b, "Exposed_to_internet edge (fresh graph re-query): present=%t\n", *exposedEdgePresent)
 	}
 	switch {
+	case pack.Blast.Known && pack.Blast.LowerBound != "":
+		// A floor: a small count is not "reaches little".
+		fmt.Fprintf(&b, "Blast radius: at least %d reachable asset(s) (a lower bound: %s)", pack.Blast.Count, pack.Blast.LowerBound)
+		if pack.Blast.Truncated {
+			b.WriteString(" (truncated)")
+		}
 	case pack.Blast.Known:
 		fmt.Fprintf(&b, "Blast radius: %d reachable asset(s)", pack.Blast.Count)
 		if pack.Blast.Truncated {

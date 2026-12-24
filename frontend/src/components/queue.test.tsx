@@ -136,6 +136,34 @@ test("a nonzero blast_radius with blast_radius_known=false still shows the unmea
   expect(screen.getByText(/partially unmeasured/)).toBeInTheDocument();
 });
 
+// A cluster whose blast radius is a floor (a finding's walk holds an AWS role
+// or user) reads "at least N", never a bare count.
+test("a lower-bound blast radius reads as at least N", async () => {
+  server.use(
+    meHandler("admin"),
+    emptySummaryHandler,
+    http.get("/api/queue", () =>
+      HttpResponse.json({
+        items: [
+          item({
+            cluster_key: "floor-blast-1",
+            title: "Floored cluster",
+            blast_radius: 1,
+            blast_radius_known: true,
+            blast_radius_lower_bound: true,
+          }),
+        ],
+      }),
+    ),
+  );
+
+  renderApp("/decisions");
+  await openQueueTab();
+
+  expect(await screen.findByText("Floored cluster")).toBeInTheDocument();
+  expect(screen.getByText(/blast radius: at least 1/)).toBeInTheDocument();
+});
+
 test("shows the unlocks affordance and a meaningful confidence gap when known", async () => {
   server.use(
     meHandler("admin"),

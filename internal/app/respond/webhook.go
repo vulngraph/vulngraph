@@ -75,10 +75,15 @@ type DecisionPayload struct {
 	BlastRadius int    `json:"blast_radius"` // reachable assets; meaningful only when blast_radius_known
 	// BlastRadiusKnown is false when the blast walk failed: blast_radius is
 	// then an unmeasured 0, not "touches nothing".
-	BlastRadiusKnown bool     `json:"blast_radius_known"`
-	ConfidenceBand   string   `json:"confidence_band"`         // low|medium|high
-	CoVeConcerns     []string `json:"cove_concerns,omitempty"` // structural guardrail flags
-	DecidedAt        string   `json:"decided_at"`              // RFC3339
+	BlastRadiusKnown bool `json:"blast_radius_known"`
+	// BlastRadiusLowerBound, set only with blast_radius_known, says
+	// blast_radius is a floor ("at least N"): the walk held an AWS IAM role or
+	// user whose data-plane and out-of-inventory assume grants are not
+	// modelled. Additive: a consumer that ignores it reads the count as before.
+	BlastRadiusLowerBound bool     `json:"blast_radius_lower_bound"`
+	ConfidenceBand        string   `json:"confidence_band"`         // low|medium|high
+	CoVeConcerns          []string `json:"cove_concerns,omitempty"` // structural guardrail flags
+	DecidedAt             string   `json:"decided_at"`              // RFC3339
 }
 
 // ContextPayload is the key graph signals the executor may use to prioritise
@@ -163,14 +168,15 @@ func (n *HTTPDecisionNotifier) Notify(ctx context.Context, f finding.Finding, d 
 			ScoreBand:    f.ScoreBand,
 		},
 		Decision: DecisionPayload{
-			ActionClass:      string(d.Plan.ActionClass),
-			Summary:          promptfence.Fence(d.Plan.Summary),
-			Rationale:        promptfence.Fence(d.Plan.Rationale),
-			BlastRadius:      d.BlastRadius,
-			BlastRadiusKnown: d.BlastRadiusKnown,
-			ConfidenceBand:   d.ConfidenceBand,
-			CoVeConcerns:     fenceAll(d.CoVeConcerns),
-			DecidedAt:        d.DecidedAt.UTC().Format(time.RFC3339),
+			ActionClass:           string(d.Plan.ActionClass),
+			Summary:               promptfence.Fence(d.Plan.Summary),
+			Rationale:             promptfence.Fence(d.Plan.Rationale),
+			BlastRadius:           d.BlastRadius,
+			BlastRadiusKnown:      d.BlastRadiusKnown,
+			BlastRadiusLowerBound: d.BlastRadiusLowerBound,
+			ConfidenceBand:        d.ConfidenceBand,
+			CoVeConcerns:          fenceAll(d.CoVeConcerns),
+			DecidedAt:             d.DecidedAt.UTC().Format(time.RFC3339),
 		},
 		Context: ContextPayload{
 			InternetFacing: pack.Exposure.InternetFacing,

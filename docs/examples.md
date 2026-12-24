@@ -151,7 +151,7 @@ An illustrative exchange (the demo account has no live cloud behind it, so this 
 > One edge, last confirmed at the previous sync. A network ACL on its subnet is not modelled, so I would
 > like to check the live security group before saying it is still open.
 >
-> **Agent** (calls `live_aws_describe` with `action: describe_security_group`, `resource: sg-0a1b2c3d4e5f60001`,
+> **Agent** (calls `live_aws_describe` with the connector, `action: describe_security_group` and `resource: sg-0a1b2c3d4e5f60001`; the region comes from the graph,
 > audited, admin only): the rule allowing `0.0.0.0/0` on port 22 is still there.
 
 The graph can be read by anyone with access. A live call costs an audited cloud API call and needs an admin,

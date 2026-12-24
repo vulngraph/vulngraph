@@ -36,6 +36,9 @@ type fakeRepo struct {
 	packagesErr error
 	// imageBases backs UpsertImageBases/ImageBases.
 	imageBases []ImageBase
+	// imageCoverage and imageCoverageErr back RepoImageCoverage.
+	imageCoverage    RepoImageCoverage
+	imageCoverageErr error
 	// searchCalls counts List calls carrying a free-text Search filter — the
 	// six-column ILIKE scan. See TestResolveID_UsesEqualityLookupNotSubstringScan:
 	// a correctness test alone cannot catch ResolveID regressing back to this
@@ -528,6 +531,14 @@ func (f *fakeRepo) EdgesTo(_ context.Context, dstIDs []string) ([]Edge, error) {
 
 func (f *fakeRepo) RepoSBOMCoverage(context.Context) (RepoSBOMCoverage, error) {
 	return RepoSBOMCoverage{}, nil
+}
+
+func (f *fakeRepo) RepoImageCoverage(context.Context) (RepoImageCoverage, error) {
+	return f.imageCoverage, f.imageCoverageErr
+}
+
+func (f *fakeRepo) ImageTagCandidates(context.Context, int) ([]ImageTagCandidate, error) {
+	return nil, nil
 }
 
 func (f *fakeRepo) LineageSources(ctx context.Context, ids []string, typ string, limit int) ([]Edge, bool, error) {

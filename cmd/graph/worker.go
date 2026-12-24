@@ -201,6 +201,11 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		return out, nil
 	})
 
+	// Container images whose tags are commit-shaped are checked against the
+	// installation's commits, so a hand-pushed image tagged with its commit
+	// links to the repository it was built from.
+	ghCollector.SetImageTagCandidates(assetSvc.ImageTagCandidates)
+
 	// A repository whose default-branch tree is unchanged since its last
 	// complete read is re-emitted from its stored derivation, not re-fetched.
 	ghCollector.SetDerivationStore(repocache.NewPGRepo(pool))

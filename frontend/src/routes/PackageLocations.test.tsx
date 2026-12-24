@@ -55,6 +55,7 @@ const registryImage = {
   running: [],
   owner_known: false,
   owners: [],
+  owner_reason: "no workflow, compose file or other file naming this image path was found in the 40 repositories read (9 not read); the image has no tag to match to a commit; OCI source labels are not collected",
 };
 
 const locations = {
@@ -123,6 +124,8 @@ test("the Installed in table lists each image with its digest, account, running 
   const registry = within(rows[2]);
   expect(registry.getByText("registry only")).toBeInTheDocument();
   expect(registry.getByText("unknown")).toBeInTheDocument();
+  expect(registry.getByText(/found in the 40 repositories read \(9 not read\)/)).toBeInTheDocument();
+  expect(running.getByRole("link", { name: "example/app" })).toHaveAttribute("title", "a file in the repository names this image, medium confidence");
 });
 
 test("a package's blast radius defaults to Reached by and is never Isolated while images ship it", async () => {

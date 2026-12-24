@@ -2832,7 +2832,7 @@ export interface components {
         ImageOwner: {
             id: string;
             name: string;
-            /** @description How the link was derived (the defined_in edge's provenance), e.g. image_ref. */
+            /** @description How the link was derived (the defined_in edge's provenance), e.g. image_ref (a repository file names the image path) or tag_commit (the image tag is a commit of the repository). */
             provenance: string;
             confidence?: string;
         };
@@ -2863,6 +2863,8 @@ export interface components {
             /** @description True when a repository is linked to the image. False means no evidence links one, not that it has no owner. */
             owner_known: boolean;
             owners: components["schemas"]["ImageOwner"][];
+            /** @description Present when owner_known is false and owners were read: which lineage evidence was looked for (repository files naming the image path, the tag as a commit, OCI labels) and how much of it was not read. */
+            owner_reason?: string;
         };
         AssetLocations: {
             asset_id: string;

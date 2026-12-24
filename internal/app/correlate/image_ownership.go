@@ -37,6 +37,13 @@ import (
 // high: "medium" when exactly one repo in the whole graph names that image
 // path, "low" with declaring_repos=<n> when several do (a shared deploy-config
 // repo alongside the service repo).
+//
+// The second join is by commit: a declared_image_commit row whose verdict is a
+// match says the image's tag is a commit of exactly one repository the GitHub
+// App can read, committed before the image was pushed. That links the one
+// image the row names (provenance "tag_commit", confidence "medium": a tag is
+// set by whoever pushed, so the commit proves the source, not the builder).
+// A tag that merely looks like a SHA links nothing.
 type ImageOwnership struct{}
 
 func (ImageOwnership) Name() string { return "image_ownership" }
@@ -44,7 +51,7 @@ func (ImageOwnership) Name() string { return "image_ownership" }
 // github_repo is the edge's destination, resolved through RepoByFullName: a
 // declaration whose repo row is not in the view emits nothing.
 func (ImageOwnership) InterestedIn() []string {
-	return []string{"declared_image_build", "container_image", "github_repo"}
+	return []string{"declared_image_build", asset.TypeDeclaredImageCommit, "container_image", "github_repo"}
 }
 
 func (r ImageOwnership) Correlate(g Graph) []asset.Edge {
@@ -115,6 +122,43 @@ func (ImageOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 				}
 			}
 		}
-
+		for _, e := range imageCommitEdges(g) {
+			if !yield(e) {
+				return
+			}
+		}
 	}
+}
+
+// imageCommitEdges links each image whose tag check matched a commit to that
+// commit's repository.
+func imageCommitEdges(g Graph) []asset.Edge {
+	var out []asset.Edge
+	for _, d := range g.DeclaredImageCommits() {
+		sha := d.Metadata["commit"]
+		if d.Metadata["verdict"] != asset.ImageCommitMatch || sha == "" {
+			continue
+		}
+		img, ok := g.AssetByID(d.Metadata["target_id"])
+		if !ok || img.Type != "container_image" {
+			continue
+		}
+		repo, ok := g.RepoByFullName(d.Metadata["repo"])
+		if !ok {
+			continue
+		}
+		out = append(out, asset.Edge{
+			SrcID: img.ID, SrcType: "container_image",
+			DstID: repo.ID, DstType: "github_repo",
+			EdgeType: EdgeDefinedIn,
+			Properties: map[string]string{
+				"origin":     edgeOrigin,
+				"rule":       "image_ownership",
+				"confidence": confidenceMedium,
+				"provenance": "tag_commit",
+				"commit":     sha,
+			},
+		})
+	}
+	return out
 }

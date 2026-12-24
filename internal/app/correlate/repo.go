@@ -44,6 +44,9 @@ var correlationTypes = []string{
 	// other declared_* pairs, BOTH sides are listed here: no other rule reads
 	// container_image.
 	"declared_image_build", "container_image",
+	// declared_image_commit: an image tag found to be a repository's commit,
+	// which ImageOwnership joins to the image it names by id.
+	"declared_image_commit",
 	// Topology / reachability.
 	"oci_instance", "security_group", "gcp_firewall", "gcp_effective_firewalls",
 	"cloudsql_instance", "cloudrun_service", "cloud_function",
@@ -157,7 +160,7 @@ const loadViewTimeout = 5 * time.Minute
 // server-side-projected away) impossible to ship unnoticed. Add the key here
 // FIRST, in the same commit as the rule change that starts reading it.
 var metadataProjectedKeys = []string{
-	"access_key_ids",
+	"access_key_ids", "commit", "verdict",
 	"workflow_id", "coverage", "condition",
 	"account_id", "address", "allowed", "custom_name", "denied", "deny_world", "direction",
 	"destination_ranges", "firewall_rules_complete", "network_interfaces", "nsg_rules_complete", "network_interfaces_complete", "direct_public_ip",

@@ -285,6 +285,7 @@ func (s *Service) attachOwners(ctx context.Context, out *Locations) error {
 		sort.Slice(o, func(a, b int) bool { return o[a].ID < o[b].ID })
 		out.Images[i].Owners = o
 	}
+	s.fillOwnerReasons(ctx, out)
 	return nil
 }
 

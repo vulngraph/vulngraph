@@ -4,15 +4,32 @@ import type { InstalledImage } from "../lib/api";
 import { digest12, imageLabel, installedSummary, runningLabel } from "../lib/locations";
 import { ErrorNote, Loading } from "./ui";
 
+// provenanceLabel says in words how a repository was linked to an image.
+function provenanceLabel(provenance: string): string {
+  switch (provenance) {
+    case "image_ref": return "a file in the repository names this image";
+    case "tag_commit": return "the image tag is a commit of the repository";
+    default: return provenance;
+  }
+}
+
 // OwnerCell names the repository linked to an image. No link is "unknown":
-// no evidence names an owner, which is not proof that nobody owns the image.
+// no evidence names an owner, which is not proof that nobody owns the image,
+// and the reason says which evidence was looked for and what was not read.
 function OwnerCell({ image }: { image: InstalledImage }) {
-  if (!image.owner_known) return <span className="text-text-3">unknown</span>;
+  if (!image.owner_known) {
+    return (
+      <span className="flex flex-col gap-0.5">
+        <span className="text-text-3">unknown</span>
+        {image.owner_reason && <span className="max-w-[24rem] text-[11px] text-text-3">{image.owner_reason}</span>}
+      </span>
+    );
+  }
   return (
     <span className="flex flex-col gap-0.5">
       {image.owners.map((o) => (
         <Link key={o.id} to="/investigate/assets/$id" params={{ id: o.id }}
-          title={`${o.provenance}${o.confidence ? `, ${o.confidence} confidence` : ""}`}
+          title={`${provenanceLabel(o.provenance)}${o.confidence ? `, ${o.confidence} confidence` : ""}`}
           className="truncate text-teal hover:underline">
           {o.name}
         </Link>
@@ -121,7 +138,7 @@ export function PackageInstallSummary({ packageId }: { packageId: string }) {
                   {imageLabel(im)}
                 </Link>
                 <span className="text-text-3">{runningLabel(im, q.data.running_truncated)}</span>
-                <span className="text-text-3">
+                <span className="text-text-3" title={im.owner_known ? undefined : im.owner_reason}>
                   repo: {im.owner_known ? im.owners.map((o) => o.name).join(", ") : "unknown"}
                 </span>
               </li>

@@ -364,6 +364,7 @@ components:
         owners:
           type: array
           items: { $ref: '#/components/schemas/ImageOwner' }
+        owner_reason: { type: string, description: 'Present when owner_known is false and owners were read: which lineage evidence was looked for (repository files naming the image path, the tag as a commit, OCI labels) and how much of it was not read.' }
     RunningWorkload:
       type: object
       required: [id, type, name]
@@ -380,7 +381,7 @@ components:
       properties:
         id: { type: string }
         name: { type: string }
-        provenance: { type: string, description: 'How the link was derived (the defined_in edge''s provenance), e.g. image_ref.' }
+        provenance: { type: string, description: 'How the link was derived (the defined_in edge''s provenance), e.g. image_ref (a repository file names the image path) or tag_commit (the image tag is a commit of the repository).' }
         confidence: { type: string }
     AssetChangeList:
       type: object

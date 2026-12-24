@@ -119,8 +119,10 @@ type InstalledImage struct {
 	RunningKnown bool
 	Running      []RunningWorkload
 	// Owners are the repositories a defined_in edge ties the image to. Empty
-	// means no evidence links one, which is unknown, not "unowned".
-	Owners []ImageOwner
+	// means no evidence links one, which is unknown, not "unowned";
+	// OwnerReason then says which evidence was looked for and what was not read.
+	Owners      []ImageOwner
+	OwnerReason string
 }
 
 // RunningWorkload is a workload (pod, ECS service, ...) running an image.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"testing"
 	"time"
@@ -367,4 +368,61 @@ func TestBlastRadius_UnconfirmedBreakdownIsNotShared(t *testing.T) {
 	assert.Equal(t, 10, second.Points, "the next finding confirms and is discounted")
 	assert.Equal(t, second, third, "a confirmed answer is shared")
 	assert.Equal(t, 2, ch.calls)
+}
+
+// countingOwners resolves through the real ResolveOwnership with no graph
+// evidence, counting calls.
+type countingOwners struct{ calls int }
+
+func (o *countingOwners) ResolveOwner(_ context.Context, a asset.Asset, tagKeys []string) (asset.Ownership, error) {
+	o.calls++
+	return asset.ResolveOwnership(a, asset.OwnershipEvidence{}, tagKeys), nil
+}
+
+// The owner memo is keyed on what ResolveOwner reads, so a row that differs
+// in any of those fields resolves on its own, and one that differs only in
+// what it never reads (an IAM principal's policies) shares the answer.
+func TestPageOwners_KeyIsWhatResolveOwnerReads(t *testing.T) {
+	base := asset.Asset{ID: "r", Type: "iam_role", Tags: map[string]string{"team": "payments", "env": "prod"},
+		Metadata: map[string]string{"policies": `[{"Statement":"..."}]`}}
+	with := func(edit func(*asset.Asset)) asset.Asset {
+		a := base
+		a.Tags, a.Metadata = maps.Clone(base.Tags), maps.Clone(base.Metadata)
+		edit(&a)
+		return a
+	}
+	repo := asset.Asset{ID: "org/app", Type: "github_repo", Metadata: map[string]string{asset.MetaCodeowners: "* @org/core"}}
+	repoOther := asset.Asset{ID: "org/app", Type: "github_repo", Metadata: map[string]string{asset.MetaCodeowners: "* @org/web"}}
+	cases := []struct {
+		name    string
+		a, b    asset.Asset
+		keysB   []string
+		sharesB bool
+	}{
+		{"policies are not read", base, with(func(a *asset.Asset) { a.Metadata["policies"] = "other" }), nil, true},
+		{"a non-owner tag is not read", base, with(func(a *asset.Asset) { a.Tags["env"] = "dev" }), nil, true},
+		{"the owner tag", base, with(func(a *asset.Asset) { a.Tags["team"] = "identity" }), nil, false},
+		{"the id", base, with(func(a *asset.Asset) { a.ID = "r2" }), nil, false},
+		{"the type", repo, with(func(a *asset.Asset) { *a = repo; a.Type = "iam_role" }), nil, false},
+		{"codeowners", repo, repoOther, nil, false},
+		{"the tag keys", base, base, []string{"env"}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			o := &countingOwners{}
+			ctx := withPageMemo(context.Background())
+			gotA, err := pageOwners{o}.ResolveOwner(ctx, c.a, nil)
+			require.NoError(t, err)
+			gotB, err := pageOwners{o}.ResolveOwner(ctx, c.b, c.keysB)
+			require.NoError(t, err)
+			wantB := asset.ResolveOwnership(c.b, asset.OwnershipEvidence{}, c.keysB)
+			assert.Equal(t, asset.ResolveOwnership(c.a, asset.OwnershipEvidence{}, nil), gotA)
+			assert.Equal(t, wantB, gotB, "the memo never changes the answer")
+			want := 2
+			if c.sharesB {
+				want = 1
+			}
+			assert.Equal(t, want, o.calls)
+		})
+	}
 }

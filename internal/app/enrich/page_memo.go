@@ -209,14 +209,28 @@ func (p pageEdges) ByIDs(ctx context.Context, ids []string) ([]asset.Asset, erro
 }
 
 // pageOwners is an OwnerResolver whose resolutions are shared within a page.
-// The key is the whole row asked about, so a row that differs in any field
-// (its tags among them) is resolved on its own.
 type pageOwners struct{ OwnerResolver }
 
 func (p pageOwners) ResolveOwner(ctx context.Context, a asset.Asset, tagKeys []string) (asset.Ownership, error) {
-	return pageRead(ctx, p.OwnerResolver, "resolve_owner", fmt.Sprintf("%#v\x00%q", a, tagKeys), nil, func() (asset.Ownership, error) {
+	return pageRead(ctx, p.OwnerResolver, "resolve_owner", ownerKey(a, tagKeys), nil, func() (asset.Ownership, error) {
 		return p.OwnerResolver.ResolveOwner(ctx, a, tagKeys)
 	})
+}
+
+// ownerKey is every input asset.Service.ResolveOwner reads from a row: its id
+// (the defined_in read), its type and CODEOWNERS (a repo's own rule), and the
+// owner tags (asset.TagOwner, nil keys meaning the defaults). Nothing else of
+// the row is read, so an IAM principal's policy documents stay out of the key.
+func ownerKey(a asset.Asset, tagKeys []string) string {
+	keys := tagKeys
+	if keys == nil {
+		keys = asset.DefaultOwnerTagKeys
+	}
+	tags := make([]string, len(keys))
+	for i, k := range keys {
+		tags[i] = a.Tags[k]
+	}
+	return fmt.Sprintf("%q\x00%q\x00%q\x00%t\x00%q\x00%q", a.ID, a.Type, a.Metadata[asset.MetaCodeowners], tagKeys == nil, keys, tags)
 }
 
 // pageFleets is a FleetFindingLister whose listings are shared within a page.

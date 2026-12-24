@@ -13,8 +13,15 @@ import (
 
 // DriftRepo is the narrow interface the handler needs.
 type DriftRepo interface {
-	ReadDrift(ctx context.Context, since time.Duration, limit int, withFindings bool) (DriftRead, error)
-	ReadPGDrift(ctx context.Context, pool pgDriftPool, since time.Duration, limit int, withFindings bool) (DriftRead, error)
+	ReadDrift(ctx context.Context, since time.Duration, limit int, kind DriftKind, withFindings bool) (DriftRead, error)
+	ReadPGDrift(ctx context.Context, pool pgDriftPool, since time.Duration, limit int, kind DriftKind, withFindings bool) (DriftRead, error)
+}
+
+// driftEventsResponse is GET /api/drift/events. Truncated says a query hit
+// its limit, so the window may hold more events than returned.
+type driftEventsResponse struct {
+	Events    []DriftEvent `json:"events"`
+	Truncated bool         `json:"truncated"`
 }
 
 // DriftHandler serves GET /api/drift/events.
@@ -31,8 +38,10 @@ func NewDriftHandlerWithPool(repo *CHRepo, pool pgDriftPool) *DriftHandler {
 	return &DriftHandler{source: NewDriftSource(repo, pool)}
 }
 
-// Events handles GET /api/drift/events?since=24h&limit=100
-// Returns inventory changes (new assets, new exposures, changed assets) within the window.
+// Events handles GET /api/drift/events?since=24h&limit=100&kind=new_exposure
+// Returns inventory changes (new assets, new exposures, changed assets) within
+// the window. kind narrows the read itself, so a filter is never applied to a
+// feed already capped by the other kinds.
 func (h *DriftHandler) Events(w http.ResponseWriter, r *http.Request) {
 	sinceStr := r.URL.Query().Get("since")
 	if sinceStr == "" {
@@ -53,16 +62,23 @@ func (h *DriftHandler) Events(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	events, err := h.source.Events(r.Context(), since, limit)
+	kind, ok := ParseDriftKind(r.URL.Query().Get("kind"))
+	if !ok {
+		errs.WriteHTTPError(w, errs.InvalidInput("invalid kind: use new_asset, new_exposure, removed_exposure or changed"))
+		return
+	}
+
+	read, err := h.source.KindRead(r.Context(), since, limit, kind)
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Msg("drift events query failed")
 		errs.WriteHTTPError(w, errs.Internal("drift query failed"))
 		return
 	}
+	events := read.Events
 	if events == nil {
 		events = []DriftEvent{}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]any{"events": events})
+	_ = json.NewEncoder(w).Encode(driftEventsResponse{Events: events, Truncated: read.Truncated})
 }

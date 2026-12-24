@@ -157,6 +157,10 @@ components:
         parameters:
           - { name: since, in: query, description: 'Lookback window as a Go duration (e.g. 24h). Default 24h, capped at 720h (30 days).', schema: { type: string } }
           - { name: limit, in: query, description: 'Max events to return (1-500, default 200).', schema: { type: integer, minimum: 1, maximum: 500 } }
+          - name: kind
+            in: query
+            description: 'Only events of this kind. The read itself is narrowed, so the limit applies to this kind alone, not to a feed of every kind. Omitted reads every kind.'
+            schema: { type: string, enum: [new_asset, new_exposure, removed_exposure, changed] }
         responses:
           '200':
             description: Drift events within the window.
@@ -392,11 +396,12 @@ components:
         changed_at: { type: string, format: date-time }
     DriftEventList:
       type: object
-      required: [events]
+      required: [events, truncated]
       properties:
         events:
           type: array
           items: { $ref: '#/components/schemas/DriftEvent' }
+        truncated: { type: boolean, description: 'A query hit its limit: the window may hold more events than returned, so counts taken from events are lower bounds.' }
     DriftEvent:
       type: object
       required: [kind, asset_id, asset_name, asset_type, provider, account_id, detected_at, findings_count, max_score, findings_known]

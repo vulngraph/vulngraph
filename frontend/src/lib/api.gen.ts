@@ -3244,6 +3244,8 @@ export interface components {
         };
         DriftEventList: {
             events: components["schemas"]["DriftEvent"][];
+            /** @description A query hit its limit: the window may hold more events than returned, so counts taken from events are lower bounds. */
+            truncated: boolean;
         };
         DriftAnalysisChange: {
             /** @description new_asset, new_exposure, removed_exposure or changed. */
@@ -6984,6 +6986,8 @@ export interface operations {
                 since?: string;
                 /** @description Max events to return (1-500, default 200). */
                 limit?: number;
+                /** @description Only events of this kind. The read itself is narrowed, so the limit applies to this kind alone, not to a feed of every kind. Omitted reads every kind. */
+                kind?: "new_asset" | "new_exposure" | "removed_exposure" | "changed";
             };
             header?: never;
             path?: never;

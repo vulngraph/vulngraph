@@ -116,3 +116,32 @@ test("with drift analysis off the drift page says so", async () => {
 
   expect(await screen.findByText("DRIFT_ANALYSIS_ENABLED=true")).toBeInTheDocument();
 });
+
+// A kind filter is a server read of that kind: the unfiltered feed here is a
+// page of first sightings that holds no change, which a client-side filter
+// rendered as a blank page.
+test("a kind filter reads that kind from the server and shows an empty state", async () => {
+  const kinds: string[] = [];
+  const changed = { ...ev, kind: "changed" as const, asset_id: "i-9", asset_name: "renamed-host", field: "name", old_value: "a", new_value: "b" };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/drift/events", ({ request }) => {
+      const kind = new URL(request.url).searchParams.get("kind") ?? "";
+      kinds.push(kind);
+      if (kind === "changed") return HttpResponse.json({ events: [changed], truncated: false });
+      if (kind !== "") return HttpResponse.json({ events: [], truncated: false });
+      return HttpResponse.json({ events: [ev], truncated: true });
+    }),
+  );
+
+  renderApp("/investigate/drift");
+  expect(await screen.findByText("web")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "~ Changed" }));
+  expect(await screen.findByText("renamed-host")).toBeInTheDocument();
+  expect(kinds).toContain("changed");
+
+  fireEvent.click(screen.getByRole("button", { name: "✓ Removed" }));
+  expect(await screen.findByText("No exposures removed in this window.")).toBeInTheDocument();
+  expect(kinds).toContain("removed_exposure");
+});

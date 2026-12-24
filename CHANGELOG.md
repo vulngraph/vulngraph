@@ -138,6 +138,7 @@ contain breaking changes; they are called out in its entry.
 - "All IAM users" (13) and Identity → People (12) count different things; the example now says it lists IAM user rows, programmatic users included, not people.
 - The Graph "Try:" suggestions offered the query that had just run, and running one left the previous quick start highlighted.
 - A Posture control's "997 instances →" summed finding instances over every failing check but linked to a text search for the worst check alone, whose cards show affected resources, so it opened a page showing 96 (and "48 instances" one showing 46). The link now names its count in affected resources and opens exactly the failing checks through a new `checks` filter on Findings (exact check ids, monitor band included, with the resource total in the header); Posture's per-check links use the same exact filter instead of a substring search.
+- Drift's Changed, Exposed and Removed filters showed a blank page, not even an empty state: they filtered in the browser over the 200-event feed, which a sweep of first sightings fills on its own. `GET /api/drift/events` takes `kind` (`new_asset`, `new_exposure`, `removed_exposure`, `changed`) and narrows the reads themselves, and returns `truncated`; each filter is its own read with an empty state, and Home's "nothing newly exposed" comes from a `kind=new_exposure` read rather than the capped feed.
 
 ## [0.1.7] - 2026-12-23
 

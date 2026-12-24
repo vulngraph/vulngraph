@@ -387,3 +387,19 @@ test("a signal row whose instances carry different fixes does not show one as th
   fireEvent.click(await screen.findByTitle("Expand"));
   expect(screen.getByText(/fixes differ per instance/)).toBeInTheDocument();
 });
+
+// "Nothing newly exposed" comes from a kind=new_exposure read, not from a
+// capped feed a burst of first sightings can fill.
+test("Home counts new exposures from their own read, not the capped feed", async () => {
+  const sighting = { ...driftData.events[0], kind: "new_asset", asset_id: "i-new", asset_name: "new-host" };
+  server.use(
+    ...baseHandlers(),
+    http.get("/api/drift/events", ({ request }) => {
+      if (new URL(request.url).searchParams.get("kind") === "new_exposure") return HttpResponse.json({ ...driftData, truncated: false });
+      return HttpResponse.json({ events: Array.from({ length: 200 }, (_, i) => ({ ...sighting, asset_id: `i-${i}` })), truncated: true });
+    }),
+  );
+  renderApp("/");
+  expect(await screen.findByText("1 newly exposed")).toBeInTheDocument();
+  expect(screen.queryByText("nothing newly exposed")).not.toBeInTheDocument();
+});

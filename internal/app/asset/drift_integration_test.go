@@ -133,7 +133,7 @@ func TestCHRepo_DriftQueriesRunAndApplyInventoryGate(t *testing.T) {
 			return b.Append(declared, "declared_tf_resource", "internet", "internet", "exposed_to_internet", "{}", now)
 		}))
 
-	read, err := repo.ReadDrift(ctx, time.Hour, 5000, true)
+	read, err := repo.ReadDrift(ctx, time.Hour, 5000, "", true)
 	require.NoError(t, err)
 	events := read.Events
 	require.False(t, read.Truncated, "a limit above the row count is not truncation")
@@ -148,7 +148,7 @@ func TestCHRepo_DriftQueriesRunAndApplyInventoryGate(t *testing.T) {
 	require.True(t, kinds[DriftKindNewAsset], "new asset missing: %v", kinds)
 	require.True(t, kinds[DriftKindNewExposure], "new exposure missing: %v", kinds)
 
-	one, err := repo.ReadDrift(ctx, time.Hour, 1, false)
+	one, err := repo.ReadDrift(ctx, time.Hour, 1, "", false)
 	require.NoError(t, err)
 	require.True(t, one.Truncated, "a query that returns as many rows as its limit is truncated")
 
@@ -191,7 +191,7 @@ func TestCHRepo_DriftTruncatedWhenTheMergeDropsRows(t *testing.T) {
 			return nil
 		}))
 
-	all, err := repo.ReadDrift(ctx, time.Hour, 5000, false)
+	all, err := repo.ReadDrift(ctx, time.Hour, 5000, "", false)
 	require.NoError(t, err)
 	counts := map[DriftKind]int{}
 	for _, e := range all.Events {
@@ -201,7 +201,7 @@ func TestCHRepo_DriftTruncatedWhenTheMergeDropsRows(t *testing.T) {
 	require.GreaterOrEqual(t, counts[DriftKindNewExposure], 3)
 
 	limit := max(counts[DriftKindNewAsset], counts[DriftKindNewExposure]) + 1
-	read, err := repo.ReadDrift(ctx, time.Hour, limit, false)
+	read, err := repo.ReadDrift(ctx, time.Hour, limit, "", false)
 	require.NoError(t, err)
 	require.Len(t, read.Events, limit)
 	require.True(t, read.Truncated, "each query is under the limit, the merged list is over it")

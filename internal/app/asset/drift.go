@@ -147,7 +147,7 @@ type DriftRead struct {
 // ReadDrift returns recent inventory changes within the lookback window,
 // newest-first, truncated to limit. withFindings adds each event's open-finding
 // count and explanation; a caller that does not show them skips that query.
-func (r *CHRepo) ReadDrift(ctx context.Context, since time.Duration, limit int, withFindings bool) (DriftRead, error) {
+func (r *CHRepo) ReadDrift(ctx context.Context, since time.Duration, limit int, kind DriftKind, withFindings bool) (DriftRead, error) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -178,24 +178,28 @@ func (r *CHRepo) ReadDrift(ctx context.Context, since time.Duration, limit int, 
 		return nil
 	}
 
-	// New assets
-	err := r.ch.Select(ctx, func(rows driver.Rows) error {
-		return scanRow(rows, DriftKindNewAsset)
-	}, driftNewAssets, secs, limit)
-	if err != nil {
-		return DriftRead{}, fmt.Errorf("ReadDrift new_asset: %w", err)
+	// The ClickHouse-only feed has new assets and new exposures; it has no
+	// change or removal source, so those kinds read empty here.
+	truncated := false
+	if kind == "" || kind == DriftKindNewAsset {
+		err := r.ch.Select(ctx, func(rows driver.Rows) error {
+			return scanRow(rows, DriftKindNewAsset)
+		}, driftNewAssets, secs, limit)
+		if err != nil {
+			return DriftRead{}, fmt.Errorf("ReadDrift new_asset: %w", err)
+		}
+		truncated = len(events) >= limit
 	}
-	truncated := len(events) >= limit
-	newAssets := len(events)
-
-	// New exposures
-	err = r.ch.Select(ctx, func(rows driver.Rows) error {
-		return scanRow(rows, DriftKindNewExposure)
-	}, driftNewExposures, secs, limit)
-	if err != nil {
-		return DriftRead{}, fmt.Errorf("ReadDrift new_exposure: %w", err)
+	if kind == "" || kind == DriftKindNewExposure {
+		before := len(events)
+		err := r.ch.Select(ctx, func(rows driver.Rows) error {
+			return scanRow(rows, DriftKindNewExposure)
+		}, driftNewExposures, secs, limit)
+		if err != nil {
+			return DriftRead{}, fmt.Errorf("ReadDrift new_exposure: %w", err)
+		}
+		truncated = truncated || len(events)-before >= limit
 	}
-	truncated = truncated || len(events)-newAssets >= limit
 
 	truncated = truncated || len(events) > limit
 	events = mergeDriftEvents(events, limit)
@@ -450,9 +454,29 @@ FROM connector_asset_hashes
 WHERE last_changed_at >= now() - ($1 * INTERVAL '1 second')
   AND change_count > 0
   AND (curr_public_ip != prev_public_ip OR curr_name != prev_name)
+  %s
 ORDER BY last_changed_at DESC
 LIMIT $2
 `
+
+// pgDriftChangedKind narrows pgDriftChanged to one kind with the same
+// public-IP rule classifyHashChange applies, so a kind-filtered read is not a
+// client-side filter over a capped feed. An empty kind reads every change.
+var pgDriftChangedKind = map[DriftKind]string{
+	"":                       "",
+	DriftKindNewExposure:     "AND prev_public_ip = '' AND curr_public_ip != ''",
+	DriftKindRemovedExposure: "AND prev_public_ip != '' AND curr_public_ip = ''",
+	DriftKindChanged:         "AND NOT (prev_public_ip = '' AND curr_public_ip != '') AND NOT (prev_public_ip != '' AND curr_public_ip = '')",
+}
+
+// ParseDriftKind reads a kind filter; "" is every kind.
+func ParseDriftKind(s string) (DriftKind, bool) {
+	switch k := DriftKind(s); k {
+	case "", DriftKindNewAsset, DriftKindNewExposure, DriftKindRemovedExposure, DriftKindChanged:
+		return k, true
+	}
+	return "", false
+}
 
 // classifyHashChange fills a changed asset's Field/OldValue/NewValue and
 // Kind from its previous name and public IP. The row is keyed by the stable
@@ -530,59 +554,62 @@ type assetCtx struct {
 // DriftSource uses it in place of the ClickHouse-only ReadDrift when a
 // Postgres pool is wired. Truncated reflects the Postgres row counts, taken
 // before events of non-inventory assets are dropped.
-func (r *CHRepo) ReadPGDrift(ctx context.Context, pool pgDriftPool, since time.Duration, limit int, withFindings bool) (DriftRead, error) {
+func (r *CHRepo) ReadPGDrift(ctx context.Context, pool pgDriftPool, since time.Duration, limit int, kind DriftKind, withFindings bool) (DriftRead, error) {
 	if limit <= 0 {
 		limit = 100
 	}
 	secs := int(since.Seconds())
 
 	var events []DriftEvent
+	truncated := false
 
-	// New assets from Postgres.
-	rows, err := pool.Query(ctx, pgDriftNew, secs, limit)
-	if err != nil {
-		return DriftRead{}, fmt.Errorf("ReadPGDrift new: %w", err)
-	}
-	for rows.Next() {
-		var ev DriftEvent
-		var detectedAt time.Time
-		if err := rows.Scan(&ev.AssetID, &ev.AssetName, &ev.PublicIP, &detectedAt); err != nil {
-			rows.Close()
-			return DriftRead{}, fmt.Errorf("ReadPGDrift new scan: %w", err)
+	if kind == "" || kind == DriftKindNewAsset {
+		rows, err := pool.Query(ctx, pgDriftNew, secs, limit)
+		if err != nil {
+			return DriftRead{}, fmt.Errorf("ReadPGDrift new: %w", err)
 		}
-		ev.Kind = DriftKindNewAsset
-		ev.DetectedAt = detectedAt
-		events = append(events, ev)
+		for rows.Next() {
+			var ev DriftEvent
+			var detectedAt time.Time
+			if err := rows.Scan(&ev.AssetID, &ev.AssetName, &ev.PublicIP, &detectedAt); err != nil {
+				rows.Close()
+				return DriftRead{}, fmt.Errorf("ReadPGDrift new scan: %w", err)
+			}
+			ev.Kind = DriftKindNewAsset
+			ev.DetectedAt = detectedAt
+			events = append(events, ev)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return DriftRead{}, fmt.Errorf("ReadPGDrift new rows: %w", err)
+		}
+		truncated = len(events) >= limit
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return DriftRead{}, fmt.Errorf("ReadPGDrift new rows: %w", err)
-	}
-	truncated := len(events) >= limit
-	newAssets := len(events)
 
-	// Changed assets from Postgres.
-	rows, err = pool.Query(ctx, pgDriftChanged, secs, limit)
-	if err != nil {
-		return DriftRead{}, fmt.Errorf("ReadPGDrift changed: %w", err)
-	}
-	for rows.Next() {
-		ev := DriftEvent{Kind: DriftKindChanged}
-		var prevName, prevIP string
-		if err := rows.Scan(
-			&ev.AssetID, &ev.AssetName, &ev.PublicIP, &prevName, &prevIP, &ev.DetectedAt,
-		); err != nil {
-			rows.Close()
-			return DriftRead{}, fmt.Errorf("ReadPGDrift changed scan: %w", err)
+	if clause, ok := pgDriftChangedKind[kind]; ok {
+		before := len(events)
+		rows, err := pool.Query(ctx, fmt.Sprintf(pgDriftChanged, clause), secs, limit)
+		if err != nil {
+			return DriftRead{}, fmt.Errorf("ReadPGDrift changed: %w", err)
 		}
-		classifyHashChange(&ev, prevName, prevIP)
-		events = append(events, ev)
+		for rows.Next() {
+			ev := DriftEvent{Kind: DriftKindChanged}
+			var prevName, prevIP string
+			if err := rows.Scan(
+				&ev.AssetID, &ev.AssetName, &ev.PublicIP, &prevName, &prevIP, &ev.DetectedAt,
+			); err != nil {
+				rows.Close()
+				return DriftRead{}, fmt.Errorf("ReadPGDrift changed scan: %w", err)
+			}
+			classifyHashChange(&ev, prevName, prevIP)
+			events = append(events, ev)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return DriftRead{}, fmt.Errorf("ReadPGDrift changed rows: %w", err)
+		}
+		truncated = truncated || len(events)-before >= limit
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return DriftRead{}, fmt.Errorf("ReadPGDrift changed rows: %w", err)
-	}
-	truncated = truncated || len(events)-newAssets >= limit
 
 	if len(events) == 0 {
 		return DriftRead{}, nil

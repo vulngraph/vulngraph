@@ -52,6 +52,9 @@ export function Home() {
   const graphStats = useGraphStats();
   const assetSummary = useAssetSummary();
   const drift = useDriftEvents("24h");
+  // "Newly exposed" is its own kind read, never a count over the capped feed,
+  // which a burst of first sightings can fill without one exposure in it.
+  const exposures = useDriftEvents("24h", "new_exposure");
 
   const bands = summary.data?.by_band ?? {};
   // The page band IS the "fix now" number. The high band is fix-soon, so
@@ -150,7 +153,12 @@ export function Home() {
   // with a "+" rather than presented as an exact population.
   const driftTotal = allDrift.length;
   const driftAtCap = driftTotal >= 200;
-  const newExposures = allDrift.filter((e) => e.kind === "new_exposure").length;
+  const newExposures = exposures.data?.events.length ?? 0;
+  const exposuresLabel = !exposures.data
+    ? exposures.isError ? "newly exposed: unknown" : undefined
+    : newExposures > 0
+      ? `${fmt(newExposures)}${exposures.data.truncated ? "+" : ""} newly exposed`
+      : "nothing newly exposed";
 
   // Graph size — feeds the footer's Correlate segment. Counts from a graph
   // that is not ready (never built, rebuilding) are not its size.
@@ -264,7 +272,7 @@ export function Home() {
         <MetricCard
           value={drift.data ? `${fmt(driftTotal)}${driftAtCap ? "+" : ""}` : "—"}
           label="inventory changes in 24 hours"
-          sub={!drift.data ? undefined : newExposures > 0 ? `${fmt(newExposures)} newly exposed` : "nothing newly exposed"}
+          sub={!drift.data ? undefined : exposuresLabel}
           accent={newExposures > 0 ? "red" : "text"}
           error={drift.isError}
           errorLabel="Could not load drift events"

@@ -769,11 +769,18 @@ export interface DriftEvent {
   field?: string;           // what field changed
 }
 
-export function useDriftEvents(since = "24h") {
+// useDriftEvents reads the drift feed; kind narrows the server read, so a
+// filtered list is that kind's own newest events, not a slice of a feed the
+// other kinds already capped. enabled:false skips the read.
+export function useDriftEvents(since = "24h", kind?: DriftEvent["kind"], enabled = true) {
   return useQuery({
-    queryKey: ["drift-events", since],
-    queryFn: () => api.get<{ events: DriftEvent[] }>(`/api/drift/events?since=${since}`),
+    queryKey: ["drift-events", since, kind ?? ""],
+    queryFn: () =>
+      api.get<{ events: DriftEvent[]; truncated: boolean }>(
+        `/api/drift/events?since=${since}${kind ? `&kind=${kind}` : ""}`,
+      ),
     staleTime: 2 * 60 * 1000, // 2 min — drift data changes at sync cadence
+    enabled,
   });
 }
 

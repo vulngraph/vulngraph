@@ -3571,15 +3571,15 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastRadiusFor_SentinelOnlyWalkCarriesItsReason", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/service.go",
-		Old:  "\t\tbr.UnmeasuredReason = asset.BlastUnwalkableReason(err)\n\t\treturn br, false\n\t}\n\tresolved",
-		New:  "\t\treturn br, false\n\t}\n\tresolved",
+		Old:  "\t\tbr.UnmeasuredReason = asset.BlastUnwalkableReason(err)\n\t\treturn br, false\n\t}\n\twalkErr",
+		New:  "\t\treturn br, false\n\t}\n\twalkErr",
 		Why:  "a walkable role reaching only secret:* is unmeasured with no reason, so the prompt and page never say why",
 	},
 	{
 		Guard: "TestContext_SentinelOnlyWalkWithdrawsARecordedZero", Pkg: "./internal/app/findingctx",
 		File: "internal/app/respond/service.go",
-		Old:  "\t\tbr.UnmeasuredReason = asset.BlastUnwalkableReason(err)\n\t\treturn br, false\n\t}\n\tresolved",
-		New:  "\t\treturn br, false\n\t}\n\tresolved",
+		Old:  "\t\tbr.UnmeasuredReason = asset.BlastUnwalkableReason(err)\n\t\treturn br, false\n\t}\n\twalkErr",
+		New:  "\t\treturn br, false\n\t}\n\twalkErr",
 		Why:  "a cached blast radius 0 for a role reaching only sentinels survives, and the Reasoning panel says it touches nothing",
 	},
 	{
@@ -3637,6 +3637,13 @@ var mutations = []Mutation{
 		Old:  "\tif errors.Is(err, asset.ErrBlastUnwalkable) {\n\t\tbr.UnmeasuredReason = asset.BlastUnwalkableReason(err)\n\t\treturn br, false\n\t}\n\tif err != nil {",
 		New:  "\tif errors.Is(err, asset.ErrBlastUnwalkable) {\n\t\treturn br, false\n\t}\n\tif err != nil {",
 		Why:  "a name-keyed finding whose resolved seed reaches only sentinels is unmeasured with no reason",
+	},
+	{
+		Guard: "TestBlastRadiusFor_ResourceNotInTheGraphYet", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/service.go",
+		Old:  "\tif err == nil && resolved == resourceID && errors.Is(walkErr, asset.ErrNotFound) {",
+		New:  "\tif false && err == nil && resolved == resourceID && errors.Is(walkErr, asset.ErrNotFound) {",
+		Why:  "a finding on a resource not yet collected reads as a failed blast walk, so its recorded zero is withdrawn as a failure",
 	},
 	// ── CT log blackout ─────────────────────────
 	{
@@ -10247,8 +10254,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBoundedGraphEdges_PrivilegeEscalationFirst", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/blast_graph.go",
-		Old:  "if isPrivilegeEdge(e.EdgeType) {",
-		New:  "if e.EdgeType == \"can_assume\" || e.EdgeType == \"can_escalate\" {",
+		Old:  "ref := EdgeRef{SrcID: e.SrcID, DstID: e.DstID, EdgeType: e.EdgeType}\n\t\tif isPrivilegeEdge(e.EdgeType) {",
+		New:  "ref := EdgeRef{SrcID: e.SrcID, DstID: e.DstID, EdgeType: e.EdgeType}\n\t\tif e.EdgeType == \"can_assume\" || e.EdgeType == \"can_escalate\" {",
 		Why:  "a hand-spelled edge type that is not the registry's (can_escalate_to) drops every CIEM escalation edge from the privilege-first ordering",
 	},
 	{
@@ -10275,9 +10282,9 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastRadius_AttackerWalkFollowsCanAssumeForwardAndSkipsPolicies", Pkg: "./internal/app/asset",
 		File: "internal/graphschema/attack_direction.go",
-		Old:  "case dir == DirNone || IsClaimEdge(edgeType) || attackDescriptorTypes[edgeType]:",
-		New:  "case dir == DirNone || IsClaimEdge(edgeType):",
-		Why:  "the ClickHouse attacker walk counts policy documents as assets reachable from the principal they are attached to",
+		Old:  "case dir == DirBoth && !attackForwardDespiteBoth[edgeType]:",
+		New:  "case dir == DirBoth:",
+		Why:  "the ClickHouse attacker walk follows can_assume backwards and counts every sibling role that assumes the same target",
 	},
 	{
 		Guard: "TestReconcile_ModeledPathIsNotConfirmed", Pkg: "./internal/app/belief",
@@ -10724,7 +10731,7 @@ var mutations = []Mutation{
 		Guard: "TestInvestigate_SummaryRiskIsTheWorstFindingScore", Pkg: "./internal/app/assetctx",
 		File: "internal/app/assetctx/service.go",
 		Old:  "\t\ta.Type, a.Name, riskPart, findingsPart, blastPart, eventsPart)\n",
-		New:  "\t\ta.Type, a.Name, fmt.Sprintf(\"risk score %d/100\", a.RiskScore), findingsPart, blastPart, eventsPart)\n",
+		New:  "\t\ta.Type, a.Name, fmt.Sprintf(\"risk score %d/100%.0s\", a.RiskScore, riskPart), findingsPart, blastPart, eventsPart)\n",
 		Why:  "the investigation summary prints the severity floor as \"risk score 0/100\" beside a scored medium finding",
 	},
 	{

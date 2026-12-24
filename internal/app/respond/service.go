@@ -231,7 +231,13 @@ func (s *Service) blastRadiusFor(ctx context.Context, resourceID string) (radius
 		br.UnmeasuredReason = asset.BlastUnwalkableReason(err)
 		return br, false
 	}
+	walkErr := err
 	resolved, err := s.blast.ResolveID(ctx, resourceID)
+	if err == nil && resolved == resourceID && errors.Is(walkErr, asset.ErrNotFound) {
+		// Nothing else names it either: the resource is not an asset yet
+		// (not collected or correlated), which is no failed walk.
+		return asset.BlastRadius{UnmeasuredReason: "the resource is not in the graph yet"}, false
+	}
 	if err != nil || resolved == resourceID {
 		// Not fatal, but not a measurement either: the action is sized by a human.
 		return asset.BlastRadius{}, false

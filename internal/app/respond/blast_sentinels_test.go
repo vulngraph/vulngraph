@@ -2,6 +2,7 @@ package respond
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -46,6 +47,35 @@ func TestBlastRadiusFor_ResolvedSeedCarriesItsReason(t *testing.T) {
 	require.False(t, known)
 	assert.Equal(t, "arn:aws:iam::1:role/r", br.SeedID)
 	assert.Contains(t, br.UnmeasuredReason, "sentinel")
+}
+
+// missingSeedBlast fails every walk with err and resolves an id to itself.
+type missingSeedBlast struct{ err error }
+
+func (b missingSeedBlast) BlastRadius(context.Context, string, int) (asset.BlastRadius, error) {
+	return asset.BlastRadius{}, b.err
+}
+
+func (missingSeedBlast) ResolveID(_ context.Context, id string) (string, error) { return id, nil }
+
+// A resource no asset names yet is unmeasured for that reason, not as a failed
+// walk; a walk that failed for another reason stays a plain failure.
+func TestBlastRadiusFor_ResourceNotInTheGraphYet(t *testing.T) {
+	cases := []struct {
+		name       string
+		err        error
+		wantReason string
+	}{
+		{"not an asset yet", fmt.Errorf("BlastRadius: seed: %w", asset.ErrNotFound), "the resource is not in the graph yet"},
+		{"the walk failed", errors.New("clickhouse: i/o timeout"), ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			br, known := NewReadService(missingSeedBlast{err: c.err}, nil, nil).blastRadiusFor(context.Background(), "i-new")
+			assert.False(t, known)
+			assert.Equal(t, c.wantReason, br.UnmeasuredReason)
+		})
+	}
 }
 
 // The walk error's reason travels through blastRadiusFor: a walkable seed that

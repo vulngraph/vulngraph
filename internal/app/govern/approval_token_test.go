@@ -59,6 +59,13 @@ func TestApprovalToken_Expired(t *testing.T) {
 // The link is dead from its expiry second on: at exp itself the nonce's row
 // may already be gone, so accepting it there would let it be spent twice.
 func TestValidateApprovalToken_RefusedAtExp(t *testing.T) {
+	// The boundary itself, on fixed instants: a clock-read pair below can
+	// straddle a second and so cannot tell >= from >.
+	exp := time.Unix(1_700_000_000, 0)
+	require.True(t, linkExpired(exp, exp.Unix()), "refused from the first instant of its expiry second")
+	require.True(t, linkExpired(exp.Add(999*time.Millisecond), exp.Unix()))
+	require.False(t, linkExpired(exp.Add(-time.Millisecond), exp.Unix()))
+
 	c := testClaims()
 	c.ExpiresAt = time.Unix(time.Now().Unix(), 0)
 	token, err := GenerateApprovalToken(c, testSecret)

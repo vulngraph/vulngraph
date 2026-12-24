@@ -66,7 +66,7 @@ function PanelBody({ findingId, onClose }: { findingId: string; onClose: () => v
                 <ScoreBadge score={f.score} band={f.score_band} />
                 <SeverityBadge severity={f.severity} />
                 {f.known_exploited && <KevBadge />}
-                <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} publicAccess={f.exposure?.internet_facing} />
+                <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} publicAccess={observedPublicAccess(f.exposure)} />
                 <OwnerBadge finding={f} />
                 <EnvironmentBadge env={f.environment} />
                 <ExposureEvidence exposure={f.exposure} />
@@ -218,10 +218,21 @@ export function askAIAboutFinding(f: FindingContext): void {
   });
 }
 
+// observedPublicAccess is internet_facing unless the exposure edges grade the
+// resource only possible: an exposure finding's check can see a public endpoint
+// that the exposure rules grade possible, and that is never "observed".
+export function observedPublicAccess(exposure?: FindingContext["exposure"]): boolean {
+  if (!exposure?.internet_facing) return false;
+  return !(exposure.edge_known && exposure.edge_tier === "possible");
+}
+
 export function ExposureEvidence({ exposure }: { exposure?: FindingContext["exposure"] }) {
   if (!exposure) return null;
+  const possible = exposure.internet_facing && !observedPublicAccess(exposure);
   return <>
-    {exposure.internet_facing
+    {possible
+      ? <Pill label="public access possible (not confirmed)" className="border-amber/30 bg-amber/10 text-amber" />
+      : exposure.internet_facing
       ? <Pill label="public access observed" className="border-amber/30 bg-amber/10 text-amber" />
       : exposure.internet_reachable && <Pill label="modeled internet path" className="border-amber/30 bg-amber/10 text-amber" />}
     {exposure.privesc_peer_finding && <Pill label="privilege-escalation finding" className="border-amber/30 bg-amber/10 text-amber" />}
@@ -299,7 +310,7 @@ export function SafeToFixSection({ finding: f, className = "" }: { finding: Find
     dependents: f.impact?.dependents,
     dependentsKnown: f.impact?.dependents_known ?? false,
     environment: f.environment,
-    internetFacing: f.exposure?.internet_facing,
+    internetFacing: observedPublicAccess(f.exposure),
   });
   return (
     <div className={`rounded-lg border border-border-subtle bg-surface p-3 ${className}`}>

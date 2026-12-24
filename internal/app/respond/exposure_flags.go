@@ -48,6 +48,14 @@ func (e ExposureFlags) PossiblyExposed() bool {
 	return e.EdgeKnown && e.EdgeTier == asset.PublicAccessPossible
 }
 
+// ObservedPublicAccess reports public access a reader may call observed:
+// InternetFacing, unless the resource's exposure edges grade it only possible.
+// An exposure finding's check can see a public endpoint that the exposure
+// rules, weighing what guards it, grade possible; that is then possible.
+func (e ExposureFlags) ObservedPublicAccess() bool {
+	return e.InternetFacing && !e.PossiblyExposed()
+}
+
 // ExposureModeledPath is the rolled-up exposure tier of a package whose
 // workloads have no exposure edge of their own but sit on a modeled internet
 // path: the reach the finding's must-fix verdict already rests on.

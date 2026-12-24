@@ -14594,6 +14594,15 @@ var mutations = []Mutation{
 		New:  "OR 1)",
 		Why:  "the sample read keeps every row its connector's latest successful sync did not see, so a deleted resource still holds a control back",
 	},
+	// ── Finding page wording, dependents, rationale fences, page-band
+	// siblings, code-scanning titles, account names, PQC policy advice ──
+	{
+		Guard: "TestWhere_ExposureFindingOnPossibleTierIsPossible", Pkg: "./internal/app/findingctx",
+		File: "internal/app/respond/exposure_flags.go",
+		Old:  "return e.InternetFacing && !e.PossiblyExposed()",
+		New:  "return e.InternetFacing",
+		Why:  "an exposure finding on a possible-tier resource reads \"internet-exposed (confirmed)\" beside edge_tier possible",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

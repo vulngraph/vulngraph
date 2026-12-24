@@ -425,10 +425,12 @@ func exposureLine(fc FindingContext, kind string, scoped bool) WhereLine {
 		return unknown("it is code, not a deployed resource; exposure is measured on what is deployed" + publicNote)
 	}
 	switch {
-	case e.InternetFacing:
+	case e.ObservedPublicAccess():
 		return line(WhereYes, "yes: internet-exposed (confirmed)"+publicNote, resourceLinks(f)...)
 	case transitivelyReachable(f):
 		return line(WhereYes, "yes: reachable from an internet-exposed asset"+publicNote)
+	case e.InternetFacing && e.PossiblyExposed():
+		return line(WherePossible, "possibly: a finding reports a public endpoint or grant, but its exposure is graded possible, not confirmed"+publicNote, resourceLinks(f)...)
 	case e.PossiblyExposed():
 		return line(WherePossible, "possibly: its settings allow internet access, but no path is confirmed"+publicNote, resourceLinks(f)...)
 	}

@@ -80,7 +80,7 @@ func TestSearchPredicatesUseTheIndex(t *testing.T) {
 		require.NoError(t, err)
 		q, args, err := listQuery(Filter{Term: term})
 		require.NoError(t, err)
-		require.Contains(t, q, "FROM assets WHERE id IN (SELECT id FROM assets WHERE "+want+")", search)
+		require.Contains(t, q, "FROM assets AS raw WHERE id IN (SELECT id FROM assets WHERE "+want+")", search)
 		require.NotContains(t, q, "FROM assets FINAL", "%s: an indexed search never reads the table through FINAL", search)
 		require.Equal(t, strings.Count(q, "?"), len(args), search)
 	}
@@ -89,10 +89,42 @@ func TestSearchPredicatesUseTheIndex(t *testing.T) {
 		require.NoError(t, err)
 		q, args, err := listQuery(Filter{Term: term})
 		require.NoError(t, err)
-		require.Contains(t, q, "FROM assets WHERE 1 GROUP BY id", search)
+		require.Contains(t, q, "FROM assets AS raw WHERE 1 GROUP BY id", search)
 		require.NotContains(t, q, "FROM assets FINAL", "%s: a page filter selects its keys by argMax, never FINAL", search)
 		require.Equal(t, strings.Count(q, "?"), len(args), search)
 	}
+}
+
+// The default page (kind=resource) never groups the whole table: a kind or
+// type alone is read through FINAL, whose primary key prunes on type; with a
+// filter off the sort key the argMax group reads only the kind's stored rows,
+// its type predicate in the inner WHERE before the GROUP BY. (Without either,
+// the default page grouped every row: 3M rows and 541 MiB on a 3M-row table.)
+// The predicate is re-checked on the collapsed row, and its args bind first.
+func TestPageKeysPruneByTypeBeforeTheGroup(t *testing.T) {
+	for _, f := range []Filter{{Kind: KindResource}, {Kind: KindResource, Sort: SortName}, {Kind: KindCode, Type: "github_repo"}} {
+		q, _, err := listQuery(f)
+		require.NoError(t, err)
+		require.Contains(t, q, "FROM assets FINAL WHERE "+inventoryReadCond+" AND "+kindCond(f.Kind), "%+v", f)
+		require.NotContains(t, q, "GROUP BY id) WHERE", "%+v reads no argMax group", f)
+	}
+
+	q, args, err := listQuery(Filter{Kind: KindResource, Accounts: []string{"111"}})
+	require.NoError(t, err)
+	require.Contains(t, q, "FROM assets AS raw WHERE "+kindCondOn("raw.type", KindResource)+" GROUP BY id) WHERE "+inventoryReadCond+" AND "+kindCond(KindResource))
+	require.NotContains(t, q, "WHERE 1 GROUP BY id")
+	require.Equal(t, []any{"111", assetPageLimit}, args)
+
+	q, _, err = listQueryN(Filter{Kind: KindResource}, MaxListScan, true)
+	require.NoError(t, err)
+	require.Contains(t, q, "FROM assets AS raw WHERE "+kindCondOn("raw.type", KindResource)+" GROUP BY id)", "the environment scan prunes its group too")
+
+	q, args, err = listQuery(Filter{Kind: KindSoftware, Type: "package", Term: mustSearch(t, "10.1.2.3")})
+	require.NoError(t, err)
+	require.Contains(t, q, "FROM assets AS raw WHERE "+kindCondOn("raw.type", KindSoftware)+" AND raw.type = ? AND id IN (SELECT id FROM assets WHERE has(")
+	require.Equal(t, "package", args[0], "the key args bind before the index probe's")
+	require.Equal(t, "10.1.2.3", args[1])
+	require.Equal(t, strings.Count(q, "?"), len(args))
 }
 
 // The CIDR token is the coarsest address-index prefix covering the range.

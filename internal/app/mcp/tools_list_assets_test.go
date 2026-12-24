@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -60,6 +61,16 @@ func TestListAssets_ArgsReachTheList(t *testing.T) {
 	row := out["items"].([]any)[0].(map[string]any)
 	assert.Equal(t, true, row["owner_known"])
 	assert.Equal(t, true, row["footprint"].(map[string]any)["known"])
+}
+
+// A filter set too large to evaluate reaches an agent as the REST list says
+// it: invalid params, naming what to narrow.
+func TestListAssets_FilterSetTooLarge(t *testing.T) {
+	resp := rpc(t, listAssetsHandler(&fakeLister{err: fmt.Errorf("Page: %w", asset.ErrFilterSetTooLarge)}),
+		toolCall(t, "list_assets", map[string]any{"running": "yes"}))
+	require.NotNil(t, resp.Error)
+	assert.Equal(t, codeInvalidParams, resp.Error.Code)
+	assert.Contains(t, resp.Error.Message, asset.FilterSetTooLargeDetail)
 }
 
 func TestListAssets_InvalidParams(t *testing.T) {

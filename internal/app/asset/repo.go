@@ -805,7 +805,7 @@ const assetKeysWhere = `SELECT id, max(synced_at) AS latest_synced_at,
  argMax(private_ip, synced_at) AS private_ip, argMax(public_ip, synced_at) AS public_ip,
  argMax(domain, synced_at) AS domain, argMax(endpoint, synced_at) AS endpoint,
  argMax(tags, synced_at) AS tags, argMax(last_seen, synced_at) AS last_seen
- FROM assets WHERE %s GROUP BY id`
+ FROM assets AS raw WHERE %s GROUP BY id`
 
 // List returns assets matching the filter in its order (newest first, or by
 // name), with keyset pagination via Filter.Cursor. Live, real inventory only —

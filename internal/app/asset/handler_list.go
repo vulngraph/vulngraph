@@ -128,6 +128,8 @@ func ListProblem(err error) error {
 		return errs.InvalidInput("invalid cursor")
 	case errors.Is(err, ErrRankUnavailable):
 		return errs.Unavailable("sorting or filtering by findings needs the finding store, which is not available")
+	case errors.Is(err, ErrFilterSetTooLarge):
+		return errs.Unprocessable(FilterSetTooLargeDetail)
 	case errors.Is(err, ErrRunningUnmeasured):
 		var gap *RunningGapError
 		if errors.As(err, &gap) {

@@ -6870,7 +6870,7 @@ export interface operations {
                 min_score?: number;
                 /** @description Last seen within a window: a whole number of days (7d) or a duration (36h), at most 180d. */
                 seen_within?: string;
-                /** @description Packages and container images by their running verdict (footprint.running). `no` needs a complete workload inventory: with a gap it is a 422 that names it, since nothing can then be shown as not running. */
+                /** @description Packages and container images by their running verdict (footprint.running). `no` needs a complete workload inventory: with a gap it is a 422 that names it, since nothing can then be shown as not running. A running or exposure filter whose graph-edge sets are too large to evaluate in one read is a 422 that says to narrow by kind, type or account. */
                 running?: "yes" | "no" | "unknown";
                 /** @description `last_seen` (default, newest first), `name` (A to Z), `risk` (worst finding first) or `findings` (most open findings first). risk and findings rank the 2000 riskiest resources with open findings from the finding store, intersected with the filters; rank_truncated says the ranking stopped there, and assets without open findings are not in these orders. */
                 sort?: "last_seen" | "name" | "risk" | "findings";

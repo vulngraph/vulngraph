@@ -2,12 +2,14 @@ package asset
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
@@ -33,11 +35,18 @@ const indexedAssetIDs = `SELECT id FROM assets WHERE %s`
 
 // pred is one SQL predicate and its args. index, when set, is an indexed
 // form selecting a superset of the matching ids (indexedAssetIDs).
+//
+// key is the same predicate on the stored rows' sort-key column (raw.type),
+// set for a predicate on the type alone: the argMax key select applies it to
+// the stored rows before it groups them, so the read is pruned by the primary
+// key as FINAL's is (FINAL dedupes on (type, id), so a row of another type was
+// never part of the group either). cond is still checked on the collapsed row.
 type pred struct {
 	cond      string
 	args      []any
 	index     string
 	indexArgs []any
+	key       string
 }
 
 // listPreds builds the inventory filter's predicates. inventoryReadCond comes
@@ -49,10 +58,10 @@ func listPreds(f Filter) []pred {
 		add(cond, arg...)
 	}
 	if f.Kind != "" {
-		add(kindCond(f.Kind))
+		preds = append(preds, pred{cond: kindCond(f.Kind), key: kindCondOn("raw.type", f.Kind)})
 	}
 	if f.Type != "" {
-		add("type = ?", f.Type)
+		preds = append(preds, pred{cond: "type = ?", args: []any{f.Type}, key: "raw.type = ?"})
 	}
 	if f.Region != "" {
 		add("region = ?", f.Region)
@@ -108,15 +117,20 @@ func listPreds(f Filter) []pred {
 
 // kindCond selects a kind's types; resources are every type no other kind
 // lists. The type lists are hard-coded literals (KindTypes), never input.
-func kindCond(k Kind) string {
+func kindCond(k Kind) string { return kindCondOn("type", k) }
+
+// kindCondOn is kindCond on a named type column: the key select's inner WHERE
+// reads raw.type, the stored column, because its own type is the argMax alias
+// (ClickHouse error 184 for an aggregate in WHERE).
+func kindCondOn(col string, k Kind) string {
 	if k == KindResource {
 		var other []string
 		for _, kk := range []Kind{KindCode, KindSoftware, KindIdentity} {
 			other = append(other, KindTypes[kk]...)
 		}
-		return "type NOT IN (" + quotedCSV(other) + ")"
+		return col + " NOT IN (" + quotedCSV(other) + ")"
 	}
-	return "type IN (" + quotedCSV(KindTypes[k]) + ")"
+	return col + " IN (" + quotedCSV(KindTypes[k]) + ")"
 }
 
 // searchPred matches a parsed search. An address, an IPv4 range, an ARN, an
@@ -273,11 +287,15 @@ func ownerTagExpr(keys []string) (string, []any) {
 // floor reads the derivations view.
 func listKeys(f Filter, limit int, scan bool) (string, []any, error) {
 	preds := listPreds(f)
-	var conds, idWhere []string
-	var args, idArgs []any
+	var conds, idWhere, keyWhere []string
+	var args, idArgs, keyArgs []any
 	for _, p := range preds {
 		conds = append(conds, p.cond)
 		args = append(args, p.args...)
+		if p.key != "" {
+			keyWhere = append(keyWhere, p.key)
+			keyArgs = append(keyArgs, p.args...)
+		}
 		if p.index != "" {
 			idWhere = append(idWhere, "id IN ("+fmt.Sprintf(indexedAssetIDs, p.index)+")")
 			idArgs = append(idArgs, p.indexArgs...)
@@ -288,12 +306,21 @@ func listKeys(f Filter, limit int, scan bool) (string, []any, error) {
 		idWhere = append([]string{"id IN (" + ph + ")"}, idWhere...)
 		idArgs = append(ids, idArgs...)
 	}
-	// The Assets page's filters and the environment scan select their keys by
-	// argMax over the columns they filter and sort on, then hydrate the page
-	// by id (CLAUDE.md: LIMIT bounds a result set, not an aggregation). The
-	// FINAL key read stays only for the filters that had it before them.
-	if len(idWhere) == 0 && (scan || pageFilter(f)) {
-		idWhere = []string{"1"}
+	// The Assets page's filters off the sort key, and the environment scan,
+	// select their keys by argMax over the columns they filter and sort on,
+	// then hydrate the page by id (CLAUDE.md: LIMIT bounds a result set, not
+	// an aggregation). The FINAL key read stays for the filters that had it
+	// before them and for those on the type alone (pageFilter).
+	argMaxKeys := len(idWhere) > 0 || scan || pageFilter(f)
+	if argMaxKeys && f.MinScore == 0 {
+		// The key predicates go first and bind first: they prune the stored
+		// rows the group reads, so the default page (kind=resource) reads the
+		// resource types' rows, never the whole table.
+		idWhere = append(keyWhere, idWhere...)
+		idArgs = append(keyArgs, idArgs...)
+		if len(idWhere) == 0 {
+			idWhere = []string{"1"}
+		}
 	}
 
 	keys := "SELECT type, id, synced_at FROM assets FINAL"
@@ -327,12 +354,17 @@ func listKeys(f Filter, limit int, scan bool) (string, []any, error) {
 	return query, append(args, limit), nil
 }
 
-// pageFilter reports whether f uses a filter the Assets page added, which is
-// read through the argMax key select rather than the FINAL one.
+// pageFilter reports whether f uses a filter the Assets page added on a
+// column outside the sort key, which is read through the argMax key select
+// rather than the FINAL one. The kind and the name order are not: a kind is a
+// predicate on type, which the primary key prunes under FINAL as well, so the
+// default page (kind=resource) streams the resource types' rows through FINAL
+// (on 3M rows: 0.85M rows read, 67 MiB peak, where the argMax group of the
+// same rows held 125 MiB and the unpruned group 325 MiB).
 func pageFilter(f Filter) bool {
-	return f.Kind != "" || len(f.Accounts) > 0 || len(f.Regions) > 0 || f.Term.Kind != SearchNone ||
+	return len(f.Accounts) > 0 || len(f.Regions) > 0 || f.Term.Kind != SearchNone ||
 		len(f.Tags) > 0 || f.Owner.Team != "" || f.Exposure != "" || f.SeenWithin > 0 ||
-		f.Running.State != RunningAny || f.Sort == SortName
+		f.Running.State != RunningAny
 }
 
 // cursorCond is the keyset predicate resuming after a cursor of sort.
@@ -436,7 +468,7 @@ func (r *CHRepo) MatchingIDs(ctx context.Context, f Filter, limit int) ([]string
 		return rows.Err()
 	}, keys, args...)
 	if err != nil {
-		return nil, false, fmt.Errorf("MatchingIDs: %w", err)
+		return nil, false, fmt.Errorf("MatchingIDs: %w", setLimitErr(err))
 	}
 	return ids[:min(len(ids), limit)], len(ids) > limit, nil
 }
@@ -473,5 +505,20 @@ func (r *CHRepo) listRows(ctx context.Context, query string, args []any) ([]Asse
 		}
 		return rows.Err()
 	}, query, args...)
-	return assets, err
+	return assets, setLimitErr(err)
+}
+
+// chSetSizeLimitExceeded is ClickHouse's SET_SIZE_LIMIT_EXCEEDED: an IN set
+// outgrew listSetBytes.
+const chSetSizeLimitExceeded = 191
+
+// setLimitErr marks a set-size overflow as ErrFilterSetTooLarge, so the
+// caller can say which filters to narrow instead of failing opaquely. Any
+// other error is returned as is.
+func setLimitErr(err error) error {
+	var exc *clickhouse.Exception
+	if errors.As(err, &exc) && exc.Code == chSetSizeLimitExceeded {
+		return fmt.Errorf("%w: %w", ErrFilterSetTooLarge, err)
+	}
+	return err
 }

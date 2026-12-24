@@ -25,7 +25,7 @@ var Kinds = []Kind{KindResource, KindCode, KindSoftware, KindIdentity}
 // in KindOf, and kindCond selects resources as every type the other kinds do
 // not list, so it is still shown.
 var KindTypes = map[Kind][]string{
-	KindCode:     {"github_repo", "github_workflow", "github_workflow_reference"},
+	KindCode:     {"github_repo", "github_workflow", "github_workflow_reference", "github_visibility_snapshot"},
 	KindSoftware: {"package", "container_image"},
 	KindIdentity: {
 		"iam_role", "iam_user", "iam_group", "iam_policy", "iam_instance_profile", "iam_server_certificate",
@@ -33,10 +33,12 @@ var KindTypes = map[Kind][]string{
 		"gcp_service_account", "gcp_api_key", "service_account", "azure_service_principal", "azure_managed_identity",
 		"k8s_service_account", "k8s_role", "k8s_cluster_role", "k8s_role_binding", "k8s_cluster_role_binding",
 		"sso_group", "sso_permission_set",
-		"github_app", "github_app_installation", "github_pat", "exposed_secret",
+		"github_app", "github_app_installation", "github_app_grant", "github_app_token_scope", "github_pat", "exposed_secret",
 	},
 	KindResource: {
-		"acm_certificate", "agentcore_gateway", "ami", "api_gateway", "appsync_graphql_api", "athena_workgroup",
+		"acm_certificate", "agentcore_browser", "agentcore_gateway", "agentcore_runtime", "dms_endpoint", "dms_replication_instance",
+		"dms_replication_task", "github_org", "sagemaker_endpoint_config", "sagemaker_feature_group", "sagemaker_model",
+		"sagemaker_monitoring_job_definition", "sagemaker_monitoring_schedule", "sagemaker_notebook", "ami", "api_gateway", "appsync_graphql_api", "athena_workgroup",
 		"autoscaling_group", "autoscaling_launch_configuration", "aws_cloudtrail", "aws_scp_set",
 		"azure_aks_cluster", "azure_app_gateway", "azure_container_registry", "azure_databricks_workspace",
 		"azure_disk", "azure_public_ip", "azure_sql_database", "azure_sql_server", "azure_storage_account",

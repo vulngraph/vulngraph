@@ -199,6 +199,23 @@ func TestCHRepo_AssetsPageReads(t *testing.T) {
 	}
 }
 
+// ClickHouse's set-size refusal is the code setLimitErr maps: an IN set past
+// max_bytes_in_set under set_overflow_mode throw is ErrFilterSetTooLarge.
+func TestCHRepo_SetOverflowIsFilterSetTooLarge(t *testing.T) {
+	ctx := context.Background()
+	ch, err := db.NewCH(ctx, "clickhouse://graph:graph@localhost:9000/graph", 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+	qCtx := ch.WithQuerySettings(ctx, map[string]any{"max_bytes_in_set": 1000, "set_overflow_mode": "throw"})
+	err = ch.Select(qCtx, func(rows driver.Rows) error {
+		for rows.Next() {
+		}
+		return rows.Err()
+	}, "SELECT number FROM numbers(10) WHERE number IN (SELECT number FROM numbers(100000))")
+	require.Error(t, err)
+	require.ErrorIs(t, setLimitErr(err), ErrFilterSetTooLarge, "%v", err)
+}
+
 func countOf(vals []FacetCount, v string) int {
 	for _, fc := range vals {
 		if fc.Value == v {

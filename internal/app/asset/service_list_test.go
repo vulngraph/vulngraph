@@ -24,6 +24,7 @@ type listFake struct {
 	workloads  map[string]RunnerCount
 	names      map[string]string
 	runnersErr error
+	listErr    error
 	listCalls  []Filter
 }
 
@@ -34,6 +35,9 @@ func newListFake() *listFake {
 
 func (f *listFake) List(ctx context.Context, filter Filter) ([]Asset, error) {
 	f.listCalls = append(f.listCalls, filter)
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	return f.fakeRepo.List(ctx, filter)
 }
 

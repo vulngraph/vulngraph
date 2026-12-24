@@ -62,6 +62,15 @@ const (
 // inventory has a gap: nothing can be shown as not running.
 var ErrRunningUnmeasured = errors.New("asset: running=no is unmeasured")
 
+// ErrFilterSetTooLarge is a list read whose running or exposure filter
+// matched more graph edges than one read may hold in a set (listSetBytes):
+// the read failed rather than answer from a cut set.
+var ErrFilterSetTooLarge = errors.New("asset: the running or exposure filter matched too many graph edges")
+
+// FilterSetTooLargeDetail is what to tell a caller whose read hit
+// ErrFilterSetTooLarge.
+const FilterSetTooLargeDetail = "the running or exposure filter matched too many graph edges to evaluate; narrow by kind, type or account"
+
 // RunningGapError is ErrRunningUnmeasured with the inventory's gap.
 type RunningGapError struct{ Gap string }
 

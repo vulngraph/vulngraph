@@ -15,6 +15,9 @@ path to an instance through its VCN. Cloudflare inventories the DNS records of o
 policies, and optionally Tunnels with their public-hostname rules, each hostname marked as covered by an Access application, uncovered or unknown; its DNS
 records get the subdomain-takeover checks and its Access policies get three
 posture checks, and a tunnel hostname with no Access application gets one candidate check.
+Route 53 record names, alias targets and values are decoded from AWS's `\NNN` escapes (`\052` is
+`*`), so takeover checks and matching read the real name, and the Assets list shows each DNS
+record's type (A, AAAA, CNAME…) beside its name.
 Inventory lands in ClickHouse, and a
 correlation sweep turns it into a property graph of typed edges (`graphschema.EdgeTypes`:
 `ExposedToInternet`, `CanAssume`, `DeploysTo`, `ConnectedViaSG`, …; package edges such as `RunsPackage`
@@ -49,6 +52,10 @@ connector has one `health`, used by the connector chips, the AWS Organizations p
 | `error` | The last sync failed |
 | `disabled` | Turned off by an admin; counted in no other bucket |
 
+The advice under a failed sync follows its error: check credentials and permissions only for a
+refused credential or a missing permission, "interrupted, not refused" for a cancelled or timed-out
+read, and otherwise sync again.
+
 AWS cost data (the Cost page) is collected by the worker, as the identity the connector roles already
 trust, about 30 minutes after the worker starts and then every 6 hours; each attempt's outcome is
 stored and shown on the Cost page ([Cost Explorer permission](iam/cost-explorer-permission.md)).
@@ -65,6 +72,10 @@ exposure. Bounded evaluation also returns possible evidence when its work budget
 EC2 public addressing and a world-open security group without route evidence remain possible.
 For mixed-confidence exposure, `ports` describes the edge's grade and `possible_ports` retains
 additional unconfirmed ports. Unmodeled non-transport protocol candidates remain possible.
+The Assets list badges a row from the same fresh `exposed_to_internet` edges and rule as the asset
+page (`exposure_tier` on `GET /api/assets` rows): **internet** for `confirmed`, **internet?** for
+`possible`. A public IP or a domain alone is not an exposure claim, so an S3 bucket's domain earns
+no badge.
 
 These decisions describe the observed configuration. AWS NACLs remain outside the
 exposure calculation. GCE evaluates supported effective firewall policies in the
@@ -166,6 +177,14 @@ as do unreadable or incomplete policy/ancestry responses. Unknown prevention pro
 a missing-guardrail conclusion nor a public/private exposure verdict. Direct bucket enforcement
 still establishes protection without ancestor reads. Required reads are in
 [GCP permissions](iam/gcp-cspm-permissions.md).
+
+**Stale evidence withholds a pass, never a failure.** Checks are evaluated across a cloud's
+inventory, so one stale connector (no successful sync in 24 hours, never synced, or repeatedly
+partial) makes its whole cloud's evidence stale: an unread account can hold the resource that fails
+a control ([ADR 093](adr/093-requirement-level-compliance-frameworks.md)). A control that reads a
+stale cloud cannot pass; with no failing finding it is partial or not assessed, and one failing on a
+live finding stays failing. The Posture banner and each cloud in `GET /api/compliance` name the
+connectors behind it and why (`stale_connectors`, or a cloud-level `stale_reason`).
 
 ## Vulnerabilities and supply chain
 
@@ -278,13 +297,18 @@ existing full-pass mechanism recalculates findings previously suppressed by name
 The must-fix class (`must_fix_class`, [ADR 044](adr/044-must-fix-prioritization.md)) is separate from
 the score band: a finding can score in the top band and not be `must_fix`, or be `must_fix` with a
 lower score. Home's fix-now card counts the top score band; the Findings **Must-fix class** tab
-lists `must_fix`.
+lists `must_fix`. An empty tab says only that no finding is currently classed must-fix, counts the
+findings with no class (never enriched, or classified fail-open on missing evidence) and the
+elevated ones, and says that is not evidence that nothing is reachable or exploitable
+(`by_must_fix_class` in `GET /api/findings/summary`). A link into Findings that names a filter
+(a Home signal, Drift, Decisions, Posture) opens the **All** view, so the finding it points at is
+never hidden behind a pre-filtered tab.
 
 | Class | Shown as | Means |
 |---|---|---|
 | `must_fix` | Must fix | An internet-reachable attack path that is exploitable (known-exploited, an active threat or a proven privilege escalation) with a blast radius of 5 or more on a resource that still exists; an observed active compromise (GuardDuty credential exfiltration, malware, crypto mining or another critical threat detection) whatever its reach; or a non-test credential leaked in a public repository that GitHub has not reported revoked. |
 | `elevated` | Elevated | High-signal, but not every condition is known to hold. A known-exploited package whose deployment is unresolved is `elevated` with the unknown named, never blank. |
-| `contained` | Contained | A measured absence of internet reach, or a leaked credential known not to work (a test-mode key, or one GitHub reports inactive). Reach needs positive evidence: a full exposure sweep within the 48-hour edge freshness window and no exposure claim in the resource's own metadata that no edge draws. Without that evidence the reach is unknown, never contained. |
+| `contained` | Contained | A measured absence of internet reach, or a leaked credential known not to work (a test-mode key, or one GitHub reports inactive). Reach needs positive evidence: a full exposure sweep within the 48-hour edge freshness window and no exposure claim in the resource's own metadata that no edge draws. The graph serves "not reached" only while the sweep behind its build is inside that window. A vulnerable package also needs runtime proof (below). Without that evidence the reach is unknown, never contained. |
 | `controlled` | Controlled | An observed compensating control gates a privilege-escalation path: a role whose assumption requires MFA or enters through a non-admin SSO permission set, or an inactive or MFA-gated user with no access key. Never applied to a known-exploited or active-threat finding. |
 | `routine` | Not urgent | No exploitability evidence (no KEV, no privilege-escalation path). It does not mean "not exploitable". A threat detection is never `routine`. |
 
@@ -302,6 +326,16 @@ other sinks), when the walk reaches only sentinels, or when no current correlati
 asset: a full sweep must have completed within the 48-hour edge freshness window, after the asset was
 first seen. A privilege escalation whose blast radius is unmeasured for that last reason is `elevated`,
 not `routine`. Reaching nothing at all is still a measured 0.
+
+An AWS IAM role's or user's blast radius is a lower bound: the graph draws its secret access,
+`can_assume` onto inventoried roles and `can_escalate_to`, but not the data-plane access its
+identity policies grant or assume grants on roles outside the inventory. Any walk that holds such
+an identity (the role itself, or a workload that executes as it) is shown as "at least N" with what
+is not modelled (`lower_bound` and `lower_bound_reason` in REST, `blast_radius_lower_bound` over
+MCP and in the decision webhook). Must-fix treats a floor under its 5-asset threshold as unknown,
+not small, so a privilege escalation on it is `elevated`, not `routine`. An isolate or destroy plan
+on such a floor gets a verification concern and goes to a person. See
+[known limitations](known-limitations.md).
 
 **An asset's risk is its findings.** The Assets page, asset detail and the investigation summary show
 the asset's risk as its worst open finding score (`max_score`), with `risk_known` false when that rollup
@@ -326,6 +360,15 @@ known-exploited (KEV) package floors to the page band when deployed or unknown, 
 band only when absent. The finding context reports `deploy_state`, the workloads running the
 package and the strongest exposure tier among them, and says why a state is unknown. The coverage
 report counts managed clusters against Kubernetes clusters with a workload inventory.
+
+A vulnerable package is `contained` only when every place it runs and every deploy path it could
+take was read: it is `deployed` (an image no workload runs is unknown, not contained), its walk was
+not cut short, every container runtime has a workload inventory when it ships in an image, its
+runtime lineage found no internet path, and every readable repository SBOM was read. A distro
+package (`apk`, `deb`, `rpm`, `alpm`) ships only through the images and hosts that run it, so it
+can be `contained` on its runtime lineage alone, and the reason says so. Any other package with
+SBOMs unread has no class (unknown); a known-exploited one stays `elevated`
+([ADR 044](adr/044-must-fix-prioritization.md)).
 
 ## Scanning
 
@@ -390,7 +433,9 @@ for an action plan, with the graph context attached. Every state-changing plan w
 person; only read-only `observe` plans need no approval. Confidence comes only from people:
 their denials (from a signed-in session or an email link; an API key cannot record a verdict)
 and the results of fixes a person approved that then ran. It sets how urgently a proposal is
-raised, not whether a person is asked. The LLM output is advisory: a proposed plan or severity verdict is a
+raised, not whether a person is asked. The safe-to-fix band grades a change, so an `observe`
+decision is labelled **Read-only** instead, on the verdict queue, the Decisions page, the proposed
+fix and the finding panel. The LLM output is advisory: a proposed plan or severity verdict is a
 suggestion for a person to judge. An approval webhook receiver you wire up to act on
 approvals is outside the executor's checks
 ([Approval webhook](security-hardening.md#approval-webhook)).
@@ -406,6 +451,11 @@ which action class is proposed. The adjudicator set (8 cases) checks only whethe
 high/critical verdict holds or is demoted, and passes at 7 of 8. Each case is sampled once, so a
 green run is one draw from a non-deterministic model, not a pass rate. No results are published
 for any model.
+
+The Drift page's own events need no LLM. A new asset is called created or launched only when its
+collected creation time (`created_at`, `pod_created_at`) lies within a day before it was first seen;
+otherwise it reads "first seen", which may be a new resource or one newly readable to the connector
+(a region, account or IAM read for the first time). Most AWS and GCP types record no creation time.
 
 **Drift analysis** is an LLM reading of each connector's new inventory changes (the `drift_analysis`
 purpose). It is off by default (`DRIFT_ANALYSIS_ENABLED`), advisory, and never starts a scan: it writes a

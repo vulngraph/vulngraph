@@ -88,6 +88,9 @@ Use a sandbox or a read-only role first. Do not hand a new tool broader access t
 | Data it could not read is not reported as clean | the "degraded input" rule in [`AGENTS.md`](../AGENTS.md) and the tests that pin it |
 | A blast radius with no current correlation sweep behind it is unmeasured, never 0 | `TestBlastRadius_StaleSweepIsUnmeasured` in `internal/app/asset` and `internal/app/enrich` |
 | Reach reads unknown, never contained, without a fresh exposure sweep | `TestAllEdges_ExposureUnsweptAgreesWithExposureTier` in `internal/app/asset` |
+| A served "not reached" expires with the exposure sweep behind it | `TestServedReach_NotReachedExpiresWithTheSweepBehindIt` in `internal/app/graphstore` |
+| A vulnerable package is contained only with runtime proof and every deploy path read | `TestAssessSupplyChainMustFix_ContainedNeedsEveryDeployPathRead` in `internal/app/enrich` |
+| An AWS role's or user's blast radius is a lower bound, and a small floor is never a small blast | `TestBlastRadius_AWSIdentityIsALowerBound` in `internal/app/asset`; `TestAssessMustFix_LowerBoundBlastIsNeverSmall` in `internal/app/enrich` |
 | A partial AWS sync always names its cause | `TestEveryAWSPartialFlagNamesItsCause` in `internal/collect/aws` |
 
 ## How much is behind it
@@ -107,9 +110,10 @@ result looks clean. The code is written against that failure:
   not, and checks that depend on it stay silent instead of passing. The project rule is "a zero value is not a
   measurement" ([`AGENTS.md`](../AGENTS.md)), and tests pin it for the paths that matter. For example, an
   unreadable permission boundary or SCP fails open, so it can only add findings, never hide one. A blast
-  radius no current correlation sweep stands behind is unmeasured, not 0; internet reach without a fresh
-  exposure sweep is unknown, not contained; and a sync that did not read everything is `partial` and
-  names what it missed.
+  radius no current correlation sweep stands behind is unmeasured, not 0, and an AWS role's is a floor
+  ("at least N"); internet reach without a fresh exposure sweep is unknown, not contained, even in a
+  graph built before the sweep went stale; a package is contained only when every place it runs was
+  read; and a sync that did not read everything is `partial` and names what it missed.
 - **Completeness is proven before anything is deleted.** A sweep that did not list every page cannot mark
   resources as gone or findings as fixed.
 - **The gaps are written down.** [Known limitations](known-limitations.md) lists what it does not model, such

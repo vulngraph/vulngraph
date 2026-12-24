@@ -2,7 +2,7 @@
 
 The Graph page offers Cypher investigations and point-and-click presets. Six run with one click from
 the **Quick starts** row (CanAssume chains, high-risk exposed assets, internet to escalation target,
-security groups open to the internet, exposed Kubernetes services and the full supply chain);
+security groups open to the internet, exposed Kubernetes services and the full supply chain attack path);
 the rest are under **Browse all queries**. Or paste a Cypher example into an MCP client's `run_cypher` tool.
 They are read-only and run against the graph Vulngraph builds from your connectors. The queryable
 node labels are `Asset`, `IamRole`, `Repo`, `K8sWorkload`, `` `Group` ``, `PermissionSet`, `DataClass`
@@ -528,6 +528,10 @@ WHERE e.provenance STARTS WITH 'gh_workflow'
 RETURN r.name AS repo, role.name AS role, e.provenance AS source
 ORDER BY repo LIMIT 200
 ```
+
+A role whose trust policy also admits the repository keeps one edge with both derivations merged:
+`provenance` reads `gh_workflow+trust_policy` (or `gh_workflow+live+trust_policy`) and the edge keeps
+the workflow's `workflow_path` and `evidence`, so the `STARTS WITH` match finds it.
 
 ### OIDC → role → escalation target
 

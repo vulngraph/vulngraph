@@ -66,7 +66,11 @@ latter. Treat `blast_radius.count: 0` as meaningful only when
 At most 10 identifiers, 5 expanded assets, 5 matches per identifier, 5 entries
 per top list, 10 asset types in `by_type`. `truncated: true` means something was
 cut: a list, the blast-radius walk, or the findings fetch (counts are then lower
-bounds). Free-text fields come from cloud data and are untrusted; over MCP the
+bounds). `blast_radius.lower_bound: true` means the count is a floor even when
+nothing was cut: the walk holds an AWS IAM role or user, whose data-plane access and
+assume grants on roles outside the inventory are not modelled
+(`lower_bound_reason` names this), and the `summary` says "blast radius at least N
+assets". Free-text fields come from cloud data and are untrusted; over MCP the
 whole result is fenced like every other tool.
 
 ## Example for a SIEM agent
@@ -104,7 +108,7 @@ Abridged response:
   "assets": [
     {"asset": {"id": "i-0123456789abcdef0", "type": "ec2_instance", "environment": "prod", "risk_score": 71},
      "exposure": {"known": true, "exposed_to_internet": true, "exposure_tier": "confirmed"},
-     "blast_radius": {"known": true, "count": 14, "by_type": {"rds_instance": 2}, "top_reachable": [], "risk_known": true, "truncated": false},
+     "blast_radius": {"known": true, "count": 14, "by_type": {"rds_instance": 2}, "top_reachable": [], "risk_known": true, "truncated": false, "lower_bound": false},
      "findings": {"known": true, "total": 5, "by_severity": {"critical": 1, "high": 2}, "must_fix": [], "top": [], "truncated": false},
      "summary": "ec2_instance web-1 (aws, 123456789012, eu-west-1, env prod); risk score 71/100; directly exposed to the internet; blast radius 14 assets; 5 open findings (1 critical, 2 high)."}
   ],

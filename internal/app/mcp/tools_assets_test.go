@@ -33,6 +33,11 @@ type memAssetRepo struct {
 
 func (m *memAssetRepo) Summary(context.Context) (asset.Summary, error) { return m.sum, nil }
 
+// EdgesOutBatch serves the REST list's exposure-claim read: no edges.
+func (m *memAssetRepo) EdgesOutBatch(context.Context, []string, string) ([]asset.Edge, error) {
+	return nil, nil
+}
+
 func (m *memAssetRepo) List(_ context.Context, f asset.Filter) ([]asset.Asset, error) {
 	m.filters = append(m.filters, f)
 	var rows []asset.Asset

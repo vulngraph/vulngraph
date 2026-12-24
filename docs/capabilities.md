@@ -53,6 +53,10 @@ connector has one `health`, used by the connector chips, the AWS Organizations p
 | `error` | The last sync failed |
 | `disabled` | Turned off by an admin; counted in no other bucket |
 
+For an `in_progress` or `partial` connector the Connectors page lists when each part (a region or a
+repository) was last read in full, oldest first (`scope_reads` on `GET /api/connectors`), and says so
+when that could not be loaded (`scope_reads_unknown`), never that nothing is behind.
+
 The advice under a failed sync follows its error: check credentials and permissions only for a
 refused credential or a missing permission, "interrupted, not refused" for a cancelled or timed-out
 read, and otherwise sync again.
@@ -178,6 +182,12 @@ as do unreadable or incomplete policy/ancestry responses. Unknown prevention pro
 a missing-guardrail conclusion nor a public/private exposure verdict. Direct bucket enforcement
 still establishes protection without ancestor reads. Required reads are in
 [GCP permissions](iam/gcp-cspm-permissions.md).
+
+**A trust in your own accounts is not a confused deputy.** `aws-iam-role-cross-account-no-external-id` skips a
+trusted account the estate operates: one an enabled AWS connector reads, or a member of the organization
+when the member list was read in full (`account_ownership`). Every other trusted account still fires,
+named as a third party or of unknown ownership (`trusted_account_ownership`), and an account whose
+ownership was not read never passes ([known limitations](known-limitations.md)).
 
 **Stale evidence withholds a pass, never a failure.** Checks are evaluated across a cloud's
 inventory, so one stale connector (no successful sync in 24 hours, never synced, or repeatedly
@@ -402,7 +412,9 @@ The must-fix class (`must_fix_class`, [ADR 044](adr/044-must-fix-prioritization.
 the score band: a finding can score in the top band and not be `must_fix`, or be `must_fix` with a
 lower score. Home's top-band card counts the top score band and says it is not the Urgent set;
 Home's Urgent card and the Findings **Urgent** tab count and list `must_fix`. An empty tab says only that no finding is currently urgent, counts the
-findings with no class (never enriched, or classified fail-open on missing evidence) and the
+findings with no class (never enriched, or classified fail-open on missing evidence; such a finding's
+reason always starts "unknown:" and names what was missing, for example that no lineage resolves where
+the package runs or that not every place it runs was read) and the
 elevated ones (linking the elevated set), and says that is not evidence that nothing is reachable or exploitable
 (`by_must_fix_class` in `GET /api/findings/summary`). A link into Findings that names a filter
 (a Home signal, Drift, Decisions, Posture) opens the **All** view, so the finding it points at is

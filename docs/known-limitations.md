@@ -187,6 +187,25 @@ limits are in [capabilities](capabilities.md).
   no longer exceeds it. A rule that still does fails the whole sweep, which publishes nothing and
   names the measured size and the budget in the worker log; blast radius and reach then read
   unmeasured as above until a sweep completes.
+- **A VM package with no source name is matched by its binary name.** SSM Inventory and GCP OS
+  Config report Debian and Ubuntu packages without their source package, so OSV is asked by the
+  binary's name. An advisory is kept for such a package only when the distribution's record lists
+  the installed version for that name (an entry listing no versions is kept), so a binary is not held
+  against an unrelated source of the same name. An Ubuntu backported kernel (`~24.04` in its version)
+  is asked by its real source (`linux-aws-7.0` and the like) for a fixed table of flavours; any other
+  binary stays a lower bound, and the package keeps its no-source-name gap either way, so a name that
+  matches nothing never reads as clean.
+- **Debian testing and sid are matched by codename.** They carry no `VERSION_ID`, so the release is
+  read from `VERSION_CODENAME` (buster to forky). An unknown codename falls back to every Debian
+  release's advisories, which can over-report but never reads as clean.
+- **A distribution data notice with no CVE is informational.** Timezone-database, CA-bundle and
+  `distro-info-data` refreshes that name no CVE are severity info with `data_notice` set. Only those
+  exact notices qualify: one the vendor files as a security update keeps its severity.
+- **A cross-account role trust is exempted only for accounts the estate is known to operate.**
+  `aws-iam-role-cross-account-no-external-id` skips a trusted account that an enabled AWS connector
+  reads or that the organization's member list (read in full) names. Any other trusted account still
+  fires, and the finding says whether it is a third party or of unknown ownership
+  (`trusted_account_ownership`).
 - **A large AWS account can take several syncs to read in full.** A sync collects for 20 minutes.
   The scopes it did not reach, and global services cut at their share of the budget, are reported
   unread and lead the next sync, so until then their inventory is the last sync that read them.

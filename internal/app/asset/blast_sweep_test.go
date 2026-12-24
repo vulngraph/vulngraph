@@ -172,3 +172,65 @@ func TestBlastCorrelated_ReusesTheMarkerReadBriefly(t *testing.T) {
 	require.ErrorIs(t, svc.BlastCorrelated(t.Context(), "role"), ErrBlastStale, "past the TTL the marker is read again")
 	assert.Equal(t, 3, repo.sweepReads)
 }
+
+// The sweep check reads a first-seen time at most once per unit of work, and
+// not at all when the caller holds the asset row: the enrich path asks it for
+// every finding, and the scoring walk, the engine count and the must-fix axis
+// all ask about the same seed.
+func TestBlastCorrelated_FirstSeenReadsAtMostOnce(t *testing.T) {
+	stamped := Asset{ID: "role", Type: "iam_role", FirstDiscoveredAt: longBeforeAnySweep}
+	newRepo := func() *fakeRepo {
+		repo := newFakeRepo()
+		repo.assets["role"] = stamped
+		repo.assets["bucket"] = Asset{ID: "bucket", Type: "s3_bucket", FirstDiscoveredAt: longBeforeAnySweep}
+		repo.edges["role"] = []Edge{{SrcID: "role", SrcType: "iam_role", DstID: "bucket", DstType: "s3_bucket", EdgeType: "can_access"}}
+		return repo
+	}
+
+	t.Run("the walk loads the seed, so it reads none", func(t *testing.T) {
+		repo := newRepo()
+		_, err := NewService(repo).BlastRadius(t.Context(), "role", 2)
+		require.NoError(t, err)
+		assert.Zero(t, repo.firstSeenReads)
+	})
+	t.Run("a seed in hand reads none", func(t *testing.T) {
+		repo := newRepo()
+		svc := NewService(repo)
+		ctx := WithFirstSeen(t.Context(), stamped)
+		require.NoError(t, svc.BlastCorrelated(ctx, "role"))
+		_, err := svc.BlastRadiusAccounts(ctx, "role", 2)
+		require.NoError(t, err)
+		assert.Zero(t, repo.firstSeenReads)
+	})
+	t.Run("one unit of work reads once", func(t *testing.T) {
+		repo := newRepo()
+		svc := NewService(repo)
+		ctx := WithFirstSeen(t.Context())
+		for range 3 {
+			require.NoError(t, svc.BlastCorrelated(ctx, "role"))
+		}
+		_, err := svc.BlastRadiusAccounts(ctx, "role", 2)
+		require.NoError(t, err)
+		assert.Equal(t, 1, repo.firstSeenReads)
+	})
+	t.Run("a row in hand without a first-seen time is read", func(t *testing.T) {
+		repo := newRepo()
+		ctx := WithFirstSeen(t.Context(), Asset{ID: "role"})
+		require.NoError(t, NewService(repo).BlastCorrelated(ctx, "role"))
+		assert.Equal(t, 1, repo.firstSeenReads)
+	})
+}
+
+// A resource no asset row names is no asset, not one too new to have been
+// correlated: it is ErrNotFound, never stale, or its finding would be
+// re-enriched as "first seen after the newest sweep" forever.
+func TestBlastCorrelated_MissingRowIsNotFoundNotStale(t *testing.T) {
+	repo := newFakeRepo()
+	err := NewService(repo).BlastCorrelated(t.Context(), "absent")
+	require.ErrorIs(t, err, ErrNotFound)
+	require.NotErrorIs(t, err, ErrBlastStale)
+	assert.Empty(t, BlastUnmeasuredReason(err))
+	_, err = NewService(repo).BlastRadiusAccounts(t.Context(), "absent", 2)
+	require.ErrorIs(t, err, ErrNotFound)
+	require.NotErrorIs(t, err, ErrBlastStale)
+}

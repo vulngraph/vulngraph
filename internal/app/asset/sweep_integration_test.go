@@ -82,7 +82,6 @@ func TestSweepMarkerAndWriteTimeRoundTrip(t *testing.T) {
 	firstSeen, err = repo.AssetFirstSeen(ctx, "lb-1")
 	require.NoError(t, err)
 	require.WithinDuration(t, time.Now().Add(-72*time.Hour), firstSeen, 2*time.Minute, "the earliest observation on record")
-	absentFirst, err := repo.AssetFirstSeen(ctx, "absent")
-	require.NoError(t, err)
-	require.True(t, absentFirst.IsZero(), "no row is no observation")
+	_, err = repo.AssetFirstSeen(ctx, "absent")
+	require.ErrorIs(t, err, ErrNotFound, "no row is no asset")
 }

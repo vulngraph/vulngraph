@@ -2,6 +2,8 @@ package enrich
 
 import (
 	"context"
+	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -105,4 +107,96 @@ func TestAssessMustFix_StaleBlastIsNeverRoutine(t *testing.T) {
 
 	class, _ = assessMustFix(t.Context(), f, seed, nil, fixedBlast(1), nil, nil, nil, now)
 	assert.Equal(t, MustFixRoutine, class, "a measured small blast is an answer")
+}
+
+// sweepRepo is the slice of asset.Repo asset.Service.BlastCorrelated reads:
+// a fresh sweep marker, and first-seen times it counts. Any other method is
+// not expected here and panics (nil embed).
+type sweepRepo struct {
+	asset.Repo
+	reads   atomic.Int32
+	missing bool
+}
+
+func (r *sweepRepo) AssetFirstSeen(_ context.Context, id string) (time.Time, error) {
+	r.reads.Add(1)
+	if r.missing {
+		return time.Time{}, fmt.Errorf("AssetFirstSeen %q: %w", id, asset.ErrNotFound)
+	}
+	return time.Now().Add(-30 * 24 * time.Hour), nil
+}
+
+func (r *sweepRepo) LatestSweep(context.Context, string) (asset.Sweep, error) {
+	now := time.Now()
+	return asset.Sweep{ViewVersion: now.Add(-time.Minute), CompletedAt: now}, nil
+}
+
+// The enrich path asks the sweep check for every finding, from the scoring
+// source and again from the must-fix axis. With the seed row in hand it reads
+// no first-seen time; without it, one per finding.
+func TestEnrich_SweepCheckReadsFirstSeenAtMostOncePerFinding(t *testing.T) {
+	f := finding.Finding{ID: "f", Source: "cspm", Type: "ciem_privesc", CheckID: "aws-privesc-15", Severity: finding.SeverityHigh,
+		ResourceType: "iam_role", ResourceID: "role"}
+	seed := asset.Asset{ID: "role", Type: "iam_role", LastSeen: time.Now(), FirstDiscoveredAt: time.Now().Add(-30 * 24 * time.Hour)}
+	for name, c := range map[string]struct {
+		opts []Option
+		want int32
+	}{
+		"seed in hand":    {[]Option{WithSafetyProvider(fakeSafetyProvider{seed: seed})}, 0},
+		"no seed in hand": {nil, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := &sweepRepo{}
+			blast := BlastRadius{Sweep: asset.NewService(repo), Counter: fixedBlast(2), Provider: fakeBlast{count: 2}}
+			opts := append([]Option{WithMustFixProviders(fakeReach{hops: 1, ok: true}, blast)}, c.opts...)
+			svc := NewService(&fakeFindingWriter{}, &fakeSignalRepo{}, []Source{BaseSeverity{}, blast}, opts...)
+			_, err := svc.Enrich(t.Context(), f)
+			require.NoError(t, err)
+			assert.Equal(t, c.want, repo.reads.Load())
+		})
+	}
+}
+
+// A resource with no asset row is no asset, not one too new to correlate:
+// the engine is not asked, ClickHouse answers as it did before the sweep
+// check, and the source is never reported as awaiting a sweep.
+func TestBlastRadius_MissingAssetIsNotStale(t *testing.T) {
+	calls := 0
+	src := BlastRadius{Sweep: asset.NewService(&sweepRepo{missing: true}),
+		Counter: countingCounter{count: 9, calls: &calls}, Provider: fakeBlast{count: 3}}
+	n, err := src.BlastRadiusCount(t.Context(), "gone", blastDepth)
+	require.NoError(t, err)
+	assert.Zero(t, calls)
+	assert.Equal(t, 3, n)
+}
+
+// A finding unmeasured only for want of any current sweep is marked as
+// awaiting one, so the worker backs off; a resource the newest sweep has not
+// reached yet is not, since the next sweep measures it.
+func TestEnrich_AwaitingSweepNamesOnlyAnOutage(t *testing.T) {
+	f := finding.Finding{ID: "f", Source: "cspm", Type: "misconfiguration", Severity: finding.SeverityHigh,
+		ResourceType: "iam_role", ResourceID: "role"}
+	for name, c := range map[string]struct {
+		why  string
+		want []string
+	}{
+		"no sweep":  {asset.StaleNoSweep, []string{sourceBlastRadius}},
+		"marker":    {asset.StaleMarkerError, []string{sourceBlastRadius}},
+		"new asset": {asset.StaleNewAsset, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			blast := BlastRadius{Sweep: whySweep(c.why), Counter: fixedBlast(2)}
+			score, err := NewService(&fakeFindingWriter{}, &fakeSignalRepo{}, []Source{BaseSeverity{}, blast}).Enrich(t.Context(), f)
+			require.NoError(t, err)
+			assert.Equal(t, []string{sourceBlastRadius}, score.Unmeasured)
+			assert.Equal(t, c.want, score.AwaitingSweep)
+		})
+	}
+}
+
+// whySweep is a sweep gate that is stale for one reason.
+type whySweep string
+
+func (w whySweep) BlastCorrelated(context.Context, string) error {
+	return &asset.BlastStaleError{Why: string(w)}
 }

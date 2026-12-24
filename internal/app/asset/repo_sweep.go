@@ -11,7 +11,7 @@ import (
 const (
 	insertSweep    = `INSERT INTO correlate_sweeps (rule,view_version)`
 	assetWrittenAt = `SELECT max(synced_at) FROM assets WHERE id = ?` + readOwnWrites
-	assetFirstSeen = `SELECT minIf(first_discovered_at, first_discovered_at > toDateTime(0)),
+	assetFirstSeen = `SELECT count(), minIf(first_discovered_at, first_discovered_at > toDateTime(0)),
  minIf(discovered_at, discovered_at > toDateTime(0)) FROM assets WHERE id = ?`
 	latestSweep = `SELECT view_version, completed_at FROM correlate_sweeps WHERE rule = ?
  ORDER BY completed_at DESC LIMIT 1` + readOwnWrites
@@ -75,14 +75,18 @@ func (r *CHRepo) AssetWrittenAt(ctx context.Context, id string) (time.Time, erro
 }
 
 // AssetFirstSeen is the earliest observation of the asset on record (see
-// FirstSeen). The zero time means no row is visible, or none carries one.
+// FirstSeen). The zero time means no row carries one. An id no row has is
+// ErrNotFound: that is no asset, not one too new to have been correlated.
 func (r *CHRepo) AssetFirstSeen(ctx context.Context, id string) (time.Time, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	var a Asset
+	var (
+		a    Asset
+		rowN uint64
+	)
 	err := r.ch.Select(ctx, func(rows driver.Rows) error {
 		for rows.Next() {
-			if err := rows.Scan(&a.FirstDiscoveredAt, &a.DiscoveredAt); err != nil {
+			if err := rows.Scan(&rowN, &a.FirstDiscoveredAt, &a.DiscoveredAt); err != nil {
 				return fmt.Errorf("scan: %w", err)
 			}
 		}
@@ -90,6 +94,9 @@ func (r *CHRepo) AssetFirstSeen(ctx context.Context, id string) (time.Time, erro
 	}, assetFirstSeen, id)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("AssetFirstSeen: %w", err)
+	}
+	if rowN == 0 {
+		return time.Time{}, fmt.Errorf("AssetFirstSeen %q: %w", id, ErrNotFound)
 	}
 	return FirstSeen(a), nil
 }

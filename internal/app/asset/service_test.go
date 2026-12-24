@@ -58,8 +58,8 @@ type fakeRepo struct {
 	writtenErr error
 	// firstSeenErr fails AssetFirstSeen.
 	firstSeenErr error
-	// sweepReads counts LatestSweep calls.
-	sweepReads int
+	// sweepReads counts LatestSweep calls, firstSeenReads AssetFirstSeen calls.
+	sweepReads, firstSeenReads int
 }
 
 func newFakeRepo() *fakeRepo {
@@ -279,9 +279,13 @@ func (f *fakeRepo) AssetWrittenAt(_ context.Context, id string) (time.Time, erro
 // stored asset with none was first seen long before any sweep, so a test that
 // is not about correlation coverage need not stamp one. firstSeenErr fails it.
 func (f *fakeRepo) AssetFirstSeen(_ context.Context, id string) (time.Time, error) {
+	f.firstSeenReads++
 	a, ok := f.assets[id]
 	if !ok {
-		return time.Time{}, f.firstSeenErr
+		if f.firstSeenErr != nil {
+			return time.Time{}, f.firstSeenErr
+		}
+		return time.Time{}, ErrNotFound
 	}
 	if first := FirstSeen(a); !first.IsZero() {
 		return first, f.firstSeenErr

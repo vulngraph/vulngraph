@@ -269,3 +269,12 @@ sweep covers it. Must-fix holds a privilege-escalation path whose blast was so u
 view as `ReachUnknown`, never `ReachNone` (`EdgeSyncResult.ExposureView`, carried in the
 snapshot). First-seen does not change on re-collection, so the load digest's topology half stays
 stable. The enrichment logic version moved to v16 and the graph schema load revision to 7.
+
+Costs and side effects. The check takes the seed's first-seen time from the row enrichment already
+fetched (`asset.WithFirstSeen`), or reads it once per finding; the marker read is reused for a
+minute. A resource with no asset row is `ErrNotFound`, answered as before, never stale. A finding
+unmeasured only for want of any current sweep (`Score.AwaitingSweep`) is retried every 2 hours,
+not 30 minutes, so an outage does not re-enrich the estate every half hour. A decision whose walk
+is stale reuses its cached plan and is not recorded, notified or cached (`respond.freshnessOnly`):
+the blast membership in its fingerprint changed, but nothing about the resource did. The class an
+outage can raise, `elevated`, does not alert.

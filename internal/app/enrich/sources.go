@@ -325,10 +325,18 @@ func (b BlastRadius) countWithBreakdown(ctx context.Context, resourceID string) 
 
 // walkCount is countWithBreakdown without the per-finding memo.
 func (b BlastRadius) walkCount(ctx context.Context, resourceID string) (int, *BlastBreakdown, error) {
-	if b.Counter != nil && b.Sweep != nil {
-		if err := b.Sweep.BlastCorrelated(ctx, resourceID); err != nil {
+	askEngine := b.Counter != nil && b.Sweep != nil
+	if askEngine {
+		switch err := b.Sweep.BlastCorrelated(ctx, resourceID); {
+		case errors.Is(err, asset.ErrNotFound):
+			// No asset row: ClickHouse answers it, as it did before the
+			// sweep check, and nothing will ever correlate it.
+			askEngine = false
+		case err != nil:
 			return 0, nil, err
 		}
+	}
+	if askEngine {
 		// An empty graph misses every seed, and the ClickHouse fallback would then
 		// walk the edges for each finding. The reach is unknown until the graph
 		// is built, so say so; the finding is re-enriched once it is.

@@ -2,10 +2,12 @@ package jobs
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/enrich"
 )
 
 // A collector stamps an asset's first-seen time when collection starts, and
@@ -15,4 +17,22 @@ import (
 // unreached node as measured.
 func TestFirstSeenMarginCoversSyncTimeout(t *testing.T) {
 	require.GreaterOrEqual(t, asset.FirstSeenInsertMargin, syncJobTimeout)
+}
+
+// A finding unmeasured only for want of a current correlation sweep retries
+// at sweepOutageRetryAfter, not every 30 minutes: during an outage the retry
+// measures nothing and re-enriches and re-decides the whole estate. Any other
+// unmeasured source keeps the short retry.
+func TestCacheStamp_SweepOutageBacksOff(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	w := &EnrichWorker{now: func() time.Time { return now }}
+	retryAt := func(score enrich.Score) time.Duration {
+		return w.cacheStamp(score).Add(w.backstop()).Sub(now)
+	}
+	require.Equal(t, w.backstop(), retryAt(enrich.Score{}), "a measured score rides the backstop")
+	require.Equal(t, unmeasuredRetryAfter, retryAt(enrich.Score{Unmeasured: []string{"epss"}}))
+	require.Equal(t, sweepOutageRetryAfter, retryAt(enrich.Score{Unmeasured: []string{"blast_radius"}, AwaitingSweep: []string{"blast_radius"}}))
+	require.Equal(t, unmeasuredRetryAfter, retryAt(enrich.Score{Unmeasured: []string{"blast_radius", "epss"}, AwaitingSweep: []string{"blast_radius"}}),
+		"another unmeasured source keeps the short retry")
+	require.Greater(t, sweepOutageRetryAfter, unmeasuredRetryAfter)
 }

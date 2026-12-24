@@ -4069,6 +4069,7 @@
         "module:internal/app/chat/tools_assetctx.go",
         "module:internal/app/chat/tools_cypher.go",
         "module:internal/app/respond/blast_graph.go",
+        "module:internal/app/respond/blast_stale.go",
         "module:internal/app/respond/contextpack.go",
         "module:internal/app/respond/exposure_flags.go",
         "module:internal/app/respond/cove.go",

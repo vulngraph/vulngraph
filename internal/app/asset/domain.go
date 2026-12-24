@@ -500,6 +500,10 @@ type BlastRadius struct {
 	// walk leaves, or a walk that reached only sentinels). Set by the reader
 	// that received the error, so the reason travels with the result.
 	UnmeasuredReason string `json:",omitempty"`
+	// Stale is set with UnmeasuredReason when no current correlation sweep
+	// stands behind the walk (ErrBlastStale): a freshness gap, not a change in
+	// what the resource reaches.
+	Stale bool `json:",omitempty"`
 }
 
 // AccountType is an asset row's account and type, all the account summary of
@@ -696,6 +700,16 @@ const (
 	StaleMarkerError = "the correlation sweep marker could not be read"
 	StaleNewAsset    = "the asset was first seen after the newest full correlation sweep, which has not evaluated it yet"
 )
+
+// SweepOutage reports whether err is a stale walk for want of any current
+// correlation sweep (none within the freshness window, or the marker
+// unreadable), as opposed to one asset the newest sweep has not reached yet.
+// The first clears only when correlation recovers, the second at the next
+// sweep.
+func SweepOutage(err error) bool {
+	var se *BlastStaleError
+	return errors.As(err, &se) && se.Why != StaleNewAsset
+}
 
 // BlastStaleReason returns the person-facing reason carried by a stale-walk
 // error, or "" when err is not one.

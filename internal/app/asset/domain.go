@@ -500,10 +500,10 @@ type BlastRadius struct {
 	// walk leaves, or a walk that reached only sentinels). Set by the reader
 	// that received the error, so the reason travels with the result.
 	UnmeasuredReason string `json:",omitempty"`
-	// Stale is set with UnmeasuredReason when no current correlation sweep
-	// stands behind the walk (ErrBlastStale): a freshness gap, not a change in
-	// what the resource reaches.
-	Stale bool `json:",omitempty"`
+	// SweepOutage is set with UnmeasuredReason when the walk is stale because
+	// no correlation sweep is current at all (SweepOutage): a freshness gap
+	// across the estate, not a change in what the resource reaches.
+	SweepOutage bool `json:",omitempty"`
 }
 
 // AccountType is an asset row's account and type, all the account summary of

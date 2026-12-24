@@ -34,6 +34,10 @@ type FingerprintInput struct {
 	// signatures, provenance, impact — see respond's fingerprintExtra) so a
 	// change in the context the LLM reasons over re-reasons.
 	Extra []string
+	// BlastExtra are the Extra parts the blast walk decides (respond's
+	// fingerprintParts). Fingerprint hashes them with Extra, as one sorted
+	// list; ContextFingerprint leaves them out.
+	BlastExtra []string
 }
 
 // LogicVersion identifies the CURRENT reasoning-cache fingerprint scheme — the
@@ -120,7 +124,7 @@ func Fingerprint(in FingerprintInput) string {
 		}
 	}
 
-	extra := append([]string(nil), in.Extra...)
+	extra := append(append([]string(nil), in.Extra...), in.BlastExtra...)
 	sort.Strings(extra)
 	for _, e := range extra {
 		b.WriteString("x:")
@@ -130,4 +134,16 @@ func Fingerprint(in FingerprintInput) string {
 
 	sum := sha256.Sum256([]byte(b.String()))
 	return hex.EncodeToString(sum[:])
+}
+
+// ContextFingerprint is Fingerprint over everything but the blast-radius
+// membership and the parts the walk decides (BlastExtra). respond.Decide compares it when no correlation sweep stands
+// behind the blast walk: the walk then returns its seed alone, so the full
+// fingerprint changes though nothing about the finding did, and a plan whose
+// context fingerprint still matches is reused rather than reasoned again.
+// Anything else that changed (band, KEV, check, exposure and the rest of
+// Extra) changes this one too.
+func ContextFingerprint(in FingerprintInput) string {
+	in.BlastAssetIDs, in.BlastTruncated, in.BlastExtra = nil, false, nil
+	return Fingerprint(in)
 }

@@ -274,7 +274,9 @@ Costs and side effects. The check takes the seed's first-seen time from the row 
 fetched (`asset.WithFirstSeen`), or reads it once per finding; the marker read is reused for a
 minute. A resource with no asset row is `ErrNotFound`, answered as before, never stale. A finding
 unmeasured only for want of any current sweep (`Score.AwaitingSweep`) is retried every 2 hours,
-not 30 minutes, so an outage does not re-enrich the estate every half hour. A decision whose walk
-is stale reuses its cached plan and is not recorded, notified or cached (`respond.freshnessOnly`):
-the blast membership in its fingerprint changed, but nothing about the resource did. The class an
+not 30 minutes, so an outage does not re-enrich the estate every half hour. During an outage a
+decision reuses its cached plan only when its fingerprint without the blast walk's parts
+(`reasoncache.ContextFingerprint`, stored as `context_fingerprint`) is unchanged; it is then not
+recorded, notified, counted as a repeat or cached (`respond.freshnessOnly`). Any other change (band,
+KEV, check, exposure) reasons as usual. A resource the newest sweep has not reached is no outage. The class an
 outage can raise, `elevated`, does not alert.

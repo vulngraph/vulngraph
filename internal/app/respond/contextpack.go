@@ -595,11 +595,22 @@ func ageBucket(now time.Time, a asset.Asset) string {
 // when they change: exposure flags, the sorted peer signature, and the
 // privilege-path signature. Folded into the change fingerprint.
 func (p ContextPack) fingerprintExtra() []string {
-	extra := []string{
+	extra, blast := p.fingerprintParts()
+	extra = append(extra, blast...)
+	sort.Strings(extra)
+	return extra
+}
+
+// fingerprintParts splits fingerprintExtra into the parts the blast walk
+// decides (its truncation and known-ness, the assume edges and the identity
+// it reached) and the rest, so a decision can tell a change in the walk alone
+// (reasoncache.ContextFingerprint) from one in the finding's context.
+func (p ContextPack) fingerprintParts() (extra, blast []string) {
+	extra = []string{
 		fmt.Sprintf("exp:internet=%t", p.Exposure.InternetFacing),
 		fmt.Sprintf("exp:priv=%t", p.Exposure.PrivescPeer),
-		fmt.Sprintf("blast:truncated=%t", p.Blast.Truncated),
 	}
+	blast = []string{fmt.Sprintf("blast:truncated=%t", p.Blast.Truncated)}
 	if p.Exposure.PublicRepository {
 		// Only when set: the prompt shows it only then, and every other
 		// finding's fingerprint must not move.
@@ -613,7 +624,7 @@ func (p ContextPack) fingerprintExtra() []string {
 	// must not be reused once it is measured (and vice versa). Only the unknown state adds
 	// a part, so the fingerprint of a fully measured pack is unchanged.
 	if !p.Blast.Known {
-		extra = append(extra, "blast:unknown")
+		blast = append(blast, "blast:unknown")
 	}
 	if !p.Exposure.PeersKnown {
 		extra = append(extra, "peers:unknown")
@@ -635,7 +646,7 @@ func (p ContextPack) fingerprintExtra() []string {
 	for _, peer := range p.Peers {
 		extra = append(extra, "peer:"+peer.Type+":"+peer.CheckID+":"+peer.ScoreBand)
 	}
-	extra = append(extra, p.Blast.CanAssume...)
+	blast = append(blast, p.Blast.CanAssume...)
 	// Provenance: a change in who owns it, its environment, or its lifecycle
 	// stage is a real reason to re-reason; the bucketed age keeps it from
 	// churning on every sweep.
@@ -656,13 +667,12 @@ func (p ContextPack) fingerprintExtra() []string {
 	)
 	// Identity chain change must re-reason (different execution principal = different blast shape).
 	if p.Identity != nil {
-		extra = append(extra, "identity:executes_as="+p.Identity.ExecutesAsID)
+		blast = append(blast, "identity:executes_as="+p.Identity.ExecutesAsID)
 	}
 	if sc := p.SupplyChain; sc != nil {
 		extra = append(extra, sc.fingerprintParts()...)
 	}
-	sort.Strings(extra)
-	return extra
+	return extra, blast
 }
 
 // epssBand maps a raw EPSS probability to a human-readable band.

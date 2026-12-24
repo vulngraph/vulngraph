@@ -6628,6 +6628,7 @@
         "migration:migrations/postgres/00039_llm_usage_price_source.sql",
         "migration:migrations/postgres/00040_connector_scope_reads.sql",
         "migration:migrations/postgres/00041_cost_collect_status.sql",
+        "migration:migrations/postgres/00042_reasoning_cache_context_fingerprint.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

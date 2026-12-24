@@ -1,16 +1,33 @@
 package respond
 
-import "github.com/vulngraph/vulngraph/internal/app/asset"
+import (
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
+)
 
-// freshnessOnly reports a decision that reused its cached plan only because
-// no current correlation sweep stands behind the blast walk (asset.BlastRadius.
-// Stale). The walk returned the seed alone, so its blast membership, and with
-// it the fingerprint, changed though nothing about the resource did. Reasoning
-// again would spend an LLM call per finding when a correlate outage starts and
-// again when it ends, and recording or notifying a conclusion that moved would
-// report a change in freshness alone. So the cached plan is reused, the
-// decision is not recorded, notified or cached, and the entry from before the
-// outage is what the next measured walk is compared against.
-func freshnessOnly(reused bool, br asset.BlastRadius) bool {
-	return reused && br.Stale
+// outageContext is the context fingerprint planFor may reuse a plan on: the
+// decision fingerprint without its blast-radius membership, and only while no
+// correlation sweep is current (asset.BlastRadius.SweepOutage). The walk then
+// returns its seed alone, so the full fingerprint changes though nothing about
+// the finding did. Empty otherwise, so only the full fingerprint matches. A
+// resource the newest sweep has not reached yet is not an outage: its first
+// measured walk is new context, and it is reasoned as usual.
+func outageContext(br asset.BlastRadius, in reasoncache.FingerprintInput) string {
+	if !br.SweepOutage {
+		return ""
+	}
+	return reasoncache.ContextFingerprint(in)
+}
+
+// freshnessOnly reports a plan reused on outageContext alone: everything the
+// fingerprint covers but the blast membership is unchanged. Reasoning again
+// would spend an LLM call per finding when an outage starts and again when it
+// ends, and recording or notifying it would report a change in freshness
+// alone. So it is neither recorded, notified, counted as a repeat nor cached,
+// and the entry from before the outage is what the next measured walk is
+// compared against: a change the gate or memory made meanwhile is recorded
+// then. A finding whose band, KEV, check or exposure changed misses here and
+// is reasoned, recorded and notified as usual.
+func freshnessOnly(reused bool, fp string, cached reasoncache.Entry) bool {
+	return reused && cached.Fingerprint != fp
 }

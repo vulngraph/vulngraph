@@ -11287,6 +11287,20 @@ var mutations = []Mutation{
 		New:  "\tPrivescPeerFinding bool `json:\"privileged\"`\n",
 		Why:  "the finding context serves exposure.privileged:false, which an agent reads as the identity being unprivileged",
 	},
+	{
+		Guard: "TestAssessMustFix_ActiveThreatPresence", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/mustfix.go",
+		Old:  "\tif class == MustFix && in.activeThreat && !in.kev && resourceGone(seed, now) && !isCredentialExfiltration(f) {\n",
+		New:  "\tif false {\n",
+		Why:  "crypto mining on a host known to be gone pages as must_fix, with nothing left to stop on it",
+	},
+	{
+		Guard: "TestAssessMustFix_ActiveThreatPresence", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/mustfix.go",
+		Old:  "\treturn strings.Contains(f.CheckID, \"CredentialExfiltration\")\n",
+		New:  "\treturn false\n",
+		Why:  "stolen credentials from a resource that is gone drop to elevated although they stay usable",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

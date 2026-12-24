@@ -228,8 +228,14 @@ threat detection (`activeThreat`: credential exfiltration, malware, crypto minin
 GuardDuty verdict) is evidence the attacker is already in, so reach and blast say nothing about
 urgency. `classifyMustFix` now returns `must_fix` for it, after the controlled and contained
 gates (which never apply to it anyway). The reason says it rests on the threat and lists the
-reach and blast evidence that was also read. The scoring-consistency gates still apply: a source
-that suppressed the finding as benign still demotes the class (INV-2).
+reach and blast evidence that was also read. A source that marks such a finding expected cannot
+demote it: the threat floor is a page floor, which overrides suppression in the score and in the
+consistency gate (INV-2, `suppressionApplied`), so an active threat stays `must_fix` whatever a
+suppressing source says. Presence is weighed by threat kind. Stolen credentials stay usable after
+the resource they came from is gone, so credential exfiltration is `must_fix` whether or not the
+resource is still seen. A host-bound threat (crypto mining, malware) on a resource with positive
+evidence it is gone (seen, but not within the 7-day freshness window) is `elevated`, with a reason
+saying the host is gone; a resource never seen is unknown, not gone, and stays `must_fix`.
 
 **3. A KEV package is never blank.** A known-exploited package whose deployment neither lineage
 resolved (no repository dependency, no image or host running it) had a blank class, which drops

@@ -92,6 +92,8 @@ limits are in [capabilities](capabilities.md).
   unknown too. One gap remains: the exposure tier also reads unknown for an asset row written
   after the latest sweep's inventory view (a new or re-collected asset), while the walk, which
   does not read row write times, can call that asset unreachable until the next sweep evaluates it.
+  A node that only claims exposure in its own metadata reads unknown but is not a seed of the walk,
+  so a node reachable only through it can still read unreachable.
 - **Managed exposure is "possible" until a path evaluator exists.** Load balancers (by
   scheme), ECS services (by public IP assignment), Azure web apps, application gateways, load
   balancers and public IPs, and GCP forwarding rules mark exposure from configuration alone, so

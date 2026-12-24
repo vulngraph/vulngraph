@@ -271,6 +271,9 @@ func assessMustFix(ctx context.Context, f finding.Finding, seed asset.Asset, rea
 		}
 	}
 	class, reason = classifyMustFix(in)
+	if class == MustFix && in.activeThreat && !in.kev && resourceGone(seed, now) && !isCredentialExfiltration(f) {
+		return MustFixElevated, goneHostThreatDetail
+	}
 	if class == MustFixRoutine && isThreatFinding(f) {
 		return threatNotRoutine(f)
 	}
@@ -281,6 +284,26 @@ func assessMustFix(ctx context.Context, f finding.Finding, seed asset.Asset, rea
 		return MustFixRoutine, downReason
 	}
 	return class, reason
+}
+
+// goneHostThreatDetail is the must-fix reason for a host-bound compromise
+// (mining, malware) on a resource last seen beyond the freshness window: the
+// threat ran there, but the host it ran on is gone, so there is nothing left
+// to stop on it.
+const goneHostThreatDetail = "active compromise detected on a resource that is gone (not seen for over 7 days) — the host it ran on no longer exists; held at elevated to investigate what it reached"
+
+// resourceGone reports positive evidence the resource no longer exists: it was
+// seen, but not within the freshness window. A resource never seen is unknown,
+// not gone.
+func resourceGone(a asset.Asset, now time.Time) bool {
+	return !a.LastSeen.IsZero() && !isPresent(a, now)
+}
+
+// isCredentialExfiltration reports a detection of credentials taken from a
+// resource and used elsewhere. Stolen credentials stay usable after the
+// resource they came from is gone, so this stays must_fix whatever its state.
+func isCredentialExfiltration(f finding.Finding) bool {
+	return strings.Contains(f.CheckID, "CredentialExfiltration")
 }
 
 // threatNotRoutine replaces a routine verdict on a behavioral threat detection.

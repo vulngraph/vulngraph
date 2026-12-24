@@ -179,7 +179,7 @@ execute_proposal      <span class="code-ok">executed</span>, once</code></pre></
             <div><dt>AWS changes</dt><dd>Every check also reads each AWS account&rsquo;s CloudTrail event history. A write since the account was last read syncs it within minutes, reading the changed regions first, with no setup. A quiet or unreadable history never postpones the periodic sync.</dd></div>
             <div><dt>GitHub webhook</dt><dd>A verified event syncs that connector immediately. A burst of events coalesces into one sync.</dd></div>
             <div><dt>Cloud change events</dt><dd>Signed change notifications from your cloud queue an earlier sync, and an EC2 security-group rule change can refresh that one group.</dd></div>
-            <div><dt>Large accounts</dt><dd>A sync collects for 20 minutes and reads the scopes read least recently first, so an AWS account or GitHub installation too large for one sync is read in full over the next few. A partial sync names what it did not read.</dd></div>
+            <div><dt>Large accounts</dt><dd>A sync collects for 20 minutes and reads the scopes read least recently first, so an AWS account or GitHub installation too large for one sync is read in full over the next few. An unchanged GitHub repository costs no rate limit: its stored read is reused. A partial sync names what it did not read.</dd></div>
             <div><dt>After a sync</dt><dd>The graph is re-correlated and rebuilt. Freshness depends on source coverage and job completion.</dd></div>
           </dl>
           <p class="panel-links"><a href="https://docs.vulngraph.ai/getting-started/#5-keep-the-data-fresh">Keeping data fresh</a><a href="https://docs.vulngraph.ai/connector-change-events/">Change notifications</a></p>

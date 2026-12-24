@@ -131,6 +131,7 @@ func collectDNSRecords(ctx context.Context, client route53API, accountID string,
 				if rec := recover(); rec != nil {
 					logger.Error().Any("panic", rec).Str("zone", awssdk.ToString(zone.Id)).
 						Msg("route53 zone collection panicked; zone omitted")
+					notePartial(ctx, awssdk.ToString(zone.Id), "route53 hosted zone", "the collector panicked")
 					mu.Lock()
 					partial = true
 					mu.Unlock()
@@ -181,6 +182,7 @@ func collectDNSRecords(ctx context.Context, client route53API, accountID string,
 					// remaining records, but DO flag partial, so an absent zone's
 					// records are not read as deleted.
 					logger.Warn().Err(err).Str("zone", zoneID).Msg("route53 record listing skipped for zone")
+					notePartial(ctx, zoneID, "route53 record sets", errorClass(err))
 					zonePartial = true
 					break
 				}
@@ -239,6 +241,7 @@ func collectDNSRecords(ctx context.Context, client route53API, accountID string,
 				}
 				if lastPage(rrs.NextRecordName) || (awssdk.ToString(rrs.NextRecordName) == awssdk.ToString(rrNameMarker) && rrs.NextRecordType == rrTypeMarker) {
 					logger.Warn().Str("zone", zoneID).Msg("route53 record listing did not advance; zone records incomplete")
+					notePartial(ctx, zoneID, "route53 record sets", "the listing's page token did not advance")
 					zonePartial = true
 					break
 				}
@@ -249,9 +252,7 @@ func collectDNSRecords(ctx context.Context, client route53API, accountID string,
 			mu.Lock()
 			assets = append(assets, zoneAssets...)
 			edges = append(edges, zoneEdges...)
-			if zonePartial {
-				partial = true
-			}
+			partial = partial || zonePartial
 			mu.Unlock()
 		}(zone)
 	}

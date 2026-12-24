@@ -9175,11 +9175,33 @@ var mutations = []Mutation{
 			"nothing",
 	},
 	{
+		Guard: "TestEveryAWSPartialFlagNamesItsCause", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/aws.go",
+		Old:  "\t\tnotePartial(ctx, region, what, errorClass(err))\n",
+		New:  "",
+		Why: "every best-effort AWS skip flags the sweep partial without naming the family, region or error class, so the " +
+			"connector shows only the generic fallback note",
+	},
+	{
+		Guard: "TestEveryAWSPartialFlagNamesItsCause", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/route53.go",
+		Old:  "\t\t\t\t\tnotePartial(ctx, zoneID, \"route53 record sets\", errorClass(err))\n",
+		New:  "",
+		Why:  "a hosted zone whose records could not be listed flags the sweep partial with no reason",
+	},
+	{
 		Guard: "TestSyncRecordsTheCollectorsPartialReasons", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync.go",
-		Old:  "syncNote(partialNote, res.PartialReasons)",
-		New:  "syncNote(partialNote, nil)",
+		Old:  "syncNote(partialNote, res.PartialReasons, ciemUnread)",
+		New:  "syncNote(partialNote, nil, ciemUnread)",
 		Why:  "a sync records its note from the deadline alone, so a connector missing a permission shows as healthy",
+	},
+	{
+		Guard: "TestSyncRecordsTheCollectorsPartialReasons", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync.go",
+		Old:  "syncNote(partialNote, res.PartialReasons, ciemUnread)",
+		New:  "syncNote(partialNote, res.PartialReasons, \"\")",
+		Why:  "a sweep CIEM made partial (its SCP evidence unreadable) records no reason, so the connector shows only the generic fallback note",
 	},
 	{
 		Guard: "TestRespondWorker_CancelsWhenFindingNoLongerQualifies", Pkg: "./internal/jobs",

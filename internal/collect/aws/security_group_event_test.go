@@ -56,6 +56,7 @@ func TestReadRuleChangeChecksScopeAndObservesEmptyRules(t *testing.T) {
 	r, err := readSecurityGroupChange(t.Context(), g, ch.Account, ch.Region, ch, time.Now())
 	require.NoError(t, err)
 	require.True(t, r.Partial)
+	require.Equal(t, []string{"a targeted read of security group " + ch.GroupID + " in " + ch.Region + " after its rules changed; nothing else in the account was read"}, r.PartialReasons)
 	require.Equal(t, []string{ch.GroupID}, g.ids)
 	require.Equal(t, "[]", r.Assets[0].Metadata["ingress"])
 	g.out.SecurityGroups[0].OwnerId = sdk.String("999999999999")

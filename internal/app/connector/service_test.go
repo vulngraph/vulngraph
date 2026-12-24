@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/diskscan"
@@ -430,6 +432,26 @@ func TestRecordSyncNoted(t *testing.T) {
 	// partial: partially_stale beside an empty note explained nothing.
 	require.NoError(t, svc.RecordSync(context.Background(), created.ID, nil, at, false, true))
 	require.Equal(t, partialNoNote, repo.rows[created.ID].SyncError)
+}
+
+// The fallback note hides which read went unexplained, so every use of it is a
+// warning naming the connector: a remaining case is findable in the logs.
+func TestRecordSync_FallbackNoteIsLoggedWithTheConnector(t *testing.T) {
+	svc, _ := newTestService(t)
+	created, err := svc.Create(context.Background(), TypeAWS, "prod", awsConfig, "")
+	require.NoError(t, err)
+	var buf bytes.Buffer
+	orig := zlog.Logger
+	zlog.Logger = zerolog.New(zerolog.SyncWriter(&buf))
+	t.Cleanup(func() { zlog.Logger = orig })
+
+	require.NoError(t, svc.RecordSyncNoted(context.Background(), created.ID, nil, "a reason", time.Now(), false, true))
+	require.Empty(t, buf.String(), "a partial sync with a reason is not a warning")
+
+	require.NoError(t, svc.RecordSync(context.Background(), created.ID, nil, time.Now(), false, true))
+	require.Contains(t, buf.String(), `"level":"warn"`)
+	require.Contains(t, buf.String(), `"connector_id":"`+created.ID+`"`)
+	require.Contains(t, buf.String(), "partial with no reason")
 }
 
 // Health is the one "synced" definition: SyncOK alone is not it.

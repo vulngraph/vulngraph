@@ -48,18 +48,21 @@ func collectRDSPosture(ctx context.Context, client rdsPostureAPI, region, accoun
 		out = append(out, proxies...)
 	} else {
 		partial = true
+		notePartial(ctx, region, "rds proxies", "rds:DescribeDBProxies "+errorClass(err))
 		logger.Warn().Err(err).Str("region", region).Msg("rds proxy listing failed (check rds:DescribeDBProxies); proxies omitted this sweep")
 	}
 	if globals, err := collectRDSGlobalClusters(ctx, client, region, accountID, now); err == nil {
 		out = append(out, globals...)
 	} else {
 		partial = true
+		notePartial(ctx, region, "rds global clusters", "rds:DescribeGlobalClusters "+errorClass(err))
 		logger.Warn().Err(err).Str("region", region).Msg("rds global cluster listing failed (check rds:DescribeGlobalClusters); global clusters omitted this sweep")
 	}
 	if settings, err := rdsRegionSettings(ctx, client, region, accountID, now, instances, clusters); err == nil {
 		out = append(out, settings)
 	} else {
 		partial = true
+		notePartial(ctx, region, "rds event subscriptions", "rds:DescribeEventSubscriptions "+errorClass(err))
 		logger.Warn().Err(err).Str("region", region).Msg("rds event subscription listing failed (check rds:DescribeEventSubscriptions); event-notification coverage unknown this sweep")
 	}
 	return out, partial, nil

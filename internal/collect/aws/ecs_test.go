@@ -312,19 +312,31 @@ func TestCollectECSResources_DegradedSubListingsArePartial(t *testing.T) {
 		wantImages int
 		wantRoutes int
 		wantRole   bool
+		wantReason string
 	}{
-		{name: "task listing fails", mutate: func(f *fakeECS) { f.listTaskErr = boom }, wantImages: 0, wantRoutes: 1, wantRole: true},
-		{name: "task definition fails", mutate: func(f *fakeECS) { f.taskDefErr = boom }, wantImages: 1, wantRoutes: 1, wantRole: false},
-		{name: "target groups fail", mutate: func(*fakeECS) {}, tgErr: boom, wantImages: 1, wantRoutes: 0, wantRole: true},
+		{name: "task listing fails", mutate: func(f *fakeECS) { f.listTaskErr = boom }, wantImages: 0, wantRoutes: 1, wantRole: true,
+			wantReason: "ecs running task images not fully read (eu-west-1): failed: "},
+		{name: "task definition fails", mutate: func(f *fakeECS) { f.taskDefErr = boom }, wantImages: 1, wantRoutes: 1, wantRole: false,
+			wantReason: "ecs service task definitions not fully read (eu-west-1): ecs:DescribeTaskDefinition failed: throttled"},
+		{name: "target groups fail", mutate: func(*fakeECS) {}, tgErr: boom, wantImages: 1, wantRoutes: 0, wantRole: true,
+			wantReason: "ecs load balancer → service links (target groups) not fully read (eu-west-1): failed: "},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := ecsTestFake()
 			tt.mutate(fake)
 			tgs := &fakeTargetGroups{lbsByTG: map[string][]string{ecsTestTG: {ecsTestLB}}, err: tt.tgErr}
-			assets, edges, partial, err := collectECSResources(context.Background(), fake, tgs, "eu-west-1", "1", time.Now())
+			var assets []asset.Asset
+			var edges []asset.Edge
+			var partial bool
+			var err error
+			reasons := notedReasons(t.Context(), func(ctx context.Context) {
+				assets, edges, partial, err = collectECSResources(ctx, fake, tgs, "eu-west-1", "1", time.Now())
+			})
 			require.NoError(t, err)
 			require.True(t, partial)
+			require.Len(t, reasons, 1)
+			require.Contains(t, reasons[0], tt.wantReason, "the note names the sub-listing that was not read, and why")
 			byType := byTypeOf(assets)
 			require.Len(t, byType["ecs_service"], 1, "the service itself is always emitted")
 			require.Len(t, byType["container_image"], tt.wantImages)

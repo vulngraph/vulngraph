@@ -180,16 +180,19 @@ func TestSyncNote(t *testing.T) {
 		name    string
 		budget  string
 		reasons []string
+		more    string
 		want    string
 	}{
-		{"nothing to explain", "", nil, ""},
-		{"budget only", budget, nil, budget},
-		{"collector reasons only", "", []string{"GitHub App lacks Code scanning alerts: read"}, "GitHub App lacks Code scanning alerts: read"},
-		{"both, budget first", budget, []string{"a", "b"}, budget + "; a; b"},
+		{"nothing to explain", "", nil, "", ""},
+		{"budget only", budget, nil, "", budget},
+		{"collector reasons only", "", []string{"GitHub App lacks Code scanning alerts: read"}, "", "GitHub App lacks Code scanning alerts: read"},
+		{"both, budget first", budget, []string{"a", "b"}, "", budget + "; a; b"},
+		{"the sync's own unread evidence only", "", nil, "scps unread", "scps unread"},
+		{"all three, the sync's own last", budget, []string{"a"}, "scps unread", budget + "; a; scps unread"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, syncNote(tt.budget, tt.reasons))
+			assert.Equal(t, tt.want, syncNote(tt.budget, tt.reasons, tt.more))
 		})
 	}
 }

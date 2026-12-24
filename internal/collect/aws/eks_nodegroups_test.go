@@ -64,8 +64,13 @@ func TestCollectEKSNodegroups(t *testing.T) {
 				ReleaseVersion: awssdk.String("1.31.0-20250101"), Status: ekstypes.NodegroupStatusActive},
 		},
 	}
-	got, partial := collectEKSNodegroups(context.Background(), f, clusters, "eu-west-1", "111", time.Now())
+	var got []asset.Asset
+	var partial bool
+	reasons := notedReasons(t.Context(), func(ctx context.Context) {
+		got, partial = collectEKSNodegroups(ctx, f, clusters, "eu-west-1", "111", time.Now())
+	})
 	require.True(t, partial, "a cluster whose node groups could not be listed leaves them missing, not deleted")
+	require.Equal(t, []string{"eks node groups not fully read (eu-west-1): eks:ListNodegroups failed: listNodegroups: AccessDenied"}, reasons)
 	require.Len(t, got, 2, "pagination is followed; a failed describe still emits the node group")
 
 	a, b := got[0], got[1]

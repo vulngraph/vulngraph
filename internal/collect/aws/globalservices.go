@@ -54,9 +54,7 @@ func collectGlobalServices(
 			resultMu.Lock()
 			result.Assets = append(result.Assets, dnsRecords...)
 			result.Edges = append(result.Edges, dnsEdges...)
-			if partial {
-				result.Partial = true
-			}
+			result.Partial = result.Partial || partial
 			resultMu.Unlock()
 		}},
 		{"iam", func() {
@@ -130,9 +128,7 @@ func collectGlobalServices(
 			resultMu.Lock()
 			result.Assets = append(result.Assets, s3Buckets...)
 			result.Edges = append(result.Edges, s3Edges...)
-			if partial {
-				result.Partial = true
-			}
+			result.Partial = result.Partial || partial
 			resultMu.Unlock()
 		}},
 		// CloudTrail audit trails — global service, best-effort. Absence or

@@ -9,6 +9,8 @@ import (
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	ecstypes "github.com/aws/aws-sdk-go-v2/service/ecs/types"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
 func TestCollectECSResources_LatestTaskDefinitions(t *testing.T) {
@@ -69,9 +71,15 @@ func TestCollectECSResources_LatestTaskDefinitions(t *testing.T) {
 func TestCollectECSResources_TaskDefinitionFamiliesFail(t *testing.T) {
 	f := ecsTestFake()
 	f.familiesErr = errors.New("throttled")
-	assets, _, partial, err := collectECSResources(context.Background(), f, &fakeTargetGroups{}, "eu-west-1", "1", time.Now())
+	var assets []asset.Asset
+	var partial bool
+	var err error
+	reasons := notedReasons(t.Context(), func(ctx context.Context) {
+		assets, _, partial, err = collectECSResources(ctx, f, &fakeTargetGroups{}, "eu-west-1", "1", time.Now())
+	})
 	require.NoError(t, err)
 	require.True(t, partial, "an unread family listing must not read as no task definitions")
+	require.Equal(t, []string{"ecs task definition families not fully read (eu-west-1): ecs:ListTaskDefinitionFamilies failed: throttled"}, reasons)
 	require.Empty(t, byTypeOf(assets)["ecs_task_definition"])
 	require.Len(t, byTypeOf(assets)["ecs_service"], 1)
 }
@@ -125,9 +133,12 @@ func TestCollectECSResources_CapacityProviders(t *testing.T) {
 		"Fargate built-ins and inactive providers are not graded; an omitted setting is the documented default (off)")
 
 	f.capErr = errors.New("denied")
-	assets, _, partial, err = collectECSResources(context.Background(), f, &fakeTargetGroups{}, "eu-west-1", "1", time.Now())
+	reasons := notedReasons(t.Context(), func(ctx context.Context) {
+		assets, _, partial, err = collectECSResources(ctx, f, &fakeTargetGroups{}, "eu-west-1", "1", time.Now())
+	})
 	require.NoError(t, err)
 	require.True(t, partial)
+	require.Equal(t, []string{"ecs capacity providers not fully read (eu-west-1): ecs:DescribeCapacityProviders failed: denied"}, reasons)
 	require.Empty(t, byTypeOf(assets)["ecs_capacity_provider"])
 }
 

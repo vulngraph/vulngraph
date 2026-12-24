@@ -21,12 +21,13 @@ import (
 // lists only those, falling back to the single base "region" if enumeration
 // returns nothing (e.g. unit tests, or a transient failure).
 //
-// The second return value reports whether the returned list is a FALLBACK —
-// not a real enumeration — rather than the account's true enabled-region
-// set. A fallback list must never be read as "the missing regions hold
-// nothing": the caller must flag the sweep partial, or a silent shrink of
-// the region set would look, in aggregate, like a full account enumeration.
-func (c *Collector) regionsFor(ctx context.Context, cfg map[string]string) ([]string, bool, error) {
+// The second return value is the DescribeRegions error when the returned list
+// is a FALLBACK — not a real enumeration — rather than the account's true
+// enabled-region set. A fallback list must never be read as "the missing
+// regions hold nothing": the caller must flag the sweep partial and say why,
+// or a silent shrink of the region set would look, in aggregate, like a full
+// account enumeration.
+func (c *Collector) regionsFor(ctx context.Context, cfg map[string]string) (regions []string, enumErr, err error) {
 	if v := strings.TrimSpace(cfg["regions"]); v != "" {
 		var out []string
 		for r := range strings.SplitSeq(v, ",") {
@@ -35,18 +36,18 @@ func (c *Collector) regionsFor(ctx context.Context, cfg map[string]string) ([]st
 			}
 		}
 		if len(out) > 0 {
-			return c.withoutDisabled(ctx, cfg, out), false, nil
+			return c.withoutDisabled(ctx, cfg, out), nil, nil
 		}
 	}
 
 	client, base, err := c.newClient(ctx, cfg)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 	out, err := client.DescribeRegions(ctx, &ec2.DescribeRegionsInput{})
 	if err != nil || out == nil || len(out.Regions) == 0 {
 		if base == "" {
-			return nil, false, fmt.Errorf("regionsFor: no region configured and enumeration failed: %w", err)
+			return nil, nil, fmt.Errorf("regionsFor: no region configured and enumeration failed: %w", err)
 		}
 		// Only a genuine DescribeRegions error is a fallback that must flag
 		// the sweep partial: it silently shrinks the region set out from
@@ -54,15 +55,15 @@ func (c *Collector) regionsFor(ctx context.Context, cfg map[string]string) ([]st
 		// legitimately succeeding at "nothing" (also the shape unit tests
 		// use to opt out of multi-region enumeration) — that is not a
 		// truncated read, so it is not flagged.
-		return []string{base}, err != nil, nil
+		return []string{base}, err, nil
 	}
-	regions := make([]string, 0, len(out.Regions))
+	regions = make([]string, 0, len(out.Regions))
 	for _, r := range out.Regions {
 		if n := awssdk.ToString(r.RegionName); n != "" && !slices.Contains(regions, n) {
 			regions = append(regions, n)
 		}
 	}
-	return regions, false, nil
+	return regions, nil, nil
 }
 
 // withRegion returns a copy of cfg with the region overridden, so each region's

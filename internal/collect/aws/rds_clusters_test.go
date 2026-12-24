@@ -328,9 +328,15 @@ func TestCollectRDSPosture_BestEffortListingsFlagPartial(t *testing.T) {
 
 	f.proxyErr = apiErr{code: "AccessDenied"}
 	f.subsErr = apiErr{code: "AccessDenied"}
-	got, partial, err = collectRDSPosture(context.Background(), f, "eu-west-1", "111", time.Now(), nil)
+	reasons := notedReasons(t.Context(), func(ctx context.Context) {
+		got, partial, err = collectRDSPosture(ctx, f, "eu-west-1", "111", time.Now(), nil)
+	})
 	require.NoError(t, err, "a best-effort listing does not lose the clusters")
 	require.True(t, partial, "missing proxies and settings must not read as deleted")
+	require.Equal(t, []string{
+		"rds event subscriptions not fully read (eu-west-1): rds:DescribeEventSubscriptions access denied (AccessDenied): the connector's role lacks the permission",
+		"rds proxies not fully read (eu-west-1): rds:DescribeDBProxies access denied (AccessDenied): the connector's role lacks the permission",
+	}, reasons)
 	require.Len(t, byType(got, "rds_cluster"), 1)
 	require.Empty(t, byType(got, "rds_proxy"))
 	require.Empty(t, byType(got, "aws_rds_settings"), "no coverage verdict without the subscription listing")

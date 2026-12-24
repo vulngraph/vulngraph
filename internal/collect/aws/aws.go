@@ -92,6 +92,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 
 func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (collect.Result, error) {
 	now := time.Now()
+	ctx, notes := withPartialNotes(ctx)
 	hasCreds := cfg["role_arn"] != "" || cfg["aws_access_key_id"] != ""
 
 	// Credentials first, so nothing waits on an STS that does not answer
@@ -104,7 +105,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		return collect.Result{}, fmt.Errorf("Collect: %w", withCredentialsFault(err))
 	}
 
-	regions, regionsFellBack, err := c.regionsFor(ctx, cfg)
+	regions, enumErr, err := c.regionsFor(ctx, cfg)
 	if err != nil {
 		return collect.Result{}, fmt.Errorf("Collect: %w", err)
 	}
@@ -116,9 +117,11 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// scanned only the configured base region instead. Flag the sweep
 	// partial so the sync worker does not run deletion reconciliation as if
 	// every region had been looked at (see regionsFor's doc comment).
-	if regionsFellBack {
-		log.FromContext(ctx).Warn().Msg("region enumeration failed or returned no regions; falling back to configured base region only — sweep flagged partial")
+	if enumErr != nil {
+		log.FromContext(ctx).Warn().Err(enumErr).Msg("region enumeration failed; falling back to configured base region only — sweep flagged partial")
 		result.Partial = true
+		result.PartialReasons = append(result.PartialReasons, fmt.Sprintf(
+			"the account's regions could not be listed (ec2:DescribeRegions %s), so only the base region %s was swept", errorClass(enumErr), regions[0]))
 	}
 	if len(regions) == 0 {
 		markNoEnabledRegion(&result)
@@ -172,6 +175,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 			ev = ev.Str("region", region)
 		}
 		ev.Msg(what + " collection skipped")
+		notePartial(ctx, region, what, errorClass(err))
 		resultMu.Lock()
 		result.Partial = true
 		resultMu.Unlock()
@@ -241,7 +245,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 
 	// gdUnread is the regions whose GuardDuty listing was not proven complete;
 	// a region denied to the connector as a whole stays in it, saying so.
-	gdUnread := &guardDutyUnread{regions: map[string]string{}, regionsUnknown: regionsFellBack}
+	gdUnread := &guardDutyUnread{regions: map[string]string{}, regionsUnknown: enumErr != nil}
 	regionalStarted := time.Now()
 	// Which scopes the deadline cut off and which to stamp as read (sweepLedger).
 	var swept sweepLedger
@@ -552,9 +556,8 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 					result.Assets = append(result.Assets, more...)
 					// Unlisted node groups are missing, not deleted; the clusters
 					// are still a complete listing.
-					result.Partial = result.Partial || nodegroupsPartial
+					result.Partial = result.Partial || nodegroupsPartial || partial
 					if partial {
-						result.Partial = true
 						return
 					}
 					// Record that we actually LOOKED here: absence of a cluster is only
@@ -577,9 +580,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 					defer resultMu.Unlock()
 					result.Assets = append(result.Assets, more...)
 					result.Edges = append(result.Edges, edges...)
-					if partial {
-						result.Partial = true
-					}
+					result.Partial = result.Partial || partial
 				},
 				// GuardDuty threat findings (provider-native). Best-effort: a region
 				// with GuardDuty disabled or a transient error must not fail the whole
@@ -714,7 +715,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	if accountID != "" {
 		gdUnread.apply(&result, accountID, now)
 	}
-
+	notes.apply(&result)
 	return result, nil
 }
 

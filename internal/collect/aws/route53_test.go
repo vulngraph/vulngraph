@@ -145,9 +145,16 @@ func TestRoute53Retryer_SurvivesAmbientMaxAttempts(t *testing.T) {
 // error the whole collector — that would sink the entire account sync (fixed).
 func TestCollectDNSRecords_SkipsZoneOnRecordError(t *testing.T) {
 	fake := &fakeRoute53TwoZones{errZoneID: "/hostedzone/Zbad"}
-	assets, _, partial, err := collectDNSRecords(context.Background(), fake, "acct-1", time.Now())
+	var assets []asset.Asset
+	var partial bool
+	var err error
+	reasons := notedReasons(t.Context(), func(ctx context.Context) {
+		assets, _, partial, err = collectDNSRecords(ctx, fake, "acct-1", time.Now())
+	})
 	require.NoError(t, err, "a per-zone record error is skipped, not fatal")
 	require.True(t, partial, "a per-zone record failure must flag partial so the account isn't read as having deleted those records")
+	require.Len(t, reasons, 1)
+	require.Contains(t, reasons[0], "route53 record sets not fully read (/hostedzone/Zbad): ", "the note names the zone whose records were not read")
 
 	var gotRecord, gotBadZone, gotGoodZone bool
 	for _, a := range assets {

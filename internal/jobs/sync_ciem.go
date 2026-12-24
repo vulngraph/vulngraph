@@ -41,9 +41,10 @@ type assetReader interface {
 //
 // The returned input is what the engine saw (the sweep plus the accounts' SCP
 // sets), which the escalation-edge writer resolves edge endpoints against.
-// partial is true when the organization-evidence read failed. Candidates remain
-// visible, but the coverage and tier are unknown and cannot resolve findings.
-func analyzeIAM(ctx context.Context, store assetReader, assets []asset.Asset) ([]asset.Asset, ciem.AnalysisResult, bool, error) {
+// unread is set when the organization-evidence read failed, and says so for the
+// connector's note. Candidates remain visible, but the coverage and tier are
+// unknown and cannot resolve findings.
+func analyzeIAM(ctx context.Context, store assetReader, assets []asset.Asset) ([]asset.Asset, ciem.AnalysisResult, string, error) {
 	// SCPs are collected only by the management connector, so a member
 	// account's own sweep doesn't carry them. Fetch the aws_scp_set asset for
 	// each account present in this sweep and hand them to CIEM so it can cap
@@ -51,7 +52,9 @@ func analyzeIAM(ctx context.Context, store assetReader, assets []asset.Asset) ([
 	input := assets
 	scps, remote, err := fetchSCPAssets(ctx, store, assets)
 	partial := err != nil
+	var unread string
 	if partial {
+		unread = fmt.Sprintf("the service control policies of %d accounts could not be read from the inventory store (%v), so their privilege tiers and organization coverage are unknown this sweep", len(remote), err)
 		log.FromContext(ctx).Warn().Err(err).Int("accounts", len(remote)).
 			Msg("ciem: scp asset fetch failed — organization coverage unknown; retaining permission candidates")
 	} else if len(scps) > 0 {
@@ -83,7 +86,7 @@ func analyzeIAM(ctx context.Context, store assetReader, assets []asset.Asset) ([
 	}
 	ciem.StampAWSOrganizationCoverage(assets, result.OrganizationPolicyCoverage)
 	ciem.StampTiers(assets, result.Tiers)
-	return input, result, partial, nil
+	return input, result, unread, nil
 }
 
 // ciemFindings maps CIEM engine privesc findings onto finding.Finding. Only

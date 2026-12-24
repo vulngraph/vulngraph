@@ -6410,7 +6410,7 @@ export interface operations {
                 exposed?: boolean;
                 /** @description Minimum graph_base_score (60 = an open high or critical finding). Not supported with sort=risk (400). */
                 min_score?: number;
-                /** @description Minimum finding risk (max_score, the risk the list shows for each asset), 0-100. Selects the resources whose open findings score at least this much; more than 2000 of them is a 422 (raise it, or use sort=risk). Not supported with sort=risk (400). */
+                /** @description Minimum finding risk (max_score, the risk the list shows for each asset), 0-100. Selects the resources whose open findings score at least this much; more than 2000 of them is a 422 (raise it, or use sort=risk). Not supported with sort=risk or with min_score, a different score (400). */
                 min_risk?: number;
                 /** @description `risk` returns assets with findings, worst-score first (a single ranked page, no cursor); otherwise the keyset inventory. It ranks the whole estate, so combining it with any inventory filter (provider, type, region, account_id, q, exposed, min_score, min_risk, cursor) is a 400 rather than a silently unfiltered result. */
                 sort?: "risk";
@@ -7137,7 +7137,7 @@ export interface operations {
                 sort?: "detected";
                 limit?: number;
                 min_score?: number;
-                /** @description `true` returns only findings classed safe to fix (the "start here" worklist): live, no dependents, classified non-production and measured unreachable from the internet. Exposure checks and identities never qualify. */
+                /** @description `true` returns only findings classed safe to fix (the Findings Quick wins tab, with min_score at the pipeline threshold): live, no dependents, classified non-production and measured unreachable from the internet. Exposure checks and identities never qualify. */
                 safe?: "true";
                 /** @description `true` returns only evidence-backed must-fix findings (internet-reachable + exploitable + real blast on a present resource, an observed active compromise, or a non-test-mode credential leaked in a public repository that GitHub's validity check reports active or has not checked) — the "must fix now" worklist. */
                 must_fix?: "true";
@@ -7153,7 +7153,7 @@ export interface operations {
                 category?: "privesc" | "k8s" | "exposure" | "dns" | "cert" | "vulnerability" | "network" | "audit";
                 /** @description Only findings whose check id (or, for github, source) names this provider. */
                 provider?: "aws" | "gcp" | "github" | "kubernetes";
-                /** @description Case-insensitive substring of the latest title, the check id or the resource id. */
+                /** @description Case-insensitive substring of the latest title, the check id or the resource id, at least 2 characters (a shorter one is a 400). */
                 q?: string;
                 /** @description Only these exact check ids, comma-separated (at most 200). */
                 checks?: string;
@@ -7210,7 +7210,7 @@ export interface operations {
                 category?: "privesc" | "k8s" | "exposure" | "dns" | "cert" | "vulnerability" | "network" | "audit";
                 /** @description Only findings whose check id (or, for github, source) names this provider. */
                 provider?: "aws" | "gcp" | "github" | "kubernetes";
-                /** @description Case-insensitive substring of the latest title, the check id or the resource id. */
+                /** @description Case-insensitive substring of the latest title, the check id or the resource id, at least 2 characters (a shorter one is a 400). */
                 q?: string;
                 /** @description Only these exact check ids, comma-separated (at most 200). */
                 checks?: string;

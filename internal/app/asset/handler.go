@@ -164,6 +164,10 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
 		return
 	}
+	if minRisk > 0 && f.MinScore > 0 {
+		errs.WriteHTTPError(w, errs.InvalidInput("min_risk and min_score are different scores; use one"))
+		return
+	}
 	if minRisk > 0 {
 		ids, problem := h.idsAtRisk(r.Context(), minRisk)
 		if problem != nil {

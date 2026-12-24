@@ -797,3 +797,22 @@ test("a band=monitor link lists the monitor band, shown", async () => {
   expect(await screen.findByText("Low-signal check")).toBeInTheDocument();
   expect(screen.queryByText("EC2 instance has a public IP")).not.toBeInTheDocument();
 });
+
+// The server refuses a one-character search (it would match nearly every
+// finding), so the page does not send one; two characters narrow the read.
+test("a one-character search is not sent; two are", async () => {
+  const qs: (string | null)[] = [];
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/clusters", ({ request }) => {
+      qs.push(new URL(request.url).searchParams.get("q"));
+      return HttpResponse.json({ items: [sampleCluster] });
+    }),
+    http.get("/api/findings/summary", () => HttpResponse.json(emptySummary)),
+  );
+  renderApp("/investigate/findings?view=all&q=x");
+  await waitFor(() => expect(qs.length).toBeGreaterThan(0));
+  expect(qs.every((q) => q === null)).toBe(true);
+  renderApp("/investigate/findings?view=all&q=s3");
+  await waitFor(() => expect(qs).toContain("s3"));
+});

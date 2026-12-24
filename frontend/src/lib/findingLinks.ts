@@ -1,7 +1,7 @@
 import type { FindingCluster } from "./api";
 
 // findingsListSearch is the Findings search for a deep link that names what to
-// show. It always opens the All view: the Must-fix class and Start here tabs
+// show. It always opens the All view: the Urgent and Quick wins tabs
 // are pre-filtered worklists, so a link landing on one could hide the very
 // finding it was clicked from.
 export function findingsListSearch(filters: Record<string, string | boolean>): Record<string, string> {

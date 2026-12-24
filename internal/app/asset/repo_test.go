@@ -159,6 +159,7 @@ var livenessExemptAssetQueries = map[string]string{
 	"retireAssetVersions":        "a conditional DELETE applying complete-enumeration proof to all stored versions, not an inventory reader",
 	"retirementLastSeen":         "checks the latest observation against a deletion proof; includes every version to preserve resurrection",
 	"insertAssets":               "an INSERT, not a read",
+	"assetKeysByIDs":             "the id-set key source of listQuery, which wraps it in inventoryReadCond (TestAssetReadersApplyLiveness checks the composed listQuery for every filter, the id-set one included)",
 	"insertSweep":                "an INSERT into correlate_sweeps, not an assets read",
 	"latestSweep":                "reads correlate_sweeps, not the assets table",
 	"assetFirstSeen":             "asks when the asset was first observed, to judge whether a completed correlation sweep could have held it; it reads one id's history, not inventory, and a dead asset's blast walk must still answer.",
@@ -249,6 +250,7 @@ func TestAssetReadersApplyLiveness(t *testing.T) {
 		{Exposed: true},
 		{MinScore: 70},
 		{IDIn: []string{"i-1", "i-2"}},
+		{IDIn: []string{"i-1"}, Provider: "aws", Search: "web", Cursor: cursor},
 		{Cursor: cursor},
 		{Provider: "aws", Type: "k8s_pod", Search: "prod", Exposed: true, MinScore: 70, Cursor: cursor},
 	} {
@@ -261,7 +263,10 @@ func TestAssetReadersApplyLiveness(t *testing.T) {
 		// The page-key predicate must open with WHERE, including cursor pages.
 		// Hydration and the high-water subquery have separate predicates.
 		keySource := "FROM assets FINAL WHERE "
-		if f.MinScore > 0 {
+		switch {
+		case len(f.IDIn) > 0:
+			keySource = "GROUP BY id) WHERE "
+		case f.MinScore > 0:
 			keySource = "FROM asset_current_with_derivations WHERE "
 		}
 		require.Contains(t, q, keySource,
@@ -387,4 +392,17 @@ func TestListQueryNoCursorHasNoSeek(t *testing.T) {
 	q, _, err := listQuery(Filter{})
 	require.NoError(t, err)
 	require.NotContains(t, q, "fromUnixTimestamp64Nano")
+}
+
+// An id set (min_risk) is a filtered read, so it collapses versions with
+// argMax over those ids and never reads the filtered FINAL the inventory list
+// still uses (CLAUDE.md). Its id placeholders come first in the text, so its
+// args are bound first.
+func TestListQuery_IDSetReadsArgMaxNotFinal(t *testing.T) {
+	q, args, err := listQuery(Filter{IDIn: []string{"i-1", "i-2"}, Provider: "aws"})
+	require.NoError(t, err)
+	require.NotContains(t, q, "FINAL WHERE")
+	require.Contains(t, q, "argMax(provider, synced_at) AS provider")
+	require.Contains(t, q, "FROM assets WHERE id IN (?, ?) GROUP BY id")
+	require.Equal(t, []any{"i-1", "i-2", "aws", assetPageLimit}, args)
 }

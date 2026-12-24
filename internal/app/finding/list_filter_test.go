@@ -52,6 +52,9 @@ func TestParseCheckFilters(t *testing.T) {
 		{"category=logs", Filter{}, true},
 		{"provider=azure", Filter{}, true},
 		{"q=" + strings.Repeat("x", maxSearchLen+1), Filter{}, true},
+		{"q=x", Filter{}, true},
+		{"q=+x+", Filter{}, true},
+		{"q=s3", Filter{Search: "s3"}, false},
 		{"checks=" + strings.Repeat("c,", maxCheckIDs+1), Filter{}, true},
 	} {
 		t.Run(tc.query, func(t *testing.T) {

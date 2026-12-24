@@ -18,7 +18,7 @@ import { StalenessNote } from "./MustFixBadge";
 // that a raw high score would otherwise surface.
 //
 // The selection/table/bulk-suppress/infinite-scroll machinery is shared with
-// "Start here" via FindingWorklist; what is specific to must-fix is the query,
+// Quick wins via FindingWorklist; what is specific to Urgent is the query,
 // the banner, the urgency evidence column, and the empty-state probe below.
 // filter is the toolbar's shared filters, applied on the server like All's.
 export function MustFixView({ filter = {} }: { filter?: FindingFilter }) {

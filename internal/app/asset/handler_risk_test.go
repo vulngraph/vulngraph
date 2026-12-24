@@ -144,3 +144,10 @@ func TestList_MinRiskOverTheBoundIsRefused(t *testing.T) {
 	require.Equal(t, http.StatusUnprocessableEntity, code)
 	require.Equal(t, minRiskIDLimit+1, risk.limit)
 }
+
+// min_risk (the finding risk the list shows) and min_score (the base score)
+// are different scores; asking for both is refused, not read as one.
+func TestList_MinRiskWithMinScoreIsRefused(t *testing.T) {
+	code, _ := listIDs(t, NewHandler(NewService(newFakeRepo()), &rankedRisk{}), "min_risk=50&min_score=50")
+	require.Equal(t, http.StatusBadRequest, code)
+}

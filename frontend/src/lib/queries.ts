@@ -138,7 +138,7 @@ export type FindingFilter = {
   check_id?: string;
   min_score?: number;
   sort?: "score" | "detected";
-  safe?: boolean; // only structurally safe-to-fix findings (the "start here" worklist)
+  safe?: boolean; // only structurally safe-to-fix findings (the Quick wins tab)
   must_fix?: boolean; // only evidence-backed must-fix findings (the Urgent tab)
   must_fix_class?: string; // one urgency class: must_fix, elevated, contained or routine
   owner?: string; // owner team, or "unowned" (server-side; ADR 089)
@@ -155,10 +155,16 @@ export interface FindingCheckFilter {
   checks?: string[]; // exact check ids
 }
 
+// MIN_FINDING_SEARCH is the server's minimum findings search length.
+export const MIN_FINDING_SEARCH = 2;
+
 function setCheckParams(params: URLSearchParams, f: FindingCheckFilter) {
   if (f.category) params.set("category", f.category);
   if (f.provider) params.set("provider", f.provider);
-  if (f.q?.trim()) params.set("q", f.q.trim());
+  // The server refuses a search shorter than MIN_FINDING_SEARCH (it would match
+  // nearly every finding), so a one-character box narrows nothing yet.
+  const q = f.q?.trim() ?? "";
+  if ([...q].length >= MIN_FINDING_SEARCH) params.set("q", q);
   if (f.checks && f.checks.length > 0) params.set("checks", f.checks.join(","));
 }
 

@@ -785,6 +785,17 @@ const selectHydratedAssets = `SELECT a.id, a.current.1, a.type, a.current.2, a.c
 
 const selectAssetPage = selectHydratedAssets + ` ORDER BY last_seen DESC,a.id ASC`
 
+// assetKeysByIDs collapses an id set's versions with argMax, keeping every
+// column the list filters, its search and its cursor read, under the column's
+// own name so the same conditions apply. %s is the id placeholder list.
+const assetKeysByIDs = `SELECT id, max(synced_at) AS synced_at,
+ argMax(type, synced_at) AS type, argMax(name, synced_at) AS name, argMax(provider, synced_at) AS provider,
+ argMax(region, synced_at) AS region, argMax(account_id, synced_at) AS account_id,
+ argMax(private_ip, synced_at) AS private_ip, argMax(public_ip, synced_at) AS public_ip,
+ argMax(domain, synced_at) AS domain, argMax(endpoint, synced_at) AS endpoint,
+ argMax(last_seen, synced_at) AS last_seen
+ FROM assets WHERE id IN (%s) GROUP BY id`
+
 // listQuery builds the inventory page SQL and its args. It is separate from List
 // so the query text is assertable without a database: listQuery is what
 // TestAssetReadersApplyLiveness inspects across every filter combination,
@@ -822,11 +833,6 @@ func listQuery(f Filter) (string, []any, error) {
 		conds = append(conds, cond)
 		args = append(args, searchArgs...)
 	}
-	if len(f.IDIn) > 0 {
-		ph, idArgs := dbutil.CHIn(f.IDIn)
-		conds = append(conds, "id IN ("+ph+")")
-		args = append(args, idArgs...)
-	}
 
 	// With FINAL the table is already deduplicated — use WHERE/AND for all filters,
 	// no GROUP BY or HAVING needed.
@@ -841,7 +847,15 @@ func listQuery(f Filter) (string, []any, error) {
 	// conds is never empty (inventoryReadCond is always in it), so the WHERE is
 	// unconditional — and so is the cursor's AND below.
 	keys := "SELECT type, id, synced_at FROM assets FINAL"
-	if f.MinScore > 0 {
+	switch {
+	case len(f.IDIn) > 0:
+		// An id set is a filtered read: argMax over those ids, never the
+		// filtered FINAL (CLAUDE.md). Its placeholders come first in the text,
+		// so its args are bound first.
+		ph, idArgs := dbutil.CHIn(f.IDIn)
+		keys = "SELECT type, id, synced_at FROM (" + fmt.Sprintf(assetKeysByIDs, ph) + ")"
+		args = append(idArgs, args...)
+	case f.MinScore > 0:
 		keys = "SELECT type, id, synced_at FROM asset_current_with_derivations"
 	}
 	query := keys + " WHERE " + strings.Join(conds, " AND ")

@@ -33,7 +33,7 @@ components:
             schema: { type: integer, minimum: 0, maximum: 100 }
           - name: safe
             in: query
-            description: '`true` returns only findings classed safe to fix (the "start here" worklist): live, no dependents, classified non-production and measured unreachable from the internet. Exposure checks and identities never qualify.'
+            description: '`true` returns only findings classed safe to fix (the Findings Quick wins tab, with min_score at the pipeline threshold): live, no dependents, classified non-production and measured unreachable from the internet. Exposure checks and identities never qualify.'
             schema: { type: string, enum: ['true'] }
           - name: must_fix
             in: query
@@ -69,8 +69,8 @@ components:
             schema: { type: string, enum: [aws, gcp, github, kubernetes] }
           - name: q
             in: query
-            description: Case-insensitive substring of the latest title, the check id or the resource id.
-            schema: { type: string, maxLength: 200 }
+            description: Case-insensitive substring of the latest title, the check id or the resource id, at least 2 characters (a shorter one is a 400).
+            schema: { type: string, minLength: 2, maxLength: 200 }
           - name: checks
             in: query
             description: Only these exact check ids, comma-separated (at most 200).
@@ -124,8 +124,8 @@ components:
             schema: { type: string, enum: [aws, gcp, github, kubernetes] }
           - name: q
             in: query
-            description: Case-insensitive substring of the latest title, the check id or the resource id.
-            schema: { type: string, maxLength: 200 }
+            description: Case-insensitive substring of the latest title, the check id or the resource id, at least 2 characters (a shorter one is a 400).
+            schema: { type: string, minLength: 2, maxLength: 200 }
           - name: checks
             in: query
             description: Only these exact check ids, comma-separated (at most 200).

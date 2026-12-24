@@ -15,7 +15,7 @@ import { FindingWorklist } from "./FindingWorklist";
 // matters?" and "will fixing it break anything?" — with the evidence for both on
 // every row, and one-click bulk suppression once you've decided.
 //
-// Selection, paging, the table and bulk suppression are shared with "Must fix"
+// Selection, paging, the table and bulk suppression are shared with Urgent
 // via FindingWorklist; the safety evidence column below is what's specific here.
 const START_HERE_MIN_SCORE = SCORE_THRESHOLDS.pipeline;
 

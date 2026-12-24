@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
@@ -89,8 +90,11 @@ func ParseClusterFilter(q url.Values) (Filter, error) {
 	return f, nil
 }
 
-// maxSearchLen and maxCheckIDs bound a request's search text and check set.
+// minSearchLen, maxSearchLen and maxCheckIDs bound a request's search text and
+// check set. A one-character search matches nearly every finding, so its
+// candidate id set would be the whole table.
 const (
+	minSearchLen = 2
 	maxSearchLen = 200
 	maxCheckIDs  = 200
 )
@@ -113,6 +117,9 @@ func parseCheckFilters(q url.Values, f *Filter) error {
 	f.Search = strings.TrimSpace(q.Get("q"))
 	if len(f.Search) > maxSearchLen {
 		return fmt.Errorf("q must be at most %d characters", maxSearchLen)
+	}
+	if f.Search != "" && utf8.RuneCountInString(f.Search) < minSearchLen {
+		return fmt.Errorf("q must be at least %d characters", minSearchLen)
 	}
 	for _, id := range strings.Split(q.Get("checks"), ",") {
 		if id = strings.TrimSpace(id); id != "" {

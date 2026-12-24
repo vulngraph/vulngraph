@@ -317,7 +317,7 @@ export function Findings() {
       </div>
 
       {/* Filters — shown on every view so they're discoverable. The band pills and
-          the grouping/sort controls only apply to All; Must fix and Start here
+          the grouping/sort controls only apply to All; Urgent and Quick wins
           pre-filter by their own definition, so those controls are hidden there. */}
       <div className="mb-4 flex flex-wrap items-center gap-3">
         {/* Band filter */}

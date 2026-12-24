@@ -20,7 +20,7 @@ import { ExpiryPicker } from "./SuppressionExpiry";
 import { EnvironmentBadge, OwnerBadge } from "./Ownership";
 
 // FindingDetailPanel — the slide-over for the app's core object. Findings are the
-// one entity that had no panel, so every worklist row (Must fix, Start here, the
+// one entity that had no panel, so every worklist row (Urgent, Quick wins, the
 // cluster drill-down, the flat instance list) had to full-page navigate and threw
 // the analyst out of the list they were triaging. This is the condensed answer to
 // "what is this and what do I do?": the risk story, why the score is what it is,

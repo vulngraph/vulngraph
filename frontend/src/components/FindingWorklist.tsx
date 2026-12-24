@@ -10,7 +10,7 @@ import { MustFixBadge } from "./MustFixBadge";
 import { distinctResourceLabels, shortenId } from "../lib/format";
 
 // FindingWorklist is the shared machinery behind the opinionated worklists
-// ("Must fix" and "Start here"): selection state, infinite scroll, bulk
+// (Urgent and Quick wins): selection state, infinite scroll, bulk
 // suppression with a required reason, and the 5-column evidence table. The two
 // views were ~85% identical line-for-line; everything that actually differed
 // between them — the banner, the query, the "why" column, the empty state and

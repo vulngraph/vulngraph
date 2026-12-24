@@ -136,6 +136,43 @@ func (s *Service) BlastRadiusCount(ctx context.Context, seedID string, depth int
 	return confirmedCount(count, err)
 }
 
+// BlastRadiusMeasure is BlastRadiusCount with the count's lower-bound reason
+// (asset.BlastLowerBound over the nodes the walk holds), "" when the walk
+// models every grant it holds. Only the retained adjacency knows the types of
+// what it reached: before one is built the seed is reported missing, so
+// ClickHouse, whose walk hydrates every type, answers instead.
+func (s *Service) BlastRadiusMeasure(ctx context.Context, seedID string, depth int) (int, string, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, "", err
+	}
+	if _, scoped := estatescope.From(ctx); scoped {
+		return 0, "", fmt.Errorf("BlastRadiusMeasure: %w", ErrScopeUnsupported)
+	}
+	s.mu.RLock()
+	open := s.db != nil
+	adj := s.blastAdj.Load()
+	s.mu.RUnlock()
+	if !open {
+		return 0, "", ErrEngineUnavailable
+	}
+	if adj == nil {
+		return 0, "", fmt.Errorf("BlastRadiusMeasure: no retained adjacency yet: %w", ErrBlastSeedMissing)
+	}
+	m, loaded := adj.meta[seedID]
+	if !loaded {
+		return 0, "", ErrBlastSeedMissing
+	}
+	if err := engineBlastSeed(m.typ); err != nil {
+		return 0, "", fmt.Errorf("BlastRadiusMeasure: %w", err)
+	}
+	n, lowerBound, err := adj.measure(ctx, seedID, seedDepth(depth, m.typ))
+	n, err = confirmedCount(n, onlySentinelsAsUnwalkable(err, m.typ))
+	if err != nil {
+		return 0, "", err
+	}
+	return n, lowerBound, nil
+}
+
 // confirmedCount hands ClickHouse (ErrBlastSeedMissing) every engine count
 // that may be short, as engineBlastProvider does: a walk through a node that
 // lost a neighbour to filterEngineAssets is a lower bound, and a zero is

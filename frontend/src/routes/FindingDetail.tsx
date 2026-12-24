@@ -237,6 +237,7 @@ export function FindingDetail() {
               const empty = emptyBlastText({
                 known: f.blast.known,
                 unmeasuredReason: f.blast.unmeasured_reason,
+                lowerBoundReason: f.blast.lower_bound ? f.blast.lower_bound_reason : undefined,
                 dependents: f.impact?.dependents,
                 dependentsKnown: f.impact?.dependents_known,
                 installs: isPackage ? locations.data?.image_count : undefined,
@@ -292,9 +293,12 @@ export function FindingDetail() {
           <div className="mb-2 font-display text-sm text-text">
             Blast radius
             <span className="ml-2 text-[11px] text-text-3">
-              {f.blast.count} reachable{blastNote(f.blast, blastAssets)}
+              {f.blast.lower_bound ? "at least " : ""}{f.blast.count} reachable{blastNote(f.blast, blastAssets)}
             </span>
           </div>
+          {f.blast.lower_bound && (
+            <p className="mb-2 text-[11px] text-amber">A lower bound: {f.blast.lower_bound_reason}</p>
+          )}
           {/* When there are few assets, list them as clickable rows — clearer than a tiny graph */}
           {blastAssets.length > 0 && blastAssets.length <= 3 ? (
             <div className="space-y-1.5">

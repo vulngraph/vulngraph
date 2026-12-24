@@ -465,6 +465,18 @@ func TestSummarizeBlast_WalkTruncationPropagates(t *testing.T) {
 	assert.True(t, b.Known, "an empty but completed walk is a measurement")
 }
 
+// A walk that is a floor says so on the wire and in the summary sentence.
+func TestSummarizeBlast_LowerBound(t *testing.T) {
+	br := asset.BlastRadius{Assets: []asset.Asset{{ID: "s", Type: "iam_role"}, {ID: "x"}}, LowerBound: "assume grants are not modelled"}
+	ac := AssetContext{Blast: summarizeBlast("s", br, nil)}
+	assert.Equal(t, br.LowerBound, ac.Blast.LowerBound)
+	finish(&ac)
+	assert.Contains(t, ac.Summary, "blast radius at least 1 assets (assume grants are not modelled)")
+	resp := assetResponse(ac)
+	assert.True(t, resp.Blast.LowerBound)
+	assert.Equal(t, br.LowerBound, resp.Blast.LowerBoundReason)
+}
+
 func TestClean(t *testing.T) {
 	assert.Equal(t, "a b", clean("a\nb"))
 	assert.Equal(t, "x", clean("  x\t"))

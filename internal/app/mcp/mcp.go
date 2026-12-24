@@ -194,7 +194,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 		Name: "get_asset_context",
 		Description: "Asset details plus its blast radius: blast_radius counts the OTHER assets reachable from it " +
 			"(never the asset itself). blast_radius_truncated true means the walk hit its node budget, so the count is " +
-			"a lower bound; blast_radius_known false means NOT MEASURED, never 'none' (blast_radius_reason says why, e.g. a type the graph does not walk out of); blast_radius_depth is the depth walked, the same every tool uses for this asset. " +
+			"a lower bound; blast_radius_lower_bound true means the walk holds an AWS role or user whose data-plane and out-of-inventory assume grants are not modelled, so the count is a lower bound too, never 'reaches little' (blast_radius_lower_bound_reason says what is missing); blast_radius_known false means NOT MEASURED, never 'none' (blast_radius_reason says why, e.g. a type the graph does not walk out of); blast_radius_depth is the depth walked, the same every tool uses for this asset. " +
 			"reachable lists them worst finding first by max_score (their worst open finding score); reachable_risk_known false means max_score was NOT read and the list is unranked. At most " +
 			fmt.Sprint(maxContextReachable) + " (reachable_truncated true means more were left out; blast_radius still counts them all, and " + reachableRestHint + "). " +
 			"asset is the shape of GET /api/assets/{id}: owner is absent when it could not be resolved (and for an account-limited credential), exposure_tier unknown when its read failed, " +
@@ -242,6 +242,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			out["blast_radius"] = len(reachable)
 			out["blast_radius_truncated"] = br.Truncated
 			out["blast_radius_depth"] = br.MaxDepth
+			assetctx.SetBlastLowerBound(out, br)
 			shown, riskKnown, cut := assetctx.RankReachable(ctx, h.assetRisk, reachable, maxContextReachable)
 			out["reachable"], out["reachable_risk_known"], out["reachable_truncated"] = shown, riskKnown, cut
 			if cut {

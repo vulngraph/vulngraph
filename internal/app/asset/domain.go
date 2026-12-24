@@ -561,6 +561,10 @@ type BlastRadius struct {
 	// no correlation sweep is current at all (SweepOutage): a freshness gap
 	// across the estate, not a change in what the resource reaches.
 	SweepOutage bool `json:",omitempty"`
+	// LowerBound, set on a measured radius, says why its count is a floor
+	// (BlastLowerBound): the walk holds an identity part of whose reach the
+	// graph does not model.
+	LowerBound string `json:",omitempty"`
 }
 
 // AccountType is an asset row's account and type, all the account summary of
@@ -577,6 +581,8 @@ type BlastAccountCounts struct {
 	Total     int
 	ByAccount map[string]int
 	Truncated bool
+	// LowerBound is BlastRadius.LowerBound for the same walk.
+	LowerBound string
 }
 
 // Filter narrows a List query. Zero values mean "no filter". Provider/Type/

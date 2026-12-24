@@ -901,8 +901,9 @@ func TestClassifyMustFix_IdentityNotDemotedByNetworkUnreachability(t *testing.T)
 //     constant;
 //   - unintended → you just changed the classifier by accident; fix the code.
 //
-// Set for enrichcache v13 (the routine reason reads "no exploitability evidence").
-const classifyMustFixPin = "435a8758b4e2511c535fb2e4c9a30fa0e879e971aabc844a124895572e328fc7"
+// Set for enrichcache v17 (a blast count that is only a
+// floor below the threshold holds a privilege-escalation path at elevated).
+const classifyMustFixPin = "c0733546077058ceed2eeead72e3149968804cdaf513fae263791b36c5608758"
 
 func TestClassifyMustFixDecisionTableIsPinned(t *testing.T) {
 	bools := []bool{false, true}
@@ -933,9 +934,12 @@ func TestClassifyMustFixDecisionTableIsPinned(t *testing.T) {
 														activeThreat:      activeThreat,
 														escalationUnknown: escalation == "unknown",
 													}
-													class, reason := classifyMustFix(in)
-													fmt.Fprintf(&b, "%v|%s|%s\n", in, class, reason)
-													cases++
+													for _, floor := range []string{"", "grants not modelled"} {
+														in.blastFloor = floor
+														class, reason := classifyMustFix(in)
+														fmt.Fprintf(&b, "%v|%s|%s\n", in, class, reason)
+														cases++
+													}
 												}
 											}
 										}
@@ -951,7 +955,7 @@ func TestClassifyMustFixDecisionTableIsPinned(t *testing.T) {
 	sum := sha256.Sum256([]byte(b.String()))
 	got := hex.EncodeToString(sum[:])
 
-	require.Equal(t, 24576, cases, "decision-table coverage changed — did mustFixInputs gain a field?")
+	require.Equal(t, 49152, cases, "decision-table coverage changed — did mustFixInputs gain a field?")
 	require.Equal(t, classifyMustFixPin, got,
 		"classifyMustFix's decision table changed.\n"+
 			"If that was INTENDED: bump the version prefix in enrichcache.Fingerprint (with a changelog\n"+

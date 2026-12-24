@@ -691,6 +691,9 @@ components:
             blast_radius_unmeasured_reason:
               type: string
               description: Present when a recorded blast radius of 0 was withdrawn against the live walk, and why (for example "blast walk failed").
+            blast_radius_lower_bound_reason:
+              type: string
+              description: Present while blast_radius_known is true when the recorded radius is only a floor, as the live walk's is (blast.lower_bound), and what the walk does not model.
             cove_concerns: { type: array, items: { type: string } }
             safety_band: { type: string, description: "How risky applying the plan is — safe | caution | risky." }
             decided_at: { type: string, format: date-time }
@@ -726,6 +729,15 @@ components:
                 Elastic IP, a subnet, an account), so its blast radius is
                 unmeasured. For a package it also names the repository_lineage
                 reach when there is any.
+            lower_bound:
+              type: boolean
+              description: >-
+                True, with known true, when count is only a floor: the walk
+                holds an AWS IAM role or user, and the data-plane access its
+                identity policies grant and its sts:AssumeRole grants on roles
+                outside the inventory are not modelled. A small count is then
+                not "reaches little".
+            lower_bound_reason: { type: string, description: "Present when lower_bound is true: what the walk does not model." }
             risk_known:
               type: boolean
               description: >-

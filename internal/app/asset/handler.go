@@ -463,6 +463,11 @@ type blastRadiusResponse struct {
 	// the wildcard secret, data classes): drawn, never counted as assets.
 	Sentinels []sentinelResponse `json:"sentinels"`
 	Edges     []edgeResponse     `json:"edges"`
+	// LowerBound is true when the assets are a floor of the reach: the walk
+	// holds an identity part of whose grants the graph does not model, named
+	// by LowerBoundReason. A short list then is not "reaches little".
+	LowerBound       bool   `json:"lower_bound"`
+	LowerBoundReason string `json:"lower_bound_reason,omitempty"`
 }
 
 type sentinelResponse struct {
@@ -523,6 +528,7 @@ func (h *Handler) BlastRadius(w http.ResponseWriter, r *http.Request) {
 	resp := blastRadiusResponse{
 		ViaPods: viaPods, SeedID: br.SeedID, MaxDepth: br.MaxDepth, Truncated: br.Truncated,
 		Assets: []AssetResponse{}, Sentinels: []sentinelResponse{}, Edges: []edgeResponse{},
+		LowerBound: br.LowerBound != "", LowerBoundReason: br.LowerBound,
 	}
 	risk, riskKnown := h.riskFor(r.Context(), idsOf(br.Assets))
 	for _, a := range br.Assets {

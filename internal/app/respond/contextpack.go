@@ -122,6 +122,9 @@ type BlastSummary struct {
 	// type (asset.ErrBlastUnwalkable), or no current correlation sweep stands
 	// behind the walk (asset.ErrBlastStale). Empty for a failed walk.
 	UnmeasuredReason string
+	// LowerBound, set only when Known, says why Count is a floor of the reach
+	// (asset.BlastRadius.LowerBound): a small Count is then not "reaches little".
+	LowerBound string
 	// RiskKnown says the walk's assets had their finding rollup read: false
 	// leaves TopReachable empty and every AssetRef.Score at an unread 0.
 	RiskKnown    bool
@@ -623,6 +626,11 @@ func (p ContextPack) fingerprintParts() (extra, sweep []string) {
 	// a part, so the fingerprint of a fully measured pack is unchanged.
 	if !p.Blast.Known {
 		sweep = append(sweep, "blast:unknown")
+	}
+	if p.Blast.LowerBound != "" {
+		// Only when set, as the prompt shows it only then. It is a part of the
+		// blast walk, like its membership.
+		sweep = append(sweep, "blast:lower_bound")
 	}
 	if !p.Exposure.PeersKnown {
 		extra = append(extra, "peers:unknown")

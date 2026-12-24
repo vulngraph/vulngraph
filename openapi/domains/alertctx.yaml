@@ -131,6 +131,8 @@ components:
                   max_score: { type: integer, description: The asset's worst open finding score. }
             risk_known: { type: boolean, description: "The reachable assets' finding rollup was read; false leaves top_reachable empty." }
             truncated: { type: boolean }
+            lower_bound: { type: boolean, description: "count is only a floor: the walk holds an AWS IAM role or user whose data-plane and out-of-inventory assume grants are not modelled." }
+            lower_bound_reason: { type: string, description: "Present when lower_bound is true: what the walk does not model." }
         findings:
           type: object
           required: [known, total, runtime_alerts, by_severity, must_fix, top, truncated]

@@ -296,6 +296,8 @@ func (k *engineBlastProvider) correlated(ctx context.Context, br asset.BlastRadi
 	if err := k.assets.BlastCorrelated(ctx, br.SeedID); err != nil {
 		return asset.BlastRadius{SeedID: br.SeedID, Assets: br.Assets[:1], MaxDepth: br.MaxDepth}, fmt.Errorf("engine blast: %w", err)
 	}
+	// The ClickHouse walk decides it from the same assets (asset.BlastRadiusDir).
+	br.LowerBound = asset.BlastLowerBoundOf(br.Assets)
 	return br, nil
 }
 

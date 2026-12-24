@@ -69,6 +69,19 @@ func TestOwnsAndDefinedInAreNotAttackEdges(t *testing.T) {
 	assert.False(t, exitLabels[NodeCloudAccount])
 }
 
+// An AWS role or user is walked, but only its secret and assume edges are
+// modelled: what it reaches is a floor. A type the walk models in full, or one
+// it cannot walk at all (a sink), is no lower bound.
+func TestBlastLowerBoundReason(t *testing.T) {
+	for _, typ := range []string{"iam_role", "iam_user"} {
+		assert.NotEmpty(t, BlastLowerBoundReason(typ), typ)
+		assert.Empty(t, BlastUnwalkedReason(typ), "%s is walked, so its radius is a lower bound, not unmeasured", typ)
+	}
+	for _, typ := range []string{"ec2_instance", "k8s_pod", "azure_managed_identity", "s3_bucket", ""} {
+		assert.Empty(t, BlastLowerBoundReason(typ), typ)
+	}
+}
+
 func TestBlastDepthFor(t *testing.T) {
 	cases := map[string]int{
 		"k8s_pod":             BlastDepthK8sWorkload, // pod → service account → role → resource

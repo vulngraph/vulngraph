@@ -251,7 +251,7 @@ export function AssetDetail() {
           <div ref={blastRef} id="blast-radius" className="mb-2 mt-6 flex items-center gap-3 scroll-mt-16">
             <h2 className="font-display text-sm text-text">
               Blast radius
-              <span className="ml-2 text-[11px] text-text-3">{blast.data ? `${blast.data.assets.length - 1} connected` : "—"}</span>
+              <span className="ml-2 text-[11px] text-text-3">{blast.data ? `${blast.data.lower_bound ? "at least " : ""}${blast.data.assets.length - 1} connected` : "—"}</span>
             </h2>
             {!isIdentityAsset(asset.data?.type) && (
               <div className="ml-auto flex items-center gap-1">
@@ -266,6 +266,9 @@ export function AssetDetail() {
           </div>
           {blast.isLoading && <Loading />}
           {blast.isError && <ErrorNote message={`Reachability not measured: ${(blast.error as Error).message}`} />}
+          {blast.data?.lower_bound && (
+            <p className="mb-2 text-[11px] text-amber">A lower bound: {blast.data.lower_bound_reason}</p>
+          )}
           {blast.data?.via_pods !== undefined && (
             <p className="mb-2 text-[11px] text-text-3">
               {blast.data.via_pods === 0

@@ -157,7 +157,7 @@ func (s *Service) reachRisk(ctx context.Context, br asset.BlastRadius) map[strin
 // worst finding score. risk nil means it was not read: no ranking is given,
 // since the stored graph base score is not a risk.
 func summarizeBlast(seedID string, br asset.BlastRadius, risk map[string]asset.AssetRisk) Blast {
-	b := Blast{Availability: Availability{Known: true}, ByType: map[string]int{}, Truncated: br.Truncated, RiskKnown: risk != nil}
+	b := Blast{Availability: Availability{Known: true}, ByType: map[string]int{}, Truncated: br.Truncated, RiskKnown: risk != nil, LowerBound: br.LowerBound}
 	var reach []asset.Asset
 	for _, a := range br.Assets {
 		if a.ID == seedID {

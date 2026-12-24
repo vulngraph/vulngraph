@@ -372,8 +372,8 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
     : !blast.data
       ? blast.isError ? REACH_NOT_MEASURED : "—"
       : blastOthers.length === 0
-        ? "No outbound reach"
-        : `Reaches ${blastOthers.length}${blast.data.truncated ? "+" : ""} asset${blastOthers.length !== 1 ? "s" : ""}`;
+        ? blast.data.lower_bound ? "No modelled outbound reach (a lower bound)" : "No outbound reach"
+        : `Reaches ${blastOthers.length}${blast.data.truncated || blast.data.lower_bound ? "+" : ""} asset${blastOthers.length !== 1 ? "s" : ""}`;
 
   return (
     <>
@@ -525,7 +525,7 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
                 <div className="flex flex-col gap-1.5">
                   <span className="text-[12px] text-text-2">
                     Reaches <strong className="text-text">{blastOthers.length}</strong>
-                    {blast.data.truncated ? "+" : ""} asset{blastOthers.length !== 1 ? "s" : ""}
+                    {blast.data.truncated || blast.data.lower_bound ? "+" : ""} asset{blastOthers.length !== 1 ? "s" : ""}
                   </span>
                   {blastOthers.slice(0, 5).map((x) => (
                     <Link
@@ -551,6 +551,9 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
                 <span className="text-[11px] text-text-3">
                   No outbound reachability recorded.
                 </span>
+              )}
+              {blast.data?.lower_bound && (
+                <span className="text-[11px] text-amber">A lower bound: {blast.data.lower_bound_reason}</span>
               )}
               {blast.isError && <ErrorNote message={REACH_NOT_MEASURED} />}
             </Disclosure>

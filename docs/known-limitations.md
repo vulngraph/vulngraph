@@ -69,6 +69,20 @@ limits are in [capabilities](capabilities.md).
   is not trusted when it may be short (it crossed a node that lost an edge at load, or it
   counted 0): enrichment then walks the asset on ClickHouse, once per finding, and
   `graph_enrich_blast_engine_fallbacks_total{reason}` counts how often.
+- **An AWS role's or user's blast radius is a lower bound.** The only edges out of an AWS IAM role
+  or user are `accesses_secret`, `can_assume` and `can_escalate_to`, and `can_assume` reaches
+  inventoried roles only. The data-plane access its identity policies grant (`s3:*` on a bucket,
+  DynamoDB, KMS and the like) and `sts:AssumeRole` grants on roles outside the inventory (another
+  account's `arn:aws:iam::*:role/X`) have no edge. So any walk that holds such an identity, the
+  role itself or a workload that executes as it, counts at least what it reached, never all of
+  it: the asset page and its panel say "at least N" with what is missing, and the API
+  (`lower_bound`, `lower_bound_reason`), the finding and asset context, `get_alert_context`,
+  `investigate_resource`, MCP `get_asset_context` and the decide prompt carry the same flag. A
+  decision's recorded radius for such a resource is shown as a floor too. The score's blast
+  factor scores the floor's own count, with no same-account discount, and must-fix never reads a
+  floor below its 5-asset threshold as a small blast: a privilege-escalation path is then
+  `elevated`, not `routine`. A floor at or above the threshold is real blast and counts as one.
+  Azure identities, which carry no such edge at all, are unmeasured instead.
 - **Blast radius needs a current correlation sweep.** Correlation never deletes an edge, it only
   re-stamps live ones, and a reader drops an edge 48 hours after its last stamp. When no full
   correlation sweep has completed within that window (or its marker cannot be read), the IAM and

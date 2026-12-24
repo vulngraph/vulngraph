@@ -72,6 +72,11 @@ func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth in
 	if dir == DirAttack && len(result.Assets) == 1 && len(result.Sentinels) > 0 {
 		return result, fmt.Errorf("BlastRadius: %w", BlastOnlySentinels(seed.Type))
 	}
+	if dir == DirAttack || dir == DirOut {
+		// Outward, an AWS identity's unmodelled grants are reach the walk
+		// misses; inward they are not what is asked.
+		result.LowerBound = BlastLowerBoundOf(result.Assets)
+	}
 	return result, nil
 }
 
@@ -109,7 +114,7 @@ func (s *Service) BlastRadiusAccounts(ctx context.Context, seedID string, maxDep
 	if _, ok := accounts[seedID]; !ok {
 		return BlastAccountCounts{}, fmt.Errorf("BlastRadiusAccounts: seed: %w", ErrNotFound)
 	}
-	out := BlastAccountCounts{ByAccount: map[string]int{}, Truncated: walk.truncated}
+	out := BlastAccountCounts{ByAccount: map[string]int{}, Truncated: walk.truncated, LowerBound: BlastLowerBound(seed.Type)}
 	for i, ep := range walk.nodes {
 		// Classified as the full walk does: by the hydrated type, else the
 		// edge's endpoint type for a node with no asset row.
@@ -119,6 +124,9 @@ func (s *Service) BlastRadiusAccounts(ctx context.Context, seedID string, maxDep
 		}
 		if graphschema.IsSentinelNodeType(typ) {
 			continue
+		}
+		if out.LowerBound == "" {
+			out.LowerBound = BlastLowerBound(typ)
 		}
 		out.Total++
 		key := accounts[ep.id].AccountID

@@ -2,7 +2,6 @@ package enrich
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -98,6 +97,9 @@ type mustFixInputs struct {
 	// aged out or were never drawn, so a privilege-escalation path is held at
 	// elevated rather than read as routine on a blast nothing measured.
 	blastStale bool
+	// blastFloor is the lower-bound reason of a blast count that is only a
+	// floor (asset.BlastLowerBound); see measureMustFixBlast.
+	blastFloor string
 	controlled bool
 	kev        bool
 	// activeThreat: a behavioral detection floored to the page band (crypto
@@ -701,7 +703,7 @@ func classifyMustFix(in mustFixInputs) (class, reason string) {
 	// too, where that framing is a category error.
 	// TestAssessMustFix_NonNetworkResourceNeverReachDemoted checks for exactly this
 	// phrase leaking.
-	if in.exploitable && in.blastStale {
+	if in.exploitable && (in.blastStale || in.blastFloor != "") {
 		// The blast that could promote it was not measured: never routine.
 		return MustFixElevated, mustFixReason(in)
 	}
@@ -752,12 +754,8 @@ func mustFixReason(in mustFixInputs) string {
 	} else if in.exploitable {
 		parts = append(parts, "active privilege-escalation path")
 	}
-	if in.blastKnown && in.blast >= mustFixBlastThreshold {
-		parts = append(parts, fmt.Sprintf("blast radius %d", in.blast))
-	} else if in.blastStale {
-		parts = append(parts, blastStaleDetail)
-	} else if !in.blastKnown {
-		parts = append(parts, "blast radius unmeasured")
+	if c := blastClause(in); c != "" {
+		parts = append(parts, c)
 	}
 	return strings.Join(parts, " · ")
 }

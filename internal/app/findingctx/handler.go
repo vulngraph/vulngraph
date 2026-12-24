@@ -160,7 +160,10 @@ type reasoningResp struct {
 	// BlastRadiusUnmeasuredReason says why a recorded blast radius of 0 is
 	// reported unmeasured: the live walk failed, reaches assets, or cannot
 	// measure the resource at all.
-	BlastRadiusUnmeasuredReason string    `json:"blast_radius_unmeasured_reason,omitempty"`
+	BlastRadiusUnmeasuredReason string `json:"blast_radius_unmeasured_reason,omitempty"`
+	// BlastRadiusLowerBoundReason, set while blast_radius_known is true, says
+	// the recorded radius is a floor, as the live walk's is (blast.lower_bound).
+	BlastRadiusLowerBoundReason string    `json:"blast_radius_lower_bound_reason,omitempty"`
 	CoVeConcerns                []string  `json:"cove_concerns,omitempty"`
 	SafetyBand                  string    `json:"safety_band,omitempty"`
 	DecidedAt                   time.Time `json:"decided_at"`
@@ -255,6 +258,11 @@ type blastResp struct {
 	// UnmeasuredReason, only when known is false, says why the radius was not
 	// measured when the graph does not walk the resource's type.
 	UnmeasuredReason string `json:"unmeasured_reason,omitempty"`
+	// LowerBound, only when known is true, says count is a floor: the walk
+	// holds an AWS identity part of whose grants the graph does not model
+	// (LowerBoundReason), so a small count is not "reaches little".
+	LowerBound       bool   `json:"lower_bound"`
+	LowerBoundReason string `json:"lower_bound_reason,omitempty"`
 	// RiskKnown says graph_assets and top_reachable carry each asset's worst
 	// finding score (max_score); false means it was not read, so every
 	// max_score there is an unread 0 and top_reachable is empty.
@@ -403,6 +411,8 @@ func ToResponse(fc FindingContext) Response {
 			Count:            fc.Blast.Count,
 			Known:            fc.Blast.Known,
 			UnmeasuredReason: fc.Blast.UnmeasuredReason,
+			LowerBound:       fc.Blast.LowerBound != "",
+			LowerBoundReason: fc.Blast.LowerBound,
 			RiskKnown:        fc.Blast.RiskKnown,
 			ByType:           fc.Blast.ByType,
 			CanAssume:        fc.Blast.CanAssume,
@@ -459,6 +469,7 @@ func ToResponse(fc FindingContext) Response {
 			EffectiveN: fc.Reasoning.EffectiveN, SampleCount: fc.Reasoning.SampleCount,
 			BlastRadius: fc.Reasoning.BlastRadius, BlastRadiusKnown: fc.Reasoning.BlastRadiusKnown,
 			BlastRadiusUnmeasuredReason: fc.Reasoning.BlastRadiusUnmeasuredReason,
+			BlastRadiusLowerBoundReason: fc.Reasoning.BlastRadiusLowerBoundReason,
 			CoVeConcerns:                fc.Reasoning.CoVeConcerns,
 			SafetyBand:                  fc.Reasoning.SafetyBand, DecidedAt: fc.Reasoning.DecidedAt,
 		}

@@ -38,6 +38,24 @@ func TestReconcileBlast(t *testing.T) {
 	}
 }
 
+// A recorded radius of a resource whose live walk is a floor is a floor too,
+// and the narrative says "at least" with what the walk misses.
+func TestBlast_LowerBoundIsQualified(t *testing.T) {
+	live := respond.BlastSummary{Known: true, Count: 1, LowerBound: "assume grants are not modelled"}
+	r := Reasoning{BlastRadiusKnown: true, BlastRadius: 1}
+	reconcileBlast(&r, live)
+	assert.True(t, r.BlastRadiusKnown)
+	assert.Equal(t, live.LowerBound, r.BlastRadiusLowerBoundReason)
+
+	full := Reasoning{BlastRadiusKnown: true, BlastRadius: 1}
+	reconcileBlast(&full, respond.BlastSummary{Known: true, Count: 1})
+	assert.Empty(t, full.BlastRadiusLowerBoundReason)
+
+	got := buildNarrative(respond.ContextPack{Finding: finding.Finding{ResourceType: "iam_role"}, Blast: live})
+	assert.Contains(t, got, "could reach at least 1 other asset")
+	assert.Contains(t, got, "That is a lower bound: assume grants are not modelled.")
+}
+
 func TestNarrative_UnwalkableBlastSaysWhy(t *testing.T) {
 	pack := respond.ContextPack{
 		Finding: finding.Finding{ResourceType: "package"},

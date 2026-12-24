@@ -329,3 +329,20 @@ The finding context decides `exposure_known` by the same rule: an unread SBOM li
 for a distro package, and the lineage summary says its exposure rests on the runtime lineage.
 The coverage read is estate-wide and cached for a minute. The enrichment logic version moved
 to v17.
+
+**3. An identity's blast radius was a known count of what the graph models.** The only edges
+out of an AWS IAM role or user are secret access, `can_assume` (onto inventoried roles only)
+and `can_escalate_to`; identity-policy data-plane grants (`s3:*` on a bucket) and assume grants
+on roles outside the inventory are not drawn. Such a role reported `blast_radius 1, known: true`,
+which reads as "touches little".
+
+Decision: a walk that holds such an identity (`graphschema.BlastLowerBoundReason`), as the seed
+or as a role a workload executes as, counts a floor, flagged `lower_bound` with the reason on
+every surface (REST, finding and alert context, investigate, MCP, narrative, decide prompt, UI),
+rather than making every role unmeasured. The must-fix blast axis reads a floor of at least
+`mustFixBlastThreshold` as real blast, like any measured count of that size. A floor below the
+threshold is not a measurement of a small blast; it is unknown, as a stale walk is: a
+privilege-escalation path on it is `elevated`, not `routine`, and its reason says "blast radius
+unmeasured beyond a floor of N". A floor never promotes past what its own count earns. The
+score's blast factor scores the floor's count with no same-account discount, since the missing
+grants may be in any account. Azure identities stay unmeasured (`blastSinkTypes`).

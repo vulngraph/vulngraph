@@ -90,10 +90,16 @@ func buildNarrative(pack respond.ContextPack) string {
 		s = append(s, "The blast radius is unmeasured.")
 	} else if pack.Blast.Count > 0 {
 		reach := fmt.Sprintf("An attacker who compromised it could reach %d other asset%s", pack.Blast.Count, plural(pack.Blast.Count))
+		if pack.Blast.LowerBound != "" {
+			reach = fmt.Sprintf("An attacker who compromised it could reach at least %d other asset%s", pack.Blast.Count, plural(pack.Blast.Count))
+		}
 		if bt := topByType(pack.Blast.ByType); bt != "" {
 			reach += " (" + bt + ")"
 		}
 		s = append(s, reach+".")
+		if pack.Blast.LowerBound != "" {
+			s = append(s, "That is a lower bound: "+pack.Blast.LowerBound+".")
+		}
 	} else {
 		s = append(s, "The graph walk returned no reachable assets.")
 	}

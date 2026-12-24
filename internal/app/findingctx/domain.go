@@ -79,6 +79,9 @@ type Reasoning struct {
 	// BlastRadiusUnmeasuredReason says why a recorded zero was withdrawn
 	// against the live walk (reconcileBlast); empty otherwise.
 	BlastRadiusUnmeasuredReason string
+	// BlastRadiusLowerBoundReason says a known recorded radius is a floor:
+	// the live walk of the same resource is one (reconcileBlast).
+	BlastRadiusLowerBoundReason string
 	// CoVeConcerns are the chain-of-verification guardrail concerns (step 6).
 	CoVeConcerns []string
 	// SafetyBand rates how likely applying the plan is to break something —

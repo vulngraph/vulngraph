@@ -40,6 +40,25 @@ func TestInvestigate_UnwalkableBlastSaysWhy(t *testing.T) {
 	require.Contains(t, out["investigation_summary"], "blast radius unmeasured")
 }
 
+// floorBlast is a walk that holds an AWS identity: its count is a floor.
+type floorBlast struct{ fakeBlast }
+
+func (f floorBlast) BlastRadius(ctx context.Context, seed string, depth int) (asset.BlastRadius, error) {
+	br, err := f.fakeBlast.BlastRadius(ctx, seed, depth)
+	br.LowerBound = "assume grants are not modelled"
+	return br, err
+}
+
+// A floor is known, flagged, and summarized as "at least", with what it misses.
+func TestInvestigate_LowerBoundBlastSaysSo(t *testing.T) {
+	out := NewService(floorBlast{fakeBlast{a: testAsset}}, assetFindingsByID()).
+		Investigate(context.Background(), testAsset, match, 20)
+	require.Equal(t, true, out["blast_radius_known"])
+	require.Equal(t, true, out["blast_radius_lower_bound"])
+	require.Equal(t, "assume grants are not modelled", out["blast_radius_lower_bound_reason"])
+	require.Contains(t, out["investigation_summary"], "at least 1 assets (assume grants are not modelled)")
+}
+
 // A walk no current correlation sweep stands behind is unmeasured, with the reason.
 func TestInvestigate_StaleBlastSaysWhy(t *testing.T) {
 	out := NewService(fakeBlast{err: &asset.BlastStaleError{Why: asset.StaleNewAsset}}, assetFindingsByID()).

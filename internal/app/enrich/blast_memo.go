@@ -17,8 +17,7 @@ type blastMemo struct {
 }
 
 type blastAnswer struct {
-	n   int
-	bd  *BlastBreakdown
+	c   blastCount
 	err error
 }
 
@@ -40,18 +39,18 @@ func blastMemoFrom(ctx context.Context) *blastMemo {
 // cut off by its context is not kept: a source's own timeout says nothing
 // about the reach the next reader may still measure. The context is asked,
 // not the error: a driver can surface the same deadline as a socket timeout.
-func (m *blastMemo) count(ctx context.Context, resourceID string, walk func(context.Context, string) (int, *BlastBreakdown, error)) (int, *BlastBreakdown, error) {
+func (m *blastMemo) count(ctx context.Context, resourceID string, walk func(context.Context, string) (blastCount, error)) (blastCount, error) {
 	if m == nil {
 		return walk(ctx, resourceID)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if a, ok := m.done[resourceID]; ok {
-		return a.n, a.bd, a.err
+		return a.c, a.err
 	}
-	n, bd, err := walk(ctx, resourceID)
+	c, err := walk(ctx, resourceID)
 	if ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-		m.done[resourceID] = blastAnswer{n: n, bd: bd, err: err}
+		m.done[resourceID] = blastAnswer{c: c, err: err}
 	}
-	return n, bd, err
+	return c, err
 }

@@ -33,7 +33,7 @@ func TestBlastRadius_UnwalkableSeedIsUnmeasuredFactor(t *testing.T) {
 			require.True(t, applied)
 			assert.Zero(t, factor.Points)
 			assert.Contains(t, factor.Detail, "unmeasured")
-			assert.Contains(t, factor.Detail, "the graph does not walk package")
+			assert.Contains(t, factor.Detail, "a package has no blast radius of its own")
 			assert.NotContains(t, factor.Detail, "0 reachable")
 
 			_, err = c.src.BlastRadiusCount(context.Background(), f.ResourceID, 2)

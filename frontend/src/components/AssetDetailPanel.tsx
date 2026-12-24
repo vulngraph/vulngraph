@@ -95,7 +95,7 @@ export function ExposureStatus({ tier, address }: { tier: Asset["exposure_tier"]
         {v.label}
       </span>
       {address && (tier === "confirmed" || tier === "possible") && (
-        <span className="font-mono text-[11px] text-text-3">{address}</span>
+        <span className="min-w-0 font-mono text-[11px] text-text-3 wrap-anywhere">{address}</span>
       )}
     </div>
   );

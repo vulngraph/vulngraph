@@ -87,7 +87,7 @@ func TestBlastUnwalkedSeedReason(t *testing.T) {
 		})
 	}
 	assert.Contains(t, AccountRootReason("arn:aws:iam::123456789012:root"), "every permission")
-	assert.Contains(t, BlastUnwalkedReason("cloud_account"), "every resource in the account")
+	assert.Contains(t, BlastUnwalkedReason("cloud_account"), "every resource in it")
 }
 
 func TestOwnsAndDefinedInAreNotAttackEdges(t *testing.T) {

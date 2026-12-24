@@ -36,7 +36,7 @@ func TestInvestigate_UnwalkableBlastSaysWhy(t *testing.T) {
 		Investigate(context.Background(), testAsset, match, 20)
 	require.Equal(t, false, out["blast_radius_known"])
 	require.NotContains(t, out, "blast_radius_count")
-	require.Contains(t, out["blast_radius_reason"], "the graph does not walk package")
+	require.Contains(t, out["blast_radius_reason"], "a package has no blast radius of its own")
 	require.Contains(t, out["investigation_summary"], "blast radius unmeasured")
 }
 

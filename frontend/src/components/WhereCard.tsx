@@ -1,0 +1,116 @@
+import { Link } from "@tanstack/react-router";
+import type { FindingContext, FindingWhereLine } from "../lib/api";
+import { findingsListSearch } from "../lib/findingLinks";
+
+// WhereCard leads the finding page: what is affected, where it is, whether it
+// runs, what it exposes and reaches, where it came from, who owns it and the
+// fix. Every line is the server's `where` summary (findingctx/where.go), the
+// same text get_finding_context gives an agent; a line whose evidence is
+// missing says "unknown" and why, never blank.
+
+const STATE_TONE: Record<string, string> = {
+  yes: "bg-orange",
+  no: "bg-emerald",
+  unknown: "bg-amber",
+  known: "bg-teal",
+  not_applicable: "bg-text-3",
+};
+
+// Whether "yes" is the risky answer. For "running" and "exposure" and "blast",
+// yes is what raises the risk; for the descriptive lines there is no tone.
+const RISK_LINES = new Set(["running", "exposure", "blast"]);
+
+type LineKey = "location" | "running" | "exposure" | "blast" | "origin" | "owner" | "environment" | "fix";
+
+const ROWS: { key: LineKey; label: string }[] = [
+  { key: "location", label: "Where it is" },
+  { key: "running", label: "Running" },
+  { key: "exposure", label: "Internet" },
+  { key: "blast", label: "Blast radius" },
+  { key: "origin", label: "Came from" },
+  { key: "owner", label: "Owner" },
+  { key: "environment", label: "Environment" },
+  { key: "fix", label: "Fix" },
+];
+
+export function WhereCard({ finding: f, className = "" }: { finding: FindingContext; className?: string }) {
+  const w = f.where;
+  if (!w) return null;
+  return (
+    <section
+      aria-label="Where this finding is"
+      data-testid="where-card"
+      className={`min-w-0 rounded-lg border border-border-subtle bg-surface p-3 wrap-anywhere ${className}`}
+    >
+      <div className="mb-2 min-w-0 text-[14px] font-medium leading-snug text-text wrap-anywhere">
+        <LineLinks line={w.what} fallback={w.what.text} />
+      </div>
+      <dl className="grid min-w-0 grid-cols-1 gap-x-3 gap-y-1.5 text-[12px] sm:grid-cols-[7.5rem_minmax(0,1fr)]">
+        {ROWS.map(({ key, label }) => (
+          <Row key={key} name={key} label={label} line={w[key]} extra={extraLink(key, f)} />
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+function Row({ name, label, line, extra }: { name: LineKey; label: string; line: FindingWhereLine; extra?: React.ReactNode }) {
+  const tone = RISK_LINES.has(name) || line.state === "unknown" ? STATE_TONE[line.state] : "";
+  return (
+    <div className="contents" data-testid={`where-${name}`} data-state={line.state}>
+      <dt className="pt-px text-[11px] uppercase tracking-wide text-text-3">{label}</dt>
+      <dd className="min-w-0 text-text-2 wrap-anywhere">
+        {tone && <span aria-hidden className={`mr-1.5 inline-block h-1.5 w-1.5 rounded-full align-middle ${tone}`} />}
+        <span className={line.state === "unknown" ? "text-amber" : undefined}>{line.text}</span>
+        {(line.links?.length || extra) ? (
+          <span className="ml-1.5 inline-flex max-w-full flex-wrap gap-x-2 gap-y-0.5 align-baseline">
+            {line.links?.map((l) => <WhereLinkView key={`${l.kind}-${l.id}`} kind={l.kind} id={l.id} label={l.label} />)}
+            {extra}
+          </span>
+        ) : null}
+      </dd>
+    </div>
+  );
+}
+
+// LineLinks renders the "what" line as one link to its page when it has one.
+function LineLinks({ line, fallback }: { line: FindingWhereLine; fallback: string }) {
+  const first = line.links?.[0];
+  if (!first) return <>{fallback}</>;
+  return <WhereLinkView kind={first.kind} id={first.id} label={fallback} plain />;
+}
+
+function WhereLinkView({ kind, id, label, plain }: { kind: string; id: string; label: string; plain?: boolean }) {
+  const cls = plain ? "text-text hover:text-teal hover:underline" : "text-[11px] text-teal hover:underline";
+  const text = plain ? label : `${label} →`;
+  if (kind === "finding") {
+    return <Link to="/investigate/findings/$id" params={{ id }} className={`min-w-0 wrap-anywhere ${cls}`}>{text}</Link>;
+  }
+  return <Link to="/investigate/assets/$id" params={{ id }} className={`min-w-0 wrap-anywhere ${cls}`}>{text}</Link>;
+}
+
+// extraLink adds the in-app link a line has beside the server's: the owner's
+// and environment's findings, the blast radius graph and the fix guidance on
+// this page.
+function extraLink(key: LineKey, f: FindingContext): React.ReactNode {
+  const cls = "text-[11px] text-teal hover:underline";
+  switch (key) {
+    case "owner":
+      return f.owner_team ? (
+        <Link to="/investigate/findings" search={findingsListSearch({ owner: f.owner_team, grouped: false })} className={cls}>
+          their findings →
+        </Link>
+      ) : null;
+    case "environment":
+      return f.where.environment.state === "known" && f.environment && f.environment !== "unknown" ? (
+        <Link to="/investigate/findings" search={findingsListSearch({ environment: f.environment, grouped: false })} className={cls}>
+          findings in {f.environment} →
+        </Link>
+      ) : null;
+    case "blast":
+      return (f.blast.count ?? 0) > 0 ? <a href="#blast-radius" className={cls}>graph →</a> : null;
+    case "fix":
+      return f.remediation && f.remediation.trim() !== f.where.fix.text ? <a href="#fix" className={cls}>details →</a> : null;
+  }
+  return null;
+}

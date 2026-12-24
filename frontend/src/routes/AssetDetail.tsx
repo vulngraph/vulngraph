@@ -415,7 +415,7 @@ function RawMetadata({ entries }: { entries: [string, string][] }) {
       <dl className="mt-1.5 space-y-1.5">
         {entries.map(([k, v]) => (
           <div key={k}>
-            <dt className="font-mono text-text-3">{k}</dt>
+            <dt className="font-mono text-text-3 wrap-anywhere">{k}</dt>
             <dd className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded bg-surface-2 px-1.5 py-1 font-mono text-text-2">{v}</dd>
           </div>
         ))}

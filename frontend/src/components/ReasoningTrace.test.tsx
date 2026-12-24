@@ -16,8 +16,8 @@ const base = {
 // behind says why, and flags the rationale written over that zero.
 test("a withdrawn zero blast radius says why and flags the rationale", () => {
   render(<ReasoningTrace reasoning={{ ...base, blast_radius: 0, blast_radius_known: false,
-    blast_radius_unmeasured_reason: "the graph does not walk package" }} />);
-  expect(screen.getByText(/recorded 0 reachable assets, which does not hold: the graph does not walk package/)).toBeInTheDocument();
+    blast_radius_unmeasured_reason: "a package has no blast radius of its own" }} />);
+  expect(screen.getByText(/recorded 0 reachable assets, which does not hold: a package has no blast radius of its own/)).toBeInTheDocument();
   expect(screen.getByText(/reasoned over a blast radius of 0 that is now unmeasured/)).toBeInTheDocument();
   expect(screen.queryByText(/walk failed at decision time/)).not.toBeInTheDocument();
 });

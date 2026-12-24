@@ -219,7 +219,7 @@ func (w WorkloadInventory) Gap() string {
 		sort.Strings(types)
 		parts := make([]string, len(types))
 		for i, t := range types {
-			parts[i] = fmt.Sprintf("%d %s", counts[t], t)
+			parts[i] = fmt.Sprintf("%d %s", counts[t], runtimeNoun(t, counts[t]))
 		}
 		return fmt.Sprintf("%d container %s no workload inventory (%s)",
 			len(w.Unread), pluralVerb(len(w.Unread), "runtime has", "runtimes have"), strings.Join(parts, ", "))
@@ -227,6 +227,30 @@ func (w WorkloadInventory) Gap() string {
 		return "no workload inventory source exists (no ECS, Kubernetes or Cloud Run inventory)"
 	}
 	return ""
+}
+
+// runtimeNouns name the container runtimes Gap counts, singular and plural.
+var runtimeNouns = map[string][2]string{
+	"eks_cluster":       {"EKS cluster", "EKS clusters"},
+	"gke_cluster":       {"GKE cluster", "GKE clusters"},
+	"oci_oke_cluster":   {"OKE cluster", "OKE clusters"},
+	"azure_aks_cluster": {"AKS cluster", "AKS clusters"},
+	ecsType:             {"ECS cluster", "ECS clusters"},
+	k8sType:             {"Kubernetes cluster", "Kubernetes clusters"},
+	"cloudrun_service":  {"Cloud Run service", "Cloud Run services"},
+	lambdaType:          {"Lambda function", "Lambda functions"},
+}
+
+// runtimeNoun names n runtimes of type t in plain words.
+func runtimeNoun(t string, n int) string {
+	nouns, ok := runtimeNouns[t]
+	if !ok {
+		return strings.ReplaceAll(t, "_", " ")
+	}
+	if n == 1 {
+		return nouns[0]
+	}
+	return nouns[1]
 }
 
 func pluralVerb(n int, one, many string) string {

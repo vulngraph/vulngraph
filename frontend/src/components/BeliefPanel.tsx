@@ -1,12 +1,13 @@
 import { Sparkles, Scale } from "lucide-react";
 import type { Belief } from "../lib/api";
+import { bandLabel } from "../lib/format";
+import { humanize } from "../lib/labels";
 import { SeverityBadge } from "./ui";
 
 // BeliefPanel renders the belief engine's grounded true-severity verdict for a
-// finding: the reconciled severity, how confident/settled it is, how it
-// was formed, and — the point — the cited evidence chain behind it. It leads the
-// finding detail above the raw score breakdown, because it is the headline
-// judgment ("is this REALLY this severe?") that the score factors then justify.
+// finding: the reconciled severity, how confident/settled it is, how it was
+// formed, and the cited evidence behind it. The finding page shows it under
+// "How this was decided", after the Where summary and the score factors.
 //
 // Renders nothing when there is no belief yet (only enriched findings form one).
 
@@ -23,19 +24,47 @@ const STATUS_CLASS: Record<string, string> = {
   stale: "border-border-subtle bg-surface-3 text-text-3",
 };
 
+// EVIDENCE_SOURCES name the belief engine's evidence sources in plain words.
+const EVIDENCE_SOURCES: Record<string, string> = {
+  enrich_score: "Risk score",
+  must_fix: "Must-fix verdict",
+  reachability: "Reachability",
+  trust_entry: "Trusted entry point",
+  evidence_gap: "Missing evidence",
+};
+
+export function evidenceSourceLabel(source: string): string {
+  return EVIDENCE_SOURCES[source] ?? humanize(source);
+}
+
+// plainClause rewrites the internal band wording a stored clause carries
+// ('enriched risk score 97 (band "page")') in the words the page uses.
+export function plainClause(clause: string): string {
+  return clause
+    .replace(/\(band "([a-z_]+)"\)/g, (_, band: string) => `(${bandLabel(band) || `${band} band`})`)
+    .replace(/^enriched risk score/, "risk score");
+}
+
+// factRepeatsClause reports whether every word of the fact is already in the
+// clause, so the chip would only say again what the prose says.
+export function factRepeatsClause(fact: string | undefined, clause: string): boolean {
+  if (!fact) return true;
+  const words = fact.toLowerCase().split(/[^a-z0-9.]+/).filter(Boolean);
+  const text = clause.toLowerCase();
+  return words.every((w) => text.includes(w));
+}
+
 export function BeliefPanel({ belief }: { belief: Belief | null | undefined }) {
   if (!belief) return null;
 
   const adjudicated = belief.provenance === "adjudicator";
-  // Same wording as the badge's title tooltip, but rendered inline — a hover-only
-  // explanation is easy to miss (same lesson as the Decisions action-class legend).
   const provenanceDescription = adjudicated
-    ? "Adjudicated: reached by full-context, multi-sample adversarial LLM reasoning on a disagreement case."
-    : "Deterministic: reached by grounded rules reconciling the score with reachability, trust, and must-fix signals.";
+    ? "Decided by an AI review of the full context, because the signals disagreed."
+    : "Decided by fixed rules that weigh the risk score against reachability, trusted entry points and the must-fix verdict.";
 
   return (
-    <div className="mb-4 rounded-lg border border-violet-500/25 bg-violet-500/[0.04] p-3">
-      <div className="mb-2 flex items-center justify-between gap-3">
+    <div className="min-w-0 rounded-lg border border-violet-500/25 bg-violet-500/[0.04] p-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
         <span className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-violet-300">
           <Scale className="h-3 w-3" /> True severity
         </span>
@@ -48,12 +77,11 @@ export function BeliefPanel({ belief }: { belief: Belief | null | undefined }) {
           }`}
         >
           {adjudicated && <Sparkles className="h-2.5 w-2.5" />}
-          {adjudicated ? "adjudicated" : "deterministic"}
+          {adjudicated ? "AI review" : "rules"}
         </span>
       </div>
       <p className="mb-2 text-[11px] leading-relaxed text-text-3">{provenanceDescription}</p>
 
-      {/* Verdict row: the reconciled severity + how settled/confident it is */}
       <div className="flex flex-wrap items-center gap-2">
         <SeverityBadge severity={belief.severity} />
         <span
@@ -71,28 +99,31 @@ export function BeliefPanel({ belief }: { belief: Belief | null | undefined }) {
         </span>
       </div>
 
-      {/* The claim — the plain-English verdict / re-frame */}
       {belief.claim && (
-        <p className="mt-2 text-[13px] leading-relaxed text-text-1">{belief.claim}</p>
+        <p className="mt-2 text-[13px] leading-relaxed text-text-1 wrap-anywhere">{belief.claim}</p>
       )}
 
-      {/* Grounded evidence — every clause cites a concrete organ fact */}
       {belief.evidence && belief.evidence.length > 0 && (
-        <div className="mt-3">
-          <div className="mb-1 text-[11px] uppercase tracking-wide text-text-3">Grounded in</div>
-          <ul className="space-y-1.5">
-            {belief.evidence.map((e, i) => (
-              <li key={`${e.source}-${i}`} className="flex items-start gap-2 text-[12px] text-text-2">
-                <span className="mt-0.5 shrink-0 text-violet-300/70">·</span>
-                <span className="min-w-0 flex-1">
-                  {e.clause}
-                  <span className="ml-1.5 inline-block max-w-full break-all rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-text-3">
-                    {e.source}
-                    {e.fact ? `: ${e.fact}` : ""}
+        <div className="mt-3 min-w-0">
+          <div className="mb-1 text-[11px] uppercase tracking-wide text-text-3">Based on</div>
+          <ul className="min-w-0 space-y-1.5">
+            {belief.evidence.map((e, i) => {
+              const clause = plainClause(e.clause);
+              return (
+                <li key={`${e.source}-${i}`} className="flex min-w-0 items-start gap-2 text-[12px] text-text-2" data-testid="belief-evidence">
+                  <span className="mt-0.5 shrink-0 text-violet-300/70">·</span>
+                  <span className="min-w-0 flex-1 wrap-anywhere">
+                    <span className="mr-1.5 text-text-3">{evidenceSourceLabel(e.source)}:</span>
+                    {clause}
+                    {!factRepeatsClause(e.fact, e.clause) && (
+                      <span className="ml-1.5 inline rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-text-3 wrap-anywhere">
+                        {e.fact}
+                      </span>
+                    )}
                   </span>
-                </span>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

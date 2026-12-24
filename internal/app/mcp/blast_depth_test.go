@@ -38,7 +38,7 @@ func TestToolsCall_GetAssetContext_BlastUsesSharedDepth(t *testing.T) {
 func TestToolsCall_GetAssetContext_UnwalkableBlastSaysWhy(t *testing.T) {
 	text := getAssetContextText(t, fakeAssets{blastErr: asset.BlastUnwalkable("elastic_ip", "")})
 	require.Contains(t, text, `"blast_radius_known":false`)
-	require.Contains(t, text, "the graph does not walk elastic_ip")
+	require.Contains(t, text, "an Elastic IP has no blast radius of its own")
 	require.NotContains(t, text, `"blast_radius":`)
 }
 

@@ -7,6 +7,8 @@ import { detectionRows, emptyBlastText, escalationAnswers, regionRows } from "..
 import { BackLink, Card, ErrorNote, KevBadge, Loading, ScoreBadge, SeverityBadge } from "../components/ui";
 import { MustFixBadge } from "../components/MustFixBadge";
 import { BeliefPanel } from "../components/BeliefPanel";
+import { WhereCard } from "../components/WhereCard";
+import { HowDecided } from "../components/HowDecided";
 import { GraphView } from "../components/GraphView";
 import { ReasoningTrace } from "../components/ReasoningTrace";
 import {
@@ -52,8 +54,8 @@ export function FindingDetail() {
     <div>
       <BackLink to="/investigate/findings" label="Findings" />
 
-      {/* Header — title + signals at a glance */}
-      <div className="mb-4">
+      {/* Header — title and actions */}
+      <div className="mb-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <h1 className="min-w-0 flex-1 basis-64 break-words font-display text-xl text-text">{f.title}</h1>
           <div className="flex flex-wrap items-center gap-2">
@@ -77,7 +79,15 @@ export function FindingDetail() {
           </div>
         </div>
         <div className="mt-1 text-[11px] text-text-3 wrap-anywhere">{sourceLabel(f.source)} · {f.check_id ?? f.type}</div>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
+      </div>
+
+      {/* Where first: what is affected, where it is, whether it runs, what it
+          reaches and where it came from, before any verdict. */}
+      <WhereCard finding={f} className="mb-3" />
+
+      {/* Verdict — severity, KEV, must-fix class at a glance */}
+      <div className="mb-4" data-testid="verdict">
+        <div className="flex flex-wrap items-center gap-2">
           <ScoreBadge score={f.score} band={f.score_band} />
           <SeverityBadge severity={f.severity} />
           {f.known_exploited && <KevBadge />}
@@ -94,25 +104,38 @@ export function FindingDetail() {
               <Pill label="No assumable high-risk roles found" className="border-emerald/30 bg-emerald/10 text-emerald" />
             ) : null
           )}
+          {belief.data && (
+            <span className="flex items-center gap-1 text-[11px] text-text-3">
+              true severity <SeverityBadge severity={belief.data.severity} />
+            </span>
+          )}
         </div>
+        {f.must_fix_reason && (
+          <p className="mt-1.5 text-[12px] leading-relaxed text-text-2 wrap-anywhere">{f.must_fix_reason}</p>
+        )}
       </div>
 
-      {/* True-severity belief — the headline "is this REALLY this severe?" verdict
-          with its grounded evidence chain. Leads the body: it frames the
-          score factors below, and can re-frame the raw score itself. */}
-      <BeliefPanel belief={belief.data} />
-
-      {/* Attack-path narrative — the plain-English risk story, leads everything */}
-      {f.narrative && (
-        <div className="mb-4 rounded-lg border border-teal/30 bg-teal/5 p-3">
-          <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-teal">Risk story</div>
-          <p className="text-[13px] leading-relaxed text-text-1">{f.narrative}</p>
-        </div>
-      )}
-
-      {/* Score factors — the WHY before the wall of text. Shared with the
+      {/* Score factors — why the score is what it is. Shared with the
           slide-over panel so both surfaces justify the score identically. */}
       <ScoreFactors finding={f} className="mb-4" />
+
+      {/* How it was decided: the true-severity belief with its evidence, the
+          risk story and the decision trace, collapsed below the facts. */}
+      <HowDecided className="mb-4">
+        <BeliefPanel belief={belief.data} />
+        {f.narrative && (
+          <div className="rounded-lg border border-teal/30 bg-teal/5 p-3">
+            <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-teal">Risk story</div>
+            <p className="text-[13px] leading-relaxed text-text-1 wrap-anywhere">{f.narrative}</p>
+          </div>
+        )}
+        {f.reasoning && (
+          <Card>
+            <SectionTitle>Decision trace</SectionTitle>
+            <ReasoningTrace reasoning={f.reasoning} liveBlast={f.blast} />
+          </Card>
+        )}
+      </HowDecided>
 
       {/* Detection — the scanner-native "what & where": matched URL, evidence, refs.
           The single most useful context for a scan finding, so it leads. */}
@@ -163,11 +186,11 @@ export function FindingDetail() {
         </div>
       )}
 
-      {/* Fix — prominently, if there is one */}
-      {f.remediation && (
-        <div className="mb-4 rounded-lg border border-teal/20 bg-teal/5 px-3 py-2.5">
+      {/* The full fix, when it says more than the Where card's one line */}
+      {f.remediation && f.remediation.trim() !== f.where?.fix.text && (
+        <div id="fix" className="mb-4 rounded-lg border border-teal/20 bg-teal/5 px-3 py-2.5">
           <span className="text-[11px] uppercase tracking-wide text-teal">Fix: </span>
-          <span className="text-[12px] text-text-2">{f.remediation}</span>
+          <span className="text-[12px] text-text-2 wrap-anywhere">{f.remediation}</span>
         </div>
       )}
 
@@ -293,17 +316,9 @@ export function FindingDetail() {
         <Notes subjectKind="finding" subjectId={f.id} />
       </Card>
 
-      {/* reasoning trace */}
-      {f.reasoning && (
-        <Card className="mt-3">
-          <SectionTitle>Decision trace</SectionTitle>
-          <ReasoningTrace reasoning={f.reasoning} liveBlast={f.blast} />
-        </Card>
-      )}
-
       {/* Blast radius — what this finding can reach */}
       {(f.blast.count ?? 0) > 0 && (
-        <div className="mt-4">
+        <div id="blast-radius" className="mt-4">
           <div className="mb-2 font-display text-sm text-text">
             Blast radius
             <span className="ml-2 text-[11px] text-text-3">

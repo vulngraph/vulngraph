@@ -45,7 +45,7 @@ func TestBlastRadiusFor_ResolvedSeedCarriesItsReason(t *testing.T) {
 	br, known := NewReadService(nameKeyedSentinelBlast{}, nil, nil).blastRadiusFor(context.Background(), "r")
 	require.False(t, known)
 	assert.Equal(t, "arn:aws:iam::1:role/r", br.SeedID)
-	assert.Contains(t, br.UnmeasuredReason, "sentinel")
+	assert.Contains(t, br.UnmeasuredReason, "connects only to placeholders")
 }
 
 // The walk error's reason travels through blastRadiusFor: a walkable seed that
@@ -55,10 +55,10 @@ func TestBlastRadiusFor_SentinelOnlyWalkCarriesItsReason(t *testing.T) {
 	svc := NewReadService(sentinelOnlyBlast{}, nil, nil)
 	br, known := svc.blastRadiusFor(context.Background(), "role-1")
 	require.False(t, known)
-	assert.Contains(t, summarizeBlast(br, known, reachRisk{}).UnmeasuredReason, "sentinel")
+	assert.Contains(t, summarizeBlast(br, known, reachRisk{}).UnmeasuredReason, "connects only to placeholders")
 
 	pack, err := svc.Context(context.Background(), finding.Finding{ID: "f", ResourceID: "role-1", ResourceType: "iam_role"})
 	require.NoError(t, err)
 	assert.False(t, pack.Blast.Known)
-	assert.Contains(t, pack.Blast.UnmeasuredReason, "sentinel")
+	assert.Contains(t, pack.Blast.UnmeasuredReason, "connects only to placeholders")
 }

@@ -46,5 +46,5 @@ func TestBlastRadius_AttackWalkOfUnwalkableSeedIs422(t *testing.T) {
 	repo.assets["pkg"] = Asset{ID: "pkg", Type: "package"}
 	rec := blastRequest(NewHandler(NewService(repo), nil), "pkg", "?direction=attack")
 	require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
-	assert.Contains(t, rec.Body.String(), "the graph does not walk package")
+	assert.Contains(t, rec.Body.String(), "a package has no blast radius of its own")
 }

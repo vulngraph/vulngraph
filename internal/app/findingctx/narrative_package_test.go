@@ -28,7 +28,7 @@ func TestBuildNarrative_PackageExposureComesFromRunningWorkloads(t *testing.T) {
 		{"deployed, none exposed", respond.ExposureFlags{EdgeKnown: true, EdgeTier: asset.PublicAccessNone, PeersKnown: true},
 			respond.SupplyChainPath{DeployState: asset.DeployDeployed, Running: 1}, "has an observed internet exposure", "is internet-exposed is unknown"},
 		{"unknown deploy state", respond.ExposureFlags{PeersKnown: true},
-			respond.SupplyChainPath{DeployState: asset.DeployUnknown, InventoryGap: "1 container runtime has no workload inventory (1 eks_cluster)"},
+			respond.SupplyChainPath{DeployState: asset.DeployUnknown, InventoryGap: "1 container runtime has no workload inventory (1 EKS cluster)"},
 			"is internet-exposed is unknown", "no confirmation"},
 	}
 	for _, tc := range tests {
@@ -46,7 +46,7 @@ func TestRepositoryLineageResponse_CarriesDeployState(t *testing.T) {
 		Finding: finding.Finding{Source: "supply_chain"},
 		SupplyChain: &respond.SupplyChainPath{
 			RepoRead: respond.LineageComplete, WorkloadRead: respond.LineageComplete,
-			DeployState: asset.DeployUnknown, InventoryGap: "1 container runtime has no workload inventory (1 eks_cluster)",
+			DeployState: asset.DeployUnknown, InventoryGap: "1 container runtime has no workload inventory (1 EKS cluster)",
 		},
 	}
 	out := ToResponse(FindingContext{ContextPack: pack}).RepositoryLineage

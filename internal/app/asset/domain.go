@@ -724,11 +724,10 @@ func (e *BlastUnwalkableError) Error() string {
 	return e.Reason() + "; blast radius is unmeasured"
 }
 
-// Reason is why the radius is unmeasured, without the "unmeasured" verdict:
-// every caller that shows it already says the radius is unmeasured.
-func (e *BlastUnwalkableError) Reason() string {
-	return "the graph does not walk " + e.Type + " (" + e.Why + ")"
-}
+// Reason is why the radius is unmeasured, in plain words and without the
+// "unmeasured" verdict: every caller that shows it already says the radius is
+// unmeasured. Why is a whole clause that names the type itself.
+func (e *BlastUnwalkableError) Reason() string { return e.Why }
 
 func (e *BlastUnwalkableError) Unwrap() error { return ErrBlastUnwalkable }
 
@@ -749,7 +748,7 @@ func BlastUnwalkable(assetType, id string) error {
 // but sentinels (the internet, the wildcard secret, a data class): its count
 // of 0 would read as "touches nothing" while what it reaches is not modelled.
 func BlastOnlySentinels(assetType string) error {
-	return &BlastUnwalkableError{Type: assetType, Why: "every edge it leaves by ends at a sentinel (the internet, every secret, a data class), and what that reaches is not modelled"}
+	return &BlastUnwalkableError{Type: assetType, Why: "it connects only to placeholders (the internet, every secret, a data class), so what it reaches is not recorded"}
 }
 
 // BlastUnwalkableReason returns the person-facing reason carried by an

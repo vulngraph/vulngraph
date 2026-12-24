@@ -95,6 +95,11 @@ type Response struct {
 	CodeLinksKnown bool           `json:"code_links_known"`
 	CodeLinks      []codeLinkResp `json:"code_links,omitempty"`
 
+	// Where is the plain-words summary the finding page leads with: what is
+	// affected, where it is, whether it runs, what it exposes and reaches,
+	// where it came from, its owner, environment and fix (where.go).
+	Where whereResp `json:"where"`
+
 	// Narrative is the deterministic plain-English risk story (see narrative.go).
 	Narrative         string                 `json:"narrative,omitempty"`
 	RepositoryLineage *repositoryLineageResp `json:"repository_lineage,omitempty"`
@@ -119,6 +124,51 @@ type Response struct {
 	// snapshot from then, while narrative, blast and repository_lineage are live.
 	FactorsAsOf *time.Time `json:"factors_as_of,omitempty"`
 	Peers       []peerResp `json:"peers,omitempty"`
+}
+
+// whereResp is the Where summary. Every line has a state and a text; an
+// unknown line says why in its text, never blank.
+type whereResp struct {
+	Kind        string        `json:"kind"`
+	What        whereLineResp `json:"what"`
+	Location    whereLineResp `json:"location"`
+	Running     whereLineResp `json:"running"`
+	Exposure    whereLineResp `json:"exposure"`
+	Blast       whereLineResp `json:"blast"`
+	Origin      whereLineResp `json:"origin"`
+	Owner       whereLineResp `json:"owner"`
+	Environment whereLineResp `json:"environment"`
+	Fix         whereLineResp `json:"fix"`
+}
+
+type whereLineResp struct {
+	State string          `json:"state"`
+	Text  string          `json:"text"`
+	Links []whereLinkResp `json:"links,omitempty"`
+}
+
+type whereLinkResp struct {
+	Label string `json:"label"`
+	Kind  string `json:"kind"`
+	ID    string `json:"id"`
+}
+
+func whereResponse(w Where) whereResp {
+	return whereResp{
+		Kind: w.Kind, What: whereLineResponse(w.What), Location: whereLineResponse(w.Location),
+		Running: whereLineResponse(w.Running), Exposure: whereLineResponse(w.Exposure),
+		Blast: whereLineResponse(w.Blast), Origin: whereLineResponse(w.Origin),
+		Owner: whereLineResponse(w.Owner), Environment: whereLineResponse(w.Environment),
+		Fix: whereLineResponse(w.Fix),
+	}
+}
+
+func whereLineResponse(l WhereLine) whereLineResp {
+	out := whereLineResp{State: string(l.State), Text: l.Text}
+	for _, k := range l.Links {
+		out.Links = append(out.Links, whereLinkResp(k))
+	}
+	return out
 }
 
 type noteResp struct {
@@ -390,6 +440,7 @@ func ToResponse(fc FindingContext) Response {
 		MatchedURL: f.Metadata["matched_url"], Evidence: f.Metadata["evidence"],
 		References: f.Metadata["references"],
 		Narrative:  fc.Narrative,
+		Where:      whereResponse(fc.Where),
 		OwnerTeam:  f.OwnerTeam, OwnerSource: f.OwnerSource, OwnerConfidence: f.OwnerConfidence,
 		Environment:      f.Environment,
 		SuppressionKnown: fc.SuppressionKnown,

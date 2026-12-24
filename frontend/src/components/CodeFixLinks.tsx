@@ -103,7 +103,7 @@ export function CodeFixLinks({ findingId }: { findingId: string }) {
               </div>
               <p className="mt-0.5 text-[11px] text-text-3">
                 Changes{" "}
-                <code className="font-mono">{clean(l.path) || "the repo"}</code>{" "}
+                <code className="font-mono wrap-anywhere">{clean(l.path) || "the repo"}</code>{" "}
                 · linked by {clean(l.linked_by)} {timeAgo(l.linked_at)}
                 {l.merged_at ? ` · merged ${timeAgo(l.merged_at)}` : ""}
                 {l.outside_files > 0 || l.outside_files_incomplete

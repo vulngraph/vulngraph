@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/vulngraph/vulngraph/internal/graphschema"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -60,7 +62,7 @@ func TestBlastRadiusFor_UnwalkableSeedIsUnmeasuredWithReason(t *testing.T) {
 				assert.Empty(t, s.UnmeasuredReason)
 				return
 			}
-			assert.Contains(t, s.UnmeasuredReason, "the graph does not walk "+c.seedType)
+			assert.Equal(t, graphschema.BlastUnwalkedReason(c.seedType), s.UnmeasuredReason)
 		})
 	}
 }

@@ -133,7 +133,7 @@ func TestSupplyChainExposure_UnknownDeployStateFactor(t *testing.T) {
 	require.True(t, applied)
 	require.Equal(t, unknownDeployPoints, factor.Points)
 	require.Zero(t, factor.Floor, "unknown earns points, never a floor")
-	require.Contains(t, factor.Detail, "1 container runtime has no workload inventory (1 eks_cluster)")
+	require.Contains(t, factor.Detail, "1 container runtime has no workload inventory (1 EKS cluster)")
 
 	// A critical (base 40) with an unread lineage reaches the pipeline band.
 	score := Aggregate([]Factor{{Source: sourceBaseSeverity, Points: 40}, factor})

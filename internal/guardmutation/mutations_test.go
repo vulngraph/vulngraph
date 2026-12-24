@@ -14041,6 +14041,13 @@ var mutations = []Mutation{
 		New:  "\"InvalidGroup.NotFound\": true, \"InvalidGroupId.Malformed\": true, \"InvalidInstanceID.NotFound\": true,",
 		Why:  "a malformed group id reads as a group missing from the region instead of the caller's invalid argument",
 	},
+	{
+		Guard: "TestSummarizeQueue_SharedCases", Pkg: "./internal/app/govern",
+		File: "internal/app/govern/verdicts.go",
+		Old:  "\t\tif n >= 3 {\n",
+		New:  "\t\tif n >= 2 {\n",
+		Why:  "Home's verdict count folds a title family of two into one verdict while the Decisions page it links to shows two",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

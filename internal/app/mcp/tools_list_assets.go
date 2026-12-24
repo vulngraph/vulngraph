@@ -35,7 +35,7 @@ func (h *Handler) WithAssetList(l AssetLister) *Handler {
 	h.register(tool{
 		Name:        "list_assets",
 		Annotations: annRead,
-		pages:       "assets",
+		pages:       "items",
 		Description: "The Assets page: list assets with its search, filters and sorts, one page at a time (pass next_cursor back as cursor). " +
 			"query matches by shape: an IP (private or public, including Elastic IPs), a CIDR such as 10.1.0.0/16 (assets with an address in it), an ARN or AWS id (i-…, sg-…), " +
 			"an image digest or repo:tag, a package name@version, a repository org/name, a DNS name, or free text; each row's matched_on says what it matched. " +

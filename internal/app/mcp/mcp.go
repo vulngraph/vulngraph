@@ -160,16 +160,19 @@ type tool struct {
 	Annotations toolAnnotations `json:"annotations"`
 	handler     func(ctx context.Context, args map[string]any) (any, error)
 	limit       limitClass // per-user budget the tool spends from (limits.go)
-	pages       string     // the result list its cursor pages; set exactly when the tool takes a cursor
+	// pages is the top-level result list its cursor pages, for a tool whose
+	// every form pages; pagesFor replaces it for a tool with forms that do
+	// not. One of the two is set exactly when the tool takes a cursor.
+	pages string
 	// pageUnit is the entry key whose distinct values limit counts, when limit
 	// does not count entries (list_note_suggestions counts accounts).
 	pageUnit string
-	// pagedWhen reports whether a call's form takes cursor and limit; nil means
-	// every form does. narrow, when set, is the truncation advice on how to
-	// narrow a call, built from its own arguments; nil names the schema's
-	// filters the call did not pass.
-	pagedWhen func(args map[string]any) bool
-	narrow    func(args map[string]any) string
+	// pagesFor names the list a call's form pages, or "" for a form that
+	// takes no cursor or limit. narrow, when set, is the truncation advice on
+	// how to narrow a call, built from its own arguments; nil names the
+	// schema's filters the call did not pass.
+	pagesFor func(args map[string]any) string
+	narrow   func(args map[string]any) string
 }
 
 // Handler is the MCP JSON-RPC endpoint.

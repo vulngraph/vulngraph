@@ -54,10 +54,14 @@ func (h *Handler) registerCompliance(comp ComplianceComputer) {
 	h.register(tool{
 		Name:        "get_compliance",
 		Annotations: annRead,
-		pages:       "requirements",
 		// Only the framework form pages; the summaries take no cursor or limit.
-		pagedWhen: func(args map[string]any) bool { id, _ := args["framework"].(string); return id != "" },
-		narrow:    complianceNarrow,
+		pagesFor: func(args map[string]any) string {
+			if id, _ := args["framework"].(string); id != "" {
+				return "requirements"
+			}
+			return ""
+		},
+		narrow: complianceNarrow,
 		Description: "Current CIS control coverage, with a per-framework passing/total rollup and each cloud's evidence health (clouds); " +
 			"frameworks are CIS and SOC2, plus PCI-DSS and HIPAA only where the deployment's COMPLIANCE_FRAMEWORKS enables them; " +
 			"a control whose cloud evidence is stale never passes: with no failing finding it reads partial or not_assessed and names the cloud in stale_clouds, and one failing on a live finding reads failing; each cloud names the connectors that make it stale in stale_connectors. " +

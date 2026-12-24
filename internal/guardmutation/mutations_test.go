@@ -11764,9 +11764,23 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCapResult", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/result_fill.go",
-		Old:  "\t\tif f.hasNext && f.fields[i].key == f.s.pages {\n",
+		Old:  "\t\tif f.hasNext && (f.fields[i].key == f.s.pages || !f.pagedFound) {\n",
 		New:  "\t\tif f.hasNext {\n",
 		Why:  "shortening a list the cursor does not page drops next_cursor, so the agent cannot read the next page at all",
+	},
+	{
+		Guard: "TestCapResult_CursorOfAnUnnamedListIsDropped", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/result_fill.go",
+		Old:  "\t\tif f.hasNext && (f.fields[i].key == f.s.pages || !f.pagedFound) {\n",
+		New:  "\t\tif f.hasNext && f.fields[i].key == f.s.pages {\n",
+		Why:  "a tool whose pages names a field its result does not hold keeps next_cursor on a capped page, so every page skips the rows the cap cut",
+	},
+	{
+		Guard: "TestEveryPagedToolPagesARealList", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_list_assets.go",
+		Old:  "pages:       \"items\",",
+		New:  "pages:       \"assets\",",
+		Why:  "list_assets names a paged list its result does not hold, so a capped page keeps a cursor past the rows it cut (886 of 1044 repositories read)",
 	},
 	{
 		Guard: "TestCapResult_AdviceMatchesTheTool", Pkg: "./internal/app/mcp",
@@ -11862,8 +11876,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCapResult_ListNotesAdviceFollowsTheCall", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_notes_read.go",
-		Old:  "func(args map[string]any) bool { return args[\"claims\"] == \"all\" }",
-		New:  "func(args map[string]any) bool { return true }",
+		Old:  "\t\t\tif args[\"claims\"] == \"all\" {\n\t\t\t\treturn \"notes\"\n\t\t\t}\n\t\t\treturn \"\"\n",
+		New:  "\t\t\treturn \"notes\"\n",
 		Why:  "a truncated list_notes relation or subject call is told to page with limit and cursor, which that form refuses",
 	},
 	{
@@ -13094,8 +13108,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestGetCompliance_FrameworkPagesEveryRequirement", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_compliance.go",
-		Old:  "pagedWhen: func(args map[string]any) bool { id, _ := args[\"framework\"].(string); return id != \"\" },",
-		New:  "pagedWhen: func(args map[string]any) bool { return false },",
+		Old:  "\t\t\t\treturn \"requirements\"\n",
+		New:  "\t\t\t\treturn \"\"\n",
 		Why:  "the over-cap hint for a framework names no limit to page with, so the cut requirements read as unreachable",
 	},
 	{

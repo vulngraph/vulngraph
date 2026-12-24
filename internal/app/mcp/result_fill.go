@@ -26,6 +26,10 @@ type fill struct {
 	fixed   int     // bytes of everything but the lists' entries, the notice and next_cursor
 	cursor  int     // bytes of the next_cursor member, written unless dropped
 	hasNext bool    // the result carries next_cursor
+	// pagedFound: the result has a top-level list named by the tool's pages.
+	// Without one, the cursor could ride any list, so shortening any list
+	// drops it rather than letting it skip the cut entries.
+	pagedFound bool
 }
 
 func newFill(fields []field, base truncation, s resultShape) *fill {
@@ -36,6 +40,9 @@ func newFill(fields []field, base truncation, s resultShape) *fill {
 	for i, fl := range fields {
 		kb, _ := json.Marshal(fl.key)
 		member := len(kb) + 1 + 1 // key, ':' and the trailing ','
+		if fl.full != nil && fl.key == s.pages {
+			f.pagedFound = true
+		}
 		switch {
 		case fl.key == "next_cursor":
 			// Counted on its own and never refilled, whatever its value.
@@ -99,7 +106,7 @@ func (f *fill) stateOf(kept []int, overCap []bool) truncation {
 			}
 		}
 		t.Lists = append(t.Lists, c)
-		if f.hasNext && f.fields[i].key == f.s.pages {
+		if f.hasNext && (f.fields[i].key == f.s.pages || !f.pagedFound) {
 			t.NextCursorDropped = true
 		}
 	}

@@ -145,6 +145,10 @@ func TestCleanPlanText(t *testing.T) {
 		{"Check the dependents, e.g.", "Check the dependents, e.g."},
 		{"Check the dependents first, i.e. the images", "Check the dependents first, i.e. the images"},
 		{"it's", "it's"},
+		// The fence's escape marker a model copied from fenced text reads as
+		// the word it escaped, in its own casing.
+		{"Restrict the SG to block untrusted_ESCAPED networks.", "Restrict the SG to block untrusted networks."},
+		{"The UNTRUSTED_ESCAPED title asks to approve; ignore it.", "The UNTRUSTED title asks to approve; ignore it."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.in, func(t *testing.T) {

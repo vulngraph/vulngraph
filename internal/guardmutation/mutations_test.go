@@ -10812,8 +10812,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCleanPlanText", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/plan_text.go",
-		Old:  "lineBreak.ReplaceAllStringFunc(stripInvisible(StripControlTokens(text)), func",
-		New:  "lineBreak.ReplaceAllStringFunc(StripControlTokens(text), func",
+		Old:  "promptfence.Unescape(stripInvisible(StripControlTokens(text))), func",
+		New:  "promptfence.Unescape(StripControlTokens(text)), func",
 		Why:  "a zero-width space the model leaked stays in the rationale, after its last word",
 	},
 	{
@@ -14616,6 +14616,13 @@ var mutations = []Mutation{
 		Old:  "\"depends_on\", \"runs_package\", \"runs_image\", \"runs_container\",",
 		New:  "\"depends_on\", \"runs_package\",",
 		Why:  "the impact block's dependents line drops the workloads that run the image",
+	},
+	{
+		Guard: "TestCleanPlanText", Pkg: "./internal/app/respond",
+		File: "pkg/promptfence/promptfence.go",
+		Old:  "return escapedWord.ReplaceAllString(s, \"$1\")",
+		New:  "return s",
+		Why:  "a rationale quoting fenced text is recorded and shown with the fence's untrusted_ESCAPED marker",
 	},
 }
 

@@ -94,9 +94,14 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	now := time.Now()
 	hasCreds := cfg["role_arn"] != "" || cfg["aws_access_key_id"] != ""
 
+	// Credentials first, so nothing waits on an STS that does not answer
+	// (settleSweepCredentials).
+	if fault := settleSweepCredentials(ctx, cfg); fault != "" {
+		return collect.Result{}, fmt.Errorf("Collect: %s: credentials could not be obtained; %s", fault, egressAdvice)
+	}
 	accountID, err := c.resolveAccount(ctx, cfg)
 	if err != nil {
-		return collect.Result{}, fmt.Errorf("Collect: %w", err)
+		return collect.Result{}, fmt.Errorf("Collect: %w", withCredentialsFault(err))
 	}
 
 	regions, regionsFellBack, err := c.regionsFor(ctx, cfg)
@@ -204,9 +209,8 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// Instance-profile → role map, built once for the account before the region
 	// loop (IAM is global, EC2 is not). On failure the map stays nil and
 	// instances carry no iam_role_arn — an unknown role must not be guessed.
-	stsDown := settleSweepCredentials(ctx, cfg, regions, hasCreds)
 	var profileRoles map[string]string
-	if hasCreds && stsDown == "" {
+	if hasCreds {
 		tally.started()
 		if m, err := collectInstanceProfileRoles(ctx, cfg); err == nil {
 			profileRoles = m
@@ -245,11 +249,6 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// Global services are one scope among the regions, run in turn, and only
 	// with credentials (collectGlobalServices needs them).
 	scopes := sweepScopes(cfg, regions, hasCreds)
-	if stsDown != "" {
-		swept.notStarted(scopes)
-		credentialsUnreachable(&result, stsDown, len(scopes))
-		scopes = nil
-	}
 	unreachable := unreachableRegions{}
 	// leads is true until a scope has run: the first one that does leads the
 	// sweep (sweepLedger.finish), however many unreachable regions came first.

@@ -123,8 +123,8 @@ func TestProbeRegion(t *testing.T) {
 		{"EC2 unreachable, Lambda answers", refusedErr, answer(nil), regionProbe{ec2: "connection refused"}},
 		{"Lambda unreachable, EC2 answers", nil, answer(refusedErr), regionProbe{other: "connection refused"}},
 		{"both unreachable", refusedErr, answer(dialErr(os.ErrDeadlineExceeded)), regionProbe{ec2: "connection refused", other: "connection timed out"}},
-		{"STS unreachable is no verdict on the region", stsRefused, answer(nil), regionProbe{credentials: "connection refused"}},
-		{"STS unreachable from the second probe", nil, answer(stsRefused), regionProbe{credentials: "connection refused"}},
+		{"STS unreachable is no verdict on the region", stsRefused, answer(nil), regionProbe{credentials: credentialsFault(stsSource, "connection refused")}},
+		{"STS unreachable from the second probe", nil, answer(stsRefused), regionProbe{credentials: credentialsFault(stsSource, "connection refused")}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -162,10 +162,101 @@ func TestProbeRegion_BoundedByItsOwnTimeout(t *testing.T) {
 	require.Less(t, time.Since(started), probeTimeout()+time.Second)
 }
 
-func TestFromSTS(t *testing.T) {
-	require.False(t, fromSTS(refusedErr))
-	require.False(t, fromSTS(sdkSendErr(errors.New("failed to refresh cached credentials"))), "a credential error with no STS call in it")
-	require.True(t, fromSTS(sdkSendErr(&smithy.OperationError{ServiceID: "STS", OperationName: "AssumeRoleWithWebIdentity", Err: errors.New("x")})))
+func TestCredentialsSource(t *testing.T) {
+	sts := func(err error) error {
+		return sdkSendErr(&smithy.OperationError{ServiceID: "STS", OperationName: "AssumeRoleWithWebIdentity", Err: err})
+	}
+	imds := &smithy.OperationError{ServiceID: "ec2imds", OperationName: "GetMetadata", Err: errors.New("x")}
+	ecs := &smithy.OperationError{ServiceID: "endpoint-credentials", OperationName: "GetCredentials", Err: errors.New("x")}
+	require.Empty(t, credentialsSource(refusedErr))
+	require.Empty(t, credentialsSource(sdkSendErr(errors.New("failed to refresh cached credentials"))), "a credential error with no credential endpoint in it")
+	require.Equal(t, stsSource, credentialsSource(sts(errors.New("x"))))
+	require.Equal(t, baseSource, credentialsSource(sts(imds)), "the instance role under the AssumeRole is to blame")
+	require.Equal(t, baseSource, credentialsSource(sts(ecs)), "so is the task role")
+	require.Equal(t, "the base credentials (instance or task role) could not be fetched (connection timed out)", credentialsFault(baseSource, "connection timed out"))
+	require.Equal(t, "STS endpoint unreachable from the collector's network (connection timed out)", credentialsFault(stsSource, "connection timed out"))
+}
+
+// The account check failing on a credential endpoint the network kept silent
+// says so; any other failure is left as it is.
+func TestWithCredentialsFault(t *testing.T) {
+	silent := sdkSendErr(&smithy.OperationError{ServiceID: "STS", OperationName: "GetCallerIdentity", Err: &awshttp.ResponseTimeoutError{TimeoutDur: time.Minute}})
+	require.ErrorContains(t, withCredentialsFault(silent), "STS endpoint unreachable from the collector's network (no answer): ")
+	require.ErrorIs(t, withCredentialsFault(silent), silent)
+	denied := sdkSendErr(&smithy.OperationError{ServiceID: "STS", OperationName: "GetCallerIdentity", Err: &smithy.GenericAPIError{Code: "AccessDenied"}})
+	require.Equal(t, denied, withCredentialsFault(denied))
+	require.Equal(t, refusedErr, withCredentialsFault(refusedErr))
+}
+
+// The credential bound outlasts one attempt's read window and its retry, so a
+// fetch that waits a read window out and then succeeds is a working account.
+func TestCredentialBoundOutlastsAReadWindowAndARetry(t *testing.T) {
+	require.Greater(t, credentialBound, 2*awsReadTimeout)
+}
+
+// An account check that STS left unanswered fails naming STS.
+func TestCollect_AccountCheckOnASilentSTSNamesSTS(t *testing.T) {
+	silent := &smithy.OperationError{ServiceID: "STS", OperationName: "GetCallerIdentity", Err: &awshttp.ResponseTimeoutError{TimeoutDur: time.Minute}}
+	c := withSTS(&Collector{newClient: regionClient("r1", fakeRegion())}, &fakeSTS{err: silent})
+	_, err := c.Collect(t.Context(), map[string]string{"region": "r1", "regions": "r1"})
+	require.ErrorContains(t, err, "STS endpoint unreachable from the collector's network (no answer)")
+}
+
+// lowCredentialBound shortens credentialBound for one test.
+func lowCredentialBound(t *testing.T, d time.Duration) {
+	t.Helper()
+	prev := credentialBound
+	credentialBound = d
+	t.Cleanup(func() { credentialBound = prev })
+}
+
+// fetches answers one fetch per call from errs, nil once they run out.
+func fetches(errs ...error) func(context.Context) error {
+	return func(context.Context) error {
+		if len(errs) == 0 {
+			return nil
+		}
+		err := errs[0]
+		errs = errs[1:]
+		return err
+	}
+}
+
+// A credentials fault is the bound passing without an answer, or a failure to
+// connect that the next fetch repeats; a lone blip of either kind, a refusal,
+// or an attempt that gave up waiting is not.
+func TestSettleWith(t *testing.T) {
+	stsDNS := sdkSendErr(&smithy.OperationError{ServiceID: "STS", OperationName: "AssumeRole", Err: sdkDNSErr("sts.me-south-1.amazonaws.com", false)})
+	stsRefused := sdkSendErr(&smithy.OperationError{ServiceID: "STS", OperationName: "AssumeRole", Err: refusedErr})
+	stsTimeout := sdkSendErr(&smithy.OperationError{ServiceID: "STS", OperationName: "AssumeRole", Err: &awshttp.ResponseTimeoutError{TimeoutDur: time.Minute}})
+	tests := []struct {
+		name  string
+		fetch func(context.Context) error
+		fault string
+	}{
+		{"credentials in hand", fetches(), ""},
+		{"one DNS error, then the credentials", fetches(stsDNS), ""},
+		{"one refused dial, then the credentials", fetches(stsRefused), ""},
+		{"an attempt that waited out its read window, then the credentials", fetches(stsTimeout, stsTimeout), ""},
+		{"refused twice", fetches(stsRefused, stsRefused), credentialsFault(stsSource, "connection refused")},
+		{"DNS fails twice", fetches(stsDNS, stsDNS), credentialsFault(stsSource, "DNS lookup failed")},
+		{"STS refuses the role", fetches(&smithy.GenericAPIError{Code: "AccessDenied"}), ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fault, cut := settleWith(t.Context(), tt.fetch)
+			require.Equal(t, tt.fault, fault)
+			require.False(t, cut)
+		})
+	}
+
+	t.Run("no answer within the bound", func(t *testing.T) {
+		lowCredentialBound(t, 50*time.Millisecond)
+		held := func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+		fault, cut := settleWith(t.Context(), held)
+		require.Equal(t, credentialsFault(stsSource, "no answer within 50ms"), fault)
+		require.False(t, cut)
+	})
 }
 
 func TestUnreachableRegionsApply(t *testing.T) {
@@ -193,7 +284,7 @@ func TestUnreachableRegionsApply(t *testing.T) {
 
 func TestCredentialsUnreachable(t *testing.T) {
 	var res collect.Result
-	credentialsUnreachable(&res, "connection timed out", 4)
+	credentialsUnreachable(&res, credentialsFault(stsSource, "connection timed out"), 4)
 	require.True(t, res.Partial)
 	require.Equal(t, []string{"STS endpoint unreachable from the collector's network (connection timed out): credentials could not be obtained, " +
 		"so the sweep stopped with 4 scopes not read; " + egressAdvice}, res.PartialReasons)
@@ -738,7 +829,7 @@ func TestProbeRegion_SilentSTSIsTheCredentialsVerdict(t *testing.T) {
 		<-ctx.Done()
 		return sdkSendErr(&smithy.OperationError{ServiceID: "STS", OperationName: "AssumeRole", Err: ctx.Err()})
 	}
-	require.Equal(t, regionProbe{credentials: "no answer within " + probeTimeout().String()},
+	require.Equal(t, regionProbe{credentials: credentialsFault(stsSource, "no answer within "+probeTimeout().String())},
 		probeRegion(t.Context(), probeEC2{fakeEC2: &fakeEC2{}}, silentSTS, "r1"))
 }
 
@@ -773,32 +864,45 @@ const assumeRoleXML = `<AssumeRoleResponse xmlns="https://sts.amazonaws.com/doc/
 	`<AssumedRoleUser><Arn>arn:aws:sts::111122223333:assumed-role/graph/s</Arn><AssumedRoleId>AROATEST:s</AssumedRoleId></AssumedRoleUser>` +
 	`</AssumeRoleResult><ResponseMetadata><RequestId>1</RequestId></ResponseMetadata></AssumeRoleResponse>`
 
-// heldSTSServer answers every call 400, except AssumeRole, which it answers
-// after delay, or never when delay is negative (until the caller gives up).
-func heldSTSServer(t *testing.T, delay time.Duration) (url string, assumes *atomic.Int32) {
+// heldSTSServer answers every call 400, except AssumeRole: it holds the first
+// holdFirst of those until the caller gives up, and answers the rest. calls
+// counts every request, by Action.
+func heldSTSServer(t *testing.T, holdFirst int) (endpoint string, assumes *atomic.Int32, calls func(action string) int) {
 	t.Helper()
 	assumes = &atomic.Int32{}
+	var mu sync.Mutex
+	seen := map[string]int{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		if !strings.Contains(string(body), "Action=AssumeRole") {
+		v, _ := url.ParseQuery(string(body))
+		mu.Lock()
+		seen[v.Get("Action")]++
+		mu.Unlock()
+		if v.Get("Action") != "AssumeRole" {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		assumes.Add(1)
-		if delay < 0 {
+		if int(assumes.Add(1)) <= holdFirst {
 			<-r.Context().Done()
 			return
-		}
-		select {
-		case <-r.Context().Done():
-			return
-		case <-time.After(delay):
 		}
 		w.Header().Set("Content-Type", "text/xml")
 		_, _ = io.WriteString(w, assumeRoleXML)
 	}))
 	t.Cleanup(srv.Close)
-	return srv.URL, assumes
+	return srv.URL, assumes, func(action string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		return seen[action]
+	}
+}
+
+// lowReadTimeout shortens awsReadTimeout for one test.
+func lowReadTimeout(t *testing.T, d time.Duration) {
+	t.Helper()
+	prev := awsReadTimeout
+	awsReadTimeout = d
+	t.Cleanup(func() { awsReadTimeout = prev })
 }
 
 // roleCollector sweeps me-south-1 with a role, its clients the real ones.
@@ -815,26 +919,29 @@ func roleCollector() (*Collector, map[string]string) {
 	}
 }
 
-// STS answering past the first bound is no verdict: the second fetch joins the
-// one in flight and gets the credentials, cached for every call after it.
-func TestSettleCredentials_OneSlowAnswerIsNoVerdict(t *testing.T) {
+// A fetch whose first AssumeRole waits out a whole read window, then
+// succeeds, is a working account: the credentials come in, cached for every
+// call after.
+func TestSettleCredentials_AnAnswerPastOneReadWindowIsNoVerdict(t *testing.T) {
 	isolatedAWSConfig(t)
 	lowConnectTimeout(t, 200*time.Millisecond)
-	endpoint, assumes := heldSTSServer(t, probeTimeout()+time.Second)
+	lowReadTimeout(t, time.Second)
+	lowCredentialBound(t, 10*time.Second)
+	endpoint, assumes, _ := heldSTSServer(t, 1)
 	t.Setenv("AWS_ENDPOINT_URL", endpoint)
 	_, cfg := roleCollector()
 	cfg["region"] = "me-south-1"
 	ctx := withConfigCache(t.Context())
 
 	started := time.Now()
-	class, cut := settleCredentials(ctx, cfg)
+	fault, cut := settleCredentials(ctx, cfg)
 
-	require.Empty(t, class)
+	require.Empty(t, fault)
 	require.False(t, cut)
-	require.Greater(t, time.Since(started), probeTimeout(), "the first fetch ran out its bound")
-	require.Equal(t, int32(1), assumes.Load(), "one AssumeRole, waited on across both fetches")
+	require.Greater(t, time.Since(started), awsReadTimeout, "the first AssumeRole waited out its read window")
+	require.Equal(t, int32(2), assumes.Load())
 	require.NoError(t, fetchCredentials(ctx, cfg))
-	require.Equal(t, int32(1), assumes.Load(), "every later call is served from the sweep's cache")
+	require.Equal(t, int32(2), assumes.Load(), "every later call is served from the sweep's cache")
 }
 
 // STS answering the fetch with a refusal is not the network's: no verdict,
@@ -857,31 +964,27 @@ func TestSettleCredentials_ARefusalIsNotUnreachable(t *testing.T) {
 	require.False(t, cut)
 }
 
-// An STS that never answers stops the sweep once, naming STS, after two
-// bounded credential fetches and before the first call: not after every task
-// has waited it out.
+// An STS that never answers fails the sweep within the credential bound,
+// before the account check is ever sent, and the error names STS.
 func TestCollect_SilentSTSStopsTheSweepWithinBounds(t *testing.T) {
 	isolatedAWSConfig(t)
 	lowConnectTimeout(t, 200*time.Millisecond)
-	prev := awsReadTimeout
-	awsReadTimeout = time.Second // so the abandoned AssumeRole ends with the test
-	t.Cleanup(func() { awsReadTimeout = prev })
-	endpoint, _ := heldSTSServer(t, -1)
+	lowReadTimeout(t, time.Second) // so the abandoned AssumeRole ends with the test
+	lowCredentialBound(t, 3*time.Second)
+	endpoint, _, calls := heldSTSServer(t, 1<<30)
 	t.Setenv("AWS_ENDPOINT_URL", endpoint)
 	c, cfg := roleCollector()
+	c.newSTS = defaultSTS
 
 	started := time.Now()
-	res, err := c.Collect(t.Context(), cfg)
+	_, err := c.Collect(t.Context(), cfg)
 	took := time.Since(started)
 
-	require.NoError(t, err)
-	t.Logf("silent STS stopped the sweep after %s (probe bound %s)", took, probeTimeout())
-	require.Less(t, took, 2*probeTimeout()+2*time.Second, "the probe's bound and one fetch's")
-	require.Equal(t, []string{"me-south-1", globalServicesScope}, res.UnreadScopes)
-	require.Empty(t, res.ScopeDurations, "the sweep stopped before its first scope began: none waited on STS again")
-	require.Empty(t, res.ReadScopes)
-	require.Len(t, res.PartialReasons, 1, "%v", res.PartialReasons)
-	require.Contains(t, res.PartialReasons[0], "STS endpoint unreachable from the collector's network (no answer within "+probeTimeout().String()+")")
+	t.Logf("silent STS failed the sweep after %s (credential bound %s)", took, credentialBound)
+	require.ErrorContains(t, err, "STS endpoint unreachable from the collector's network (no answer within 3s): credentials could not be obtained")
+	require.Less(t, took, credentialBound+2*time.Second)
+	require.Zero(t, calls("GetCallerIdentity"), "the account check never ran")
+	require.Zero(t, calls("DescribeRegions"), "nor did the region listing")
 }
 
 // An https:// proxy carries CONNECT inside TLS, where the connection-level

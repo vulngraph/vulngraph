@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -159,20 +158,20 @@ func probeRegion(ctx context.Context, client ec2API, other func(context.Context)
 	switch {
 	case ctx.Err() != nil:
 		return regionProbe{cut: true}
-	case e.viaSTS:
-		return regionProbe{credentials: e.class}
-	case oth.viaSTS:
-		return regionProbe{credentials: oth.class}
+	case e.source != "":
+		return regionProbe{credentials: credentialsFault(e.source, e.class)}
+	case oth.source != "":
+		return regionProbe{credentials: credentialsFault(oth.source, oth.class)}
 	}
 	return regionProbe{ec2: e.class, other: oth.class}
 }
 
 // probeOutcome is one probe call's result: how it could not connect ("" when
-// it got an answer, or the caller's context ended), and viaSTS, that it was
-// STS that could not be reached for its credentials.
+// it got an answer, or the caller's context ended), and source, the
+// credential endpoint it was waiting on when that endpoint is to blame
+// (credentialsSource).
 type probeOutcome struct {
-	class  string
-	viaSTS bool
+	class, source string
 }
 
 // probeOne runs one probe call under probeTimeout. A call that ran out the
@@ -188,71 +187,92 @@ func probeOne(ctx context.Context, call func(context.Context) error) probeOutcom
 	if class == "" && err != nil && pctx.Err() != nil {
 		class = fmt.Sprintf("no answer within %s", probeTimeout())
 	}
-	return probeOutcome{class: class, viaSTS: class != "" && fromSTS(err)}
+	if class == "" {
+		return probeOutcome{}
+	}
+	return probeOutcome{class: class, source: credentialsSource(err)}
 }
 
 // probeWithCredentials is probeRegion after settleCredentials, which runs only
 // when there is a second probe: that is, when the sweep has credentials.
 func probeWithCredentials(ctx context.Context, client ec2API, other func(context.Context) error, rcfg map[string]string, region string) regionProbe {
 	if other != nil {
-		class, cut := settleCredentials(ctx, rcfg)
-		if cut || class != "" {
-			return regionProbe{cut: cut, credentials: class}
+		fault, cut := settleCredentials(ctx, rcfg)
+		if cut || fault != "" {
+			return regionProbe{cut: cut, credentials: fault}
 		}
 	}
 	return probeRegion(ctx, client, other, region)
 }
 
-// settleSweepCredentials is settleCredentials before the sweep's first call
-// (the instance-profile read, then global services or a region): how STS
-// could not be reached, "" when it could or the sweep has no credentials to
-// fetch. A sweep cut meanwhile is the scope loop's to record.
-func settleSweepCredentials(ctx context.Context, cfg map[string]string, regions []string, hasCreds bool) string {
-	if !hasCreds || len(regions) == 0 {
+// settleSweepCredentials is settleCredentials before the sweep's first call,
+// the account check: the fault that kept credentials out, "" when there is
+// none or the credentials come from nowhere to wait on (static keys). The
+// region it signs in is the configured one, else the first configured.
+func settleSweepCredentials(ctx context.Context, cfg map[string]string) string {
+	if cfg["role_arn"] == "" {
 		return ""
 	}
 	if cfg["region"] == "" {
-		cfg = withRegion(cfg, regions[0])
+		first, _, _ := strings.Cut(cfg["regions"], ",")
+		if first = strings.TrimSpace(first); first == "" {
+			return ""
+		}
+		cfg = withRegion(cfg, first)
 	}
-	class, _ := settleCredentials(ctx, cfg)
-	return class
+	fault, _ := settleCredentials(ctx, cfg)
+	return fault
 }
 
-// credentialFetches is how many fetches of the sweep's credentials, each
-// under probeTimeout, settleCredentials makes before it calls STS
-// unreachable: one slow answer is no verdict.
-const credentialFetches = 2
+// credentialBound is how long settleCredentials waits for credentials in all.
+// It is longer than one SDK attempt's read window and a retry (a fetch that
+// waits out a minute and then succeeds), and than a hub to member role chain's
+// two AssumeRoles in turn, so a working account is never called unreachable.
+// A var, not a const, so tests can lower it.
+var credentialBound = 150 * time.Second
 
 // settleCredentials gets the sweep's credentials into its shared cache before
-// a region is probed, so the probes time the region's endpoints and not STS,
-// and no task waits on STS in turn. It returns how STS could not be reached
-// ("" when the credentials are in hand, or STS answered with a refusal, which
-// is not the network's: the tasks fail on it as they would have), and cut when
-// ctx ended first. A cached credential costs nothing, so every region after
-// the first pays no fetch until it expires. The cache does not cancel a fetch
-// its caller gave up on, so a second fetch joins one still in flight: an STS
-// that answers within the two bounds gets the credentials in.
-func settleCredentials(ctx context.Context, rcfg map[string]string) (class string, cut bool) {
-	for range credentialFetches {
-		fctx, cancel := context.WithTimeout(ctx, probeTimeout())
-		err := fetchCredentials(fctx, rcfg)
-		var ne net.Error
-		timedOut := fctx.Err() != nil || (errors.As(err, &ne) && ne.Timeout())
-		cancel()
+// they are needed, so the probes time the regions' endpoints and not STS, and
+// no task waits on STS in turn. It returns the fault that kept them out
+// (credentialsFault: "" when they are in hand, or the credential endpoint
+// answered with a refusal, which is not the network's and fails the calls as
+// ever), and cut when ctx ended first. A cached credential costs nothing.
+//
+// The bound is on the fetch, not on each wait for it: the cache does not
+// cancel a fetch its caller gave up on, so a fetch that fails is fetched
+// again within the bound. A failure to connect is a fault only when the next
+// fetch fails to connect too, so a lone DNS or dial blip is not.
+func settleCredentials(ctx context.Context, rcfg map[string]string) (fault string, cut bool) {
+	return settleWith(ctx, func(fctx context.Context) error { return fetchCredentials(fctx, rcfg) })
+}
+
+// settleWith is settleCredentials over any fetch.
+func settleWith(ctx context.Context, fetch func(context.Context) error) (fault string, cut bool) {
+	bctx, cancel := context.WithTimeout(ctx, credentialBound)
+	defer cancel()
+	lastConnect := ""
+	for {
+		err := fetch(bctx)
 		switch {
 		case ctx.Err() != nil:
 			return "", true
 		case err == nil:
 			return "", false
+		case bctx.Err() != nil:
+			return credentialsFault(credentialsSource(err), fmt.Sprintf("no answer within %s", credentialBound)), false
 		case connectFailure(err) != "":
-			return connectFailure(err), false
-		case !timedOut:
-			log.FromContext(ctx).Warn().Err(err).Msg("credential fetch refused; the region's calls will fail on it as ever")
+			if lastConnect != "" {
+				return credentialsFault(credentialsSource(err), connectFailure(err)), false
+			}
+			lastConnect = connectFailure(err)
+		case timedOut(err):
+			// An attempt gave up waiting; the fetch is made again in the bound.
+		default:
+			log.FromContext(ctx).Warn().Err(err).Msg("credential fetch refused; the calls will fail on it as ever")
 			return "", false
 		}
-		log.FromContext(ctx).Warn().Dur("bound", probeTimeout()).Msg("STS did not hand out credentials within the bound")
+		log.FromContext(ctx).Warn().Err(err).Msg("credential fetch failed; fetching again within the bound")
 	}
-	return fmt.Sprintf("no answer within %s", probeTimeout()), false
 }
 
 // fetchCredentials retrieves the sweep's credentials for rcfg: through the
@@ -285,13 +305,69 @@ func lambdaProbe(rcfg map[string]string) func(context.Context) error {
 	}
 }
 
-// fromSTS reports whether err is a failed STS call somewhere in its chain:
-// the credential fetch (AssumeRole, AssumeRoleWithWebIdentity) runs inside
-// every call's first attempt, so a call can fail on STS before it ever dials
-// its own endpoint.
-func fromSTS(err error) bool {
+// Credential endpoints credentialsSource names.
+const (
+	stsSource  = "sts"
+	baseSource = "base"
+)
+
+// credentialsSource names the credential endpoint err failed on, "" when none
+// is in its chain: the credential fetch runs inside every call's first
+// attempt, so a call can fail there before it ever dials its own endpoint.
+// The base credentials (an instance's IMDS, a task's container endpoint) sit
+// under STS's AssumeRole in the chain, so they win when both are there.
+func credentialsSource(err error) string {
+	src := ""
 	for ; err != nil; err = errors.Unwrap(err) {
-		if op, ok := err.(*smithy.OperationError); ok && op.ServiceID == "STS" {
+		op, ok := err.(*smithy.OperationError)
+		if !ok {
+			continue
+		}
+		switch op.ServiceID {
+		case "ec2imds", "endpoint-credentials":
+			return baseSource
+		case "STS":
+			src = stsSource
+		}
+	}
+	return src
+}
+
+// credentialsFault is the connector-facing fault for a credential endpoint
+// that failed with class; an unnamed endpoint is STS, which a role's
+// credentials always come through.
+func credentialsFault(source, class string) string {
+	if source == baseSource {
+		return fmt.Sprintf("the base credentials (instance or task role) could not be fetched (%s)", class)
+	}
+	return fmt.Sprintf("STS endpoint unreachable from the collector's network (%s)", class)
+}
+
+// withCredentialsFault is err with the credentials fault in front when err is
+// a credential endpoint the network did not let answer, so the account check
+// failing on a silent STS says so, not just which call failed.
+func withCredentialsFault(err error) error {
+	src := credentialsSource(err)
+	if src == "" {
+		return err
+	}
+	class := connectFailure(err)
+	if class == "" && timedOut(err) {
+		class = "no answer"
+	}
+	if class == "" {
+		return err
+	}
+	return fmt.Errorf("%s: %w", credentialsFault(src, class), err)
+}
+
+// timedOut reports whether any error in err's chain is a wait that gave up (a
+// read window, a deadline). Every link is asked, not the first with a Timeout
+// method: url.Error has one that only looks one link down, and the SDK's
+// response timeout lacks net.Error's Temporary.
+func timedOut(err error) bool {
+	for ; err != nil; err = errors.Unwrap(err) {
+		if t, ok := err.(interface{ Timeout() bool }); ok && t.Timeout() {
 			return true
 		}
 	}
@@ -370,12 +446,12 @@ func (u unreachableRegions) apply(result *collect.Result) {
 		len(regions), noun, strings.Join(named, ", "), egressAdvice))
 }
 
-// credentialsUnreachable is the note for a sweep that stopped because STS
-// could not be reached for credentials: once for the sweep, not per region,
-// as it is no fault of any region.
-func credentialsUnreachable(result *collect.Result, class string, unread int) {
+// credentialsUnreachable is the note for a sweep that stopped because its
+// credentials could not be obtained (fault, credentialsFault): once for the
+// sweep, not per region, as it is no fault of any region.
+func credentialsUnreachable(result *collect.Result, fault string, unread int) {
 	result.Partial = true
 	result.PartialReasons = append(result.PartialReasons, fmt.Sprintf(
-		"STS endpoint unreachable from the collector's network (%s): credentials could not be obtained, so the sweep stopped with %d scopes not read; %s",
-		class, unread, egressAdvice))
+		"%s: credentials could not be obtained, so the sweep stopped with %d scopes not read; %s",
+		fault, unread, egressAdvice))
 }

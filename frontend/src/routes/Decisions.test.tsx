@@ -346,7 +346,7 @@ test("the banner says when the queue could not be read", async () => {
 // At 390 px a long resource id beside the title widened the page to 571 px:
 // the row wraps, and the id truncates instead of holding its full width.
 test("a repeated-escalation row wraps and truncates its resource id", async () => {
-  const arn = "arn:aws:iam::640168457429:role/a-very-long-role-name-that-does-not-fit-on-a-phone";
+  const arn = "arn:aws:iam::123456789012:role/a-very-long-role-name-that-does-not-fit-on-a-phone";
   server.use(
     meHandler("viewer"),
     http.get("/api/decisions", () => HttpResponse.json({ items: [decision], next_cursor: "" })),

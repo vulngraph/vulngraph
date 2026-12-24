@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build && touch ../web/dist/.gitkeep",
     "test": "NODE_ENV=test vitest run",
     "lint": "tsc -b --noEmit",
+    "budget": "bun scripts/bundle-budget.mjs",
     "gen:api": "openapi-typescript ../openapi/openapi.yaml -o src/lib/api.gen.ts"
   },
   "dependencies": {

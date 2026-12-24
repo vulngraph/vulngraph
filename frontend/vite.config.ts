@@ -33,6 +33,21 @@ export default defineConfig(({ mode }) => {
       // The CSP allows fonts from 'self' only (internal/httpsrv/security.go),
       // so a small font subset inlined as a data: URI would be blocked.
       assetsInlineLimit: (file: string) => (/\.(woff2?|ttf|otf)$/i.test(file) ? false : undefined),
+      rolldownOptions: {
+        output: {
+          // Pages are lazy routes (router.tsx). Libraries get their own chunks
+          // so a release that changes only app code leaves them cached, and
+          // the graph canvas loads only with a page that draws one.
+          codeSplitting: {
+            groups: [
+              { name: "react", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 20 },
+              { name: "tanstack", test: /node_modules[\\/]@tanstack[\\/]/, priority: 20 },
+              { name: "icons", test: /node_modules[\\/]lucide-react[\\/]/, priority: 20 },
+              { name: "graph-canvas", test: /node_modules[\\/](@xyflow|d3-[a-z]+)[\\/]/, priority: 20 },
+            ],
+          },
+        },
+      },
     },
     server: {
       proxy: {

@@ -1,18 +1,21 @@
 import { useRouterState } from "@tanstack/react-router";
-import type { ComponentType } from "react";
+import { lazy, Suspense, type ComponentType } from "react";
 import { Bell, BookOpen, Bot, Coins, EyeOff, Key, Palette, Plug2, ScrollText, Terminal, Users } from "lucide-react";
-import { PageHeader } from "../components/ui";
-import { ConnectorsSection } from "./Connectors";
-import { AlertsSection } from "./AlertChannels";
-import { PolicySection } from "./RemediationPolicy";
-import { APIKeysSection } from "./ApiKeys";
-import { SuppressionsSection } from "./Suppressions";
-import { UsersSection } from "./Users";
-import { MCPSection } from "./Mcp";
-import { LLMUsageSection } from "./LLMUsage";
-import { KnowledgeSection } from "./Knowledge";
-import { SkillsSection } from "./Skills";
-import { AppearanceSection } from "./Appearance";
+import { Loading, PageHeader } from "../components/ui";
+
+// Each section is its own chunk: the sidebar reads this registry on every
+// page, and only the open section's code should load.
+const ConnectorsSection = lazy(() => import("./Connectors").then((m) => ({ default: m.ConnectorsSection })));
+const AlertsSection = lazy(() => import("./AlertChannels").then((m) => ({ default: m.AlertsSection })));
+const PolicySection = lazy(() => import("./RemediationPolicy").then((m) => ({ default: m.PolicySection })));
+const APIKeysSection = lazy(() => import("./ApiKeys").then((m) => ({ default: m.APIKeysSection })));
+const SuppressionsSection = lazy(() => import("./Suppressions").then((m) => ({ default: m.SuppressionsSection })));
+const UsersSection = lazy(() => import("./Users").then((m) => ({ default: m.UsersSection })));
+const MCPSection = lazy(() => import("./Mcp").then((m) => ({ default: m.MCPSection })));
+const LLMUsageSection = lazy(() => import("./LLMUsage").then((m) => ({ default: m.LLMUsageSection })));
+const KnowledgeSection = lazy(() => import("./Knowledge").then((m) => ({ default: m.KnowledgeSection })));
+const SkillsSection = lazy(() => import("./Skills").then((m) => ({ default: m.SkillsSection })));
+const AppearanceSection = lazy(() => import("./Appearance").then((m) => ({ default: m.AppearanceSection })));
 
 // ── Section registry ────────────────────────────────────────────────────────
 // Single source of truth: each entry drives both its link in the app sidebar
@@ -67,7 +70,9 @@ export function Settings() {
   return (
     <div className="mx-auto max-w-3xl">
       <PageHeader title="Settings" subtitle="Connectors, alerting, remediation policy, and access controls." />
-      <Active />
+      <Suspense fallback={<Loading rows={6} />}>
+        <Active />
+      </Suspense>
     </div>
   );
 }

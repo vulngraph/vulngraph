@@ -14645,6 +14645,13 @@ var mutations = []Mutation{
 		New:  "_ = fmt.Errorf(\"SourceGroupsByID: %w\", err)\n\t\treturn out, nil",
 		Why:  "a failed package read answers \"no package groups with another\"",
 	},
+	{
+		Guard: "TestCodeScanFinding_TrivyPackageAlertTitledByCVEAndPackage", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas.go",
+		Old:  "Title:        codeScanTitle(a),",
+		New:  "Title:        a.Rule.Name,",
+		Why:  "a Trivy package alert is titled \"LanguageSpecificPackageVulnerability\", its rule's category",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

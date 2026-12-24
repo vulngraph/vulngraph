@@ -437,7 +437,7 @@ func codeScanFinding(r repo, a codeScanAlert, now time.Time) finding.Finding {
 		Source:       codeScanSource,
 		Type:         "code_vulnerability",
 		Severity:     codeScanSeverity(a.Rule.SecuritySeverityLevel, a.Rule.Severity),
-		Title:        a.Rule.Name,
+		Title:        codeScanTitle(a),
 		Description:  a.Rule.Description + descSuffix(a.MostRecentInstance.Message.Text, a.MostRecentInstance.Location.Path),
 		ResourceType: "github_repo",
 		ResourceID:   r.FullName,
@@ -677,6 +677,44 @@ func codeScanSeverity(secLevel, ruleSev string) finding.Severity {
 		return finding.SeverityLow
 	}
 	return finding.SeverityMedium
+}
+
+// packageRuleNames are the rule names Trivy's SARIF gives every package
+// vulnerability: a category, not a title. The rule id is the CVE, and the
+// alert's message names the package ("Package: openssl").
+var packageRuleNames = map[string]bool{
+	"OsPackageVulnerability":               true,
+	"LanguageSpecificPackageVulnerability": true,
+}
+
+// codeScanTitle is the alert's rule name, unless that is a package scanner's
+// category name: then the rule id (the CVE) and the package the message
+// names, else the rule's description, else the rule id.
+func codeScanTitle(a codeScanAlert) string {
+	if !packageRuleNames[a.Rule.Name] {
+		return a.Rule.Name
+	}
+	pkg := messageField(a.MostRecentInstance.Message.Text, "Package")
+	switch {
+	case a.Rule.ID != "" && pkg != "":
+		return a.Rule.ID + " in " + pkg
+	case a.Rule.Description != "":
+		return a.Rule.Description
+	case a.Rule.ID != "":
+		return a.Rule.ID
+	}
+	return a.Rule.Name
+}
+
+// messageField is the value of a "Name: value" line in an alert message, ""
+// when it has none.
+func messageField(msg, name string) string {
+	for line := range strings.SplitSeq(msg, "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), name+":"); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }
 
 // descSuffix appends message text and file path to the description when present.

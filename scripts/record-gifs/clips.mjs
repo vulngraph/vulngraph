@@ -25,7 +25,7 @@ export const SCENES = {
   posture: ['/compliance', ['hold', 1800], ['click', text('EC2 instances should not be internet-exposed')], ['hold', 2600], ['scroll', 380], ['hold', 2400]],
   drift: ['/investigate/drift', ['hold', 2200], ['scroll', 460], ['hold', 2600]],
   identity: ['/investigate/identity', ['hold', 2000], ['click', role('button', 'Fullscreen')], ['hold', 3200], ['click', role('button', 'Exit')], ['click', text('People', { exact: false })], ['hold', 2600]],
-  assets: ['/investigate/assets', ['hold', 1600], ['click', text('Internet-facing only')], ['hold', 1600], ['click', text('acme-web-1', { exact: true })], ['hold', 1600], ['click', last(/^findings$/i)], ['hold', 2000], ['click', last(/^blast radius$/i)], ['hold', 2800]],
+  assets: ['/investigate/assets', ['hold', 1600], ['click', role('button', /^Exposure:/)], ['hold', 600], ['click', text('Either', { exact: true })], ['hold', 1600], ['click', text('acme-web-1', { exact: true })], ['hold', 1600], ['click', last(/^findings$/i)], ['hold', 2000], ['click', last(/^blast radius$/i)], ['hold', 2800]],
   data: ['/investigate/dspm', ['hold', 2000], ['click', text('acme-customer-exports')], ['hold', 1600], ['click', last(/^findings$/i)], ['hold', 2800]],
   // Assumes the demo connector is already opted in to disk scanning (DISK_SCAN_ENABLED
   // on, mode existing snapshots) and its scan has finished: the web server reads, the batch worker is encrypted.

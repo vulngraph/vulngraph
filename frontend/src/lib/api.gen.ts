@@ -3831,7 +3831,10 @@ export interface components {
             score: number;
             score_band: components["schemas"]["ScoreBand"];
             known_exploited: boolean;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description The latest evaluation of the check that emitted this finding, re-stamped each time it runs again on a changed resource; it can be later than enriched_at without the score being stale. first_detected_at is the first detection.
+             */
             detected_at: string;
             /**
              * Format: date-time
@@ -4109,6 +4112,8 @@ export interface components {
                 type?: string;
                 check_id?: string;
                 title?: string;
+                /** @description The peer's own detection severity, as its page shows it; score_band is its enriched score's band. */
+                severity?: string;
                 score?: number;
                 score_band?: string;
             }[];

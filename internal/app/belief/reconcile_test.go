@@ -223,3 +223,29 @@ func TestReconcile_HighFloorNeverGroundsBelowHigh(t *testing.T) {
 	mf := Reconcile(SeverityInputs{FindingID: "f", ResourceID: "r", Score: 90, Band: "page", MustFixClass: "must_fix", HighFloor: true}, now)
 	require.Equal(t, finding.SeverityCritical, mf.Severity)
 }
+
+// An elevated verdict whose reason says its blast or deployment was not
+// measured is proposed, not confirmed, unless a page floor confirms the
+// severity on its own (KEV, active compromise).
+func TestReconcile_UnmeasuredEvidenceIsNotConfirmed(t *testing.T) {
+	now := time.Unix(0, 0)
+	cases := []struct {
+		name       string
+		reason     string
+		pageFloor  bool
+		wantStatus string
+	}{
+		{"blast unmeasured", "assumable from an internet-exposed asset · blast radius unmeasured", false, StatusProposed},
+		{"deployment unknown", "known-exploited (KEV) vulnerable package — where it runs is unknown", false, StatusProposed},
+		{"page floor confirms", "assumable from an internet-exposed asset · blast radius unmeasured", true, StatusConfirmed},
+		{"fully measured", "active privilege-escalation path · blast radius 12", false, StatusConfirmed},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			b := Reconcile(SeverityInputs{FindingID: "f", ResourceID: "r", Score: 65, Band: "high",
+				MustFixClass: "elevated", MustFixReason: c.reason, PageFloor: c.pageFloor}, now)
+			require.Equal(t, c.wantStatus, b.Status)
+			require.NoError(t, b.Validate())
+		})
+	}
+}

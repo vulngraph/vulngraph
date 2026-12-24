@@ -392,6 +392,7 @@ func scanFinding(rows driver.Rows) (Finding, error) {
 	fnd.ResolutionReason = ResolutionReason(resolution)
 	fnd.KnownExploited = knownExploited != 0
 	fnd.Unused = unused != 0
+	fnd.MustFixReason = CurrentMustFixReason(fnd.MustFixReason)
 	return fnd, nil
 }
 
@@ -410,8 +411,8 @@ const summaryLatestRows = `SELECT sev,band,owner,env,mfc,safe,counted,count() FR
 ) GROUP BY sev,band,owner,env,mfc,safe,counted`
 
 const clustersLatestRows = `SELECT check_id,
- argMax(title,score),argMax(severity,score),any(source),argMax(remediation,score),uniqExact(remediation),argMax(id,score),max(score),
- argMax(score_band,score),count(),uniq(resource_id),max(known_exploited),max(detected_at),count() OVER ()
+ argMax(title,score),argMax(severity,score),source,argMax(remediation,score),uniqExact(remediation),argMax(id,score),max(score),
+ argMax(score_band,score),count(),uniqExact(resource_id),max(known_exploited),max(detected_at),count() OVER ()
  FROM (
  SELECT legacy.id AS id,legacy.check_id AS check_id,legacy.source AS source,legacy.resource_id AS resource_id,
  legacy.title AS title,legacy.severity AS severity,legacy.remediation AS remediation,
@@ -422,4 +423,4 @@ const clustersLatestRows = `SELECT check_id,
  ) legacy LEFT JOIN (
   SELECT id,score,score_band,known_exploited FROM finding_enrichment FINAL
  ) fe ON legacy.id=fe.id
- ) GROUP BY check_id ORDER BY max(score) DESC,count() DESC LIMIT ?`
+ ) GROUP BY source,check_id ORDER BY max(score) DESC,count() DESC LIMIT ?`

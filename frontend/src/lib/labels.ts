@@ -43,23 +43,36 @@ export function assetTypeLabel(type?: string | null): string {
   return ASSET_TYPES[type] ?? humanize(type);
 }
 
-const SOURCES: Record<string, string> = {
-  aws_guardduty: "GuardDuty",
-  falco: "Falco",
-  gcp_scc: "GCP Security Command Center",
-  ghas_code_scanning: "GitHub code scanning",
-  ghas_secrets: "GitHub secret scanning",
-  iac_terraform: "Terraform (IaC)",
-  nuclei: "Nuclei",
+// FINDING_SOURCES labels every finding source the Go tree can produce
+// (coverage.DeclaredSources), plus the historical and runtime ones still in
+// storage. TestFrontendSourceLabelsCoverEveryDeclaredSource
+// (internal/app/coverage) fails when Go declares a source this map does not
+// name. It is the one map: the Findings source filter lists it, and every row
+// labels its source through sourceLabel.
+export const FINDING_SOURCES: Record<string, string> = {
+  cspm: "Posture checks",
   supply_chain: "Supply chain",
   vm_vuln: "VM vulnerabilities",
+  base_image: "Base images",
+  image_content: "Image contents",
+  iac: "Infrastructure as code",
+  iac_terraform: "Terraform (IaC)",
+  ci_access: "CI access",
+  aws_guardduty: "GuardDuty",
+  gcp_scc: "GCP Security Command Center",
+  azure_defender: "Microsoft Defender for Cloud",
+  ghas_code_scanning: "GitHub code scanning",
+  ghas_secrets: "GitHub secret scanning",
+  falco: "Falco",
+  runtime_sensor: "Runtime sensor",
+  nuclei: "Nuclei (historical)",
 };
 
 // sourceLabel names where a finding or asset came from: a finding source
 // ("supply_chain") or a connector type ("aws", "github").
 export function sourceLabel(source?: string | null): string {
   if (!source) return "";
-  return SOURCES[source] ?? humanize(source);
+  return FINDING_SOURCES[source] ?? humanize(source);
 }
 
 const FACTORS: Record<string, string> = {

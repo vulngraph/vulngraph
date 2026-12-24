@@ -217,6 +217,7 @@ var oldFindingContextKeys = map[string]string{
 	"$.Peers[].CheckID":                        "$.peers[].check_id",
 	"$.Peers[].Score":                          "$.peers[].score",
 	"$.Peers[].ScoreBand":                      "$.peers[].score_band",
+	"$.Peers[].Severity":                       "$.peers[].severity",
 	"$.Peers[].Title":                          "$.peers[].title",
 	"$.Peers[].Type":                           "$.peers[].type",
 	"$.Provenance.AccountID":                   "$.provenance.account_id",
@@ -227,6 +228,9 @@ var oldFindingContextKeys = map[string]string{
 	"$.Provenance.Environment":                 "$.provenance.environment",
 	"$.Provenance.Owner":                       "$.provenance.owner",
 	"$.Provenance.Region":                      "$.provenance.region",
+	"$.Provenance.Routed.Confidence":           "$.owner_confidence",
+	"$.Provenance.Routed.Source":               "$.owner_source",
+	"$.Provenance.Routed.Team":                 "$.owner_team",
 	"$.Provenance.SourceCandidates":            "$.provenance.source_candidates",
 	"$.Provenance.SourceConfidence":            "$.provenance.source_confidence",
 	"$.Provenance.SourceReason":                "$.provenance.source_reason",
@@ -279,6 +283,9 @@ var oldFindingContextKeys = map[string]string{
 var derivedFromOtherSources = map[string]string{
 	"$.Finding.Dependents":                "the live dependents read supersedes enrich's stamp",
 	"$.Finding.Unused":                    "the live liveness read supersedes enrich's stamp",
+	"$.Provenance.Routed.Confidence":      "the finding's own routed owner, copied into the decide context",
+	"$.Provenance.Routed.Source":          "the finding's own routed owner, copied into the decide context",
+	"$.Provenance.Routed.Team":            "the finding's own routed owner, copied into the decide context",
 	"$.SupplyChain.SBOMKnown":             "the SBOM counts are present exactly when it is true",
 	"$.Suppression.Suppression.FindingID": "the suppression's finding is this one",
 }

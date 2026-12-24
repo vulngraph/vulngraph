@@ -492,3 +492,21 @@ var ErrInvalidResolution = errors.New("finding: invalid resolution reason")
 // partial result: on the lifecycle paths a partial finding set that looks complete
 // silently under-resolves.
 var ErrResultTooLarge = errors.New("finding: result too large")
+
+// LegacyRoutineReason is the routine must-fix reason enrich wrote before it
+// said what the evidence shows rather than asserting a negative. A finding
+// scored before then keeps it until it is scored again.
+const LegacyRoutineReason = "no urgency evidence: not exploitable (no KEV, no privilege escalation path)"
+
+// RoutineReason is the routine reason enrich writes now
+// (enrich.NoExploitabilityEvidence, pinned equal by a test there).
+const RoutineReason = "no exploitability evidence (no KEV, no privilege-escalation path)"
+
+// CurrentMustFixReason reads a stored must-fix reason in the current wording:
+// the legacy routine reason becomes RoutineReason, anything else is unchanged.
+func CurrentMustFixReason(reason string) string {
+	if reason == LegacyRoutineReason {
+		return RoutineReason
+	}
+	return reason
+}

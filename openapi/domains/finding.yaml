@@ -610,7 +610,7 @@ components:
         score: { type: integer, minimum: 0, maximum: 100 }
         score_band: { $ref: '#/components/schemas/ScoreBand' }
         known_exploited: { type: boolean }
-        detected_at: { type: string, format: date-time }
+        detected_at: { type: string, format: date-time, description: 'The latest evaluation of the check that emitted this finding, re-stamped each time it runs again on a changed resource; it can be later than enriched_at without the score being stale. first_detected_at is the first detection.' }
         first_detected_at: { type: string, format: date-time, description: 'The first observation of this finding (detected_at is the latest). Absent when never established.' }
         last_observed_at: { type: string, format: date-time, description: 'When the emitting check last re-observed this finding. Absent when never set.' }
         resolved_at: { type: string, format: date-time, description: 'When the finding stopped being observed. Absent while it is open.' }
@@ -916,5 +916,8 @@ components:
               type: { type: string }
               check_id: { type: string }
               title: { type: string }
+              severity:
+                type: string
+                description: The peer's own detection severity, as its page shows it; score_band is its enriched score's band.
               score: { type: integer }
               score_band: { type: string }

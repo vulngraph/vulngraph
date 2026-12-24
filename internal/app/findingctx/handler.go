@@ -341,6 +341,7 @@ type peerResp struct {
 	Type      string `json:"type"`
 	CheckID   string `json:"check_id"`
 	Title     string `json:"title,omitempty"`
+	Severity  string `json:"severity,omitempty"`
 	Score     uint8  `json:"score"`
 	ScoreBand string `json:"score_band,omitempty"`
 }
@@ -488,7 +489,7 @@ func ToResponse(fc FindingContext) Response {
 		})
 	}
 	for _, p := range fc.Peers {
-		out.Peers = append(out.Peers, peerResp{Type: p.Type, CheckID: p.CheckID, Title: p.Title, Score: p.Score, ScoreBand: p.ScoreBand})
+		out.Peers = append(out.Peers, peerResp{Type: p.Type, CheckID: p.CheckID, Title: p.Title, Severity: string(p.Severity), Score: p.Score, ScoreBand: p.ScoreBand})
 	}
 	if sc := fc.SupplyChain; sc != nil {
 		out.RepositoryLineage = &repositoryLineageResp{

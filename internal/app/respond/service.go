@@ -451,7 +451,7 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 		BlastRadius:      blastCount,
 		BlastRadiusKnown: blastKnown,
 		// The floor flag is only meaningful on a measured walk.
-		BlastRadiusLowerBound: blastKnown && br.LowerBound != "",
+		BlastRadiusLowerBound: blastKnown && blastIsFloor(br),
 		CoVeConcerns:          cove.concerns,
 		PlanNotes:             planNotes,
 		EscalationReason:      escalationReason,
@@ -544,7 +544,7 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 			SampleCount:           conf.SampleCount,
 			BlastRadius:           blastCount,
 			BlastRadiusKnown:      blastKnown,
-			BlastRadiusLowerBound: blastKnown && br.LowerBound != "",
+			BlastRadiusLowerBound: blastKnown && blastIsFloor(br),
 			CoVeConcerns:          cove.concerns,
 			EscalationReason:      escalationReason,
 			SafetyBand:            safety,

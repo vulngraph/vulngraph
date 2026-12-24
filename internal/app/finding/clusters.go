@@ -9,8 +9,10 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 )
 
-// Cluster collapses every finding of one check into a single row — the unit a
-// human actually triages. The same check (e.g. an IAM privilege-escalation rule)
+// Cluster collapses every finding of one check from one source into a single
+// row — the unit a human actually triages. An IaC declaration (SourceIaC) of a
+// check is its own cluster: counted with the live findings of that check, it
+// would make the instance count disagree with every count of live resources. The same check (e.g. an IAM privilege-escalation rule)
 // fires on hundreds of resources; listing each instance buries ~20 real issues
 // under thousands of rows. A cluster carries the worst score/band across its
 // instances, how many there are, and how many distinct resources they hit.
@@ -51,14 +53,14 @@ const clustersByCheck = `SELECT
 		check_id,
 		argMax(title, score)       AS title,
 		argMax(severity, score)    AS severity,
-		any(source)                AS source,
+		source,
 		argMax(fix, score)         AS remediation,
 		uniqExact(fix)             AS remediations,
 		argMax(id, score)          AS top_finding_id,
 		max(score)                 AS max_score,
 		argMax(score_band, score)  AS worst_band,
 		count()                    AS instances,
-		uniq(resource_id)          AS resources,
+		uniqExact(resource_id)     AS resources,
 		max(known_exploited)       AS kev,
 		max(detected_at)           AS last_detected,
 		count() OVER ()            AS total_checks
@@ -95,7 +97,7 @@ const clustersByCheck = `SELECT
 			GROUP BY id
 		) fe ON legacy.id = fe.id
 	)
-	GROUP BY check_id
+	GROUP BY source, check_id
 	ORDER BY max_score DESC, instances DESC
 	LIMIT ?`
 

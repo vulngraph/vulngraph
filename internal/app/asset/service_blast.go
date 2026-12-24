@@ -355,7 +355,7 @@ func (s *Service) walkBlastRadius(ctx context.Context, seedID string, maxDepth i
 	endpoints:
 		for _, e := range hopEdges {
 			for _, to := range farEndpoints(e, frontier, dir, seen) {
-				if len(seen) >= maxNodeBudget {
+				if len(seen)-1 >= maxNodeBudget { // the seed is not its own reach
 					result.truncated = true
 					break endpoints
 				}

@@ -854,7 +854,9 @@ func TestBlastRadius_TruncatesAtNodeBudget(t *testing.T) {
 	br, err := svc.BlastRadius(context.Background(), "seed", 5)
 	require.NoError(t, err)
 	require.True(t, br.Truncated)
-	require.Len(t, br.Assets, maxNodeBudget, "the accepted portion of the final hop must be hydrated before returning")
+	// The budget counts reachable assets; the seed rides along at index 0, so
+	// a capped walk reads the same 500 as the engine's capped count.
+	require.Len(t, br.Assets, maxNodeBudget+1, "the accepted portion of the final hop must be hydrated before returning")
 	for _, a := range br.Assets {
 		require.NotEmpty(t, a.Name, "accepted nodes must carry their hydrated attributes")
 	}

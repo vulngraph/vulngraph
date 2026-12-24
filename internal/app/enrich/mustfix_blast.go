@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -77,4 +78,13 @@ func blastClause(in mustFixInputs) string {
 		return "blast radius unmeasured"
 	}
 	return ""
+}
+
+// ReasonLeavesEvidenceUnmeasured reports whether a must-fix reason says part
+// of its evidence was never read: an unmeasured blast radius, a deployment or
+// validity that is unknown, an escalation target not read. The phrasings that
+// carry those words are blastStaleDetail, kevDeployUnknownDetail and
+// unknownEscalationDetail in mustfix.go.
+func ReasonLeavesEvidenceUnmeasured(reason string) bool {
+	return strings.Contains(reason, "unmeasured") || strings.Contains(reason, "unknown") || strings.Contains(reason, "not read")
 }

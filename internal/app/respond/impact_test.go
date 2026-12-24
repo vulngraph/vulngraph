@@ -233,7 +233,7 @@ func TestFixLocationOf(t *testing.T) {
 			name:       "cloud console fallback when no repo",
 			prov:       Provenance{Connector: "aws", AccountID: "1234", Region: "eu-west-1"},
 			wantKind:   FixCloudConsole,
-			wantHintIn: "aws console",
+			wantHintIn: "AWS console",
 		},
 		{
 			name:     "unknown when nothing to point at",

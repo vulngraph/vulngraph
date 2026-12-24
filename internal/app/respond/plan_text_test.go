@@ -135,6 +135,7 @@ func TestCleanPlanText(t *testing.T) {
 		{"Observe; nothing depends on it..", "Observe; nothing depends on it."},
 		{"Observe; nothing depends on it..'", "Observe; nothing depends on it."},
 		{"Observe; nothing depends on it.'}", "Observe; nothing depends on it."},
+		{"It is named 'staging' and may be public. Harden it after review.'", "It is named 'staging' and may be public. Harden it after review."},
 		// Legitimate punctuation stays: an ellipsis, a quoted word, an
 		// abbreviation, a quote that closes one the text opened.
 		{"Wait for the next sweep...", "Wait for the next sweep..."},

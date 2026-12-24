@@ -155,6 +155,14 @@ func Reconcile(in SeverityInputs, now time.Time) Belief {
 			confidence, status = ConfidenceMedium, StatusProposed
 		}
 	}
+	// A verdict whose own reason says its reach or blast was not measured is
+	// the rule's answer on partial evidence: proposed, unless a page floor
+	// (KEV, active compromise) confirms the severity on its own.
+	if (in.MustFixClass == "must_fix" || in.MustFixClass == "elevated") && enrich.ReasonLeavesEvidenceUnmeasured(in.MustFixReason) && !in.PageFloor {
+		confidence, status = ConfidenceMedium, StatusProposed
+		claim += " — part of its evidence was not measured, so the verdict is not confirmed"
+		ev = append(ev, Evidence{Clause: "the must-fix reason names evidence that was not measured", Source: "evidence_gap", Fact: "unmeasured"})
+	}
 	if (in.MustFixClass == "must_fix" || in.MustFixClass == "elevated") && enrich.ReachModeled(in.MustFixReason) && !in.PageFloor {
 		confidence, status = ConfidenceMedium, StatusProposed
 		claim += " — the internet path is modeled from the graph, not observed, so the verdict is not confirmed"

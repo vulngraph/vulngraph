@@ -93,7 +93,7 @@ func verify(plan Plan, f finding.Finding, br asset.BlastRadius, blastKnown bool,
 	// counts as production: only a positive staging/dev classification escapes.
 	if env := seedEnvironment(br); env.Env.TreatAsProd() && destructive(plan.ActionClass) && f.Score >= 70 {
 		concerns = append(concerns, fmt.Sprintf(
-			"destructive action on a %s asset with high enriched score", envConcernLabel(env)))
+			"destructive action on %s with high enriched score", envConcernLabel(env)))
 	}
 
 	// Check 7 — marginal confidence for a destructive action. The gate parks
@@ -197,7 +197,7 @@ func seedEnvironment(br asset.BlastRadius) asset.EnvClassification {
 // "tagged production" from "we could not tell, so treated as production".
 func envConcernLabel(c asset.EnvClassification) string {
 	if c.Env == asset.EnvProd {
-		return "production"
+		return "a production asset"
 	}
-	return "unknown-environment (treated as production)"
+	return "an asset in an unknown environment (treated as production)"
 }

@@ -94,5 +94,5 @@ func (r *SignalCHRepo) FactorsAsOf(ctx context.Context, findingID string) ([]Fac
 	if err := json.Unmarshal([]byte(factorsJSON), &factors); err != nil {
 		return nil, time.Time{}, fmt.Errorf("Factors: unmarshal: %w", err)
 	}
-	return factors, asOf, nil
+	return currentFactorText(factors), asOf, nil
 }

@@ -84,6 +84,7 @@ type Service struct {
 	reach     ReachProvider            // nil => must-fix reachability unknown
 	blast     BlastRadiusCounter       // nil => must-fix blast unknown
 	scReach   SupplyChainReachProvider // nil => supply-chain must-fix reachability unknown
+	exposure  ExposureTierReader       // nil => a confirmed exposure edge is not read for the must-fix reason
 	rbac      RBACBindingResolver      // nil => k8s RBAC subject set unknown for Roles
 	beliefs   BeliefFormer             // nil => no belief formed
 	sso       SSOResolver              // nil => SSO grounding off (isControlled uses trust metadata only)
@@ -119,6 +120,13 @@ func WithSafetyProvider(p FixSafetyProvider) Option {
 // normally but carry no MustFixClass. Fail-open — nil providers leave it unknown.
 func WithMustFixProviders(reach ReachProvider, blast BlastRadiusCounter) Option {
 	return func(s *Service) { s.reach, s.blast = reach, blast }
+}
+
+// WithExposureTier lets a routine must-fix reason say that public access was
+// observed on the resource (observed_exposure.go), by the same exposure read
+// the finding detail uses. Without it, only the finding's own check counts.
+func WithExposureTier(r ExposureTierReader) Option {
+	return func(s *Service) { s.exposure = r }
 }
 
 // WithSupplyChainReach enables must-fix classification for supply-chain package
@@ -276,7 +284,7 @@ func (s *Service) prepare(ctx context.Context, f finding.Finding, sources []Sour
 					Msg("enrich: safety assessment panicked; left unknown")
 			}
 		}()
-		sig = assessSafety(ctx, s.safety, f, seed, s.now())
+		sig = assessSafety(ctx, s.safety, s.reach, f, seed, s.now())
 	}()
 	go func() {
 		defer wg.Done()
@@ -288,6 +296,7 @@ func (s *Service) prepare(ctx context.Context, f finding.Finding, sources []Sour
 			}
 		}()
 		mustFixClass, mustFixReason = assessMustFix(ctx, f, seed, s.reach, s.blast, s.scReach, s.sso, s.rbac, s.now())
+		mustFixReason = observedExposureReason(ctx, s.exposure, f, mustFixClass, mustFixReason)
 	}()
 	wg.Wait()
 	f.Dependents = clampU16(sig.Dependents)

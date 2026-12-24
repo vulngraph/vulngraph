@@ -309,6 +309,21 @@ func TestBlastPoints_AccountBreakdown(t *testing.T) {
 	}
 }
 
+// The detail counts one asset in the singular and names its walk, so it
+// cannot be read as the decision trace's decision-time count.
+func TestBlastPoints_DetailGrammar(t *testing.T) {
+	for n, want := range map[int]string{
+		0: "0 reachable assets at the last scoring",
+		1: "1 reachable asset at the last scoring",
+		3: "3 reachable assets at the last scoring",
+	} {
+		_, got := blastPoints(n, nil)
+		require.Equal(t, want, got)
+	}
+	_, capped := blastPoints(60, &BlastBreakdown{Total: 60, ByAccount: map[string]int{"a": 60}})
+	require.Contains(t, capped, "60 reachable assets at the last scoring (1 account(s) over")
+}
+
 // TestBlastPoints_Monotonic pins monotonicity: for
 // a fixed breakdown shape (always one dominant account), increasing the
 // reachable count must never DECREASE the score. The old breakdownThreshold

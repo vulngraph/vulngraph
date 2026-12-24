@@ -23,7 +23,7 @@ func TestAssessImpact_Dependents(t *testing.T) {
 			name:     "no dependents",
 			deps:     nil,
 			wantN:    0,
-			wantWord: "nothing routes to or runs as",
+			wantWord: "routes to or runs as this resource (0 dependents)",
 		},
 		{
 			name: "dedups by source",
@@ -43,14 +43,24 @@ func TestAssessImpact_Dependents(t *testing.T) {
 	}
 }
 
+// The impact pass does not know the action, so its zero-dependents line states
+// the measurement and never claims what "removing it" would do: a root MFA or
+// package-upgrade fix removes nothing.
+func TestAssessImpact_ZeroDependentsMakesNoActionClaim(t *testing.T) {
+	imp := assessImpact(ContextPack{}, asset.Asset{}, nil, true)
+	signals := joinSignals(imp.Signals)
+	require.Contains(t, signals, "(0 dependents)")
+	require.NotContains(t, signals, "remov")
+}
+
 // A failed dependents read is not "nothing depends on it": the signal says
-// unknown, the prompt says unknown, and the "removing it should not break"
-// line never appears.
+// unknown, the prompt says unknown, and the "(0 dependents)" line never
+// appears.
 func TestAssessImpact_UnknownDependents(t *testing.T) {
 	imp := assessImpact(ContextPack{Provenance: Provenance{AgeBucket: "stale"}}, asset.Asset{}, nil, false)
 	require.False(t, imp.DependentsKnown)
 	require.Contains(t, joinSignals(imp.Signals), "dependents unknown")
-	require.NotContains(t, joinSignals(imp.Signals), "should not break other assets")
+	require.NotContains(t, joinSignals(imp.Signals), "(0 dependents)")
 	lines := imp.PromptLines()
 	require.Contains(t, lines[0], "dependents=unknown")
 	require.NotContains(t, lines[0], "dependents=0")
@@ -75,7 +85,7 @@ func TestAssessImpact_UnreadSeedDependents(t *testing.T) {
 				require.Equal(t, SafetySafe, safetyBand(ClassModify, imp, ExposureFlags{}, Provenance{}))
 				return
 			}
-			require.NotContains(t, joinSignals(imp.Signals), "should not break other assets")
+			require.NotContains(t, joinSignals(imp.Signals), "(0 dependents)")
 			require.Contains(t, imp.PromptLines()[0], "dependents=unknown")
 			require.Equal(t, SafetyCaution, safetyBand(ClassModify, imp, ExposureFlags{}, Provenance{}))
 		})

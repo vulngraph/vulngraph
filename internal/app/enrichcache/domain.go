@@ -105,7 +105,12 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // out-of-inventory assume grants): a blast floor below the must-fix threshold
 // is unknown, never a small blast, and the blast factor scores the floor's
 // own count with no same-account discount.
-const LogicVersion = "v17"
+// v18: "safe to fix" needs positive evidence: a non-production environment and
+// a reach walk that measured no internet path. An exposure check or an identity
+// never qualifies, and an IAM role is risky only on observed recent use. A
+// routine finding whose own check observed public access says so in its reason,
+// and a directly exposed one's reach factor says observed rather than modeled.
+const LogicVersion = "v18"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

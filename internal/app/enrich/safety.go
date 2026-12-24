@@ -16,12 +16,14 @@ import (
 // graph structure alone (no LLM), on EVERY finding, so a freshly-onboarded
 // environment has an actionable "start here" worklist the moment its first sync
 // completes — rather than waiting for the per-finding reasoning backlog to reach
-// each one. The reasoncache safety_band (respond.SafetyBandFor) folds in the
-// chosen action class and supersedes this once a finding is reasoned; the class
-// names deliberately match it so the UI renders one vocabulary.
+// each one. Every finding surface (the Start-here list and the finding page)
+// shows this class, so they cannot disagree. The reasoncache safety_band
+// (respond.SafetyBandFor) grades one decision's chosen action and is shown with
+// that decision; the class names deliberately match so the UI renders one
+// vocabulary.
 const (
-	SafetySafe    = "safe"    // conservative: nothing depends on it AND it looks unused
-	SafetyCaution = "caution" // usage unconfirmed — verify before acting
+	SafetySafe    = "safe"    // positive evidence: live, no dependents, non-production, no internet path
+	SafetyCaution = "caution" // some of that evidence is missing — verify before acting
 	SafetyRisky   = "risky"   // depended-on, production, or internet-facing — a fix could disrupt
 )
 
@@ -132,9 +134,10 @@ type fixSafety struct {
 // Best-effort and fail-open: a nil provider, a finding with no resource, or a read
 // error yields a zero signal (Class "") rather than an error — enrichment must
 // still produce a score. seed is the finding's asset, fetched once by the caller
-// and shared with assessMustFix (a zero asset means not-yet-correlated). now is
-// the clock for the staleness heuristic.
-func assessSafety(ctx context.Context, p FixSafetyProvider, f finding.Finding, seed asset.Asset, now time.Time) fixSafety {
+// and shared with assessMustFix (a zero asset means not-yet-correlated). reach is
+// the internet-reach walk assessMustFix also reads; nil leaves reach unknown, which
+// keeps a finding off "safe". now is the clock for the staleness heuristic.
+func assessSafety(ctx context.Context, p FixSafetyProvider, reach ReachProvider, f finding.Finding, seed asset.Asset, now time.Time) fixSafety {
 	if p == nil || f.ResourceID == "" {
 		return fixSafety{}
 	}
@@ -153,27 +156,26 @@ func assessSafety(ctx context.Context, p FixSafetyProvider, f finding.Finding, s
 	dependents := len(seen)
 
 	// Same fail-open discipline as the deps read above: an exposed-edge lookup
-	// error must never silently default to exposed=false, which classifySafety
-	// would then read as a confirmed "not internet-facing" and could promote
-	// an actually-exposed resource to SafetySafe. Any tier counts: a possible
-	// exposure is still an internet-facing resource.
+	// error must never silently default to exposed=false. Any tier counts: a
+	// possible exposure is still an internet-facing resource.
 	exposed, err := p.HasExposureEdge(ctx, f.ResourceID)
 	if err != nil {
 		return fixSafety{}
 	}
-	present := isPresent(seed, now)
-	// Advisory band, so only a POSITIVE production classification marks the
-	// resource risky. Unknown stays its own state rather than becoming prod:
-	// most estates tag a minority of resources, and reading untagged as prod
-	// would empty the Start-here worklist on exactly the freshly-onboarded
-	// estates it exists for. Nothing here gates a mutation — respond's CoVe and
-	// safety band read the same classification fail-closed (TreatAsProd).
-	prod := asset.ClassifyEnvironment(seed).Env == asset.EnvProd
+	ev := safetyEvidence{
+		dependents:   dependents,
+		present:      isPresent(seed, now),
+		env:          asset.ClassifyEnvironment(seed).Env,
+		exposed:      exposed,
+		unreachable:  provenUnreachable(ctx, reach, f),
+		exposureRisk: f.Type == exposureFindingType,
+		identity:     IsIdentityResource(f.ResourceType),
+	}
 
 	sig := fixSafety{
 		Dependents: dependents,
 		Unused:     isInactive(seed),
-		Class:      classifySafety(dependents, present, prod, exposed),
+		Class:      classifySafety(ev),
 		FixTarget:  fixTargetOf(ctx, p, f, seed),
 	}
 	// Only the CLASS is withheld for an unassessable type. Dependents, Unused and
@@ -189,8 +191,41 @@ func assessSafety(ctx context.Context, p FixSafetyProvider, f finding.Finding, s
 	return sig
 }
 
-// roleIdleDays is how long an IAM role must have gone unused before an empty
-// dependents count may support "safe". Matches the 90 day dormancy threshold the
+// exposureFindingType is the check category (finding.Type) of a check whose
+// subject is the resource's internet exposure itself: a public endpoint, an open
+// port, an unauthenticated URL. Fixing one changes what the internet can reach,
+// so it is never a quick win however idle the resource looks.
+const exposureFindingType = "exposure"
+
+// provenUnreachable reports POSITIVE evidence that the resource is not
+// internet-facing: the reach walk measured it and found no path (reachNone).
+// Only a network-addressable type can carry that measurement (the walk reads
+// any other node as edgeless, which is no evidence — see assessMustFix), so an
+// identity, an account, a settings object or a bucket never has it. A walk
+// that failed, did not find the node, or found any path is not proof.
+func provenUnreachable(ctx context.Context, reach ReachProvider, f finding.Finding) bool {
+	if reach == nil || !IsNetworkReachableResource(f.ResourceType) {
+		return false
+	}
+	hops, ok, err := reach.InternetHops(ctx, f.ResourceID)
+	return err == nil && ok && hops == reachNone
+}
+
+// safetyEvidence is what classifySafety weighs.
+type safetyEvidence struct {
+	dependents int
+	present    bool
+	env        asset.Environment
+	exposed    bool // a fresh exposed_to_internet edge of any tier
+	// unreachable is positive evidence of no internet path (provenUnreachable);
+	// false means reachable OR unknown, and neither may grade safe.
+	unreachable  bool
+	exposureRisk bool // the finding's own check is about internet exposure
+	identity     bool // a principal: root, users, roles, service accounts
+}
+
+// roleIdleDays is how long an IAM role must have gone unused before its use no
+// longer marks a fix as disruptive. Matches the 90 day dormancy threshold the
 // identity checks and the admin right-sizing score use.
 const roleIdleDays = 90
 
@@ -198,53 +233,44 @@ const roleIdleDays = 90
 // role AWS reports no last-used date for.
 const roleNeverUsedDays = 9999
 
-// roleUsageGate stops an IAM role being graded safe on the strength of an empty
-// dependents count alone. A role's callers are mostly people and external
-// workloads that leave no edge in our graph, so 0 dependents is a lower bound.
-// "Safe" needs an observed last-used date at least roleIdleDays old. The collector
-// writes 9999 for a role AWS reports as never used, which says nothing about a
-// role created yesterday, so that sentinel falls back to the role's age
-// (created_days). An observed recent use is risky; a missing reading is unknown,
-// so caution. It only ever demotes.
+// roleUsageGate marks a fix to an IAM role risky when the role was observed in
+// use within roleIdleDays. A role's callers are mostly people and external
+// workloads that leave no edge in our graph, so 0 dependents is a lower bound
+// and the last-used date is the only evidence that someone relies on it. A
+// missing, unparseable or never-used reading says nothing either way and leaves
+// the class alone. It only ever escalates.
 func roleUsageGate(resourceType string, seed asset.Asset, class string) string {
-	if resourceType != "iam_role" || class != SafetySafe {
+	if resourceType != "iam_role" || class == "" || class == SafetyRisky {
 		return class
 	}
 	if seed.Metadata["last_used_observed"] != "true" {
-		return SafetyCaution
-	}
-	days, err := strconv.Atoi(seed.Metadata["last_used_days"])
-	if err == nil && days == roleNeverUsedDays {
-		age, ageErr := strconv.Atoi(seed.Metadata["created_days"])
-		if ageErr != nil || age < roleIdleDays {
-			return SafetyCaution
-		}
 		return class
 	}
-	switch {
-	case err != nil:
-		return SafetyCaution
-	case days < roleIdleDays:
-		return SafetyRisky
+	days, err := strconv.Atoi(seed.Metadata["last_used_days"])
+	if err != nil || days == roleNeverUsedDays || days >= roleIdleDays {
+		return class
 	}
-	return class
+	return SafetyRisky
 }
 
 // classifySafety is the conservative, action-independent band (see the class
-// consts). Pure — exhaustively table-tested. "safe" = "present and unreferenced":
-// the asset is still live (present), nothing routes to or runs as it (0
-// dependents), and it is neither production nor internet-facing. Gating on presence (not staleness) is what keeps the worklist to
-// genuinely actionable resources instead of dead/rotated ones whose finding is moot.
-func classifySafety(dependents int, present, prod, internetFacing bool) string {
-	if dependents > 0 || prod || internetFacing {
+// consts). Pure — exhaustively table-tested. Anything that marks a fix
+// disruptive (dependents, production, an exposure edge) is risky. "safe" needs
+// POSITIVE evidence on every axis the Start-here list promises: the resource is
+// live (present), nothing routes to or runs as it, it is classified non-production
+// (an unknown environment is not non-production), and the reach walk measured
+// no internet path (an unknown reach is not "not internet-facing"). A finding
+// about internet exposure, or on an identity (root, a user, a role), never
+// qualifies: its fix changes who or what can get in, whatever its dependents.
+// Everything else is caution — verify first.
+func classifySafety(ev safetyEvidence) string {
+	if ev.dependents > 0 || ev.env == asset.EnvProd || ev.exposed {
 		return SafetyRisky
 	}
-	if present {
-		return SafetySafe
+	if !ev.present || !ev.env.Known() || !ev.unreachable || ev.exposureRisk || ev.identity {
+		return SafetyCaution
 	}
-	// Not present (stale/gone/uncorrelated): can't confirm it's a live safe target,
-	// so verify rather than promote — never "safe" on the strength of an absence.
-	return SafetyCaution
+	return SafetySafe
 }
 
 // isPresent reports whether the asset is live — seen within the freshness window.

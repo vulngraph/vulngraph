@@ -35,7 +35,13 @@ type ReachProvider interface {
 // "exposure" (e.g. a GuardDuty threat detection or a misconfiguration check on
 // an internet-facing instance), even though it sits on a resource with a live
 // exposed_to_internet edge.
-type InternetReach struct{ Reach ReachProvider }
+//
+// Exposure, when set, tells an observed direct exposure from a modeled one for
+// the factor's wording; nil words every distance as modeled.
+type InternetReach struct {
+	Reach    ReachProvider
+	Exposure ExposureTierReader
+}
 
 func (InternetReach) Name() string { return sourceInternetReach }
 
@@ -67,10 +73,14 @@ func (r InternetReach) Evaluate(ctx context.Context, f finding.Finding) (Factor,
 		if exposureTypeCovers(f) {
 			return Factor{}, false, nil
 		}
+		detail := modeledReachDetail(hops)
+		if publicAccessObserved(ctx, r.Exposure, f) {
+			detail = observedExposureDetail
+		}
 		return Factor{
 			Source: sourceInternetReach,
 			Points: directExposurePoints,
-			Detail: modeledReachDetail(hops),
+			Detail: detail,
 		}, true, nil
 	case hops >= 1 && hops <= 3:
 		return Factor{

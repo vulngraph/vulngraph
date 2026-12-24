@@ -12,28 +12,40 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
+// noPath is a reach walk that measured no internet path to the resource.
+var noPath = fakeReach{hops: reachNone, ok: true}
+
+// quickWin is evidence that earns "safe": live, unreferenced, classified
+// non-production, and measured unreachable from the internet.
+var quickWin = safetyEvidence{present: true, env: asset.EnvDev, unreachable: true}
+
 func TestClassifySafety(t *testing.T) {
+	with := func(mut func(*safetyEvidence)) safetyEvidence {
+		ev := quickWin
+		mut(&ev)
+		return ev
+	}
 	cases := []struct {
-		name           string
-		dependents     int
-		present        bool
-		prod           bool
-		internetFacing bool
-		want           string
+		name string
+		ev   safetyEvidence
+		want string
 	}{
-		{"present unreferenced is safe", 0, true, false, false, SafetySafe},
-		{"present but prod is risky", 0, true, true, false, SafetyRisky},
-		{"present but internet-facing is risky", 0, true, false, true, SafetyRisky},
-		{"depended-on is risky", 3, true, false, false, SafetyRisky},
-		{"stale/gone (not present) is caution, not safe", 0, false, false, false, SafetyCaution},
-		{"depended-on and stale is risky", 1, false, false, false, SafetyRisky},
+		{"positive evidence on every axis is safe", quickWin, SafetySafe},
+		{"staging is non-production too", with(func(e *safetyEvidence) { e.env = asset.EnvStaging }), SafetySafe},
+		{"prod is risky", with(func(e *safetyEvidence) { e.env = asset.EnvProd }), SafetyRisky},
+		{"an exposure edge is risky", with(func(e *safetyEvidence) { e.exposed = true }), SafetyRisky},
+		{"depended-on is risky", with(func(e *safetyEvidence) { e.dependents = 3 }), SafetyRisky},
+		{"depended-on and stale is risky", with(func(e *safetyEvidence) { e.dependents = 1; e.present = false }), SafetyRisky},
+		{"stale/gone is caution", with(func(e *safetyEvidence) { e.present = false }), SafetyCaution},
+		{"unknown environment is caution, not non-production", with(func(e *safetyEvidence) { e.env = asset.EnvUnknown }), SafetyCaution},
+		{"unstamped environment is caution", with(func(e *safetyEvidence) { e.env = "" }), SafetyCaution},
+		{"unknown or reachable internet path is caution", with(func(e *safetyEvidence) { e.unreachable = false }), SafetyCaution},
+		{"an exposure check is never safe", with(func(e *safetyEvidence) { e.exposureRisk = true }), SafetyCaution},
+		{"an identity is never safe", with(func(e *safetyEvidence) { e.identity = true }), SafetyCaution},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := classifySafety(tc.dependents, tc.present, tc.prod, tc.internetFacing); got != tc.want {
-				t.Fatalf("classifySafety(%d,%v,%v,%v) = %q, want %q",
-					tc.dependents, tc.present, tc.prod, tc.internetFacing, got, tc.want)
-			}
+			require.Equal(t, tc.want, classifySafety(tc.ev))
 		})
 	}
 }
@@ -58,13 +70,12 @@ func TestIsPresent(t *testing.T) {
 	}
 }
 
-// The safety band reads asset.ClassifyEnvironment: only a positive prod
-// classification makes an otherwise-safe resource risky. Unknown is its own
-// state on this ADVISORY band and does not demote to risky (the mutation-gating
-// readers in respond treat it as prod instead).
+// The safety band reads asset.ClassifyEnvironment. Production is risky, and
+// only a positive non-production classification can be safe: an untagged or
+// conflicting resource is unknown, and unknown is never "not production".
 func TestAssessSafety_Environment(t *testing.T) {
 	now := time.Date(2026, 7, 7, 0, 0, 0, 0, time.UTC)
-	fnd := finding.Finding{ResourceID: "iam_role:abandoned"}
+	fnd := finding.Finding{ResourceID: "i-idle", ResourceType: "ec2_instance"}
 	for _, tc := range []struct {
 		name string
 		seed asset.Asset
@@ -73,15 +84,62 @@ func TestAssessSafety_Environment(t *testing.T) {
 		{"tagged prod is risky", asset.Asset{Tags: map[string]string{"example.io/env": "prod"}}, SafetyRisky},
 		{"metadata prod is risky", asset.Asset{Metadata: map[string]string{"environment": "production"}}, SafetyRisky},
 		{"GCP prod project is risky", asset.Asset{AccountID: "acme-prod-1"}, SafetyRisky},
-		{"staging stays safe", asset.Asset{Tags: map[string]string{"env": "staging"}}, SafetySafe},
-		{"dev stays safe", asset.Asset{Tags: map[string]string{"stage": "dev"}}, SafetySafe},
-		{"unknown is not promoted to prod", asset.Asset{Tags: map[string]string{"team": "payments"}}, SafetySafe},
-		{"conflicting env tags are unknown, not prod", asset.Asset{Tags: map[string]string{"env": "prod", "stage": "dev"}}, SafetySafe},
+		{"staging is safe", asset.Asset{Tags: map[string]string{"env": "staging"}}, SafetySafe},
+		{"dev is safe", asset.Asset{Tags: map[string]string{"stage": "dev"}}, SafetySafe},
+		{"unknown is caution", asset.Asset{Tags: map[string]string{"team": "payments"}}, SafetyCaution},
+		{"conflicting env tags are caution", asset.Asset{Tags: map[string]string{"env": "prod", "stage": "dev"}}, SafetyCaution},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.seed.LastSeen = now.Add(-time.Hour)
 			p := fakeSafetyProvider{seed: tc.seed}
-			require.Equal(t, tc.want, assessSafety(context.Background(), p, fnd, p.seed, now).Class)
+			require.Equal(t, tc.want, assessSafety(context.Background(), p, noPath, fnd, p.seed, now).Class)
+		})
+	}
+}
+
+// "Not internet-facing" needs the reach walk to have measured no path. A
+// failed walk, a node the walk did not find, any path at all, or a type the
+// walk cannot measure (an account, a bucket) is not that evidence.
+func TestAssessSafety_ReachMustBeMeasuredUnreachable(t *testing.T) {
+	now := time.Date(2026, 7, 7, 0, 0, 0, 0, time.UTC)
+	dev := asset.Asset{LastSeen: now.Add(-time.Hour), Tags: map[string]string{"env": "dev"}}
+	vm := finding.Finding{ResourceID: "i-1", ResourceType: "ec2_instance"}
+	for _, tc := range []struct {
+		name  string
+		reach ReachProvider
+		f     finding.Finding
+		want  string
+	}{
+		{"measured no path is safe", noPath, vm, SafetySafe},
+		{"no reach provider is caution", nil, vm, SafetyCaution},
+		{"walk error is caution", fakeReach{err: errors.New("graph down")}, vm, SafetyCaution},
+		{"node not found is caution", fakeReach{hops: reachNone, ok: false}, vm, SafetyCaution},
+		{"direct exposure is caution", fakeReach{hops: 0, ok: true}, vm, SafetyCaution},
+		{"a transitive path is caution", fakeReach{hops: 3, ok: true}, vm, SafetyCaution},
+		{"an account the walk cannot measure is caution", noPath, finding.Finding{ResourceID: "111122223333", ResourceType: "cloud_account"}, SafetyCaution},
+		{"a settings object is caution", noPath, finding.Finding{ResourceID: "settings", ResourceType: "aws_account_settings"}, SafetyCaution},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := assessSafety(context.Background(), fakeSafetyProvider{seed: dev}, tc.reach, tc.f, dev, now)
+			require.Equal(t, tc.want, got.Class)
+		})
+	}
+}
+
+// The audit's Start-here rows: exposure checks and the root account were
+// listed as safe to fix. Neither qualifies, whatever the evidence beside it.
+func TestAssessSafety_ExposureAndIdentityChecksNeverSafe(t *testing.T) {
+	now := time.Date(2026, 7, 7, 0, 0, 0, 0, time.UTC)
+	dev := asset.Asset{LastSeen: now.Add(-time.Hour), Tags: map[string]string{"env": "dev"}}
+	for _, f := range []finding.Finding{
+		{ResourceID: "fn", ResourceType: "lambda_function", Type: "exposure", CheckID: "aws-lambda-function-url-no-iam-auth"},
+		{ResourceID: "sg-1", ResourceType: "security_group", Type: "exposure", CheckID: "aws-sg-open-database-ports"},
+		{ResourceID: "arn:aws:iam::111122223333:root", ResourceType: "iam_user", Type: "misconfiguration", CheckID: "aws-iam-root-no-mfa"},
+		{ResourceID: "arn:aws:iam::111122223333:role/idle", ResourceType: "iam_role", Type: "hygiene"},
+	} {
+		t.Run(f.CheckID+f.ResourceType, func(t *testing.T) {
+			got := assessSafety(context.Background(), fakeSafetyProvider{seed: dev}, noPath, f, dev, now)
+			require.Equal(t, SafetyCaution, got.Class)
 		})
 	}
 }
@@ -130,19 +188,21 @@ func (f fakeSafetyProvider) HasExposureEdge(context.Context, string) (bool, erro
 
 func TestAssessSafety(t *testing.T) {
 	now := time.Date(2026, 7, 7, 0, 0, 0, 0, time.UTC)
-	fnd := finding.Finding{ResourceID: "iam_role:abandoned"}
+	fnd := finding.Finding{ResourceID: "i-abandoned", ResourceType: "ec2_instance"}
 
-	t.Run("present unreferenced inactive principal is safe", func(t *testing.T) {
+	t.Run("present unreferenced inactive principal carries its evidence but is not safe", func(t *testing.T) {
 		p := fakeSafetyProvider{
 			seed: asset.Asset{
 				AccountID: "111122223333", Region: "eu-west-1",
 				LastSeen: now.Add(-1 * time.Hour), // fresh → present
+				Tags:     map[string]string{"env": "dev"},
 				Metadata: map[string]string{"inactive": "true"},
 			},
 		}
-		got := assessSafety(context.Background(), p, fnd, p.seed, now)
-		if got.Class != SafetySafe {
-			t.Fatalf("Class = %q, want safe", got.Class)
+		role := finding.Finding{ResourceID: "iam_role:abandoned", ResourceType: "iam_role"}
+		got := assessSafety(context.Background(), p, noPath, role, p.seed, now)
+		if got.Class != SafetyCaution {
+			t.Fatalf("Class = %q, want caution (an identity never qualifies)", got.Class)
 		}
 		if !got.Unused || got.Dependents != 0 {
 			t.Fatalf("Unused=%v Dependents=%d, want true/0", got.Unused, got.Dependents)
@@ -153,8 +213,8 @@ func TestAssessSafety(t *testing.T) {
 	})
 
 	t.Run("stale (gone) is caution, never safe", func(t *testing.T) {
-		p := fakeSafetyProvider{seed: asset.Asset{LastSeen: now.Add(-40 * 24 * time.Hour)}}
-		if got := assessSafety(context.Background(), p, fnd, p.seed, now); got.Class != SafetyCaution {
+		p := fakeSafetyProvider{seed: asset.Asset{LastSeen: now.Add(-40 * 24 * time.Hour), Tags: map[string]string{"env": "dev"}}}
+		if got := assessSafety(context.Background(), p, noPath, fnd, p.seed, now); got.Class != SafetyCaution {
 			t.Fatalf("Class = %q, want caution", got.Class)
 		}
 	})
@@ -166,7 +226,7 @@ func TestAssessSafety(t *testing.T) {
 				"dns_points_to": {{SrcID: "dns:a"}, {SrcID: "dns:b"}, {SrcID: "dns:a"}}, // one dup
 			},
 		}
-		got := assessSafety(context.Background(), p, fnd, p.seed, now)
+		got := assessSafety(context.Background(), p, noPath, fnd, p.seed, now)
 		if got.Dependents != 2 {
 			t.Fatalf("Dependents = %d, want 2 (distinct)", got.Dependents)
 		}
@@ -181,38 +241,34 @@ func TestAssessSafety(t *testing.T) {
 				"deploys_to": {{SrcID: "github_repo:org/app", Properties: map[string]string{"confidence": "high"}}},
 			},
 		}
-		got := assessSafety(context.Background(), p, fnd, p.seed, now)
+		got := assessSafety(context.Background(), p, noPath, fnd, p.seed, now)
 		if got.FixTarget != "repo:github_repo:org/app" {
 			t.Fatalf("FixTarget = %q", got.FixTarget)
 		}
 	})
 
 	t.Run("fail-open: nil provider and no resource", func(t *testing.T) {
-		if got := assessSafety(context.Background(), nil, fnd, asset.Asset{}, now); got.Class != "" {
+		if got := assessSafety(context.Background(), nil, noPath, fnd, asset.Asset{}, now); got.Class != "" {
 			t.Fatalf("nil provider Class = %q, want empty", got.Class)
 		}
-		if got := assessSafety(context.Background(), fakeSafetyProvider{}, finding.Finding{}, asset.Asset{}, now); got.Class != "" {
+		if got := assessSafety(context.Background(), fakeSafetyProvider{}, noPath, finding.Finding{}, asset.Asset{}, now); got.Class != "" {
 			t.Fatalf("no-resource Class = %q, want empty", got.Class)
 		}
 	})
 
 	t.Run("fail-open: dependents read error leaves band unknown", func(t *testing.T) {
 		p := fakeSafetyProvider{edgesErr: errors.New("graph down")}
-		if got := assessSafety(context.Background(), p, fnd, p.seed, now); got.Class != "" {
+		if got := assessSafety(context.Background(), p, noPath, fnd, p.seed, now); got.Class != "" {
 			t.Fatalf("edges error Class = %q, want empty", got.Class)
 		}
 	})
 
 	// A HasExposureEdge error must not be discarded (exposed, _ := ...) and
-	// silently default to exposed=false — which classifySafety could read as a confirmed "not
-	// internet-facing" and promote an ACTUALLY-exposed, present, no-dependent
-	// resource to SafetySafe. present=true + prod=false + dependents=0 is
-	// exactly the shape that would produce SafetySafe on that bug; this
-	// asserts it produces unknown ("") instead, the same fail-open treatment
-	// the dependents-error case above already gets.
+	// silently default to exposed=false. Every other axis here earns "safe",
+	// so this asserts the error produces unknown ("") instead.
 	t.Run("fail-open: exposed-edge read error leaves band unknown, never SafetySafe", func(t *testing.T) {
-		p := fakeSafetyProvider{seed: asset.Asset{ID: "i-1", LastSeen: now}, exposeErr: errors.New("graph down")}
-		got := assessSafety(context.Background(), p, fnd, p.seed, now)
+		p := fakeSafetyProvider{seed: asset.Asset{ID: "i-1", LastSeen: now, Tags: map[string]string{"env": "dev"}}, exposeErr: errors.New("graph down")}
+		got := assessSafety(context.Background(), p, noPath, fnd, p.seed, now)
 		if got.Class != "" {
 			t.Fatalf("exposed-edge error Class = %q, want empty (never SafetySafe on an unmeasured exposure)", got.Class)
 		}
@@ -301,7 +357,7 @@ func TestAssessSafety_DependencyClassesAreNotSafe(t *testing.T) {
 			}
 			p := fakeSafetyProvider{seed: present, into: map[string][]asset.Edge{tc.edgeType: edges}}
 
-			got := assessSafety(context.Background(), p, finding.Finding{ResourceID: tc.resourceID}, present, now)
+			got := assessSafety(context.Background(), p, noPath, finding.Finding{ResourceID: tc.resourceID}, present, now)
 
 			if got.Dependents != tc.wantDeps {
 				t.Fatalf("Dependents = %d, want %d", got.Dependents, tc.wantDeps)
@@ -314,22 +370,24 @@ func TestAssessSafety_DependencyClassesAreNotSafe(t *testing.T) {
 }
 
 // The regression the widening must not cause: an unreferenced resource of an
-// ASSESSABLE type is still safe. The fix must discriminate, not blanket-risky.
+// ASSESSABLE type, with the positive evidence, is still safe. The fix must
+// discriminate, not blanket-risky.
 func TestAssessSafety_UnreferencedResourceStaysSafe(t *testing.T) {
 	now := time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC)
-	present := asset.Asset{LastSeen: now.Add(-1 * time.Hour), Metadata: map[string]string{"last_used_observed": "true", "last_used_days": "200"}}
+	present := asset.Asset{LastSeen: now.Add(-1 * time.Hour), Tags: map[string]string{"env": "dev"}}
 	p := fakeSafetyProvider{seed: present}
 
-	f := finding.Finding{ResourceID: "arn:aws:iam::1:role/abandoned", ResourceType: "iam_role"}
-	if got := assessSafety(context.Background(), p, f, present, now); got.Class != SafetySafe {
+	f := finding.Finding{ResourceID: "i-abandoned", ResourceType: "ec2_instance"}
+	if got := assessSafety(context.Background(), p, noPath, f, present, now); got.Class != SafetySafe {
 		t.Fatalf("Class = %q, want safe", got.Class)
 	}
 }
 
 // A secret whose IAM policy the collector could not read has no accesses_secret
 // edges for a reason unrelated to who reads it: zero dependents there is not a
-// measurement, so it gets no class rather than "safe". The same secret with its
-// policy read stays safe, so the rule discriminates.
+// measurement, so it gets no class at all. The same secret with its policy read
+// gets a class (caution: a secret has no reach measurement to prove it is not
+// internet-facing), so the rule discriminates.
 func TestAssessSafety_UnreadDependentsCarryNoClass(t *testing.T) {
 	now := time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC)
 	f := finding.Finding{ResourceID: "proj/secret/db-password", ResourceType: "gcp_secret"}
@@ -338,12 +396,12 @@ func TestAssessSafety_UnreadDependentsCarryNoClass(t *testing.T) {
 		want  string
 	}{
 		{known: "false", want: ""},
-		{known: "true", want: SafetySafe},
+		{known: "true", want: SafetyCaution},
 	} {
 		t.Run("accessors_known="+tc.known, func(t *testing.T) {
 			seed := asset.Asset{Type: "gcp_secret", LastSeen: now.Add(-1 * time.Hour),
 				Metadata: map[string]string{asset.MetaAccessorsKnown: tc.known}}
-			got := assessSafety(context.Background(), fakeSafetyProvider{seed: seed}, f, seed, now)
+			got := assessSafety(context.Background(), fakeSafetyProvider{seed: seed}, noPath, f, seed, now)
 			require.Equal(t, tc.want, got.Class)
 			require.Zero(t, got.Dependents)
 		})
@@ -359,13 +417,14 @@ func TestAssessSafety_LoadBalancerRouteIsADependent(t *testing.T) {
 	p := fakeSafetyProvider{seed: seed, into: map[string][]asset.Edge{
 		"routes_to": {{SrcID: "alb", DstID: "svc", EdgeType: "routes_to"}},
 	}}
-	got := assessSafety(context.Background(), p, f, seed, now)
+	got := assessSafety(context.Background(), p, noPath, f, seed, now)
 	require.Equal(t, 1, got.Dependents)
 	require.Equal(t, SafetyRisky, got.Class)
 }
 
 // AWS depends on a service-linked role from inside the service, so zero inbound
-// edges in our graph says nothing about who relies on it: no class, never safe.
+// edges in our graph says nothing about who relies on it: no class. An ordinary
+// role gets one, and as an identity it is never safe.
 func TestAssessSafety_ServiceLinkedRoleCarriesNoClass(t *testing.T) {
 	now := time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
@@ -376,23 +435,23 @@ func TestAssessSafety_ServiceLinkedRoleCarriesNoClass(t *testing.T) {
 	}{
 		{"service-linked by ARN", "arn:aws:iam::111122223333:role/aws-service-role/elasticloadbalancing.amazonaws.com/AWSServiceRoleForElasticLoadBalancing", "", ""},
 		{"service-linked by path metadata", "AWSServiceRoleForExample", "/aws-service-role/example.amazonaws.com/", ""},
-		{"ordinary role", "arn:aws:iam::111122223333:role/deploy", "/", SafetySafe},
-		{"service-role path is not service-linked", "arn:aws:iam::111122223333:role/service-role/app", "/service-role/", SafetySafe},
+		{"ordinary role", "arn:aws:iam::111122223333:role/deploy", "/", SafetyCaution},
+		{"service-role path is not service-linked", "arn:aws:iam::111122223333:role/service-role/app", "/service-role/", SafetyCaution},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := finding.Finding{ResourceID: tc.id, ResourceType: "iam_role"}
 			seed := asset.Asset{ID: tc.id, Type: "iam_role", LastSeen: now.Add(-time.Hour), Metadata: map[string]string{"path": tc.path, "last_used_observed": "true", "last_used_days": "200"}}
-			got := assessSafety(context.Background(), fakeSafetyProvider{seed: seed}, f, seed, now)
+			got := assessSafety(context.Background(), fakeSafetyProvider{seed: seed}, noPath, f, seed, now)
 			require.Equal(t, tc.want, got.Class)
 		})
 	}
 }
 
-// The production symptom: iam_role findings graded safe by enrichment and
-// must-fix by the classifier, which INV-4 then had to repair on every pass. A
-// role's dependents count is a lower bound (people assume SSO roles through the
-// IdP and no edge records a caller), so "safe" needs positive idle evidence.
-func TestAssessSafety_IAMRoleSafeNeedsIdleEvidence(t *testing.T) {
+// A role is an identity, so it is never safe; what its usage evidence decides
+// is whether a fix is risky. A role's dependents count is a lower bound (people
+// assume SSO roles through the IdP and no edge records a caller), so an observed
+// recent use is what says someone relies on it.
+func TestAssessSafety_IAMRoleRecentUseIsRisky(t *testing.T) {
 	now := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
 	const ssoID = "arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_AdminAccess_0123456789abcdef"
 	const plainID = "arn:aws:iam::111122223333:role/deploy"
@@ -407,34 +466,26 @@ func TestAssessSafety_IAMRoleSafeNeedsIdleEvidence(t *testing.T) {
 		{"sso admin role with no edges carries no class", ssoID, map[string]string{"path": "/aws-reserved/sso.amazonaws.com/"}, ""},
 		{"sso role observed idle still carries no class", ssoID, idle, ""},
 		{"plain role with no usage reading is caution", plainID, nil, SafetyCaution},
-		{"plain role with unobserved last-used is caution", plainID, map[string]string{"last_used_days": "200"}, SafetyCaution},
+		{"plain role with unobserved last-used is caution", plainID, map[string]string{"last_used_days": "3"}, SafetyCaution},
 		{"plain role with unparseable last-used is caution", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "x"}, SafetyCaution},
 		{"plain role used recently is risky", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "3"}, SafetyRisky},
-		{"plain role observed idle is safe", plainID, idle, SafetySafe},
 		{"plain role used 89 days ago is risky", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "89"}, SafetyRisky},
-		{"plain role used 90 days ago is safe", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "90"}, SafetySafe},
-		{"never used, created 200d ago is safe", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "9999", "created_days": "200"}, SafetySafe},
-		{"never used, created 90d ago is safe", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "9999", "created_days": "90"}, SafetySafe},
-		{"never used, created 89d ago is caution", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "9999", "created_days": "89"}, SafetyCaution},
-		{"never used, created 5d ago is caution", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "9999", "created_days": "5"}, SafetyCaution},
-		{"never used, no created_days is caution", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "9999"}, SafetyCaution},
-		{"never used, unparseable created_days is caution", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "9999", "created_days": "x"}, SafetyCaution},
+		{"plain role observed idle is caution", plainID, idle, SafetyCaution},
+		{"plain role used 90 days ago is caution", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "90"}, SafetyCaution},
+		{"never used is caution", plainID, map[string]string{"last_used_observed": "true", "last_used_days": "9999"}, SafetyCaution},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			f := finding.Finding{ResourceID: tc.id, ResourceType: "iam_role"}
-			seed := asset.Asset{ID: tc.id, Type: "iam_role", LastSeen: now.Add(-time.Hour), Metadata: tc.meta}
-			got := assessSafety(context.Background(), fakeSafetyProvider{seed: seed}, f, seed, now)
+			seed := asset.Asset{ID: tc.id, Type: "iam_role", LastSeen: now.Add(-time.Hour), Tags: map[string]string{"env": "dev"}, Metadata: tc.meta}
+			got := assessSafety(context.Background(), fakeSafetyProvider{seed: seed}, noPath, f, seed, now)
 			require.Equal(t, tc.want, got.Class)
 
-			// A must-fix role never reaches INV-4 with a safe class, except where
-			// idle evidence really backs it (those rows stay safe and are repaired).
+			// A must-fix role never reaches INV-4 with a safe class.
 			f.SafetyClass = got.Class
 			res := reconcileConsistency(f, Score{}, MustFix, "privesc")
-			if got.Class != SafetySafe {
-				require.NotContains(t, res.Violations, consistencyInvSafeMustFix)
-				require.Equal(t, got.Class, res.SafetyClass)
-			}
+			require.NotContains(t, res.Violations, consistencyInvSafeMustFix)
+			require.Equal(t, got.Class, res.SafetyClass)
 		})
 	}
 }
@@ -473,7 +524,7 @@ func TestAssessSafety_UnassessableTypesCarryNoClass(t *testing.T) {
 			p := fakeSafetyProvider{seed: present, into: tc.into}
 			f := finding.Finding{ResourceID: tc.resourceID, ResourceType: tc.resourceType}
 
-			got := assessSafety(context.Background(), p, f, present, now)
+			got := assessSafety(context.Background(), p, noPath, f, present, now)
 
 			if got.Class != "" {
 				t.Fatalf("Class = %q, want empty — the model cannot answer for %s", got.Class, tc.resourceType)
@@ -520,7 +571,7 @@ func TestFixTargetOf_DefinedInBeatsDeploysToAndConsole(t *testing.T) {
 	}
 	f := finding.Finding{ResourceID: "arn:aws:iam::1:role/r"}
 
-	got := assessSafety(context.Background(), p, f, p.seed, time.Now())
+	got := assessSafety(context.Background(), p, noPath, f, p.seed, time.Now())
 
 	if got.FixTarget != "repo:contoso/terraform-modules" {
 		t.Fatalf("FixTarget = %q, want the declaring repo", got.FixTarget)
@@ -539,7 +590,7 @@ func TestFixTargetOf_DefinedInPrefersHighConfidence(t *testing.T) {
 	}
 	f := finding.Finding{ResourceID: "r"}
 
-	got := assessSafety(context.Background(), p, f, asset.Asset{}, time.Now())
+	got := assessSafety(context.Background(), p, noPath, f, asset.Asset{}, time.Now())
 
 	if got.FixTarget != "repo:org/exact" {
 		t.Fatalf("FixTarget = %q, want the high-confidence declaration", got.FixTarget)
@@ -554,7 +605,7 @@ func TestFixTargetOf_FallsBackWhenNoIaCOwner(t *testing.T) {
 	}
 	f := finding.Finding{ResourceID: "r"}
 
-	if got := assessSafety(context.Background(), p, f, p.seed, time.Now()); got.FixTarget != "repo:org/app" {
+	if got := assessSafety(context.Background(), p, noPath, f, p.seed, time.Now()); got.FixTarget != "repo:org/app" {
 		t.Fatalf("FixTarget = %q, want the deploys_to repo", got.FixTarget)
 	}
 }
@@ -567,7 +618,7 @@ func TestFixTargetOf_DefinedInErrorFallsThrough(t *testing.T) {
 	}
 	f := finding.Finding{ResourceID: "r"}
 
-	if got := assessSafety(context.Background(), p, f, p.seed, time.Now()); got.FixTarget != "console:111122223333" {
+	if got := assessSafety(context.Background(), p, noPath, f, p.seed, time.Now()); got.FixTarget != "console:111122223333" {
 		t.Fatalf("FixTarget = %q, want the console fallback", got.FixTarget)
 	}
 }
@@ -644,14 +695,14 @@ func TestAssessSafety_RepoLinkNeverChangesTheClass(t *testing.T) {
 	now := time.Now()
 	seed := asset.Asset{AccountID: "1", LastSeen: now}
 	f := finding.Finding{ResourceID: "r", ResourceType: "k8s_pod"}
-	base := assessSafety(context.Background(), fakeSafetyProvider{seed: seed}, f, seed, now)
+	base := assessSafety(context.Background(), fakeSafetyProvider{seed: seed}, noPath, f, seed, now)
 	for _, conf := range []string{"high", "medium", "low", ""} {
 		p := fakeSafetyProvider{
 			seed: seed,
 			out:  map[string][]asset.Edge{"defined_in": {{DstID: "org/tf", Properties: map[string]string{"confidence": conf}}}},
 			into: map[string][]asset.Edge{"deploys_to": {{SrcID: "org/app", Properties: map[string]string{"confidence": conf}}}},
 		}
-		got := assessSafety(context.Background(), p, f, seed, now)
+		got := assessSafety(context.Background(), p, noPath, f, seed, now)
 		if got.Class != base.Class || got.Dependents != base.Dependents {
 			t.Fatalf("confidence %q: class %q deps %d, want the no-link %q / %d", conf, got.Class, got.Dependents, base.Class, base.Dependents)
 		}

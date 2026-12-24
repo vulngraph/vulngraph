@@ -404,5 +404,6 @@ func TestListQuery_IDSetReadsArgMaxNotFinal(t *testing.T) {
 	require.NotContains(t, q, "FINAL WHERE")
 	require.Contains(t, q, "argMax(provider, synced_at) AS provider")
 	require.Contains(t, q, "FROM assets WHERE id IN (?, ?) GROUP BY id")
+	require.NotContains(t, q, "AS synced_at", "an alias named synced_at shadows the column inside every argMax (ClickHouse error 184)")
 	require.Equal(t, []any{"i-1", "i-2", "aws", assetPageLimit}, args)
 }

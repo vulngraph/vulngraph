@@ -787,8 +787,10 @@ const selectAssetPage = selectHydratedAssets + ` ORDER BY last_seen DESC,a.id AS
 
 // assetKeysByIDs collapses an id set's versions with argMax, keeping every
 // column the list filters, its search and its cursor read, under the column's
-// own name so the same conditions apply. %s is the id placeholder list.
-const assetKeysByIDs = `SELECT id, max(synced_at) AS synced_at,
+// own name so the same conditions apply. The version is latest_synced_at, not
+// synced_at: an alias named synced_at would shadow the column inside every
+// argMax (ClickHouse error 184). %s is the id placeholder list.
+const assetKeysByIDs = `SELECT id, max(synced_at) AS latest_synced_at,
  argMax(type, synced_at) AS type, argMax(name, synced_at) AS name, argMax(provider, synced_at) AS provider,
  argMax(region, synced_at) AS region, argMax(account_id, synced_at) AS account_id,
  argMax(private_ip, synced_at) AS private_ip, argMax(public_ip, synced_at) AS public_ip,
@@ -853,7 +855,7 @@ func listQuery(f Filter) (string, []any, error) {
 		// filtered FINAL (CLAUDE.md). Its placeholders come first in the text,
 		// so its args are bound first.
 		ph, idArgs := dbutil.CHIn(f.IDIn)
-		keys = "SELECT type, id, synced_at FROM (" + fmt.Sprintf(assetKeysByIDs, ph) + ")"
+		keys = "SELECT type, id, latest_synced_at FROM (" + fmt.Sprintf(assetKeysByIDs, ph) + ")"
 		args = append(idArgs, args...)
 	case f.MinScore > 0:
 		keys = "SELECT type, id, synced_at FROM asset_current_with_derivations"

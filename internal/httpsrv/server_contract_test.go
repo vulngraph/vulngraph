@@ -160,7 +160,7 @@ func TestOpenAPIContract(t *testing.T) {
 		{"drift events bad kind", http.MethodGet, "/api/drift/events?kind=exposed", viewer, "", http.StatusBadRequest},
 		{"finding clusters filtered", http.MethodGet, "/api/findings/clusters?category=network&provider=aws&q=port", viewer, "", http.StatusOK},
 		{"finding clusters bad category", http.MethodGet, "/api/findings/clusters?category=nope", viewer, "", http.StatusBadRequest},
-		{"list findings by class", http.MethodGet, "/api/findings?must_fix_class=elevated&q=x", viewer, "", http.StatusOK},
+		{"list findings by class", http.MethodGet, "/api/findings?must_fix_class=elevated&q=xx", viewer, "", http.StatusOK},
 		{"list assets by min risk", http.MethodGet, "/api/assets?min_risk=50", viewer, "", http.StatusOK},
 		{"disk scans", http.MethodGet, "/api/disk-scans?limit=5", viewer, "", http.StatusOK},
 		{"disk scans bad limit", http.MethodGet, "/api/disk-scans?limit=0", viewer, "", http.StatusBadRequest},

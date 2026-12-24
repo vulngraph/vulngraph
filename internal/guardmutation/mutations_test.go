@@ -11338,6 +11338,27 @@ var mutations = []Mutation{
 		Why:  "every AWSReservedSSO_* role trusts SAML, so it is counted both as an SSO landing role and as a SAML federation role",
 	},
 	{
+		Guard: "TestBuildCensus_AdminGrantsUnconfirmedBySCPsAreListed", Pkg: "./internal/app/identity",
+		File: "internal/app/identity/admins.go",
+		Old:  "\t\tif s.Known && s.IsAdmin {\n",
+		New:  "\t\tif s.Grant {\n",
+		Why:  "an admin grant the SCPs may cap is counted as a confirmed admin, so an unread organization reads as proven admin authority",
+	},
+	{
+		Guard: "TestBuildCensus_AdminGrantsUnconfirmedBySCPsAreListed", Pkg: "./internal/app/identity",
+		File: "internal/app/identity/admins.go",
+		Old:  "\tcase a.TierSource == tierSourceOrgPolicyUnread:\n",
+		New:  "\tcase false:\n",
+		Why:  "grants left unconfirmed by unread SCPs lose their reason, so the summary never says SCPs are unread and names no remedy",
+	},
+	{
+		Guard: "TestBuildCensus_AdminListIsBoundedAndSaysSo", Pkg: "./internal/app/identity",
+		File: "internal/app/identity/admins.go",
+		Old:  "\t\tout.PrincipalsTruncated = true\n",
+		New:  "\n",
+		Why:  "the admin list is cut at 50 without saying so, so a reader takes the page for the whole population",
+	},
+	{
 		Guard: "TestConnectorHealth", Pkg: "./internal/app/connector",
 		File: "internal/app/connector/domain.go",
 		Old:  "\tcase c.PartiallyStale(DefaultPartialStreakThreshold) || c.SyncError != \"\":\n",

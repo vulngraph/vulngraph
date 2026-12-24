@@ -15,6 +15,7 @@ type Census struct {
 	Humans    Humans    `json:"humans"`
 	Workloads Workloads `json:"workloads"`
 	Roles     Roles     `json:"roles"`
+	Admins    Admins    `json:"admins"`
 	Staleness Staleness `json:"staleness"`
 	// GeneratedAt is when the census was computed, and the clock every staleness
 	// comparison in it used.
@@ -242,6 +243,7 @@ func buildCensus(in censusInput, now time.Time) Census {
 		}
 	}
 	c.Roles = Roles{Total: len(in.Roles), ByClass: byClass, StaleByClass: staleByClass}
+	c.Admins = buildAdmins(in.Principals, in.Roles)
 
 	// ── Federation ────────────────────────────────────────────────────────────
 	dirByProvider := map[string]int{}

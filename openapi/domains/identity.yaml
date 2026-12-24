@@ -30,11 +30,12 @@ components:
         accompanied by the population it excludes and by its staleness, so no
         narrowing is silent and a stale account cannot inflate a figure the UI
         calls current.
-      required: [humans, workloads, roles, staleness, generated_at]
+      required: [humans, workloads, roles, admins, staleness, generated_at]
       properties:
         humans: { $ref: '#/components/schemas/IdentityHumans' }
         workloads: { $ref: '#/components/schemas/IdentityWorkloads' }
         roles: { $ref: '#/components/schemas/IdentityRoles' }
+        admins: { $ref: '#/components/schemas/IdentityAdmins' }
         staleness: { $ref: '#/components/schemas/IdentityStaleness' }
         generated_at:
           type: string
@@ -200,6 +201,59 @@ components:
         stale_by_class:
           type: object
           additionalProperties: { type: integer }
+
+    IdentityAdmins:
+      type: object
+      description: >
+        Administrator authority over AWS IAM roles and users. A principal whose
+        own fully read policies allow every action on every resource, but whose
+        admin verdict could not be confirmed (most often because the
+        organization's SCPs were not read), is counted in `unconfirmed` — never
+        as an admin and never as not-admin.
+      required: [confirmed, unconfirmed, unconfirmed_by_reason, principals, principals_truncated]
+      properties:
+        confirmed:
+          type: integer
+          description: Principals the privilege analysis decided are admin from fully read policies, boundary and SCPs.
+        unconfirmed:
+          type: integer
+          description: Principals holding an admin grant whose verdict is unknown. The whole population, not the listed page.
+        unconfirmed_by_reason:
+          type: object
+          additionalProperties: { type: integer }
+          description: >
+            `unconfirmed` partitioned by why: `scps_unread` (the SCPs that may
+            cap the grant were not read), `grant_unresolved` (the grant is
+            conditional or approximate, or a conditional Deny may remove it),
+            `not_evaluated` (no verdict stamped yet).
+        summary:
+          type: string
+          description: >
+            One statement per reason, e.g. "12 principals hold an admin grant,
+            unconfirmed: SCPs unread". Absent when nothing is unconfirmed.
+        unknown_reason:
+          type: string
+          description: What evidence is missing for each reason. Absent when nothing is unconfirmed.
+        remedy:
+          type: string
+          description: How to read the missing SCPs. Present only when `unconfirmed_by_reason.scps_unread` is nonzero.
+        principals:
+          type: array
+          description: The unconfirmed principals, SCP-gated first, then by account and id, at most 50.
+          items: { $ref: '#/components/schemas/IdentityAdminPrincipal' }
+        principals_truncated:
+          type: boolean
+          description: True when `principals` holds fewer than `unconfirmed`.
+
+    IdentityAdminPrincipal:
+      type: object
+      required: [id, name, type, account_id, reason]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        type: { type: string, enum: [iam_role, iam_user] }
+        account_id: { type: string }
+        reason: { type: string, enum: [scps_unread, grant_unresolved, not_evaluated] }
 
     IdentityStaleness:
       type: object

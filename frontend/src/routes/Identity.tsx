@@ -459,6 +459,7 @@ function CensusTiles({ census }: { census: IdentityCensus }) {
         />
       </div>
 
+      <AdminsNote admins={census.admins} />
       <StalenessBanner staleness={staleness} />
       <FederationNote federation={humans.federation} distinct={humans.distinct_known ? humans.distinct : null} />
     </div>
@@ -490,6 +491,50 @@ function Tile({ title, value, cls, detail, excluded }: {
     </div>
   );
 }
+
+// Zero confirmed admins is not "no admins" when principals hold an admin grant
+// the privilege analysis could not confirm (most often: SCPs unread). The note
+// names them, says what is missing and how to read it.
+function AdminsNote({ admins }: { admins?: IdentityCensus["admins"] }) {
+  if (!admins || admins.unconfirmed === 0) return null;
+  const listed = admins.principals ?? [];
+  return (
+    <div className="rounded-lg border border-amber/30 bg-amber/5 px-3 py-2 text-[11px] text-amber">
+      <div className="flex items-start gap-2">
+        <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+        <span>
+          <span className="font-medium">{admins.summary}.</span>{" "}
+          {admins.confirmed} confirmed admin{admins.confirmed === 1 ? "" : "s"}; the {admins.unconfirmed.toLocaleString()} above are
+          neither admin nor not-admin until confirmed.
+          {admins.unknown_reason && <> Missing: {admins.unknown_reason}.</>}
+          {admins.remedy && <> To confirm: {admins.remedy}.</>}
+        </span>
+      </div>
+      {listed.length > 0 && (
+        <details className="mt-1 text-text-3">
+          <summary className="cursor-pointer text-amber">
+            {admins.principals_truncated
+              ? `Show the first ${listed.length} of ${admins.unconfirmed.toLocaleString()}`
+              : `Show ${listed.length === 1 ? "it" : `all ${listed.length}`}`}
+          </summary>
+          <ul className="mt-1 space-y-0.5">
+            {listed.map((p) => (
+              <li key={p.id} className="font-mono">
+                {p.name} <span className="text-text-3">({p.type === "iam_user" ? "user" : "role"}, {p.account_id}, {ADMIN_REASON_LABEL[p.reason] ?? p.reason})</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
+const ADMIN_REASON_LABEL: Record<string, string> = {
+  scps_unread: "SCPs unread",
+  grant_unresolved: "grant conditional or approximate",
+  not_evaluated: "not evaluated yet",
+};
 
 // A single account that stopped being collected keeps contributing its whole
 // identity population to every tile above. Saying so is the difference between a

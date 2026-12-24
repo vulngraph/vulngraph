@@ -3826,6 +3826,36 @@ export interface components {
                 [key: string]: number;
             };
         };
+        IdentityAdminPrincipal: {
+            id: string;
+            name: string;
+            /** @enum {string} */
+            type: "iam_role" | "iam_user";
+            account_id: string;
+            /** @enum {string} */
+            reason: "scps_unread" | "grant_unresolved" | "not_evaluated";
+        };
+        /** @description Administrator authority over AWS IAM roles and users. A principal whose own fully read policies allow every action on every resource, but whose admin verdict could not be confirmed (most often because the organization's SCPs were not read), is counted in `unconfirmed` — never as an admin and never as not-admin. */
+        IdentityAdmins: {
+            /** @description Principals the privilege analysis decided are admin from fully read policies, boundary and SCPs. */
+            confirmed: number;
+            /** @description Principals holding an admin grant whose verdict is unknown. The whole population, not the listed page. */
+            unconfirmed: number;
+            /** @description `unconfirmed` partitioned by why: `scps_unread` (the SCPs that may cap the grant were not read), `grant_unresolved` (the grant is conditional or approximate, or a conditional Deny may remove it), `not_evaluated` (no verdict stamped yet). */
+            unconfirmed_by_reason: {
+                [key: string]: number;
+            };
+            /** @description One statement per reason, e.g. "12 principals hold an admin grant, unconfirmed: SCPs unread". Absent when nothing is unconfirmed. */
+            summary?: string;
+            /** @description What evidence is missing for each reason. Absent when nothing is unconfirmed. */
+            unknown_reason?: string;
+            /** @description How to read the missing SCPs. Present only when `unconfirmed_by_reason.scps_unread` is nonzero. */
+            remedy?: string;
+            /** @description The unconfirmed principals, SCP-gated first, then by account and id, at most 50. */
+            principals: components["schemas"]["IdentityAdminPrincipal"][];
+            /** @description True when `principals` holds fewer than `unconfirmed`. */
+            principals_truncated: boolean;
+        };
         IdentityStaleAccount: {
             account_id: string;
             provider?: string;
@@ -3853,6 +3883,7 @@ export interface components {
             humans: components["schemas"]["IdentityHumans"];
             workloads: components["schemas"]["IdentityWorkloads"];
             roles: components["schemas"]["IdentityRoles"];
+            admins: components["schemas"]["IdentityAdmins"];
             staleness: components["schemas"]["IdentityStaleness"];
             /**
              * Format: date-time

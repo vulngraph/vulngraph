@@ -58,6 +58,7 @@ function censusHandler(overrides: Record<string, unknown> = {}) {
         by_class: { unattributed: 6000, workload: 3000, platform: 700, human_federation: 300 },
         stale_by_class: { unattributed: 1500, workload: 1000, platform: 100, human_federation: 20 },
       },
+      admins: { confirmed: 0, unconfirmed: 0, unconfirmed_by_reason: {}, principals: [], principals_truncated: false },
       staleness: {
         threshold_days: 30,
         stale_by_type: { iam_role: 2500, iam_user: 5 },
@@ -123,6 +124,41 @@ test("Identity people tile shows unknown when the count was not measured", async
   expect(screen.queryByText(/with a corporate email/)).not.toBeInTheDocument();
   expect(screen.getByText(/the people count above is not measured/)).toBeInTheDocument();
   expect(screen.queryByText(/above are IAM console users only/)).not.toBeInTheDocument();
+});
+
+// Zero confirmed admins with unread SCPs is "admin unknown", never "no admins":
+// the page names the principals, what is missing and how to read it.
+test("Identity lists admin grants left unconfirmed by unread SCPs", async () => {
+  const admins = {
+    confirmed: 0,
+    unconfirmed: 51,
+    unconfirmed_by_reason: { scps_unread: 51 },
+    summary: "51 principals hold an admin grant, unconfirmed: SCPs unread",
+    unknown_reason: "the organization's SCPs that may cap them were not read",
+    remedy: "connect the AWS Organizations management account",
+    principals: [
+      { id: "arn:aws:iam::111122223333:role/OrganizationAccountAccessRole", name: "OrganizationAccountAccessRole", type: "iam_role", account_id: "111122223333", reason: "scps_unread" },
+    ],
+    principals_truncated: true,
+  };
+  server.use(meHandler("viewer"), censusHandler({ admins }), emptyAssetsHandler());
+
+  renderApp("/investigate/identity");
+
+  expect(await screen.findByText(/51 principals hold an admin grant, unconfirmed: SCPs unread/)).toBeInTheDocument();
+  expect(screen.getByText(/0 confirmed admins/)).toBeInTheDocument();
+  expect(screen.getByText(/To confirm: connect the AWS Organizations management account/)).toBeInTheDocument();
+  expect(screen.getByText("Show the first 1 of 51")).toBeInTheDocument();
+  expect(screen.getByText(/OrganizationAccountAccessRole/)).toBeInTheDocument();
+});
+
+test("Identity shows no admin note when every admin grant is confirmed", async () => {
+  server.use(meHandler("viewer"), censusHandler(), emptyAssetsHandler());
+
+  renderApp("/investigate/identity");
+
+  expect(await screen.findByText("People with cloud access")).toBeInTheDocument();
+  expect(screen.queryByText(/hold an admin grant/)).not.toBeInTheDocument();
 });
 
 // A 60-day-stale account cannot silently inflate a figure the page calls current.

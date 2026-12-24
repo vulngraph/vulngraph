@@ -6120,6 +6120,7 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "module:internal/app/identity/admins.go",
         "module:internal/app/identity/census.go",
         "module:internal/app/identity/classify.go",
         "module:internal/app/identity/handler.go",

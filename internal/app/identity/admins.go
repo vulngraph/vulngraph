@@ -1,0 +1,171 @@
+package identity
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// AdminSignal is the admin evidence one AWS IAM role or user row carries:
+// the collector's raw grant hint and CIEM's verdict over it (ciem.StampAdmin).
+type AdminSignal struct {
+	// Grant is the collector's "admin" hint: the principal's fully read
+	// identity policies hold an administrator-wide Allow. It is evidence of a
+	// grant, not of admin authority: a boundary or an SCP may still cap it.
+	Grant bool
+	// Stamped is whether CIEM wrote admin_known at all; Known is its value.
+	Stamped bool
+	Known   bool
+	// IsAdmin is CIEM's verdict, meaningful only when Known.
+	IsAdmin bool
+	// TierSource is privilege_tier_source, which names why a tier (and so the
+	// admin verdict) could not be stated.
+	TierSource string
+}
+
+// Why an admin grant is left unconfirmed.
+const (
+	// AdminReasonSCPsUnread: the principal's own policies grant admin, but the
+	// organization's SCPs that may cap them were not read.
+	AdminReasonSCPsUnread = "scps_unread"
+	// AdminReasonGrantUnresolved: SCPs are not the gap, but the grant survives
+	// only as an approximation (a Condition, a NotAction, a near-wildcard) or a
+	// Condition-gated Deny may remove it.
+	AdminReasonGrantUnresolved = "grant_unresolved"
+	// AdminReasonNotEvaluated: CIEM has not stamped a verdict on the row yet.
+	AdminReasonNotEvaluated = "not_evaluated"
+)
+
+// tierSourceOrgPolicyUnread mirrors ciem.TierSourceOrgPolicyUnread; the
+// identity domain reads the stamped string and does not import CIEM.
+const tierSourceOrgPolicyUnread = "organization_policy_unread"
+
+// maxAdminPrincipals bounds the unconfirmed list. Principals keeps the first
+// ones in a stable order and PrincipalsTruncated says when more exist.
+const maxAdminPrincipals = 50
+
+// adminRemedy is what reads the missing evidence: the AWS collector's SCP walk
+// (collectSCPs) needs Organizations read on the management account or a
+// delegated administrator.
+const adminRemedy = "connect the AWS Organizations management account (or a delegated administrator) with " +
+	"organizations:ListRoots, ListParents, ListPoliciesForTarget and DescribePolicy, so the SCPs over these principals are read"
+
+// Admins is the admin census of AWS IAM roles and users. A grant CIEM could not
+// confirm is counted in Unconfirmed, never folded into Confirmed or into "not
+// admin": an unconfirmed admin is the most privileged credential nobody has
+// checked.
+type Admins struct {
+	// Confirmed is principals CIEM decided are admin from fully read evidence.
+	Confirmed int `json:"confirmed"`
+	// Unconfirmed is principals whose policies grant admin but whose verdict is
+	// unknown. UnconfirmedByReason partitions it by AdminReason*.
+	Unconfirmed         int            `json:"unconfirmed"`
+	UnconfirmedByReason map[string]int `json:"unconfirmed_by_reason"`
+	// Summary is the one-line statement of Unconfirmed, "" when it is zero.
+	Summary string `json:"summary,omitempty"`
+	// UnknownReason says what evidence is missing, Remedy how to read it; both
+	// are "" when nothing is unconfirmed.
+	UnknownReason string `json:"unknown_reason,omitempty"`
+	Remedy        string `json:"remedy,omitempty"`
+	// Principals is the unconfirmed principals, SCP-gated first, then by
+	// account and name, at most maxAdminPrincipals of them.
+	Principals          []AdminPrincipal `json:"principals"`
+	PrincipalsTruncated bool             `json:"principals_truncated"`
+}
+
+// AdminPrincipal is one principal holding an unconfirmed admin grant.
+type AdminPrincipal struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Type      string `json:"type"`
+	AccountID string `json:"account_id"`
+	Reason    string `json:"reason"`
+}
+
+// unconfirmedReason is why a's admin grant is unconfirmed, or "" when it is
+// confirmed either way or no grant was seen.
+func unconfirmedReason(a AdminSignal) string {
+	switch {
+	case !a.Grant || a.Known:
+		return ""
+	case !a.Stamped:
+		return AdminReasonNotEvaluated
+	case a.TierSource == tierSourceOrgPolicyUnread:
+		return AdminReasonSCPsUnread
+	default:
+		return AdminReasonGrantUnresolved
+	}
+}
+
+// buildAdmins assembles the admin census over the role and user rows.
+func buildAdmins(principals []Principal, roles []Role) Admins {
+	out := Admins{UnconfirmedByReason: map[string]int{}, Principals: []AdminPrincipal{}}
+	var unconfirmed []AdminPrincipal
+	add := func(id, name, typ, acct string, s AdminSignal) {
+		if s.Known && s.IsAdmin {
+			out.Confirmed++
+			return
+		}
+		if r := unconfirmedReason(s); r != "" {
+			out.UnconfirmedByReason[r]++
+			unconfirmed = append(unconfirmed, AdminPrincipal{ID: id, Name: name, Type: typ, AccountID: acct, Reason: r})
+		}
+	}
+	for _, r := range roles {
+		add(r.ID, r.Name, "iam_role", r.AccountID, r.Admin)
+	}
+	for _, p := range principals {
+		add(p.ID, p.Name, "iam_user", p.AccountID, p.Admin)
+	}
+	out.Unconfirmed = len(unconfirmed)
+	if out.Unconfirmed == 0 {
+		return out
+	}
+	rank := map[string]int{AdminReasonSCPsUnread: 0, AdminReasonGrantUnresolved: 1, AdminReasonNotEvaluated: 2}
+	sort.Slice(unconfirmed, func(i, j int) bool {
+		a, b := unconfirmed[i], unconfirmed[j]
+		if rank[a.Reason] != rank[b.Reason] {
+			return rank[a.Reason] < rank[b.Reason]
+		}
+		if a.AccountID != b.AccountID {
+			return a.AccountID < b.AccountID
+		}
+		return a.ID < b.ID
+	})
+	if len(unconfirmed) > maxAdminPrincipals {
+		unconfirmed = unconfirmed[:maxAdminPrincipals]
+		out.PrincipalsTruncated = true
+	}
+	out.Principals = unconfirmed
+	out.Summary, out.UnknownReason = adminWords(out.UnconfirmedByReason)
+	if out.UnconfirmedByReason[AdminReasonSCPsUnread] > 0 {
+		out.Remedy = adminRemedy
+	}
+	return out
+}
+
+// adminWords states the unconfirmed population and what is missing for each
+// reason, SCPs first.
+func adminWords(by map[string]int) (summary, reason string) {
+	var parts, reasons []string
+	if n := by[AdminReasonSCPsUnread]; n > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s an admin grant, unconfirmed: SCPs unread", n, principalsHold(n)))
+		reasons = append(reasons, "their own policies allow every action on every resource, but the organization's SCPs that may cap them were not read")
+	}
+	if n := by[AdminReasonGrantUnresolved]; n > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s an admin grant, unconfirmed: the grant is conditional or approximate", n, principalsHold(n)))
+		reasons = append(reasons, "the grant survives only as an approximation (a Condition, NotAction or near-wildcard) or a conditional Deny may remove it")
+	}
+	if n := by[AdminReasonNotEvaluated]; n > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s an admin grant, unconfirmed: not evaluated yet", n, principalsHold(n)))
+		reasons = append(reasons, "the privilege analysis has not run over them since they were collected")
+	}
+	return strings.Join(parts, "; "), strings.Join(reasons, "; ")
+}
+
+func principalsHold(n int) string {
+	if n == 1 {
+		return "principal holds"
+	}
+	return "principals hold"
+}

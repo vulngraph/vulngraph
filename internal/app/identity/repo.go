@@ -28,6 +28,13 @@ import (
 // multiIf. The two row-level queries are bounded by the identity population
 // (hundreds of IAM users, thousands of IAM roles), not by the far larger asset table.
 var (
+	// adminSignalColumns reads a role or user row's admin evidence into
+	// AdminSignal: the collector's grant hint, whether CIEM stamped a verdict,
+	// the verdict, and the tier source naming what kept it unknown.
+	adminSignalColumns = `JSONExtractString(metadata, 'admin') = 'true', JSONHas(metadata, '` + asset.MetaAdminKnown + `'),
+		JSONExtractString(metadata, '` + asset.MetaAdminKnown + `') = 'true', JSONExtractString(metadata, '` + asset.MetaIsAdmin + `') = 'true',
+		JSONExtractString(metadata, 'privilege_tier_source'),`
+
 	// identityPrincipals reads every AWS IAM user row — one per (account, user),
 	// which is exactly the duplication the census collapses. console_access and
 	// inactive come from the collector's metadata JSON (metadata is a JSON
@@ -38,6 +45,7 @@ var (
 		JSONExtractString(metadata, 'console_access') = 'true',
 		JSONHas(metadata, 'console_access'),
 		JSONExtractString(metadata, 'inactive') = 'true',
+		` + adminSignalColumns + `
 		last_seen
 		FROM assets FINAL
 		WHERE type = 'iam_user' AND ` + asset.InventoryReadCond
@@ -48,7 +56,9 @@ var (
 	// signing in through an IdP) is visible to the people count.
 	identityRoles = `SELECT id, name, account_id, JSONExtractString(metadata, 'federated_trust'),
 		JSONExtractString(metadata, 'federated_provider'),
-		JSONExtractString(metadata, 'federated_saml_providers'), last_seen
+		JSONExtractString(metadata, 'federated_saml_providers'),
+		` + adminSignalColumns + `
+		last_seen
 		FROM assets FINAL
 		WHERE type = 'iam_role' AND ` + asset.InventoryReadCond
 
@@ -211,7 +221,8 @@ func (r *CHRepo) censusInput(ctx context.Context, now time.Time) (censusInput, e
 	if err := r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {
 			var p Principal
-			if err := rows.Scan(&p.ID, &p.Name, &p.AccountID, &p.ConsoleAccess, &p.ConsoleAccessKnown, &p.Inactive, &p.LastSeen); err != nil {
+			if err := rows.Scan(&p.ID, &p.Name, &p.AccountID, &p.ConsoleAccess, &p.ConsoleAccessKnown, &p.Inactive,
+				&p.Admin.Grant, &p.Admin.Stamped, &p.Admin.Known, &p.Admin.IsAdmin, &p.Admin.TierSource, &p.LastSeen); err != nil {
 				return fmt.Errorf("scan principal: %w", err)
 			}
 			in.Principals = append(in.Principals, p)
@@ -227,7 +238,8 @@ func (r *CHRepo) censusInput(ctx context.Context, now time.Time) (censusInput, e
 				role      Role
 				providers string
 			)
-			if err := rows.Scan(&role.ID, &role.Name, &role.AccountID, &role.FederatedTrust, &role.FederatedProvider, &providers, &role.LastSeen); err != nil {
+			if err := rows.Scan(&role.ID, &role.Name, &role.AccountID, &role.FederatedTrust, &role.FederatedProvider, &providers,
+				&role.Admin.Grant, &role.Admin.Stamped, &role.Admin.Known, &role.Admin.IsAdmin, &role.Admin.TierSource, &role.LastSeen); err != nil {
 				return fmt.Errorf("scan role: %w", err)
 			}
 			if providers != "" {

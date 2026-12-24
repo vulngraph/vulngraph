@@ -57,6 +57,8 @@ type Principal struct {
 	ConsoleAccessKnown bool
 	Inactive           bool
 	LastSeen           time.Time
+	// Admin is the user's admin evidence (Admins).
+	Admin AdminSignal
 }
 
 // ClassifyPrincipal sorts one IAM user row into its class. Root is checked
@@ -144,6 +146,8 @@ type Role struct {
 	// collected before it was recorded, where FederatedProvider stands in.
 	SAMLProviders []string
 	LastSeen      time.Time
+	// Admin is the role's admin evidence (Admins).
+	Admin AdminSignal
 }
 
 // ClassifyRole sorts one role. assumedByWorkload comes from the graph

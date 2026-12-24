@@ -64,9 +64,13 @@ func (IAMCanAssume) InterestedIn() []string {
 func (r IAMCanAssume) Correlate(g Graph) []asset.Edge { return slices.Collect(r.Edges(g)) }
 
 func (IAMCanAssume) Edges(g Graph) iter.Seq[asset.Edge] {
-	return func(yield func(asset.Edge) bool) {
+	return canAssumeEdges(g, newAccountTrustIndex(g))
+}
 
-		accounts := newAccountTrustIndex(g)
+// canAssumeEdges yields the edges of the roles in g, resolving their account
+// delegations against accounts.
+func canAssumeEdges(g Graph, accounts *accountTrustIndex) iter.Seq[asset.Edge] {
+	return func(yield func(asset.Edge) bool) {
 		for _, role := range g.IAMRoles() {
 			// A named principal's edge derives entirely from the role's OWN trust
 			// document, so an unchanged role keeps the ones it has. An account

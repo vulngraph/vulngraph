@@ -11323,6 +11323,35 @@ var mutations = []Mutation{
 		New:  "\treturn false\n",
 		Why:  "stolen credentials from a resource that is gone drop to elevated although they stay usable",
 	},
+	// ── staged correlation: identity policies never enter a complete context ──
+	{
+		Guard: "TestPolicyEvaluatingRulesPagePrincipals", Pkg: "./internal/app/correlate",
+		File: "internal/app/correlate/service_staged.go",
+		Old:  "\t\tcontextTypes = []string{\"secretsmanager_secret\", \"ssm_parameter\", \"aws_scp_set\"}\n",
+		New:  "\t\tcontextTypes = nil\n",
+		Why:  "SecretAccess holds every principal as one context, which drops the identity policies it evaluates",
+	},
+	{
+		Guard: "TestStagedIAMRulesCompleteAtProductionScale", Pkg: "./internal/app/correlate",
+		File: "internal/app/correlate/service_staged.go",
+		Old:  "\t\treturn s.runStagedCanAssume(ctx, snapshot, runner)\n",
+		New:  "\t\t_ = s.runStagedCanAssume\n",
+		Why:  "can_assume reads every principal's identity policies as one context again and fails the sweep at ~3,500 roles",
+	},
+	{
+		Guard: "TestContextProjectionDropsIdentityPoliciesOnly", Pkg: "./internal/app/correlate",
+		File: "internal/app/correlate/staged_context.go",
+		Old:  "\tcase \"iam_user\":\n\t\treturn true\n",
+		New:  "\tcase \"iam_user\":\n\t\treturn false\n",
+		Why:  "a complete context keeps every user's identity policy documents and outgrows its budget",
+	},
+	{
+		Guard: "TestStagedCanAssumeGrantIndexIsBudgeted", Pkg: "./internal/app/correlate",
+		File: "internal/app/correlate/service_staged_iam.go",
+		Old:  "\t\tif used+bytes > s.staged.ContextBytes {\n",
+		New:  "\t\tif false && used+bytes > s.staged.ContextBytes {\n",
+		Why:  "the can_assume grant index grows without a bound",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

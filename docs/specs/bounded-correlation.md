@@ -31,8 +31,22 @@ so a denser encoding does not silently admit a larger decoded context.
 Type/account indexes contain file references. Replays merge already-ordered index
 groups using one cursor per group; they do not copy every reference or query
 ClickHouse once per page. Complete rule contexts are checked before construction.
-Rules with indivisible context still refuse inputs exceeding that context budget.
+Rules with indivisible context still refuse inputs exceeding that context budget,
+and the refusal names the measured context size, the budget and the types.
 An empty anchor can skip a rule only after the complete source has been captured.
+
+A complete context holds no identity policy documents. They are the bulk of an
+IAM role or user row (every attached managed policy is stored in full), and only
+`can_assume`, `iam_effective_permissions` and `secret_access` evaluate them. Each
+of those reads principals in bounded pages: `secret_access` and
+`iam_effective_permissions` page principals against the secret and SCP context,
+and `can_assume` first pages principals against the SCP context, keeping only
+each one's `sts:AssumeRole` grant in an index charged to the context budget, then
+pages roles against that index. A role whose trust document exists only inside
+`policies` keeps them. A context read for a policy-evaluating rule is never
+projected, so a wrong shape fails the budget instead of evaluating principals
+without their policies. Before this, about 3,500 roles with their policies
+exceeded the 16 MiB context and failed every correlation sweep.
 
 The DNS rule makes three indexed passes. It preserves global, cross-account target
 selection and the existing lowest-ID cap before target-type filtering. Generic

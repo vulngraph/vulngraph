@@ -87,31 +87,93 @@ func (idx *accountTrustIndex) account(accountID string) accountAssumeGrants {
 	var acct accountAssumeGrants
 	scps := idx.g.SCPPoliciesForAccount(accountID)
 	for _, p := range idx.byAccount[accountID] {
-		policies, ok := principalPolicySet(p, scps)
-		if !ok {
-			acct.unread = true
-			continue
+		grant, read := assumeGrantOf(p, scps)
+		acct.unread = acct.unread || !read
+		if grant != nil {
+			acct.grants = append(acct.grants, *grant)
 		}
-		perms, err := effectivePermissionsForCollectedPolicies(policies)
-		if err != nil {
-			acct.unread = true
-			continue
-		}
-		var assume []ciem.EffectivePermission
-		allowed := false
-		for _, perm := range perms {
-			if perm.MatchesAction(assumeRoleAction) {
-				assume = append(assume, perm)
-				allowed = allowed || perm.Effect == ciem.EffectAllow
-			}
-		}
-		if !allowed {
-			continue
-		}
-		acct.grants = append(acct.grants, assumeGrant{principal: p, perms: assume})
 	}
 	idx.evaluated[accountID] = acct
 	return acct
+}
+
+// assumeGrantOf evaluates one principal's sts:AssumeRole permissions under its
+// account's SCPs. read is false when its identity policies were not read; the
+// grant is nil when it holds no Allow for the action.
+func assumeGrantOf(p asset.Asset, scps []collectedPolicy) (grant *assumeGrant, read bool) {
+	policies, ok := principalPolicySet(p, scps)
+	if !ok {
+		return nil, false
+	}
+	perms, err := effectivePermissionsForCollectedPolicies(policies)
+	if err != nil {
+		return nil, false
+	}
+	var assume []ciem.EffectivePermission
+	allowed := false
+	for _, perm := range perms {
+		if perm.MatchesAction(assumeRoleAction) {
+			assume = append(assume, perm)
+			allowed = allowed || perm.Effect == ciem.EffectAllow
+		}
+	}
+	if !allowed {
+		return nil, true
+	}
+	return &assumeGrant{principal: p, perms: assume}, true
+}
+
+// newEvaluatedAccountTrustIndex is an index whose accounts are evaluated as
+// principals are added (addPrincipals), for a caller that never holds every
+// principal at once. An account no principal was added for has no grants.
+func newEvaluatedAccountTrustIndex() *accountTrustIndex {
+	return &accountTrustIndex{evaluated: map[string]accountAssumeGrants{}, recompute: map[string]bool{}}
+}
+
+// addPrincipals evaluates the AWS principals of g into the index, keeping of
+// each only its identity and sts:AssumeRole entries, which is all edges reads.
+// charge is called with the bytes each kept entry retains, before it is kept.
+func (idx *accountTrustIndex) addPrincipals(g Graph, charge func(int64) error) error {
+	for _, p := range g.PermissionPrincipals() {
+		if (p.Type != "iam_role" && p.Type != "iam_user") || p.AccountID == "" {
+			continue
+		}
+		if g.NeedsPermissionRecompute(p) {
+			idx.recompute[p.AccountID] = true
+		}
+		acct, exists := idx.evaluated[p.AccountID]
+		if !exists {
+			if err := charge(int64(len(p.AccountID) + 96)); err != nil {
+				return err
+			}
+		}
+		grant, read := assumeGrantOf(p, g.SCPPoliciesForAccount(p.AccountID))
+		acct.unread = acct.unread || !read
+		if grant != nil {
+			grant.principal = asset.Asset{ID: p.ID, Type: p.Type, AccountID: p.AccountID}
+			if err := charge(grant.retainedBytes()); err != nil {
+				return err
+			}
+			acct.grants = append(acct.grants, *grant)
+		}
+		idx.evaluated[p.AccountID] = acct
+	}
+	return nil
+}
+
+// retainedBytes is a conservative logical charge for a kept grant.
+func (gr assumeGrant) retainedBytes() int64 {
+	n := 128 + len(gr.principal.ID) + len(gr.principal.Type) + len(gr.principal.AccountID)
+	for _, p := range gr.perms {
+		n += 160 + len(p.Action) + len(p.Resource) + len(p.Effect) + len(p.Grant)
+		for _, v := range p.NotActions {
+			n += 16 + len(v)
+		}
+		for _, v := range p.NotResources {
+			n += 16 + len(v)
+		}
+	}
+	return int64(n)
 }
 
 // reaches reports how the grant covers the role: the most specific scope

@@ -62,10 +62,11 @@ type stagedBudgetObserver interface {
 }
 
 type stagedView interface {
-	CheckContext([]string, *string, int, int64) error
+	CheckContext([]string, *string, int, int64, bool) error
 	Count(types []string) int
 	Accounts(types []string) []string
 	Read(context.Context, []string, *string, int, int64, func([]asset.Asset) error) error
+	ReadContext(context.Context, []string, *string, int, int64, bool, func([]asset.Asset) error) error
 	StageEdges([]asset.Edge) error
 	StageAnnotations([]asset.Annotation) error
 	Publish(context.Context, func([]asset.Edge) error, func([]asset.Annotation) error) (int, error)
@@ -143,53 +144,58 @@ func (s *Service) correlateStaged(ctx context.Context, rules []Rule, version tim
 			changedAccounts[a.AccountID] = true
 		}
 	}
-	run := func(rule Rule, input []asset.Asset) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		for _, a := range input {
-			if changedSet[a.ID] && a.Type == "aws_scp_set" && a.AccountID != "" {
-				changedAccounts[a.AccountID] = true
+	runner := stagedRunner{
+		graph: func(input []asset.Asset) Graph {
+			for _, a := range input {
+				if changedSet[a.ID] && a.Type == "aws_scp_set" && a.AccountID != "" {
+					changedAccounts[a.AccountID] = true
+				}
 			}
-		}
-		graph := NewGraph(input)
-		withdrawn.observe(ctx, s.assets, rule, graph)
-		if changed != nil {
-			graph.changedIDs, graph.changedTypes, graph.changedSCPAccounts = changedSet, changedTypes, changedAccounts
-		}
-		streamer, ok := rule.(edgeStreamer)
-		if !ok {
-			return fmt.Errorf("rule has no bounded edge stream")
-		}
-		for edge := range streamer.Edges(graph) {
+			graph := NewGraph(input)
+			if changed != nil {
+				graph.changedIDs, graph.changedTypes, graph.changedSCPAccounts = changedSet, changedTypes, changedAccounts
+			}
+			return graph
+		},
+		emit: func(rule Rule, graph Graph) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			withdrawn.emitted(edge)
-			if err := snapshot.StageEdges([]asset.Edge{edge}); err != nil {
-				return err
+			withdrawn.observe(ctx, s.assets, rule, graph)
+			streamer, ok := rule.(edgeStreamer)
+			if !ok {
+				return fmt.Errorf("rule has no bounded edge stream")
 			}
-		}
-		if changed == nil {
-			if _, ok := rule.(AssetAnnotator); ok {
-				annotator, ok := rule.(annotationStreamer)
-				if !ok {
-					return fmt.Errorf("rule has no bounded annotation stream")
+			for edge := range streamer.Edges(graph) {
+				if err := ctx.Err(); err != nil {
+					return err
 				}
-				for annotation := range annotator.Annotations(graph) {
-					if err := ctx.Err(); err != nil {
-						return err
-					}
-					if err := snapshot.StageAnnotations([]asset.Annotation{annotation}); err != nil {
-						return err
-					}
+				withdrawn.emitted(edge)
+				if err := snapshot.StageEdges([]asset.Edge{edge}); err != nil {
+					return err
 				}
 			}
-			if reporter, ok := rule.(DemotionReporter); ok {
-				logDemotions(log.FromContext(ctx), rule.Name(), reporter.Demotions(graph))
+			if changed == nil {
+				if _, ok := rule.(AssetAnnotator); ok {
+					annotator, ok := rule.(annotationStreamer)
+					if !ok {
+						return fmt.Errorf("rule has no bounded annotation stream")
+					}
+					for annotation := range annotator.Annotations(graph) {
+						if err := ctx.Err(); err != nil {
+							return err
+						}
+						if err := snapshot.StageAnnotations([]asset.Annotation{annotation}); err != nil {
+							return err
+						}
+					}
+				}
+				if reporter, ok := rule.(DemotionReporter); ok {
+					logDemotions(log.FromContext(ctx), rule.Name(), reporter.Demotions(graph))
+				}
 			}
-		}
-		return nil
+			return nil
+		},
 	}
 	var narrow stagedNarrowing
 	if changed != nil {
@@ -211,7 +217,7 @@ func (s *Service) correlateStaged(ctx context.Context, rules []Rule, version tim
 			pending[original] = staged
 			rule = staged
 		}
-		if err := s.runStagedRule(ctx, snapshot, rule, narrow, run); err != nil {
+		if err := s.runStagedRule(ctx, snapshot, rule, narrow, runner); err != nil {
 			return 0, fmt.Errorf("staged rule %s: %w", rule.Name(), err)
 		}
 	}
@@ -267,6 +273,10 @@ func stagedRuleInput(rule Rule) (types, contextTypes []string, anchor string) {
 		contextTypes = []string{}
 	case IAMEffectivePermissions:
 		contextTypes = []string{"aws_scp_set"}
+	case SecretAccess:
+		// A principal's edges depend on it, the secrets and its account's
+		// SCPs alone, so its identity policies never enter a context.
+		contextTypes = []string{"secretsmanager_secret", "ssm_parameter", "aws_scp_set"}
 	case K8sServiceTargets:
 		contextTypes = []string{"k8s_service"}
 	case K8sPodServiceAccount:
@@ -370,7 +380,19 @@ type stagedNarrowing struct {
 	dnsTargets map[string]bool
 }
 
-func (s *Service) runStagedRule(ctx context.Context, snapshot stagedView, rule Rule, narrow stagedNarrowing, run func(Rule, []asset.Asset) error) error {
+// stagedRunner builds a rule's Graph from replayed rows and stages what the
+// rule yields from it.
+type stagedRunner struct {
+	graph func([]asset.Asset) Graph
+	emit  func(Rule, Graph) error
+}
+
+func (r stagedRunner) run(rule Rule, input []asset.Asset) error {
+	return r.emit(rule, r.graph(input))
+}
+
+func (s *Service) runStagedRule(ctx context.Context, snapshot stagedView, rule Rule, narrow stagedNarrowing, runner stagedRunner) error {
+	run := runner.run
 	types, contextTypes, anchor := stagedRuleInput(rule)
 	// Absence is usable only after StageView has successfully consumed the whole
 	// source. Still call the rule once: stateful empty-sweep resets are required.
@@ -380,12 +402,14 @@ func (s *Service) runStagedRule(ctx context.Context, snapshot stagedView, rule R
 	switch rule.(type) {
 	case DNSPointsTo:
 		return s.runStagedDNS(ctx, snapshot, narrow.dnsTargets)
+	case IAMCanAssume:
+		return s.runStagedCanAssume(ctx, snapshot, runner)
 	case GCPFirewallApplies, GCPFirewallReachability:
 		for _, account := range snapshot.Accounts([]string{"gcp_firewall"}) {
 			if narrow.firewallAccounts != nil && !narrow.firewallAccounts[account] {
 				continue
 			}
-			input, err := s.readStagedContext(ctx, snapshot, types, &account)
+			input, err := s.readStagedContext(ctx, snapshot, rule, types, &account)
 			if err != nil {
 				return err
 			}
@@ -396,13 +420,13 @@ func (s *Service) runStagedRule(ctx context.Context, snapshot stagedView, rule R
 		return nil
 	}
 	if contextTypes == nil {
-		input, err := s.readStagedContext(ctx, snapshot, types, nil)
+		input, err := s.readStagedContext(ctx, snapshot, rule, types, nil)
 		if err != nil {
 			return err
 		}
 		return run(rule, input)
 	}
-	contextRows, err := s.readStagedContext(ctx, snapshot, contextTypes, nil)
+	contextRows, err := s.readStagedContext(ctx, snapshot, rule, contextTypes, nil)
 	if err != nil {
 		return err
 	}
@@ -429,15 +453,20 @@ func (s *Service) runStagedRule(ctx context.Context, snapshot stagedView, rule R
 	return nil
 }
 
-func (s *Service) readStagedContext(ctx context.Context, snapshot stagedView, types []string, account *string) ([]asset.Asset, error) {
+// readStagedContext reads the complete context of rule. Unless the rule
+// evaluates identity policies, the context holds none (staged_context.go); a
+// rule that does is refused by the budget rather than handed principals
+// without their policies.
+func (s *Service) readStagedContext(ctx context.Context, snapshot stagedView, rule Rule, types []string, account *string) ([]asset.Asset, error) {
+	project := !evaluatesIdentityPolicies(rule)
 	// Complete-context memory is constrained by bytes. The old whole-estate
 	// count breaker does not apply to this already bounded immutable snapshot.
 	maxRows := snapshot.Count(types) + 1
-	if err := snapshot.CheckContext(types, account, maxRows, s.staged.ContextBytes); err != nil {
+	if err := snapshot.CheckContext(types, account, maxRows, s.staged.ContextBytes, project); err != nil {
 		return nil, err
 	}
 	var input []asset.Asset
-	err := snapshot.Read(ctx, types, account, maxRows, s.staged.ContextBytes, func(page []asset.Asset) error {
+	err := snapshot.ReadContext(ctx, types, account, maxRows, s.staged.ContextBytes, project, func(page []asset.Asset) error {
 		// A context is indivisible. More than one page is a budget failure, never
 		// a truncated context presented to a rule as complete.
 		if input != nil {

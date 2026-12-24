@@ -23,9 +23,18 @@ type stagedRef struct {
 type stagedInputRef struct {
 	stagedRef
 	charge int64
+	// contextSaving is what projectContextRow removes from the row's charge
+	// when a complete context holds it (zero when it removes nothing).
+	contextSaving int64
 }
 
-func (r stagedInputRef) logicalBytes() int64 { return r.charge }
+// chargeFor is the row's charge as a page row, or as a context row.
+func (r stagedInputRef) chargeFor(context bool) int64 {
+	if context {
+		return r.charge - r.contextSaving
+	}
+	return r.charge
+}
 
 type stagedEdgeRef struct {
 	ref  stagedRef
@@ -173,13 +182,28 @@ func (r *CHRepo) stageSource(ctx context.Context, snapshot *stagedFile, query st
 	return nil
 }
 
-func (s *stagedFile) appendInput(writer io.Writer, a asset.Asset) error {
+// sourceRowBytes is the logical charge of a row: its JSON encoding with the
+// given metadata.
+func sourceRowBytes(a asset.Asset, metadata map[string]string) (int64, error) {
 	data, err := json.Marshal(stagedSourceRow{ID: a.ID, Name: a.Name, Type: a.Type,
-		AccountID: a.AccountID, PublicIP: a.PublicIP, PrivateIP: a.PrivateIP, Domain: a.Domain, Tags: a.Tags, Metadata: a.Metadata})
+		AccountID: a.AccountID, PublicIP: a.PublicIP, PrivateIP: a.PrivateIP, Domain: a.Domain, Tags: a.Tags, Metadata: metadata})
 	if err != nil {
-		return fmt.Errorf("encode source row: %w", err)
+		return 0, fmt.Errorf("encode source row: %w", err)
 	}
-	logicalBytes := int64(len(data))
+	return int64(len(data)), nil
+}
+
+func (s *stagedFile) appendInput(writer io.Writer, a asset.Asset) error {
+	logicalBytes, err := sourceRowBytes(a, a.Metadata)
+	if err != nil {
+		return err
+	}
+	contextBytes := logicalBytes
+	if projected, ok := projectedContextMetadata(a); ok {
+		if contextBytes, err = sourceRowBytes(a, projected); err != nil {
+			return err
+		}
+	}
 	s.encodeBuffer = appendStagedSourceFrame(s.encodeBuffer[:0], a)
 	size := int64(len(s.encodeBuffer))
 	if (s.limits.Rows > 0 && s.stats.SourceRows >= s.limits.Rows) || s.stats.SpoolBytes+size > s.limits.DiskBytes || logicalBytes > s.limits.PageBytes || size > s.limits.PageBytes {
@@ -200,7 +224,7 @@ func (s *stagedFile) appendInput(writer io.Writer, a asset.Asset) error {
 	if s.groups[a.Type] == nil {
 		s.groups[a.Type] = make(map[string][]stagedInputRef)
 	}
-	s.groups[a.Type][a.AccountID] = append(s.groups[a.Type][a.AccountID], stagedInputRef{stagedRef: stagedRef{offset: s.stats.SpoolBytes, size: size}, charge: logicalBytes})
+	s.groups[a.Type][a.AccountID] = append(s.groups[a.Type][a.AccountID], stagedInputRef{stagedRef: stagedRef{offset: s.stats.SpoolBytes, size: size}, charge: logicalBytes, contextSaving: logicalBytes - contextBytes})
 	s.stats.SourceRows++
 	s.stats.SpoolBytes += size
 	s.stats.SourceChargeBytes += logicalBytes
@@ -250,6 +274,17 @@ func (s *stagedFile) Accounts(types []string) []string {
 }
 
 func (s *stagedFile) Read(ctx context.Context, types []string, account *string, maxRows int, maxBytes int64, consume func([]asset.Asset) error) error {
+	return s.read(ctx, types, account, maxRows, maxBytes, false, consume)
+}
+
+// ReadContext is Read for a complete rule context. With project, each row is
+// projected (projectContextRow) and charged as projected, as CheckContext
+// charged it.
+func (s *stagedFile) ReadContext(ctx context.Context, types []string, account *string, maxRows int, maxBytes int64, project bool, consume func([]asset.Asset) error) error {
+	return s.read(ctx, types, account, maxRows, maxBytes, project, consume)
+}
+
+func (s *stagedFile) read(ctx context.Context, types []string, account *string, maxRows int, maxBytes int64, asContext bool, consume func([]asset.Asset) error) error {
 	if maxRows <= 0 || maxBytes <= 0 {
 		return fmt.Errorf("invalid replay page budget: %w", ErrStagedBudget)
 	}
@@ -267,10 +302,11 @@ func (s *stagedFile) Read(ctx context.Context, types []string, account *string, 
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if ref.logicalBytes() > maxBytes {
+		charge := ref.chargeFor(asContext)
+		if charge > maxBytes {
 			return fmt.Errorf("single context row: %w", ErrStagedBudget)
 		}
-		if len(page) > 0 && (len(page) >= maxRows || pageBytes+ref.logicalBytes() > maxBytes) {
+		if len(page) > 0 && (len(page) >= maxRows || pageBytes+charge > maxBytes) {
 			if err := consume(page); err != nil {
 				return err
 			}
@@ -287,10 +323,13 @@ func (s *stagedFile) Read(ctx context.Context, types []string, account *string, 
 		if err := decodeStagedSourceFrame(data, &page[len(page)-1]); err != nil {
 			return err
 		}
+		if asContext {
+			projectContextRow(&page[len(page)-1])
+		}
 		s.stats.ReplayRows++
 		s.stats.ReplayBytes += ref.size
-		s.stats.ReplayChargeBytes += ref.logicalBytes()
-		pageBytes += ref.logicalBytes()
+		s.stats.ReplayChargeBytes += charge
+		pageBytes += charge
 	}
 	if len(page) > 0 {
 		return consume(page)
@@ -515,7 +554,9 @@ func newAnonymousStagedFile(pattern string) (*os.File, error) {
 	return file, nil
 }
 
-func (s *stagedFile) CheckContext(types []string, account *string, maxRows int, maxBytes int64) error {
+// CheckContext refuses a complete context over its budget before any row is
+// decoded. The error names the measured size, so a refusal says by how much.
+func (s *stagedFile) CheckContext(types []string, account *string, maxRows int, maxBytes int64, project bool) error {
 	rows := 0
 	var bytes int64
 	for _, kind := range types {
@@ -524,16 +565,16 @@ func (s *stagedFile) CheckContext(types []string, account *string, maxRows int, 
 				continue
 			}
 			rows += len(refs)
-			if rows >= maxRows {
-				return fmt.Errorf("complete context rows: %w", ErrStagedBudget)
-			}
 			for _, ref := range refs {
-				bytes += ref.logicalBytes()
-				if bytes > maxBytes {
-					return fmt.Errorf("complete context bytes: %w", ErrStagedBudget)
-				}
+				bytes += ref.chargeFor(project)
 			}
 		}
+	}
+	if rows >= maxRows {
+		return fmt.Errorf("complete context rows (%d, limit %d): %w", rows, maxRows, ErrStagedBudget)
+	}
+	if bytes > maxBytes {
+		return fmt.Errorf("complete context bytes (%d over the %d budget, %d rows of %v): %w", bytes, maxBytes, rows, types, ErrStagedBudget)
 	}
 	return nil
 }

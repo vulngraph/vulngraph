@@ -4420,6 +4420,13 @@ var mutations = []Mutation{
 		Why:  "a multi-megabyte query is lexed by the read-only checks before the parser refuses it, holding a cypher slot for seconds",
 	},
 	{
+		Guard: "TestNodeCountsLeaveOutSeededSentinels", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/service_query.go",
+		Old:  "\t\t\t{countInventoryAssets, &assets},\n",
+		New:  "\t\t\t{`MATCH (n:Asset) RETURN count(n) AS c LIMIT 1`, &assets},\n",
+		Why:  "get_graph_stats counts the internet and wildcard-secret sentinels as assets, so assets + roles + repos is node_count + 2",
+	},
+	{
 		Guard: "TestCypherEndpoints_RefuseOverlongQueryUnlexed", Pkg: "./internal/app/explore",
 		File: "internal/app/explore/handler.go",
 		Old:  "the linter lex the text.\n\tif msg := cypher.LengthRefusal(req.Query); msg != \"\" {",

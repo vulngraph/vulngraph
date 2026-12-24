@@ -178,7 +178,14 @@ func (s *Service) RunCypher(ctx context.Context, query string, maxNodes, maxEdge
 	return s.RunCypherBudget(queryCtx, query, QueryBudget{MaxNodes: maxNodes, MaxEdges: maxEdges}.Clamp())
 }
 
-// NodeCounts returns the count of Asset, IamRole, and Repo nodes in the graph.
+// countInventoryAssets counts the Asset nodes that are inventory: the internet
+// and wildcard-secret sentinels share the label but are seeded by the load,
+// not collected, so counting them makes the parts exceed the graph's node
+// count (NodeCount, the loaded assets).
+const countInventoryAssets = `MATCH (n:Asset) WHERE n.id <> '` + InternetNodeID + `' AND n.id <> '` + secretWildcardID + `' RETURN count(n) AS c LIMIT 1`
+
+// NodeCounts returns the count of Asset, IamRole, and Repo nodes in the graph,
+// the Asset count without the seeded sentinels (countInventoryAssets).
 // Called by the explore handler's GET /api/graph/stats endpoint.
 func (s *Service) NodeCounts(ctx context.Context) (assets, roles, repos int64, err error) {
 	err = s.withRead(ctx, defaultQueryTimeout, func(q GraphQuerier) error {
@@ -186,7 +193,7 @@ func (s *Service) NodeCounts(ctx context.Context) (assets, roles, repos int64, e
 			query string
 			dst   *int64
 		}{
-			{`MATCH (n:Asset) RETURN count(n) AS c LIMIT 1`, &assets},
+			{countInventoryAssets, &assets},
 			{`MATCH (n:IamRole) RETURN count(n) AS c LIMIT 1`, &roles},
 			{`MATCH (n:Repo) RETURN count(n) AS c LIMIT 1`, &repos},
 		} {

@@ -959,7 +959,7 @@ func (r *CHRepo) ByIDs(ctx context.Context, ids []string) ([]Asset, error) {
 	defer cancel()
 	assets, err := r.byIDsCtx(qCtx, ids)
 	if err != nil {
-		return nil, fmt.Errorf("ByIDs: %w", err)
+		return nil, fmt.Errorf("select assets by id: %w", err)
 	}
 	return assets, nil
 }

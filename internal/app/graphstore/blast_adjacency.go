@@ -14,6 +14,7 @@ package graphstore
 
 import (
 	"context"
+	"errors"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
@@ -169,19 +170,13 @@ func (s *Service) BlastSeed(seedID string) (asset.Asset, bool) {
 	return s.assetFromMeta(seedID, adj), true
 }
 
-// TryBlastNeighbors returns the walkable (blastWalkDir), LoadedRels()-scoped edges and
-// deduplicated reached-node assets for the given frontier ids, from the
-// retained Go adjacency. ok=false means no topology build has completed yet
-// (adjacency is nil) — the caller falls back to the ClickHouse BFS exactly as
-// a graph engine neighbour-walk failure did.
-func (s *Service) TryBlastNeighbors(ids []string) (edges []asset.Edge, nodes []asset.Asset, ok bool) {
-	edges, nodes, _, ok = s.TryBlastExpand(ids)
-	return edges, nodes, ok
-}
-
-// TryBlastExpand is TryBlastNeighbors plus whether any of ids lost a walkable
-// neighbour to pruning, both taken from one load of the adjacency so a
-// topology swap cannot mix generations between the two answers.
+// TryBlastExpand returns, from the retained Go adjacency, the walkable
+// (blastWalkDir), LoadedRels()-scoped edges and deduplicated reached-node
+// assets for the given frontier ids, and whether any of ids lost a walkable
+// neighbour to pruning (lowerBound: the expansion undercounts). Both come
+// from one load of the adjacency, so a topology swap cannot mix generations
+// between them. ok=false means no topology build has completed yet
+// (adjacency is nil); the caller falls back to the ClickHouse BFS.
 func (s *Service) TryBlastExpand(ids []string) (edges []asset.Edge, nodes []asset.Asset, lowerBound, ok bool) {
 	adj := s.blastAdj.Load()
 	if adj == nil {
@@ -211,33 +206,25 @@ func (s *Service) TryBlastExpand(ids []string) (edges []asset.Edge, nodes []asse
 	return edges, nodes, lowerBound, true
 }
 
-// BlastLowerBound reports whether any of ids lost a walkable neighbour to
-// pruning, so a walk expanding it undercounts. ok=false means no topology build
-// has completed yet.
-func (s *Service) BlastLowerBound(ids []string) (lowerBound, ok bool) {
-	adj := s.blastAdj.Load()
-	if adj == nil {
-		return false, false
-	}
-	for _, id := range ids {
-		if adj.pruned[id] {
-			return true, true
-		}
-	}
-	return false, true
-}
-
 // count uses a single immutable adjacency for every hop, so a graph swap cannot
 // mix generations. Allocation is bounded by the same node cap as the native walk.
 func (a *blastAdjacency) count(ctx context.Context, seed string, depth int) (int, error) {
 	if depth <= 0 || depth > 5 {
 		depth = 2
 	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	seen := map[string]bool{seed: true}
 	frontier := []string{seed}
 	for hop := 0; hop < depth && len(frontier) > 0; hop++ {
 		var next []string
 		for _, id := range frontier {
+			if a.pruned[id] {
+				// It lost a walkable neighbour to filterEngineAssets, so what it
+				// reaches here is a lower bound: ClickHouse holds the rest.
+				return 0, errPrunedReach
+			}
 			for i, neighbor := range a.out[id] {
 				if i%1024 == 0 {
 					if err := ctx.Err(); err != nil {
@@ -256,5 +243,33 @@ func (a *blastAdjacency) count(ctx context.Context, seed string, depth int) (int
 		}
 		frontier = next
 	}
-	return len(seen) - 1, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	return countReached(seen, seed, func(id string) bool {
+		return isSentinelID(id) || graphschema.IsSentinelNodeType(a.meta[id].typ)
+	})
+}
+
+// errPrunedReach: the walk expanded a node that lost a walkable neighbour to
+// pruning, so its count is a lower bound and ClickHouse must answer.
+var errPrunedReach = errors.New("graphstore: the blast walk crossed a pruned neighbour")
+
+// errOnlySentinels: the walk reached nodes, every one of them a sentinel, so
+// its count of 0 is not a measurement (asset.BlastOnlySentinels).
+var errOnlySentinels = errors.New("graphstore: the blast walk reached only sentinels")
+
+// countReached counts the reached nodes that are assets: not the seed, not a
+// sentinel. Reaching only sentinels is errOnlySentinels, never a 0.
+func countReached(seen map[string]bool, seed string, sentinel func(string) bool) (int, error) {
+	n := 0
+	for id := range seen {
+		if id != seed && !sentinel(id) {
+			n++
+		}
+	}
+	if n == 0 && len(seen) > 1 {
+		return 0, errOnlySentinels
+	}
+	return n, nil
 }

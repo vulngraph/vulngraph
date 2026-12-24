@@ -30,11 +30,9 @@ const (
 	sourceTakeoverProbe   = "takeover_probe"
 )
 
-// blastDepth is how far the blast-radius walk reaches when sizing a finding's
-// impact. Aliases graphschema.BlastDepth (the single source of truth shared
-// with respond's decision-time walk) rather than redeclaring the literal —
-// see that constant's doc for why the two must never drift independently.
-const blastDepth = graphschema.BlastDepth
+// blastDepth lets the walk size a finding's reach at its seed's own depth
+// (graphschema.BlastDepthFor), the one every other blast-radius reader uses.
+const blastDepth = graphschema.BlastDepthBySeed
 
 // ── base severity ───────────────────────────────────────────────────────────
 
@@ -175,7 +173,18 @@ type BlastRadius struct {
 	// Graph, when set with Counter, lets an empty graph engine be told from a
 	// missing seed. nil means emptiness is not checked.
 	Graph GraphPopulation
+	// Fallback, when set, is told each time the engine count is handed to
+	// the ClickHouse walk, with why: BlastFallbackSeedUnloaded (the seed is
+	// not loaded, or the engine count may be short: a pruned neighbour or a
+	// zero to confirm) or BlastFallbackEngineError.
+	Fallback func(reason string)
 }
+
+// Reasons a BlastRadius engine count falls back to ClickHouse (Fallback).
+const (
+	BlastFallbackSeedUnloaded = "seed_unloaded"
+	BlastFallbackEngineError  = "engine_error"
+)
 
 // GraphPopulation reports how many nodes the graph engine holds.
 // graphstore.Service implements it.
@@ -203,6 +212,12 @@ func (b BlastRadius) Evaluate(ctx context.Context, f finding.Finding) (Factor, b
 		return Factor{}, false, nil
 	}
 	n, bd, err := b.countWithBreakdown(ctx, f.ResourceID)
+	if reason := asset.BlastUnwalkableReason(err); reason != "" {
+		// Structural, not a failed read: retrying cannot measure it, so it is
+		// not reported as an unmeasured source (which re-enriches every 30
+		// minutes). The factor adds nothing and says why, never "0 reachable".
+		return Factor{Source: sourceBlastRadius, Detail: "unmeasured: " + reason}, true, nil
+	}
 	if err != nil {
 		return Factor{}, false, fmt.Errorf("blast radius: %w", err)
 	}
@@ -288,6 +303,11 @@ func breakdownFromAssets(seedID string, assets []asset.Asset) BlastBreakdown {
 // and blastPoints scores on the raw count unchanged — absence of breakdown
 // evidence must never manufacture a discount.
 func (b BlastRadius) countWithBreakdown(ctx context.Context, resourceID string) (int, *BlastBreakdown, error) {
+	return blastMemoFrom(ctx).count(ctx, resourceID, b.walkCount)
+}
+
+// walkCount is countWithBreakdown without the per-finding memo.
+func (b BlastRadius) walkCount(ctx context.Context, resourceID string) (int, *BlastBreakdown, error) {
 	if b.Counter != nil {
 		// An empty graph misses every seed, and the ClickHouse fallback would then
 		// walk the edges for each finding. The reach is unknown until the graph
@@ -296,6 +316,9 @@ func (b BlastRadius) countWithBreakdown(ctx context.Context, resourceID string) 
 			return 0, nil, fmt.Errorf("graph engine holds no nodes yet: %w", ErrSourceNotReady)
 		}
 		n, err := b.Counter.BlastRadiusCount(ctx, resourceID, blastDepth)
+		if errors.Is(err, asset.ErrBlastUnwalkable) {
+			return 0, nil, err // ClickHouse walks the same types, so it cannot answer either
+		}
 		if err == nil {
 			if bd := b.confirmBreakdown(ctx, resourceID, n); bd != nil {
 				return bd.Total, bd, nil
@@ -304,9 +327,12 @@ func (b BlastRadius) countWithBreakdown(ctx context.Context, resourceID string) 
 		}
 		// A seed outside the loaded topology is the normal state between a sync
 		// and the next graph rebuild; ClickHouse answers it below.
-		lvl := log.FromContext(ctx).Warn()
+		lvl, reason := log.FromContext(ctx).Warn(), BlastFallbackEngineError
 		if errors.Is(err, ErrBlastSeedUnloaded) {
-			lvl = log.FromContext(ctx).Debug()
+			lvl, reason = log.FromContext(ctx).Debug(), BlastFallbackSeedUnloaded
+		}
+		if b.Fallback != nil {
+			b.Fallback(reason)
 		}
 		lvl.Err(err).Str("resource_id", resourceID).
 			Msg("blast_radius: graph engine count failed, falling back to ClickHouse")

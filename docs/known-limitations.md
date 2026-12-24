@@ -56,6 +56,25 @@ limits are in [capabilities](capabilities.md).
   are not modelled, so the queries can miss real paths. Blast radius and risk propagation still
   walk security-group membership both ways, so they can count members of one group that cannot
   reach each other: an upper bound, not a path.
+- **Blast radius follows attacker steps the graph engine loads.** Every view walks the same
+  edges: ownership (`owns`), IaC declaration (`defined_in`), network containment (VPC, subnet,
+  zone), peering, a principal's attached policies and a pod's containers are not followed, so
+  the engine and ClickHouse count the same reach. No walked relationship leads out of a package,
+  a subnet, a cloud account, a data class, an IAM policy, a DNS zone, a Kubernetes role or
+  workload controller, a container image, a bucket, a secret or a database, among others, and
+  no edge records what an Elastic IP fronts or an Azure identity's role assignments. For those
+  types, and for any asset whose walk reaches only sentinels (the internet, every secret, a data
+  class), the blast radius is reported unmeasured with the reason, never as 0. A package's reach
+  is read through `repository_lineage` and its install locations instead. The engine's count
+  is not trusted when it may be short (it crossed a node that lost an edge at load, or it
+  counted 0): enrichment then walks the asset on ClickHouse, once per finding, and
+  `graph_enrich_blast_engine_fallbacks_total{reason}` counts how often.
+- **Blast radius depth is per seed type.** Every view walks 2 hops, or 3 for a Kubernetes pod or
+  workload, whose pods reach their cloud role through a service account (pod, service account,
+  role, resource); a service account itself walks 2. Reach beyond that depth is not counted, and
+  a walk stops at 500 nodes (reported truncated, a lower bound) without preferring identity
+  edges over others. A workload controller's own row carries no identity, so the asset page and
+  `investigate_resource` read its reach through its pods.
 - **Internet exposure is "confirmed" only at the network layers Vulngraph reads.** An EC2
   edge marked `public_access=confirmed` means a public address, a security group rule open to
   the internet on that port, and an observed public route. An unread route or security-group

@@ -628,17 +628,12 @@ func (s *Service) toolGetAsset(ctx context.Context, inputJSON string) (string, b
 	return string(out), false
 }
 
-// chatAsset is get_asset's answer: the single-asset read of GET /api/assets/{id}
+// newChatAsset is get_asset's answer: the single-asset read of GET /api/assets/{id}
 // (asset.NewDetailResponse, credential metadata dropped), never the domain
 // struct. The chat reads no finding risk, so risk_known is false: finding_count,
 // max_score and risk_band are then unmeasured, never 0.
-type chatAsset struct {
-	asset.AssetResponse
-	RiskKnown bool `json:"risk_known"`
-}
-
-func newChatAsset(a asset.Asset) chatAsset {
-	return chatAsset{AssetResponse: asset.NewDetailResponse(a, asset.AssetRisk{}, nil, "")}
+func newChatAsset(a asset.Asset) asset.AssetResponse {
+	return asset.NewDetailResponse(a, asset.AssetRisk{}, false, nil, "")
 }
 
 func (s *Service) toolGetCompliance(ctx context.Context) (string, bool) {

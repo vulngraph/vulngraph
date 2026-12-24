@@ -24,7 +24,7 @@ const asset = {
   type: "ec2_instance",
   provider: "aws",
   region: "eu-west-1",
-  risk_score: 0,
+  graph_base_score: 0, risk_known: true, finding_count: 0, max_score: 0,
   last_seen: "2026-06-14T00:00:00Z",
   environment: "unknown",
   environment_source: "",
@@ -36,7 +36,7 @@ test("clicking a drift row opens the asset slide-over instead of navigating away
     http.get("/api/drift/events", () => HttpResponse.json({ events: [ev] })),
     http.get("/api/assets/i-1", () => HttpResponse.json(asset)),
     http.get("/api/assets/i-1/blast-radius", () =>
-      HttpResponse.json({ seed_id: "i-1", max_depth: 2, truncated: false, assets: [asset], edges: [] }),
+      HttpResponse.json({ seed_id: "i-1", max_depth: 2, truncated: false, sentinels: [], assets: [asset], edges: [] }),
     ),
     http.get("/api/assets/i-1/changes", () => HttpResponse.json({ changes: [] })),
     http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),

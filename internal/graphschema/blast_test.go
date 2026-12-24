@@ -1,0 +1,101 @@
+package graphschema
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
+
+func TestBlastUnwalkedReason(t *testing.T) {
+	cases := []struct {
+		assetType string
+		walked    bool
+	}{
+		{"package", false},       // only a destination
+		{"subnet", false},        // Subnet: only ever a destination
+		{"cloud_account", false}, // owns is not an attack step, so nothing leaves it
+		{"data_class", false},    // a sentinel destination
+		{"elastic_ip", false},    // no association edge is modelled
+		{"iam_policy", false},    // only a destination of has_policy/allows_action
+		{"dns_zone", false},      // only a destination of member_of_zone
+		{"s3_bucket", false},     // defined_in is not an attack step; only a data class is left
+		{"k8s_deployment", false},
+		{"container_image", false},
+		{"ec2_instance", true},
+		{"rds_instance", true}, // shared security groups
+		{"iam_role", true},
+		{"k8s_pod", true},
+		{"github_repo", true},
+		{"some_new_type", true}, // unknown types load as Asset, which is walked
+	}
+	for _, c := range cases {
+		t.Run(c.assetType, func(t *testing.T) {
+			assert.Equal(t, c.walked, BlastUnwalkedReason(c.assetType) == "")
+		})
+	}
+}
+
+// Both walks follow exactly the attacker steps the engine loads: an unsynced,
+// on-demand or unloaded edge type is not walked by ClickHouse either, so the
+// two cannot count different reach for one seed.
+func TestBlastWalked(t *testing.T) {
+	cases := map[string]bool{
+		"can_assume":          true,
+		"executes_as":         true,
+		"connected_via_sg":    true,
+		"exposed_to_internet": true,
+		"in_vpc":              false, // unsynced
+		"in_subnet":           false, // unsynced
+		"runs_in":             false, // unsynced, though its default rel is loaded
+		"member_of_zone":      false, // unsynced
+		"runs_package":        false, // on demand
+		"depends_on":          false, // on demand
+		"peered_with":         false, // rel not loaded
+		"runs_container":      false, // rel not loaded
+		"has_policy":          false, // rel not loaded
+		"owns":                false, // not an attack step
+		"defined_in":          false, // not an attack step
+		"holds_image":         false, // no attack direction
+		"a_new_producer_edge": true,  // unknown types fail open
+	}
+	for typ, want := range cases {
+		assert.Equal(t, want, BlastWalked(typ), typ)
+	}
+}
+
+func TestOwnsAndDefinedInAreNotAttackEdges(t *testing.T) {
+	assert.Equal(t, DirNone, AttackDirection("owns"))
+	assert.Equal(t, DirNone, AttackDirection("defined_in"))
+	assert.False(t, exitLabels[NodeCloudAccount])
+}
+
+func TestBlastDepthFor(t *testing.T) {
+	cases := map[string]int{
+		"k8s_pod":             BlastDepthK8sWorkload, // pod → service account → role → resource
+		"k8s_deployment":      BlastDepthK8sWorkload,
+		"k8s_service_account": BlastDepth, // service account → role → resource
+		"ec2_instance":        BlastDepth,
+		"lambda_function":     BlastDepth,
+		"iam_role":            BlastDepth,
+		"":                    BlastDepth,
+	}
+	for typ, want := range cases {
+		assert.Equal(t, want, BlastDepthFor(typ), typ)
+	}
+	assert.Equal(t, 3, BlastDepthK8sWorkload)
+	assert.Equal(t, 2, BlastDepth)
+}
+
+func TestLabelForAssetTypeMatchesNodeLabels(t *testing.T) {
+	assert.Equal(t, NodePackage, LabelForAssetType("package"))
+	assert.Equal(t, NodeIamRole, LabelForAssetType("gcp_service_account"))
+	assert.Equal(t, NodeAsset, LabelForAssetType("elastic_ip"))
+}
+
+func TestSentinelNodeTypes(t *testing.T) {
+	for _, typ := range []string{"internet", "secret_wildcard", "data_class"} {
+		assert.True(t, IsSentinelNodeType(typ), typ)
+	}
+	assert.False(t, IsSentinelNodeType("ec2_instance"))
+	assert.False(t, IsSentinelNodeType(""))
+}

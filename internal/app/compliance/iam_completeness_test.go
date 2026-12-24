@@ -65,7 +65,7 @@ func TestCompute_GCPCompletenessIsRequiredForPassing(t *testing.T) {
 			a := asset.Asset{Provider: asset.ProviderGCP, Type: "gcp_service_account", Metadata: map[string]string{
 				"privilege_tier": ciem.TierStandard, "permissions": "", "permissions_complete": complete,
 			}}
-			cov, err := NewService(fakeFindings{}, &fakeInventory{samples: []asset.Asset{a}}, checks.Default(), &fakeConnectors{}).Compute(context.Background())
+			cov, err := NewService(fakeFindings{}, &fakeInventory{samples: []asset.Asset{a}}, checks.Default(), freshFor([]asset.Asset{a})).Compute(context.Background())
 			require.NoError(t, err)
 			want := StateNotAssessed
 			if complete == "true" {

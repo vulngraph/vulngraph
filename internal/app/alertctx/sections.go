@@ -42,11 +42,14 @@ func (s *Service) fill(ctx context.Context, wg *sync.WaitGroup, sem chan struct{
 	})
 	spawn(ctx, wg, sem, "blast", func(reason string) { ac.Blast = Blast{Availability: Availability{Reason: reason}} }, func() string {
 		br, err := s.blast.BlastRadius(ctx, a.ID, blastDepth)
+		if reason := asset.BlastUnwalkableReason(err); reason != "" {
+			return reason
+		}
 		if err != nil {
 			log.FromContext(ctx).Error().Err(err).Str("asset_id", a.ID).Msg("alertctx: blast radius failed")
 			return failBlast
 		}
-		ac.Blast = summarizeBlast(a.ID, br)
+		ac.Blast = summarizeBlast(a.ID, br, s.reachRisk(ctx, br))
 		return ""
 	})
 	onFindingsFail := func(reason string) {
@@ -129,8 +132,32 @@ func (s *Service) assetFindings(ctx context.Context, a asset.Asset) ([]finding.F
 	return list, truncated, nil
 }
 
-func summarizeBlast(seedID string, br asset.BlastRadius) Blast {
-	b := Blast{Availability: Availability{Known: true}, ByType: map[string]int{}, Truncated: br.Truncated}
+// reachRisk reads the walk's assets' finding rollup; nil when there is no
+// reader or the read failed, which leaves the ranking unknown.
+func (s *Service) reachRisk(ctx context.Context, br asset.BlastRadius) map[string]asset.AssetRisk {
+	if s.risk == nil {
+		return nil
+	}
+	ids := make([]string, len(br.Assets))
+	for i, a := range br.Assets {
+		ids[i] = a.ID
+	}
+	risk, err := s.risk.RiskByResource(ctx, ids)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("alertctx: reachable assets' risk unavailable")
+		return nil
+	}
+	if risk == nil {
+		risk = map[string]asset.AssetRisk{}
+	}
+	return risk
+}
+
+// summarizeBlast counts the reach and ranks top_reachable by each asset's
+// worst finding score. risk nil means it was not read: no ranking is given,
+// since the stored graph base score is not a risk.
+func summarizeBlast(seedID string, br asset.BlastRadius, risk map[string]asset.AssetRisk) Blast {
+	b := Blast{Availability: Availability{Known: true}, ByType: map[string]int{}, Truncated: br.Truncated, RiskKnown: risk != nil}
 	var reach []asset.Asset
 	for _, a := range br.Assets {
 		if a.ID == seedID {
@@ -157,9 +184,13 @@ func summarizeBlast(seedID string, br asset.BlastRadius) Blast {
 		}
 		b.ByType, b.Truncated = kept, true
 	}
+	if risk == nil {
+		return b
+	}
 	sort.Slice(reach, func(i, j int) bool {
-		if reach[i].RiskScore != reach[j].RiskScore {
-			return reach[i].RiskScore > reach[j].RiskScore
+		si, sj := risk[reach[i].ID].MaxScore, risk[reach[j].ID].MaxScore
+		if si != sj {
+			return si > sj
 		}
 		return reach[i].ID < reach[j].ID
 	})
@@ -167,7 +198,7 @@ func summarizeBlast(seedID string, br asset.BlastRadius) Blast {
 		reach = reach[:MaxTop]
 	}
 	for _, a := range reach {
-		b.TopReachable = append(b.TopReachable, ReachableAsset{ID: a.ID, Name: clean(a.Name), Type: a.Type, RiskScore: a.RiskScore})
+		b.TopReachable = append(b.TopReachable, ReachableAsset{ID: a.ID, Name: clean(a.Name), Type: a.Type, MaxScore: risk[a.ID].MaxScore})
 	}
 	return b
 }

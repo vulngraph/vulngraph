@@ -46,11 +46,11 @@ func TestBlastAccountProjectionMatchesFullWalk(t *testing.T) {
 			if i >= 10 {
 				from = fmt.Sprintf("%s-%d", prefix, i%9+1)
 			}
-			edges = append(edges, Edge{SrcID: from, DstID: id, EdgeType: "runs_in"})
+			edges = append(edges, Edge{SrcID: from, DstID: id, EdgeType: "routes_to"})
 		}
 	}
-	edges = append(edges, Edge{SrcID: prefix + "-1", DstID: seed, EdgeType: "runs_in"},
-		Edge{SrcID: prefix + "-2", DstID: prefix + "-missing", EdgeType: "runs_in"})
+	edges = append(edges, Edge{SrcID: prefix + "-1", DstID: seed, EdgeType: "routes_to"},
+		Edge{SrcID: prefix + "-2", DstID: prefix + "-missing", EdgeType: "routes_to"})
 	repo := NewCHRepo(ch)
 	// The full detail walk can reference historical rows through fresh edges.
 	// Its narrow account projection must not reinterpret their account as unknown.
@@ -84,6 +84,6 @@ func TestBlastAccountProjectionMatchesFullWalk(t *testing.T) {
 	require.Positive(t, fullBytes)
 	require.Positive(t, countBytes)
 	require.Less(t, countBytes, fullBytes/4, "account counting must not read full metadata")
-	require.EqualValues(t, 3, queries, "two edge hops and one combined seed/account lookup")
+	require.EqualValues(t, 4, queries, "the seed row (for its type and depth), two edge hops, and one combined seed/account lookup")
 	t.Logf("full_read_bytes=%d account_read_bytes=%d queries=%d", fullBytes, countBytes, queries)
 }

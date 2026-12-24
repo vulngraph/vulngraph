@@ -59,7 +59,8 @@ export function AssetDetail() {
   // AssetDetailPanel.tsx does), falling back to the page length only if that
   // aggregate is unavailable, so a busy asset's true count is never silently
   // clamped to the page size.
-  const findingTotal = asset.data?.finding_count ?? findingItems.length;
+  // finding_count is the rollup's; an unread rollup's 0 is not a count.
+  const findingTotal = asset.data?.risk_known ? asset.data.finding_count : findingItems.length;
   const classification = useAssetClassification(id);
   const classes = (classification.data?.classes ?? []).filter(Boolean);
   const context = presentMetadata(
@@ -293,7 +294,11 @@ export function AssetDetail() {
           {blast.data && blast.data.assets.length > 1 && (
             <GraphView
               centerId={id}
-              nodes={blast.data.assets.map((a) => ({ id: a.id, label: a.name || a.id, sub: a.type, risk: a.max_score ?? 0 }))}
+              nodes={[
+                ...blast.data.assets.map((a) => ({ id: a.id, label: a.name || a.id, sub: a.type, risk: a.max_score ?? 0 })),
+                // Sentinels are drawn so the edges ending at them have an end; they are not counted.
+                ...blast.data.sentinels.map((s) => ({ id: s.id, label: s.id, sub: s.type, risk: 0 })),
+              ]}
               edges={blast.data.edges.map((e) => ({ source: e.src_id, target: e.dst_id, label: e.edge_type }))}
               onNodeClick={(nid) => nid !== id && navigate({ to: "/investigate/assets/$id", params: { id: nid } })}
               onExpand={(nid) => navigate({ to: "/investigate/assets/$id", params: { id: nid } })}

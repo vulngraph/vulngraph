@@ -472,6 +472,23 @@ type BlastRadius struct {
 	Edges     []Edge
 	MaxDepth  int
 	Truncated bool // hit the node budget before exhausting the frontier
+	// Sentinels are the sentinel nodes the walk reached
+	// (graphschema.SentinelNodeTypes): the internet, the wildcard secret, a
+	// data class. They are concepts, not assets, so they are kept out of
+	// Assets and out of every count.
+	Sentinels []Asset `json:",omitempty"`
+	// UnmeasuredReason is the walk error's person-facing reason when the
+	// radius is structurally unmeasured (a *BlastUnwalkableError: a type no
+	// walk leaves, or a walk that reached only sentinels). Set by the reader
+	// that received the error, so the reason travels with the result.
+	UnmeasuredReason string `json:",omitempty"`
+}
+
+// AccountType is an asset row's account and type, all the account summary of
+// a blast walk reads per node.
+type AccountType struct {
+	AccountID string
+	Type      string
 }
 
 // BlastAccountCounts summarizes the same attacker-direction walk as BlastRadius.
@@ -540,6 +557,16 @@ var (
 	// reach could not be measured: listing its pods, or walking them.
 	ErrWorkloadPods = errors.New("asset: workload pods unreadable")
 	ErrWorkloadWalk = errors.New("asset: workload pod walk failed")
+
+	// ErrBlastUnwalkable: the seed exists, but the graph cannot walk out of
+	// an asset of its type (graphschema.BlastUnwalkedReason), so its blast
+	// radius is unmeasured. It is never a radius of zero.
+	ErrBlastUnwalkable = errors.New("asset: the graph does not walk this asset type")
+
+	// ErrDeleted: the asset has a deletion proof no later observation
+	// contradicts. Always returned together with ErrNotFound, so a reader
+	// that only asks "is it there?" keeps its answer.
+	ErrDeleted = errors.New("asset: deleted")
 )
 
 // CredentialMetadataKeys are the metadata keys that list a workload's
@@ -587,4 +614,43 @@ func WireMetadata(m map[string]string) map[string]string {
 		delete(out, k)
 	}
 	return out
+}
+
+// BlastUnwalkableError is ErrBlastUnwalkable with the seed type and why the
+// graph cannot walk it. Its message is the reason a caller shows a person.
+type BlastUnwalkableError struct {
+	Type string
+	Why  string
+}
+
+func (e *BlastUnwalkableError) Error() string {
+	return "the graph does not walk " + e.Type + " (" + e.Why + "); blast radius is unmeasured"
+}
+
+func (e *BlastUnwalkableError) Unwrap() error { return ErrBlastUnwalkable }
+
+// BlastUnwalkable returns the unwalkable error for an asset type, or nil when
+// the graph walks it.
+func BlastUnwalkable(assetType string) error {
+	if why := graphschema.BlastUnwalkedReason(assetType); why != "" {
+		return &BlastUnwalkableError{Type: assetType, Why: why}
+	}
+	return nil
+}
+
+// BlastOnlySentinels is the unwalkable error for a walk that reached nothing
+// but sentinels (the internet, the wildcard secret, a data class): its count
+// of 0 would read as "touches nothing" while what it reaches is not modelled.
+func BlastOnlySentinels(assetType string) error {
+	return &BlastUnwalkableError{Type: assetType, Why: "every edge it leaves by ends at a sentinel (the internet, every secret, a data class), and what that reaches is not modelled"}
+}
+
+// BlastUnwalkableReason returns the person-facing reason carried by an
+// unwalkable-seed error, or "" when err is not one.
+func BlastUnwalkableReason(err error) string {
+	var ue *BlastUnwalkableError
+	if errors.As(err, &ue) {
+		return ue.Error()
+	}
+	return ""
 }

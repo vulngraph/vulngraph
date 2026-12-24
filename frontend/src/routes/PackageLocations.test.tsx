@@ -17,7 +17,7 @@ const pkgAsset = {
   type: "package",
   provider: "kubernetes",
   region: "global",
-  risk_score: 90,
+  graph_base_score: 90, risk_known: true, finding_count: 0, max_score: 0,
   last_seen: "2026-06-10T00:00:00Z",
   environment: "unknown",
   environment_source: "",
@@ -71,7 +71,7 @@ const locations = {
 };
 
 function blastEmpty() {
-  return HttpResponse.json({ seed_id: PKG, max_depth: 3, truncated: false, assets: [pkgAsset], edges: [] });
+  return HttpResponse.json({ seed_id: PKG, max_depth: 3, truncated: false, sentinels: [], assets: [pkgAsset], edges: [] });
 }
 
 function packagePage(opts: { locations: () => Response | Promise<Response>; blast?: () => Response | Promise<Response> }) {
@@ -130,7 +130,7 @@ test("a package's blast radius defaults to Reached by and is never Isolated whil
   packagePage({
     locations: () => HttpResponse.json(locations),
     blast: () => HttpResponse.json({
-      seed_id: PKG, max_depth: 3, truncated: false,
+      seed_id: PKG, max_depth: 3, truncated: false, sentinels: [],
       assets: [pkgAsset, { ...pkgAsset, id: runningImage.id, name: "app", type: "container_image" }],
       edges: [{ src_id: runningImage.id, dst_id: PKG, edge_type: "runs_package" }],
     }),
@@ -177,15 +177,15 @@ test("a package no image ships, with the incoming walk also empty, is Isolated",
 });
 
 test("a non-package asset with an empty outgoing walk is not Isolated when other assets reach it", async () => {
-  const asset = { id: "i-9", name: "db", type: "ec2_instance", provider: "aws", region: "eu-west-1", risk_score: 1, last_seen: "2026-06-10T00:00:00Z", environment: "prod", environment_source: "tag:env" };
+  const asset = { id: "i-9", name: "db", type: "ec2_instance", provider: "aws", region: "eu-west-1", graph_base_score: 1, risk_known: true, finding_count: 0, max_score: 0, last_seen: "2026-06-10T00:00:00Z", environment: "prod", environment_source: "tag:env" };
   server.use(
     meHandler("viewer"),
     http.get("/api/assets/i-9", () => HttpResponse.json(asset)),
     http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
     http.get("/api/assets/i-9/blast-radius", ({ request }) =>
       new URL(request.url).searchParams.get("direction") === "in"
-        ? HttpResponse.json({ seed_id: "i-9", max_depth: 3, truncated: false, assets: [asset, { ...asset, id: "i-8" }], edges: [{ src_id: "i-8", dst_id: "i-9", edge_type: "runs_in" }] })
-        : HttpResponse.json({ seed_id: "i-9", max_depth: 3, truncated: false, assets: [asset], edges: [] }),
+        ? HttpResponse.json({ seed_id: "i-9", max_depth: 3, truncated: false, sentinels: [], assets: [asset, { ...asset, id: "i-8" }], edges: [{ src_id: "i-8", dst_id: "i-9", edge_type: "runs_in" }] })
+        : HttpResponse.json({ seed_id: "i-9", max_depth: 3, truncated: false, sentinels: [], assets: [asset], edges: [] }),
     ),
   );
   renderApp("/investigate/assets/i-9");
@@ -296,6 +296,19 @@ test("installedSummary treats a truncated list as a lower bound in every count",
   );
 });
 
+// The live case: one image, no workload seen, but 17 runtimes have no
+// workload inventory. That is "running: unknown", never "(0 running)".
+test("installedSummary says running is unknown when runtimes lack workload inventory", () => {
+  const gap = "17 container runtimes have no workload inventory (10 eks_cluster, 7 lambda_function)";
+  const unmeasured = { ...registryImage, running_known: false };
+  expect(
+    installedSummary({ ...locations, image_count: 1, accounts: ["444455556666"], running_image_count: 0, images: [unmeasured], running_gap: gap }),
+  ).toBe(`Installed in 1 image across 1 account (running: unknown — ${gap})`);
+  expect(installedSummary({ ...locations, images: [runningImage, unmeasured], running_gap: gap })).toBe(
+    `Installed in 2 images across 2 accounts (at least 1 running — ${gap})`,
+  );
+});
+
 test("an empty truncated list is unknown, never none", () => {
   const empty = { ...locations, image_count: 0, images: [], accounts: [], running_image_count: 0 };
   expect(installedSummary({ ...empty, truncated: true })).toMatch(/^Unknown/);
@@ -314,7 +327,7 @@ test("other runners are labelled apart from images and bounded", () => {
 });
 
 test("a registry image whose workload read was cut short is unknown, not registry only", () => {
-  expect(runningLabel({ ...registryImage, in_registry: true, running_known: false })).toBe("unknown");
+  expect(runningLabel({ ...registryImage, in_registry: true, running_known: false })).toBe("running: unknown");
   expect(runningLabel(registryImage)).toBe("registry only");
   expect(runningLabel({ ...registryImage, in_registry: false })).toBe("no running workload seen");
 });

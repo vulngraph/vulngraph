@@ -54,6 +54,10 @@ type Locations struct {
 	// RunningTruncated means the workload read stopped at its cap: an image
 	// without workloads is then unknown, and running counts are lower bounds.
 	RunningTruncated bool
+	// RunningGap says why an image with no workload is not known to run on
+	// nothing: the workload-inventory gap (WorkloadInventory.Gap) or a failed
+	// inventory read. Empty when every image's running state is measured.
+	RunningGap string
 	// OtherRunners counts runners of the package that are not container images
 	// (virtual machines, repositories), so the image list is not read as the
 	// whole footprint. It is a count up to a cap (OtherRunnersAtLeast says it

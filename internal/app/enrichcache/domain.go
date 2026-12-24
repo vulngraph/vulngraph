@@ -81,7 +81,12 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // combination with a privesc path. Findings on public repositories re-score;
 // for the rest only the stored reason text changes, and the version-only pass
 // skips decide and alert where the band does not move.
-const LogicVersion = "v13"
+// v14: the blast-radius walk follows only the attacker steps the graph engine
+// loads (no owns, defined_in, containment or peering), sizes a pod at 3 hops,
+// and reports a seed no walk can leave, or one reaching only sentinels, as
+// unmeasured rather than 0, so findings whose blast factor or must-fix blast
+// axis changed re-enrich once.
+const LogicVersion = "v14"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

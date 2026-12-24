@@ -1,9 +1,7 @@
 package mcp
 
 import (
-	"cmp"
 	"context"
-	"slices"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -24,7 +22,7 @@ const (
 )
 
 // reachableRestHint says where to read the reachable assets the bounded list left out.
-const reachableRestHint = "the rest are read with run_cypher (a variable-length MATCH from this asset's id, filtered by label or risk_score) " +
+const reachableRestHint = "the rest are read with run_cypher (a variable-length MATCH from this asset's id, filtered by label or max_score) " +
 	"or, for a resource under investigation, investigate_resource"
 
 // AssetDetailSource reads what the single-asset read adds to an asset: its
@@ -49,13 +47,10 @@ func (h *Handler) WithAssetDetail(d AssetDetailSource, r AssetRiskReader) *Handl
 }
 
 // assetDetail is the asset block of get_asset_context: GET /api/assets/{id}
-// (asset.NewDetailResponse), plus whether its finding risk was read and its
-// first observation (null when unknown).
+// (asset.NewDetailResponse, whose risk_known says whether its finding risk was
+// read), plus its first observation (null when unknown).
 type assetDetail struct {
 	asset.AssetResponse
-	// RiskKnown is false when the finding risk could not be read:
-	// finding_count, max_score and risk_band are then unmeasured, never 0.
-	RiskKnown         bool       `json:"risk_known"`
 	FirstDiscoveredAt *time.Time `json:"first_discovered_at"`
 }
 
@@ -92,29 +87,5 @@ func (h *Handler) assetDetail(ctx context.Context, a asset.Asset) assetDetail {
 	if !a.FirstDiscoveredAt.IsZero() && a.FirstDiscoveredAt.Year() > 2000 {
 		first = &a.FirstDiscoveredAt
 	}
-	return assetDetail{AssetResponse: asset.NewDetailResponse(a, risk, owner, tier), RiskKnown: riskKnown, FirstDiscoveredAt: first}
-}
-
-// reachableAsset is one entry of the reachable list: enough to name the asset
-// and ask get_asset_context for the rest.
-type reachableAsset struct {
-	ID        string `json:"id"`
-	Name      string `json:"name,omitempty"`
-	Type      string `json:"type,omitempty"`
-	Provider  string `json:"provider,omitempty"`
-	AccountID string `json:"account_id,omitempty"`
-	RiskScore uint8  `json:"risk_score"`
-}
-
-// boundReachable returns the highest-risk reachable assets, at most
-// maxContextReachable, and whether any were left out. The walk order breaks ties.
-func boundReachable(reachable []asset.Asset) ([]reachableAsset, bool) {
-	sorted := slices.Clone(reachable)
-	slices.SortStableFunc(sorted, func(a, b asset.Asset) int { return cmp.Compare(b.RiskScore, a.RiskScore) })
-	shown := sorted[:min(len(sorted), maxContextReachable)]
-	out := make([]reachableAsset, len(shown))
-	for i, a := range shown {
-		out[i] = reachableAsset{ID: a.ID, Name: a.Name, Type: a.Type, Provider: string(a.Provider), AccountID: a.AccountID, RiskScore: a.RiskScore}
-	}
-	return out, len(reachable) > len(shown)
+	return assetDetail{AssetResponse: asset.NewDetailResponse(a, risk, riskKnown, owner, tier), FirstDiscoveredAt: first}
 }

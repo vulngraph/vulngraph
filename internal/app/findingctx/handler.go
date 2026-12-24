@@ -115,7 +115,10 @@ type Response struct {
 	Provenance     provenanceResp `json:"provenance"`
 	Impact         impactResp     `json:"impact"`
 	Factors        []factorResp   `json:"factors,omitempty"`
-	Peers          []peerResp     `json:"peers,omitempty"`
+	// FactorsAsOf is when the factors were recorded. Their details are a
+	// snapshot from then, while narrative, blast and repository_lineage are live.
+	FactorsAsOf *time.Time `json:"factors_as_of,omitempty"`
+	Peers       []peerResp `json:"peers,omitempty"`
 }
 
 type noteResp struct {
@@ -153,10 +156,14 @@ type reasoningResp struct {
 	// load-bearing value): false means the decision's own blast-radius walk
 	// failed, so BlastRadius is left at its zero value and the UI must render
 	// "unmeasured" rather than a measured "0 reachable assets".
-	BlastRadiusKnown bool      `json:"blast_radius_known"`
-	CoVeConcerns     []string  `json:"cove_concerns,omitempty"`
-	SafetyBand       string    `json:"safety_band,omitempty"`
-	DecidedAt        time.Time `json:"decided_at"`
+	BlastRadiusKnown bool `json:"blast_radius_known"`
+	// BlastRadiusUnmeasuredReason says why a recorded blast radius of 0 is
+	// reported unmeasured: the live walk failed, reaches assets, or cannot
+	// measure the resource at all.
+	BlastRadiusUnmeasuredReason string    `json:"blast_radius_unmeasured_reason,omitempty"`
+	CoVeConcerns                []string  `json:"cove_concerns,omitempty"`
+	SafetyBand                  string    `json:"safety_band,omitempty"`
+	DecidedAt                   time.Time `json:"decided_at"`
 }
 
 // impactResp is the "safe to fix" context: what depends on the resource, whether
@@ -242,7 +249,14 @@ type blastResp struct {
 	// value): false means the LIVE walk this response was built from failed,
 	// so Count is left at its zero value and the UI must render "unmeasured"
 	// rather than a measured "0 reachable assets".
-	Known     bool           `json:"known"`
+	Known bool `json:"known"`
+	// UnmeasuredReason, only when known is false, says why the radius was not
+	// measured when the graph does not walk the resource's type.
+	UnmeasuredReason string `json:"unmeasured_reason,omitempty"`
+	// RiskKnown says graph_assets and top_reachable carry each asset's worst
+	// finding score (max_score); false means it was not read, so every
+	// max_score there is an unread 0 and top_reachable is empty.
+	RiskKnown bool           `json:"risk_known"`
 	ByType    map[string]int `json:"by_type,omitempty"`
 	CanAssume []string       `json:"can_assume,omitempty"`
 	Truncated bool           `json:"truncated"`
@@ -384,11 +398,13 @@ func ToResponse(fc FindingContext) Response {
 			EdgeTier:          edgeTier(fc.Exposure),
 		},
 		Blast: blastResp{
-			Count:     fc.Blast.Count,
-			Known:     fc.Blast.Known,
-			ByType:    fc.Blast.ByType,
-			CanAssume: fc.Blast.CanAssume,
-			Truncated: fc.Blast.Truncated,
+			Count:            fc.Blast.Count,
+			Known:            fc.Blast.Known,
+			UnmeasuredReason: fc.Blast.UnmeasuredReason,
+			RiskKnown:        fc.Blast.RiskKnown,
+			ByType:           fc.Blast.ByType,
+			CanAssume:        fc.Blast.CanAssume,
+			Truncated:        fc.Blast.Truncated,
 
 			GraphAssetsTotal:     fc.Blast.GraphAssetsTotal,
 			GraphEdgesTotal:      fc.Blast.GraphEdgesTotal,
@@ -440,10 +456,12 @@ func ToResponse(fc FindingContext) Response {
 			ConfidenceBand: fc.Reasoning.ConfidenceBand, ConfidenceScore: fc.Reasoning.ConfidenceScore,
 			EffectiveN: fc.Reasoning.EffectiveN, SampleCount: fc.Reasoning.SampleCount,
 			BlastRadius: fc.Reasoning.BlastRadius, BlastRadiusKnown: fc.Reasoning.BlastRadiusKnown,
-			CoVeConcerns: fc.Reasoning.CoVeConcerns,
-			SafetyBand:   fc.Reasoning.SafetyBand, DecidedAt: fc.Reasoning.DecidedAt,
+			BlastRadiusUnmeasuredReason: fc.Reasoning.BlastRadiusUnmeasuredReason,
+			CoVeConcerns:                fc.Reasoning.CoVeConcerns,
+			SafetyBand:                  fc.Reasoning.SafetyBand, DecidedAt: fc.Reasoning.DecidedAt,
 		}
 	}
+	out.FactorsAsOf = enrichedTime(fc.FactorsAsOf)
 	for _, ft := range fc.Factors {
 		out.Factors = append(out.Factors, factorResp{
 			Source: ft.Source, Points: ft.Points, Floor: ft.Floor, Ceiling: ft.Ceiling,

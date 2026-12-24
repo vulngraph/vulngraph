@@ -116,10 +116,17 @@ type BlastSummary struct {
 	// walked at all) — the same known-ness blastRadiusFor already computes,
 	// carried through so a caller can never mistake "unmeasured" for a
 	// measured "0 reachable assets". See summarizeBlast.
-	Known        bool
+	Known bool
+	// UnmeasuredReason, set only when !Known, says why the radius was not
+	// measured when the cause is structural: the graph does not walk the
+	// seed's type (asset.ErrBlastUnwalkable). Empty for a failed walk.
+	UnmeasuredReason string
+	// RiskKnown says the walk's assets had their finding rollup read: false
+	// leaves TopReachable empty and every AssetRef.Score at an unread 0.
+	RiskKnown    bool
 	ByType       map[string]int
 	CanAssume    []string   // "src -> dst" can_assume / can_escalate_to edges, capped
-	TopReachable []AssetRef // top-5 reachable assets by risk score (from the graph engine signal; empty on CH walk)
+	TopReachable []AssetRef // top-5 reachable assets by their worst finding score
 	Truncated    bool
 
 	// GraphAssets and GraphEdges are the raw BFS result — populated only when
@@ -145,8 +152,9 @@ type EdgeRef struct {
 	EdgeType string
 }
 
-// AssetRef is a lightweight reference to a reachable asset with its risk score.
-// Populated from the graph engine's MaxScore signal column when the graph engine blast provider is used.
+// AssetRef is a lightweight reference to a reachable asset. Score is its worst
+// open finding score (the finding rollup), meaningful only when the summary's
+// RiskKnown is true; never the stored graph base score.
 type AssetRef struct {
 	ID    string
 	Name  string
@@ -260,7 +268,7 @@ type EPSSScorer interface {
 // prompt, the finding-detail UI), can distinguish "0 reachable assets" from
 // "the walk failed" instead of only ever seeing br's zero value either way.
 func (s *Service) buildContextPack(ctx context.Context, f finding.Finding, br asset.BlastRadius, blastKnown bool, prefetchedPeers []finding.Finding, prefetchedPeersKnown bool) ContextPack {
-	pack := ContextPack{Finding: f, Blast: summarizeBlast(br, blastKnown)}
+	pack := ContextPack{Finding: f, Blast: summarizeBlast(br, blastKnown, s.reachRiskFor(ctx, br))}
 
 	// The seed asset (depth 0 of the blast radius) carries the provenance — it's
 	// already fetched, so no extra read. Absent (no resource / failed walk) leaves
@@ -382,6 +390,7 @@ func (s *Service) buildContextPack(ctx context.Context, f finding.Finding, br as
 		if isPackage {
 			pack.SupplyChain.applyExposure(&pack.Exposure)
 		}
+		pack.Blast.UnmeasuredReason += lineageReachHint(pack.Blast, pack.SupplyChain)
 	}
 
 	// ── Impact / safe-to-fix (structural; action folded in later) ──────────────
@@ -576,77 +585,6 @@ func ageBucket(now time.Time, a asset.Asset) string {
 		return "new"
 	}
 	return "established"
-}
-
-// reachableAssets drops the seed asset — always at index 0 of a blast-radius
-// walk (asset.Service.BlastRadiusDir seeds result.Assets with it before the
-// BFS runs) — so every consumer of "how many/which assets are reachable"
-// agrees with enrich's breakdownFromAssets and mustFixBlastThreshold: the
-// resource an action targets is not itself part of its blast radius.
-//
-// summarizeBlast's Count and respond.Decide's blastCount both go through it;
-// a bare len(br.Assets) — seed included — would disagree with enrich's must-fix
-// classification by exactly one on every walk. blastCount feeds
-// reasoncache.Entry.BlastRadius, the reach a person reads before approving.
-func reachableAssets(assets []asset.Asset) []asset.Asset {
-	if len(assets) == 0 {
-		return nil
-	}
-	return assets[1:]
-}
-
-func summarizeBlast(br asset.BlastRadius, known bool) BlastSummary {
-	reachable := reachableAssets(br.Assets)
-	s := BlastSummary{Count: len(reachable), Known: known, ByType: map[string]int{}, Truncated: br.Truncated}
-	for _, a := range reachable {
-		if a.Type != "" {
-			s.ByType[a.Type]++
-		}
-	}
-	for _, e := range br.Edges {
-		if isPrivilegeEdge(e.EdgeType) {
-			if len(s.CanAssume) < maxPathHops {
-				s.CanAssume = append(s.CanAssume, e.SrcID+" -> "+e.DstID)
-			}
-		}
-	}
-	// TopReachable: top-5 non-seed assets by RiskScore. Only populated when
-	// the graph engine blast provider is used (RiskScore comes from the MaxScore signal
-	// column written during the graph engine sync). CH-sourced walks have RiskScore=0.
-	s.TopReachable = topReachable(br.Assets, 5)
-
-	s.setGraph(br)
-	return s
-}
-
-// topReachable returns the top-n assets (excluding the seed at index 0) sorted
-// by RiskScore descending. Assets with RiskScore=0 are omitted to avoid noise
-// on CH-sourced blast walks where the graph engine signals aren't available.
-func topReachable(assets []asset.Asset, n int) []AssetRef {
-	if len(assets) <= 1 {
-		return nil
-	}
-	// Collect non-seed assets with a meaningful score.
-	candidates := make([]asset.Asset, 0, len(assets)-1)
-	for _, a := range assets[1:] {
-		if a.RiskScore > 0 {
-			candidates = append(candidates, a)
-		}
-	}
-	if len(candidates) == 0 {
-		return nil
-	}
-	sort.Slice(candidates, func(i, j int) bool {
-		return candidates[i].RiskScore > candidates[j].RiskScore
-	})
-	if len(candidates) > n {
-		candidates = candidates[:n]
-	}
-	refs := make([]AssetRef, len(candidates))
-	for i, a := range candidates {
-		refs[i] = AssetRef{ID: a.ID, Name: a.Name, Type: a.Type, Score: a.RiskScore}
-	}
-	return refs
 }
 
 // fingerprintExtra returns the pack-derived inputs that must drive re-reasoning

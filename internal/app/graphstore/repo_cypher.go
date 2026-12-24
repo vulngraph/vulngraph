@@ -5,8 +5,73 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
+
+const blastSeedLabelQuery = `MATCH (n) WHERE n.id = $id RETURN label(n) LIMIT 1`
+
+// blastSeedType reads the asset type of a loaded seed: its type column on a
+// label that has one, or else the label's single asset type
+// (TestBlastSeedTypeLabelsWithoutATypeColumnHoldOneType pins that each such
+// label holds one). ErrBlastSeedMissing when the seed is not loaded.
+func blastSeedType(q GraphQuerier, seedID string) (string, error) {
+	label, present, err := firstString(q, blastSeedLabelQuery, seedID)
+	if err != nil {
+		return "", err
+	}
+	if !present {
+		return "", ErrBlastSeedMissing
+	}
+	n, ok := graphschema.NodeLabelByName(label)
+	if !ok {
+		return "", nil
+	}
+	if labelHasTypeColumn(n) {
+		typ, _, err := firstString(q, "MATCH (n:"+graphschema.CypherLabel(label)+") WHERE n.id = $id RETURN n.type LIMIT 1", seedID)
+		return typ, err
+	}
+	if len(n.AssetTypes) > 0 {
+		return n.AssetTypes[0], nil
+	}
+	return "", nil
+}
+
+func labelHasTypeColumn(n graphschema.NodeLabel) bool {
+	for _, p := range n.Props {
+		if p.Name == "type" {
+			return true
+		}
+	}
+	return false
+}
+
+// engineBlastSeed says whether a seed of this type can be measured at all:
+// a *asset.BlastUnwalkableError when no walk can leave it.
+func engineBlastSeed(assetType string) error {
+	return asset.BlastUnwalkable(assetType)
+}
+
+// firstString reads the first column of the first row, if there is one.
+func firstString(q GraphQuerier, query, id string) (string, bool, error) {
+	rows, err := q.Query(query, map[string]any{"id": id})
+	if err != nil {
+		return "", false, fmt.Errorf("firstString: %w", err)
+	}
+	defer rows.Close()
+	if !rows.HasNext() {
+		return "", false, nil
+	}
+	vals, err := rows.Next()
+	if err != nil {
+		return "", false, fmt.Errorf("firstString: %w", err)
+	}
+	if len(vals) == 0 {
+		return "", true, nil
+	}
+	return strVal(vals[0]), true, nil
+}
 
 // runBlastRadiusNamedQuery dispatches "blast_radius" and "full_blast_radius_3hop"
 // to blastRadiusGraph instead of executing their catalog Query string: that
@@ -236,7 +301,7 @@ func blastRadiusCount(q GraphQuerier, seedID string, depth int) (int, error) {
 		}
 		frontier = next
 	}
-	return len(seen) - 1, nil
+	return countReached(seen, seedID, isSentinelID)
 }
 
 // blastRadiusGraph is the Go-orchestrated implementation of the blast_radius and

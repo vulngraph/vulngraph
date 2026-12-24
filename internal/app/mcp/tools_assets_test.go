@@ -179,7 +179,8 @@ func TestSearchAssets_RowsCarryAccountAndNoFindingCount(t *testing.T) {
 	out := fencedBody(t, rpcCtx(t, viewerCtx(), h, toolCall(t, "search_assets", map[string]any{"query": "web-1"})))
 	row := out["assets"].([]any)[0].(map[string]any)
 	assert.Equal(t, "111", row["account_id"])
-	assert.EqualValues(t, 80, row["risk_score"])
+	assert.EqualValues(t, 80, row["graph_base_score"])
+	assert.NotContains(t, row, "risk_score", "the severity floor must not read as the asset's risk")
 	assert.NotContains(t, row, "finding_count", "the list has no finding counts, so none are promised")
 	for _, tl := range h.tools {
 		if tl.Name == "search_assets" {

@@ -193,7 +193,8 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 		Name: "get_asset_context",
 		Description: "Asset details plus its blast radius: blast_radius counts the OTHER assets reachable from it " +
 			"(never the asset itself). blast_radius_truncated true means the walk hit its node budget, so the count is " +
-			"a lower bound; blast_radius_known false means NOT MEASURED, never 'none'. reachable lists the highest-risk of them, at most " +
+			"a lower bound; blast_radius_known false means NOT MEASURED, never 'none' (blast_radius_reason says why, e.g. a type the graph does not walk out of); blast_radius_depth is the depth walked, the same every tool uses for this asset. " +
+			"reachable lists them worst finding first by max_score (their worst open finding score); reachable_risk_known false means max_score was NOT read and the list is unranked. At most " +
 			fmt.Sprint(maxContextReachable) + " (reachable_truncated true means more were left out; blast_radius still counts them all, and " + reachableRestHint + "). " +
 			"asset is the shape of GET /api/assets/{id}: owner is absent when it could not be resolved (and for an account-limited credential), exposure_tier unknown when its read failed, " +
 			"and risk_known false means finding_count, max_score and risk_band were NOT MEASURED. " + fixLocationDescription +
@@ -225,7 +226,11 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 					"not measured: the blast-radius walk is not limited to this credential's accounts; use run_cypher, which is"
 				return out, nil
 			}
-			br, err := assets.BlastRadius(ctx, id, 2)
+			br, err := assets.BlastRadius(ctx, id, graphschema.BlastDepthBySeed)
+			if reason := asset.BlastUnwalkableReason(err); reason != "" {
+				out["blast_radius_known"], out["blast_radius_reason"] = false, reason
+				return out, nil
+			}
 			if err != nil {
 				log.FromContext(ctx).Warn().Err(err).Str("asset_id", id).Msg("mcp: get_asset_context blast radius unavailable")
 				out["blast_radius_known"], out["blast_radius_reason"] = false, "the blast-radius walk failed"
@@ -235,8 +240,9 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			out["blast_radius_known"] = true
 			out["blast_radius"] = len(reachable)
 			out["blast_radius_truncated"] = br.Truncated
-			shown, cut := boundReachable(reachable)
-			out["reachable"], out["reachable_truncated"] = shown, cut
+			out["blast_radius_depth"] = br.MaxDepth
+			shown, riskKnown, cut := assetctx.RankReachable(ctx, h.assetRisk, reachable, maxContextReachable)
+			out["reachable"], out["reachable_risk_known"], out["reachable_truncated"] = shown, riskKnown, cut
 			if cut {
 				out["reachable_rest"] = reachableRestHint
 			}

@@ -2,6 +2,7 @@ package graphstore
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -22,6 +23,13 @@ const (
 var dataClassSentinelIDs = []string{
 	"dataclass:pii", "dataclass:financial", "dataclass:credentials",
 	"dataclass:health", "dataclass:pci", "dataclass:internal",
+}
+
+// isSentinelID reports whether id is a seeded sentinel node (the internet,
+// the wildcard secret, a data class), which blast-radius counts leave out
+// (graphschema.SentinelNodeTypes).
+func isSentinelID(id string) bool {
+	return id == InternetNodeID || id == secretWildcardID || slices.Contains(dataClassSentinelIDs, id)
 }
 
 // relRows is one rel table's output from buildEdgeRows: the property rows plus,

@@ -39,6 +39,7 @@ type FindingWriter interface {
 type SignalRepo interface {
 	WriteFactors(ctx context.Context, findingID, assetID string, score Score) error
 	Factors(ctx context.Context, findingID string) ([]Factor, error)
+	FactorsAsOf(ctx context.Context, findingID string) ([]Factor, time.Time, error)
 }
 
 // BeliefInput is the enrich-side view of the facts a grounded true-severity
@@ -204,6 +205,9 @@ func (s *Service) Enrich(ctx context.Context, f finding.Finding) (Score, error) 
 // prepare is shared by individual and bounded batch execution. It makes no
 // durable writes, so a failed or interrupted evaluation cannot publish a score.
 func (s *Service) prepare(ctx context.Context, f finding.Finding, sources []Source) (preparedEnrichment, error) {
+	// One finding's scoring and must-fix assessment size its blast radius
+	// once (blastMemo); the memo ends with this finding.
+	ctx = withBlastMemo(ctx)
 	factors, unmeasured := s.gather(ctx, f, sources)
 	score := Aggregate(factors)
 
@@ -373,6 +377,16 @@ func (s *Service) knownExploitedSince(ctx context.Context, f finding.Finding) (b
 // "why" behind its score, for the finding-detail view and MCP context.
 func (s *Service) Factors(ctx context.Context, findingID string) ([]Factor, error) {
 	return s.signals.Factors(ctx, findingID)
+}
+
+// FactorsAsOf is Factors plus when the breakdown was recorded, so a reader can
+// show its details as a snapshot rather than a live reading.
+func (s *Service) FactorsAsOf(ctx context.Context, findingID string) ([]Factor, time.Time, error) {
+	factors, asOf, err := s.signals.FactorsAsOf(ctx, findingID)
+	if err != nil {
+		return nil, time.Time{}, fmt.Errorf("FactorsAsOf: %w", err)
+	}
+	return factors, asOf, nil
 }
 
 // gather runs every source for a finding with graceful degradation: each runs

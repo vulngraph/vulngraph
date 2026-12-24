@@ -13,7 +13,7 @@ components:
           - { name: account_id, in: query, schema: { type: string } }
           - { name: q, in: query, description: case-insensitive substring on name or id, schema: { type: string } }
           - { name: exposed, in: query, description: '`true` restricts to assets with a fresh exposed_to_internet edge.', schema: { type: boolean } }
-          - { name: min_score, in: query, description: Minimum asset risk score. Not supported with sort=risk (400)., schema: { type: integer, minimum: 0 } }
+          - { name: min_score, in: query, description: Minimum graph_base_score (60 = an open high or critical finding). Not supported with sort=risk (400)., schema: { type: integer, minimum: 0 } }
           - { name: sort, in: query, description: '`risk` returns assets with findings, worst-score first (a single ranked page, no cursor); otherwise the keyset inventory. It ranks the whole estate, so combining it with any inventory filter (provider, type, region, account_id, q, exposed, min_score, cursor) is a 400 rather than a silently unfiltered result.', schema: { type: string, enum: [risk] } }
           - { name: limit, in: query, schema: { type: integer, minimum: 0 } }
           - { name: cursor, in: query, description: opaque keyset cursor from a prior page's next_cursor, schema: { type: string } }
@@ -69,16 +69,19 @@ components:
           - { $ref: '../openapi.yaml#/components/parameters/IdPath' }
           - name: depth
             in: query
-            description: Max traversal hops (default 3).
+            description: Max traversal hops. Default is the seed's own blast depth, 2, or 3 for a Kubernetes workload.
             schema: { type: integer }
           - name: direction
             in: query
             description: >
-              Traversal direction: out (what this asset can reach, default), in (what can reach it), or both.
+              Traversal direction: out (what this asset can reach, default), in (what can reach it), both, or
+              attack (each edge the way an attacker moves along it, as the blast radius tools walk). An attack walk
+              from a type the graph does not walk out of (a package, an Elastic IP, a subnet, a cloud account) is a
+              422 that says why: its blast radius is unmeasured, not empty.
               For a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job), out is the reach of its pods
               (up to 5, found by owner in its namespace), taken through derived has_pod edges, and the response
               carries via_pods. truncated is then also set when the workload has more pods than are walked.
-            schema: { type: string, enum: [out, in, both] }
+            schema: { type: string, enum: [out, in, both, attack] }
         responses:
           '200':
             description: The blast radius.
@@ -87,6 +90,11 @@ components:
                 schema: { $ref: '#/components/schemas/BlastRadius' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+          '422':
+            description: An attack walk was asked of a type the graph does not walk out of; the detail says why.
+            content:
+              application/problem+json:
+                schema: { $ref: '../openapi.yaml#/components/schemas/Problem' }
           '503':
             description: A workload's pods could not be read, or walking them failed, so its reach was not measured.
             content:
@@ -179,7 +187,7 @@ components:
           additionalProperties: { type: integer }
     Asset:
       type: object
-      required: [id, name, type, provider, region, risk_score, last_seen, environment, environment_source]
+      required: [id, name, type, provider, region, graph_base_score, risk_known, finding_count, max_score, last_seen, environment, environment_source]
       properties:
         id: { type: string }
         name: { type: string }
@@ -191,9 +199,10 @@ components:
         public_ip: { type: string }
         private_ip: { type: string }
         domain: { type: string }
-        risk_score: { type: integer, minimum: 0, maximum: 100, deprecated: true, description: "Stored base score before graph propagation: the correlate sweep raises it to 80 (critical) or 60 (high) from the asset's worst finding, and CIEM raises it from privilege-escalation paths. The latest asset write wins, so a sync re-ingest can reset it to 0 until those run again; 0 is not a measurement of safety. Use finding_count/max_score." }
-        finding_count: { type: integer, description: Number of findings on this asset (its real risk). }
-        max_score: { type: integer, minimum: 0, maximum: 100, description: Highest enriched finding score on this asset. }
+        graph_base_score: { type: integer, minimum: 0, maximum: 100, description: "The graph's stored base score before propagation, not the asset's risk: the correlate sweep raises it to 80 (critical) or 60 (high) from the asset's worst open finding, and CIEM raises it from privilege-escalation paths; otherwise it is 0, including for an asset whose worst finding is medium. The asset's risk is max_score." }
+        risk_known: { type: boolean, description: "False when the finding rollup could not be read; finding_count, max_score and risk_band are then unmeasured, never 0." }
+        finding_count: { type: integer, description: Number of open findings on this asset. Meaningful only when risk_known is true. }
+        max_score: { type: integer, minimum: 0, maximum: 100, description: 'The asset''s risk: its highest enriched finding score (0 with finding_count 0 = no open findings). Meaningful only when risk_known is true.' }
         risk_band: { type: string, description: Score band of the worst finding on this asset. }
         tags:
           type: object
@@ -256,11 +265,22 @@ components:
         edge_type: { type: string }
     BlastRadius:
       type: object
-      required: [seed_id, max_depth, truncated, assets, edges]
+      required: [seed_id, max_depth, truncated, assets, sentinels, edges]
       properties:
         seed_id: { type: string }
-        max_depth: { type: integer }
+        max_depth: { type: integer, description: "The depth walked: the requested depth, or by default the seed's own (2, or 3 for a Kubernetes workload, whose pods reach their role through a service account)." }
         truncated: { type: boolean }
+        sentinels:
+          type: array
+          description: >
+            Concept nodes the edges end at (the internet, the secret:* wildcard, data classes). They are drawn
+            with the graph but are not assets, so no count includes them.
+          items:
+            type: object
+            required: [id, type]
+            properties:
+              id: { type: string }
+              type: { type: string }
         via_pods:
           type: integer
           description: >
@@ -286,6 +306,7 @@ components:
           items: { type: string }
         truncated: { type: boolean, description: 'The image list stopped at the limit (or, for an account-limited caller, the read stopped before every image could be checked), so counts and accounts cover only the returned images and are lower bounds.' }
         running_truncated: { type: boolean, description: 'The workload read stopped at its cap; an image with running_known false has no measurement.' }
+        running_gap: { type: string, description: 'Present when an image with no workload is not known to run on nothing because container runtimes lack a workload inventory (the same gap repository_lineage reports) or the inventory could not be read. Estate-wide for an unscoped caller, since an image can run from any account; an account-limited caller is judged by, and told of, only its accounts'' inventory sources and runtimes, as it is shown only their workloads (with no source in its accounts, running on nothing is unknown).' }
         other_runner_count:
           type: integer
           description: Runners of the package that are not container images (virtual machines, repositories); not listed here. Meaningful only when other_runners_known.
@@ -312,7 +333,7 @@ components:
         in_registry_as_of: { type: string, description: 'Present when the verdict was carried from an earlier registry listing onto a row another writer (a workload) wrote: when that listing read the image (RFC 3339). Absent when the stored row is the listing''s own.' }
         pushed_at: { type: string, description: 'When the registry recorded the push (RFC 3339).' }
         running_count: { type: integer, description: 'Live workloads running the image.' }
-        running_known: { type: boolean, description: 'False when the workload read was cut short and found none for this image; running_count 0 is then not a measurement.' }
+        running_known: { type: boolean, description: 'False when the image has no workload and that is not a measurement: the workload read was cut short (running_truncated) or a container runtime has no workload inventory (running_gap). running_count 0 is then unknown, never "not running".' }
         running:
           type: array
           description: The first workloads running the image.

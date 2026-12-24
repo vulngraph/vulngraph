@@ -58,7 +58,7 @@ test("renders a finding's full context", async () => {
     http.get("/api/findings/f1", () => HttpResponse.json(context)),
     http.get("/api/beliefs/f1", () => HttpResponse.json(belief)),
     http.get("/api/assets/i-123/blast-radius", () =>
-      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, assets: [], edges: [] }),
+      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, sentinels: [], assets: [], edges: [] }),
     ),
     http.post("/api/graph/cypher", () =>
       HttpResponse.json({ nodes: [], edges: [], truncated: false }),
@@ -154,7 +154,7 @@ test("belief panel is absent when a finding has no belief (404)", async () => {
     http.get("/api/findings/f1", () => HttpResponse.json(context)),
     http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })),
     http.get("/api/assets/i-123/blast-radius", () =>
-      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, assets: [], edges: [] }),
+      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, sentinels: [], assets: [], edges: [] }),
     ),
     http.post("/api/graph/cypher", () =>
       HttpResponse.json({ nodes: [], edges: [], truncated: false }),
@@ -173,7 +173,7 @@ test("shows the pull request an agent opened for the finding", async () => {
     http.get("/api/findings/f1", () => HttpResponse.json(context)),
     http.get("/api/beliefs/f1", () => HttpResponse.json(belief)),
     http.get("/api/assets/i-123/blast-radius", () =>
-      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, assets: [], edges: [] }),
+      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, sentinels: [], assets: [], edges: [] }),
     ),
     http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false })),
     http.get("/api/findings/f1/code-fix", () =>
@@ -202,7 +202,7 @@ function withBlast(blast: Record<string, unknown>) {
     http.get("/api/findings/f1", () => HttpResponse.json({ ...context, blast })),
     http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })),
     http.get("/api/assets/i-123/blast-radius", () =>
-      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, assets: [], edges: [] }),
+      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, sentinels: [], assets: [], edges: [] }),
     ),
     http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false })),
   );
@@ -219,9 +219,95 @@ test.each([
   expect(screen.queryByText(/Isolated/)).not.toBeInTheDocument();
 });
 
+// The live case: a KEV package finding whose blast walk returned zero while it
+// has a dependent and ships in an image. It is not isolated, and the escalation
+// query (which starts from an Asset-labelled workload) is no answer for it.
+test("a package finding with dependents and installs is never isolated or escalation-clean", async () => {
+  const pkg = "pkg:pypi/brotli@1.0.9";
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/f1", () =>
+      HttpResponse.json({
+        ...context, resource_id: pkg, resource_type: "package", source: "supply_chain",
+        blast: { count: 0, known: true }, impact: { dependents: 1, dependents_known: true },
+        factors_as_of: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
+      }),
+    ),
+    http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })),
+    http.get(`/api/assets/${encodeURIComponent(pkg)}/locations`, () =>
+      HttpResponse.json({
+        asset_id: pkg, image_count: 1, running_image_count: 0, accounts: [], truncated: false, running_truncated: false,
+        running_gap: "17 container runtimes have no workload inventory (10 eks_cluster, 7 lambda_function)",
+        other_runner_count: 0, other_runners_known: true, other_runners_at_least: false,
+        images: [{
+          id: "image/sha256:abc", repository: "app", digest: "sha256:abc", in_registry: true, in_registry_known: true,
+          running_count: 0, running_known: false, running: [], owner_known: false, owners: [],
+        }],
+      }),
+    ),
+    http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false })),
+  );
+  renderApp("/investigate/findings/f1");
+
+  expect(await screen.findByText(/not isolated: 1 dependent, installed in 1 image/)).toBeInTheDocument();
+  expect(screen.queryByText(/Isolated — no reachable assets/)).not.toBeInTheDocument();
+  expect(screen.queryByText("No assumable high-risk roles found")).not.toBeInTheDocument();
+  expect(screen.getAllByText(/running: unknown — 17 container runtimes/).length).toBeGreaterThan(0);
+  expect(screen.getByTestId("factors-as-of")).toHaveTextContent("as scored 3h ago");
+});
+
+test("a workload with no escalation path keeps the clean chip", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/f1", () => HttpResponse.json({ ...context, resource_type: "ec2_instance" })),
+    http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })),
+    http.get("/api/assets/i-123/blast-radius", () =>
+      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, sentinels: [], assets: [], edges: [] }),
+    ),
+    http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false })),
+  );
+  renderApp("/investigate/findings/f1");
+
+  expect(await screen.findByText("No assumable high-risk roles found")).toBeInTheDocument();
+});
+
 test("zero blast measured as known reads as isolated", async () => {
   withBlast({ count: 0, known: true });
   renderApp("/investigate/findings/f1");
 
   expect(await screen.findByText(/Isolated — no reachable assets/)).toBeInTheDocument();
+});
+
+// The blast assets' max_score is the finding rollup; when it was not read
+// (risk_known false) the list says so instead of showing unscored assets as 0.
+test("blast assets read risk unknown when the rollup was not read", async () => {
+  const graph = {
+    graph_assets: [
+      { id: "i-123", name: "seed", type: "ec2_instance", max_score: 0 },
+      { id: "db-1", name: "prod-db", type: "rds_instance", max_score: 0 },
+    ],
+    graph_edges: [{ src_id: "i-123", dst_id: "db-1", edge_type: "connected_via_sg" }],
+  };
+  for (const [riskKnown, score] of [[false, 0], [true, 88]] as const) {
+    const blast = {
+      ...context.blast, known: true, count: 1, risk_known: riskKnown,
+      graph_assets: graph.graph_assets.map((a) => (a.id === "db-1" ? { ...a, max_score: score } : a)),
+      graph_edges: graph.graph_edges,
+    };
+    server.use(
+      meHandler("viewer"),
+      http.get("/api/findings/f1", () => HttpResponse.json({ ...context, blast })),
+      http.get("/api/beliefs/f1", () => HttpResponse.json(belief)),
+      http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false })),
+    );
+    const { unmount } = renderApp("/investigate/findings/f1");
+    expect(await screen.findByText("prod-db")).toBeInTheDocument();
+    if (riskKnown) {
+      expect(screen.getByText("88")).toBeInTheDocument();
+      expect(screen.queryByText("risk unknown")).not.toBeInTheDocument();
+    } else {
+      expect(screen.getByText("risk unknown")).toBeInTheDocument();
+    }
+    unmount();
+  }
 });

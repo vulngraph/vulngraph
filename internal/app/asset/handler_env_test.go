@@ -25,7 +25,7 @@ func TestAssetResponse_Environment(t *testing.T) {
 		{"conflict", Asset{ID: "a", Tags: map[string]string{"env": "prod", "stage": "dev"}}, "unknown", "conflict:tag"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			b, err := json.Marshal(toAssetResponse(tc.a, AssetRisk{}))
+			b, err := json.Marshal(toAssetResponse(tc.a, AssetRisk{}, true))
 			require.NoError(t, err)
 			var got map[string]any
 			require.NoError(t, json.Unmarshal(b, &got))
@@ -56,7 +56,7 @@ func TestAssetResponse_DropsCredentialMetadata(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := Asset{ID: "a", Metadata: tc.in}
 			before := len(tc.in)
-			require.Equal(t, tc.want, toAssetResponse(a, AssetRisk{}).Metadata)
+			require.Equal(t, tc.want, toAssetResponse(a, AssetRisk{}, true).Metadata)
 			require.Len(t, a.Metadata, before, "the stored row is not changed")
 		})
 	}

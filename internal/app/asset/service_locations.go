@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // Locations reads where a package is installed (the container images with a
@@ -176,14 +178,54 @@ func (s *Service) attachRunning(ctx context.Context, out *Locations, accountIn [
 			Namespace: w.Metadata["namespace"], AccountID: w.AccountID,
 		})
 	}
+	inv, gap := s.runningCoverage(ctx, byImage, out.Images, accountIn)
+	out.RunningGap = gap
 	for i := range out.Images {
 		running := byImage[out.Images[i].ID]
 		sort.Slice(running, func(a, b int) bool { return running[a].ID < running[b].ID })
 		out.Images[i].RunningCount = len(running)
-		out.Images[i].RunningKnown = len(running) > 0 || !truncated
+		out.Images[i].RunningKnown = runningKnown(len(running), truncated, inv)
 		out.Images[i].Running = running[:min(len(running), maxRunningShown)]
 	}
 	return nil
+}
+
+// runningKnown is ClassifyDeploy for one image, so "runs on nothing" here and
+// repository_lineage's deploy_state agree: zero workloads is a measurement only
+// when the workload read was whole and every container runtime has a workload
+// inventory.
+func runningKnown(running int, truncated bool, inv WorkloadInventory) bool {
+	ev := DeployEvidence{Lineage: true, ImageLineage: true, Running: running > 0, Truncated: truncated}
+	return ClassifyDeploy(ev, inv) != DeployUnknown
+}
+
+// runningCoverage reads the workload inventory only when some image has no
+// running workload, the one case it decides. A failed read leaves the
+// inventory empty, which is never Complete, so those images stay unknown.
+//
+// For an unscoped caller the coverage is estate-wide: an image is
+// digest-addressed, so a runtime in another account can pull and run it, and
+// its being unread keeps "runs on nothing" unknown. An account-limited caller
+// is shown only its accounts' workloads, so it is judged, and told, only by
+// its accounts' runtimes (WorkloadInventory.In).
+func (s *Service) runningCoverage(ctx context.Context, byImage map[string][]RunningWorkload, images []InstalledImage, accountIn []string) (WorkloadInventory, string) {
+	needed := false
+	for _, im := range images {
+		if len(byImage[im.ID]) == 0 {
+			needed = true
+			break
+		}
+	}
+	if !needed {
+		return WorkloadInventory{}, ""
+	}
+	inv, err := s.WorkloadInventory(ctx)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("Locations: workload inventory unreadable, running state unknown")
+		return WorkloadInventory{}, "the workload inventory could not be read"
+	}
+	inv = inv.In(accountIn)
+	return inv, inv.Gap()
 }
 
 // workloadCluster names the cluster a workload runs in: an ECS service's

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // TestListRejectsFiltersWithSortRisk pins the fix for a silently-dropped filter.
@@ -202,7 +203,7 @@ func TestBlastRadius_WorkloadReachThroughPods(t *testing.T) {
 	t.Run("the default direction and depth are the page's", func(t *testing.T) {
 		rec := blastRequest(h, "deploy", "")
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		require.Equal(t, defaultMaxDepth, pods.gotDepth)
+		require.Equal(t, graphschema.BlastDepthK8sWorkload, pods.gotDepth)
 	})
 
 	t.Run("a workload with no pods says it walked none", func(t *testing.T) {

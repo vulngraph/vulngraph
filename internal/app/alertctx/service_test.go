@@ -309,7 +309,9 @@ func TestContext_FullContext(t *testing.T) {
 			{ID: "f3", Title: "Tag", Severity: finding.SeverityHigh, Score: 10},
 		},
 	}}
-	res, err := newSvc(standardStore(), standardBlast(), fs).Context(context.Background(), []string{"i-0123456789abcdef0"})
+	// The rollup, not the stored base score (db-1's 90), ranks the reach.
+	risk := fakeRisk{"b-1": {MaxScore: 95}, "db-1": {MaxScore: 30}}
+	res, err := newSvc(standardStore(), standardBlast(), fs).WithRisk(risk).Context(context.Background(), []string{"i-0123456789abcdef0"})
 	require.NoError(t, err)
 	require.Len(t, res.Assets, 1)
 	a := res.Assets[0]
@@ -324,8 +326,10 @@ func TestContext_FullContext(t *testing.T) {
 	require.True(t, a.Blast.Known)
 	assert.Equal(t, 3, a.Blast.Count)
 	assert.Equal(t, 2, a.Blast.ByType["s3_bucket"])
+	require.True(t, a.Blast.RiskKnown)
 	require.NotEmpty(t, a.Blast.TopReachable)
-	assert.Equal(t, "db-1", a.Blast.TopReachable[0].ID, "highest risk first")
+	assert.Equal(t, "b-1", a.Blast.TopReachable[0].ID, "worst finding first")
+	assert.Equal(t, uint8(95), a.Blast.TopReachable[0].MaxScore)
 
 	require.True(t, a.Findings.Known)
 	assert.Equal(t, 3, a.Findings.Total)
@@ -440,10 +444,13 @@ func TestContext_GuardDutyNameKeyedFindingsMergedForIAMUser(t *testing.T) {
 func TestSummarizeBlast_TruncatesTypesAndTop(t *testing.T) {
 	var assets []asset.Asset
 	assets = append(assets, asset.Asset{ID: "seed", Type: "ec2_instance"})
+	risk := map[string]asset.AssetRisk{}
 	for i := range 30 {
-		assets = append(assets, asset.Asset{ID: fmt.Sprintf("a-%02d", i), Type: fmt.Sprintf("type_%02d", i), RiskScore: uint8(i)})
+		id := fmt.Sprintf("a-%02d", i)
+		assets = append(assets, asset.Asset{ID: id, Type: fmt.Sprintf("type_%02d", i), RiskScore: uint8(30 - i)})
+		risk[id] = asset.AssetRisk{MaxScore: uint8(i)}
 	}
-	b := summarizeBlast("seed", asset.BlastRadius{Assets: assets})
+	b := summarizeBlast("seed", asset.BlastRadius{Assets: assets}, risk)
 	assert.Equal(t, 30, b.Count)
 	assert.Len(t, b.ByType, MaxTypes)
 	assert.Len(t, b.TopReachable, MaxTop)
@@ -452,7 +459,7 @@ func TestSummarizeBlast_TruncatesTypesAndTop(t *testing.T) {
 }
 
 func TestSummarizeBlast_WalkTruncationPropagates(t *testing.T) {
-	b := summarizeBlast("s", asset.BlastRadius{Assets: []asset.Asset{{ID: "s"}}, Truncated: true})
+	b := summarizeBlast("s", asset.BlastRadius{Assets: []asset.Asset{{ID: "s"}}, Truncated: true}, map[string]asset.AssetRisk{})
 	assert.True(t, b.Truncated)
 	assert.Equal(t, 0, b.Count)
 	assert.True(t, b.Known, "an empty but completed walk is a measurement")

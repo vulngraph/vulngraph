@@ -151,8 +151,8 @@ type seedOnlyConfirmer struct{ svc *graphstore.Service }
 
 func (c seedOnlyConfirmer) BlastRadius(_ context.Context, seedID string, maxDepth int) (asset.BlastRadius, error) {
 	seed, _ := c.svc.BlastSeed(seedID)
-	_, nodes, _ := c.svc.TryBlastNeighbors([]string{seedID})
-	if lowerBound, _ := c.svc.BlastLowerBound([]string{seedID}); lowerBound || len(nodes) > 0 {
+	_, nodes, lowerBound, _ := c.svc.TryBlastExpand([]string{seedID})
+	if lowerBound || len(nodes) > 0 {
 		return asset.BlastRadius{}, errNeedsClickHouse
 	}
 	return asset.BlastRadius{SeedID: seedID, Assets: []asset.Asset{seed}, MaxDepth: maxDepth}, nil

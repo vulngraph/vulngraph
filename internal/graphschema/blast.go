@@ -1,0 +1,160 @@
+package graphschema
+
+// SentinelNodeTypes are the node types that stand for a concept rather than a
+// resource: the internet an exposure edge points at, the wildcard secret a
+// grant on every secret points at, and the DSPM data classifications. A walk
+// that reaches one has not reached another asset, so blast-radius counts leave
+// them out.
+var SentinelNodeTypes = []string{"internet", "secret_wildcard", "data_class"}
+
+var sentinelNodeTypeSet = sliceToSet(SentinelNodeTypes)
+
+// IsSentinelNodeType reports whether nodes of the type are sentinels, not inventory.
+func IsSentinelNodeType(assetType string) bool { return sentinelNodeTypeSet[assetType] }
+
+// BlastDepth is how deep a blast-radius walk goes from a seed with no
+// identity indirection; BlastDepthFor gives the depth for a given seed.
+const BlastDepth = 2
+
+// BlastDepthK8sWorkload is the depth for a Kubernetes pod or workload seed: a
+// pod reaches its cloud identity through its service account (pod
+// →executes_as→ service account →executes_as→ role → resource), one hop more
+// than a VM or a function that executes as the role directly.
+const BlastDepthK8sWorkload = 3
+
+// BlastDepthBySeed asks a blast-radius walk to pick the depth from its seed's
+// type (BlastDepthFor), for a caller that holds only the seed's id.
+const BlastDepthBySeed = 0
+
+// BlastDepthFor is the blast-radius depth for a seed of the given type. Every
+// blast-radius reader walks a seed at this depth over the same edges
+// (BlastWalked), so the depth cannot be why two views of an asset disagree.
+func BlastDepthFor(assetType string) int {
+	// A service account is already the pod's first hop: SA → role → resource.
+	if LabelForAssetType(assetType) == NodeK8sWorkload && assetType != "k8s_service_account" {
+		return BlastDepthK8sWorkload
+	}
+	return BlastDepth
+}
+
+// BlastWalked reports whether a blast-radius walk follows an edge type: an
+// attacker step (AttackDirection is not none) that the graph engine loads (a
+// synced tier and a loaded rel). The ClickHouse walk and the engine walk
+// follow exactly this set, so for one seed and depth they count the same
+// reach. The one exception: an edge type the registry does not know is
+// followed, failing open like AttackDirection, and only the ClickHouse walk
+// can follow it, since the engine loads registered types only. A new
+// producer's edge therefore over-counts on ClickHouse rather than vanishing,
+// until it is registered.
+func BlastWalked(edgeType string) bool {
+	walked, known := blastWalkedTypes[edgeType]
+	if !known {
+		return AttackDirection(edgeType) != DirNone
+	}
+	return walked
+}
+
+var blastWalkedTypes = func() map[string]bool {
+	out := make(map[string]bool, len(EdgeTypes))
+	for _, e := range EdgeTypes {
+		out[e.Type] = AttackDirection(e.Type) != DirNone && e.Tier != TierUnsynced && !e.OnDemand && len(loadedRels(e)) > 0
+	}
+	return out
+}()
+
+func loadedRels(e EdgeType) []Rel {
+	var out []Rel
+	for _, name := range append([]string{e.Rel}, e.Reroutes...) {
+		if r, ok := RelByName(name); ok && r.Loaded {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// blastSinkTypes are asset types no walked edge leads an attacker out of,
+// other than towards a sentinel: every edge they carry either ends at them,
+// ends at a concept, or is not an attacker step. Their walk can only report
+// zero, which is not a measurement of what holding one reaches. Each entry
+// says what is missing. graphstore's TestBlastSinkTypesMatchProducers pins
+// this set to the producer triples.
+var blastSinkTypes = map[string]string{
+	"package":                   "a package is only the destination of runs_package and depends_on; its reach is that of what runs it",
+	"elastic_ip":                "no edge records the instance or network interface an Elastic IP is associated with",
+	"iam_policy":                "a policy is only the destination of has_policy and allows_action; its reach is that of the principals holding it",
+	"dns_zone":                  "a zone is only the destination of member_of_zone",
+	"vpc":                       "a network is a container; peering and membership are not attacker steps the walk follows",
+	"k8s_role":                  "a role is only the destination of binds; its reach is that of the subjects bound to it",
+	"k8s_cluster_role":          "a cluster role is only the destination of binds; its reach is that of the subjects bound to it",
+	"k8s_deployment":            "a workload controller carries no identity of its own; its reach is that of its pods",
+	"k8s_statefulset":           "a workload controller carries no identity of its own; its reach is that of its pods",
+	"k8s_daemonset":             "a workload controller carries no identity of its own; its reach is that of its pods",
+	"k8s_job":                   "a workload controller carries no identity of its own; its reach is that of its pods",
+	"container_image":           "an image carries no identity of its own; its reach is that of the workloads running it",
+	"container":                 "a container is only the destination of runs_container; it carries no identity of its own",
+	"github_workflow_reference": "a workflow reference is only the destination of github_workflow_call",
+	"exposed_secret":            "a leaked secret is only the destination of holds_secret; what it unlocks is not modelled",
+	"secretsmanager_secret":     "a secret's only outgoing edge is to a data class; what it unlocks is not modelled",
+	"ssm_parameter":             "a parameter's only outgoing edge is to a data class; what it unlocks is not modelled",
+	"gcp_secret":                "a secret's only outgoing edge is to a data class; what it unlocks is not modelled",
+	"s3_bucket":                 "a bucket's only outgoing edge is to a data class; what its contents reach is not modelled",
+	"gcs_bucket":                "a bucket's only outgoing edge is to a data class; what its contents reach is not modelled",
+	"cloudsql_instance":         "a database's only outgoing edge is to a data class",
+	"azure_sql_server":          "a database server's only outgoing edge is to a data class",
+	"azure_sql_database":        "a database's only outgoing edge is to a data class",
+	"azure_public_ip":           "its only edge is its internet exposure; no edge records what the address fronts",
+	"azure_managed_identity":    "no edge records an Azure identity's role assignments; what it can reach is not modelled",
+	"azure_service_principal":   "no edge records an Azure identity's role assignments; what it can reach is not modelled",
+}
+
+// BlastUnwalkedReason returns why a blast-radius walk cannot measure the
+// reach of an asset of this type, or "" when it can.
+func BlastUnwalkedReason(assetType string) string {
+	if why, ok := blastSinkTypes[assetType]; ok {
+		return why
+	}
+	label := LabelForAssetType(assetType)
+	if !exitLabels[label] {
+		return "no relationship the walk follows leads out of a " + label + " node"
+	}
+	return ""
+}
+
+// LabelForAssetType is the node label the loader gives an asset type: its
+// NodeLabels entry, or the catch-all Asset label.
+func LabelForAssetType(assetType string) string {
+	if l, ok := assetTypeLabel[assetType]; ok {
+		return l
+	}
+	return NodeAsset
+}
+
+var assetTypeLabel = func() map[string]string {
+	out := map[string]string{}
+	for _, n := range NodeLabels {
+		for _, t := range n.AssetTypes {
+			out[t] = n.Name
+		}
+	}
+	return out
+}()
+
+// exitLabels are the node labels a blast walk can leave along a walked edge.
+var exitLabels = func() map[string]bool {
+	out := map[string]bool{}
+	for _, e := range EdgeTypes {
+		if !BlastWalked(e.Type) {
+			continue
+		}
+		dir := AttackDirection(e.Type)
+		for _, r := range loadedRels(e) {
+			if dir != DirReverse {
+				out[r.From] = true
+			}
+			if dir != DirForward {
+				out[r.To] = true
+			}
+		}
+	}
+	return out
+}()

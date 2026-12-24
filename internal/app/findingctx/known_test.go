@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -18,8 +19,8 @@ type errFactors struct {
 	err     error
 }
 
-func (f errFactors) Factors(context.Context, string) ([]enrich.Factor, error) {
-	return f.factors, f.err
+func (f errFactors) FactorsAsOf(context.Context, string) ([]enrich.Factor, time.Time, error) {
+	return f.factors, time.Time{}, f.err
 }
 
 func TestContext_FactorsKnownFollowsTheRead(t *testing.T) {

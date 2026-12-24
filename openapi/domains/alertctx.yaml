@@ -112,7 +112,7 @@ components:
             exposure_tier: { type: string, enum: [confirmed, possible, none], description: 'The graded exposure; absent when known is false.' }
         blast_radius:
           type: object
-          required: [known, count, by_type, top_reachable, truncated]
+          required: [known, count, by_type, top_reachable, risk_known, truncated]
           properties:
             known: { type: boolean }
             unavailable_reason: { type: string }
@@ -120,14 +120,16 @@ components:
             by_type: { type: object, additionalProperties: { type: integer } }
             top_reachable:
               type: array
+              description: The reachable assets with the worst open finding scores, at most 5. Empty when risk_known is false.
               items:
                 type: object
-                required: [id, name, type, risk_score]
+                required: [id, name, type, max_score]
                 properties:
                   id: { type: string }
                   name: { type: string }
                   type: { type: string }
-                  risk_score: { type: integer }
+                  max_score: { type: integer, description: The asset's worst open finding score. }
+            risk_known: { type: boolean, description: "The reachable assets' finding rollup was read; false leaves top_reachable empty." }
             truncated: { type: boolean }
         findings:
           type: object

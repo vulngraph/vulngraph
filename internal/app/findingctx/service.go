@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -33,7 +34,7 @@ type Reasoner interface {
 
 // FactorReader reads the per-source score breakdown. enrich.Service implements it.
 type FactorReader interface {
-	Factors(ctx context.Context, findingID string) ([]enrich.Factor, error)
+	FactorsAsOf(ctx context.Context, findingID string) ([]enrich.Factor, time.Time, error)
 }
 
 // Suppressions reads one finding's suppression standing. suppress.Service
@@ -90,6 +91,7 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		reasonEntry  reasoncache.Entry
 		reasonKnown  bool
 		factors      []enrich.Factor
+		factorsAsOf  time.Time
 		factorsKnown bool
 
 		suppression      suppress.State
@@ -142,12 +144,12 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 				logger.Error().Any("panic", r).Str("finding_id", id).Msg("findingctx: factors read panicked; skipped")
 			}
 		}()
-		fs, err := s.factors.Factors(ctx, id)
+		fs, asOf, err := s.factors.FactorsAsOf(ctx, id)
 		if err != nil {
 			logger.Warn().Err(err).Str("finding_id", id).Msg("findingctx: factors read failed; factors unknown")
 			return
 		}
-		factors, factorsKnown = fs, true
+		factors, factorsAsOf, factorsKnown = fs, asOf, true
 	}()
 	go func() {
 		defer wg.Done()
@@ -206,7 +208,7 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 	}
 
 	out := FindingContext{
-		ContextPack: pack, Factors: factors, Narrative: buildNarrative(pack),
+		ContextPack: pack, Factors: factors, FactorsAsOf: factorsAsOf, Narrative: buildNarrative(pack),
 		ReasoningKnown: reasonKnown,
 		Suppression:    suppression, SuppressionKnown: suppressionKnown,
 		Notes: notes, NotesKnown: notesKnown,
@@ -246,10 +248,20 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 // walk is right is not knowable here, and zero is the reading most likely to get
 // a risky change approved, so the decision's count becomes unknown instead. A
 // non-zero recorded count that differs from the live one is an older but
-// plausible measurement and stands.
+// plausible measurement and stands. A zero also cannot stand beside a live
+// walk that measured nothing: a recorded zero for a type the graph does not
+// walk was never a measurement, and a failed live walk cannot vouch for one.
 func reconcileBlast(r *Reasoning, live respond.BlastSummary) {
-	if r.BlastRadiusKnown && r.BlastRadius == 0 && live.Known && live.Count > 0 {
-		r.BlastRadiusKnown = false
+	if !r.BlastRadiusKnown || r.BlastRadius != 0 {
+		return
+	}
+	switch {
+	case live.Known && live.Count > 0:
+		r.BlastRadiusKnown, r.BlastRadiusUnmeasuredReason = false, "the live blast walk reaches assets the decision did not"
+	case !live.Known && live.UnmeasuredReason != "":
+		r.BlastRadiusKnown, r.BlastRadiusUnmeasuredReason = false, live.UnmeasuredReason
+	case !live.Known:
+		r.BlastRadiusKnown, r.BlastRadiusUnmeasuredReason = false, "blast walk failed"
 	}
 }
 

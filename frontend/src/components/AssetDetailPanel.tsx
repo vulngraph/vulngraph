@@ -437,7 +437,9 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
                 {a.account_id && <MetaItem label="Account" value={a.account_id} mono />}
                 <MetaItem label="Environment" value={environmentLabel(a.environment, a.environment_source)} />
                 <MetaItem label="Type" value={assetTypeLabel(a.type)} />
-                {a.max_score != null && a.max_score > 0 && (
+                {!a.risk_known ? (
+                  <MetaItem label="Risk score" value="unmeasured — the finding rollup could not be read" />
+                ) : a.max_score > 0 && (
                   <MetaItem label="Risk score" value={
                     <ScoreBadge score={a.max_score} band={a.risk_band} />
                   } />

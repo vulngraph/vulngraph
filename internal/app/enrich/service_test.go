@@ -82,6 +82,10 @@ func (r *fakeSignalRepo) Factors(_ context.Context, _ string) ([]Factor, error) 
 	return r.score.Factors, nil
 }
 
+func (r *fakeSignalRepo) FactorsAsOf(_ context.Context, _ string) ([]Factor, time.Time, error) {
+	return r.score.Factors, time.Time{}, nil
+}
+
 func sampleFinding() finding.Finding {
 	return finding.Finding{
 		ID: "f-1", Source: "cspm", Type: "exposure", Severity: finding.SeverityMedium,
@@ -249,6 +253,9 @@ func (panickySignalRepo) WriteFactors(context.Context, string, string, Score) er
 	panic("factors boom")
 }
 func (panickySignalRepo) Factors(context.Context, string) ([]Factor, error) { return nil, nil }
+func (panickySignalRepo) FactorsAsOf(context.Context, string) ([]Factor, time.Time, error) {
+	return nil, time.Time{}, nil
+}
 
 type panickyBeliefFormer struct{}
 

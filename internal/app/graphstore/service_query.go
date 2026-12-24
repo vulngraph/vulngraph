@@ -7,10 +7,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/cypher"
 	"github.com/vulngraph/vulngraph/internal/estatescope"
 	"github.com/vulngraph/vulngraph/internal/graphquery"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // ─── Query timeouts ───────────────────────────────────────────────────────────
@@ -107,26 +109,65 @@ func (s *Service) BlastRadiusCount(ctx context.Context, seedID string, depth int
 		return 0, ErrEngineUnavailable
 	}
 	if adj != nil {
-		if _, loaded := adj.meta[seedID]; !loaded {
+		m, loaded := adj.meta[seedID]
+		if !loaded {
 			return 0, ErrBlastSeedMissing
 		}
-		return adj.count(ctx, seedID, depth)
+		// A type no walk can leave counts zero by construction, and zero
+		// reads as "touches nothing".
+		if err := engineBlastSeed(m.typ); err != nil {
+			return 0, fmt.Errorf("BlastRadiusCount: %w", err)
+		}
+		n, err := adj.count(ctx, seedID, seedDepth(depth, m.typ))
+		return confirmedCount(n, onlySentinelsAsUnwalkable(err, m.typ))
 	}
 	var count int
 	err := s.withRead(ctx, blastRadiusTimeout, func(q GraphQuerier) error {
-		rows, err := q.Query(`MATCH (n) WHERE n.id = $id RETURN n.id LIMIT 1`, map[string]any{"id": seedID})
+		typ, err := blastSeedType(q, seedID)
 		if err != nil {
 			return err
 		}
-		present := rows.HasNext()
-		rows.Close()
-		if !present {
-			return ErrBlastSeedMissing
+		if err := engineBlastSeed(typ); err != nil {
+			return err
 		}
-		count, err = blastRadiusCount(q, seedID, depth)
-		return err
+		count, err = blastRadiusCount(q, seedID, seedDepth(depth, typ))
+		return onlySentinelsAsUnwalkable(err, typ)
 	})
-	return count, err
+	return confirmedCount(count, err)
+}
+
+// confirmedCount hands ClickHouse (ErrBlastSeedMissing) every engine count
+// that may be short, as engineBlastProvider does: a walk through a node that
+// lost a neighbour to filterEngineAssets is a lower bound, and a zero is
+// "touches nothing" only if the pruned topology agrees, which ClickHouse
+// confirms.
+func confirmedCount(n int, err error) (int, error) {
+	switch {
+	case errors.Is(err, errPrunedReach):
+		return 0, fmt.Errorf("BlastRadiusCount: %w: %w", ErrBlastSeedMissing, err)
+	case err != nil:
+		return 0, err
+	case n == 0:
+		return 0, fmt.Errorf("BlastRadiusCount: %w: a zero must be confirmed by ClickHouse", ErrBlastSeedMissing)
+	}
+	return n, nil
+}
+
+// onlySentinelsAsUnwalkable reports a walk that reached only sentinels as
+// the seed's unmeasured blast radius (asset.BlastOnlySentinels).
+func onlySentinelsAsUnwalkable(err error, assetType string) error {
+	if errors.Is(err, errOnlySentinels) {
+		return fmt.Errorf("BlastRadiusCount: %w", asset.BlastOnlySentinels(assetType))
+	}
+	return err
+}
+
+// seedDepth resolves graphschema.BlastDepthBySeed to the seed's own depth.
+func seedDepth(depth int, assetType string) int {
+	if depth <= 0 {
+		return graphschema.BlastDepthFor(assetType)
+	}
+	return depth
 }
 
 // RunCypher implements explore.CypherRunner: executes raw Cypher with simple

@@ -169,7 +169,7 @@ func TestInvestigateWorkload(t *testing.T) {
 		require.Equal(t, true, out["blast_radius_known"])
 		require.Equal(t, 3, out["blast_radius_count"])
 		require.Equal(t, false, out["blast_radius_truncated"])
-		assets := out["blast_radius_assets"].([]asset.Asset)
+		assets := out["blast_radius_assets"].([]ReachableRow)
 		require.Equal(t, "package", assets[len(assets)-1].Type)
 		info := out["workload"].(map[string]any)
 		require.Equal(t, []string{podID}, info["pods"], "only pods owned by this workload")

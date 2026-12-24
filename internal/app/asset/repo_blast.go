@@ -20,12 +20,14 @@ const attackIncomingEdges = `SELECT src_id, src_type, dst_id, dst_type, edge_typ
 var attackOutgoingExcluded, attackIncomingIncluded = attackDirectionTypes()
 
 func attackDirectionTypes() (outgoingExcluded, incomingIncluded []string) {
+	// Only graphschema.BlastWalked types are followed: the edges the graph
+	// engine walks, so the two walks count the same reach.
 	for _, edge := range graphschema.EdgeTypes {
-		direction := graphschema.AttackDirection(edge.Type)
-		if direction == graphschema.DirReverse || direction == graphschema.DirNone {
+		walked, direction := graphschema.BlastWalked(edge.Type), graphschema.AttackDirection(edge.Type)
+		if !walked || direction == graphschema.DirReverse {
 			outgoingExcluded = append(outgoingExcluded, edge.Type)
 		}
-		if direction == graphschema.DirReverse || direction == graphschema.DirBoth {
+		if walked && (direction == graphschema.DirReverse || direction == graphschema.DirBoth) {
 			incomingIncluded = append(incomingIncluded, edge.Type)
 		}
 	}

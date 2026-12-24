@@ -104,7 +104,7 @@ Abridged response:
   "assets": [
     {"asset": {"id": "i-0123456789abcdef0", "type": "ec2_instance", "environment": "prod", "risk_score": 71},
      "exposure": {"known": true, "exposed_to_internet": true, "exposure_tier": "confirmed"},
-     "blast_radius": {"known": true, "count": 14, "by_type": {"rds_instance": 2}, "top_reachable": [], "truncated": false},
+     "blast_radius": {"known": true, "count": 14, "by_type": {"rds_instance": 2}, "top_reachable": [], "risk_known": true, "truncated": false},
      "findings": {"known": true, "total": 5, "by_severity": {"critical": 1, "high": 2}, "must_fix": [], "top": [], "truncated": false},
      "summary": "ec2_instance web-1 (aws, 123456789012, eu-west-1, env prod); risk score 71/100; directly exposed to the internet; blast radius 14 assets; 5 open findings (1 critical, 2 high)."}
   ],

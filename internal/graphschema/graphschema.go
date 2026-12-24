@@ -202,15 +202,6 @@ type Rel struct {
 // defaultWeight is the BFS propagation weight for edges with no specific entry.
 const defaultWeight = 0.5
 
-// BlastDepth is how deep a blast-radius walk goes when sizing a finding's
-// reach — both the respond.Decide walk (full breakdown, feeds the autonomy
-// gate) and the enrich must-fix/scoring walk (plain count) must use the
-// SAME depth, or the two can silently drift apart on how far "reachable"
-// extends. Declared once here rather than as an independent constant in
-// each package — "declare once, derive everywhere," the same rule this
-// registry already applies to BFS edge weights and sync tiers.
-const BlastDepth = 2
-
 // MaxReachDepth bounds the attacker-movement BFS (graphstore's internet-hops
 // reach walk): a resource reachable only via a path longer than this counts
 // as unreachable for must-fix/reachability purposes. Declared here rather than
@@ -218,7 +209,7 @@ const BlastDepth = 2
 // enrichcache.ReachBucketFor's "1-N" fingerprint bucket) can derive its text
 // from the same number instead of hand-copying it as a bare literal that a
 // depth change would silently leave wrong — the same "declare once, derive
-// everywhere" rule BlastDepth above exists for.
+// everywhere" rule BlastDepthFor (blast.go) exists for.
 const MaxReachDepth = 3
 
 // DefaultDanglingBudget is the DanglingBudget for an edge type that declares

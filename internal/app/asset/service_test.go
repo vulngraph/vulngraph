@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // fakeRepo is an in-memory asset graph for service tests.
@@ -151,14 +152,14 @@ func (f *fakeRepo) ByIDs(_ context.Context, ids []string) ([]Asset, error) {
 	return out, nil
 }
 
-func (f *fakeRepo) AccountsByIDs(_ context.Context, ids []string) (map[string]string, error) {
+func (f *fakeRepo) AccountTypesByIDs(_ context.Context, ids []string) (map[string]AccountType, error) {
 	if f.byIDsErr != nil {
 		return nil, f.byIDsErr
 	}
-	out := map[string]string{}
+	out := map[string]AccountType{}
 	for _, id := range ids {
 		if a, ok := f.assets[id]; ok {
-			out[id] = a.AccountID
+			out[id] = AccountType{AccountID: a.AccountID, Type: a.Type}
 		}
 	}
 	return out, nil
@@ -694,7 +695,7 @@ func TestBlastRadius_HydrationFailureErrors(t *testing.T) {
 	repo := newFakeRepo()
 	repo.addAsset("a")
 	repo.addAsset("b")
-	repo.link("a", "b", "runs_in")
+	repo.link("a", "b", "routes_to")
 	repo.byIDsErr = errors.New("clickhouse: Code: 241 Memory limit (total) exceeded")
 	svc := NewService(repo)
 
@@ -708,9 +709,9 @@ func TestBlastRadius_RespectsDepth(t *testing.T) {
 	for _, id := range []string{"a", "b", "c", "d"} {
 		repo.addAsset(id)
 	}
-	repo.link("a", "b", "runs_in")
-	repo.link("b", "c", "runs_in")
-	repo.link("c", "d", "runs_in")
+	repo.link("a", "b", "routes_to")
+	repo.link("b", "c", "routes_to")
+	repo.link("c", "d", "routes_to")
 	svc := NewService(repo)
 
 	br, err := svc.BlastRadius(context.Background(), "a", 2)
@@ -724,8 +725,8 @@ func TestBlastRadiusDir_InAndBoth(t *testing.T) {
 		repo.addAsset(id)
 	}
 	// a → b → c : b is the seed; a reaches it, it reaches c.
-	repo.link("a", "b", "runs_in")
-	repo.link("b", "c", "runs_in")
+	repo.link("a", "b", "routes_to")
+	repo.link("b", "c", "routes_to")
 	svc := NewService(repo)
 
 	out, err := svc.BlastRadiusDir(context.Background(), "b", 3, DirOut)
@@ -754,8 +755,8 @@ func TestBlastRadius_DefaultDepthWhenZero(t *testing.T) {
 
 	br, err := svc.BlastRadius(context.Background(), "a", 0)
 	require.NoError(t, err)
-	require.Equal(t, defaultMaxDepth, br.MaxDepth)
-	require.ElementsMatch(t, []string{"a", "b", "c", "d"}, assetIDs(br), "default depth 3 stops before e")
+	require.Equal(t, graphschema.BlastDepth, br.MaxDepth)
+	require.ElementsMatch(t, []string{"a", "b", "c"}, assetIDs(br), "an Asset-labelled seed's default depth 2 stops before d")
 }
 
 func TestBlastRadius_HandlesCycle(t *testing.T) {

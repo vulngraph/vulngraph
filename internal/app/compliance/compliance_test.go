@@ -12,6 +12,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/ciem"
+	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/checks"
 )
@@ -91,7 +92,8 @@ func fullInventory() *fakeInventory {
 }
 
 func newTestService(f CheckIDs) *Service {
-	return NewService(f, fullInventory(), checks.Default(), &fakeConnectors{})
+	inv := fullInventory()
+	return NewService(f, inv, checks.Default(), freshFor(inv.samples))
 }
 
 type fakeFindings struct {
@@ -288,7 +290,7 @@ func TestCompute_NeverAssessedIsNotPassing(t *testing.T) {
 func TestCompute_AssessmentNeedsAnEvaluableApplicableAsset(t *testing.T) {
 	state := func(inv *fakeInventory, controlID string) string {
 		t.Helper()
-		cov, err := NewService(fakeFindings{}, inv, checks.Default(), &fakeConnectors{}).Compute(context.Background())
+		cov, err := NewService(fakeFindings{}, inv, checks.Default(), freshFor(inv.samples)).Compute(context.Background())
 		require.NoError(t, err)
 		for _, st := range cov.Controls {
 			if st.Control.ID == controlID {
@@ -369,7 +371,7 @@ func TestCompute_OneUnevaluableAssetBlocksAssessment(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cov, err := NewService(fakeFindings{}, &fakeInventory{samples: tt.samples}, checks.Default(), &fakeConnectors{}).Compute(context.Background())
+			cov, err := NewService(fakeFindings{}, &fakeInventory{samples: tt.samples}, checks.Default(), freshFor(tt.samples)).Compute(context.Background())
 			require.NoError(t, err)
 			for _, st := range cov.Controls {
 				if st.Control.ID == tt.control {
@@ -401,7 +403,7 @@ func TestCompute_CloudWithoutInventoryIsOutOfScope(t *testing.T) {
 	}
 	state := func(samples ...asset.Asset) string {
 		t.Helper()
-		cov, err := NewService(fakeFindings{}, &fakeInventory{samples: samples}, reg, &fakeConnectors{}).Compute(context.Background())
+		cov, err := NewService(fakeFindings{}, &fakeInventory{samples: samples}, reg, freshFor(samples)).Compute(context.Background())
 		require.NoError(t, err)
 		for _, st := range cov.Controls {
 			if st.Control.ID == "SEC-DNS-1.1" {
@@ -427,20 +429,25 @@ func TestControlState(t *testing.T) {
 		failing    []string
 		assessed   []string
 		outOfScope []string
+		stale      []string
 		want       string
 	}{
-		{"every check assessed, none failing", nil, []string{"a", "b", "c"}, nil, StatePassing},
-		{"some checks assessed", nil, []string{"a"}, nil, StatePartial},
-		{"all but one assessed", nil, []string{"a", "b"}, nil, StatePartial},
-		{"nothing assessed", nil, nil, nil, StateNotAssessed},
-		{"open finding with everything assessed", []string{"b"}, []string{"a", "b", "c"}, nil, StateFailing},
-		{"open finding with nothing assessed", []string{"c"}, nil, nil, StateFailing},
-		{"open finding with partial assessment", []string{"a"}, []string{"b"}, nil, StateFailing},
-		{"assessed checks outside the control do not count", nil, []string{"a", "b", "z"}, nil, StatePartial},
-		{"out-of-scope check leaves the denominator", nil, []string{"a", "b"}, []string{"c"}, StatePassing},
-		{"out-of-scope check with the rest partial", nil, []string{"a"}, []string{"c"}, StatePartial},
-		{"every check out of scope", nil, nil, []string{"a", "b", "c"}, StateNotAssessed},
-		{"open finding on an out-of-scope check still fails", []string{"c"}, []string{"a", "b"}, []string{"c"}, StateFailing},
+		{"every check assessed on a stale cloud", nil, []string{"a", "b", "c"}, nil, []string{"a", "b", "c"}, StateNotAssessed},
+		{"one check's cloud is stale", nil, []string{"a", "b", "c"}, nil, []string{"c"}, StatePartial},
+		{"stale cloud out of scope leaves the denominator", nil, []string{"a", "b"}, []string{"c"}, []string{"c"}, StatePassing},
+		{"open finding on a stale cloud still fails", []string{"a"}, []string{"a", "b", "c"}, nil, []string{"a", "b", "c"}, StateFailing},
+		{"every check assessed, none failing", nil, []string{"a", "b", "c"}, nil, nil, StatePassing},
+		{"some checks assessed", nil, []string{"a"}, nil, nil, StatePartial},
+		{"all but one assessed", nil, []string{"a", "b"}, nil, nil, StatePartial},
+		{"nothing assessed", nil, nil, nil, nil, StateNotAssessed},
+		{"open finding with everything assessed", []string{"b"}, []string{"a", "b", "c"}, nil, nil, StateFailing},
+		{"open finding with nothing assessed", []string{"c"}, nil, nil, nil, StateFailing},
+		{"open finding with partial assessment", []string{"a"}, []string{"b"}, nil, nil, StateFailing},
+		{"assessed checks outside the control do not count", nil, []string{"a", "b", "z"}, nil, nil, StatePartial},
+		{"out-of-scope check leaves the denominator", nil, []string{"a", "b"}, []string{"c"}, nil, StatePassing},
+		{"out-of-scope check with the rest partial", nil, []string{"a"}, []string{"c"}, nil, StatePartial},
+		{"every check out of scope", nil, nil, []string{"a", "b", "c"}, nil, StateNotAssessed},
+		{"open finding on an out-of-scope check still fails", []string{"c"}, []string{"a", "b"}, []string{"c"}, nil, StateFailing},
 	}
 	set := func(ids []string) map[string]bool {
 		m := map[string]bool{}
@@ -451,10 +458,88 @@ func TestControlState(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ev := assessment{evaluated: set(tt.assessed), outOfScope: set(tt.outOfScope)}
+			ev := assessment{evaluated: set(tt.assessed), outOfScope: set(tt.outOfScope), stale: set(tt.stale)}
 			require.Equal(t, tt.want, controlState(c, set(tt.failing), ev))
 		})
 	}
+}
+
+// TestCompute_StaleCloudEvidenceIsNotPassing: the default coverage applies the
+// requirement rollup's cloud-evidence gate. A control whose only cloud cannot
+// vouch for its inventory is not assessed however complete that inventory
+// looks; an open finding still fails it; and the response names the clouds.
+func TestCompute_StaleCloudEvidenceIsNotPassing(t *testing.T) {
+	bucket := asset.Asset{Provider: asset.ProviderAWS, Type: "s3_bucket", Metadata: map[string]string{
+		"public": "false", "bpa_all_enabled": "true", "public_read": "false", "public_write": "false",
+	}}
+	reg := checks.Default()
+	gcpDNS, ok := reg.ByID("gcp-dns-cname-takeover-risk")
+	require.True(t, ok)
+	awsDNS, ok := reg.ByID("dns-cname-takeover-risk")
+	require.True(t, ok)
+	evaluable := func(chk checks.Check) asset.Asset {
+		md := map[string]string{}
+		for _, k := range chk.RequiredKeys {
+			md[k] = "observed"
+		}
+		return asset.Asset{Provider: chk.Provider, Type: chk.AssetType, Metadata: md}
+	}
+	old := syncedAt.Add(-3 * connector.DefaultStaleAfter)
+	partial := conn(connector.TypeAWS, &syncedAt)
+	partial.PartialStreak = connector.DefaultPartialStreakThreshold
+	awsConns := func(cs ...connector.Connector) []connector.Connector { return cs }
+
+	tests := []struct {
+		name        string
+		conns       []connector.Connector
+		samples     []asset.Asset
+		findings    []finding.Finding
+		control     string
+		want        string
+		staleClouds []string
+	}{
+		{"fresh AWS evidence passes", awsConns(conn(connector.TypeAWS, &syncedAt)), []asset.Asset{bucket}, nil, "CIS-AWS-2.1", StatePassing, nil},
+		{"AWS sync older than the stale window", awsConns(conn(connector.TypeAWS, &old)), []asset.Asset{bucket}, nil, "CIS-AWS-2.1", StateNotAssessed, []string{"aws"}},
+		{"AWS connector keeps finishing partial", awsConns(partial), []asset.Asset{bucket}, nil, "CIS-AWS-2.1", StateNotAssessed, []string{"aws"}},
+		{"one AWS account never synced", awsConns(conn(connector.TypeAWS, &syncedAt), conn(connector.TypeAWS, nil)), []asset.Asset{bucket}, nil, "CIS-AWS-2.1", StateNotAssessed, []string{"aws"}},
+		{"AWS inventory no connector refreshes", nil, []asset.Asset{bucket}, nil, "CIS-AWS-2.1", StateNotAssessed, []string{"aws"}},
+		{"open finding on a stale cloud still fails", awsConns(conn(connector.TypeAWS, &old)), []asset.Asset{bucket},
+			[]finding.Finding{{CheckID: "aws-s3-public-bucket"}}, "CIS-AWS-2.1", StateFailing, []string{"aws"}},
+		{"fresh AWS beside stale GCP is partial", awsConns(conn(connector.TypeAWS, &syncedAt), conn(connector.TypeGCP, &old)),
+			[]asset.Asset{evaluable(awsDNS), evaluable(gcpDNS)}, nil, "SEC-DNS-1.1", StatePartial, []string{"gcp"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cov, err := NewService(fakeFindings{findings: tt.findings}, &fakeInventory{samples: tt.samples}, reg,
+				&fakeConnectors{conns: tt.conns}).Compute(context.Background())
+			require.NoError(t, err)
+			for _, st := range cov.Controls {
+				if st.Control.ID == tt.control {
+					require.Equal(t, tt.want, st.State)
+					require.Equal(t, tt.want == StatePassing, st.Passing)
+					require.Equal(t, tt.staleClouds, nilIfEmpty(st.StaleClouds))
+				}
+			}
+			stale := map[string]bool{}
+			for _, ce := range cov.Clouds {
+				stale[ce.Provider] = ce.Stale
+			}
+			require.Contains(t, stale, "aws", "the default response carries the clouds the gate read")
+			for _, p := range tt.staleClouds {
+				require.True(t, stale[p], p)
+			}
+			if tt.want == StatePassing {
+				require.False(t, stale["aws"])
+			}
+		})
+	}
+}
+
+func nilIfEmpty(s []string) []string {
+	if len(s) == 0 {
+		return nil
+	}
+	return s
 }
 
 func TestCompute_InventoryErrorIsAnError(t *testing.T) {

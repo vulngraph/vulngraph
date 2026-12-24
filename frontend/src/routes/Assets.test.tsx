@@ -10,8 +10,8 @@ const summary = {
   by_provider: { aws: 2, github: 1 },
   by_type: { ec2_instance: 2, github_repo: 1 },
 };
-const ec2 = { id: "i-1", name: "web", type: "ec2_instance", provider: "aws", region: "eu-west-1", public_ip: "203.0.113.3", account_id: "123456789012", risk_score: 0, finding_count: 4, max_score: 86, risk_band: "page", last_seen: "2026-06-14T00:00:00Z" };
-const repo = { id: "org/app", name: "app", type: "github_repo", provider: "github", region: "global", risk_score: 0, finding_count: 0, max_score: 0, last_seen: "2026-06-14T00:00:00Z" };
+const ec2 = { id: "i-1", name: "web", type: "ec2_instance", provider: "aws", region: "eu-west-1", public_ip: "203.0.113.3", account_id: "123456789012", graph_base_score: 0, risk_known: true, finding_count: 4, max_score: 86, risk_band: "page", last_seen: "2026-06-14T00:00:00Z" };
+const repo = { id: "org/app", name: "app", type: "github_repo", provider: "github", region: "global", graph_base_score: 0, risk_known: true, finding_count: 0, max_score: 0, last_seen: "2026-06-14T00:00:00Z" };
 
 test("filters assets by provider via the summary chips", async () => {
   const seen: string[] = [];
@@ -186,7 +186,7 @@ test("Riskiest mode disables the provider pills instead of leaving them clickabl
 // with the value the API lists them by.
 test("assets with no provider read as unattributed, not a blank chip", async () => {
   const seen: string[] = [];
-  const pkg = { id: "pkg:npm/lodash@4.17.20", name: "lodash", type: "package", provider: "", region: "", risk_score: 0, finding_count: 0, max_score: 0, last_seen: "2026-06-14T00:00:00Z" };
+  const pkg = { id: "pkg:npm/lodash@4.17.20", name: "lodash", type: "package", provider: "", region: "", graph_base_score: 0, risk_known: true, finding_count: 0, max_score: 0, last_seen: "2026-06-14T00:00:00Z" };
   server.use(
     meHandler("viewer"),
     http.get("/api/assets/summary", () => HttpResponse.json({ total: 3, by_provider: { aws: 2, unattributed: 1 }, by_type: { ec2_instance: 2, package: 1 } })),
@@ -207,4 +207,26 @@ test("assets with no provider read as unattributed, not a blank chip", async () 
 
   fireEvent.click(chip);
   await waitFor(() => expect(seen).toContain("unattributed"));
+});
+
+// An asset's risk is its finding rollup. A medium finding under a 0 graph base
+// score still shows its score, and a rollup that could not be read says so
+// instead of showing the same dash as an asset with no findings.
+test("the Risk column is the finding rollup, and an unread rollup is unmeasured", async () => {
+  const medium = { ...ec2, id: "i-2", name: "medium-web", graph_base_score: 0, finding_count: 2, max_score: 50, risk_band: "monitor" };
+  const unread = { ...ec2, id: "i-3", name: "unread-web", risk_known: false, finding_count: 0, max_score: 0, risk_band: undefined };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
+    http.get("/api/assets", () => HttpResponse.json({ items: [medium, unread], next_cursor: "" })),
+  );
+
+  renderApp("/investigate/assets");
+
+  expect(await screen.findByText("medium-web")).toBeInTheDocument();
+  expect(screen.getByText("50")).toBeInTheDocument();
+  expect(screen.getByText("unmeasured")).toBeInTheDocument();
+  // The min-score filter reads the graph base score, so it is not labelled as risk.
+  expect(screen.getByText("Min base score")).toBeInTheDocument();
+  expect(screen.queryByText("Min risk")).not.toBeInTheDocument();
 });

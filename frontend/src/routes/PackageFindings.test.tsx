@@ -17,7 +17,7 @@ const imageAsset = {
   provider: "aws",
   region: "eu-west-1",
   account_id: "111122223333",
-  risk_score: 0,
+  graph_base_score: 0, risk_known: true, finding_count: 0, max_score: 0,
   last_seen: "2026-06-10T00:00:00Z",
   environment: "unknown",
   environment_source: "",
@@ -63,7 +63,7 @@ function imagePage(packageFindings: () => Response | Promise<Response>) {
     meHandler("viewer"),
     http.get(imagePath, () => HttpResponse.json(imageAsset)),
     http.get(`${imagePath}/package-findings`, packageFindings),
-    http.get(`${imagePath}/blast-radius`, () => HttpResponse.json({ seed_id: IMAGE, max_depth: 3, truncated: false, assets: [imageAsset], edges: [] })),
+    http.get(`${imagePath}/blast-radius`, () => HttpResponse.json({ seed_id: IMAGE, max_depth: 3, truncated: false, sentinels: [], assets: [imageAsset], edges: [] })),
     http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
     http.get(`${imagePath}/changes`, () => HttpResponse.json({ changes: [] })),
   );

@@ -24,7 +24,10 @@ type retrySignals struct{}
 
 func (retrySignals) WriteFactors(context.Context, string, string, enrich.Score) error { return nil }
 func (retrySignals) Factors(context.Context, string) ([]enrich.Factor, error)         { return nil, nil }
-func (retrySignals) WriteFactorBatch(context.Context, []enrich.FactorWrite) error     { return nil }
+func (retrySignals) FactorsAsOf(context.Context, string) ([]enrich.Factor, time.Time, error) {
+	return nil, time.Time{}, nil
+}
+func (retrySignals) WriteFactorBatch(context.Context, []enrich.FactorWrite) error { return nil }
 
 // flakyBeliefs fails every write while err is set and records the findings of
 // each write that succeeded.

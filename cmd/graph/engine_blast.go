@@ -7,6 +7,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/enrichcache"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/graphstore"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -205,6 +206,15 @@ func (k *engineBlastProvider) BlastRadius(ctx context.Context, seedID string, ma
 			Msg("engine_blast: seed not in the retained adjacency (pruned, unknown, or not yet built), falling back to CH BFS")
 		return k.assets.BlastRadius(ctx, seedID, maxDepth)
 	}
+	// A seed type no walk can leave has no reach to measure here. ClickHouse
+	// owns that answer (asset.ErrBlastUnwalkable), so the two paths cannot
+	// disagree about it.
+	if asset.BlastUnwalkable(seed.Type) != nil {
+		return k.assets.BlastRadius(ctx, seedID, maxDepth)
+	}
+	if maxDepth <= 0 {
+		maxDepth = graphschema.BlastDepthFor(seed.Type)
+	}
 
 	// Iterative expansion at depth maxDepth over the retained in-memory
 	// adjacency — a couple of map lookups per hop, far cheaper than the
@@ -213,6 +223,7 @@ func (k *engineBlastProvider) BlastRadius(ctx context.Context, seedID string, ma
 	frontier := []string{seedID}
 	allAssets := []asset.Asset{seed}
 	var allEdges []asset.Edge
+	var sentinels []asset.Asset
 
 	for depth := 0; depth < maxDepth && len(frontier) > 0; depth++ {
 		kEdges, kNodes, lowerBound, ok := k.graph.TryBlastExpand(frontier)
@@ -239,10 +250,14 @@ func (k *engineBlastProvider) BlastRadius(ctx context.Context, seedID string, ma
 			}
 			seen[n.ID] = true
 			nextFrontier = append(nextFrontier, n.ID)
+			if graphschema.IsSentinelNodeType(n.Type) {
+				sentinels = append(sentinels, n)
+				continue
+			}
 			allAssets = append(allAssets, n)
 			if len(allAssets) >= engineBlastMaxNodes {
 				return asset.BlastRadius{
-					SeedID: seedID, Assets: allAssets, Edges: allEdges,
+					SeedID: seedID, Assets: allAssets, Edges: allEdges, Sentinels: sentinels,
 					MaxDepth: maxDepth, Truncated: true,
 				}, nil
 			}
@@ -265,7 +280,7 @@ func (k *engineBlastProvider) BlastRadius(ctx context.Context, seedID string, ma
 	}
 
 	return asset.BlastRadius{
-		SeedID: seedID, Assets: allAssets, Edges: allEdges, MaxDepth: maxDepth,
+		SeedID: seedID, Assets: allAssets, Edges: allEdges, Sentinels: sentinels, MaxDepth: maxDepth,
 	}, nil
 }
 

@@ -11,12 +11,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// AssetRisk is a resource's finding rollup, the primary measure of an asset's
-// risk; the stored Asset.RiskScore is only a pre-propagation base score.
+// AssetRisk is a resource's finding rollup, the measure of an asset's risk.
+// The stored Asset.RiskScore is not: it is the graph's pre-propagation base
+// score (a severity floor of 80/60 for critical/high, or a CIEM privesc
+// score), 0 for an asset whose worst open finding is medium, so it is served
+// as graph_base_score and never as a risk score.
 type AssetRisk struct {
 	Count    int
 	MaxScore uint8
@@ -66,17 +70,24 @@ func (h *Handler) WithOwnerTagKeys(keys []string) *Handler { h.ownerTagKeys = ke
 // AssetResponse is an asset on the wire: list rows, the single-asset read and
 // the blast-radius assets.
 type AssetResponse struct {
-	ID           string            `json:"id"`
-	Name         string            `json:"name"`
-	Type         string            `json:"type"`
-	Provider     string            `json:"provider"`
-	Region       string            `json:"region"`
-	AccountID    string            `json:"account_id,omitempty"`
-	Endpoint     string            `json:"endpoint,omitempty"`
-	PublicIP     string            `json:"public_ip,omitempty"`
-	PrivateIP    string            `json:"private_ip,omitempty"`
-	Domain       string            `json:"domain,omitempty"`
-	RiskScore    uint8             `json:"risk_score"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Type      string `json:"type"`
+	Provider  string `json:"provider"`
+	Region    string `json:"region"`
+	AccountID string `json:"account_id,omitempty"`
+	Endpoint  string `json:"endpoint,omitempty"`
+	PublicIP  string `json:"public_ip,omitempty"`
+	PrivateIP string `json:"private_ip,omitempty"`
+	Domain    string `json:"domain,omitempty"`
+	// GraphBaseScore is Asset.RiskScore, the graph's base score before
+	// propagation: 80 for an open critical finding, 60 for high, or a CIEM
+	// privilege-escalation score, otherwise 0. A 0 is not "no risk"; the
+	// asset's risk is max_score.
+	GraphBaseScore uint8 `json:"graph_base_score"`
+	// RiskKnown is false when the finding rollup could not be read:
+	// finding_count, max_score and risk_band are then unmeasured, never 0.
+	RiskKnown    bool              `json:"risk_known"`
 	FindingCount int               `json:"finding_count"`
 	MaxScore     uint8             `json:"max_score"`
 	RiskBand     string            `json:"risk_band,omitempty"`
@@ -158,10 +169,10 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	risk := h.riskFor(r.Context(), idsOf(assets))
+	risk, riskKnown := h.riskFor(r.Context(), idsOf(assets))
 	page := assetPage{Items: make([]AssetResponse, len(assets))}
 	for i, a := range assets {
-		page.Items[i] = toAssetResponse(a, risk[a.ID])
+		page.Items[i] = toAssetResponse(a, risk[a.ID], riskKnown)
 	}
 	// A full page means there may be more — emit a resume cursor.
 	limit := f.Limit
@@ -298,23 +309,27 @@ func (h *Handler) listByRisk(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			continue
 		}
-		page.Items = append(page.Items, toAssetResponse(a, rr.AssetRisk))
+		page.Items = append(page.Items, toAssetResponse(a, rr.AssetRisk, true))
 	}
 	writeJSON(r.Context(), w, http.StatusOK, page)
 }
 
-// riskFor returns the finding rollup per asset id, or an empty map when no risk
-// provider is wired or the lookup fails (risk is decoration, never fatal to a list).
-func (h *Handler) riskFor(ctx context.Context, ids []string) map[string]AssetRisk {
-	if h.risk == nil || len(ids) == 0 {
-		return map[string]AssetRisk{}
+// riskFor returns the finding rollup per asset id and whether it was read. No
+// risk provider, or a failed lookup, is known=false: the list still renders,
+// but its rows say their risk is unmeasured instead of showing a 0.
+func (h *Handler) riskFor(ctx context.Context, ids []string) (map[string]AssetRisk, bool) {
+	if h.risk == nil {
+		return map[string]AssetRisk{}, false
+	}
+	if len(ids) == 0 {
+		return map[string]AssetRisk{}, true
 	}
 	risk, err := h.risk.RiskByResource(ctx, ids)
 	if err != nil {
-		log.FromContext(ctx).Warn().Err(err).Msg("asset risk lookup failed; listing without risk")
-		return map[string]AssetRisk{}
+		log.FromContext(ctx).Warn().Err(err).Msg("asset risk lookup failed; listing with risk unmeasured")
+		return map[string]AssetRisk{}, false
 	}
-	return risk
+	return risk, true
 }
 
 func idsOf(assets []Asset) []string {
@@ -373,15 +388,16 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.FromContext(r.Context()).Warn().Err(err).Str("asset_id", id).Msg("exposure tier lookup failed; reported unknown")
 	}
-	writeJSON(r.Context(), w, http.StatusOK, NewDetailResponse(a, h.riskFor(r.Context(), []string{id})[id], owner, tier))
+	risk, riskKnown := h.riskFor(r.Context(), []string{id})
+	writeJSON(r.Context(), w, http.StatusOK, NewDetailResponse(a, risk[id], riskKnown, owner, tier))
 }
 
 // NewDetailResponse is the single-asset read, GET /api/assets/{id}, shared
-// with the MCP get_asset_context tool: a with its finding risk, its resolved
-// owner (nil when resolution failed, which leaves owner out) and its exposure
-// tier.
-func NewDetailResponse(a Asset, risk AssetRisk, owner *Ownership, exposureTier string) AssetResponse {
-	resp := toAssetResponse(a, risk)
+// with the MCP get_asset_context tool: a with its finding risk (riskKnown false
+// when it could not be read), its resolved owner (nil when resolution failed,
+// which leaves owner out) and its exposure tier.
+func NewDetailResponse(a Asset, risk AssetRisk, riskKnown bool, owner *Ownership, exposureTier string) AssetResponse {
+	resp := toAssetResponse(a, risk, riskKnown)
 	if owner != nil {
 		resp.Owner = &ownerResponse{Team: owner.Team, Source: owner.Source, Confidence: owner.Confidence, Evidence: owner.Evidence}
 	}
@@ -424,7 +440,15 @@ type blastRadiusResponse struct {
 	// absent for every other asset.
 	ViaPods *int            `json:"via_pods,omitempty"`
 	Assets  []AssetResponse `json:"assets"`
-	Edges   []edgeResponse  `json:"edges"`
+	// Sentinels are the concept nodes the walk's edges end at (the internet,
+	// the wildcard secret, data classes): drawn, never counted as assets.
+	Sentinels []sentinelResponse `json:"sentinels"`
+	Edges     []edgeResponse     `json:"edges"`
+}
+
+type sentinelResponse struct {
+	ID   string `json:"id"`
+	Type string `json:"type"`
 }
 
 type edgeResponse struct {
@@ -454,6 +478,10 @@ func (h *Handler) BlastRadius(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.NotFound("asset not found"))
 		return
 	}
+	if reason := BlastUnwalkableReason(err); reason != "" {
+		errs.WriteHTTPError(w, errs.Unprocessable(reason))
+		return
+	}
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Str("asset_id", id).Msg("blast radius failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to compute blast radius"))
@@ -469,11 +497,14 @@ func (h *Handler) BlastRadius(w http.ResponseWriter, r *http.Request) {
 
 	resp := blastRadiusResponse{
 		ViaPods: viaPods, SeedID: br.SeedID, MaxDepth: br.MaxDepth, Truncated: br.Truncated,
-		Assets: []AssetResponse{}, Edges: []edgeResponse{},
+		Assets: []AssetResponse{}, Sentinels: []sentinelResponse{}, Edges: []edgeResponse{},
 	}
-	risk := h.riskFor(r.Context(), idsOf(br.Assets))
+	risk, riskKnown := h.riskFor(r.Context(), idsOf(br.Assets))
 	for _, a := range br.Assets {
-		resp.Assets = append(resp.Assets, toAssetResponse(a, risk[a.ID]))
+		resp.Assets = append(resp.Assets, toAssetResponse(a, risk[a.ID], riskKnown))
+	}
+	for _, a := range br.Sentinels {
+		resp.Sentinels = append(resp.Sentinels, sentinelResponse{ID: a.ID, Type: a.Type})
 	}
 	for _, e := range br.Edges {
 		resp.Edges = append(resp.Edges, edgeResponse{SrcID: e.SrcID, DstID: e.DstID, EdgeType: e.EdgeType})
@@ -499,7 +530,7 @@ func (h *Handler) throughPods(ctx context.Context, br BlastRadius, depth int, di
 		return br, nil, nil
 	}
 	if depth <= 0 {
-		depth = defaultMaxDepth
+		depth = graphschema.BlastDepthFor("k8s_pod") // each pod is walked as a pod seed
 	}
 	out, pods, ok, err := h.workloads.WorkloadReach(ctx, br.Assets[0], depth)
 	if err != nil {
@@ -511,14 +542,14 @@ func (h *Handler) throughPods(ctx context.Context, br BlastRadius, depth int, di
 	return out, &pods, nil
 }
 
-func toAssetResponse(a Asset, risk AssetRisk) AssetResponse {
+func toAssetResponse(a Asset, risk AssetRisk, riskKnown bool) AssetResponse {
 	env := ClassifyEnvironment(a)
 	return AssetResponse{
 		Environment: env.Env, EnvironmentSource: env.Source,
 		ID: a.ID, Name: a.Name, Type: a.Type, Provider: string(a.Provider),
 		Region: a.Region, AccountID: a.AccountID, Endpoint: a.Endpoint,
 		PublicIP: a.PublicIP, PrivateIP: a.PrivateIP, Domain: a.Domain,
-		RiskScore:    a.RiskScore,
+		GraphBaseScore: a.RiskScore, RiskKnown: riskKnown,
 		FindingCount: risk.Count, MaxScore: risk.MaxScore, RiskBand: risk.Band,
 		Tags: a.Tags, Metadata: WireMetadata(a.Metadata), LastSeen: a.LastSeen,
 	}

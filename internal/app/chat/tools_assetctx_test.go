@@ -330,9 +330,10 @@ func TestInvestigateResourceTool_BoundedResult(t *testing.T) {
 			SuppressionKnown: true,
 		})
 	}
-	var blast []asset.Asset
+	// investigate lists reachable assets as compact rows (assetctx.RankReachable).
+	var blast []assetctx.ReachableRow
 	for i := 0; i < 50; i++ {
-		blast = append(blast, asset.Asset{ID: "a", Name: "n", Type: "ec2_instance", Metadata: map[string]string{"k": long}})
+		blast = append(blast, assetctx.ReachableRow{ID: "a", Name: "n", Type: "ec2_instance"})
 	}
 	edges := make([]asset.Edge, 5000)
 	seed := asset.Asset{ID: "i-1", Name: "web", Tags: map[string]string{}, Metadata: map[string]string{"blob": strings.Repeat("<é", 15000)}}

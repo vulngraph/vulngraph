@@ -16,14 +16,18 @@ func TestSummarizeBlast_BoundsGraphListsAndKeepsCounts(t *testing.T) {
 	const n = 5000
 	assets := []asset.Asset{{ID: "arn:aws:ec2:eu-west-1:123456789012:instance/i-0abc", Name: "web", Type: "ec2_instance"}}
 	var edges []asset.Edge
+	risk := reachRisk{byID: map[string]asset.AssetRisk{}, known: true}
 	for i := range n {
 		id := fmt.Sprintf("pkg:deb/ubuntu/libexample-%d@1.2.%d?arch=amd64&distro=ubuntu-22.04", i, i)
-		assets = append(assets, asset.Asset{ID: id, Name: id, Type: "package", RiskScore: uint8(i % 100)})
+		// The stored base score runs opposite to the finding rollup: ranking
+		// must follow the rollup.
+		assets = append(assets, asset.Asset{ID: id, Name: id, Type: "package", RiskScore: uint8(99 - i%100)})
+		risk.byID[id] = asset.AssetRisk{MaxScore: uint8(i % 100)}
 		edges = append(edges, asset.Edge{SrcID: assets[0].ID, DstID: id, EdgeType: "runs_package"})
 	}
 	edges = append(edges, asset.Edge{SrcID: assets[0].ID, DstID: "role", EdgeType: "can_assume"})
 
-	s := summarizeBlast(asset.BlastRadius{Assets: assets, Edges: edges}, true)
+	s := summarizeBlast(asset.BlastRadius{Assets: assets, Edges: edges}, true, risk)
 
 	require.Equal(t, n, s.Count)
 	require.Equal(t, n, s.ByType["package"])
@@ -55,7 +59,7 @@ func TestSummarizeBlast_BoundsGraphListsAndKeepsCounts(t *testing.T) {
 func TestSummarizeBlast_SmallWalkIsNotTruncated(t *testing.T) {
 	assets := []asset.Asset{{ID: "a"}, {ID: "b", Type: "bucket"}}
 	edges := []asset.Edge{{SrcID: "a", DstID: "b", EdgeType: "connects_to"}}
-	s := summarizeBlast(asset.BlastRadius{Assets: assets, Edges: edges}, true)
+	s := summarizeBlast(asset.BlastRadius{Assets: assets, Edges: edges}, true, reachRisk{})
 	require.False(t, s.GraphAssetsTruncated)
 	require.False(t, s.GraphEdgesTruncated)
 	require.False(t, s.Truncated)
@@ -80,12 +84,12 @@ func TestSummarizeBlast_CompleteWalkOverDisplayCapIsNotTruncated(t *testing.T) {
 	for i := range 150 {
 		assets = append(assets, asset.Asset{ID: fmt.Sprintf("a%d", i), Type: "package"})
 	}
-	s := summarizeBlast(asset.BlastRadius{Assets: assets}, true)
+	s := summarizeBlast(asset.BlastRadius{Assets: assets}, true, reachRisk{})
 	require.False(t, s.Truncated, "Truncated means the walk hit its budget, not that the lists are cut")
 	require.True(t, s.GraphAssetsTruncated)
 	require.Equal(t, 150, s.Count)
 
-	s = summarizeBlast(asset.BlastRadius{Assets: assets, Truncated: true}, true)
+	s = summarizeBlast(asset.BlastRadius{Assets: assets, Truncated: true}, true, reachRisk{})
 	require.True(t, s.Truncated, "a walk that hit its budget stays truncated")
 }
 

@@ -9,6 +9,8 @@ package alertctx
 import (
 	"errors"
 	"time"
+
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // Bounds on one request and its response.
@@ -20,7 +22,7 @@ const (
 	MaxTypes             = 10
 	maxFieldLen          = 200
 	findingsFetchLimit   = 200
-	blastDepth           = 3
+	blastDepth           = graphschema.BlastDepthBySeed
 	candidateIDLimit     = 200
 	subLookupConcurrency = 4
 )
@@ -162,10 +164,10 @@ type Exposure struct {
 
 // ReachableAsset is one high-value asset in a blast radius.
 type ReachableAsset struct {
-	ID        string
-	Name      string
-	Type      string
-	RiskScore uint8
+	ID       string
+	Name     string
+	Type     string
+	MaxScore uint8 // worst open finding score
 }
 
 // Blast is the attacker-direction blast radius summary.
@@ -174,6 +176,9 @@ type Blast struct {
 	Count        int // reachable assets, excluding the asset itself
 	ByType       map[string]int
 	TopReachable []ReachableAsset
+	// RiskKnown: the reachable assets' finding rollup was read, so
+	// TopReachable ranks them by it; false leaves TopReachable empty.
+	RiskKnown bool
 	// Truncated: the walk hit its node budget, or ByType / TopReachable were cut.
 	Truncated bool
 }

@@ -14,7 +14,7 @@ const asset = {
   region: "eu-west-1",
   public_ip: "203.0.113.7",
   private_ip: "10.0.1.5",
-  risk_score: 72,
+  graph_base_score: 72, risk_known: true, finding_count: 1, max_score: 80,
   last_seen: "2026-06-10T00:00:00Z",
   environment: "prod",
   environment_source: "tag:env",
@@ -30,7 +30,9 @@ test("renders an asset and its blast radius", async () => {
         max_depth: 2,
         truncated: false,
         // The blast radius includes the seed (depth 0) plus reachable assets.
-        assets: [asset, { ...asset, id: "i-2", name: "db", risk_score: 40 }],
+        assets: [asset, { ...asset, id: "i-2", name: "db", graph_base_score: 40, risk_known: true, finding_count: 0, max_score: 0 }],
+        // A sentinel is drawn, never counted.
+        sentinels: [{ id: "internet", type: "internet" }],
         edges: [{ src_id: "i-1", dst_id: "i-2", edge_type: "runs_in" }],
       }),
     ),
@@ -61,6 +63,28 @@ test("renders an asset and its blast radius", async () => {
   expect(screen.queryByText(/Isolated/)).not.toBeInTheDocument();
 });
 
+test("an unread finding rollup counts the listed findings, not its own 0", async () => {
+  const unread = { ...asset, risk_known: false, finding_count: 0, max_score: 0 };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/i-1", () => HttpResponse.json(unread)),
+    http.get("/api/assets/i-1/blast-radius", () =>
+      HttpResponse.json({ seed_id: "i-1", max_depth: 2, truncated: false, sentinels: [], assets: [unread], edges: [] }),
+    ),
+    http.get("/api/findings", () =>
+      HttpResponse.json({
+        items: [{ id: "f1", source: "cspm", type: "exposure", severity: "medium", score: 50, score_band: "monitor", title: "Open port", check_id: "aws-sg-open", detected_at: "2026-06-10T00:00:00Z" }],
+        next_cursor: "",
+      }),
+    ),
+  );
+  renderApp("/investigate/assets/i-1");
+
+  expect(await screen.findByText("Open port")).toBeInTheDocument();
+  expect(screen.getByText("1 on this asset")).toBeInTheDocument();
+  expect(screen.queryByText("0 on this asset")).not.toBeInTheDocument();
+});
+
 test("an image page hides the raw registry verdict, which may have expired, but keeps the push time", async () => {
   const image = {
     ...asset,
@@ -78,7 +102,7 @@ test("an image page hides the raw registry verdict, which may have expired, but 
     meHandler("viewer"),
     http.get("/api/assets/img-1", () => HttpResponse.json(image)),
     http.get("/api/assets/img-1/blast-radius", () =>
-      HttpResponse.json({ seed_id: "img-1", max_depth: 2, truncated: false, assets: [image], edges: [] }),
+      HttpResponse.json({ seed_id: "img-1", max_depth: 2, truncated: false, sentinels: [], assets: [image], edges: [] }),
     ),
   );
   renderApp("/investigate/assets/img-1");
@@ -155,7 +179,7 @@ function diskScanAsset(diskScan: Record<string, unknown>) {
     meHandler("viewer"),
     http.get("/api/assets/i-1", () => HttpResponse.json(asset)),
     http.get("/api/assets/i-1/blast-radius", () =>
-      HttpResponse.json({ seed_id: "i-1", max_depth: 2, truncated: false, assets: [asset], edges: [] }),
+      HttpResponse.json({ seed_id: "i-1", max_depth: 2, truncated: false, sentinels: [], assets: [asset], edges: [] }),
     ),
     http.get("/api/assets/i-1/disk-scan", () => HttpResponse.json(diskScan)),
   );
@@ -216,7 +240,7 @@ function runtimeAsset(type: string) {
     meHandler("viewer"),
     http.get("/api/assets/k-1", () => HttpResponse.json({ ...asset, id: "k-1", name: "web", type, provider: "kubernetes", region: "prod" })),
     http.get("/api/assets/k-1/blast-radius", () =>
-      HttpResponse.json({ seed_id: "k-1", max_depth: 2, truncated: false, assets: [], edges: [] }),
+      HttpResponse.json({ seed_id: "k-1", max_depth: 2, truncated: false, sentinels: [], assets: [], edges: [] }),
     ),
     http.get("/api/assets/k-1/runtime-events", () =>
       HttpResponse.json({ asset_id: "k-1", window_days: 7, events: [] }),
@@ -281,6 +305,7 @@ test("a workload's blast radius says it was taken through its pods", async () =>
       truncated: false,
       via_pods: 2,
       assets: [workload, pod, { ...asset, id: "role-1", name: "reader", type: "k8s_cluster_role" }],
+      sentinels: [],
       edges: [
         { src_id: "k-1", dst_id: "k-1-pod", edge_type: "has_pod" },
         { src_id: "k-1-pod", dst_id: "role-1", edge_type: "can_access" },
@@ -295,7 +320,7 @@ test("a workload's blast radius says it was taken through its pods", async () =>
 
 test("a workload with more pods than are walked says its reach is a lower bound", async () => {
   workloadBlast(() =>
-    HttpResponse.json({ seed_id: "k-1", max_depth: 4, truncated: true, via_pods: 5, assets: [workload, pod], edges: [] }),
+    HttpResponse.json({ seed_id: "k-1", max_depth: 4, truncated: true, via_pods: 5, sentinels: [], assets: [workload, pod], edges: [] }),
   );
   renderApp("/investigate/assets/k-1");
 
@@ -305,7 +330,7 @@ test("a workload with more pods than are walked says its reach is a lower bound"
 
 test("a workload with no pods in the inventory says there is nothing to walk, not that it is isolated", async () => {
   workloadBlast(() =>
-    HttpResponse.json({ seed_id: "k-1", max_depth: 4, truncated: false, via_pods: 0, assets: [workload], edges: [] }),
+    HttpResponse.json({ seed_id: "k-1", max_depth: 4, truncated: false, via_pods: 0, sentinels: [], assets: [workload], edges: [] }),
   );
   renderApp("/investigate/assets/k-1");
 
@@ -327,7 +352,7 @@ test("a workload whose pods could not be read shows the failure, not an empty bl
 });
 
 test("an asset without via_pods has no pods line", async () => {
-  workloadBlast(() => HttpResponse.json({ seed_id: "k-1", max_depth: 3, truncated: false, assets: [workload], edges: [] }));
+  workloadBlast(() => HttpResponse.json({ seed_id: "k-1", max_depth: 3, truncated: false, sentinels: [], assets: [workload], edges: [] }));
   renderApp("/investigate/assets/k-1");
 
   expect(await screen.findByText(/Isolated/)).toBeInTheDocument();
@@ -335,7 +360,7 @@ test("an asset without via_pods has no pods line", async () => {
 });
 
 test("a successful empty reach is isolated whatever the graph engine's state (the walk does not use it)", async () => {
-  workloadBlast(() => HttpResponse.json({ seed_id: "k-1", max_depth: 3, truncated: false, assets: [workload], edges: [] }));
+  workloadBlast(() => HttpResponse.json({ seed_id: "k-1", max_depth: 3, truncated: false, sentinels: [], assets: [workload], edges: [] }));
   server.use(http.get("/api/graph/status", () => HttpResponse.json({ ready: false, state: "not_configured" })));
   renderApp("/investigate/assets/k-1");
 
@@ -353,7 +378,7 @@ test("a failed reach query is not shown as isolation", async () => {
 });
 
 test("a failed findings fetch says findings are unavailable, not that there are none", async () => {
-  workloadBlast(() => HttpResponse.json({ seed_id: "k-1", max_depth: 3, truncated: false, assets: [workload], edges: [] }));
+  workloadBlast(() => HttpResponse.json({ seed_id: "k-1", max_depth: 3, truncated: false, sentinels: [], assets: [workload], edges: [] }));
   server.use(http.get("/api/findings", () => HttpResponse.json({ detail: "boom" }, { status: 500 })));
   renderApp("/investigate/assets/k-1");
 

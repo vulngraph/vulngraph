@@ -28,6 +28,10 @@ type FindingContext struct {
 	// ContextPack.FactorsKnown is false when the read failed: empty Factors is
 	// then not "no breakdown".
 	Factors []enrich.Factor
+	// FactorsAsOf is when Factors was recorded (zero when never enriched).
+	// A factor detail is a snapshot from then, while Narrative and the rest of
+	// the context are read live, so the two can differ.
+	FactorsAsOf time.Time
 	// Narrative is a deterministic plain-English risk story built from the graph
 	// signals (exposure, blast, identity, supply-chain) — the readable "why this
 	// matters (or doesn't)" rendered above the reasoning trace and returned by the
@@ -72,6 +76,9 @@ type Reasoning struct {
 	// walk failed and BlastRadius is left at its zero value — render
 	// "unmeasured", never a measured "0 reachable assets".
 	BlastRadiusKnown bool
+	// BlastRadiusUnmeasuredReason says why a recorded zero was withdrawn
+	// against the live walk (reconcileBlast); empty otherwise.
+	BlastRadiusUnmeasuredReason string
 	// CoVeConcerns are the chain-of-verification guardrail concerns (step 6).
 	CoVeConcerns []string
 	// SafetyBand rates how likely applying the plan is to break something —

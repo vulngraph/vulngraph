@@ -2699,15 +2699,14 @@ export interface components {
             public_ip?: string;
             private_ip?: string;
             domain?: string;
-            /**
-             * @deprecated
-             * @description Stored base score before graph propagation: the correlate sweep raises it to 80 (critical) or 60 (high) from the asset's worst finding, and CIEM raises it from privilege-escalation paths. The latest asset write wins, so a sync re-ingest can reset it to 0 until those run again; 0 is not a measurement of safety. Use finding_count/max_score.
-             */
-            risk_score: number;
-            /** @description Number of findings on this asset (its real risk). */
-            finding_count?: number;
-            /** @description Highest enriched finding score on this asset. */
-            max_score?: number;
+            /** @description The graph's stored base score before propagation, not the asset's risk: the correlate sweep raises it to 80 (critical) or 60 (high) from the asset's worst open finding, and CIEM raises it from privilege-escalation paths; otherwise it is 0, including for an asset whose worst finding is medium. The asset's risk is max_score. */
+            graph_base_score: number;
+            /** @description False when the finding rollup could not be read; finding_count, max_score and risk_band are then unmeasured, never 0. */
+            risk_known: boolean;
+            /** @description Number of open findings on this asset. Meaningful only when risk_known is true. */
+            finding_count: number;
+            /** @description The asset's risk: its highest enriched finding score (0 with finding_count 0 = no open findings). Meaningful only when risk_known is true. */
+            max_score: number;
             /** @description Score band of the worst finding on this asset. */
             risk_band?: string;
             tags?: {
@@ -2756,8 +2755,14 @@ export interface components {
         };
         BlastRadius: {
             seed_id: string;
+            /** @description The depth walked: the requested depth, or by default the seed's own (2, or 3 for a Kubernetes workload, whose pods reach their role through a service account). */
             max_depth: number;
             truncated: boolean;
+            /** @description Concept nodes the edges end at (the internet, the secret:* wildcard, data classes). They are drawn with the graph but are not assets, so no count includes them. */
+            sentinels: {
+                id: string;
+                type: string;
+            }[];
             /** @description Present only for a Kubernetes workload's outward walk: the number of its pods the reach was taken through. The assets are the workload, those pods and what they reach; 0 means the workload has no pods in the inventory. */
             via_pods?: number;
             assets: components["schemas"]["Asset"][];
@@ -2799,7 +2804,7 @@ export interface components {
             pushed_at?: string;
             /** @description Live workloads running the image. */
             running_count: number;
-            /** @description False when the workload read was cut short and found none for this image; running_count 0 is then not a measurement. */
+            /** @description False when the image has no workload and that is not a measurement: the workload read was cut short (running_truncated) or a container runtime has no workload inventory (running_gap). running_count 0 is then unknown, never "not running". */
             running_known: boolean;
             /** @description The first workloads running the image. */
             running: components["schemas"]["RunningWorkload"][];
@@ -2819,6 +2824,8 @@ export interface components {
             truncated: boolean;
             /** @description The workload read stopped at its cap; an image with running_known false has no measurement. */
             running_truncated: boolean;
+            /** @description Present when an image with no workload is not known to run on nothing because container runtimes lack a workload inventory (the same gap repository_lineage reports) or the inventory could not be read. Estate-wide for an unscoped caller, since an image can run from any account; an account-limited caller is judged by, and told of, only its accounts' inventory sources and runtimes, as it is shown only their workloads (with no source in its accounts, running on nothing is unknown). */
+            running_gap?: string;
             /** @description Runners of the package that are not container images (virtual machines, repositories); not listed here. Meaningful only when other_runners_known. */
             other_runner_count: number;
             /** @description False when the count was not read; an account-limited caller cannot have it limited to their accounts. */
@@ -3357,12 +3364,16 @@ export interface components {
                 by_type: {
                     [key: string]: number;
                 };
+                /** @description The reachable assets with the worst open finding scores, at most 5. Empty when risk_known is false. */
                 top_reachable: {
                     id: string;
                     name: string;
                     type: string;
-                    risk_score: number;
+                    /** @description The asset's worst open finding score. */
+                    max_score: number;
                 }[];
+                /** @description The reachable assets' finding rollup was read; false leaves top_reachable empty. */
+                risk_known: boolean;
                 truncated: boolean;
             };
             findings: {
@@ -3825,6 +3836,11 @@ export interface components {
             reasoning_known: boolean;
             /** @description False when the score-factor read failed. factors is then absent, which is not the same as there being no breakdown. */
             factors_known: boolean;
+            /**
+             * Format: date-time
+             * @description When the score factors were recorded. Each factor's detail is a SNAPSHOT from then, while narrative, blast and repository_lineage are read live, so a count in a factor can differ from the same count in the narrative. Absent when the finding was never scored.
+             */
+            factors_as_of?: string;
             /** @description The 7-step layered decision trace — plan, confidence (decaying memory), blast radius, and CoVe concerns. This is a SNAPSHOT from decided_at, not recomputed on this request (except safety_band, which is refreshed live) — it can disagree with the live blast/must_fix data above if the graph has changed since. */
             reasoning?: {
                 action_class?: string;
@@ -3836,8 +3852,10 @@ export interface components {
                 effective_n?: number;
                 sample_count?: number;
                 blast_radius?: number;
-                /** @description False means the decision's own blast-radius walk failed, so blast_radius is left at its zero value — render as "unmeasured", never as a measured "0 reachable assets". */
+                /** @description False means the decision's own blast-radius walk failed, so blast_radius is left at its zero value — render as "unmeasured", never as a measured "0 reachable assets". A recorded 0 is also reported unmeasured when the live walk failed, reaches assets, or cannot measure the resource. */
                 blast_radius_known?: boolean;
+                /** @description Present when a recorded blast radius of 0 was withdrawn against the live walk, and why (for example "blast walk failed"). */
+                blast_radius_unmeasured_reason?: string;
                 cove_concerns?: string[];
                 /** @description How risky applying the plan is — safe | caution | risky. */
                 safety_band?: string;
@@ -3867,6 +3885,10 @@ export interface components {
                 count?: number;
                 /** @description False means this live walk failed, so count is left at its zero value — render as "unmeasured", never as a measured "0 reachable assets". */
                 known?: boolean;
+                /** @description Present only when known is false and the cause is structural: the graph does not walk the resource's type (a package, an Elastic IP, a subnet, an account), so its blast radius is unmeasured. For a package it also names the repository_lineage reach when there is any. */
+                unmeasured_reason?: string;
+                /** @description The walk's assets had their finding rollup read, so max_score in graph_assets and top_reachable is each asset's worst open finding score. False means it was not read: every max_score there is an unread 0, and top_reachable is empty. */
+                risk_known?: boolean;
                 by_type?: {
                     [key: string]: number;
                 };
@@ -3882,7 +3904,7 @@ export interface components {
                 };
                 graph_assets_truncated?: boolean;
                 graph_edges_truncated?: boolean;
-                /** @description The highest-risk reachable assets, at most 5. Present only when the graph engine served the walk. */
+                /** @description The reachable assets with the worst open finding scores (max_score), at most 5. Empty when risk_known is false. */
                 top_reachable?: {
                     id?: string;
                     name?: string;
@@ -4940,8 +4962,10 @@ export interface components {
         };
         ControlStatus: {
             control: components["schemas"]["Control"];
+            /** @description Providers whose evidence is stale (see ComplianceCloud.stale): their checks count as unevaluated, so a control whose only checks read a stale cloud is not_assessed, never passing. */
+            stale_clouds: string[];
             /**
-             * @description failing — a mapped check has an open finding. passing — no open finding, and every mapped check evaluated a live asset. partial — no open finding, but only some mapped checks could evaluate anything; the rest are not evidence of compliance. not_assessed — no open finding, and no mapped check could evaluate anything (no applicable assets, no connector, or the evidence the check reads was never collected); absence of findings is not evidence of compliance.
+             * @description failing — a mapped check has an open finding. passing — no open finding, and every mapped check evaluated a live asset. partial — no open finding, but only some mapped checks could evaluate anything; the rest are not evidence of compliance. not_assessed — no open finding, and no mapped check could evaluate anything (no applicable assets, no connector, the evidence the check reads was never collected, or the check's cloud evidence is stale); absence of findings is not evidence of compliance.
              * @enum {string}
              */
             state: "passing" | "failing" | "partial" | "not_assessed";
@@ -4956,6 +4980,18 @@ export interface components {
             partial: number;
             not_assessed: number;
         };
+        ComplianceCloud: {
+            provider: string;
+            /** @description Enabled collecting connectors. */
+            connectors: number;
+            has_inventory: boolean;
+            /**
+             * Format: date-time
+             * @description Oldest last successful sync across the provider's connectors; null when one never synced.
+             */
+            evidence_as_of: string | null;
+            stale: boolean;
+        };
         ComplianceCoverage: {
             total: number;
             passing: number;
@@ -4964,6 +5000,8 @@ export interface components {
             not_assessed: number;
             controls: components["schemas"]["ControlStatus"][];
             frameworks: components["schemas"]["FrameworkCoverage"][];
+            /** @description Evidence health of every in-scope cloud, in provider order. */
+            clouds: components["schemas"]["ComplianceCloud"][];
         };
         ComplianceFrameworkSummary: {
             /** @description e.g. nist-800-53-r5, or the id of a custom framework */
@@ -4980,18 +5018,6 @@ export interface components {
         };
         ComplianceFrameworkList: {
             frameworks: components["schemas"]["ComplianceFrameworkSummary"][];
-        };
-        ComplianceCloud: {
-            provider: string;
-            /** @description Enabled collecting connectors. */
-            connectors: number;
-            has_inventory: boolean;
-            /**
-             * Format: date-time
-             * @description Oldest last successful sync across the provider's connectors; null when one never synced.
-             */
-            evidence_as_of: string | null;
-            stale: boolean;
         };
         ComplianceRequirement: {
             id: string;
@@ -6314,7 +6340,7 @@ export interface operations {
                 q?: string;
                 /** @description `true` restricts to assets with a fresh exposed_to_internet edge. */
                 exposed?: boolean;
-                /** @description Minimum asset risk score. Not supported with sort=risk (400). */
+                /** @description Minimum graph_base_score (60 = an open high or critical finding). Not supported with sort=risk (400). */
                 min_score?: number;
                 /** @description `risk` returns assets with findings, worst-score first (a single ranked page, no cursor); otherwise the keyset inventory. It ranks the whole estate, so combining it with any inventory filter (provider, type, region, account_id, q, exposed, min_score, cursor) is a 400 rather than a silently unfiltered result. */
                 sort?: "risk";
@@ -6389,10 +6415,10 @@ export interface operations {
     getBlastRadius: {
         parameters: {
             query?: {
-                /** @description Max traversal hops (default 3). */
+                /** @description Max traversal hops. Default is the seed's own blast depth, 2, or 3 for a Kubernetes workload. */
                 depth?: number;
-                /** @description Traversal direction: out (what this asset can reach, default), in (what can reach it), or both. For a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job), out is the reach of its pods (up to 5, found by owner in its namespace), taken through derived has_pod edges, and the response carries via_pods. truncated is then also set when the workload has more pods than are walked. */
-                direction?: "out" | "in" | "both";
+                /** @description Traversal direction: out (what this asset can reach, default), in (what can reach it), both, or attack (each edge the way an attacker moves along it, as the blast radius tools walk). An attack walk from a type the graph does not walk out of (a package, an Elastic IP, a subnet, a cloud account) is a 422 that says why: its blast radius is unmeasured, not empty. For a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job), out is the reach of its pods (up to 5, found by owner in its namespace), taken through derived has_pod edges, and the response carries via_pods. truncated is then also set when the workload has more pods than are walked. */
+                direction?: "out" | "in" | "both" | "attack";
             };
             header?: never;
             path: {
@@ -6413,6 +6439,15 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            /** @description An attack walk was asked of a type the graph does not walk out of; the detail says why. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description A workload's pods could not be read, or walking them failed, so its reach was not measured. */
             503: {
                 headers: {

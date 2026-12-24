@@ -37,6 +37,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/checks"
 	collectgithub "github.com/vulngraph/vulngraph/internal/collect/github"
 	"github.com/vulngraph/vulngraph/internal/db"
+	"github.com/vulngraph/vulngraph/internal/httpsrv"
 	"github.com/vulngraph/vulngraph/internal/intel/epss"
 	"github.com/vulngraph/vulngraph/internal/jobs"
 	"github.com/vulngraph/vulngraph/internal/obs"
@@ -240,7 +241,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	//
 	// Blast radius: graph engine (single Cypher traversal) as primary, CH BFS as
 	// fallback when the graph engine is unavailable.
-	blastSource := enrich.BlastRadius{Provider: assetSvc}
+	blastSource := enrich.BlastRadius{Provider: assetSvc, Fallback: metrics.ObserveBlastEngineFallback}
 	// Shared DNS resolver for the takeover-corroboration sources: both
 	// DNSTakeover and TakeoverProbe use it so TakeoverProbe can corroborate its own
 	// HTTP-layer "live and owned" finding against the DNS-layer "target resolves"
@@ -373,11 +374,12 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		findingSvc,
 		assetSvc, // lineage: deploys_to / depends_on edges into a resource
 	).WithFactors(signalRepo). // per-source score breakdown → reason prompt
-					WithEPSS(epssCache).                    // live EPSS probability for CVE findings
-					WithRepositoryLineage(assetSvc).        // bounded repository deployment lineage
-					WithWorkloadInventory(assetSvc).        // deploy state of a package: absent only when every runtime is inventoried
-					WithOwnerTagKeys(ownerTagKeys(getenv)). // same owner keys enrich routes by
-					WithReasonCacheMetrics(metrics).        // planFor cache hit/miss
+					WithEPSS(epssCache).                             // live EPSS probability for CVE findings
+					WithRepositoryLineage(assetSvc).                 // bounded repository deployment lineage
+					WithWorkloadInventory(assetSvc).                 // deploy state of a package: absent only when every runtime is inventoried
+					WithRisk(httpsrv.AssetRiskProvider(findingSvc)). // reachable assets ranked by their worst finding
+					WithOwnerTagKeys(ownerTagKeys(getenv)).          // same owner keys enrich routes by
+					WithReasonCacheMetrics(metrics).                 // planFor cache hit/miss
 		// executor.HasExecutableAction is the single source of truth for what
 		// can actually run (respond never imports executor
 		// directly): annotates remediate/modify plans with no wired action

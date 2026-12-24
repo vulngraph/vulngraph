@@ -74,10 +74,10 @@ type ExposureResponse struct {
 }
 
 type ReachableAssetResponse struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Type      string `json:"type"`
-	RiskScore int    `json:"risk_score"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	MaxScore int    `json:"max_score"`
 }
 
 type BlastResponse struct {
@@ -86,6 +86,7 @@ type BlastResponse struct {
 	Count             int                      `json:"count"`
 	ByType            map[string]int           `json:"by_type"`
 	TopReachable      []ReachableAssetResponse `json:"top_reachable"`
+	RiskKnown         bool                     `json:"risk_known"`
 	Truncated         bool                     `json:"truncated"`
 }
 
@@ -163,11 +164,11 @@ func assetResponse(a AssetContext) AssetResponse {
 
 	b := a.Blast
 	r.Blast = BlastResponse{
-		Known: b.Known, UnavailableReason: b.Reason, Count: b.Count, Truncated: b.Truncated,
+		Known: b.Known, UnavailableReason: b.Reason, Count: b.Count, Truncated: b.Truncated, RiskKnown: b.RiskKnown,
 		ByType: nonNilMap(b.ByType), TopReachable: make([]ReachableAssetResponse, 0, len(b.TopReachable)),
 	}
 	for _, t := range b.TopReachable {
-		r.Blast.TopReachable = append(r.Blast.TopReachable, ReachableAssetResponse{ID: t.ID, Name: t.Name, Type: t.Type, RiskScore: int(t.RiskScore)})
+		r.Blast.TopReachable = append(r.Blast.TopReachable, ReachableAssetResponse{ID: t.ID, Name: t.Name, Type: t.Type, MaxScore: int(t.MaxScore)})
 	}
 
 	f := a.Findings

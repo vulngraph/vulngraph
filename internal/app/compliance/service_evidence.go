@@ -18,15 +18,25 @@ type Connectors interface {
 	List(ctx context.Context, enabledOnly bool) ([]connector.Connector, error)
 }
 
-// collectorProviders maps a collecting connector type to the benchmark
-// provider it evidences. aws_org is absent: it lists accounts and manages
-// one aws connector per account, which carry the collection.
-var collectorProviders = map[connector.Type]string{
-	connector.TypeAWS:        "aws",
-	connector.TypeGCP:        "gcp",
-	connector.TypeAzure:      "azure",
-	connector.TypeOCI:        "oci",
-	connector.TypeKubernetes: "kubernetes",
+// collectorProviders maps a collecting connector type to the providers whose
+// inventory it refreshes. aws_org is absent: it lists accounts and manages
+// one aws connector per account, which carry the collection. Google Workspace
+// collects human identities as provider "google", which google-user-no-2sv
+// reads (CIS GCP 1.3); Okta collects groups and human identities as "okta".
+// A provider missing here reads as inventory no connector refreshes, so its
+// checks can never count as evaluated and its cloud reads stale.
+var collectorProviders = map[connector.Type][]string{
+	connector.TypeAWS:             {"aws"},
+	connector.TypeGCP:             {"gcp"},
+	connector.TypeAzure:           {"azure"},
+	connector.TypeOCI:             {"oci"},
+	connector.TypeKubernetes:      {"kubernetes"},
+	connector.TypeGitHub:          {"github"},
+	connector.TypeCloudflare:      {"cloudflare"},
+	connector.TypeGoogleWorkspace: {"google"},
+	connector.TypeOkta:            {"okta"},
+	// The demo connector collects a fictional AWS account and its GitHub org.
+	connector.TypeDemo: {"aws", "github"},
 }
 
 // cloudEvidence derives, per provider, whether the inventory can vouch for
@@ -40,23 +50,24 @@ func cloudEvidence(conns []connector.Connector, inventory map[string]bool, now t
 	out := map[string]CloudEvidence{}
 	never := map[string]bool{}
 	for _, c := range conns {
-		p, ok := collectorProviders[c.Type]
-		if !ok || !c.Enabled {
+		if !c.Enabled {
 			continue
 		}
-		ce := out[p]
-		ce.Provider = p
-		ce.Connectors++
-		if c.Stale(now, connector.DefaultStaleAfter) || c.PartiallyStale(connector.DefaultPartialStreakThreshold) {
-			ce.Stale = true
+		for _, p := range collectorProviders[c.Type] {
+			ce := out[p]
+			ce.Provider = p
+			ce.Connectors++
+			if c.Stale(now, connector.DefaultStaleAfter) || c.PartiallyStale(connector.DefaultPartialStreakThreshold) {
+				ce.Stale = true
+			}
+			switch {
+			case c.LastSuccessAt == nil:
+				never[p] = true
+			case ce.EvidenceAsOf.IsZero() || c.LastSuccessAt.Before(ce.EvidenceAsOf):
+				ce.EvidenceAsOf = *c.LastSuccessAt
+			}
+			out[p] = ce
 		}
-		switch {
-		case c.LastSuccessAt == nil:
-			never[p] = true
-		case ce.EvidenceAsOf.IsZero() || c.LastSuccessAt.Before(ce.EvidenceAsOf):
-			ce.EvidenceAsOf = *c.LastSuccessAt
-		}
-		out[p] = ce
 	}
 	for p := range inventory {
 		ce := out[p]

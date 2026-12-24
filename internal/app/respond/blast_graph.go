@@ -1,10 +1,13 @@
 package respond
 
 import (
+	"context"
+	"fmt"
 	"sort"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // maxGraphNodes and maxGraphEdges cap the graph lists embedded in the
@@ -15,32 +18,74 @@ const (
 	maxGraphEdges = 100
 )
 
+// RiskReader reads the finding rollup of resources. The asset API's risk
+// provider implements it.
+type RiskReader interface {
+	RiskByResource(ctx context.Context, ids []string) (map[string]asset.AssetRisk, error)
+}
+
+// WithRisk wires the finding rollup that scores and ranks the reachable
+// assets (TopReachable, the graph view). Without it they carry no score and
+// BlastSummary.RiskKnown is false. Call before Decide/Context.
+func (s *Service) WithRisk(r RiskReader) *Service { s.risk = r; return s }
+
+// reachRiskFor reads the finding rollup of the walk's assets. A missing
+// reader or a failed read is unknown, never a score of 0 for each.
+func (s *Service) reachRiskFor(ctx context.Context, br asset.BlastRadius) reachRisk {
+	if s.risk == nil {
+		return reachRisk{}
+	}
+	if len(br.Assets) == 0 {
+		return reachRisk{known: true}
+	}
+	ids := make([]string, len(br.Assets))
+	for i, a := range br.Assets {
+		ids[i] = a.ID
+	}
+	byID, err := s.risk.RiskByResource(ctx, ids)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("respond: reachable assets' risk unavailable — reported unranked")
+		return reachRisk{}
+	}
+	return reachRisk{byID: byID, known: true}
+}
+
+// reachRisk is the finding rollup of a walk's assets, the one measure their
+// scores are ranked and shown by. known false means it was not read: no asset
+// is then ranked, and none carries a score.
+type reachRisk struct {
+	byID  map[string]asset.AssetRisk
+	known bool
+}
+
+func (r reachRisk) score(id string) uint8 { return r.byID[id].MaxScore }
+
 // setGraph fills the bounded graph lists and the whole-walk counts.
-func (s *BlastSummary) setGraph(br asset.BlastRadius) {
+func (s *BlastSummary) setGraph(br asset.BlastRadius, risk reachRisk) {
 	s.GraphAssetsTotal, s.GraphEdgesTotal = len(br.Assets), len(br.Edges)
 	s.GraphEdgeCounts = map[string]int{}
 	for _, e := range br.Edges {
 		s.GraphEdgeCounts[e.EdgeType]++
 	}
-	kept := boundedGraphAssets(br.Assets, maxGraphNodes)
+	kept := boundedGraphAssets(br.Assets, maxGraphNodes, risk)
 	s.GraphAssetsTruncated = len(kept) < len(br.Assets)
 	s.GraphAssets = make([]AssetRef, 0, len(kept))
 	inGraph := make(map[string]bool, len(kept))
 	for _, a := range kept {
-		s.GraphAssets = append(s.GraphAssets, AssetRef{ID: a.ID, Name: a.Name, Type: a.Type, Score: a.RiskScore})
+		s.GraphAssets = append(s.GraphAssets, AssetRef{ID: a.ID, Name: a.Name, Type: a.Type, Score: risk.score(a.ID)})
 		inGraph[a.ID] = true
 	}
 	s.GraphEdges, s.GraphEdgesTruncated = boundedGraphEdges(br.Edges, inGraph, maxGraphEdges, s.GraphAssetsTruncated)
 }
 
-// boundedGraphAssets keeps the seed (index 0) and the highest-risk of the rest,
-// at most limit in all.
-func boundedGraphAssets(assets []asset.Asset, limit int) []asset.Asset {
+// boundedGraphAssets keeps the seed (index 0) and the worst-finding of the
+// rest, at most limit in all; in walk order when their risk was not read.
+func boundedGraphAssets(assets []asset.Asset, limit int, risk reachRisk) []asset.Asset {
 	if len(assets) <= limit {
 		return assets
 	}
 	rest := append([]asset.Asset(nil), assets[1:]...)
-	sort.SliceStable(rest, func(i, j int) bool { return rest[i].RiskScore > rest[j].RiskScore })
+	sort.SliceStable(rest, func(i, j int) bool { return risk.score(rest[i].ID) > risk.score(rest[j].ID) })
 	return append([]asset.Asset{assets[0]}, rest[:limit-1]...)
 }
 
@@ -75,4 +120,87 @@ func boundedGraphEdges(edges []asset.Edge, inGraph map[string]bool, limit int, a
 		out = out[:limit]
 	}
 	return out, capped || (assetsCut && dropped)
+}
+
+// reachableAssets drops the seed asset — always at index 0 of a blast-radius
+// walk (asset.Service.BlastRadiusDir seeds result.Assets with it before the
+// BFS runs) — so every consumer of "how many/which assets are reachable"
+// agrees with enrich's breakdownFromAssets and mustFixBlastThreshold: the
+// resource an action targets is not itself part of its blast radius.
+//
+// summarizeBlast's Count and respond.Decide's blastCount both go through it;
+// a bare len(br.Assets) — seed included — would disagree with enrich's must-fix
+// classification by exactly one on every walk. blastCount feeds
+// reasoncache.Entry.BlastRadius, the reach a person reads before approving.
+func reachableAssets(assets []asset.Asset) []asset.Asset {
+	if len(assets) == 0 {
+		return nil
+	}
+	return assets[1:]
+}
+
+// lineageReachHint points an unwalkable package's reader at the reach that
+// is measured: the images, hosts and repositories behind repository_lineage.
+// Empty unless the blast was unwalkable and the lineage found something.
+func lineageReachHint(b BlastSummary, sc *SupplyChainPath) string {
+	if b.UnmeasuredReason == "" || sc == nil || (len(sc.RepoIDs) == 0 && len(sc.Workloads) == 0) {
+		return ""
+	}
+	return fmt.Sprintf("; its reach runs through what ships it: repository_lineage lists repositories: %d, workloads and hosts: %d (running it: %d)",
+		len(sc.RepoIDs), len(sc.Workloads), sc.Running)
+}
+
+func summarizeBlast(br asset.BlastRadius, known bool, risk reachRisk) BlastSummary {
+	reachable := reachableAssets(br.Assets)
+	s := BlastSummary{Count: len(reachable), Known: known, RiskKnown: risk.known, ByType: map[string]int{}, Truncated: br.Truncated}
+	if !known {
+		// The walk error's reason, carried by blastRadiusFor; a failed walk
+		// has none.
+		s.UnmeasuredReason = br.UnmeasuredReason
+	}
+	for _, a := range reachable {
+		if a.Type != "" {
+			s.ByType[a.Type]++
+		}
+	}
+	for _, e := range br.Edges {
+		if isPrivilegeEdge(e.EdgeType) {
+			if len(s.CanAssume) < maxPathHops {
+				s.CanAssume = append(s.CanAssume, e.SrcID+" -> "+e.DstID)
+			}
+		}
+	}
+	s.TopReachable = topReachable(br.Assets, 5, risk)
+
+	s.setGraph(br, risk)
+	return s
+}
+
+// topReachable returns the top-n assets (excluding the seed at index 0) by
+// their worst open finding score, leaving out those with none. Nil when the
+// rollup was not read: an unread score is not a ranking.
+func topReachable(assets []asset.Asset, n int, risk reachRisk) []AssetRef {
+	if len(assets) <= 1 || !risk.known {
+		return nil
+	}
+	candidates := make([]asset.Asset, 0, len(assets)-1)
+	for _, a := range assets[1:] {
+		if risk.score(a.ID) > 0 {
+			candidates = append(candidates, a)
+		}
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return risk.score(candidates[i].ID) > risk.score(candidates[j].ID)
+	})
+	if len(candidates) > n {
+		candidates = candidates[:n]
+	}
+	refs := make([]AssetRef, len(candidates))
+	for i, a := range candidates {
+		refs[i] = AssetRef{ID: a.ID, Name: a.Name, Type: a.Type, Score: risk.score(a.ID)}
+	}
+	return refs
 }

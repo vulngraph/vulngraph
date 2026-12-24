@@ -183,9 +183,16 @@ components:
           items: { type: string }
     ControlStatus:
       type: object
-      required: [control, state, passing]
+      required: [control, state, passing, stale_clouds]
       properties:
         control: { $ref: '#/components/schemas/Control' }
+        stale_clouds:
+          type: array
+          items: { type: string }
+          description: >-
+            Providers whose evidence is stale (see ComplianceCloud.stale): their
+            checks count as unevaluated, so a control whose only checks read a
+            stale cloud is not_assessed, never passing.
         state:
           type: string
           enum: [passing, failing, partial, not_assessed]
@@ -195,8 +202,9 @@ components:
             open finding, but only some mapped checks could evaluate anything;
             the rest are not evidence of compliance. not_assessed — no open
             finding, and no mapped check could evaluate anything (no applicable
-            assets, no connector, or the evidence the check reads was never
-            collected); absence of findings is not evidence of compliance.
+            assets, no connector, the evidence the check reads was never
+            collected, or the check's cloud evidence is stale); absence of
+            findings is not evidence of compliance.
         passing:
           type: boolean
           description: state == passing (a partial or not-assessed control is not passing).
@@ -212,7 +220,7 @@ components:
         not_assessed: { type: integer }
     ComplianceCoverage:
       type: object
-      required: [total, passing, failing, partial, not_assessed, controls, frameworks]
+      required: [total, passing, failing, partial, not_assessed, controls, frameworks, clouds]
       properties:
         total: { type: integer }
         passing: { type: integer }
@@ -225,3 +233,7 @@ components:
         frameworks:
           type: array
           items: { $ref: '#/components/schemas/FrameworkCoverage' }
+        clouds:
+          type: array
+          items: { $ref: '#/components/schemas/ComplianceCloud' }
+          description: Evidence health of every in-scope cloud, in provider order.

@@ -211,14 +211,14 @@ func (s *Service) toolSearchAssets(ctx context.Context, inputJSON string) (strin
 	rows := make([]map[string]any, 0, len(results))
 	for _, a := range results {
 		rows = append(rows, map[string]any{
-			"id":         a.ID,
-			"name":       a.Name,
-			"type":       a.Type,
-			"provider":   a.Provider,
-			"region":     a.Region,
-			"risk_score": a.RiskScore,
-			"public_ip":  a.PublicIP,
-			"private_ip": a.PrivateIP,
+			"id":               a.ID,
+			"name":             a.Name,
+			"type":             a.Type,
+			"provider":         a.Provider,
+			"region":           a.Region,
+			"graph_base_score": a.RiskScore, // graph base score (80 critical, 60 high, CIEM privesc, else 0), not risk
+			"public_ip":        a.PublicIP,
+			"private_ip":       a.PrivateIP,
 		})
 	}
 	out, _ := json.Marshal(map[string]any{"assets": rows, "count": len(rows)})
@@ -303,20 +303,11 @@ func compactViews(views []assetctx.FindingView) []compactFinding {
 	return out
 }
 
-// compactBlastAsset is a blast-radius row: enough to name the asset and judge
-// its weight; investigate it by id for the rest.
-type compactBlastAsset struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Type      string `json:"type"`
-	RiskScore uint8  `json:"risk_score"`
-}
-
 // compactInvestigation bounds the investigation bundle for the model: the
 // highest-scoring findings as list_findings rows with the number read (a lower
-// bound when findings_count_at_least is set, which passes through), the
-// blast-radius assets as compact rows, and an edge count in place of the edge
-// list. The seed asset is reduced to its scalar fields plus a capped tags and
+// bound when findings_count_at_least is set, which passes through), and an
+// edge count in place of the edge list. The blast-radius assets are already
+// compact rows ranked by max_score (assetctx.RankReachable) and pass through. The seed asset is reduced to its scalar fields plus a capped tags and
 // metadata, notes to the newest few with clipped bodies, and runtime events to
 // the first few rules in the reader's order (most severe first) with clipped text. Every other key
 // (the *_known flags and reasons, resolution, summary) passes through
@@ -353,13 +344,6 @@ func compactInvestigation(bundle map[string]any) map[string]any {
 				out[k] = v
 			}
 		}
-	}
-	if assets, ok := bundle["blast_radius_assets"].([]asset.Asset); ok {
-		rows := make([]compactBlastAsset, len(assets))
-		for i, a := range assets {
-			rows[i] = compactBlastAsset{ID: a.ID, Name: a.Name, Type: a.Type, RiskScore: a.RiskScore}
-		}
-		out["blast_radius_assets"] = rows
 	}
 	if edges, ok := bundle["blast_radius_edges"].([]asset.Edge); ok {
 		delete(out, "blast_radius_edges")
@@ -476,7 +460,7 @@ type compactAsset struct {
 	Domain            string
 	Tags              map[string]string
 	Metadata          map[string]string
-	RiskScore         uint8
+	GraphBaseScore    uint8 // Asset.RiskScore: the graph base score, 0 below high — not "no risk"
 	DiscoveredAt      time.Time
 	LastSeen          time.Time
 	FirstDiscoveredAt time.Time
@@ -489,7 +473,7 @@ func compactSeedAsset(a asset.Asset) (c compactAsset, truncated bool) {
 	c = compactAsset{
 		ID: a.ID, Name: a.Name, Type: a.Type, Provider: a.Provider, Region: a.Region,
 		AccountID: a.AccountID, Endpoint: a.Endpoint, PublicIP: a.PublicIP, PrivateIP: a.PrivateIP,
-		Domain: a.Domain, RiskScore: a.RiskScore,
+		Domain: a.Domain, GraphBaseScore: a.RiskScore,
 		DiscoveredAt: a.DiscoveredAt, LastSeen: a.LastSeen, FirstDiscoveredAt: a.FirstDiscoveredAt,
 	}
 	var tagsCut, metaCut bool

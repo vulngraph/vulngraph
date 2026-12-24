@@ -71,8 +71,9 @@ export function Assets() {
   ];
 
   function exportCSV() {
-    const header = ["id", "name", "type", "provider", "region", "risk_score"];
-    const rows = items.map((a) => [a.id, a.name, a.type, providerLabel(a.provider), a.region ?? "", a.max_score ?? 0]);
+    const header = ["id", "name", "type", "provider", "region", "max_score"];
+    // An unmeasured risk is an empty cell, never a 0 that reads as "no risk".
+    const rows = items.map((a) => [a.id, a.name, a.type, providerLabel(a.provider), a.region ?? "", a.risk_known ? a.max_score : ""]);
     downloadCSV("assets.csv", toCSV(header, rows));
   }
 
@@ -197,7 +198,9 @@ export function Assets() {
 
             {/* Min score filter */}
             <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-text-3">Min risk</span>
+              {/* min_score filters graph_base_score (80 critical, 60 high, CIEM privesc),
+                  not the finding risk in the Risk column, so it is labelled as what it is. */}
+              <span className="text-[11px] text-text-3" title="Graph base score: 80 for an open critical finding, 60 for high, or a CIEM privilege-escalation score. It is not the Risk column.">Min base score</span>
               {[0, 50, 70, 85].map((s) => (
                 <button
                   key={s}
@@ -367,7 +370,9 @@ function AssetRow({ a, onOpenPanel, onAskAI }: { a: Asset; onOpenPanel: () => vo
             band label + finding count on row 2. Band label moved inline to save vertical
             space (was stacked as 4 separate items, now 2 tight rows). */}
         <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
-          {findings > 0 ? (
+          {!a.risk_known ? (
+            <span className="text-[11px] text-text-3" title="The finding rollup could not be read">unmeasured</span>
+          ) : findings > 0 ? (
             <div className="flex flex-col gap-0.5 items-start">
               {/* Row 1: score badge + internet pill */}
               {/* Wraps in the narrow phone column rather than spilling over. */}

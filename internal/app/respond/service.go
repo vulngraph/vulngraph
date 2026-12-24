@@ -3,6 +3,7 @@ package respond
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -19,11 +20,9 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// blastDepth is how deep the blast-radius walk goes when sizing an action.
-// Aliases graphschema.BlastDepth (the single source of truth shared with
-// enrich's must-fix/scoring walk) rather than redeclaring the literal — see
-// that constant's doc for why the two must never drift independently.
-const blastDepth = graphschema.BlastDepth
+// blastDepth lets the walk size an action at its seed's own depth
+// (graphschema.BlastDepthFor), the one every other blast-radius reader uses.
+const blastDepth = graphschema.BlastDepthBySeed
 
 // maxCacheAge re-reasons a finding regardless of fingerprint once its cached
 // decision is older than this — a belt-and-suspenders against a fingerprint that
@@ -124,6 +123,7 @@ type Service struct {
 	epss        EPSSScorer        // live EPSS probability from in-memory cache
 	repoLineage RepositoryLineage // bounded repository dependency and deployment endpoints
 	inventory   InventoryReader   // workload-inventory coverage behind a package's deploy state
+	risk        RiskReader        // finding rollup the reachable assets are ranked by
 
 	// ownerTagKeys are the owner tag keys the provenance owner reads; nil means
 	// asset.DefaultOwnerTagKeys. Set via WithOwnerTagKeys.
@@ -220,15 +220,37 @@ func (s *Service) WithExecutorCapability(c ActionApplicability) *Service {
 // never read as evidence there was nothing to see. The caller cannot reach the
 // count without also being handed the known-ness.
 func (s *Service) blastRadiusFor(ctx context.Context, resourceID string) (radius asset.BlastRadius, known bool) {
-	if br, err := s.blast.BlastRadius(ctx, resourceID, blastDepth); err == nil {
+	br, err := s.blast.BlastRadius(ctx, resourceID, blastDepth)
+	if err == nil {
 		return br, true
 	}
+	if errors.Is(err, asset.ErrBlastUnwalkable) {
+		// The seed is real, but no walk measures it (its type, or a reach of
+		// sentinels only): keep the seed (it carries the provenance) and the
+		// error's reason, and report the radius unmeasured.
+		br.UnmeasuredReason = asset.BlastUnwalkableReason(err)
+		return br, false
+	}
+	if errors.Is(err, asset.ErrDeleted) {
+		// A proven deletion: its reach is gone, not unmeasured for want of data.
+		return asset.BlastRadius{UnmeasuredReason: "the resource was deleted"}, false
+	}
+	walkErr := err
 	resolved, err := s.blast.ResolveID(ctx, resourceID)
+	if errors.Is(err, asset.ErrNotFound) && errors.Is(walkErr, asset.ErrNotFound) {
+		// Neither its id nor its name names an asset: the resource is not
+		// collected or correlated yet, which is no failed walk.
+		return asset.BlastRadius{UnmeasuredReason: "the resource is not in the graph yet"}, false
+	}
 	if err != nil || resolved == resourceID {
 		// Not fatal, but not a measurement either: the action is sized by a human.
 		return asset.BlastRadius{}, false
 	}
-	br, err := s.blast.BlastRadius(ctx, resolved, blastDepth)
+	br, err = s.blast.BlastRadius(ctx, resolved, blastDepth)
+	if errors.Is(err, asset.ErrBlastUnwalkable) {
+		br.UnmeasuredReason = asset.BlastUnwalkableReason(err)
+		return br, false
+	}
 	if err != nil {
 		return asset.BlastRadius{}, false
 	}

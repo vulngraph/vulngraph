@@ -14775,6 +14775,13 @@ var mutations = []Mutation{
 		Why:  "a privesc path whose cross-account targets failed to read is classed unproven on a failed read",
 	},
 	{
+		Guard: "TestDrainWait_SpendsItsOwnBudget", Pkg: "./internal/jobs",
+		File: "internal/jobs/reenrich.go",
+		Old:  "Corpus: cur.Corpus, StaleWalk: cur.StaleWalk, Restarts: cur.Restarts, DrainWaits: cur.DrainWaits + 1,",
+		New:  "Corpus: cur.Corpus, StaleWalk: cur.StaleWalk, Restarts: cur.Restarts, DrainWaits: cur.DrainWaits,",
+		Why:  "a converged walk waits on a busy queue without spending its drain budget, so it never counts the stale findings",
+	},
+	{
 		Guard: "TestEnrichWorker_SkipsAlertOnly", Pkg: "./internal/jobs",
 		File: "internal/jobs/enrich.go",
 		Old:  "// version's fingerprint and keep a re-score pass open.\n\t\tw.forgetFingerprint(ctx, f.ID)\n",

@@ -63,6 +63,12 @@ const (
 	// reenrichMaxRestarts bounds how often a converged pass walks the findings
 	// that still carry an older logic version (see converge).
 	reenrichMaxRestarts = 3
+	// reenrichMaxDrainWaits bounds how long a converged walk waits for the
+	// enrich queue to drain before it counts the stale findings anyway: a day
+	// at reenrichRoundDelay. It is its own budget, apart from the backpressure
+	// skips, so a busy queue delays the count but never abandons the pass;
+	// counting early only re-enqueues findings still in flight, which dedupes.
+	reenrichMaxDrainWaits = 288
 	// reenrichDrainedDepth is the enrich queue depth below which a converged
 	// walk counts the stale findings: while the jobs it enqueued are still
 	// queued, every one of them reads stale. Live enrichment keeps the queue
@@ -124,6 +130,9 @@ type ReenrichAllArgs struct {
 	// StaleWalk marks a walk over only the findings the cache records under an
 	// older logic version (enrichcache.StaleLogicIDs), never the whole corpus.
 	StaleWalk bool `json:"stale_walk,omitempty"`
+	// DrainWaits counts the rounds a converged walk waited for the enrich
+	// queue to drain (converge), on its own budget (reenrichMaxDrainWaits).
+	DrainWaits int `json:"drain_waits,omitempty"`
 	// Corpus is true once the known-exploited findings are walked: a pass
 	// walks them first (false), then every open finding from the start. A
 	// logic change is most likely to move a KEV finding's band, and in id
@@ -284,12 +293,12 @@ func (w *ReenrichWorker) converge(ctx context.Context, args ReenrichAllArgs, cut
 	if w.cache == nil {
 		return nil
 	}
-	if client, err := river.ClientFromContextSafely[pgx.Tx](ctx); err == nil {
+	if client, err := river.ClientFromContextSafely[pgx.Tx](ctx); err == nil && args.DrainWaits < reenrichMaxDrainWaits {
 		depth, derr := enrichQueueDepth(ctx, client, reenrichDrainedDepth)
 		if derr != nil || depth >= reenrichDrainedDepth {
-			logger.Info().Int("queue_depth", depth).Err(derr).
+			logger.Info().Int("queue_depth", depth).Int("drain_waits", args.DrainWaits).Err(derr).
 				Msg("reenrich: walk converged; waiting for its enrich jobs to drain before counting stale findings")
-			return w.schedule(ctx, nextRound(args, cutoff, true, args.AfterID))
+			return w.schedule(ctx, drainWait(args, cutoff))
 		}
 	}
 	stale, err := w.cache.StaleLogic(ctx)
@@ -317,6 +326,15 @@ func (w *ReenrichWorker) converge(ctx context.Context, args ReenrichAllArgs, cut
 		logger.Error().Err(err).Msg("reenrich: pass converged but recording the logic version failed")
 	}
 	return nil
+}
+
+// drainWait is the round that re-checks a converged walk later: the same
+// round, phase and cursor, one more drain wait, and no backpressure skip.
+func drainWait(cur ReenrichAllArgs, cutoff time.Time) ReenrichAllArgs {
+	return ReenrichAllArgs{
+		Round: cur.Round, Skips: cur.Skips, Cutoff: cutoff.Unix(), Version: cur.Version, AfterID: cur.AfterID,
+		Corpus: cur.Corpus, StaleWalk: cur.StaleWalk, Restarts: cur.Restarts, DrainWaits: cur.DrainWaits + 1,
+	}
 }
 
 // nextRound is the continuation's args. A SKIPPED round keeps the round number and

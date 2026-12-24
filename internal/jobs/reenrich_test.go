@@ -147,6 +147,17 @@ func TestNextRound_CarriesThePhase(t *testing.T) {
 		nextRound(cur, cutoff, true, "ignored"))
 }
 
+// A converged walk's wait for the enrich queue to drain spends its own budget,
+// never a backpressure skip: a queue busy for hours delays the stale count but
+// does not abandon the pass.
+func TestDrainWait_SpendsItsOwnBudget(t *testing.T) {
+	cutoff := time.Unix(1_700_000_000, 0)
+	cur := ReenrichAllArgs{Round: 9, Skips: 4, Cutoff: cutoff.Unix(), Version: "v24", AfterID: "f-9", Corpus: true, Restarts: 1, DrainWaits: 7}
+	require.Equal(t, ReenrichAllArgs{Round: 9, Skips: 4, Cutoff: cutoff.Unix(), Version: "v24", AfterID: "f-9", Corpus: true, Restarts: 1, DrainWaits: 8},
+		drainWait(cur, cutoff))
+	require.Greater(t, reenrichMaxDrainWaits, reenrichMaxSkips, "the drain wait outlasts the backpressure budget")
+}
+
 // A pass walks the known-exploited findings first, at a priority above the
 // rest of the pass: a Debian-"unimportant" KEV stayed in the page band for
 // hours while an id-ordered pass worked through everything else. Only once the

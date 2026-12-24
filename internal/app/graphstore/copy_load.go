@@ -214,11 +214,20 @@ func loadGraph(ctx context.Context, ld GraphLoader, assets []asset.Asset, edges 
 	// avoids a ClickHouse round trip) degrades to an empty verified set: every such
 	// row reports relRowEndpointAbsent instead of relRowEndpointExpired for that
 	// one build, corrected by the background refresh that follows it.
+	//
+	// Only an edge routed to a loaded rel table is ever classified (rels.add
+	// returns before classifyRelEndpoints otherwise), so only its endpoints are
+	// asked about. The unrouted rows (runs_package to packages and the like) can
+	// outnumber the loadable ones many times over, and every 500 extra ids is
+	// another sequential deletion-proof round trip inside this phase.
 	verifiedExpired := map[string]bool{}
 	if verifyExpired != nil {
 		candidates := make(map[string]struct{}, 64)
 		for i := range edges {
 			e := &edges[i]
+			if relTableForEdge(*e) == "" {
+				continue
+			}
 			if _, loaded := nodeLabel[e.SrcID]; !loaded {
 				candidates[e.SrcID] = struct{}{}
 			}

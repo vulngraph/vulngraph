@@ -151,7 +151,7 @@ An illustrative exchange (the demo account has no live cloud behind it, so this 
 > One edge, last confirmed at the previous sync. A network ACL on its subnet is not modelled, so I would
 > like to check the live security group before saying it is still open.
 >
-> **Agent** (calls `live_aws_describe` with `action: describe_security_group`, `resource: sg-0a1b2c3d4e5f60001`,
+> **Agent** (calls `live_aws_describe` with the connector, `action: describe_security_group` and `resource: sg-0a1b2c3d4e5f60001`; the region comes from the graph,
 > audited, admin only): the rule allowing `0.0.0.0/0` on port 22 is still there.
 
 The graph can be read by anyone with access. A live call costs an audited cloud API call and needs an admin,
@@ -233,10 +233,10 @@ MATCH (w)-[ri:RunsImage|RunsImageAsset]->(img:Asset)
 RETURN w, ri, img
 ```
 
-![ai-gateway and support-bot run two images; expanding them adds litellm, which both images run. Only ai-gateway is exposed to the internet](images/litellm-where-running-dark.png)
+![ai-gateway and support-bot run two images; expanding them adds litellm, which both images run](images/litellm-where-running-dark.png)
 
 The same LiteLLM release (1.83.0, affected by CVE-2026-40217, which CISA lists as exploited) runs on two
-services. Only `ai-gateway`, marked with the red dot, faces the internet.
+services. Only `ai-gateway` faces the internet: add the `ExposedToInternet` match from the next query to see which.
 
 A script or an agent gets the same answer in one call from the structured query API, seeded with the
 package:

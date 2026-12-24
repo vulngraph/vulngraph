@@ -29,7 +29,7 @@ export const SCENES = {
   data: ['/investigate/dspm', ['hold', 2000], ['click', text('acme-customer-exports')], ['hold', 1600], ['click', last(/^findings$/i)], ['hold', 2800]],
   // Assumes the demo connector is already opted in to disk scanning (DISK_SCAN_ENABLED
   // on, mode existing snapshots) and its scan has finished: the web server reads, the batch worker is encrypted.
-  diskscan: ['/settings', ['hold', 1800], ['click', role('button', 'Configure disk scan')], ['hold', 3200],
+  diskscan: ['/settings?sub=connectors', ['hold', 1800], ['click', role('button', 'Configure disk scan')], ['hold', 3200],
     ['goto', '/investigate/assets/i-0acme00000000web1'], ['hold', 1400], ['reveal', diskPanel], ['hold', 3400],
     ['goto', '/investigate/assets/i-0acme0000000batch1'], ['hold', 1400], ['reveal', diskPanel], ['hold', 3200]],
   // Needs a cluster with delivered runtime events; the bundled demo estate has none. The panel shows three rules until

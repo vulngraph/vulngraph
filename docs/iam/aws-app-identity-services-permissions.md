@@ -34,7 +34,7 @@ that `GraphReadOnly` attaches already grants these:
 | ECS | `ecs:ListTaskDefinitionFamilies`, `DescribeTaskDefinition`, `DescribeCapacityProviders` (plus the existing service reads) | ECS.3–5, 8–10, 16, 18–21 |
 | EKS | `eks:ListNodegroups`, `DescribeNodegroup` | EKS.9 |
 | ECR | `ecr:GetLifecyclePolicy` | ECR.3 |
-| IAM | `iam:GetAccountAuthorizationDetails` (groups, customer-managed policies), `GetGroup`, `ListServerCertificates`, `ListEntitiesForPolicy` | CIS 2.11, 2.14, 2.15, 2.17, 2.20; FSBP IAM.1, IAM.21, KMS.1, KMS.2 |
+| IAM | `iam:GetAccountAuthorizationDetails` (groups, customer-managed policies), `GetGroup`, `ListServerCertificates`, `ListEntitiesForPolicy`; `ListGroupsForUser`, `ListAttachedGroupPolicies`, `ListGroupPolicies`, `GetGroupPolicy` (each user's groups and their policies; until they are read, the user's admin signal and privilege tier are unknown) | CIS 2.11, 2.14, 2.15, 2.17, 2.20; FSBP IAM.1, IAM.21, KMS.1, KMS.2; the admin signal ([capabilities](../capabilities.md#posture-checks-and-ciem)) |
 | Organizations | `organizations:ListRoots`, `DescribeOrganization`, `ListAccounts`, `ListParents`, `ListPoliciesForTarget`, `DescribeResourcePolicy`, `ListAWSServiceAccessForOrganization`, `ListDelegatedAdministrators`, `ListDelegatedServicesForAccount`; `iam:ListOrganizationsFeatures` | CIS 2.1.1, 2.1.2, 2.1.5, 2.1.6 |
 
 ## Not granted by the managed policies

@@ -1,7 +1,7 @@
 // TanStack Query hooks + mutations over the typed api client. queryOptions-style
 // factories keep keys and fetchers colocated.
 import { useEffect } from "react";
-import { queryOptions, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { clearChatStorage } from "./chatStorage";
 import {
   api,
@@ -215,31 +215,6 @@ function findingClustersQuery(filter: FindingClusterFilter) {
       const qs = params.toString();
       return api.get<FindingClusters>(`/api/findings/clusters${qs ? `?${qs}` : ""}`);
     },
-  });
-}
-
-// CLUSTER_CHECKS_PER_REQUEST keeps each ?checks= request well under the
-// server's 200-id bound and a proxy's URL length limit.
-const CLUSTER_CHECKS_PER_REQUEST = 100;
-
-// useFindingClustersForChecks reads the clusters of exactly these checks,
-// however they rank: Posture shows a failing control's findings even when its
-// checks score below the top of the estate. A set of at most
-// CLUSTER_CHECKS_PER_REQUEST ids cannot be truncated by the 500-cluster cap.
-export function useFindingClustersForChecks(checkIDs: string[]) {
-  const ids = [...new Set(checkIDs)].sort();
-  const chunks: string[][] = [];
-  for (let i = 0; i < ids.length; i += CLUSTER_CHECKS_PER_REQUEST) {
-    chunks.push(ids.slice(i, i + CLUSTER_CHECKS_PER_REQUEST));
-  }
-  return useQueries({
-    queries: chunks.map((checks) => findingClustersQuery({ checks })),
-    combine: (results) => ({
-      items: results.flatMap((r) => r.data?.items ?? []),
-      isLoading: results.some((r) => r.isLoading),
-      isError: results.some((r) => r.isError),
-      error: results.find((r) => r.error)?.error ?? null,
-    }),
   });
 }
 

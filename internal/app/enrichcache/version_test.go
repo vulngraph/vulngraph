@@ -14,10 +14,12 @@ import (
 
 // fakeVersionRepo records SetLastFullPassVersion calls and serves a canned version.
 type fakeVersionRepo struct {
-	sweep   SweepProgress
-	stored  string
-	readErr error
-	setTo   []string
+	sweep    SweepProgress
+	stored   string
+	readErr  error
+	setTo    []string
+	stale    int
+	staleErr error
 }
 
 func (f *fakeVersionRepo) GetSweepProgress(context.Context) (SweepProgress, error) {
@@ -52,6 +54,10 @@ func (f *fakeVersionRepo) PruneAlertStates(context.Context, time.Time) (int64, e
 
 func (f *fakeVersionRepo) LastFullPassVersion(context.Context) (string, error) {
 	return f.stored, f.readErr
+}
+
+func (f *fakeVersionRepo) CountStaleLogic(context.Context, time.Time) (int, error) {
+	return f.stale, f.staleErr
 }
 
 func (f *fakeVersionRepo) SetLastFullPassVersion(_ context.Context, v string) error {
@@ -202,4 +208,14 @@ func TestNameSuppressionRepairInvalidatesV1Scores(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, needed, "standing v1 findings must receive a full rescore")
 	require.Equal(t, "v1", previous)
+}
+
+// The stale-logic count is the repo's, and a failed read is an error, never a
+// count of 0 that would read as "every finding is on the current logic".
+func TestStaleLogic(t *testing.T) {
+	n, err := NewService(&fakeVersionRepo{stale: 336}).StaleLogic(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, 336, n)
+	_, err = NewService(&fakeVersionRepo{staleErr: errors.New("pg down")}).StaleLogic(t.Context())
+	require.Error(t, err)
 }

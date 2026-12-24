@@ -12597,14 +12597,14 @@ var mutations = []Mutation{
 	{
 		Guard: "TestListKeysQuery_FiltersOnTheMustFixClass", Pkg: "./internal/app/finding",
 		File: "internal/app/finding/repo.go",
-		Old:  "\tif f.MustFixClass != \"\" {\n\t\thavingConds = append(havingConds, \"must_fix_class = ?\")\n\t\thavingArgs = append(havingArgs, f.MustFixClass)\n\t}\n",
+		Old:  "\tif f.MustFixClass != \"\" {\n\t\thavingConds = append(havingConds, \"must_fix_class = ?\")\n\t\thavingArgs = append(havingArgs, storedMustFixClass(f.MustFixClass))\n\t}\n",
 		New:  "",
 		Why:  "the full list query ignores the urgency class, so a newest-first page of must-fix findings is a page of every finding",
 	},
 	{
 		Guard: "TestRankedPagePlan", Pkg: "./internal/app/finding",
 		File: "internal/app/finding/repo_ranked_page.go",
-		Old:  "\tif f.MustFixClass != \"\" {\n\t\tconds = append(conds, \"must_fix_class = ?\")\n\t\targs = append(args, f.MustFixClass)\n\t}\n",
+		Old:  "\tif f.MustFixClass != \"\" {\n\t\tconds = append(conds, \"must_fix_class = ?\")\n\t\targs = append(args, storedMustFixClass(f.MustFixClass))\n\t}\n",
 		New:  "",
 		Why:  "the ranked score shortcut serves one urgency class's page from every class",
 	},
@@ -14461,6 +14461,42 @@ var mutations = []Mutation{
 		Old:  "\tclass, reason = rootConsoleFloor(f, seed, class, reason)\n",
 		New:  "",
 		Why:  "the account root with a console password and no MFA is classed routine",
+	},
+	// ── The blank must-fix class is named, filterable and explained ────────
+	{
+		Guard: "TestParseListFilter_MustFixClass", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/list_filter.go",
+		Old:  "if c := q.Get(\"must_fix_class\"); q.Has(\"must_fix_class\") {",
+		New:  "if c := q.Get(\"must_fix_class\"); c != \"\" {",
+		Why:  "must_fix_class= is silently ignored and returns every finding",
+	},
+	{
+		Guard: "TestListKeysQuery_FiltersOnTheMustFixClass", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/list_filter.go",
+		Old:  "\tif c == MustFixClassUnknown {\n\t\treturn \"\"\n\t}\n",
+		New:  "",
+		Why:  "must_fix_class=unknown matches nothing, so the 20123 class-less findings cannot be listed",
+	},
+	{
+		Guard: "TestMustFixUnknownIsNamedAndExplained", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/summary_handler.go",
+		Old:  "\t\tif c == \"\" {\n\t\t\tc = MustFixClassUnknown\n\t\t}\n",
+		New:  "",
+		Why:  "the summary's blank bucket stays '' and cannot be asked for by name",
+	},
+	{
+		Guard: "TestMustFixUnknownIsNamedAndExplained", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/domain.go",
+		Old:  "\treturn MustFixReasonUnstated\n",
+		New:  "\treturn f.MustFixReason\n",
+		Why:  "a class-less finding enriched before v20 is served with no reason",
+	},
+	{
+		Guard: "TestReenrichWorker_StaleLogicAfterTheWalkIsNotConverged", Pkg: "./internal/jobs",
+		File: "internal/jobs/reenrich.go",
+		Old:  "\t\tif stale > 0 {\n",
+		New:  "\t\tif stale < 0 {\n",
+		Why:  "a pass marks the corpus converged while findings enriched by a pod on the old version still serve the old verdict",
 	},
 }
 

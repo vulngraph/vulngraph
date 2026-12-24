@@ -151,7 +151,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 			Region: f.Region, CheckID: f.CheckID, DetectedAt: f.DetectedAt,
 			EnrichmentState: f.EnrichmentStateAt(now), EnrichedAt: lifecycleTime(f.EnrichedAt),
 			SafetyClass: f.SafetyClass, Dependents: f.Dependents, Unused: f.Unused, FixTarget: f.FixTarget,
-			MustFixClass: f.MustFixClass, MustFixReason: f.MustFixReason,
+			MustFixClass: f.MustFixClass, MustFixReason: f.MustFixReasonShown(),
 			LastObservedAt: lifecycleTime(f.LastObservedAt), ResolvedAt: lifecycleTime(f.ResolvedAt),
 			ResolutionReason: f.ResolutionReason,
 			OwnerTeam:        f.OwnerTeam, OwnerSource: f.OwnerSource, OwnerConfidence: f.OwnerConfidence,

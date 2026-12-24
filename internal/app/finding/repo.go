@@ -426,7 +426,7 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 	}
 	if f.MustFixClass != "" {
 		havingConds = append(havingConds, "must_fix_class = ?")
-		havingArgs = append(havingArgs, f.MustFixClass)
+		havingArgs = append(havingArgs, storedMustFixClass(f.MustFixClass))
 	}
 	if f.Unenriched {
 		// enriched_at is unset (zero DateTime) until a finding is scored. This

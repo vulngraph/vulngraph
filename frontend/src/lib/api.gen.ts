@@ -4052,6 +4052,8 @@ export interface components {
         };
         /** @description Aggregate counts of current findings (total, by severity, by score band, by owner, by environment). The counts are a shared snapshot read at `computed_at`; a snapshot is reused for a short time and is never served once it is more than five minutes old. */
         FindingSummary: {
+            /** @description Findings whose stored verdict (score, band, must-fix class and reason) was computed under an older enrichment logic version than the deployed one, or before the version was recorded: the findings a version bump has not reached yet. Absent when it was not read, and on a source-scoped summary; never 0 in its place. */
+            stale_logic?: number;
             total: number;
             /** @description Open runtime sensor alerts (ADR 103), counted apart: they are not in total or any breakdown. */
             runtime_alerts: number;
@@ -4076,7 +4078,7 @@ export interface components {
             by_environment: {
                 [key: string]: number;
             };
-            /** @description Open findings per must-fix class (must_fix, elevated, unproven, contained, controlled, routine). The empty-string key counts findings with no class: never enriched, or the classifier failed open on missing evidence. An empty must-fix list is only an answer for the classified findings. The `must_fix` key is the Findings Urgent tab's count. */
+            /** @description Open findings per must-fix class (must_fix, elevated, unproven, contained, controlled, routine). The `unknown` key counts findings with no class: never enriched, or the classifier failed open on missing evidence; `must_fix_class=unknown` lists them. An empty must-fix list is only an answer for the classified findings. The `must_fix` key is the Findings Urgent tab's count. */
             by_must_fix_class: {
                 [key: string]: number;
             };
@@ -7932,8 +7934,8 @@ export interface operations {
                 safe?: "true";
                 /** @description `true` returns only evidence-backed must-fix findings (internet-reachable + exploitable + real blast on a present resource, an observed active compromise, or a non-test-mode credential leaked in a public repository that GitHub's validity check reports active or has not checked) — the "must fix now" worklist. */
                 must_fix?: "true";
-                /** @description Only findings of this urgency class. `must_fix` is the same set as `must_fix=true`; combining `must_fix=true` with another class is a 400. A finding enrichment has not classified matches no class. */
-                must_fix_class?: "must_fix" | "elevated" | "unproven" | "contained" | "routine";
+                /** @description Only findings of this urgency class. `must_fix` is the same set as `must_fix=true`; combining `must_fix=true` with another class is a 400. `unknown` selects the findings with no class (never enriched, or the classifier failed open on missing evidence): the `unknown` key of by_must_fix_class. An empty value is a 400, never "no filter". */
+                must_fix_class?: "must_fix" | "elevated" | "unproven" | "contained" | "routine" | "unknown";
                 /** @description `true` includes auto-resolved findings (no longer observed by their emitting check, or resource deleted). Default excludes them. */
                 include_resolved?: "true";
                 /** @description Only findings whose resolved owner (owner tag, CODEOWNERS or the declaring repository, stamped by enrichment) is this team: normalised server-side, so "@acme/Payments" and "payments" select the same team, matched across the team's alias group (Settings → Ownership) and without an email address's domain. `unowned` selects findings whose owner resolved to nobody. A finding enrichment has not reached yet matches no owner. */

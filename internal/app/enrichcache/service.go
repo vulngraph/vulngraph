@@ -25,6 +25,9 @@ type Repo interface {
 	RecordAlert(ctx context.Context, s AlertState) error
 	ClearAlertStates(ctx context.Context, findingIDs []string) error
 	PruneAlertStates(ctx context.Context, olderThan time.Time) (int64, error)
+	// CountStaleLogic counts the live entries computed under another
+	// LogicVersion (see StaleLogic).
+	CountStaleLogic(ctx context.Context, since time.Time) (int, error)
 }
 
 // Service is the read/write seam the enrich worker depends on.
@@ -115,6 +118,23 @@ func (s *Service) FullPassNeeded(ctx context.Context) (bool, string, error) {
 		return true, last, err
 	}
 	return last != LogicVersion, last, nil
+}
+
+// staleLogicWindow is how far back a cache entry counts as a live finding's:
+// every open finding re-enriches within the 24-hour freshness backstop, so an
+// entry older than two of them belongs to a finding that is gone.
+const staleLogicWindow = 48 * time.Hour
+
+// StaleLogic counts the live findings whose stored verdict was computed under
+// an older LogicVersion than the deployed one (or before the version was
+// recorded): the findings a version bump has not reached yet. A failed read is
+// an error, never 0.
+func (s *Service) StaleLogic(ctx context.Context) (int, error) {
+	n, err := s.repo.CountStaleLogic(ctx, time.Now().Add(-staleLogicWindow))
+	if err != nil {
+		return 0, fmt.Errorf("StaleLogic: %w", err)
+	}
+	return n, nil
 }
 
 // MarkFullPassComplete records that a full pass finished for the deployed version.

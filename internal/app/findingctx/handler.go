@@ -439,7 +439,7 @@ func ToResponse(fc FindingContext) Response {
 		ResolvedAt: enrichedTime(f.ResolvedAt), ResolutionReason: f.ResolutionReason,
 		FixTarget: f.FixTarget, Metadata: f.Metadata,
 		EnrichmentState: f.EnrichmentStateAt(time.Now()), EnrichedAt: enrichedTime(f.EnrichedAt),
-		MustFixClass: f.MustFixClass, MustFixReason: f.MustFixReason, SafetyClass: f.SafetyClass,
+		MustFixClass: f.MustFixClass, MustFixReason: f.MustFixReasonShown(), SafetyClass: f.SafetyClass,
 		MatchedURL: f.Metadata["matched_url"], Evidence: f.Metadata["evidence"],
 		References: f.Metadata["references"],
 		Narrative:  fc.Narrative,

@@ -3,11 +3,13 @@ SELECT * FROM enrich_cache WHERE finding_id = ANY(@ids::text[]);
 
 -- name: UpsertEnrichCacheBatch :exec
 INSERT INTO enrich_cache (finding_id, input_fp, context_fp, score_band, enriched_at,
-                          graph_exposed, graph_privesc, graph_reach)
+                          graph_exposed, graph_privesc, graph_reach, logic_version)
 SELECT unnest(@ids::text[]), unnest(@input_fps::text[]), unnest(@context_fps::text[]),
        unnest(@bands::text[]), unnest(@enriched_ats::timestamptz[]),
-       unnest(@exposed::text[]), unnest(@privesc::text[]), unnest(@reach::text[])
+       unnest(@exposed::text[]), unnest(@privesc::text[]), unnest(@reach::text[]),
+       sqlc.arg(logic_version)::text
 ON CONFLICT (finding_id) DO UPDATE SET
+    logic_version = EXCLUDED.logic_version,
     input_fp = EXCLUDED.input_fp, context_fp = EXCLUDED.context_fp,
     score_band = EXCLUDED.score_band, enriched_at = EXCLUDED.enriched_at,
     graph_exposed = EXCLUDED.graph_exposed, graph_privesc = EXCLUDED.graph_privesc,
@@ -15,6 +17,7 @@ ON CONFLICT (finding_id) DO UPDATE SET
 
 -- name: CompleteEnrichCacheBatch :exec
 UPDATE enrich_cache AS current SET
+    logic_version=sqlc.arg(logic_version)::text,
     input_fp=done.input_fp, context_fp=done.context_fp,
     score_band=done.score_band, enriched_at=done.enriched_at,
     graph_exposed=done.graph_exposed, graph_privesc=done.graph_privesc, graph_reach=done.graph_reach

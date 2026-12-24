@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -19,6 +20,10 @@ func TestParseListFilter_MustFixClass(t *testing.T) {
 		{"must_fix_class=elevated", "elevated", false},
 		{"must_fix_class=contained", "contained", false},
 		{"must_fix_class=routine", "routine", false},
+		{"must_fix_class=unproven", "unproven", false},
+		{"must_fix_class=unknown", MustFixClassUnknown, false},
+		// An empty value was silently ignored and returned every finding.
+		{"must_fix_class=", "", true},
 		{"must_fix=true&must_fix_class=must_fix", "must_fix", false},
 		{"must_fix_class=urgent", "", true},
 		{"must_fix_class=MUST_FIX", "", true},
@@ -101,6 +106,27 @@ func TestListKeysQuery_FiltersOnTheMustFixClass(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, q, "must_fix_class = ?")
 	require.Contains(t, args, any("elevated"))
+
+	// unknown selects the stored blank class: the bucket the summary names.
+	q, args, err = listKeysQuery(Filter{MustFixClass: MustFixClassUnknown})
+	require.NoError(t, err)
+	require.Contains(t, q, "must_fix_class = ?")
+	require.Contains(t, args, any(""))
+	require.NotContains(t, args, any(MustFixClassUnknown))
+}
+
+// The summary's blank bucket is named unknown, the value the filter takes,
+// and a class-less finding always carries a reason.
+func TestMustFixUnknownIsNamedAndExplained(t *testing.T) {
+	resp := NewSummaryResponse(Summary{ByMustFixClass: map[string]int{"": 20123, "elevated": 4}})
+	require.Equal(t, map[string]int{MustFixClassUnknown: 20123, "elevated": 4}, resp.ByMustFixClass)
+
+	enriched := time.Now()
+	require.Equal(t, MustFixReasonUnstated, Finding{EnrichedAt: enriched}.MustFixReasonShown(),
+		"enriched before the classifier named its unknowns: blank class, blank reason")
+	require.Equal(t, MustFixReasonNotEnriched, Finding{}.MustFixReasonShown())
+	require.Equal(t, "a truncated walk", Finding{EnrichedAt: enriched, MustFixReason: "a truncated walk"}.MustFixReasonShown())
+	require.Empty(t, Finding{EnrichedAt: enriched, MustFixClass: "routine"}.MustFixReasonShown(), "a class speaks for itself")
 }
 
 func TestNextCursor_OnlyAFullPageHasOne(t *testing.T) {

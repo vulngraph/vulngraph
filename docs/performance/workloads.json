@@ -6761,6 +6761,7 @@
         "migration:migrations/postgres/00050_connector_unreachable_scopes.sql",
         "migration:migrations/postgres/00051_owner_settings.sql",
         "migration:migrations/postgres/00052_connector_environment.sql",
+        "migration:migrations/postgres/00053_enrich_cache_logic_version.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

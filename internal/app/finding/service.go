@@ -53,6 +53,7 @@ type Service struct {
 	// none (WithExcludedScopes).
 	excluded ExcludedScopes
 	ownerCfg OwnerConfigSource // nil: owners are matched and counted as stored
+	stale    StaleLogicCounter // nil: the stale-logic count is not read
 }
 
 // ExcludedScopes lists the regions admins excluded from their connectors'
@@ -85,6 +86,15 @@ func (s *Service) excludedScopes(ctx context.Context) []ExcludedScope {
 	}
 	return excl
 }
+
+// StaleLogicCounter counts the findings whose stored verdict was computed
+// under an older enrichment logic version. enrichcache.Service implements it.
+type StaleLogicCounter interface {
+	StaleLogic(ctx context.Context) (int, error)
+}
+
+// WithStaleLogic wires the stale-logic count into Summary.
+func (s *Service) WithStaleLogic(c StaleLogicCounter) *Service { s.stale = c; return s }
 
 func NewService(repo Repo) *Service { return &Service{repo: repo} }
 

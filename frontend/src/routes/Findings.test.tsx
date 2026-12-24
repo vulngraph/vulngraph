@@ -354,7 +354,7 @@ test("an empty Must fix list counts unclassified and elevated findings and asser
     http.get("/api/findings", () =>
       HttpResponse.json({ items: [], next_cursor: "" })),
     http.get("/api/findings/summary", () => HttpResponse.json({
-      ...emptySummary, total: 50, by_must_fix_class: { "": 30, elevated: 4, routine: 16 },
+      ...emptySummary, total: 50, by_must_fix_class: { unknown: 30, elevated: 4, routine: 16 },
     })),
   );
 

@@ -195,9 +195,12 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	ownerCfgSvc := ownerconfig.NewService(ownerconfig.NewPGRepo(pool), ownerTagKeys(getenv)).WithAudit(adminAudit)
 	assetSvc.WithOwnerConfig(ownerCfgSvc)
 	findingRepo := finding.NewCHRepo(ch)
+	enrichCache := enrichcache.NewService(enrichcache.NewPGRepo(pool))
 	findingSvc := finding.NewService(findingRepo).WithOwnerConfig(ownerCfgSvc).
 		// A resolve ends the finding's alert episode, so a regression re-alerts.
-		WithResolveObserver(enrichcache.NewService(enrichcache.NewPGRepo(pool))).
+		WithResolveObserver(enrichCache).
+		// The summary counts the findings still on an older enrichment logic.
+		WithStaleLogic(enrichCache).
 		// A manual resolve is audited; on an API key it must pass the same
 		// rule as MCP suppress_finding.
 		WithAudit(adminAudit).WithAgentGuard(enrich.AgentRefusal).

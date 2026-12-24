@@ -41,9 +41,13 @@ func (f *fakePager) OpenIDsBehindCutoff(_ context.Context, cutoff time.Time, aft
 }
 
 type fakeMarker struct {
-	marked int
-	err    error
+	marked   int
+	err      error
+	stale    int
+	staleErr error
 }
+
+func (f *fakeMarker) StaleLogic(context.Context) (int, error) { return f.stale, f.staleErr }
 
 func (f *fakeMarker) MarkFullPassComplete(context.Context) error {
 	f.marked++
@@ -69,6 +73,27 @@ func TestReenrichWorker_EmptyPageMeansConvergedAndMarks(t *testing.T) {
 
 	require.NoError(t, w.Work(context.Background(), reenrichJob(3, time.Now().Unix())))
 	require.Equal(t, 1, marker.marked)
+}
+
+// A walk that converged while findings still carry an older logic version
+// (enriched after the cutoff by a pod still on the old version) is not done:
+// it walks again from a fresh cutoff, a bounded number of times, and never
+// marks the pass complete over them. An unread count fails the round.
+func TestReenrichWorker_StaleLogicAfterTheWalkIsNotConverged(t *testing.T) {
+	marker := &fakeMarker{stale: 336}
+	w := &ReenrichWorker{findings: &fakePager{}, cache: marker}
+	require.NoError(t, w.Work(context.Background(), reenrichJob(3, time.Now().Unix())))
+	require.Zero(t, marker.marked, "336 findings on the old logic are not a converged corpus")
+
+	job := reenrichJob(3, time.Now().Unix())
+	job.Args.Restarts = reenrichMaxRestarts
+	require.NoError(t, w.Work(context.Background(), job))
+	require.Zero(t, marker.marked, "out of restarts: stop loudly, never mark")
+
+	failing := &fakeMarker{staleErr: errors.New("pg down")}
+	w = &ReenrichWorker{findings: &fakePager{}, cache: failing}
+	require.Error(t, w.Work(context.Background(), reenrichJob(3, time.Now().Unix())))
+	require.Zero(t, failing.marked)
 }
 
 // The cutoff must be stamped once and carried across rounds. Re-deriving "now" every

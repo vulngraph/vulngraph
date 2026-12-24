@@ -51,6 +51,7 @@ func (r *PGRepo) Upsert(ctx context.Context, e Entry) error {
 		GraphExposed: e.Graph.Exposed,
 		GraphPrivesc: e.Graph.PrivescBucket,
 		GraphReach:   e.Graph.ReachBucket,
+		LogicVersion: LogicVersion,
 	})
 	if err != nil {
 		return fmt.Errorf("Upsert: %w", err)
@@ -144,4 +145,15 @@ func (r *PGRepo) PruneAlertStates(ctx context.Context, olderThan time.Time) (int
 		return 0, fmt.Errorf("PruneAlertStates: %w", err)
 	}
 	return n, nil
+}
+
+// CountStaleLogic counts the cached entries of live findings (a fingerprint,
+// enriched since since) computed under a LogicVersion other than the current
+// one: findings still serving an older version's verdict.
+func (r *PGRepo) CountStaleLogic(ctx context.Context, since time.Time) (int, error) {
+	n, err := r.q.CountStaleLogicEnrichCache(ctx, sqlcgen.CountStaleLogicEnrichCacheParams{Since: since, LogicVersion: LogicVersion})
+	if err != nil {
+		return 0, fmt.Errorf("CountStaleLogic: %w", err)
+	}
+	return int(n), nil
 }

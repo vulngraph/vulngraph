@@ -455,7 +455,11 @@ findings with no class (never enriched, or classified fail-open on missing evide
 reason always starts "unknown:" and names what was missing, for example that no lineage resolves where
 the package runs or that not every place it runs was read) and the
 elevated ones (linking the elevated set), and says that is not evidence that nothing is reachable or exploitable
-(`by_must_fix_class` in `GET /api/findings/summary`). A link into Findings that names a filter
+(`by_must_fix_class` in `GET /api/findings/summary`, whose `unknown` key `must_fix_class=unknown` lists;
+an empty `must_fix_class=` is a 400). A finding with no class and no stored reason, enriched before
+the classifier named its unknowns, says so. `stale_logic` in the summary counts the findings still
+serving a verdict computed under an older enrichment logic version; a re-enrichment pass is not
+complete while any remain. A link into Findings that names a filter
 (a Home signal, Drift, Decisions, Posture) opens the **All** view, so the finding it points at is
 never hidden behind a pre-filtered tab; All is also the default when Urgent is empty.
 

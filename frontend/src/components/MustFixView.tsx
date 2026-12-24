@@ -111,7 +111,7 @@ export function mustFixEmptyMessage(summary: FindingSummary | undefined, failed:
     return `${head} How many findings are unclassified could not be loaded, so this is not an all-clear.`;
   }
   const byClass = summary.by_must_fix_class ?? {};
-  const unclassed = byClass[""] ?? 0;
+  const unclassed = byClass.unknown ?? 0;
   const elevated = byClass.elevated ?? 0;
   const parts: string[] = [];
   if (unclassed > 0) {

@@ -489,6 +489,7 @@ type EnrichCache struct {
 	GraphExposed string
 	GraphPrivesc string
 	GraphReach   string
+	LogicVersion string
 }
 
 type EnrichLogicVersion struct {

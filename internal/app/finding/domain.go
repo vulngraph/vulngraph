@@ -352,6 +352,26 @@ const OwnerUnowned = "unowned"
 // goes wherever unowned findings go rather than nowhere.
 func (f Finding) Unowned() bool { return f.OwnerSource == "" || f.OwnerSource == "none" }
 
+// Reasons served for a finding with no must-fix class and no stored reason.
+const (
+	MustFixReasonNotEnriched = "no urgency class yet: the finding has not been enriched"
+	MustFixReasonUnstated    = "no urgency class: it was enriched before the classifier named what it could not weigh, " +
+		"and is re-classified on its next enrichment"
+)
+
+// MustFixReasonShown is the must-fix reason a reader is served. A finding
+// with no class always says why, even one stored before the classifier named
+// its unknowns: a blank class with a blank reason read as nothing to say.
+func (f Finding) MustFixReasonShown() string {
+	switch {
+	case f.MustFixClass != "" || f.MustFixReason != "":
+		return f.MustFixReason
+	case f.EnrichedAt.IsZero() || f.EnrichedAt.Year() < 2000:
+		return MustFixReasonNotEnriched
+	}
+	return MustFixReasonUnstated
+}
+
 // EnrichmentState is how far enrichment has got on a finding. It exists because
 // every enrichment output uses "" / 0 for BOTH "the pipeline has not run" and
 // "the pipeline ran and the answer is genuinely nothing" — an ambiguity that

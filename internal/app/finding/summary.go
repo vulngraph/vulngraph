@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // Summary is an aggregate count of current open findings for the overview dashboard:
@@ -37,6 +39,9 @@ type Summary struct {
 	// RuntimeAlerts counts the open alert-only findings (ADR 103). They are
 	// alerts, not findings to fix, so the counts above leave them out.
 	RuntimeAlerts int
+	// StaleLogic counts the findings still serving a verdict computed under an
+	// older enrichment logic version; nil when it was not read, never 0.
+	StaleLogic *int
 	// ComputedAt is when the counts were read from storage. The service sets
 	// it; a snapshot may be served for a short time after (summary_snapshot.go).
 	ComputedAt time.Time
@@ -171,7 +176,17 @@ func (s *Summary) add(sev Severity, band, owner, env, mustFixClass string, safe 
 // its maps.
 func (s *Service) Summary(ctx context.Context, f Filter) (Summary, error) {
 	sum, err := s.summaries.get(ctx, f.Source, func(ctx context.Context) (Summary, error) {
-		return s.repo.Summary(ctx, Filter{Source: f.Source})
+		sum, err := s.repo.Summary(ctx, Filter{Source: f.Source})
+		if err != nil || s.stale == nil || f.Source != "" {
+			// The count is estate-wide: a source-scoped summary does not carry it.
+			return sum, err
+		}
+		if n, serr := s.stale.StaleLogic(ctx); serr != nil {
+			log.FromContext(ctx).Warn().Err(serr).Msg("finding summary: stale-logic count unread")
+		} else {
+			sum.StaleLogic = &n
+		}
+		return sum, nil
 	})
 	if err != nil {
 		return Summary{}, fmt.Errorf("Summary: %w", err)

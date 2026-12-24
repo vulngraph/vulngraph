@@ -1359,7 +1359,7 @@ var mutations = []Mutation{
 		Guard: "TestCompute_IntendedExceptionSetsAResourceAside", Pkg: "./internal/app/compliance",
 		File: "internal/app/compliance/service_exceptions.go",
 		Old:  "		if e.Expired(now) {\n			continue\n		}",
-		New:  "		if false {\n			continue\n		}",
+		New:  "		if e.Expired(now) && false {\n			continue\n		}",
 		Why:  "an intended exception that has expired still setting its resource aside, so a control nobody re-reviewed keeps not failing",
 	},
 	{
@@ -1372,16 +1372,51 @@ var mutations = []Mutation{
 	{
 		Guard: "TestMarkIntended", Pkg: "./internal/app/compliance",
 		File: "internal/app/compliance/service_exceptions.go",
-		Old:  "	if !failsOn {",
-		New:  "	if false {",
-		Why:  "an exception made for a resource the control does not fail on, set aside in advance for whatever later lands on it",
+		Old:  "	if !slices.Contains(sets[checkID].Resources, resourceID) {",
+		New:  "	if !slices.Contains(sets[checkID].Resources, resourceID) && false {",
+		Why:  "an exception made for a resource the check does not fail on, set aside in advance for whatever later lands on it",
+	},
+	{
+		Guard: "TestCompute_AnExceptionCoversOneCheck", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service_exceptions.go",
+		Old:  "			if _, set := exc[id][r]; set {",
+		New:  "			set := false\n			for _, m := range exc {\n				_, in := m[r]\n				set = set || in\n			}\n			if set {",
+		Why:  "an exception marked for one check (public-read) also hiding a later, different failure (public-write) of the same resource",
 	},
 	{
 		Guard: "TestControlResources", Pkg: "./internal/app/compliance",
 		File: "internal/app/compliance/service_drilldown.go",
-		Old:  "if fnd.Source == finding.SourceIaC || fnd.ResourceID == \"\" && !cr.Unnamed || fnd.ResourceID != \"\" && !alive[fnd.ResourceID] {",
-		New:  "if fnd.ResourceID == \"\" && !cr.Unnamed {",
+		Old:  "f := finding.Filter{CheckID: checkID, SortByScore: true, LiveOnly: true, Limit: limit, Cursor: cursor}",
+		New:  "f := finding.Filter{CheckID: checkID, SortByScore: true, Limit: limit, Cursor: cursor}",
 		Why:  "a control's drill-down listing the repository that declares a resource, or a resource verified gone, as a failing resource the control's state never counted",
+	},
+	{
+		Guard: "TestControlResources", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service_drilldown.go",
+		Old:  "fc.Resources, fc.ResourcesKnown, fc.Intended = ce.remaining[checkID], !ce.unknown[checkID], ce.intendedByCheck[checkID]",
+		New:  "fc.Resources, fc.ResourcesKnown, fc.Intended = ev.byCheck[checkID].Resources, !ce.unknown[checkID], ce.intendedByCheck[checkID]",
+		Why:  "the drill-down counting resources an exception sets aside that the control's own count leaves out, so the two surfaces disagree",
+	},
+	{
+		Guard: "TestListKeysQueryLiveOnly", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/repo.go",
+		Old:  "		baseConds = append(baseConds, \"f.source != '\"+SourceIaC+\"'\")\n",
+		New:  "",
+		Why:  "a live-only finding list (the compliance drill-down) serving IaC declarations as failing resources",
+	},
+	{
+		Guard: "TestPageRequirements_FailingFirstSurvivesAStateChange", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/handler_paging.go",
+		Old:  "return r > rank || r == rank && pos[reqs[i].ID] > at",
+		New:  "return r+rank >= 0 && i > at",
+		Why:  "a failing-first page skipping a requirement because one served earlier changed state and shifted the re-sorted list",
+	},
+	{
+		Guard: "TestCoverageResponse_MapsEveryFieldAndKeepsListsLists", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/handler_exceptions.go",
+		Old:  "	if showCreators {\n		r.CreatedBy = e.CreatedBy",
+		New:  "	if true {\n		r.CreatedBy = e.CreatedBy",
+		Why:  "an API key, an agent over MCP or the chat reading the email of the person who made an exception",
 	},
 	{
 		Guard: "TestControlResources", Pkg: "./internal/app/compliance",
@@ -1400,8 +1435,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCompute_FailingControlsNameTheirChecksAndResources", Pkg: "./internal/app/compliance",
 		File: "internal/app/compliance/service_exceptions.go",
-		Old:  "fc.Resources, fc.ResourcesKnown = len(rest), !ce.unknown[id]",
-		New:  "fc.Resources, fc.ResourcesKnown = len(rest), true",
+		Old:  "ce.failing[id], ce.remaining[id], ce.unknown[id] = true, rc.Resources, !read || rc.Unnamed || rc.Resources == 0",
+		New:  "ce.failing[id], ce.remaining[id], ce.unknown[id] = true, rc.Resources, !read",
 		Why:  "a failing check whose findings name no resource reported as failing on zero resources",
 	},
 	{
@@ -12106,8 +12141,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestOpenCheckIDsSplitsDeclaredFromLive", Pkg: "./internal/app/finding",
 		File: "internal/app/finding/repo_compliance.go",
-		Old:  "WHERE source != '` + SourceIaC + `' AND (resource_id = '' OR ",
-		New:  "WHERE (resource_id = '' OR ",
+		Old:  "\tFROM open_findings\n\tWHERE source != '` + SourceIaC + `' AND (resource_id = '' OR ",
+		New:  "\tFROM open_findings\n\tWHERE (resource_id = '' OR ",
 		Why:  "the auditor export counts the repository that declares a resource as a failing resource",
 	},
 	{

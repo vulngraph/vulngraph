@@ -217,13 +217,16 @@ fully read (il-central-1): access denied").
 
 **Intended exceptions.** Some failing resources are failing by design: an ingress load balancer is
 internet-facing (CIS-AWS-5.3), an open-source repository is public (CIS-GH-1.1). A signed-in admin can
-mark such a resource **intended** for that one control from its failing-resource row, with a reason
-and an expiry of at most a year (`POST /api/compliance/exceptions`; an API key gets 403). Until it
-expires the control does not fail on that resource, and it passes once nothing else fails it and its
-checks read the live estate; a stale cloud still withholds the pass. The control lists its exceptions
-("2 resources intended, expires …", `exceptions` and `intended_resources`). Only a resource the control
-fails on now can be marked, nothing marks one automatically, and a finding that names no resource is
-never covered. The finding itself is untouched, and finding suppressions are a separate decision:
+mark such a resource **intended** for that one check of that one control from its failing-resource
+row, with a reason and an expiry of at most a year (`POST /api/compliance/exceptions` with
+`control_id`, `check_id` and `resource_id`; an API key gets 403). Until it expires that check does not
+fail the control on that resource, and the control passes once nothing else fails it and its checks
+read the live estate; a stale cloud still withholds the pass, and the same resource failing another
+check of the control still fails it. The control lists its exceptions ("2 resources intended, expires
+…", `exceptions` and `intended_resources`; each failing check's `resources` leaves them out and
+`intended` counts them). Only a resource the check fails on now can be marked, nothing marks one
+automatically, a finding that names no resource is never covered, and re-marking keeps who first
+marked it. Who made an exception is shown to signed-in sessions only. The finding itself is untouched, and finding suppressions are a separate decision:
 suppressing a finding skips its alert and decision but never changes a control. Framework requirements
 (NIST) do not read exceptions. The Framework requirements section below opens collapsed with each
 framework's counts; expanding it reads the picked framework a page at a time, failing first

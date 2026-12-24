@@ -22,6 +22,7 @@ import (
 // findings exist.
 type CheckIDs interface {
 	OpenCheckIDs(ctx context.Context, source string) (finding.OpenChecks, error)
+	OpenResourceCounts(ctx context.Context, pairs []finding.ControlCheck) (byControl, byCheck map[string]finding.ResourceCount, err error)
 	OpenResourceSets(ctx context.Context, checkIDs []string) (map[string]finding.CheckResources, error)
 }
 
@@ -150,11 +151,11 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 	}
 
 	live, declared := setOf(open.Live), setOf(open.Declared)
-	sets, err := s.liveResourceSets(ctx, live)
+	exc, err := s.activeExceptions(ctx)
 	if err != nil {
 		return Coverage{}, fmt.Errorf("Compute: %w", err)
 	}
-	exc, err := s.activeExceptions(ctx)
+	evidence, err := s.readLiveEvidence(ctx, live, exc)
 	if err != nil {
 		return Coverage{}, fmt.Errorf("Compute: %w", err)
 	}
@@ -163,7 +164,7 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 	// Per-framework rollup: a control counts toward every framework it satisfies.
 	fwCov := map[string]*FrameworkCoverage{}
 	for _, c := range controls {
-		ce := evidenceFor(c, live, sets, exc[c.ID])
+		ce := evidenceFor(c, live, evidence, exc[c.ID])
 		state := controlState(c, ce.failing, ev)
 		countState(&cov.Passing, &cov.Failing, &cov.Partial, &cov.NotAssessed, &cov.OutOfScope, state)
 		c.Frameworks = s.frameworks(c.ID)
@@ -181,7 +182,8 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 			Exceptions: exceptionsOf(exc[c.ID]), IntendedResources: ce.intended}
 		switch state {
 		case StateFailing:
-			st.FailingChecks, st.FailingResources, st.FailingResourcesKnown = s.failingChecksOf(c, ce)
+			st.FailingChecks = s.failingChecksOf(c, ce)
+			st.FailingResources, st.FailingResourcesKnown = ce.resources, ce.resourcesKnown
 		case StateNotAssessed, StatePartial:
 			st.UnassessedChecks = s.unassessedChecks(c, ev)
 		}

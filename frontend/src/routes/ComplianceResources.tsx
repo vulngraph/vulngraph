@@ -29,13 +29,21 @@ export function CheckResources({ controlId, checkId }: { controlId: string; chec
   const q = useControlResources(controlId, checkId);
   if (q.isLoading) return <Loading />;
   if (q.isError) return <ErrorNote message={(q.error as Error).message} />;
-  const items = (q.data?.pages ?? []).flatMap((p) => p.items);
+  // One row per resource across pages too: a later page can repeat a resource
+  // a higher-scored finding already listed.
+  const seen = new Set<string>();
+  const items = (q.data?.pages ?? []).flatMap((p) => p.items).filter((r) => {
+    if (!r.resource_id) return true;
+    if (seen.has(r.resource_id)) return false;
+    seen.add(r.resource_id);
+    return true;
+  });
   return (
     <div className="mt-2" data-testid="check-resources">
       {items.length === 0 && <p className="text-[11px] text-text-3">No failing resource on this page.</p>}
       <ul className="space-y-2">
         {items.map((r) => (
-          <ResourceRow key={r.finding_id} controlId={controlId} r={r} />
+          <ResourceRow key={r.finding_id} controlId={controlId} checkId={checkId} r={r} />
         ))}
       </ul>
       {q.hasNextPage && (
@@ -50,7 +58,7 @@ export function CheckResources({ controlId, checkId }: { controlId: string; chec
 
 // ResourceRow is one failing resource. An admin can mark it intended for this
 // control: a form asks for the reason and the expiry, never a browser dialog.
-function ResourceRow({ controlId, r }: { controlId: string; r: ComplianceResourceFinding }) {
+function ResourceRow({ controlId, checkId, r }: { controlId: string; checkId: string; r: ComplianceResourceFinding }) {
   const isAdmin = useIsAdmin();
   const mark = useMarkIntended();
   const [open, setOpen] = useState(false);
@@ -104,7 +112,7 @@ function ResourceRow({ controlId, r }: { controlId: string; r: ComplianceResourc
       </div>
       {r.intended ? (
         <div className="mt-1 text-text-3" data-testid="resource-intended">
-          Marked intended: “{r.intended.reason}” · {r.intended.created_by} · <ExpiryLabel expiresAt={r.intended.expires_at} />
+          Marked intended for this check: “{r.intended.reason}”{r.intended.created_by ? ` · ${r.intended.created_by}` : ""} · <ExpiryLabel expiresAt={r.intended.expires_at} />
         </div>
       ) : (
         isAdmin && r.resource_id && !open && (
@@ -121,11 +129,14 @@ function ResourceRow({ controlId, r }: { controlId: string; r: ComplianceResourc
             e.preventDefault();
             if (!reason.trim()) return;
             mark.mutate(
-              { controlId, resourceId: r.resource_id, reason: reason.trim(), expiresAt: expiryToISO(expiry) },
+              { controlId, checkId, resourceId: r.resource_id, reason: reason.trim(), expiresAt: expiryToISO(expiry) },
               { onSuccess: () => setOpen(false) },
             );
           }}
         >
+          <p className="w-full text-text-3">
+            Covers <span className="font-mono">{checkId}</span> on this resource only: another check failing it still fails the control.
+          </p>
           <label className="flex min-w-[220px] flex-1 flex-col gap-1 text-text-3">
             Why is this intended?
             <textarea

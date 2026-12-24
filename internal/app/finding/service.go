@@ -27,6 +27,7 @@ type Repo interface {
 	OpenCheckIDs(ctx context.Context, source string) (OpenChecks, error)
 	OpenResourcesByCheck(ctx context.Context, checkIDs []string) (map[string][]string, error)
 	OpenResourceSets(ctx context.Context, checkIDs []string) (map[string]CheckResources, error)
+	OpenResourceCounts(ctx context.Context, pairs []ControlCheck) (byControl, byCheck map[string]ResourceCount, err error)
 	CountByCheckID(ctx context.Context, source, checkID string) (int, error)
 	UnenrichedCounts(ctx context.Context) ([]SeverityCount, error)
 	MustFixCoverage(ctx context.Context) ([]ClassificationCoverage, error)
@@ -403,6 +404,17 @@ func (s *Service) OpenResourcesByCheck(ctx context.Context, checkIDs []string) (
 		return nil, fmt.Errorf("OpenResourcesByCheck: %w", err)
 	}
 	return out, nil
+}
+
+// OpenResourceCounts counts the distinct resources with an open live finding
+// per control and per check of the given pairs, reading no resource ID out.
+// Used by the compliance control rollup on every read.
+func (s *Service) OpenResourceCounts(ctx context.Context, pairs []ControlCheck) (map[string]ResourceCount, map[string]ResourceCount, error) {
+	byControl, byCheck, err := s.repo.OpenResourceCounts(ctx, pairs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("OpenResourceCounts: %w", err)
+	}
+	return byControl, byCheck, nil
 }
 
 // OpenResourceSets is OpenResourcesByCheck plus, per check, whether a live

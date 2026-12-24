@@ -66,10 +66,10 @@ func (h *Handler) registerCompliance(comp ComplianceComputer) {
 			"A failing control lists failing_checks (check_id, title, severity, remediation, resources: distinct live resources, null when its findings name none) and failing_resources (null when any failing check's count is unknown). " +
 			"A control that is not_assessed or partial lists unassessed_checks: per check, reason (no_assets, missing_evidence with the evidence_keys a live asset lacks, stale_cloud, unknown_check), cloud and resource_type; a stale cloud's stale_connectors carry the connector's sync note (what it could not read, e.g. a region or a missing permission). " +
 			"control=<id> with check_id=<one of its failing_checks> returns that check's failing resources, most urgent first (score order), limit (1-100, default 25) from cursor: per resource finding_id, severity, score, score_band, must_fix_class and reason, resource name, type, account_id, region, environment, owner_team, owner_source and owner_confidence, evidence (the finding's facts and the inventory values the check judged), description, remediation, fix_target and fix_in_code, and intended (an exception, or null). " +
-			"exceptions are resources a signed-in admin marked intentionally out of the control's requirement, with a reason and expiry: until it expires the control does not fail on that resource (intended_resources counts them); this tool cannot create or change one. " +
+			"exceptions are (check_id, resource_id) pairs a signed-in admin marked intentionally out of what that check requires for the control, with a reason and expiry: until it expires that check does not fail the control on that resource, while the same resource failing another check still does; intended_resources and each failing check's intended count them, and resources leaves them out; who made one is not shown here, and this tool cannot create or change one. " +
 			"framework=<id> returns that framework's requirement-level status (each requirement's state, failing, declared and " +
 			"unevaluated checks, gaps, and the evidence age per cloud), every requirement unless paged: limit (1-" + strconv.Itoa(maxRequirementsPage) +
-			") requirements from cursor (next_cursor of the previous page, present while more remain); the counts are always the whole framework's. " +
+			") requirements from cursor (next_cursor of the previous page, present while more remain), in the framework's order or, with order=failing_first, failing then unknown, passing and manual; the counts are always the whole framework's. " +
 			"list_frameworks=true lists every framework with " +
 			"its requirement counts (total, passing, failing, unknown, manual). unknown means the evidence is incomplete, never passing. " +
 			"Computed over the whole estate, so a credential limited to some accounts cannot call it.",
@@ -80,6 +80,7 @@ func (h *Handler) registerCompliance(comp ComplianceComputer) {
 			"check_id":        strProp("with control: one of the control's failing_checks"),
 			"limit":           intProp(fmt.Sprintf("with framework: requirements per page (1-%d; default every remaining one); with control: resources per page (1-%d; default %d)", maxRequirementsPage, compliance.MaxResourcesPage, compliance.DefaultResourcesPage)),
 			"cursor":          strProp("with framework or control: next_cursor of the previous page"),
+			"order":           strProp("with framework: failing_first lists failing requirements first; absent keeps the framework's order"),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			id, err := optionalString(args, "framework")
@@ -97,6 +98,13 @@ func (h *Handler) registerCompliance(comp ComplianceComputer) {
 			cursor, err := optionalString(args, "cursor")
 			if err != nil {
 				return nil, fmt.Errorf("get_compliance: %w", err)
+			}
+			order, err := optionalString(args, "order")
+			if err != nil {
+				return nil, fmt.Errorf("get_compliance: %w", err)
+			}
+			if order != "" && id == "" {
+				return nil, fmt.Errorf("get_compliance: %w: order sorts a framework's requirements; pass framework", errInvalidParams)
 			}
 			control, err := optionalString(args, "control")
 			if err != nil {
@@ -124,7 +132,7 @@ func (h *Handler) registerCompliance(comp ComplianceComputer) {
 				if err != nil {
 					return nil, fmt.Errorf("get_compliance: %w", err)
 				}
-				page, err := compliance.PageRequirements(compliance.NewFrameworkResponse(fs), compliance.OrderFramework, cursor, limit)
+				page, err := compliance.PageRequirements(compliance.NewFrameworkResponse(fs), order, cursor, limit)
 				if errors.Is(err, compliance.ErrInvalidPage) {
 					return nil, fmt.Errorf("get_compliance: %w: %w", errInvalidParams, err)
 				}
@@ -143,7 +151,7 @@ func (h *Handler) registerCompliance(comp ComplianceComputer) {
 			if err != nil {
 				return nil, fmt.Errorf("get_compliance: %w", err)
 			}
-			return compliance.NewCoverageResponse(cov), nil
+			return compliance.NewCoverageResponse(cov, false), nil
 		},
 	})
 }
@@ -168,5 +176,5 @@ func controlResources(ctx context.Context, comp ComplianceComputer, args map[str
 	case err != nil:
 		return nil, fmt.Errorf("get_compliance: %w", err)
 	}
-	return compliance.NewResourcePageResponse(page), nil
+	return compliance.NewResourcePageResponse(page, false), nil
 }

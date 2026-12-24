@@ -52,8 +52,9 @@ type EvidenceItemResponse struct {
 	Source string `json:"source"`
 }
 
-// NewResourcePageResponse shapes a drill-down page as REST and MCP return it.
-func NewResourcePageResponse(p ResourcePage) ResourcePageResponse {
+// NewResourcePageResponse shapes a drill-down page as REST and MCP return it;
+// showCreators fills who made each exception, for a signed-in session only.
+func NewResourcePageResponse(p ResourcePage, showCreators bool) ResourcePageResponse {
 	out := ResourcePageResponse{ControlID: p.ControlID, NextCursor: p.NextCursor,
 		Check: failingCheckResponses([]FailingCheck{p.Check})[0], Items: make([]ResourceFindingResponse, 0, len(p.Items))}
 	for _, rf := range p.Items {
@@ -71,7 +72,7 @@ func NewResourcePageResponse(p ResourcePage) ResourcePageResponse {
 			FixTarget: rf.FixTarget, FixInCode: rf.FixInCode,
 		}
 		if rf.Intended != nil {
-			e := exceptionResponse(*rf.Intended)
+			e := exceptionResponse(*rf.Intended, showCreators)
 			r.Intended = &e
 		}
 		out.Items = append(out.Items, r)
@@ -108,5 +109,5 @@ func (h *Handler) ControlResources(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to read the control's resources"))
 		return
 	}
-	writeJSON(w, r, NewResourcePageResponse(page))
+	writeJSON(w, r, NewResourcePageResponse(page, showCreators(r.Context())))
 }

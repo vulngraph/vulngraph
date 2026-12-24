@@ -39,38 +39,42 @@ func (f fakeAssetReader) ByIDs(_ context.Context, ids []string) ([]asset.Asset, 
 
 const sgCheck = "aws-security-group-world-open-admin-port"
 
+// drillService serves a live list page (what finding.Filter.LiveOnly returns:
+// no IaC, no verified-gone resource) with two findings on one resource.
 func drillService(t *testing.T, exc []Exception) (*Service, *fakeFindingList) {
 	t.Helper()
 	open := []finding.Finding{
 		{Source: "cspm", CheckID: sgCheck, ResourceID: "sg-open"},
 		{Source: "cspm", CheckID: sgCheck, ResourceID: "sg-intended"},
+		{Source: "cspm", CheckID: sgCheck, ResourceID: "sg-third"},
 	}
 	list := &fakeFindingList{page: []finding.Finding{
 		{ID: "f-open", Source: "cspm", CheckID: sgCheck, ResourceID: "sg-open", ResourceName: "launch-wizard-6", ResourceType: "security_group",
 			Region: "us-east-2", Severity: finding.SeverityHigh, Score: 38, ScoreBand: "monitor", MustFixClass: "routine",
 			OwnerTeam: "platform", OwnerSource: "tag", OwnerConfidence: "high", Environment: "prod", FixTarget: "repo:org/infra",
 			Remediation: "Restrict the ingress rule.", Metadata: map[string]string{"prov_connector_id": "c1", "note": "seen"}},
+		{ID: "f-open-other-source", Source: "nuclei", CheckID: sgCheck, ResourceID: "sg-open", Score: 20},
 		{ID: "f-intended", Source: "cspm", CheckID: sgCheck, ResourceID: "sg-intended", ResourceType: "security_group"},
-		{ID: "f-iac", Source: finding.SourceIaC, CheckID: sgCheck, ResourceID: "org/repo"},
-		{ID: "f-dead", Source: "cspm", CheckID: sgCheck, ResourceID: "sg-gone"},
 		{ID: "f-unnamed", Source: "cspm", CheckID: sgCheck},
 	}}
-	assets := fakeAssetReader{assets: []asset.Asset{{ID: "sg-open", AccountID: "463754717262", Name: "launch-wizard-6", PublicIP: "203.0.113.7",
+	assets := fakeAssetReader{assets: []asset.Asset{{ID: "sg-open", AccountID: "123456789012", Name: "launch-wizard-6", PublicIP: "203.0.113.7",
 		Metadata: map[string]string{"ingress": `[{"protocol":"tcp","from_port":443,"to_port":443,"cidrs":["10.0.0.0/8"]},{"protocol":"tcp","from_port":22,"to_port":22,"cidrs":["0.0.0.0/0"]}]`}}}}
 	svc := NewService(fakeFindings{findings: open}, &fakeInventory{}, checks.Default(), freshAWS()).
 		WithExceptions(&fakeExceptions{rows: exc}, &fakeAudit{}).WithDrilldown(list, assets)
 	return svc, list
 }
 
-// TestControlResources: a failing check's resources, most urgent first, each
-// with its account, the evidence that fails it, the fix, the owner and any
-// intended exception; the page holds only what the control's state counts.
+// TestControlResources: a failing check's resources, most urgent first and
+// one row per resource, each with its account, the evidence that fails it,
+// the fix, the owner and any intended exception; the check counts what the
+// control counts: the remaining failing resources, and those set aside.
 func TestControlResources(t *testing.T) {
 	later := time.Now().Add(24 * time.Hour)
-	svc, list := drillService(t, []Exception{intended("CIS-AWS-5.1", "sg-intended", later)})
+	svc, list := drillService(t, []Exception{intended("CIS-AWS-5.1", sgCheck, "sg-intended", later)})
 	page, err := svc.ControlResources(context.Background(), "CIS-AWS-5.1", sgCheck, "", 0)
 	require.NoError(t, err)
 	require.True(t, list.got.SortByScore, "most urgent first")
+	require.True(t, list.got.LiveOnly, "the list holds what the control's state counts, filtered in SQL")
 	require.Equal(t, sgCheck, list.got.CheckID)
 	require.Equal(t, DefaultResourcesPage, list.got.Limit)
 
@@ -78,10 +82,10 @@ func TestControlResources(t *testing.T) {
 	for _, it := range page.Items {
 		ids = append(ids, it.FindingID)
 	}
-	require.Equal(t, []string{"f-open", "f-intended"}, ids, "IaC, a verified-gone resource and an unnamed finding the state does not count are left out")
+	require.Equal(t, []string{"f-open", "f-intended", "f-unnamed"}, ids, "a second finding on a listed resource is not a second row")
 
 	open := page.Items[0]
-	require.Equal(t, "463754717262", open.AccountID)
+	require.Equal(t, "123456789012", open.AccountID)
 	require.True(t, open.AssetKnown)
 	require.Equal(t, "platform", open.OwnerTeam)
 	require.Equal(t, "high", open.OwnerConfidence)
@@ -91,14 +95,23 @@ func TestControlResources(t *testing.T) {
 		{Key: "note", Value: "seen", Source: EvidenceFinding},
 		{Key: "public_ip", Value: "203.0.113.7", Source: EvidenceInventory},
 		{Key: "ingress", Value: "tcp/22 from 0.0.0.0/0; tcp/443 from 10.0.0.0/8", Source: EvidenceInventory},
-	}, open.Evidence, "the finding's facts, then the rules the check judged, world-open first; provenance keys are not evidence")
+	}, open.Evidence, "the finding's facts, then the values the check judged, world-open first; provenance keys are not evidence")
 	require.Nil(t, open.Intended)
 
 	marked := page.Items[1]
 	require.NotNil(t, marked.Intended)
 	require.False(t, marked.AssetKnown, "no asset row: account unknown, not empty")
-	require.Equal(t, page.Check.Title, "Security group exposes an admin port to the internet")
-	require.Equal(t, 2, page.Check.Resources)
+	require.Equal(t, "Security group exposes an admin port to the internet", page.Check.Title)
+	require.Equal(t, 2, page.Check.Resources, "the remaining failing resources: sg-open and sg-third")
+	require.Equal(t, 1, page.Check.Intended)
+	require.True(t, page.Check.ResourcesKnown)
+
+	// The control's own count agrees with the drill-down's.
+	cov, err := svc.Compute(context.Background())
+	require.NoError(t, err)
+	st := statusOf(t, cov, "CIS-AWS-5.1")
+	require.Equal(t, page.Check.Resources, st.FailingChecks[0].Resources)
+	require.Equal(t, page.Check.Intended, st.FailingChecks[0].Intended)
 }
 
 func TestControlResources_Refusals(t *testing.T) {

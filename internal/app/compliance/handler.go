@@ -28,7 +28,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to compute compliance"))
 		return
 	}
-	writeJSON(w, r, NewCoverageResponse(cov))
+	writeJSON(w, r, NewCoverageResponse(cov, showCreators(r.Context())))
 }
 
 // ControlResponse is one control and the checks that evidence it.
@@ -81,6 +81,9 @@ type FailingCheckResponse struct {
 	Severity    string `json:"severity"`
 	Remediation string `json:"remediation"`
 	Resources   *int   `json:"resources"`
+	// Intended: resources the check fails on that an exception sets aside;
+	// resources leaves them out.
+	Intended int `json:"intended"`
 }
 
 // FrameworkCoverageResponse is the per-state rollup for one framework.
@@ -108,7 +111,8 @@ type CoverageResponse struct {
 }
 
 // NewCoverageResponse shapes coverage as GET /api/compliance returns it.
-func NewCoverageResponse(c Coverage) CoverageResponse {
+// showCreators fills who made each exception, for a signed-in session only.
+func NewCoverageResponse(c Coverage, showCreators bool) CoverageResponse {
 	resp := CoverageResponse{
 		Total: c.Total, Passing: c.Passing, Failing: c.Failing, Partial: c.Partial, NotAssessed: c.NotAssessed,
 		OutOfScope: c.OutOfScope,
@@ -124,7 +128,7 @@ func NewCoverageResponse(c Coverage) CoverageResponse {
 			DeclaredChecks:   orEmpty(st.DeclaredChecks),
 			FailingChecks:    failingCheckResponses(st.FailingChecks),
 			FailingResources: countOrNil(st.FailingResources, st.FailingResourcesKnown),
-			Exceptions:       exceptionResponses(st.Exceptions), IntendedResources: st.IntendedResources,
+			Exceptions:       exceptionResponses(st.Exceptions, showCreators), IntendedResources: st.IntendedResources,
 			UnassessedChecks: unassessedResponses(st.UnassessedChecks),
 		})
 	}
@@ -138,7 +142,7 @@ func failingCheckResponses(fcs []FailingCheck) []FailingCheckResponse {
 	out := make([]FailingCheckResponse, 0, len(fcs))
 	for _, fc := range fcs {
 		out = append(out, FailingCheckResponse{CheckID: fc.CheckID, Title: fc.Title, Severity: fc.Severity,
-			Remediation: fc.Remediation, Resources: countOrNil(fc.Resources, fc.ResourcesKnown)})
+			Remediation: fc.Remediation, Resources: countOrNil(fc.Resources, fc.ResourcesKnown), Intended: fc.Intended})
 	}
 	return out
 }
@@ -152,10 +156,10 @@ func unassessedResponses(us []UnassessedCheck) []UnassessedCheckResponse {
 	return out
 }
 
-func exceptionResponses(es []Exception) []ExceptionResponse {
+func exceptionResponses(es []Exception, showCreators bool) []ExceptionResponse {
 	out := make([]ExceptionResponse, 0, len(es))
 	for _, e := range es {
-		out = append(out, exceptionResponse(e))
+		out = append(out, exceptionResponse(e, showCreators))
 	}
 	return out
 }

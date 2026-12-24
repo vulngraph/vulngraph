@@ -11,24 +11,50 @@ import (
 )
 
 const deleteComplianceException = `-- name: DeleteComplianceException :execrows
-DELETE FROM compliance_exceptions WHERE control_id = $1 AND resource_id = $2
+DELETE FROM compliance_exceptions WHERE control_id = $1 AND check_id = $2 AND resource_id = $3
 `
 
 type DeleteComplianceExceptionParams struct {
 	ControlID  string
+	CheckID    string
 	ResourceID string
 }
 
 func (q *Queries) DeleteComplianceException(ctx context.Context, arg DeleteComplianceExceptionParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteComplianceException, arg.ControlID, arg.ResourceID)
+	result, err := q.db.Exec(ctx, deleteComplianceException, arg.ControlID, arg.CheckID, arg.ResourceID)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
 }
 
+const getComplianceException = `-- name: GetComplianceException :one
+SELECT control_id, check_id, resource_id, reason, created_by, created_at, expires_at FROM compliance_exceptions WHERE control_id = $1 AND check_id = $2 AND resource_id = $3
+`
+
+type GetComplianceExceptionParams struct {
+	ControlID  string
+	CheckID    string
+	ResourceID string
+}
+
+func (q *Queries) GetComplianceException(ctx context.Context, arg GetComplianceExceptionParams) (ComplianceException, error) {
+	row := q.db.QueryRow(ctx, getComplianceException, arg.ControlID, arg.CheckID, arg.ResourceID)
+	var i ComplianceException
+	err := row.Scan(
+		&i.ControlID,
+		&i.CheckID,
+		&i.ResourceID,
+		&i.Reason,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
 const listComplianceExceptions = `-- name: ListComplianceExceptions :many
-SELECT control_id, resource_id, reason, created_by, created_at, expires_at FROM compliance_exceptions ORDER BY control_id, resource_id
+SELECT control_id, check_id, resource_id, reason, created_by, created_at, expires_at FROM compliance_exceptions ORDER BY control_id, check_id, resource_id
 `
 
 func (q *Queries) ListComplianceExceptions(ctx context.Context) ([]ComplianceException, error) {
@@ -42,6 +68,7 @@ func (q *Queries) ListComplianceExceptions(ctx context.Context) ([]ComplianceExc
 		var i ComplianceException
 		if err := rows.Scan(
 			&i.ControlID,
+			&i.CheckID,
 			&i.ResourceID,
 			&i.Reason,
 			&i.CreatedBy,
@@ -59,16 +86,16 @@ func (q *Queries) ListComplianceExceptions(ctx context.Context) ([]ComplianceExc
 }
 
 const upsertComplianceException = `-- name: UpsertComplianceException :one
-INSERT INTO compliance_exceptions (control_id, resource_id, reason, created_by, expires_at)
-VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (control_id, resource_id) DO UPDATE
-  SET reason = EXCLUDED.reason, created_by = EXCLUDED.created_by,
-      created_at = now(), expires_at = EXCLUDED.expires_at
-RETURNING control_id, resource_id, reason, created_by, created_at, expires_at
+INSERT INTO compliance_exceptions (control_id, check_id, resource_id, reason, created_by, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (control_id, check_id, resource_id) DO UPDATE
+  SET reason = EXCLUDED.reason, expires_at = EXCLUDED.expires_at
+RETURNING control_id, check_id, resource_id, reason, created_by, created_at, expires_at
 `
 
 type UpsertComplianceExceptionParams struct {
 	ControlID  string
+	CheckID    string
 	ResourceID string
 	Reason     string
 	CreatedBy  string
@@ -78,6 +105,7 @@ type UpsertComplianceExceptionParams struct {
 func (q *Queries) UpsertComplianceException(ctx context.Context, arg UpsertComplianceExceptionParams) (ComplianceException, error) {
 	row := q.db.QueryRow(ctx, upsertComplianceException,
 		arg.ControlID,
+		arg.CheckID,
 		arg.ResourceID,
 		arg.Reason,
 		arg.CreatedBy,
@@ -86,6 +114,7 @@ func (q *Queries) UpsertComplianceException(ctx context.Context, arg UpsertCompl
 	var i ComplianceException
 	err := row.Scan(
 		&i.ControlID,
+		&i.CheckID,
 		&i.ResourceID,
 		&i.Reason,
 		&i.CreatedBy,

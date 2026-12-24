@@ -30,18 +30,31 @@ func TestPGExceptionRepo_Lifecycle(t *testing.T) {
 		_, err := pool.Exec(ctx, "DELETE FROM compliance_exceptions WHERE resource_id = $1", res)
 		require.NoError(t, err)
 	})
+	const lb = "aws-alb-internet-facing"
 	exp := time.Now().Add(24 * time.Hour).UTC().Truncate(time.Microsecond)
-	e, err := repo.Upsert(ctx, Exception{ControlID: "CIS-AWS-5.3", ResourceID: res, Reason: "ingress", CreatedBy: "a@x", ExpiresAt: exp})
+	e, err := repo.Upsert(ctx, Exception{ControlID: "CIS-AWS-5.3", CheckID: lb, ResourceID: res, Reason: "ingress", CreatedBy: "a@x", ExpiresAt: exp})
 	require.NoError(t, err)
 	require.False(t, e.CreatedAt.IsZero(), "DB default now() populates created_at")
 	require.True(t, exp.Equal(e.ExpiresAt))
 
-	// Upsert on the same (control, resource) replaces it; another control is its own row.
+	// Re-marking the same (control, check, resource) moves the reason and expiry
+	// and keeps who marked it first and when; another check or control is its own row.
 	later := exp.Add(time.Hour)
-	_, err = repo.Upsert(ctx, Exception{ControlID: "CIS-AWS-5.3", ResourceID: res, Reason: "ingress, reviewed", CreatedBy: "b@x", ExpiresAt: later})
+	again, err := repo.Upsert(ctx, Exception{ControlID: "CIS-AWS-5.3", CheckID: lb, ResourceID: res, Reason: "ingress, reviewed", CreatedBy: "b@x", ExpiresAt: later})
 	require.NoError(t, err)
-	_, err = repo.Upsert(ctx, Exception{ControlID: "CIS-AWS-4.1", ResourceID: res, Reason: "other", CreatedBy: "a@x", ExpiresAt: exp})
+	require.Equal(t, "a@x", again.CreatedBy)
+	require.True(t, e.CreatedAt.Equal(again.CreatedAt))
+	_, err = repo.Upsert(ctx, Exception{ControlID: "CIS-AWS-5.3", CheckID: "aws-ec2-public-ip", ResourceID: res, Reason: "other check", CreatedBy: "a@x", ExpiresAt: exp})
 	require.NoError(t, err)
+	_, err = repo.Upsert(ctx, Exception{ControlID: "CIS-AWS-4.1", CheckID: "aws-ec2-public-ip", ResourceID: res, Reason: "other", CreatedBy: "a@x", ExpiresAt: exp})
+	require.NoError(t, err)
+
+	got, err := repo.Get(ctx, "CIS-AWS-5.3", lb, res)
+	require.NoError(t, err)
+	require.Equal(t, "ingress, reviewed", got.Reason)
+	require.True(t, later.Equal(got.ExpiresAt))
+	_, err = repo.Get(ctx, "CIS-AWS-5.3", "nope", res)
+	require.ErrorIs(t, err, ErrExceptionNotFound)
 
 	all, err := repo.List(ctx)
 	require.NoError(t, err)
@@ -51,12 +64,10 @@ func TestPGExceptionRepo_Lifecycle(t *testing.T) {
 			mine = append(mine, x)
 		}
 	}
-	require.Len(t, mine, 2)
-	require.Equal(t, "CIS-AWS-4.1", mine[0].ControlID, "listed by control")
-	require.Equal(t, "ingress, reviewed", mine[1].Reason)
-	require.Equal(t, "b@x", mine[1].CreatedBy)
-	require.True(t, later.Equal(mine[1].ExpiresAt))
+	require.Len(t, mine, 3)
+	require.Equal(t, "CIS-AWS-4.1", mine[0].ControlID, "listed by control, then check")
+	require.Equal(t, lb, mine[1].CheckID)
 
-	require.NoError(t, repo.Delete(ctx, "CIS-AWS-5.3", res))
-	require.ErrorIs(t, repo.Delete(ctx, "CIS-AWS-5.3", res), ErrExceptionNotFound)
+	require.NoError(t, repo.Delete(ctx, "CIS-AWS-5.3", lb, res))
+	require.ErrorIs(t, repo.Delete(ctx, "CIS-AWS-5.3", lb, res), ErrExceptionNotFound)
 }

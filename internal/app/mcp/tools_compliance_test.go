@@ -45,6 +45,18 @@ func (failingCompliance) ControlResources(context.Context, string, string, strin
 	return compliance.ResourcePage{}, errors.New("clickhouse down")
 }
 
+// TestGetCompliance_FailingFirstOrder: an agent pages a framework failing
+// first, as the UI does, and order is refused without a framework.
+func TestGetCompliance_FailingFirstOrder(t *testing.T) {
+	h := complianceHandler(bigCompliance{n: 3})
+	page := fencedBody(t, callTool(t, viewerCtx(), h, "get_compliance", map[string]any{"framework": "nist", "limit": 1, "order": "failing_first"}))
+	require.Equal(t, "nist@failing_first:0:AC-000", page["next_cursor"])
+	next := fencedBody(t, callTool(t, viewerCtx(), h, "get_compliance", map[string]any{"framework": "nist", "limit": 1, "order": "failing_first", "cursor": page["next_cursor"]}))
+	require.Equal(t, "AC-001", next["requirements"].([]any)[0].(map[string]any)["id"])
+	requireRPCError(t, callTool(t, viewerCtx(), h, "get_compliance", map[string]any{"order": "failing_first"}), codeInvalidParams)
+	requireRPCError(t, callTool(t, viewerCtx(), h, "get_compliance", map[string]any{"framework": "nist", "order": "worst"}), codeInvalidParams)
+}
+
 // TestGetCompliance_ControlFormReturnsActionableResources: an agent can read a
 // failing check's resources with the evidence, fix and owner, paged.
 func TestGetCompliance_ControlFormReturnsActionableResources(t *testing.T) {
@@ -84,7 +96,7 @@ func TestGetCompliance_NoArgumentKeepsTheCoverageAnswer(t *testing.T) {
 	require.NoError(t, err)
 	got := fencedBody(t, callTool(t, viewerCtx(), complianceHandler(fakeCompliance{}), "get_compliance", nil))
 
-	require.Equal(t, asMap(t, compliance.NewCoverageResponse(cov)), got, "the shape of GET /api/compliance")
+	require.Equal(t, asMap(t, compliance.NewCoverageResponse(cov, false)), got, "the shape of GET /api/compliance")
 	require.EqualValues(t, 3, got["total"])
 	require.EqualValues(t, 2, got["passing"])
 	for _, k := range []string{"failing", "partial", "not_assessed", "controls", "frameworks"} {

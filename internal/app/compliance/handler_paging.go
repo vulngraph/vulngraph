@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -34,10 +35,17 @@ type FrameworkPageResponse struct {
 
 var requirementRank = map[string]int{RequirementFailing: 0, RequirementUnknown: 1, RequirementPassing: 2, RequirementManual: 3}
 
-// PageRequirements keeps the requirements from cursor (one this function
+// PageRequirements keeps the requirements after cursor (one this function
 // issued for this framework and order, "" for the start), at most limit of
 // them (0 for every remaining one), in order. A cursor is bound to its
 // framework and order, so it can never silently skip into another listing.
+//
+// The framework's own order never changes between reads, so its cursor is an
+// offset ("<framework>:<offset>", the form MCP has always issued). Failing
+// first is re-sorted on every read from live state, so its cursor is the last
+// requirement served, by state rank and ID ("<framework>@failing_first:<rank>:<id>"):
+// the next page starts after that position in (rank, framework order), so a
+// requirement whose state did not change is never skipped or served twice.
 func PageRequirements(resp FrameworkResponse, order, cursor string, limit int) (FrameworkPageResponse, error) {
 	if order != OrderFramework && order != OrderFailingFirst {
 		return FrameworkPageResponse{}, fmt.Errorf("%w: order must be failing_first or absent", ErrInvalidPage)
@@ -45,11 +53,10 @@ func PageRequirements(resp FrameworkResponse, order, cursor string, limit int) (
 	if limit < 0 || limit > MaxRequirementsPage {
 		return FrameworkPageResponse{}, fmt.Errorf("%w: limit must be 1-%d", ErrInvalidPage, MaxRequirementsPage)
 	}
-	reqs := resp.Requirements
 	if order == OrderFailingFirst {
-		reqs = slices.Clone(reqs)
-		slices.SortStableFunc(reqs, func(a, b RequirementResponse) int { return requirementRank[a.State] - requirementRank[b.State] })
+		return pageFailingFirst(resp, cursor, limit)
 	}
+	reqs := resp.Requirements
 	key := cursorKey(resp.ID, order)
 	start := 0
 	if cursor != "" {
@@ -69,6 +76,55 @@ func PageRequirements(resp FrameworkResponse, order, cursor string, limit int) (
 		page.NextCursor = key + ":" + strconv.Itoa(end)
 	}
 	return page, nil
+}
+
+// pageFailingFirst pages failing first with a keyset cursor (PageRequirements).
+func pageFailingFirst(resp FrameworkResponse, cursor string, limit int) (FrameworkPageResponse, error) {
+	pos := make(map[string]int, len(resp.Requirements))
+	for i, r := range resp.Requirements {
+		pos[r.ID] = i
+	}
+	reqs := slices.Clone(resp.Requirements)
+	slices.SortStableFunc(reqs, func(a, b RequirementResponse) int { return requirementRank[a.State] - requirementRank[b.State] })
+	key := cursorKey(resp.ID, OrderFailingFirst)
+	start := 0
+	if cursor != "" {
+		rank, id, ok := failingFirstCursor(cursor, key)
+		at, known := pos[id]
+		if !ok || !known {
+			return FrameworkPageResponse{}, fmt.Errorf("%w: invalid cursor (pass the next_cursor of a page of this framework and order)", ErrInvalidPage)
+		}
+		start = sort.Search(len(reqs), func(i int) bool {
+			r := requirementRank[reqs[i].State]
+			return r > rank || r == rank && pos[reqs[i].ID] > at
+		})
+	}
+	end := len(reqs)
+	if limit > 0 && start+limit < end {
+		end = start + limit
+	}
+	page := FrameworkPageResponse{FrameworkResponse: resp}
+	page.Requirements = reqs[start:end]
+	if end < len(reqs) {
+		last := reqs[end-1]
+		page.NextCursor = key + ":" + strconv.Itoa(requirementRank[last.State]) + ":" + last.ID
+	}
+	return page, nil
+}
+
+// failingFirstCursor reads "<key>:<rank>:<id>"; false for any other cursor.
+// The ID is everything after the rank, so an ID holding ':' still parses.
+func failingFirstCursor(cursor, key string) (int, string, bool) {
+	rest, ok := strings.CutPrefix(cursor, key+":")
+	if !ok {
+		return 0, "", false
+	}
+	rankText, id, ok := strings.Cut(rest, ":")
+	rank, err := strconv.Atoi(rankText)
+	if !ok || err != nil || rank < 0 || id == "" {
+		return 0, "", false
+	}
+	return rank, id, true
 }
 
 // cursorKey is the framework ID, plus the order when it is not the

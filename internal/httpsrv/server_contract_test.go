@@ -53,6 +53,12 @@ func TestOpenAPIContract(t *testing.T) {
 	// owner/environment/suppression fields validate populated, not only empty.
 	routedFinding, routedAsset := seedRoutedFinding(t)
 	locationsPkg, locationsImage := seedLocationsPackage(t)
+	// A live internet-facing load balancer, so CIS-AWS-5.3 fails on it and the
+	// drill-down and an intended exception validate populated.
+	lb := seedFailingLoadBalancer(t)
+	excQuery := "control_id=CIS-AWS-5.3&check_id=aws-alb-internet-facing&resource_id=" + lb
+	excBody := `{"control_id":"CIS-AWS-5.3","check_id":"aws-alb-internet-facing","resource_id":"` + lb + `","reason":"ingress by design","expires_at":"` +
+		time.Now().Add(30*24*time.Hour).UTC().Format(time.RFC3339) + `"}`
 	channelName := "contract-routing-" + time.Now().Format("150405.000000")
 	channelBody := `{"type":"webhook","name":"` + channelName + `","webhook_url":"https://example.com/h","enabled":true,` +
 		`"event_types":["finding"],"severities":[],"owner_teams":["@acme/Payments"],"environments":["prod"],"route_unowned":true}`
@@ -68,6 +74,7 @@ func TestOpenAPIContract(t *testing.T) {
 		_, _ = pool.Exec(context.Background(), "DELETE FROM runtime_event_expectations WHERE asset_id = $1", routedAsset)
 		_, _ = pool.Exec(context.Background(), "DELETE FROM notes WHERE subject_id IN ('contract-note-subject', $1)", routedFinding)
 		_, _ = pool.Exec(context.Background(), "DELETE FROM skills WHERE name = 'contract-skill'")
+		_, _ = pool.Exec(context.Background(), "DELETE FROM compliance_exceptions WHERE resource_id = $1", lb)
 	})
 	suppressBody := `{"reason":"contract","expires_at":"` + time.Now().Add(30*24*time.Hour).UTC().Format(time.RFC3339) + `"}`
 	noteBody := `{"subject_kind":"asset","subject_id":"contract-note-subject","body":"public on purpose","expires_at":"` + time.Now().Add(30*24*time.Hour).UTC().Format(time.RFC3339) + `"}`
@@ -145,6 +152,23 @@ func TestOpenAPIContract(t *testing.T) {
 		{"compliance framework", http.MethodGet, "/api/compliance/frameworks/nist-800-53-r5", viewer, "", http.StatusOK},
 		{"compliance framework unknown", http.MethodGet, "/api/compliance/frameworks/nope", viewer, "", http.StatusNotFound},
 		{"compliance export", http.MethodGet, "/api/compliance/frameworks/nist-800-53-r5/export", admin, "", http.StatusOK},
+		{"compliance control resources", http.MethodGet, "/api/compliance/controls/CIS-AWS-5.3/resources?check_id=aws-alb-internet-facing&limit=10", viewer, "", http.StatusOK},
+		{"compliance control resources unknown control", http.MethodGet, "/api/compliance/controls/NOPE/resources?check_id=x", viewer, "", http.StatusNotFound},
+		{"compliance control resources check of another control", http.MethodGet, "/api/compliance/controls/CIS-AWS-5.3/resources?check_id=aws-ec2-public-ip", viewer, "", http.StatusBadRequest},
+		{"compliance control resources bad limit", http.MethodGet, "/api/compliance/controls/CIS-AWS-5.3/resources?check_id=aws-alb-internet-facing&limit=0", viewer, "", http.StatusBadRequest},
+		{"mark intended viewer", http.MethodPost, "/api/compliance/exceptions", viewer, excBody, http.StatusForbidden},
+		{"mark intended", http.MethodPost, "/api/compliance/exceptions", admin, excBody, http.StatusCreated},
+		{"mark intended again keeps the creator", http.MethodPost, "/api/compliance/exceptions", admin, excBody, http.StatusCreated},
+		{"mark intended a resource the check does not fail on", http.MethodPost, "/api/compliance/exceptions", admin,
+			strings.Replace(excBody, lb, "contract-not-failing", 1), http.StatusConflict},
+		{"mark intended without a check", http.MethodPost, "/api/compliance/exceptions", admin,
+			strings.Replace(excBody, `"check_id":"aws-alb-internet-facing",`, "", 1), http.StatusBadRequest},
+		{"compliance with an exception", http.MethodGet, "/api/compliance", admin, "", http.StatusOK},
+		{"compliance control resources with an exception", http.MethodGet, "/api/compliance/controls/CIS-AWS-5.3/resources?check_id=aws-alb-internet-facing", admin, "", http.StatusOK},
+		{"revoke intended viewer", http.MethodDelete, "/api/compliance/exceptions?" + excQuery, viewer, "", http.StatusForbidden},
+		{"revoke intended without a check", http.MethodDelete, "/api/compliance/exceptions?control_id=CIS-AWS-5.3&resource_id=" + lb, admin, "", http.StatusBadRequest},
+		{"revoke intended", http.MethodDelete, "/api/compliance/exceptions?" + excQuery, admin, "", http.StatusNoContent},
+		{"revoke intended again", http.MethodDelete, "/api/compliance/exceptions?" + excQuery, admin, "", http.StatusNotFound},
 		{"compliance export viewer", http.MethodGet, "/api/compliance/frameworks/nist-800-53-r5/export", viewer, "", http.StatusForbidden},
 		{"list connectors", http.MethodGet, "/api/connectors", admin, "", http.StatusOK},
 		{"llm usage", http.MethodGet, "/api/llm/usage", admin, "", http.StatusOK},
@@ -505,6 +529,35 @@ func seedRoutedFinding(t *testing.T) (findingID, assetID string) {
 		_ = ch.Exec(ctx, "ALTER TABLE findings DELETE WHERE id = ?", findingID)
 	})
 	return findingID, assetID
+}
+
+// seedFailingLoadBalancer seeds a live internet-facing load balancer and its
+// open aws-alb-internet-facing finding.
+func seedFailingLoadBalancer(t *testing.T) string {
+	t.Helper()
+	ctx := context.Background()
+	ch, err := db.NewCH(ctx, chDSN, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+	suffix := time.Now().Format("150405.000000")
+	lb, fid := "it-contract-lb-"+suffix, "it-contract-lb-f-"+suffix
+	now := time.Now().Truncate(time.Second)
+	require.NoError(t, asset.NewService(asset.NewCHRepo(ch)).Ingest(ctx, []asset.Asset{{
+		ID: lb, Name: lb, Type: "load_balancer", Provider: asset.ProviderAWS, AccountID: "123456789012", Region: "eu-west-1",
+		Metadata: map[string]string{"scheme": "internet-facing"}, DiscoveredAt: now, LastSeen: now,
+	}}, nil))
+	repo := finding.NewCHRepo(ch)
+	f := finding.Finding{ID: fid, Source: "cspm", Type: "exposure", Severity: finding.SeverityMedium,
+		Title: "Load balancer is internet-facing", ResourceType: "load_balancer", ResourceID: lb, CheckID: "aws-alb-internet-facing",
+		Remediation: "Make it internal.", DetectedAt: now, Score: 52, ScoreBand: "pipeline", EnrichedAt: now, MustFixClass: "routine",
+		OwnerSource: "none", Environment: "unknown"}
+	require.NoError(t, repo.Upsert(ctx, []finding.Finding{f}))
+	require.NoError(t, repo.UpsertEnrichment(ctx, []finding.Enrichment{finding.EnrichmentOf(f)}))
+	t.Cleanup(func() {
+		_ = ch.Exec(ctx, "ALTER TABLE assets DELETE WHERE id = ?", lb)
+		_ = ch.Exec(ctx, "ALTER TABLE findings DELETE WHERE id = ?", fid)
+	})
+	return lb
 }
 
 // seedLocationsPackage seeds a package shipped by one image that a pod runs and

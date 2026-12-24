@@ -13,7 +13,7 @@ type Ctl = {
   declared_checks: string[];
   failing_checks: { check_id: string; title: string; severity: string; remediation: string; resources: number | null }[];
   failing_resources: number | null;
-  exceptions: { control_id: string; resource_id: string; reason: string; created_by: string; created_at: string; expires_at: string }[];
+  exceptions: { control_id: string; check_id: string; resource_id: string; reason: string; created_by?: string; created_at: string; expires_at: string }[];
   intended_resources: number;
   unassessed_checks: { check_id: string; reason: string; cloud: string; resource_type: string; evidence_keys: string[] }[];
 };
@@ -69,7 +69,7 @@ const COMPLIANCE = {
   ],
   clouds: [
     { provider: "aws", connectors: 9, has_inventory: true, evidence_as_of: "2026-12-20T00:00:00Z", stale: true, stale_connectors: [
-      { id: "c7", name: "pg-staging", reason: "partial_streak", partial_streak: 5, last_success_at: new Date(Date.now() - 2 * 3600_000).toISOString(),
+      { id: "c7", name: "aws-sandbox", reason: "partial_streak", partial_streak: 5, last_success_at: new Date(Date.now() - 2 * 3600_000).toISOString(),
         note: "bedrock agentcore service not fully read (il-central-1): access denied (AccessDeniedException): the connector's role lacks the permission" },
     ] },
     { provider: "github", connectors: 1, has_inventory: true, evidence_as_of: new Date(Date.now() - 3600_000).toISOString(), stale: false, stale_connectors: [] },
@@ -96,7 +96,8 @@ function mockCompliance(body: typeof COMPLIANCE = COMPLIANCE) {
       const url = new URL(request.url);
       if (params.id !== "CIS-AWS-4.1") return HttpResponse.json({ control_id: params.id, check: {}, items: [] });
       if (url.searchParams.get("cursor") === "p2") {
-        return HttpResponse.json({ control_id: "CIS-AWS-4.1", check: {}, items: [resource("f-2", "i-2", { score: 20 })] });
+        // i-1 again (a lower-scored finding on it) is not a second row.
+        return HttpResponse.json({ control_id: "CIS-AWS-4.1", check: {}, items: [resource("f-1b", "i-1", { score: 25 }), resource("f-2", "i-2", { score: 20 })] });
       }
       return HttpResponse.json({ control_id: "CIS-AWS-4.1", check: {}, items: [resource("f-1", "i-1")], next_cursor: "p2" });
     }),
@@ -107,7 +108,7 @@ function resource(id: string, resourceId: string, extra: Record<string, unknown>
   return {
     finding_id: id, title: "EC2 instance has a public IP", severity: "medium", score: 44, score_band: "pipeline",
     must_fix_class: "elevated", must_fix_reason: "internet-reachable", known_exploited: false,
-    resource_id: resourceId, resource_name: `bastion-${resourceId}`, resource_type: "ec2_instance", account_id: "463754717262",
+    resource_id: resourceId, resource_name: `bastion-${resourceId}`, resource_type: "ec2_instance", account_id: "123456789012",
     asset_known: true, region: "us-east-2", environment: "prod", owner_team: "platform", owner_source: "tag", owner_confidence: "high",
     evidence: [{ key: "public_ip", value: "203.0.113.7", source: "inventory" }],
     description: "", remediation: "Remove the public IP.", fix_target: "repo:org/infra", fix_in_code: true, intended: null,
@@ -166,13 +167,13 @@ test("a control held back by stale evidence names the connector, the reason and 
   renderApp("/compliance");
 
   const scope = await screen.findByTestId("scope-aws");
-  expect(scope).toHaveTextContent("pg-staging finished partial 5 syncs in a row (last success 2h ago)");
+  expect(scope).toHaveTextContent("aws-sandbox finished partial 5 syncs in a row (last success 2h ago)");
   expect(scope).toHaveTextContent("a failing finding still fails it");
   expect(screen.getByTestId("scope-github")).toHaveTextContent("assessed");
 
   const section = screen.getByTestId("unassessed-section");
   const reasons = within(section).getAllByTestId("unassessed-reason").map((e) => e.textContent ?? "");
-  expect(reasons[0]).toContain("AWS evidence is stale: pg-staging finished partial 5 syncs in a row");
+  expect(reasons[0]).toContain("AWS evidence is stale: aws-sandbox finished partial 5 syncs in a row");
   expect(within(section).getAllByRole("link", { name: "Open connectors →" }).length).toBe(1);
   expect(reasons[1]).toContain("Only some of its checks could read the live estate");
   expect(within(section).getByText("partially assessed")).toBeInTheDocument();
@@ -277,7 +278,7 @@ test("expanding a failing check lists each resource with account, evidence, fix,
   const row = rows[0];
   expect(within(row).getByRole("link", { name: "bastion-i-1" }).getAttribute("href")).toBe("/investigate/assets/i-1");
   expect(within(row).getByRole("link", { name: "View finding →" }).getAttribute("href")).toBe("/investigate/findings/f-1");
-  expect(row).toHaveTextContent("ec2_instance · account 463754717262 · us-east-2 · env prod");
+  expect(row).toHaveTextContent("ec2_instance · account 123456789012 · us-east-2 · env prod");
   expect(row).toHaveTextContent("elevated");
   expect(within(row).getByTestId("resource-evidence")).toHaveTextContent("public_ip: 203.0.113.7");
   expect(within(row).getByTestId("resource-fix")).toHaveTextContent("Fix in code: org/infra: Remove the public IP.");
@@ -311,6 +312,7 @@ test("an admin marks a failing resource intended through a form with a reason an
   await waitFor(() => expect(posted).toBeDefined());
   expect(posted?.control_id).toBe("CIS-AWS-4.1");
   expect(posted?.resource_id).toBe("i-1");
+  expect(posted?.check_id).toBe("aws-ec2-public-ip");
   expect(posted?.reason).toBe("bastion, by design");
   expect(new Date(posted?.expires_at ?? "").getTime()).toBeGreaterThan(Date.now() + 89 * 24 * 3600_000);
   await waitFor(() => expect(screen.queryByRole("form", { name: "Mark i-1 intended" })).not.toBeInTheDocument());
@@ -332,7 +334,7 @@ test("a not-assessed control says, per check, what is missing and what unblocks 
 
   const section = await screen.findByTestId("unassessed-section");
   const reasons = within(section).getAllByTestId("unassessed-reason").map((e) => e.textContent ?? "");
-  expect(reasons[0]).toContain("pg-staging finished partial 5 syncs in a row");
+  expect(reasons[0]).toContain("aws-sandbox finished partial 5 syncs in a row");
   expect(reasons[0]).toContain("bedrock agentcore service not fully read (il-central-1): access denied");
   const gaps = within(section).getAllByTestId("unassessed-gaps").map((e) => e.textContent ?? "");
   expect(gaps[0]).toContain("aws-s3-public-bucket: read AWS, but its evidence is stale");
@@ -341,8 +343,8 @@ test("a not-assessed control says, per check, what is missing and what unblocks 
 
 test("a control lists its intended resources with their expiry, and an admin can revoke one", async () => {
   const exceptions = [
-    { control_id: "CIS-AWS-4.1", resource_id: "i-bastion", reason: "bastion, by design", created_by: "a@x", created_at: "2026-12-01T00:00:00Z", expires_at: IN_30_DAYS },
-    { control_id: "CIS-AWS-4.1", resource_id: "i-vpn", reason: "vpn endpoint", created_by: "a@x", created_at: "2026-12-01T00:00:00Z", expires_at: IN_30_DAYS },
+    { control_id: "CIS-AWS-4.1", check_id: "aws-ec2-public-ip", resource_id: "i-bastion", reason: "bastion, by design", created_by: "a@x", created_at: "2026-12-01T00:00:00Z", expires_at: IN_30_DAYS },
+    { control_id: "CIS-AWS-4.1", check_id: "aws-ec2-public-ip", resource_id: "i-vpn", reason: "vpn endpoint", created_at: "2026-12-01T00:00:00Z", expires_at: IN_30_DAYS },
   ];
   mockCompliance({
     ...COMPLIANCE,
@@ -362,5 +364,6 @@ test("a control lists its intended resources with their expiry, and an admin can
   expect(items[0]).toHaveTextContent("i-bastion");
   expect(items[0]).toHaveTextContent("bastion, by design");
   fireEvent.click(within(items[0]).getByRole("button", { name: "Revoke" }));
-  await waitFor(() => expect(revoked).toBe("?control_id=CIS-AWS-4.1&resource_id=i-bastion"));
+  await waitFor(() => expect(revoked).toBe("?control_id=CIS-AWS-4.1&check_id=aws-ec2-public-ip&resource_id=i-bastion"));
+  expect(items[1]).not.toHaveTextContent("a@x");
 });

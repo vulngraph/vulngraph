@@ -76,6 +76,34 @@ func TestPageRequirements(t *testing.T) {
 	}
 }
 
+// TestPageRequirements_FailingFirstSurvivesAStateChange: failing first is
+// re-sorted from live state on every read. A requirement served on page one
+// that changes state before page two must not shift the rest, so none whose
+// state stayed the same is skipped (an offset cursor would skip AC-3 here).
+func TestPageRequirements_FailingFirstSurvivesAStateChange(t *testing.T) {
+	resp := pagedFramework()
+	first, err := PageRequirements(resp, OrderFailingFirst, "", 2)
+	require.NoError(t, err)
+	require.Equal(t, []string{"AC-2", "AC-5"}, ids(first))
+	require.Equal(t, "nist@failing_first:0:AC-5", first.NextCursor)
+
+	changed := pagedFramework()
+	changed.Requirements[1].State = RequirementPassing // AC-2 fixed between the reads
+	next, err := PageRequirements(changed, OrderFailingFirst, first.NextCursor, 2)
+	require.NoError(t, err)
+	require.Equal(t, []string{"AC-3", "AC-6"}, ids(next))
+
+	_, err = PageRequirements(resp, OrderFailingFirst, "nist@failing_first:0:AC-99", 2)
+	require.ErrorIs(t, err, ErrInvalidPage, "a cursor naming no requirement of the framework")
+	ided := pagedFramework()
+	ided.Requirements[4].ID = "x:y"
+	p, err := PageRequirements(ided, OrderFailingFirst, "", 1)
+	require.NoError(t, err)
+	p, err = PageRequirements(ided, OrderFailingFirst, p.NextCursor, 1)
+	require.NoError(t, err)
+	require.Equal(t, []string{"x:y"}, ids(p), "an ID holding ':' still pages")
+}
+
 func TestGetFramework_RejectsABadPageBeforeComputing(t *testing.T) {
 	h := NewHandler(&Service{})
 	for _, q := range []string{"limit=0", "limit=x", "limit=-3"} {

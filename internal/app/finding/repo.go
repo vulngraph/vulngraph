@@ -511,6 +511,14 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 		baseConds = append(baseConds, "f.source = ?")
 		args = append(args, f.Source)
 	}
+	if f.LiveOnly {
+		if f.CheckID == "" {
+			return "", nil, ErrLiveOnlyNeedsCheck
+		}
+		// source is part of the finding's identity, so it filters before the
+		// collapse.
+		baseConds = append(baseConds, "f.source != '"+SourceIaC+"'")
+	}
 	match := strings.Join(matchConds, " AND ")
 	if match != "" {
 		// Scope both reads to the requested source. Without a source, List
@@ -548,6 +556,15 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 			inner += " HAVING " + cond
 		}
 		args = append(args, resourceInAccountsArgs(accountArgs)...)
+		predicate = " AND "
+	}
+	if f.LiveOnly {
+		if match != "" || len(f.ResourceAccountIn) > 0 {
+			inner += " AND " + liveResourceCond
+		} else {
+			inner += " HAVING " + liveResourceCond
+		}
+		args = append(args, f.CheckID)
 		predicate = " AND "
 	}
 	needsEnrichment := f.MinScore > 0 || f.SortByScore || f.SafeOnly || f.MustFixOnly || f.MustFixClass != "" ||

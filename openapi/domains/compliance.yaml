@@ -23,8 +23,11 @@ components:
           score order: per resource its account, region, environment, owner,
           the evidence that fails it, the fix, severity, score, must-fix class
           and any intended exception. An IaC declaration or a finding on a
-          resource verified gone is left out, as the control's state leaves it
-          out, so a page can hold fewer than limit; next_cursor still reads on.
+          resource verified gone is left out in the query, as the control's
+          state leaves it out, and each resource is one row: a second finding
+          on a resource already listed on the page is left out, so a page can
+          hold fewer than limit; next_cursor still reads on. check.resources and
+          check.intended mean what they do on the control's failing_checks.
         parameters:
           - $ref: '../openapi.yaml#/components/parameters/IdPath'
           - { name: check_id, in: query, required: true, schema: { type: string } }
@@ -43,16 +46,19 @@ components:
       post:
         operationId: markComplianceIntended
         tags: [compliance]
-        summary: Mark a failing resource intentionally out of a control's requirement (admin, signed-in session only)
+        summary: Mark a failing resource intentionally out of what one check requires for a control (admin, signed-in session only)
         description: >-
-          A person's decision that one resource is intentionally out of one
-          control's requirement (an ingress load balancer internet-facing by
-          design, a repository public on purpose). Until expires_at the control
-          does not fail on that resource; the finding is untouched, and a
-          finding that names no resource is never covered. Only a resource the
-          control fails on now can be marked (409 otherwise). reason and
-          expires_at (at most 365 days away) are required. Upserts the
-          (control, resource) pair. An API key gets 403. Audited as
+          A person's decision that one resource is intentionally out of what
+          one check requires for one control (an ingress load balancer
+          internet-facing by design, a repository public on purpose). Until
+          expires_at that check does not fail the control on that resource; the
+          same resource failing another of the control's checks still fails
+          it, the finding is untouched, and a finding that names no resource is
+          never covered. Only a resource the check fails on now can be marked
+          (409 otherwise). check_id, reason and expires_at (at most 365 days
+          away) are required. Upserts the (control, check, resource) triple;
+          re-marking keeps created_by and created_at, and the audit row records
+          the previous expiry and reason. An API key gets 403. Audited as
           compliance.exception_create.
         requestBody:
           required: true
@@ -73,12 +79,17 @@ components:
         operationId: revokeComplianceIntended
         tags: [compliance]
         summary: Revoke an intended exception (admin, signed-in session only)
-        description: Audited as compliance.exception_revoke. The control fails on the resource again.
+        description: >-
+          Audited as compliance.exception_revoke. The check fails the control on
+          the resource again. An empty or unknown control, a check that is not
+          the control's, or an empty resource is a 400.
         parameters:
           - { name: control_id, in: query, required: true, schema: { type: string } }
+          - { name: check_id, in: query, required: true, schema: { type: string } }
           - { name: resource_id, in: query, required: true, schema: { type: string } }
         responses:
           '204': { description: Exception revoked. }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
@@ -224,20 +235,24 @@ components:
             - type: 'null'
     MarkIntendedRequest:
       type: object
-      required: [control_id, resource_id, reason, expires_at]
+      required: [control_id, check_id, resource_id, reason, expires_at]
       properties:
         control_id: { type: string }
+        check_id: { type: string, description: One of the control's checks; the exception covers this check only. }
         resource_id: { type: string }
         reason: { type: string }
         expires_at: { type: string, format: date-time }
     ComplianceException:
       type: object
-      required: [control_id, resource_id, reason, created_by, created_at, expires_at]
+      required: [control_id, check_id, resource_id, reason, created_at, expires_at]
       properties:
         control_id: { type: string }
+        check_id: { type: string }
         resource_id: { type: string }
         reason: { type: string }
-        created_by: { type: string }
+        created_by:
+          type: string
+          description: Who first marked it (an email). Present only for a signed-in session; never for an API key, MCP or the chat.
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
     ComplianceFrameworkSummary:
@@ -432,10 +447,11 @@ components:
         failing_resources:
           type: [integer, 'null']
           description: >-
-            Distinct resources with an open live finding on any failing check,
-            under the same definition of open and alive as state. null when a
-            failing check's findings name no resource (unmeasured, never 0) or
-            the control is not failing.
+            Distinct resources with an open live finding on any failing check
+            that no exception sets aside (the remaining failing resources),
+            under the same definition of open and alive as state; the ones set
+            aside are intended_resources. null when a failing check's findings
+            name no resource (unmeasured, never 0) or the control is not failing.
         stale_clouds:
           type: array
           items: { type: string }
@@ -473,8 +489,13 @@ components:
           description: state == passing (a partial or not-assessed control is not passing).
     FailingCheck:
       type: object
-      required: [check_id, title, severity, remediation, resources]
+      required: [check_id, title, severity, remediation, resources, intended]
       properties:
+        intended:
+          type: integer
+          description: >-
+            Resources the check fails on that an unexpired exception sets aside
+            for the control. They are not in resources.
         check_id: { type: string }
         title: { type: string }
         severity: { type: string }
@@ -484,8 +505,9 @@ components:
         resources:
           type: [integer, 'null']
           description: >-
-            Distinct resources with an open live finding for this check; null
-            when its findings name no resource.
+            Distinct resources with an open live finding for this check that no
+            exception sets aside (the remaining failing resources); null when
+            its findings name no resource, so the count is no measurement.
     FrameworkCoverage:
       type: object
       required: [framework, total, passing, failing, partial, not_assessed, out_of_scope]

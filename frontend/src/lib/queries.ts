@@ -1378,9 +1378,9 @@ export function useCompliance() {
 export function useMarkIntended() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (p: { controlId: string; resourceId: string; reason: string; expiresAt: string }) =>
+    mutationFn: (p: { controlId: string; checkId: string; resourceId: string; reason: string; expiresAt: string }) =>
       api.post<ComplianceException>("/api/compliance/exceptions", {
-        control_id: p.controlId, resource_id: p.resourceId, reason: p.reason, expires_at: p.expiresAt,
+        control_id: p.controlId, check_id: p.checkId, resource_id: p.resourceId, reason: p.reason, expires_at: p.expiresAt,
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["compliance"] }),
   });
@@ -1405,8 +1405,8 @@ export function useControlResources(controlId: string, checkId: string) {
 export function useRevokeIntended() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (p: { controlId: string; resourceId: string }) =>
-      api.del<void>(`/api/compliance/exceptions?${new URLSearchParams({ control_id: p.controlId, resource_id: p.resourceId })}`),
+    mutationFn: (p: { controlId: string; checkId: string; resourceId: string }) =>
+      api.del<void>(`/api/compliance/exceptions?${new URLSearchParams({ control_id: p.controlId, check_id: p.checkId, resource_id: p.resourceId })}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["compliance"] }),
   });
 }

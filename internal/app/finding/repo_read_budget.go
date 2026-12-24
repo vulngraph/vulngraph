@@ -40,5 +40,5 @@ func unfilteredScorePage(f Filter) bool {
 		len(f.CVEIn) == 0 && len(f.ResourceAccountIn) == 0 && f.Severity == "" && f.MinScore == 0 &&
 		!f.SafeOnly && !f.MustFixOnly && f.MustFixClass == "" && !f.Unenriched && f.Owner == "" && f.Environment == "" &&
 		!f.StaleFirst && f.EnrichedBefore.IsZero() && !f.OldestFirst && !f.IncludeResolved &&
-		f.DetectedAfter.IsZero() && f.DetectedBefore.IsZero()
+		f.DetectedAfter.IsZero() && f.DetectedBefore.IsZero() && !f.LiveOnly
 }

@@ -133,6 +133,43 @@ func (f fakeFindings) OpenResourceSets(_ context.Context, ids []string) (map[str
 	return openResources(f.findings, nil, ids), nil
 }
 
+func (f fakeFindings) OpenResourceCounts(_ context.Context, pairs []finding.ControlCheck) (map[string]finding.ResourceCount, map[string]finding.ResourceCount, error) {
+	byControl, byCheck := openCounts(f.findings, nil, pairs)
+	return byControl, byCheck, nil
+}
+
+// openCounts is finding.CHRepo.OpenResourceCounts over fs.
+func openCounts(fs []finding.Finding, dead map[string]bool, pairs []finding.ControlCheck) (map[string]finding.ResourceCount, map[string]finding.ResourceCount) {
+	var checks []string
+	for _, p := range pairs {
+		checks = append(checks, p.Check)
+	}
+	sets := openResources(fs, dead, checks)
+	byCheck := map[string]finding.ResourceCount{}
+	for id, cr := range sets {
+		byCheck[id] = finding.ResourceCount{Resources: len(cr.Resources), Unnamed: cr.Unnamed}
+	}
+	union, unnamed := map[string]map[string]bool{}, map[string]bool{}
+	for _, p := range pairs {
+		cr, ok := sets[p.Check]
+		if !ok {
+			continue
+		}
+		if union[p.Control] == nil {
+			union[p.Control] = map[string]bool{}
+		}
+		for _, r := range cr.Resources {
+			union[p.Control][r] = true
+		}
+		unnamed[p.Control] = unnamed[p.Control] || cr.Unnamed
+	}
+	byControl := map[string]finding.ResourceCount{}
+	for ctl, rs := range union {
+		byControl[ctl] = finding.ResourceCount{Resources: len(rs), Unnamed: unnamed[ctl]}
+	}
+	return byControl, byCheck
+}
+
 // openResources is finding.CHRepo.OpenResourceSets over fs: per requested
 // check with an open live finding, the distinct resources those findings name
 // and whether one names none.
@@ -217,6 +254,11 @@ func (f livenessAwareFindings) OpenCheckIDs(context.Context, string) (finding.Op
 	// State 2 (evidence provably gone) is never counted; states 1 and 3 (live
 	// or unknown) always are.
 	return splitOpen(f.findings, f.dead), nil
+}
+
+func (f livenessAwareFindings) OpenResourceCounts(_ context.Context, pairs []finding.ControlCheck) (map[string]finding.ResourceCount, map[string]finding.ResourceCount, error) {
+	byControl, byCheck := openCounts(f.findings, f.dead, pairs)
+	return byControl, byCheck, nil
 }
 
 func (f livenessAwareFindings) OpenResourceSets(_ context.Context, ids []string) (map[string]finding.CheckResources, error) {

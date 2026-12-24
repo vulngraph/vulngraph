@@ -7,6 +7,8 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
@@ -26,6 +28,38 @@ const openResourcesByCheck = openFindingsCTE + `
 	FROM open_findings
 	WHERE source != '` + SourceIaC + `' AND (resource_id = '' OR ` + notVerifiedDead + `)
 	GROUP BY check_id`
+
+// openResourceCounts counts distinct live resources per control and per
+// check in one aggregation (grouping sets), over openResourcesByCheck's set of
+// open live findings, without reading any resource ID out. Each finding joins
+// to every control whose pairs (bound as two parallel arrays: controls, then
+// their checks) name its check, so a resource failing two checks of one
+// control counts once for it.
+const openResourceCounts = openFindingsCTE + `
+	SELECT ctl, check_id, uniqExactIf(resource_id, resource_id != ''), toUInt8(countIf(resource_id = '') > 0)
+	FROM (
+		SELECT check_id, resource_id, arrayJoin(arrayFilter((c, k) -> k = check_id, ?, ?)) AS ctl
+		FROM open_findings
+		WHERE source != '` + SourceIaC + `' AND (resource_id = '' OR ` + notVerifiedDead + `)
+	)
+	GROUP BY GROUPING SETS ((ctl), (check_id))`
+
+// liveResourceCond keeps a collapsed finding whose latest resource is not
+// verified gone, by notVerifiedDead's rule (a matched assets row whose
+// liveness is false), scoped to the resources of the one check (bound once);
+// a finding naming no resource stays, as it does in OpenCheckIDs. The inner
+// projection renames before EphemeralLivenessCond reads type/last_seen, as
+// notVerifiedDead does.
+const liveResourceCond = `(argMax(f.resource_id, f.synced_at) = '' OR argMax(f.resource_id, f.synced_at) NOT IN (
+		SELECT id FROM (
+			SELECT id, asset_type AS type, latest_seen AS last_seen FROM (
+				SELECT id, argMax(type, synced_at) AS asset_type, max(last_seen) AS latest_seen
+				FROM assets
+				WHERE id IN (SELECT resource_id FROM findings WHERE check_id = ? AND resource_id != '' AND ` + NotAlertOnlyCond + `)
+				GROUP BY id
+			)
+		) WHERE NOT (` + asset.EphemeralLivenessCond + `)
+	))`
 
 // openResourcesTimeout bounds the export read: it aggregates every open
 // finding of the requested checks.
@@ -83,4 +117,53 @@ func (r *CHRepo) OpenResourceSets(ctx context.Context, checkIDs []string) (map[s
 		return nil, fmt.Errorf("OpenResourceSets: %w", err)
 	}
 	return out, nil
+}
+
+// OpenResourceCounts returns, for the given control/check pairs, the distinct
+// resources with an open live finding per control and per check (a check or
+// control with none is absent), and whether one of their findings names no
+// resource.
+func (r *CHRepo) OpenResourceCounts(ctx context.Context, pairs []ControlCheck) (byControl, byCheck map[string]ResourceCount, err error) {
+	byControl, byCheck = map[string]ResourceCount{}, map[string]ResourceCount{}
+	if len(pairs) == 0 {
+		return byControl, byCheck, nil
+	}
+	qCtx, cancel := context.WithTimeout(ctx, openResourcesTimeout)
+	defer cancel()
+	seen := map[string]bool{}
+	var checks []string
+	ctls, keys := make([]string, 0, len(pairs)), make([]string, 0, len(pairs))
+	for _, p := range pairs {
+		ctls, keys = append(ctls, p.Control), append(keys, p.Check)
+		if !seen[p.Check] {
+			seen[p.Check] = true
+			checks = append(checks, p.Check)
+		}
+	}
+	ph, args := dbutil.CHIn(checks)
+	candidates := fmt.Sprintf(checkCandidates, "check_id IN ("+ph+")")
+	query := fmt.Sprintf(openResourceCounts, candidates, "check_id IN ("+ph+")")
+	args = append(append(args, args...), ctls, keys)
+	err = r.ch.Select(qCtx, func(rows driver.Rows) error {
+		for rows.Next() {
+			var ctl, check string
+			var n uint64 // uniqExact is UInt64; downcast explicitly (CLAUDE.md)
+			var unnamed uint8
+			if err := rows.Scan(&ctl, &check, &n, &unnamed); err != nil {
+				return fmt.Errorf("scan: %w", err)
+			}
+			rc := ResourceCount{Resources: int(n), Unnamed: unnamed != 0}
+			switch {
+			case ctl != "":
+				byControl[ctl] = rc
+			case check != "":
+				byCheck[check] = rc
+			}
+		}
+		return rows.Err()
+	}, query, args...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("OpenResourceCounts: %w", err)
+	}
+	return byControl, byCheck, nil
 }

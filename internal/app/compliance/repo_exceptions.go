@@ -2,8 +2,10 @@ package compliance
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/vulngraph/vulngraph/internal/db/sqlcgen"
@@ -20,7 +22,7 @@ func NewPGExceptionRepo(pool *pgxpool.Pool) *PGExceptionRepo {
 
 func (r *PGExceptionRepo) Upsert(ctx context.Context, e Exception) (Exception, error) {
 	row, err := r.q.UpsertComplianceException(ctx, sqlcgen.UpsertComplianceExceptionParams{
-		ControlID: e.ControlID, ResourceID: e.ResourceID, Reason: e.Reason, CreatedBy: e.CreatedBy, ExpiresAt: e.ExpiresAt,
+		ControlID: e.ControlID, CheckID: e.CheckID, ResourceID: e.ResourceID, Reason: e.Reason, CreatedBy: e.CreatedBy, ExpiresAt: e.ExpiresAt,
 	})
 	if err != nil {
 		return Exception{}, fmt.Errorf("Upsert: %w", err)
@@ -28,8 +30,19 @@ func (r *PGExceptionRepo) Upsert(ctx context.Context, e Exception) (Exception, e
 	return toException(row), nil
 }
 
-func (r *PGExceptionRepo) Delete(ctx context.Context, controlID, resourceID string) error {
-	n, err := r.q.DeleteComplianceException(ctx, sqlcgen.DeleteComplianceExceptionParams{ControlID: controlID, ResourceID: resourceID})
+func (r *PGExceptionRepo) Get(ctx context.Context, controlID, checkID, resourceID string) (Exception, error) {
+	row, err := r.q.GetComplianceException(ctx, sqlcgen.GetComplianceExceptionParams{ControlID: controlID, CheckID: checkID, ResourceID: resourceID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Exception{}, ErrExceptionNotFound
+	}
+	if err != nil {
+		return Exception{}, fmt.Errorf("Get: %w", err)
+	}
+	return toException(row), nil
+}
+
+func (r *PGExceptionRepo) Delete(ctx context.Context, controlID, checkID, resourceID string) error {
+	n, err := r.q.DeleteComplianceException(ctx, sqlcgen.DeleteComplianceExceptionParams{ControlID: controlID, CheckID: checkID, ResourceID: resourceID})
 	if err != nil {
 		return fmt.Errorf("Delete: %w", err)
 	}
@@ -52,6 +65,6 @@ func (r *PGExceptionRepo) List(ctx context.Context) ([]Exception, error) {
 }
 
 func toException(row sqlcgen.ComplianceException) Exception {
-	return Exception{ControlID: row.ControlID, ResourceID: row.ResourceID, Reason: row.Reason,
+	return Exception{ControlID: row.ControlID, CheckID: row.CheckID, ResourceID: row.ResourceID, Reason: row.Reason,
 		CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt}
 }

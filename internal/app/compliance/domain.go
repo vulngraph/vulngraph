@@ -324,11 +324,16 @@ const (
 // not fail on that resource; the finding itself is untouched, and a finding
 // that names no resource is never covered. Made only by a signed-in admin,
 // never automatically, and audited.
+//
+// It covers one check of the control: the same resource failing another of
+// the control's checks still fails it. CreatedBy is a person's email, kept off
+// every surface but a signed-in session (the chat reads this type as JSON).
 type Exception struct {
 	ControlID  string    `json:"control_id"`
+	CheckID    string    `json:"check_id"`
 	ResourceID string    `json:"resource_id"`
 	Reason     string    `json:"reason"`
-	CreatedBy  string    `json:"created_by"`
+	CreatedBy  string    `json:"-"`
 	CreatedAt  time.Time `json:"created_at"`
 	ExpiresAt  time.Time `json:"expires_at"`
 }
@@ -363,6 +368,9 @@ type FailingCheck struct {
 	// ResourcesKnown is false when its findings name no resource.
 	Resources      int  `json:"resources"`
 	ResourcesKnown bool `json:"resources_known"`
+	// Intended counts the resources the check fails on that an unexpired
+	// exception sets aside for the control; Resources leaves them out.
+	Intended int `json:"intended"`
 }
 
 // ResourcePage is one page of a failing check's open live findings

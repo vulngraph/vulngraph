@@ -707,6 +707,30 @@ func TestCHRepo_OpenCheckIDs_SplitsDeclaredFromLive(t *testing.T) {
 	resources, err = repo.OpenResourcesByCheck(ctx, []string{unnamed})
 	require.NoError(t, err)
 	require.NotContains(t, resources, unnamed)
+
+	// Counts per control and per check, with no resource ID read out: the
+	// declaring repository never counts, a control counts a resource once
+	// across its checks, and an unnamed finding marks the count unknown.
+	ctlA, ctlB := "ctl-a-"+suffix, "ctl-b-"+suffix
+	byControl, byCheck, err := repo.OpenResourceCounts(ctx, []ControlCheck{
+		{Control: ctlA, Check: both}, {Control: ctlA, Check: unnamed}, {Control: ctlA, Check: declaredOnly}, {Control: ctlB, Check: both},
+	})
+	require.NoError(t, err)
+	require.Equal(t, ResourceCount{Resources: 1}, byCheck[both])
+	require.Equal(t, ResourceCount{Unnamed: true}, byCheck[unnamed])
+	require.NotContains(t, byCheck, declaredOnly, "an IaC declaration is not live evidence")
+	require.Equal(t, ResourceCount{Resources: 1, Unnamed: true}, byControl[ctlA])
+	require.Equal(t, ResourceCount{Resources: 1}, byControl[ctlB])
+
+	// The live-only list is what compliance counts: the live finding, never the
+	// declaration on the repository.
+	listed, err := repo.List(ctx, Filter{CheckID: both, LiveOnly: true, SortByScore: true})
+	require.NoError(t, err)
+	var listedIDs []string
+	for _, f := range listed {
+		listedIDs = append(listedIDs, f.ID)
+	}
+	require.Equal(t, []string{"iacsplit-live-" + suffix}, listedIDs)
 }
 
 // A finding set larger than findingBatchSize must all land, none dropped at a

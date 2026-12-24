@@ -43,9 +43,12 @@ var ErrCheckNotInControl = errors.New("compliance: check is not mapped to the co
 // ControlResources is one page of the open live findings of one of a
 // control's checks, most urgent first (the findings list's score order), each
 // with its resource, the evidence that fails it, the fix, the owner and any
-// intended exception. The findings are the ones the control's state counts: an
-// IaC declaration or a finding on a resource verified gone is left out, so a
-// page can hold fewer than limit; next_cursor still reads on.
+// intended exception. The findings are the ones the control's state counts
+// (finding.Filter.LiveOnly drops IaC declarations and verified-gone resources
+// in SQL), one row per resource: a second finding on a resource already
+// listed on the page is left out. The check's resources and intended counts
+// mean what the control's do: the remaining failing resources, and those an
+// exception sets aside.
 func (s *Service) ControlResources(ctx context.Context, controlID, checkID, cursor string, limit int) (ResourcePage, error) {
 	if s.drillFindings == nil || s.drillAssets == nil {
 		return ResourcePage{}, errors.New("ControlResources: drill-down is not wired")
@@ -63,15 +66,16 @@ func (s *Service) ControlResources(ctx context.Context, controlID, checkID, curs
 	if limit < 1 || limit > MaxResourcesPage {
 		return ResourcePage{}, fmt.Errorf("%w: limit must be 1-%d", ErrInvalidPage, MaxResourcesPage)
 	}
-	sets, err := s.findings.OpenResourceSets(ctx, []string{checkID})
-	if err != nil {
-		return ResourcePage{}, fmt.Errorf("ControlResources: %w", err)
-	}
 	exc, err := s.activeExceptions(ctx)
 	if err != nil {
 		return ResourcePage{}, fmt.Errorf("ControlResources: %w", err)
 	}
-	f := finding.Filter{CheckID: checkID, SortByScore: true, Limit: limit, Cursor: cursor}
+	excepted := exc[controlID][checkID]
+	check, err := s.checkCounts(ctx, controlID, checkID, excepted)
+	if err != nil {
+		return ResourcePage{}, fmt.Errorf("ControlResources: %w", err)
+	}
+	f := finding.Filter{CheckID: checkID, SortByScore: true, LiveOnly: true, Limit: limit, Cursor: cursor}
 	page, err := s.drillFindings.List(ctx, f)
 	if errors.Is(err, finding.ErrBadCursor) {
 		return ResourcePage{}, fmt.Errorf("%w: invalid cursor", ErrInvalidPage)
@@ -79,18 +83,18 @@ func (s *Service) ControlResources(ctx context.Context, controlID, checkID, curs
 	if err != nil {
 		return ResourcePage{}, fmt.Errorf("ControlResources: %w", err)
 	}
-	cr := sets[checkID]
-	alive := setOf(cr.Resources)
 	var kept []finding.Finding
 	var ids []string
+	listed := map[string]bool{}
 	for _, fnd := range page {
-		if fnd.Source == finding.SourceIaC || fnd.ResourceID == "" && !cr.Unnamed || fnd.ResourceID != "" && !alive[fnd.ResourceID] {
-			continue
-		}
-		kept = append(kept, fnd)
 		if fnd.ResourceID != "" {
+			if listed[fnd.ResourceID] {
+				continue
+			}
+			listed[fnd.ResourceID] = true
 			ids = append(ids, fnd.ResourceID)
 		}
+		kept = append(kept, fnd)
 	}
 	assets, err := s.drillAssets.ByIDs(ctx, ids)
 	if err != nil {
@@ -100,18 +104,40 @@ func (s *Service) ControlResources(ctx context.Context, controlID, checkID, curs
 	for _, a := range assets {
 		byID[a.ID] = a
 	}
-	out := ResourcePage{ControlID: controlID, Check: s.failingCheck(checkID), NextCursor: finding.NextCursor(page, f),
+	out := ResourcePage{ControlID: controlID, Check: check, NextCursor: finding.NextCursor(page, f),
 		Items: make([]ResourceFinding, 0, len(kept))}
-	out.Check.Resources, out.Check.ResourcesKnown = len(cr.Resources), len(cr.Resources) > 0 && !cr.Unnamed
 	for _, fnd := range kept {
 		a, known := byID[fnd.ResourceID]
 		rf := s.resourceFinding(fnd, a, known)
-		if e, set := exc[controlID][fnd.ResourceID]; set && fnd.ResourceID != "" {
+		if e, set := excepted[fnd.ResourceID]; set && fnd.ResourceID != "" {
 			rf.Intended = &e
 		}
 		out.Items = append(out.Items, rf)
 	}
 	return out, nil
+}
+
+// checkCounts is one check's FailingCheck for a control: its remaining failing
+// resources and those an exception sets aside, as the control's rollup counts
+// them. The resource IDs are read only when the check has an exception.
+func (s *Service) checkCounts(ctx context.Context, controlID, checkID string, excepted map[string]Exception) (FailingCheck, error) {
+	fc := s.failingCheck(checkID)
+	live := map[string]bool{checkID: true}
+	exc := map[string]map[string]Exception{}
+	if len(excepted) > 0 {
+		exc[checkID] = excepted
+	}
+	ev, err := s.readLiveEvidence(ctx, live, exceptionIndex{controlID: exc})
+	if err != nil {
+		return FailingCheck{}, fmt.Errorf("checkCounts: %w", err)
+	}
+	if _, open := ev.byCheck[checkID]; !open {
+		fc.ResourcesKnown = true // no open live finding: nothing fails
+		return fc, nil
+	}
+	ce := evidenceFor(Control{ID: controlID, CheckIDs: []string{checkID}}, live, ev, exc)
+	fc.Resources, fc.ResourcesKnown, fc.Intended = ce.remaining[checkID], !ce.unknown[checkID], ce.intendedByCheck[checkID]
+	return fc, nil
 }
 
 func (s *Service) resourceFinding(fnd finding.Finding, a asset.Asset, known bool) ResourceFinding {

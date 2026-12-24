@@ -1648,7 +1648,7 @@ export interface paths {
         };
         /**
          * One page of a failing check's resources, most urgent first
-         * @description The open live findings of check_id, one of the control's checks, in score order: per resource its account, region, environment, owner, the evidence that fails it, the fix, severity, score, must-fix class and any intended exception. An IaC declaration or a finding on a resource verified gone is left out, as the control's state leaves it out, so a page can hold fewer than limit; next_cursor still reads on.
+         * @description The open live findings of check_id, one of the control's checks, in score order: per resource its account, region, environment, owner, the evidence that fails it, the fix, severity, score, must-fix class and any intended exception. An IaC declaration or a finding on a resource verified gone is left out in the query, as the control's state leaves it out, and each resource is one row: a second finding on a resource already listed on the page is left out, so a page can hold fewer than limit; next_cursor still reads on. check.resources and check.intended mean what they do on the control's failing_checks.
          */
         get: operations["getComplianceControlResources"];
         put?: never;
@@ -1669,13 +1669,13 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Mark a failing resource intentionally out of a control's requirement (admin, signed-in session only)
-         * @description A person's decision that one resource is intentionally out of one control's requirement (an ingress load balancer internet-facing by design, a repository public on purpose). Until expires_at the control does not fail on that resource; the finding is untouched, and a finding that names no resource is never covered. Only a resource the control fails on now can be marked (409 otherwise). reason and expires_at (at most 365 days away) are required. Upserts the (control, resource) pair. An API key gets 403. Audited as compliance.exception_create.
+         * Mark a failing resource intentionally out of what one check requires for a control (admin, signed-in session only)
+         * @description A person's decision that one resource is intentionally out of what one check requires for one control (an ingress load balancer internet-facing by design, a repository public on purpose). Until expires_at that check does not fail the control on that resource; the same resource failing another of the control's checks still fails it, the finding is untouched, and a finding that names no resource is never covered. Only a resource the check fails on now can be marked (409 otherwise). check_id, reason and expires_at (at most 365 days away) are required. Upserts the (control, check, resource) triple; re-marking keeps created_by and created_at, and the audit row records the previous expiry and reason. An API key gets 403. Audited as compliance.exception_create.
          */
         post: operations["markComplianceIntended"];
         /**
          * Revoke an intended exception (admin, signed-in session only)
-         * @description Audited as compliance.exception_revoke. The control fails on the resource again.
+         * @description Audited as compliance.exception_revoke. The check fails the control on the resource again. An empty or unknown control, a check that is not the control's, or an empty resource is a 400.
          */
         delete: operations["revokeComplianceIntended"];
         options?: never;
@@ -5066,9 +5066,11 @@ export interface components {
         };
         ComplianceException: {
             control_id: string;
+            check_id: string;
             resource_id: string;
             reason: string;
-            created_by: string;
+            /** @description Who first marked it (an email). Present only for a signed-in session; never for an API key, MCP or the chat. */
+            created_by?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -5081,12 +5083,14 @@ export interface components {
             frameworks: string[];
         };
         FailingCheck: {
+            /** @description Resources the check fails on that an unexpired exception sets aside for the control. They are not in resources. */
+            intended: number;
             check_id: string;
             title: string;
             severity: string;
             /** @description The fix the check prescribes; empty when it names none. */
             remediation: string;
-            /** @description Distinct resources with an open live finding for this check; null when its findings name no resource. */
+            /** @description Distinct resources with an open live finding for this check that no exception sets aside (the remaining failing resources); null when its findings name no resource, so the count is no measurement. */
             resources: number | null;
         };
         ControlStatus: {
@@ -5099,7 +5103,7 @@ export interface components {
             control: components["schemas"]["Control"];
             /** @description The control's checks with an open live finding, in mapping order: what fails it and how to fix each. Empty unless state is failing. */
             failing_checks: components["schemas"]["FailingCheck"][];
-            /** @description Distinct resources with an open live finding on any failing check, under the same definition of open and alive as state. null when a failing check's findings name no resource (unmeasured, never 0) or the control is not failing. */
+            /** @description Distinct resources with an open live finding on any failing check that no exception sets aside (the remaining failing resources), under the same definition of open and alive as state; the ones set aside are intended_resources. null when a failing check's findings name no resource (unmeasured, never 0) or the control is not failing. */
             failing_resources: number | null;
             /** @description Providers whose evidence is stale (see ComplianceCloud.stale): their checks count as unevaluated, so a control whose only checks read a stale cloud is not_assessed, never passing. */
             stale_clouds: string[];
@@ -5215,6 +5219,8 @@ export interface components {
         };
         MarkIntendedRequest: {
             control_id: string;
+            /** @description One of the control's checks; the exception covers this check only. */
+            check_id: string;
             resource_id: string;
             reason: string;
             /** Format: date-time */
@@ -9095,6 +9101,7 @@ export interface operations {
         parameters: {
             query: {
                 control_id: string;
+                check_id: string;
                 resource_id: string;
             };
             header?: never;
@@ -9110,6 +9117,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

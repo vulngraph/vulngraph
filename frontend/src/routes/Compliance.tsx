@@ -432,12 +432,13 @@ function IntendedNote({ c }: { c: ControlStatus }) {
       {open && (
         <ul className="mt-1 space-y-1" onClick={(e) => e.stopPropagation()}>
           {exc.map((x: Exception) => (
-            <li key={x.resource_id} className="flex flex-wrap items-center gap-2" data-testid="intended-exception">
+            <li key={`${x.check_id} ${x.resource_id}`} className="flex flex-wrap items-center gap-2" data-testid="intended-exception">
               <span className="font-mono text-text-2">{x.resource_id}</span>
-              <span>“{x.reason}” · {x.created_by} · <ExpiryLabel expiresAt={x.expires_at} /></span>
+              <span className="font-mono">{x.check_id}</span>
+              <span>“{x.reason}”{x.created_by ? ` · ${x.created_by}` : ""} · <ExpiryLabel expiresAt={x.expires_at} /></span>
               {isAdmin && (
                 <button type="button" className="text-teal hover:underline" disabled={revoke.isPending}
-                  onClick={() => revoke.mutate({ controlId: c.control.id, resourceId: x.resource_id })}>
+                  onClick={() => revoke.mutate({ controlId: c.control.id, checkId: x.check_id, resourceId: x.resource_id })}>
                   Revoke
                 </button>
               )}
@@ -510,7 +511,10 @@ function FailingCheckCard({ controlId, check: f, cluster: cl }: { controlId: str
             {f.severity && <SeverityBadge severity={f.severity} />}
             <span className="font-mono text-[11px] text-text-3">{f.check_id}</span>
           </div>
-          <div className="mt-1 text-[11px] text-text-3">fails on {resourcesLabel(f.resources)}</div>
+          <div className="mt-1 text-[11px] text-text-3">
+            fails on {resourcesLabel(f.resources)}
+            {f.intended > 0 && <>, {f.intended} more marked intended</>}
+          </div>
           {fix && (
             <div className="mt-1.5 text-[11px]">
               <span className="text-text-3">Fix: </span>

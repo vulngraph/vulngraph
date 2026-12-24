@@ -249,6 +249,7 @@ type CodeFixTag struct {
 
 type ComplianceException struct {
 	ControlID  string
+	CheckID    string
 	ResourceID string
 	Reason     string
 	CreatedBy  string

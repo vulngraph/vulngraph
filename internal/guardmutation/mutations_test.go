@@ -10590,6 +10590,20 @@ var mutations = []Mutation{
 		Why:  "one transient dial failure excludes a region, so its controls pass without it after a single bad sweep",
 	},
 	{
+		Guard: "TestService_ComplianceReadsExcludeAdminExcludedRegions", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/service.go",
+		Old:  "ids, err := s.repo.OpenCheckIDs(ctx, source, s.excludedScopes(ctx))",
+		New:  "ids, err := s.repo.OpenCheckIDs(ctx, source, nil)",
+		Why:  "a last-known finding in an admin-excluded region fails a control whose scope says the region is not assessed",
+	},
+	{
+		Guard: "TestExcluding_RewritesTheLivenessGate", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/repo_excluded.go",
+		Old:  "\tif len(excl) == 0 {\n\t\treturn query, args, nil\n\t}",
+		New:  "\tif true {\n\t\treturn query, args, nil\n\t}",
+		Why:  "the excluded scopes reach the read but its SQL still counts their findings",
+	},
+	{
 		Guard: "TestList_RiskOrderListsUnscoredAssetsLast", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_list_tail.go",
 		Old:  "func hasTail(req ListRequest) bool { return !req.Risk.Any() }",

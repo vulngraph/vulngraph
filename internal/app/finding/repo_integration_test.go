@@ -634,7 +634,7 @@ func TestCHRepo_OpenCheckIDs_ExcludesResolved(t *testing.T) {
 			Score: 60, ScoreBand: "high", EnrichedAt: now, DetectedAt: now},
 	}))
 
-	ids, err := repo.OpenCheckIDs(ctx, src)
+	ids, err := repo.OpenCheckIDs(ctx, src, nil)
 	require.NoError(t, err)
 	require.Contains(t, ids.Live, checkID, "an open finding's check_id must be reported")
 
@@ -647,7 +647,7 @@ func TestCHRepo_OpenCheckIDs_ExcludesResolved(t *testing.T) {
 			ResolvedAt: now.Add(time.Second)},
 	}))
 
-	ids, err = repo.OpenCheckIDs(ctx, src)
+	ids, err = repo.OpenCheckIDs(ctx, src, nil)
 	require.NoError(t, err)
 	require.NotContains(t, ids.Live, checkID, "a resolved finding's check_id must not keep a compliance control failing forever")
 }
@@ -679,14 +679,14 @@ func TestCHRepo_OpenCheckIDs_SplitsDeclaredFromLive(t *testing.T) {
 			Title: "live", ResourceID: liveRes, CheckID: both, DetectedAt: now},
 	}))
 
-	ids, err := repo.OpenCheckIDs(ctx, "")
+	ids, err := repo.OpenCheckIDs(ctx, "", nil)
 	require.NoError(t, err)
 	require.Contains(t, ids.Declared, declaredOnly)
 	require.NotContains(t, ids.Live, declaredOnly, "an IaC declaration is not live evidence")
 	require.Contains(t, ids.Live, both)
 	require.Contains(t, ids.Declared, both)
 
-	resources, err := repo.OpenResourcesByCheck(ctx, []string{declaredOnly, both})
+	resources, err := repo.OpenResourcesByCheck(ctx, []string{declaredOnly, both}, nil)
 	require.NoError(t, err)
 	require.NotContains(t, resources, declaredOnly)
 	require.Equal(t, []string{liveRes}, resources[both], "the declaring repository is not a failing resource")
@@ -698,13 +698,13 @@ func TestCHRepo_OpenCheckIDs_SplitsDeclaredFromLive(t *testing.T) {
 	t.Cleanup(func() { _ = ch.Exec(ctx, "ALTER TABLE findings DELETE WHERE check_id = ?", unnamed) })
 	require.NoError(t, repo.Upsert(ctx, []Finding{{ID: "iacsplit-unnamed-" + suffix, Source: "cspm", Type: "misconfiguration",
 		Severity: SeverityHigh, Title: "unnamed", CheckID: unnamed, DetectedAt: now}}))
-	sets, err := repo.OpenResourceSets(ctx, []string{declaredOnly, both, unnamed})
+	sets, err := repo.OpenResourceSets(ctx, []string{declaredOnly, both, unnamed}, nil)
 	require.NoError(t, err)
 	require.NotContains(t, sets, declaredOnly, "an IaC declaration is not live evidence")
 	require.Equal(t, CheckResources{Resources: []string{liveRes}}, sets[both])
 	require.True(t, sets[unnamed].Unnamed)
 	require.Empty(t, sets[unnamed].Resources)
-	resources, err = repo.OpenResourcesByCheck(ctx, []string{unnamed})
+	resources, err = repo.OpenResourcesByCheck(ctx, []string{unnamed}, nil)
 	require.NoError(t, err)
 	require.NotContains(t, resources, unnamed)
 
@@ -714,7 +714,7 @@ func TestCHRepo_OpenCheckIDs_SplitsDeclaredFromLive(t *testing.T) {
 	ctlA, ctlB := "ctl-a-"+suffix, "ctl-b-"+suffix
 	byControl, byCheck, err := repo.OpenResourceCounts(ctx, []ControlCheck{
 		{Control: ctlA, Check: both}, {Control: ctlA, Check: unnamed}, {Control: ctlA, Check: declaredOnly}, {Control: ctlB, Check: both},
-	})
+	}, nil)
 	require.NoError(t, err)
 	require.Equal(t, ResourceCount{Resources: 1}, byCheck[both])
 	require.Equal(t, ResourceCount{Unnamed: true}, byCheck[unnamed])
@@ -1002,13 +1002,13 @@ func TestCHRepo_CurrentCheckMembership(t *testing.T) {
 		require.Equal(t, 1, n)
 	})
 	t.Run("compliance export", func(t *testing.T) {
-		resources, err := repo.OpenResourcesByCheck(ctx, []string{check, oldCheck})
+		resources, err := repo.OpenResourcesByCheck(ctx, []string{check, oldCheck}, nil)
 		require.NoError(t, err)
 		require.Len(t, resources, 1)
 		require.ElementsMatch(t, []string{"new-host", "other-host"}, resources[check])
 	})
 	t.Run("compliance rollup", func(t *testing.T) {
-		checks, err := repo.OpenCheckIDs(ctx, src)
+		checks, err := repo.OpenCheckIDs(ctx, src, nil)
 		require.NoError(t, err)
 		require.ElementsMatch(t, []string{check, src + "-other"}, checks.Live)
 		require.Empty(t, checks.Declared)

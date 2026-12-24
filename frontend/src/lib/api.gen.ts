@@ -2941,6 +2941,8 @@ export interface components {
             owner_known: boolean;
             /** @description False when the worst finding could not be read: why is then absent, which is not "no findings". */
             why_known: boolean;
+            /** @description True when the connector that collected the asset has its region excluded by an admin: the row is last known, not re-read and not retired, and its findings do not fail a control. */
+            excluded_region?: boolean;
             why?: components["schemas"]["AssetWhy"];
             footprint?: components["schemas"]["AssetFootprint"];
             /** @description What the search matched on this row, e.g. "matched private IP 10.1.2.3 in 10.1.0.0/16". Absent with no search, or when the match is in a field the row does not show. */

@@ -39,7 +39,7 @@ export function excludedRegionsText(c: ComplianceCloud): string {
   const parts = regions.map((r) => {
     const why = r.reason === "unreachable"
       ? "unreachable from the collector's network, never read"
-      : "excluded by an admin";
+      : "excluded by an admin; inventory read there before is last known and fails no control";
     return `${r.region} (${why}; ${r.connector_name || r.connector_id})`;
   });
   return `not assessed in ${parts.join(", ")}`;

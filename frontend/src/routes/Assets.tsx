@@ -275,6 +275,12 @@ function NameCell({ a, member, open, onToggle }: { a: AssetRow; member: boolean;
           </span>
         </span>
         {a.matched_on && <span className="block text-[11px] text-teal">{a.matched_on}</span>}
+        {a.excluded_region && (
+          <span className="block text-[11px] text-amber" data-testid="excluded-region"
+            title="An admin excluded this region from the connector: the row is not re-read or retired, and its findings fail no control.">
+            region excluded · last known
+          </span>
+        )}
       </span>
     </div>
   );

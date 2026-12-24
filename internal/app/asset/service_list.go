@@ -55,6 +55,9 @@ type ListRepo interface {
 // OwnerKnown and FootprintKnown false mean unmeasured, never "none".
 type ListedAsset struct {
 	Asset
+	// ExcludedRegion: the collecting connector's admin excluded the asset's
+	// region, so this row is last known (Lister.markExcluded).
+	ExcludedRegion bool
 	Risk           AssetRisk
 	RiskKnown      bool
 	Top            *TopFinding // nil with TopKnown: no open finding
@@ -113,6 +116,7 @@ type Lister struct {
 	ranker    RiskRanker
 	ownerKeys []string
 	ranks     rankCache
+	excluded  ExcludedRegions
 }
 
 // NewLister builds the Assets page reader. risk and ranker nil leave the
@@ -153,6 +157,7 @@ func (l *Lister) Page(ctx context.Context, req ListRequest) (Page, error) {
 		return Page{}, err
 	}
 	l.explain(ctx, &page, f.Term, req.Rank != "")
+	l.markExcluded(ctx, &page)
 	page.Items = groupBySource(page.Items)
 	if req.Rank != "" || req.Risk.Any() {
 		page = l.scoped(f, page)

@@ -336,7 +336,7 @@ func (f *fakeRepo) CountByCheckID(_ context.Context, source, checkID string) (in
 	return len(seen), nil
 }
 
-func (f *fakeRepo) OpenResourcesByCheck(_ context.Context, checkIDs []string) (map[string][]string, error) {
+func (f *fakeRepo) OpenResourcesByCheck(_ context.Context, checkIDs []string, _ []ExcludedScope) (map[string][]string, error) {
 	want := map[string]bool{}
 	for _, id := range checkIDs {
 		want[id] = true
@@ -350,12 +350,12 @@ func (f *fakeRepo) OpenResourcesByCheck(_ context.Context, checkIDs []string) (m
 	return out, nil
 }
 
-func (f *fakeRepo) OpenResourceCounts(context.Context, []ControlCheck) (map[string]ResourceCount, map[string]ResourceCount, error) {
+func (f *fakeRepo) OpenResourceCounts(context.Context, []ControlCheck, []ExcludedScope) (map[string]ResourceCount, map[string]ResourceCount, error) {
 	return map[string]ResourceCount{}, map[string]ResourceCount{}, nil
 }
 
-func (f *fakeRepo) OpenResourceSets(ctx context.Context, checkIDs []string) (map[string]CheckResources, error) {
-	named, err := f.OpenResourcesByCheck(ctx, checkIDs)
+func (f *fakeRepo) OpenResourceSets(ctx context.Context, checkIDs []string, excl []ExcludedScope) (map[string]CheckResources, error) {
+	named, err := f.OpenResourcesByCheck(ctx, checkIDs, excl)
 	out := map[string]CheckResources{}
 	for id, rs := range named {
 		out[id] = CheckResources{Resources: rs}
@@ -363,7 +363,7 @@ func (f *fakeRepo) OpenResourceSets(ctx context.Context, checkIDs []string) (map
 	return out, err
 }
 
-func (f *fakeRepo) OpenCheckIDs(_ context.Context, _ string) (OpenChecks, error) {
+func (f *fakeRepo) OpenCheckIDs(_ context.Context, _ string, _ []ExcludedScope) (OpenChecks, error) {
 	live, declared := map[string]bool{}, map[string]bool{}
 	for _, fnd := range f.stored {
 		switch {

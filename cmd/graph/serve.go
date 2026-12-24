@@ -195,7 +195,9 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithResolveObserver(enrichcache.NewService(enrichcache.NewPGRepo(pool))).
 		// A manual resolve is audited; on an API key it must pass the same
 		// rule as MCP suppress_finding.
-		WithAudit(adminAudit).WithAgentGuard(enrich.AgentRefusal)
+		WithAudit(adminAudit).WithAgentGuard(enrich.AgentRefusal).
+		// Findings in an admin-excluded region are last known: they fail no control.
+		WithExcludedScopes(excludedFindingScopes(connectorSvc))
 	// PurgeAndDelete (the confirmed-dead-account admin action) needs both
 	// domains; every other connector operation on this server never touches
 	// them, which is why this is a separate wiring step rather than a
@@ -309,7 +311,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	var findingCtxBlast respond.BlastRadiusProvider = assetSvc
 	// The finding rollup is the one risk every reachable-asset list ranks by.
 	assetRisk := httpsrv.AssetRiskProvider(findingSvc)
-	assetList := asset.NewLister(assetSvc, assetCHRepo, assetRisk, httpsrv.AssetRiskRanker(findingSvc), ownerTagKeys(getenv))
+	assetList := asset.NewLister(assetSvc, assetCHRepo, assetRisk, httpsrv.AssetRiskRanker(findingSvc), ownerTagKeys(getenv)).
+		WithExcludedRegions(excludedRegionsByConnector(connectorSvc))
 	findingCtxSvc := findingctx.NewService(
 		findingSvc,
 		newFindingReadService(findingCtxBlast, findingSvc, assetSvc, signalRepo, serveEPSS(ctx, feeds), ownerTagKeys(getenv)).WithRisk(assetRisk),

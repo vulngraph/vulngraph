@@ -26,10 +26,10 @@ type Repo interface {
 	ByIDs(ctx context.Context, ids []string) ([]Finding, error)
 	ByResourceIDs(ctx context.Context, ids []string) ([]Finding, error)
 	OpenKeysByConnector(ctx context.Context, source, connectorID string) ([]OpenKey, error)
-	OpenCheckIDs(ctx context.Context, source string) (OpenChecks, error)
-	OpenResourcesByCheck(ctx context.Context, checkIDs []string) (map[string][]string, error)
-	OpenResourceSets(ctx context.Context, checkIDs []string) (map[string]CheckResources, error)
-	OpenResourceCounts(ctx context.Context, pairs []ControlCheck) (byControl, byCheck map[string]ResourceCount, err error)
+	OpenCheckIDs(ctx context.Context, source string, excl []ExcludedScope) (OpenChecks, error)
+	OpenResourcesByCheck(ctx context.Context, checkIDs []string, excl []ExcludedScope) (map[string][]string, error)
+	OpenResourceSets(ctx context.Context, checkIDs []string, excl []ExcludedScope) (map[string]CheckResources, error)
+	OpenResourceCounts(ctx context.Context, pairs []ControlCheck, excl []ExcludedScope) (byControl, byCheck map[string]ResourceCount, err error)
 	CountByCheckID(ctx context.Context, source, checkID string) (int, error)
 	UnenrichedCounts(ctx context.Context) ([]SeverityCount, error)
 	MustFixCoverage(ctx context.Context) ([]ClassificationCoverage, error)
@@ -49,6 +49,40 @@ type Service struct {
 	agent        func(Finding) string // AgentRefusal; nil refuses every API-key resolve
 	// summaries shares one overview scan per source between requests.
 	summaries summarySnapshots
+	// excluded lists the regions admins excluded from collection; nil reads
+	// none (WithExcludedScopes).
+	excluded ExcludedScopes
+}
+
+// ExcludedScopes lists the regions admins excluded from their connectors'
+// collection. cmd/graph adapts connector.Service to it.
+type ExcludedScopes interface {
+	ExcludedScopes(ctx context.Context) ([]ExcludedScope, error)
+}
+
+// ExcludedScopesFunc adapts a closure to ExcludedScopes.
+type ExcludedScopesFunc func(ctx context.Context) ([]ExcludedScope, error)
+
+func (f ExcludedScopesFunc) ExcludedScopes(ctx context.Context) ([]ExcludedScope, error) {
+	return f(ctx)
+}
+
+// WithExcludedScopes drops admin-excluded regions' findings from the
+// compliance reads. Call once at construction.
+func (s *Service) WithExcludedScopes(e ExcludedScopes) *Service { s.excluded = e; return s }
+
+// excludedScopes reads the excluded regions. A failed read excludes nothing:
+// the region's findings then count as failing evidence, never as a pass.
+func (s *Service) excludedScopes(ctx context.Context) []ExcludedScope {
+	if s.excluded == nil {
+		return nil
+	}
+	excl, err := s.excluded.ExcludedScopes(ctx)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("finding: excluded regions unreadable — their findings still count for compliance")
+		return nil
+	}
+	return excl
 }
 
 func NewService(repo Repo) *Service { return &Service{repo: repo} }
@@ -390,7 +424,7 @@ func (s *Service) OpenKeysByConnector(ctx context.Context, source, connectorID s
 // split into live and declared (SourceIaC) evidence, optionally scoped by
 // source. Used by compliance without pagination.
 func (s *Service) OpenCheckIDs(ctx context.Context, source string) (OpenChecks, error) {
-	ids, err := s.repo.OpenCheckIDs(ctx, source)
+	ids, err := s.repo.OpenCheckIDs(ctx, source, s.excludedScopes(ctx))
 	if err != nil {
 		return OpenChecks{}, fmt.Errorf("OpenCheckIDs: %w", err)
 	}
@@ -401,7 +435,7 @@ func (s *Service) OpenCheckIDs(ctx context.Context, source string) (OpenChecks, 
 // with an open live finding — the same open-and-alive set OpenCheckIDs reads.
 // Used by the compliance auditor export.
 func (s *Service) OpenResourcesByCheck(ctx context.Context, checkIDs []string) (map[string][]string, error) {
-	out, err := s.repo.OpenResourcesByCheck(ctx, checkIDs)
+	out, err := s.repo.OpenResourcesByCheck(ctx, checkIDs, s.excludedScopes(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("OpenResourcesByCheck: %w", err)
 	}
@@ -412,7 +446,7 @@ func (s *Service) OpenResourcesByCheck(ctx context.Context, checkIDs []string) (
 // per control and per check of the given pairs, reading no resource ID out.
 // Used by the compliance control rollup on every read.
 func (s *Service) OpenResourceCounts(ctx context.Context, pairs []ControlCheck) (map[string]ResourceCount, map[string]ResourceCount, error) {
-	byControl, byCheck, err := s.repo.OpenResourceCounts(ctx, pairs)
+	byControl, byCheck, err := s.repo.OpenResourceCounts(ctx, pairs, s.excludedScopes(ctx))
 	if err != nil {
 		return nil, nil, fmt.Errorf("OpenResourceCounts: %w", err)
 	}
@@ -423,7 +457,7 @@ func (s *Service) OpenResourceCounts(ctx context.Context, pairs []ControlCheck) 
 // finding names no resource. Used by the compliance control rollup, where a
 // person's per-resource exception can never cover an unnamed finding.
 func (s *Service) OpenResourceSets(ctx context.Context, checkIDs []string) (map[string]CheckResources, error) {
-	out, err := s.repo.OpenResourceSets(ctx, checkIDs)
+	out, err := s.repo.OpenResourceSets(ctx, checkIDs, s.excludedScopes(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("OpenResourceSets: %w", err)
 	}

@@ -48,6 +48,9 @@ type AssetRowResponse struct {
 	MatchedOn string             `json:"matched_on,omitempty"`
 	Group     *groupResponse     `json:"group,omitempty"`
 	Members   []AssetRowResponse `json:"members,omitempty"`
+	// ExcludedRegion: its collecting connector's admin excluded the asset's
+	// region, so the row is last known, not re-read and not retired.
+	ExcludedRegion bool `json:"excluded_region,omitempty"`
 }
 
 type whyResponse struct {
@@ -166,6 +169,7 @@ func rowResponse(it ListedAsset, names map[string]string) AssetRowResponse {
 		AssetResponse: toAssetResponse(it.Asset, it.Risk, it.RiskKnown),
 		Kind:          KindOf(it.Type), AccountName: names[it.AccountID],
 		OwnerKnown: it.OwnerKnown, WhyKnown: it.TopKnown, MatchedOn: it.Match, ExposureKnown: it.ExposureKnown,
+		ExcludedRegion: it.ExcludedRegion,
 	}
 	out.ExposureTier = it.Exposure
 	if it.OwnerKnown {

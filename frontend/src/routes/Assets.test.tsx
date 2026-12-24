@@ -338,3 +338,12 @@ test("an export that hits its request bound says it is incomplete and why", asyn
     HTMLAnchorElement.prototype.click = origClick;
   }
 });
+
+test("a row in an admin-excluded region says it is last known", async () => {
+  serve(() => ({ items: [{ ...ec2, excluded_region: true }, { ...ec2, id: "i-2", name: "web-2" }], sort: "last_seen" }));
+  renderApp("/investigate/assets?sort=last_seen");
+  expect(await screen.findByText("web-2")).toBeInTheDocument();
+  const marks = screen.getAllByTestId("excluded-region");
+  expect(marks).toHaveLength(1);
+  expect(marks[0]).toHaveTextContent("region excluded · last known");
+});

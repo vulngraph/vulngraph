@@ -693,7 +693,7 @@ const notVerifiedDead = `resource_id NOT IN (
 
 // OpenCheckIDs returns the check_ids with at least one current finding, split
 // into live and declared (SourceIaC) evidence. source="" means all sources.
-func (r *CHRepo) OpenCheckIDs(ctx context.Context, source string) (OpenChecks, error) {
+func (r *CHRepo) OpenCheckIDs(ctx context.Context, source string, excl []ExcludedScope) (OpenChecks, error) {
 	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
@@ -703,10 +703,13 @@ func (r *CHRepo) OpenCheckIDs(ctx context.Context, source string) (OpenChecks, e
 		innerWhere = "WHERE source = ?"
 		args = append(args, source)
 	}
-	query := fmt.Sprintf(distinctCheckIDs, innerWhere, "check_id != ''")
+	query, args, err := excluding(fmt.Sprintf(distinctCheckIDs, innerWhere, "check_id != ''"), args, excl)
+	if err != nil {
+		return OpenChecks{}, fmt.Errorf("OpenCheckIDs: %w", err)
+	}
 
 	var out OpenChecks
-	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
+	err = r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {
 			var id string
 			var declared bool

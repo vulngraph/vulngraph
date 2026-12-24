@@ -68,8 +68,8 @@ const openResourcesTimeout = 30 * time.Second
 // OpenResourcesByCheck returns check_id → distinct resource IDs with an open
 // live finding, for the given checks. A check with no open resource-bearing
 // finding is absent from the map.
-func (r *CHRepo) OpenResourcesByCheck(ctx context.Context, checkIDs []string) (map[string][]string, error) {
-	sets, err := r.OpenResourceSets(ctx, checkIDs)
+func (r *CHRepo) OpenResourcesByCheck(ctx context.Context, checkIDs []string, excl []ExcludedScope) (map[string][]string, error) {
+	sets, err := r.OpenResourceSets(ctx, checkIDs, excl)
 	if err != nil {
 		return nil, fmt.Errorf("OpenResourcesByCheck: %w", err)
 	}
@@ -90,7 +90,7 @@ func namedResources(sets map[string]CheckResources) map[string][]string {
 // OpenResourceSets returns, per check with an open live finding among
 // checkIDs, the distinct resources those findings name and whether one of them
 // names none.
-func (r *CHRepo) OpenResourceSets(ctx context.Context, checkIDs []string) (map[string]CheckResources, error) {
+func (r *CHRepo) OpenResourceSets(ctx context.Context, checkIDs []string, excl []ExcludedScope) (map[string]CheckResources, error) {
 	out := map[string]CheckResources{}
 	if len(checkIDs) == 0 {
 		return out, nil
@@ -99,9 +99,11 @@ func (r *CHRepo) OpenResourceSets(ctx context.Context, checkIDs []string) (map[s
 	defer cancel()
 	ph, args := dbutil.CHIn(checkIDs)
 	candidates := fmt.Sprintf(checkCandidates, "check_id IN ("+ph+")")
-	query := fmt.Sprintf(openResourcesByCheck, candidates, "check_id IN ("+ph+")")
-	args = append(args, args...)
-	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
+	query, args, err := excluding(fmt.Sprintf(openResourcesByCheck, candidates, "check_id IN ("+ph+")"), append(args, args...), excl)
+	if err != nil {
+		return nil, fmt.Errorf("OpenResourceSets: %w", err)
+	}
+	err = r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {
 			var id string
 			var resources []string
@@ -123,7 +125,7 @@ func (r *CHRepo) OpenResourceSets(ctx context.Context, checkIDs []string) (map[s
 // resources with an open live finding per control and per check (a check or
 // control with none is absent), and whether one of their findings names no
 // resource.
-func (r *CHRepo) OpenResourceCounts(ctx context.Context, pairs []ControlCheck) (byControl, byCheck map[string]ResourceCount, err error) {
+func (r *CHRepo) OpenResourceCounts(ctx context.Context, pairs []ControlCheck, excl []ExcludedScope) (byControl, byCheck map[string]ResourceCount, err error) {
 	byControl, byCheck = map[string]ResourceCount{}, map[string]ResourceCount{}
 	if len(pairs) == 0 {
 		return byControl, byCheck, nil
@@ -142,8 +144,10 @@ func (r *CHRepo) OpenResourceCounts(ctx context.Context, pairs []ControlCheck) (
 	}
 	ph, args := dbutil.CHIn(checks)
 	candidates := fmt.Sprintf(checkCandidates, "check_id IN ("+ph+")")
-	query := fmt.Sprintf(openResourceCounts, candidates, "check_id IN ("+ph+")")
-	args = append(append(args, args...), ctls, keys)
+	query, args, err := excluding(fmt.Sprintf(openResourceCounts, candidates, "check_id IN ("+ph+")"), append(append(args, args...), ctls, keys), excl)
+	if err != nil {
+		return nil, nil, fmt.Errorf("OpenResourceCounts: %w", err)
+	}
 	err = r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {
 			var ctl, check string

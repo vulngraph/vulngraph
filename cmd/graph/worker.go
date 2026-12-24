@@ -293,7 +293,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		enrich.PrincipalClass{},        // human/non-production naming hints; role names never establish a control
 		// Must-fix prioritization sources: actually-reachable promotion +
 		// unreachable/compensating-control/age demotion — evidence-backed urgency.
-		enrich.InternetReach{Reach: reachProvider},
+		enrich.InternetReach{Reach: reachProvider, Exposure: assetSvc},
 		enrich.IdentityHygiene{Assets: assetSvc, Edges: assetSvc, SSO: ssoResolver},
 		enrich.FindingAge{},
 		// DNS-resolution source: confirms dangling subdomain-takeover
@@ -320,6 +320,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		// traversal scoring uses, instead of going unmeasured whenever the graph engine alone
 		// is down while scoring still has a working fallback.
 		enrich.WithMustFixProviders(reachProvider, blastSource),
+		enrich.WithExposureTier(assetSvc),
 		// Must-fix for supply-chain package findings (a coverage gap): a
 		// package purl is never an asset.Assets row, so the reach/blast lookups
 		// above never resolve for supply_chain/package findings — they sat with

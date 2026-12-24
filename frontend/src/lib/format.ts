@@ -130,16 +130,17 @@ export function bandTone(band?: string): string {
 }
 
 const BAND_LABEL: Record<ScoreBand, string> = {
-  page: "critical",
-  high: "high",
-  pipeline: "medium",
+  page: "top band",
+  high: "high band",
+  pipeline: "medium band",
   monitor: "monitor",
 };
 
 // bandLabel maps the wire-level band name (page/high/pipeline/monitor — the
 // enrich pipeline's own vocabulary for what each score range triggers) to the
-// word people read. The lowest band keeps its own name: calling it "low"
-// collides with the scanner's "low" severity, which is a different scale.
+// words people read. Each label names a band, never a bare severity word: a
+// "Critical" score chip was read as the scanner's critical severity, which is
+// a different scale (Home calls the page band the top risk band).
 export function bandLabel(band?: string): string {
   return band && band in BAND_LABEL ? BAND_LABEL[band as ScoreBand] : "";
 }
@@ -180,6 +181,30 @@ export function stripVersionSuffix(v: string): string {
 //     rules apply (no pkg:/k8s/GCP cases).
 //   maxLen — length before falling back to a truncated form (default 50; the
 //     decision views pass 60).
+// distinctResourceLabels shortens each resource id for a list, and lengthens
+// only the ones whose short form would collide with a different resource's:
+// "root" for the root user of every account says nothing about which one, so
+// those rows get the ARN with its account. Keyed by the full id.
+export function distinctResourceLabels(ids: (string | undefined)[]): Map<string, string> {
+  const unique = [...new Set(ids.filter((id): id is string => !!id))];
+  const owners = (label: (id: string) => string) => {
+    const by = new Map<string, number>();
+    for (const id of unique) by.set(label(id), (by.get(label(id)) ?? 0) + 1);
+    return by;
+  };
+  const short = (id: string) => shortenId(id);
+  const typed = (id: string) => shortenId(id, { keepArnType: true });
+  const shortCount = owners(short);
+  const typedCount = owners(typed);
+  const out = new Map<string, string>();
+  for (const id of unique) {
+    if (shortCount.get(short(id)) === 1) out.set(id, short(id));
+    else if (typedCount.get(typed(id)) === 1) out.set(id, typed(id));
+    else out.set(id, id);
+  }
+  return out;
+}
+
 export function shortenId(id?: string, opts?: { keepArnType?: boolean; maxLen?: number }): string {
   if (!id) return "—";
   const maxLen = opts?.maxLen ?? 50;

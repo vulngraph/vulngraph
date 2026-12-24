@@ -6,12 +6,21 @@ export type NetworkAddress = {
   domain?: string;
   private_ip?: string;
   endpoint?: string;
+  metadata?: Record<string, string>;
 };
 
 // NetworkCell shows the most public address first: a public IP or domain (the
 // globe marks a public address, not an exposure verdict, which is the
-// exposure_tier's); otherwise the private IP / endpoint; else —.
+// exposure_tier's); otherwise the private IP / endpoint; else —. A record in a
+// private DNS zone (metadata private=true) names a private address: no globe.
 export function NetworkCell({ a }: { a: NetworkAddress }) {
+  if (a.domain && !a.public_ip && a.metadata?.private === "true") {
+    return (
+      <span className="block max-w-[200px] truncate font-mono text-[11px] text-text-3" title={`${a.domain} (private DNS zone)`}>
+        {a.domain}
+      </span>
+    );
+  }
   if (a.public_ip) {
     return (
       <Link to="/investigate/assets" search={{ q: a.public_ip } as Record<string,string>} className="inline-flex items-center gap-1.5" title={`Filter assets by IP: ${a.public_ip}`}>

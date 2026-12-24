@@ -52,8 +52,8 @@ system. At phone width tables keep their key columns and the page never scrolls 
 
 | Page | What it shows |
 |---|---|
-| Home | The estate at a glance: findings in the top risk band, connectors synced, posture (failing, partially assessed and not assessed controls apart) and the decisions waiting for a person |
-| Findings | Three tabs. **Must-fix class** (the default) is the evidence-based [must-fix](capabilities.md#prioritisation) set, which is not the score band Home counts; when it is empty it says no finding is currently classed must-fix and counts the unclassified and elevated ones, never that nothing is reachable. **Start here** lists high-signal findings that are structurally safe to fix. **All** is every open finding, ranked by score; a link from another page that names a filter opens it. A grouped row shows a fix only when every instance shares it, otherwise "fixes differ per instance". An AWS role's or user's blast radius reads "at least N" |
+| Home | The estate at a glance: the Urgent findings (the Findings Urgent tab), findings in the top score band (a band, not the Urgent set), connectors synced, posture (failing, partially assessed and not assessed controls apart) and the decisions waiting for a person |
+| Findings | Three tabs, each with its count. **Urgent** (the default unless it is empty) is the evidence-based [must-fix](capabilities.md#prioritisation) class: a real attack path that is exploitable, an active threat, or a live leaked key, with a "why urgent" chip on each row. It is not the score band Home's top-band card counts; when it is empty it says no finding is currently urgent, counts the unclassified and elevated ones and links the elevated set, never that nothing is reachable. **Quick wins** lists low-risk fixes with evidence that the resource is not internet-facing or production; unknown never qualifies. **All** is every open finding, ranked by score; a link from another page that names a filter opens it. Old `?view=mustFix` and `?view=startHere` links open Urgent and Quick wins. A grouped row shows a fix only when every instance shares it, otherwise "fixes differ per instance". An AWS role's or user's blast radius reads "at least N" |
 | Decisions | What was proposed, the exact plan, and who approved, denied or asked for changes. A read-only `observe` decision is labelled **Read-only**; the safe-to-fix band grades only state-changing ones |
 | Posture | Controls by framework. Only live evidence fails a control; a check found only in a repository's Terraform or manifests is shown as "declared in code" beside it, never as a failure. When a cloud's evidence is stale the banner names the connectors behind it and why; its controls cannot pass, and one failing on a live finding stays failing |
 | Drift | Inventory changes since the last sync: new assets, new exposures and exposures removed. A new asset reads "created" or "launched" only when its own creation time is within a day of first being seen; otherwise "first seen", which may also mean newly readable |
@@ -78,7 +78,7 @@ What you should see, and when:
 | About 5 minutes after the worker starts | The graph: attack paths, blast radius, the Graph page queries |
 | About 12 to 16 minutes after the worker starts | Known-exploited and package vulnerability findings, which need internet access to OSV and the CISA KEV feed |
 
-Then try the [examples](examples.md): ask the graph a question, open the "must fix" finding, trace a package
+Then try the [examples](examples.md): ask the graph a question, open the Urgent finding, trace a package
 to its repository. The [query cookbook](queries.md) lists every ready-made query.
 
 To see the checks without the stack at all: `docker compose exec serve /graph scan demo`, or install the CLI

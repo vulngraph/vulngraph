@@ -1,9 +1,9 @@
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { ShieldCheck } from "lucide-react";
 import {
   useAssetLocations, useBelief, useEscalationPaths, useFinding,
 } from "../lib/queries";
-import { emptyBlastText, escalationAnswers } from "../lib/findingSignals";
+import { emptyBlastText, escalationAnswers, regionRows } from "../lib/findingSignals";
 import { BackLink, Card, ErrorNote, KevBadge, Loading, ScoreBadge, SeverityBadge } from "../components/ui";
 import { MustFixBadge } from "../components/MustFixBadge";
 import { BeliefPanel } from "../components/BeliefPanel";
@@ -79,7 +79,7 @@ export function FindingDetail() {
           <ScoreBadge score={f.score} band={f.score_band} />
           <SeverityBadge severity={f.severity} />
           {f.known_exploited && <KevBadge />}
-          <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} />
+          <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} publicAccess={f.exposure?.internet_facing} />
           <ExposureEvidence exposure={f.exposure} />
           {f.resource_id && !escalation.isLoading && escalation.data && (
             escalation.data.chains > 0 ? (
@@ -183,7 +183,18 @@ export function FindingDetail() {
         <Card>
           <SectionTitle>Affected resource</SectionTitle>
           <dl className="space-y-1.5 text-xs">
-            <Row label="Resource" value={cleanResourceId(f.resource_id)} mono={!!(f.resource_id)} />
+            {f.resource_id ? (
+              <div className="flex justify-between gap-4">
+                <dt className="shrink-0 text-text-3">Resource</dt>
+                <dd className="min-w-0 truncate text-right font-mono text-[11px]" title={f.resource_id}>
+                  <Link to="/investigate/assets/$id" params={{ id: f.resource_id }} className="text-teal hover:underline">
+                    {cleanResourceId(f.resource_id)}
+                  </Link>
+                </dd>
+              </div>
+            ) : (
+              <Row label="Resource" value="—" />
+            )}
             {f.resource_id && f.resource_id !== cleanResourceId(f.resource_id) && (
               <div className="flex justify-between gap-4">
                 <dt className="text-text-3">Full ID</dt>
@@ -192,7 +203,7 @@ export function FindingDetail() {
             )}
             <Row label="Type" value={f.resource_type ? assetTypeLabel(f.resource_type) : f.type} />
             {f.resource_name && <Row label="Name" value={f.resource_name} />}
-            <Row label="Region" value={f.region ?? f.provenance.region ?? "—"} />
+            {regionRows(f.region, f.provenance.region).map((r) => <Row key={r.label} label={r.label} value={r.value} />)}
             <Row label="Detected" value={new Date(f.detected_at).toLocaleString()} />
           </dl>
         </Card>
@@ -283,7 +294,7 @@ export function FindingDetail() {
       {f.reasoning && (
         <Card className="mt-3">
           <SectionTitle>Decision trace</SectionTitle>
-          <ReasoningTrace reasoning={f.reasoning} />
+          <ReasoningTrace reasoning={f.reasoning} liveBlast={f.blast} />
         </Card>
       )}
 

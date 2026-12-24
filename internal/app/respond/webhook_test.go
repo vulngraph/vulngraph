@@ -101,6 +101,26 @@ func TestDecisionWebhook_CarriesBlastRadiusKnown(t *testing.T) {
 	require.Equal(t, 3, p.Decision.BlastRadius)
 }
 
+// The deprecated "privileged" key stays for existing receivers and carries the
+// privesc peer flag it always carried; privesc_peer_finding names that flag and
+// the tier travels beside it, so an ungraded identity reads unknown.
+func TestDecisionWebhook_PrivilegeIsNeverAnUngradedFalse(t *testing.T) {
+	n, ct := testNotifier("s")
+	require.NoError(t, n.Notify(context.Background(), finding.Finding{ID: "f1"}, hookDecision, ContextPack{PrivilegeTier: PrivilegeUnknown}))
+	require.Contains(t, string(ct.body), `"privileged":false`)
+	require.Contains(t, string(ct.body), `"privesc_peer_finding":false`)
+	require.Contains(t, string(ct.body), `"privilege_tier":"unknown"`)
+
+	peer := ContextPack{PrivilegeTier: PrivilegeUnknown}
+	peer.Exposure.PrivescPeer = true
+	require.NoError(t, n.Notify(context.Background(), finding.Finding{ID: "f1"}, hookDecision, peer))
+	require.Contains(t, string(ct.body), `"privileged":true`, "the deprecated key keeps its meaning")
+	require.Contains(t, string(ct.body), `"privesc_peer_finding":true`)
+
+	require.NoError(t, n.Notify(context.Background(), finding.Finding{ID: "f1"}, hookDecision, ContextPack{}))
+	require.NotContains(t, string(ct.body), `"privilege_tier"`, "a resource that is not an identity has no tier")
+}
+
 // A receiver routing on deployed_from sees how well the link is backed, and
 // sees no repo at all when several are linked equally.
 func TestDecisionWebhook_DeployedFromCarriesItsConfidence(t *testing.T) {

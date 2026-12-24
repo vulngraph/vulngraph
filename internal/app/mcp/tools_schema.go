@@ -35,7 +35,10 @@ type graphExample struct {
 	Category    string   `json:"category"`
 	Cypher      string   `json:"cypher"`
 	Params      []string `json:"params,omitempty"`
-	Source      string   `json:"source"`
+	// RequiresConnector names the connector type the query reads; without one
+	// it returns nothing by construction.
+	RequiresConnector string `json:"requires_connector,omitempty"`
+	Source            string `json:"source"`
 }
 
 // registerSchemaTools adds get_graph_schema and list_graph_examples. They are

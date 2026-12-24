@@ -18,7 +18,8 @@ import { DiskScanPanel, isDiskScanVM } from "../components/DiskScanPanel";
 import { InstalledIn } from "../components/InstalledIn";
 import { PackageFindings } from "../components/PackageFindings";
 import { AlertCoverageNote } from "../components/AlertCoverageNote";
-import { emptyBlastNotice, hasPackageList, installProbe, installedSummary, isPackageId, type BlastDir, type Probe } from "../lib/locations";
+import { identityRiskNote } from "../lib/findingSignals";
+import { blastHeading, emptyBlastNotice, hasPackageList, installProbe, installedSummary, isPackageId, type BlastDir, type Probe } from "../lib/locations";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 
@@ -173,7 +174,7 @@ export function AssetDetail() {
                 <dl className="space-y-1.5 text-xs">
                   {asset.data.public_ip && <Row label="Public IP" value={asset.data.public_ip} mono accent />}
                   {asset.data.private_ip && <Row label="Private IP" value={asset.data.private_ip} mono />}
-                  {asset.data.domain && <Row label="Domain" value={asset.data.domain} mono accent />}
+                  {asset.data.domain && <Row label={asset.data.metadata?.private === "true" ? "Domain (private zone)" : "Domain"} value={asset.data.domain} mono accent={asset.data.metadata?.private !== "true"} />}
                   {asset.data.endpoint && <Row label="Endpoint" value={asset.data.endpoint} mono />}
                 </dl>
               </Card>
@@ -250,8 +251,8 @@ export function AssetDetail() {
 
           <div ref={blastRef} id="blast-radius" className="mb-2 mt-6 flex items-center gap-3 scroll-mt-16">
             <h2 className="font-display text-sm text-text">
-              Blast radius
-              <span className="ml-2 text-[11px] text-text-3">{blast.data ? `${blast.data.lower_bound ? "at least " : ""}${blast.data.assets.length - 1} connected` : "—"}</span>
+              {blastHeading(blastDir, isPackage, 0).title}
+              <span className="ml-2 text-[11px] text-text-3">{blast.data ? `${blast.data.lower_bound ? "at least " : ""}${blastHeading(blastDir, isPackage, blast.data.assets.length - 1).count}` : "—"}</span>
             </h2>
             {!isIdentityAsset(asset.data?.type) && (
               <div className="ml-auto flex items-center gap-1">
@@ -282,9 +283,7 @@ export function AssetDetail() {
                 <span className="mb-1 block font-medium text-text">Identity asset</span>
                 Blast radius follows every edge type in the graph, identity edges (role assumption,
                 role bindings, secret access) included, and found nothing reachable from this
-                identity. Its risk is expressed through its{" "}
-                <span className="text-text">{findingTotal} finding{findingTotal !== 1 ? "s" : ""}</span>{" "}
-                — privilege-escalation paths shown above.
+                identity. {identityRiskNote(findings.isError ? undefined : findingItems, findingTotal)}
               </div>
             ) : (
               <Empty message={emptyBlastNotice(
@@ -405,7 +404,6 @@ function isIdentityAsset(type?: string): boolean {
   if (!type) return false;
   return ["iam_user", "iam_role", "gcp_service_account", "service_account"].includes(type);
 }
-
 // RawMetadata keeps the internal metadata (provenance stamps, snapshots, JSON
 // documents) reachable for debugging without presenting it as context.
 function RawMetadata({ entries }: { entries: [string, string][] }) {

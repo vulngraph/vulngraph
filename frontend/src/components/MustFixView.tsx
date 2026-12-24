@@ -1,5 +1,7 @@
 import { ShieldAlert, Zap } from "lucide-react";
-import { useFindings, useFindingSummary } from "../lib/queries";
+import { Link } from "@tanstack/react-router";
+import { urgentChips } from "../lib/urgency";
+import { useFindings, useFindingSummary, type FindingFilter } from "../lib/queries";
 import type { FindingSummary } from "../lib/api";
 import { Empty } from "./ui";
 import { FindingWorklist } from "./FindingWorklist";
@@ -16,10 +18,12 @@ import { StalenessNote } from "./MustFixBadge";
 // that a raw high score would otherwise surface.
 //
 // The selection/table/bulk-suppress/infinite-scroll machinery is shared with
-// "Start here" via FindingWorklist; what is specific to must-fix is the query,
+// Quick wins via FindingWorklist; what is specific to Urgent is the query,
 // the banner, the urgency evidence column, and the empty-state probe below.
-export function MustFixView({ search }: { search?: string }) {
-  const query = useFindings({ must_fix: true, sort: "score" });
+// filter is the toolbar's shared filters, applied on the server like All's.
+export function MustFixView({ filter = {} }: { filter?: FindingFilter }) {
+  const query = useFindings({ ...filter, must_fix: true, sort: "score" });
+  const narrowed = isNarrowed(filter);
 
   // An empty must-fix list has two very different causes, which must not both
   // read as "Nothing meets the must-fix bar — that's the goal": either the
@@ -36,23 +40,18 @@ export function MustFixView({ search }: { search?: string }) {
   return (
     <FindingWorklist
       query={query}
-      search={search}
       accent="red"
       banner={
-        <div className="mb-3 rounded border border-red/20 bg-red/5 px-3 py-2 text-[11px] text-red">
-          <span className="font-medium">Must-fix class.</span> Not the score band Home counts: a finding can score in
-          the top band and not be here, or be here with a lower score. Findings with a real, <span className="font-medium">internet-reachable</span> attack
-          path that is <span className="font-medium">exploitable</span> (known-exploited, an active threat, or privilege escalation) with a
-          blast radius of 5+ assets on a resource that still exists, an <span className="font-medium">observed active compromise</span> (such as
-          stolen credentials in use) whatever its reach, and <span className="font-medium">credentials</span> leaked in a
-          public repository that are not test-mode keys and that GitHub has not found revoked (its validity check reports them
-          active, or has not checked). Well-controlled or unreachable issues (e.g. privesc gated by SSO/MFA) are deliberately excluded — this is the
-          set that is genuinely urgent, with the evidence on every row.
-        </div>
+        <p className="mb-3 text-[11px] text-text-2" title="Not the score band Home counts: a finding can score in the top band and not be here, or be here with a lower score. Well-controlled or unreachable issues (e.g. privesc gated by SSO/MFA) are excluded.">
+          Real attack path that is exploitable, an active threat, or a live leaked key.
+        </p>
       }
-      whyHeader="Why you must fix this now"
+      whyHeader="Why urgent"
       whyColumn={(f) => (
         <span className="inline-flex flex-wrap items-center gap-1.5 text-[11px] text-red">
+          {urgentChips(f.must_fix_reason).map((c) => (
+            <span key={c} data-chip="why-urgent" className="rounded border border-red/30 bg-red/10 px-1.5 py-0.5 font-medium">{c}</span>
+          ))}
           <span className="inline-flex items-center gap-1">
             <ShieldAlert className="h-3 w-3" />
             {f.must_fix_reason || "evidence reason not recorded"}
@@ -61,19 +60,44 @@ export function MustFixView({ search }: { search?: string }) {
         </span>
       )}
       emptyState={
-        pipelineHasNotRun ? (
-          <Empty message="This list is empty because enrichment has not run — not because nothing is urgent. Findings exist, but none has been assessed, so the must-fix bar has not been applied to anything yet. Treat this as unknown risk, not zero risk." />
+        narrowed ? (
+          <Empty message="No urgent finding matches these filters." />
+        ) : pipelineHasNotRun ? (
+          <Empty message="This list is empty because enrichment has not run — not because nothing is urgent. Findings exist, but none has been assessed, so the urgency bar has not been applied to anything yet. Treat this as unknown risk, not zero risk." />
         ) : (
-          <Empty message={mustFixEmptyMessage(summary.data, summary.isError)} />
+          <div>
+            <Empty message={mustFixEmptyMessage(summary.data, summary.isError)} />
+            <ElevatedLink summary={summary.data} />
+          </div>
         )
       }
       footer={(n) => (
         <>
-          <Zap className="h-3 w-3 text-red" /> {n} must-fix-class finding{n === 1 ? "" : "s"}
+          <Zap className="h-3 w-3 text-red" /> {n} urgent finding{n === 1 ? "" : "s"}
         </>
       )}
     />
   );
+}
+
+// ElevatedLink offers the elevated set from an empty Urgent tab: findings with
+// an urgent signal whose reach or blast evidence is unknown or below the bar.
+export function ElevatedLink({ summary }: { summary: FindingSummary | undefined }) {
+  const n = summary?.by_must_fix_class?.elevated ?? 0;
+  if (n === 0) return null;
+  return (
+    <p className="mt-2 text-center text-[11px]">
+      <Link to="/investigate/findings" search={{ view: "all", class: "elevated", grouped: false }} className="text-teal hover:underline">
+        {n.toLocaleString()} elevated: exploitable but reach or blast unknown →
+      </Link>
+    </p>
+  );
+}
+
+// isNarrowed reports whether any shared filter is set, so an empty list is
+// said to be empty under the filters rather than empty outright.
+export function isNarrowed(filter: FindingFilter): boolean {
+  return Object.values(filter).some((v) => (Array.isArray(v) ? v.length > 0 : !!v));
 }
 
 // mustFixEmptyMessage says only what an empty list proves: nothing is
@@ -82,7 +106,7 @@ export function MustFixView({ search }: { search?: string }) {
 // blast unknown) was not weighed, and an elevated one carries an urgent signal
 // whose evidence fell short of the bar or is unknown. It names how many of each.
 export function mustFixEmptyMessage(summary: FindingSummary | undefined, failed: boolean): string {
-  const head = "No finding is currently classed must-fix.";
+  const head = "No finding is currently urgent.";
   if (failed || !summary) {
     return `${head} How many findings are unclassified could not be loaded, so this is not an all-clear.`;
   }
@@ -91,11 +115,11 @@ export function mustFixEmptyMessage(summary: FindingSummary | undefined, failed:
   const elevated = byClass.elevated ?? 0;
   const parts: string[] = [];
   if (unclassed > 0) {
-    parts.push(`${unclassed.toLocaleString()} finding${unclassed === 1 ? " has" : "s have"} no must-fix class yet (not enriched, or reach or blast evidence was missing), so ${unclassed === 1 ? "it was" : "they were"} not weighed`);
+    parts.push(`${unclassed.toLocaleString()} finding${unclassed === 1 ? " has" : "s have"} no urgency class yet (not enriched, or reach or blast evidence was missing), so ${unclassed === 1 ? "it was" : "they were"} not weighed`);
   }
   if (elevated > 0) {
     parts.push(`${elevated.toLocaleString()} ${elevated === 1 ? "is" : "are"} elevated: an urgent signal whose reach or blast is unknown or below the bar`);
   }
-  if (parts.length === 0) return `${head} Every open finding has a class. Check 'Start here' for safe quick wins.`;
+  if (parts.length === 0) return `${head} Every open finding has a class. Check Quick wins for low-risk fixes.`;
   return `${head} ${parts.join("; ")}. This is not evidence that nothing is reachable or exploitable.`;
 }

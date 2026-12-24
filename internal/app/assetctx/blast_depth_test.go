@@ -32,7 +32,7 @@ func TestInvestigate_BlastUsesSharedDepth(t *testing.T) {
 
 // A seed the graph cannot walk out of is unmeasured, with the reason.
 func TestInvestigate_UnwalkableBlastSaysWhy(t *testing.T) {
-	out := NewService(fakeBlast{err: asset.BlastUnwalkable("package")}, assetFindingsByID()).
+	out := NewService(fakeBlast{err: asset.BlastUnwalkable("package", "")}, assetFindingsByID()).
 		Investigate(context.Background(), testAsset, match, 20)
 	require.Equal(t, false, out["blast_radius_known"])
 	require.NotContains(t, out, "blast_radius_count")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -223,7 +224,7 @@ func TestDSPMSummaryHandler_NoEngine(t *testing.T) {
 	h := NewHandler(nil, nil)
 	rec := httptest.NewRecorder()
 	h.DSPMSummary(rec, httptest.NewRequest(http.MethodGet, "/api/dspm/summary", nil))
-	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
 }
 
 func TestDSPMSummaryHandler_QueryError(t *testing.T) {
@@ -291,6 +292,79 @@ func TestDSPMStoresHandler_DefaultsToSensitive(t *testing.T) {
 	h.DSPMStores(rec, httptest.NewRequest(http.MethodGet, "/api/dspm/stores", nil))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Contains(t, f.queries[0], "dc.id <> 'dataclass:internal'")
+}
+
+// TestDSPMStoresQuery_LimitsStoresNotRows pins the page to stores: the LIMIT
+// sits on the distinct stores, before their class edges are expanded.
+func TestDSPMStoresQuery_LimitsStoresNotRows(t *testing.T) {
+	q, err := dspmStoresQuery(LensAll, 501)
+	require.NoError(t, err)
+	limitAt := strings.Index(q, "LIMIT 501")
+	require.Greater(t, limitAt, strings.Index(q, "WITH DISTINCT a"), q)
+	require.Less(t, limitAt, strings.Index(q, "RETURN a, r, dc"), q)
+	require.Equal(t, 1, strings.Count(q, "LIMIT"), q)
+}
+
+// storesPage is a worklist read of n stores, each with two classes, sharing
+// six DataClass nodes.
+type storesPage struct {
+	n        int
+	maxNodes int
+	maxEdges int
+}
+
+func (p *storesPage) RunCypher(_ context.Context, _ string, maxNodes, maxEdges int) (Result, error) {
+	p.maxNodes, p.maxEdges = maxNodes, maxEdges
+	var res Result
+	for _, c := range []string{"pii", "financial", "credentials", "health", "pci", "internal"} {
+		res.Nodes = append(res.Nodes, Node{ID: "dataclass:" + c, Type: "data_class"})
+	}
+	for i := 0; i < p.n; i++ {
+		if len(res.Nodes) >= maxNodes {
+			res.Truncated = true
+			break
+		}
+		id := fmt.Sprintf("store-%04d", i)
+		res.Nodes = append(res.Nodes, Node{ID: id, Type: "s3_bucket"})
+		res.Edges = append(res.Edges,
+			Edge{SrcID: id, DstID: "dataclass:pii", EdgeType: "ContainsData"},
+			Edge{SrcID: id, DstID: "dataclass:internal", EdgeType: "ContainsData"})
+	}
+	return res, nil
+}
+
+func dspmStoresPage(t *testing.T, p *storesPage) (stores int, truncated bool) {
+	t.Helper()
+	h := NewHandler(NewService(nil), p)
+	rec := httptest.NewRecorder()
+	h.DSPMStores(rec, httptest.NewRequest(http.MethodGet, "/api/dspm/stores?lens=all", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var body Result
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	for _, n := range body.Nodes {
+		if !strings.HasPrefix(n.ID, "dataclass:") {
+			stores++
+		}
+	}
+	for _, e := range body.Edges {
+		require.NotEqual(t, fmt.Sprintf("store-%04d", dspmStoreLimit), e.SrcID, "the store past the page keeps no edge")
+	}
+	return stores, body.Truncated
+}
+
+// TestDSPMStoresHandler_PageHoldsWholePage is the "All classified 526" tile
+// opening "Data risk (494)": the node budget was the page size, so the six
+// DataClass nodes took six stores' places.
+func TestDSPMStoresHandler_PageHoldsWholePage(t *testing.T) {
+	p := &storesPage{n: 526}
+	stores, truncated := dspmStoresPage(t, p)
+	require.Equal(t, dspmStoreLimit, stores)
+	require.True(t, truncated, "526 stores do not fit a 500-store page")
+	require.Greater(t, p.maxEdges, 2*dspmStoreLimit, "every class edge of every store fits the edge budget")
+
+	stores, truncated = dspmStoresPage(t, &storesPage{n: 494})
+	require.Equal(t, 494, stores)
+	require.False(t, truncated, "a page that holds every store is complete")
 }
 
 func TestRowInt(t *testing.T) {

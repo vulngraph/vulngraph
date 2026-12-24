@@ -54,8 +54,8 @@ func TestAssetPublicTier(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, assetPublicTier(tt.meta))
-			require.Equal(t, tt.wantPublic, assetPublic(tt.meta))
+			require.Equal(t, tt.want, assetPublicTier(asset.Asset{Metadata: tt.meta}))
+			require.Equal(t, tt.wantPublic, assetPublic(asset.Asset{Metadata: tt.meta}))
 		})
 	}
 }
@@ -64,12 +64,12 @@ func TestAssetPublicTier(t *testing.T) {
 // an unobserved exposure config must not set the `public` column, because every
 // "public sensitive data" query filters on it.
 func TestAssetPublicNeverPublicOnUnknown(t *testing.T) {
-	require.Equal(t, int32(0), assetPublic(map[string]string{
+	require.Equal(t, int32(0), assetPublic(asset.Asset{Metadata: map[string]string{
 		"public": "true", "public_access": PublicAccessUnknown,
-	}), "an unreadable bucket must not be reported as public")
-	require.Equal(t, int32(1), assetPublic(map[string]string{
+	}}), "an unreadable bucket must not be reported as public")
+	require.Equal(t, int32(1), assetPublic(asset.Asset{Metadata: map[string]string{
 		"public": "true", "public_access": asset.PublicAccessConfirmed,
-	}))
+	}}))
 }
 
 // TestPublicAccessUnknownLiteral pins the wire value shared with the collectors
@@ -152,4 +152,31 @@ func TestReadSignalsEncryptionTriState(t *testing.T) {
 			require.Equal(t, tt.want, n.Encryption)
 		})
 	}
+}
+
+// A security group's public tier grades its ingress by the AWS rules, and only
+// for AWS: an Azure NSG that allows SSH from * must not read 0 (a false clean),
+// and one whose 0.0.0.0/0 rule is a deny must not read 1. Both are unknown.
+func TestSecurityGroupPublicTier(t *testing.T) {
+	group := func(provider asset.Provider, ingress string) asset.Asset {
+		return asset.Asset{ID: "sg", Type: "security_group", Provider: provider, Metadata: map[string]string{"ingress": ingress}}
+	}
+	sshOpen := `[{"protocol":"tcp","from_port":22,"to_port":22,"cidrs":["0.0.0.0/0"]}]`
+	for name, tc := range map[string]struct {
+		a    asset.Asset
+		want int32
+	}{
+		"aws ssh open":            {group(asset.ProviderAWS, sshOpen), publicTierPossible},
+		"aws https only":          {group(asset.ProviderAWS, `[{"protocol":"tcp","from_port":443,"to_port":443,"cidrs":["0.0.0.0/0"]}]`), publicTierNone},
+		"aws ingress unread":      {group(asset.ProviderAWS, ""), publicTierUnknown},
+		"aws no rules":            {asset.Asset{Type: "security_group", Provider: asset.ProviderAWS, Metadata: map[string]string{"ingress_rules": "0"}}, publicTierNone},
+		"azure nsg ssh from *":    {group(asset.ProviderAzure, `[{"protocol":"tcp","from_port":22,"to_port":22,"cidrs":["*"],"access":"allow"}]`), publicTierUnknown},
+		"azure nsg deny world 22": {group(asset.ProviderAzure, `[{"protocol":"tcp","from_port":22,"to_port":22,"cidrs":["0.0.0.0/0"],"access":"deny"}]`), publicTierUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, tc.want, assetPublicTier(tc.a))
+		})
+	}
+	nsg := group(asset.ProviderAzure, sshOpen)
+	require.False(t, worldOpenGroup(nsg), "an NSG is not kept as a world-open AWS group")
 }

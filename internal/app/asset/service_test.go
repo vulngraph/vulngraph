@@ -242,6 +242,9 @@ func (f *fakeRepo) List(_ context.Context, filter Filter) ([]Asset, error) {
 			!strings.Contains(a.ID, filter.Search) && !strings.Contains(a.Name, filter.Search) {
 			continue
 		}
+		if len(filter.IDIn) > 0 && !slices.Contains(filter.IDIn, a.ID) {
+			continue
+		}
 		out = append(out, a)
 	}
 	// Deterministic order: ranging a map is random, and Limit truncation below

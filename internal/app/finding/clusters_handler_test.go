@@ -1,10 +1,30 @@
 package finding
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+// The clusters endpoint hands its check filters to the repository, which
+// applies them before the cluster cap; an unknown one is a 400.
+func TestClustersHandler_PassesCheckFilters(t *testing.T) {
+	h, repo := newTestHandler(nil)
+
+	rec := httptest.NewRecorder()
+	h.Clusters(rec, httptest.NewRequest(http.MethodGet,
+		"/api/findings/clusters?source=cspm&category=audit&provider=gcp&q=flow+log&checks=a,b", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, Filter{Source: "cspm", Category: "audit", Provider: "gcp", Search: "flow log",
+		CheckIDIn: []string{"a", "b"}}, repo.filter)
+
+	rec = httptest.NewRecorder()
+	h.Clusters(rec, httptest.NewRequest(http.MethodGet, "/api/findings/clusters?category=logs", nil))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+}
 
 // A cluster shows a fix only when every instance carries it: the highest-scored
 // instance's "no fixed version identified" must not stand as the group's fix

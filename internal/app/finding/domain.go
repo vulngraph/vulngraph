@@ -355,14 +355,23 @@ func (f Finding) EnrichmentStateAt(now time.Time) EnrichmentState {
 
 // Filter narrows a ListFindings query. Zero values mean "no filter".
 type Filter struct {
-	Source      string
-	Severity    Severity
-	ResourceID  string // only findings on this resource (for graph-aware enrichment)
-	CheckID     string // only findings from this check (drill-down from a cluster)
-	MinScore    uint8  // exclude findings below this enriched score
-	SortByScore bool   // sort by enriched score desc instead of detected_at desc
-	SafeOnly    bool   // only findings classed structurally safe to fix (safety_class = 'safe')
-	MustFixOnly bool   // only findings classed evidence-backed must-fix (must_fix_class = 'must_fix')
+	Source     string
+	Severity   Severity
+	ResourceID string // only findings on this resource (for graph-aware enrichment)
+	CheckID    string // only findings from this check (drill-down from a cluster)
+	// CheckIDIn narrows to an exact set of checks (a Posture control's checks).
+	CheckIDIn []string
+	// Category and Provider narrow by what the check id says it is (the
+	// Findings "type" and provider filters; repo_check_filters.go holds the
+	// rules). Search is a case-insensitive substring of the latest title,
+	// the check id or the resource id.
+	Category    string
+	Provider    string
+	Search      string
+	MinScore    uint8 // exclude findings below this enriched score
+	SortByScore bool  // sort by enriched score desc instead of detected_at desc
+	SafeOnly    bool  // only findings classed structurally safe to fix (safety_class = 'safe')
+	MustFixOnly bool  // only findings classed evidence-backed must-fix (must_fix_class = 'must_fix')
 	// MustFixClass narrows to one urgency class (must_fix, elevated, contained
 	// or routine, see MustFixClasses); must_fix is the Must fix tab, as MustFixOnly.
 	MustFixClass string

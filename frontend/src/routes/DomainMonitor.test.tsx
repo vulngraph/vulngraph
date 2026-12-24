@@ -1,5 +1,5 @@
 import { http, HttpResponse } from "msw";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
@@ -74,4 +74,51 @@ test("an auto-dismissed row is labelled by why it was cleared", async () => {
   expect(await screen.findByText("Cleared by AI")).toBeInTheDocument();
   expect(screen.getByText("Cleared by re-score")).toBeInTheDocument();
   expect(screen.getAllByText("Cleared by AI")).toHaveLength(1);
+});
+
+// The Cleared tab's empty state names the tab, not the wire status.
+test("an empty Cleared tab says no cleared candidates", async () => {
+  server.use(
+    meHandler("admin"),
+    http.get("/api/intel/domains", () => HttpResponse.json({ domains: [] })),
+    http.get("/api/intel/phishing", () => HttpResponse.json({ candidates: [], total: 0 })),
+  );
+  renderWithClient(<DomainMonitor />);
+  fireEvent.click(await screen.findByRole("button", { name: /^Cleared/ }));
+  expect(await screen.findByText("No cleared candidates.")).toBeInTheDocument();
+  expect(screen.queryByText(/auto dismissed/)).not.toBeInTheDocument();
+});
+
+// The surface listed confirmed exposures only (exposed: 1), so EC2 and Lambda
+// showed and the possible-tier load balancers, CloudFront, API gateways, EKS
+// endpoints and RDS that Assets lists as internet-facing did not. It matches
+// the exposure edge at every tier, Kubernetes workloads included, and counts
+// exposed assets, not graph nodes.
+test("the attack surface counts every exposure tier, as the Assets filter does", async () => {
+  const queries: string[] = [];
+  server.use(
+    meHandler("admin"),
+    http.get("/api/intel/domains", () => HttpResponse.json({ domains: [] })),
+    http.get("/api/intel/phishing", () => HttpResponse.json({ candidates: [], total: 0 })),
+    http.post("/api/graph/cypher", async ({ request }) => {
+      queries.push(((await request.json()) as { query: string }).query);
+      const node = (id: string, type: string) => ({ id, name: id, type, provider: "aws" });
+      return HttpResponse.json({
+        nodes: [node("i-1", "ec2_instance"), node("lb-1", "load_balancer"), node("internet", "internet")],
+        edges: [
+          { src_id: "i-1", dst_id: "internet", edge_type: "ExposedToInternet" },
+          { src_id: "lb-1", dst_id: "internet", edge_type: "ExposedToInternet" },
+        ],
+        truncated: false,
+      });
+    }),
+  );
+
+  renderWithClient(<DomainMonitor />);
+  fireEvent.click(await screen.findByRole("button", { name: /Attack Surface/ }));
+
+  expect(await screen.findByText(/2 exposed assets/)).toBeInTheDocument();
+  expect(screen.getByText(/confirmed or possible/)).toBeInTheDocument();
+  expect(queries[0]).not.toContain("exposed: 1");
+  expect(queries[0]).toContain("ExposedToInternet|ExposedToInternetK8sWorkload");
 });

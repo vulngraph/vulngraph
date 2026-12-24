@@ -108,7 +108,10 @@ func assessImpact(pack ContextPack, seed asset.Asset, dependents []asset.Edge, d
 	case !imp.DependentsKnown:
 		imp.Signals = append(imp.Signals, "dependents unknown — what relies on this resource could not be read in full; verify before changing it")
 	case imp.Dependents == 0:
-		imp.Signals = append(imp.Signals, "nothing routes to or runs as this resource — removing it should not break other assets")
+		// Says what was measured, not what a fix would do: whether "removing it"
+		// applies depends on the action, which this action-independent pass does
+		// not know (enabling MFA or upgrading a package removes nothing).
+		imp.Signals = append(imp.Signals, "nothing in the graph routes to or runs as this resource (0 dependents)")
 		// A workload with no deploying repo is worth flagging, but a MISSING
 		// deploys_to edge means "we didn't correlate a repo", not "nothing deploys
 		// it" — the edge is best-effort (name/image match). So surface it as

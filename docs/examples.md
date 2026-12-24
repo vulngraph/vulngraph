@@ -4,10 +4,10 @@ Every image on this page, except the two agent recordings, which say otherwise, 
 is fictional. Load it yourself with the **demo** connector ([`demo.md`](demo.md)). Where a step uses an
 LLM, the page says so, and the domain-monitor verdicts are fixed sample text.
 
-## Walkthrough: from the "must fix" list to a fix
+## Walkthrough: from the Urgent list to a fix
 
-1. **Start at Home.** Four findings are in the top risk band. That is the score band; the Findings
-   **Must-fix class** tab is a separate, evidence-based set, so open **Findings → Must-fix class**.
+1. **Start at Home.** Four findings scored in the top band. That is the score band; the Findings
+   **Urgent** tab is a separate, evidence-based set, so open Home's Urgent card or **Findings → Urgent**.
 
    ![Home: four findings that need a fix now](images/overview-dark.png)
 
@@ -218,7 +218,7 @@ internet, so it does not appear.
 
 ## Why a finding scores what it does
 
-The Must-fix class tab holds only findings with an exploitable path from the internet and real blast radius, an observed active compromise such as stolen credentials in use, or a credential leaked in a public repository that is not known to be revoked. It is not the score band: [prioritisation](capabilities.md#prioritisation) lists every class.
+The Urgent tab holds only findings with an exploitable path from the internet and real blast radius, an observed active compromise such as stolen credentials in use, or a credential leaked in a public repository that is not known to be revoked. It is not the score band: [prioritisation](capabilities.md#prioritisation) lists every class.
 
 ![Must fix: the iam:PassRole and ec2:RunInstances escalation on the acme-web role, reachable from an internet-exposed asset, blast radius 6](images/must-fix-dark.png)
 

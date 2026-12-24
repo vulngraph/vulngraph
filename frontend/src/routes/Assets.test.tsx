@@ -263,7 +263,84 @@ test("the Risk column is the finding rollup, and an unread rollup is unmeasured"
   expect(await screen.findByText("medium-web")).toBeInTheDocument();
   expect(screen.getByText("50")).toBeInTheDocument();
   expect(screen.getByText("unmeasured")).toBeInTheDocument();
-  // The min-score filter reads the graph base score, so it is not labelled as risk.
-  expect(screen.getByText("Min base score")).toBeInTheDocument();
-  expect(screen.queryByText("Min risk")).not.toBeInTheDocument();
+});
+
+// The min chip filtered graph_base_score, so "≥85" listed rows whose Risk
+// read 21-50. It now sends min_risk, the score the Risk column shows.
+test("the min risk chip filters the risk the list shows", async () => {
+  const seen: (string | null)[] = [];
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
+    http.get("/api/assets", ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      seen.push(params.get("min_risk"));
+      expect(params.get("min_score")).toBeNull();
+      return HttpResponse.json({ items: [ec2], next_cursor: "" });
+    }),
+  );
+
+  renderApp("/investigate/assets");
+
+  expect(await screen.findByText("web")).toBeInTheDocument();
+  expect(screen.getByText("Min risk")).toBeInTheDocument();
+  expect(screen.queryByText("Min base score")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "≥85" }));
+  await waitFor(() => expect(seen).toContain("85"));
+});
+
+// An image row read "14 · 1 finding" while its page counted at least 325
+// findings on its packages: the row counts only the image's own findings, and
+// says so.
+test("an image row says its count is its own findings", async () => {
+  const image = { ...ec2, id: "sha256:abc", name: "app:1.2", type: "container_image", public_ip: undefined, finding_count: 1, max_score: 14 };
+  const bare = { ...ec2, id: "sha256:def", name: "base:3", type: "container_image", public_ip: undefined, finding_count: 0, max_score: 0 };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
+    http.get("/api/assets", () => HttpResponse.json({ items: [image, bare, ec2], next_cursor: "" })),
+  );
+
+  renderApp("/investigate/assets");
+
+  expect(await screen.findByText("1 own finding")).toHaveAttribute("title", expect.stringContaining("findings on its packages"));
+  expect(screen.getByText("no own findings")).toBeInTheDocument();
+  // A VM hosts packages too.
+  expect(screen.getByText("4 own findings")).toBeInTheDocument();
+});
+
+// A private-zone record's name is not a public address: no globe, no link out.
+test("a private DNS record's name is shown as private", async () => {
+  const priv = { ...ec2, id: "r-p", name: "db.internal.example", type: "dns_record", public_ip: undefined, domain: "db.internal.example", metadata: { type: "A", private: "true" } };
+  const pub = { ...ec2, id: "r-q", name: "www.example.com", type: "dns_record", public_ip: undefined, domain: "www.example.com", metadata: { type: "CNAME", private: "false" } };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
+    http.get("/api/assets", () => HttpResponse.json({ items: [priv, pub], next_cursor: "" })),
+  );
+
+  renderApp("/investigate/assets");
+
+  expect(await screen.findByTitle("db.internal.example (private DNS zone)")).toBeInTheDocument();
+  expect(screen.queryByTitle("Open db.internal.example in browser")).not.toBeInTheDocument();
+  expect(screen.getByTitle("Open www.example.com in browser")).toBeInTheDocument();
+});
+
+// Two tailscale packages read AWS beside UNATTRIBUTED image packages: a VM
+// inventory found them on an EC2 host. The chip says where a package's provider
+// comes from, so the difference reads as a source, not an owner.
+test("a package's provider chip names the package source", async () => {
+  const vmPkg = { id: "pkg:deb/ubuntu/tailscale@1.80.0", name: "tailscale", type: "package", provider: "aws", region: "global", graph_base_score: 0, risk_known: true, finding_count: 0, max_score: 0, last_seen: "2026-06-14T00:00:00Z" };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
+    http.get("/api/assets", () => HttpResponse.json({ items: [vmPkg, ec2], next_cursor: "" })),
+  );
+
+  renderApp("/investigate/assets");
+
+  const row = (await screen.findByText("tailscale")).closest("tr")!;
+  expect(row.querySelector('[title*="VM inventory"]')).not.toBeNull();
+  // An instance's provider is its own: no package-source note.
+  expect(screen.getByText("web").closest("tr")!.querySelector('[title*="VM inventory"]')).toBeNull();
 });

@@ -5,7 +5,7 @@ import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
 
-const summaryData = { total: 100, by_severity: { critical: 7, high: 31 }, by_band: { page: 4, high: 20, pipeline: 50, monitor: 26 }, unenriched: 0 };
+const summaryData = { total: 100, by_severity: { critical: 7, high: 31 }, by_band: { page: 4, high: 20, pipeline: 50, monitor: 26 }, unenriched: 0, by_must_fix_class: { must_fix: 1, elevated: 3 }, quick_wins: 2 };
 const complianceData = { total: 28, passing: 10, failing: 14, partial: 0, not_assessed: 4, controls: [] };
 const connectorData = [
   { id: "c1", type: "aws", name: "aws-1", sync_status: "ok", health: "ok", last_synced_at: "2026-06-15T00:00:00Z" },
@@ -61,13 +61,24 @@ test("renders the posture snapshot with key metrics", async () => {
   expect(screen.getByText("KEV")).toBeInTheDocument();
 });
 
+// The Must-fix tab never holds a finding scored below the pipeline threshold,
+// so the tile that counts them opens All.
+test("the below-threshold tile opens the All view", async () => {
+  server.use(...baseHandlers());
+  renderApp("/");
+
+  const label = await screen.findByText("findings scored below the pipeline threshold");
+  const search = new URLSearchParams(label.closest("a")?.getAttribute("href")?.split("?")[1]);
+  expect(search.get("view")).toBe("all");
+});
+
 test("action cards lead with the page-band count and a quiet decide state", async () => {
   server.use(...baseHandlers());
   renderApp("/");
 
   // The hero headline is the page band (4), not the page+high aggregate (24),
   // and it says so: it is the score band, not the Must-fix class.
-  expect(await screen.findByText("findings in the top risk band")).toBeInTheDocument();
+  expect(await screen.findByText("findings scored 81+ — score band, not the Urgent set")).toBeInTheDocument();
   expect(screen.queryByText(/need a fix now/)).not.toBeInTheDocument();
   expect(await screen.findByText("4")).toBeInTheDocument();
   expect(screen.queryByText("24")).not.toBeInTheDocument();
@@ -89,7 +100,7 @@ test("the top-band card links to the page band filter", async () => {
   server.use(...baseHandlers());
   renderApp("/");
 
-  const link = (await screen.findByText("findings in the top risk band")).closest("a");
+  const link = (await screen.findByText("findings scored 81+ — score band, not the Urgent set")).closest("a");
   expect(link).toHaveAttribute("href", "/investigate/findings?view=all&band=page&grouped=false");
 });
 
@@ -386,4 +397,32 @@ test("a signal row whose instances carry different fixes does not show one as th
 
   fireEvent.click(await screen.findByTitle("Expand"));
   expect(screen.getByText(/fixes differ per instance/)).toBeInTheDocument();
+});
+
+// "Nothing newly exposed" comes from a kind=new_exposure read, not from a
+// capped feed a burst of first sightings can fill.
+test("Home counts new exposures from their own read, not the capped feed", async () => {
+  const sighting = { ...driftData.events[0], kind: "new_asset", asset_id: "i-new", asset_name: "new-host" };
+  server.use(
+    ...baseHandlers(),
+    http.get("/api/drift/events", ({ request }) => {
+      if (new URL(request.url).searchParams.get("kind") === "new_exposure") return HttpResponse.json({ ...driftData, truncated: false });
+      return HttpResponse.json({ events: Array.from({ length: 200 }, (_, i) => ({ ...sighting, asset_id: `i-${i}` })), truncated: true });
+    }),
+  );
+  renderApp("/");
+  expect(await screen.findByText("1 newly exposed")).toBeInTheDocument();
+  expect(screen.queryByText("nothing newly exposed")).not.toBeInTheDocument();
+});
+
+// Home's Urgent card is the Urgent tab's count and opens that tab; the top
+// score band is a separate card labelled as a band, opening All on it.
+test("the Urgent card counts the must_fix class and opens the Urgent tab", async () => {
+  server.use(...baseHandlers());
+  renderApp("/");
+  const card = (await screen.findByText("urgent finding")).closest("a");
+  expect(card).toHaveAttribute("href", "/investigate/findings?view=urgent");
+  expect(card).toHaveTextContent("1");
+  const band = screen.getByText("findings scored 81+ — score band, not the Urgent set").closest("a");
+  expect(band).toHaveAttribute("href", "/investigate/findings?view=all&band=page&grouped=false");
 });

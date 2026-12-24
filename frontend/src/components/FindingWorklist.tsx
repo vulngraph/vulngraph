@@ -7,10 +7,10 @@ import { ErrorNote, KevBadge, Loading, ScoreBadge } from "./ui";
 import { BulkSuppressBar, type BulkAccent } from "./BulkSuppressBar";
 import { FindingDetailPanel } from "./FindingDetailPanel";
 import { MustFixBadge } from "./MustFixBadge";
-import { shortenId } from "../lib/format";
+import { distinctResourceLabels, shortenId } from "../lib/format";
 
 // FindingWorklist is the shared machinery behind the opinionated worklists
-// ("Must fix" and "Start here"): selection state, infinite scroll, bulk
+// (Urgent and Quick wins): selection state, infinite scroll, bulk
 // suppression with a required reason, and the 5-column evidence table. The two
 // views were ~85% identical line-for-line; everything that actually differed
 // between them — the banner, the query, the "why" column, the empty state and
@@ -23,9 +23,6 @@ export interface FindingWorklistProps {
   // The already-invoked useFindings result. The caller owns the filter so it can
   // also read the query state (e.g. for a probe-informed empty state).
   query: FindingsQuery;
-  // Free-text search over title/check_id/resource_id, applied client-side over
-  // the fetched page — same pattern as ClusterView/InstanceView on the All tab.
-  search?: string;
   // Accent for the bulk-suppress toolbar.
   accent: BulkAccent;
   // Header text and per-row renderer for the evidence ("why") column.
@@ -40,7 +37,7 @@ export interface FindingWorklistProps {
 }
 
 export function FindingWorklist({
-  banner, query, search = "", accent, whyHeader, whyColumn, emptyState, footer,
+  banner, query, accent, whyHeader, whyColumn, emptyState, footer,
 }: FindingWorklistProps) {
   const isAdmin = useIsAdmin();
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -54,20 +51,13 @@ export function FindingWorklist({
   const { data, isLoading, isError, error, hasNextPage, isFetchingNextPage } = query;
   useInfiniteSentinel(sentinelRef, query);
 
-  const sq = search.trim().toLowerCase();
   const items = useMemo(
-    () =>
-      (data?.pages.flatMap((p) => p.items) ?? [])
-        .filter((f) => !f.is_suppressed)
-        .filter(
-          (f) =>
-            !sq ||
-            f.title.toLowerCase().includes(sq) ||
-            (f.check_id ?? "").toLowerCase().includes(sq) ||
-            (f.resource_id ?? "").toLowerCase().includes(sq),
-        ),
-    [data, sq],
+    () => (data?.pages.flatMap((p) => p.items) ?? []).filter((f) => !f.is_suppressed),
+    [data],
   );
+  // Rows of one check repeat their title, so the resource is what tells them
+  // apart: it shows on every width, lengthened where short forms collide.
+  const resourceLabels = useMemo(() => distinctResourceLabels(items.map((f) => f.resource_id)), [items]);
   const allSelected = items.length > 0 && items.every((f) => selected.has(f.id));
 
   function toggle(id: string) {
@@ -144,10 +134,15 @@ export function FindingWorklist({
                   <td className="py-2 max-md:shrink-0 max-md:pr-2"><ScoreBadge score={f.score} band={f.score_band} /></td>
                   <td className="py-2 max-md:min-w-0 max-md:flex-1">
                     <span className="break-words text-text transition-colors group-hover:text-teal">{f.title}</span>
-                    <div className="mt-0.5 flex items-center gap-2 text-[11px] text-text-3">
+                    {f.resource_id && (
+                      <div data-cell="resource-inline" className="break-all font-mono text-[11px] text-text-2 md:hidden">
+                        {resourceLabels.get(f.resource_id)}
+                      </div>
+                    )}
+                    <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-2 text-[11px] text-text-3">
                       {f.known_exploited && <KevBadge />}
                       <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} />
-                      {f.check_id && <span className="font-mono">{f.check_id}</span>}
+                      {f.check_id && <span data-cell="check-id" className="min-w-0 break-all font-mono">{f.check_id}</span>}
                       {/* Explicit full-page escape hatch — the row itself opens the panel. */}
                       <Link
                         to="/investigate/findings/$id"
@@ -168,7 +163,7 @@ export function FindingWorklist({
                   >
                     {whyColumn(f)}
                   </td>
-                  <td className="vg-col-optional max-w-[14rem] truncate py-2 font-mono text-[11px] text-text-2" title={f.resource_id}>{shortenId(f.resource_id)}</td>
+                  <td className="vg-col-optional max-w-[14rem] truncate py-2 font-mono text-[11px] text-text-2" title={f.resource_id}>{f.resource_id ? resourceLabels.get(f.resource_id) : shortenId(f.resource_id)}</td>
                 </tr>
               ))}
             </tbody>

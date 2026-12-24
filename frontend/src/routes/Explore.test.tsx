@@ -4,7 +4,8 @@ import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
-import { mergeGraph } from "./Explore";
+import { buildSuggestions, mergeGraph } from "./Explore";
+import { CYPHER_EXAMPLES } from "../lib/queryLibrary";
 
 // The Graph page is now a single Cypher workbench — no tabs.
 
@@ -220,4 +221,47 @@ test("merging expanded nodes keeps addresses unknown unless every result was loo
   expect(mergeGraph(base, [], [], true).addresses_known).toBe(true);
   expect(mergeGraph(base, [], [], false).addresses_known).toBe(false);
   expect(mergeGraph({ ...base, addresses_known: false }, [], [], true).addresses_known).toBe(false);
+});
+
+// A quick start whose data source is not connected returns nothing by
+// construction: it leaves the quick-start row, and the library says why.
+test("a Kubernetes quick start is hidden when no Kubernetes connector is configured", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/connectors", () => HttpResponse.json([{ id: "c1", name: "aws", type: "aws" }])),
+  );
+  renderApp("/investigate/graph");
+  expect((await screen.findAllByRole("button", { name: /High-risk exposed/ })).length).toBeGreaterThan(0);
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Exposed K8s workloads" })).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole("button", { name: /Browse all/ }));
+  expect((await screen.findAllByText(/No kubernetes connector is configured/)).length).toBeGreaterThan(0);
+});
+
+test("a Kubernetes quick start stays when a Kubernetes connector is configured", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/connectors", () => HttpResponse.json([{ id: "c2", name: "prod", type: "kubernetes" }])),
+  );
+  renderApp("/investigate/graph");
+  expect(await screen.findByRole("button", { name: "Exposed K8s workloads" })).toBeInTheDocument();
+});
+
+// The table's score column is the field the quick starts filter and order on
+// (n.score, graph risk), shown apart from the finding rollup (max_score).
+test("table view shows graph risk beside the worst finding score", async () => {
+  await runExposedQueryAsTable({
+    nodes: [{ id: "role-1", type: "iam_role", name: "admin", provider: "aws", score: 91, max_score: 40 }],
+    edges: [], truncated: false, addresses_known: true,
+  });
+  expect(await screen.findByRole("button", { name: /Graph risk/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Worst finding/ })).toBeInTheDocument();
+  expect(screen.getByText("91")).toBeInTheDocument();
+  expect(screen.getByText("40")).toBeInTheDocument();
+});
+
+test("a Try suggestion never offers the query that just ran", () => {
+  const ex = CYPHER_EXAMPLES.find((e) => e.id === "exposed-high-risk")!;
+  const result = { nodes: [{ id: "i-1", type: "ec2_instance", name: "web", provider: "aws" }], edges: [], truncated: false, addresses_known: true, columns: [], rows: [] };
+  expect(buildSuggestions(result, undefined).map((s) => s.id)).toContain("exposed-high-risk");
+  expect(buildSuggestions(result, ex.cypher).map((s) => s.id)).not.toContain("exposed-high-risk");
 });

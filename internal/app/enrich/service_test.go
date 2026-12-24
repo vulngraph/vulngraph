@@ -338,57 +338,53 @@ func TestEnrich_ConcurrentWritesAllSucceedIndependently(t *testing.T) {
 // built-but-never-wired failure class. This test
 // asserts on what RecordEnrichment received, so it fails if the wiring is removed.
 func TestEnrich_INV4DemotesSafetyClassOnThePersistedFinding(t *testing.T) {
-	// A non-test-mode credential leak (validity unknown) in a PUBLIC repo →
-	// must-fix, with no reach or blast providers needed. The same seed is
-	// present, unreferenced, non-prod and not internet-facing → SafetySafe. The
-	// two claims contradict.
-	seed := asset.Asset{
-		ID: "org/app", Type: "github_repo", LastSeen: time.Now(),
-		Metadata: map[string]string{"visibility": "public"},
-	}
+	// A known-exploited CVE on a VM the reach walk measured unreachable →
+	// elevated (an exploited finding is never contained). The same seed is
+	// present, unreferenced, dev and measured unreachable → SafetySafe. The two
+	// claims contradict.
+	seed := asset.Asset{ID: "i-kev", Type: "ec2_instance", LastSeen: time.Now(), Tags: map[string]string{"env": "dev"}}
 	fw := &fakeFindingWriter{}
 	var observed []string
 	svc := NewService(fw, &fakeSignalRepo{}, nil,
 		WithSafetyProvider(fakeSafetyProvider{seed: seed}),
+		WithMustFixProviders(fakeReach{hops: reachNone, ok: true}, nil),
 		WithConsistencyGate(true, false, func(inv string, _ int) { observed = append(observed, inv) }),
 	)
 
-	f := finding.Finding{
-		ID: "f-leak", Source: "ghas_secrets", Severity: finding.SeverityHigh,
-		CheckID: "aws_secret_access_key", ResourceID: "org/app", ResourceType: "github_repo",
-	}
-	_, err := svc.Enrich(context.Background(), f)
+	_, err := svc.Enrich(context.Background(), inv4KEVFinding())
 	require.NoError(t, err)
 
 	require.Contains(t, observed, consistencyInvSafeMustFix, "the invariant must have fired")
 	require.Len(t, fw.recorded, 1)
 	got := fw.recorded[0]
 
-	require.Equal(t, MustFix, got.MustFixClass,
+	require.Equal(t, MustFixElevated, got.MustFixClass,
 		"INV-4 must never demote the finding — only the safety claim")
 	require.Equal(t, SafetyCaution, got.SafetyClass,
 		"the demoted safety class must reach the persisted row; safety_class drives the "+
 			"Start-here worklist, so a `safe` label here recommends deleting a must-fix resource")
 }
 
+func inv4KEVFinding() finding.Finding {
+	return finding.Finding{
+		ID: "f-kev", Source: "vm_vuln", Type: "vulnerability", Severity: finding.SeverityHigh,
+		CheckID: "CVE-2024-0001", ResourceID: "i-kev", ResourceType: "ec2_instance", KnownExploited: true,
+	}
+}
+
 // Shadow mode observes without repairing — including for the safety class, so a
 // shadow rollout cannot quietly change persisted state.
 func TestEnrich_INV4ShadowModeDoesNotDemoteThePersistedFinding(t *testing.T) {
-	seed := asset.Asset{
-		ID: "org/app", Type: "github_repo", LastSeen: time.Now(),
-		Metadata: map[string]string{"visibility": "public"},
-	}
+	seed := asset.Asset{ID: "i-kev", Type: "ec2_instance", LastSeen: time.Now(), Tags: map[string]string{"env": "dev"}}
 	fw := &fakeFindingWriter{}
 	var observed []string
 	svc := NewService(fw, &fakeSignalRepo{}, nil,
 		WithSafetyProvider(fakeSafetyProvider{seed: seed}),
+		WithMustFixProviders(fakeReach{hops: reachNone, ok: true}, nil),
 		WithConsistencyGate(true, true, func(inv string, _ int) { observed = append(observed, inv) }),
 	)
 
-	_, err := svc.Enrich(context.Background(), finding.Finding{
-		ID: "f-leak", Source: "ghas_secrets", Severity: finding.SeverityHigh,
-		CheckID: "aws_secret_access_key", ResourceID: "org/app", ResourceType: "github_repo",
-	})
+	_, err := svc.Enrich(context.Background(), inv4KEVFinding())
 	require.NoError(t, err)
 
 	require.Contains(t, observed, consistencyInvSafeMustFix, "shadow mode still counts the violation")

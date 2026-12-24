@@ -77,9 +77,10 @@ test("renders a finding's full context", async () => {
   expect(screen.getByText(/CISA KEV/)).toBeInTheDocument();
   expect(screen.getByText("4 reachable")).toBeInTheDocument();
   expect(screen.getByText("aws-ec2-public-ip")).toBeInTheDocument();
-  // a peer's band chip reads the severity word, not the wire value
+  // a peer's band chip names the score band: not the wire value, and not a
+  // bare word that reads as the detection severity
   const peerRow = screen.getByText("aws-ec2-public-ip").parentElement!;
-  expect(within(peerRow).getByText("high")).toHaveClass("text-orange");
+  expect(within(peerRow).getByText("high band")).toHaveClass("text-orange");
   // the 7-step AHC trace renders confidence evidence + the CoVe concern
   expect(screen.getByText(/41% decayed success rate/)).toBeInTheDocument();
   expect(screen.getByText(/isolate would sever prod traffic/)).toBeInTheDocument();
@@ -310,4 +311,37 @@ test("blast assets read risk unknown when the rollup was not read", async () => 
     }
     unmount();
   }
+});
+
+// The affected resource links to its asset page; it was plain text, so a
+// posture or GuardDuty finding page had no way to the asset.
+test("the affected resource links to its asset page", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/f1", () => HttpResponse.json(context)),
+    http.get("/api/beliefs/f1", () => HttpResponse.json(belief)),
+    http.get("/api/assets/i-123/blast-radius", () =>
+      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, sentinels: [], assets: [], edges: [] }),
+    ),
+  );
+  renderApp("/investigate/findings/f1");
+  const link = await screen.findByRole("link", { name: "i-123" });
+  expect(link.getAttribute("href")).toBe("/investigate/assets/i-123");
+});
+
+// A long evidence chip (a KEV package's fact) wraps; a nowrap chip widened
+// the page past the viewport.
+test("a belief evidence chip wraps instead of widening the page", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/f1", () => HttpResponse.json(context)),
+    http.get("/api/beliefs/f1", () => HttpResponse.json(belief)),
+    http.get("/api/assets/i-123/blast-radius", () =>
+      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, sentinels: [], assets: [], edges: [] }),
+    ),
+  );
+  renderApp("/investigate/findings/f1");
+  const chip = await screen.findByText(/trust_entry: contained/);
+  expect(chip).not.toHaveClass("whitespace-nowrap");
+  expect(chip).toHaveClass("break-all");
 });

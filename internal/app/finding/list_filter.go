@@ -2,9 +2,13 @@ package finding
 
 import (
 	"errors"
+	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
@@ -53,6 +57,9 @@ func ParseListFilter(q url.Values) (Filter, error) {
 		}
 		f.MustFixClass = c
 	}
+	if err := parseCheckFilters(q, &f); err != nil {
+		return Filter{}, err
+	}
 	if f.Environment != "" && !validEnvironments[f.Environment] {
 		return Filter{}, errors.New("environment must be one of prod, staging, dev, unknown")
 	}
@@ -71,6 +78,58 @@ func ParseListFilter(q url.Values) (Filter, error) {
 		f.MinScore = uint8(n)
 	}
 	return f, nil
+}
+
+// ParseClusterFilter validates the query of GET /api/findings/clusters: the
+// source plus the check filters the list takes, under the same rules.
+func ParseClusterFilter(q url.Values) (Filter, error) {
+	f := Filter{Source: q.Get("source")}
+	if err := parseCheckFilters(q, &f); err != nil {
+		return Filter{}, err
+	}
+	return f, nil
+}
+
+// minSearchLen, maxSearchLen and maxCheckIDs bound a request's search text and
+// check set. A one-character search matches nearly every finding, so its
+// candidate id set would be the whole table.
+const (
+	minSearchLen = 2
+	maxSearchLen = 200
+	maxCheckIDs  = 200
+)
+
+// parseCheckFilters reads ?category=, ?provider=, ?q= and ?checks= (exact
+// check ids, comma-separated) into f.
+func parseCheckFilters(q url.Values, f *Filter) error {
+	if c := q.Get("category"); c != "" {
+		if _, ok := checkCategories[c]; !ok {
+			return errors.New("category must be one of " + strings.Join(slices.Sorted(maps.Keys(checkCategories)), ", "))
+		}
+		f.Category = c
+	}
+	if p := q.Get("provider"); p != "" {
+		if _, ok := checkProviders[p]; !ok {
+			return errors.New("provider must be one of " + strings.Join(slices.Sorted(maps.Keys(checkProviders)), ", "))
+		}
+		f.Provider = p
+	}
+	f.Search = strings.TrimSpace(q.Get("q"))
+	if len(f.Search) > maxSearchLen {
+		return fmt.Errorf("q must be at most %d characters", maxSearchLen)
+	}
+	if f.Search != "" && utf8.RuneCountInString(f.Search) < minSearchLen {
+		return fmt.Errorf("q must be at least %d characters", minSearchLen)
+	}
+	for _, id := range strings.Split(q.Get("checks"), ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			f.CheckIDIn = append(f.CheckIDIn, id)
+		}
+	}
+	if len(f.CheckIDIn) > maxCheckIDs {
+		return fmt.Errorf("checks names at most %d check ids", maxCheckIDs)
+	}
+	return nil
 }
 
 // NextCursor is the resume token for the page just read, or "" on the last

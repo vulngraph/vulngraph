@@ -58,9 +58,9 @@ test("renders an asset and its blast radius", async () => {
   // The asset's findings are listed (its real risk), linkable to the finding detail.
   expect(await screen.findByText("Public bucket")).toBeInTheDocument();
   expect(screen.getByText("1 on this asset")).toBeInTheDocument();
-  // The blast radius renders as a graph (1 connected besides the seed), not the
+  // The blast radius renders as a graph (1 reachable besides the seed), not the
   // "Isolated" empty state, and offers the can-reach / reached-by toggle.
-  expect(await screen.findByText("1 connected")).toBeInTheDocument();
+  expect(await screen.findByText("1 reachable")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Reached by" })).toBeInTheDocument();
   expect(screen.queryByText(/Isolated/)).not.toBeInTheDocument();
 });
@@ -85,6 +85,29 @@ test("an unread finding rollup counts the listed findings, not its own 0", async
   expect(await screen.findByText("Open port")).toBeInTheDocument();
   expect(screen.getByText("1 on this asset")).toBeInTheDocument();
   expect(screen.queryByText("0 on this asset")).not.toBeInTheDocument();
+});
+
+// A private-zone DNS record has a domain, which once badged it internet-facing.
+// The badge is the exposure tier; no exposure rule evaluates a DNS record, and
+// its private name is labelled as one.
+test("a private DNS record is never badged internet-facing", async () => {
+  const record = {
+    ...asset, id: "Z1/A/db.internal.example", name: "db.internal.example", type: "dns_record",
+    public_ip: undefined, private_ip: undefined, domain: "db.internal.example", exposure_tier: "unknown",
+    metadata: { private: "true", public: "false", type: "A" },
+  };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/:id", () => HttpResponse.json(record)),
+    http.get("/api/assets/:id/blast-radius", () =>
+      HttpResponse.json({ seed_id: record.id, max_depth: 2, truncated: false, sentinels: [], assets: [record], edges: [] }),
+    ),
+    http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
+  );
+  renderApp(`/investigate/assets/${encodeURIComponent(record.id)}`);
+
+  expect(await screen.findByText("Domain (private zone)")).toBeInTheDocument();
+  expect(screen.queryByText("internet-facing")).not.toBeInTheDocument();
 });
 
 test("an image page hides the raw registry verdict, which may have expired, but keeps the push time", async () => {
@@ -317,7 +340,7 @@ test("a workload's blast radius says it was taken through its pods", async () =>
   renderApp("/investigate/assets/k-1");
 
   expect(await screen.findByText(/^Through its 2 pods/)).toBeInTheDocument();
-  expect(screen.getByText("2 connected")).toBeInTheDocument();
+  expect(screen.getByText("2 reachable")).toBeInTheDocument();
 });
 
 test("a workload with more pods than are walked says its reach is a lower bound", async () => {
@@ -376,7 +399,7 @@ test("a failed reach query is not shown as isolation", async () => {
 
   expect(await screen.findByText(/Reachability not measured: .*walk failed/)).toBeInTheDocument();
   expect(screen.queryByText(/Isolated/)).not.toBeInTheDocument();
-  expect(screen.queryByText("0 connected")).not.toBeInTheDocument();
+  expect(screen.queryByText("0 reachable")).not.toBeInTheDocument();
 });
 
 test("a reach no current correlation sweep stands behind says why, never isolated", async () => {
@@ -387,7 +410,7 @@ test("a reach no current correlation sweep stands behind says why, never isolate
 
   expect(await screen.findByText(/Reachability not measured: .*no full correlation sweep has completed/)).toBeInTheDocument();
   expect(screen.queryByText(/Isolated/)).not.toBeInTheDocument();
-  expect(screen.queryByText("0 connected")).not.toBeInTheDocument();
+  expect(screen.queryByText("0 reachable")).not.toBeInTheDocument();
 });
 
 test("a failed findings fetch says findings are unavailable, not that there are none", async () => {

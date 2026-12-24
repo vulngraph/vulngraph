@@ -10,6 +10,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -75,6 +76,33 @@ type ContextPack struct {
 	// include this vulnerable package and which workloads those repos deploy to.
 	// Nil for non-supply_chain findings.
 	SupplyChain *SupplyChainPath
+
+	// PrivilegeTier is the CIEM privilege tier stamped on an identity
+	// resource (metadata privilege_tier), PrivilegeUnknown for an identity
+	// with no stated tier, and "" for a resource that is not an identity.
+	// Only a stated tier may support "not privileged".
+	PrivilegeTier string
+}
+
+// PrivilegeUnknown is the tier of an identity whose permissions were not
+// fully read or evaluated.
+const PrivilegeUnknown = "unknown"
+
+// privilegeTierOf reads the privilege tier of an identity resource: the seed
+// asset's stamp, or unknown when there is none (no stamp, no seed). A resource
+// that is not an identity has no tier.
+func privilegeTierOf(seed asset.Asset, resourceType string) string {
+	typ := seed.Type
+	if typ == "" {
+		typ = resourceType
+	}
+	if typ == "" || graphschema.LabelForAssetType(typ) != graphschema.NodeIamRole {
+		return ""
+	}
+	if tier := seed.Metadata["privilege_tier"]; tier != "" {
+		return tier
+	}
+	return PrivilegeUnknown
 }
 
 // Provenance is where a resource came from: which connector synced it,
@@ -287,6 +315,7 @@ func (s *Service) buildContextPack(ctx context.Context, f finding.Finding, br as
 			s.addSourceRepo(ctx, f, &pack.Provenance)
 		}
 	}
+	pack.PrivilegeTier = privilegeTierOf(seed, f.ResourceType)
 
 	// ── Peers ──────────────────────────────────────────────────────────────────
 	// prefetchedPeers == nil means "fetch now" (Decide path); non-nil means the
@@ -612,6 +641,10 @@ func (p ContextPack) fingerprintParts() (extra, sweep []string) {
 		fmt.Sprintf("exp:priv=%t", p.Exposure.PrivescPeer),
 	}
 	sweep = []string{fmt.Sprintf("blast:truncated=%t", p.Blast.Truncated)}
+	if p.PrivilegeTier != "" {
+		// Identities only: every other finding's fingerprint must not move.
+		extra = append(extra, "priv:tier="+p.PrivilegeTier)
+	}
 	if p.Exposure.PublicRepository {
 		// Only when set: the prompt shows it only then, and every other
 		// finding's fingerprint must not move.

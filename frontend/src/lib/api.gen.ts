@@ -1770,8 +1770,9 @@ export interface paths {
          *     query (its memory pool or result cap, or the value nesting depth) is
          *     a 422, with the engine's reason in `detail`. A query
          *     that exceeds the engine's per-query timeout is a 504. Results are capped
-         *     at max_nodes/max_edges. Returns 503 when the in-memory graph engine is
-         *     unavailable and 500 when it fails.
+         *     at max_nodes/max_edges. Returns 503, naming why in `detail`, when the
+         *     in-memory graph engine is unavailable (the worker is starting,
+         *     restarting or unreachable), and 500 when it fails.
          */
         post: operations["queryCypher"];
         delete?: never;
@@ -3243,6 +3244,8 @@ export interface components {
         };
         DriftEventList: {
             events: components["schemas"]["DriftEvent"][];
+            /** @description A query hit its limit: the window may hold more events than returned, so counts taken from events are lower bounds. */
+            truncated: boolean;
         };
         DriftAnalysisChange: {
             /** @description new_asset, new_exposure, removed_exposure or changed. */
@@ -3584,7 +3587,7 @@ export interface components {
              */
             enriched_at?: string;
             /**
-             * @description Advisory "safe to fix" band computed at enrich time from graph structure (no LLM). Always present; "" means no verdict — see enrichment_state for whether that is an answer or silence.
+             * @description Advisory "safe to fix" band computed at enrich time from graph structure (no LLM). safe needs positive evidence (live, no dependents, non-production, no measured internet path); caution means some of it is missing; risky means dependents, production or an exposure edge. The finding detail shows this same class. Always present; "" means no verdict — see enrichment_state for whether that is an answer or silence.
              * @enum {string}
              */
             safety_class: "" | "safe" | "caution" | "risky";
@@ -3654,10 +3657,12 @@ export interface components {
             by_environment: {
                 [key: string]: number;
             };
-            /** @description Open findings per must-fix class (must_fix, elevated, contained, controlled, routine). The empty-string key counts findings with no class: never enriched, or the classifier failed open on missing evidence. An empty must-fix list is only an answer for the classified findings. */
+            /** @description Open findings per must-fix class (must_fix, elevated, contained, controlled, routine). The empty-string key counts findings with no class: never enriched, or the classifier failed open on missing evidence. An empty must-fix list is only an answer for the classified findings. The `must_fix` key is the Findings Urgent tab's count. */
             by_must_fix_class: {
                 [key: string]: number;
             };
+            /** @description Open findings classed safe to fix (`safety_class` safe) in the pipeline band or above: the Findings Quick wins tab's set (`safe=true` with `min_score` at the pipeline threshold). */
+            quick_wins: number;
         };
         /** @description All findings of one check collapsed into a single triage row. */
         FindingCluster: {
@@ -3904,6 +3909,8 @@ export interface components {
                  * @enum {string}
                  */
                 edge_tier?: "confirmed" | "possible" | "reachable" | "none";
+                /** @description The CIEM privilege tier of an identity resource, graded from its own permissions: admin, can_escalate_to_admin, high or standard. unknown means its permissions were not fully read or evaluated. Absent for a resource that is not an identity. Only standard means the identity is not privileged. */
+                privilege_tier?: string;
             };
             /** @description Live blast-radius walk, recomputed on every request — distinct from reasoning.blast_radius above, which is a decision-time snapshot. */
             blast: {
@@ -5151,7 +5158,9 @@ export interface components {
             exploitable?: boolean;
             /** @description Workload within 2 hops of the internet that executes as an identity with a privilege-escalation path. Never set on the identity itself; false also covers unmeasured reach. */
             toxic_combo?: boolean;
-            /** @description Worst enriched finding score on the asset (0-100). */
+            /** @description Graph risk (0-100): the node's risk score after propagation along its graph paths, what Cypher reads as n.score. On a Package node it is the package's worst finding score. Not the finding score the asset inventory shows. */
+            score?: number;
+            /** @description Worst enriched finding score on the asset (0-100), including the vulnerable packages it runs, as of the last graph refresh. The asset inventory's max_score counts only the asset's own findings, read live. */
             max_score?: number;
             /** @description Count of privilege-escalation (ciem_privesc) findings on the asset. */
             privesc_count?: number;
@@ -5360,6 +5369,8 @@ export interface components {
             cypher: string;
             /** @description Parameters the query needs bound. */
             params?: string[];
+            /** @description Connector type whose data the query reads (e.g. kubernetes). Without one the query returns nothing by construction. */
+            requires_connector?: string;
             /** @enum {string} */
             source: "catalogue" | "named_query";
         };
@@ -6399,7 +6410,9 @@ export interface operations {
                 exposed?: boolean;
                 /** @description Minimum graph_base_score (60 = an open high or critical finding). Not supported with sort=risk (400). */
                 min_score?: number;
-                /** @description `risk` returns assets with findings, worst-score first (a single ranked page, no cursor); otherwise the keyset inventory. It ranks the whole estate, so combining it with any inventory filter (provider, type, region, account_id, q, exposed, min_score, cursor) is a 400 rather than a silently unfiltered result. */
+                /** @description Minimum finding risk (max_score, the risk the list shows for each asset), 0-100. Selects the resources whose open findings score at least this much; more than 2000 of them is a 422 (raise it, or use sort=risk). Not supported with sort=risk or with min_score, a different score (400). */
+                min_risk?: number;
+                /** @description `risk` returns assets with findings, worst-score first (a single ranked page, no cursor); otherwise the keyset inventory. It ranks the whole estate, so combining it with any inventory filter (provider, type, region, account_id, q, exposed, min_score, min_risk, cursor) is a 400 rather than a silently unfiltered result. */
                 sort?: "risk";
                 limit?: number;
                 /** @description opaque keyset cursor from a prior page's next_cursor */
@@ -6422,6 +6435,8 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            422: components["responses"]["UnprocessableEntity"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     getAssetsSummary: {
@@ -6979,6 +6994,8 @@ export interface operations {
                 since?: string;
                 /** @description Max events to return (1-500, default 200). */
                 limit?: number;
+                /** @description Only events of this kind. The read itself is narrowed, so the limit applies to this kind alone, not to a feed of every kind. Omitted reads every kind. */
+                kind?: "new_asset" | "new_exposure" | "removed_exposure" | "changed";
             };
             header?: never;
             path?: never;
@@ -7120,7 +7137,7 @@ export interface operations {
                 sort?: "detected";
                 limit?: number;
                 min_score?: number;
-                /** @description `true` returns only findings classed structurally safe to fix (the "start here" worklist). */
+                /** @description `true` returns only findings classed safe to fix (the Findings Quick wins tab, with min_score at the pipeline threshold): live, no dependents, classified non-production and measured unreachable from the internet. Exposure checks and identities never qualify. */
                 safe?: "true";
                 /** @description `true` returns only evidence-backed must-fix findings (internet-reachable + exploitable + real blast on a present resource, an observed active compromise, or a non-test-mode credential leaked in a public repository that GitHub's validity check reports active or has not checked) — the "must fix now" worklist. */
                 must_fix?: "true";
@@ -7132,6 +7149,14 @@ export interface operations {
                 owner?: string;
                 /** @description Only findings whose asset classifies into this environment. */
                 environment?: "prod" | "staging" | "dev" | "unknown";
+                /** @description Only findings whose check id names this type (the server holds each rule). */
+                category?: "privesc" | "k8s" | "exposure" | "dns" | "cert" | "vulnerability" | "network" | "audit";
+                /** @description Only findings whose check id (or, for github, source) names this provider. */
+                provider?: "aws" | "gcp" | "github" | "kubernetes";
+                /** @description Case-insensitive substring of the latest title, the check id or the resource id, at least 2 characters (a shorter one is a 400). */
+                q?: string;
+                /** @description Only these exact check ids, comma-separated (at most 200). */
+                checks?: string;
                 /** @description Opaque cursor from a prior response's `next_cursor`; pages forward. */
                 cursor?: string;
             };
@@ -7181,6 +7206,14 @@ export interface operations {
         parameters: {
             query?: {
                 source?: string;
+                /** @description Only findings whose check id names this type (the server holds each rule). */
+                category?: "privesc" | "k8s" | "exposure" | "dns" | "cert" | "vulnerability" | "network" | "audit";
+                /** @description Only findings whose check id (or, for github, source) names this provider. */
+                provider?: "aws" | "gcp" | "github" | "kubernetes";
+                /** @description Case-insensitive substring of the latest title, the check id or the resource id, at least 2 characters (a shorter one is a 400). */
+                q?: string;
+                /** @description Only these exact check ids, comma-separated (at most 200). */
+                checks?: string;
             };
             header?: never;
             path?: never;
@@ -7188,7 +7221,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Findings collapsed into one cluster per check. */
+            /** @description Findings collapsed into one cluster per check. The filters narrow the instances before they are grouped, so `total_checks` and `truncated` describe the filtered set. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7197,6 +7230,7 @@ export interface operations {
                     "application/json": components["schemas"]["FindingClusters"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
         };
     };
@@ -9225,6 +9259,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     getDSPMStores: {
@@ -9250,6 +9285,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     listConnectors: {

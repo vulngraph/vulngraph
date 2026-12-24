@@ -36,7 +36,7 @@ func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth in
 	ctx = WithFirstSeen(ctx, seed)
 	result := BlastRadius{SeedID: seedID, Assets: []Asset{seed}, MaxDepth: maxDepth}
 	if dir == DirAttack {
-		if err := BlastUnwalkable(seed.Type); err != nil {
+		if err := BlastUnwalkable(seed.Type, seedID); err != nil {
 			return result, fmt.Errorf("BlastRadius: %w", err)
 		}
 	}
@@ -97,7 +97,7 @@ func (s *Service) BlastRadiusAccounts(ctx context.Context, seedID string, maxDep
 	if maxDepth <= 0 {
 		maxDepth = graphschema.BlastDepthFor(seed.Type)
 	}
-	if err := BlastUnwalkable(seed.Type); err != nil {
+	if err := BlastUnwalkable(seed.Type, seedID); err != nil {
 		return BlastAccountCounts{}, fmt.Errorf("BlastRadiusAccounts: %w", err)
 	}
 	walk, err := s.walkBlastRadius(ctx, seedID, maxDepth, DirAttack)

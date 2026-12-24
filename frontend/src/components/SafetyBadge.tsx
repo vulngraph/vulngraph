@@ -51,6 +51,82 @@ export function SafetyBadge({ band, actionClass, className = "" }: { band?: stri
   );
 }
 
+// FixSafetyInput is what one safety statement is built from: the finding's
+// safety band (the same safety_class the Start-here list badge shows), the
+// proposed action when a decision exists, and the live dependents read.
+export type FixSafetyInput = {
+  band?: string;
+  actionClass?: string;
+  dependents?: number;
+  dependentsKnown?: boolean;
+  environment?: string;
+  internetFacing?: boolean;
+};
+
+// What the proposed fix does to the resource. Without a decision the fix is
+// the finding's remediation text, which says nothing structured about removal.
+function actionClause(actionClass?: string): string {
+  switch (actionClass) {
+    case "destroy":
+      return "The proposed fix removes the resource";
+    case "isolate":
+      return "The proposed fix isolates the resource";
+    case "modify":
+    case "remediate":
+      return "The proposed fix changes the resource's configuration and keeps it";
+    default:
+      return "No fix has been proposed yet";
+  }
+}
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+// fixSafetyStatement is the one sentence beside the safety badge. It is built
+// from the same band the badge shows, so the two never disagree, and it says
+// what the fix does instead of assuming every fix removes something. Unknown
+// dependents are stated as unknown, never as zero.
+export function fixSafetyStatement(i: FixSafetyInput): string {
+  if (i.actionClass === "observe") {
+    return "The proposed action only reads: nothing is changed, so nothing can break.";
+  }
+  const removes = i.actionClass === "destroy" || i.actionClass === "isolate";
+  const deps = i.dependents ?? 0;
+  let depClause: string;
+  if (i.dependentsKnown === false) {
+    depClause = "what depends on it could not be read in full, so treat it as possibly depended on";
+  } else if (deps === 0) {
+    depClause = removes
+      ? "nothing in the graph depends on it, so removing or isolating it should not break another asset"
+      : "nothing in the graph depends on it";
+  } else {
+    depClause = `${plural(deps, "asset depends", "assets depend")} on it${removes ? " and can break" : ", so check them before the change"}`;
+  }
+  const head = `${actionClause(i.actionClass)}; ${depClause}.`;
+
+  switch (i.band) {
+    case "safe":
+      if (i.dependentsKnown === false || deps > 0) {
+        return `${head} It was graded safe to fix when it was last scored, but the live read above disagrees: verify first.`;
+      }
+      return `${head} Graded safe to fix: it is live, classified non-production, and the graph measured no internet path to it.`;
+    case "caution": {
+      return `${head} Verify first: its environment, internet reach or usage is not positively known to be safe, or the finding is about exposure or an identity.`;
+    }
+    case "risky": {
+      const why = [
+        deps > 0 && i.dependentsKnown !== false ? plural(deps, "dependent", "dependents") : "",
+        i.environment === "prod" ? "production" : "",
+        i.internetFacing ? "internet-facing" : "",
+      ].filter(Boolean);
+      return `${head} Risky: ${why.length > 0 ? why.join(", ") : "it is depended on, in production, or internet-facing"}.`;
+    }
+    default:
+      return `${head} Not graded: the safety of a fix to this resource could not be assessed.`;
+  }
+}
+
 // repoCaveat is the caveat shown beside a deploying repo. The link is a
 // correlation and only "high" is confirmed: every other grade, and a link that
 // states none, is a match to verify — the weaker the evidence, the louder.

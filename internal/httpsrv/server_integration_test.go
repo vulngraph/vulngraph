@@ -125,6 +125,7 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 		Auth:            authHandler,
 		AgentIdentity:   agentidentity.NewHandler(agentSvc, authHandler.ClientAddr, auth.NewKeyedLimiter(1000, 1000)),
 		Asset:           asset.NewHandler(assetSvc, AssetRiskProvider(findingSvc)),
+		DriftData:       asset.NewDriftHandlerWithPool(asset.NewCHRepo(ch), pool),
 		Connector:       connector.NewHandler(connSvc, jobs.NewEnqueuer(insertClient)),
 		Finding:         finding.NewHandler(findingSvc, suppressSvc),
 		PackageFindings: finding.NewPackageRollupHandler(finding.NewPackageRollupService(assetSvc, finding.NewCHRepo(ch))),

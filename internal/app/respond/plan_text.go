@@ -101,9 +101,9 @@ func joinable(r rune) bool {
 }
 
 // strayCloser is a run of } and ] at the end of prose: after a letter,
-// digit or sentence punctuation, not after a quote (a quoted value's closer
-// is trailingJSONResidue's to judge).
-var strayCloser = regexp.MustCompile(`([\pL\pN.!?)])[ \t]*[}\]][\s}\]]*$`)
+// digit, sentence punctuation or a single quote, not after a double quote (a
+// quoted value's closer is trailingJSONResidue's to judge).
+var strayCloser = regexp.MustCompile(`([\pL\pN.!?)'’])[ \t]*[}\]][\s}\]]*$`)
 
 // trimUnpairedClosers drops the } and ] prose ends with when the text opens
 // neither: "…running it.}" is the end of a JSON object the field never
@@ -124,7 +124,8 @@ func trimUnpairedClosers(text string) string {
 // leaked <br>, <p>, <div> and <span> tags dropped (a <br> before a newline
 // keeps the newline), and JSON closer residue at the end removed ("…on
 // it.”}<br>" reads "…on it."), as is a trailing } or ] that closes nothing
-// ("…running it.}").
+// ("…running it.}"), a closing single quote nothing opened ("…acting.'") and
+// a doubled full stop ("…acting..").
 // The residue is the close of a JSON string whose opening quote was never in
 // the field, so it is removed only when its quote has no partner: an odd
 // number of unescaped straight quotes, or a ” with no “ for it. A plan that
@@ -142,7 +143,58 @@ func CleanPlanText(text string) string {
 	if loc := trailingJSONResidue.FindStringIndex(text); loc != nil && unpairedQuote(text, text[loc[0]:]) {
 		text = strings.TrimSpace(text[:loc[0]])
 	}
-	return trimUnpairedClosers(text)
+	return trimDoubledStop(trimStrayQuote(trimUnpairedClosers(text)))
+}
+
+// trimStrayQuote drops a single quote that ends a sentence and closes no quote
+// the text opened: "…before acting.'" is the end of a string literal the field
+// never opened. A quote that closes an opened one ("set it to 'observe.'")
+// stays.
+func trimStrayQuote(text string) string {
+	rs := []rune(text)
+	n := len(rs)
+	if n < 2 || !isSingleQuote(rs[n-1]) || !strings.ContainsRune(".!?", rs[n-2]) {
+		return text
+	}
+	if quoteClosesOpened(rs) {
+		return text
+	}
+	return strings.TrimSpace(string(rs[:n-1]))
+}
+
+// quoteClosesOpened reports whether the single quote ending rs closes one
+// opened before it. Scanning left to right, a quote after a space, an opening
+// bracket or the start opens; any other closes the latest open one, or is an
+// apostrophe ("users'", "don't") when none is open.
+func quoteClosesOpened(rs []rune) bool {
+	open := 0
+	for i, r := range rs {
+		if !isSingleQuote(r) {
+			continue
+		}
+		if i == 0 || unicode.IsSpace(rs[i-1]) || strings.ContainsRune("([{\"“", rs[i-1]) {
+			open++
+			continue
+		}
+		if i == len(rs)-1 {
+			return open > 0
+		}
+		if open > 0 && (i+1 == len(rs) || !unicode.IsLetter(rs[i+1])) {
+			open--
+		}
+	}
+	return false
+}
+
+func isSingleQuote(r rune) bool { return r == '\'' || r == '’' }
+
+// doubledStop is a sentence that ends in exactly two full stops: one too many,
+// never an ellipsis (three) or an abbreviation's own stop ("e.g.").
+var doubledStop = regexp.MustCompile(`([^.])\.\.$`)
+
+// trimDoubledStop ends "…before acting.." with one full stop.
+func trimDoubledStop(text string) string {
+	return doubledStop.ReplaceAllString(text, "$1.")
 }
 
 // unpairedQuote reports whether the quote opening residue closes a string

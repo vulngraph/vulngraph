@@ -59,3 +59,33 @@ export function emptyBlastText(b: EmptyBlastInput): { tone: "amber" | "muted"; t
   }
   return { tone: "muted", text: "Isolated — no reachable assets" };
 }
+
+// regionRows are the region rows of a finding's affected resource. The
+// resource's own region (provenance.region, from its asset) comes first: a
+// regional detector reporting on a global resource (GuardDuty on an IAM role)
+// stamps the finding with the region it detected in, which is not where the
+// resource lives, so that region is shown as where it was detected.
+export function regionRows(findingRegion?: string, resourceRegion?: string): { label: string; value: string }[] {
+  const rows = [{ label: "Region", value: resourceRegion || findingRegion || "—" }];
+  if (resourceRegion && findingRegion && findingRegion !== resourceRegion) {
+    rows.push({ label: "Detected in", value: findingRegion });
+  }
+  return rows;
+}
+
+// identityRiskNote says where an identity with nothing reachable carries its
+// risk. It names privilege-escalation findings only when the listed findings
+// hold one, and says none is one only when every finding is listed. Unread
+// findings (undefined) say nothing.
+export function identityRiskNote(listed: { type?: string }[] | undefined, total: number): string {
+  if (listed === undefined) return "";
+  const privesc = listed.filter((f) => f.type === "ciem_privesc").length;
+  if (privesc > 0) {
+    return `Its privilege-escalation finding${privesc === 1 ? " is" : "s are"} listed above.`;
+  }
+  if (total === 0) return "It has no findings.";
+  const findings = `${total} finding${total === 1 ? "" : "s"}`;
+  return listed.length >= total
+    ? `Its risk is expressed through its ${findings}, listed above; none is a privilege-escalation path.`
+    : `Its risk is expressed through its ${findings}, listed above.`;
+}

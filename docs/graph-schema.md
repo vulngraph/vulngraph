@@ -5,7 +5,7 @@
 The node labels, properties and relationships the graph holds, the rules a Cypher query must
 follow, and worked examples. Agents read the same schema from `GET /api/graph/schema` and the MCP
 `get_graph_schema` tool, and can check a query with `validate_cypher` before running it.
-Schema fingerprint: `99974dc1bff59eaa`.
+Schema fingerprint: `32e330928f3f89a2`.
 
 ## Query rules
 
@@ -43,7 +43,7 @@ generic cloud resources: every asset type without its own label. Common types: e
 | `internet_hops` | int | attacker-movement distance from the internet: 0 = directly exposed, 1-3 = reachable in that many hops, -1 = measured unreachable within 3 hops, -2 = not measured (unknown, never unreachable) | -2, -1, 0, 1, 2, 3 |
 | `encrypted` | int | encryption at rest for storage: 0 = observed unencrypted, 1 = observed encrypted, 2 = not observed (unknown). Test = 0 for an alarm | 0, 1, 2 |
 | `public` | flag | 1 = public_tier is 1 or 2: configuration makes it public or possibly public (a public S3 or GCS bucket, a public resource policy, a publicly accessible RDS/CloudSQL instance), 0 = not public or not observed. Distinct from exposed |  |
-| `public_tier` | int | grade of public: 0 = not public, 1 = possible (configuration permits it), 2 = confirmed (a public policy, ACL or IAM binding; a publicly accessible database is 1), 3 = unknown (exposure reads failed) | 0, 1, 2, 3 |
+| `public_tier` | int | grade of public: 0 = not public, 1 = possible (configuration permits it), 2 = confirmed (a public policy, ACL or IAM binding; a publicly accessible database is 1), 3 = unknown (exposure reads failed). SG: by ingress | 0, 1, 2, 3 |
 | `expires_at` | string | certificate expiry, RFC 3339 UTC; empty for non-certificates |  |
 | `days_until_expiry` | int | days until the certificate expires; also 0 for non-certificates, so filter on type or expires_at <> '' |  |
 | `expiring_soon` | flag | 1 = the collector flagged the certificate as expiring soon, 0 = not flagged or not a certificate |  |
@@ -395,7 +395,7 @@ ORDER BY a.score DESC
 LIMIT 50
 ```
 
-**Internet-exposed assets** (`all-exposed`). Up to 50 assets with confirmed direct exposure, ordered by risk score
+**Confirmed internet exposure** (`all-exposed`). Up to 50 assets with confirmed direct exposure, ordered by risk score. Possible-tier entry points (load balancers, CloudFront, API gateways, EKS endpoints, RDS) are left out; Assets, Internet-facing only, lists both tiers
 
 ```cypher
 MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(:Asset {id: 'internet'})
@@ -644,13 +644,13 @@ LIMIT 50
 
 ### Kubernetes
 
-**Exposed K8s services** (`k8s-internet-exposed-services`). LoadBalancer and Ingress services directly reachable from the internet
+**Exposed K8s workloads** (`k8s-internet-exposed-services`). Pods and deployments a public LoadBalancer Service selects, and public-class ingresses. The exposure lands on the workload the Service routes to, not on the Service.
 
 ```cypher
-MATCH (svc:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
-WHERE svc.type IN ['k8s_service', 'k8s_ingress']
-RETURN svc
-ORDER BY svc.score DESC
+MATCH (w)-[e:ExposedToInternet|ExposedToInternetK8sWorkload]->(i:Asset {id: 'internet'})
+WHERE w.type IN ['k8s_ingress', 'k8s_pod', 'k8s_deployment']
+RETURN w, e, i
+ORDER BY w.score DESC
 LIMIT 40
 ```
 
@@ -799,14 +799,15 @@ LIMIT 50
 
 ### Network
 
-**Security groups open to 0.0.0.0/0** (`sg-open-to-internet`). Internet-exposed assets and the security group responsible for that exposure
+**Security groups open to 0.0.0.0/0** (`sg-open-to-internet`). Security groups whose ingress admits 0.0.0.0/0 or ::/0 on a port a posture check reports (the aws-sg-open-* checks and the world-open admin-port check), attached or not, with the assets they protect. The same set as those posture findings; a group open only on TCP 80/443 is not listed.
 
 ```cypher
-MATCH (a:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
-MATCH (a)-[c:ConnectedViaSG]->(sg:Asset {type: 'security_group'})
-RETURN a, c, sg
-ORDER BY a.score DESC
-LIMIT 50
+MATCH (sg:Asset {type: 'security_group'})
+WHERE sg.public_tier = 1
+OPTIONAL MATCH (a:Asset)-[c:ConnectedViaSG]->(sg)
+RETURN sg, c, a
+ORDER BY sg.score DESC
+LIMIT 500
 ```
 
 **Lateral movement via SG rules** (`lateral-via-sg`). Internet-exposed assets and every asset whose security group admits theirs — lateral movement inside the VPC
@@ -846,7 +847,7 @@ LIMIT 30
 
 ### IAM / Privilege escalation
 
-**All IAM users** (`iam-users-all`). Every human IAM user in the graph — see who has cloud access and at what risk score
+**All IAM users** (`iam-users-all`). Every IAM user row in the graph, programmatic-only users included, ordered by graph risk. One row per user per account, so it is not a headcount: Identity → People counts deduplicated console-capable people.
 
 ```cypher
 MATCH (u:IamRole)

@@ -214,7 +214,7 @@ func (k *engineBlastProvider) BlastRadius(ctx context.Context, seedID string, ma
 	// A seed type no walk can leave has no reach to measure here. ClickHouse
 	// owns that answer (asset.ErrBlastUnwalkable), so the two paths cannot
 	// disagree about it.
-	if asset.BlastUnwalkable(seed.Type) != nil {
+	if asset.BlastUnwalkable(seed.Type, seedID) != nil {
 		return k.assets.BlastRadius(ctx, seedID, maxDepth)
 	}
 	if maxDepth <= 0 {

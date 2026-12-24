@@ -2,7 +2,7 @@
 
 The Graph page offers Cypher investigations and point-and-click presets. Six run with one click from
 the **Quick starts** row (CanAssume chains, high-risk exposed assets, internet to escalation target,
-security groups open to the internet, exposed Kubernetes services and the full supply chain attack path);
+security groups open to 0.0.0.0/0, exposed Kubernetes workloads and the full supply chain attack path);
 the rest are under **Browse all queries**. Or paste a Cypher example into an MCP client's `run_cypher` tool.
 They are read-only and run against the graph Vulngraph builds from your connectors. The queryable
 node labels are `Asset`, `IamRole`, `Repo`, `K8sWorkload`, `` `Group` ``, `PermissionSet`, `DataClass`
@@ -412,7 +412,7 @@ LIMIT 50
 
 ### All IAM users
 
-Every human IAM user in the graph — see who has cloud access and at what risk score
+Every IAM user row in the graph, programmatic-only users included, ordered by graph risk. One row per user per account, so it is not a headcount: Identity → People counts deduplicated console-capable people.
 
 ```cypher
 MATCH (u:IamRole)
@@ -669,17 +669,19 @@ LIMIT 50
 
 ## Kubernetes
 
-### Exposed K8s services
+### Exposed K8s workloads
 
-LoadBalancer and Ingress services directly reachable from the internet
+Pods and deployments a public LoadBalancer Service selects, and public-class ingresses. The exposure lands on the workload the Service routes to, not on the Service.
 
 ```cypher
-MATCH (svc:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
-WHERE svc.type IN ['k8s_service', 'k8s_ingress']
-RETURN svc
-ORDER BY svc.score DESC
+MATCH (w)-[e:ExposedToInternet|ExposedToInternetK8sWorkload]->(i:Asset {id: 'internet'})
+WHERE w.type IN ['k8s_ingress', 'k8s_pod', 'k8s_deployment']
+RETURN w, e, i
+ORDER BY w.score DESC
 LIMIT 40
 ```
+
+It needs a Kubernetes connector; without one the Graph page leaves it out of the quick starts.
 
 ### K8s workloads → IAM roles
 
@@ -847,6 +849,21 @@ WHERE n.score >= 50
 RETURN n
 ORDER BY n.score DESC
 LIMIT 20
+```
+
+## Network
+
+### Security groups open to 0.0.0.0/0
+
+Security groups whose ingress admits 0.0.0.0/0 or ::/0 on a port a posture check reports (the aws-sg-open-* checks and the world-open admin-port check), attached or not, with the assets they protect. The same set as those posture findings; a group open only on TCP 80/443 is not listed.
+
+```cypher
+MATCH (sg:Asset {type: 'security_group'})
+WHERE sg.public_tier = 1
+OPTIONAL MATCH (a:Asset)-[c:ConnectedViaSG]->(sg)
+RETURN sg, c, a
+ORDER BY sg.score DESC
+LIMIT 500
 ```
 
 ## DNS

@@ -1,6 +1,9 @@
 package graphstore
 
-import "github.com/vulngraph/vulngraph/internal/app/asset"
+import (
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/checks"
+)
 
 // Data-store security signals for DSPM. These derive the encrypted/public node
 // columns from collector metadata at graph-build time (no new collection). Only
@@ -57,8 +60,8 @@ func assetEncrypted(meta map[string]string) int32 {
 // the exposure configuration at all, nothing has been observed, and an
 // unreadable bucket must not be presented as an exposed one. The blind spot is
 // carried by publicTierUnknown instead of being asserted as a finding.
-func assetPublic(meta map[string]string) int32 {
-	tier := assetPublicTier(meta)
+func assetPublic(a asset.Asset) int32 {
+	tier := assetPublicTier(a)
 	return b2i(tier == publicTierPossible || tier == publicTierConfirmed)
 }
 
@@ -103,7 +106,11 @@ const (
 // key implies. With no key (or an unrecognised one) a legacy `public` or
 // `publicly_accessible` flag grades possible, never confirmed: promoting stale
 // metadata to a confirmed exposure is the error this avoids.
-func assetPublicTier(meta map[string]string) int32 {
+func assetPublicTier(a asset.Asset) int32 {
+	if a.Type == "security_group" {
+		return securityGroupPublicTier(a)
+	}
+	meta := a.Metadata
 	switch meta["public_access"] {
 	case PublicAccessUnknown:
 		return publicTierUnknown
@@ -116,6 +123,27 @@ func assetPublicTier(meta map[string]string) int32 {
 	}
 	if meta["public"] == "true" || meta["publicly_accessible"] == "true" {
 		return publicTierPossible
+	}
+	return publicTierNone
+}
+
+// securityGroupPublicTier grades an AWS security group by its ingress: possible
+// (configuration admits the internet) when it fails a world-open ingress check
+// (checks.SGWorldOpen, the posture findings' own verdict), unknown when its
+// ingress was not read, otherwise not public. A group is not itself reachable;
+// what it admits is what makes its members reachable. Any other provider's
+// security_group (an Azure NSG, whose rules carry sources such as * and
+// Internet and deny entries) is unknown: the AWS rules cannot grade it, and a
+// 0 would read as a measured "not open".
+func securityGroupPublicTier(a asset.Asset) int32 {
+	if a.Provider != asset.ProviderAWS {
+		return publicTierUnknown
+	}
+	if checks.SGWorldOpen(a) {
+		return publicTierPossible
+	}
+	if a.Metadata["ingress"] == "" && a.Metadata["ingress_rules"] != "0" {
+		return publicTierUnknown
 	}
 	return publicTierNone
 }

@@ -358,6 +358,13 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 			"(upper(f.check_id) IN ("+checkPh+") OR upper(f.tags['cve']) IN ("+tagPh+"))")
 		matchArgs = append(matchArgs, append(checkArgs, tagArgs...)...)
 	}
+	idConds, idArgs := identityConds(f, "f.check_id", "f.source")
+	matchConds = append(matchConds, idConds...)
+	matchArgs = append(matchArgs, idArgs...)
+	if cond, args := searchCond(f, "f.title", "f.check_id", "f.resource_id"); cond != "" {
+		matchConds = append(matchConds, cond)
+		matchArgs = append(matchArgs, args...)
+	}
 
 	// Resource/check predicates narrow enrichment; source alone can cover most
 	// IDs and would add a large IN set without useful pruning. Built
@@ -376,6 +383,11 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 	if f.CheckID != "" {
 		feScopeConds = append(feScopeConds, "check_id = ?")
 		feScopeArgs = append(feScopeArgs, f.CheckID)
+	}
+	if len(f.CheckIDIn) > 0 {
+		ph, in := dbutil.CHIn(f.CheckIDIn)
+		feScopeConds = append(feScopeConds, "check_id IN ("+ph+")")
+		feScopeArgs = append(feScopeArgs, in...)
 	}
 	feScope := "1=1"
 	if len(feScopeConds) > 0 {

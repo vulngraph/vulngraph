@@ -89,11 +89,19 @@ type DecisionPayload struct {
 // ContextPayload is the key graph signals the executor may use to prioritise
 // or route the action (e.g. high blast + internet-facing = urgent).
 type ContextPayload struct {
-	InternetFacing bool   `json:"internet_facing"`
-	Privileged     bool   `json:"privileged"`
-	Owner          string `json:"owner,omitempty"`
-	Environment    string `json:"environment,omitempty"`
-	DeployedFrom   string `json:"deployed_from,omitempty"`
+	InternetFacing bool `json:"internet_facing"`
+	// Privileged is deprecated and kept for receivers that read it: it has
+	// always carried the privesc peer flag (PrivescPeerFinding), never the
+	// resource's privilege. #305 kept the name so no consumer breaks.
+	Privileged bool `json:"privileged"`
+	// PrivescPeerFinding is a ciem_privesc finding on the resource; false is
+	// none found, never "not privileged". PrivilegeTier is an identity's own
+	// CIEM tier (unknown when not graded), absent for any other resource.
+	PrivescPeerFinding bool   `json:"privesc_peer_finding"`
+	PrivilegeTier      string `json:"privilege_tier,omitempty"`
+	Owner              string `json:"owner,omitempty"`
+	Environment        string `json:"environment,omitempty"`
+	DeployedFrom       string `json:"deployed_from,omitempty"`
 	// DeployedFromConfidence grades the deployed_from link: high | medium | low,
 	// empty when the edge did not say. Anything but high is a match to verify,
 	// not a fact to route on. deployed_from is omitted when several repos are
@@ -179,11 +187,13 @@ func (n *HTTPDecisionNotifier) Notify(ctx context.Context, f finding.Finding, d 
 			DecidedAt:             d.DecidedAt.UTC().Format(time.RFC3339),
 		},
 		Context: ContextPayload{
-			InternetFacing: pack.Exposure.InternetFacing,
-			Privileged:     pack.Exposure.PrivescPeer,
-			Owner:          fenceOpt(pack.Provenance.Owner),
-			Environment:    fenceOpt(pack.Provenance.Environment),
-			DeployedFrom:   fenceOpt(pack.Provenance.SourceRepo),
+			InternetFacing:     pack.Exposure.InternetFacing,
+			Privileged:         pack.Exposure.PrivescPeer,
+			PrivescPeerFinding: pack.Exposure.PrivescPeer,
+			PrivilegeTier:      pack.PrivilegeTier,
+			Owner:              fenceOpt(pack.Provenance.Owner),
+			Environment:        fenceOpt(pack.Provenance.Environment),
+			DeployedFrom:       fenceOpt(pack.Provenance.SourceRepo),
 		},
 	}
 	if pack.Provenance.SourceRepo != "" {

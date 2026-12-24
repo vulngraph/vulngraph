@@ -101,6 +101,7 @@ func unwalkableFixture() []asset.Asset {
 		{ID: "subnet-1", Type: "subnet", RiskScore: 5},
 		{ID: "eip-1", Type: "elastic_ip", RiskScore: 5},
 		{ID: "i-1", Type: "ec2_instance", RiskScore: 5},
+		{ID: "arn:aws:iam::123456789012:root", Type: "iam_user", RiskScore: 5},
 	}
 }
 
@@ -122,13 +123,14 @@ func TestBlastRadiusCount_UnwalkableSeedIsUnmeasured(t *testing.T) {
 		{"subnet-1", true},
 		{"eip-1", true},
 		{"i-1", false},
+		{"arn:aws:iam::123456789012:root", true}, // walkable type, account-level principal
 	}
 	for _, c := range cases {
 		t.Run(c.id, func(t *testing.T) {
 			n, err := s.BlastRadiusCount(t.Context(), c.id, 2)
 			typ, native := blastSeedType(conn.querier(), c.id)
 			if native == nil {
-				native = engineBlastSeed(typ)
+				native = engineBlastSeed(typ, c.id)
 			}
 			if c.unwalked {
 				require.ErrorIs(t, err, asset.ErrBlastUnwalkable)

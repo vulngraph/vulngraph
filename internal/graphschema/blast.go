@@ -1,5 +1,7 @@
 package graphschema
 
+import "strings"
+
 // SentinelNodeTypes are the node types that stand for a concept rather than a
 // resource: the internet an exposure edge points at, the wildcard secret a
 // grant on every secret points at, and the DSPM data classifications. A walk
@@ -105,6 +107,53 @@ var blastSinkTypes = map[string]string{
 	"azure_public_ip":           "its only edge is its internet exposure; no edge records what the address fronts",
 	"azure_managed_identity":    "no edge records an Azure identity's role assignments; what it can reach is not modelled",
 	"azure_service_principal":   "no edge records an Azure identity's role assignments; what it can reach is not modelled",
+	"cloud_account":             accountReachReason,
+}
+
+// accountReachReason is why an account-level seed (the account, or its root
+// principal) has no measurable blast radius.
+const accountReachReason = "its reach is every resource in the account, held by ownership rather than through any edge the walk follows"
+
+// AccountRootReason returns why a blast-radius walk cannot measure the reach
+// of an account's root principal, or "" when id is not one. The AWS root user
+// is an iam_user row (arn:<partition>:iam::<account>:root) with no policy or
+// edge behind its authority: it holds every permission in the account
+// implicitly, so the walk from it finds nothing, and that nothing is not a
+// measurement.
+func AccountRootReason(id string) string {
+	if IsAWSAccountRoot(id) {
+		return "the account root user holds every permission in its account implicitly; " + accountReachReason
+	}
+	return ""
+}
+
+// IsAWSAccountRoot reports whether id is the ARN of an AWS account's root
+// user: arn:<partition>:iam::<account>:root.
+func IsAWSAccountRoot(id string) bool {
+	rest, ok := strings.CutPrefix(id, "arn:")
+	if !ok {
+		return false
+	}
+	_, rest, ok = strings.Cut(rest, ":")
+	if !ok {
+		return false
+	}
+	account, ok := strings.CutPrefix(rest, "iam::")
+	if !ok {
+		return false
+	}
+	account, ok = strings.CutSuffix(account, ":root")
+	return ok && account != "" && !strings.Contains(account, ":")
+}
+
+// BlastUnwalkedSeedReason is BlastUnwalkedReason for one seed: it also
+// declares the account-level principals (AccountRootReason) that share a
+// walkable type with ordinary identities.
+func BlastUnwalkedSeedReason(assetType, id string) string {
+	if why := AccountRootReason(id); why != "" {
+		return why
+	}
+	return BlastUnwalkedReason(assetType)
 }
 
 // BlastUnwalkedReason returns why a blast-radius walk cannot measure the

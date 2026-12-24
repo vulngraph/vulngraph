@@ -4,7 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import {
   ChevronRight, Database, Eye, FlaskConical, Info, Lock, Network,
 } from "lucide-react";
-import { api, type GraphResult } from "../lib/api";
+import { api, errorMessage, type GraphResult } from "../lib/api";
 import type { GraphNode, GraphEdge, DSPMSummary } from "../lib/api";
 import { useQuery } from "@tanstack/react-query";
 import { GraphView } from "../components/GraphView";
@@ -166,7 +166,7 @@ function DataGraph() {
         {runQuery.isPending && !result && <div className="flex h-64 items-center justify-center"><Loading /></div>}
         {runQuery.isError && (
           <div className="flex h-32 items-center justify-center">
-            <span className="text-[11px] text-red">Query failed — graph may not be ready. Try after a correlate sweep.</span>
+            <span className="text-[11px] text-red">Query failed: {errorMessage(runQuery.error)}</span>
           </div>
         )}
         {result && result.nodes.length === 0 && (
@@ -385,13 +385,16 @@ function TabBtn({ active, onClick, children }: { active: boolean; onClick: () =>
 // RiskTile is one headline count. Clicking it filters the worklist to the SAME
 // server-side lens the count came from, so a tile and its list cannot
 // disagree.
+// A tile whose count could not be read shows "—", never 0: zero reads as
+// "no sensitive data", which the page does not know.
 function RiskTile({ label, sub, count, tone, active, onClick }: {
-  label: string; sub: string; count: number; tone: string; active: boolean; onClick: () => void;
+  label: string; sub: string; count: number | undefined; tone: string; active: boolean; onClick: () => void;
 }) {
   return (
     <button onClick={onClick}
       className={`rounded-xl border p-3 text-left transition-all ${active ? tone + " ring-1" : "border-border-subtle bg-surface hover:bg-surface-2"}`}>
-      <div className={`text-[22px] font-bold tabular-nums leading-none ${count > 0 ? "" : "text-text-3"}`}>{count}</div>
+      <div title={count === undefined ? "Not measured: the summary could not be read" : undefined}
+        className={`text-[22px] font-bold tabular-nums leading-none ${count !== undefined && count > 0 ? "" : "text-text-3"}`}>{count ?? "—"}</div>
       <div className="mt-1.5 text-[11px] font-semibold text-text-2">{label}</div>
       <div className="text-[11px] leading-tight text-text-3">{sub}</div>
     </button>
@@ -412,7 +415,7 @@ export function DSPM() {
   const summaryQ = useDSPMSummary();
   const s = summaryQ.data;
 
-  const { data, isLoading, isError } = useDataAssets(filter);
+  const { data, isLoading, isError, error } = useDataAssets(filter);
   // No client-side re-filtering: the server already applied the lens, and a
   // second predicate here would have to agree with it.
   const items = data?.items ?? [];
@@ -448,31 +451,37 @@ export function DSPM() {
         </span>
       </div>
 
+      {summaryQ.isError && (
+        <div role="alert" className="mb-2 rounded-lg border border-red/30 bg-red/10 px-3 py-2 text-[11px] text-red">
+          The counts could not be read, so the tiles show — (unknown), not zero: {errorMessage(summaryQ.error)}
+        </div>
+      )}
+
       {/* Headline counts. Confirmed and possible exposure are separate tiles
           because they are separate facts; "exposed" now means a graph internet
           path, not "public OR exposed" (which was a superset of the public tile
           and doubled the apparent exposure). */}
       <div className="mb-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
         <RiskTile label="Sensitive data stores" sub="buckets + databases, PII / PCI / health / financial"
-          count={s?.stores.sensitive ?? 0}
+          count={s?.stores.sensitive}
           tone="border-purple-400/50 bg-purple-400/10 ring-purple-400/30"
           active={filter === "sensitive"} onClick={() => select("sensitive")} />
         <RiskTile label="Public — confirmed" sub="unauthenticated access observed"
-          count={s?.exposure.public_confirmed ?? 0}
+          count={s?.exposure.public_confirmed}
           tone="border-red/50 bg-red/10 ring-red/30"
           active={filter === "public-confirmed"} onClick={() => select("public-confirmed")} />
         <RiskTile label="Public — possible" sub="config permits it, nothing proved it"
-          count={s?.exposure.public_possible ?? 0}
+          count={s?.exposure.public_possible}
           tone="border-amber/50 bg-amber/10 ring-amber/30"
           active={filter === "public-possible"} onClick={() => select("public-possible")} />
         <RiskTile label="Internet-reachable" sub="a graph exposure path reaches it"
-          count={s?.exposure.network_exposed ?? 0}
+          count={s?.exposure.network_exposed}
           tone="border-orange/50 bg-orange/10 ring-orange/30"
           active={filter === "network-exposed"} onClick={() => select("network-exposed")} />
         <RiskTile
           label="Unencrypted (S3 / RDS)"
           sub={s ? `observed off · ${s.encryption.coverage_pct}% of stores measured` : "observed off"}
-          count={s?.encryption.unencrypted ?? 0}
+          count={s?.encryption.unencrypted}
           tone="border-amber/50 bg-amber/10 ring-amber/30"
           active={filter === "unencrypted"} onClick={() => select("unencrypted")} />
       </div>
@@ -481,19 +490,19 @@ export function DSPM() {
           visually separate so they are neither hidden nor mistaken for findings. */}
       <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
         <RiskTile label="Exposure unobserved" sub="public-access config unreadable"
-          count={s?.exposure.public_unobserved ?? 0}
+          count={s?.exposure.public_unobserved}
           tone="border-border-subtle bg-surface-2 ring-border-subtle"
           active={filter === "public-unobserved"} onClick={() => select("public-unobserved")} />
         <RiskTile label="Encryption unobserved" sub="not collected for this store type"
-          count={s?.encryption.unknown ?? 0}
+          count={s?.encryption.unknown}
           tone="border-border-subtle bg-surface-2 ring-border-subtle"
           active={filter === "encryption-unknown"} onClick={() => select("encryption-unknown")} />
         <RiskTile label="Secret / vault entries" sub="credentials by resource type, not by inference"
-          count={s?.stores.secret_vault ?? 0}
+          count={s?.stores.secret_vault}
           tone="border-orange/50 bg-orange/10 ring-orange/30"
           active={filter === "secret-vault"} onClick={() => select("secret-vault")} />
         <RiskTile label="All classified" sub="every discovered data store"
-          count={s?.stores.total ?? 0}
+          count={s?.stores.total}
           tone="border-sky/50 bg-sky/10 ring-sky/30"
           active={filter === "all"} onClick={() => select("all")} />
       </div>
@@ -515,8 +524,8 @@ export function DSPM() {
         isError ? (
           <div className="rounded-xl border border-border-subtle bg-surface p-10 text-center">
             <Database className="mx-auto mb-3 h-8 w-8 text-text-3 opacity-40" />
-            <p className="text-xs font-medium text-text-2">Graph not ready</p>
-            <p className="mt-1 text-xs text-text-3">Classification runs after a correlate sweep.</p>
+            <p className="text-xs font-medium text-text-2">The data stores could not be read</p>
+            <p className="mt-1 text-xs text-text-3">{errorMessage(error)}</p>
           </div>
         ) : <DataList items={items} truncated={data?.truncated ?? false} onOpen={setSelectedAssetId} />
       )}

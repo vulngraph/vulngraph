@@ -13,9 +13,18 @@ test("routine is the stated not-urgent verdict", () => {
   expect(screen.getByText(/Not urgent/)).toBeInTheDocument();
 });
 
+test("routine on an observed-exposed resource never reads not urgent", () => {
+  render(<MustFixBadge cls="routine" state="enriched" publicAccess />);
+  expect(screen.queryByText(/Not urgent/)).toBeNull();
+  expect(screen.getByText(/no exploit evidence/).closest("span")).toHaveAttribute(
+    "title",
+    expect.stringMatching(/Public access was observed[^.]*not promoted/),
+  );
+});
+
 test("must fix covers an observed active compromise on its own", () => {
   render(<MustFixBadge cls="must_fix" state="enriched" />);
-  expect(screen.getByText(/Must fix/).closest("span")).toHaveAttribute(
+  expect(screen.getByText(/Urgent/).closest("span")).toHaveAttribute(
     "title",
     expect.stringMatching(/observed active compromise[^;]*whatever its reach or blast radius/),
   );

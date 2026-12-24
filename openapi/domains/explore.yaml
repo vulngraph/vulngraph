@@ -62,8 +62,9 @@ components:
           query (its memory pool or result cap, or the value nesting depth) is
           a 422, with the engine's reason in `detail`. A query
           that exceeds the engine's per-query timeout is a 504. Results are capped
-          at max_nodes/max_edges. Returns 503 when the in-memory graph engine is
-          unavailable and 500 when it fails.
+          at max_nodes/max_edges. Returns 503, naming why in `detail`, when the
+          in-memory graph engine is unavailable (the worker is starting,
+          restarting or unreachable), and 500 when it fails.
         requestBody:
           required: true
           content:
@@ -300,6 +301,7 @@ components:
                 schema: { $ref: '#/components/schemas/DSPMSummary' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '429': { $ref: '../openapi.yaml#/components/responses/TooManyRequests' }
+          '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
     dspmStores:
       get:
         operationId: getDSPMStores
@@ -326,6 +328,7 @@ components:
           '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '429': { $ref: '../openapi.yaml#/components/responses/TooManyRequests' }
+          '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
 
   schemas:
     GraphSchemaDocument:
@@ -399,6 +402,7 @@ components:
         category: { type: string }
         cypher: { type: string }
         params: { type: array, items: { type: string }, description: Parameters the query needs bound. }
+        requires_connector: { type: string, description: "Connector type whose data the query reads (e.g. kubernetes). Without one the query returns nothing by construction." }
         source: { type: string, enum: [catalogue, named_query] }
     CypherValidation:
       type: object
@@ -595,7 +599,8 @@ components:
         has_kev: { type: boolean, description: "Asset carries a known-exploited-vulnerability finding (CISA KEV)." }
         exploitable: { type: boolean, description: "Historical active-scan evidence recorded a high/critical exposure on the asset." }
         toxic_combo: { type: boolean, description: "Workload within 2 hops of the internet that executes as an identity with a privilege-escalation path. Never set on the identity itself; false also covers unmeasured reach." }
-        max_score: { type: integer, description: "Worst enriched finding score on the asset (0-100)." }
+        score: { type: integer, description: "Graph risk (0-100): the node's risk score after propagation along its graph paths, what Cypher reads as n.score. On a Package node it is the package's worst finding score. Not the finding score the asset inventory shows." }
+        max_score: { type: integer, description: "Worst enriched finding score on the asset (0-100), including the vulnerable packages it runs, as of the last graph refresh. The asset inventory's max_score counts only the asset's own findings, read live." }
         privesc_count: { type: integer, description: "Count of privilege-escalation (ciem_privesc) findings on the asset." }
         encryption:
           type: string

@@ -148,8 +148,16 @@ export function providerLabel(provider: string): string {
   return provider || UNATTRIBUTED_PROVIDER;
 }
 
-export function providerTitle(provider: string): string | undefined {
-  return !provider || provider === UNATTRIBUTED_PROVIDER ? UNATTRIBUTED_PROVIDER_TITLE : undefined;
+// A package that names a provider has it from a package source that read it on
+// a host (a VM inventory) or in a repository SBOM (asset.packageSourceProviders);
+// one found only in container images names none. Either way the node is shared
+// by every place that ships the package.
+export const PACKAGE_SOURCE_PROVIDER_TITLE =
+  "Named by the package source that found it: a VM inventory (aws, gcp, azure) or a repository SBOM (github). A package found only in container images names none. It is one asset for every place that ships it: its page lists each location and that location's provider.";
+
+export function providerTitle(provider: string, type?: string): string | undefined {
+  if (!provider || provider === UNATTRIBUTED_PROVIDER) return UNATTRIBUTED_PROVIDER_TITLE;
+  return type === "package" ? PACKAGE_SOURCE_PROVIDER_TITLE : undefined;
 }
 
 export function providerClass(provider: string): string {

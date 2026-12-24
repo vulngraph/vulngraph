@@ -209,6 +209,8 @@ func TestListKeysQueryJoinsOnlyWhenNeeded(t *testing.T) {
 		"DetectedAfter": {now, false}, "DetectedBefore": {now, false},
 		"Limit": {10, false}, "Cursor": {EncodeCursor(Finding{ID: "id", DetectedAt: now}, false), false},
 		"CVEIn": {[]string{"CVE-2024-0001"}, false}, "ResourceAccountIn": {[]string{"111"}, false},
+		"CheckIDIn": {[]string{"check"}, false}, "Category": {"audit", false},
+		"Provider": {"gcp", false}, "Search": {"flow log", false},
 	}
 	require.Len(t, cases, reflect.TypeFor[Filter]().NumField(), "classify every filter's enrichment dependency")
 	q, _, err := listKeysQuery(Filter{})
@@ -240,6 +242,8 @@ func TestListMergeJoinIsLimitedToUnfilteredScorePages(t *testing.T) {
 		"DetectedAfter": {now, false}, "DetectedBefore": {now, false},
 		"Limit": {25, true}, "Cursor": {EncodeCursor(Finding{ID: "id", Score: 40}, true), true},
 		"CVEIn": {[]string{"CVE-2024-0001"}, false}, "ResourceAccountIn": {[]string{"111"}, false},
+		"CheckIDIn": {[]string{"check"}, false}, "Category": {"audit", false},
+		"Provider": {"gcp", false}, "Search": {"flow log", false},
 	}
 	require.Len(t, cases, reflect.TypeFor[Filter]().NumField(), "classify new filters before extending the merge policy")
 	require.True(t, unfilteredScorePage(Filter{SortByScore: true}))
@@ -327,6 +331,8 @@ func TestRankedPagePlanClassifiesEveryFilter(t *testing.T) {
 		"DetectedAfter": {now, false}, "DetectedBefore": {now, false},
 		"Limit": {25, true}, "Cursor": {EncodeCursor(Finding{ID: "id", Score: 40}, true), true},
 		"CVEIn": {[]string{"CVE-2024-0001"}, false}, "ResourceAccountIn": {[]string{"111"}, false},
+		"CheckIDIn": {[]string{"check"}, false}, "Category": {"audit", false},
+		"Provider": {"gcp", false}, "Search": {"flow log", false},
 	}
 	require.Len(t, cases, reflect.TypeFor[Filter]().NumField(), "classify new filters before the shortcut serves them")
 	for name, tc := range cases {

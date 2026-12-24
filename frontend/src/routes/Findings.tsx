@@ -6,6 +6,7 @@ import {
   useFindingClusters,
   useFinding,
   useFindings,
+  useFindingSummary,
   useIsAdmin,
   useSuppressFinding,
   useUnsuppressFinding,
@@ -33,12 +34,16 @@ function capitalize(s: string): string {
 
 // Labels/colors come from lib/format.ts's bandLabel/bandTone rather than a
 // second hardcoded copy — "All" is the one filter-only value with no
-// wire-level band.
-const BANDS = [
-  { value: "", label: "All", color: undefined as string | undefined },
-  { value: "page", label: capitalize(bandLabel("page")), color: bandTone("page") },
-  { value: "high", label: capitalize(bandLabel("high")), color: bandTone("high") },
-  { value: "pipeline", label: capitalize(bandLabel("pipeline")), color: bandTone("pipeline") },
+// wire-level band. Each label names a score band, so it cannot be read as the
+// severity a finding's badge shows.
+const BANDS: { value: string; label: string; color?: string; title?: string }[] = [
+  { value: "", label: "All" },
+  ...(["page", "high", "pipeline"] as const).map((b) => ({
+    value: b,
+    label: capitalize(bandLabel(b)),
+    color: bandTone(b),
+    title: `Risk score ${SCORE_THRESHOLDS[b]} or above — the score band, not the detection severity`,
+  })),
 ];
 
 // A band filter keeps findings at or above the chosen band, in both views.
@@ -62,18 +67,20 @@ const PROVIDERS = [
   { value: "kubernetes", label: "K8s" },
 ];
 
-// Finding categories by check_id pattern — lets users filter out dominant
+// Finding categories (types) by check — lets users filter out dominant
 // categories (e.g. RBAC/privesc that flood the list) to surface other types.
+// The server defines which checks each one covers
+// (internal/app/finding/repo_check_filters.go); this list only labels them.
 const CATEGORIES = [
   { value: "", label: "All types" },
-  { value: "privesc", label: "Privilege escalation", test: (id: string) => id.includes("privesc") || (id.includes("cluster-admin") && !id.includes("k8s-")) },
-  { value: "k8s", label: "Kubernetes", test: (id: string) => id.startsWith("k8s-") },
-  { value: "exposure", label: "Internet exposure", test: (id: string) => id.includes("public") || id.includes("internet") || id.includes("exposed") || id.includes("world-open") || id.includes("facing") || id.includes("eip") },
-  { value: "dns", label: "DNS & takeover", test: (id: string) => id.includes("dns") || id.includes("cname") || id.includes("takeover") },
-  { value: "cert", label: "Certificates", test: (id: string) => id.includes("cert") || id.includes("ssl-cert") },
-  { value: "vulnerability", label: "Vulnerabilities", test: (id: string) => /^cve-/i.test(id) || /^ghsa-/i.test(id) || id.includes("osv") },
-  { value: "network", label: "Network access", test: (id: string) => id.includes("security-group") || id.includes("firewall") || id.includes("node-port") || id.includes("sg-") },
-  { value: "audit", label: "Audit & logging", test: (id: string) => id.includes("cloudtrail") || id.includes("logging") || id.includes("audit") },
+  { value: "privesc", label: "Privilege escalation" },
+  { value: "k8s", label: "Kubernetes" },
+  { value: "exposure", label: "Internet exposure" },
+  { value: "dns", label: "DNS & takeover" },
+  { value: "cert", label: "Certificates" },
+  { value: "vulnerability", label: "Vulnerabilities" },
+  { value: "network", label: "Network access" },
+  { value: "audit", label: "Audit & logging" },
 ];
 
 // sourceLabel returns a short display label for a source value.
@@ -90,22 +97,28 @@ function isCVE(checkID: string): boolean {
   return /^CVE-\d{4}-\d+$/i.test(checkID);
 }
 
-type FindingView = "mustFix" | "startHere" | "all";
+export type FindingView = "urgent" | "quickWins" | "all";
 
-const FINDING_VIEWS: { id: FindingView; label: string }[] = [
-  { id: "mustFix",   label: "Must-fix class" },
-  { id: "startHere", label: "Start here" },
+export const FINDING_VIEWS: { id: FindingView; label: string }[] = [
+  { id: "urgent",    label: "Urgent" },
+  { id: "quickWins", label: "Quick wins" },
   { id: "all",       label: "All" },
 ];
 
-// ?view= aliases. signals/hygiene/timeline are the All view with a filter or a
-// sort applied, so they map onto All plus the filter they name. (Drift is its
-// own route; ?view=drift lands on All.)
+// ?view= aliases. The old tab names (mustFix, startHere) map to the tabs that
+// replaced them, so a saved link still lands where it pointed.
+// signals/hygiene/timeline are the All view with a filter or a sort applied, so
+// they map onto All plus the filter they name. (Drift is its own route;
+// ?view=drift lands on All.)
 const VIEW_ALIASES: Record<string, { view: FindingView; band?: string; sort?: FindingSort }> = {
-  signals:  { view: "all", band: "high" },   // High and above
-  hygiene:  { view: "all", sort: "detected" },
-  timeline: { view: "all", sort: "detected" },
-  drift:    { view: "all" },
+  mustFix:   { view: "urgent" },
+  mustfix:   { view: "urgent" },
+  startHere: { view: "quickWins" },
+  starthere: { view: "quickWins" },
+  signals:   { view: "all", band: "high" },   // High and above
+  hygiene:   { view: "all", sort: "detected" },
+  timeline:  { view: "all", sort: "detected" },
+  drift:     { view: "all" },
 };
 
 type FindingSort = "score" | "detected";
@@ -119,6 +132,9 @@ const SORTS: { value: FindingSort; label: string }[] = [
 // no mirrored component state to drift out of sync with it.
 type Filters = {
   view: FindingView;
+  // viewNamed: the URL named a view (or an alias). An unnamed view is the
+  // default, which resolveView settles once the Urgent count is known.
+  viewNamed: boolean;
   band: string;
   source: string;
   provider: string;
@@ -126,31 +142,37 @@ type Filters = {
   owner: string;
   environment: string;
   q: string;
+  // checks is an exact check_id set (comma-separated in the URL): a link that
+  // counts several checks lands on exactly those, never a substring search.
+  checks: string[];
+  // mustFixClass is one urgency class (the URL's `class`), listed as
+  // instances: an Urgent empty state links its elevated set here.
+  mustFixClass: string;
   sort: FindingSort;
   grouped: boolean;
 };
 
 // LIST_FILTER_KEYS are the filters a deep link into Findings can name.
-const LIST_FILTER_KEYS = ["band", "source", "provider", "category", "owner", "environment", "q"];
+const LIST_FILTER_KEYS = ["band", "source", "provider", "category", "owner", "environment", "q", "checks", "class"];
 
 // parseFilters reads every filter off the router's parsed search object (NOT the
 // raw query string: the router JSON-encodes values, so a literal "0" round-trips
 // as %220%22), applying the ?view= alias mapping so an alias lands somewhere
 // equivalent.
-function parseFilters(sp: Record<string, unknown>): Filters {
+export function parseFilters(sp: Record<string, unknown>): Filters {
   const str = (k: string) => (sp[k] == null ? "" : String(sp[k]));
   const raw = str("view");
   const alias = VIEW_ALIASES[raw];
-  // A link that names a filter but no view opens All: Must fix and Start here
+  // A link that names a filter but no view opens All: Urgent and Quick wins
   // are pre-filtered worklists, so landing on either could hide what the link
   // named.
-  const fallback: FindingView = LIST_FILTER_KEYS.some((k) => str(k) !== "") ? "all" : "mustFix";
-  const view: FindingView =
-    alias?.view ??
-    (raw === "startHere" || raw === "all" || raw === "mustFix" ? (raw as FindingView) : fallback);
+  const filtered = LIST_FILTER_KEYS.some((k) => str(k) !== "");
+  const named: FindingView | undefined =
+    alias?.view ?? (raw === "urgent" || raw === "quickWins" || raw === "all" ? raw : undefined);
   const sortParam = str("sort");
   return {
-    view,
+    view: named ?? (filtered ? "all" : "urgent"),
+    viewNamed: named !== undefined || filtered,
     band: str("band") || alias?.band || "",
     source: str("source"),
     provider: str("provider"),
@@ -158,9 +180,23 @@ function parseFilters(sp: Record<string, unknown>): Filters {
     owner: str("owner"),
     environment: str("environment"),
     q: str("q"),
+    checks: str("checks").split(",").map((c) => c.trim()).filter(Boolean),
+    mustFixClass: str("class"),
     sort: sortParam === "detected" ? "detected" : sortParam === "score" ? "score" : alias?.sort ?? "score",
     grouped: str("grouped") !== "false",
   };
+}
+
+// resolveView settles an unnamed view: Urgent, unless it is known to be empty,
+// when All is the default (an empty Urgent tab is not where to start).
+export function resolveView(f: Filters, urgentCount: number | undefined): FindingView {
+  if (f.viewNamed) return f.view;
+  return urgentCount === 0 ? "all" : "urgent";
+}
+
+// tabCount is a tab label's count, or nothing while the count is unknown.
+function tabCount(n: number | undefined): string {
+  return n === undefined ? "" : ` (${n.toLocaleString()})`;
 }
 
 export function Findings() {
@@ -170,16 +206,30 @@ export function Findings() {
   // shareable/bookmarkable and survives reload. No filter may also live in
   // useState mirrored from the URL: that is two sources of truth for one value.
   const f = useMemo(() => parseFilters(location.search as Record<string, unknown>), [location.search]);
-  const { view, band, source, provider, category, owner, environment, q, sort, grouped } = f;
+  // The tab counts are the summary's: Urgent is the must_fix class, Quick wins
+  // the open findings classed safe to fix at or above the pipeline band, the
+  // same predicates the tabs list.
+  const summary = useFindingSummary();
+  const counts: Record<FindingView, number | undefined> = {
+    // No class breakdown is unknown, not an empty Urgent set.
+    urgent: summary.data?.by_must_fix_class ? summary.data.by_must_fix_class.must_fix ?? 0 : undefined,
+    quickWins: summary.data?.quick_wins,
+    all: summary.data?.total,
+  };
+  const view = resolveView(f, counts.urgent);
+  const { band, source, provider, category, owner, environment, q, checks, sort, grouped } = f;
   // Owner/environment filter server-side on the instance list; the grouped view
   // is built from per-check clusters that carry no owner, so either filter
   // lists instances rather than silently ignoring it.
-  const routed = !!(owner || environment);
+  const mustFixClass = f.mustFixClass;
+  const routed = !!(owner || environment || mustFixClass);
 
   // Latest parsed search, so a setParam called from a debounced callback doesn't
   // write from a closure that captured an older location.
   const searchRef = useRef(location.search as Record<string, unknown>);
   searchRef.current = location.search as Record<string, unknown>;
+  const viewRef = useRef(view);
+  viewRef.current = view;
 
   // setParams updates one or more filters in the URL ("" clears) and navigates.
   function setParams(updates: Record<string, string | boolean>) {
@@ -187,25 +237,28 @@ export function Findings() {
     for (const [key, value] of Object.entries(updates)) {
       if (value === "") delete next[key]; else next[key] = value;
     }
+    // A filtered URL without a view opens All (parseFilters), so a filter set
+    // on a tab the URL does not name writes the tab to stay on it.
+    if (next.view == null && LIST_FILTER_KEYS.some((k) => next[k] != null && next[k] !== "")) {
+      next.view = viewRef.current;
+    }
     void navigate({ to: "/investigate/findings", search: next as Record<string, string> });
   }
   function setParam(key: string, value: string | boolean) {
     setParams({ [key]: value });
   }
 
-  // Must fix / Start here are pre-filtered worklists that do not take the shared
-  // filters, so changing one from those tabs moves to All with it applied rather
-  // than leaving an inert control behind.
-  function setFilter(key: string, value: string) {
-    if (view === "all") setParam(key, value);
-    else setParams({ [key]: value, view: "all" });
-  }
+  // Every tab applies the toolbar's filters on the server, so changing one
+  // keeps the tab the reader is on (setParam, not a switch to All).
+  // The band pills and an exact check set apply on All only; a worklist tab
+  // says so rather than dropping them silently.
+  const allOnly = view !== "all" && (isFilterBand(band) || checks.length > 0);
+  const shared = { source, provider, category, owner, environment, q };
 
-  // Must fix is the default view only when no filter is set, so with one set
-  // the tab names itself in the URL.
+  // A chosen tab always names itself: the default depends on the Urgent count,
+  // so an unnamed URL could move under the reader.
   function switchView(v: FindingView) {
-    const filtered = LIST_FILTER_KEYS.some((k) => searchRef.current[k] != null && searchRef.current[k] !== "");
-    setParam("view", v === "mustFix" && !filtered ? "" : v);
+    setParam("view", v);
   }
 
   // Search input: local state for keystroke responsiveness, debounced into the
@@ -226,8 +279,7 @@ export function Findings() {
     if (qInput === committedQ.current) return;
     const t = setTimeout(() => {
       committedQ.current = qInput;
-      if (view === "all") setParam("q", qInput);
-      else setParams({ q: qInput, view: "all" });
+      setParam("q", qInput);
     }, 300);
     return () => clearTimeout(t);
   }, [qInput]);
@@ -235,7 +287,7 @@ export function Findings() {
   function clearAll() {
     committedQ.current = "";
     setQInput("");
-    void navigate({ to: "/investigate/findings", search: view === "mustFix" ? {} : { view } });
+    void navigate({ to: "/investigate/findings", search: { view } });
   }
 
   return (
@@ -259,13 +311,13 @@ export function Findings() {
                 : "border-transparent text-text-3 hover:text-text-2"
             }`}
           >
-            {v.label}
+            {v.label}{tabCount(counts[v.id])}
           </button>
         ))}
       </div>
 
       {/* Filters — shown on every view so they're discoverable. The band pills and
-          the grouping/sort controls only apply to All; Must fix and Start here
+          the grouping/sort controls only apply to All; Urgent and Quick wins
           pre-filter by their own definition, so those controls are hidden there. */}
       <div className="mb-4 flex flex-wrap items-center gap-3">
         {/* Band filter */}
@@ -275,6 +327,7 @@ export function Findings() {
               {BANDS.map((b) => (
                 <button
                   key={b.value || "all"}
+                  title={b.title}
                   onClick={() => setParam("band", b.value)}
                   className={`rounded px-2.5 py-1 text-[11px] transition-colors ${
                     band === b.value
@@ -293,7 +346,7 @@ export function Findings() {
         {/* Source filter — teal highlight when active so filter state is visible at a glance */}
         <select
           value={source}
-          onChange={(e) => setFilter("source", e.target.value)}
+          onChange={(e) => setParam("source", e.target.value)}
           aria-label="Source filter"
           className={`rounded border px-2 py-1 text-[11px] outline-none focus:border-teal transition-colors ${
             source ? "border-teal/60 bg-teal/5 text-teal" : "border-border-subtle bg-bg text-text-2"
@@ -305,7 +358,7 @@ export function Findings() {
         {/* Provider filter — teal highlight when active */}
         <select
           value={provider}
-          onChange={(e) => setFilter("provider", e.target.value)}
+          onChange={(e) => setParam("provider", e.target.value)}
           aria-label="Provider filter"
           className={`rounded border px-2 py-1 text-[11px] outline-none focus:border-teal transition-colors ${
             provider ? "border-teal/60 bg-teal/5 text-teal" : "border-border-subtle bg-bg text-text-2"
@@ -317,7 +370,7 @@ export function Findings() {
         {/* Category / type filter — lets users filter out dominant types (e.g. privesc) */}
         <select
           value={category}
-          onChange={(e) => setFilter("category", e.target.value)}
+          onChange={(e) => setParam("category", e.target.value)}
           aria-label="Type filter"
           className={`rounded border px-2 py-1 text-[11px] outline-none focus:border-teal transition-colors ${
             category ? "border-teal/60 bg-teal/5 text-teal" : "border-border-subtle bg-bg text-text-2"
@@ -326,7 +379,7 @@ export function Findings() {
           {CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
         </select>
 
-        <OwnerEnvFilters owner={owner} environment={environment} onChange={setFilter} />
+        <OwnerEnvFilters owner={owner} environment={environment} onChange={setParam} />
 
         <div className="relative min-w-[12rem] flex-1 max-w-xs max-sm:max-w-none">
           <input
@@ -342,7 +395,19 @@ export function Findings() {
 
         <div className="ml-auto flex items-center gap-2">
           {/* Clear all — visible when any non-default filter is active */}
-          {(band || source || provider || category || owner || environment || qInput) && (
+          {checks.length > 0 && (
+            <span className="inline-flex items-center gap-1 rounded border border-teal/60 bg-teal/5 px-2 py-0.5 text-[11px] text-teal">
+              {checks.length === 1 ? checks[0] : `${checks.length} checks`}
+              <button onClick={() => setParam("checks", "")} aria-label="Clear the check filter" className="hover:text-red">✕</button>
+            </span>
+          )}
+          {mustFixClass && (
+            <span className="inline-flex items-center gap-1 rounded border border-teal/60 bg-teal/5 px-2 py-0.5 text-[11px] text-teal">
+              class: {mustFixClass}
+              <button onClick={() => setParam("class", "")} aria-label="Clear the class filter" className="hover:text-red">✕</button>
+            </span>
+          )}
+          {(band || source || provider || category || owner || environment || mustFixClass || qInput || checks.length > 0) && (
             <button
               onClick={clearAll}
               className="text-[11px] text-text-3 hover:text-red transition-colors"
@@ -366,8 +431,8 @@ export function Findings() {
                 </select>
               )}
               {routed ? (
-                <span className="text-[11px] text-text-3" title="Grouped checks carry no owner or environment">
-                  owner/environment filters list instances
+                <span className="text-[11px] text-text-3" title="Grouped checks carry no owner, environment or urgency class">
+                  owner, environment and class filters list instances
                 </span>
               ) : (
                 <>
@@ -392,13 +457,23 @@ export function Findings() {
         </div>
       )}
 
+      {allOnly && (
+        <div role="note" className="mb-3 text-[11px] text-amber">
+          {isFilterBand(band) && checks.length > 0
+            ? "The score band and check filters apply"
+            : isFilterBand(band) ? "The score band filter applies" : "The check filter applies"}{" "}
+          on All only; this list is not narrowed by {isFilterBand(band) && checks.length > 0 ? "them" : "it"}.{" "}
+          <button onClick={() => switchView("all")} className="text-teal hover:underline">Open All</button>
+        </div>
+      )}
+
       {/* Main content — gated per view */}
-      {view === "mustFix" && <MustFixView search={q} />}
-      {view === "startHere" && <StartHereView search={q} />}
+      {view === "urgent" && <MustFixView filter={shared} />}
+      {view === "quickWins" && <StartHereView filter={shared} />}
       {view === "all" && (
         grouped && !routed
-          ? <ClusterView band={band} source={source} provider={provider} category={category} search={q} />
-          : <InstanceView band={band} source={source} provider={provider} category={category} owner={owner} environment={environment} search={q} sort={sort} />
+          ? <ClusterView band={band} source={source} provider={provider} category={category} search={q} checks={checks} />
+          : <InstanceView band={band} source={source} provider={provider} category={category} owner={owner} environment={environment} mustFixClass={mustFixClass} search={q} checks={checks} sort={sort} />
       )}
     </div>
   );
@@ -406,46 +481,26 @@ export function Findings() {
 
 // ── Grouped (clustered) view ──────────────────────────────────────────────────
 
-// matchesProvider filters a finding by provider using its check_id prefix (the
-// /api/findings and clusters endpoints have no provider field). An empty or
-// unrecognised provider matches everything. Shared by ClusterView and InstanceView.
-function matchesProvider(provider: string, checkId: string, source: string): boolean {
-  switch (provider) {
-    case "aws": return checkId.startsWith("aws-") || checkId.startsWith("CVE");
-    case "gcp": return checkId.startsWith("gcp-") || checkId.startsWith("gcp_");
-    case "github": return checkId.startsWith("github-") || source.includes("supply");
-    case "kubernetes": return checkId.startsWith("k8s-");
-    default: return true;
-  }
-}
-
-function ClusterView({ band, source, provider, category, search }: { band: string; source: string; provider: string; category: string; search: string }) {
+function ClusterView({ band, source, provider, category, search, checks = [] }: { band: string; source: string; provider: string; category: string; search: string; checks?: string[] }) {
   const isAdmin = useIsAdmin();
-  const [showExpected, setShowExpected] = useState(false);
-  const { data, isLoading, isError } = useFindingClusters();
+  // A link that names its checks shows every one of them, monitor band
+  // included: hiding one would leave the count it came from unmatched.
+  // band=monitor (Home's below-threshold tile) asks for the monitor band
+  // itself: it lists only those checks, shown rather than folded away.
+  const monitorOnly = band === "monitor";
+  const [showExpected, setShowExpected] = useState(checks.length > 0 || monitorOnly);
+  // Source, provider, type, search and the check set narrow on the server,
+  // before the 500-cluster cap, so a match ranked below the top 500 is found.
+  const { data, isLoading, isError } = useFindingClusters({ source, provider, category, q: search, checks });
   const all = data?.items ?? [];
+  const sq = search.trim();
+  const serverFiltered = !!(source || provider || category || sq || checks.length > 0);
 
-  // Apply client-side filters
-  const sq = search.trim().toLowerCase();
-  const passesOtherFilters = (c: (typeof all)[number]) => {
-    if (source && (c.source ?? "") !== source) return false;
-    if (!matchesProvider(provider, c.check_id, c.source ?? "")) return false;
-    if (sq && !c.title.toLowerCase().includes(sq) && !c.check_id.toLowerCase().includes(sq)) return false;
-    if (category) {
-      const cat = CATEGORIES.find((ct) => ct.value === category);
-      if (cat?.test && !cat.test(c.check_id.toLowerCase())) return false;
-    }
-    return true;
-  };
-  const filtered = all.filter((c) => {
-    if (isFilterBand(band) && !bandAtLeast(c.worst_band, band)) return false;
-    return passesOtherFilters(c);
-  });
+  const filtered = all.filter((c) =>
+    monitorOnly ? c.worst_band === "monitor" : !isFilterBand(band) || bandAtLeast(c.worst_band, band));
   // A band filter ranks an unscored cluster (no band yet, still enriching)
   // below every band, so it vanishes with no sign it exists.
-  const unscoredHidden = isFilterBand(band)
-    ? all.filter((c) => !c.worst_band && passesOtherFilters(c)).length
-    : 0;
+  const unscoredHidden = isFilterBand(band) ? all.filter((c) => !c.worst_band).length : 0;
 
   const expectedCount = filtered.filter((c) => c.worst_band === "monitor").length;
   const clusters = showExpected ? filtered : filtered.filter((c) => c.worst_band !== "monitor");
@@ -468,9 +523,14 @@ function ClusterView({ band, source, provider, category, search }: { band: strin
             ) : (
               clusters.length === 1 ? "needs attention" : "need attention"
             )}
+            {checks.length > 0 && (
+              <span className="text-text-3">
+                {" "}· {clusters.reduce((n, c) => n + c.resources, 0)} affected resources
+              </span>
+            )}
             {data?.truncated && (
               <span className="text-text-3">
-                {" "}· showing the top {all.length} of {data.total_checks} checks by score
+                {" "}· showing the top {all.length} of {data.total_checks} {serverFiltered ? "matching " : ""}checks by score
               </span>
             )}
           </span>
@@ -490,13 +550,13 @@ function ClusterView({ band, source, provider, category, search }: { band: strin
       {isError && (
         <ErrorNote message="Could not load findings — the service may be temporarily busy. Refresh to retry." />
       )}
-      {!isLoading && !isError && clusters.length === 0 && all.length === 0 && (
-        <Empty message="No findings. Connect a source and run a sync." />
+      {!isLoading && !isError && all.length === 0 && (
+        <Empty message={serverFiltered ? "No open findings match these filters." : "No findings. Connect a source and run a sync."} />
       )}
       {!isLoading && !isError && clusters.length === 0 && all.length > 0 && (
         <div className="rounded-lg border border-border-subtle bg-surface p-4 text-[11px] text-text-2">
           {/* Use filtered count not total — "All 500" is misleading when search narrows to 89 */}
-          {sq || band || source || provider || category ? (
+          {serverFiltered || band ? (
             <>
               <span className="font-medium text-text">{filtered.length}</span> matching finding{filtered.length !== 1 ? "s" : ""} {filtered.length === 0 ? "found." : `scored under ${SCORE_THRESHOLDS.pipeline} (monitor band), below the pipeline threshold.`}{" "}
               {filtered.length > 0 && (
@@ -655,6 +715,10 @@ function ClusterCard({ cluster: c, isAdmin }: { cluster: FindingCluster; isAdmin
   );
 }
 
+// PREVIEW_ROWS bounds how many instance rows of an expanded group fetch their
+// context up front; the rest fetch when opened.
+const PREVIEW_ROWS = 10;
+
 // ClusterInstances lazily fetches the instances for one check when expanded.
 // Groups by resource type so it's immediately clear what categories of thing
 // are affected (packages, EC2 instances, IAM roles, etc.) rather than just
@@ -677,10 +741,15 @@ function ClusterInstances({ checkID, isAdmin }: { checkID: string; isAdmin: bool
   const sortedGroups = [...groups.entries()].sort(
     (a, b) => Math.max(...b[1].map((f) => f.score)) - Math.max(...a[1].map((f) => f.score)),
   );
+  // Only the first PREVIEW_ROWS rows, in display order, prefetch a preview.
+  const groupOffsets = sortedGroups.reduce<number[]>((acc, _g, i) => {
+    acc.push(i === 0 ? 0 : acc[i - 1] + sortedGroups[i - 1][1].length);
+    return acc;
+  }, []);
 
   return (
     <div className="space-y-4">
-      {sortedGroups.map(([type, fs]) => (
+      {sortedGroups.map(([type, fs], gi) => (
         <div key={type}>
           <div className="mb-1.5 flex items-center gap-2 text-[11px] uppercase tracking-wide text-text-3">
             <span className="text-text-2">{typeGroupLabel(type)}</span>
@@ -693,8 +762,9 @@ function ClusterInstances({ checkID, isAdmin }: { checkID: string; isAdmin: bool
           </div>
           <table className="w-full border-collapse text-sm">
             <tbody>
-              {fs.map((f) => (
-                <FindingRow key={f.id} finding={f} isAdmin={isAdmin} compact onOpenPanel={setSelectedFindingId} />
+              {fs.map((f, i) => (
+                <FindingRow key={f.id} finding={f} isAdmin={isAdmin} compact
+                  preview={groupOffsets[gi] + i < PREVIEW_ROWS} onOpenPanel={setSelectedFindingId} />
               ))}
             </tbody>
           </table>
@@ -732,7 +802,7 @@ function repoShort(repo: string): string {
 
 // ── Flat (all instances) view ─────────────────────────────────────────────────
 
-function InstanceView({ band, source, provider, category, owner, environment, search, sort }: { band: string; source: string; provider: string; category: string; owner?: string; environment?: string; search: string; sort?: "score" | "detected" }) {
+function InstanceView({ band, source, provider, category, owner, environment, mustFixClass, search, checks = [], sort }: { band: string; source: string; provider: string; category: string; owner?: string; environment?: string; mustFixClass?: string; search: string; checks?: string[]; sort?: "score" | "detected" }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkReason, setBulkReason] = useState("");
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
@@ -740,11 +810,14 @@ function InstanceView({ band, source, provider, category, owner, environment, se
   const bulk = useBulkSuppress();
   const sentinelRef = useRef<HTMLDivElement>(null);
 
-  const filter: FindingFilter = {};
+  // Every filter runs on the server, so each page is already narrowed and a
+  // match beyond the first page is not missed.
+  const filter: FindingFilter = { provider, category, q: search, checks };
   if (source) filter.source = source;
   if (sort) filter.sort = sort;
   if (owner) filter.owner = owner;
   if (environment) filter.environment = environment;
+  if (mustFixClass) filter.must_fix_class = mustFixClass;
   // Band → minScore mapping. The band pills and search live in the parent
   // toolbar; this view must not carry its own, which would shadow the parent
   // search and apply a second, different score threshold.
@@ -755,15 +828,7 @@ function InstanceView({ band, source, provider, category, owner, environment, se
   // Auto-load next page when the sentinel scrolls into view.
   useInfiniteSentinel(sentinelRef, query);
 
-  // Client-side search over the fetched page (same pattern as grouped ClusterView)
-  const sq = search.trim().toLowerCase();
-  const cat = category ? CATEGORIES.find((c) => c.value === category) : null;
-  const items = (data?.pages.flatMap((p) => p.items) ?? [])
-    .filter((f) => !sq || f.title.toLowerCase().includes(sq) || (f.check_id ?? "").toLowerCase().includes(sq) || (f.resource_id ?? "").toLowerCase().includes(sq))
-    .filter((f) => !cat?.test || cat.test((f.check_id ?? "").toLowerCase()))
-    // Client-side provider filter (same check_id-prefix heuristic as ClusterView);
-    // the /api/findings endpoint has no provider param.
-    .filter((f) => matchesProvider(provider, f.check_id ?? "", f.source ?? ""));
+  const items = data?.pages.flatMap((p) => p.items) ?? [];
 
   // Multi-select bulk suppress (admin) — the team-triage path. Selection is
   // scoped to the rows currently loaded; select-all covers the fetched page.
@@ -872,7 +937,7 @@ function ToggleBtn({ label, active, onClick }: { label: string; active: boolean;
   );
 }
 
-function FindingRow({ finding: f, isAdmin, compact, selectable, selected, onToggleSelect, onOpenPanel }: { finding: Finding; isAdmin: boolean; compact?: boolean; selectable?: boolean; selected?: boolean; onToggleSelect?: () => void; onOpenPanel?: (id: string) => void }) {
+function FindingRow({ finding: f, isAdmin, compact, preview, selectable, selected, onToggleSelect, onOpenPanel }: { finding: Finding; isAdmin: boolean; compact?: boolean; preview?: boolean; selectable?: boolean; selected?: boolean; onToggleSelect?: () => void; onOpenPanel?: (id: string) => void }) {
   const suppress = useSuppressFinding();
   const unsuppress = useUnsuppressFinding();
   const [open, setOpen] = useState(false);
@@ -888,9 +953,10 @@ function FindingRow({ finding: f, isAdmin, compact, selectable, selected, onTogg
   // it" forever, and a pipeline that had never run would look like one that had.
   const isEnriching = f.enrichment_state === "never_enriched";
 
-  // Compact rows eagerly fetch context so the mini-preview populates without
-  // a click. Normal rows stay lazy (only fetch when the row is expanded).
-  const detail = useFinding(compact ? f.id : (open ? f.id : ""));
+  // A compact row marked preview fetches its context up front so the
+  // mini-preview fills without a click; every other row fetches only when
+  // expanded. Expanding a group used to fetch every instance at once.
+  const detail = useFinding((compact && preview) || open ? f.id : "");
 
   const ctx = detail.data;
 

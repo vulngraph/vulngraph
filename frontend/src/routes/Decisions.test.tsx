@@ -317,7 +317,7 @@ test("the banner's call to action counts the queue; trail counts read as all-tim
   renderApp("/decisions");
 
   expect(await screen.findByRole("button", { name: /2 verdicts await you, covering 3 proposals — review & approve/ })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: /1258 escalations logged, all time/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /1,258 escalations logged, all time/ })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /30 parked for approval, all time/ })).toBeInTheDocument();
   expect(screen.queryByText(/1258 escalated — review/)).not.toBeInTheDocument();
 });
@@ -365,4 +365,56 @@ test("a repeated-escalation row wraps and truncates its resource id", async () =
   expect(id).toHaveClass("truncate", "min-w-0");
   expect(id).not.toHaveClass("shrink-0");
   expect(id.parentElement).toHaveClass("flex-wrap");
+});
+
+// A filter that matches nothing says so; "No agent decisions yet" beside a
+// trail of thousands read as an empty trail.
+test("a filter with no matches says no decisions match, not that there are none", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/decisions", ({ request }) => {
+      const outcome = new URL(request.url).searchParams.get("outcome");
+      if (outcome) return HttpResponse.json({ items: [], next_cursor: "" });
+      return HttpResponse.json({
+        items: [{ id: "d1", ts: "2026-06-01T00:00:00Z", actor: "agent", action: "decision", target_type: "finding", target_id: "f1", details: { outcome: "escalated", action_class: "remediate", plan: "Escalated remediate" } }],
+        next_cursor: "",
+      });
+    }),
+    http.get("/api/decisions/summary", () =>
+      HttpResponse.json({
+        total: 3323, observed: 0, escalated: 3323, parked_for_approval: 0, quick_wins: 0, unique_resources: 10,
+        action_classes: { remediate: 3323 }, confidence_bands: {}, suppressed_by_verdict: 0, escalation_reasons: {}, hotspots: [],
+      }),
+    ),
+  );
+
+  renderApp("/decisions");
+  fireEvent.change(await screen.findByLabelText("Show:"), { target: { value: "parked_for_approval" } });
+
+  expect(await screen.findByText("No decisions match this filter.")).toBeInTheDocument();
+  expect(screen.getByText(/3,323 decisions are on the trail; none of them is waiting for approval/)).toBeInTheDocument();
+  expect(screen.queryByText("No agent decisions yet.")).not.toBeInTheDocument();
+});
+
+// The Must-fix tab is a pre-filtered worklist that may not hold the
+// escalated finding, so the link opens All with the search applied.
+test("a repeated-escalation row's findings link opens the All view", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/decisions", () => HttpResponse.json({ items: [decision], next_cursor: "" })),
+    http.get("/api/decisions/summary", () =>
+      HttpResponse.json({
+        total: 2, observed: 0, escalated: 2, parked_for_approval: 0, quick_wins: 0, unique_resources: 1,
+        action_classes: {}, confidence_bands: {}, suppressed_by_verdict: 0, escalation_reasons: {},
+        hotspots: [{ target_id: "f9", target_title: "Role can escalate", target_resource: "arn:aws:iam::111111111111:role/r", count: 2, latest: "2026-06-14T00:00:00Z" }],
+      }),
+    ),
+  );
+
+  renderApp("/decisions");
+
+  const link = await screen.findByRole("link", { name: "findings →" });
+  const search = new URLSearchParams(link.getAttribute("href")?.split("?")[1]);
+  expect(search.get("view")).toBe("all");
+  expect(search.get("q")).toBe("Role can escalate");
 });

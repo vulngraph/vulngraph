@@ -37,7 +37,7 @@ export const defaultHandlers = [
   http.get("/api/queue", () => HttpResponse.json({ items: [] })),
   // MCP OAuth is off unless a test turns it on.
   http.get("/api/oauth/status", () => HttpResponse.json({ enabled: false })),
-  // The Findings "Start here" view (default) fetches ?safe=true on mount; empty by
+  // The Findings Quick wins view fetches ?safe=true on mount; empty by
   // default so pages mount cleanly. Tests override with their own /api/findings.
   http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
   http.get("/api/findings/:id", () =>

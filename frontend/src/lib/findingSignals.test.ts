@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { emptyBlastText, escalationAnswers, factorsAsOfLabel } from "./findingSignals";
+import { emptyBlastText, escalationAnswers, factorsAsOfLabel, identityRiskNote, regionRows } from "./findingSignals";
 
 test("no assumable high-risk roles is an answer only for an Asset-labelled resource", () => {
   const cases: [string | undefined, string, boolean][] = [
@@ -31,6 +31,30 @@ test("an empty blast radius is isolated only when measured and nothing points at
   ];
   for (const [input, want] of cases) expect(emptyBlastText(input).text, JSON.stringify(input)).toBe(want);
   expect(emptyBlastText({ known: false }).tone).toBe("amber");
+});
+
+test("a global resource's finding shows the resource's region, and where a regional detector saw it", () => {
+  // GuardDuty in us-west-2 on an IAM role: the role is global.
+  expect(regionRows("us-west-2", "global")).toEqual([
+    { label: "Region", value: "global" },
+    { label: "Detected in", value: "us-west-2" },
+  ]);
+  expect(regionRows("eu-west-1", "eu-west-1")).toEqual([{ label: "Region", value: "eu-west-1" }]);
+  expect(regionRows("eu-west-1", undefined)).toEqual([{ label: "Region", value: "eu-west-1" }]);
+  expect(regionRows(undefined, "global")).toEqual([{ label: "Region", value: "global" }]);
+  expect(regionRows(undefined, undefined)).toEqual([{ label: "Region", value: "—" }]);
+});
+
+test("an identity names privilege-escalation findings only when it has one", () => {
+  expect(identityRiskNote([{ type: "ciem_privesc" }, { type: "misconfiguration" }], 2)).toBe("Its privilege-escalation finding is listed above.");
+  expect(identityRiskNote([{ type: "ciem_privesc" }, { type: "ciem_privesc" }], 2)).toBe("Its privilege-escalation findings are listed above.");
+  const none = identityRiskNote([{ type: "threat" }], 1);
+  expect(none).not.toMatch(/paths? shown above/);
+  expect(none).toContain("none is a privilege-escalation path");
+  // Only part of the findings listed: no claim about the rest.
+  expect(identityRiskNote([{ type: "threat" }], 300)).not.toContain("none is");
+  expect(identityRiskNote([], 0)).toBe("It has no findings.");
+  expect(identityRiskNote(undefined, 0)).toBe("");
 });
 
 test("score factors are labelled with when they were recorded", () => {

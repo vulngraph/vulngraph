@@ -35,8 +35,8 @@ func (r edgeTierRepo) EdgesOut(context.Context, string, string) ([]asset.Edge, e
 // exposure: it must not be promoted to "safe" and onto the Start-here list.
 func TestAssessSafety_PossibleTierExposureIsNeverSafe(t *testing.T) {
 	now := time.Date(2026, 7, 7, 0, 0, 0, 0, time.UTC)
-	fnd := finding.Finding{ResourceID: "lb-1"}
-	seed := asset.Asset{ID: "lb-1", LastSeen: now.Add(-time.Hour)}
+	fnd := finding.Finding{ResourceID: "lb-1", ResourceType: "load_balancer"}
+	seed := asset.Asset{ID: "lb-1", LastSeen: now.Add(-time.Hour), Tags: map[string]string{"env": "dev"}}
 	for name, tc := range map[string]struct {
 		props map[string]string
 		class string
@@ -47,7 +47,7 @@ func TestAssessSafety_PossibleTierExposureIsNeverSafe(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := possibleExposureSafety{fakeSafetyProvider{seed: seed}, asset.NewService(edgeTierRepo{props: tc.props})}
-			require.Equal(t, tc.class, assessSafety(context.Background(), p, fnd, seed, now).Class)
+			require.Equal(t, tc.class, assessSafety(context.Background(), p, noPath, fnd, seed, now).Class)
 		})
 	}
 }

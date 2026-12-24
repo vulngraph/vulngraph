@@ -15,7 +15,7 @@ import (
 // A seed the graph cannot walk out of says why its blast radius is unmeasured,
 // instead of the walk-failed reason or a measured zero.
 func TestContext_UnwalkableBlastSaysWhy(t *testing.T) {
-	blast := fakeBlast{err: fmt.Errorf("BlastRadius: %w", asset.BlastUnwalkable("elastic_ip"))}
+	blast := fakeBlast{err: fmt.Errorf("BlastRadius: %w", asset.BlastUnwalkable("elastic_ip", ""))}
 	res, err := newSvc(standardStore(), blast, fakeFindings{}).Context(context.Background(), []string{instance.ID})
 	require.NoError(t, err)
 	require.Len(t, res.Assets, 1)

@@ -115,7 +115,7 @@ func (s *Service) BlastRadiusCount(ctx context.Context, seedID string, depth int
 		}
 		// A type no walk can leave counts zero by construction, and zero
 		// reads as "touches nothing".
-		if err := engineBlastSeed(m.typ); err != nil {
+		if err := engineBlastSeed(m.typ, seedID); err != nil {
 			return 0, fmt.Errorf("BlastRadiusCount: %w", err)
 		}
 		n, err := adj.count(ctx, seedID, seedDepth(depth, m.typ))
@@ -127,7 +127,7 @@ func (s *Service) BlastRadiusCount(ctx context.Context, seedID string, depth int
 		if err != nil {
 			return err
 		}
-		if err := engineBlastSeed(typ); err != nil {
+		if err := engineBlastSeed(typ, seedID); err != nil {
 			return err
 		}
 		count, err = blastRadiusCount(q, seedID, seedDepth(depth, typ))
@@ -162,7 +162,7 @@ func (s *Service) BlastRadiusMeasure(ctx context.Context, seedID string, depth i
 	if !loaded {
 		return 0, "", ErrBlastSeedMissing
 	}
-	if err := engineBlastSeed(m.typ); err != nil {
+	if err := engineBlastSeed(m.typ, seedID); err != nil {
 		return 0, "", fmt.Errorf("BlastRadiusMeasure: %w", err)
 	}
 	n, lowerBound, err := adj.measure(ctx, seedID, seedDepth(depth, m.typ))

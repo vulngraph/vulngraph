@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import scoreBands from "../generated/score-bands.json";
-import { SCORE_THRESHOLDS, bandAtLeast, bandLabel, bandTone, scoreToBand, shortenId } from "./format";
+import { SCORE_THRESHOLDS, bandAtLeast, bandLabel, bandTone, scoreToBand, shortenId, distinctResourceLabels } from "./format";
 
 describe("score bands", () => {
   test("every server band has a label and a tone, and nothing else does", () => {
@@ -12,6 +12,11 @@ describe("score bands", () => {
     expect(bandLabel("auto")).toBe("");
     // Not "low": that word is a scanner severity, a different scale.
     expect(bandLabel("monitor")).toBe("monitor");
+    // A score band is never labelled with a bare severity word: a "Critical"
+    // chip was read as critical severity.
+    for (const band of server) {
+      expect(["critical", "high", "medium", "low", "info"]).not.toContain(bandLabel(band));
+    }
     expect(bandTone("high")).toBe("text-orange");
   });
 
@@ -37,6 +42,31 @@ describe("score bands", () => {
     expect(bandAtLeast("", "pipeline")).toBe(false);
     expect(bandAtLeast(undefined, "pipeline")).toBe(false);
     expect(bandAtLeast("monitor", "pipeline")).toBe(false);
+  });
+});
+
+describe("distinctResourceLabels", () => {
+  test("rows that would read the same get the id that tells them apart", () => {
+    const labels = distinctResourceLabels([
+      "arn:aws:iam::111122223333:root",
+      "arn:aws:iam::444455556666:root",
+      "arn:aws:iam::111122223333:role/deploy",
+      undefined,
+    ]);
+    expect(labels.get("arn:aws:iam::111122223333:root")).toBe("arn:aws:iam::111122223333:root");
+    expect(labels.get("arn:aws:iam::444455556666:root")).toBe("arn:aws:iam::444455556666:root");
+    expect(labels.get("arn:aws:iam::111122223333:role/deploy")).toBe("deploy");
+  });
+
+  test("a leaf shared by two resource types keeps the type", () => {
+    const labels = distinctResourceLabels(["arn:aws:iam::1:role/app", "arn:aws:iam::1:user/app"]);
+    expect(labels.get("arn:aws:iam::1:role/app")).toBe("role/app");
+    expect(labels.get("arn:aws:iam::1:user/app")).toBe("user/app");
+  });
+
+  test("the same resource twice is one resource", () => {
+    const labels = distinctResourceLabels(["arn:aws:iam::1:role/app", "arn:aws:iam::1:role/app"]);
+    expect(labels.get("arn:aws:iam::1:role/app")).toBe("app");
   });
 });
 

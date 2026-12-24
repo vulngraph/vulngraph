@@ -17,72 +17,116 @@ MATCH (a:Asset)-[:ContainsData]->(dc:DataClass)
 RETURN a.type AS type, count(DISTINCT a) AS n
 
 // vulngraph-corpus: dspmStoresQuery LensAll
-MATCH (a:Asset)-[r:ContainsData]->(dc:DataClass)
+MATCH (a:Asset)-[:ContainsData]->(dc:DataClass)
+WITH DISTINCT a
+ORDER BY CASE a.public_tier WHEN 2 THEN 3 WHEN 1 THEN 2 WHEN 3 THEN 1 ELSE 0 END DESC,
+         a.exposed DESC, a.encrypted ASC, a.score DESC, a.id ASC
+LIMIT 500
+MATCH (a)-[r:ContainsData]->(dc:DataClass)
 RETURN a, r, dc
 ORDER BY CASE a.public_tier WHEN 2 THEN 3 WHEN 1 THEN 2 WHEN 3 THEN 1 ELSE 0 END DESC,
-         a.exposed DESC, a.encrypted ASC, a.score DESC
-LIMIT 500
+         a.exposed DESC, a.encrypted ASC, a.score DESC, a.id ASC
 
 // vulngraph-corpus: dspmStoresQuery LensEncryptionUnknown
-MATCH (a:Asset)-[r:ContainsData]->(dc:DataClass)
+MATCH (a:Asset)-[:ContainsData]->(dc:DataClass)
+WHERE dc.id <> 'dataclass:internal' AND NOT (a.type IN ['gcp_secret', 'secretsmanager_secret', 'ssm_parameter']) AND a.encrypted = 2
+WITH DISTINCT a
+ORDER BY CASE a.public_tier WHEN 2 THEN 3 WHEN 1 THEN 2 WHEN 3 THEN 1 ELSE 0 END DESC,
+         a.exposed DESC, a.encrypted ASC, a.score DESC, a.id ASC
+LIMIT 500
+MATCH (a)-[r:ContainsData]->(dc:DataClass)
 WHERE dc.id <> 'dataclass:internal' AND NOT (a.type IN ['gcp_secret', 'secretsmanager_secret', 'ssm_parameter']) AND a.encrypted = 2
 RETURN a, r, dc
 ORDER BY CASE a.public_tier WHEN 2 THEN 3 WHEN 1 THEN 2 WHEN 3 THEN 1 ELSE 0 END DESC,
-         a.exposed DESC, a.encrypted ASC, a.score DESC
-LIMIT 500
+         a.exposed DESC, a.encrypted ASC, a.score DESC, a.id ASC
 
 // vulngraph-corpus: dspmStoresQuery LensNetworkExposed
-MATCH (a:Asset)-[r:ContainsData]->(dc:DataClass)
+MATCH (a:Asset)-[:ContainsData]->(dc:DataClass)
+WHERE dc.id <> 'dataclass:internal' AND NOT (a.type IN ['gcp_secret', 'secretsmanager_secret', 'ssm_parameter']) AND a.exposed = 1
+WITH DISTINCT a
+ORDER BY CASE a.public_tier WHEN 2 THEN 3 WHEN 1 THEN 2 WHEN 3 THEN 1 ELSE 0 END DESC,
+         a.exposed DESC, a.encrypted ASC, a.score DESC, a.id ASC
+LIMIT 500
+MATCH (a)-[r:ContainsData]->(dc:DataClass)
 WHERE dc.id <> 'dataclass:internal' AND NOT (a.type IN ['gcp_secret', 'secretsmanager_secret', 'ssm_parameter']) AND a.exposed = 1
 RETURN a, r, dc
 ORDER BY CASE a.public_tier WHEN 2 THEN 3 WHEN 1 THEN 2 WHEN 3 THEN 1 ELSE 0 END DESC,
-         a.exposed DESC, a.encrypted ASC, a.score DESC
-LIMIT 500
+         a.exposed DESC, a.encrypted ASC, a.score DESC, a.id ASC
 
 // vulngraph-corpus: dspmStoresQuery LensPublicConfirmed
-MATCH (a:Asset)-[r:ContainsData]->(dc:DataClass)
+MATCH (a:Asset)-[:ContainsData]->(dc:DataClass)
+WHERE dc.id <> 'dataclass:internal' AND NOT (a.type IN ['gcp_secret', 'secretsmanager_secret', 'ssm_parameter']) AND a.public_tier = 2
+WITH DISTINCT a
+ORDER BY CASE a.public_tier WHEN 2 THEN 3 WHEN 1 THEN 2 WHEN 3 THEN 1 ELSE 0 END DESC,
+         a.exposed DESC, a.encrypted ASC, a.score DESC, a.id ASC
+LIMIT 500
+MATCH (a)-[r:ContainsData]->(dc:DataClass)
 WHERE dc.id <> 'dataclass:internal' AND NOT (a.type IN ['gcp_secret', 'secretsmanager_secret', 'ssm_parameter']) AND a.public_tier = 2
 RETURN a, r, dc
 ORDER BY CASE a.public_tier WHEN 2 THEN 3 WHEN 1 THEN 2 WHEN 3 THEN 1 ELSE 0 END DESC,
-         a.exposed DESC, a.encrypted ASC, a.score DESC
-LIMIT 500
+         a.exposed DESC, a.encrypted ASC, a.score DESC, a.id ASC
 
 // vulngraph-corpus: dspmStoresQuery LensPublicPossible
-MATCH (a:Asset)-[r:ContainsData]->(dc:DataClass)
+MATCH (a:Asset)-[:ContainsData]->(dc:DataClass)
+WHERE dc.id <> 'dataclass:internal' AND NOT (a.type IN ['gcp_secret', 'secretsmanager_secret', 'ssm_parameter']) AND a.public_tier = 1
+WITH DISTINCT a
+ORDER BY CASE a.public_tier WHEN 2 THEN 3 WHEN 1 THEN 2 WHEN 3 THEN 1 ELSE 0 END DESC,
+         a.exposed DESC, a.encrypted ASC, a.score DESC, a.id ASC
+LIMIT 500
+MATCH (a)-[r:ContainsData]->(dc:DataClass)
 WHERE dc.id <> 'dataclass:internal' AND NOT (a.type IN ['gcp_secret', 'secretsmanager_secret', 'ssm_parameter']) AND a.public_tier = 1
 RETURN a, r, dc
 ORDER BY CASE a.public_tier WHEN 2 THEN 3 WHEN 1 THEN 2 WHEN 3 THEN 1 ELSE 0 END DESC,
-         a.exposed DESC, a.encrypted ASC, a.score DESC
-LIMIT 500
+         a.exposed DESC, a.encrypted ASC, a.score DESC, a.id ASC
 
 // vulngraph-corpus: dspmStoresQuery LensPublicUnobserved
-MATCH (a:Asset)-[r:ContainsData]->(dc:DataClass)
+MATCH (a:Asset)-[:ContainsData]->(dc:DataClass)
+WHERE dc.id <> 'dataclass:internal' AND NOT (a.type IN ['gcp_secret', 'secretsmanager_secret', 'ssm_parameter']) AND a.public_tier = 3
+WITH DISTINCT a
+ORDER BY CASE a.public_tier WHEN 2 THEN 3 WHEN 1 THEN 2 WHEN 3 THEN 1 ELSE 0 END DESC,
+         a.exposed DESC, a.encrypted ASC, a.score DESC, a.id ASC
+LIMIT 500
+MATCH (a)-[r:ContainsData]->(dc:DataClass)
 WHERE dc.id <> 'dataclass:internal' AND NOT (a.type IN ['gcp_secret', 'secretsmanager_secret', 'ssm_parameter']) AND a.public_tier = 3
 RETURN a, r, dc
 ORDER BY CASE a.public_tier WHEN 2 THEN 3 WHEN 1 THEN 2 WHEN 3 THEN 1 ELSE 0 END DESC,
-         a.exposed DESC, a.encrypted ASC, a.score DESC
-LIMIT 500
+         a.exposed DESC, a.encrypted ASC, a.score DESC, a.id ASC
 
 // vulngraph-corpus: dspmStoresQuery LensSecretVault
-MATCH (a:Asset)-[r:ContainsData]->(dc:DataClass)
+MATCH (a:Asset)-[:ContainsData]->(dc:DataClass)
+WHERE dc.id <> 'dataclass:internal' AND (a.type IN ['gcp_secret', 'secretsmanager_secret', 'ssm_parameter'])
+WITH DISTINCT a
+ORDER BY CASE a.public_tier WHEN 2 THEN 3 WHEN 1 THEN 2 WHEN 3 THEN 1 ELSE 0 END DESC,
+         a.exposed DESC, a.encrypted ASC, a.score DESC, a.id ASC
+LIMIT 500
+MATCH (a)-[r:ContainsData]->(dc:DataClass)
 WHERE dc.id <> 'dataclass:internal' AND (a.type IN ['gcp_secret', 'secretsmanager_secret', 'ssm_parameter'])
 RETURN a, r, dc
 ORDER BY CASE a.public_tier WHEN 2 THEN 3 WHEN 1 THEN 2 WHEN 3 THEN 1 ELSE 0 END DESC,
-         a.exposed DESC, a.encrypted ASC, a.score DESC
-LIMIT 500
+         a.exposed DESC, a.encrypted ASC, a.score DESC, a.id ASC
 
 // vulngraph-corpus: dspmStoresQuery LensSensitive
-MATCH (a:Asset)-[r:ContainsData]->(dc:DataClass)
+MATCH (a:Asset)-[:ContainsData]->(dc:DataClass)
+WHERE dc.id <> 'dataclass:internal' AND NOT (a.type IN ['gcp_secret', 'secretsmanager_secret', 'ssm_parameter'])
+WITH DISTINCT a
+ORDER BY CASE a.public_tier WHEN 2 THEN 3 WHEN 1 THEN 2 WHEN 3 THEN 1 ELSE 0 END DESC,
+         a.exposed DESC, a.encrypted ASC, a.score DESC, a.id ASC
+LIMIT 500
+MATCH (a)-[r:ContainsData]->(dc:DataClass)
 WHERE dc.id <> 'dataclass:internal' AND NOT (a.type IN ['gcp_secret', 'secretsmanager_secret', 'ssm_parameter'])
 RETURN a, r, dc
 ORDER BY CASE a.public_tier WHEN 2 THEN 3 WHEN 1 THEN 2 WHEN 3 THEN 1 ELSE 0 END DESC,
-         a.exposed DESC, a.encrypted ASC, a.score DESC
-LIMIT 500
+         a.exposed DESC, a.encrypted ASC, a.score DESC, a.id ASC
 
 // vulngraph-corpus: dspmStoresQuery LensUnencrypted
-MATCH (a:Asset)-[r:ContainsData]->(dc:DataClass)
+MATCH (a:Asset)-[:ContainsData]->(dc:DataClass)
+WHERE dc.id <> 'dataclass:internal' AND NOT (a.type IN ['gcp_secret', 'secretsmanager_secret', 'ssm_parameter']) AND a.encrypted = 0
+WITH DISTINCT a
+ORDER BY CASE a.public_tier WHEN 2 THEN 3 WHEN 1 THEN 2 WHEN 3 THEN 1 ELSE 0 END DESC,
+         a.exposed DESC, a.encrypted ASC, a.score DESC, a.id ASC
+LIMIT 500
+MATCH (a)-[r:ContainsData]->(dc:DataClass)
 WHERE dc.id <> 'dataclass:internal' AND NOT (a.type IN ['gcp_secret', 'secretsmanager_secret', 'ssm_parameter']) AND a.encrypted = 0
 RETURN a, r, dc
 ORDER BY CASE a.public_tier WHEN 2 THEN 3 WHEN 1 THEN 2 WHEN 3 THEN 1 ELSE 0 END DESC,
-         a.exposed DESC, a.encrypted ASC, a.score DESC
-LIMIT 500
+         a.exposed DESC, a.encrypted ASC, a.score DESC, a.id ASC

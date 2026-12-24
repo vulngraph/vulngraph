@@ -131,18 +131,41 @@ export function useLogout() {
 
 // ── Findings ────────────────────────────────────────────────────────────────
 
-export interface FindingFilter {
+export type FindingFilter = {
   source?: string;
   severity?: string;
   resource_id?: string;
   check_id?: string;
   min_score?: number;
   sort?: "score" | "detected";
-  safe?: boolean; // only structurally safe-to-fix findings (the "start here" worklist)
-  must_fix?: boolean; // only evidence-backed must-fix findings (the "must fix now" worklist)
+  safe?: boolean; // only structurally safe-to-fix findings (the Quick wins tab)
+  must_fix?: boolean; // only evidence-backed must-fix findings (the Urgent tab)
+  must_fix_class?: string; // one urgency class: must_fix, elevated, contained or routine
   owner?: string; // owner team, or "unowned" (server-side; ADR 089)
   environment?: string; // prod | staging | dev | unknown (server-side)
   limit?: number; // page size; the API caps it. Used for cheap probes, not just paging.
+} & FindingCheckFilter;
+
+// FindingCheckFilter narrows findings by what their check names; the list and
+// the clusters endpoint both apply it on the server, over every open finding.
+export interface FindingCheckFilter {
+  category?: string; // the server defines each category; the UI sends its name
+  provider?: string;
+  q?: string; // substring of the latest title, check id or resource id
+  checks?: string[]; // exact check ids
+}
+
+// MIN_FINDING_SEARCH is the server's minimum findings search length.
+export const MIN_FINDING_SEARCH = 2;
+
+function setCheckParams(params: URLSearchParams, f: FindingCheckFilter) {
+  if (f.category) params.set("category", f.category);
+  if (f.provider) params.set("provider", f.provider);
+  // The server refuses a search shorter than MIN_FINDING_SEARCH (it would match
+  // nearly every finding), so a one-character box narrows nothing yet.
+  const q = f.q?.trim() ?? "";
+  if ([...q].length >= MIN_FINDING_SEARCH) params.set("q", q);
+  if (f.checks && f.checks.length > 0) params.set("checks", f.checks.join(","));
 }
 
 // useFindings pages through findings with keyset pagination: each page
@@ -162,9 +185,11 @@ export function useFindings(filter: FindingFilter = {}) {
       if (filter.sort === "detected") params.set("sort", "detected");
       if (filter.safe) params.set("safe", "true");
       if (filter.must_fix) params.set("must_fix", "true");
+      if (filter.must_fix_class) params.set("must_fix_class", filter.must_fix_class);
       if (filter.owner) params.set("owner", filter.owner);
       if (filter.environment) params.set("environment", filter.environment);
       if (filter.limit) params.set("limit", String(filter.limit));
+      setCheckParams(params, filter);
       if (pageParam) params.set("cursor", pageParam);
       const qs = params.toString();
       return api.get<FindingPage>(`/api/findings${qs ? `?${qs}` : ""}`);
@@ -175,15 +200,27 @@ export function useFindings(filter: FindingFilter = {}) {
 
 // useFindingClusters fetches findings grouped by check (worst-score first) — the
 // triage view that collapses thousands of instances into the few dozen real issues.
-export function useFindingClusters(source?: string) {
-  return useQuery({
-    queryKey: ["finding-clusters", source ?? ""],
+export function useFindingClusters(filter: FindingClusterFilter = {}) {
+  return useQuery(findingClustersQuery(filter));
+}
+
+export type FindingClusterFilter = FindingCheckFilter & { source?: string };
+type FindingClusters = { items: FindingCluster[]; total_checks: number; truncated: boolean };
+
+function findingClustersQuery(filter: FindingClusterFilter) {
+  return queryOptions({
+    queryKey: ["finding-clusters", filter],
     // total_checks/truncated: the server caps items at 500 — the UI must
     // disclose truncation, never present items.length as the population.
-    queryFn: () =>
-      api.get<{ items: FindingCluster[]; total_checks: number; truncated: boolean }>(
-        `/api/findings/clusters${source ? `?source=${encodeURIComponent(source)}` : ""}`,
-      ),
+    // The filters run on the server first, so the cap applies to the
+    // filtered set.
+    queryFn: () => {
+      const params = new URLSearchParams();
+      if (filter.source) params.set("source", filter.source);
+      setCheckParams(params, filter);
+      const qs = params.toString();
+      return api.get<FindingClusters>(`/api/findings/clusters${qs ? `?${qs}` : ""}`);
+    },
   });
 }
 
@@ -622,7 +659,7 @@ export interface AssetFilter {
   q?: string;
   sort?: "risk";
   exposed?: boolean;   // only internet-facing assets
-  minScore?: number;   // only assets with graph_base_score >= minScore (not the finding risk)
+  minRisk?: number;    // only assets whose finding risk (max_score, the Risk column) is >= minRisk
 }
 
 // isClientError is a 4xx answer: the request itself is wrong, so sending it
@@ -652,7 +689,7 @@ export function useAssets(filter: AssetFilter = {}) {
       if (filter.q) params.set("q", filter.q);
       if (filter.sort) params.set("sort", filter.sort);
       if (filter.exposed) params.set("exposed", "true");
-      if (filter.minScore) params.set("min_score", String(filter.minScore));
+      if (filter.minRisk) params.set("min_risk", String(filter.minRisk));
       if (pageParam) params.set("cursor", pageParam);
       const qs = params.toString();
       return api.get<AssetPage>(`/api/assets${qs ? `?${qs}` : ""}`);
@@ -769,11 +806,18 @@ export interface DriftEvent {
   field?: string;           // what field changed
 }
 
-export function useDriftEvents(since = "24h") {
+// useDriftEvents reads the drift feed; kind narrows the server read, so a
+// filtered list is that kind's own newest events, not a slice of a feed the
+// other kinds already capped. enabled:false skips the read.
+export function useDriftEvents(since = "24h", kind?: DriftEvent["kind"], enabled = true) {
   return useQuery({
-    queryKey: ["drift-events", since],
-    queryFn: () => api.get<{ events: DriftEvent[] }>(`/api/drift/events?since=${since}`),
+    queryKey: ["drift-events", since, kind ?? ""],
+    queryFn: () =>
+      api.get<{ events: DriftEvent[]; truncated: boolean }>(
+        `/api/drift/events?since=${since}${kind ? `&kind=${kind}` : ""}`,
+      ),
     staleTime: 2 * 60 * 1000, // 2 min — drift data changes at sync cadence
+    enabled,
   });
 }
 

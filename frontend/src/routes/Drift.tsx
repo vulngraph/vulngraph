@@ -26,6 +26,13 @@ const KIND_CONFIG: Record<string, { label: string; color: string; bg: string; ic
   changed:          { label: "Changed",        color: "text-amber",      bg: "bg-amber/10",      icon: "~" },
 };
 
+const KIND_EMPTY: Record<Exclude<DriftKindFilter, "all">, string> = {
+  new_asset: "No first sightings",
+  changed: "No changed assets",
+  new_exposure: "No newly exposed assets",
+  removed_exposure: "No exposures removed",
+};
+
 function fieldLabel(f: string): string {
   const labels: Record<string, string> = {
     public_ip:  "\u{1F310} Public IP",
@@ -65,13 +72,18 @@ export function Drift() {
   const navigate = useNavigate();
   const { data, isLoading, isError } = useDriftEvents(since);
   const events: DriftEvent[] = data?.events ?? [];
+  // A kind filter is its own server read: the unfiltered feed is capped, and
+  // a capped feed of first sightings holds none of the rarer kinds.
+  const kindQuery = useDriftEvents(since, kindFilter === "all" ? undefined : kindFilter, kindFilter !== "all");
 
   const newCount     = events.filter(e => e.kind === "new_asset").length;
   const changedCount = events.filter(e => e.kind === "changed").length;
   const exposedCount = events.filter(e => e.kind === "new_exposure").length;
   const removedCount = events.filter(e => e.kind === "removed_exposure").length;
 
-  const visibleEvents = kindFilter === "all" ? events : events.filter(e => e.kind === kindFilter);
+  const visibleEvents = kindFilter === "all" ? events : kindQuery.data?.events ?? [];
+  const kindLoading = kindFilter !== "all" && kindQuery.isLoading;
+  const kindError = kindFilter !== "all" && kindQuery.isError;
 
   // House convention (see Assets.tsx): open the asset detail slide-over rather
   // than a full-page navigation, so drilling into a drift event doesn't leave
@@ -126,14 +138,16 @@ export function Drift() {
             {exposedCount > 0 && <span><span className="text-red font-medium">⚠{exposedCount}</span> exposed</span>}
             {removedCount > 0 && <span><span className="text-emerald font-medium">✓{removedCount}</span> removed</span>}
             <span className="text-text-3">
-              {events.length >= DRIFT_EVENTS_LIMIT ? `${events.length}+ changes (capped)` : `${events.length} total changes`}
+              {data?.truncated || events.length >= DRIFT_EVENTS_LIMIT
+                ? `${events.length}+ changes (capped)`
+                : `${events.length} total changes`}
             </span>
           </div>
         )}
       </div>
 
       {/* Kind filter strip */}
-      {!isLoading && !isError && events.length > 0 && (
+      {!isLoading && !isError && (events.length > 0 || kindFilter !== "all") && (
         <div className="mb-3 flex gap-1">
           {KIND_FILTERS.map((kf) => (
             <button
@@ -151,8 +165,13 @@ export function Drift() {
 
       {isLoading && <Loading />}
       {isError && <ErrorNote message="Could not load drift events." />}
-      {!isLoading && !isError && events.length === 0 && (
+      {!isLoading && !isError && events.length === 0 && kindFilter === "all" && (
         <Empty message="No inventory changes in this window. Connect a source and run a sync to start tracking drift." />
+      )}
+      {kindLoading && <Loading />}
+      {kindError && <ErrorNote message="Could not load these drift events." />}
+      {kindFilter !== "all" && !kindLoading && !kindError && visibleEvents.length === 0 && (
+        <Empty message={`${KIND_EMPTY[kindFilter]} in this window.`} />
       )}
 
       <div className="space-y-2">

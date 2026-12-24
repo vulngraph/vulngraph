@@ -506,7 +506,7 @@ func blastPoints(n int, bd *BlastBreakdown) (points int, detail string) {
 		total = bd.Total
 	}
 	if total <= 0 {
-		return 0, "0 reachable assets"
+		return 0, reachableAssetsDetail(0)
 	}
 	effective := total
 	cappedAccounts := 0
@@ -531,14 +531,23 @@ func blastPoints(n int, bd *BlastBreakdown) (points int, detail string) {
 	default:
 		points = 20
 	}
+	detail = reachableAssetsDetail(total)
 	if cappedAccounts > 0 {
-		detail = fmt.Sprintf(
-			"%d reachable assets (%d account(s) over %d capped as shared identity mesh, not independent targets — %d counted)",
-			total, cappedAccounts, blastAccountCap, effective)
-	} else {
-		detail = fmt.Sprintf("%d reachable assets", total)
+		detail += fmt.Sprintf(" (%d account(s) over %d capped as shared identity mesh, not independent targets — %d counted)",
+			cappedAccounts, blastAccountCap, effective)
 	}
 	return points, detail
+}
+
+// reachableAssetsDetail counts the blast walk's reach for the factor detail.
+// The decision trace records its own walk at decision time, so this says which
+// walk it is.
+func reachableAssetsDetail(n int) string {
+	noun := "assets"
+	if n == 1 {
+		noun = "asset"
+	}
+	return fmt.Sprintf("%d reachable %s at the last scoring", n, noun)
 }
 
 // ── team history ────────────────────────────────────────────────────────────

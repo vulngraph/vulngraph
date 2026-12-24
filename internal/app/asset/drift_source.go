@@ -32,25 +32,31 @@ func (s *DriftSource) Events(ctx context.Context, since time.Duration, limit int
 // EventsRead is Events plus whether the read hit its limit, so a caller can say
 // the list is not the whole window.
 func (s *DriftSource) EventsRead(ctx context.Context, since time.Duration, limit int) (DriftRead, error) {
-	return s.read(ctx, since, limit, true)
+	return s.read(ctx, since, limit, "", true)
+}
+
+// KindRead is EventsRead narrowed to one kind ("" is every kind) by the
+// queries themselves, so the limit applies to that kind alone.
+func (s *DriftSource) KindRead(ctx context.Context, since time.Duration, limit int, kind DriftKind) (DriftRead, error) {
+	return s.read(ctx, since, limit, kind, true)
 }
 
 // Recent is Events without the per-event findings lookup, and it reports
 // whether the read hit its limit. It serves callers that only count and name
 // the changes.
 func (s *DriftSource) Recent(ctx context.Context, since time.Duration, limit int) (DriftRead, error) {
-	return s.read(ctx, since, limit, false)
+	return s.read(ctx, since, limit, "", false)
 }
 
-func (s *DriftSource) read(ctx context.Context, since time.Duration, limit int, withFindings bool) (DriftRead, error) {
+func (s *DriftSource) read(ctx context.Context, since time.Duration, limit int, kind DriftKind, withFindings bool) (DriftRead, error) {
 	var (
 		read DriftRead
 		err  error
 	)
 	if s.pool != nil {
-		read, err = s.repo.ReadPGDrift(ctx, s.pool, since, limit, withFindings)
+		read, err = s.repo.ReadPGDrift(ctx, s.pool, since, limit, kind, withFindings)
 	} else {
-		read, err = s.repo.ReadDrift(ctx, since, limit, withFindings)
+		read, err = s.repo.ReadDrift(ctx, since, limit, kind, withFindings)
 	}
 	if err != nil {
 		return DriftRead{}, fmt.Errorf("drift events: %w", err)

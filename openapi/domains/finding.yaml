@@ -33,7 +33,7 @@ components:
             schema: { type: integer, minimum: 0, maximum: 100 }
           - name: safe
             in: query
-            description: '`true` returns only findings classed structurally safe to fix (the "start here" worklist).'
+            description: '`true` returns only findings classed safe to fix (the Findings Quick wins tab, with min_score at the pipeline threshold): live, no dependents, classified non-production and measured unreachable from the internet. Exposure checks and identities never qualify.'
             schema: { type: string, enum: ['true'] }
           - name: must_fix
             in: query
@@ -59,6 +59,22 @@ components:
             in: query
             description: Only findings whose asset classifies into this environment.
             schema: { type: string, enum: [prod, staging, dev, unknown] }
+          - name: category
+            in: query
+            description: Only findings whose check id names this type (the server holds each rule).
+            schema: { type: string, enum: [privesc, k8s, exposure, dns, cert, vulnerability, network, audit] }
+          - name: provider
+            in: query
+            description: Only findings whose check id (or, for github, source) names this provider.
+            schema: { type: string, enum: [aws, gcp, github, kubernetes] }
+          - name: q
+            in: query
+            description: Case-insensitive substring of the latest title, the check id or the resource id, at least 2 characters (a shorter one is a 400).
+            schema: { type: string, minLength: 2, maxLength: 200 }
+          - name: checks
+            in: query
+            description: Only these exact check ids, comma-separated (at most 200).
+            schema: { type: string }
           - name: cursor
             in: query
             description: Opaque cursor from a prior response's `next_cursor`; pages forward.
@@ -98,12 +114,32 @@ components:
           - name: source
             in: query
             schema: { type: string }
+          - name: category
+            in: query
+            description: Only findings whose check id names this type (the server holds each rule).
+            schema: { type: string, enum: [privesc, k8s, exposure, dns, cert, vulnerability, network, audit] }
+          - name: provider
+            in: query
+            description: Only findings whose check id (or, for github, source) names this provider.
+            schema: { type: string, enum: [aws, gcp, github, kubernetes] }
+          - name: q
+            in: query
+            description: Case-insensitive substring of the latest title, the check id or the resource id, at least 2 characters (a shorter one is a 400).
+            schema: { type: string, minLength: 2, maxLength: 200 }
+          - name: checks
+            in: query
+            description: Only these exact check ids, comma-separated (at most 200).
+            schema: { type: string }
         responses:
           '200':
-            description: Findings collapsed into one cluster per check.
+            description: >-
+              Findings collapsed into one cluster per check. The filters narrow
+              the instances before they are grouped, so `total_checks` and
+              `truncated` describe the filtered set.
             content:
               application/json:
                 schema: { $ref: '#/components/schemas/FindingClusters' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
 
     getCostAtRisk:
@@ -332,7 +368,7 @@ components:
         Aggregate counts of current findings (total, by severity, by score band, by owner, by environment).
         The counts are a shared snapshot read at `computed_at`; a snapshot is reused for a short time and
         is never served once it is more than five minutes old.
-      required: [total, by_severity, by_band, unenriched, by_owner, by_environment, by_must_fix_class, runtime_alerts, computed_at]
+      required: [total, by_severity, by_band, unenriched, by_owner, by_environment, by_must_fix_class, quick_wins, runtime_alerts, computed_at]
       properties:
         total: { type: integer }
         runtime_alerts: { type: integer, description: 'Open runtime sensor alerts (ADR 103), counted apart: they are not in total or any breakdown.' }
@@ -365,7 +401,12 @@ components:
             Open findings per must-fix class (must_fix, elevated, contained, controlled, routine).
             The empty-string key counts findings with no class: never enriched, or the classifier
             failed open on missing evidence. An empty must-fix list is only an answer for the
-            classified findings.
+            classified findings. The `must_fix` key is the Findings Urgent tab's count.
+        quick_wins:
+          type: integer
+          description: >-
+            Open findings classed safe to fix (`safety_class` safe) in the pipeline band or above: the
+            Findings Quick wins tab's set (`safe=true` with `min_score` at the pipeline threshold).
     FindingOwnerSource:
       type: string
       description: >-
@@ -461,7 +502,7 @@ components:
         safety_class:
           type: string
           enum: ['', safe, caution, risky]
-          description: 'Advisory "safe to fix" band computed at enrich time from graph structure (no LLM). Always present; "" means no verdict — see enrichment_state for whether that is an answer or silence.'
+          description: 'Advisory "safe to fix" band computed at enrich time from graph structure (no LLM). safe needs positive evidence (live, no dependents, non-production, no measured internet path); caution means some of it is missing; risky means dependents, production or an exposure edge. The finding detail shows this same class. Always present; "" means no verdict — see enrichment_state for whether that is an answer or silence.'
         dependents: { type: integer, minimum: 0, description: Distinct assets that depend on this resource and could break if a fix changed it. }
         unused: { type: boolean, description: Resource looks decommissioned (stale/inactive/orphaned). }
         fix_target: { type: string, description: 'Compact "where to fix" hint, e.g. "repo:org/name" or "console:acct:region".' }
@@ -707,6 +748,7 @@ components:
             public_repository: { type: boolean, description: "A current github-public-repo finding: the repository's source is disclosed. Never counted as internet_facing, since a public repository is not a reachable runtime." }
             edge_known: { type: boolean, description: "The resource's exposed_to_internet edges were read. When false, internet_facing false is unmeasured, not 'not exposed'." }
             edge_tier: { type: string, enum: [confirmed, possible, reachable, none], description: "Strongest exposed_to_internet tier the edge read found. Present only when edge_known is true. reachable (a package only) means no workload running it showed an exposure edge but its must-fix verdict rests on a modeled internet path to one." }
+            privilege_tier: { type: string, description: "The CIEM privilege tier of an identity resource, graded from its own permissions: admin, can_escalate_to_admin, high or standard. unknown means its permissions were not fully read or evaluated. Absent for a resource that is not an identity. Only standard means the identity is not privileged." }
         blast:
           type: object
           description: >-

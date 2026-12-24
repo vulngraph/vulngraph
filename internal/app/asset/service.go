@@ -108,9 +108,17 @@ func (s *Service) WriteChangeLog(ctx context.Context, connectorID string, change
 	return s.repo.WriteChangeLog(ctx, connectorID, changes)
 }
 
-// ChangeLog returns an asset's field-change history, newest first.
+// ChangeLog returns an asset's field-change history, newest first. Rows an
+// earlier version wrote for a re-stamped observation (ObservationOnlyChange)
+// are left out.
 func (s *Service) ChangeLog(ctx context.Context, assetID string, limit int) ([]FieldChange, error) {
-	return s.repo.ChangeLog(ctx, assetID, limit)
+	changes, err := s.repo.ChangeLog(ctx, assetID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("ChangeLog: %w", err)
+	}
+	return slices.DeleteFunc(changes, func(c FieldChange) bool {
+		return ObservationOnlyChange(c.Field, c.OldValue, c.NewValue)
+	}), nil
 }
 
 // Ingest stores a batch of assets and their edges.

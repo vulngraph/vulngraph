@@ -3,6 +3,7 @@ package finding
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
@@ -37,8 +38,9 @@ type Cluster struct {
 // indexes don't apply under FINAL; CLAUDE.md). check_id and resource_id are
 // baked into the deterministic finding ID so grouping on them is version-safe.
 // HAVING drops resolved findings: a fully-remediated check must not
-// linger as a cluster carrying its old max_score/KEV flags. %s is the optional
-// pre-aggregation source filter.
+// linger as a cluster carrying its old max_score/KEV flags. The first %s is
+// the pre-aggregation WHERE on identity columns (source, check id), the second
+// the latest-version conditions appended to that HAVING (the search).
 //
 // score/score_band/known_exploited come from finding_enrichment via a LEFT
 // JOIN — `findings` carries no enrichment columns. The inner subquery (aliased
@@ -82,7 +84,7 @@ const clustersByCheck = `SELECT
 			FROM findings
 			%s
 			GROUP BY source, id, check_id, resource_id
-			HAVING resolved_at < toDateTime('2000-01-01 00:00:00') AND ` + NotAlertOnlyCond + `
+			HAVING resolved_at < toDateTime('2000-01-01 00:00:00') AND ` + NotAlertOnlyCond + `%s
 		) legacy
 		LEFT JOIN (
 			SELECT id,
@@ -107,20 +109,15 @@ const clusterLimit = 500
 
 // Clusters returns findings grouped by check, worst-score first, plus the true
 // number of clusters before the LIMIT so callers can disclose truncation.
-// Filter.Source narrows the population; other Filter fields are ignored (a
-// per-check rollup filtered by score/severity would hide instances that belong
-// to the cluster).
+// Source, CheckIDIn, Category, Provider and Search narrow the instances; when
+// they do, the total is that of the narrowed set. Other Filter fields are
+// ignored (a per-check rollup filtered by score/severity would hide instances
+// that belong to the cluster).
 func (r *CHRepo) Clusters(ctx context.Context, f Filter) ([]Cluster, int, error) {
 	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	query := clustersLatestRows
-	var args []any
-	if f.Source != "" {
-		query = fmt.Sprintf(clustersByCheck, "WHERE source = ?")
-		args = append(args, f.Source)
-	}
-	args = append(args, clusterLimit)
+	query, args := clustersQuery(f)
 
 	var out []Cluster
 	var totalChecks uint64
@@ -156,6 +153,35 @@ func (r *CHRepo) Clusters(ctx context.Context, f Filter) ([]Cluster, int, error)
 		return nil, 0, fmt.Errorf("Clusters: %w", err)
 	}
 	return out, int(totalChecks), nil
+}
+
+// clustersQuery is Clusters' statement. With no filter it is the full-table
+// read; a filter narrows the aggregated rows first: identity columns directly,
+// and the search through the ids whose rows ever matched, rechecked on each
+// id's latest version.
+func clustersQuery(f Filter) (string, []any) {
+	var conds []string
+	var args []any
+	if f.Source != "" {
+		conds = append(conds, "source = ?")
+		args = append(args, f.Source)
+	}
+	idConds, idArgs := identityConds(f, "check_id", "source")
+	conds = append(conds, idConds...)
+	args = append(args, idArgs...)
+	search, searchArgs := searchCond(f, "title", "check_id", "resource_id")
+	having := ""
+	if search != "" {
+		conds = append(conds, "id IN (SELECT id FROM findings WHERE "+NotAlertOnlyCond+" AND "+search+")")
+		args = append(args, searchArgs...)
+		having = " AND " + search
+		args = append(args, searchArgs...)
+	}
+	if len(conds) == 0 {
+		return clustersLatestRows, []any{clusterLimit}
+	}
+	query := fmt.Sprintf(clustersByCheck, "WHERE "+strings.Join(conds, " AND "), having)
+	return query, append(args, clusterLimit)
 }
 
 // Clusters returns findings grouped by check, worst-score first — the triage

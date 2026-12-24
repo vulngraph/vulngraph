@@ -111,6 +111,53 @@ export function changeFieldLabel(field: string): string {
   return metaLabel(field.startsWith("meta:") ? field.slice(5) : field);
 }
 
+export type LeafChange = { path: string; old: string; new: string };
+
+// jsonFieldDiff turns a change whose old and new values are both JSON objects
+// into the leaves that differ ("levels[0].target_id: a → b"), so a change log
+// row never shows two raw documents side by side. observed_at is when the
+// document was read, not part of it, and is left out beside a real change.
+// null when either value is not a JSON object.
+export function jsonFieldDiff(oldValue: string, newValue: string): LeafChange[] | null {
+  const before = parseObject(oldValue);
+  const after = parseObject(newValue);
+  if (!before || !after) return null;
+  const a = flatten(before);
+  const b = flatten(after);
+  const changes: LeafChange[] = [];
+  for (const path of new Set([...a.keys(), ...b.keys()])) {
+    const o = a.get(path) ?? "";
+    const n = b.get(path) ?? "";
+    if (o !== n) changes.push({ path, old: o, new: n });
+  }
+  changes.sort((x, y) => x.path.localeCompare(y.path));
+  const real = changes.filter((c) => !/(^|\.)observed_at$/.test(c.path));
+  return real.length > 0 ? real : changes;
+}
+
+function parseObject(raw: string): Record<string, unknown> | null {
+  if (!raw.startsWith("{")) return null;
+  try {
+    const v: unknown = JSON.parse(raw);
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function flatten(v: unknown, prefix = "", out = new Map<string, string>()): Map<string, string> {
+  if (v !== null && typeof v === "object") {
+    const entries = Array.isArray(v) ? v.map((x, i) => [`[${i}]`, x] as const) : Object.entries(v).map(([k, x]) => [k, x] as const);
+    if (entries.length === 0) out.set(prefix, Array.isArray(v) ? "[]" : "{}");
+    for (const [k, x] of entries) {
+      flatten(x, k.startsWith("[") ? `${prefix}${k}` : prefix ? `${prefix}.${k}` : k, out);
+    }
+    return out;
+  }
+  out.set(prefix, typeof v === "string" ? v : JSON.stringify(v));
+  return out;
+}
+
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
 
 // metaValue makes a metadata value readable: known counters in words,

@@ -3,7 +3,9 @@ package asset
 import (
 	"crypto/sha256"
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -44,7 +46,7 @@ func DiffFields(old, next Asset) []FieldChange {
 		add("tag:"+k, ov[0], ov[1])
 	}
 	for k, ov := range diffMaps(old.Metadata, next.Metadata) {
-		if carriedUnknown(k, next) || !loggedMetadataKey(k) {
+		if carriedUnknown(k, next) || !loggedMetadataKey(k) || ObservationOnlyChange("meta:"+k, ov[0], ov[1]) {
 			continue
 		}
 		add("meta:"+k, ov[0], ov[1])
@@ -53,6 +55,19 @@ func DiffFields(old, next Asset) []FieldChange {
 	// Stable order so a multi-field change always logs the same way.
 	sort.Slice(out, func(i, j int) bool { return out[i].Field < out[j].Field })
 	return out
+}
+
+// ObservationOnlyChange reports whether a change-log field's old and new
+// values differ only in an embedded observed_at: an organization observation
+// re-stamped by an unchanged sweep (ObservationStampedMetadataKeys). Such a
+// row is a sighting, not a change, and the change log neither writes nor
+// serves it.
+func ObservationOnlyChange(field, oldValue, newValue string) bool {
+	key, ok := strings.CutPrefix(field, "meta:")
+	if !ok || !slices.Contains(ObservationStampedMetadataKeys, key) || oldValue == newValue {
+		return false
+	}
+	return hashMetadata(map[string]string{key: oldValue})[key] == hashMetadata(map[string]string{key: newValue})[key]
 }
 
 // unloggedChangeFields are the change-log fields of the unlogged metadata

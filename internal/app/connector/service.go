@@ -277,6 +277,30 @@ func (s *Service) ConnectorByAccountID(ctx context.Context, accountID string) (s
 	return "", false, nil
 }
 
+// AWSAccountIDs returns the account of every enabled AWS connector: the
+// accounts this deployment operates. Like ConnectorByAccountID it reads each
+// stored config, bounded by the small count of AWS connectors.
+func (s *Service) AWSAccountIDs(ctx context.Context) ([]string, error) {
+	conns, err := s.List(ctx, true)
+	if err != nil {
+		return nil, fmt.Errorf("AWSAccountIDs: %w", err)
+	}
+	var out []string
+	for _, c := range conns {
+		if c.Type != TypeAWS {
+			continue
+		}
+		full, err := s.getStored(ctx, c.ID)
+		if err != nil {
+			return nil, fmt.Errorf("AWSAccountIDs: get %q: %w", c.ID, err)
+		}
+		if acct := awsAccountID(full.Config); acct != "" {
+			out = append(out, acct)
+		}
+	}
+	return out, nil
+}
+
 // awsAccountID extracts the account an AWS connector can reach: an explicit
 // aws_account_id key (static-credential connectors) or the account segment of
 // its role_arn ("arn:aws:iam::<account>:role/...").

@@ -306,6 +306,13 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		if c.Type == connector.TypeAWS && w.assets != nil {
 			alignGuardDutyPods(ctx, w.assets, w.findings, res.Assets, res.Findings)
 		}
+		if c.Type == connector.TypeAWS && w.connectors != nil {
+			var stored orgAccountStore
+			if w.assets != nil {
+				stored = w.assets
+			}
+			stampTrustedAccountOwnership(ctx, w.connectors, stored, res.Assets)
+		}
 		ciemInput, ciemResult, ciemUnread, runErr = analyzeIAM(ctx, w.assets, res.Assets)
 		partial = partial || ciemUnread != ""
 	}

@@ -235,7 +235,7 @@
     },
     {
       "id": "supply-chain-full-attack-chain",
-      "title": "Full supply chain chain",
+      "title": "Full supply chain attack path",
       "description": "Repo → deploy → exposed workload → IAM role — the complete supply chain attack surface",
       "category": "Supply chain",
       "cypher": "MATCH (repo:Repo)-[d:DeploysTo]->(w:K8sWorkload)-[x:ExecutesAsK8sWorkload]->(role:IamRole)\nRETURN repo, d, w, x, role\nORDER BY role.score DESC\nLIMIT 30",

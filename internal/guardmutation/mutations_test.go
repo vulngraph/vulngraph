@@ -3515,9 +3515,16 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastRadius_AttackWalkOfUnwalkableSeedIs422", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/handler.go",
-		Old:  "\tif reason := BlastUnwalkableReason(err); reason != \"\" {\n\t\terrs.WriteHTTPError(w, errs.Unprocessable(reason))",
-		New:  "\tif reason := BlastUnwalkableReason(err); false && reason != \"\" {\n\t\terrs.WriteHTTPError(w, errs.Unprocessable(reason))",
+		Old:  "\tif reason := BlastUnwalkableReason(err); reason != \"\" {\n\t\terrs.WriteHTTPError(w, errs.Unprocessable(\"blast radius is unmeasured: \"+reason))",
+		New:  "\tif reason := BlastUnwalkableReason(err); false && reason != \"\" {\n\t\terrs.WriteHTTPError(w, errs.Unprocessable(\"blast radius is unmeasured: \"+reason))",
 		Why:  "an attack walk of a package answers 500, hiding that its blast radius is structurally unmeasured",
+	},
+	{
+		Guard: "TestNarrative_UnwalkableBlastSaysUnmeasuredOnce", Pkg: "./internal/app/findingctx",
+		File: "internal/app/asset/domain.go",
+		Old:  "\tif errors.As(err, &ue) {\n\t\treturn ue.Reason()\n\t}",
+		New:  "\tif errors.As(err, &ue) {\n\t\treturn ue.Error()\n\t}",
+		Why:  "the risk story says the blast radius is unmeasured twice in one sentence",
 	},
 	{
 		Guard: "TestOwnsAndDefinedInAreNotAttackEdges", Pkg: "./internal/graphschema",

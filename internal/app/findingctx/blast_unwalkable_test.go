@@ -1,10 +1,12 @@
 package findingctx
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 )
@@ -44,4 +46,16 @@ func TestNarrative_UnwalkableBlastSaysWhy(t *testing.T) {
 	got := buildNarrative(pack)
 	assert.Contains(t, got, "The blast radius is unmeasured: the graph does not walk package.")
 	assert.NotContains(t, got, "no reachable assets")
+}
+
+// The risk story says "unmeasured" once: the reason carried from the real
+// unwalkable error must not repeat the verdict the narrative already states.
+func TestNarrative_UnwalkableBlastSaysUnmeasuredOnce(t *testing.T) {
+	pack := respond.ContextPack{
+		Finding: finding.Finding{ResourceType: "package"},
+		Blast:   respond.BlastSummary{UnmeasuredReason: asset.BlastUnwalkableReason(asset.BlastUnwalkable("package"))},
+	}
+	got := buildNarrative(pack)
+	assert.Contains(t, got, "The blast radius is unmeasured: the graph does not walk package (")
+	assert.Equal(t, 1, strings.Count(got, "unmeasured"), got)
 }

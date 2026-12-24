@@ -614,7 +614,7 @@ ORDER BY s.score DESC
 LIMIT 40
 ```
 
-### Full supply chain chain
+### Full supply chain attack path
 
 Repo → deploy → exposed workload → IAM role — the complete supply chain attack surface
 

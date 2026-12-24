@@ -683,7 +683,13 @@ type BlastUnwalkableError struct {
 }
 
 func (e *BlastUnwalkableError) Error() string {
-	return "the graph does not walk " + e.Type + " (" + e.Why + "); blast radius is unmeasured"
+	return e.Reason() + "; blast radius is unmeasured"
+}
+
+// Reason is why the radius is unmeasured, without the "unmeasured" verdict:
+// every caller that shows it already says the radius is unmeasured.
+func (e *BlastUnwalkableError) Reason() string {
+	return "the graph does not walk " + e.Type + " (" + e.Why + ")"
 }
 
 func (e *BlastUnwalkableError) Unwrap() error { return ErrBlastUnwalkable }
@@ -709,7 +715,7 @@ func BlastOnlySentinels(assetType string) error {
 func BlastUnwalkableReason(err error) string {
 	var ue *BlastUnwalkableError
 	if errors.As(err, &ue) {
-		return ue.Error()
+		return ue.Reason()
 	}
 	return ""
 }

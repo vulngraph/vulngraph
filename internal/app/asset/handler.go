@@ -479,7 +479,7 @@ func (h *Handler) BlastRadius(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if reason := BlastUnwalkableReason(err); reason != "" {
-		errs.WriteHTTPError(w, errs.Unprocessable(reason))
+		errs.WriteHTTPError(w, errs.Unprocessable("blast radius is unmeasured: "+reason))
 		return
 	}
 	if reason := BlastStaleReason(err); reason != "" {

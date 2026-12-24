@@ -30,6 +30,7 @@ type Repo interface {
 	OpenResourcesByCheck(ctx context.Context, checkIDs []string, excl []ExcludedScope) (map[string][]string, error)
 	OpenResourceSets(ctx context.Context, checkIDs []string, excl []ExcludedScope) (map[string]CheckResources, error)
 	OpenResourceCounts(ctx context.Context, pairs []ControlCheck, excl []ExcludedScope) (byControl, byCheck map[string]ResourceCount, err error)
+	OpenGradeCounts(ctx context.Context, pairs []ControlCheck, excluded []ControlCheckResource, excl []ExcludedScope) (map[ControlCheck]GradeCounts, error)
 	CountByCheckID(ctx context.Context, source, checkID string) (int, error)
 	UnenrichedCounts(ctx context.Context) ([]SeverityCount, error)
 	MustFixCoverage(ctx context.Context) ([]ClassificationCoverage, error)
@@ -472,6 +473,18 @@ func (s *Service) OpenResourceCounts(ctx context.Context, pairs []ControlCheck) 
 		return nil, nil, fmt.Errorf("OpenResourceCounts: %w", err)
 	}
 	return byControl, byCheck, nil
+}
+
+// OpenGradeCounts counts, per control/check pair, the open live findings by
+// graded severity and score band, leaving out the excluded resources. Used by
+// the compliance control rollup so a failing check reports how its findings
+// were graded, not only the check's catalog severity.
+func (s *Service) OpenGradeCounts(ctx context.Context, pairs []ControlCheck, excluded []ControlCheckResource) (map[ControlCheck]GradeCounts, error) {
+	out, err := s.repo.OpenGradeCounts(ctx, pairs, excluded, s.excludedScopes(ctx))
+	if err != nil {
+		return nil, fmt.Errorf("OpenGradeCounts: %w", err)
+	}
+	return out, nil
 }
 
 // OpenResourceSets is OpenResourcesByCheck plus, per check, whether a live

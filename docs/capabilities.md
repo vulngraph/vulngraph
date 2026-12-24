@@ -232,9 +232,11 @@ the connectors behind it and why (`stale_connectors`, or a cloud-level `stale_re
 
 **The Posture page leads with what fails and what to fix.** A scope summary says which clouds are
 assessed, which are stale and why, and which clouds the catalogue covers but nothing connects.
-Failing controls come first, ranked by the worst severity among their failing checks and then by how
-many resources fail. Each lists its failing checks with the check's fix, the distinct live resources
-it fails on (`failing_checks`, `failing_resources`, read under the same definition of open as the
+Failing controls come first, ranked by the worst severity their failing checks' findings were graded
+at and then by how many resources fail. Each lists its failing checks with the check's fix, how its
+findings were graded (`graded`: counts by graded severity and score band, the findings not scored
+yet, and the worst grade; the check's catalog default is `catalog_severity`, labelled as such and
+never shown as a grade), the distinct live resources it fails on (`failing_checks`, `failing_resources`, read under the same definition of open as the
 state; null, shown as "resources unknown", when the findings name no resource) and a link to that
 check's findings. Controls that cannot be assessed yet are grouped apart, each with the reason and
 what unblocks it. A control whose every check reads a cloud with no connector and no inventory is

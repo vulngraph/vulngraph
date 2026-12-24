@@ -5534,12 +5534,31 @@ export interface components {
             check_ids: string[];
             frameworks: string[];
         };
+        GradedFindings: {
+            /** @description How many open live findings the distribution covers. */
+            findings: number;
+            /** @description Findings per severity as graded on each finding (critical, high, medium, low, info). */
+            by_severity: {
+                [key: string]: number;
+            };
+            /** @description Findings per enrichment score band (page, high, pipeline, monitor); unscored findings are not here. */
+            by_score_band: {
+                [key: string]: number;
+            };
+            /** @description Findings enrichment has not scored yet; their band is unknown, not the lowest. */
+            unscored: number;
+            /** @description The worst graded severity among the findings. */
+            max_severity: string;
+        };
         FailingCheck: {
+            /** @description The check's default severity from the check catalog (or the CIEM rule): what the check can mean at worst, not how its findings were graded. graded says that. */
+            catalog_severity: string;
+            /** @description How the check's open live findings that no exception sets aside were graded; null when not measured, never an empty distribution. */
+            graded: components["schemas"]["GradedFindings"] | null;
             /** @description Resources the check fails on that an unexpired exception sets aside for the control. They are not in resources. */
             intended: number;
             check_id: string;
             title: string;
-            severity: string;
             /** @description The fix the check prescribes; empty when it names none. */
             remediation: string;
             /** @description Distinct resources with an open live finding for this check that no exception sets aside (the remaining failing resources); null when its findings name no resource, so the count is no measurement. */

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -36,7 +37,7 @@ func TestCompute_FailingControlsNameTheirChecksAndResources(t *testing.T) {
 	require.Equal(t, "aws-ec2-public-ip", fc.CheckID)
 	require.NotEmpty(t, fc.Title)
 	require.NotEmpty(t, fc.Remediation)
-	require.NotEmpty(t, fc.Severity)
+	require.NotEmpty(t, fc.CatalogSeverity)
 	require.Equal(t, 2, fc.Resources, "the dead instance and the repository declaring one are not failing resources")
 	require.True(t, fc.ResourcesKnown)
 	require.Equal(t, 2, ec2.FailingResources)
@@ -58,6 +59,68 @@ func TestCompute_FailingControlsNameTheirChecksAndResources(t *testing.T) {
 		if st.State != StateFailing {
 			require.Empty(t, st.FailingChecks, st.Control.ID)
 		}
+	}
+}
+
+// TestCompute_FailingChecksReportTheirGradedFindings: a failing check
+// reports how its findings were graded, apart from the check's catalog
+// severity. A critical catalog check whose findings were graded mostly medium
+// and high, most of them in the monitor band, says so; a finding not yet
+// scored is unscored, never the lowest band; a dead resource, an IaC
+// declaration and a resource marked intended are not counted.
+func TestCompute_FailingChecksReportTheirGradedFindings(t *testing.T) {
+	const id = "aws-privesc-11"
+	fs := livenessAwareFindings{findings: []finding.Finding{
+		{Source: "ciem", CheckID: id, ResourceID: "r1", Severity: finding.SeverityMedium, ScoreBand: "monitor"},
+		{Source: "ciem", CheckID: id, ResourceID: "r2", Severity: finding.SeverityMedium, ScoreBand: "monitor"},
+		{Source: "ciem", CheckID: id, ResourceID: "r3", Severity: finding.SeverityHigh, ScoreBand: "monitor"},
+		{Source: "ciem", CheckID: id, ResourceID: "r4", Severity: finding.SeverityCritical, ScoreBand: "high"},
+		{Source: "ciem", CheckID: id, ResourceID: "r5", Severity: finding.SeverityHigh},
+		{Source: "ciem", CheckID: id, ResourceID: "r-gone", Severity: finding.SeverityCritical, ScoreBand: "page"},
+		{Source: finding.SourceIaC, CheckID: id, ResourceID: "org/repo", Severity: finding.SeverityCritical, ScoreBand: "page"},
+		{Source: "ciem", CheckID: id, ResourceID: "r-intended", Severity: finding.SeverityCritical, ScoreBand: "page"},
+	}, dead: map[string]bool{"r-gone": true}}
+	svc := NewService(fs, &fakeInventory{}, checks.Default(), freshAWS()).
+		WithExceptions(&fakeExceptions{rows: []Exception{{ControlID: "SOC2-CC6.3-AWS", CheckID: id, ResourceID: "r-intended",
+			Reason: "break-glass", ExpiresAt: time.Now().Add(24 * time.Hour)}}}, &fakeAudit{})
+	cov, err := svc.Compute(context.Background())
+	require.NoError(t, err)
+
+	st := statusOf(t, cov, "SOC2-CC6.3-AWS")
+	require.Len(t, st.FailingChecks, 1)
+	fc := st.FailingChecks[0]
+	require.Equal(t, "critical", fc.CatalogSeverity, "the catalog value is kept, labelled as the catalog's")
+	require.Equal(t, &GradedFindings{
+		Findings:    5,
+		BySeverity:  map[string]int{"medium": 2, "high": 2, "critical": 1},
+		ByScoreBand: map[string]int{"monitor": 3, "high": 1},
+		Unscored:    1,
+		MaxSeverity: "critical",
+	}, fc.Graded)
+
+	resp := NewCoverageResponse(cov, false)
+	for _, c := range resp.Controls {
+		if c.Control.ID == "SOC2-CC6.3-AWS" {
+			require.Equal(t, 5, c.FailingChecks[0].Graded.Findings)
+			require.Equal(t, "critical", c.FailingChecks[0].CatalogSeverity)
+		}
+	}
+}
+
+// TestGradedOf: no counted finding is not a measurement (nil), and the worst
+// graded severity wins whatever the map order.
+func TestGradedOf(t *testing.T) {
+	require.Nil(t, gradedOf(finding.GradeCounts{}))
+	require.Nil(t, gradedOf(finding.GradeCounts{BySeverity: map[finding.Severity]int{}, ByScoreBand: map[string]int{}}))
+	for range 20 {
+		g := gradedOf(finding.GradeCounts{
+			BySeverity:  map[finding.Severity]int{finding.SeverityLow: 1, finding.SeverityHigh: 2, finding.SeverityInfo: 1, "odd": 1},
+			ByScoreBand: map[string]int{"": 2, "pipeline": 3},
+		})
+		require.Equal(t, "high", g.MaxSeverity)
+		require.Equal(t, 5, g.Findings)
+		require.Equal(t, 2, g.Unscored)
+		require.Equal(t, map[string]int{"pipeline": 3}, g.ByScoreBand)
 	}
 }
 

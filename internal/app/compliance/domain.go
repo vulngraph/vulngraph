@@ -358,12 +358,19 @@ const (
 )
 
 // FailingCheck is one check failing a control, with the fix the check
-// prescribes and the resources it fails on.
+// prescribes, the resources it fails on and how its findings were graded.
 type FailingCheck struct {
-	CheckID     string `json:"check_id"`
-	Title       string `json:"title"`
-	Severity    string `json:"severity"`
-	Remediation string `json:"remediation"`
+	CheckID string `json:"check_id"`
+	Title   string `json:"title"`
+	// CatalogSeverity is the check's (or CIEM rule's) default severity from
+	// the catalog: what the check can mean at worst, never how the findings
+	// it raised were graded. Graded says that.
+	CatalogSeverity string `json:"catalog_severity"`
+	// Graded is the distribution of the check's open live findings (those no
+	// exception sets aside) by graded severity and score band; nil when it
+	// was not measured, never an empty distribution.
+	Graded      *GradedFindings `json:"graded"`
+	Remediation string          `json:"remediation"`
 	// Resources counts the distinct resources with an open live finding;
 	// ResourcesKnown is false when its findings name no resource.
 	Resources      int  `json:"resources"`
@@ -371,6 +378,19 @@ type FailingCheck struct {
 	// Intended counts the resources the check fails on that an unexpired
 	// exception sets aside for the control; Resources leaves them out.
 	Intended int `json:"intended"`
+}
+
+// GradedFindings is how a failing check's open live findings were graded.
+// BySeverity is keyed by the severity graded on each finding, ByScoreBand by
+// its enrichment score band; Unscored counts the findings enrichment has not
+// scored yet (no band, unknown rather than the lowest). MaxSeverity is the
+// worst graded severity among them.
+type GradedFindings struct {
+	Findings    int            `json:"findings"`
+	BySeverity  map[string]int `json:"by_severity"`
+	ByScoreBand map[string]int `json:"by_score_band"`
+	Unscored    int            `json:"unscored"`
+	MaxSeverity string         `json:"max_severity"`
 }
 
 // ResourcePage is one page of a failing check's open live findings

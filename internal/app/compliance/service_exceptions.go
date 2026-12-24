@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -169,20 +170,24 @@ func (s *Service) activeExceptions(ctx context.Context) (exceptionIndex, error) 
 // liveEvidence is what the rollup reads about the controls' live checks:
 // distinct resource counts per control and per check for every one, and the
 // resource IDs only for the controls that have an active exception, whose
-// counts must leave the excepted resources out.
+// counts must leave the excepted resources out, and per control/check how the
+// findings no exception sets aside were graded.
 type liveEvidence struct {
 	byControl map[string]finding.ResourceCount
 	byCheck   map[string]finding.ResourceCount
 	sets      map[string]finding.CheckResources
+	grades    map[finding.ControlCheck]finding.GradeCounts
 }
 
 // readLiveEvidence reads liveEvidence: one count query over the live mapped
-// checks, and the resource sets of the checks of controls with an exception.
+// checks, one grade query over the same pairs less the excepted resources, and
+// the resource sets of the checks of controls with an exception.
 func (s *Service) readLiveEvidence(ctx context.Context, live map[string]bool, exc exceptionIndex) (liveEvidence, error) {
 	ev := liveEvidence{byControl: map[string]finding.ResourceCount{}, byCheck: map[string]finding.ResourceCount{},
-		sets: map[string]finding.CheckResources{}}
+		sets: map[string]finding.CheckResources{}, grades: map[finding.ControlCheck]finding.GradeCounts{}}
 	var pairs []finding.ControlCheck
 	var excepted []string
+	var setAside []finding.ControlCheckResource
 	for _, c := range controls {
 		for _, id := range c.CheckIDs {
 			if !live[id] {
@@ -192,14 +197,21 @@ func (s *Service) readLiveEvidence(ctx context.Context, live map[string]bool, ex
 			if len(exc[c.ID]) > 0 {
 				excepted = append(excepted, id)
 			}
+			for res := range exc[c.ID][id] {
+				setAside = append(setAside, finding.ControlCheckResource{Control: c.ID, Check: id, Resource: res})
+			}
 		}
 	}
 	if len(pairs) == 0 {
 		return ev, nil
 	}
-	// The counts and the excepted checks' resource sets are independent reads.
+	// The counts, the grades and the excepted checks' resource sets are
+	// independent reads.
 	reads := []func(context.Context) error{func(ctx context.Context) (err error) {
 		ev.byControl, ev.byCheck, err = s.findings.OpenResourceCounts(ctx, pairs)
+		return err
+	}, func(ctx context.Context) (err error) {
+		ev.grades, err = s.findings.OpenGradeCounts(ctx, pairs, setAside)
 		return err
 	}}
 	if len(excepted) > 0 {
@@ -228,6 +240,9 @@ type controlEvidence struct {
 	// sets aside; intended counts them distinct across the control.
 	intendedByCheck map[string]int
 	intended        int
+	// graded is, per failing check, how its remaining findings were graded;
+	// nil when no grade was read for it.
+	graded map[string]*GradedFindings
 	// resources is the distinct remaining failing resources across the
 	// control's checks; resourcesKnown is false when that is no measurement.
 	resources      int
@@ -240,7 +255,13 @@ type controlEvidence struct {
 // names no resource, a live check whose resources were not read, or the same
 // resource failing another check still fails it.
 func evidenceFor(c Control, live map[string]bool, ev liveEvidence, exc map[string]map[string]Exception) controlEvidence {
-	ce := controlEvidence{failing: map[string]bool{}, remaining: map[string]int{}, unknown: map[string]bool{}, intendedByCheck: map[string]int{}}
+	ce := controlEvidence{failing: map[string]bool{}, remaining: map[string]int{}, unknown: map[string]bool{}, intendedByCheck: map[string]int{},
+		graded: map[string]*GradedFindings{}}
+	for _, id := range c.CheckIDs {
+		if live[id] {
+			ce.graded[id] = gradedOf(ev.grades[finding.ControlCheck{Control: c.ID, Check: id}])
+		}
+	}
 	if len(exc) == 0 {
 		for _, id := range c.CheckIDs {
 			if !live[id] {
@@ -293,7 +314,40 @@ func (s *Service) failingChecksOf(c Control, ce controlEvidence) []FailingCheck 
 		}
 		fc := s.failingCheck(id)
 		fc.Resources, fc.ResourcesKnown, fc.Intended = ce.remaining[id], !ce.unknown[id], ce.intendedByCheck[id]
+		fc.Graded = ce.graded[id]
 		out = append(out, fc)
+	}
+	return out
+}
+
+// severityRank orders graded severities, worst highest; an unrecognised one
+// ranks below every known severity.
+var severityRank = map[string]int{
+	string(finding.SeverityInfo): 1, string(finding.SeverityLow): 2, string(finding.SeverityMedium): 3,
+	string(finding.SeverityHigh): 4, string(finding.SeverityCritical): 5,
+}
+
+// gradedOf is one check's grade counts as reported: nil when no finding was
+// counted (not measured, never an empty distribution); a finding enrichment
+// has not scored is Unscored, never the lowest band.
+func gradedOf(g finding.GradeCounts) *GradedFindings {
+	n := g.Findings()
+	if n == 0 {
+		return nil
+	}
+	out := &GradedFindings{Findings: n, BySeverity: map[string]int{}, ByScoreBand: map[string]int{}}
+	for _, sev := range slices.Sorted(maps.Keys(g.BySeverity)) {
+		out.BySeverity[string(sev)] += g.BySeverity[sev]
+		if out.MaxSeverity == "" || severityRank[string(sev)] > severityRank[out.MaxSeverity] {
+			out.MaxSeverity = string(sev)
+		}
+	}
+	for band, c := range g.ByScoreBand {
+		if band == "" {
+			out.Unscored += c
+			continue
+		}
+		out.ByScoreBand[band] += c
 	}
 	return out
 }

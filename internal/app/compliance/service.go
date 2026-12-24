@@ -17,7 +17,8 @@ import (
 
 // CheckIDs supplies the check_ids that have open findings, split into live
 // and declared (IaC) evidence, and, for the failing ones, the distinct
-// resources they fail on under the same definition of open and alive.
+// resources they fail on and how their findings were graded, under the same
+// definition of open and alive.
 // finding.Service implements it. Using distinct check_ids (not paginated
 // findings) ensures compliance coverage is accurate regardless of how many
 // findings exist.
@@ -25,6 +26,7 @@ type CheckIDs interface {
 	OpenCheckIDs(ctx context.Context, source string) (finding.OpenChecks, error)
 	OpenResourceCounts(ctx context.Context, pairs []finding.ControlCheck) (byControl, byCheck map[string]finding.ResourceCount, err error)
 	OpenResourceSets(ctx context.Context, checkIDs []string) (map[string]finding.CheckResources, error)
+	OpenGradeCounts(ctx context.Context, pairs []finding.ControlCheck, excluded []finding.ControlCheckResource) (map[finding.ControlCheck]finding.GradeCounts, error)
 }
 
 // Inventory supplies, among spec.Types, one representative live asset per
@@ -232,14 +234,15 @@ func countState(passing, failing, partial, notAssessed, outOfScope *int, state s
 	}
 }
 
-// failingCheck is a check's title, severity and fix, from the registry or,
-// for a CIEM rule, the rule (the same text sync_ciem stamps on its findings).
+// failingCheck is a check's title, catalog severity and fix, from the
+// registry or, for a CIEM rule, the rule (the same text sync_ciem stamps on its
+// findings). How its findings were graded is not here: evidenceFor reads it.
 func (s *Service) failingCheck(id string) FailingCheck {
 	if chk, ok := s.registry.ByID(id); ok {
-		return FailingCheck{CheckID: id, Title: chk.Title, Severity: string(chk.Severity), Remediation: chk.Remediation}
+		return FailingCheck{CheckID: id, Title: chk.Title, CatalogSeverity: string(chk.Severity), Remediation: chk.Remediation}
 	}
 	if r, ok := privescRules[id]; ok {
-		return FailingCheck{CheckID: id, Title: ciem.PrivescTitle(r.Technique), Severity: r.Severity,
+		return FailingCheck{CheckID: id, Title: ciem.PrivescTitle(r.Technique), CatalogSeverity: r.Severity,
 			Remediation: ciem.PrivescRemediation(r.Technique)}
 	}
 	return FailingCheck{CheckID: id}

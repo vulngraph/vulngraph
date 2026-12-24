@@ -261,6 +261,32 @@ type ControlCheck struct {
 	Check   string
 }
 
+// ControlCheckResource is one resource of a control's check that
+// OpenGradeCounts leaves out (a compliance exception sets it aside).
+type ControlCheckResource struct {
+	Control  string
+	Check    string
+	Resource string
+}
+
+// GradeCounts is how one control's check's open live findings were graded:
+// how many carry each severity (as graded on the finding, not the check's
+// catalog value) and each enrichment score band ("" for a finding not yet
+// scored, which is unknown, never the lowest band).
+type GradeCounts struct {
+	BySeverity  map[Severity]int
+	ByScoreBand map[string]int
+}
+
+// Findings is how many findings the counts cover.
+func (g GradeCounts) Findings() int {
+	n := 0
+	for _, c := range g.BySeverity {
+		n += c
+	}
+	return n
+}
+
 // ErrLiveOnlyNeedsCheck: Filter.LiveOnly without a CheckID.
 var ErrLiveOnlyNeedsCheck = errors.New("finding: live_only needs a check_id")
 

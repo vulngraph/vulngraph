@@ -665,9 +665,12 @@ const distinctCheckIDs = openFindingsCTE + `
 //
 // An alert-only finding is never compliance or check evidence: its check id
 // carries a rule name a runtime events key chose (ADR 103).
+//
+// id and severity are carried for OpenGradeCounts, which joins the enrichment
+// score band by id and counts the graded severity.
 const openFindingsCTE = `WITH open_findings AS (
-		SELECT source, check_id, resource_id FROM (
-			SELECT source, check_id, resource_id, resolved_at FROM findings %s
+		SELECT source, id, check_id, resource_id, severity FROM (
+			SELECT source, id, check_id, resource_id, severity, resolved_at FROM findings %s
 			ORDER BY source, id, synced_at DESC LIMIT 1 BY source, id
 		)
 		WHERE resolved_at < toDateTime('2000-01-01 00:00:00') AND ` + NotAlertOnlyCond + ` AND %s

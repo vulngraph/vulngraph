@@ -138,6 +138,32 @@ func (f fakeFindings) OpenResourceCounts(_ context.Context, pairs []finding.Cont
 	return byControl, byCheck, nil
 }
 
+func (f fakeFindings) OpenGradeCounts(_ context.Context, pairs []finding.ControlCheck, excluded []finding.ControlCheckResource) (map[finding.ControlCheck]finding.GradeCounts, error) {
+	return openGrades(f.findings, nil, pairs, excluded), nil
+}
+
+// openGrades is finding.CHRepo.OpenGradeCounts over fs: per pair, the open
+// live findings no excluded triple names, by severity and score band.
+func openGrades(fs []finding.Finding, dead map[string]bool, pairs []finding.ControlCheck, excluded []finding.ControlCheckResource) map[finding.ControlCheck]finding.GradeCounts {
+	out := map[finding.ControlCheck]finding.GradeCounts{}
+	for _, p := range pairs {
+		for _, fnd := range fs {
+			if fnd.CheckID != p.Check || dead[fnd.ResourceID] || fnd.Source == finding.SourceIaC ||
+				slices.Contains(excluded, finding.ControlCheckResource{Control: p.Control, Check: p.Check, Resource: fnd.ResourceID}) {
+				continue
+			}
+			g, ok := out[p]
+			if !ok {
+				g = finding.GradeCounts{BySeverity: map[finding.Severity]int{}, ByScoreBand: map[string]int{}}
+			}
+			g.BySeverity[fnd.Severity]++
+			g.ByScoreBand[fnd.ScoreBand]++
+			out[p] = g
+		}
+	}
+	return out
+}
+
 // openCounts is finding.CHRepo.OpenResourceCounts over fs.
 func openCounts(fs []finding.Finding, dead map[string]bool, pairs []finding.ControlCheck) (map[string]finding.ResourceCount, map[string]finding.ResourceCount) {
 	var checks []string
@@ -259,6 +285,10 @@ func (f livenessAwareFindings) OpenCheckIDs(context.Context, string) (finding.Op
 func (f livenessAwareFindings) OpenResourceCounts(_ context.Context, pairs []finding.ControlCheck) (map[string]finding.ResourceCount, map[string]finding.ResourceCount, error) {
 	byControl, byCheck := openCounts(f.findings, f.dead, pairs)
 	return byControl, byCheck, nil
+}
+
+func (f livenessAwareFindings) OpenGradeCounts(_ context.Context, pairs []finding.ControlCheck, excluded []finding.ControlCheckResource) (map[finding.ControlCheck]finding.GradeCounts, error) {
+	return openGrades(f.findings, f.dead, pairs, excluded), nil
 }
 
 func (f livenessAwareFindings) OpenResourceSets(_ context.Context, ids []string) (map[string]finding.CheckResources, error) {

@@ -74,16 +74,30 @@ type UnassessedCheckResponse struct {
 }
 
 // FailingCheckResponse is one check failing a control. Resources is null when
-// its findings name no resource.
+// its findings name no resource. CatalogSeverity is the check's default
+// severity; Graded is how its findings were actually graded, null when not
+// measured.
 type FailingCheckResponse struct {
-	CheckID     string `json:"check_id"`
-	Title       string `json:"title"`
-	Severity    string `json:"severity"`
-	Remediation string `json:"remediation"`
-	Resources   *int   `json:"resources"`
+	CheckID         string                  `json:"check_id"`
+	Title           string                  `json:"title"`
+	CatalogSeverity string                  `json:"catalog_severity"`
+	Graded          *GradedFindingsResponse `json:"graded"`
+	Remediation     string                  `json:"remediation"`
+	Resources       *int                    `json:"resources"`
 	// Intended: resources the check fails on that an exception sets aside;
 	// resources leaves them out.
 	Intended int `json:"intended"`
+}
+
+// GradedFindingsResponse is how a failing check's open live findings were
+// graded: counts by graded severity and by score band, the findings not yet
+// scored, and the worst graded severity.
+type GradedFindingsResponse struct {
+	Findings    int            `json:"findings"`
+	BySeverity  map[string]int `json:"by_severity"`
+	ByScoreBand map[string]int `json:"by_score_band"`
+	Unscored    int            `json:"unscored"`
+	MaxSeverity string         `json:"max_severity"`
 }
 
 // FrameworkCoverageResponse is the per-state rollup for one framework.
@@ -141,10 +155,20 @@ func NewCoverageResponse(c Coverage, showCreators bool) CoverageResponse {
 func failingCheckResponses(fcs []FailingCheck) []FailingCheckResponse {
 	out := make([]FailingCheckResponse, 0, len(fcs))
 	for _, fc := range fcs {
-		out = append(out, FailingCheckResponse{CheckID: fc.CheckID, Title: fc.Title, Severity: fc.Severity,
-			Remediation: fc.Remediation, Resources: countOrNil(fc.Resources, fc.ResourcesKnown), Intended: fc.Intended})
+		out = append(out, FailingCheckResponse{CheckID: fc.CheckID, Title: fc.Title, CatalogSeverity: fc.CatalogSeverity,
+			Graded: gradedResponse(fc.Graded), Remediation: fc.Remediation, Resources: countOrNil(fc.Resources, fc.ResourcesKnown),
+			Intended: fc.Intended})
 	}
 	return out
+}
+
+// gradedResponse keeps an unmeasured distribution null, never an empty one.
+func gradedResponse(g *GradedFindings) *GradedFindingsResponse {
+	if g == nil {
+		return nil
+	}
+	r := GradedFindingsResponse(*g)
+	return &r
 }
 
 func unassessedResponses(us []UnassessedCheck) []UnassessedCheckResponse {

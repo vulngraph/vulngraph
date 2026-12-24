@@ -358,6 +358,10 @@ func (f *fakeRepo) OpenResourceCounts(context.Context, []ControlCheck, []Exclude
 	return map[string]ResourceCount{}, map[string]ResourceCount{}, nil
 }
 
+func (f *fakeRepo) OpenGradeCounts(context.Context, []ControlCheck, []ControlCheckResource, []ExcludedScope) (map[ControlCheck]GradeCounts, error) {
+	return map[ControlCheck]GradeCounts{}, nil
+}
+
 func (f *fakeRepo) OpenResourceSets(ctx context.Context, checkIDs []string, excl []ExcludedScope) (map[string]CheckResources, error) {
 	named, err := f.OpenResourcesByCheck(ctx, checkIDs, excl)
 	out := map[string]CheckResources{}

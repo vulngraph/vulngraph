@@ -14528,6 +14528,42 @@ var mutations = []Mutation{
 		New:  "return deployExposure{lineage: true, imageLineage: true, truncated: runners.Truncated}, nil",
 		Why:  "an image no workload runs is not counted, so its package claims no image ships it",
 	},
+	// ── compliance: a failing check's graded findings ───────────────────
+	{
+		Guard: "TestCompute_FailingChecksReportTheirGradedFindings", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service_exceptions.go",
+		Old:  "ev.grades, err = s.findings.OpenGradeCounts(ctx, pairs, setAside)",
+		New:  "ev.grades, err = s.findings.OpenGradeCounts(ctx, pairs, nil)",
+		Why:  "a failing check's graded distribution counting the critical finding on a resource an exception sets aside, so it reads worse than the control it fails",
+	},
+	{
+		Guard: "TestGradedOf", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service_exceptions.go",
+		Old:  "\t\tif band == \"\" {\n\t\t\tout.Unscored += c\n\t\t\tcontinue\n\t\t}\n",
+		New:  "",
+		Why:  "findings enrichment has not scored yet reported as a score band of their own instead of unknown",
+	},
+	{
+		Guard: "TestGradedOf", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service_exceptions.go",
+		Old:  "\tn := g.Findings()\n\tif n == 0 {\n\t\treturn nil\n\t}\n",
+		New:  "\tn := g.Findings()\n",
+		Why:  "an unread grading reported as an empty distribution, reading as a check whose findings graded nothing",
+	},
+	{
+		Guard: "TestCoverageResponse_MapsEveryFieldAndKeepsListsLists", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/handler.go",
+		Old:  "Graded: gradedResponse(fc.Graded), Remediation: fc.Remediation,",
+		New:  "Remediation: fc.Remediation,",
+		Why:  "the Posture page and get_compliance left with only the catalog severity, shown as if it were how the findings were graded",
+	},
+	{
+		Guard: "TestOpenCheckIDsSplitsDeclaredFromLive", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/repo_compliance.go",
+		Old:  "\t\tWHERE source != '` + SourceIaC + `'\n\t\t\tAND (resource_id = '' OR ",
+		New:  "\t\tWHERE (resource_id = '' OR ",
+		Why:  "a failing check's graded distribution counting the IaC declarations that never fail it",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

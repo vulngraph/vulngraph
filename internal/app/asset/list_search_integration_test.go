@@ -46,7 +46,8 @@ func TestCHRepo_AssetsPageReads(t *testing.T) {
 		asset(Asset{ID: web, Name: p + "web", Type: "ec2_instance", Provider: ProviderAWS, Region: "eu-west-1", AccountID: acctA,
 			PrivateIP: "10.177.2.3", PublicIP: "203.0.113.77", Tags: map[string]string{"team": " Payments ", "env": "prod"}}),
 		asset(Asset{ID: eip, Name: p + "eip", Type: "elastic_ip", Provider: ProviderAWS, Region: "eu-west-1", AccountID: acctA,
-			PrivateIP: "10.177.9.9", PublicIP: "203.0.113.78", Metadata: map[string]string{"instance_id": web}}),
+			PrivateIP: "10.177.9.9", PublicIP: "203.0.113.78", Metadata: map[string]string{"instance_id": web},
+			Tags: map[string]string{"team": "@acme/Jane@Example.com"}}),
 		asset(Asset{ID: rds, Name: p + "rds", Type: "rds_instance", Provider: ProviderAWS, Region: "us-east-1", AccountID: acctB,
 			PrivateIP: "10.178.0.5", Tags: map[string]string{"owner": "@acme/Data"}}),
 		asset(Asset{ID: pkg, Name: p + "openssl", Type: "package", Metadata: map[string]string{"version": "3.5.6"}}),
@@ -121,6 +122,8 @@ func TestCHRepo_AssetsPageReads(t *testing.T) {
 	for _, team := range []string{"jane.doe", "Jane.Doe@example.com"} {
 		require.ElementsMatch(t, []string{role}, list(Filter{Owner: OwnerFilter{Team: team, Keys: keys}, Accounts: []string{acctC}}), team)
 	}
+	require.ElementsMatch(t, []string{eip}, list(Filter{Owner: OwnerFilter{Team: NormalizeOwner("@acme/Jane@Example.com"), Keys: keys}, Accounts: accounts}),
+		"a handle carrying an email reduces in SQL as NormalizeOwner does in Go")
 	require.ElementsMatch(t, []string{web}, list(Filter{Owner: OwnerFilter{Team: "billing", Keys: keys,
 		MatchKeys: []string{"billing", "payments"}}, Accounts: accounts}), "an alias group matches every label")
 
@@ -183,6 +186,8 @@ func TestCHRepo_AssetsPageReads(t *testing.T) {
 	require.Positive(t, countOf(owners, "data"))
 	require.Positive(t, countOf(owners, "jane.doe"), "an email owner tag is counted under its canonical key")
 	require.Zero(t, countOf(owners, "jane.doe@example.com"))
+	require.Positive(t, countOf(owners, "jane"), "the facet folds a handle carrying an email to its local part")
+	require.Zero(t, countOf(owners, "jane@example.com"))
 	_, _, err = repo.TagKeyFacets(ctx)
 	require.NoError(t, err)
 	names2, err := repo.AccountNames(ctx)

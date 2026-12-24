@@ -219,9 +219,21 @@ func TestOwnerKeySuggestions_LeaveOutConsultedKeys(t *testing.T) {
 func TestOwnerCandidateCond_BindsEveryKey(t *testing.T) {
 	cond, args := ownerCandidateCond([]string{"owner", "team"}, []string{"prodsec", "security"})
 	require.Equal(t, strings.Count(cond, "?"), len(args))
-	require.Contains(t, cond, "match("+ownerRawAlias+", ?)")
+	require.Contains(t, cond, "match((if(startsWith(", "the email step reads the contact form, not the raw tag")
+	require.Contains(t, cond, "AS "+ownerContactAlias+"), ?)")
 	require.Contains(t, args, any(ownerEmailRE), "the email pattern is bound, never interpolated")
 	require.Equal(t, 1, strings.Count(cond, "AS "+ownerNormAlias), "the tag owner is computed once")
 	require.Contains(t, cond, "edge_type = 'defined_in'")
 	require.Contains(t, cond, "type = 'github_repo'")
+}
+
+// A handle that carries an email reduces like NormalizeOwner in Go: the
+// team path and "@" go first, then the email cut, so "@acme/jane@example.com"
+// is "jane". The SQL applies the email step to the contact form for the same
+// reason (ownerTagExpr; the ClickHouse side is checked in
+// list_search_integration_test.go).
+func TestNormalizeOwner_HandleWithAnEmail(t *testing.T) {
+	require.Equal(t, "jane", NormalizeOwner("@acme/Jane@Example.com"))
+	require.Equal(t, "jane", NormalizeOwner("@jane@example.com"))
+	require.Equal(t, "data", NormalizeOwner("@acme/Data"))
 }

@@ -288,18 +288,24 @@ func ownerTagExpr(keys []string) (string, []any) {
 		parts = append(parts, "trimBoth(tags[?]) != ''", "trimBoth(tags[?])")
 		args = append(args, k, k)
 	}
-	// The raw owner is computed once and named by an inline alias
-	// (ownerRawAlias), which the rest of the expression reads: its keys are
-	// bound once, then the email pattern.
+	// NormalizeOwner in two steps, as in Go: OwnerContact (lower-case, a
+	// handle's "@" and team path dropped), then the email cut applied to that
+	// contact form, so "@acme/jane@example.com" is "jane" in both. Each step is
+	// computed once and named by an inline alias (ownerRawAlias,
+	// ownerContactAlias); the keys are bound once, then the email pattern.
 	raw := "(lower(multiIf(" + strings.Join(parts, ", ") + ", '')) AS " + ownerRawAlias + ")"
-	expr := "if(startsWith(" + raw + ", '@'), arrayElement(splitByChar('/', substring(" + ownerRawAlias + ", 2)), -1), " +
-		"if(match(" + ownerRawAlias + ", ?), arrayElement(splitByChar('@', " + ownerRawAlias + "), 1), " + ownerRawAlias + "))"
+	contact := "(if(startsWith(" + raw + ", '@'), arrayElement(splitByChar('/', substring(" + ownerRawAlias + ", 2)), -1), " +
+		ownerRawAlias + ") AS " + ownerContactAlias + ")"
+	expr := "if(match(" + contact + ", ?), arrayElement(splitByChar('@', " + ownerContactAlias + "), 1), " + ownerContactAlias + ")"
 	return expr, append(args, ownerEmailRE)
 }
 
 // ownerRawAlias names the raw tag owner inside ownerTagExpr. An owner
 // expression appears at most once per query, so the alias never collides.
 const ownerRawAlias = "vg_owner_raw"
+
+// ownerContactAlias names ownerTagExpr's OwnerContact step.
+const ownerContactAlias = "vg_owner_contact"
 
 // ownerNormAlias names the normalised tag owner inside ownerCandidateCond.
 const ownerNormAlias = "vg_owner_norm"

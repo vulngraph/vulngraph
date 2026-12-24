@@ -6222,6 +6222,13 @@ var mutations = []Mutation{
 		Why:  "a package alert routes to whoever runs it most, not to the owner of the exposed host that makes it urgent",
 	},
 	{
+		Guard: "TestOwnerCandidateCond_BindsEveryKey", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo_list.go",
+		Old:  "\texpr := \"if(match(\" + contact + \", ?), arrayElement(splitByChar('@', \" + ownerContactAlias + \"), 1), \" + ownerContactAlias + \")\"\n",
+		New:  "\texpr := \"if(match(\" + raw + \", ?), arrayElement(splitByChar('@', \" + ownerRawAlias + \"), 1), \" + contact + \")\"\n",
+		Why:  "the SQL email cut reads the raw tag, so a handle carrying an email (@acme/jane@example.com) keeps its domain in ClickHouse while NormalizeOwner drops it",
+	},
+	{
 		Guard: "TestBuildCensus_AdminWithADenyAndSCPsUnreadIsUnconfirmed", Pkg: "./internal/app/identity",
 		File: "internal/app/identity/admins.go",
 		Old:  "\tcase a.Stamped && a.TierSource == tierSourceOrgPolicyUnread:\n\t\treturn AdminReasonSCPsUnread\n\tcase !a.Grant:\n",

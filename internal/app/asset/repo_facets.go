@@ -53,6 +53,15 @@ var assetOwnerFacets = `SELECT o, uniqExact(id) AS n FROM (
 		SELECT id, %s AS o FROM assets FINAL WHERE ` + inventoryReadCond + `)
 	WHERE o != '' GROUP BY o ORDER BY n DESC, o LIMIT ?`
 
+// assetOwnerLikeTagKeys counts the assets carrying each tag key whose name
+// reads as an owner (ownerLikeKeyPattern, bound as the first arg), most used
+// first. A full-table read of the gated inventory, like assetTagKeyFacets;
+// the key pattern prunes the array join before the grouping.
+var assetOwnerLikeTagKeys = `SELECT k, uniqExact(id) AS n
+	FROM assets FINAL ARRAY JOIN mapKeys(tags) AS k
+	WHERE ` + inventoryReadCond + ` AND match(k, ?)
+	GROUP BY k ORDER BY n DESC, k LIMIT ?`
+
 // cloudAccountNames names each account by its cloud_account anchor row (the
 // collector writes the account's name, or its id when it has none). A label
 // lookup over one type, not an inventory listing: an account whose anchor is
@@ -153,6 +162,16 @@ func (r *CHRepo) OwnerFacets(ctx context.Context, keys []string) ([]FacetCount, 
 	out, err := r.facetCounts(ctx, fmt.Sprintf(assetOwnerFacets, expr), append(args, facetLimit+1)...)
 	if err != nil {
 		return nil, false, fmt.Errorf("OwnerFacets: %w", err)
+	}
+	return out[:min(len(out), facetLimit)], len(out) > facetLimit, nil
+}
+
+// OwnerLikeTagKeys returns the most used tag keys whose name reads as an
+// owner (OwnerLikeTagKey); truncated means more exist.
+func (r *CHRepo) OwnerLikeTagKeys(ctx context.Context) ([]FacetCount, bool, error) {
+	out, err := r.facetCounts(ctx, assetOwnerLikeTagKeys, ownerLikeKeyPattern, facetLimit+1)
+	if err != nil {
+		return nil, false, fmt.Errorf("OwnerLikeTagKeys: %w", err)
 	}
 	return out[:min(len(out), facetLimit)], len(out) > facetLimit, nil
 }

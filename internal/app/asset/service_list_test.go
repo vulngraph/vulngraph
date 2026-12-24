@@ -26,6 +26,9 @@ type listFake struct {
 	runnersErr error
 	listErr    error
 	listCalls  []Filter
+	// ownerFacets and ownerLikeKeys back OwnerFacets and OwnerLikeTagKeys.
+	ownerFacets   []FacetCount
+	ownerLikeKeys []FacetCount
 }
 
 func newListFake() *listFake {
@@ -93,7 +96,14 @@ func (f *listFake) TagValueFacets(context.Context, string) ([]FacetCount, bool, 
 }
 
 func (f *listFake) OwnerFacets(context.Context, []string) ([]FacetCount, bool, error) {
+	if f.ownerFacets != nil {
+		return f.ownerFacets, false, nil
+	}
 	return []FacetCount{{Value: "payments", Count: 2}}, false, nil
+}
+
+func (f *listFake) OwnerLikeTagKeys(context.Context) ([]FacetCount, bool, error) {
+	return f.ownerLikeKeys, false, nil
 }
 
 // fakeRanker ranks by the given order; selections filter on its signals.

@@ -111,7 +111,9 @@ func TestCHRepo_AssetsPageReads(t *testing.T) {
 	require.ElementsMatch(t, []string{web}, list(Filter{Tags: []TagFilter{{Key: "team", Value: " Payments ", HasValue: true}}, Accounts: accounts}))
 	require.ElementsMatch(t, []string{rds}, list(Filter{Tags: []TagFilter{{Key: "owner"}}, Accounts: accounts}))
 	require.Empty(t, list(Filter{Tags: []TagFilter{{Key: "team", Value: "payments", HasValue: true}}, Accounts: accounts}), "a tag value is exact")
-	// The owner filter is TagOwner then NormalizeOwner, in SQL.
+	// The owner filter's candidates: TagOwner then NormalizeOwner, folded, in
+	// SQL (an untagged repository or declared asset would be a candidate too;
+	// none is in these accounts). Lister resolves the candidates in Go.
 	keys := DefaultOwnerTagKeys
 	require.ElementsMatch(t, []string{web}, list(Filter{Owner: OwnerFilter{Team: "payments", Keys: keys}, Accounts: accounts}))
 	require.ElementsMatch(t, []string{rds}, list(Filter{Owner: OwnerFilter{Team: "data", Keys: keys}, Accounts: accounts}))
@@ -119,6 +121,8 @@ func TestCHRepo_AssetsPageReads(t *testing.T) {
 	for _, team := range []string{"jane.doe", "Jane.Doe@example.com"} {
 		require.ElementsMatch(t, []string{role}, list(Filter{Owner: OwnerFilter{Team: team, Keys: keys}, Accounts: []string{acctC}}), team)
 	}
+	require.ElementsMatch(t, []string{web}, list(Filter{Owner: OwnerFilter{Team: "billing", Keys: keys,
+		MatchKeys: []string{"billing", "payments"}}, Accounts: accounts}), "an alias group matches every label")
 
 	require.ElementsMatch(t, []string{rds}, list(Filter{Exposure: PublicAccessConfirmed, Accounts: accounts}))
 	require.ElementsMatch(t, []string{web}, list(Filter{Exposure: PublicAccessPossible, Accounts: accounts}))

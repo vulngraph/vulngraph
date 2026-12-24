@@ -123,6 +123,10 @@ func (m *memAssetRepo) OwnerFacets(context.Context, []string) ([]asset.FacetCoun
 	return nil, false, nil
 }
 
+func (m *memAssetRepo) OwnerLikeTagKeys(context.Context) ([]asset.FacetCount, bool, error) {
+	return nil, false, nil
+}
+
 // memAssetRepoSummary is a summary-only source for tests that need the tool
 // registered.
 type memAssetRepoSummary struct{}

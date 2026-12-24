@@ -176,5 +176,5 @@ func (s *Service) Summary(ctx context.Context, f Filter) (Summary, error) {
 	if err != nil {
 		return Summary{}, fmt.Errorf("Summary: %w", err)
 	}
-	return sum, nil
+	return s.foldOwners(ctx, sum), nil
 }

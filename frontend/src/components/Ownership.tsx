@@ -22,9 +22,10 @@ export function ownerLabel(f: Routed): string {
 
 // ownerDisplay is how an owner key reads on a badge or in the filter. A
 // declaring repository ("repo:org/name", owner_source iac) is named as one, an
-// email is shown as the address, and a team as @team. An email and a team that
-// share a local part stay two owners: nothing here proves they are the same
-// person, so they are never merged.
+// email is shown as the address, and a team as @team. Owners are shown as the
+// server counted them: it merges labels only through the operator's alias
+// groups (Settings → Ownership), and its owner filter compares an email
+// without its domain.
 export function ownerDisplay(team: string): string {
   if (team.startsWith("repo:")) return `repository: ${team.slice("repo:".length)}`;
   if (team.includes("@")) return team;

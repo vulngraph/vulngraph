@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 )
 
@@ -48,6 +49,7 @@ type ListRepo interface {
 	TagKeyFacets(ctx context.Context) ([]FacetCount, bool, error)
 	TagValueFacets(ctx context.Context, key string) ([]FacetCount, bool, error)
 	OwnerFacets(ctx context.Context, keys []string) ([]FacetCount, bool, error)
+	OwnerLikeTagKeys(ctx context.Context) ([]FacetCount, bool, error)
 }
 
 // ListedAsset is one row of the Assets page: the asset and what explains it.
@@ -134,7 +136,12 @@ func NewLister(svc *Service, repo ListRepo, risk RiskProvider, ranker RiskRanker
 func (l *Lister) Page(ctx context.Context, req ListRequest) (Page, error) {
 	f := req.Filter
 	if f.Owner.Team != "" {
-		f.Owner.Keys = l.ownerKeys
+		cfg, err := l.svc.OwnerConfig(ctx)
+		if err != nil {
+			return Page{}, fmt.Errorf("Page: owner filter: %w", err)
+		}
+		f.Owner.Keys = cfg.Keys(l.ownerKeys)
+		f.Owner.MatchKeys = cfg.Aliases.MatchKeys(f.Owner.Team)
 	}
 	if f.Running.State != RunningAny {
 		gap := l.inventoryGap(ctx)
@@ -225,12 +232,12 @@ func (l *Lister) rank(ctx context.Context, sel RiskSelect, by RankedSort) ([]Ran
 	return ranked, nil
 }
 
-// keyset reads a page in last-seen or name order. An environment filter is
-// applied to a bounded scan in that order, since only ClassifyEnvironment
-// decides it.
+// keyset reads a page in last-seen or name order. An environment or owner
+// filter is applied to a bounded scan in that order, since only
+// ClassifyEnvironment and ResolveOwnership decide them (postFilter).
 func (l *Lister) keyset(ctx context.Context, f Filter, env Environment) (Page, error) {
 	limit := pageLimit(f.Limit)
-	if env == "" {
+	if env == "" && f.Owner.Team == "" {
 		rows, err := l.repo.List(ctx, f)
 		if err != nil {
 			return Page{}, fmt.Errorf("Page: %w", err)
@@ -245,9 +252,13 @@ func (l *Lister) keyset(ctx context.Context, f Filter, env Environment) (Page, e
 	if err != nil {
 		return Page{}, fmt.Errorf("Page: %w", err)
 	}
+	keep, err := l.postFilter(ctx, f, env, rows)
+	if err != nil {
+		return Page{}, fmt.Errorf("Page: %w", err)
+	}
 	var kept []Asset
 	for _, a := range rows {
-		if ClassifyEnvironment(a).Env != env {
+		if !keep(a) {
 			continue
 		}
 		kept = append(kept, a)
@@ -315,13 +326,18 @@ func (l *Lister) ranked(ctx context.Context, req ListRequest, f Filter) (Page, e
 		}
 	}
 	rows := map[string]Asset{}
-	if req.Environment != "" {
+	post := req.Environment != "" || f.Owner.Team != ""
+	if post {
 		if rows, err = l.rowsByID(ctx, rankedIDs(ordered)); err != nil {
 			return Page{}, err
 		}
+		keep, err := l.postFilter(ctx, f, req.Environment, slices.Collect(maps.Values(rows)))
+		if err != nil {
+			return Page{}, fmt.Errorf("Page: %w", err)
+		}
 		ordered = slices.DeleteFunc(ordered, func(rr RankedRisk) bool {
 			a, ok := rows[rr.ResourceID]
-			return !ok || ClassifyEnvironment(a).Env != req.Environment
+			return !ok || !keep(a)
 		})
 	}
 	limit := pageLimit(f.Limit)
@@ -330,7 +346,7 @@ func (l *Lister) ranked(ctx context.Context, req ListRequest, f Filter) (Page, e
 		return l.tailOr(ctx, req, unfiltered, page)
 	}
 	window := ordered[offset:end]
-	if req.Environment == "" {
+	if !post {
 		if rows, err = l.rowsByID(ctx, rankedIDs(window)); err != nil {
 			return Page{}, err
 		}
@@ -359,6 +375,31 @@ func (l *Lister) rowsByID(ctx context.Context, ids []string) (map[string]Asset, 
 		out[a.ID] = a
 	}
 	return out, nil
+}
+
+// postFilter is the part of f only Go decides, over rows the SQL predicates
+// already narrowed: the classified environment and the resolved owner. An
+// owner resolution that fails is an error, never "no match": the page would
+// otherwise say the team owns nothing.
+func (l *Lister) postFilter(ctx context.Context, f Filter, env Environment, rows []Asset) (func(Asset) bool, error) {
+	var owners map[string]Ownership
+	if f.Owner.Team != "" {
+		var err error
+		if owners, err = l.svc.ResolveOwners(ctx, rows, l.ownerKeys); err != nil {
+			return nil, fmt.Errorf("owner filter: %w", err)
+		}
+	}
+	match := f.Owner.matchKeys()
+	return func(a Asset) bool {
+		if env != "" && ClassifyEnvironment(a).Env != env {
+			return false
+		}
+		if f.Owner.Team != "" {
+			o, ok := owners[a.ID]
+			return ok && OwnerMatches(o.Team, match)
+		}
+		return true
+	}, nil
 }
 
 // inventoryGap is the workload inventory's gap, "" when it is complete. An

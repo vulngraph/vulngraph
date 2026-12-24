@@ -43,6 +43,7 @@ tags:
   - name: govern
   - name: chat
   - name: llm-usage
+  - name: settings
   - name: kev
   - name: drift
   - name: pkginv
@@ -228,6 +229,10 @@ paths:
     $ref: './domains/chat.yaml#/components/pathItems/chatStream'
   /api/llm/usage:
     $ref: './domains/llmusage.yaml#/components/pathItems/getLLMUsage'
+  /api/settings/ownership:
+    $ref: './domains/ownerconfig.yaml#/components/pathItems/ownerSettings'
+  /api/settings/ownership/suggestions:
+    $ref: './domains/ownerconfig.yaml#/components/pathItems/ownerKeySuggestions'
   /api/kev/additions:
     $ref: './domains/kevwatch.yaml#/components/pathItems/listKEVAdditions'
 

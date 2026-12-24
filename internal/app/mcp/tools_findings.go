@@ -46,7 +46,7 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			"severity":         strProp("filter by severity: critical, high, medium, low or info"),
 			"resource_id":      strProp("only findings on this resource id"),
 			"check_id":         strProp("only findings of this check"),
-			"owner":            strProp("only findings of this owner team, or 'unowned' for findings whose owner resolved to nobody"),
+			"owner":            strProp("only findings of this resolved owner team, matched across the team's alias group (Settings → Ownership) and without an email domain, or 'unowned' for findings whose owner resolved to nobody"),
 			"environment":      strProp("only findings on assets of this environment: prod, staging, dev or unknown"),
 			"min_score":        intProp("only findings with an enriched score of at least this, 0 to 100"),
 			"must_fix":         boolProp("only findings classed must-fix: the UI's Urgent tab (the same as must_fix_class must_fix)"),

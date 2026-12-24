@@ -42,6 +42,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/notify"
 	"github.com/vulngraph/vulngraph/internal/app/overview"
+	"github.com/vulngraph/vulngraph/internal/app/ownerconfig"
 	"github.com/vulngraph/vulngraph/internal/app/pkginv"
 	"github.com/vulngraph/vulngraph/internal/app/policy"
 	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
@@ -189,8 +190,12 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	connectorSvc := connector.NewService(connector.NewPGRepo(pool), cipher).WithOrgDiscoverer(newAWSOrgDiscoverer()).
 		WithAudit(adminAudit)
 	assetSvc.WithDeletionProofs(connectorSvc).WithConnectorNames(connectorNames(connectorSvc))
+	// Settings → Ownership: stored owner tag keys and alias groups, consulted
+	// by every owner resolution, filter and facet on this pod.
+	ownerCfgSvc := ownerconfig.NewService(ownerconfig.NewPGRepo(pool), ownerTagKeys(getenv)).WithAudit(adminAudit)
+	assetSvc.WithOwnerConfig(ownerCfgSvc)
 	findingRepo := finding.NewCHRepo(ch)
-	findingSvc := finding.NewService(findingRepo).
+	findingSvc := finding.NewService(findingRepo).WithOwnerConfig(ownerCfgSvc).
 		// A resolve ends the finding's alert episode, so a regression re-alerts.
 		WithResolveObserver(enrichcache.NewService(enrichcache.NewPGRepo(pool))).
 		// A manual resolve is audited; on an API key it must pass the same
@@ -313,6 +318,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	assetRisk := httpsrv.AssetRiskProvider(findingSvc)
 	assetList := asset.NewLister(assetSvc, assetCHRepo, assetRisk, httpsrv.AssetRiskRanker(findingSvc), ownerTagKeys(getenv)).
 		WithExcludedRegions(excludedRegionsByConnector(connectorSvc))
+	ownerCfgSvc.WithSuggester(assetList)
 	findingCtxSvc := findingctx.NewService(
 		findingSvc,
 		newFindingReadService(findingCtxBlast, findingSvc, assetSvc, signalRepo, serveEPSS(ctx, feeds), ownerTagKeys(getenv)).WithRisk(assetRisk),
@@ -625,6 +631,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		Identity:      identity.NewHandler(identitySvc),
 		SavedQuery:    savedquery.NewHandler(savedQuerySvc),
 		LLMUsage:      llmusage.NewHandler(llmUsage),
+		OwnerConfig:   ownerconfig.NewHandler(ownerCfgSvc),
 		KEV:           kevwatch.NewHandler(kevwatch.NewService(kevwatch.NewPGRepo(pool))),
 		// Readiness: DB reachable. (Graph readiness is deliberately excluded — the
 		// serve pod stays ready and falls back to ClickHouse BFS when the graph engine is down.)

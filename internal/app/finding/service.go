@@ -52,6 +52,7 @@ type Service struct {
 	// excluded lists the regions admins excluded from collection; nil reads
 	// none (WithExcludedScopes).
 	excluded ExcludedScopes
+	ownerCfg OwnerConfigSource // nil: owners are matched and counted as stored
 }
 
 // ExcludedScopes lists the regions admins excluded from their connectors'
@@ -377,6 +378,10 @@ func (s *Service) List(ctx context.Context, f Filter) ([]Finding, error) {
 	// admin-excluded regions the compliance reads drop.
 	if f.LiveOnly && f.ExcludedScopes == nil {
 		f.ExcludedScopes = s.excludedScopes(ctx)
+	}
+	f, err := s.withOwnerMatch(ctx, f)
+	if err != nil {
+		return nil, fmt.Errorf("List: %w", err)
 	}
 	out, err := s.repo.List(ctx, f)
 	if err != nil {

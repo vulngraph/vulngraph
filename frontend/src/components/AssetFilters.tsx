@@ -193,7 +193,11 @@ export function FilterBar({ view, facets, onChange }: Props) {
         (id) => set({ environment: id as AssetView["environment"] }),
       )}
       {menu(
-        [{ id: "", label: "Any owner", checked: !view.owner },
+        [{ id: "", label: "Any owner", checked: !view.owner,
+           desc: "Counts are owner tags; picking a team also matches what its CODEOWNERS and declaring repositories own, under any of its aliases" },
+          ...(view.owner && !(facets?.owners.items ?? []).some((o) => o.value === view.owner)
+            ? [{ id: view.owner, label: view.owner, checked: true }]
+            : []),
           ...(facets?.owners.items ?? []).map((o) => ({ id: o.value, label: o.value, meta: counted(o.count), checked: view.owner === o.value }))],
         `Owner: ${view.owner || "any"}`,
         !!view.owner,

@@ -12,6 +12,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
@@ -96,8 +97,8 @@ func listPreds(f Filter) []pred {
 		preds = append(preds, tagPred(t))
 	}
 	if f.Owner.Team != "" && len(f.Owner.Keys) > 0 {
-		cond, args := ownerTagCond(f.Owner.Keys)
-		add(cond, append(args, NormalizeOwner(f.Owner.Team))...)
+		cond, args := ownerCandidateCond(f.Owner.Keys, f.Owner.matchKeys())
+		add(cond, args...)
 	}
 	switch {
 	case f.Exposure == PublicAccessConfirmed:
@@ -258,14 +259,24 @@ func tagPred(t TagFilter) pred {
 	}
 }
 
-// ownerTagCond is TagOwner then NormalizeOwner in SQL: the first owner key
-// with a non-blank value, lower-cased, with "@org/team" reduced to "team", a
-// user handle's "@" dropped and an email reduced to its local part. The keys
-// are bound, never interpolated; the caller appends the normalised team as the
-// last arg.
-func ownerTagCond(keys []string) (string, []any) {
+// ownerDeclaredIDs are the assets some repository declares (fresh defined_in
+// edges): the only untagged assets other than repositories that a tier below
+// the owner tag can give an owner.
+var ownerDeclaredIDs = `id IN (SELECT src_id FROM graph_edges WHERE edge_type = '` + EdgeTypeDefinedIn +
+	`' AND ` + graphschema.EdgeFreshnessCond + `)`
+
+// ownerCandidateCond selects the candidates of an owner filter: an owner tag
+// whose OwnerFoldKey is one of matchKeys (a tag owner IS the resolved owner),
+// or no owner tag on a repository (its own CODEOWNERS) or on a declared asset
+// (its declaring repository). Lister resolves the candidates and keeps those
+// whose resolved owner matches. The keys are bound, never interpolated.
+func ownerCandidateCond(keys, matchKeys []string) (string, []any) {
 	expr, args := ownerTagExpr(keys)
-	return expr + " = ?", args
+	in, inArgs := dbutil.CHIn(matchKeys)
+	cond := "(" + ownerFoldSQL(expr) + " IN (" + in + ") OR (" + expr +
+		" = '' AND (type = 'github_repo' OR " + ownerDeclaredIDs + ")))"
+	out := append(append(append([]any{}, args...), inArgs...), args...)
+	return cond, out
 }
 
 // ownerTagExpr is the normalised tag owner of a row ("" when no owner key

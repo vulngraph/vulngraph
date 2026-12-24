@@ -85,8 +85,9 @@ func rankedMatch(f Filter) (string, []any) {
 	case f.Owner == OwnerUnowned:
 		conds = append(conds, "owner_source = 'none'")
 	case f.Owner != "":
-		conds = append(conds, "owner_team = ?")
-		args = append(args, f.Owner)
+		c, a := ownerCond("owner_team", f)
+		conds = append(conds, c)
+		args = append(args, a...)
 	}
 	if f.Environment != "" {
 		conds = append(conds, "environment = ?")

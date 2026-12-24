@@ -1589,6 +1589,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/ownership": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The owner tag keys and owner alias groups */
+        get: operations["getOwnerSettings"];
+        /**
+         * Replace the owner tag keys and owner alias groups (admin, signed-in session)
+         * @description Replaces the whole configuration. Tag keys are exact (case-sensitive, no surrounding spaces) and are consulted after env_tag_keys. A label is compared without case, a leading "@" or "@org/", and an email address's domain, and may appear in only one group. Findings already enriched keep their stored owner until re-enriched; the owner filters and facets fold every stored label at read time, so they agree at once.
+         */
+        put: operations["putOwnerSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/ownership/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Owner-like tag keys on live assets that owner resolution does not consult
+         * @description Tag keys whose name holds an owner word as a whole token (owner, owned, team, squad, maintainer, steward, …: "owned_by", "cost-reporter-team"), that are neither in env_tag_keys nor saved, with the live assets carrying each, most used first.
+         */
+        get: operations["getOwnerKeySuggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/kev/additions": {
         parameters: {
             query?: never;
@@ -2981,7 +3022,7 @@ export interface components {
             rank_window?: number;
             /** @description The ranking stopped at its window, the estate-wide top 2000: lower-ranked assets are not in the order or the selection. Always true for an account-limited MCP caller, since the ranking is read across accounts. */
             rank_truncated?: boolean;
-            /** @description An environment filter read its bound of rows before the page filled; next_cursor continues the scan and a short page is not the end. */
+            /** @description An environment or owner filter read its bound of rows before the page filled; next_cursor continues the scan and a short page is not the end. */
             scan_partial?: boolean;
         };
         /** @description Inventory counts total, by provider, and by type (drives the filter UI). */
@@ -3044,6 +3085,7 @@ export interface components {
                 count: number;
             }[];
             tag_keys: components["schemas"]["AssetFacetList"];
+            /** @description Assets per owner tag (the configured and saved owner tag keys), each alias group counted under its canonical name. Owners named only by CODEOWNERS or a declaring repository are not counted here; the owner filter still matches them. */
             owners: components["schemas"]["AssetFacetList"];
             /** @description The filters with no count here. */
             unknown_counts: string[];
@@ -4007,7 +4049,7 @@ export interface components {
             };
             /** @description Open findings with no score band yet (awaiting enrichment): total minus the sum of by_band. */
             unenriched: number;
-            /** @description Open findings per owner team — the owner facet. `unowned` counts findings whose owner resolved to nobody; the empty-string key counts findings whose owner has not been resolved yet (kept apart from unowned on purpose). */
+            /** @description Open findings per resolved owner team, each alias group (Settings → Ownership) counted under its canonical name — the owner facet. `unowned` counts findings whose owner resolved to nobody; the empty-string key counts findings whose owner has not been resolved yet (kept apart from unowned on purpose). */
             by_owner: {
                 [key: string]: number;
             };
@@ -5314,6 +5356,39 @@ export interface components {
             /** @description Models seen this month that the current LLM_PRICES leaves at the fallback price. Add them to LLM_PRICES for accurate figures. */
             unpriced_models: string[];
             lines: components["schemas"]["LLMUsageLine"][];
+        };
+        OwnerAliasGroup: {
+            /** @description The name every label of the group is shown, stored and filtered as. */
+            canonical: string;
+            /** @description The other labels of the team ("prodsec", "security", "jane.doe@example.com"). */
+            aliases: string[];
+        };
+        OwnerSettings: {
+            /** @description The saved owner tag keys, consulted after env_tag_keys. */
+            tag_keys: string[];
+            /** @description OWNER_TAG_KEYS and the built-in defaults, strongest first. Read-only here. */
+            env_tag_keys: string[];
+            aliases: components["schemas"]["OwnerAliasGroup"][];
+            /** @description Who saved the configuration last. Absent when nothing was saved. */
+            updated_by?: string;
+            /**
+             * Format: date-time
+             * @description When it was saved last. Absent when nothing was saved.
+             */
+            updated_at?: string;
+        };
+        PutOwnerSettingsRequest: {
+            tag_keys?: string[];
+            aliases?: components["schemas"]["OwnerAliasGroup"][];
+        };
+        OwnerKeySuggestions: {
+            items: {
+                key: string;
+                /** @description Live assets carrying the key. */
+                assets: number;
+            }[];
+            /** @description More owner-like keys exist than were read. */
+            truncated: boolean;
         };
         KEVAddition: {
             cve_id: string;
@@ -7001,7 +7076,7 @@ export interface operations {
                 account_id?: string[];
                 /** @description All of these tags, each key=value or key alone for any value; repeat the parameter for several. Matched through a tag index. */
                 tag?: string[];
-                /** @description The owner team as tagged (the first owner tag present, normalised as owners are: lower-case, "@org/team" reduced to "team"). CODEOWNERS and IaC owners are shown on rows but are not selectable here. */
+                /** @description The resolved owner team, as the row's owner shows it: the first owner tag present, else the repository's own CODEOWNERS, else the declaring repository's CODEOWNERS rule or the repository itself. Matched across the team's alias group (Settings → Ownership), case-insensitively, with "@org/team" reduced to "team" and an email address without its domain. Owners not named by a tag are resolved on a bounded scan, so a page may end early with scan_partial and a cursor. */
                 owner?: string;
                 /** @description The classified environment. Decided per asset by the classifier, so it is applied to a bounded scan of rows in the page order (scan_partial says the scan stopped before the page filled). */
                 environment?: "prod" | "staging" | "dev" | "unknown";
@@ -7833,7 +7908,7 @@ export interface operations {
                 must_fix_class?: "must_fix" | "elevated" | "contained" | "routine";
                 /** @description `true` includes auto-resolved findings (no longer observed by their emitting check, or resource deleted). Default excludes them. */
                 include_resolved?: "true";
-                /** @description Only findings owned by this team (normalised server-side, so "@acme/Payments" and "payments" select the same team), or `unowned` for findings whose owner resolved to nobody. A finding enrichment has not reached yet matches no owner. */
+                /** @description Only findings whose resolved owner (owner tag, CODEOWNERS or the declaring repository, stamped by enrichment) is this team: normalised server-side, so "@acme/Payments" and "payments" select the same team, matched across the team's alias group (Settings → Ownership) and without an email address's domain. `unowned` selects findings whose owner resolved to nobody. A finding enrichment has not reached yet matches no owner. */
                 owner?: string;
                 /** @description Only findings whose asset classifies into this environment. */
                 environment?: "prod" | "staging" | "dev" | "unknown";
@@ -9371,6 +9446,76 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    getOwnerSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The saved configuration (empty lists when nothing was saved). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerSettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    putOwnerSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutOwnerSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description The configuration as saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getOwnerKeySuggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The suggestions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerKeySuggestions"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     listKEVAdditions: {

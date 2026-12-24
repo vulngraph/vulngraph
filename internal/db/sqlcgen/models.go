@@ -776,6 +776,14 @@ type OsvScannedPackage struct {
 	ScannedAt time.Time
 }
 
+type OwnerSetting struct {
+	ID        int16
+	TagKeys   []string
+	Aliases   []byte
+	UpdatedBy string
+	UpdatedAt time.Time
+}
+
 type PackageInventory struct {
 	Source            string
 	AssetID           string

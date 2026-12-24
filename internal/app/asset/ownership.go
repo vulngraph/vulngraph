@@ -223,13 +223,20 @@ func edgeConfidence(e Edge) string {
 // ResolveOwner fetches the evidence for a and resolves its owner. A failed
 // graph read is returned as an error — never as OwnerSourceNone, which would
 // route a resource whose owner we merely could not look up as "nobody's".
-// tagKeys nil means DefaultOwnerTagKeys.
+// tagKeys nil means DefaultOwnerTagKeys; the stored owner tag keys are
+// consulted after them, and the owner is renamed to its alias group's
+// canonical name (OwnerConfig).
 func (s *Service) ResolveOwner(ctx context.Context, a Asset, tagKeys []string) (Ownership, error) {
 	if a.ID == "" {
 		return Ownership{}, fmt.Errorf("ResolveOwner: %w", ErrNotFound)
 	}
+	cfg, err := s.OwnerConfig(ctx)
+	if err != nil {
+		return Ownership{}, fmt.Errorf("ResolveOwner: %w", err)
+	}
+	tagKeys = cfg.Keys(tagKeys)
 	if v, _ := TagOwner(a, tagKeys); v != "" {
-		return ResolveOwnership(a, OwnershipEvidence{}, tagKeys), nil // no graph read needed
+		return canonicalOwner(ResolveOwnership(a, OwnershipEvidence{}, tagKeys), cfg), nil // no graph read needed
 	}
 	edges, err := s.repo.EdgesOut(ctx, a.ID, EdgeTypeDefinedIn)
 	if err != nil {
@@ -248,5 +255,5 @@ func (s *Service) ResolveOwner(ctx context.Context, a Asset, tagKeys []string) (
 			return Ownership{}, fmt.Errorf("ResolveOwner: defining repo: %w", err)
 		}
 	}
-	return ResolveOwnership(a, ev, tagKeys), nil
+	return canonicalOwner(ResolveOwnership(a, ev, tagKeys), cfg), nil
 }

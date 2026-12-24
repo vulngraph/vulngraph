@@ -53,7 +53,7 @@ func (h *Handler) WithAssetList(l AssetLister) *Handler {
 			"account_id":  strListProp("optional: cloud account ids, any of"),
 			"region":      strListProp("optional: regions, any of"),
 			"tag":         strListProp("optional: tags, all of; each key=value, or key alone for any value (e.g. team=payments)"),
-			"owner":       strProp("optional: owner team as tagged (owner/team tags, normalised)"),
+			"owner":       strProp("optional: the resolved owner team (owner tag, else CODEOWNERS, else the declaring repository), matched across the team's alias group (Settings → Ownership) and without an email domain"),
 			"environment": strProp("optional: prod, staging, dev or unknown"),
 			"exposure":    strProp("optional: confirmed, possible or any (internet exposure claim)"),
 			"kev":         boolProp("optional: only assets with an open known-exploited (KEV) finding"),

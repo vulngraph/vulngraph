@@ -30,12 +30,25 @@ type TagFilter struct {
 	HasValue bool
 }
 
-// OwnerFilter selects assets whose owner tag (the first of Keys present, as
-// TagOwner reads it) normalises to Team. Only the tag tier is selectable in
-// the list: CODEOWNERS and IaC owners are resolved per asset from the graph.
+// OwnerFilter selects assets whose RESOLVED owner (ResolveOwnership: owner
+// tag, CODEOWNERS, declaring repo) is Team or one of its aliases. The SQL
+// predicate narrows to the candidates — an owner tag folding to one of
+// MatchKeys, or no owner tag on a repository or on an asset some repository
+// declares — and Lister resolves each candidate in Go (ownerKeep).
 type OwnerFilter struct {
 	Team string
 	Keys []string
+	// MatchKeys are the OwnerFoldKey forms the owner must have: the alias
+	// group of Team (OwnerAliases.MatchKeys). Empty means Team's own.
+	MatchKeys []string
+}
+
+// matchKeys is MatchKeys, defaulted to Team's own fold key.
+func (o OwnerFilter) matchKeys() []string {
+	if len(o.MatchKeys) > 0 {
+		return o.MatchKeys
+	}
+	return OwnerAliases{}.MatchKeys(o.Team)
 }
 
 // RunningFilter selects packages and container images by whether a live

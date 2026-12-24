@@ -422,7 +422,12 @@ type Filter struct {
 	// OwnerUnowned for findings whose owner resolved to nobody. Environment
 	// narrows to one classified environment (prod|staging|dev|unknown). Both read
 	// finding_enrichment, so a finding enrich has not reached yet matches neither.
-	Owner       string
+	Owner string
+	// OwnerIn, set by Service.List from Owner, are the asset.OwnerFoldKey
+	// forms the stored owner must fold to: Owner's alias group, so a filter on
+	// any label of a team (or an email address without its domain) selects
+	// the findings stored under every other.
+	OwnerIn     []string
 	Environment string
 	// StaleFirst sorts already-enriched findings by enriched_at ascending (oldest first)
 	// instead of detected_at descending, and excludes the never-enriched (Unenriched

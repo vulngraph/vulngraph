@@ -94,6 +94,7 @@ type Service struct {
 	inventory      inventoryCache
 	sweepMarker    sweepMarkerCache
 	sbomCoverage   sbomCoverageCache
+	ownerCfg       OwnerConfigSource // nil = no stored owner keys or aliases
 }
 
 type DeletionProofs interface {

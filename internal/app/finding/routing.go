@@ -1,6 +1,21 @@
 package finding
 
-import "strings"
+import (
+	"strings"
+
+	dbutil "github.com/vulngraph/vulngraph/pkg/db"
+)
+
+// ownerCond is the owner predicate over a stored owner_team expression: its
+// asset.OwnerFoldKey form (the team is stored NormalizeOwner'd, so only the
+// email domain is left to drop) in f.OwnerIn, else equal to f.Owner.
+func ownerCond(col string, f Filter) (string, []any) {
+	if len(f.OwnerIn) == 0 {
+		return col + " = ?", []any{f.Owner}
+	}
+	in, args := dbutil.CHIn(f.OwnerIn)
+	return "splitByChar('@', " + col + ")[1] IN (" + in + ")", args
+}
 
 // routingHaving builds the finding_enrichment-side HAVING for List's owner and
 // environment filters (see selectFindingKeysArgMax). It reads the same argMax
@@ -16,8 +31,9 @@ func routingHaving(f Filter) (string, []any) {
 	case f.Owner == OwnerUnowned:
 		conds = append(conds, "argMax(owner_source, enriched_at) = 'none'")
 	case f.Owner != "":
-		conds = append(conds, "argMax(owner_team, enriched_at) = ?")
-		args = append(args, f.Owner)
+		c, a := ownerCond("argMax(owner_team, enriched_at)", f)
+		conds = append(conds, c)
+		args = append(args, a...)
 	}
 	if f.Environment != "" {
 		conds = append(conds, "argMax(environment, enriched_at) = ?")

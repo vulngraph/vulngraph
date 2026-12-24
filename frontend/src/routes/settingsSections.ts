@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { Bell, BookOpen, Bot, Coins, EyeOff, Key, Palette, Plug2, ScrollText, Terminal, Users } from "lucide-react";
+import { Bell, BookOpen, Bot, Coins, EyeOff, Key, Palette, Plug2, ScrollText, Terminal, UserCheck, Users } from "lucide-react";
 
 // ── Section registry ────────────────────────────────────────────────────────
 // Single source of truth for the Settings sections: each entry drives both its
@@ -19,6 +19,7 @@ export const SETTINGS_SECTIONS = {
   alerts:       { label: "Alerts",            icon: Bell,     group: "System" },
   apikeys:      { label: "API Keys",          icon: Key,      group: "System" },
   suppressions: { label: "Suppressions",      icon: EyeOff,   group: "System" },
+  ownership:    { label: "Ownership",         icon: UserCheck, group: "System" },
   users:        { label: "Users",             icon: Users,    group: "System", adminOnly: true },
   appearance:   { label: "Appearance",        icon: Palette,  group: "System" },
 } satisfies Record<string, {

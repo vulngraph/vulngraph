@@ -71,6 +71,26 @@ func (b *switchBlast) BlastRadius(ctx context.Context, id string, depth int) (as
 	return b.fakeBlast.BlastRadius(ctx, id, depth)
 }
 
+// switchLineage answers exposure reads with out, behind a fresh exposure
+// sweep unless unswept is set.
+type switchLineage struct {
+	fakeLineage
+	out     []asset.Edge
+	unswept bool
+}
+
+func (l *switchLineage) EdgesOut(context.Context, string, string) ([]asset.Edge, error) {
+	return l.out, nil
+}
+
+func (l *switchLineage) ExposureSwept(context.Context) (bool, error) { return !l.unswept, nil }
+
+// outage starts a correlation outage: the blast walk and the exposure sweep
+// both go stale.
+func (r *outageRig) outage() {
+	r.blast.why, r.lineage.unswept = asset.StaleNoSweep, true
+}
+
 // outageRig is a decision service over a cache, a counting reasoner, a gate
 // and a blast walk the test switches, with its audit, notifier and repeat
 // counter.
@@ -83,13 +103,14 @@ type outageRig struct {
 	audit    *fakeAudit
 	notifier *fakeNotifier
 	repeats  *fakeRepeatTracker
+	lineage  *switchLineage
 }
 
 func newOutageRig() *outageRig {
 	r := &outageRig{cache: newFakeCache(), rsn: &countingReasoner{}, blast: &switchBlast{fakeBlast: fakeBlast{n: 2}},
 		gate: &switchGate{d: policy.Decision{NeedsApproval: true}}, audit: &fakeAudit{}, notifier: &fakeNotifier{},
-		repeats: newFakeRepeatTracker()}
-	r.svc = NewService(r.rsn, r.gate, fakeConfidence{band: memory.BandMedium}, r.blast, r.audit, r.cache, nil, nil).
+		repeats: newFakeRepeatTracker(), lineage: &switchLineage{}}
+	r.svc = NewService(r.rsn, r.gate, fakeConfidence{band: memory.BandMedium}, r.blast, r.audit, r.cache, nil, r.lineage).
 		WithDecisionWebhook(r.notifier).WithRepeatTracker(r.repeats)
 	r.svc.now = func() time.Time { return time.Unix(1000, 0).UTC() }
 	return r
@@ -199,4 +220,49 @@ func TestDecide_StaleBlastWithoutACachedPlanReasons(t *testing.T) {
 	d := r.decide(t, aFinding)
 	assert.Equal(t, 1, r.rsn.n)
 	assert.False(t, d.BlastRadiusKnown)
+}
+
+// An outage also turns an edgeless resource's exposure unknown, for want of a
+// fresh exposure sweep alone: with its blast walk, that is still a freshness
+// change, so the plan is reused with no LLM call, record, notification or
+// repeat.
+func TestDecide_OutageExposureUnknownIsAFreshnessChange(t *testing.T) {
+	r := newOutageRig()
+	r.decide(t, aFinding)
+	audits, notes := len(r.audit.events), r.notifier.calls
+
+	r.outage()
+	d := r.decide(t, aFinding)
+	require.False(t, d.BlastRadiusKnown)
+	assert.Equal(t, 1, r.rsn.n, "no LLM call")
+	assert.Len(t, r.audit.events, audits, "not recorded")
+	assert.Equal(t, notes, r.notifier.calls, "not notified")
+	assert.Zero(t, r.repeats.counts[aFinding.ID], "not a repeat")
+}
+
+// An exposure tier that changes on evidence during an outage is new context:
+// an edge drawn or gone is reasoned, recorded and notified.
+func TestDecide_OutageExposureEvidenceStillReasons(t *testing.T) {
+	confirmed := asset.Edge{SrcID: "i-1", DstID: "internet", EdgeType: "exposed_to_internet",
+		Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}}
+	possible := asset.Edge{SrcID: "i-1", DstID: "internet", EdgeType: "exposed_to_internet",
+		Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessPossible}}
+	for name, c := range map[string]struct{ before, during []asset.Edge }{
+		"a confirmed edge appears": {nil, []asset.Edge{confirmed}},
+		"a possible edge appears":  {nil, []asset.Edge{possible}},
+		"a possible edge is gone":  {[]asset.Edge{possible}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newOutageRig()
+			r.lineage.out = c.before
+			r.decide(t, aFinding)
+			audits, notes := len(r.audit.events), r.notifier.calls
+			r.outage()
+			r.lineage.out = c.during
+			r.decide(t, aFinding)
+			assert.Equal(t, 2, r.rsn.n, "reasoned again")
+			assert.Len(t, r.audit.events, audits+1, "recorded")
+			assert.Equal(t, notes+1, r.notifier.calls, "notified")
+		})
+	}
 }

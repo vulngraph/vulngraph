@@ -309,7 +309,7 @@ func (s *Service) rollUpExposure(ctx context.Context, path *SupplyChainPath) {
 	fpKnown := path.fingerprintRepoRead() == LineageComplete && rest
 	tier := asset.PublicAccessNone
 	for _, w := range path.Workloads {
-		t, ok := s.exposureEdgeTier(ctx, w.ID)
+		t, ok, _ := s.exposureEdgeTier(ctx, w.ID)
 		if !ok {
 			known, fpKnown = false, false
 			continue

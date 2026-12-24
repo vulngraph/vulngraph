@@ -82,8 +82,9 @@ limits are in [capabilities](capabilities.md).
   finding is retried every 2 hours, not every 30 minutes, so after correlation recovers its blast
   radius can take up to 2 hours to be measured again. A decision whose only change is its blast
   walk keeps its cached plan and is neither recorded nor notified for the outage; a gate or memory
-  change made meanwhile is recorded when the walk is measured again. Once a resource's exposure
-  edges also age out, its exposure context changes and it is reasoned again.
+  change made meanwhile is recorded when the walk is measured again. An exposure tier that reads
+  unknown only because no exposure sweep is fresh is treated the same way; an exposure edge drawn
+  or gone during the outage is reasoned again.
 - **Blast radius depth is per seed type.** Every view walks 2 hops, or 3 for a Kubernetes pod or
   workload, whose pods reach their cloud role through a service account (pod, service account,
   role, resource); a service account itself walks 2. Reach beyond that depth is not counted, and

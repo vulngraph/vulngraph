@@ -149,19 +149,19 @@ func writeLegacyBody(b *strings.Builder, in FingerprintInput) {
 }
 
 // Splitting the walk's parts out of Extra moves no existing fingerprint.
-func TestFingerprint_BlastExtraHashesWithExtra(t *testing.T) {
+func TestFingerprint_SweepExtraHashesWithExtra(t *testing.T) {
 	joined, split := base(), base()
 	joined.Extra = []string{"exp:internet=true", "blast:unknown", "peer:x"}
-	split.Extra, split.BlastExtra = []string{"peer:x", "exp:internet=true"}, []string{"blast:unknown"}
+	split.Extra, split.SweepExtra = []string{"peer:x", "exp:internet=true"}, []string{"blast:unknown"}
 	require.Equal(t, Fingerprint(joined), Fingerprint(split))
 }
 
 // The context fingerprint ignores the blast walk and nothing else.
 func TestContextFingerprint(t *testing.T) {
 	in := base()
-	in.Extra, in.BlastExtra = []string{"exp:internet=true"}, []string{"blast:truncated=false"}
+	in.Extra, in.SweepExtra = []string{"exp:internet=true"}, []string{"blast:truncated=false"}
 	walked := in
-	walked.BlastAssetIDs, walked.BlastTruncated, walked.BlastExtra = []string{"i-1"}, true, []string{"blast:unknown"}
+	walked.BlastAssetIDs, walked.BlastTruncated, walked.SweepExtra = []string{"i-1"}, true, []string{"blast:unknown"}
 	require.NotEqual(t, Fingerprint(in), Fingerprint(walked))
 	require.Equal(t, ContextFingerprint(in), ContextFingerprint(walked), "only the walk changed")
 

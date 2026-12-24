@@ -316,7 +316,7 @@ func (s *Service) buildContextPack(ctx context.Context, f finding.Finding, br as
 	// exposure is rolled up from the workloads running it, below.
 	isPackage := f.Source == "supply_chain" && f.ResourceType == "package"
 	if !isPackage {
-		pack.Exposure.EdgeTier, pack.Exposure.EdgeKnown = s.exposureEdgeTier(ctx, f.ResourceID)
+		pack.Exposure.EdgeTier, pack.Exposure.EdgeKnown, pack.Exposure.EdgeUnswept = s.exposureEdgeTier(ctx, f.ResourceID)
 	}
 	if pack.Exposure.EdgeTier == asset.PublicAccessConfirmed {
 		pack.Exposure.InternetFacing = true
@@ -432,30 +432,30 @@ func (s *Service) dependentsOf(ctx context.Context, resourceID string) (edges []
 // load balancer is exposed here even with no exposure finding on it. A nil
 // lineage seam or a read error is known=false: exposure unmeasured, never none.
 // A resource-less finding has nothing to read and is known, like its peers.
-func (s *Service) exposureEdgeTier(ctx context.Context, resourceID string) (tier string, known bool) {
+func (s *Service) exposureEdgeTier(ctx context.Context, resourceID string) (tier string, known, unswept bool) {
 	if resourceID == "" {
-		return asset.PublicAccessNone, true
+		return asset.PublicAccessNone, true, false
 	}
 	if s.lineage == nil {
-		return "", false
+		return "", false, false
 	}
 	edges, err := s.lineage.EdgesOut(ctx, resourceID, "exposed_to_internet")
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Str("resource_id", resourceID).
 			Msg("respond: exposure edge read failed — exposure reported as unknown")
-		return "", false
+		return "", false, false
 	}
 	tier = asset.PublicAccessNone
 	for _, e := range edges {
 		switch asset.ExposureEdgeTier(e.Properties) {
 		case asset.PublicAccessConfirmed:
-			return asset.PublicAccessConfirmed, true
+			return asset.PublicAccessConfirmed, true, false
 		case asset.PublicAccessPossible:
 			tier = asset.PublicAccessPossible
 		}
 	}
 	if tier != asset.PublicAccessNone {
-		return tier, true
+		return tier, true, false
 	}
 	// No edge is "none" only when a fresh exposure sweep drew none, as
 	// asset.Service.ExposureTier decides it: once the sweep's own edges have
@@ -464,12 +464,12 @@ func (s *Service) exposureEdgeTier(ctx context.Context, resourceID string) (tier
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Str("resource_id", resourceID).
 			Msg("respond: exposure sweep marker unreadable — exposure reported as unknown")
-		return "", false
+		return "", false, true
 	}
 	if !swept {
-		return "", false
+		return "", false, true
 	}
-	return asset.PublicAccessNone, true
+	return asset.PublicAccessNone, true, false
 }
 
 // maxFederatedRepos caps federated repo IDs in the identity chain so the prompt
@@ -613,22 +613,24 @@ func ageBucket(now time.Time, a asset.Asset) string {
 // when they change: exposure flags, the sorted peer signature, and the
 // privilege-path signature. Folded into the change fingerprint.
 func (p ContextPack) fingerprintExtra() []string {
-	extra, blast := p.fingerprintParts()
-	extra = append(extra, blast...)
+	extra, sweep := p.fingerprintParts()
+	extra = append(extra, sweep...)
 	sort.Strings(extra)
 	return extra
 }
 
-// fingerprintParts splits fingerprintExtra into the parts the blast walk
-// decides (its truncation and known-ness, the assume edges and the identity
-// it reached) and the rest, so a decision can tell a change in the walk alone
-// (reasoncache.ContextFingerprint) from one in the finding's context.
-func (p ContextPack) fingerprintParts() (extra, blast []string) {
+// fingerprintParts splits fingerprintExtra into the parts a correlation
+// outage alone can change (the blast walk's truncation and known-ness, the
+// assume edges and the identity it reached, and an exposure tier unknown only
+// for want of a fresh sweep, EdgeUnswept) and the rest, so a decision can
+// tell an outage alone (reasoncache.ContextFingerprint) from a change in the
+// finding's context.
+func (p ContextPack) fingerprintParts() (extra, sweep []string) {
 	extra = []string{
 		fmt.Sprintf("exp:internet=%t", p.Exposure.InternetFacing),
 		fmt.Sprintf("exp:priv=%t", p.Exposure.PrivescPeer),
 	}
-	blast = []string{fmt.Sprintf("blast:truncated=%t", p.Blast.Truncated)}
+	sweep = []string{fmt.Sprintf("blast:truncated=%t", p.Blast.Truncated)}
 	if p.Exposure.PublicRepository {
 		// Only when set: the prompt shows it only then, and every other
 		// finding's fingerprint must not move.
@@ -642,16 +644,18 @@ func (p ContextPack) fingerprintParts() (extra, blast []string) {
 	// must not be reused once it is measured (and vice versa). Only the unknown state adds
 	// a part, so the fingerprint of a fully measured pack is unchanged.
 	if !p.Blast.Known {
-		blast = append(blast, "blast:unknown")
+		sweep = append(sweep, "blast:unknown")
 	}
 	if !p.Exposure.PeersKnown {
 		extra = append(extra, "peers:unknown")
 	}
-	edgeKnown := p.Exposure.EdgeKnown
+	edgeKnown, unswept := p.Exposure.EdgeKnown, p.Exposure.EdgeUnswept
 	if sc := p.SupplyChain; sc != nil && sc.exposureApplied {
-		edgeKnown = sc.fingerprintExposureKnown
+		edgeKnown, unswept = sc.fingerprintExposureKnown, false
 	}
-	if !edgeKnown {
+	if !edgeKnown && unswept {
+		sweep = append(sweep, "exp:edge:unknown")
+	} else if !edgeKnown {
 		extra = append(extra, "exp:edge:unknown")
 	} else if p.Exposure.EdgeTier == asset.PublicAccessPossible {
 		extra = append(extra, "exp:edge:possible")
@@ -664,7 +668,7 @@ func (p ContextPack) fingerprintParts() (extra, blast []string) {
 	for _, peer := range p.Peers {
 		extra = append(extra, "peer:"+peer.Type+":"+peer.CheckID+":"+peer.ScoreBand)
 	}
-	blast = append(blast, p.Blast.CanAssume...)
+	sweep = append(sweep, p.Blast.CanAssume...)
 	// Provenance: a change in who owns it, its environment, or its lifecycle
 	// stage is a real reason to re-reason; the bucketed age keeps it from
 	// churning on every sweep.
@@ -685,12 +689,12 @@ func (p ContextPack) fingerprintParts() (extra, blast []string) {
 	)
 	// Identity chain change must re-reason (different execution principal = different blast shape).
 	if p.Identity != nil {
-		blast = append(blast, "identity:executes_as="+p.Identity.ExecutesAsID)
+		sweep = append(sweep, "identity:executes_as="+p.Identity.ExecutesAsID)
 	}
 	if sc := p.SupplyChain; sc != nil {
 		extra = append(extra, sc.fingerprintParts()...)
 	}
-	return extra, blast
+	return extra, sweep
 }
 
 // epssBand maps a raw EPSS probability to a human-readable band.

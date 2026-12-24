@@ -318,7 +318,7 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 		ScoreBand: f.ScoreBand, KnownExploited: f.KnownExploited,
 		BlastAssetIDs: assetIDs(br.Assets), BlastTruncated: br.Truncated, SeedID: f.ResourceID,
 	}
-	fpIn.Extra, fpIn.BlastExtra = pack.fingerprintParts()
+	fpIn.Extra, fpIn.SweepExtra = pack.fingerprintParts()
 	fp := reasoncache.Fingerprint(fpIn)
 	plan, reused, cachedEntry, err := s.planFor(ctx, &pack, fp, outageContext(br, fpIn))
 	if err != nil {

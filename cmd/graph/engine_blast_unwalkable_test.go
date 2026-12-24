@@ -21,7 +21,7 @@ func TestEngineBlastProvider_UnwalkableSeedDefersToClickHouse(t *testing.T) {
 		edges:  []asset.Edge{{SrcID: "eip-1", DstID: "rec-1", EdgeType: "dns_points_to"}},
 		nodes:  []asset.Asset{{ID: "rec-1", Type: "dns_record"}},
 	}
-	assets := &stubBlastAssets{err: asset.BlastUnwalkable("elastic_ip")}
+	assets := &stubBlastAssets{err: asset.BlastUnwalkable("elastic_ip", "")}
 	p := &engineBlastProvider{graph: graph, assets: assets}
 
 	_, err := p.BlastRadius(context.Background(), "eip-1", 2)

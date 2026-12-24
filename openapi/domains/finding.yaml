@@ -743,6 +743,7 @@ components:
             public_repository: { type: boolean, description: "A current github-public-repo finding: the repository's source is disclosed. Never counted as internet_facing, since a public repository is not a reachable runtime." }
             edge_known: { type: boolean, description: "The resource's exposed_to_internet edges were read. When false, internet_facing false is unmeasured, not 'not exposed'." }
             edge_tier: { type: string, enum: [confirmed, possible, reachable, none], description: "Strongest exposed_to_internet tier the edge read found. Present only when edge_known is true. reachable (a package only) means no workload running it showed an exposure edge but its must-fix verdict rests on a modeled internet path to one." }
+            privilege_tier: { type: string, description: "The CIEM privilege tier of an identity resource, graded from its own permissions: admin, can_escalate_to_admin, high or standard. unknown means its permissions were not fully read or evaluated. Absent for a resource that is not an identity. Only standard means the identity is not privileged." }
         blast:
           type: object
           description: >-

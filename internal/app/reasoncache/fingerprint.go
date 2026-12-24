@@ -95,7 +95,15 @@ type FingerprintInput struct {
 // its finding (at the latest at the 24h enrich backstop), run one at a time
 // (respondWorkers = 1) behind a 500-deep queue guard (respondQueueMax); every
 // entry would re-reason within maxCacheAge (7 days) anyway.
-const LogicVersion = "v2"
+//
+// v3: the decide prompt states an identity's CIEM privilege tier, or that it
+// is unknown, and no longer lists "privileged" among the exposure flags, so an
+// ungraded role is never reasoned "not privileged"; and an account root user's
+// blast radius and dependents read unmeasured rather than 0. Plans cached
+// under v2 could say "the graph shows the role is not privileged" or cite a
+// measured zero blast radius for a package; they re-reason on their next
+// Decide, at the same bounded cost as v2.
+const LogicVersion = "v3"
 
 // Fingerprint returns a stable hex sha256 over the canonical serialization of
 // in, prefixed with LogicVersion so a version bump invalidates every existing

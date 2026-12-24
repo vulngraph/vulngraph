@@ -246,6 +246,11 @@ type exposureResp struct {
 	// none), present only when EdgeKnown.
 	EdgeKnown bool   `json:"edge_known"`
 	EdgeTier  string `json:"edge_tier,omitempty"`
+	// PrivilegeTier is the CIEM privilege tier of an identity resource
+	// (admin, can_escalate_to_admin, high, standard), or unknown when its
+	// permissions were not fully read. Absent for a resource that is not an
+	// identity. Only standard supports "not privileged".
+	PrivilegeTier string `json:"privilege_tier,omitempty"`
 }
 
 type blastResp struct {
@@ -406,6 +411,7 @@ func ToResponse(fc FindingContext) Response {
 			InternetReachable: fc.Exposure.InternetFacing || transitivelyReachable(f),
 			EdgeKnown:         fc.Exposure.EdgeKnown,
 			EdgeTier:          edgeTier(fc.Exposure),
+			PrivilegeTier:     fc.PrivilegeTier,
 		},
 		Blast: blastResp{
 			Count:            fc.Blast.Count,

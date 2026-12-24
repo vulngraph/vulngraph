@@ -19,7 +19,7 @@ func TestBlastRadius_UnwalkableSeedIsUnmeasured(t *testing.T) {
 		{"package", true, "destination of runs_package"},
 		{"elastic_ip", true, "Elastic IP"},
 		{"subnet", true, "Subnet"},
-		{"cloud_account", true, "CloudAccount"},
+		{"cloud_account", true, "every resource in the account"},
 		{"iam_policy", true, "destination of has_policy"},
 		{"dns_zone", true, "destination of member_of_zone"},
 		{"ec2_instance", false, ""},
@@ -51,6 +51,28 @@ func TestBlastRadius_UnwalkableSeedIsUnmeasured(t *testing.T) {
 			assert.Equal(t, "seed", br.Assets[0].ID)
 		})
 	}
+}
+
+// The AWS root user is an iam_user row, a walkable type, but no edge stands
+// behind its authority: its walk is unmeasured, never "0 reachable", and no
+// one can read its dependents from the graph either.
+func TestBlastRadius_AccountRootIsUnmeasured(t *testing.T) {
+	const root = "arn:aws:iam::123456789012:root"
+	repo := newFakeRepo()
+	repo.assets[root] = Asset{ID: root, Type: "iam_user", Region: "global", Metadata: map[string]string{"root": "true"}}
+	svc := NewService(repo)
+
+	br, err := svc.BlastRadius(t.Context(), root, 2)
+	require.ErrorIs(t, err, ErrBlastUnwalkable)
+	assert.Contains(t, BlastUnwalkableReason(err), "account root user")
+	assert.NotContains(t, BlastUnwalkableReason(err), "iam_user")
+	require.Len(t, br.Assets, 1)
+
+	_, err = svc.BlastRadiusAccounts(t.Context(), root, 2)
+	require.ErrorIs(t, err, ErrBlastUnwalkable)
+
+	assert.True(t, DependentsUnread(repo.assets[root]))
+	assert.False(t, DependentsUnread(Asset{ID: "arn:aws:iam::123456789012:user/alice", Type: "iam_user"}))
 }
 
 // A pod reaches its cloud identity's data through its service account: pod →

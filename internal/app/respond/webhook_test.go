@@ -101,6 +101,19 @@ func TestDecisionWebhook_CarriesBlastRadiusKnown(t *testing.T) {
 	require.Equal(t, 3, p.Decision.BlastRadius)
 }
 
+// A receiver never reads "privileged": false for an identity no one graded:
+// the privesc flag says what it is, and the tier travels beside it.
+func TestDecisionWebhook_PrivilegeIsNeverAnUngradedFalse(t *testing.T) {
+	n, ct := testNotifier("s")
+	require.NoError(t, n.Notify(context.Background(), finding.Finding{ID: "f1"}, hookDecision, ContextPack{PrivilegeTier: PrivilegeUnknown}))
+	require.NotContains(t, string(ct.body), `"privileged"`)
+	require.Contains(t, string(ct.body), `"privesc_peer_finding":false`)
+	require.Contains(t, string(ct.body), `"privilege_tier":"unknown"`)
+
+	require.NoError(t, n.Notify(context.Background(), finding.Finding{ID: "f1"}, hookDecision, ContextPack{}))
+	require.NotContains(t, string(ct.body), `"privilege_tier"`, "a resource that is not an identity has no tier")
+}
+
 // A receiver routing on deployed_from sees how well the link is backed, and
 // sees no repo at all when several are linked equally.
 func TestDecisionWebhook_DeployedFromCarriesItsConfidence(t *testing.T) {

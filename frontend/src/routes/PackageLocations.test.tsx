@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
-import { emptyBlastNotice, imageLabel, installProbe, installedSummary, runningLabel } from "../lib/locations";
+import { blastHeading, emptyBlastNotice, imageLabel, installProbe, installedSummary, runningLabel } from "../lib/locations";
 
 const PKG = "pkg:pypi/example-lib@1.2.0";
 const pkgPath = `/api/assets/${encodeURIComponent(PKG)}`;
@@ -140,7 +140,10 @@ test("a package's blast radius defaults to Reached by and is never Isolated whil
   });
   renderApp(`/investigate/assets/${encodeURIComponent(PKG)}`);
 
-  expect(await screen.findByText("1 connected")).toBeInTheDocument();
+  // What reaches a package is its dependents, not a blast radius.
+  expect(await screen.findByText("1 dependent")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: /^Dependents/ })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: /^Blast radius/ })).not.toBeInTheDocument();
   expect(seen[0]).toBe("in");
   expect(seen).not.toContain("out");
   expect(screen.queryByText(/Isolated/)).not.toBeInTheDocument();
@@ -349,4 +352,12 @@ test("under truncation the running label and the incoming notice are lower bound
   expect(emptyBlastNotice("in", { status: "ready", count: 0 }, vms).message).toContain("at least 1000 other runners");
   const exact = installProbe({ isError: false, data: locations });
   expect(emptyBlastNotice("out", { status: "ready", count: 0 }, exact).message).not.toContain("at least");
+});
+
+test("an asset page's walk is named for what it counts, never a package's blast radius", () => {
+  expect(blastHeading("in", true, 24)).toEqual({ title: "Dependents", count: "24 dependents" });
+  expect(blastHeading("in", false, 1)).toEqual({ title: "Reached by", count: "1 asset reaches it" });
+  expect(blastHeading("out", true, 0)).toEqual({ title: "Blast radius", count: "0 reachable" });
+  expect(blastHeading("out", false, 3)).toEqual({ title: "Blast radius", count: "3 reachable" });
+  expect(blastHeading("both", false, 2)).toEqual({ title: "Connections", count: "2 connected" });
 });

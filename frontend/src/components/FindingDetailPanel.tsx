@@ -14,7 +14,7 @@ import { BeliefPanel } from "./BeliefPanel";
 import { SlideOver } from "./SlideOver";
 import { shortenId } from "../lib/format";
 import { factorLabel } from "../lib/labels";
-import { factorsAsOfLabel } from "../lib/findingSignals";
+import { factorsAsOfLabel, regionRows } from "../lib/findingSignals";
 import { expiryBounds, expiryToISO } from "../lib/expiry";
 import { ExpiryPicker } from "./SuppressionExpiry";
 import { EnvironmentBadge, OwnerBadge } from "./Ownership";
@@ -134,7 +134,7 @@ function PanelBody({ findingId, onClose }: { findingId: string; onClose: () => v
                   </dd>
                 </div>
                 <PanelRow label="Type" value={f.resource_type ?? f.type} />
-                <PanelRow label="Region" value={f.region ?? f.provenance?.region ?? "—"} />
+                {regionRows(f.region, f.provenance?.region).map((r) => <PanelRow key={r.label} label={r.label} value={r.value} />)}
                 {f.provenance?.account_id && <PanelRow label="Account" value={f.provenance.account_id} mono />}
                 <PanelRow label="Detected" value={new Date(f.detected_at).toLocaleString()} />
               </dl>

@@ -129,6 +129,21 @@ export function installProbe(q: { isError: boolean; data?: AssetLocations }): In
   return { status: "ready", count: d.image_count, others, atLeast: d.truncated || d.other_runners_at_least };
 }
 
+// blastHeading names what an asset page's walk counts, so its number never
+// reads as another measure: "Blast radius" is only what the asset can reach.
+// A package's incoming walk is its dependents (the images and repositories
+// that run or declare it), which is not a blast radius: the graph does not
+// walk out of a package.
+export function blastHeading(dir: BlastDir, isPackage: boolean, connected: number): { title: string; count: string } {
+  if (dir === "in") {
+    return isPackage
+      ? { title: "Dependents", count: `${plural(connected, "dependent")}` }
+      : { title: "Reached by", count: `${plural(connected, "asset")} reach${connected === 1 ? "es" : ""} it` };
+  }
+  if (dir === "both") return { title: "Connections", count: `${connected} connected` };
+  return { title: "Blast radius", count: `${connected} reachable` };
+}
+
 export type EmptyBlast =
   | { kind: "isolated"; message: string }
   | { kind: "incoming"; message: string }

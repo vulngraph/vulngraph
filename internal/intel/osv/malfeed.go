@@ -632,7 +632,7 @@ func decodeMalRecord(path string, body io.Reader) (MalRecord, error) {
 			ID:       raw.ID,
 			Aliases:  raw.Aliases,
 			Upstream: raw.Upstream,
-			Summary:  raw.Summary,
+			Summary:  CleanSummary(raw.Summary),
 			Details:  raw.Details,
 			// Every record under osv/malicious/ is by definition a MAL-*
 			// advisory, so resolveSeverity's IsMalicious branch always wins —

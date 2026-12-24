@@ -3318,8 +3318,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastRadius_UnwalkableSeedIsUnmeasured", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_blast.go",
-		Old:  "\tif dir == DirAttack {\n\t\tif err := BlastUnwalkable(seed.Type); err != nil {",
-		New:  "\tif dir == \"\" {\n\t\tif err := BlastUnwalkable(seed.Type); err != nil {",
+		Old:  "\tif dir == DirAttack {\n\t\tif err := BlastUnwalkable(seed.Type, seedID); err != nil {",
+		New:  "\tif dir == \"\" {\n\t\tif err := BlastUnwalkable(seed.Type, seedID); err != nil {",
 		Why: "a package or Elastic IP seed walks nothing and returns blast {count:0} with no error, which every " +
 			"caller marks known: the decide LLM then writes \"the blast radius is 0 reachable assets\"",
 	},
@@ -3438,7 +3438,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestEngineBlastProvider_UnwalkableSeedDefersToClickHouse", Pkg: "./cmd/graph",
 		File: "cmd/graph/engine_blast.go",
-		Old:  "\tif asset.BlastUnwalkable(seed.Type) != nil {",
+		Old:  "\tif asset.BlastUnwalkable(seed.Type, seedID) != nil {",
 		New:  "\tif false {",
 		Why:  "an Elastic IP's DNS-record neighbours in the retained adjacency are reported as its blast radius",
 	},
@@ -3452,15 +3452,15 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastRadiusCount_UnwalkableSeedIsUnmeasured", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/service_query.go",
-		Old:  "\t\tif err := engineBlastSeed(m.typ); err != nil {",
-		New:  "\t\tif err := engineBlastSeed(m.typ); false && err != nil {",
+		Old:  "\t\tif err := engineBlastSeed(m.typ, seedID); err != nil {",
+		New:  "\t\tif err := engineBlastSeed(m.typ, seedID); false && err != nil {",
 		Why:  "the engine count scores a loaded subnet or Elastic IP as a measured blast radius of 0",
 	},
 	{
 		Guard: "TestBlastRadiusCount_UnwalkableSeedIsUnmeasured", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/repo_cypher.go",
-		Old:  "\treturn asset.BlastUnwalkable(assetType)\n}",
-		New:  "\treturn asset.BlastUnwalkable(\"\")\n}",
+		Old:  "\treturn asset.BlastUnwalkable(assetType, id)\n}",
+		New:  "\treturn asset.BlastUnwalkable(\"\", \"\")\n}",
 		Why:  "a seed no walk can leave is deferred to ClickHouse as merely unloaded instead of reported unmeasured",
 	},
 	{
@@ -9822,9 +9822,30 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCleanPlanText", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/plan_text.go",
-		Old:  "\treturn trimUnpairedClosers(text)\n}",
-		New:  "\treturn text\n}",
+		Old:  "\treturn trimDoubledStop(trimStrayQuote(trimUnpairedClosers(text)))\n}",
+		New:  "\treturn trimDoubledStop(trimStrayQuote(text))\n}",
 		Why:  "a rationale ends \"…running it.}\" with the close of a JSON object it never opened",
+	},
+	{
+		Guard: "TestCleanPlanText", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/plan_text.go",
+		Old:  "\treturn trimDoubledStop(trimStrayQuote(trimUnpairedClosers(text)))\n}",
+		New:  "\treturn trimDoubledStop(trimUnpairedClosers(text))\n}",
+		Why:  "a rationale ends \"…depends on it.'\" with the close of a string literal it never opened",
+	},
+	{
+		Guard: "TestCleanPlanText", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/plan_text.go",
+		Old:  "\tif quoteClosesOpened(rs) {\n",
+		New:  "\tif false {\n",
+		Why:  "a plan that ends quoting 'observe.' loses the quote that closes it",
+	},
+	{
+		Guard: "TestCleanPlanText", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/plan_text.go",
+		Old:  "var doubledStop = regexp.MustCompile(`([^.])\\.\\.$`)",
+		New:  "var doubledStop = regexp.MustCompile(`(.)\\.\\.$`)",
+		Why:  "an ellipsis at the end of a rationale loses a full stop",
 	},
 	{
 		Guard: "TestCleanPlanText", Pkg: "./internal/app/respond",

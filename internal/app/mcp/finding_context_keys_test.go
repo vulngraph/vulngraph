@@ -150,6 +150,7 @@ var oldFindingContextKeys = map[string]string{
 	"$.Exposure.PeersKnown":                    "$.exposure.peers_known",
 	"$.Exposure.PrivescPeer":                   "$.exposure.privesc_peer_finding",
 	"$.Exposure.PublicRepository":              "$.exposure.public_repository",
+	"$.PrivilegeTier":                          "$.exposure.privilege_tier",
 	"$.FactorsAsOf":                            "$.factors_as_of",
 	"$.FactorsKnown":                           "$.factors_known",
 	"$.Factors[].ceiling":                      "$.factors[].ceiling",

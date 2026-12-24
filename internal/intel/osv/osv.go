@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -439,7 +440,7 @@ func (c *Client) getVuln(ctx context.Context, id string) (Vuln, error) {
 		ID:        body.ID,
 		Aliases:   body.Aliases,
 		Upstream:  body.Upstream,
-		Summary:   body.Summary,
+		Summary:   CleanSummary(body.Summary),
 		Details:   body.Details,
 		Severity:  resolveSeverity(body.ID, body.DatabaseSpecific.Severity, body.Severity),
 		Disputed:  isDisputed(body.Summary) || isDisputed(body.Details),
@@ -447,6 +448,19 @@ func (c *Client) getVuln(ctx context.Context, id string) (Vuln, error) {
 		scores:    body.Severity,
 		withdrawn: body.Withdrawn != nil,
 	}, nil
+}
+
+// pastedHeading is a markdown section heading pasted onto the end of an
+// advisory's one-line summary, set off by the run of spaces or the line break
+// the paste left: GHSA-xmj3-9gf7-h52w's summary ends "…legacy wheel
+// installation  Description". A single space before the word is prose ("XSS
+// in the package Description"), not a paste.
+var pastedHeading = regexp.MustCompile(`(?:[ \t]{2,}|[ \t]*\r?\n[\s#]*)(?:Description|Summary|Details|Impact|Overview)\s*:?\s*$`)
+
+// CleanSummary is an advisory summary as a finding title: a section heading
+// pasted onto its end is dropped and runs of whitespace read as one space.
+func CleanSummary(summary string) string {
+	return strings.Join(strings.Fields(pastedHeading.ReplaceAllString(summary, "")), " ")
 }
 
 // IsMalicious reports whether an advisory ID comes from the OpenSSF Malicious

@@ -128,6 +128,22 @@ func TestCleanPlanText(t *testing.T) {
 		{"\u200dleading and trailing joiners go\u200c", "leading and trailing joiners go"},
 		{"a standalone \u200d joiner goes", "a standalone  joiner goes"},
 		{"restrict {the policy}", "restrict {the policy}"},
+		// A closing quote or a second full stop the sentence never needed.
+		{"Observe; nothing depends on it.'", "Observe; nothing depends on it."},
+		{"Observe; the users' keys are rotated.'", "Observe; the users' keys are rotated."},
+		{"Observe; it doesn't run.’", "Observe; it doesn't run."},
+		{"Observe; nothing depends on it..", "Observe; nothing depends on it."},
+		{"Observe; nothing depends on it..'", "Observe; nothing depends on it."},
+		{"Observe; nothing depends on it.'}", "Observe; nothing depends on it."},
+		// Legitimate punctuation stays: an ellipsis, a quoted word, an
+		// abbreviation, a quote that closes one the text opened.
+		{"Wait for the next sweep...", "Wait for the next sweep..."},
+		{"Set the action class to 'observe'.", "Set the action class to 'observe'."},
+		{"Set the action class to 'observe.'", "Set the action class to 'observe.'"},
+		{"Patch the users' 'shared keys.'", "Patch the users' 'shared keys.'"},
+		{"Check the dependents, e.g.", "Check the dependents, e.g."},
+		{"Check the dependents first, i.e. the images", "Check the dependents first, i.e. the images"},
+		{"it's", "it's"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.in, func(t *testing.T) {

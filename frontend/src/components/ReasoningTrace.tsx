@@ -30,6 +30,9 @@ type LiveBlast = Pick<FindingContext["blast"], "count" | "known">;
 // number it names that too, so the two counts never sit unlabelled side by side.
 export function blastStepDetail(r: Reasoning, live?: LiveBlast): string {
   if (r.blast_radius_known === false) {
+    if (r.blast_radius_unmeasured_reason) {
+      return `Unmeasured — the decision recorded 0 reachable assets, which does not hold: ${r.blast_radius_unmeasured_reason}.`;
+    }
     return "Unmeasured — the blast-radius walk failed at decision time, so this action's reach was never sized.";
   }
   const blast = r.blast_radius ?? 0;
@@ -43,6 +46,9 @@ export function blastStepDetail(r: Reasoning, live?: LiveBlast): string {
 
 export function ReasoningTrace({ reasoning, liveBlast }: { reasoning: Reasoning; liveBlast?: LiveBlast }) {
   const r = reasoning;
+  // A withdrawn reason means the decision recorded a zero the live walk does
+  // not stand behind, so its rationale was written over that zero.
+  const withdrawn = r.blast_radius_known === false ? r.blast_radius_unmeasured_reason : undefined;
   const concerns = r.cove_concerns ?? [];
   const score = r.confidence_score != null ? Math.round(r.confidence_score * 100) : null;
 
@@ -62,6 +68,9 @@ export function ReasoningTrace({ reasoning, liveBlast }: { reasoning: Reasoning;
       name: "Reason → plan",
       detail: r.summary || r.rationale || "Plan proposed.",
       sub: r.summary && r.rationale ? r.rationale : undefined,
+      caveat: withdrawn
+        ? "This plan was reasoned over a blast radius of 0 that is now unmeasured: anything it says about a zero or empty blast radius does not hold. It is re-reasoned on the next decision."
+        : undefined,
       badge: {
         text: labelAction(r.action_class, "plan"),
         tone: "text-teal border-teal/30 bg-teal/10",
@@ -140,6 +149,7 @@ export function ReasoningTrace({ reasoning, liveBlast }: { reasoning: Reasoning;
           </div>
           <p className="mt-0.5 text-[11px] leading-relaxed text-text">{s.detail}</p>
           {s.sub && <p className="mt-0.5 text-[11px] leading-relaxed text-text-3">{s.sub}</p>}
+          {s.caveat && <p className="mt-0.5 text-[11px] leading-relaxed text-amber">{s.caveat}</p>}
           {s.concerns && s.concerns.length > 0 && (
             <ul className="mt-1 space-y-0.5">
               {s.concerns.map((c, i) => (
@@ -160,6 +170,7 @@ type Step = {
   name: string;
   detail: string;
   sub?: string;
+  caveat?: string;
   badge?: { text: string; tone: string; title?: string };
   concerns?: string[];
 };

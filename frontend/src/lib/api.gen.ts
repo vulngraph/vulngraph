@@ -3907,6 +3907,8 @@ export interface components {
                  * @enum {string}
                  */
                 edge_tier?: "confirmed" | "possible" | "reachable" | "none";
+                /** @description The CIEM privilege tier of an identity resource, graded from its own permissions: admin, can_escalate_to_admin, high or standard. unknown means its permissions were not fully read or evaluated. Absent for a resource that is not an identity. Only standard means the identity is not privileged. */
+                privilege_tier?: string;
             };
             /** @description Live blast-radius walk, recomputed on every request — distinct from reasoning.blast_radius above, which is a decision-time snapshot. */
             blast: {

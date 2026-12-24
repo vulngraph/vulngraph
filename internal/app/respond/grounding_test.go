@@ -63,6 +63,41 @@ func TestGroundingConcerns(t *testing.T) {
 	}
 }
 
+// A rationale may not state as measured what the context left unmeasured: a
+// zero blast radius beside an unmeasured walk, or an unprivileged identity
+// whose tier is not standard. Saying it is unmeasured, or a claim the context
+// supports, is no concern.
+func TestGroundingConcerns_UnmeasuredClaims(t *testing.T) {
+	unmeasured := ContextPack{Blast: BlastSummary{Known: false, UnmeasuredReason: "the graph does not walk package"}}
+	measured := ContextPack{Blast: BlastSummary{Known: true}}
+	role := func(tier string) ContextPack {
+		return ContextPack{Blast: BlastSummary{Known: true}, PrivilegeTier: tier}
+	}
+	tests := []struct {
+		name      string
+		pack      ContextPack
+		rationale string
+		want      bool
+	}{
+		{"measured zero beside an unmeasured walk", unmeasured, "Observe: a measured zero blast radius and no exposure.", true},
+		{"zero blast radius beside an unmeasured walk", unmeasured, "Zero blast radius, so observe.", true},
+		{"blast radius of 0 beside an unmeasured walk", unmeasured, "The blast radius is 0.", true},
+		{"unmeasured said as unmeasured", unmeasured, "The blast radius is unmeasured, so a person should size it.", false},
+		{"measured zero beside a measured walk", measured, "Observe: a measured zero blast radius.", false},
+		{"not privileged with an unknown tier", role(PrivilegeUnknown), "The graph shows the role is not privileged.", true},
+		{"unprivileged with a high tier", role("high"), "An unprivileged role.", true},
+		{"not privileged with the standard tier", role("standard"), "The role is not privileged (tier standard).", false},
+		{"privilege unknown said as unknown", role(PrivilegeUnknown), "The role's privilege is unknown; verify its policies.", false},
+		{"not an identity", role(""), "The bucket is not privileged.", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := groundingConcerns(Plan{Summary: "observe it", Rationale: tt.rationale}, tt.pack)
+			require.Equal(t, tt.want, len(got) > 0, "%v", got)
+		})
+	}
+}
+
 // A hallucinated ID must be reported exactly once even if cited repeatedly.
 func TestGroundingConcerns_Dedup(t *testing.T) {
 	pack := ContextPack{Finding: finding.Finding{ResourceID: "i-0aaaa1111bbbb2222"}}

@@ -33,13 +33,37 @@ func groundingConcerns(plan Plan, pack ContextPack) []string {
 	corpus := groundingCorpus(pack)
 	seen := map[string]bool{}
 	var concerns []string
-	for _, cited := range assetIDRe.FindAllString(plan.Summary+"\n"+plan.Rationale, -1) {
+	text := plan.Summary + "\n" + plan.Rationale
+	for _, cited := range assetIDRe.FindAllString(text, -1) {
 		if seen[cited] || strings.Contains(corpus, cited) {
 			continue
 		}
 		seen[cited] = true
 		concerns = append(concerns, fmt.Sprintf(
 			"rationale cites %q, which is absent from the context the reasoner was given — possible hallucination", cited))
+	}
+	return append(concerns, unmeasuredClaims(text, pack)...)
+}
+
+// zeroBlastClaim matches prose that states a blast radius was measured empty:
+// "a measured zero blast radius", "zero blast radius", "blast radius of 0",
+// "blast radius is empty".
+var zeroBlastClaim = regexp.MustCompile(`(?i)\b(?:measured\s+(?:a\s+)?(?:zero|empty|0)|zero|empty|0[- ]asset)\s+blast[- ]radius\b|\bblast[- ]radius\s+(?:of|is|=|was)\s+(?:zero|empty|0)\b`)
+
+// unprivilegedClaim matches prose that states an identity holds no privilege.
+var unprivilegedClaim = regexp.MustCompile(`(?i)\b(?:not|non|un|isn't|is not)[- ]?privileged\b|\bno (?:elevated |special )?privileges?\b|\blow[- ]privilege\b`)
+
+// unmeasuredClaims returns a concern for each claim the rationale makes about
+// a signal the context left unmeasured: a zero blast radius beside an
+// unmeasured walk, and an identity called unprivileged without the standard
+// tier that would say so.
+func unmeasuredClaims(text string, pack ContextPack) []string {
+	var concerns []string
+	if !pack.Blast.Known && zeroBlastClaim.MatchString(text) {
+		concerns = append(concerns, "rationale describes the blast radius as zero or empty, but it was not measured")
+	}
+	if pack.PrivilegeTier != "" && pack.PrivilegeTier != "standard" && unprivilegedClaim.MatchString(text) {
+		concerns = append(concerns, "rationale calls the identity unprivileged, but its privilege tier is "+pack.PrivilegeTier)
 	}
 	return concerns
 }

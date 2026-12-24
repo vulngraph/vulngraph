@@ -17,7 +17,7 @@ import (
 // would re-enrich it every unmeasuredRetryAfter. Neither engine falls back to
 // the other, since both walk the same types.
 func TestBlastRadius_UnwalkableSeedIsUnmeasuredFactor(t *testing.T) {
-	unwalkable := fmt.Errorf("BlastRadiusCount: %w", asset.BlastUnwalkable("package"))
+	unwalkable := fmt.Errorf("BlastRadiusCount: %w", asset.BlastUnwalkable("package", ""))
 	cases := []struct {
 		name string
 		src  BlastRadius

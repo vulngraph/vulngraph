@@ -49,8 +49,8 @@ func labelHasTypeColumn(n graphschema.NodeLabel) bool {
 
 // engineBlastSeed says whether a seed of this type can be measured at all:
 // a *asset.BlastUnwalkableError when no walk can leave it.
-func engineBlastSeed(assetType string) error {
-	return asset.BlastUnwalkable(assetType)
+func engineBlastSeed(assetType, id string) error {
+	return asset.BlastUnwalkable(assetType, id)
 }
 
 // firstString reads the first column of the first row, if there is one.

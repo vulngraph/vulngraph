@@ -1,5 +1,38 @@
+import { render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { blastStepDetail } from "./ReasoningTrace";
+import type { FindingContext } from "../lib/api";
+import { ReasoningTrace, blastStepDetail } from "./ReasoningTrace";
+
+type Reasoning = NonNullable<FindingContext["reasoning"]>;
+
+const base = {
+  action_class: "observe",
+  summary: "Observe the package",
+  rationale: "A measured zero blast radius and no exposure.",
+  outcome: "observed",
+} as Reasoning;
+
+// A decision that recorded 0 reachable assets the live walk no longer stands
+// behind says why, and flags the rationale written over that zero.
+test("a withdrawn zero blast radius says why and flags the rationale", () => {
+  render(<ReasoningTrace reasoning={{ ...base, blast_radius: 0, blast_radius_known: false,
+    blast_radius_unmeasured_reason: "the graph does not walk package" }} />);
+  expect(screen.getByText(/recorded 0 reachable assets, which does not hold: the graph does not walk package/)).toBeInTheDocument();
+  expect(screen.getByText(/reasoned over a blast radius of 0 that is now unmeasured/)).toBeInTheDocument();
+  expect(screen.queryByText(/walk failed at decision time/)).not.toBeInTheDocument();
+});
+
+test("a walk that failed at decision time says so, with no rationale caveat", () => {
+  render(<ReasoningTrace reasoning={{ ...base, blast_radius: 0, blast_radius_known: false }} />);
+  expect(screen.getByText(/walk failed at decision time/)).toBeInTheDocument();
+  expect(screen.queryByText(/now unmeasured/)).not.toBeInTheDocument();
+});
+
+test("a measured count is shown as measured", () => {
+  render(<ReasoningTrace reasoning={{ ...base, blast_radius: 3, blast_radius_known: true }} />);
+  expect(screen.getByText(/^3 reachable assets/)).toBeInTheDocument();
+  expect(screen.queryByText(/now unmeasured/)).not.toBeInTheDocument();
+});
 
 // The decision trace's count is the decision-time walk; the score factor and the
 // page's blast panel are later walks. The trace says which one it is and names

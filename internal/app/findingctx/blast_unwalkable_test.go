@@ -71,7 +71,7 @@ func TestNarrative_UnwalkableBlastSaysWhy(t *testing.T) {
 func TestNarrative_UnwalkableBlastSaysUnmeasuredOnce(t *testing.T) {
 	pack := respond.ContextPack{
 		Finding: finding.Finding{ResourceType: "package"},
-		Blast:   respond.BlastSummary{UnmeasuredReason: asset.BlastUnwalkableReason(asset.BlastUnwalkable("package"))},
+		Blast:   respond.BlastSummary{UnmeasuredReason: asset.BlastUnwalkableReason(asset.BlastUnwalkable("package", ""))},
 	}
 	got := buildNarrative(pack)
 	assert.Contains(t, got, "The blast radius is unmeasured: the graph does not walk package (")

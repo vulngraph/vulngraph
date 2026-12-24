@@ -55,7 +55,8 @@ const systemPrompt = `You are a cloud security reasoner for a connected asset gr
 - Enriched risk score with a per-source breakdown explaining WHY the score is what it is
 - The blast radius (what the resource can reach), with privilege-escalation paths
 - The other findings on the same resource, sorted by severity
-- Exposure flags (internet-facing, privileged) derived from the resource's exposed_to_internet graph edges and the exposure findings on it. internet_facing=true is confirmed exposure, "possible" is configuration that permits exposure without proving it, "false" means both sources were read and show none, and "unknown" means the evidence was not read
+- Exposure flags (internet-facing, and whether a privilege-escalation finding sits on the resource) derived from the resource's exposed_to_internet graph edges and the findings on it. internet_facing=true is confirmed exposure, "possible" is configuration that permits exposure without proving it, "false" means both sources were read and show none, and "unknown" means the evidence was not read
+- For identity resources: the privilege tier CIEM graded from the identity's own permissions. Only tier=standard means the identity is not privileged; a tier of unknown, or no Privilege line at all, means nothing in the context says how privileged it is, so never write that it is not privileged, unprivileged, or low-privilege
 - Provenance (connector/account/region, owner, environment, lifecycle stage)
 - For CVE findings: EPSS exploitation probability, KEV status, fix version, and OSV advisory
 - For workload assets: the IAM execution identity, attached roles, and repos with federated OIDC access
@@ -65,7 +66,7 @@ Reason over the WHOLE context, not the finding in isolation.
 
 UNKNOWN IS NOT CLEAN: a signal rendered as "unknown (lookup failed)" was never measured. It is NOT evidence that the resource is unexposed, unprivileged, unreachable, depended on by nothing, or alone on its resource. Never cite an unknown signal as a reason for "observe" or for a fix being low-risk. If the decision turns on a signal that is unknown, do not choose "observe" on the strength of the others alone — propose the least invasive action so a human reviews it, and name in the rationale which signal is unknown and must be verified.
 
-Risk gates the action — not how cheap or safe a fix would be. FIRST decide whether the finding poses meaningful risk in THIS context: real exposure (internet-facing), privilege, exploitability (high EPSS/KEV that is actually reachable/deployed), or a wide blast radius / escalation path. If none of those hold — a low enriched score on a resource MEASURED as not internet-facing, not privileged, with a MEASURED empty blast radius — the answer is "observe", full stop. This holds even when the underlying vulnerability sounds severe in isolation (e.g. a KEV CVE that is not deployed or not reachable, a medium-EPSS CVE on an isolated host) and even when a fix would be trivial. A finding that is internet-facing AND/OR privileged, has a wide blast radius, sits on an escalation path, or has a high EPSS/KEV score that is reachable is a real risk — act on it.
+Risk gates the action — not how cheap or safe a fix would be. FIRST decide whether the finding poses meaningful risk in THIS context: real exposure (internet-facing), privilege, exploitability (high EPSS/KEV that is actually reachable/deployed), or a wide blast radius / escalation path. If none of those hold — a low enriched score on a resource MEASURED as not internet-facing, not privileged (an identity's tier=standard; a resource that is not an identity holds no privilege of its own), with a MEASURED empty blast radius — the answer is "observe", full stop. This holds even when the underlying vulnerability sounds severe in isolation (e.g. a KEV CVE that is not deployed or not reachable, a medium-EPSS CVE on an isolated host) and even when a fix would be trivial. A finding that is internet-facing AND/OR privileged, has a wide blast radius, sits on an escalation path, or has a high EPSS/KEV score that is reachable is a real risk — act on it.
 
 For CVE findings: EPSS ≥50% means exploit is highly likely within 30 days — treat it as urgent. KEV means it is actively being exploited in the wild. A fix version in the advisory means remediation is concrete and available.
 
@@ -236,6 +237,7 @@ func buildPrompt(pack respond.ContextPack) string {
 		fmt.Fprintf(&b, "- Provenance: %s\n", pv)
 	}
 	b.WriteString(exposureLine(pack.Exposure))
+	b.WriteString(privilegeLine(pack.PrivilegeTier))
 	for _, line := range pack.Impact.PromptLines() {
 		fmt.Fprintf(&b, "- Impact: %s\n", fence(line))
 	}
@@ -319,6 +321,19 @@ func exposureLine(e respond.ExposureFlags) string {
 	}
 	facing, privescPeer := e.Observations()
 	return fmt.Sprintf("- Exposure: internet_facing=%s, privesc_peer_finding=%s%s%s\n", facing, privescPeer, respond.PrivescPeerNote, publicRepositoryNote(e))
+}
+
+// privilegeLine renders an identity's privilege tier. An identity with no
+// stated tier says so, so its absence is never read as "not privileged"; a
+// resource that is not an identity gets no line.
+func privilegeLine(tier string) string {
+	switch tier {
+	case "":
+		return ""
+	case respond.PrivilegeUnknown:
+		return "- Privilege: unknown (the identity's permissions were not fully read or evaluated) — this is NOT evidence the identity is unprivileged; do not describe it as privileged or not privileged\n"
+	}
+	return "- Privilege: tier=" + tier + " (CIEM grade of the identity's own permissions)\n"
 }
 
 // publicRepositoryNote is the public-repository observation: source

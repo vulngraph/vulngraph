@@ -292,11 +292,13 @@ const MetaAccessorsKnown = "accessors_known"
 // DependentsUnread reports whether a's inbound dependent edges are incomplete,
 // because the collector could not read them or because the dependents are
 // invisible to us by construction (an AWS service-linked role, or an IAM
-// Identity Center role that people assume through the IdP). A dependents
+// Identity Center role that people assume through the IdP, or an account root
+// user, which no edge says anyone signs in as). A dependents
 // count taken from the graph for such an asset is a lower bound, not a
 // measurement: it must never support "nothing relies on this".
 func DependentsUnread(a Asset) bool {
-	return a.Metadata[MetaAccessorsKnown] == "false" || IsAWSServiceLinkedRole(a) || IsAWSReservedSSORole(a)
+	return a.Metadata[MetaAccessorsKnown] == "false" || IsAWSServiceLinkedRole(a) || IsAWSReservedSSORole(a) ||
+		graphschema.IsAWSAccountRoot(a.ID)
 }
 
 // IsAWSReservedSSORole reports whether a is an IAM role IAM Identity Center
@@ -730,9 +732,13 @@ func (e *BlastUnwalkableError) Reason() string {
 
 func (e *BlastUnwalkableError) Unwrap() error { return ErrBlastUnwalkable }
 
-// BlastUnwalkable returns the unwalkable error for an asset type, or nil when
-// the graph walks it.
-func BlastUnwalkable(assetType string) error {
+// BlastUnwalkable returns the unwalkable error for a seed of this type and id,
+// or nil when the graph walks it. An account root principal is named as such,
+// not by its walkable row type.
+func BlastUnwalkable(assetType, id string) error {
+	if why := graphschema.AccountRootReason(id); why != "" {
+		return &BlastUnwalkableError{Type: "an account root user", Why: why}
+	}
 	if why := graphschema.BlastUnwalkedReason(assetType); why != "" {
 		return &BlastUnwalkableError{Type: assetType, Why: why}
 	}

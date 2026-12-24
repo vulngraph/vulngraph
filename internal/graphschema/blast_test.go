@@ -63,6 +63,33 @@ func TestBlastWalked(t *testing.T) {
 	}
 }
 
+// The root user is an iam_user, a walkable type, but nothing the graph
+// records stands behind its authority: its walk is never a measurement.
+func TestBlastUnwalkedSeedReason(t *testing.T) {
+	cases := []struct {
+		assetType, id string
+		walked        bool
+	}{
+		{"iam_user", "arn:aws:iam::123456789012:root", false},
+		{"iam_user", "arn:aws-us-gov:iam::123456789012:root", false},
+		{"iam_user", "arn:aws:iam::123456789012:user/root", true},
+		{"iam_user", "arn:aws:iam::123456789012:user/alice", true},
+		{"iam_role", "arn:aws:iam::123456789012:role/root", true},
+		{"iam_user", "root", true},
+		{"iam_user", "arn:aws:iam:::root", true},
+		{"iam_user", "arn:aws:sts::123456789012:root", true},
+		{"cloud_account", "123456789012", false},
+		{"package", "pkg:pypi/setuptools@1.0", false},
+	}
+	for _, c := range cases {
+		t.Run(c.id, func(t *testing.T) {
+			assert.Equal(t, c.walked, BlastUnwalkedSeedReason(c.assetType, c.id) == "")
+		})
+	}
+	assert.Contains(t, AccountRootReason("arn:aws:iam::123456789012:root"), "every permission")
+	assert.Contains(t, BlastUnwalkedReason("cloud_account"), "every resource in the account")
+}
+
 func TestOwnsAndDefinedInAreNotAttackEdges(t *testing.T) {
 	assert.Equal(t, DirNone, AttackDirection("owns"))
 	assert.Equal(t, DirNone, AttackDirection("defined_in"))

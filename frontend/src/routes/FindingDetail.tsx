@@ -3,7 +3,7 @@ import { ShieldCheck } from "lucide-react";
 import {
   useAssetLocations, useBelief, useEscalationPaths, useFinding,
 } from "../lib/queries";
-import { emptyBlastText, escalationAnswers } from "../lib/findingSignals";
+import { emptyBlastText, escalationAnswers, regionRows } from "../lib/findingSignals";
 import { BackLink, Card, ErrorNote, KevBadge, Loading, ScoreBadge, SeverityBadge } from "../components/ui";
 import { MustFixBadge } from "../components/MustFixBadge";
 import { BeliefPanel } from "../components/BeliefPanel";
@@ -203,7 +203,7 @@ export function FindingDetail() {
             )}
             <Row label="Type" value={f.resource_type ? assetTypeLabel(f.resource_type) : f.type} />
             {f.resource_name && <Row label="Name" value={f.resource_name} />}
-            <Row label="Region" value={f.region ?? f.provenance.region ?? "—"} />
+            {regionRows(f.region, f.provenance.region).map((r) => <Row key={r.label} label={r.label} value={r.value} />)}
             <Row label="Detected" value={new Date(f.detected_at).toLocaleString()} />
           </dl>
         </Card>

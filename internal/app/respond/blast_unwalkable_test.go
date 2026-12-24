@@ -21,7 +21,7 @@ type typedSeedBlast struct {
 
 func (b *typedSeedBlast) BlastRadius(_ context.Context, seedID string, _ int) (asset.BlastRadius, error) {
 	br := asset.BlastRadius{SeedID: seedID, Assets: []asset.Asset{{ID: seedID, Type: b.seedType}}}
-	if err := asset.BlastUnwalkable(b.seedType); err != nil {
+	if err := asset.BlastUnwalkable(b.seedType, ""); err != nil {
 		return br, err
 	}
 	for range b.reach {

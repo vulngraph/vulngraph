@@ -3,6 +3,7 @@ package graphstore
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -28,7 +29,7 @@ func TestBulkSyncCopy_UnsafeIDsDropNotAbort(t *testing.T) {
 		edges = append(edges, asset.Edge{SrcID: id, SrcType: "load_balancer", DstID: "role-1", DstType: "iam_role", EdgeType: "has_role"})
 	}
 
-	stats, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(nil, edges), nil, true, nil, nil)
+	stats, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(nil, edges, time.Time{}), nil, true, nil, nil)
 	require.NoError(t, err, "one bad id must not abort the whole rebuild")
 	require.Equal(t, len(unsafe), stats.droppedUnsafeID)
 	require.Equal(t, 1, stats.edgesLoaded)

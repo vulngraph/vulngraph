@@ -56,10 +56,14 @@ type fakeRepo struct {
 	// written and writtenErr back AssetWrittenAt.
 	written    map[string]time.Time
 	writtenErr error
+	// firstSeenErr fails AssetFirstSeen.
+	firstSeenErr error
+	// sweepReads counts LatestSweep calls, firstSeenReads AssetFirstSeen calls.
+	sweepReads, firstSeenReads int
 }
 
 func newFakeRepo() *fakeRepo {
-	return &fakeRepo{assets: map[string]Asset{}, edges: map[string][]Edge{}}
+	return &fakeRepo{assets: map[string]Asset{}, edges: map[string][]Edge{}, sweep: coveringSweep()}
 }
 
 func (f *fakeRepo) addAsset(id string) { f.assets[id] = Asset{ID: id, Name: id} }
@@ -271,7 +275,36 @@ func (f *fakeRepo) AssetWrittenAt(_ context.Context, id string) (time.Time, erro
 	return f.written[id], f.writtenErr
 }
 
+// AssetFirstSeen reads the stored asset's first-seen time (FirstSeen). A
+// stored asset with none was first seen long before any sweep, so a test that
+// is not about correlation coverage need not stamp one. firstSeenErr fails it.
+func (f *fakeRepo) AssetFirstSeen(_ context.Context, id string) (time.Time, error) {
+	f.firstSeenReads++
+	a, ok := f.assets[id]
+	if !ok {
+		if f.firstSeenErr != nil {
+			return time.Time{}, f.firstSeenErr
+		}
+		return time.Time{}, ErrNotFound
+	}
+	if first := FirstSeen(a); !first.IsZero() {
+		return first, f.firstSeenErr
+	}
+	return longBeforeAnySweep, f.firstSeenErr
+}
+
+// longBeforeAnySweep is the fake's first-seen time for an asset a test did
+// not stamp.
+var longBeforeAnySweep = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// coveringSweep is a full correlation sweep that completed just now.
+func coveringSweep() Sweep {
+	now := time.Now()
+	return Sweep{ViewVersion: now.Add(-time.Minute), CompletedAt: now}
+}
+
 func (f *fakeRepo) LatestSweep(context.Context, string) (Sweep, error) {
+	f.sweepReads++
 	return f.sweep, f.sweepErr
 }
 func (f *fakeRepo) AllEdgesForSync(_ context.Context, _ SyncProjection) (EdgeSyncResult, error) {

@@ -3,6 +3,7 @@ package graphstore
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -280,7 +281,7 @@ func TestPrewarmSignalCache_OverlaysReach(t *testing.T) {
 		edge("ec2", "exposed_to_internet", InternetNodeID),
 		edge("ec2", "executes_as", "role"),
 	}
-	s.setLastHops(newReachOverlay(nil, edges), true, []string{"ec2", "role", "user"})
+	s.setLastHops(newReachOverlay(nil, edges, time.Time{}), true, []string{"ec2", "role", "user"})
 
 	// The signal rollup carries InternetHops=0 (zero value) for every resource —
 	// exactly the poison the fix must overwrite.
@@ -416,7 +417,7 @@ func TestInternetHopsSeedTier(t *testing.T) {
 			edge("r2", "can_assume", "r3"),
 			edge("r3", "can_assume", "r4"), // a fourth move: not reached from a possible seed
 		}
-		ov := newReachOverlay(nil, edges)
+		ov := newReachOverlay(nil, edges, time.Time{})
 		require.Equal(t, 1, ov.signalsFor("fn", NewNodeSignals(), nil, ReachNone).InternetHops)
 		require.Equal(t, 3, ov.signalsFor("r2", NewNodeSignals(), nil, ReachNone).InternetHops)
 		require.Equal(t, ReachUnknown, ov.signalsFor("r3", NewNodeSignals(), nil, ReachNone).InternetHops)
@@ -571,7 +572,7 @@ func TestPrewarmSignalCache_CoversAllLoadedNodes(t *testing.T) {
 	}
 	// "quiet" is a loaded node (e.g. an alwaysKeepTypes IAM role, or one retained by
 	// a security edge) that carries no finding at all — absent from sigByResource.
-	s.setLastHops(newReachOverlay(nil, edges), true, []string{"ec2", "quiet"})
+	s.setLastHops(newReachOverlay(nil, edges, time.Time{}), true, []string{"ec2", "quiet"})
 
 	sig := map[string]NodeSignals{
 		"ec2": {PrivescCount: 1},
@@ -612,7 +613,7 @@ func TestPrewarmSignalCache_SignalOnlyRefreshStillCoversAllNodes(t *testing.T) {
 	edges := []asset.Edge{
 		edge("ec2", "exposed_to_internet", InternetNodeID),
 	}
-	s.setLastHops(newReachOverlay(nil, edges), true, []string{"ec2", "quiet"})
+	s.setLastHops(newReachOverlay(nil, edges, time.Time{}), true, []string{"ec2", "quiet"})
 	s.prewarmSignalCache(map[string]NodeSignals{"ec2": {PrivescCount: 1}})
 
 	// A later signal-only refresh (RefreshSignals/applySignals shape): a NEW rollup,

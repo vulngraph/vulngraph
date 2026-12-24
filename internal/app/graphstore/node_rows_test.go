@@ -331,3 +331,25 @@ func TestAppendCertValuesDaysUntilExpiry(t *testing.T) {
 		})
 	}
 }
+
+// buildNodeRows groups assets by the graph engine node label and constructs the per-row
+// property maps (keyed on DDL column names). Used by bulkSync (the reference
+// UNWIND loader) and by tests; loadGraph streams the same rows straight to
+// the loader via streamNodeRows and never materialises these maps — at large scale
+// (over a million nodes) a map per node is gigabytes of live heap held concurrently
+// with the asset slice it is built from. Every asset counts as evaluated by
+// the fixture sweep (correlatedFixture) unless it carries its own first-seen.
+func buildNodeRows(assets []asset.Asset, edges []asset.Edge, sigByResource map[string]NodeSignals, reachComplete bool) map[string][]map[string]any {
+	byLabel := map[string][]map[string]any{}
+	_ = streamNodeRows(assets, newReachOverlay(correlatedFixture(assets), edges, fixtureSweepView), sigByResource, reachComplete, nil, map[string]string{},
+		func(label, _ string, vals []any) error {
+			cols := nodeCSVCols[label]
+			row := make(map[string]any, len(cols))
+			for i, c := range cols {
+				row[c] = vals[i]
+			}
+			byLabel[label] = append(byLabel[label], row)
+			return nil
+		})
+	return byLabel
+}

@@ -9,29 +9,8 @@ import (
 
 // Node row construction for the graph loaders: one pass over the asset slice that
 // emits each node's property values in nodeCSVCols order. loadGraph streams
-// those values straight to the engine's GraphLoader; bulkSync (the reference
-// UNWIND loader) and the tests zip them back into row maps via buildNodeRows.
-
-// buildNodeRows groups assets by the graph engine node label and constructs the per-row
-// property maps (keyed on DDL column names). Used by bulkSync (the reference
-// UNWIND loader) and by tests; loadGraph streams the same rows straight to
-// the loader via streamNodeRows and never materialises these maps — at large scale
-// (over a million nodes) a map per node is gigabytes of live heap held concurrently
-// with the asset slice it is built from.
-func buildNodeRows(assets []asset.Asset, edges []asset.Edge, sigByResource map[string]NodeSignals, reachComplete bool) map[string][]map[string]any {
-	byLabel := map[string][]map[string]any{}
-	_ = streamNodeRows(assets, newReachOverlay(assets, edges), sigByResource, reachComplete, nil, map[string]string{},
-		func(label, _ string, vals []any) error {
-			cols := nodeCSVCols[label]
-			row := make(map[string]any, len(cols))
-			for i, c := range cols {
-				row[c] = vals[i]
-			}
-			byLabel[label] = append(byLabel[label], row)
-			return nil
-		})
-	return byLabel
-}
+// those values straight to the engine's GraphLoader; the tests' reference
+// UNWIND loader (bulkSync) zips them back into row maps via buildNodeRows.
 
 // maxNodeCols bounds the per-row value buffer streamNodeRows reuses. It is the
 // widest entry in nodeCSVCols (NodeAsset); TestNodeValueBufferFitsEveryLabel

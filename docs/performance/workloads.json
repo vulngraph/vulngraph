@@ -2517,7 +2517,8 @@
         "module:internal/collect/github/repository_read_cache.go",
         "module:internal/collect/github/repository_sources.go",
         "module:internal/collect/github/resolve.go",
-        "module:internal/collect/github/source_coverage.go"
+        "module:internal/collect/github/source_coverage.go",
+        "module:internal/collect/github/sweep_cut.go"
       ],
       "next_action": "Retain populated deterministic API/native fixtures; complete latency, quota, denied/partial and recovery scenarios across profiles before coverage credit. Async SBOM ready and pending report costs are distinct."
     },
@@ -4068,6 +4069,7 @@
         "module:internal/app/chat/tools_assetctx.go",
         "module:internal/app/chat/tools_cypher.go",
         "module:internal/app/respond/blast_graph.go",
+        "module:internal/app/respond/blast_stale.go",
         "module:internal/app/respond/contextpack.go",
         "module:internal/app/respond/exposure_flags.go",
         "module:internal/app/respond/cove.go",
@@ -5096,6 +5098,7 @@
         "module:internal/app/enrich/domain.go",
         "module:internal/app/enrich/export.go",
         "module:internal/app/enrich/mustfix.go",
+        "module:internal/app/enrich/mustfix_blast.go",
         "module:internal/app/enrich/mustfix_k8s_rbac.go",
         "module:internal/app/enrich/repo.go",
         "module:internal/app/enrich/peers.go",
@@ -6625,6 +6628,7 @@
         "migration:migrations/postgres/00039_llm_usage_price_source.sql",
         "migration:migrations/postgres/00040_connector_scope_reads.sql",
         "migration:migrations/postgres/00041_cost_collect_status.sql",
+        "migration:migrations/postgres/00042_reasoning_cache_context_fingerprint.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

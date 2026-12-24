@@ -42,7 +42,7 @@ func (s *Service) fill(ctx context.Context, wg *sync.WaitGroup, sem chan struct{
 	})
 	spawn(ctx, wg, sem, "blast", func(reason string) { ac.Blast = Blast{Availability: Availability{Reason: reason}} }, func() string {
 		br, err := s.blast.BlastRadius(ctx, a.ID, blastDepth)
-		if reason := asset.BlastUnwalkableReason(err); reason != "" {
+		if reason := asset.BlastUnmeasuredReason(err); reason != "" {
 			return reason
 		}
 		if err != nil {

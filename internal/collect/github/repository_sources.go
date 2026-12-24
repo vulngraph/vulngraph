@@ -15,6 +15,10 @@ type repositorySources struct {
 	Findings  []finding.Finding
 	Workflows workflowInventory
 	Failed    bool
+	// Read names the repositories whose source scan finished before ctx
+	// ended. A repository the end cut is not here, and none of its rows are
+	// kept: what it read is incomplete in a way its coverage cannot name.
+	Read map[string]bool
 	// TreeSHAs is the default-branch tree SHA each repository's reads saw this
 	// sync. A repository is absent when no tree was read or two reads disagreed.
 	TreeSHAs map[string]string
@@ -29,9 +33,9 @@ type repositorySources struct {
 // cache. Eight admitted repositories bound retained data independently of the
 // total repository count. Existing readers keep their parsing/error semantics.
 func (c *Collector) collectRepositorySources(ctx context.Context, baseURL, token string, repos []repo, prior map[string]map[string]string, apps appInventory, stateAccountID string, cache derivationCache) repositorySources {
-	out := repositorySources{Workflows: workflowInventory{Metadata: map[string]map[string]string{}, Complete: true}, TreeSHAs: map[string]string{}, Coverage: map[string]map[string]string{}, IaCPosture: map[string]iacPosture{}}
+	out := repositorySources{Workflows: workflowInventory{Metadata: map[string]map[string]string{}, Complete: true}, TreeSHAs: map[string]string{}, Read: map[string]bool{}, Coverage: map[string]map[string]string{}, IaCPosture: map[string]iacPosture{}}
 	index := newAppScopeIndex(apps.Snapshot, repos)
-	sem := make(chan struct{}, workflowConcurrency)
+	sem := make(chan struct{}, max(c.sourceScanConcurrency, 1))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, r := range repos {
@@ -60,6 +64,11 @@ func (c *Collector) collectRepositorySources(ctx context.Context, baseURL, token
 			treeSHA, _ := reads.observed()
 			mu.Lock()
 			defer mu.Unlock()
+			if ctx.Err() != nil {
+				out.Workflows.Complete = false
+				return
+			}
+			out.Read[r.FullName] = true
 			out.Coverage[r.FullName] = coverage
 			out.IaCPosture[r.FullName] = posture
 			out.Assets = append(out.Assets, assets...)

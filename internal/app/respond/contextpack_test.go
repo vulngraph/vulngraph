@@ -117,11 +117,32 @@ func TestBuildContextPack_NoSeed_EmptyProvenance(t *testing.T) {
 }
 
 // fakeLineage answers inbound reads with edges and EdgesOut with out, or with
-// outErr when set.
+// outErr when set. Its exposure is assessed over out, unknown for why when
+// no edge draws it.
 type fakeLineage struct {
 	edges  []asset.Edge
 	out    []asset.Edge
 	outErr error
+	why    asset.ExposureUnknown
+}
+
+func (f fakeLineage) ExposureAssessByID(context.Context, string) (string, asset.ExposureUnknown, error) {
+	if f.outErr != nil {
+		return asset.ExposureTierUnknown, asset.ExposureUnknownReadFailed, f.outErr
+	}
+	return fakeAssess(f.out, f.why)
+}
+
+// fakeAssess is asset.Service.ExposureAssess over edges: a drawn tier is an
+// answer, and without one the tier is unknown for why, or none.
+func fakeAssess(edges []asset.Edge, why asset.ExposureUnknown) (string, asset.ExposureUnknown, error) {
+	if tier := asset.ExposureEdgesTier(edges); tier != asset.PublicAccessNone {
+		return tier, "", nil
+	}
+	if why != "" {
+		return asset.ExposureTierUnknown, why, nil
+	}
+	return asset.PublicAccessNone, "", nil
 }
 
 func (f fakeLineage) EdgesOut(context.Context, string, string) ([]asset.Edge, error) {
@@ -493,6 +514,18 @@ func TestBuildContextPack_ExposureFromGraphEdge(t *testing.T) {
 		{"strongest tier wins", fakeLineage{out: []asset.Edge{exposedEdge(possible), exposedEdge(confirmed)}}, "svc", true, asset.PublicAccessConfirmed, true, "true"},
 		{"observed none tier", fakeLineage{out: []asset.Edge{exposedEdge(none)}}, "svc", false, asset.PublicAccessNone, true, "false"},
 		{"read, no edge", fakeLineage{}, "svc", false, asset.PublicAccessNone, true, "false"},
+		// Without a fresh exposure sweep the edges have aged out of every
+		// read: none of them is no answer, as asset.ExposureTier decides it.
+		{"no edge, no fresh sweep", fakeLineage{why: asset.ExposureUnknownNoSweep}, "svc", false, "", false, "unknown"},
+		{"observed none tier, no fresh sweep", fakeLineage{out: []asset.Edge{exposedEdge(none)}, why: asset.ExposureUnknownNoSweep}, "svc", false, "", false, "unknown"},
+		{"a drawn edge is evidence without a fresh sweep", fakeLineage{out: []asset.Edge{exposedEdge(confirmed)}, why: asset.ExposureUnknownNoSweep}, "svc", true, asset.PublicAccessConfirmed, true, "true"},
+		// Every other reason asset.ExposureTier is unknown is unknown here too.
+		{"type no rule evaluates", fakeLineage{why: asset.ExposureUnknownNotEvaluated}, "svc", false, "", false, "unknown"},
+		{"metadata claims exposure", fakeLineage{why: asset.ExposureUnknownClaimed}, "svc", false, "", false, "unknown"},
+		{"dead ephemeral asset", fakeLineage{why: asset.ExposureUnknownEphemeralGone}, "svc", false, "", false, "unknown"},
+		{"first seen after the sweep's view", fakeLineage{why: asset.ExposureUnknownNewAsset}, "svc", false, "", false, "unknown"},
+		{"collected again after the sweep's view", fakeLineage{why: asset.ExposureUnknownRewritten}, "svc", false, "", false, "unknown"},
+		{"no asset row", fakeLineage{why: asset.ExposureUnknownNotInInventory}, "svc", false, "", false, "unknown"},
 		{"edge read failed", fakeLineage{outErr: errors.New("clickhouse: timeout")}, "svc", false, "", false, "unknown"},
 		{"no lineage seam", nil, "svc", false, "", false, "unknown"},
 		{"no resource has nothing to read", nil, "", false, asset.PublicAccessNone, true, "false"},

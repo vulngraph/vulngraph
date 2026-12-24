@@ -49,6 +49,12 @@ func (runtimeReads) RepoSBOMCoverage(context.Context) (asset.RepoSBOMCoverage, e
 // edgesBySource answers exposed_to_internet reads per workload.
 type edgesBySource map[string][]asset.Edge
 
+// ExposureAssessByID assesses a workload's exposure over its edges, behind a
+// fresh sweep.
+func (e edgesBySource) ExposureAssessByID(_ context.Context, id string) (string, asset.ExposureUnknown, error) {
+	return fakeAssess(e[id], "")
+}
+
 func (e edgesBySource) EdgesOut(_ context.Context, src, _ string) ([]asset.Edge, error) {
 	return e[src], nil
 }

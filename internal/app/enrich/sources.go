@@ -173,11 +173,23 @@ type BlastRadius struct {
 	// Graph, when set with Counter, lets an empty graph engine be told from a
 	// missing seed. nil means emptiness is not checked.
 	Graph GraphPopulation
+	// Sweep vouches for the engine count: the engine's topology is loaded
+	// from the same graph_edges the ClickHouse walk reads, so with no current
+	// correlation sweep behind the seed its count is unmeasured too
+	// (asset.ErrBlastStale). nil means nothing vouches for it: Counter is not
+	// asked, and Provider, whose walk checks the sweep itself, answers.
+	Sweep BlastSweepGate
 	// Fallback, when set, is told each time the engine count is handed to
 	// the ClickHouse walk, with why: BlastFallbackSeedUnloaded (the seed is
 	// not loaded, or the engine count may be short: a pruned neighbour or a
 	// zero to confirm) or BlastFallbackEngineError.
 	Fallback func(reason string)
+}
+
+// BlastSweepGate says whether a current correlation sweep stands behind a
+// blast walk from the resource. asset.Service implements it.
+type BlastSweepGate interface {
+	BlastCorrelated(ctx context.Context, resourceID string) error
 }
 
 // Reasons a BlastRadius engine count falls back to ClickHouse (Fallback).
@@ -212,6 +224,11 @@ func (b BlastRadius) Evaluate(ctx context.Context, f finding.Finding) (Factor, b
 		return Factor{}, false, nil
 	}
 	n, bd, err := b.countWithBreakdown(ctx, f.ResourceID)
+	if errors.Is(err, asset.ErrBlastStale) {
+		// Not structural: it clears when a sweep covers the resource, so the
+		// source is unmeasured and the finding is enriched again.
+		return Factor{}, false, fmt.Errorf("blast radius: %w: %w", ErrSourceNotReady, err)
+	}
 	if reason := asset.BlastUnwalkableReason(err); reason != "" {
 		// Structural, not a failed read: retrying cannot measure it, so it is
 		// not reported as an unmeasured source (which re-enriches every 30
@@ -308,7 +325,18 @@ func (b BlastRadius) countWithBreakdown(ctx context.Context, resourceID string) 
 
 // walkCount is countWithBreakdown without the per-finding memo.
 func (b BlastRadius) walkCount(ctx context.Context, resourceID string) (int, *BlastBreakdown, error) {
-	if b.Counter != nil {
+	askEngine := b.Counter != nil && b.Sweep != nil
+	if askEngine {
+		switch err := b.Sweep.BlastCorrelated(ctx, resourceID); {
+		case errors.Is(err, asset.ErrNotFound):
+			// No asset row: ClickHouse answers it, as it did before the
+			// sweep check, and nothing will ever correlate it.
+			askEngine = false
+		case err != nil:
+			return 0, nil, err
+		}
+	}
+	if askEngine {
 		// An empty graph misses every seed, and the ClickHouse fallback would then
 		// walk the edges for each finding. The reach is unknown until the graph
 		// is built, so say so; the finding is re-enriched once it is.

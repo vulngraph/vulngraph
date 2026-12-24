@@ -65,15 +65,15 @@ func TestBatchWorkerReformsBeliefAfterFailedWrite(t *testing.T) {
 	p := &batchEnrichmentProcessor{worker: w, findings: reader}
 	inputs := []enrichwork.Input{{ID: f.ID, Source: f.Source}}
 
-	err := p.ProcessEnrichment(t.Context(), inputs)
+	err := p.processAll(t, t.Context(), inputs)
 	require.ErrorIs(t, err, beliefs.err, "a lost belief write must fail the work so it is retried")
 	require.Empty(t, beliefs.formed)
 
 	beliefs.err = nil
-	require.NoError(t, p.ProcessEnrichment(t.Context(), inputs))
+	require.NoError(t, p.processAll(t, t.Context(), inputs))
 	require.Equal(t, [][]string{{f.ID}}, beliefs.formed,
 		"the unchanged, freshly scored finding is re-enriched and its belief formed")
 
-	require.NoError(t, p.ProcessEnrichment(t.Context(), inputs))
+	require.NoError(t, p.processAll(t, t.Context(), inputs))
 	require.Len(t, beliefs.formed, 1, "once formed, the unchanged fresh finding is skipped again")
 }

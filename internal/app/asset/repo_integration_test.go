@@ -25,7 +25,9 @@ func TestCHRepo_AssetsEdgesAndBlastRadius(t *testing.T) {
 	// Namespace this run's IDs so concurrent/repeat runs don't collide.
 	p := "it-" + time.Now().Format("150405.000000") + "-"
 	web, sg, db1 := p+"web", p+"sg", p+"db"
-	now := time.Now().Truncate(time.Second)
+	// First seen well before the sweep recorded below, which then stands
+	// behind the blast walk (SweepCovers).
+	now := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
 
 	assets := []Asset{
 		{ID: web, Name: "web", Type: "ec2_instance", Provider: ProviderAWS, Region: "eu-west-1",
@@ -56,6 +58,7 @@ func TestCHRepo_AssetsEdgesAndBlastRadius(t *testing.T) {
 	_, err = svc.Get(ctx, p+"absent")
 	require.ErrorIs(t, err, ErrNotFound)
 
+	require.NoError(t, repo.RecordSweep(ctx, ExposureReachabilityRule, time.Now()))
 	br, err := svc.BlastRadius(ctx, web, 2)
 	require.NoError(t, err)
 	ids := assetIDs(br)

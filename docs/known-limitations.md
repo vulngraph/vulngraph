@@ -69,6 +69,23 @@ limits are in [capabilities](capabilities.md).
   is not trusted when it may be short (it crossed a node that lost an edge at load, or it
   counted 0): enrichment then walks the asset on ClickHouse, once per finding, and
   `graph_enrich_blast_engine_fallbacks_total{reason}` counts how often.
+- **Blast radius needs a current correlation sweep.** Correlation never deletes an edge, it only
+  re-stamps live ones, and a reader drops an edge 48 hours after its last stamp. When no full
+  correlation sweep has completed within that window (or its marker cannot be read), the IAM and
+  network edges a walk follows have aged out, so every blast radius (the asset page, the finding
+  and asset context, `get_alert_context`, MCP `get_asset_context`, the score's blast factor and the
+  must-fix blast axis) is unmeasured with the reason, never 0; the asset page's walk answers 503.
+  So is the blast radius, and the graph reach, of an asset first seen after the newest sweep's
+  inventory view (with a 32-minute margin for a sync's write), which no sweep has correlated yet.
+  It clears at the next full sweep. While it lasts, a privilege-escalation path that would be
+  `routine` for want of a blast radius is `elevated` instead. During a correlation outage such a
+  finding is retried every 2 hours, not every 30 minutes, so after correlation recovers its blast
+  radius can take up to 2 hours to be measured again. A decision whose only change is its blast
+  walk keeps its cached plan and is neither recorded nor notified for the outage; a gate or memory
+  change made meanwhile is recorded when the walk is measured again. An exposure tier that reads
+  unknown only because no exposure sweep is fresh is treated the same way, and so, at any time, is
+  a known asset collected again since the sweep's view (unknown until the next sweep); an exposure edge drawn
+  or gone during the outage is reasoned again.
 - **Blast radius depth is per seed type.** Every view walks 2 hops, or 3 for a Kubernetes pod or
   workload, whose pods reach their cloud role through a service account (pod, service account,
   role, resource); a service account itself walks 2. Reach beyond that depth is not counted, and
@@ -89,9 +106,10 @@ limits are in [capabilities](capabilities.md).
   unreachable (must-fix `contained`) only when a full exposure sweep completed within the edge
   freshness window, the same evidence the asset exposure tier needs. Without one every node the
   walk did not reach is unknown. A node whose own metadata claims exposure that no edge draws is
-  unknown too. One gap remains: the exposure tier also reads unknown for an asset row written
-  after the latest sweep's inventory view (a new or re-collected asset), while the walk, which
-  does not read row write times, can call that asset unreachable until the next sweep evaluates it.
+  unknown too, and so is a node first seen after the sweep's inventory view. One gap remains:
+  the exposure tier also reads unknown for an existing asset whose row was re-written after the
+  latest sweep's view (a re-collected asset), while the walk, which reads first-seen times but not
+  row write times, keeps its earlier answer until the next sweep evaluates it.
   A node that only claims exposure in its own metadata reads unknown but is not a seed of the walk,
   so a node reachable only through it can still read unreachable.
 - **Managed exposure is "possible" until a path evaluator exists.** Load balancers (by

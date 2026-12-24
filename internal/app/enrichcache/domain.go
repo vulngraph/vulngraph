@@ -92,7 +92,11 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // compromise (a page-floored threat detection) is must_fix on the threat
 // itself; and a KEV package whose deployment no lineage resolved is elevated
 // rather than blank. Findings whose class moves re-enrich once.
-const LogicVersion = "v15"
+// v16: a blast walk no current correlation sweep stands behind (none within
+// the edge freshness window, or the resource first seen after the newest
+// sweep's view) is unmeasured rather than counted, and a privilege-escalation
+// path whose blast was so unmeasured is elevated rather than routine.
+const LogicVersion = "v16"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

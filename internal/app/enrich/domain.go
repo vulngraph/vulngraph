@@ -78,6 +78,11 @@ type Score struct {
 	// them, and the caller must not treat it as settled (the enrich worker
 	// re-enriches such a finding sooner than its freshness backstop).
 	Unmeasured []string
+	// AwaitingSweep names the Unmeasured sources that are unmeasured only
+	// because no full correlation sweep has completed within the edge
+	// freshness window (asset.SweepOutage). Retrying them before a sweep
+	// completes measures nothing, so the enrich worker backs off on them.
+	AwaitingSweep []string
 	// Owner and Environment are the routing context stamped beside the score
 	// (ADR 089), returned so an alert routes on exactly what was persisted.
 	// Owner's zero value is "unresolved"; Environment "" is "not classified".

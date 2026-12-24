@@ -64,7 +64,7 @@ func TestNativeHeadroomRefusalPreservesServingGraphAndRetry(t *testing.T) {
 			moved := append([]asset.Asset(nil), assets...)
 			moved[0].Name = "changed"
 			moved[0].RiskScore = 99
-			digest, err := computeLoadDigest(moved, edges, newReachOverlay(nil, edges), nil, true)
+			digest, err := computeLoadDigest(moved, edges, newReachOverlay(nil, edges, time.Time{}), nil, true)
 			require.NoError(t, err)
 			require.NoError(t, WriteSnapshot(path, GraphSnapshot{SchemaVersion: SchemaVersion, TopoDigest: digest.Topo, BuiltAt: time.Now(), Assets: moved, Edges: edges, ReachComplete: true, EdgeFetchComplete: true, AssetFetchComplete: true}))
 			gate := &testWorkCapacity{rejectAllocation: true}

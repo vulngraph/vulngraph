@@ -784,24 +784,25 @@ type PatternVerdict struct {
 }
 
 type ReasoningCache struct {
-	FindingID        string
-	Fingerprint      string
-	PlanActionClass  string
-	PlanSummary      string
-	PlanRationale    string
-	Outcome          string
-	DecidedAt        time.Time
-	ConfidenceBand   string
-	ConfidenceScore  float64
-	EffectiveN       float64
-	SampleCount      int32
-	BlastRadius      int32
-	CoveConcerns     []string
-	SafetyBand       string
-	RepeatCount      int64
-	LastRepeatedAt   pgtype.Timestamptz
-	EscalationReason string
-	BlastRadiusKnown bool
+	FindingID          string
+	Fingerprint        string
+	PlanActionClass    string
+	PlanSummary        string
+	PlanRationale      string
+	Outcome            string
+	DecidedAt          time.Time
+	ConfidenceBand     string
+	ConfidenceScore    float64
+	EffectiveN         float64
+	SampleCount        int32
+	BlastRadius        int32
+	CoveConcerns       []string
+	SafetyBand         string
+	RepeatCount        int64
+	LastRepeatedAt     pgtype.Timestamptz
+	EscalationReason   string
+	BlastRadiusKnown   bool
+	ContextFingerprint string
 }
 
 type RuntimeAlertDelivery struct {

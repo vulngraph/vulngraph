@@ -377,6 +377,17 @@ test("a failed reach query is not shown as isolation", async () => {
   expect(screen.queryByText("0 connected")).not.toBeInTheDocument();
 });
 
+test("a reach no current correlation sweep stands behind says why, never isolated", async () => {
+  const detail =
+    "blast radius is unmeasured: no full correlation sweep has completed within the edge freshness window, so the edges a walk follows have aged out";
+  workloadBlast(() => HttpResponse.json({ detail }, { status: 503 }));
+  renderApp("/investigate/assets/k-1");
+
+  expect(await screen.findByText(/Reachability not measured: .*no full correlation sweep has completed/)).toBeInTheDocument();
+  expect(screen.queryByText(/Isolated/)).not.toBeInTheDocument();
+  expect(screen.queryByText("0 connected")).not.toBeInTheDocument();
+});
+
 test("a failed findings fetch says findings are unavailable, not that there are none", async () => {
   workloadBlast(() => HttpResponse.json({ seed_id: "k-1", max_depth: 3, truncated: false, sentinels: [], assets: [workload], edges: [] }));
   server.use(http.get("/api/findings", () => HttpResponse.json({ detail: "boom" }, { status: 500 })));

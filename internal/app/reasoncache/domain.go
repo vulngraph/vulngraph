@@ -26,10 +26,13 @@ import (
 type Entry struct {
 	FindingID   string
 	Fingerprint string
-	ActionClass string
-	Summary     string
-	Rationale   string
-	Outcome     string
+	// ContextFingerprint is Fingerprint without the blast-radius membership
+	// (see ContextFingerprint). Empty for an entry written before it existed.
+	ContextFingerprint string
+	ActionClass        string
+	Summary            string
+	Rationale          string
+	Outcome            string
 	// Confidence trace (step 4 — decaying memory).
 	ConfidenceBand  string
 	ConfidenceScore float64 // decayed weighted success rate, 0..1

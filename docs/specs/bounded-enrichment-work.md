@@ -20,7 +20,8 @@ scoring unit and retains failed or superseded revisions for replay.
 | Pending work per shard | 512 IDs and 1 MiB of ID/source payload | Retained logical pending state |
 | Admission request | 1,024 IDs and 1 MiB of ID/source payload | One compact admission transaction |
 | Scoring unit | 128 findings | Hydrated rows evaluated together |
-| Batch execution | At most 16 units; 5-minute timeout | Work before yielding to other jobs |
+| Batch execution | At most 16 units; 5-minute timeout; a unit starts with at least 150 seconds left | Work before yielding to other jobs |
+| Unit preparation | 60 seconds, or until 90 seconds before the job deadline | Findings prepared before the prefix is scored |
 | Source page | 8,192 raw keys and 1 MiB of retained ID bytes | Enumeration progress |
 | Fused drift projection | 4 MiB of modeled projected data | Retained narrow fingerprint inputs |
 | Sweep execution | Soft five seconds or 512K requested raw keys | Enumeration before continuation; time checked between pages |
@@ -50,6 +51,15 @@ Acknowledgement deletes only the revision it processed. A newer invalidation
 for the same ID survives. At an empty page or bounded slice boundary, current
 job completion and any required successor share the shard lock and transaction.
 A concurrent enqueue cannot disappear between an empty-page check and job exit.
+
+A unit is also bounded by time. Preparation reads each finding's graph signals,
+so the processor stops starting new findings after 60 seconds, or 90 seconds
+before the job's deadline, whichever is first; it always prepares the first one.
+It scores and persists the prepared prefix and reports how many leading IDs it
+handled, and only those are acknowledged. The rest keep their pending revisions,
+and the slice yields to a successor. A job starts another unit only while at
+least 150 seconds remain before its deadline. A unit cancelled by the deadline
+still errors and acknowledges nothing, so it is retried, never passed.
 
 Urgency is preserved in both pending rows and wakeups. A queued lower-priority
 wakeup can be transactionally replaced using River's supported APIs. The old

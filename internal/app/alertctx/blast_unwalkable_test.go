@@ -75,3 +75,15 @@ func TestContext_BlastUsesSharedDepth(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, graphschema.BlastDepthBySeed, <-blast.depths)
 }
+
+// A walk no current correlation sweep stands behind says why it is
+// unmeasured, never a measured zero or the walk-failed reason.
+func TestContext_StaleBlastSaysWhy(t *testing.T) {
+	blast := fakeBlast{err: fmt.Errorf("BlastRadius: %w", &asset.BlastStaleError{Why: asset.StaleNoSweep})}
+	res, err := newSvc(standardStore(), blast, fakeFindings{}).Context(context.Background(), []string{instance.ID})
+	require.NoError(t, err)
+	b := res.Assets[0].Blast
+	assert.False(t, b.Known)
+	assert.Zero(t, b.Count)
+	assert.Contains(t, b.Reason, asset.StaleNoSweep)
+}

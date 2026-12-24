@@ -227,7 +227,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 				return out, nil
 			}
 			br, err := assets.BlastRadius(ctx, id, graphschema.BlastDepthBySeed)
-			if reason := asset.BlastUnwalkableReason(err); reason != "" {
+			if reason := asset.BlastUnmeasuredReason(err); reason != "" {
 				out["blast_radius_known"], out["blast_radius_reason"] = false, reason
 				return out, nil
 			}

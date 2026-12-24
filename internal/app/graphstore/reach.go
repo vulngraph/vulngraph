@@ -3,6 +3,7 @@ package graphstore
 import (
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
@@ -156,27 +157,40 @@ type reachOverlay struct {
 	// does not draw (asset.ExposureClaimed). Not reaching one is no measurement:
 	// asset.Service.ExposureTier calls its exposure unknown, so reach does too.
 	claimed map[string]bool
+	// uncorrelated are the assets first seen after the inventory view of the
+	// sweep behind the seeds (asset.FirstSeenAfterView): no sweep has drawn
+	// their edges yet, so not reaching one is no measurement either, the
+	// answer asset.SweepCovers gives for the same asset's blast walk.
+	uncorrelated map[string]bool
 }
 
 // newReachOverlay derives the overlay from the edge slice. This is the ONLY place
 // internetHops and exposedSeedSet are called from production code —
 // TestReachOverlayIsDerivedInOnePlace pins that, because a fourth caller is a fourth
 // full pass over the edge slice and a fourth chance for the two predicates to drift.
-func newReachOverlay(assets []asset.Asset, edges []asset.Edge) reachOverlay {
+//
+// view is the inventory view of the exposure sweep behind the edges
+// (asset.EdgeSyncResult.ExposureView); a zero view holds no asset.
+func newReachOverlay(assets []asset.Asset, edges []asset.Edge, view time.Time) reachOverlay {
 	hops, dropped := internetHops(edges)
-	claimed := map[string]bool{}
+	claimed, uncorrelated := map[string]bool{}, map[string]bool{}
 	for i := range assets {
 		if asset.ExposureClaimed(assets[i]) {
 			claimed[assets[i].ID] = true
 		}
+		if asset.FirstSeenAfterView(assets[i], view) {
+			uncorrelated[assets[i].ID] = true
+		}
 	}
-	return reachOverlay{exposed: exposedSeedSet(edges), hops: hops, runsAs: runsAsIdentities(edges, hops), identityDropped: dropped, claimed: claimed}
+	return reachOverlay{exposed: exposedSeedSet(edges), hops: hops, runsAs: runsAsIdentities(edges, hops),
+		identityDropped: dropped, claimed: claimed, uncorrelated: uncorrelated}
 }
 
 // signalsFor overlays the topology-derived fields onto a resource's finding-derived
 // signals. notReached is ReachNone when the edge fetch was complete and ReachUnknown
 // when it was not (fail open — see streamNodeRows). A node whose own metadata
-// claims an exposure no edge draws is unknown either way. rollup is the whole finding
+// claims an exposure no edge draws is unknown either way, and so is one first
+// seen after the sweep's view. rollup is the whole finding
 // rollup s came from: toxic_combo reads the privesc count of the identities the
 // node executes as, not its own.
 func (o reachOverlay) signalsFor(id string, s NodeSignals, rollup map[string]NodeSignals, notReached int) NodeSignals {
@@ -187,7 +201,7 @@ func (o reachOverlay) signalsFor(id string, s NodeSignals, rollup map[string]Nod
 		if h == beyondReach {
 			s.InternetHops = ReachUnknown
 		}
-	} else if o.claimed[id] {
+	} else if o.claimed[id] || o.uncorrelated[id] {
 		s.InternetHops = ReachUnknown
 	} else {
 		s.InternetHops = notReached

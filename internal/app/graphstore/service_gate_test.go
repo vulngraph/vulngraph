@@ -32,7 +32,7 @@ type countingAssets struct {
 
 func (s countingAssets) ListAll(context.Context, asset.SyncProjection) (asset.AssetSyncResult, error) {
 	*s.reads++
-	return asset.AssetSyncResult{Assets: s.a}, nil
+	return asset.AssetSyncResult{Assets: correlatedFixture(s.a)}, nil
 }
 
 type gateFixture struct {

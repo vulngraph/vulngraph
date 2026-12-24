@@ -894,7 +894,7 @@ func TestClassifyMustFix_IdentityNotDemotedByNetworkUnreachability(t *testing.T)
 //   - unintended → you just changed the classifier by accident; fix the code.
 //
 // Set for enrichcache v13 (the routine reason reads "no exploitability evidence").
-const classifyMustFixPin = "23133de5446b71f0330eb36bbf0c59e007e25e7cad4b07c2619d95d3ebad93c6"
+const classifyMustFixPin = "435a8758b4e2511c535fb2e4c9a30fa0e879e971aabc844a124895572e328fc7"
 
 func TestClassifyMustFixDecisionTableIsPinned(t *testing.T) {
 	bools := []bool{false, true}

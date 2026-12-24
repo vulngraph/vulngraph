@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,8 +28,11 @@ import (
 
 type processFunc func(context.Context, []Input) error
 
-func (f processFunc) ProcessEnrichment(ctx context.Context, inputs []Input) error {
-	return f(ctx, inputs)
+func (f processFunc) ProcessEnrichment(ctx context.Context, inputs []Input) (int, error) {
+	if err := f(ctx, inputs); err != nil {
+		return 0, err
+	}
+	return len(inputs), nil
 }
 
 func pendingStore(t *testing.T) (*Repo, string) {
@@ -461,7 +465,9 @@ func TestRunningWakeupHandsUrgentPriorityToNextSlice(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: "handoff-priority"}}, 4))
-	startPending(t, ctx, client)
+	// Jobs inherit the start context's deadline; this test's 20 seconds would
+	// leave less than pageReserve, so every slice would yield after one page.
+	startPending(t, t.Context(), client)
 	requireEmpty(t, ctx, repo)
 	require.Equal(t, int64(17), calls.Load())
 	jobs, err := client.JobList(ctx, river.NewJobListParams().Kinds("enrich_batch"))
@@ -547,4 +553,49 @@ func TestHandoffCarriesProducerCursorAcrossFailure(t *testing.T) {
 	require.Error(t, err)
 	require.NoError(t, repo.pool.QueryRow(ctx, "SELECT count(*) FROM river_job WHERE kind='pending_test_chain' AND args->>'step'='99'").Scan(&total))
 	require.Zero(t, total, "a failed completion rolls its successor back")
+}
+
+// firstOnly handles one input per page, the way the batch processor reports a
+// page its preparation budget cut after the first finding.
+type firstOnly struct {
+	mu   sync.Mutex
+	seen map[string]int
+}
+
+func (p *firstOnly) ProcessEnrichment(_ context.Context, inputs []Input) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.seen[inputs[0].ID]++
+	return 1, nil
+}
+
+// A page the processor cut is acknowledged only up to what it handled: the
+// rest stays pending, the slice yields to a successor, and every finding is
+// scored exactly once, none passed as done unscored.
+func TestCutPageAcknowledgesOnlyHandledInputs(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	repo, schema := pendingStore(t)
+	var ids []string
+	for i := 0; len(ids) < 3; i++ {
+		if id := fmt.Sprintf("cut-%d", i); shardFor(id) == shardFor("cut-0") {
+			ids = append(ids, id)
+		}
+	}
+	proc := &firstOnly{seen: map[string]int{}}
+	workers := river.NewWorkers()
+	river.AddWorker(workers, &Worker{Repo: repo, Processor: proc})
+	client, err := river.NewClient(riverpgxv5.New(repo.pool), &river.Config{Schema: schema, Workers: workers,
+		Queues: map[string]river.QueueConfig{"enrich": {MaxWorkers: 2}}, FetchCooldown: time.Millisecond, FetchPollInterval: 10 * time.Millisecond})
+	require.NoError(t, err)
+	inputs := make([]Input, len(ids))
+	for i, id := range ids {
+		inputs[i] = Input{ID: id, Source: "source"}
+	}
+	require.NoError(t, repo.Enqueue(ctx, client, inputs, 2))
+	startPending(t, ctx, client)
+	requireEmpty(t, ctx, repo)
+	proc.mu.Lock()
+	defer proc.mu.Unlock()
+	require.Equal(t, map[string]int{ids[0]: 1, ids[1]: 1, ids[2]: 1}, proc.seen)
 }

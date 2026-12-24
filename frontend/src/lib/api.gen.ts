@@ -6455,7 +6455,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A workload's pods could not be read, or walking them failed, so its reach was not measured. */
+            /** @description The walk was not measured: no full correlation sweep completed within the edge freshness window (48 hours) or its marker could not be read, the asset was first seen after the newest sweep, or a workload's pods could not be read or walked. The detail says which; an empty radius is never returned in their place. */
             503: {
                 headers: {
                     [name: string]: unknown;

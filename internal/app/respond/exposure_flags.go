@@ -30,6 +30,12 @@ type ExposureFlags struct {
 	// EdgeKnown means the edge read completed, or the finding has no resource
 	// to query. False (read failed, no lineage seam) is exposure unmeasured.
 	EdgeKnown bool
+	// EdgeUnknown says why EdgeKnown is false (asset.ExposureUnknown). The
+	// decision fingerprint files an outage (ExposureUnknownNoSweep) with the
+	// blast walk's parts, leaves out a re-collected asset awaiting the next
+	// sweep, and keeps every other reason as context (fingerprintParts). Not
+	// served: EdgeKnown says it is unknown to a reader.
+	EdgeUnknown asset.ExposureUnknown `json:"-"`
 }
 
 // Measured reports whether both evidence sources were read, so that the absence

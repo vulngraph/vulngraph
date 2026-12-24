@@ -161,6 +161,7 @@ var livenessExemptAssetQueries = map[string]string{
 	"insertAssets":               "an INSERT, not a read",
 	"insertSweep":                "an INSERT into correlate_sweeps, not an assets read",
 	"latestSweep":                "reads correlate_sweeps, not the assets table",
+	"assetFirstSeen":             "asks when the asset was first observed, to judge whether a completed correlation sweep could have held it; it reads one id's history, not inventory, and a dead asset's blast walk must still answer.",
 	"assetWrittenAt":             "asks when the asset's newest row was written, to judge whether a completed sweep could have seen it; liveness is the question's subject, not a filter on it, and a dead asset's page must still answer.",
 	"selectChangeLog":            "reads asset_change_log, a plain append-only audit log — not the assets table",
 	"assetArgMaxSelect":          "the shared id-lookup SELECT prefix; the gate belongs to whichever reader composes it, and its two composers (selectAsset, ByIDs) are exempt below",

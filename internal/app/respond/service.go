@@ -224,11 +224,12 @@ func (s *Service) blastRadiusFor(ctx context.Context, resourceID string) (radius
 	if err == nil {
 		return br, true
 	}
-	if errors.Is(err, asset.ErrBlastUnwalkable) {
-		// The seed is real, but no walk measures it (its type, or a reach of
-		// sentinels only): keep the seed (it carries the provenance) and the
-		// error's reason, and report the radius unmeasured.
-		br.UnmeasuredReason = asset.BlastUnwalkableReason(err)
+	if errors.Is(err, asset.ErrBlastUnwalkable) || errors.Is(err, asset.ErrBlastStale) {
+		// The seed is real, but no walk measures it (its type, a reach of
+		// sentinels only, or no current correlation sweep behind it): keep the
+		// seed (it carries the provenance) and the error's reason, and report
+		// the radius unmeasured.
+		br.UnmeasuredReason, br.SweepOutage = asset.BlastUnmeasuredReason(err), asset.SweepOutage(err)
 		return br, false
 	}
 	if errors.Is(err, asset.ErrDeleted) {
@@ -247,8 +248,8 @@ func (s *Service) blastRadiusFor(ctx context.Context, resourceID string) (radius
 		return asset.BlastRadius{}, false
 	}
 	br, err = s.blast.BlastRadius(ctx, resolved, blastDepth)
-	if errors.Is(err, asset.ErrBlastUnwalkable) {
-		br.UnmeasuredReason = asset.BlastUnwalkableReason(err)
+	if errors.Is(err, asset.ErrBlastUnwalkable) || errors.Is(err, asset.ErrBlastStale) {
+		br.UnmeasuredReason, br.SweepOutage = asset.BlastUnmeasuredReason(err), asset.SweepOutage(err)
 		return br, false
 	}
 	if err != nil {
@@ -312,16 +313,18 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 	// conclusion is skipped, further down, once the freshly recomputed
 	// outcome is compared against the cached one — every step through the
 	// gate still runs on every Decide.
-	fp := reasoncache.Fingerprint(reasoncache.FingerprintInput{
+	fpIn := reasoncache.FingerprintInput{
 		FindingID: f.ID, CheckID: f.CheckID, Type: f.Type,
 		ScoreBand: f.ScoreBand, KnownExploited: f.KnownExploited,
 		BlastAssetIDs: assetIDs(br.Assets), BlastTruncated: br.Truncated, SeedID: f.ResourceID,
-		Extra: pack.fingerprintExtra(),
-	})
-	plan, reused, cachedEntry, err := s.planFor(ctx, &pack, fp)
+	}
+	fpIn.Extra, fpIn.SweepExtra = pack.fingerprintParts()
+	fp := reasoncache.Fingerprint(fpIn)
+	plan, reused, cachedEntry, err := s.planFor(ctx, &pack, fp, outageContext(br, fpIn))
 	if err != nil {
 		return Decision{}, err
 	}
+	outage := freshnessOnly(reused, fp, cachedEntry)
 
 	// Note when a remediate/modify plan targets a resource type the
 	// in-cluster executor has no wired action for — useful triage context on
@@ -473,7 +476,8 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 	// and the skip would have hidden them permanently. EscalationReason
 	// derives from exactly these inputs (gate outcome, class, CoVe), so it is
 	// covered transitively.
-	skipRecord := reused &&
+	// A freshnessOnly reuse is not recorded (blast_stale.go).
+	skipRecord := outage || reused &&
 		cachedEntry.Outcome == string(d.Outcome) &&
 		cachedEntry.ActionClass == string(plan.ActionClass) &&
 		cachedEntry.ConfidenceBand == d.ConfidenceBand &&
@@ -496,7 +500,7 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 				_ = err // the injected notifier (cmd/graph multiDecisionNotifier) logs failures
 			}
 		}
-	} else if s.repeatTracker != nil {
+	} else if s.repeatTracker != nil && !outage {
 		// This IS the repeat — a byte-identical conclusion that is
 		// deliberately not audited above. Register it on the reasoning cache's
 		// counter so the escalation-hotspot panel can still see it. Best-effort:
@@ -519,28 +523,29 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 	// refreshing it on every divergence would let a finding whose outcome
 	// flips frequently keep its original LLM plan text forever. Only a fresh
 	// reason moves it.
-	if s.cache != nil && (!reused || !skipRecord) {
+	if s.cache != nil && !outage && (!reused || !skipRecord || cachedEntry.ContextFingerprint == "") {
 		decidedAt := d.DecidedAt
 		if reused {
 			decidedAt = cachedEntry.DecidedAt
 		}
 		_ = s.cache.Put(ctx, reasoncache.Entry{
-			FindingID:        f.ID,
-			Fingerprint:      fp,
-			ActionClass:      string(plan.ActionClass),
-			Summary:          plan.Summary,
-			Rationale:        plan.Rationale,
-			Outcome:          string(outcome),
-			ConfidenceBand:   string(conf.Band),
-			ConfidenceScore:  conf.Score,
-			EffectiveN:       conf.EffectiveN,
-			SampleCount:      conf.SampleCount,
-			BlastRadius:      blastCount,
-			BlastRadiusKnown: blastKnown,
-			CoVeConcerns:     cove.concerns,
-			EscalationReason: escalationReason,
-			SafetyBand:       safety,
-			DecidedAt:        decidedAt,
+			FindingID:          f.ID,
+			Fingerprint:        fp,
+			ContextFingerprint: reasoncache.ContextFingerprint(fpIn),
+			ActionClass:        string(plan.ActionClass),
+			Summary:            plan.Summary,
+			Rationale:          plan.Rationale,
+			Outcome:            string(outcome),
+			ConfidenceBand:     string(conf.Band),
+			ConfidenceScore:    conf.Score,
+			EffectiveN:         conf.EffectiveN,
+			SampleCount:        conf.SampleCount,
+			BlastRadius:        blastCount,
+			BlastRadiusKnown:   blastKnown,
+			CoVeConcerns:       cove.concerns,
+			EscalationReason:   escalationReason,
+			SafetyBand:         safety,
+			DecidedAt:          decidedAt,
 		})
 	}
 
@@ -634,8 +639,10 @@ func (s *Service) Context(ctx context.Context, f finding.Finding) (ContextPack, 
 // A cached plan is cleaned (CleanPlanText) and then reused only when it
 // passes CheckPlanText, the order parsePlan applies to a fresh one: an entry
 // written before a rule existed ("x", "placeholder", "none.”}<br>") is
-// deleted and reasoned again, never replayed for up to maxCacheAge.
-func (s *Service) planFor(ctx context.Context, pack *ContextPack, fp string) (Plan, bool, reasoncache.Entry, error) {
+// deleted and reasoned again, never replayed for up to maxCacheAge. During a
+// correlation outage, ctxFP (outageContext) also matches a plan whose context
+// fingerprint is unchanged: see freshnessOnly.
+func (s *Service) planFor(ctx context.Context, pack *ContextPack, fp, ctxFP string) (Plan, bool, reasoncache.Entry, error) {
 	var prior reasoncache.Entry
 	if s.cache != nil {
 		if cached, err := s.cache.Get(ctx, pack.Finding.ID); err == nil {
@@ -648,7 +655,7 @@ func (s *Service) planFor(ctx context.Context, pack *ContextPack, fp string) (Pl
 					log.FromContext(ctx).Warn().Err(delErr).Str("finding_id", pack.Finding.ID).
 						Msg("respond: invalidating the unusable cached plan failed; a fresh plan overwrites it")
 				}
-			} else if cached.Fingerprint == fp && s.now().Sub(cached.DecidedAt) < maxCacheAge {
+			} else if (cached.Fingerprint == fp || ctxFP != "" && cached.ContextFingerprint == ctxFP) && s.now().Sub(cached.DecidedAt) < maxCacheAge {
 				s.observeReasonCacheLookup(true)
 				return Plan{
 					ActionClass: ActionClass(cached.ActionClass),

@@ -63,13 +63,16 @@ func TestEnvelopeDeletedCorrelationTraversal(t *testing.T) {
 	}()
 	var assets []asset.Asset
 	for _, id := range []string{a, b, c} {
-		assets = append(assets, asset.Asset{ID: id, Name: id, Type: "iam_role", Provider: asset.ProviderAWS, AccountID: id, LastSeen: observed})
+		assets = append(assets, asset.Asset{ID: id, Name: id, Type: "iam_role", Provider: asset.ProviderAWS, AccountID: id, LastSeen: observed,
+			FirstDiscoveredAt: observed.Add(-24 * time.Hour)})
 	}
 	edges := []asset.Edge{
 		{SrcID: a, SrcType: "iam_role", DstID: b, DstType: "iam_role", EdgeType: "can_assume", Properties: map[string]string{"origin": "correlate", "rule": "synthetic_delayed_rule"}},
 		{SrcID: b, SrcType: "iam_role", DstID: c, DstType: "iam_role", EdgeType: "can_assume", Properties: map[string]string{"origin": "correlate", "rule": "synthetic_delayed_rule"}},
 	}
 	require.NoError(t, inv.Ingest(ctx, assets, edges))
+	// A correlation sweep after every asset was first seen stands behind the walks.
+	require.NoError(t, repo.RecordSweep(ctx, asset.ExposureReachabilityRule, time.Now()))
 	proof := time.Now().UTC()
 	proven, err := proofs.RecordAssetDeletions(ctx, "synthetic-deletion-owner", []string{b}, proof)
 	require.NoError(t, err)
@@ -176,7 +179,8 @@ func TestEnvelopeDeletedCorrelationTraversal(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "deleted-edge-readback.json"), data, 0600))
 
 	// Absence without a proof remains unknown, including a virtual middle node.
-	require.NoError(t, inv.Ingest(ctx, []asset.Asset{{ID: d, Name: d, Type: "iam_role", Provider: asset.ProviderAWS, LastSeen: time.Now()}}, []asset.Edge{
+	require.NoError(t, inv.Ingest(ctx, []asset.Asset{{ID: d, Name: d, Type: "iam_role", Provider: asset.ProviderAWS, LastSeen: time.Now(),
+		FirstDiscoveredAt: observed.Add(-24 * time.Hour)}}, []asset.Edge{
 		{SrcID: d, SrcType: "iam_role", DstID: unknown, DstType: "iam_role", EdgeType: "can_assume"},
 		{SrcID: unknown, SrcType: "iam_role", DstID: c, DstType: "iam_role", EdgeType: "can_assume"},
 	}))

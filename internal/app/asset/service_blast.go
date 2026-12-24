@@ -3,6 +3,8 @@ package asset
 import (
 	"context"
 	"fmt"
+	"sync"
+	"time"
 
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
@@ -19,7 +21,9 @@ type blastWalk struct {
 // An attacker-direction walk from a seed whose type the graph cannot walk
 // (graphschema.BlastUnwalkedReason) is not run: it returns the seed alone and
 // a *BlastUnwalkableError, because its empty reach would read as "touches
-// nothing". Sentinel nodes the walk reaches go to Sentinels, never Assets.
+// nothing". Nor is a walk no current correlation sweep stands behind
+// (SweepCovers): it returns the seed alone and a *BlastStaleError. Sentinel
+// nodes the walk reaches go to Sentinels, never Assets.
 func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth int, dir Direction) (BlastRadius, error) {
 	seed, err := s.repo.GetAsset(ctx, seedID)
 	if err != nil {
@@ -28,6 +32,8 @@ func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth in
 	if maxDepth <= 0 {
 		maxDepth = graphschema.BlastDepthFor(seed.Type)
 	}
+	// The seed row is in hand: the sweep check reads no first-seen time.
+	ctx = WithFirstSeen(ctx, seed)
 	result := BlastRadius{SeedID: seedID, Assets: []Asset{seed}, MaxDepth: maxDepth}
 	if dir == DirAttack {
 		if err := BlastUnwalkable(seed.Type); err != nil {
@@ -130,6 +136,118 @@ func (s *Service) BlastRadiusAccounts(ctx context.Context, seedID string, maxDep
 	return out, nil
 }
 
+// BlastCorrelated returns nil when a current full correlation sweep stands
+// behind a walk from the asset id (SweepCovers), and a *BlastStaleError
+// otherwise. Every blast path checks it before trusting what it walked: the
+// ClickHouse walk here, and the graph engine's walk and count, whose topology
+// is loaded from the same edges. An id with no asset row is ErrNotFound, the
+// answer a walk from it gives, never stale: nothing will ever correlate it.
+//
+// The first-seen time comes from the ctx's memo (WithFirstSeen) when it holds
+// one, so a caller holding the asset row reads nothing.
+func (s *Service) BlastCorrelated(ctx context.Context, id string) error {
+	first, err := s.firstSeen(ctx, id)
+	if err != nil {
+		return fmt.Errorf("BlastCorrelated: %w", err)
+	}
+	// An unreadable marker is a stale one: nothing then vouches for the edges.
+	sweep, err := s.latestSweepCached(ctx)
+	if err != nil {
+		return fmt.Errorf("BlastCorrelated: %w: %w", &BlastStaleError{Why: StaleMarkerError}, err)
+	}
+	return SweepCovers(Asset{ID: id, FirstDiscoveredAt: first}, sweep, s.now())
+}
+
+type firstSeenMemoKey struct{}
+
+// firstSeenMemo holds the first-seen times of the assets one unit of work
+// already knows, keyed by id.
+type firstSeenMemo struct {
+	mu   sync.Mutex
+	seen map[string]time.Time
+}
+
+// WithFirstSeen returns ctx carrying a memo of first-seen times, filled from
+// known (asset rows the caller already holds) and from every read
+// BlastCorrelated makes under it. One enrichment, whose scoring and must-fix
+// walks share a seed, then reads it at most once, and with the seed in hand
+// not at all. A known asset without a first-seen time is not remembered (the
+// row in hand may be a projection that left it out), so it is read. A ctx that
+// already carries a memo keeps it, with known added.
+func WithFirstSeen(ctx context.Context, known ...Asset) context.Context {
+	m, ok := ctx.Value(firstSeenMemoKey{}).(*firstSeenMemo)
+	if !ok {
+		m = &firstSeenMemo{seen: map[string]time.Time{}}
+		ctx = context.WithValue(ctx, firstSeenMemoKey{}, m)
+	}
+	m.mu.Lock()
+	for _, a := range known {
+		if first := FirstSeen(a); a.ID != "" && !first.IsZero() {
+			m.seen[a.ID] = first
+		}
+	}
+	m.mu.Unlock()
+	return ctx
+}
+
+// firstSeen answers from the ctx's memo, or reads the asset's first-seen time
+// and remembers it. A failed or absent read is not remembered.
+func (s *Service) firstSeen(ctx context.Context, id string) (time.Time, error) {
+	m, _ := ctx.Value(firstSeenMemoKey{}).(*firstSeenMemo)
+	if m != nil {
+		m.mu.Lock()
+		first, ok := m.seen[id]
+		m.mu.Unlock()
+		if ok {
+			return first, nil
+		}
+	}
+	first, err := s.repo.AssetFirstSeen(ctx, id)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if m != nil {
+		m.mu.Lock()
+		m.seen[id] = first
+		m.mu.Unlock()
+	}
+	return first, nil
+}
+
+// sweepMarkerTTL is how long BlastCorrelated reuses a read of the sweep
+// marker. Enrichment asks once per finding; the marker moves once per sweep
+// (30 minutes) and goes stale over 48 hours, so a minute-old read decides the
+// same, without a sequentially consistent read per finding.
+const sweepMarkerTTL = time.Minute
+
+// sweepMarkerCache remembers the last successful marker read. A failed read is
+// not remembered: the next caller reads again.
+type sweepMarkerCache struct {
+	mu    sync.Mutex
+	at    time.Time
+	sweep Sweep
+}
+
+func (s *Service) latestSweepCached(ctx context.Context) (Sweep, error) {
+	now := s.now()
+	c := &s.sweepMarker
+	c.mu.Lock()
+	if !c.at.IsZero() && now.Sub(c.at) < sweepMarkerTTL {
+		sweep := c.sweep
+		c.mu.Unlock()
+		return sweep, nil
+	}
+	c.mu.Unlock()
+	sweep, err := s.repo.LatestSweep(ctx, ExposureReachabilityRule)
+	if err != nil {
+		return Sweep{}, err
+	}
+	c.mu.Lock()
+	c.at, c.sweep = now, sweep
+	c.mu.Unlock()
+	return sweep, nil
+}
+
 func blastNodeIDs(nodes []endpoint) []string {
 	ids := make([]string, len(nodes))
 	for i, ep := range nodes {
@@ -146,6 +264,9 @@ func (s *Service) walkBlastRadius(ctx context.Context, seedID string, maxDepth i
 	}
 	if deleted[seedID] {
 		return result, fmt.Errorf("BlastRadius: seed: %w: %w", ErrNotFound, ErrDeleted)
+	}
+	if err := s.BlastCorrelated(ctx, seedID); err != nil {
+		return result, fmt.Errorf("BlastRadius: %w", err)
 	}
 	seen := map[string]bool{seedID: true}
 	seenEdge := map[string]bool{}

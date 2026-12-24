@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/enrichcache"
@@ -174,6 +175,10 @@ type blastGraph interface {
 type blastAssets interface {
 	BlastRadius(ctx context.Context, seedID string, maxDepth int) (asset.BlastRadius, error)
 	ResolveID(ctx context.Context, identifier string) (string, error)
+	// BlastCorrelated vouches for the adjacency's walk: the adjacency is
+	// loaded from the same graph_edges, so with no current correlation sweep
+	// behind the seed its answer is unmeasured, as the ClickHouse walk's is.
+	BlastCorrelated(ctx context.Context, id string) error
 }
 
 // ResolveID canonicalizes a finding's ResourceID to an asset ID. Delegated to
@@ -256,10 +261,10 @@ func (k *engineBlastProvider) BlastRadius(ctx context.Context, seedID string, ma
 			}
 			allAssets = append(allAssets, n)
 			if len(allAssets) >= engineBlastMaxNodes {
-				return asset.BlastRadius{
+				return k.correlated(ctx, asset.BlastRadius{
 					SeedID: seedID, Assets: allAssets, Edges: allEdges, Sentinels: sentinels,
 					MaxDepth: maxDepth, Truncated: true,
-				}, nil
+				})
 			}
 		}
 
@@ -279,9 +284,19 @@ func (k *engineBlastProvider) BlastRadius(ctx context.Context, seedID string, ma
 		return k.assets.BlastRadius(ctx, seedID, maxDepth)
 	}
 
-	return asset.BlastRadius{
+	return k.correlated(ctx, asset.BlastRadius{
 		SeedID: seedID, Assets: allAssets, Edges: allEdges, Sentinels: sentinels, MaxDepth: maxDepth,
-	}, nil
+	})
+}
+
+// correlated returns an adjacency walk only when a current correlation sweep
+// stands behind its seed; otherwise the seed alone and the stale error, as the
+// ClickHouse walk answers it.
+func (k *engineBlastProvider) correlated(ctx context.Context, br asset.BlastRadius) (asset.BlastRadius, error) {
+	if err := k.assets.BlastCorrelated(ctx, br.SeedID); err != nil {
+		return asset.BlastRadius{SeedID: br.SeedID, Assets: br.Assets[:1], MaxDepth: br.MaxDepth}, fmt.Errorf("engine blast: %w", err)
+	}
+	return br, nil
 }
 
 // ─── Supply-chain exposure via the graph engine ──────────────────────────────────────────

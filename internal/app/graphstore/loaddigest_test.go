@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -93,7 +94,7 @@ func popcount64(x uint64) int {
 
 func mustDigest(t *testing.T, a []asset.Asset, e []asset.Edge, s map[string]NodeSignals) loadDigest {
 	t.Helper()
-	d, err := computeLoadDigest(a, e, newReachOverlay(nil, e), s, true)
+	d, err := computeLoadDigest(a, e, newReachOverlay(nil, e, time.Time{}), s, true)
 	require.NoError(t, err)
 	return d
 }
@@ -171,7 +172,7 @@ func TestLoadDigest_TopoChangeDetected(t *testing.T) {
 	for name, mut := range cases {
 		t.Run(name, func(t *testing.T) {
 			a, e, reach := mut()
-			got, err := computeLoadDigest(a, e, newReachOverlay(nil, e), sigs, reach)
+			got, err := computeLoadDigest(a, e, newReachOverlay(nil, e, time.Time{}), sigs, reach)
 			require.NoError(t, err)
 			require.NotEqual(t, base.Topo, got.Topo, "%s must change the topology digest", name)
 		})

@@ -208,18 +208,13 @@ func (s *Service) prepare(ctx context.Context, f finding.Finding, sources []Sour
 	// One finding's scoring and must-fix assessment size its blast radius
 	// once (blastMemo); the memo ends with this finding.
 	ctx = withBlastMemo(ctx)
-	factors, unmeasured := s.gather(ctx, f, sources)
-	score := Aggregate(factors)
 
-	f.Score = score.Value
-	f.ScoreBand = string(score.Band)
-	f.EnrichedAt = s.now()
-
-	// The finding's asset, fetched once and shared by the safety and must-fix
-	// assessments below — each doing its own point lookup saturated ClickHouse
-	// (the assets sort key can't serve WHERE id = ?). The seed may legitimately
-	// not exist yet (a resource not yet correlated into the graph) — a zero
-	// asset, not an error, matching both assessors' fail-open semantics.
+	// The finding's asset, fetched once and shared by the blast sweep check,
+	// the safety and the must-fix assessments — each doing its own point
+	// lookup saturated ClickHouse (the assets sort key can't serve WHERE id = ?).
+	// The seed may legitimately not exist yet (a resource not yet correlated
+	// into the graph) — a zero asset, not an error, matching the assessors'
+	// fail-open semantics.
 	var seed asset.Asset
 	var sr seedRead
 	if s.safety != nil && f.ResourceID != "" {
@@ -228,6 +223,19 @@ func (s *Service) prepare(ctx context.Context, f finding.Finding, sources []Sour
 	} else if s.safety != nil {
 		sr.fetched = true // no resource: nothing to fetch, and nothing unmeasured
 	}
+	// Every blast walk of this finding asks whether a sweep covers the seed;
+	// with the row in hand none of them reads its first-seen time again.
+	ctx = asset.WithFirstSeen(ctx)
+	if sr.fetched && sr.err == nil {
+		ctx = asset.WithFirstSeen(ctx, seed)
+	}
+
+	factors, unmeasured, awaitingSweep := s.gather(ctx, f, sources)
+	score := Aggregate(factors)
+
+	f.Score = score.Value
+	f.ScoreBand = string(score.Band)
+	f.EnrichedAt = s.now()
 
 	// Structural safety (safety.go) and evidence-backed must-fix (mustfix.go) are
 	// independent computations over the same already-fetched seed — neither
@@ -347,6 +355,7 @@ func (s *Service) prepare(ctx context.Context, f finding.Finding, sources []Sour
 	}
 
 	score.Unmeasured = unmeasured
+	score.AwaitingSweep = awaitingSweep
 	score.Owner, score.Environment = owner, env
 	score.MustFixClass = f.MustFixClass
 	return preparedEnrichment{finding: f, score: score, trustEntry: seed.Metadata["trust_entry"]}, nil
@@ -394,7 +403,7 @@ func (s *Service) FactorsAsOf(ctx context.Context, findingID string) ([]Factor, 
 // is logged and reported unmeasured — enrichment still produces a score from
 // the rest. An erroring source's factor is kept only if it says it applied
 // (a fail-safe ceiling; see Source.Evaluate).
-func (s *Service) gather(ctx context.Context, f finding.Finding, sources []Source) (factors []Factor, unmeasured []string) {
+func (s *Service) gather(ctx context.Context, f finding.Finding, sources []Source) (factors []Factor, unmeasured, awaitingSweep []string) {
 	logger := log.FromContext(ctx)
 	ctx = withDeployMemo(ctx)
 	var (
@@ -443,6 +452,9 @@ func (s *Service) gather(ctx context.Context, f finding.Finding, sources []Sourc
 			if err != nil {
 				unmeasured = append(unmeasured, src.Name())
 			}
+			if asset.SweepOutage(err) {
+				awaitingSweep = append(awaitingSweep, src.Name())
+			}
 			if applied {
 				factors = append(factors, factor)
 			}
@@ -450,5 +462,6 @@ func (s *Service) gather(ctx context.Context, f finding.Finding, sources []Sourc
 	}
 	wg.Wait()
 	sort.Strings(unmeasured)
-	return factors, unmeasured
+	sort.Strings(awaitingSweep)
+	return factors, unmeasured, awaitingSweep
 }

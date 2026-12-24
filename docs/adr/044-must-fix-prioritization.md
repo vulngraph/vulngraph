@@ -244,3 +244,39 @@ unknown. It is never `must_fix` without reach evidence. This keeps both invarian
 evidence does not demote it (blank was a silent demotion in practice), and KEV is never demoted.
 
 The enrichment logic version moved to v15, so findings whose class moves re-enrich once.
+
+## Amendment (2026-12-24) — blast radius needs a current correlation sweep
+
+Staged correlation failed every run for about a day in production. A failed sweep publishes
+nothing and writes no marker, and the edges it last wrote age out of every reader 48 hours after
+their last stamp. Reach already degraded on the stale exposure marker; blast radius did not. Once
+the IAM edges aged out a role "touched nothing", which reads as safe, and before that an asset
+added after the last good sweep had no role and no assume paths, a measured 0.
+
+Decision: a blast walk is trusted only when a full correlation sweep stands behind it
+(`asset.SweepCovers`). The sweep must have completed within the edge freshness window, and the
+seed must have been first seen before the sweep's inventory view, less `FirstSeenInsertMargin`
+(the 30-minute sync job timeout plus clock skew; first-seen is stamped when collection starts and
+the row lands within the job). The marker is the exposure rule's, which is written only after
+every rule's edges, annotations and withdrawals of a full sweep; an unreadable marker is stale.
+Otherwise the walk returns `asset.ErrBlastStale` with its reason. The check sits at each place
+graph edges are walked for blast: `asset.Service.walkBlastRadius` (the ClickHouse walk and its
+account summary), the engine's retained-adjacency walk (`engineBlastProvider`), and the engine
+count in enrichment (`enrich.BlastRadius.Sweep`, without which the engine count is not asked).
+Enrichment reports the source unmeasured as not ready, so the finding is enriched again once a
+sweep covers it. Must-fix holds a privilege-escalation path whose blast was so unmeasured at
+`elevated` rather than `routine`. The graph reach walk reads a node first seen after the sweep's
+view as `ReachUnknown`, never `ReachNone` (`EdgeSyncResult.ExposureView`, carried in the
+snapshot). First-seen does not change on re-collection, so the load digest's topology half stays
+stable. The enrichment logic version moved to v16 and the graph schema load revision to 7.
+
+Costs and side effects. The check takes the seed's first-seen time from the row enrichment already
+fetched (`asset.WithFirstSeen`), or reads it once per finding; the marker read is reused for a
+minute. A resource with no asset row is `ErrNotFound`, answered as before, never stale. A finding
+unmeasured only for want of any current sweep (`Score.AwaitingSweep`) is retried every 2 hours,
+not 30 minutes, so an outage does not re-enrich the estate every half hour. During an outage a
+decision reuses its cached plan only when its fingerprint without the blast walk's parts
+(`reasoncache.ContextFingerprint`, stored as `context_fingerprint`) is unchanged; it is then not
+recorded, notified, counted as a repeat or cached (`respond.freshnessOnly`). Any other change (band,
+KEV, check, exposure) reasons as usual. A resource the newest sweep has not reached is no outage. The class an
+outage can raise, `elevated`, does not alert.

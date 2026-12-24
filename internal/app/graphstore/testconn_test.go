@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -115,7 +116,7 @@ func queryRows(t *testing.T, conn *testConn, q string) [][]any {
 
 // bulkSync loads a graph with a complete reach edge set.
 func bulkSync(ctx context.Context, c *testConn, assets []asset.Asset, edges []asset.Edge, sigByResource map[string]NodeSignals) error {
-	_, err := bulkSyncCopy(ctx, c, assets, edges, newReachOverlay(nil, edges), sigByResource, true, nil, nil)
+	_, err := bulkSyncCopy(ctx, c, assets, edges, newReachOverlay(nil, edges, time.Time{}), sigByResource, true, nil, nil)
 	return err
 }
 

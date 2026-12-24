@@ -149,6 +149,9 @@ var errNeedsClickHouse = errors.New("answered by ClickHouse, which this test has
 // walk that lost neighbours to pruning is ClickHouse's to measure).
 type seedOnlyConfirmer struct{ svc *graphstore.Service }
 
+// BlastCorrelated stands in for a correlation sweep that covers every seed.
+func (seedOnlyConfirmer) BlastCorrelated(context.Context, string) error { return nil }
+
 func (c seedOnlyConfirmer) BlastRadius(_ context.Context, seedID string, maxDepth int) (asset.BlastRadius, error) {
 	seed, _ := c.svc.BlastSeed(seedID)
 	_, nodes, lowerBound, _ := c.svc.TryBlastExpand([]string{seedID})

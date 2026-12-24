@@ -136,16 +136,29 @@ func (w *EnrichWorker) clock() time.Time {
 // missing contribution would persist for a whole backstop period.
 const unmeasuredRetryAfter = 30 * time.Minute
 
+// sweepOutageRetryAfter is how soon a finding whose only unmeasured sources
+// await a correlation sweep (enrich.Score.AwaitingSweep: none completed within
+// the edge freshness window) is re-enriched. Retrying sooner measures nothing
+// until correlation recovers, and at unmeasuredRetryAfter an outage would
+// re-enrich, and re-decide, the whole estate every 30 minutes. Once a sweep
+// covers it, the finding is measured within this interval.
+const sweepOutageRetryAfter = 2 * time.Hour
+
 // cacheStamp is the EnrichedAt recorded in the change-gate cache. A score with
 // an unmeasured source is stamped as if enriched (backstop - retry) ago, so the
-// gate lets the next visit through after unmeasuredRetryAfter rather than after
-// the full backstop.
+// gate lets the next visit through after the retry interval rather than after
+// the full backstop: unmeasuredRetryAfter, or sweepOutageRetryAfter when every
+// unmeasured source awaits a correlation sweep.
 func (w *EnrichWorker) cacheStamp(score enrich.Score) time.Time {
 	now := w.clock()
-	if len(score.Unmeasured) == 0 || w.backstop() <= unmeasuredRetryAfter {
+	retry := unmeasuredRetryAfter
+	if len(score.Unmeasured) > 0 && len(score.AwaitingSweep) == len(score.Unmeasured) {
+		retry = sweepOutageRetryAfter
+	}
+	if len(score.Unmeasured) == 0 || w.backstop() <= retry {
 		return now
 	}
-	return now.Add(unmeasuredRetryAfter - w.backstop())
+	return now.Add(retry - w.backstop())
 }
 
 func (w *EnrichWorker) backstop() time.Duration {

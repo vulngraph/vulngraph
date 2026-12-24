@@ -67,4 +67,21 @@ func TestSweepMarkerAndWriteTimeRoundTrip(t *testing.T) {
 	missing, err := repo.AssetWrittenAt(ctx, "absent")
 	require.NoError(t, err)
 	require.True(t, missing.IsZero())
+
+	// First-seen is the earliest observation over every stored version, and a
+	// version with no first_discovered_at (the epoch) is no observation.
+	require.NoError(t, ch.Exec(ctx, `INSERT INTO assets (id,name,type,provider,region,account_id,endpoint,public_ip,private_ip,domain,
+		tags,metadata,risk_score,discovered_at,first_discovered_at,last_seen,synced_at) VALUES
+		('lb-1','lb','load_balancer','aws','r','a','','','','',map(),'{}',0,now(),toDateTime(0),now(),now())`))
+	firstSeen, err := repo.AssetFirstSeen(ctx, "lb-1")
+	require.NoError(t, err)
+	require.WithinDuration(t, time.Now(), firstSeen, 2*time.Minute)
+	require.NoError(t, ch.Exec(ctx, `INSERT INTO assets (id,name,type,provider,region,account_id,endpoint,public_ip,private_ip,domain,
+		tags,metadata,risk_score,discovered_at,first_discovered_at,last_seen,synced_at) VALUES
+		('lb-1','lb','load_balancer','aws','r','a','','','','',map(),'{}',0,now(),now() - INTERVAL 3 DAY,now(),now())`))
+	firstSeen, err = repo.AssetFirstSeen(ctx, "lb-1")
+	require.NoError(t, err)
+	require.WithinDuration(t, time.Now().Add(-72*time.Hour), firstSeen, 2*time.Minute, "the earliest observation on record")
+	_, err = repo.AssetFirstSeen(ctx, "absent")
+	require.ErrorIs(t, err, ErrNotFound, "no row is no asset")
 }

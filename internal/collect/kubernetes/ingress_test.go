@@ -113,7 +113,9 @@ func (a ingressChainAssets) ListAll(context.Context, asset.SyncProjection) (asse
 type ingressChainEdges []asset.Edge
 
 func (e ingressChainEdges) AllEdges(context.Context, asset.SyncProjection) (asset.EdgeSyncResult, error) {
-	return asset.EdgeSyncResult{Edges: e}, nil
+	// The sweep behind these edges evaluated the assets, which were first seen
+	// just now: its view is taken after their rows could have been written.
+	return asset.EdgeSyncResult{Edges: e, ExposureView: time.Now().Add(asset.FirstSeenInsertMargin + time.Minute)}, nil
 }
 func (ingressChainEdges) VerifyDepartedAssets(context.Context, []string) (map[string]bool, error) {
 	return nil, nil

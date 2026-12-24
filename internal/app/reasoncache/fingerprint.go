@@ -34,6 +34,12 @@ type FingerprintInput struct {
 	// signatures, provenance, impact — see respond's fingerprintExtra) so a
 	// change in the context the LLM reasons over re-reasons.
 	Extra []string
+	// SweepExtra are the Extra parts a correlation outage alone can change
+	// (respond's fingerprintParts): what the blast walk decides, and an
+	// exposure tier unknown only because no fresh exposure sweep stands
+	// behind the edges. Fingerprint hashes them with Extra, as one sorted
+	// list; ContextFingerprint leaves them out.
+	SweepExtra []string
 }
 
 // LogicVersion identifies the CURRENT reasoning-cache fingerprint scheme — the
@@ -120,7 +126,7 @@ func Fingerprint(in FingerprintInput) string {
 		}
 	}
 
-	extra := append([]string(nil), in.Extra...)
+	extra := append(append([]string(nil), in.Extra...), in.SweepExtra...)
 	sort.Strings(extra)
 	for _, e := range extra {
 		b.WriteString("x:")
@@ -130,4 +136,17 @@ func Fingerprint(in FingerprintInput) string {
 
 	sum := sha256.Sum256([]byte(b.String()))
 	return hex.EncodeToString(sum[:])
+}
+
+// ContextFingerprint is Fingerprint over everything but the blast-radius
+// membership and the parts an outage alone can change (SweepExtra).
+// respond.Decide compares it when no correlation sweep is current: the walk
+// then returns its seed alone and an edgeless resource's exposure reads
+// unknown, so the full fingerprint changes though nothing about the finding
+// did, and a plan whose context fingerprint still matches is reused rather
+// than reasoned again. Anything else that changed (band, KEV, check, an
+// exposure edge drawn or gone, and the rest of Extra) changes this one too.
+func ContextFingerprint(in FingerprintInput) string {
+	in.BlastAssetIDs, in.BlastTruncated, in.SweepExtra = nil, false, nil
+	return Fingerprint(in)
 }

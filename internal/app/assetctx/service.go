@@ -404,7 +404,7 @@ func (s *Service) addBlast(ctx context.Context, out map[string]any, a asset.Asse
 		return s.addWorkloadBlast(ctx, out, a, maxBR)
 	}
 	br, err := s.assets.BlastRadius(ctx, a.ID, graphschema.BlastDepthBySeed)
-	if reason := asset.BlastUnwalkableReason(err); reason != "" {
+	if reason := asset.BlastUnmeasuredReason(err); reason != "" {
 		out["blast_radius_known"], out["blast_radius_reason"] = false, reason
 		return "blast radius unmeasured (" + reason + ")"
 	}

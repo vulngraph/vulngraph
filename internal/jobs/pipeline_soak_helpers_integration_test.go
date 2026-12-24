@@ -116,6 +116,14 @@ func (s *soakBlast) BlastRadiusAccounts(ctx context.Context, seed string, depth 
 	return value, err
 }
 
+// BlastCorrelated is the production sweep gate (asset.Service), so the engine
+// count is vouched for as it is in the worker.
+func (s *soakBlast) BlastCorrelated(ctx context.Context, seed string) error {
+	err := s.assets.BlastCorrelated(ctx, seed)
+	s.observe(ctx, err)
+	return err
+}
+
 func (s *soakBlast) BlastRadiusCount(ctx context.Context, seed string, depth int) (int, error) {
 	value, err := s.graph.BlastRadiusCount(ctx, seed, depth)
 	s.observe(ctx, err)

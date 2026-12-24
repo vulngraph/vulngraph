@@ -99,12 +99,45 @@ type Sweep struct {
 }
 
 // ExposureReachabilityRule is the correlation rule whose full sweep decides
-// "no exposure edge" for an asset.
+// "no exposure edge" for an asset. Its marker is written only after every
+// rule's edges, annotations and withdrawals of a full sweep were written, so it
+// also stands behind the IAM and network edges a blast walk follows
+// (SweepCovers).
 const ExposureReachabilityRule = "internet_reachability"
 
 // ExposureTierUnknown is the exposure answer when it could not be established:
 // the edge read failed, or the collector could not grade the resource.
 const ExposureTierUnknown = "unknown"
+
+// ExposureUnknown says why an exposure tier is unknown (Service.ExposureAssess).
+// The zero value means the tier is an answer.
+type ExposureUnknown string
+
+const (
+	// ExposureUnknownReadFailed: the edge, marker or row read failed.
+	ExposureUnknownReadFailed ExposureUnknown = "read_failed"
+	// ExposureUnknownNotInInventory: no asset row names the resource.
+	ExposureUnknownNotInInventory ExposureUnknown = "not_in_inventory"
+	// ExposureUnknownNotEvaluated: no exposure rule evaluates its type.
+	ExposureUnknownNotEvaluated ExposureUnknown = "not_evaluated"
+	// ExposureUnknownClaimed: its own metadata claims an exposure, or that it
+	// could not be graded, which no edge draws (ExposureClaimed).
+	ExposureUnknownClaimed ExposureUnknown = "claimed"
+	// ExposureUnknownNoSweep: no full sweep completed within the freshness
+	// window, or its marker could not be read: a correlation outage, which
+	// clears for every asset at once when correlation recovers.
+	ExposureUnknownNoSweep ExposureUnknown = "no_sweep"
+	// ExposureUnknownEphemeralGone: a pod, container or job dead by the
+	// sweep's view, which the view left out.
+	ExposureUnknownEphemeralGone ExposureUnknown = "ephemeral_gone"
+	// ExposureUnknownNewAsset: first seen after the sweep's view
+	// (FirstSeenAfterView), so no sweep has evaluated it yet.
+	ExposureUnknownNewAsset ExposureUnknown = "new_asset"
+	// ExposureUnknownRewritten: seen before the sweep's view, but its row was
+	// written again after it, so the sweep did not evaluate what it now says.
+	// It clears at the next sweep, and recurs after every collection.
+	ExposureUnknownRewritten ExposureUnknown = "rewritten"
+)
 
 // ExposureEdgeTier grades an already established exposure candidate.
 // Confirmation is something a producer has to say: an absent or unrecognized
@@ -409,6 +442,11 @@ type EdgeSyncResult struct {
 	// a missing seed is unmeasured rather than "not exposed", the same answer
 	// Service.ExposureTier gives for each such asset.
 	ExposureUnswept bool
+	// ExposureView is the inventory view of the sweep behind the seeds, zero
+	// when ExposureUnswept. An asset first seen after it was not evaluated
+	// (FirstSeenAfterView), so the reach walk reads it unknown, never
+	// unreachable, as SweepCovers does for its blast walk.
+	ExposureView time.Time
 }
 
 // FetchComplete reports whether the fetch covered every synced edge tier in
@@ -492,6 +530,10 @@ type BlastRadius struct {
 	// walk leaves, or a walk that reached only sentinels). Set by the reader
 	// that received the error, so the reason travels with the result.
 	UnmeasuredReason string `json:",omitempty"`
+	// SweepOutage is set with UnmeasuredReason when the walk is stale because
+	// no correlation sweep is current at all (SweepOutage): a freshness gap
+	// across the estate, not a change in what the resource reaches.
+	SweepOutage bool `json:",omitempty"`
 }
 
 // AccountType is an asset row's account and type, all the account summary of
@@ -572,6 +614,13 @@ var (
 	// an asset of its type (graphschema.BlastUnwalkedReason), so its blast
 	// radius is unmeasured. It is never a radius of zero.
 	ErrBlastUnwalkable = errors.New("asset: the graph does not walk this asset type")
+
+	// ErrBlastStale: no full correlation sweep stands behind a walk from the
+	// seed, so what the walk would reach is unmeasured: the sweep is older
+	// than the edge freshness window, its marker could not be read, or the
+	// seed was first seen after the newest sweep's inventory view. Unlike
+	// ErrBlastUnwalkable it clears on its own once a sweep completes.
+	ErrBlastStale = errors.New("asset: no current correlation sweep stands behind this walk")
 
 	// ErrDeleted: the asset has a deletion proof no later observation
 	// contradicts. Always returned together with ErrNotFound, so a reader
@@ -663,4 +712,51 @@ func BlastUnwalkableReason(err error) string {
 		return ue.Error()
 	}
 	return ""
+}
+
+// BlastStaleError is ErrBlastStale with why no sweep stands behind the walk.
+// Its message is the reason a caller shows a person.
+type BlastStaleError struct{ Why string }
+
+func (e *BlastStaleError) Error() string {
+	return "blast radius is unmeasured: " + e.Why
+}
+
+func (e *BlastStaleError) Unwrap() error { return ErrBlastStale }
+
+// Why a walk is stale (BlastStaleError.Why).
+const (
+	StaleNoSweep     = "no full correlation sweep has completed within the edge freshness window, so the edges a walk follows have aged out"
+	StaleMarkerError = "the correlation sweep marker could not be read"
+	StaleNewAsset    = "the asset was first seen after the newest full correlation sweep, which has not evaluated it yet"
+)
+
+// SweepOutage reports whether err is a stale walk for want of any current
+// correlation sweep (none within the freshness window, or the marker
+// unreadable), as opposed to one asset the newest sweep has not reached yet.
+// The first clears only when correlation recovers, the second at the next
+// sweep.
+func SweepOutage(err error) bool {
+	var se *BlastStaleError
+	return errors.As(err, &se) && se.Why != StaleNewAsset
+}
+
+// BlastStaleReason returns the person-facing reason carried by a stale-walk
+// error, or "" when err is not one.
+func BlastStaleReason(err error) string {
+	var se *BlastStaleError
+	if errors.As(err, &se) {
+		return se.Error()
+	}
+	return ""
+}
+
+// BlastUnmeasuredReason is the person-facing reason a walk measured nothing,
+// whether no walk can leave the seed or no current sweep stands behind it, or
+// "" when err is neither.
+func BlastUnmeasuredReason(err error) string {
+	if r := BlastUnwalkableReason(err); r != "" {
+		return r
+	}
+	return BlastStaleReason(err)
 }

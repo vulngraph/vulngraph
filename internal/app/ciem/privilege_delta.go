@@ -104,18 +104,39 @@ func principalTier(provider, roles string, perms []EffectivePermission, accountI
 	return tierNormal
 }
 
-// awsPrincipalTier is admin for an exact Allow of "*" on "*" that no Deny takes
-// away, judged as the admin signal judges it (judgeDenies): a narrow guardrail
-// Deny (organizations:LeaveOrganization, CloudTrail deletion) leaves the
-// principal admin, so it is not an escalation source against itself; a Deny
-// covering *, iam:*, the IAM write set or iam:PassRole, or a privilege-relevant
-// Deny limited to some resources, does not. HasPermission answers the weaker
-// question of access somewhere, which cannot prove admin. A Condition-gated Deny
-// leaves every Allow approximate here, so such a principal is never admin.
+// awsPolicyTier is the AWS privilege tier of a policy set, by the one
+// definition of admin the admin signal uses (awsAdminVerdict): an exact Allow
+// of "*" on "*" that no Deny takes away (judgeDenies). The policies are
+// evaluated with their Condition-gated Denies handed over rather than
+// approximating every Allow, so a conditional guardrail that covers no
+// privilege-relevant action (a region lock exempting IAM, STS and
+// Organizations, a conditional cloudtrail:StopLogging) leaves the principal
+// admin, while a conditional Deny of iam:* or of every action leaves it short
+// of proven admin. A narrow unconditional guardrail
+// (organizations:LeaveOrganization, CloudTrail deletion) leaves it admin; a
+// Deny covering *, iam:*, the IAM write set or iam:PassRole, or a
+// privilege-relevant Deny limited to some resources, does not.
+func awsPolicyTier(policies []Policy) privilegeTier {
+	var conditional []actionResource
+	perms, err := evaluatePermissions(Principal{Provider: "aws", Policies: policies}, &conditional)
+	if err != nil {
+		return tierNormal
+	}
+	return awsTierOf(perms, conditional)
+}
+
+// awsPrincipalTier is awsTierOf for permissions evaluated without a
+// conditional-Deny sink: a Condition-gated Deny has made every Allow
+// approximate, so such a principal is never admin here. The analysis grades by
+// awsPolicyTier; this serves callers holding only evaluated permissions.
 func awsPrincipalTier(perms []EffectivePermission) privilegeTier {
+	return awsTierOf(perms, nil)
+}
+
+func awsTierOf(perms []EffectivePermission, conditional []actionResource) privilegeTier {
 	for _, p := range perms {
 		if p.Effect != EffectDeny && !p.Approximate && allowsEverything(p) {
-			if v := judgeDenies(perms, nil); v.Known && v.IsAdmin {
+			if v := judgeDenies(perms, conditional); v.Known && v.IsAdmin {
 				return tierAdmin
 			}
 			return tierNormal
@@ -128,9 +149,9 @@ func awsPrincipalTier(perms []EffectivePermission) privilegeTier {
 // observed permissions boundary or SCP still caps that grant. Evaluate the
 // same guardrails against a hypothetical full identity grant to test the cap,
 // without treating cap Allows as permissions the identity currently holds.
-// The cap is judged as any grant is (awsPrincipalTier): a narrow guardrail
-// Deny, such as one on organizations:LeaveOrganization, does not stop the full
-// grant from being admin.
+// The cap is judged as any grant is (awsPolicyTier): a narrow guardrail Deny,
+// such as one on organizations:LeaveOrganization or a region lock exempting
+// IAM, does not stop the full grant from being admin.
 func awsGuardrailsPermitAdmin(policies []Policy) bool {
 	caps := []Policy{{Type: PolicyIdentity, Document: `{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}`}}
 	for _, policy := range policies {
@@ -138,8 +159,7 @@ func awsGuardrailsPermitAdmin(policies []Policy) bool {
 			caps = append(caps, policy)
 		}
 	}
-	permissions, err := EvaluateEffectivePermissions(Principal{Policies: caps})
-	return err == nil && awsPrincipalTier(permissions) == tierAdmin
+	return awsPolicyTier(caps) == tierAdmin
 }
 
 // privilegeCeiling returns the severity ceiling implied by the privilege delta, or

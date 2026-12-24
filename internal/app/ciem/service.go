@@ -124,15 +124,33 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 		if asset.AdminSignalApplies(a) {
 			result.Admin[a.ID] = awsAdminVerdict(a, p, result.OrganizationPolicyCoverage[a.ID])
 		}
+		tier := principalTier(string(a.Provider), a.Metadata["roles"], perms, a.AccountID)
 		if a.Provider == asset.ProviderAWS {
-			adminEscalationProven[a.ID] = awsGuardrailsPermitAdmin(p.Policies)
-			for _, permission := range perms {
+			// Graded by the one definition of admin (awsPolicyTier), with the
+			// Condition-gated Denies weighed rather than approximating every
+			// Allow: a conditional guardrail that covers no privilege-relevant
+			// action (a region lock) neither makes the principal short of admin
+			// nor leaves its escalation unproven.
+			var conditional []actionResource
+			exact, err := evaluatePermissions(p, &conditional)
+			if err != nil {
+				unevaluable[a.ID] = true
+				continue
+			}
+			tier = awsTierOf(exact, conditional)
+			if !awsOwnPermissionsObserved(a) {
+				tier = tierNormal // an unread policy may hold the Deny that makes it less
+			}
+			// A Condition-gated Deny that bears on admin (an MFA-gated Deny of
+			// iam:*) may stop the escalation; one that covers no
+			// privilege-relevant action (a region lock) does not.
+			adminEscalationProven[a.ID] = awsGuardrailsPermitAdmin(p.Policies) && !denyBearsOnAdmin(conditional)
+			for _, permission := range exact {
 				if permission.Approximate {
 					adminEscalationProven[a.ID] = false
 				}
 			}
 		}
-		tier := principalTier(string(a.Provider), a.Metadata["roles"], perms, a.AccountID)
 		tierByAsset[a.ID] = tier
 		permsByAsset[a.ID] = perms
 		if tier > scopeMax[a.AccountID] {
@@ -275,7 +293,7 @@ func detectAll(ctx context.Context, assets []asset.Asset, organizationPolicies m
 		if len(paths) == 0 {
 			continue
 		}
-		out = append(out, detectedPaths{asset: a, perms: perms, paths: paths, identityAdmin: identityAdmin(principal)})
+		out = append(out, detectedPaths{asset: a, perms: perms, paths: paths, identityAdmin: identityAdmin(a, principal)})
 	}
 	return out
 }
@@ -515,9 +533,16 @@ func principalFromAsset(a asset.Asset) (Principal, error) {
 				p.Policies = append(p.Policies, Policy{Type: PolicyBoundary, Incomplete: true})
 			}
 		}
-		// Whatever its own policies hold, read or not, a user's groups count:
-		// unread, they are an unread policy (userGroupPolicies).
+		// A user's groups count beside its own policies; unread, they are an
+		// unread policy (userGroupPolicies). A user whose own policies were not
+		// read keeps what its groups grant, and the unread own set is an
+		// unread policy too: the evaluation is approximate, so the user is
+		// never admin from its groups alone, while every escalation its groups
+		// give it is still found.
 		if a.Type == "iam_user" {
+			if _, read := a.Metadata["policies"]; !read {
+				p.Policies = append(p.Policies, Policy{Name: "unread own policies", Type: PolicyIdentity, Incomplete: true})
+			}
 			groups, err := userGroupPolicies(a)
 			if err != nil {
 				return Principal{}, fmt.Errorf("principalFromAsset %s: %w", a.ID, err)

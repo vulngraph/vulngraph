@@ -125,6 +125,25 @@ func awsOrganizationCoverageUnread(a asset.Asset) bool {
 	return read && a.Metadata[MetaAWSOrganizationComplete] != "true"
 }
 
+// awsOwnPermissionsObserved reports an AWS principal whose own identity
+// policies were read (a "policies" value that is not empty: the collector
+// writes "[]" for one it read and found holding nothing) and, for an IAM user,
+// whose groups were read too. Organization coverage is apart
+// (awsOrganizationCoverageUnread). Graded keeps reading presence, because
+// compliance's inventory projection reduces the documents to "" before it.
+func awsOwnPermissionsObserved(a asset.Asset) bool {
+	if a.Metadata["policies"] == "" {
+		return false
+	}
+	return a.Type != "iam_user" || a.Metadata[MetaGroupPoliciesComplete] == "true"
+}
+
+// awsGradeUnread reports an AWS principal that can be no admin source or
+// target: its own permissions or its organization's coverage were not read.
+func awsGradeUnread(a asset.Asset) bool {
+	return a.Provider == asset.ProviderAWS && (!awsOwnPermissionsObserved(a) || awsOrganizationCoverageUnread(a))
+}
+
 // Graded reports whether CIEM evaluated the principal's permissions: a tier
 // other than unknown is stamped AND the permission set it grades is present.
 // A collector-flagged admin (source "collector") whose permissions were never
@@ -144,7 +163,7 @@ func classifyTiers(assets []asset.Asset, tierByAsset map[string]privilegeTier, p
 		if !isIAMAsset(a.Type) {
 			continue
 		}
-		if tierByAsset[a.ID] == tierAdmin {
+		if tierByAsset[a.ID] == tierAdmin && !awsGradeUnread(a) {
 			admins[a.ID] = true
 			scopeHasAdmin[a.AccountID] = true
 		}
@@ -157,13 +176,13 @@ func classifyTiers(assets []asset.Asset, tierByAsset map[string]privilegeTier, p
 		}
 		tier, evaluated := tierByAsset[a.ID]
 		switch {
-		case tier == tierAdmin:
+		case tier == tierAdmin && !awsGradeUnread(a):
 			out[a.ID] = TierVerdict{TierAdmin, TierSourceCIEM}
 		case unevaluable[a.ID]:
 			out[a.ID] = TierVerdict{TierUnknown, TierSourcePolicyUnevaluable}
 		case evaluated && awsOrganizationCoverageUnread(a):
 			out[a.ID] = TierVerdict{TierUnknown, TierSourceOrgPolicyUnread}
-		case !evaluated || !permissionDataObserved(a):
+		case !evaluated || !permissionDataObserved(a) || a.Provider == asset.ProviderAWS && !awsOwnPermissionsObserved(a):
 			out[a.ID] = TierVerdict{TierUnknown, TierSourceNoPermData}
 		case tier == tierSelfGrant:
 			out[a.ID] = TierVerdict{TierCanEscalateToAdmin, TierSourceSelfGrant}

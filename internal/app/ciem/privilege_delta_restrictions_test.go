@@ -42,11 +42,18 @@ func TestAWSPrincipalTierRequiresUnrestrictedAuthority(t *testing.T) {
 		{"widened NotResource allow", []Policy{identity(`{"Statement":[{"Effect":"Allow","Action":"*","NotResource":["arn:aws:iam::1:role/Protected"]}]}`)}, tierNormal, true},
 		{"SCP levels cannot prove admin", []Policy{identity(full), {Type: PolicySCP, Document: full}, {Type: PolicySCP, Document: `{"Statement":[{"Effect":"Allow","Action":"s3:*","Resource":"*"}]}`}}, tierNormal, true},
 		{"overlapping cap stays approximate", []Policy{identity(`{"Statement":[{"Effect":"Allow","Action":"ec2:Describe*","Resource":"*"}]}`), {Type: PolicyBoundary, Document: `{"Statement":[{"Effect":"Allow","Action":"ec2:*Instances","Resource":"*"}]}`}}, tierNormal, true},
+		{"conditional deny of everything", []Policy{identity(`{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"},{"Effect":"Deny","Action":"*","Resource":"*","Condition":{"Bool":{"aws:MultiFactorAuthPresent":"false"}}}]}`)}, tierNormal, true},
+		{"allow-list NotAction deny", []Policy{identity(full), {Type: PolicySCP, Document: `{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"},{"Effect":"Deny","NotAction":["iam:*","sts:*"],"Resource":"*"}]}`}}, tierNormal, false},
+		{"sts:AssumeRole deny", []Policy{identity(`{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"},{"Effect":"Deny","Action":"sts:AssumeRole","Resource":"*"}]}`)}, tierNormal, false},
+		// A region lock exempting IAM, STS and Organizations covers no
+		// privilege-relevant action: admin, though its Condition makes the
+		// plain evaluation approximate.
+		{"conditional region-lock guardrail", []Policy{identity(full), {Type: PolicySCP, Document: `{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"},{"Effect":"Deny","NotAction":["iam:*","organizations:*","sts:*"],"Resource":"*","Condition":{"StringNotEquals":{"aws:RequestedRegion":["eu-west-1"]}}}]}`}}, tierAdmin, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			perms := evalPolicies(t, tt.policies...)
-			require.Equal(t, tt.want, principalTier("aws", "", perms))
+			require.Equal(t, tt.want, awsPolicyTier(tt.policies))
 			for _, p := range perms {
 				if p.Effect != EffectDeny {
 					require.Equal(t, tt.approximate, p.Approximate)

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,10 +25,27 @@ var syncedAt = time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
 type fakeConnectors struct {
 	conns []connector.Connector
 	err   error
+	lists atomic.Int32
 }
 
 func (f *fakeConnectors) List(context.Context, bool) ([]connector.Connector, error) {
+	f.lists.Add(1)
 	return f.conns, f.err
+}
+
+// One compliance read lists the connectors once and shares the list between
+// the inventory sweep cutoffs and the clouds' health: it was read up to three
+// times per call.
+func TestComplianceReadsListConnectorsOnce(t *testing.T) {
+	conns := freshAWS()
+	svc := NewService(fakeFindings{}, &fakeInventory{}, checks.Default(), conns).WithRequirements(serviceCatalog(), &fakeOpen{})
+	_, err := svc.Compute(context.Background())
+	require.NoError(t, err)
+	require.EqualValues(t, 1, conns.lists.Load(), "Compute")
+	conns.lists.Store(0)
+	_, err = svc.Frameworks(context.Background())
+	require.NoError(t, err)
+	require.EqualValues(t, 1, conns.lists.Load(), "Frameworks")
 }
 
 func conn(typ connector.Type, success *time.Time) connector.Connector {

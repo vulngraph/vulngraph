@@ -10,6 +10,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/ciem"
+	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/checks"
 	"github.com/vulngraph/vulngraph/pkg/concurrent"
@@ -379,10 +380,11 @@ func (s *Service) assessedChecks(ctx context.Context) (assessment, error) {
 	for _, c := range controls {
 		ids = append(ids, c.CheckIDs...)
 	}
-	spec, err := s.inventorySpec(ctx, ids)
+	conns, err := s.conns.List(ctx, true)
 	if err != nil {
 		return assessment{}, fmt.Errorf("assessedChecks: %w", err)
 	}
+	spec := s.inventorySpec(conns, ids)
 	var (
 		samples []Sample
 		clouds  map[string]CloudEvidence
@@ -393,7 +395,7 @@ func (s *Service) assessedChecks(ctx context.Context) (assessment, error) {
 			return err
 		},
 		func(ctx context.Context) (err error) {
-			clouds, err = s.clouds(ctx)
+			clouds, err = s.clouds(ctx, conns)
 			return err
 		})
 	if err != nil {
@@ -452,14 +454,10 @@ func (s *Service) missingEvidence(id string, samples []Sample) missingAssets {
 
 // inventorySpec is evidenceSpec for ids plus the connector sweeps that leave
 // out asset rows the latest successful sync of their connector did not see.
-func (s *Service) inventorySpec(ctx context.Context, ids []string) (EvidenceSpec, error) {
-	conns, err := s.conns.List(ctx, true)
-	if err != nil {
-		return EvidenceSpec{}, fmt.Errorf("inventorySpec: %w", err)
-	}
+func (s *Service) inventorySpec(conns []connector.Connector, ids []string) EvidenceSpec {
 	spec := s.evidenceSpec(ids)
 	spec.Sweeps = connectorSweeps(conns, s.now())
-	return spec, nil
+	return spec
 }
 
 // evidenceSpec is what decides evaluability for the given checks: every

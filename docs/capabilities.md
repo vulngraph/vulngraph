@@ -23,6 +23,36 @@ exposure is derived from observed network rules and public-access configuration,
 every sweep. Risk propagates by BFS (attenuating by 0.7 × the edge type's
 registry weight per hop, at most 4 hops and 20 nodes per walk, adding at most 30 points).
 
+### Sync coverage and connector health
+
+A sync has a 20-minute collection budget. An AWS sync reads its scopes (each region, plus the global
+services) least recently read first, and the order is stored in Postgres, so an account too large for
+one budget is read in full over successive syncs. Global services hold at most half the budget, or all
+but a fifth of it when they lead the sweep, so the regions always advance. IAM roles come from the
+paginated `GetAccountAuthorizationDetails` listing rather than per-role calls. Each region is probed
+first: a region whose endpoints the collector's network cannot reach is skipped in about 25 seconds
+and reported unread with the cause, rather than holding the budget. A GitHub sync cut by its budget
+keeps what it read, reads the repositories read least recently first next time, and is partial, not
+an error. Nothing a partial sync did not read is retired or closed for its absence.
+
+A partial sync names what it did not read, where and why, in the connector's note, for example
+`lambda not fully read (eu-west-1, us-east-1): throttled by AWS (ThrottlingException)`. Every
+connector has one `health`, used by the connector chips, the AWS Organizations panel, Home,
+`list_connectors` and `get_estate_overview`:
+
+| Health | Means |
+|---|---|
+| `ok` | The last sync completed and left no note, and a sync succeeded within 24 hours |
+| `partial` | The last sync finished but its note names unread scopes or a missing permission, or three syncs in a row were partial |
+| `stale` | No successful sync within 24 hours (of creation, for one that never succeeded) |
+| `pending` | No sync has finished yet |
+| `error` | The last sync failed |
+| `disabled` | Turned off by an admin; counted in no other bucket |
+
+AWS cost data (the Cost page) is collected by the worker, as the identity the connector roles already
+trust, about 30 minutes after the worker starts and then every 6 hours; each attempt's outcome is
+stored and shown on the Cost page ([Cost Explorer permission](iam/cost-explorer-permission.md)).
+
 ## Network exposure evidence
 
 GCE exposure matches each interface's network, destination address and IP family; omitted
@@ -244,6 +274,40 @@ suppress escalation findings. An observed absence of a modeled internet path rem
 bounded scoring heuristic, not proof of safety or absence of other entry points; unavailable
 reachability adds no negative factor. The scoring logic version advances to `v2` so the
 existing full-pass mechanism recalculates findings previously suppressed by name.
+
+The must-fix class (`must_fix_class`, [ADR 044](adr/044-must-fix-prioritization.md)) is separate from
+the score band: a finding can score in the top band and not be `must_fix`, or be `must_fix` with a
+lower score. Home's fix-now card counts the top score band; the Findings **Must-fix class** tab
+lists `must_fix`.
+
+| Class | Shown as | Means |
+|---|---|---|
+| `must_fix` | Must fix | An internet-reachable attack path that is exploitable (known-exploited, an active threat or a proven privilege escalation) with a blast radius of 5 or more on a resource that still exists; an observed active compromise (GuardDuty credential exfiltration, malware, crypto mining or another critical threat detection) whatever its reach; or a non-test credential leaked in a public repository that GitHub has not reported revoked. |
+| `elevated` | Elevated | High-signal, but not every condition is known to hold. A known-exploited package whose deployment is unresolved is `elevated` with the unknown named, never blank. |
+| `contained` | Contained | A measured absence of internet reach, or a leaked credential known not to work (a test-mode key, or one GitHub reports inactive). Reach needs positive evidence: a full exposure sweep within the 48-hour edge freshness window and no exposure claim in the resource's own metadata that no edge draws. Without that evidence the reach is unknown, never contained. |
+| `controlled` | Controlled | An observed compensating control gates a privilege-escalation path: a role whose assumption requires MFA or enters through a non-admin SSO permission set, or an inactive or MFA-gated user with no access key. Never applied to a known-exploited or active-threat finding. |
+| `routine` | Not urgent | No exploitability evidence (no KEV, no privilege-escalation path). It does not mean "not exploitable". A threat detection is never `routine`. |
+
+An assume-chain privilege escalation (`aws-privesc-15`, `-16`) carries an `escalation` verdict of
+`proven` or `unknown`, never "disproven": it is proven when a role it reaches is known to be admin and,
+for `sts:AssumeRole`, that role's trust admits the principal without a condition. An unknown path is
+held at `elevated`, never promoted to `must_fix` and never demoted for being unknown.
+
+**Blast radius is measured or says why not.** Every view (the asset and finding pages, the finding,
+asset and alert context, `investigate_resource`, the score's blast factor and the must-fix blast axis)
+walks the same attacker edges to the seed's own depth (2 hops, or 3 for a Kubernetes pod or workload)
+and never counts sentinel nodes. The blast radius is unmeasured with a reason, never 0, when the graph
+does not walk the seed's type (a package, a subnet, an account, a policy, a bucket, a secret and the
+other sinks), when the walk reaches only sentinels, or when no current correlation sweep covers the
+asset: a full sweep must have completed within the 48-hour edge freshness window, after the asset was
+first seen. A privilege escalation whose blast radius is unmeasured for that last reason is `elevated`,
+not `routine`. Reaching nothing at all is still a measured 0.
+
+**An asset's risk is its findings.** The Assets page, asset detail and the investigation summary show
+the asset's risk as its worst open finding score (`max_score`), with `risk_known` false when that rollup
+could not be read. The graph's base score (80 for an open critical finding, 60 for high, a CIEM
+privilege-escalation score, otherwise 0) is served apart as `graph_base_score` and is not the asset's
+risk.
 
 A vulnerable package has a deploy state: `deployed` (a fresh `runs_image` workload edge, a VM
 inventory or a repository deployment shows something running it), `absent` or `unknown`. `absent`

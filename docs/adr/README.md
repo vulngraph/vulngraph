@@ -87,7 +87,7 @@ unused). A trailing "(NNN proposed: …)" is the change proposed ADR NNN would m
 | [041](041-ladybug-serve-worker-rpc.md) | Ladybug serve/worker split + internal RPC seam | amended |
 | [042](042-prompt-injection-posture.md) | Prompt-injection posture | amended by 095 |
 | [043](043-safe-to-fix-signal.md) | "Safe to fix" signal computed at enrich time | superseded in part by 075 |
-| [044](044-must-fix-prioritization.md) | Evidence-backed "must fix" prioritization (reachability + controls + age) | superseded in part by 075 |
+| [044](044-must-fix-prioritization.md) | Evidence-backed "must fix" prioritization (reachability + controls + age) | amended; superseded in part by 075 |
 | [045](045-live-verification-read-only.md) | Live finding verification is read-only | accepted |
 | [046](046-graph-scalar-results.md) | Graph queries carry scalar and tabular results | accepted |
 | [047](047-dspm-graph-data-layer.md) | DSPM is a data layer of the attack graph | amended |
@@ -136,7 +136,7 @@ unused). A trailing "(NNN proposed: …)" is the change proposed ADR NNN would m
 | [090](090-cspm-benchmark-matrix.md) | CSPM coverage is measured control by control against public benchmarks | accepted |
 | [091](091-aws-org-onboarding.md) | AWS Organization onboarding: one StackSet, one org connector | accepted |
 | [092](092-benchmark-freshness.md) | Benchmark matrices are checked against their upstream lists | accepted |
-| [093](093-requirement-level-compliance-frameworks.md) | Compliance frameworks are rolled up per requirement | accepted (110 proposed: superseded in part) |
+| [093](093-requirement-level-compliance-frameworks.md) | Compliance frameworks are rolled up per requirement | amended by 111 (110 proposed: superseded in part) |
 | [094](094-node-posture-reader.md) | Kubernetes control-plane and node posture without new privileges | accepted |
 | [095](095-upstream-ladybugdb.md) | Run upstream LadybugDB, unmodified | superseded by [101](101-native-graph-engine.md) |
 | [096](096-opt-in-vm-disk-scanning.md) | Opt-in VM disk scanning, and the one cloud write it needs | accepted |

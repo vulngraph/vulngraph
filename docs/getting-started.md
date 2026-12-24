@@ -48,7 +48,22 @@ Assets, Identity, Data, Domains, Cost), Agent and System. The Agent and System e
 Settings page, so where these docs say **Settings → Connectors**, open **Connectors** under System. On a phone
 the sidebar opens from the menu button at the top left. The theme switcher is in the top bar and under
 **Settings → Appearance**: Light · Vulngraph, Light · Neutral, Dark, or System, which follows your operating
-system.
+system. At phone width tables keep their key columns and the page never scrolls sideways.
+
+| Page | What it shows |
+|---|---|
+| Home | The estate at a glance: findings in the top risk band, connectors synced, posture (failing, partially assessed and not assessed controls apart) and the decisions waiting for a person |
+| Findings | Three tabs. **Must-fix class** (the default) is the evidence-based [must-fix](capabilities.md#prioritisation) set, which is not the score band Home counts. **Start here** lists high-signal findings that are structurally safe to fix. **All** is every open finding, ranked by score |
+| Decisions | What was proposed, the exact plan, and who approved, denied or asked for changes |
+| Posture | Controls by framework. Only live evidence fails a control; a check found only in a repository's Terraform or manifests is shown as "declared in code" beside it, never as a failure |
+| Drift | Inventory changes since the last sync: new assets, new exposures and exposures removed |
+| Graph | Plain-English questions, read-only Cypher, a row of **Quick starts** and the full query library ([query cookbook](queries.md)) |
+| Assets | The inventory. An asset's risk is its worst open finding score; the graph base score is shown apart |
+| Identity | People and workload identities, roles by purpose and escalation paths. The people count reads unknown, a lower bound, when people sign in through SSO or SAML and the directory behind it is not collected |
+| Data | Data stores by likely data class, with public access and encryption at rest; what was never observed reads unknown |
+| Domains | Monitored domains and look-alike domains found for them |
+| Cost | Billed resources carrying serious findings, and the state of AWS billing collection |
+| Settings → Connectors | Each connector's health: `ok`, `partial`, `stale`, `pending`, `error` or `disabled`. A partial sync's note names what it did not read and why |
 
 1. Go to **Settings → Connectors → Add connector**, choose the provider **demo**, give it a name and create it.
 2. Click **Sync now**.
@@ -182,6 +197,8 @@ database users cannot change the schema or rewrite the audit log
 | Port 8080 is in use | Stop what is using it, or change the published port in `docker-compose.yml`. |
 | The build or the stack runs out of memory | Give Docker at least 6 GB and 4 CPUs, or use the switches in step 1. |
 | A connector shows an error | Open it under **Settings → Connectors** for the message. A permission error names the missing grant. |
+| A connector shows `partial` | The sync finished but did not read everything. Its note names what was not read, where and why (a missing permission, a throttle, a region the collector's network cannot reach, or the time budget). A large account that runs out of its time budget is read in full over the next syncs. |
+| Reachability or a blast radius reads "not measured" or "unmeasured" | No current correlation sweep covers the asset (the worker has not completed one in 48 hours, or the asset is newer than the last one), or the graph does not walk out of that asset type. Check `docker compose logs worker` for correlation errors. |
 
 ## Upgrading and removing
 

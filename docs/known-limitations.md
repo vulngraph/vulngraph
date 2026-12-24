@@ -158,6 +158,26 @@ limits are in [capabilities](capabilities.md).
   bulk relationships have per-type and combined load caps. See the
   [current sizing evidence](performance/sizing.md) and
   [graph loading boundaries](architecture.md#current-state).
+  Each staged correlation rule holds its complete context within a 16 MiB budget. Identity policy
+  documents are dropped from that context, and the three rules that read them (`can_assume`,
+  `iam_effective_permissions`, `secret_access`) page their principals instead, so a large IAM estate
+  no longer exceeds it. A rule that still does fails the whole sweep, which publishes nothing and
+  names the measured size and the budget in the worker log; blast radius and reach then read
+  unmeasured as above until a sweep completes.
+- **A large AWS account can take several syncs to read in full.** A sync collects for 20 minutes.
+  The scopes it did not reach, and global services cut at their share of the budget, are reported
+  unread and lead the next sync, so until then their inventory is the last sync that read them.
+  A region the collector's network cannot reach is skipped and stays unread until the network
+  allows it.
+- **An assume-chain privilege escalation can stay unknown.** `aws-privesc-15` and `-16` are proven
+  only toward a principal known to be admin whose trust admits the holder without a condition.
+  A path whose target's privilege cannot be decided is `unknown` and held at `elevated`. Vulngraph
+  never declares such a path disproven: resource policies, multi-hop trust and policy variables
+  make a disproof unsound.
+- **The people count is a lower bound under SSO or SAML.** People who sign in through Identity Center
+  or a SAML provider are counted only when the directory behind that sign-in is collected:
+  Identity Center's users for SSO, and for a SAML provider the directory `IDENTITY_SAML_DIRECTORIES`
+  maps it to. Otherwise the Identity page and `get_identity_summary` report the count as unknown.
 - **Disk scanning reads only part of a VM, and reports what it could not read as unknown.** It reads
   the boot volume of a Linux VM, on ext2/3/4 or XFS under an MBR or GPT table, and nothing else: no
   LVM, RAID, btrfs, ZFS or Windows disks, no encrypted volume without its key, no ext4 or XFS feature

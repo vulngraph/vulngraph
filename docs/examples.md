@@ -6,7 +6,8 @@ LLM, the page says so, and the domain-monitor verdicts are fixed sample text.
 
 ## Walkthrough: from the "must fix" list to a fix
 
-1. **Start at Home.** Four findings need a fix now, the highest risk band. Open **Findings → Must fix**.
+1. **Start at Home.** Four findings are in the top risk band. That is the score band; the Findings
+   **Must-fix class** tab is a separate, evidence-based set, so open **Findings → Must-fix class**.
 
    ![Home: four findings that need a fix now](images/overview-dark.png)
 
@@ -217,7 +218,7 @@ internet, so it does not appear.
 
 ## Why a finding scores what it does
 
-"Must fix" holds only findings with an exploitable path from the internet and real blast radius, or an observed active compromise such as stolen credentials in use.
+The Must-fix class tab holds only findings with an exploitable path from the internet and real blast radius, an observed active compromise such as stolen credentials in use, or a credential leaked in a public repository that is not known to be revoked. It is not the score band: [prioritisation](capabilities.md#prioritisation) lists every class.
 
 ![Must fix: the iam:PassRole and ec2:RunInstances escalation on the acme-web role, reachable from an internet-exposed asset, blast radius 6](images/must-fix-dark.png)
 

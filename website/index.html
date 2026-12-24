@@ -57,7 +57,7 @@
     </section>
 
     <section class="wrap points" aria-label="What Vulngraph gives you">
-      <article><h2>Findings, ranked by reach</h2><p>Exposure, exploitability and blast radius, with the path behind each score. Missing data is reported as unknown, not clean.</p></article>
+      <article><h2>Findings, ranked by reach</h2><p>Exposure, exploitability and blast radius, with the path behind each score. Missing data is reported as unknown, not clean: a blast radius no current correlation stands behind is unmeasured, never 0, and &ldquo;contained&rdquo; needs evidence of no internet path.</p></article>
       <article><h2>Where the fix lives</h2><p>The declaring repo and path, the CODEOWNERS team, and what your team declared: deploy repos, runbooks, trackers, ground rules.</p></article>
       <article><h2>A person approves each fix</h2><p>Agents propose over MCP. A different person approves the exact plan, it runs once, and the next sync shows whether it worked.</p></article>
     </section>
@@ -178,6 +178,7 @@ execute_proposal      <span class="code-ok">executed</span>, once</code></pre></
             <div><dt>Schedule</dt><dd>Each connector fully re-syncs every 2 hours by default. The scheduler checks every 15 minutes, so about 15 minutes is the fastest cadence; quiet connectors back off, up to 12 hours.</dd></div>
             <div><dt>GitHub webhook</dt><dd>A verified event syncs that connector immediately. A burst of events coalesces into one sync.</dd></div>
             <div><dt>Cloud change events</dt><dd>Signed change notifications from your cloud queue an earlier sync, and an EC2 security-group rule change can refresh that one group.</dd></div>
+            <div><dt>Large accounts</dt><dd>A sync collects for 20 minutes and reads the scopes read least recently first, so an AWS account or GitHub installation too large for one sync is read in full over the next few. A partial sync names what it did not read.</dd></div>
             <div><dt>After a sync</dt><dd>The graph is re-correlated and rebuilt. Freshness depends on source coverage and job completion.</dd></div>
           </dl>
           <p class="panel-links"><a href="https://docs.vulngraph.ai/getting-started/#5-keep-the-data-fresh">Keeping data fresh</a><a href="https://docs.vulngraph.ai/connector-change-events/">Change notifications</a></p>

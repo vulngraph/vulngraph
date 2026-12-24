@@ -84,7 +84,7 @@ func TestCompute_MissingEvidenceNamesItsAssets(t *testing.T) {
 
 // TestCompute_AssetsTheLatestSyncDidNotSeeAreNotInventory: a bucket row its
 // connector's latest successful sync did not see (last seen further behind
-// that sync than sweepAllowance) is a deleted bucket, not a hole in the
+// that sync than SweepAllowance) is a deleted bucket, not a hole in the
 // evidence; a row within the allowance, one no connector claims, and one of
 // a stale connector stay inventory.
 func TestCompute_AssetsTheLatestSyncDidNotSeeAreNotInventory(t *testing.T) {
@@ -107,12 +107,12 @@ func TestCompute_AssetsTheLatestSyncDidNotSeeAreNotInventory(t *testing.T) {
 		return statusOf(t, cov, "CIS-AWS-2.1"), inv.spec
 	}
 
-	gone := syncedAt.Add(-sweepAllowance - time.Hour)
+	gone := syncedAt.Add(-SweepAllowance - time.Hour)
 	st, spec := state([]asset.Asset{full("live", "c-aws", syncedAt), blind("deleted", "c-aws", gone)}, healthy)
-	require.Equal(t, []ConnectorSweep{{ConnectorID: "c-aws", Before: syncedAt.Add(-sweepAllowance)}}, spec.Sweeps)
+	require.Equal(t, []ConnectorSweep{{ConnectorID: "c-aws", Before: syncedAt.Add(-SweepAllowance)}}, spec.Sweeps)
 	require.Equal(t, StatePassing, st.State, "a bucket the latest successful sync did not see is not a gap")
 
-	st, _ = state([]asset.Asset{full("live", "c-aws", syncedAt), blind("lagging", "c-aws", syncedAt.Add(-sweepAllowance+time.Hour))}, healthy)
+	st, _ = state([]asset.Asset{full("live", "c-aws", syncedAt), blind("lagging", "c-aws", syncedAt.Add(-SweepAllowance+time.Hour))}, healthy)
 	require.Equal(t, StatePartial, st.State, "a stamp within the allowance is still inventory")
 	require.Equal(t, []string{"lagging"}, st.UnassessedChecks[0].AssetIDs)
 
@@ -127,7 +127,7 @@ func TestCompute_AssetsTheLatestSyncDidNotSeeAreNotInventory(t *testing.T) {
 }
 
 // TestConnectorSweeps: only a healthy, enabled connector that has succeeded
-// gives a cutoff, sweepAllowance behind its latest success.
+// gives a cutoff, SweepAllowance behind its latest success.
 func TestConnectorSweeps(t *testing.T) {
 	now := time.Now()
 	ok := conn(connector.TypeAWS, &syncedAt)
@@ -139,11 +139,15 @@ func TestConnectorSweeps(t *testing.T) {
 	stale.ID = "stale"
 	partial := ok
 	partial.ID, partial.PartialStreak = "partial", connector.DefaultPartialStreakThreshold
+	// Two partial syncs that skipped a region still moved last_success_at:
+	// a cutoff from them would drop that region's live rows.
+	skipping := ok
+	skipping.ID, skipping.PartialStreak = "skipping", 2
 	disabled := ok
 	disabled.ID, disabled.Enabled = "disabled", false
 	unnamed := ok
 	unnamed.ID = ""
-	require.Equal(t, []ConnectorSweep{{ConnectorID: "ok", Before: syncedAt.Add(-sweepAllowance)}},
-		connectorSweeps([]connector.Connector{ok, never, stale, partial, disabled, unnamed}, now))
-	require.Equal(t, 30*time.Hour, sweepAllowance)
+	require.Equal(t, []ConnectorSweep{{ConnectorID: "ok", Before: syncedAt.Add(-SweepAllowance)}},
+		connectorSweeps([]connector.Connector{ok, never, stale, partial, skipping, disabled, unnamed}, now))
+	require.Equal(t, 30*time.Hour, SweepAllowance)
 }

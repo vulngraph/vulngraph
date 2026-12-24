@@ -114,28 +114,30 @@ func excludedRegions(c connector.Connector) []ExcludedRegion {
 	return out
 }
 
-// sweepAllowance is how far a live asset's last_seen may trail its
-// connector's latest successful sync. last_seen is stamped when a sweep
-// writes, and an unchanged set is written at most every
-// asset.RestampWriteInterval; a healthy connector's sync that finished
-// partial for a budget read every scope it skipped within
-// connector.DefaultStaleAfter. A row further behind than both was not seen by
-// the latest success.
-const sweepAllowance = connector.DefaultStaleAfter + asset.RestampWriteInterval
+// SweepAllowance is how far a live asset's last_seen may trail its
+// connector's latest successful, complete sync. last_seen is stamped when a
+// sweep writes, and an unchanged set is written at most every
+// asset.RestampWriteInterval, with up to a sync backoff between sweeps
+// (TestRestampWriteIntervalFitsEveryStampReader pins that it covers both).
+// A row further behind was not seen by that sync.
+const SweepAllowance = connector.DefaultStaleAfter + asset.RestampWriteInterval
 
-// connectorSweeps is, per healthy connector (connectorStaleReason ""), the
-// cutoff before which an asset row it wrote was not seen by its latest
-// successful sync. A stale, partially failing or never-synced connector gives
-// none: what its sync did not read is no evidence of deletion, and its cloud
-// is stale anyway.
+// connectorSweeps is, per healthy connector whose latest sync completed in
+// full (connectorStaleReason "", PartialStreak 0), the cutoff before which an
+// asset row it wrote was not seen by that sync. A partial sync still moves
+// last_success_at although it skipped scopes, so after two partials that
+// skipped a region a cutoff from it would drop that region's live rows and
+// read their control as passing: only a complete sync vouches for every
+// scope. A stale, partial or never-synced connector gives none: what its sync
+// did not read is no evidence of deletion.
 func connectorSweeps(conns []connector.Connector, now time.Time) []ConnectorSweep {
 	var out []ConnectorSweep
 	for _, c := range conns {
 		// A row with no prov_connector_id reads as "", which no connector is.
-		if c.ID == "" || !c.Enabled || c.LastSuccessAt == nil || connectorStaleReason(c, now) != "" {
+		if c.ID == "" || !c.Enabled || c.LastSuccessAt == nil || c.PartialStreak != 0 || connectorStaleReason(c, now) != "" {
 			continue
 		}
-		out = append(out, ConnectorSweep{ConnectorID: c.ID, Before: c.LastSuccessAt.Add(-sweepAllowance)})
+		out = append(out, ConnectorSweep{ConnectorID: c.ID, Before: c.LastSuccessAt.Add(-SweepAllowance)})
 	}
 	return out
 }

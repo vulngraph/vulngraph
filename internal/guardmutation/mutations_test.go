@@ -14576,8 +14576,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestConnectorSweeps", Pkg: "./internal/app/compliance",
 		File: "internal/app/compliance/service_evidence.go",
-		Old:  "if c.ID == \"\" || !c.Enabled || c.LastSuccessAt == nil || connectorStaleReason(c, now) != \"\" {",
-		New:  "if c.ID == \"\" || !c.Enabled || c.LastSuccessAt == nil {",
+		Old:  "c.PartialStreak != 0 || connectorStaleReason(c, now) != \"\" {",
+		New:  "c.PartialStreak != 0 {",
 		Why:  "assets a stale or repeatedly partial connector did not read are dropped as deleted, so an unread estate reads as assessed",
 	},
 	{
@@ -14686,6 +14686,14 @@ var mutations = []Mutation{
 		Old:  "pick ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09, a FIPS policy",
 		New:  "pick ELBSecurityPolicy-TLS13-1-2-FIPS-2023-04, a FIPS policy",
 		Why:  "the FIPS advice names a policy the weak TLS policy and PQC checks both flag",
+	},
+	// ── Review follow-ups: only a complete sync sweeps lingering rows ──────
+	{
+		Guard: "TestConnectorSweeps", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service_evidence.go",
+		Old:  "c.LastSuccessAt == nil || c.PartialStreak != 0 || connectorStaleReason(c, now)",
+		New:  "c.LastSuccessAt == nil || connectorStaleReason(c, now)",
+		Why:  "two partial syncs that skipped a region move last_success_at, so that region's live buckets drop and its control reads passing",
 	},
 }
 

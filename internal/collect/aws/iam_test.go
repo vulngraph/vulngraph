@@ -922,7 +922,7 @@ func TestCollectRoles_NilTrustDocumentLeavesBothKeysAbsent(t *testing.T) {
 func TestIsAdminish_LogsNotActionWidening(t *testing.T) {
 	var buf bytes.Buffer
 	origLogger := zlog.Logger
-	zlog.Logger = zerolog.New(&buf).Level(zerolog.DebugLevel)
+	zlog.Logger = zerolog.New(zerolog.SyncWriter(&buf)).Level(zerolog.DebugLevel)
 	t.Cleanup(func() { zlog.Logger = origLogger })
 
 	pols := []policyDoc{{

@@ -618,10 +618,12 @@ func NewScanClient(pool *pgxpool.Pool, deps ScanDeps, cfg PeriodicConfig) (*rive
 	return client, nil
 }
 
-// correlationSweep returns nil, not a typed nil, when no asset service is wired.
+// correlationSweep returns nil, not a typed nil, when no asset service is
+// wired. The marker read is sticky (stickyCorrelation), so a failed read keeps
+// the last state the fingerprint hashed.
 func correlationSweep(assets *asset.Service) CorrelationSweep {
 	if assets == nil {
 		return nil
 	}
-	return assets
+	return &stickyCorrelation{src: assets}
 }

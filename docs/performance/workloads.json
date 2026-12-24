@@ -5138,6 +5138,7 @@
         "module:internal/jobs/enrich_sweep_gate.go",
         "module:internal/jobs/enrich_sweep_recheck.go",
         "module:internal/jobs/enrich_fetch.go",
+        "module:internal/jobs/enrich_correlation_sweep.go",
         "module:internal/jobs/enrich_fingerprint.go",
         "module:internal/jobs/enrich_registration.go",
         "module:internal/jobs/enrich_result.go",

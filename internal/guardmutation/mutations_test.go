@@ -5471,6 +5471,13 @@ var mutations = []Mutation{
 		Why:  "an unreadable sweep marker flips the fingerprint, so every marker read blip re-scores the findings it touched",
 	},
 	{
+		Guard: "TestEnrichWorker_UnreadableMarkerKeepsTheLastCorrelationState", Pkg: "./internal/jobs",
+		File: "internal/jobs/enrich_correlation_sweep.go",
+		Old:  "\t\tif s.known.Load() {\n\t\t\treturn s.current.Load(), nil\n\t\t}\n",
+		New:  "",
+		Why:  "a transient marker read error during an outage flips every stale fingerprint back, and the next good read flips it forward, re-scoring the estate twice",
+	},
+	{
 		Guard: "TestSupplyChain_TruncatedWalkNeverContained", Pkg: "./internal/app/enrich",
 		File: "internal/app/enrich/mustfix.go",
 		Old:  "\tcase repoTruncated:\n",

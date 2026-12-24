@@ -151,7 +151,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// instances anywhere never gets an "aws:<accountID>" node, leaving
 	// grants_access_to/grants_admin SSO edges pointing at a nonexistent asset.
 	if accountID != "" {
-		result.Assets = append(result.Assets, accountAsset(accountID, cfg["name"], now))
+		result.Assets = append(result.Assets, accountAsset(accountID, cfg[collect.AccountNameConfigKey], now))
 	}
 
 	// resultMu guards every write to result/eksListedRegions from here on: the

@@ -202,7 +202,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// recorded keeps the changes and IDs of this sweep's findings once their
 	// payloads are released (sync_findings.go).
 	var recorded recordedFindings
-	cfg, readsKnown := withScopeReads(ctx, w.connectors, c.ID, withConnectorID(configWithProvenCapabilities(ctx, w.connectors, c), c.ID))
+	cfg, readsKnown := withScopeReads(ctx, w.connectors, c.ID, withAccountName(ctx, w.connectors, c, withConnectorID(configWithProvenCapabilities(ctx, w.connectors, c), c.ID)))
 	if len(job.Args.ChangedScopes) > 0 {
 		cfg = maps.Clone(cfg)
 		cfg[collect.PriorityScopesConfigKey] = strings.Join(job.Args.ChangedScopes, ",")

@@ -187,6 +187,12 @@ const ProvenCapabilitiesConfigKey = "proven_capabilities"
 // sweeps keyed by connector. Absent when Collect is called outside a sync.
 const ConnectorIDConfigKey = "connector_id"
 
+// AccountNameConfigKey is the cfg key internal/jobs/sync.go sets to the name
+// the connector's own cloud account goes by (an AWS Organizations account
+// name, or the connector's name), for the account anchor. Absent when there
+// is none: the anchor is then named by the account id.
+const AccountNameConfigKey = "account_name"
+
 // ScopeReadsConfigKey is the cfg key internal/jobs/sync.go sets to when each
 // of the connector's scopes was last read in full (Result.ReadScopes), in
 // EncodeScopeReads form. A scope absent from it was never read in full.

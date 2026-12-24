@@ -14652,6 +14652,27 @@ var mutations = []Mutation{
 		New:  "Title:        a.Rule.Name,",
 		Why:  "a Trivy package alert is titled \"LanguageSpecificPackageVulnerability\", its rule's category",
 	},
+	{
+		Guard: "TestAccountName", Pkg: "./internal/app/connector",
+		File: "internal/app/connector/service_account_name.go",
+		Old:  "return a.Name, nil",
+		New:  "return c.Name, nil",
+		Why:  "an org child's account is named by the id-derived child connector name, not its Organizations name",
+	},
+	{
+		Guard: "TestCollect_CloudAccountAnchorNamedFromConfig", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/aws.go",
+		Old:  "accountAsset(accountID, cfg[collect.AccountNameConfigKey], now)",
+		New:  "accountAsset(accountID, cfg[\"name\"], now)",
+		Why:  "the account anchor reads a config key no sync sets, so every account is named by its numeric id",
+	},
+	{
+		Guard: "TestWithAccountName", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_account_name.go",
+		Old:  "\t\treturn cfg\n\t}\n\tif name != \"\" {",
+		New:  "\t}\n\tif name != \"\" {",
+		Why:  "a failed account name read still names the account",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

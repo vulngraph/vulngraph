@@ -12,6 +12,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/ciem"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/checks"
+	"github.com/vulngraph/vulngraph/pkg/concurrent"
 )
 
 // CheckIDs supplies the check_ids that have open findings, split into live
@@ -149,13 +150,13 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 		exc      exceptionIndex
 		evidence liveEvidence
 	)
-	err := readConcurrently(ctx,
+	err := concurrent.Reads(ctx,
 		func(ctx context.Context) (err error) {
 			ev, err = s.assessedChecks(ctx)
 			return err
 		},
 		func(ctx context.Context) error {
-			err := readConcurrently(ctx,
+			err := concurrent.Reads(ctx,
 				func(ctx context.Context) (err error) {
 					// Empty source = all sources; controls map to checks from cspm, ciem, k8s, etc.
 					open, err = s.findings.OpenCheckIDs(ctx, "")
@@ -356,7 +357,7 @@ func (s *Service) assessedChecks(ctx context.Context) (assessment, error) {
 		samples []asset.Asset
 		clouds  map[string]CloudEvidence
 	)
-	err := readConcurrently(ctx,
+	err := concurrent.Reads(ctx,
 		func(ctx context.Context) (err error) {
 			samples, err = s.inventory.Samples(ctx, s.evidenceSpec(ids))
 			return err

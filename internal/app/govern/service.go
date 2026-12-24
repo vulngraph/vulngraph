@@ -11,6 +11,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/memory"
 	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
+	"github.com/vulngraph/vulngraph/pkg/concurrent"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -179,7 +180,7 @@ func (s *Service) Queue(ctx context.Context, actionClass string) ([]QueueItem, e
 		findings []finding.Finding
 		pol      *PolicySnapshot
 	)
-	err = readConcurrently(ctx,
+	err = concurrent.Reads(ctx,
 		func(ctx context.Context) (err error) {
 			resolved, err = s.verdicts.ResolvedFingerprints(ctx, ids)
 			return err

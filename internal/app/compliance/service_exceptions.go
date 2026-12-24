@@ -10,6 +10,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
+	"github.com/vulngraph/vulngraph/pkg/concurrent"
 )
 
 // ExceptionStore keeps the intended exceptions. PGExceptionRepo implements it.
@@ -209,7 +210,7 @@ func (s *Service) readLiveEvidence(ctx context.Context, live map[string]bool, ex
 			return err
 		})
 	}
-	if err := readConcurrently(ctx, reads...); err != nil {
+	if err := concurrent.Reads(ctx, reads...); err != nil {
 		return liveEvidence{}, fmt.Errorf("readLiveEvidence: %w", err)
 	}
 	return ev, nil

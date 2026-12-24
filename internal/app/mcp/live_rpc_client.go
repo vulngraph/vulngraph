@@ -38,38 +38,48 @@ func NewLiveAWSRPCClient(baseURL, secret string) *LiveAWSRPCClient {
 }
 
 // DescribeEC2Instance asks the worker for describe_instance.
-func (c *LiveAWSRPCClient) DescribeEC2Instance(ctx context.Context, connectorID, instanceID string) (map[string]any, error) {
-	return c.describe(ctx, "DescribeEC2Instance", "describe_instance", connectorID, instanceID)
+func (c *LiveAWSRPCClient) DescribeEC2Instance(ctx context.Context, connectorID, region, instanceID string) (map[string]any, error) {
+	return c.describe(ctx, "DescribeEC2Instance", "describe_instance", connectorID, region, instanceID)
 }
 
 // DescribeSecurityGroup asks the worker for describe_security_group.
-func (c *LiveAWSRPCClient) DescribeSecurityGroup(ctx context.Context, connectorID, sgID string) (map[string]any, error) {
-	return c.describe(ctx, "DescribeSecurityGroup", "describe_security_group", connectorID, sgID)
+func (c *LiveAWSRPCClient) DescribeSecurityGroup(ctx context.Context, connectorID, region, sgID string) (map[string]any, error) {
+	return c.describe(ctx, "DescribeSecurityGroup", "describe_security_group", connectorID, region, sgID)
+}
+
+// DescribeLoadBalancer asks the worker for describe_load_balancer.
+func (c *LiveAWSRPCClient) DescribeLoadBalancer(ctx context.Context, connectorID, region, lb string) (map[string]any, error) {
+	return c.describe(ctx, "DescribeLoadBalancer", "describe_load_balancer", connectorID, region, lb)
 }
 
 // ListRolePolicies asks the worker for list_role_policies.
-func (c *LiveAWSRPCClient) ListRolePolicies(ctx context.Context, connectorID, roleName string) (map[string]any, error) {
-	return c.describe(ctx, "ListRolePolicies", "list_role_policies", connectorID, roleName)
+func (c *LiveAWSRPCClient) ListRolePolicies(ctx context.Context, connectorID, region, roleName string) (map[string]any, error) {
+	return c.describe(ctx, "ListRolePolicies", "list_role_policies", connectorID, region, roleName)
 }
 
 // DescribeBucket asks the worker for describe_bucket.
-func (c *LiveAWSRPCClient) DescribeBucket(ctx context.Context, connectorID, bucketName string) (map[string]any, error) {
-	return c.describe(ctx, "DescribeBucket", "describe_bucket", connectorID, bucketName)
+func (c *LiveAWSRPCClient) DescribeBucket(ctx context.Context, connectorID, region, bucketName string) (map[string]any, error) {
+	return c.describe(ctx, "DescribeBucket", "describe_bucket", connectorID, region, bucketName)
 }
 
-// LookupCloudTrailEvents asks the worker for lookup_cloudtrail_events.
-func (c *LiveAWSRPCClient) LookupCloudTrailEvents(ctx context.Context, connectorID, resourceID string, hours, limit int) ([]map[string]any, error) {
+// LookupCloudTrailEvents asks the worker for lookup_cloudtrail_events and
+// answers {"events", "count"}.
+func (c *LiveAWSRPCClient) LookupCloudTrailEvents(ctx context.Context, connectorID, region, resourceID string, hours, limit int) (map[string]any, error) {
 	resp, err := c.call(ctx, liveRPCRequest{
-		Action: "lookup_cloudtrail_events", ConnectorID: connectorID, Resource: resourceID, Hours: hours, Limit: limit,
+		Action: "lookup_cloudtrail_events", ConnectorID: connectorID, Region: region, Resource: resourceID, Hours: hours, Limit: limit,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("LookupCloudTrailEvents: %w", err)
 	}
-	return resp.Events, nil
+	events := resp.Events
+	if events == nil {
+		events = []map[string]any{}
+	}
+	return map[string]any{"events": events, "count": len(events)}, nil
 }
 
-func (c *LiveAWSRPCClient) describe(ctx context.Context, op, action, connectorID, resource string) (map[string]any, error) {
-	resp, err := c.call(ctx, liveRPCRequest{Action: action, ConnectorID: connectorID, Resource: resource})
+func (c *LiveAWSRPCClient) describe(ctx context.Context, op, action, connectorID, region, resource string) (map[string]any, error) {
+	resp, err := c.call(ctx, liveRPCRequest{Action: action, ConnectorID: connectorID, Region: region, Resource: resource})
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}

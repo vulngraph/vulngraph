@@ -30,7 +30,7 @@ const (
 	LiveRPCCallTimeout = 20 * time.Second
 	// liveRPCClientTimeout is serve's wait: the worker's budget plus transit.
 	liveRPCClientTimeout = LiveRPCCallTimeout + 5*time.Second
-	// liveRPCMaxBodyBytes caps a request: four short strings and two ints.
+	// liveRPCMaxBodyBytes caps a request: five short strings and two ints.
 	liveRPCMaxBodyBytes = 16 << 10
 	// liveRPCMaxResultBytes caps an answer. The largest legitimate one is 200
 	// CloudTrail events; a result over it is refused, never cut short.
@@ -41,17 +41,19 @@ const (
 	liveMaxResourceLen    = 2048
 )
 
-// LiveAWSReader is everything the worker route can ask AWS for: five reads.
+// LiveAWSReader is everything the worker route can ask AWS for: six reads.
 // It is declared apart from LiveAWSCaller so that it is the route's own
 // surface, pinned by TestLiveAWSReader_IsExactlyTheReads: the worker passes a
 // LiveAWSCallerImpl, which also has GetObject and GetRole, and neither may be
-// reachable over the RPC.
+// reachable over the RPC. region is the AWS region to read in; empty means the
+// connector's home region.
 type LiveAWSReader interface {
-	DescribeEC2Instance(ctx context.Context, connectorID, instanceID string) (map[string]any, error)
-	DescribeSecurityGroup(ctx context.Context, connectorID, sgID string) (map[string]any, error)
-	ListRolePolicies(ctx context.Context, connectorID, roleName string) (map[string]any, error)
-	DescribeBucket(ctx context.Context, connectorID, bucketName string) (map[string]any, error)
-	LookupCloudTrailEvents(ctx context.Context, connectorID, resourceID string, hours, limit int) ([]map[string]any, error)
+	DescribeEC2Instance(ctx context.Context, connectorID, region, instanceID string) (map[string]any, error)
+	DescribeSecurityGroup(ctx context.Context, connectorID, region, sgID string) (map[string]any, error)
+	DescribeLoadBalancer(ctx context.Context, connectorID, region, lb string) (map[string]any, error)
+	ListRolePolicies(ctx context.Context, connectorID, region, roleName string) (map[string]any, error)
+	DescribeBucket(ctx context.Context, connectorID, region, bucketName string) (map[string]any, error)
+	LookupCloudTrailEvents(ctx context.Context, connectorID, region, resourceID string, hours, limit int) ([]map[string]any, error)
 }
 
 // liveRPCAction is one allow-listed live read: the AWS API operations it
@@ -69,28 +71,38 @@ var liveRPCActions = map[string]liveRPCAction{
 	"describe_instance": {
 		awsOperations: []string{"ec2:DescribeInstances"},
 		run: func(ctx context.Context, live LiveAWSReader, req liveRPCRequest) (liveRPCResponse, error) {
-			res, err := live.DescribeEC2Instance(ctx, req.ConnectorID, req.Resource)
+			res, err := live.DescribeEC2Instance(ctx, req.ConnectorID, req.Region, req.Resource)
 			return liveRPCResponse{Result: res}, err
 		},
 	},
 	"describe_security_group": {
 		awsOperations: []string{"ec2:DescribeSecurityGroups"},
 		run: func(ctx context.Context, live LiveAWSReader, req liveRPCRequest) (liveRPCResponse, error) {
-			res, err := live.DescribeSecurityGroup(ctx, req.ConnectorID, req.Resource)
+			res, err := live.DescribeSecurityGroup(ctx, req.ConnectorID, req.Region, req.Resource)
+			return liveRPCResponse{Result: res}, err
+		},
+	},
+	"describe_load_balancer": {
+		awsOperations: []string{
+			"elasticloadbalancing:DescribeLoadBalancers", "elasticloadbalancing:DescribeLoadBalancerAttributes",
+			"elasticloadbalancing:DescribeListeners", "elasticloadbalancing:DescribeRules",
+		},
+		run: func(ctx context.Context, live LiveAWSReader, req liveRPCRequest) (liveRPCResponse, error) {
+			res, err := live.DescribeLoadBalancer(ctx, req.ConnectorID, req.Region, req.Resource)
 			return liveRPCResponse{Result: res}, err
 		},
 	},
 	"list_role_policies": {
 		awsOperations: []string{"iam:ListRolePolicies", "iam:ListAttachedRolePolicies"},
 		run: func(ctx context.Context, live LiveAWSReader, req liveRPCRequest) (liveRPCResponse, error) {
-			res, err := live.ListRolePolicies(ctx, req.ConnectorID, req.Resource)
+			res, err := live.ListRolePolicies(ctx, req.ConnectorID, req.Region, req.Resource)
 			return liveRPCResponse{Result: res}, err
 		},
 	},
 	"describe_bucket": {
 		awsOperations: []string{"s3:GetBucketLocation", "s3:GetBucketPolicy"},
 		run: func(ctx context.Context, live LiveAWSReader, req liveRPCRequest) (liveRPCResponse, error) {
-			res, err := live.DescribeBucket(ctx, req.ConnectorID, req.Resource)
+			res, err := live.DescribeBucket(ctx, req.ConnectorID, req.Region, req.Resource)
 			return liveRPCResponse{Result: res}, err
 		},
 	},
@@ -99,7 +111,7 @@ var liveRPCActions = map[string]liveRPCAction{
 		run: func(ctx context.Context, live LiveAWSReader, req liveRPCRequest) (liveRPCResponse, error) {
 			hours := clamp(req.Hours, defaultTrailHours, 1, maxTrailHours)
 			limit := clamp(req.Limit, defaultTrailLimit, 1, maxTrailLimit)
-			events, err := live.LookupCloudTrailEvents(ctx, req.ConnectorID, req.Resource, hours, limit)
+			events, err := live.LookupCloudTrailEvents(ctx, req.ConnectorID, req.Region, req.Resource, hours, limit)
 			if events == nil {
 				events = []map[string]any{}
 			}
@@ -113,8 +125,11 @@ type liveRPCRequest struct {
 	Action      string `json:"action"`
 	ConnectorID string `json:"connector_id"`
 	Resource    string `json:"resource"`
-	Hours       int    `json:"hours,omitempty"`
-	Limit       int    `json:"limit,omitempty"`
+	// Region is the AWS region to read in (validLiveRegion); empty means the
+	// connector's home region.
+	Region string `json:"region,omitempty"`
+	Hours  int    `json:"hours,omitempty"`
+	Limit  int    `json:"limit,omitempty"`
 }
 
 // liveRPCResponse carries a describe's Result or a lookup's Events.
@@ -204,6 +219,9 @@ func (h *LiveRPCHandler) read(ctx context.Context, action liveRPCAction, req liv
 	if err := validLiveIdentifier(req.Resource, liveMaxResourceLen); err != nil {
 		return liveRPCResponse{}, fmt.Errorf("resource: %w", err)
 	}
+	if req.Region != "" && !validLiveRegion(req.Region) {
+		return liveRPCResponse{}, fmt.Errorf("region: %w", errLiveInvalidArgument)
+	}
 	c, err := h.connectors.Get(ctx, req.ConnectorID)
 	if err != nil {
 		return liveRPCResponse{}, fmt.Errorf("connector %q: %w", req.ConnectorID, err)
@@ -233,7 +251,7 @@ func writeLiveRPCError(w http.ResponseWriter, le *LiveAWSError) {
 	switch le.Class {
 	case LiveErrInvalidArgument:
 		err = errs.InvalidInput(detail)
-	case LiveErrNotFound:
+	case LiveErrNotFound, LiveErrConnectorNotFound:
 		err = errs.NotFound(detail)
 	case LiveErrPermission:
 		err = errs.Forbidden(detail)

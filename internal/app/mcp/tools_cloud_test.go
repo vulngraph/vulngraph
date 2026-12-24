@@ -111,28 +111,39 @@ func TestToolResults_AreFencedAsUntrusted(t *testing.T) {
 type fakeLive struct {
 	calls        int
 	hours, limit int
+	region       string
 }
 
-func (f *fakeLive) DescribeEC2Instance(context.Context, string, string) (map[string]any, error) {
+func (f *fakeLive) DescribeEC2Instance(_ context.Context, _, region, _ string) (map[string]any, error) {
 	f.calls++
+	f.region = region
 	return map[string]any{"ok": true}, nil
 }
-func (f *fakeLive) DescribeSecurityGroup(context.Context, string, string) (map[string]any, error) {
+func (f *fakeLive) DescribeSecurityGroup(_ context.Context, _, region, _ string) (map[string]any, error) {
 	f.calls++
+	f.region = region
 	return map[string]any{}, nil
 }
-func (f *fakeLive) ListRolePolicies(context.Context, string, string) (map[string]any, error) {
+func (f *fakeLive) ListRolePolicies(_ context.Context, _, region, _ string) (map[string]any, error) {
 	f.calls++
+	f.region = region
 	return map[string]any{}, nil
 }
-func (f *fakeLive) DescribeBucket(context.Context, string, string) (map[string]any, error) {
+func (f *fakeLive) DescribeBucket(_ context.Context, _, region, _ string) (map[string]any, error) {
 	f.calls++
+	f.region = region
 	return map[string]any{}, nil
 }
-func (f *fakeLive) LookupCloudTrailEvents(_ context.Context, _, _ string, hours, limit int) ([]map[string]any, error) {
+func (f *fakeLive) DescribeLoadBalancer(_ context.Context, _, region, _ string) (map[string]any, error) {
 	f.calls++
+	f.region = region
+	return map[string]any{}, nil
+}
+func (f *fakeLive) LookupCloudTrailEvents(_ context.Context, _, region, _ string, hours, limit int) (map[string]any, error) {
+	f.calls++
+	f.region = region
 	f.hours, f.limit = hours, limit
-	return nil, nil
+	return map[string]any{"events": []map[string]any{}, "count": 0}, nil
 }
 
 type fakeConnectorLister struct{ calls int }
@@ -275,6 +286,8 @@ func TestLiveTools_MissingParamsAndUnknownActionAreInvalidParams(t *testing.T) {
 		"describe without a resource":   toolCall(t, "live_aws_describe", map[string]any{"connector_id": "c1", "action": "describe_instance"}),
 		"describe an unknown action":    toolCall(t, "live_aws_describe", map[string]any{"connector_id": "c1", "resource": "i-1", "action": "nope"}),
 		"cloudtrail without a resource": toolCall(t, "get_cloudtrail_events", map[string]any{"connector_id": "c1"}),
+		"describe in a bad region":      toolCall(t, "live_aws_describe", map[string]any{"connector_id": "c1", "resource": "i-1", "action": "describe_instance", "region": "eu-west-1;x"}),
+		"cloudtrail in a bad region":    toolCall(t, "get_cloudtrail_events", map[string]any{"connector_id": "c1", "resource_id": "i-1", "region": "EU-WEST-1"}),
 	} {
 		resp := rpcCtx(t, adminCtx(), h, call)
 		require.NotNil(t, resp.Error, name)

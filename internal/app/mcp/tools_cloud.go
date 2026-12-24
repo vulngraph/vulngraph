@@ -32,6 +32,10 @@ const (
 	maxTrailLimit     = 200
 )
 
+// liveDescribeActionList names the live_aws_describe actions.
+const liveDescribeActionList = "describe_instance, describe_security_group, describe_load_balancer, " +
+	"list_role_policies, list_attached_role_policies, describe_bucket"
+
 // auditActionLiveRead is the audit_events action for a live cloud read.
 const auditActionLiveRead = "mcp.live_read"
 
@@ -191,36 +195,46 @@ func (h *Handler) registerLiveTools(liveAWS LiveAWSCaller, connectors ConnectorL
 		h.register(tool{
 			Name:        "live_aws_describe",
 			Annotations: annLiveRead,
-			Description: "Query AWS live in real-time using a connector's credentials (admin by default; every call is audited). Supports: describe_instance (EC2), describe_security_group, list_role_policies (IAM), list_attached_role_policies, describe_bucket (S3). Returns fresh data, not cached scan results. Use for alert investigation when you need current state — e.g. 'is this SG rule still there?', 'what policies does this role currently have?'",
+			Description: "Query AWS live in real-time using a connector's credentials (admin by default; every call is audited). Supports: describe_instance (EC2), describe_security_group, describe_load_balancer (ALB/NLB: scheme, security groups, listeners with redirect actions and rules, drop_invalid_header_fields, deletion_protection), list_role_policies (IAM), list_attached_role_policies, describe_bucket (S3). Returns fresh data, not cached scan results. " +
+				"The read goes to the resource's region: region if given, else the ARN's, else the region the graph holds for the asset, else the connector's home region, which the answer's live_target marks as a fallback (region_fallback). " +
+				"A resource in another account than the connector's is refused (account_mismatch), not read in the wrong account. " +
+				"Use for alert investigation when you need current state — e.g. 'is this SG rule still there?', 'what policies does this role currently have?'",
 			InputSchema: objSchema(map[string]any{
 				"connector_id": strProp("which AWS connector to use (use list_connectors if unsure)"),
-				"resource":     strProp("the resource identifier: instance ID, SG ID, role name, bucket name, or ARN"),
-				"action":       strProp("one of: describe_instance, describe_security_group, list_role_policies, list_attached_role_policies, describe_bucket"),
+				"resource":     strProp("the resource identifier: instance ID, SG ID, load balancer ARN or name, role name, bucket name, or ARN"),
+				"action":       strProp("one of: " + liveDescribeActionList),
+				"region":       strProp("optional AWS region to read in (like eu-west-1); by default the ARN's or the graph's region for the resource"),
 			}, "connector_id", "resource", "action"),
 			handler: func(ctx context.Context, args map[string]any) (any, error) {
 				connectorID, _ := args["connector_id"].(string)
 				resource, _ := args["resource"].(string)
 				action, _ := args["action"].(string)
+				region, _ := args["region"].(string)
 				if connectorID == "" || resource == "" || action == "" {
 					return nil, fmt.Errorf("live_aws_describe: %w: connector_id, resource, and action are required", errInvalidParams)
 				}
-				var call func(context.Context, string, string) (map[string]any, error)
+				var call func(context.Context, string, string, string) (map[string]any, error)
 				switch action {
 				case "describe_instance":
 					call = liveAWS.DescribeEC2Instance
 				case "describe_security_group":
 					call = liveAWS.DescribeSecurityGroup
+				case "describe_load_balancer":
+					call = liveAWS.DescribeLoadBalancer
 				case "list_role_policies", "list_attached_role_policies":
 					call = liveAWS.ListRolePolicies
 				case "describe_bucket":
 					call = liveAWS.DescribeBucket
 				default:
-					return nil, fmt.Errorf("live_aws_describe: %w: unknown action %q; valid: describe_instance, describe_security_group, list_role_policies, list_attached_role_policies, describe_bucket", errInvalidParams, action)
+					return nil, fmt.Errorf("live_aws_describe: %w: unknown action %q; valid: "+liveDescribeActionList, errInvalidParams, action)
+				}
+				if region != "" && !validLiveRegion(region) {
+					return nil, fmt.Errorf("live_aws_describe: %w: region must be an AWS region name like eu-west-1", errInvalidParams)
 				}
 				if err := h.liveGate(ctx, "live_aws_describe", connectorID, args); err != nil {
 					return nil, err
 				}
-				return call(ctx, connectorID, resource)
+				return call(ctx, connectorID, region, resource)
 			},
 		})
 
@@ -233,23 +247,28 @@ func (h *Handler) registerLiveTools(liveAWS LiveAWSCaller, connectors ConnectorL
 				"resource_id":  strProp("instance ID, role name, role ARN, or user ARN (NOT an IP address — CloudTrail cannot look up by IP)"),
 				"hours":        intProp("lookback window in hours (default 24, 1-72)"),
 				"limit":        intProp("max events to return (default 50, 1-200)"),
+				"region":       strProp("optional AWS region whose CloudTrail to read (like eu-west-1); by default the ARN's or the graph's region for the resource, else the connector's home region (marked as a fallback)"),
 			}, "connector_id", "resource_id"),
 			handler: func(ctx context.Context, args map[string]any) (any, error) {
 				connectorID, _ := args["connector_id"].(string)
 				resourceID, _ := args["resource_id"].(string)
+				region, _ := args["region"].(string)
 				if connectorID == "" || resourceID == "" {
 					return nil, fmt.Errorf("get_cloudtrail_events: %w: connector_id and resource_id are required", errInvalidParams)
+				}
+				if region != "" && !validLiveRegion(region) {
+					return nil, fmt.Errorf("get_cloudtrail_events: %w: region must be an AWS region name like eu-west-1", errInvalidParams)
 				}
 				hours := clamp(intArg(args, "hours", 0), defaultTrailHours, 1, maxTrailHours)
 				limit := clamp(intArg(args, "limit", 0), defaultTrailLimit, 1, maxTrailLimit)
 				if err := h.liveGate(ctx, "get_cloudtrail_events", connectorID, args); err != nil {
 					return nil, err
 				}
-				events, err := liveAWS.LookupCloudTrailEvents(ctx, connectorID, resourceID, hours, limit)
+				res, err := liveAWS.LookupCloudTrailEvents(ctx, connectorID, region, resourceID, hours, limit)
 				if err != nil {
 					return nil, fmt.Errorf("get_cloudtrail_events: %w", err)
 				}
-				return map[string]any{"events": events, "count": len(events)}, nil
+				return res, nil
 			},
 		})
 	}

@@ -22,8 +22,16 @@ const (
 	LiveErrCredential LiveErrorClass = "credential_error"
 	// LiveErrPermission: the credentials were obtained but do not allow the read.
 	LiveErrPermission LiveErrorClass = "permission_denied"
-	// LiveErrNotFound: the connector or the resource does not exist.
+	// LiveErrNotFound: AWS answered that the resource does not exist in the
+	// account and region read. Serve adds which ones (liveTargetError).
 	LiveErrNotFound LiveErrorClass = "not_found"
+	// LiveErrConnectorNotFound: no connector has the id. It is apart from
+	// LiveErrNotFound so a typo in connector_id never reads as a missing resource.
+	LiveErrConnectorNotFound LiveErrorClass = "connector_not_found"
+	// LiveErrAccountMismatch: the resource is in another account than the one
+	// the connector's role is in, so serve made no read (liveTargetError). It
+	// never crosses the RPC, so it has no entry in liveClassMessages.
+	LiveErrAccountMismatch LiveErrorClass = "account_mismatch"
 	// LiveErrThrottled: AWS rate-limited the read.
 	LiveErrThrottled LiveErrorClass = "throttled"
 	// LiveErrInvalidArgument: the request itself is wrong (action, resource, connector type).
@@ -36,13 +44,14 @@ const (
 
 // liveClassMessages is the fixed text each class reads as.
 var liveClassMessages = map[LiveErrorClass]string{
-	LiveErrCredential:      "the connector's AWS credentials could not be obtained (check its role trust and config)",
-	LiveErrPermission:      "the connector's AWS role does not allow this read",
-	LiveErrNotFound:        "the connector or the resource was not found",
-	LiveErrThrottled:       "AWS throttled the read; retry later",
-	LiveErrInvalidArgument: "the request was invalid",
-	LiveErrResultTooLarge:  "the result is larger than a live read may return",
-	LiveErrUpstream:        "the AWS read failed or timed out",
+	LiveErrCredential:        "the connector's AWS credentials could not be obtained (check its role trust and config)",
+	LiveErrPermission:        "the connector's AWS role does not allow this read",
+	LiveErrNotFound:          "the resource was not found in the account and region read",
+	LiveErrConnectorNotFound: "the connector was not found",
+	LiveErrThrottled:         "AWS throttled the read; retry later",
+	LiveErrInvalidArgument:   "the request was invalid",
+	LiveErrResultTooLarge:    "the result is larger than a live read may return",
+	LiveErrUpstream:          "the AWS read failed or timed out",
 }
 
 // LiveAWSError is a classified live-read failure. Its text is fixed per class,
@@ -112,8 +121,13 @@ var (
 		"AccessDenied": true, "AccessDeniedException": true, "UnauthorizedOperation": true,
 		"AuthorizationError": true, "UnauthorizedException": true, "AllAccessDisabled": true,
 	}
+	// liveNotFoundCodes are checked before the .Malformed rule: EC2 answers
+	// InvalidGroupId.Malformed for a group id it cannot place in the region
+	// read, which is a resource not found there, not a bad request.
 	liveNotFoundCodes = map[string]bool{
 		"NoSuchEntity": true, "NoSuchBucket": true, "NotFound": true, "ResourceNotFoundException": true,
+		"InvalidGroup.NotFound": true, "InvalidGroupId.Malformed": true, "InvalidInstanceID.NotFound": true,
+		"LoadBalancerNotFound": true, "ListenerNotFound": true,
 	}
 	liveInvalidCodes = map[string]bool{
 		"ValidationError": true, "ValidationException": true, "InvalidParameterValue": true,
@@ -142,7 +156,9 @@ func liveClassOf(err error) LiveErrorClass {
 		return LiveErrInvalidArgument
 	case errors.Is(err, errLiveCredentials), credentialsFailed(err):
 		return LiveErrCredential
-	case errors.Is(err, errLiveResourceNotFound), errors.Is(err, connector.ErrNotFound):
+	case errors.Is(err, connector.ErrNotFound):
+		return LiveErrConnectorNotFound
+	case errors.Is(err, errLiveResourceNotFound):
 		return LiveErrNotFound
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return LiveErrUpstream

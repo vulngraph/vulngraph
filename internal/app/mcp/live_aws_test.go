@@ -51,7 +51,7 @@ func TestAWSConfig_AssumesTheHubRoleFirst(t *testing.T) {
 		"role_arn":              "arn:aws:iam::222222222222:role/GraphReadOnly",
 		"external_id":           "ext-123",
 	}})
-	cfg, err := caller.awsConfig(context.Background(), "conn-1")
+	cfg, err := caller.awsConfig(context.Background(), "conn-1", "")
 	require.NoError(t, err)
 	creds, err := cfg.Credentials.Retrieve(context.Background())
 	require.NoError(t, err)
@@ -360,7 +360,7 @@ func TestGetObject_LocationLookupFails_FallsBackAndStillReads(t *testing.T) {
 // GetObject does, for directly exercising resolveBucketRegion.
 func mustAWSConfig(t *testing.T, caller *LiveAWSCallerImpl, connectorID string) awssdk.Config {
 	t.Helper()
-	cfg, err := caller.awsConfig(context.Background(), connectorID)
+	cfg, err := caller.awsConfig(context.Background(), connectorID, "")
 	if err != nil {
 		t.Fatalf("awsConfig: %v", err)
 	}
@@ -463,7 +463,7 @@ func TestLiveSecurityGroupIncludesReferencedPeers(t *testing.T) {
 	t.Cleanup(srv.Close)
 	t.Setenv("AWS_ENDPOINT_URL_EC2", srv.URL)
 	caller := NewLiveAWSCaller(&fakeConnectorConfig{cfg: staticConnectorCfg("us-east-1")})
-	got, err := caller.DescribeSecurityGroup(context.Background(), "conn-1", "sg-example")
+	got, err := caller.DescribeSecurityGroup(context.Background(), "conn-1", "", "sg-example")
 	require.NoError(t, err)
 	in := got["ingress_rules"].([]map[string]any)
 	out := got["egress_rules"].([]map[string]any)

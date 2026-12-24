@@ -62,13 +62,16 @@ type CypherRunner interface {
 // LiveCaller makes real-time API calls to cloud providers using connector credentials.
 // Used as a fallback when the graph doesn't have enough context — e.g. "is this
 // SG rule still there?" or "what did this role do after the alert fired?".
-// mcp.LiveAWSCallerImpl implements this for AWS; a nil value disables live tools.
+// mcp.LiveAWSTargeting implements this for AWS; a nil value disables live tools.
+// region empty means the caller resolves it (ARN, graph, connector fallback);
+// the CloudTrail lookup answers {"events", "count"}.
 type LiveCaller interface {
-	DescribeEC2Instance(ctx context.Context, connectorID, instanceID string) (map[string]any, error)
-	DescribeSecurityGroup(ctx context.Context, connectorID, sgID string) (map[string]any, error)
-	ListRolePolicies(ctx context.Context, connectorID, roleName string) (map[string]any, error)
-	DescribeBucket(ctx context.Context, connectorID, bucketName string) (map[string]any, error)
-	LookupCloudTrailEvents(ctx context.Context, connectorID, resourceID string, hours, limit int) ([]map[string]any, error)
+	DescribeEC2Instance(ctx context.Context, connectorID, region, instanceID string) (map[string]any, error)
+	DescribeSecurityGroup(ctx context.Context, connectorID, region, sgID string) (map[string]any, error)
+	DescribeLoadBalancer(ctx context.Context, connectorID, region, lb string) (map[string]any, error)
+	ListRolePolicies(ctx context.Context, connectorID, region, roleName string) (map[string]any, error)
+	DescribeBucket(ctx context.Context, connectorID, region, bucketName string) (map[string]any, error)
+	LookupCloudTrailEvents(ctx context.Context, connectorID, region, resourceID string, hours, limit int) (map[string]any, error)
 }
 
 // ConnInfo is a minimal connector summary for the list_connectors tool.

@@ -14,11 +14,11 @@ type failingLive struct {
 	err error
 }
 
-func (f failingLive) DescribeEC2Instance(context.Context, string, string) (map[string]any, error) {
+func (f failingLive) DescribeEC2Instance(context.Context, string, string, string) (map[string]any, error) {
 	return nil, f.err
 }
 
-func (f failingLive) LookupCloudTrailEvents(context.Context, string, string, int, int) ([]map[string]any, error) {
+func (f failingLive) LookupCloudTrailEvents(context.Context, string, string, string, int, int) (map[string]any, error) {
 	return nil, f.err
 }
 

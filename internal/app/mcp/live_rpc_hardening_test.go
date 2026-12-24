@@ -32,10 +32,10 @@ func methodNames(t reflect.Type) []string {
 }
 
 // The real read-only guarantee: the worker route can call nothing but these
-// five reads, whatever the caller it is handed (LiveAWSCallerImpl also has
-// GetObject and GetRole). Serve's interface carries the same five.
+// six reads, whatever the caller it is handed (LiveAWSCallerImpl also has
+// GetObject and GetRole). Serve's interface carries the same six.
 func TestLiveAWSReader_IsExactlyTheReads(t *testing.T) {
-	reads := []string{"DescribeBucket", "DescribeEC2Instance", "DescribeSecurityGroup", "ListRolePolicies", "LookupCloudTrailEvents"}
+	reads := []string{"DescribeBucket", "DescribeEC2Instance", "DescribeLoadBalancer", "DescribeSecurityGroup", "ListRolePolicies", "LookupCloudTrailEvents"}
 	require.Equal(t, reads, methodNames(reflect.TypeFor[LiveAWSReader]()))
 	require.Equal(t, reads, methodNames(reflect.TypeFor[LiveAWSCaller]()))
 
@@ -79,7 +79,7 @@ func TestLiveAWSRPCClient_FollowsNoRedirect(t *testing.T) {
 	}))
 	t.Cleanup(redirector.Close)
 
-	_, err := NewLiveAWSRPCClient(redirector.URL, liveTestSecret).DescribeEC2Instance(context.Background(), "c1", "i-1")
+	_, err := NewLiveAWSRPCClient(redirector.URL, liveTestSecret).DescribeEC2Instance(context.Background(), "c1", "", "i-1")
 	require.ErrorIs(t, err, errLiveRPCUnclassified)
 	mu.Lock()
 	defer mu.Unlock()
@@ -126,7 +126,7 @@ func TestLookupCloudTrailEvents_PagesAtFifty(t *testing.T) {
 	t.Setenv("AWS_MAX_ATTEMPTS", "1")
 
 	caller := NewLiveAWSCaller(&fakeConnectorConfig{cfg: staticConnectorCfg("eu-west-1")})
-	events, err := caller.LookupCloudTrailEvents(context.Background(), "c1", "deploy", 24, 120)
+	events, err := caller.LookupCloudTrailEvents(context.Background(), "c1", "", "deploy", 24, 120)
 	require.NoError(t, err)
 	require.Len(t, events, 120)
 	require.Equal(t, []call{
@@ -172,7 +172,7 @@ func TestLookupCloudTrailEvents_PagingIsBounded(t *testing.T) {
 	t.Setenv("AWS_ENDPOINT_URL_CLOUDTRAIL", srv.URL)
 	t.Setenv("AWS_MAX_ATTEMPTS", "1")
 	caller := NewLiveAWSCaller(&fakeConnectorConfig{cfg: staticConnectorCfg("eu-west-1")})
-	events, err := caller.LookupCloudTrailEvents(context.Background(), "c1", "deploy", 24, 120)
+	events, err := caller.LookupCloudTrailEvents(context.Background(), "c1", "", "deploy", 24, 120)
 	require.NoError(t, err)
 	require.Empty(t, events)
 	mu.Lock()

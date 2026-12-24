@@ -129,14 +129,17 @@ type (
 	SuppressionWriter interface {
 		SuppressUntil(ctx context.Context, findingID, reason, by string, expiresAt time.Time) (suppress.Suppression, error)
 	}
-	// LiveAWSCaller performs real-time AWS API calls using connector credentials.
-	// LiveAWSCallerImpl implements it.
+	// LiveAWSCaller is serve's side of the live AWS reads: LiveAWSRPCClient
+	// asks the worker, and LiveAWSTargeting in front of it resolves the region
+	// and account to read. region empty means "resolve it". The CloudTrail
+	// lookup answers {"events", "count"} so the target can ride along.
 	LiveAWSCaller interface {
-		DescribeEC2Instance(ctx context.Context, connectorID, instanceID string) (map[string]any, error)
-		DescribeSecurityGroup(ctx context.Context, connectorID, sgID string) (map[string]any, error)
-		ListRolePolicies(ctx context.Context, connectorID, roleName string) (map[string]any, error)
-		DescribeBucket(ctx context.Context, connectorID, bucketName string) (map[string]any, error)
-		LookupCloudTrailEvents(ctx context.Context, connectorID, resourceID string, hours, limit int) ([]map[string]any, error)
+		DescribeEC2Instance(ctx context.Context, connectorID, region, instanceID string) (map[string]any, error)
+		DescribeSecurityGroup(ctx context.Context, connectorID, region, sgID string) (map[string]any, error)
+		DescribeLoadBalancer(ctx context.Context, connectorID, region, lb string) (map[string]any, error)
+		ListRolePolicies(ctx context.Context, connectorID, region, roleName string) (map[string]any, error)
+		DescribeBucket(ctx context.Context, connectorID, region, bucketName string) (map[string]any, error)
+		LookupCloudTrailEvents(ctx context.Context, connectorID, region, resourceID string, hours, limit int) (map[string]any, error)
 	}
 	// ConnectorLister lists available connectors. connector.Service implements it.
 	ConnectorLister interface {

@@ -257,12 +257,14 @@ func (s *Service) toolDefs() []llm.Tool {
 			Description: "Query AWS live using a connector's real credentials. Returns fresh data, not cached scan results. " +
 				"Use when the graph is inconclusive or you need current state — e.g. 'is this SG rule still there?', " +
 				"'what policies does this role currently have?'. " +
-				"Actions: describe_instance (EC2), describe_security_group, list_role_policies (IAM), describe_bucket (S3).",
+				"Actions: describe_instance (EC2), describe_security_group, describe_load_balancer (ALB/NLB listeners, redirects, attributes), list_role_policies (IAM), describe_bucket (S3). " +
+				"The read goes to the resource's region (region, else the ARN's, else the graph's); live_target.region_fallback true means it fell back to the connector's home region, so a not-found there proves nothing.",
 			InputSchema: toolSchema{
 				Properties: map[string]any{
 					"connector_id": map[string]any{"type": "string", "description": "AWS connector ID (use list_connectors to find)"},
-					"resource":     map[string]any{"type": "string", "description": "Instance ID, SG ID, role name, bucket name, or ARN"},
-					"action":       map[string]any{"type": "string", "enum": []string{"describe_instance", "describe_security_group", "list_role_policies", "describe_bucket"}},
+					"resource":     map[string]any{"type": "string", "description": "Instance ID, SG ID, load balancer ARN or name, role name, bucket name, or ARN"},
+					"action":       map[string]any{"type": "string", "enum": []string{"describe_instance", "describe_security_group", "describe_load_balancer", "list_role_policies", "describe_bucket"}},
+					"region":       map[string]any{"type": "string", "description": "Optional AWS region to read in, like eu-west-1"},
 				},
 				Required: []string{"connector_id", "resource", "action"},
 			}.object(),
@@ -278,6 +280,7 @@ func (s *Service) toolDefs() []llm.Tool {
 					"resource_id":  map[string]any{"type": "string", "description": "Instance ID, role ARN, user ARN, or IP address"},
 					"hours":        map[string]any{"type": "integer", "description": "Lookback window in hours (default 24, max 72)"},
 					"limit":        map[string]any{"type": "integer", "description": "Max events to return (default 50)"},
+					"region":       map[string]any{"type": "string", "description": "Optional AWS region whose CloudTrail to read, like eu-west-1"},
 				},
 				Required: []string{"connector_id", "resource_id"},
 			}.object(),
@@ -666,6 +669,7 @@ func (s *Service) toolLiveAWSDescribe(ctx context.Context, inputJSON string) (st
 		ConnectorID string `json:"connector_id"`
 		Resource    string `json:"resource"`
 		Action      string `json:"action"`
+		Region      string `json:"region"`
 	}
 	if err := json.Unmarshal([]byte(inputJSON), &in); err != nil {
 		return fmt.Sprintf("invalid input: %v", err), true
@@ -676,15 +680,17 @@ func (s *Service) toolLiveAWSDescribe(ctx context.Context, inputJSON string) (st
 	)
 	switch in.Action {
 	case "describe_instance":
-		result, err = s.live.DescribeEC2Instance(ctx, in.ConnectorID, in.Resource)
+		result, err = s.live.DescribeEC2Instance(ctx, in.ConnectorID, in.Region, in.Resource)
 	case "describe_security_group":
-		result, err = s.live.DescribeSecurityGroup(ctx, in.ConnectorID, in.Resource)
+		result, err = s.live.DescribeSecurityGroup(ctx, in.ConnectorID, in.Region, in.Resource)
+	case "describe_load_balancer":
+		result, err = s.live.DescribeLoadBalancer(ctx, in.ConnectorID, in.Region, in.Resource)
 	case "list_role_policies", "list_attached_role_policies":
-		result, err = s.live.ListRolePolicies(ctx, in.ConnectorID, in.Resource)
+		result, err = s.live.ListRolePolicies(ctx, in.ConnectorID, in.Region, in.Resource)
 	case "describe_bucket":
-		result, err = s.live.DescribeBucket(ctx, in.ConnectorID, in.Resource)
+		result, err = s.live.DescribeBucket(ctx, in.ConnectorID, in.Region, in.Resource)
 	default:
-		return fmt.Sprintf("unknown action %q; valid: describe_instance, describe_security_group, list_role_policies, describe_bucket", in.Action), true
+		return fmt.Sprintf("unknown action %q; valid: describe_instance, describe_security_group, describe_load_balancer, list_role_policies, describe_bucket", in.Action), true
 	}
 	if err != nil {
 		return liveErrorText(ctx, "live_aws_describe", err), true
@@ -702,17 +708,18 @@ func (s *Service) toolGetCloudTrailEvents(ctx context.Context, inputJSON string)
 		ResourceID  string `json:"resource_id"`
 		Hours       int    `json:"hours"`
 		Limit       int    `json:"limit"`
+		Region      string `json:"region"`
 	}
 	if err := json.Unmarshal([]byte(inputJSON), &in); err != nil {
 		return fmt.Sprintf("invalid input: %v", err), true
 	}
 	in.Hours = clamp(in.Hours, defaultTrailHours, 1, maxTrailHours)
 	in.Limit = clamp(in.Limit, defaultTrailLimit, 1, maxTrailLimit)
-	events, err := s.live.LookupCloudTrailEvents(ctx, in.ConnectorID, in.ResourceID, in.Hours, in.Limit)
+	res, err := s.live.LookupCloudTrailEvents(ctx, in.ConnectorID, in.Region, in.ResourceID, in.Hours, in.Limit)
 	if err != nil {
 		return liveErrorText(ctx, "get_cloudtrail_events", err), true
 	}
-	out, _ := json.Marshal(map[string]any{"events": events, "count": len(events)})
+	out, _ := json.Marshal(res)
 	return string(out), false
 }
 

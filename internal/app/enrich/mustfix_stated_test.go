@@ -28,6 +28,17 @@ func TestStatedReason(t *testing.T) {
 	}
 }
 
+// An unknown reason never reads as reach evidence, to ReachabilityEvidenced or
+// to a free-text search for "internet".
+func TestUnknownReasonsAreNotReachEvidence(t *testing.T) {
+	for _, r := range []string{unknownNoResource, unknownNoEvidence, unknownDeploymentDetail, unknownLineageTruncated,
+		unknownLineageUnavailable, unknownRuntimeUnread, unknownRuntimeIncomplete, unknownRepoLineageUnread} {
+		require.NotContains(t, strings.ToLower(r), "internet", r)
+		require.False(t, ReachabilityEvidenced(MustFixElevated, r), r)
+		require.True(t, strings.HasPrefix(r, "unknown: "), r)
+	}
+}
+
 // No supply-chain branch leaves a blank class without saying why.
 func TestAssessMustFix_BlankClassAlwaysSaysWhy(t *testing.T) {
 	pkg := func(id string) finding.Finding {

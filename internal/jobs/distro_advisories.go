@@ -231,6 +231,10 @@ func matchDistroAdvisories(src updateinfo.Source, pkgs []distroPkg, advs []updat
 		if len(h.adv.CVEs) > 1 {
 			desc += "\n\nThe advisory also fixes: " + strings.Join(h.adv.CVEs, ", ") + "."
 		}
+		// No "origin" key: the OSV refresh's unsourced reconcile
+		// (raisedByQuery) reads a finding without one as its own, but
+		// these feeds cover Amazon Linux and Oracle Linux, which OSV does
+		// not serve, so their purls never reach that reconcile.
 		out = append(out, finding.Finding{
 			ID:           id,
 			Source:       "supply_chain",

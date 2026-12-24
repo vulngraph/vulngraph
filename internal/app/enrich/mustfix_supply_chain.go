@@ -48,8 +48,8 @@ func supplyChainContained(ctx context.Context, f finding.Finding, scReach Supply
 const (
 	unknownLineageUnavailable = "unknown: the supply-chain lineage was not available to this assessment, so where the package runs is unmeasured"
 	unknownRuntimeUnread      = "unknown: the package's runtime lineage could not be read this time, so where it runs is unmeasured"
-	unknownRuntimeIncomplete  = "unknown: the package runs on no workload with a modeled internet path, but not every place it runs was read (a container runtime without a workload inventory, an image no workload is known to run, or a truncated walk), so that is not containment"
-	unknownRepoLineageUnread  = "unknown: the package runs on no workload with a modeled internet path, but the repository SBOM lineage is unread, and a language package can deploy through a repository the runtime lineage does not see"
+	unknownRuntimeIncomplete  = "unknown: no workload known to run the package is reachable from outside, but not every place it runs was read (a container runtime without a workload inventory, an image no workload is known to run, or a truncated walk), so that is not containment"
+	unknownRepoLineageUnread  = "unknown: no workload known to run the package is reachable from outside, but the repository SBOM lineage is unread, and a language package can deploy through a repository the runtime lineage does not see"
 )
 
 // runtimeLineageContainedDetail is the contained reason that rests on the

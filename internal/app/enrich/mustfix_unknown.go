@@ -20,8 +20,11 @@ func statedReason(class, reason string) string {
 }
 
 // Reasons a package finding's urgency is unknown. A blank class always says
-// why, so an analyst knows which evidence would decide it.
+// why, so an analyst knows which evidence would decide it. They avoid the
+// words "internet", "modeled internet path" and "internet-exposed": those
+// phrases are what ReachabilityEvidenced and a free-text search read as reach
+// evidence, and an unknown is none.
 const (
-	unknownDeploymentDetail = "unknown: where this package runs was not resolved — no container image, VM or repository lineage reaches it, so whether anything internet-facing runs it is unmeasured"
-	unknownLineageTruncated = "unknown: the deployment lineage walk stopped at its fan-out cap, so finding no internet path among the workloads it read is a sample, not containment"
+	unknownDeploymentDetail = "unknown: where this package runs was not resolved — no container image, VM or repository lineage reaches it, so whether anything reachable from outside runs it is unmeasured"
+	unknownLineageTruncated = "unknown: the deployment lineage walk stopped at its fan-out cap, so finding none of the workloads it read reachable from outside is a sample, not containment"
 )

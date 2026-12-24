@@ -6903,6 +6903,7 @@
         "module:internal/app/connector/repo_retirement.go",
         "module:internal/app/connector/service.go",
         "module:internal/app/connector/service_account_name.go",
+        "module:internal/app/connector/service_accounts.go",
         "module:internal/app/connector/service_deletion_candidates.go",
         "module:internal/app/connector/service_kubernetes.go",
         "module:internal/app/connector/service_diskscan.go",

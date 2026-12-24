@@ -322,19 +322,18 @@ func connectorRows(ctx context.Context, connectors ConnectorLister, all []connec
 	if readsErr != nil {
 		log.FromContext(ctx).Warn().Err(readsErr).Msg("mcp: list_connectors scope reads unreadable")
 	}
-	accounts, accErr := connectors.AWSConnectorAccounts(ctx)
+	byConnector, accErr := connectors.AccountsByConnector(ctx)
 	if accErr != nil {
 		log.FromContext(ctx).Warn().Err(accErr).Msg("mcp: list_connectors accounts unreadable")
-	}
-	byConnector := make(map[string]string, len(accounts))
-	for account, id := range accounts {
-		byConnector[id] = account
+		byConnector = nil
 	}
 	resp := connector.ListResponses(all, reads, readsErr)
 	rows := make([]connectorRow, len(resp))
 	for i, r := range resp {
 		rows[i] = connectorRow{ConnectorResponse: r, AccountID: byConnector[r.ID]}
-		rows[i].AccountUnknown = accErr != nil && all[i].Type == connector.TypeAWS && all[i].Enabled
+		// An enabled AWS connector reads one account: none resolved, whether
+		// the lookup failed or its config names none, is unknown, not absent.
+		rows[i].AccountUnknown = all[i].Type == connector.TypeAWS && all[i].Enabled && rows[i].AccountID == ""
 	}
 	return map[string]any{"connectors": rows, "count": len(rows)}
 }

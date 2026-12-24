@@ -157,7 +157,7 @@ func (f *fakeConnectorLister) AllScopeReads(context.Context) (map[string]connect
 	return nil, nil
 }
 
-func (f *fakeConnectorLister) AWSConnectorAccounts(context.Context) (map[string]string, error) {
+func (f *fakeConnectorLister) AccountsByConnector(context.Context) (map[string]string, error) {
 	return nil, nil
 }
 

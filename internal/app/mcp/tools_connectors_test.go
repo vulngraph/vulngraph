@@ -27,7 +27,7 @@ func (m metaConnectors) AllScopeReads(context.Context) (map[string]connector.Sco
 	return m.reads, m.readsErr
 }
 
-func (m metaConnectors) AWSConnectorAccounts(context.Context) (map[string]string, error) {
+func (m metaConnectors) AccountsByConnector(context.Context) (map[string]string, error) {
 	return m.accounts, m.accErr
 }
 
@@ -92,7 +92,7 @@ func TestListConnectors_ScopeReadsAndAccounts(t *testing.T) {
 	read := time.Date(2026, 12, 24, 2, 2, 0, 0, time.UTC)
 	m := metaConnectors{list: connectorFixtures(), log: &reads{},
 		reads:    map[string]connector.ScopeReads{"c1": {Oldest: []connector.ScopeRead{{Scope: "me-south-1", ReadAt: read}}, Total: 17}},
-		accounts: map[string]string{"111": "c1"}}
+		accounts: map[string]string{"c1": "111"}}
 	got := fencedBody(t, callTool(t, viewerCtx(), connectorHandler(m), "list_connectors", nil))
 	first := got["connectors"].([]any)[0].(map[string]any)
 	require.Equal(t, []any{map[string]any{"scope": "me-south-1", "read_at": read.Format(time.RFC3339)}}, first["scope_reads"])
@@ -100,6 +100,13 @@ func TestListConnectors_ScopeReadsAndAccounts(t *testing.T) {
 	require.Equal(t, "111", first["account_id"])
 	require.NotContains(t, first, "scope_reads_unknown")
 	require.NotContains(t, got["connectors"].([]any)[1].(map[string]any), "account_id")
+	require.Equal(t, true, got["connectors"].([]any)[1].(map[string]any)["account_unknown"], "an enabled AWS connector with no resolved account is unknown")
+
+	// Two connectors reading one account both carry it.
+	m.accounts = map[string]string{"c1": "111", "c2": "111"}
+	got = fencedBody(t, callTool(t, viewerCtx(), connectorHandler(m), "list_connectors", nil))
+	require.Equal(t, "111", got["connectors"].([]any)[1].(map[string]any)["account_id"])
+	m.accounts = map[string]string{"c1": "111"}
 
 	m.readsErr, m.accErr = errors.New("pg down"), errors.New("pg down")
 	got = fencedBody(t, callTool(t, viewerCtx(), connectorHandler(m), "list_connectors", nil))

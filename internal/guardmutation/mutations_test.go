@@ -11923,6 +11923,13 @@ var mutations = []Mutation{
 		Why:  "get_agent_queue counts what the scope filter kept, so a full read cut by scope reads as the whole queue",
 	},
 	{
+		Guard: "TestListConnectors_ScopeReadsAndAccounts", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_cloud.go",
+		Old:  "all[i].Enabled && rows[i].AccountID == \"\"\n",
+		New:  "all[i].Enabled && accErr != nil\n",
+		Why:  "an enabled AWS connector with no resolved account reads as having none instead of unknown",
+	},
+	{
 		Guard: "TestEveryPagedToolPagesARealList", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_compliance.go",
 		Old:  "\t\treturn \"items\"\n",

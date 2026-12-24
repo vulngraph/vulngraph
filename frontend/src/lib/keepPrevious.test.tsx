@@ -25,7 +25,7 @@ test("useFindings keeps the previous filter's rows, flagged, until the new page 
       return HttpResponse.json({ items: [{ id: sev ?? "all" }], next_cursor: "" });
     }),
   );
-  const { result, rerender } = renderHook(({ f }: { f: FindingFilter }) => useFindings(f), {
+  const { result, rerender } = renderHook(({ f }: { f: FindingFilter }) => useFindings(f, { keepPrevious: true }), {
     wrapper,
     initialProps: { f: {} },
   });
@@ -53,7 +53,7 @@ test("useFindingClusters keeps the previous clusters, flagged, across a filter c
       return HttpResponse.json({ items: [{ check_id: source ?? "any" }], total_checks: 1, truncated: false });
     }),
   );
-  const { result, rerender } = renderHook(({ source }: { source?: string }) => useFindingClusters({ source }), {
+  const { result, rerender } = renderHook(({ source }: { source?: string }) => useFindingClusters({ source }, { keepPrevious: true }), {
     wrapper,
     initialProps: { source: undefined as string | undefined },
   });
@@ -65,5 +65,26 @@ test("useFindingClusters keeps the previous clusters, flagged, across a filter c
 
   release();
   await waitFor(() => expect(result.current.data?.items[0].check_id).toBe("cspm"));
+  expect(result.current.isPlaceholderData).toBe(false);
+});
+
+// Without the opt-in (a view of one subject), a new filter starts empty: the
+// previous subject's rows never stand in for this one's.
+test("useFindings without keepPrevious never shows the previous filter's rows", async () => {
+  server.use(
+    http.get("/api/findings", async ({ request }) => {
+      const rid = new URL(request.url).searchParams.get("resource_id");
+      if (rid === "b") await new Promise(() => {});
+      return HttpResponse.json({ items: [{ id: rid ?? "none" }], next_cursor: "" });
+    }),
+  );
+  const { result, rerender } = renderHook(({ f }: { f: FindingFilter }) => useFindings(f), {
+    wrapper,
+    initialProps: { f: { resource_id: "a" } as FindingFilter },
+  });
+  await waitFor(() => expect(result.current.data?.pages[0].items[0].id).toBe("a"));
+  rerender({ f: { resource_id: "b" } });
+  await waitFor(() => expect(result.current.isLoading).toBe(true));
+  expect(result.current.data).toBeUndefined();
   expect(result.current.isPlaceholderData).toBe(false);
 });

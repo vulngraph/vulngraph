@@ -64,7 +64,7 @@ function WhySafe({ f }: { f: Finding }) {
 
 // filter is the toolbar's shared filters, applied on the server like All's.
 export function StartHereView({ filter = {} }: { filter?: FindingFilter }) {
-  const query = useFindings({ ...filter, safe: true, min_score: START_HERE_MIN_SCORE, sort: "score" });
+  const query = useFindings({ ...filter, safe: true, min_score: START_HERE_MIN_SCORE, sort: "score" }, { keepPrevious: true });
 
   return (
     <FindingWorklist

@@ -482,7 +482,7 @@ function ClusterView({ band, source, provider, category, search, checks = [] }: 
   const [showExpected, setShowExpected] = useState(checks.length > 0 || monitorOnly);
   // Source, provider, type, search and the check set narrow on the server,
   // before the 500-cluster cap, so a match ranked below the top 500 is found.
-  const { data, isLoading, isError, isPlaceholderData } = useFindingClusters({ source, provider, category, q: search, checks });
+  const { data, isLoading, isError, isPlaceholderData } = useFindingClusters({ source, provider, category, q: search, checks }, { keepPrevious: true });
   // The previous filter's clusters stay up while the new filter loads: dimmed,
   // with no count, since those numbers answer the old filter.
   const stale = isPlaceholderData;
@@ -821,7 +821,7 @@ function InstanceView({ band, source, provider, category, owner, environment, mu
   // toolbar; this view must not carry its own, which would shadow the parent
   // search and apply a second, different score threshold.
   if (isFilterBand(band)) filter.min_score = SCORE_THRESHOLDS[band];
-  const query = useFindings(filter);
+  const query = useFindings(filter, { keepPrevious: true });
   const { data, isLoading, isError, error, hasNextPage, isFetchingNextPage } = query;
 
   // Auto-load next page when the sentinel scrolls into view.

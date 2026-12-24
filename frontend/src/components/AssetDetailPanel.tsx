@@ -323,7 +323,8 @@ interface Props {
 export function AssetDetailPanel({ assetId, onClose }: Props) {
   return (
     <SlideOver open={assetId !== null} onClose={onClose} title="Asset detail" width="520px">
-      {assetId && <PanelBody assetId={assetId} onClose={onClose} />}
+      {/* Keyed by asset: no state or read of one asset survives into the next. */}
+      {assetId && <PanelBody key={assetId} assetId={assetId} onClose={onClose} />}
     </SlideOver>
   );
 }

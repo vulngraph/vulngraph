@@ -208,15 +208,20 @@ export function useSearchAssets(q: string, kind: "resource" | "code") {
 }
 
 // useFindings pages through findings with keyset pagination: each page
-// carries a next_cursor, fed back as ?cursor= for the following page. On a
-// filter change the previous filter's rows stay up, flagged isPlaceholderData,
-// until the new first page lands; a reader must show them as stale (the
-// worklist dims them), never as the answer to the new filter.
-export function useFindings(filter: FindingFilter = {}) {
+// carries a next_cursor, fed back as ?cursor= for the following page.
+//
+// keepPrevious is opt-in, for a list whose filter the reader changes in place
+// (the worklist): the previous filter's rows stay up, flagged
+// isPlaceholderData, until the new first page lands, and the reader must show
+// them as stale. A view of one subject (an asset's findings) never opts in:
+// another subject's rows must never stand in for this one's.
+export type ListOptions = { keepPrevious?: boolean };
+
+export function useFindings(filter: FindingFilter = {}, { keepPrevious = false }: ListOptions = {}) {
   return useInfiniteQuery({
     queryKey: ["findings", filter],
     initialPageParam: "",
-    placeholderData: keepPreviousData,
+    placeholderData: keepPrevious ? keepPreviousData : undefined,
     retry: false,
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams();
@@ -243,8 +248,10 @@ export function useFindings(filter: FindingFilter = {}) {
 
 // useFindingClusters fetches findings grouped by check (worst-score first) — the
 // triage view that collapses thousands of instances into the few dozen real issues.
-export function useFindingClusters(filter: FindingClusterFilter = {}) {
-  return useQuery(findingClustersQuery(filter));
+// keepPrevious as for useFindings: only the clusters view, whose filters the
+// reader changes in place, opts in.
+export function useFindingClusters(filter: FindingClusterFilter = {}, { keepPrevious = false }: ListOptions = {}) {
+  return useQuery({ ...findingClustersQuery(filter), placeholderData: keepPrevious ? keepPreviousData : undefined });
 }
 
 // limit asks for only the worst N clusters (1–500); total_checks still counts
@@ -255,9 +262,6 @@ type FindingClusters = { items: FindingCluster[]; total_checks: number; truncate
 function findingClustersQuery(filter: FindingClusterFilter) {
   return queryOptions({
     queryKey: ["finding-clusters", filter],
-    // A filter change keeps the previous clusters up (isPlaceholderData) until
-    // the new ones land.
-    placeholderData: keepPreviousData,
     // total_checks/truncated: the server caps items at 500 — the UI must
     // disclose truncation, never present items.length as the population.
     // The filters run on the server first, so the cap applies to the

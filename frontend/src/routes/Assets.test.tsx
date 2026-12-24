@@ -64,6 +64,23 @@ test("the internet badge follows the exposure claim, not an address", async () =
   expect(screen.getByText("cdc-bucket").closest("tr")?.textContent).not.toMatch(/internet\b/i);
 });
 
+// Two DNS records with one name (an A and an AAAA) read as duplicate rows;
+// each row names its record type.
+test("DNS records with one name show their record type", async () => {
+  const rec = (id: string, type: string) => ({ ...ec2, id, name: "*.app.example.com", type: "dns_record", public_ip: undefined, metadata: { type } });
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/summary", () => HttpResponse.json(summary)),
+    http.get("/api/assets", () => HttpResponse.json({ items: [rec("r-a", "A"), rec("r-aaaa", "AAAA")], next_cursor: "" })),
+  );
+
+  renderApp("/investigate/assets");
+
+  expect(await screen.findAllByText("*.app.example.com")).toHaveLength(2);
+  expect(screen.getByText("A")).toBeInTheDocument();
+  expect(screen.getByText("AAAA")).toBeInTheDocument();
+});
+
 // Sibling workflows share a long prefix, so a phone truncating the name shows
 // every row as "ClickHouse/zli…". The name wraps there instead, and the
 // lowest band keeps its own name rather than the severity word "low".

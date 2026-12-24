@@ -187,15 +187,19 @@ func collectDNSRecords(ctx context.Context, client route53API, accountID string,
 					break
 				}
 				for _, rr := range rrs.ResourceRecordSets {
-					name := strings.TrimSuffix(awssdk.ToString(rr.Name), ".")
-					id := fmt.Sprintf("%s/%s/%s", zoneID, string(rr.Type), name)
+					// The id keeps the name as Route 53 returns it, so a record's
+					// identity (and the findings keyed on it) does not move; the
+					// name, domain and values a person or a check reads are decoded.
+					rawName := strings.TrimSuffix(awssdk.ToString(rr.Name), ".")
+					id := fmt.Sprintf("%s/%s/%s", zoneID, string(rr.Type), rawName)
+					name := decodeRoute53Name(rawName)
 					// For Alias records (CloudFront, ALB, API GW, S3 website),
 					// Route53 uses AliasTarget instead of ResourceRecords. Store the
 					// alias DNSName as the "values" field so takeover checks fire.
 					recType := string(rr.Type)
 					values := recordValues(rr.ResourceRecords)
 					if rr.AliasTarget != nil && values == "" {
-						values = awssdk.ToString(rr.AliasTarget.DNSName)
+						values = decodeRoute53Name(awssdk.ToString(rr.AliasTarget.DNSName))
 						recType = "ALIAS"
 					}
 
@@ -264,9 +268,35 @@ func collectDNSRecords(ctx context.Context, client route53API, accountID string,
 func recordValues(records []r53types.ResourceRecord) string {
 	vals := make([]string, len(records))
 	for i, r := range records {
-		vals[i] = awssdk.ToString(r.Value)
+		vals[i] = decodeRoute53Name(awssdk.ToString(r.Value))
 	}
 	return strings.Join(vals, ",")
+}
+
+// decodeRoute53Name undoes Route 53's DNS name escaping. Route 53 returns
+// every character outside a-z, 0-9, hyphen, underscore and dot as a backslash
+// and three octal digits, so a wildcard record reads \052.example.com. A
+// backslash not followed by three octal digits (at most \377) is kept.
+func decodeRoute53Name(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) && isOctalByte(s[i+1:i+4]) {
+			b.WriteByte((s[i+1]-'0')<<6 | (s[i+2]-'0')<<3 | (s[i+3] - '0'))
+			i += 3
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// isOctalByte reports whether d is three octal digits of a value up to 255.
+func isOctalByte(d string) bool {
+	return len(d) == 3 && d[0] >= '0' && d[0] <= '3' &&
+		d[1] >= '0' && d[1] <= '7' && d[2] >= '0' && d[2] <= '7'
 }
 
 // hostedZonePrefix is how ListHostedZones prefixes a zone ID; the query

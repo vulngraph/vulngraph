@@ -172,6 +172,38 @@ func TestCollectDNSRecords_SkipsZoneOnRecordError(t *testing.T) {
 	require.True(t, gotGoodZone)
 }
 
+func TestDecodeRoute53Name(t *testing.T) {
+	for in, want := range map[string]string{
+		`\052.ap8q5m35.example.com`: "*.ap8q5m35.example.com",
+		`a\100b.example.com`:        "a@b.example.com",
+		"plain.example.com":         "plain.example.com",
+		`trailing\05`:               `trailing\05`,
+		`not\999octal`:              `not\999octal`,
+		`end\`:                      `end\`,
+	} {
+		require.Equal(t, want, decodeRoute53Name(in), in)
+	}
+}
+
+// Route 53 returns a wildcard record as \052.…; the name, domain and values a
+// person and the takeover checks read are decoded, while the id keeps the
+// returned name so the record's identity, and its findings, do not move.
+func TestCollectDNSRecords_DecodesEscapedNames(t *testing.T) {
+	fake := &fakeRoute53{recordPages: []*route53.ListResourceRecordSetsOutput{{
+		ResourceRecordSets: []r53types.ResourceRecordSet{{
+			Name: awssdk.String(`\052.app.example.com.`), Type: r53types.RRTypeCname,
+			ResourceRecords: []r53types.ResourceRecord{{Value: awssdk.String(`\052.target.example.net`)}},
+		}},
+	}}}
+	assets, _, _, err := collectDNSRecords(context.Background(), fake, "123456789012", time.Now())
+	require.NoError(t, err)
+	rec := assets[1]
+	require.Equal(t, "*.app.example.com", rec.Name)
+	require.Equal(t, "*.app.example.com", rec.Domain)
+	require.Equal(t, "*.target.example.net", rec.Metadata["values"])
+	require.Equal(t, `/hostedzone/Z1/CNAME/\052.app.example.com`, rec.ID)
+}
+
 func TestCollectDNSRecords_PaginatesWithNameAndType(t *testing.T) {
 	fake := &fakeRoute53{
 		recordPages: []*route53.ListResourceRecordSetsOutput{

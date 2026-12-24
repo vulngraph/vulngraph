@@ -3520,6 +3520,20 @@ var mutations = []Mutation{
 		Why:  "an attack walk of a package answers 500, hiding that its blast radius is structurally unmeasured",
 	},
 	{
+		Guard: "TestCollectDNSRecords_DecodesEscapedNames", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/route53.go",
+		Old:  "\t\t\t\t\tname := decodeRoute53Name(rawName)\n",
+		New:  "\t\t\t\t\tname := rawName\n",
+		Why:  "a wildcard Route 53 record is named \\052.example.com, so a person and the takeover checks read an escape, not *",
+	},
+	{
+		Guard: "TestCollectDNSRecords_DecodesEscapedNames", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/route53.go",
+		Old:  "\t\tvals[i] = decodeRoute53Name(awssdk.ToString(r.Value))\n",
+		New:  "\t\tvals[i] = awssdk.ToString(r.Value)\n",
+		Why:  "a record's escaped target is matched as written, so a takeover check misses the decoded name",
+	},
+	{
 		Guard: "TestList_ExposureClaimFollowsTheAssetReadRule", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/handler.go",
 		Old:  "\t\tpage.Items[i].ExposureTier = claims[a.ID]\n",

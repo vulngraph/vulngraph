@@ -453,6 +453,13 @@ function AssetRow({ a, onOpenPanel, onAskAI }: { a: Asset; onOpenPanel: () => vo
                       </span>
                     );
                   })()}
+                  {/* One DNS name holds a record per type (A, AAAA, CNAME…), so the
+                      type is what tells two rows with one name apart. */}
+                  {a.type === "dns_record" && a.metadata?.type && (
+                    <span className="shrink-0 rounded border border-border-subtle bg-surface px-1 py-0 font-mono text-[11px] text-text-3">
+                      {a.metadata.type}
+                    </span>
+                  )}
                   {isStale && (
                     <span
                       className="shrink-0 rounded border border-amber/20 bg-amber/5 px-1 py-0 text-[11px] font-medium text-amber"

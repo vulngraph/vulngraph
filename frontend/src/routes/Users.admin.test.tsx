@@ -153,6 +153,8 @@ test("the Users settings entry is shown to admins only", async () => {
   server.use(meHandler("viewer"), http.get("/api/connectors", () => HttpResponse.json([])));
   const viewer = renderApp("/settings");
   const nav = await screen.findByRole("navigation", { name: "Main" });
+  // The shell draws before /api/auth/me answers; wait for the session.
+  await screen.findByTitle("viewer@example.com");
   expect(within(nav).getByText("API Keys")).toBeInTheDocument();
   expect(within(nav).queryByText("Users")).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
@@ -161,7 +163,8 @@ test("the Users settings entry is shown to admins only", async () => {
   server.use(meHandler("admin"));
   renderApp("/settings");
   const adminNav = await screen.findByRole("navigation", { name: "Main" });
-  expect(within(adminNav).getByText("Users")).toBeInTheDocument();
+  // Admin-only entries appear once /api/auth/me answers.
+  expect(await within(adminNav).findByText("Users")).toBeInTheDocument();
   // The sidebar is the one way in; the top bar no longer has a shortcut.
   expect(screen.getAllByRole("link", { name: "Users" })).toHaveLength(1);
 });

@@ -42,7 +42,7 @@ test("import sends the file as YAML and reports what was queued and what was lef
   );
   await openPage();
   const file = new File(["version: 1\nsubjects: []\n"], "claims.yaml", { type: "application/yaml" });
-  fireEvent.change(screen.getByLabelText("Claims YAML file"), { target: { files: [file] } });
+  fireEvent.change(await screen.findByLabelText("Claims YAML file"), { target: { files: [file] } });
   expect(await screen.findByText(/2 claims queued for review, 1 left out/)).toBeInTheDocument();
   expect(screen.getByText(/asset a-1 · runbook: already declared/)).toBeInTheDocument();
   expect(sent).toEqual({ type: "application/yaml", body: "version: 1\nsubjects: []\n" });
@@ -55,7 +55,7 @@ test("a refused import shows the server's reason", async () => {
     ),
   );
   await openPage();
-  fireEvent.change(screen.getByLabelText("Claims YAML file"), { target: { files: [new File(["x"], "x.yaml")] } });
+  fireEvent.change(await screen.findByLabelText("Claims YAML file"), { target: { files: [new File(["x"], "x.yaml")] } });
   expect(await screen.findByText(/version must be 1/)).toBeInTheDocument();
 });
 

@@ -1,8 +1,8 @@
 // QueryClient factory shared by main.tsx and the test harness, so tests run
 // with the same global error handling as the app.
 //
-// Global 401 handling: AppShell gates on the ["me"] query (staleTime 5 min) and
-// stays mounted across navigation, so an expired or revoked session would
+// Global 401 handling: AppShell shows the sign-in screen when the ["me"] query
+// (staleTime 5 min) answers 401, and stays mounted across navigation, so an expired or revoked session would
 // otherwise leave the shell up with every panel failing. Any 401 from a query
 // or mutation (or a raw fetch via notifyUnauthorized) marks the session expired
 // and resets ["me"]; its refetch then fails and AppShell renders the login
@@ -29,6 +29,10 @@ export function handleUnauthorized(qc: QueryClient) {
   // resetting again would loop.
   const me = qc.getQueryState(ME_KEY);
   if (me?.status === "error" && me.fetchStatus === "idle") return;
+  // The shell renders the page while the first /me is still in flight, so a
+  // page read can 401 before /me answers. That is not an expired session:
+  // /me's own 401 shows the sign-in screen.
+  if (!me || me.status === "pending") return;
   clearChatStorage();
   qc.setQueryData(SESSION_EXPIRED_KEY, true);
   void qc.resetQueries({ queryKey: ME_KEY, exact: true });

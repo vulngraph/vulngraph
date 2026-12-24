@@ -85,7 +85,7 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 	connSvc := connector.NewService(connector.NewPGRepo(pool), cipher)
 	assetRepo := asset.NewCHRepo(ch)
 	assetSvc := asset.NewService(assetRepo)
-	findingSvc := finding.NewService(finding.NewCHRepo(ch))
+	findingSvc := finding.NewService(finding.NewCHRepo(ch)).WithSourceGroups(assetSvc)
 	suppressSvc := suppress.NewService(suppress.NewPGRepo(pool)).WithAudit(suppress.NewCHAuditRepo(ch))
 	noteSvc := note.NewService(note.NewPGRepo(pool)).WithAudit(note.NewCHAuditRepo(ch))
 	complianceCatalog, err := compliance.LoadCatalog("")

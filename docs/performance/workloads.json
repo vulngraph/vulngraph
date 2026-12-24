@@ -6041,6 +6041,7 @@
         "module:internal/app/finding/routing.go",
         "module:internal/app/finding/service_owner.go",
         "module:internal/app/finding/service.go",
+        "module:internal/app/finding/service_source_groups.go",
         "module:internal/app/finding/service_alert_only.go",
         "module:internal/app/finding/service_base_risk.go",
         "module:internal/app/finding/service_enrichment_checks.go",

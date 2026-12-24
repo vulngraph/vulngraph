@@ -205,7 +205,9 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		// rule as MCP suppress_finding.
 		WithAudit(adminAudit).WithAgentGuard(enrich.AgentRefusal).
 		// Findings in an admin-excluded region are last known: they fail no control.
-		WithExcludedScopes(excludedFindingScopes(connectorSvc))
+		WithExcludedScopes(excludedFindingScopes(connectorSvc)).
+		// The findings list folds binary siblings by the Assets list's source groups.
+		WithSourceGroups(assetSvc)
 	// PurgeAndDelete (the confirmed-dead-account admin action) needs both
 	// domains; every other connector operation on this server never touches
 	// them, which is why this is a separate wiring step rather than a

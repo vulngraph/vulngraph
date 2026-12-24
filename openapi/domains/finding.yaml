@@ -82,6 +82,10 @@ components:
             in: query
             description: Opaque cursor from a prior response's `next_cursor`; pages forward.
             schema: { type: string }
+          - name: source_groups
+            in: query
+            description: '`true` adds each supply-chain package finding''s `source_group` and the page''s `source_groups_known`, so a list can fold binary siblings of one source package.'
+            schema: { type: string, enum: ['true'] }
         responses:
           '200':
             description: A page of findings.
@@ -370,6 +374,12 @@ components:
           type: array
           items: { $ref: '#/components/schemas/Finding' }
         next_cursor: { type: string }
+        source_groups_known:
+          type: boolean
+          description: >-
+            Only with `source_groups=true`. False when the source groups could not be read:
+            no row then carries `source_group`, and findings of one source package may
+            stand as separate rows.
     FindingSummary:
       type: object
       description: >-
@@ -589,6 +599,17 @@ components:
         owner_source: { $ref: '#/components/schemas/FindingOwnerSource' }
         owner_confidence: { type: string, enum: [high, medium, low] }
         environment: { $ref: '#/components/schemas/FindingEnvironment' }
+        source_group:
+          type: object
+          description: >-
+            Only with `source_groups=true`, on a supply-chain package finding: the source
+            package its binary package is built from, at one version (the Assets list's
+            source group). Binary siblings of one source carry one CVE as several findings;
+            rows sharing `key` and `check_id` are one issue.
+          required: [key, label]
+          properties:
+            key: { type: string }
+            label: { type: string, description: 'The source package and version, e.g. "openssl 3.5.6-1".' }
     FindingCodeLink:
       type: object
       additionalProperties: false

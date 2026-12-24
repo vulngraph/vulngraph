@@ -56,6 +56,8 @@ type Service struct {
 	excluded ExcludedScopes
 	ownerCfg OwnerConfigSource // nil: owners are matched and counted as stored
 	stale    StaleLogicCounter // nil: the stale-logic count is not read
+	// sourceGroups resolves package findings' source groups; nil: never grouped.
+	sourceGroups SourceGrouper
 }
 
 // ExcludedScopes lists the regions admins excluded from their connectors'

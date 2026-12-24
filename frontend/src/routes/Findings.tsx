@@ -28,6 +28,7 @@ import { SCORE_THRESHOLDS, bandAtLeast, bandLabel, bandTone, shortenId } from ".
 import { EnvironmentBadge, ExportFindingsButton, OwnerBadge, OwnerEnvFilters } from "../components/Ownership";
 import { clusterFixText } from "../lib/findingLinks";
 import { detectionRows } from "../lib/findingSignals";
+import { foldSourceSiblings, siblingNote } from "../lib/findingSiblings";
 
 function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
@@ -823,7 +824,9 @@ function InstanceView({ band, source, provider, category, owner, environment, mu
 
   // Every filter runs on the server, so each page is already narrowed and a
   // match beyond the first page is not missed.
-  const filter: FindingFilter = { provider, category, q: search, checks };
+  // source_groups lets binary siblings of one source package and CVE fold
+  // into one row (foldSourceSiblings); the count below still counts findings.
+  const filter: FindingFilter = { provider, category, q: search, checks, source_groups: true };
   if (source) filter.source = source;
   if (sort) filter.sort = sort;
   if (owner) filter.owner = owner;
@@ -840,16 +843,20 @@ function InstanceView({ band, source, provider, category, owner, environment, mu
   useInfiniteSentinel(sentinelRef, query);
 
   const items = data?.pages.flatMap((p) => p.items) ?? [];
+  const rows = foldSourceSiblings(items);
+  const groupsUnread = data?.pages.some((p) => p.source_groups_known === false) ?? false;
 
   // Multi-select bulk suppress (admin) — the team-triage path. Selection is
   // scoped to the rows currently loaded; select-all covers the fetched page.
   const selectable = isAdmin;
   const selectableItems = items.filter((f) => !f.is_suppressed);
   const allSelected = selectableItems.length > 0 && selectableItems.every((f) => selected.has(f.id));
-  function toggle(id: string) {
+  // A folded row selects every finding it stands for.
+  function toggle(ids: string[]) {
     setSelected((prev) => {
       const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
+      const on = !ids.every((id) => prev.has(id));
+      for (const id of ids) on ? next.add(id) : next.delete(id);
       return next;
     });
   }
@@ -905,17 +912,21 @@ function InstanceView({ band, source, provider, category, owner, environment, mu
               </tr>
             </thead>
             <tbody>
-              {items.map((f) => (
-                <FindingRow
-                  key={f.id}
-                  finding={f}
-                  isAdmin={isAdmin}
-                  selectable={selectable}
-                  selected={selected.has(f.id)}
-                  onToggleSelect={() => toggle(f.id)}
-                  onOpenPanel={setSelectedFindingId}
-                />
-              ))}
+              {rows.map((row) => {
+                const ids = [row.head.id, ...row.siblings.map((s) => s.id)];
+                return (
+                  <FindingRow
+                    key={row.head.id}
+                    finding={row.head}
+                    siblingNote={siblingNote(row)}
+                    isAdmin={isAdmin}
+                    selectable={selectable}
+                    selected={ids.every((id) => selected.has(id))}
+                    onToggleSelect={() => toggle(ids)}
+                    onOpenPanel={setSelectedFindingId}
+                  />
+                );
+              })}
             </tbody>
           </table>
           {/* Sentinel — auto-triggers next page fetch when scrolled into view */}
@@ -923,8 +934,17 @@ function InstanceView({ band, source, provider, category, owner, environment, mu
           {isFetchingNextPage && (
             <div className="mt-3 text-center text-[11px] text-text-3">Loading…</div>
           )}
+          {groupsUnread && (
+            <div role="note" className="mt-3 text-center text-[11px] text-amber">
+              Source packages could not be read, so binary packages of one source are listed separately.
+            </div>
+          )}
           {!hasNextPage && items.length > 0 && (
-            <div className="mt-3 text-center text-[11px] text-text-3">{items.length} issues total</div>
+            <div className="mt-3 text-center text-[11px] text-text-3">
+              {rows.length < items.length
+                ? `${items.length} findings in ${rows.length} rows (binary packages of one source package and CVE share a row)`
+                : `${items.length} issues total`}
+            </div>
           )}
           <div className="mt-2 text-right">
             <ExportFindingsButton items={items} partial={!!hasNextPage} />
@@ -948,7 +968,7 @@ function ToggleBtn({ label, active, onClick }: { label: string; active: boolean;
   );
 }
 
-function FindingRow({ finding: f, isAdmin, compact, preview, selectable, selected, onToggleSelect, onOpenPanel }: { finding: Finding; isAdmin: boolean; compact?: boolean; preview?: boolean; selectable?: boolean; selected?: boolean; onToggleSelect?: () => void; onOpenPanel?: (id: string) => void }) {
+function FindingRow({ finding: f, siblingNote = "", isAdmin, compact, preview, selectable, selected, onToggleSelect, onOpenPanel }: { finding: Finding; siblingNote?: string; isAdmin: boolean; compact?: boolean; preview?: boolean; selectable?: boolean; selected?: boolean; onToggleSelect?: () => void; onOpenPanel?: (id: string) => void }) {
   const suppress = useSuppressFinding();
   const unsuppress = useUnsuppressFinding();
   const [open, setOpen] = useState(false);
@@ -1042,6 +1062,7 @@ function FindingRow({ finding: f, isAdmin, compact, preview, selectable, selecte
               )
             )}
           </div>
+          {siblingNote && <div className="mt-0.5 text-[11px] text-text-3">{siblingNote}</div>}
           {/* Compact mode: mini-preview (provenance, blast radius, remediation) */}
           {compact && (
             <div className="mt-0.5 space-y-0.5">

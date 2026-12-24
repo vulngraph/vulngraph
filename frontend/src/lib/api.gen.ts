@@ -4044,11 +4044,19 @@ export interface components {
             /** @enum {string} */
             owner_confidence?: "high" | "medium" | "low";
             environment: components["schemas"]["FindingEnvironment"];
+            /** @description Only with `source_groups=true`, on a supply-chain package finding: the source package its binary package is built from, at one version (the Assets list's source group). Binary siblings of one source carry one CVE as several findings; rows sharing `key` and `check_id` are one issue. */
+            source_group?: {
+                key: string;
+                /** @description The source package and version, e.g. "openssl 3.5.6-1". */
+                label: string;
+            };
         };
         /** @description A page of findings. next_cursor is present only when more may follow. */
         FindingPage: {
             items: components["schemas"]["Finding"][];
             next_cursor?: string;
+            /** @description Only with `source_groups=true`. False when the source groups could not be read: no row then carries `source_group`, and findings of one source package may stand as separate rows. */
+            source_groups_known?: boolean;
         };
         /** @description Aggregate counts of current findings (total, by severity, by score band, by owner, by environment). The counts are a shared snapshot read at `computed_at`; a snapshot is reused for a short time and is never served once it is more than five minutes old. */
         FindingSummary: {
@@ -7975,6 +7983,8 @@ export interface operations {
                 checks?: string;
                 /** @description Opaque cursor from a prior response's `next_cursor`; pages forward. */
                 cursor?: string;
+                /** @description `true` adds each supply-chain package finding's `source_group` and the page's `source_groups_known`, so a list can fold binary siblings of one source package. */
+                source_groups?: "true";
             };
             header?: never;
             path?: never;

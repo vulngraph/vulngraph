@@ -14624,6 +14624,27 @@ var mutations = []Mutation{
 		New:  "return s",
 		Why:  "a rationale quoting fenced text is recorded and shown with the fence's untrusted_ESCAPED marker",
 	},
+	{
+		Guard: "TestListHandler_SourceGroupsMarkBinarySiblings", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/handler.go",
+		Old:  "if g, ok := groups[f.ResourceID]; ok && isPackageFinding(f) {",
+		New:  "if g, ok := groups[f.ResourceID]; ok {",
+		Why:  "a non-package finding on a package's id folds into the package's binary siblings",
+	},
+	{
+		Guard: "TestListHandler_SourceGroupsReadFailureIsUnknown", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/service_source_groups.go",
+		Old:  "\t\treturn nil, false\n\t}\n\treturn groups, true",
+		New:  "\t\treturn nil, true\n\t}\n\treturn groups, true",
+		Why:  "a failed source group read lists binary siblings as distinct source packages that were checked",
+	},
+	{
+		Guard: "TestSourceGroupsByID", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/source_group.go",
+		Old:  "return nil, fmt.Errorf(\"SourceGroupsByID: %w\", err)",
+		New:  "_ = fmt.Errorf(\"SourceGroupsByID: %w\", err)\n\t\treturn out, nil",
+		Why:  "a failed package read answers \"no package groups with another\"",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

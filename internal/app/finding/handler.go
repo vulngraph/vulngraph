@@ -97,6 +97,17 @@ type findingResponse struct {
 	OwnerSource     string `json:"owner_source"`
 	OwnerConfidence string `json:"owner_confidence,omitempty"`
 	Environment     string `json:"environment"`
+
+	// SourceGroup, only with ?source_groups=true, is the source package a
+	// package finding's binary package is built from, at one version. Binary
+	// siblings of one source carry one CVE as several findings; a list folds
+	// rows that share key and check_id into one.
+	SourceGroup *sourceGroupResponse `json:"source_group,omitempty"`
+}
+
+type sourceGroupResponse struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
 }
 
 // lifecycleTime maps the zero/sentinel DateTime to nil so JSON omits it.
@@ -112,6 +123,10 @@ func lifecycleTime(t time.Time) *time.Time {
 type findingPage struct {
 	Items      []findingResponse `json:"items"`
 	NextCursor string            `json:"next_cursor,omitempty"`
+	// SourceGroupsKnown, only with ?source_groups=true, is false when the
+	// source groups could not be read: no row then carries one, and rows of
+	// one source package may stand as separate findings.
+	SourceGroupsKnown *bool `json:"source_groups_known,omitempty"`
 }
 
 // List returns a page of findings, filterable by ?source= and ?severity= with
@@ -160,6 +175,15 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	}
 
 	page := findingPage{Items: out, NextCursor: NextCursor(findings, f)}
+	if r.URL.Query().Get("source_groups") == "true" {
+		groups, known := h.svc.SourceGroups(r.Context(), findings)
+		for i, f := range findings {
+			if g, ok := groups[f.ResourceID]; ok && isPackageFinding(f) {
+				out[i].SourceGroup = &sourceGroupResponse{Key: g.Key, Label: g.Label}
+			}
+		}
+		page.SourceGroupsKnown = &known
+	}
 	writeJSON(r.Context(), w, http.StatusOK, page)
 }
 

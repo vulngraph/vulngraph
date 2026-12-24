@@ -311,15 +311,15 @@ func renderAdjudicationContext(f finding.Finding, pack respond.ContextPack, expo
 		}
 		b.WriteByte('\n')
 	}
-	facing, privileged := pack.Exposure.Observations()
+	facing, privescPeer := pack.Exposure.Observations()
 	if identity {
 		// An identity's own internet_facing=false must not be read as refuting
 		// "assumable from an internet-exposed asset" — that claim is about the
 		// source asset, not the identity.
-		fmt.Fprintf(&b, "Exposure: identity_itself_internet_facing=%s (identities are never network endpoints — this does NOT contradict reachability via a trust path), privileged=%s\n",
-			facing, privileged)
+		fmt.Fprintf(&b, "Exposure: identity_itself_internet_facing=%s (identities are never network endpoints — this does NOT contradict reachability via a trust path), privesc_peer_finding=%s%s\n",
+			facing, privescPeer, respond.PrivescPeerNote)
 	} else {
-		fmt.Fprintf(&b, "Exposure: internet_facing=%s, privileged=%s\n", facing, privileged)
+		fmt.Fprintf(&b, "Exposure: internet_facing=%s, privesc_peer_finding=%s%s\n", facing, privescPeer, respond.PrivescPeerNote)
 	}
 	if pack.Exposure.PublicRepository {
 		b.WriteString("Public repository: true (the source is disclosed; this is not internet exposure of a running resource)\n")

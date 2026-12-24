@@ -403,6 +403,12 @@ type EdgeSyncResult struct {
 	// BulkPassFailed is set when the bulk-tier query errored entirely and the
 	// sync continued with critical edges only.
 	BulkPassFailed bool
+	// ExposureUnswept is set when no full exposure sweep completed within the
+	// edge freshness window (SweepFresh), or its marker could not be read. The
+	// exposed_to_internet edges are the reach walk's seeds, so without a sweep
+	// a missing seed is unmeasured rather than "not exposed", the same answer
+	// Service.ExposureTier gives for each such asset.
+	ExposureUnswept bool
 }
 
 // FetchComplete reports whether the fetch covered every synced edge tier in
@@ -442,11 +448,15 @@ func (r EdgeSyncResult) Detail() string {
 
 // ReachComplete reports whether every edge type the internet_hops computation
 // depends on (Reach types, plus Inherit types since reachability propagates
-// across containment without costing a hop) was fetched without truncation.
+// across containment without costing a hop) was fetched without truncation,
+// and whether a recent exposure sweep stands behind its seeds.
 // When false, internet_hops must degrade to ReachUnknown (fail-open) instead
 // of ReachNone — otherwise a finding whose real attack path is simply
 // missing from the graph gets silently demoted to "contained".
 func (r EdgeSyncResult) ReachComplete() bool {
+	if r.ExposureUnswept {
+		return false
+	}
 	for _, types := range []map[string]bool{
 		graphschema.ReachEdgeTypes(),
 		graphschema.InheritEdgeTypes(),

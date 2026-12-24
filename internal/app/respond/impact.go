@@ -234,7 +234,7 @@ func safetyBand(action ActionClass, imp ImpactAssessment, exp ExposureFlags, pro
 		return SafetySafe
 	}
 	destructive := action == ClassIsolate || action == ClassDestroy
-	if destructive && (!imp.DependentsKnown || imp.Dependents > 0 || prov.Env.Env.TreatAsProd() || exp.InternetFacing || exp.PossiblyExposed() || !exp.Measured()) {
+	if destructive && (!imp.DependentsKnown || imp.Dependents > 0 || prov.Env.Env.TreatAsProd() || exp.InternetFacing || exp.PossiblyExposed() || exp.ModeledReach() || !exp.Measured()) {
 		return SafetyRisky
 	}
 	if imp.DependentsKnown && imp.Dependents == 0 && imp.Unused {

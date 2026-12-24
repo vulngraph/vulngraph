@@ -217,7 +217,7 @@ internet, so it does not appear.
 
 ## Why a finding scores what it does
 
-"Must fix" holds only findings with an exploitable path from the internet and real blast radius.
+"Must fix" holds only findings with an exploitable path from the internet and real blast radius, or an observed active compromise such as stolen credentials in use.
 
 ![Must fix: the iam:PassRole and ec2:RunInstances escalation on the acme-web role, reachable from an internet-exposed asset, blast radius 6](images/must-fix-dark.png)
 

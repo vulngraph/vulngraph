@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/graphschema"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // exposureClockSkew separates the writer's clock, which stamps a row's
@@ -56,14 +57,14 @@ func (s *Service) ExposureTier(ctx context.Context, a Asset) (string, error) {
 	if possible {
 		return PublicAccessPossible, nil
 	}
-	if !graphschema.IsExposureEvaluated(a.Type) || exposureClaimed(a) {
+	if !graphschema.IsExposureEvaluated(a.Type) || ExposureClaimed(a) {
 		return ExposureTierUnknown, nil
 	}
 	sweep, err := s.repo.LatestSweep(ctx, ExposureReachabilityRule)
 	if err != nil {
 		return ExposureTierUnknown, fmt.Errorf("ExposureTier: %w", err)
 	}
-	if sweep.CompletedAt.IsZero() || s.now().Sub(sweep.CompletedAt) > graphschema.EdgeFreshnessWindow {
+	if !SweepFresh(sweep, s.now()) {
 		return ExposureTierUnknown, nil
 	}
 	// The collector's LastSeen is stamped when collection starts and the row can
@@ -82,9 +83,39 @@ func (s *Service) ExposureTier(ctx context.Context, a Asset) (string, error) {
 	return PublicAccessNone, nil
 }
 
-// exposureClaimed is true when the asset's own metadata says it is, may be, or
+// AllEdges returns the full edge set plus truncation accounting, used by the
+// graph engine bulk sync to decide whether internet_hops may assert ReachNone.
+//
+// It also says whether an exposure sweep stands behind the exposed_to_internet
+// seeds (ExposureUnswept). An unreadable sweep marker is unswept: the reach walk
+// then answers unknown, never "not reachable".
+func (s *Service) AllEdges(ctx context.Context, proj SyncProjection) (EdgeSyncResult, error) {
+	out, err := s.repo.AllEdgesForSync(ctx, proj)
+	if err != nil {
+		return EdgeSyncResult{}, fmt.Errorf("AllEdges: %w", err)
+	}
+	sweep, err := s.repo.LatestSweep(ctx, ExposureReachabilityRule)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("asset: exposure sweep marker unreadable — graph reach reads unknown this rebuild")
+	}
+	out.ExposureUnswept = err != nil || !SweepFresh(sweep, s.now())
+	return out, nil
+}
+
+// SweepFresh reports whether a full exposure sweep completed within the edge
+// freshness window. Without one, a missing exposed_to_internet edge is not an
+// answer: the sweep's own edges have aged out of every fresh read. The graph's
+// reach walk (EdgeSyncResult.ExposureUnswept) and ExposureTier decide it here,
+// so the two cannot disagree about it.
+func SweepFresh(sweep Sweep, now time.Time) bool {
+	return !sweep.CompletedAt.IsZero() && now.Sub(sweep.CompletedAt) <= graphschema.EdgeFreshnessWindow
+}
+
+// ExposureClaimed is true when the asset's own metadata says it is, may be, or
 // could not be graded as exposed, so a missing edge cannot be read as clean.
-func exposureClaimed(a Asset) bool {
+// ExposureTier answers unknown for such an asset, and the graph's reach walk
+// does not call it unreachable (graphstore reachOverlay).
+func ExposureClaimed(a Asset) bool {
 	switch a.Metadata[EdgePropPublicAccess] {
 	case ExposureTierUnknown, PublicAccessPossible, PublicAccessConfirmed:
 		return true

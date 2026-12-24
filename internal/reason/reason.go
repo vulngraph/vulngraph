@@ -314,11 +314,11 @@ func buildPrompt(pack respond.ContextPack) string {
 // exposed_to_internet edges and its peer findings, so when either read failed a
 // false flag is unmeasured, not clean.
 func exposureLine(e respond.ExposureFlags) string {
-	if !e.Measured() && !e.InternetFacing && !e.Privileged && !e.PossiblyExposed() {
+	if !e.Measured() && !e.InternetFacing && !e.PrivescPeer && !e.PossiblyExposed() && !e.ModeledReach() {
 		return "- Exposure: unknown (exposure-edge or peer-findings evidence unavailable or incomplete)\n"
 	}
-	facing, privileged := e.Observations()
-	return fmt.Sprintf("- Exposure: internet_facing=%s, privileged=%s%s\n", facing, privileged, publicRepositoryNote(e))
+	facing, privescPeer := e.Observations()
+	return fmt.Sprintf("- Exposure: internet_facing=%s, privesc_peer_finding=%s%s%s\n", facing, privescPeer, respond.PrivescPeerNote, publicRepositoryNote(e))
 }
 
 // publicRepositoryNote is the public-repository observation: source

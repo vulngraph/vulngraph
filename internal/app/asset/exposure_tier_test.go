@@ -164,3 +164,46 @@ func TestEphemeralAnchorIsConservative(t *testing.T) {
 		})
 	}
 }
+
+// The graph's reach walk seeds from exposed_to_internet edges, so it may call a
+// node unreachable only when the same sweep ExposureTier requires stands behind
+// those seeds. Without it every evaluated asset reads exposure unknown, and the
+// edge fetch must say reach is incomplete rather than let the walk answer
+// "no attack path" for all of them.
+func TestAllEdges_ExposureUnsweptAgreesWithExposureTier(t *testing.T) {
+	now := time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
+	fresh := Sweep{ViewVersion: now.Add(-time.Hour), CompletedAt: now.Add(-50 * time.Minute)}
+	stale := Sweep{ViewVersion: now.Add(-graphschema.EdgeFreshnessWindow - time.Hour), CompletedAt: now.Add(-graphschema.EdgeFreshnessWindow - time.Minute)}
+	cases := []struct {
+		name    string
+		sweep   Sweep
+		err     error
+		unswept bool
+	}{
+		{"fresh sweep", fresh, nil, false},
+		{"no sweep on record", Sweep{}, nil, true},
+		{"sweep older than the freshness window", stale, nil, true},
+		{"marker unreadable", fresh, errors.New("ch down"), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newFakeRepo()
+			repo.sweep, repo.sweepErr = tc.sweep, tc.err
+			svc := NewService(repo)
+			svc.now = func() time.Time { return now }
+			res, err := svc.AllEdges(context.Background(), SyncProjection{})
+			require.NoError(t, err, "an unreadable marker degrades reach, it does not fail the fetch")
+			require.Equal(t, tc.unswept, res.ExposureUnswept)
+			require.Equal(t, !tc.unswept, res.ReachComplete())
+			require.True(t, res.FetchComplete(), "the edges themselves were fetched in full")
+		})
+	}
+}
+
+func TestExposureClaimed(t *testing.T) {
+	require.False(t, ExposureClaimed(Asset{Type: "ec2_instance", PublicIP: "203.0.113.7"}),
+		"a public address is graded by the exposure rule, not claimed by the collector")
+	require.True(t, ExposureClaimed(Asset{Metadata: map[string]string{"public": "true"}}))
+	require.True(t, ExposureClaimed(Asset{Metadata: map[string]string{EdgePropPublicAccess: ExposureTierUnknown}}))
+	require.False(t, ExposureClaimed(Asset{Metadata: map[string]string{EdgePropPublicAccess: PublicAccessNone}}))
+}

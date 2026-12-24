@@ -44,7 +44,7 @@ func TestGitHubVisibilityFixtureReplay(t *testing.T) {
 			runtime.ReadMemStats(&before)
 			start := time.Now()
 			_, conn := openTestDB(t)
-			_, err = bulkSyncCopy(t.Context(), conn, assets, fixture.Edges, newReachOverlay(fixture.Edges), nil, true, nil, nil)
+			_, err = bulkSyncCopy(t.Context(), conn, assets, fixture.Edges, newReachOverlay(nil, fixture.Edges), nil, true, nil, nil)
 			require.NoError(t, err)
 			seconds := time.Since(start).Seconds()
 			runtime.ReadMemStats(&after)

@@ -540,9 +540,9 @@ func TestRenderAdjudicationContext_BlastKnownness(t *testing.T) {
 }
 
 func TestUnobservedExposureWitnessInPrompt(t *testing.T) {
-	pack := respond.ContextPack{Exposure: respond.ExposureFlags{Privileged: true}}
+	pack := respond.ContextPack{Exposure: respond.ExposureFlags{PrivescPeer: true}}
 	msg := renderAdjudicationContext(finding.Finding{}, pack, nil)
-	require.Contains(t, msg, "internet_facing=unknown, privileged=true")
+	require.Contains(t, msg, "internet_facing=unknown, privesc_peer_finding=true")
 	require.Contains(t, msg, "no successful independent observation")
 	require.NotContains(t, msg, "present=false")
 }

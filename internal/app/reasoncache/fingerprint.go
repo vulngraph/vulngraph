@@ -79,7 +79,17 @@ type FingerprintInput struct {
 // plan schema, or the gate inputs the LLM is shown — not on unrelated
 // refactors, and say in the commit why the standing corpus's cached plans are
 // now stale.
-const LogicVersion = "v1"
+//
+// v2: the decide prompt shows an unmeasured blast radius as unmeasured, not 0
+// (#299); names the privesc peer flag privesc_peer_finding, saying that false
+// is not "unprivileged"; and shows a package on a modeled internet path as
+// reachable rather than exposure unknown. Plans cached under v1 were reasoned
+// over "blast_radius 0, known" and re-reason on their next Decide. The cost is
+// bounded: one LLM call per cached entry, only when Decide is next enqueued for
+// its finding (at the latest at the 24h enrich backstop), run one at a time
+// (respondWorkers = 1) behind a 500-deep queue guard (respondQueueMax); every
+// entry would re-reason within maxCacheAge (7 days) anyway.
+const LogicVersion = "v2"
 
 // Fingerprint returns a stable hex sha256 over the canonical serialization of
 // in, prefixed with LogicVersion so a version bump invalidates every existing

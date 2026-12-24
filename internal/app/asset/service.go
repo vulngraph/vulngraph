@@ -412,16 +412,6 @@ func (s *Service) ListAll(ctx context.Context, proj SyncProjection) (AssetSyncRe
 	return out, nil
 }
 
-// AllEdges returns the full edge set plus truncation accounting — used by the
-// The graph engine bulk sync to decide whether internet_hops may assert ReachNone.
-func (s *Service) AllEdges(ctx context.Context, proj SyncProjection) (EdgeSyncResult, error) {
-	out, err := s.repo.AllEdgesForSync(ctx, proj)
-	if err != nil {
-		return EdgeSyncResult{}, fmt.Errorf("AllEdges: %w", err)
-	}
-	return out, nil
-}
-
 // IsExposedEdge reports whether assetID has a confirmed exposed_to_internet
 // edge. It is the confirmed-only witness the enrichment fingerprint caches on,
 // matching the graph engine's exposed flag; use HasExposureEdge to ask whether

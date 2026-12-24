@@ -1,6 +1,6 @@
 # ADR 044 — Evidence-backed "must fix" prioritization
 
-**Status:** accepted (implemented 2026-07-07; amended 2026-07-10, 2026-07-15, 2026-07-30) · amended 2026-10-23 (storage superseded by ADR 075; containment moved to the critical tier)
+**Status:** accepted (implemented 2026-07-07; amended 2026-07-10, 2026-07-15, 2026-07-30) · amended 2026-10-23 (storage superseded by ADR 075; containment moved to the critical tier) · amended 2026-12-24 (contained needs exposure evidence; active compromise is must_fix; a KEV package is never blank)
 
 > **Amendment (2026-10-23) — storage superseded by ADR 075.** These outputs live in
 > `finding_enrichment` (ClickHouse), written by enrichment writers (enrich and the
@@ -194,3 +194,53 @@ direction; silently marking image CVEs "contained" is not.
 The per-type bulk cap (150k) applies to `runs_container`, `runs_image`, and
 `runs_package`; exceeding it degrades reach to `ReachUnknown` as above. A `LogicVersion` bump forces
 the one-time full re-enrichment that makes this apply to the standing corpus (ADR 069).
+
+## Amendment (2026-12-24) — contained needs exposure evidence; active compromise; KEV never blank
+
+A production audit found three gaps against this ADR's invariants.
+
+**1. "Contained" rested on missing exposure evidence.** Sixteen public-IP EC2 instances in
+public subnets were `contained`, with every CVE finding on them, while their asset exposure
+tier read `unknown`. The reach walk seeds from `exposed_to_internet` edges and wrote `ReachNone`
+for every loaded node it did not reach, gated only on edge truncation. The exposure tier
+(`asset.Service.ExposureTier`) says `none` only after a full exposure sweep completed within the
+edge freshness window. Without a sweep, the sweep's own edges have aged out of every fresh read,
+so a missing seed is no measurement, yet the walk treated it as one.
+
+Decision: the reach signal and the exposure evidence are decided by the same predicates, at the
+edge fetch that feeds the walk. `asset.SweepFresh` is shared by the exposure tier and
+`asset.Service.AllEdges`, which sets `EdgeSyncResult.ExposureUnswept` when no fresh sweep is on
+record or its marker cannot be read. `ReachComplete()` is then false, so every node the walk did
+not reach is `ReachUnknown` (the existing fail-open path, with its gauge). Per node, an asset whose
+own metadata claims an exposure that no edge draws (`asset.ExposureClaimed`, the same predicate
+that makes its tier unknown) is `ReachUnknown` too. A drawn seed stays positive evidence either
+way. The graph schema load revision was bumped, so stale snapshots rebuild.
+
+One case still differs: the exposure tier is also unknown for an asset row written after the
+latest sweep's inventory view, and the walk does not read row write times. Reading them would
+make the load digest's topology half change with every re-collection, which turns the
+rebuild gate off. This is recorded in known limitations.
+
+**2. An observed active compromise is must_fix on the threat itself.** A GuardDuty credential
+exfiltration finding (score 81) was only `elevated`: `must_fix` needed an internet path and a
+blast radius of 5+, which the identity a stolen credential belongs to never has. A page-floored
+threat detection (`activeThreat`: credential exfiltration, malware, crypto mining, a critical
+GuardDuty verdict) is evidence the attacker is already in, so reach and blast say nothing about
+urgency. `classifyMustFix` now returns `must_fix` for it, after the controlled and contained
+gates (which never apply to it anyway). The reason says it rests on the threat and lists the
+reach and blast evidence that was also read. A source that marks such a finding expected cannot
+demote it: the threat floor is a page floor, which overrides suppression in the score and in the
+consistency gate (INV-2, `suppressionApplied`), so an active threat stays `must_fix` whatever a
+suppressing source says. Presence is weighed by threat kind. Stolen credentials stay usable after
+the resource they came from is gone, so credential exfiltration is `must_fix` whether or not the
+resource is still seen. A host-bound threat (crypto mining, malware) on a resource with positive
+evidence it is gone (seen, but not within the 7-day freshness window) is `elevated`, with a reason
+saying the host is gone; a resource never seen is unknown, not gone, and stays `must_fix`.
+
+**3. A KEV package is never blank.** A known-exploited package whose deployment neither lineage
+resolved (no repository dependency, no image or host running it) had a blank class, which drops
+it out of every must-fix view. It is now `elevated`, with a reason that says where it runs is
+unknown. It is never `must_fix` without reach evidence. This keeps both invariants: absence of
+evidence does not demote it (blank was a silent demotion in practice), and KEV is never demoted.
+
+The enrichment logic version moved to v15, so findings whose class moves re-enrich once.

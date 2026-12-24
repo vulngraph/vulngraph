@@ -209,7 +209,7 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	// Exposure set and attacker-movement hop counts, derived ONCE for the whole
 	// sweep: the digest walk below, the loader, and the post-swap signal-cache
 	// prewarm all need the same pair, so none derives its own.
-	ov := newReachOverlay(allEdges)
+	ov := newReachOverlay(allAssets, allEdges)
 	phases.mark(phaseReach)
 
 	// The load-digest gate. Computed here — after filterEngineAssets, which drops

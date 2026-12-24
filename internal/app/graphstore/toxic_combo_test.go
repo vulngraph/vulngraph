@@ -249,7 +249,7 @@ func TestToxicCombo_ProducerChainsLandWithinTheBound(t *testing.T) {
 func TestToxicCombo_StaysOutOfTopoDigest(t *testing.T) {
 	assets := []asset.Asset{{ID: "vm", Type: "ec2_instance", RiskScore: 10}, {ID: "role", Type: "iam_role", RiskScore: 10}}
 	edges := []asset.Edge{exposedEdge("vm", "ec2_instance", nil), runsAsEdge("vm", "ec2_instance", "role", "iam_role", "has_role")}
-	ov := newReachOverlay(edges)
+	ov := newReachOverlay(nil, edges)
 
 	clean, err := computeLoadDigest(assets, edges, ov, map[string]NodeSignals{}, true)
 	require.NoError(t, err)

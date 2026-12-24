@@ -346,7 +346,7 @@ func (s *Service) buildContextPack(ctx context.Context, f finding.Finding, br as
 			case enrich.ConfirmsPublicRepository(p, f.ResourceID):
 				pack.Exposure.PublicRepository = true
 			case p.Type == "ciem_privesc":
-				pack.Exposure.Privileged = true
+				pack.Exposure.PrivescPeer = true
 			}
 		}
 	}
@@ -388,6 +388,9 @@ func (s *Service) buildContextPack(ctx context.Context, f finding.Finding, br as
 	if f.Source == "supply_chain" {
 		pack.SupplyChain = s.buildSupplyChainPath(ctx, f.ResourceID)
 		if isPackage {
+			if enrich.ReachabilityEvidenced(f.MustFixClass, f.MustFixReason) {
+				pack.SupplyChain.noteModeledReach()
+			}
 			pack.SupplyChain.applyExposure(&pack.Exposure)
 		}
 		pack.Blast.UnmeasuredReason += lineageReachHint(pack.Blast, pack.SupplyChain)
@@ -593,7 +596,7 @@ func ageBucket(now time.Time, a asset.Asset) string {
 func (p ContextPack) fingerprintExtra() []string {
 	extra := []string{
 		fmt.Sprintf("exp:internet=%t", p.Exposure.InternetFacing),
-		fmt.Sprintf("exp:priv=%t", p.Exposure.Privileged),
+		fmt.Sprintf("exp:priv=%t", p.Exposure.PrivescPeer),
 		fmt.Sprintf("blast:truncated=%t", p.Blast.Truncated),
 	}
 	if p.Exposure.PublicRepository {
@@ -622,6 +625,8 @@ func (p ContextPack) fingerprintExtra() []string {
 		extra = append(extra, "exp:edge:unknown")
 	} else if p.Exposure.EdgeTier == asset.PublicAccessPossible {
 		extra = append(extra, "exp:edge:possible")
+	} else if p.Exposure.EdgeTier == ExposureModeledPath {
+		extra = append(extra, "exp:edge:reachable")
 	}
 	if !p.FactorsKnown {
 		extra = append(extra, "factors:unknown")

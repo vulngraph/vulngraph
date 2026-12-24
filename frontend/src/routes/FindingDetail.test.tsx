@@ -18,7 +18,7 @@ const context = {
   score_band: "page",
   known_exploited: false,
   detected_at: "2026-06-14T00:00:00Z",
-  exposure: { internet_facing: false, internet_reachable: true, peers_known: false, privileged: false },
+  exposure: { internet_facing: false, internet_reachable: true, peers_known: false, privesc_peer_finding: false },
   blast: { count: 4, by_type: { ec2_instance: 3 }, can_assume: [], truncated: false },
   provenance: { connector: "aws", owner: "payments-team", environment: "prod", age_bucket: "established" },
   reasoning: {

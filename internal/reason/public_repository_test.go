@@ -12,7 +12,7 @@ import (
 // internet_facing that stays false; a finding on anything else sees no change.
 func TestExposureLine_PublicRepositoryIsItsOwnObservation(t *testing.T) {
 	measured := respond.ExposureFlags{PeersKnown: true, EdgeKnown: true}
-	require.Equal(t, "- Exposure: internet_facing=false, privileged=false\n", exposureLine(measured))
+	require.Equal(t, "- Exposure: internet_facing=false, privesc_peer_finding=false"+respond.PrivescPeerNote+"\n", exposureLine(measured))
 
 	public := measured
 	public.PublicRepository = true

@@ -220,7 +220,9 @@ type exposureResp struct {
 	// InternetFacing reports confirmed public-access finding evidence on this resource.
 	PeersKnown     bool `json:"peers_known"`
 	InternetFacing bool `json:"internet_facing"`
-	Privileged     bool `json:"privileged"`
+	// PrivescPeerFinding is a current ciem_privesc finding on this resource.
+	// False means none was found, never that the identity is unprivileged.
+	PrivescPeerFinding bool `json:"privesc_peer_finding"`
 	// PublicRepository is a public repository: its source is disclosed, which
 	// is not internet exposure, so internet_facing stays false for it.
 	PublicRepository bool `json:"public_repository"`
@@ -386,10 +388,10 @@ func ToResponse(fc FindingContext) Response {
 		CodeLinksKnown:   fc.CodeLinksKnown,
 		CodeLinks:        codeLinkResponses(fc.CodeLinks),
 		Exposure: exposureResp{
-			PeersKnown:       fc.Exposure.PeersKnown,
-			InternetFacing:   fc.Exposure.InternetFacing,
-			Privileged:       fc.Exposure.Privileged,
-			PublicRepository: fc.Exposure.PublicRepository,
+			PeersKnown:         fc.Exposure.PeersKnown,
+			InternetFacing:     fc.Exposure.InternetFacing,
+			PrivescPeerFinding: fc.Exposure.PrivescPeer,
+			PublicRepository:   fc.Exposure.PublicRepository,
 			// Direct facing already implies reachable; only worth asserting the
 			// transitive bit on its own when it is the reason must_fix_reason
 			// carries reachability evidence that InternetFacing didn't capture.

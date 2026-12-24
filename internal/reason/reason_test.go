@@ -60,7 +60,7 @@ func TestBuildPrompt_IncludesFindingAndGraphContext(t *testing.T) {
 		},
 		Blast:    respond.BlastSummary{Count: 12, Known: true, ByType: map[string]int{"ec2_instance": 5}, CanAssume: []string{"u -> r"}},
 		Peers:    []respond.PeerSummary{{Type: "ciem_privesc", CheckID: "aws-privesc-1", ScoreBand: "high"}},
-		Exposure: respond.ExposureFlags{InternetFacing: true, Privileged: true},
+		Exposure: respond.ExposureFlags{InternetFacing: true, PrivescPeer: true},
 	})
 	// finding fields
 	require.Contains(t, p, "Public bucket")
@@ -69,7 +69,7 @@ func TestBuildPrompt_IncludesFindingAndGraphContext(t *testing.T) {
 	require.Contains(t, p, "82 (page)")
 	// graph context — the whole point
 	require.Contains(t, p, "internet_facing=true")
-	require.Contains(t, p, "privileged=true")
+	require.Contains(t, p, "privesc_peer_finding=true")
 	require.Contains(t, p, "12 reachable")
 	require.Contains(t, p, "ec2_instance:5")
 	require.Contains(t, p, "u -> r")

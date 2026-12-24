@@ -41,7 +41,8 @@ export function MustFixView({ search }: { search?: string }) {
           <span className="font-medium">Must-fix class.</span> Not the score band Home counts: a finding can score in
           the top band and not be here, or be here with a lower score. Findings with a real, <span className="font-medium">internet-reachable</span> attack
           path that is <span className="font-medium">exploitable</span> (known-exploited, an active threat, or privilege escalation) with a
-          blast radius of 5+ assets on a resource that still exists, and <span className="font-medium">credentials</span> leaked in a
+          blast radius of 5+ assets on a resource that still exists, an <span className="font-medium">observed active compromise</span> (such as
+          stolen credentials in use) whatever its reach, and <span className="font-medium">credentials</span> leaked in a
           public repository that are not test-mode keys and that GitHub has not found revoked (its validity check reports them
           active, or has not checked). Well-controlled or unreachable issues (e.g. privesc gated by SSO/MFA) are deliberately excluded — this is the
           set that is genuinely urgent, with the evidence on every row.
@@ -61,7 +62,7 @@ export function MustFixView({ search }: { search?: string }) {
         pipelineHasNotRun ? (
           <Empty message="This list is empty because enrichment has not run — not because nothing is urgent. Findings exist, but none has been assessed, so the must-fix bar has not been applied to anything yet. Treat this as unknown risk, not zero risk." />
         ) : (
-          <Empty message="Nothing meets the must-fix bar right now — no finding is internet-reachable and exploitable with real blast radius, and no credential that may still work is leaked in a public repository. Check 'Start here' for safe quick wins." />
+          <Empty message="Nothing meets the must-fix bar right now — no finding is internet-reachable and exploitable with real blast radius, no active compromise was detected, and no credential that may still work is leaked in a public repository. Check 'Start here' for safe quick wins." />
         )
       }
       footer={(n) => (

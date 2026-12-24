@@ -3582,7 +3582,7 @@ export interface components {
             /** @description Compact "where to fix" hint, e.g. "repo:org/name" or "console:acct:region". */
             fix_target?: string;
             /**
-             * @description Evidence-backed urgency, computed at enrich from reachability + exploitability + blast + compensating controls (not the score). Always present. `must_fix` = internet-reachable, exploitable (KEV, an active threat, or a privilege-escalation path), blast radius of 5+ assets, on a resource that still exists, and not gated by a compensating control (a control makes a non-KEV, non-active-threat finding `controlled`); or a non-test-mode credential leaked in a public repository whose GitHub secret-scanning validity is `active` or unknown (the reason says which: "live" only for `active`). The same credential in a private or `internal` repository is `elevated`; a test-mode credential, or one GitHub reports `inactive`, is `contained`. `routine` is the verdict for "weighed, no urgency evidence" — no exploitability evidence (no KEV, no privilege-escalation path) and not provably contained — typically most findings; it is also the class of a privilege-escalation path that is neither internet-reachable nor has a measured blast radius of 5+ assets, and of a package that runs only on inventoried VMs, whose urgency is carried by its per-fleet vm_vuln finding. "" means enrichment has not run (check enrichment_state) or the classifier failed open on missing evidence (for example no resource, unknown repo visibility, a truncated supply-chain walk, a package or code-scanning alert with no deployment lineage, or no RBAC subject evidence). `routine` is a deliberate scope boundary rather than a gap: outside the leaked-secret, supply-chain, code-scanning and Kubernetes RBAC paths, must_fix and elevated require KEV, an active threat or a privesc path, which a plain reachable misconfiguration does not have. Distinguish a weighed `routine` from "never looked" via enrichment_state.
+             * @description Evidence-backed urgency, computed at enrich from reachability + exploitability + blast + compensating controls (not the score). Always present. `must_fix` = internet-reachable, exploitable (KEV, an active threat, or a privilege-escalation path), blast radius of 5+ assets, on a resource that still exists, and not gated by a compensating control (a control makes a non-KEV, non-active-threat finding `controlled`); an observed active compromise (a threat detection in the page band, such as GuardDuty credential exfiltration), whatever its reach or blast; or a non-test-mode credential leaked in a public repository whose GitHub secret-scanning validity is `active` or unknown (the reason says which: "live" only for `active`). The same credential in a private or `internal` repository is `elevated`; a test-mode credential, or one GitHub reports `inactive`, is `contained`. `routine` is the verdict for "weighed, no urgency evidence" — no exploitability evidence (no KEV, no privilege-escalation path) and not provably contained — typically most findings; it is also the class of a privilege-escalation path that is neither internet-reachable nor has a measured blast radius of 5+ assets, and of a package that runs only on inventoried VMs, whose urgency is carried by its per-fleet vm_vuln finding. "" means enrichment has not run (check enrichment_state) or the classifier failed open on missing evidence (for example no resource, unknown repo visibility, a truncated supply-chain walk, a package or code-scanning alert with no deployment lineage, or no RBAC subject evidence). A known-exploited (KEV) package with no deployment lineage is never blank: it is `elevated`, and its reason says where it runs is unknown. `routine` is a deliberate scope boundary rather than a gap: outside the leaked-secret, supply-chain, code-scanning and Kubernetes RBAC paths, must_fix and elevated require KEV, an active threat or a privesc path, which a plain reachable misconfiguration does not have. Distinguish a weighed `routine` from "never looked" via enrichment_state.
              * @enum {string}
              */
             must_fix_class: "" | "must_fix" | "elevated" | "contained" | "controlled" | "routine";
@@ -3869,16 +3869,17 @@ export interface components {
                 internet_reachable?: boolean;
                 /** @description The resource peer read completed below its cap or no resource applies. When false, a missing flag is unmeasured. */
                 peers_known?: boolean;
-                privileged?: boolean;
+                /** @description A current ciem_privesc finding on this resource: a privilege-escalation path through it. False means none was found, never that the identity is unprivileged. */
+                privesc_peer_finding?: boolean;
                 /** @description A current github-public-repo finding: the repository's source is disclosed. Never counted as internet_facing, since a public repository is not a reachable runtime. */
                 public_repository?: boolean;
                 /** @description The resource's exposed_to_internet edges were read. When false, internet_facing false is unmeasured, not 'not exposed'. */
                 edge_known?: boolean;
                 /**
-                 * @description Strongest exposed_to_internet tier the edge read found. Present only when edge_known is true.
+                 * @description Strongest exposed_to_internet tier the edge read found. Present only when edge_known is true. reachable (a package only) means no workload running it showed an exposure edge but its must-fix verdict rests on a modeled internet path to one.
                  * @enum {string}
                  */
-                edge_tier?: "confirmed" | "possible" | "none";
+                edge_tier?: "confirmed" | "possible" | "reachable" | "none";
             };
             /** @description Live blast-radius walk, recomputed on every request — distinct from reasoning.blast_radius above, which is a decision-time snapshot. */
             blast: {
@@ -3948,10 +3949,10 @@ export interface components {
                 /** @description The workloads' internet exposure was read. When false, the package's exposure is unmeasured, never none. */
                 exposure_known: boolean;
                 /**
-                 * @description Strongest internet exposure among the workloads. Present only when exposure_known is true.
+                 * @description Strongest internet exposure among the workloads. Present only when exposure_known is true. reachable means no workload showed an exposure edge but the finding's must-fix verdict rests on a modeled internet path to one, so exposure is known whatever the lineage reads missed.
                  * @enum {string}
                  */
-                exposure_tier?: "confirmed" | "possible" | "none";
+                exposure_tier?: "confirmed" | "possible" | "reachable" | "none";
             };
             provenance: {
                 connector?: string;
@@ -7071,7 +7072,7 @@ export interface operations {
                 min_score?: number;
                 /** @description `true` returns only findings classed structurally safe to fix (the "start here" worklist). */
                 safe?: "true";
-                /** @description `true` returns only evidence-backed must-fix findings (internet-reachable + exploitable + real blast on a present resource, or a non-test-mode credential leaked in a public repository that GitHub's validity check reports active or has not checked) — the "must fix now" worklist. */
+                /** @description `true` returns only evidence-backed must-fix findings (internet-reachable + exploitable + real blast on a present resource, an observed active compromise, or a non-test-mode credential leaked in a public repository that GitHub's validity check reports active or has not checked) — the "must fix now" worklist. */
                 must_fix?: "true";
                 /** @description Only findings of this urgency class. `must_fix` is the same set as `must_fix=true`; combining `must_fix=true` with another class is a 400. A finding enrichment has not classified matches no class. */
                 must_fix_class?: "must_fix" | "elevated" | "contained" | "routine";

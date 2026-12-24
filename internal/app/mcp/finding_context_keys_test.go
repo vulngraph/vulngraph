@@ -147,7 +147,7 @@ var oldFindingContextKeys = map[string]string{
 	"$.Exposure.EdgeTier":                      "$.exposure.edge_tier",
 	"$.Exposure.InternetFacing":                "$.exposure.internet_facing",
 	"$.Exposure.PeersKnown":                    "$.exposure.peers_known",
-	"$.Exposure.Privileged":                    "$.exposure.privileged",
+	"$.Exposure.PrivescPeer":                   "$.exposure.privesc_peer_finding",
 	"$.Exposure.PublicRepository":              "$.exposure.public_repository",
 	"$.FactorsAsOf":                            "$.factors_as_of",
 	"$.FactorsKnown":                           "$.factors_known",

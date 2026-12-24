@@ -152,20 +152,31 @@ type reachOverlay struct {
 	// identityDropped is the INV-1 count: exposed_to_internet edges whose source is
 	// an identity, which can never be a 0-hop seed. Feeds the identity_zero_hop gauge.
 	identityDropped int
+	// claimed are the assets whose own metadata claims an exposure the edge set
+	// does not draw (asset.ExposureClaimed). Not reaching one is no measurement:
+	// asset.Service.ExposureTier calls its exposure unknown, so reach does too.
+	claimed map[string]bool
 }
 
 // newReachOverlay derives the overlay from the edge slice. This is the ONLY place
 // internetHops and exposedSeedSet are called from production code —
 // TestReachOverlayIsDerivedInOnePlace pins that, because a fourth caller is a fourth
 // full pass over the edge slice and a fourth chance for the two predicates to drift.
-func newReachOverlay(edges []asset.Edge) reachOverlay {
+func newReachOverlay(assets []asset.Asset, edges []asset.Edge) reachOverlay {
 	hops, dropped := internetHops(edges)
-	return reachOverlay{exposed: exposedSeedSet(edges), hops: hops, runsAs: runsAsIdentities(edges, hops), identityDropped: dropped}
+	claimed := map[string]bool{}
+	for i := range assets {
+		if asset.ExposureClaimed(assets[i]) {
+			claimed[assets[i].ID] = true
+		}
+	}
+	return reachOverlay{exposed: exposedSeedSet(edges), hops: hops, runsAs: runsAsIdentities(edges, hops), identityDropped: dropped, claimed: claimed}
 }
 
 // signalsFor overlays the topology-derived fields onto a resource's finding-derived
 // signals. notReached is ReachNone when the edge fetch was complete and ReachUnknown
-// when it was not (fail open — see streamNodeRows). rollup is the whole finding
+// when it was not (fail open — see streamNodeRows). A node whose own metadata
+// claims an exposure no edge draws is unknown either way. rollup is the whole finding
 // rollup s came from: toxic_combo reads the privesc count of the identities the
 // node executes as, not its own.
 func (o reachOverlay) signalsFor(id string, s NodeSignals, rollup map[string]NodeSignals, notReached int) NodeSignals {
@@ -176,6 +187,8 @@ func (o reachOverlay) signalsFor(id string, s NodeSignals, rollup map[string]Nod
 		if h == beyondReach {
 			s.InternetHops = ReachUnknown
 		}
+	} else if o.claimed[id] {
+		s.InternetHops = ReachUnknown
 	} else {
 		s.InternetHops = notReached
 	}

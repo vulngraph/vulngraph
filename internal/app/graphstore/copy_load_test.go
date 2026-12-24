@@ -120,7 +120,7 @@ func TestBulkSyncCopyEquivalence(t *testing.T) {
 	require.NoError(t, bulkSync(ctx, wcUnwind, assets, edges, sigs))
 
 	_, wcCopy := openTestDB(t)
-	_, copyErr := bulkSyncCopy(ctx, wcCopy, assets, edges, newReachOverlay(edges), sigs, true, nil, nil)
+	_, copyErr := bulkSyncCopy(ctx, wcCopy, assets, edges, newReachOverlay(nil, edges), sigs, true, nil, nil)
 	require.NoError(t, copyErr)
 
 	checks := []string{
@@ -208,7 +208,7 @@ func TestFederatedAccessRoundTripsProvenance(t *testing.T) {
 	assertProvenance(t, wcUnwind)
 
 	_, wcCopy := openTestDB(t)
-	_, copyErr := bulkSyncCopy(ctx, wcCopy, assets, edges, newReachOverlay(edges), sigs, true, nil, nil)
+	_, copyErr := bulkSyncCopy(ctx, wcCopy, assets, edges, newReachOverlay(nil, edges), sigs, true, nil, nil)
 	require.NoError(t, copyErr)
 	assertProvenance(t, wcCopy)
 }
@@ -260,7 +260,7 @@ func TestDefinedInIamRoleRoundTripsProvenance(t *testing.T) {
 	assertProvenance(t, wcUnwind)
 
 	_, wcCopy := openTestDB(t)
-	_, copyErr := bulkSyncCopy(ctx, wcCopy, assets, edges, newReachOverlay(edges), sigs, true, nil, nil)
+	_, copyErr := bulkSyncCopy(ctx, wcCopy, assets, edges, newReachOverlay(nil, edges), sigs, true, nil, nil)
 	require.NoError(t, copyErr)
 	assertProvenance(t, wcCopy)
 }
@@ -352,7 +352,7 @@ func TestBulkSyncCopyEscaping(t *testing.T) {
 	ctx := context.Background()
 	assets, edges, sigs := copyFixture()
 	_, wc := openTestDB(t)
-	_, copyErr := bulkSyncCopy(ctx, wc, assets, edges, newReachOverlay(edges), sigs, true, nil, nil)
+	_, copyErr := bulkSyncCopy(ctx, wc, assets, edges, newReachOverlay(nil, edges), sigs, true, nil, nil)
 	require.NoError(t, copyErr)
 
 	res, err := wc.Query(`MATCH (a:Asset {id:'lb-1'}) RETURN a.name`)
@@ -438,7 +438,7 @@ func TestDeploysToLoadsItsConfidence(t *testing.T) {
 			require.NoError(t, bulkSync(context.Background(), wc, assets, edges, nil))
 		},
 		"copy": func(t *testing.T, wc *testConn) {
-			_, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), nil, true, nil, nil)
+			_, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(nil, edges), nil, true, nil, nil)
 			require.NoError(t, err)
 		},
 	}

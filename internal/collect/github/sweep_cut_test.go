@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -23,6 +24,38 @@ func TestSweepOrder_LeastRecentlyReadFirst(t *testing.T) {
 	require.Equal(t, []string{"org/c", "org/b", "org/d", "org/a"}, repoNames(sweepOrder(cfg, repos)),
 		"never read first, then oldest read")
 	require.Equal(t, repoNames(repos), repoNames(sweepOrder(nil, repos)), "without reads the listing order stands")
+}
+
+// A budget that reads k repositories a sweep covers an installation of n in
+// ceil(n/k) sweeps and then keeps rotating: each sweep starts with the least
+// recently read, as the sync stamps them (connector_scope_reads), so no
+// repository waits longer than ceil(n/k) sweeps between full reads.
+func TestSweepOrder_BudgetedSweepsConverge(t *testing.T) {
+	const n, k = 973, 100
+	repos := make([]repo, n)
+	for i := range repos {
+		repos[i] = repo{FullName: fmt.Sprintf("org/r%04d", i)}
+	}
+	reads := map[string]time.Time{}
+	lastSweep := map[string]int{}
+	base := time.Unix(1_700_000_000, 0)
+	sweeps := (n + k - 1) / k
+	for sweep := range 3 * sweeps {
+		cfg := map[string]string{}
+		if len(reads) > 0 {
+			cfg[collect.ScopeReadsConfigKey] = collect.EncodeScopeReads(reads)
+		}
+		at := base.Add(time.Duration(sweep) * time.Hour)
+		for _, r := range sweepOrder(cfg, repos)[:k] {
+			if prev, ok := lastSweep[r.FullName]; ok {
+				require.LessOrEqualf(t, sweep-prev, sweeps, "%s waited %d sweeps", r.FullName, sweep-prev)
+			}
+			reads[r.FullName], lastSweep[r.FullName] = at, sweep
+		}
+		if sweep == sweeps-1 {
+			require.Len(t, reads, n, "every repository is read in full after ceil(n/k) sweeps")
+		}
+	}
 }
 
 func TestCollect_FullSweepStampsEveryRepositoryRead(t *testing.T) {

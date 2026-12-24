@@ -170,8 +170,9 @@ type Connector struct {
 	PartialStreak int32
 
 	// PartialCause is why the last sync finished partial when a budget alone
-	// explains it (PartialCauseBudget, PartialCauseUnreachable); "" when the
-	// sync was complete, failed, or partial for anything else.
+	// explains it (PartialCauseBudget, PartialCauseUnreachable,
+	// PartialCauseBacklog); "" when the sync was complete, failed, or partial
+	// for anything else.
 	PartialCause PartialCause
 }
 
@@ -206,10 +207,18 @@ const (
 	// PartialCauseUnreachable: as budget, with (AWS) regions whose endpoints
 	// the collector's network could not reach among the unread scopes.
 	PartialCauseUnreachable PartialCause = "unreachable"
+	// PartialCauseBacklog: a budget alone cut the sync, which read some scopes
+	// in full, but a scope it left unread has not been read in full within
+	// DefaultStaleAfter (or ever, on an older connector): an installation too
+	// large for one budget that successive sweeps read, least recently read
+	// first. The connector stays partial, since coverage is behind, but the
+	// remedy is more sweeps, not a fix.
+	PartialCauseBacklog PartialCause = "backlog"
 )
 
 // Budget reports whether the cause is a budget (or an unreachable region),
-// the only causes a partial sync reads as in progress for.
+// the only causes a partial sync reads as in progress for. PartialCauseBacklog
+// is not: coverage is behind the staleness window, so it stays partial.
 func (p PartialCause) Budget() bool {
 	return p == PartialCauseBudget || p == PartialCauseUnreachable
 }

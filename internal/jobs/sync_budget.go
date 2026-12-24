@@ -84,15 +84,16 @@ func collectWithinBudget(ctx context.Context, deadline time.Time, phases *syncPh
 // syncPartialCause is the connector's PartialCause for a successful sync:
 // set only when the collection was partial for budgets alone (onlyBudget:
 // partial, and nothing the sync itself added, such as unread CIEM evidence)
-// and made progress. Progress is at least one scope read in full, and no
-// scope left unread that went unread for longer than
-// connector.DefaultStaleAfter: one that has (or was never read, on a
-// connector older than that) is not being reached in turn, and that is a
-// gap, not progress. An unreachable region is held to the same age: one an
-// egress rule always blocks is never read, so after the window it is
-// partial (unreachableSince says since when). reads are the scope reads
-// the sweep started from; when they could not be loaded the age of every
-// unread scope is unknown, and unknown is not progress.
+// and made progress, at least one scope read in full. A scope left unread
+// that went unread for longer than connector.DefaultStaleAfter (or was never
+// read, on a connector older than that) makes it PartialCauseBacklog: the
+// budget is still the whole cause and successive sweeps read the least
+// recently read scopes first (the collectors' sweep order), but coverage is
+// behind the window, so the connector stays partial. An unreachable region
+// past the window is a gap instead: one an egress rule always blocks is never
+// read by another sweep (unreachableSince says since when). reads are the
+// scope reads the sweep started from; when they could not be loaded the age of
+// every unread scope is unknown, and unknown is not progress.
 func syncPartialCause(res collect.Result, onlyBudget bool, reads scopeReadTimes, created, now time.Time) connector.PartialCause {
 	if !onlyBudget || !res.BudgetOnly || len(res.ReadScopes) == 0 {
 		return ""
@@ -100,10 +101,18 @@ func syncPartialCause(res collect.Result, onlyBudget bool, reads scopeReadTimes,
 	if !reads.known && len(res.UnreadScopes) > 0 {
 		return ""
 	}
+	behind := false
 	for _, s := range res.UnreadScopes {
-		if now.Sub(lastFullRead(reads.at, s, created)) > connector.DefaultStaleAfter {
+		if now.Sub(lastFullRead(reads.at, s, created)) <= connector.DefaultStaleAfter {
+			continue
+		}
+		if slices.Contains(res.UnreachableScopes, s) {
 			return ""
 		}
+		behind = true
+	}
+	if behind {
+		return connector.PartialCauseBacklog
 	}
 	if len(res.UnreachableScopes) > 0 {
 		return connector.PartialCauseUnreachable

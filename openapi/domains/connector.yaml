@@ -199,14 +199,17 @@ components:
       description: 'connector.Health: ok only when an enabled connector''s last sync completed, is fresh and left no partial-sync note. in_progress when the note''s only cause is a budget (partial_cause). interrupted when a worker shutdown (a deploy or restart) cut the last sync off: not synced and not failing, retried by the next sweep. disabled is a connector an admin turned off; it counts in no other bucket.'
     PartialCause:
       type: string
-      enum: [budget, unreachable]
+      enum: [budget, unreachable, backlog]
       description: >-
         Why the last sync finished partial, present only when a budget alone explains it. budget: the
         collection time budget, a per-sweep read budget or the provider's rate limit ran out; the sync read
         some scopes in full and every scope it left unread was read in full within the staleness window, so
         the next sync continues with the rest. unreachable: as budget, with AWS regions the collector's
-        network could not reach among the unread scopes. Absent for a permission gap, a failed read or an
-        unclassified cause, which stay partial.
+        network could not reach among the unread scopes. backlog: a budget alone cut the sync, which read
+        some scopes in full, but some scope it left unread was not read in full within the staleness window
+        (or ever): health stays partial, and successive syncs read the least recently read scopes first, so
+        the remedy is more syncs, not a fix. Absent for a permission gap, a failed read or an unclassified
+        cause, which stay partial.
     ScopeRead:
       type: object
       required: [scope, read_at]

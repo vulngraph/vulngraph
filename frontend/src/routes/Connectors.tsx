@@ -107,6 +107,17 @@ const HEALTH_CHIPS: { key: ConnectorHealth; label: string }[] = [
   { key: "disabled", label: "disabled" },
 ];
 
+// partialAdvice is the next step under a partial sync, by its cause. A backlog
+// is a budget alone with coverage behind: more sweeps read the rest, oldest
+// first. Only a gap nobody classified as a budget needs a fix.
+function partialAdvice(c: Pick<Connector, "partial_cause" | "type">): string {
+  const parts = c.type === "github" ? "repositories" : "parts";
+  if (c.partial_cause === "backlog") {
+    return `What was read is stored; nothing outside it was retired. Only a time or rate budget cut this sync short, but some ${parts} have not been read in full for over 24 hours (or ever): the remaining ${parts} are read over the next sweeps, least recently read first.`;
+  }
+  return "What was read is stored; nothing outside it was retired. What was not read needs a fix (a permission, a failed read), not another sync.";
+}
+
 // SyncNote clamps a long note (every unread region is named) to three lines
 // with a toggle to read it whole.
 function SyncNote({ text }: { text: string }) {
@@ -258,7 +269,7 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
         <div className="mt-2 rounded border border-[var(--st-crit-bd)] bg-[var(--st-crit-bg)] px-2.5 py-1.5 text-[11px]">
           <span className="font-medium text-[var(--st-crit-fg)]">Partial sync: </span>
           <SyncNote text={c.sync_error} />
-          <p className="mt-1 text-text-3">What was read is stored; nothing outside it was retired. What was not read needs a fix (a permission, a failed read), not another sync.</p>
+          <p className="mt-1 text-text-3">{partialAdvice(c)}</p>
           <FullReads connector={c} />
         </div>
       )}

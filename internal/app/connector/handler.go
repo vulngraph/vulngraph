@@ -57,7 +57,7 @@ type ConnectorResponse struct {
 	// fresh and left no partial-sync note; in_progress when a budget alone
 	// left it partial.
 	Health string `json:"health"`
-	// PartialCause is Connector.PartialCause: "budget" or "unreachable"
+	// PartialCause is Connector.PartialCause: "budget", "unreachable" or "backlog"
 	// when a budget alone explains the last sync's partial note, else absent.
 	PartialCause string `json:"partial_cause,omitempty"`
 	// ScopeReads is when the collection scopes (an AWS region, "global

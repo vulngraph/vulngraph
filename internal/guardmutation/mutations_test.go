@@ -11382,9 +11382,16 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSyncPartialCause", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_budget.go",
-		Old:  "\t\tif now.Sub(lastFullRead(reads.at, s, created)) > connector.DefaultStaleAfter {\n",
-		New:  "\t\tif false && now.Sub(lastFullRead(reads.at, s, created)) > connector.DefaultStaleAfter {\n",
+		Old:  "\t\tif now.Sub(lastFullRead(reads.at, s, created)) <= connector.DefaultStaleAfter {\n",
+		New:  "\t\tif true || now.Sub(lastFullRead(reads.at, s, created)) <= connector.DefaultStaleAfter {\n",
 		Why:  "a scope no sweep reaches any more (one repository too big for the budget) reads as in progress forever",
+	},
+	{
+		Guard: "TestSyncPartialCause", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_budget.go",
+		Old:  "\tif behind {\n\t\treturn connector.PartialCauseBacklog\n",
+		New:  "\tif behind {\n\t\treturn \"\"\n",
+		Why:  "a budget backlog loses its cause, so the connector page tells a person a sync that only needs more sweeps needs a fix",
 	},
 	{
 		Guard: "TestSyncPartialCause", Pkg: "./internal/jobs",
@@ -11424,8 +11431,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSyncPartialCause", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_budget.go",
-		Old:  "\tfor _, s := range res.UnreadScopes {\n\t\tif now.Sub(lastFullRead(reads.at, s, created))",
-		New:  "\tfor _, s := range res.UnreadScopes {\n\t\tif slices.Contains(res.UnreachableScopes, s) {\n\t\t\tcontinue\n\t\t}\n\t\tif now.Sub(lastFullRead(reads.at, s, created))",
+		Old:  "\t\tif slices.Contains(res.UnreachableScopes, s) {\n\t\t\treturn \"\"\n",
+		New:  "\t\tif slices.Contains(res.UnreachableScopes, s) {\n\t\t\tcontinue\n",
 		Why:  "a region an egress rule always blocks is exempt from the age rule, so it reads as in progress forever",
 	},
 	{

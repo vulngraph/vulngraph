@@ -252,14 +252,22 @@ func TestSyncPartialCause(t *testing.T) {
 		{"read some, the rest recently read", budget([]string{"org/a"}, []string{"org/b"}), true, old, connector.PartialCauseBudget},
 		{"read all, a read budget deferred SBOMs", budget([]string{"org/a", "org/b"}, nil), true, old, connector.PartialCauseBudget},
 		{"read nothing is no progress", budget(nil, []string{"org/a"}), true, old, ""},
-		{"an unread scope left behind past the window", budget([]string{"org/a"}, []string{"org/stuck"}), true, old, ""},
-		{"a never-read scope on an old connector", budget([]string{"org/a"}, []string{"org/new"}), true, old, ""},
+		// A budget alone, but coverage is behind the window: a backlog the
+		// next sweeps read, not a gap needing a fix.
+		{"an unread scope left behind past the window", budget([]string{"org/a"}, []string{"org/stuck"}), true, old, connector.PartialCauseBacklog},
+		{"a never-read scope on an old connector", budget([]string{"org/a"}, []string{"org/new"}), true, old, connector.PartialCauseBacklog},
+		{"a backlog with nothing read is no progress", budget(nil, []string{"org/new"}), true, old, ""},
 		{"a never-read scope on a new connector", budget([]string{"org/a"}, []string{"org/new"}), true, recent, connector.PartialCauseBudget},
 		{"the collector named a gap", collect.Result{Partial: true, ReadScopes: []string{"org/a"}}, true, old, ""},
 		{"the sync added a cause (CIEM)", budget([]string{"org/a"}, nil), false, old, ""},
 		{"a region unreachable since a recent full read", unreachable("org/a"), true, old, connector.PartialCauseUnreachable},
 		{"a region unreachable past the window is a gap", unreachable("org/stuck"), true, old, ""},
 		{"a region never read, on an old connector", unreachable("me-south-1"), true, old, ""},
+		{"a backlog beside a region unreachable past the window is a gap", func() collect.Result {
+			res := budget([]string{"eu-west-1"}, []string{"org/new", "me-south-1"})
+			res.UnreachableScopes = []string{"me-south-1"}
+			return res
+		}(), true, old, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, syncPartialCause(tc.res, tc.onlyBudget, reads, tc.created, now))

@@ -572,6 +572,10 @@ func TestConnectorHealth(t *testing.T) {
 			c.PartialStreak, c.PartialCause = DefaultPartialStreakThreshold+5, PartialCauseBudget
 		}, HealthInProgress},
 		"permission gap note, no cause": {func(c *Connector) { c.SyncError = "AccessDenied" }, HealthPartial},
+		// A budget backlog past the window stays partial: coverage is behind.
+		"budget backlog note": {func(c *Connector) {
+			c.SyncError, c.PartialCause = "read 100 of 1073 repositories", PartialCauseBacklog
+		}, HealthPartial},
 		"an unknown cause is not a budget": {func(c *Connector) {
 			c.SyncError, c.PartialCause = "x", PartialCause("throttled")
 		}, HealthPartial},

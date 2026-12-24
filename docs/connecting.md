@@ -413,7 +413,9 @@ through a GitHub App you own.
    connector lists when each repository was last read in full. It keeps the repositories it
    read through every step, names the rest in the note, and leaves their stored rows as the last sync that read
    them saw. Nothing is retired on such a sync. Each sync reads the repositories read least recently first, so
-   an installation too large for one budget is read in full over successive syncs.
+   an installation too large for one budget is read in full over successive syncs. While some repository has
+   gone over 24 hours (or since the connector was created) without a full read, the connector is `partial` with
+   `partial_cause` `backlog`: coverage is behind, and the remaining repositories are read over the next sweeps.
    A repository whose default branch has not moved costs nothing from the rate limit: one GraphQL query names a
    hundred repositories' trees, an unchanged tree is served from what its last read derived without listing it,
    and the GETs it still sends (its security settings, and its tree when the heads query missed it) carry the

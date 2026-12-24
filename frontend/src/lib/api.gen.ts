@@ -5928,10 +5928,10 @@ export interface components {
          */
         ConnectorHealth: "ok" | "in_progress" | "partial" | "stale" | "pending" | "error" | "interrupted" | "disabled";
         /**
-         * @description Why the last sync finished partial, present only when a budget alone explains it. budget: the collection time budget, a per-sweep read budget or the provider's rate limit ran out; the sync read some scopes in full and every scope it left unread was read in full within the staleness window, so the next sync continues with the rest. unreachable: as budget, with AWS regions the collector's network could not reach among the unread scopes. Absent for a permission gap, a failed read or an unclassified cause, which stay partial.
+         * @description Why the last sync finished partial, present only when a budget alone explains it. budget: the collection time budget, a per-sweep read budget or the provider's rate limit ran out; the sync read some scopes in full and every scope it left unread was read in full within the staleness window, so the next sync continues with the rest. unreachable: as budget, with AWS regions the collector's network could not reach among the unread scopes. backlog: a budget alone cut the sync, which read some scopes in full, but some scope it left unread was not read in full within the staleness window (or ever): health stays partial, and successive syncs read the least recently read scopes first, so the remedy is more syncs, not a fix. Absent for a permission gap, a failed read or an unclassified cause, which stay partial.
          * @enum {string}
          */
-        PartialCause: "budget" | "unreachable";
+        PartialCause: "budget" | "unreachable" | "backlog";
         ScopeRead: {
             /** @description An AWS region, "global services", or a GitHub repository full name. */
             scope: string;

@@ -69,6 +69,16 @@ func spaHandler(sub fs.FS) http.Handler {
 				fileServer.ServeHTTP(w, r)
 				return
 			}
+			// A missing hashed asset (a chunk from a previous build) is a 404,
+			// so it fails as missing, which the app answers with one reload,
+			// rather than as index.html served in a script's place.
+			if strings.HasPrefix(p, "assets/") {
+				w.Header().Set("Cache-Control", revalidate)
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte("asset not found\n"))
+				return
+			}
 		}
 		w.Header().Set("Cache-Control", revalidate)
 		r.URL.Path = "/"

@@ -88,3 +88,12 @@ func TestIndexIsRevalidated(t *testing.T) {
 	rec := get(h, "/forceLayout.worker-abc123.txt", "gzip")
 	require.NotEqual(t, immutableCache, rec.Header().Get("Cache-Control"))
 }
+
+// A chunk from a previous build is a 404, never index.html in its place, and
+// the 404 is not cached for good.
+func TestMissingAssetIs404(t *testing.T) {
+	rec := get(spaHandler(testSite()), "/assets/index-gone999.js", "gzip")
+	require.Equal(t, http.StatusNotFound, rec.Code)
+	require.NotContains(t, rec.Body.String(), `id="root"`)
+	require.Equal(t, revalidate, rec.Header().Get("Cache-Control"))
+}

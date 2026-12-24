@@ -153,8 +153,8 @@ var ubuntuBackportedKernels = map[string]map[string][]string{
 // GCP OS Config), and the source version to ask at. ok is false when the
 // binary is not one, or its source is not known for certain: no backport
 // suffix, a suffix for another release, a release, line or flavour
-// ubuntuBackportedKernels does not list, or two sources building it. The caller then keeps asking by the binary's own name, a
-// lower bound.
+// ubuntuBackportedKernels does not list, or two sources building it. The
+// caller then keeps asking by the binary's own name, a lower bound.
 func UbuntuKernelSource(ecosystem, name, version string) (source, sourceVersion string, ok bool) {
 	if fam, _ := FamilyOf(ecosystem); fam.Name != "Ubuntu" {
 		return "", "", false

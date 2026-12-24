@@ -6,7 +6,7 @@ import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
 
 const summaryData = { total: 100, by_severity: { critical: 7, high: 31 }, by_band: { page: 4, high: 20, pipeline: 50, monitor: 26 }, unenriched: 0, by_must_fix_class: { must_fix: 1, elevated: 3 }, quick_wins: 2 };
-const complianceData = { total: 28, passing: 10, failing: 14, partial: 0, not_assessed: 4, controls: [] };
+const complianceData = { total: 31, passing: 10, failing: 14, partial: 0, not_assessed: 4, out_of_scope: 3, controls: [] };
 const connectorData = [
   { id: "c1", type: "aws", name: "aws-1", sync_status: "ok", health: "ok", last_synced_at: "2026-06-15T00:00:00Z" },
   { id: "c2", type: "aws", name: "aws-2", sync_status: "pending", health: "pending", last_synced_at: null },
@@ -51,7 +51,8 @@ test("renders the posture snapshot with key metrics", async () => {
   renderApp("/");
 
   // Tiles carry one number + one plain-language label each.
-  expect(await screen.findByText("benchmark controls passing")).toBeInTheDocument();
+  expect(await screen.findByText("in-scope benchmark controls passing")).toBeInTheDocument();
+  // Out-of-scope controls (clouds with no connector) leave the denominator.
   expect(await screen.findByText("10 of 28")).toBeInTheDocument();
   expect(await screen.findByText("findings scored below the pipeline threshold")).toBeInTheDocument();
   expect(await screen.findByText("connectors synced")).toBeInTheDocument();

@@ -371,6 +371,10 @@ func newMux(h Handlers) *http.ServeMux {
 	}
 
 	mux.HandleFunc("GET /api/compliance", authH.RequireAuth(h.Compliance.Get))
+	// An intended exception is a person's decision: admin, signed-in session only.
+	mux.HandleFunc("POST /api/compliance/exceptions", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Compliance.MarkIntended))))
+	mux.HandleFunc("DELETE /api/compliance/exceptions", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Compliance.RevokeIntended))))
+	mux.HandleFunc("GET /api/compliance/controls/{id}/resources", authH.RequireAuth(h.Compliance.ControlResources))
 	mux.HandleFunc("GET /api/compliance/frameworks", authH.RequireAuth(h.Compliance.ListFrameworks))
 	mux.HandleFunc("GET /api/compliance/frameworks/{id}", authH.RequireAuth(h.Compliance.GetFramework))
 	// The auditor export is a bulk read of failing resources per requirement:

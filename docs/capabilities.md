@@ -183,8 +183,55 @@ inventory, so one stale connector (no successful sync in 24 hours, never synced,
 partial) makes its whole cloud's evidence stale: an unread account can hold the resource that fails
 a control ([ADR 093](adr/093-requirement-level-compliance-frameworks.md)). A control that reads a
 stale cloud cannot pass; with no failing finding it is partial or not assessed, and one failing on a
-live finding stays failing. The Posture banner and each cloud in `GET /api/compliance` name the
-connectors behind it and why (`stale_connectors`, or a cloud-level `stale_reason`).
+live finding stays failing. The Posture scope summary and each cloud in `GET /api/compliance` name
+the connectors behind it and why (`stale_connectors`, or a cloud-level `stale_reason`).
+
+**The Posture page leads with what fails and what to fix.** A scope summary says which clouds are
+assessed, which are stale and why, and which clouds the catalogue covers but nothing connects.
+Failing controls come first, ranked by the worst severity among their failing checks and then by how
+many resources fail. Each lists its failing checks with the check's fix, the distinct live resources
+it fails on (`failing_checks`, `failing_resources`, read under the same definition of open as the
+state; null, shown as "resources unknown", when the findings name no resource) and a link to that
+check's findings. Controls that cannot be assessed yet are grouped apart, each with the reason and
+what unblocks it. A control whose every check reads a cloud with no connector and no inventory is
+`out_of_scope`, counted apart (`out_of_scope`) and listed collapsed at the bottom; it is never a pass
+and never a gap. Framework tags (CIS, SOC2, PCI-DSS, HIPAA) filter the page and show coverage
+counts, not a score; a framework with no control in scope is not offered. PCI-DSS and HIPAA apply
+only where the estate holds cardholder data or protected health information, so they are reported
+only when `COMPLIANCE_FRAMEWORKS` names them ([configuration](configuration.md)). Unattached Elastic
+IPs (`aws-eip-unassociated`) are cost hygiene, not posture: the finding stays on the Findings page and
+counts toward no control.
+
+**Drilling into a control.** Expanding a failing check lists its failing resources, most urgent
+first and a page at a time (`GET /api/compliance/controls/{id}/resources?check_id=…`; MCP
+`get_compliance` with `control` and `check_id`). Each resource shows its name (linked to the asset),
+type, account, region and environment; why it fails, from the finding's own facts and the inventory
+values the check judged (`ingress: tcp/22 from 0.0.0.0/0`, `scheme: internet-facing`,
+`visibility: public`); the check's fix and where it goes (a repository when a code location is
+known, else the console account and region); the resolved owner and its confidence; severity, score,
+band and must-fix class; and a link to the finding. The list holds what the control's state counts,
+so an IaC declaration or a resource verified gone is not listed. A control that cannot be assessed
+says, per check, what is missing: no asset of the type, the evidence keys a live asset lacks, or a
+stale cloud, whose connectors carry their last sync note (for example "bedrock agentcore service not
+fully read (il-central-1): access denied").
+
+**Intended exceptions.** Some failing resources are failing by design: an ingress load balancer is
+internet-facing (CIS-AWS-5.3), an open-source repository is public (CIS-GH-1.1). A signed-in admin can
+mark such a resource **intended** for that one check of that one control from its failing-resource
+row, with a reason and an expiry of at most a year (`POST /api/compliance/exceptions` with
+`control_id`, `check_id` and `resource_id`; an API key gets 403). Until it expires that check does not
+fail the control on that resource, and the control passes once nothing else fails it and its checks
+read the live estate; a stale cloud still withholds the pass, and the same resource failing another
+check of the control still fails it. The control lists its exceptions ("2 resources intended, expires
+…", `exceptions` and `intended_resources`; each failing check's `resources` leaves them out and
+`intended` counts them). Only a resource the check fails on now can be marked, nothing marks one
+automatically, a finding that names no resource is never covered, and re-marking keeps who first
+marked it. Who made an exception is shown to signed-in sessions only. The finding itself is untouched, and finding suppressions are a separate decision:
+suppressing a finding skips its alert and decision but never changes a control. Framework requirements
+(NIST) do not read exceptions. The Framework requirements section below opens collapsed with each
+framework's counts; expanding it reads the picked framework a page at a time, failing first
+(`GET /api/compliance/frameworks/{id}?limit=50&order=failing_first`, then `cursor`). Each mark and revoke is audited (`compliance.exception_create`,
+`compliance.exception_revoke`).
 
 ## Vulnerabilities and supply chain
 

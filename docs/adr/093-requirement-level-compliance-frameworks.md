@@ -123,3 +123,45 @@ tags that come from public, license-clean mappings instead.
   editing the source or the generator, never hand-editing the file.
 - The coarse control view and its CIS/SOC2/PCI/HIPAA tags stay as they are for existing
   readers (chat, MCP, home page).
+
+**Amendment (2026-12-24): the coarse control view reports out-of-scope controls apart.** The
+coarse view already left a check for a cloud with neither a configured connector nor inventory
+out of a control's denominator, but a control whose every check was such a check fell through to
+`not_assessed`, so an estate without GCP, Azure or Kubernetes connectors read most of its controls
+as "not assessed" though nothing could ever assess them. Such a control is now
+`out_of_scope`, counted in `out_of_scope` (and per framework), and `total` still counts it. The
+rule that decides scope is unchanged, and the new state can never pass: it applies only when no
+mapped check has an open live finding and every mapped check's provider has no enabled collecting
+connector and no inventory, so a control with any check on a configured cloud is decided exactly
+as before (a stale cloud still withholds its pass), and a check whose provider is unknown keeps the
+control in scope. Each failing control also lists its failing checks with the check's title,
+severity and fix and the distinct live resources it fails on, counted with
+`finding.OpenResourceCounts` (one aggregation per read, per control and per check, over the same
+open-and-alive set as the state, reading no resource ID); a failing check whose findings name no
+resource has a null count, never 0. The whole-cloud staleness rule above is unchanged: a cloud
+with one account that keeps finishing partial, even on a service no control reads, is stale, and
+per-account precision would not change a result when every control of the cloud spans every
+account.
+
+**Amendment (2026-12-24): PCI-DSS and HIPAA tags are opt-in.** The coarse view's PCI-DSS and HIPAA
+tags apply only where the estate holds cardholder data or protected health information, which no
+connector can show, for the same reason their requirement files left the build above. They are
+reported only when `COMPLIANCE_FRAMEWORKS` names them; CIS and SOC2 always are. The setting changes
+which tags are shown, never a control's state. CIS-AWS-5.4 (unattached Elastic IPs) is cost hygiene,
+evidences no framework clause, and is no longer a control.
+
+**Amendment (2026-12-24): intended exceptions on the coarse view.** A signed-in admin may mark one
+resource intentionally out of what one check requires for one coarse control, with a reason and an
+expiry of at most 365 days (`compliance_exceptions`, Postgres, keyed on control, check and resource).
+Until it expires, a check stops failing that control only when every resource its open live findings
+name is marked for that check; the same resource failing another check of the control still fails it,
+and a finding with no resource ID is never covered, so unknown evidence still fails. Only a resource
+the check fails on at the time can be marked, nothing creates a mark automatically, and both mark and
+revoke are audited. The rollup reads resource IDs (`finding.OpenResourceSets`) only for the controls
+that have an active mark; every other control is counted without them. The mark changes
+nothing else: the control then passes only under the rules above (every in-scope check evaluated on a
+fresh cloud), the finding stays open, and the requirement rollup does not read marks. Finding
+suppressions stay a separate decision that never changes a control. This differs from the proposed
+[ADR 110](110-compliance-is-a-findings-view.md), which builds exceptions from suppression rules at the
+check level and never shows an excepted control as passing; the owner chose a per-control,
+per-resource mark that lets the control pass, and ADR 110 must be revised before it is accepted.

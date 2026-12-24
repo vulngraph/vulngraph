@@ -192,7 +192,9 @@ func TestReduceEvidence_PreservesEvaluability(t *testing.T) {
 // The reduction is what keeps the read small: values nothing reads collapse.
 func TestSampleByEvidence_CollapsesValuesEvaluabilityDoesNotRead(t *testing.T) {
 	svc := NewService(fakeFindings{}, &fakeInventory{}, checks.Default(), &fakeConnectors{})
-	spec := svc.evidenceSpec(allMappedIDs())
+	// aws-eip-unassociated is no control's check any more (cost hygiene, not
+	// posture); it stays here as the multi-key probe example.
+	spec := svc.evidenceSpec(append(allMappedIDs(), "aws-eip-unassociated"))
 	for _, k := range ciemEvidenceValueKeys {
 		require.Contains(t, spec.ValueKeys, k)
 	}

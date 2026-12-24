@@ -211,6 +211,7 @@ func TestListKeysQueryJoinsOnlyWhenNeeded(t *testing.T) {
 		"CVEIn": {[]string{"CVE-2024-0001"}, false}, "ResourceAccountIn": {[]string{"111"}, false},
 		"CheckIDIn": {[]string{"check"}, false}, "Category": {"audit", false},
 		"Provider": {"gcp", false}, "Search": {"flow log", false},
+		"LiveOnly": {true, false},
 	}
 	require.Len(t, cases, reflect.TypeFor[Filter]().NumField(), "classify every filter's enrichment dependency")
 	q, _, err := listKeysQuery(Filter{})
@@ -220,6 +221,9 @@ func TestListKeysQueryJoinsOnlyWhenNeeded(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var f Filter
 			reflect.ValueOf(&f).Elem().FieldByName(name).Set(reflect.ValueOf(tc.value))
+			if f.LiveOnly {
+				f.CheckID = "check" // live_only is refused without one
+			}
 			q, _, err := listKeysQuery(f)
 			require.NoError(t, err)
 			require.Equal(t, tc.join, strings.Contains(q, "finding_enrichment"), "query: %s", q)
@@ -244,6 +248,7 @@ func TestListMergeJoinIsLimitedToUnfilteredScorePages(t *testing.T) {
 		"CVEIn": {[]string{"CVE-2024-0001"}, false}, "ResourceAccountIn": {[]string{"111"}, false},
 		"CheckIDIn": {[]string{"check"}, false}, "Category": {"audit", false},
 		"Provider": {"gcp", false}, "Search": {"flow log", false},
+		"LiveOnly": {true, false},
 	}
 	require.Len(t, cases, reflect.TypeFor[Filter]().NumField(), "classify new filters before extending the merge policy")
 	require.True(t, unfilteredScorePage(Filter{SortByScore: true}))
@@ -333,6 +338,7 @@ func TestRankedPagePlanClassifiesEveryFilter(t *testing.T) {
 		"CVEIn": {[]string{"CVE-2024-0001"}, false}, "ResourceAccountIn": {[]string{"111"}, false},
 		"CheckIDIn": {[]string{"check"}, false}, "Category": {"audit", false},
 		"Provider": {"gcp", false}, "Search": {"flow log", false},
+		"LiveOnly": {true, false},
 	}
 	require.Len(t, cases, reflect.TypeFor[Filter]().NumField(), "classify new filters before the shortcut serves them")
 	for name, tc := range cases {
@@ -450,4 +456,21 @@ func TestListKeysQueryLimitsToResourceAccounts(t *testing.T) {
 	q, _, err := listKeysQuery(Filter{})
 	require.NoError(t, err)
 	require.NotContains(t, q, "account_id")
+}
+
+// TestListKeysQueryLiveOnly: the compliance drill-down lists what compliance
+// counts. live_only drops IaC declarations and findings on verified-gone
+// resources in SQL, scoped to the check, and is refused without a check.
+func TestListKeysQueryLiveOnly(t *testing.T) {
+	q, args, err := listKeysQuery(Filter{CheckID: "aws-ec2-public-ip", LiveOnly: true, SortByScore: true})
+	require.NoError(t, err)
+	require.Contains(t, q, "f.source != '"+SourceIaC+"'")
+	require.Contains(t, q, liveResourceCond)
+	require.Contains(t, q, asset.EphemeralLivenessCond)
+	require.Equal(t, strings.Count(q, "?"), len(args), "every placeholder is bound")
+	require.Contains(t, args, any("aws-ec2-public-ip"))
+
+	_, _, err = listKeysQuery(Filter{LiveOnly: true})
+	require.ErrorIs(t, err, ErrLiveOnlyNeedsCheck)
+	require.False(t, unfilteredScorePage(Filter{SortByScore: true, LiveOnly: true}))
 }

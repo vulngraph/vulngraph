@@ -28,7 +28,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to compute compliance"))
 		return
 	}
-	writeJSON(w, r, NewCoverageResponse(cov))
+	writeJSON(w, r, NewCoverageResponse(cov, showCreators(r.Context())))
 }
 
 // ControlResponse is one control and the checks that evidence it.
@@ -50,6 +50,40 @@ type ControlStatusResponse struct {
 	// DeclaredChecks: checks with an open IaC finding — declared in code, no
 	// live evidence. Never a failure; State is decided by live evidence.
 	DeclaredChecks []string `json:"declared_checks"`
+	// FailingChecks: what fails the control and its fix. FailingResources is
+	// null when a failing check's findings name no resource (unknown, never 0).
+	FailingChecks    []FailingCheckResponse `json:"failing_checks"`
+	FailingResources *int                   `json:"failing_resources"`
+	// Exceptions: the control's unexpired intended exceptions.
+	// IntendedResources: resources its live checks fail on that an exception
+	// sets aside.
+	Exceptions        []ExceptionResponse `json:"exceptions"`
+	IntendedResources int                 `json:"intended_resources"`
+	// UnassessedChecks: for a control not assessed or partial, each in-scope
+	// check that cannot vouch for it and why.
+	UnassessedChecks []UnassessedCheckResponse `json:"unassessed_checks"`
+}
+
+// UnassessedCheckResponse is one check that cannot vouch for its control.
+type UnassessedCheckResponse struct {
+	CheckID      string   `json:"check_id"`
+	Reason       string   `json:"reason"`
+	Cloud        string   `json:"cloud"`
+	ResourceType string   `json:"resource_type"`
+	EvidenceKeys []string `json:"evidence_keys"`
+}
+
+// FailingCheckResponse is one check failing a control. Resources is null when
+// its findings name no resource.
+type FailingCheckResponse struct {
+	CheckID     string `json:"check_id"`
+	Title       string `json:"title"`
+	Severity    string `json:"severity"`
+	Remediation string `json:"remediation"`
+	Resources   *int   `json:"resources"`
+	// Intended: resources the check fails on that an exception sets aside;
+	// resources leaves them out.
+	Intended int `json:"intended"`
 }
 
 // FrameworkCoverageResponse is the per-state rollup for one framework.
@@ -60,6 +94,7 @@ type FrameworkCoverageResponse struct {
 	Failing     int    `json:"failing"`
 	Partial     int    `json:"partial"`
 	NotAssessed int    `json:"not_assessed"`
+	OutOfScope  int    `json:"out_of_scope"`
 }
 
 // CoverageResponse is the overall control coverage summary.
@@ -69,15 +104,18 @@ type CoverageResponse struct {
 	Failing     int                         `json:"failing"`
 	Partial     int                         `json:"partial"`
 	NotAssessed int                         `json:"not_assessed"`
+	OutOfScope  int                         `json:"out_of_scope"`
 	Controls    []ControlStatusResponse     `json:"controls"`
 	Frameworks  []FrameworkCoverageResponse `json:"frameworks"`
 	Clouds      []CloudResponse             `json:"clouds"`
 }
 
 // NewCoverageResponse shapes coverage as GET /api/compliance returns it.
-func NewCoverageResponse(c Coverage) CoverageResponse {
+// showCreators fills who made each exception, for a signed-in session only.
+func NewCoverageResponse(c Coverage, showCreators bool) CoverageResponse {
 	resp := CoverageResponse{
 		Total: c.Total, Passing: c.Passing, Failing: c.Failing, Partial: c.Partial, NotAssessed: c.NotAssessed,
+		OutOfScope: c.OutOfScope,
 		Controls:   make([]ControlStatusResponse, 0, len(c.Controls)),
 		Frameworks: make([]FrameworkCoverageResponse, 0, len(c.Frameworks)),
 		Clouds:     cloudResponses(c.Clouds),
@@ -87,7 +125,11 @@ func NewCoverageResponse(c Coverage) CoverageResponse {
 			Control: ControlResponse{ID: st.Control.ID, Title: st.Control.Title,
 				CheckIDs: orEmpty(st.Control.CheckIDs), Frameworks: orEmpty(st.Control.Frameworks)},
 			State: st.State, Passing: st.Passing, StaleClouds: orEmpty(st.StaleClouds),
-			DeclaredChecks: orEmpty(st.DeclaredChecks),
+			DeclaredChecks:   orEmpty(st.DeclaredChecks),
+			FailingChecks:    failingCheckResponses(st.FailingChecks),
+			FailingResources: countOrNil(st.FailingResources, st.FailingResourcesKnown),
+			Exceptions:       exceptionResponses(st.Exceptions, showCreators), IntendedResources: st.IntendedResources,
+			UnassessedChecks: unassessedResponses(st.UnassessedChecks),
 		})
 	}
 	for _, f := range c.Frameworks {
@@ -96,13 +138,47 @@ func NewCoverageResponse(c Coverage) CoverageResponse {
 	return resp
 }
 
+func failingCheckResponses(fcs []FailingCheck) []FailingCheckResponse {
+	out := make([]FailingCheckResponse, 0, len(fcs))
+	for _, fc := range fcs {
+		out = append(out, FailingCheckResponse{CheckID: fc.CheckID, Title: fc.Title, Severity: fc.Severity,
+			Remediation: fc.Remediation, Resources: countOrNil(fc.Resources, fc.ResourcesKnown), Intended: fc.Intended})
+	}
+	return out
+}
+
+func unassessedResponses(us []UnassessedCheck) []UnassessedCheckResponse {
+	out := make([]UnassessedCheckResponse, 0, len(us))
+	for _, u := range us {
+		out = append(out, UnassessedCheckResponse{CheckID: u.CheckID, Reason: u.Reason, Cloud: u.Cloud,
+			ResourceType: u.ResourceType, EvidenceKeys: orEmpty(u.EvidenceKeys)})
+	}
+	return out
+}
+
+func exceptionResponses(es []Exception, showCreators bool) []ExceptionResponse {
+	out := make([]ExceptionResponse, 0, len(es))
+	for _, e := range es {
+		out = append(out, exceptionResponse(e, showCreators))
+	}
+	return out
+}
+
+// countOrNil maps an unmeasured count to null, never 0.
+func countOrNil(n int, known bool) *int {
+	if !known {
+		return nil
+	}
+	return &n
+}
+
 func cloudResponses(clouds []CloudEvidence) []CloudResponse {
 	out := make([]CloudResponse, 0, len(clouds))
 	for _, c := range clouds {
 		stale := make([]StaleConnectorResponse, 0, len(c.StaleConnectors))
 		for _, sc := range c.StaleConnectors {
 			stale = append(stale, StaleConnectorResponse{ID: sc.ID, Name: sc.Name, Reason: sc.Reason,
-				PartialStreak: sc.PartialStreak, LastSuccessAt: timeOrNil(sc.LastSuccessAt)})
+				PartialStreak: sc.PartialStreak, LastSuccessAt: timeOrNil(sc.LastSuccessAt), Note: sc.Note})
 		}
 		out = append(out, CloudResponse{Provider: c.Provider, Connectors: c.Connectors,
 			HasInventory: c.HasInventory, EvidenceAsOf: timeOrNil(c.EvidenceAsOf), Stale: c.Stale,
@@ -173,6 +249,8 @@ type StaleConnectorResponse struct {
 	Reason        string     `json:"reason"`
 	PartialStreak int32      `json:"partial_streak"`
 	LastSuccessAt *time.Time `json:"last_success_at"`
+	// Note is the connector's last sync note: what it could not read.
+	Note string `json:"note"`
 }
 
 // FrameworkResponse is one framework with every requirement.
@@ -226,13 +304,25 @@ func NewFrameworkListResponse(fws []FrameworkSummary) FrameworkListResponse {
 
 // GetFramework returns one framework's requirement-level status. Route:
 // GET /api/compliance/frameworks/{id}.
+//
+// limit (1-500), cursor and order=failing_first page the requirements
+// (PageRequirements); without limit every requirement is returned. The counts
+// are always the whole framework's.
 func (h *Handler) GetFramework(w http.ResponseWriter, r *http.Request) {
+	order, cursor, limit, err := pageParams(r)
+	if writePageError(w, err) {
+		return
+	}
 	fs, err := h.svc.Framework(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeFrameworkError(w, r, err)
 		return
 	}
-	writeJSON(w, r, NewFrameworkResponse(fs))
+	page, err := PageRequirements(NewFrameworkResponse(fs), order, cursor, limit)
+	if writePageError(w, err) {
+		return
+	}
+	writeJSON(w, r, page)
 }
 
 // NewFrameworkResponse shapes one framework as GET /api/compliance/frameworks/{id}

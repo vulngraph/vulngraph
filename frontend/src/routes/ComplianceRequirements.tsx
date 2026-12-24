@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { complianceExportURL, useComplianceFramework, useComplianceFrameworks, useMe } from "../lib/queries";
+import { ChevronRight } from "lucide-react";
+import { complianceExportURL, useComplianceFrameworkPages, useComplianceFrameworks, useMe } from "../lib/queries";
 import type { ComplianceRequirement } from "../lib/api";
 import { Empty, ErrorNote, Loading } from "../components/ui";
 import { staleCloudReason } from "../lib/cloudEvidence";
@@ -21,8 +22,6 @@ const STATE_HELP: Record<State, string> = {
   unknown: "no finding, but the evidence is incomplete — not a pass",
   manual: "no automated mapping; needs human evidence",
 };
-
-const STATES: State[] = ["failing", "unknown", "passing", "manual"];
 
 function StateBadge({ state }: { state: State }) {
   return (
@@ -71,32 +70,54 @@ function asOf(t: string | null): string {
   return t ? new Date(t).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "unknown";
 }
 
-// ComplianceRequirements is the requirement-level view (ADR 093): pick a
-// framework, see each requirement's pass / fail / unknown / manual state and
-// the evidence behind it, and export the auditor CSV.
+// ComplianceRequirements is the requirement-level view (ADR 093). It opens
+// collapsed, with each framework's counts; expanding it reads the picked
+// framework a page at a time, failing first, so the Posture page loads without
+// it. Each requirement shows its state and the evidence behind it, and the
+// auditor CSV is a link.
 export function ComplianceRequirements() {
   const list = useComplianceFrameworks();
   const me = useMe();
+  const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<string | undefined>();
-  const [stateFilter, setStateFilter] = useState<State | "all">("all");
   const frameworks = list.data?.frameworks ?? [];
   const selected = picked ?? frameworks[0]?.id;
-  const detail = useComplianceFramework(selected);
+  const pages = useComplianceFrameworkPages(selected, open);
   const canExport = me.data?.role === "admin" || me.data?.role === "analyst";
-
-  const requirements = (detail.data?.requirements ?? []).filter((r) => stateFilter === "all" || r.state === stateFilter);
+  const first = pages.data?.pages[0];
+  const requirements = (pages.data?.pages ?? []).flatMap((p) => p.requirements);
 
   return (
     <section className="mt-10" aria-label="Framework requirements">
-      <h2 className="mb-1 font-display text-lg text-text">Framework requirements</h2>
-      <p className="mb-4 text-xs text-text-3">
+      <button
+        type="button"
+        className="mb-1 flex items-center gap-2 text-left"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <ChevronRight className={`h-3.5 w-3.5 text-text-3 transition-transform ${open ? "rotate-90" : ""}`} />
+        <h2 className="font-display text-lg text-text">Framework requirements</h2>
+      </button>
+      <p className="mb-3 text-xs text-text-3">
         Requirements of NIST 800-53 and of any frameworks added with FRAMEWORKS_DIR, each mapped to benchmark controls and the
-        checks behind them. Unknown is never counted as passing.
+        checks behind them. Unknown is never counted as passing. Intended exceptions apply to the controls above, not here.
       </p>
       {list.isLoading && <Loading />}
       {list.isError && <ErrorNote message={(list.error as Error).message} />}
       {list.data && frameworks.length === 0 && <Empty message="No frameworks mapped." />}
-      {frameworks.length > 0 && (
+      {!open && frameworks.length > 0 && (
+        <ul className="mb-2 space-y-1 text-[12px]" data-testid="requirements-summary">
+          {frameworks.map((fw) => (
+            <li key={fw.id} className="tabular-nums text-text-2">
+              <span className="font-medium text-text">{fw.name}</span> <span className="text-text-3">{fw.version}</span>
+              {": "}
+              <span className="text-red">{fw.failing} failing</span> · {fw.unknown} unknown · {fw.passing} passing · {fw.manual} manual
+              <span className="text-text-3"> of {fw.total} requirements</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {open && frameworks.length > 0 && (
         <div className="mb-4 flex flex-wrap gap-2" role="tablist">
           {frameworks.map((fw) => (
             <button
@@ -112,44 +133,34 @@ export function ComplianceRequirements() {
                 {fw.name} <span className="text-text-3">{fw.version}</span>
               </div>
               <div className="mt-0.5 tabular-nums text-[11px] text-text-3">
-                {fw.passing} passing · {fw.failing} failing · {fw.unknown} unknown · {fw.manual} manual
+                {fw.failing} failing · {fw.unknown} unknown · {fw.passing} passing · {fw.manual} manual
               </div>
               <div className="mt-0.5 text-[11px] text-text-3">Mapping: {fw.source}</div>
             </button>
           ))}
         </div>
       )}
-      {detail.isLoading && selected && <Loading />}
-      {detail.isError && <ErrorNote message={(detail.error as Error).message} />}
-      {detail.data && (
+      {open && pages.isLoading && selected && <Loading />}
+      {open && pages.isError && <ErrorNote message={(pages.error as Error).message} />}
+      {open && first && (
         <div className="rounded-lg border border-border-subtle bg-surface">
-          <div className="flex flex-wrap items-center gap-2 border-b border-border-subtle px-4 py-2">
-            {(["all", ...STATES] as const).map((s) => (
-              <button
-                key={s}
-                onClick={() => setStateFilter(s)}
-                aria-pressed={stateFilter === s}
-                className={`rounded px-2 py-0.5 text-[11px] ${stateFilter === s ? "bg-teal/15 text-teal" : "text-text-3 hover:text-text"}`}
-              >
-                {s}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2 border-b border-border-subtle px-4 py-2 text-[11px] text-text-3">
+            <span>Failing first · showing {requirements.length} of {first.total}</span>
             {canExport && (
-              <a href={complianceExportURL(detail.data.id)} download className="ml-auto text-[11px] text-teal underline decoration-dotted">
+              <a href={complianceExportURL(first.id)} download className="ml-auto text-teal underline decoration-dotted">
                 Export CSV for auditors
               </a>
             )}
           </div>
-          {detail.data.clouds.length > 0 && (
+          {first.clouds.length > 0 && (
             <div className="flex flex-wrap gap-3 border-b border-border-subtle px-4 py-2 text-[11px] text-text-3" aria-label="Cloud evidence">
-              {detail.data.clouds.map((c) => (
+              {first.clouds.map((c) => (
                 <span key={c.provider} className={c.stale ? "text-amber" : undefined}>
                   {c.provider}: {c.stale ? `stale (${staleCloudReason(c)})` : "fresh"} · as of {asOf(c.evidence_as_of)}
                 </span>
               ))}
             </div>
           )}
-          {requirements.length === 0 && <div className="p-4 text-xs text-text-3">No requirements in this state.</div>}
           <ul className="divide-y divide-border-subtle">
             {requirements.map((r) => (
               <li key={r.id} className="flex items-start gap-3 px-4 py-2 text-xs">
@@ -177,6 +188,18 @@ export function ComplianceRequirements() {
               </li>
             ))}
           </ul>
+          {pages.hasNextPage && (
+            <div className="border-t border-border-subtle px-4 py-2">
+              <button
+                type="button"
+                className="text-[11px] text-teal hover:underline disabled:opacity-50"
+                disabled={pages.isFetchingNextPage}
+                onClick={() => void pages.fetchNextPage()}
+              >
+                {pages.isFetchingNextPage ? "Loading…" : "Load more"}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </section>

@@ -6,11 +6,14 @@
 // only some did, and is not assessed when none did. No finding is not evidence
 // of compliance when nothing was looked at. A check for a cloud with neither a
 // configured connector nor inventory is out of scope, not a hole in the
-// evidence.
+// evidence; a control whose every check is out of scope is out of scope too.
 package compliance
 
 import (
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -32,6 +35,41 @@ const (
 	FrameworkPCIDSS = "PCI-DSS"
 	FrameworkHIPAA  = "HIPAA"
 )
+
+// frameworkOrder is the order frameworks are reported in.
+var frameworkOrder = []string{FrameworkCIS, FrameworkSOC2, FrameworkPCIDSS, FrameworkHIPAA}
+
+// optInFrameworks apply only where the estate holds the data they protect
+// (cardholder data, protected health information), which configuration cannot
+// show. They are reported only when COMPLIANCE_FRAMEWORKS names them; CIS and
+// SOC2 are always reported. The setting names a framework by its key here.
+var optInFrameworks = map[string]string{"pci": FrameworkPCIDSS, "hipaa": FrameworkHIPAA}
+
+// ErrUnknownFramework: COMPLIANCE_FRAMEWORKS names a framework that is not
+// opt-in.
+var ErrUnknownFramework = errors.New("compliance: unknown opt-in framework")
+
+// ParseFrameworkOptIn reads COMPLIANCE_FRAMEWORKS: a comma-separated list of
+// opt-in framework keys ("pci", "hipaa"; case and spaces ignored). Empty
+// enables none. An unknown key is an error, never ignored: a typo must not
+// silently leave a framework off.
+func ParseFrameworkOptIn(v string) ([]string, error) {
+	var out []string
+	for _, part := range strings.Split(v, ",") {
+		key := strings.ToLower(strings.TrimSpace(part))
+		if key == "" {
+			continue
+		}
+		fw, ok := optInFrameworks[key]
+		if !ok {
+			return nil, fmt.Errorf("ParseFrameworkOptIn %q (want pci, hipaa): %w", key, ErrUnknownFramework)
+		}
+		if !slices.Contains(out, fw) {
+			out = append(out, fw)
+		}
+	}
+	return out, nil
+}
 
 // EvidenceSpec says which inventory facts decide whether a check could
 // evaluate an asset, so the sample read keeps only those. A projected key's
@@ -114,7 +152,7 @@ var controlFrameworks = map[string][]string{
 	"CIS-K8S-5.1": fwAccess, "CIS-K8S-5.1.1": fwAccess, "CIS-K8S-5.2": fwAccess, "CIS-K8S-5.3": fwAccess,
 	// Misc
 	"CIS-GH-1.1":  {FrameworkSOC2, FrameworkCIS},
-	"CIS-AWS-5.4": fwNone, "SEC-DNS-1.1": fwNone,
+	"SEC-DNS-1.1": fwNone,
 }
 
 // frameworksFor returns the frameworks a control satisfies (CIS-only default).
@@ -141,7 +179,6 @@ var controls = []Control{
 	{ID: "SEC-AWS-NET-1.1", Title: "Security groups should not expose database ports to the internet", CheckIDs: []string{"aws-sg-open-database-ports"}},
 	{ID: "CIS-AWS-5.2", Title: "Subnets should not auto-assign public IPs", CheckIDs: []string{"aws-subnet-auto-assign-public-ip"}},
 	{ID: "CIS-AWS-5.3", Title: "Load balancers should not be directly internet-facing", CheckIDs: []string{"aws-alb-internet-facing"}},
-	{ID: "CIS-AWS-5.4", Title: "Elastic IPs should be attached to active resources", CheckIDs: []string{"aws-eip-unassociated"}},
 	// ── CIS GCP ──────────────────────────────────────────────────────────────
 	{ID: "CIS-GCP-4.1", Title: "Compute instances should not have public IPs", CheckIDs: []string{"gcp-gce-public-ip"}},
 	{ID: "CIS-GCP-5.1", Title: "GCS buckets should not be publicly accessible", CheckIDs: []string{"gcp-gcs-public-bucket"}},
@@ -217,6 +254,11 @@ const (
 	// checks could evaluate a live asset. The unevaluated checks are not
 	// evidence of compliance, so the control is not passing.
 	StatePartial = "partial"
+	// StateOutOfScope: no open finding, and every check reads a cloud with
+	// neither a configured connector nor inventory. Nothing could have been
+	// looked at, so it is neither a pass nor a hole in the evidence; it is
+	// never counted as passing.
+	StateOutOfScope = "out_of_scope"
 )
 
 // Status is the coverage report for one control. Passing is State ==
@@ -232,7 +274,164 @@ type Status struct {
 	// DeclaredChecks are the control's checks with an open IaC finding:
 	// declared in code, no live evidence. They never change State.
 	DeclaredChecks []string `json:"declared_checks"`
+	// FailingChecks are the control's checks with an open live finding, in
+	// mapping order: what fails it and what to fix.
+	FailingChecks []FailingCheck `json:"failing_checks"`
+	// FailingResources counts the distinct resources with an open live
+	// finding on any failing check. FailingResourcesKnown is false when a
+	// failing check's findings name no resource: the count is then not a
+	// measurement, never "fails on nothing".
+	FailingResources      int  `json:"failing_resources"`
+	FailingResourcesKnown bool `json:"failing_resources_known"`
+	// Exceptions are the control's unexpired intended exceptions.
+	// IntendedResources counts the resources its live checks fail on that an
+	// exception sets aside.
+	Exceptions        []Exception `json:"exceptions"`
+	IntendedResources int         `json:"intended_resources"`
+	// UnassessedChecks are, for a control not assessed or partial, the
+	// in-scope checks that cannot vouch for it and why.
+	UnassessedChecks []UnassessedCheck `json:"unassessed_checks"`
 }
+
+// UnassessedCheck is one check that cannot vouch for its control, and why.
+type UnassessedCheck struct {
+	CheckID string `json:"check_id"`
+	// Reason is a Gap* value.
+	Reason string `json:"reason"`
+	// Cloud is the provider the check reads; ResourceType what it grades.
+	Cloud        string `json:"cloud"`
+	ResourceType string `json:"resource_type"`
+	// EvidenceKeys, for GapMissingEvidence, are what the check reads and
+	// some live asset lacks.
+	EvidenceKeys []string `json:"evidence_keys"`
+}
+
+// Why a check cannot vouch for its control.
+const (
+	// GapNoAssets: no live asset of the type the check grades.
+	GapNoAssets = "no_assets"
+	// GapMissingEvidence: some live asset lacks what the check reads.
+	GapMissingEvidence = "missing_evidence"
+	// GapStaleCloud: the check read the estate, but its cloud is stale.
+	GapStaleCloud = "stale_cloud"
+	// GapUnknownCheck: nothing is known to evaluate the check ID.
+	GapUnknownCheck = "unknown_check"
+)
+
+// Exception is a person's decision that one resource is intentionally out of
+// one control's requirement (an ingress load balancer internet-facing by
+// design, a repository public on purpose). Until ExpiresAt the control does
+// not fail on that resource; the finding itself is untouched, and a finding
+// that names no resource is never covered. Made only by a signed-in admin,
+// never automatically, and audited.
+//
+// It covers one check of the control: the same resource failing another of
+// the control's checks still fails it. CreatedBy is a person's email, kept off
+// every surface but a signed-in session (the chat reads this type as JSON).
+type Exception struct {
+	ControlID  string    `json:"control_id"`
+	CheckID    string    `json:"check_id"`
+	ResourceID string    `json:"resource_id"`
+	Reason     string    `json:"reason"`
+	CreatedBy  string    `json:"-"`
+	CreatedAt  time.Time `json:"created_at"`
+	ExpiresAt  time.Time `json:"expires_at"`
+}
+
+// Expired reports whether the exception has stopped applying at now.
+func (e Exception) Expired(now time.Time) bool { return !now.Before(e.ExpiresAt) }
+
+// Exception errors.
+var (
+	ErrUnknownControl     = errors.New("compliance: unknown control")
+	ErrMissingResource    = errors.New("compliance: resource_id is required")
+	ErrMissingReason      = errors.New("compliance: a reason is required")
+	ErrResourceNotFailing = errors.New("compliance: the control does not fail on that resource")
+	ErrExceptionNotFound  = errors.New("compliance: exception not found")
+)
+
+// Audit actions and target of an exception change.
+const (
+	AuditActionExceptionCreate = "compliance.exception_create"
+	AuditActionExceptionRevoke = "compliance.exception_revoke"
+	AuditTargetException       = "compliance_exception"
+)
+
+// FailingCheck is one check failing a control, with the fix the check
+// prescribes and the resources it fails on.
+type FailingCheck struct {
+	CheckID     string `json:"check_id"`
+	Title       string `json:"title"`
+	Severity    string `json:"severity"`
+	Remediation string `json:"remediation"`
+	// Resources counts the distinct resources with an open live finding;
+	// ResourcesKnown is false when its findings name no resource.
+	Resources      int  `json:"resources"`
+	ResourcesKnown bool `json:"resources_known"`
+	// Intended counts the resources the check fails on that an unexpired
+	// exception sets aside for the control; Resources leaves them out.
+	Intended int `json:"intended"`
+}
+
+// ResourcePage is one page of a failing check's open live findings
+// (Service.ControlResources), most urgent first.
+type ResourcePage struct {
+	ControlID  string            `json:"control_id"`
+	Check      FailingCheck      `json:"check"`
+	Items      []ResourceFinding `json:"items"`
+	NextCursor string            `json:"next_cursor,omitempty"`
+}
+
+// ResourceFinding is one failing resource of a check: what it is, why it
+// fails, how to fix it, who owns it, how urgent it is, and whether a person
+// marked it intended for the control.
+type ResourceFinding struct {
+	FindingID      string `json:"finding_id"`
+	Title          string `json:"title"`
+	Severity       string `json:"severity"`
+	Score          uint8  `json:"score"`
+	ScoreBand      string `json:"score_band"`
+	MustFixClass   string `json:"must_fix_class"`
+	MustFixReason  string `json:"must_fix_reason"`
+	KnownExploited bool   `json:"known_exploited"`
+	ResourceID     string `json:"resource_id"`
+	ResourceName   string `json:"resource_name"`
+	ResourceType   string `json:"resource_type"`
+	// AccountID is from the asset row; AssetKnown is false when the resource
+	// has none, so an empty account is unknown, not account-less.
+	AccountID   string `json:"account_id"`
+	AssetKnown  bool   `json:"asset_known"`
+	Region      string `json:"region"`
+	Environment string `json:"environment"`
+	// Owner as enrichment resolved it; OwnerSource "" is not resolved yet,
+	// "none" is resolved to nobody.
+	OwnerTeam       string `json:"owner_team"`
+	OwnerSource     string `json:"owner_source"`
+	OwnerConfidence string `json:"owner_confidence"`
+	// Evidence is why this resource fails: the finding's own facts, then the
+	// inventory values the check judged.
+	Evidence    []EvidenceItem `json:"evidence"`
+	Description string         `json:"description"`
+	Remediation string         `json:"remediation"`
+	// FixTarget is where the fix goes ("repo:org/name" for code, a console
+	// account and region, or "" unknown); FixInCode says a repository is known.
+	FixTarget string     `json:"fix_target"`
+	FixInCode bool       `json:"fix_in_code"`
+	Intended  *Exception `json:"intended"`
+}
+
+// EvidenceItem is one fact about why a resource fails.
+type EvidenceItem struct {
+	Key    string `json:"key"`
+	Value  string `json:"value"`
+	Source string `json:"source"`
+}
+
+// Where an evidence fact comes from.
+const (
+	EvidenceFinding   = "finding"
+	EvidenceInventory = "inventory"
+)
 
 // FrameworkCoverage is the per-state rollup for one framework.
 type FrameworkCoverage struct {
@@ -242,6 +441,7 @@ type FrameworkCoverage struct {
 	Failing     int    `json:"failing"`
 	Partial     int    `json:"partial"`
 	NotAssessed int    `json:"not_assessed"`
+	OutOfScope  int    `json:"out_of_scope"`
 }
 
 // Coverage is the overall compliance summary.
@@ -251,6 +451,7 @@ type Coverage struct {
 	Failing     int                 `json:"failing"`
 	Partial     int                 `json:"partial"`
 	NotAssessed int                 `json:"not_assessed"`
+	OutOfScope  int                 `json:"out_of_scope"`
 	Controls    []Status            `json:"controls"`
 	Frameworks  []FrameworkCoverage `json:"frameworks"`
 	// Clouds is every in-scope cloud's evidence health, in provider order.
@@ -347,6 +548,9 @@ type StaleConnector struct {
 	Reason        string
 	PartialStreak int32
 	LastSuccessAt time.Time // zero when it never succeeded
+	// Note is the connector's last sync note: which regions, services or
+	// permissions it could not read, the thing to fix.
+	Note string
 }
 
 // Why a connector or a cloud reads stale.

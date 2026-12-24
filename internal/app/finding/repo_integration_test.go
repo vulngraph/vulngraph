@@ -690,6 +690,47 @@ func TestCHRepo_OpenCheckIDs_SplitsDeclaredFromLive(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, resources, declaredOnly)
 	require.Equal(t, []string{liveRes}, resources[both], "the declaring repository is not a failing resource")
+
+	// A live finding that names no resource is live evidence no per-resource
+	// decision can cover: OpenResourceSets flags it; OpenResourcesByCheck,
+	// which lists named resources only, leaves the check out.
+	unnamed := "iacsplit-unnamed-" + suffix
+	t.Cleanup(func() { _ = ch.Exec(ctx, "ALTER TABLE findings DELETE WHERE check_id = ?", unnamed) })
+	require.NoError(t, repo.Upsert(ctx, []Finding{{ID: "iacsplit-unnamed-" + suffix, Source: "cspm", Type: "misconfiguration",
+		Severity: SeverityHigh, Title: "unnamed", CheckID: unnamed, DetectedAt: now}}))
+	sets, err := repo.OpenResourceSets(ctx, []string{declaredOnly, both, unnamed})
+	require.NoError(t, err)
+	require.NotContains(t, sets, declaredOnly, "an IaC declaration is not live evidence")
+	require.Equal(t, CheckResources{Resources: []string{liveRes}}, sets[both])
+	require.True(t, sets[unnamed].Unnamed)
+	require.Empty(t, sets[unnamed].Resources)
+	resources, err = repo.OpenResourcesByCheck(ctx, []string{unnamed})
+	require.NoError(t, err)
+	require.NotContains(t, resources, unnamed)
+
+	// Counts per control and per check, with no resource ID read out: the
+	// declaring repository never counts, a control counts a resource once
+	// across its checks, and an unnamed finding marks the count unknown.
+	ctlA, ctlB := "ctl-a-"+suffix, "ctl-b-"+suffix
+	byControl, byCheck, err := repo.OpenResourceCounts(ctx, []ControlCheck{
+		{Control: ctlA, Check: both}, {Control: ctlA, Check: unnamed}, {Control: ctlA, Check: declaredOnly}, {Control: ctlB, Check: both},
+	})
+	require.NoError(t, err)
+	require.Equal(t, ResourceCount{Resources: 1}, byCheck[both])
+	require.Equal(t, ResourceCount{Unnamed: true}, byCheck[unnamed])
+	require.NotContains(t, byCheck, declaredOnly, "an IaC declaration is not live evidence")
+	require.Equal(t, ResourceCount{Resources: 1, Unnamed: true}, byControl[ctlA])
+	require.Equal(t, ResourceCount{Resources: 1}, byControl[ctlB])
+
+	// The live-only list is what compliance counts: the live finding, never the
+	// declaration on the repository.
+	listed, err := repo.List(ctx, Filter{CheckID: both, LiveOnly: true, SortByScore: true})
+	require.NoError(t, err)
+	var listedIDs []string
+	for _, f := range listed {
+		listedIDs = append(listedIDs, f.ID)
+	}
+	require.Equal(t, []string{"iacsplit-live-" + suffix}, listedIDs)
 }
 
 // A finding set larger than findingBatchSize must all land, none dropped at a

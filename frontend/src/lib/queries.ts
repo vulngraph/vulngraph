@@ -28,6 +28,8 @@ import {
   type PackageFindingsRollup,
   type BlastRadius,
   type ComplianceCoverage,
+  type ComplianceException,
+  type ComplianceResourcePage,
   type ComplianceFramework,
   type ComplianceFrameworkList,
   type Connector,
@@ -1371,6 +1373,44 @@ export function useCompliance() {
   return useQuery({ queryKey: ["compliance"], queryFn: () => api.get<ComplianceCoverage>("/api/compliance") });
 }
 
+// Mark a failing resource intentionally out of one control's requirement
+// (admin, signed-in session only). reason and expiresAt (RFC 3339) are required.
+export function useMarkIntended() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (p: { controlId: string; checkId: string; resourceId: string; reason: string; expiresAt: string }) =>
+      api.post<ComplianceException>("/api/compliance/exceptions", {
+        control_id: p.controlId, check_id: p.checkId, resource_id: p.resourceId, reason: p.reason, expires_at: p.expiresAt,
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["compliance"] }),
+  });
+}
+
+// useControlResources reads a failing check's resources, most urgent first,
+// a page at a time.
+export function useControlResources(controlId: string, checkId: string) {
+  return useInfiniteQuery({
+    queryKey: ["compliance", "control-resources", controlId, checkId],
+    initialPageParam: "",
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams({ check_id: checkId, limit: "25" });
+      if (pageParam) params.set("cursor", pageParam);
+      return api.get<ComplianceResourcePage>(`/api/compliance/controls/${encodeURIComponent(controlId)}/resources?${params}`);
+    },
+    getNextPageParam: (last) => last.next_cursor || undefined,
+  });
+}
+
+// Revoke an intended exception: the control fails on the resource again.
+export function useRevokeIntended() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (p: { controlId: string; checkId: string; resourceId: string }) =>
+      api.del<void>(`/api/compliance/exceptions?${new URLSearchParams({ control_id: p.controlId, check_id: p.checkId, resource_id: p.resourceId })}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["compliance"] }),
+  });
+}
+
 // Requirement-level compliance frameworks (ADR 093).
 export function useComplianceFrameworks() {
   return useQuery({
@@ -1379,11 +1419,23 @@ export function useComplianceFrameworks() {
   });
 }
 
-export function useComplianceFramework(id: string | undefined) {
-  return useQuery({
-    queryKey: ["compliance", "frameworks", id],
-    queryFn: () => api.get<ComplianceFramework>(`/api/compliance/frameworks/${encodeURIComponent(id ?? "")}`),
-    enabled: !!id,
+// REQUIREMENTS_PAGE is how many requirements one page of a framework holds.
+export const REQUIREMENTS_PAGE = 50;
+
+// useComplianceFrameworkPages reads one framework's requirements a page at a
+// time, failing first, only once enabled (the section is expanded): the
+// Posture page loads without it.
+export function useComplianceFrameworkPages(id: string | undefined, enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: ["compliance", "frameworks", id, "failing_first"],
+    initialPageParam: "",
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams({ limit: String(REQUIREMENTS_PAGE), order: "failing_first" });
+      if (pageParam) params.set("cursor", pageParam);
+      return api.get<ComplianceFramework>(`/api/compliance/frameworks/${encodeURIComponent(id ?? "")}?${params}`);
+    },
+    getNextPageParam: (last) => last.next_cursor || undefined,
+    enabled: enabled && !!id,
   });
 }
 

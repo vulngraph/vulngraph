@@ -462,6 +462,9 @@ key and the route:
   on the asset and may not mark a pod that belongs to a workload; an asset holds at most 200 marks.
   A person's confirm, dismiss or clear names the revision of the mark they read and is refused with
   409 if an agent replaced it since ([runtime events](runtime-events.md#marking-a-signal-as-expected)).
+- `POST /api/compliance/exceptions` and `DELETE /api/compliance/exceptions`: a key cannot mark a
+  resource intentionally out of a compliance control's requirement, which makes the control stop
+  failing on it, or revoke a mark a person made ([capabilities](capabilities.md#posture-checks-and-ciem)).
 - `POST /api/decisions/{id}/execution/run` and
   `POST /api/decisions/{id}/execution/mark-failed`: a key cannot run a
   decision's fix, confirm a fix another admin requested, or attest that a
@@ -1044,6 +1047,7 @@ Remediation and review, written by their own domains:
 | `executor.refused` | a grant or decision run refused for who asked, before Execute |
 | `executor.run_marked_failed` | an admin releases a stalled decision run |
 | `suppress.suppress` / `suppress.unsuppress` / `suppress.review` / `suppress.carry` | a finding is suppressed, unsuppressed, reviewed, or its suppression carried to a superseding finding |
+| `compliance.exception_create` / `compliance.exception_revoke` | an admin marks a resource intentionally out of a compliance control's requirement, or revokes the mark (target type `compliance_exception`, target: `<control id> <check id> <resource id>`; details: `control_id`, `check_id`, `resource_id`, and for a create `reason` and `expires_at`, plus `previous_expires_at` and `previous_reason` when it re-marks an existing exception) |
 | `suppress.refused` | an API key asked to suppress or renew a finding only a person may (details: `reason`, `operation`) |
 | `note.add` / `note.confirm` / `note.delete` | a note is added, confirmed or deleted (target: the asset or finding it is on; details: `note_id`, and for an add its `status`, `author_kind` and `expires_at`; a delete also records the note's `author`, `status` and full `body`, so a deleted note's text stays in the audit trail for the audit retention period) |
 | `skill.install` / `skill.update` | a skill is installed, or a new revision of one (target type `skill`, target: the skill name; details: `version`, `digest`, `revision`, `enabled`, `required`, `requires_tools`, and for an update `previous_digest` and `previous_version`) |

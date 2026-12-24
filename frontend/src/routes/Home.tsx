@@ -258,8 +258,8 @@ export function Home() {
       {/* ── 2. Is the system healthy? One number, one sentence, per tile. ── */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <MetricCard
-          value={compliance.data ? `${fmt(compliance.data.passing)} of ${fmt(compliance.data.total)}` : "—"}
-          label="benchmark controls passing"
+          value={compliance.data ? `${fmt(compliance.data.passing)} of ${fmt(compliance.data.total - compliance.data.out_of_scope)}` : "—"}
+          label="in-scope benchmark controls passing"
           sub={
             firstRun ? "connect a source to evaluate controls"
               : compliance.data ? (postureParts || "all controls passing") : undefined

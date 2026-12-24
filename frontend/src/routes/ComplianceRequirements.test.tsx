@@ -44,52 +44,75 @@ const PCI = {
   ],
 };
 
+let detailRequests: URL[] = [];
+
 function mock(role: "admin" | "analyst" | "viewer") {
+  detailRequests = [];
   server.use(
     meHandler(role),
     http.get("/api/compliance", () =>
-      HttpResponse.json({ total: 0, passing: 0, failing: 0, partial: 0, not_assessed: 0, controls: [], frameworks: [] }),
+      HttpResponse.json({ total: 0, passing: 0, failing: 0, partial: 0, not_assessed: 0, out_of_scope: 0, controls: [], frameworks: [], clouds: [] }),
     ),
     http.get("/api/findings/clusters", () => HttpResponse.json({ items: [] })),
     http.get("/api/compliance/frameworks", () => HttpResponse.json({ frameworks: [SUMMARY, NIST] })),
-    http.get("/api/compliance/frameworks/pci-dss-4.0", () => HttpResponse.json(PCI)),
+    http.get("/api/compliance/frameworks/pci-dss-4.0", ({ request }) => {
+      const url = new URL(request.url);
+      detailRequests.push(url);
+      // The server pages failing first; two requirements a page here.
+      if (url.searchParams.get("cursor") === "pci-dss-4.0@failing_first:2") {
+        return HttpResponse.json({ ...PCI, requirements: PCI.requirements.slice(2) });
+      }
+      return HttpResponse.json({ ...PCI, requirements: PCI.requirements.slice(0, 2), next_cursor: "pci-dss-4.0@failing_first:2" });
+    }),
     http.get("/api/compliance/frameworks/nist-800-53-r5", () =>
       HttpResponse.json({ ...NIST, clouds: [], requirements: [req("AC-1", "Policy and Procedures", "manual", { controls: [], check_ids: [] })] }),
     ),
   );
 }
 
-test("shows requirement-level state with the evidence behind it", async () => {
+async function expand() {
+  const section = await screen.findByRole("region", { name: "Framework requirements" });
+  fireEvent.click(within(section).getByRole("button", { name: /Framework requirements/ }));
+  return section;
+}
+
+test("opens collapsed with each framework's counts, and reads no requirements until expanded", async () => {
   mock("analyst");
   renderApp("/compliance");
 
-  const section = await screen.findByRole("region", { name: "Framework requirements" });
+  const summary = await screen.findByTestId("requirements-summary");
+  expect(summary).toHaveTextContent("PCI DSS 4.0.1: 1 failing · 1 unknown · 1 passing · 0 manual of 3 requirements");
+  expect(summary).toHaveTextContent("NIST SP 800-53 Rev. 5: 0 failing · 0 unknown · 0 passing · 1 manual of 1 requirements");
+  expect(screen.queryByText("Inbound traffic to the CDE restricted")).not.toBeInTheDocument();
+  expect(detailRequests).toHaveLength(0);
+});
+
+test("expanding reads a page failing first, with the evidence behind each requirement, and loads more on demand", async () => {
+  mock("analyst");
+  renderApp("/compliance");
+  const section = await expand();
+
   expect(await within(section).findByText("Inbound traffic to the CDE restricted")).toBeInTheDocument();
+  expect(detailRequests[0].searchParams.get("order")).toBe("failing_first");
+  expect(detailRequests[0].searchParams.get("limit")).toBe("50");
   expect(within(section).getByText("aws-sg-open-all-ports")).toBeInTheDocument();
   expect(within(section).getByText(/1 control without full checks/)).toBeInTheDocument();
   expect(within(section).getByText("partial mapping: 2 source checks without a graph control")).toBeInTheDocument();
   expect(within(section).getByText(/azure: stale \(its connector has produced no inventory\) · as of unknown/)).toBeInTheDocument();
-  expect(within(section).getAllByText(/evidence as of 2026-10-12 06:00 UTC/).length).toBeGreaterThan(0);
+  expect(within(section).getByText("Failing first · showing 2 of 3")).toBeInTheDocument();
   // Unknown is labelled as such, never folded into passing.
   for (const badge of within(section).getAllByTitle(/evidence is incomplete — not a pass/)) {
     expect(badge).toHaveTextContent("unknown");
   }
+  expect(within(section).getByText("Export CSV for auditors").getAttribute("href")).toBe("/api/compliance/frameworks/pci-dss-4.0/export");
 
-  const exportLink = within(section).getByText("Export CSV for auditors");
-  expect(exportLink.getAttribute("href")).toBe("/api/compliance/frameworks/pci-dss-4.0/export");
-});
+  fireEvent.click(within(section).getByRole("button", { name: "Load more" }));
+  expect(await within(section).findByText("MFA for all CDE access")).toBeInTheDocument();
+  expect(detailRequests[1].searchParams.get("cursor")).toBe("pci-dss-4.0@failing_first:2");
+  expect(within(section).queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+  expect(within(section).getByText("Mapping: custom: pci_dss_4.0.yaml")).toBeInTheDocument();
+  expect(within(section).getByText("Mapping: built-in")).toBeInTheDocument();
 
-test("filters by state and switches framework", async () => {
-  mock("admin");
-  renderApp("/compliance");
-  const section = await screen.findByRole("region", { name: "Framework requirements" });
-  await within(section).findByText("MFA for all CDE access");
-
-  fireEvent.click(within(section).getByRole("button", { name: "failing" }));
-  expect(within(section).queryByText("MFA for all CDE access")).not.toBeInTheDocument();
-  expect(within(section).getByText("Inbound traffic to the CDE restricted")).toBeInTheDocument();
-
-  fireEvent.click(within(section).getByRole("button", { name: "all" }));
   fireEvent.click(within(section).getByRole("tab", { name: /NIST SP 800-53/ }));
   expect(await within(section).findByText("Policy and Procedures")).toBeInTheDocument();
 });
@@ -97,7 +120,8 @@ test("filters by state and switches framework", async () => {
 test("a requirement with only IaC findings says declared in code, not failing", async () => {
   mock("analyst");
   renderApp("/compliance");
-  const section = await screen.findByRole("region", { name: "Framework requirements" });
+  const section = await expand();
+  fireEvent.click(await within(section).findByRole("button", { name: "Load more" }));
   await within(section).findByText("No public compute IPs");
 
   expect(within(section).getAllByText(/1 check declared in code/)).toHaveLength(2);
@@ -105,23 +129,12 @@ test("a requirement with only IaC findings says declared in code, not failing", 
   // The passing requirement's declared check was graded live: "also", never "no live evidence".
   expect(within(section).getByText(/^also declared in code:/)).toHaveTextContent("aws-s3-public-bucket");
   expect(within(section).getAllByText(/^declared in code; no live evidence:/)).toHaveLength(1);
-  // Not under failing: the failing filter leaves it out.
-  fireEvent.click(within(section).getByRole("button", { name: "failing" }));
-  expect(within(section).queryByText("No public compute IPs")).not.toBeInTheDocument();
 });
 
 test("viewers do not get an export link the server would refuse", async () => {
   mock("viewer");
   renderApp("/compliance");
-  const section = await screen.findByRole("region", { name: "Framework requirements" });
+  const section = await expand();
   await within(section).findByText("Inbound traffic to the CDE restricted");
   expect(within(section).queryByText("Export CSV for auditors")).not.toBeInTheDocument();
-});
-
-test("each framework says where its mapping came from", async () => {
-  mock("analyst");
-  renderApp("/compliance");
-  const section = await screen.findByRole("region", { name: "Framework requirements" });
-  expect(await within(section).findByText("Mapping: custom: pci_dss_4.0.yaml")).toBeInTheDocument();
-  expect(within(section).getByText("Mapping: built-in")).toBeInTheDocument();
 });

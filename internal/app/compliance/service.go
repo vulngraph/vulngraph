@@ -15,11 +15,15 @@ import (
 )
 
 // CheckIDs supplies the check_ids that have open findings, split into live
-// and declared (IaC) evidence. finding.Service implements it. Using distinct
-// check_ids (not paginated findings) ensures compliance coverage is accurate
-// regardless of how many findings exist.
+// and declared (IaC) evidence, and, for the failing ones, the distinct
+// resources they fail on under the same definition of open and alive.
+// finding.Service implements it. Using distinct check_ids (not paginated
+// findings) ensures compliance coverage is accurate regardless of how many
+// findings exist.
 type CheckIDs interface {
 	OpenCheckIDs(ctx context.Context, source string) (finding.OpenChecks, error)
+	OpenResourceCounts(ctx context.Context, pairs []finding.ControlCheck) (byControl, byCheck map[string]finding.ResourceCount, err error)
+	OpenResourceSets(ctx context.Context, checkIDs []string) (map[string]finding.CheckResources, error)
 }
 
 // Inventory supplies, among spec.Types, one representative live asset per
@@ -75,6 +79,46 @@ type Service struct {
 	open    OpenResources
 	conns   Connectors
 	now     func() time.Time
+	// optIn is the opt-in frameworks COMPLIANCE_FRAMEWORKS enables
+	// (WithFrameworkOptIn); none by default.
+	optIn []string
+	// exceptions and audit back the intended exceptions
+	// (service_exceptions.go); set by WithExceptions.
+	exceptions ExceptionStore
+	audit      Auditor
+	// drillFindings and drillAssets back the per-resource drill-down
+	// (service_drilldown.go); set by WithDrilldown.
+	drillFindings FindingReader
+	drillAssets   AssetReader
+}
+
+// WithFrameworkOptIn reports the opt-in frameworks fws (ParseFrameworkOptIn)
+// besides CIS and SOC2.
+func (s *Service) WithFrameworkOptIn(fws []string) *Service {
+	s.optIn = fws
+	return s
+}
+
+// reported is whether framework fw is reported: always for a framework that
+// is not opt-in, otherwise only when enabled.
+func (s *Service) reported(fw string) bool {
+	for _, opt := range optInFrameworks {
+		if fw == opt {
+			return slices.Contains(s.optIn, fw)
+		}
+	}
+	return true
+}
+
+// frameworks is the reported frameworks a control rolls up under.
+func (s *Service) frameworks(controlID string) []string {
+	var out []string
+	for _, fw := range frameworksFor(controlID) {
+		if s.reported(fw) {
+			out = append(out, fw)
+		}
+	}
+	return out
 }
 
 // NewService wires coverage. conns says which clouds are configured: a cloud
@@ -90,7 +134,9 @@ func NewService(findings CheckIDs, inventory Inventory, registry *checks.Registr
 // none did. A check on a stale cloud (cloudEvidence, the gate the requirement
 // rollup applies) evaluated nothing anyone can vouch for.
 // An IaC finding never fails a control: it is what a repository declares, not
-// what runs, and is reported apart in DeclaredChecks (ADR 111).
+// what runs, and is reported apart in DeclaredChecks (ADR 111). A resource a
+// person marked intended for the control (an unexpired Exception) does not
+// fail it; a finding that names no resource always can.
 // Uses a distinct-check_id query so accuracy is not bounded by the findings
 // page size.
 func (s *Service) Compute(ctx context.Context) (Coverage, error) {
@@ -104,24 +150,24 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 		return Coverage{}, fmt.Errorf("Compute: %w", err)
 	}
 
-	failingChecks, declared := setOf(open.Live), setOf(open.Declared)
+	live, declared := setOf(open.Live), setOf(open.Declared)
+	exc, err := s.activeExceptions(ctx)
+	if err != nil {
+		return Coverage{}, fmt.Errorf("Compute: %w", err)
+	}
+	evidence, err := s.readLiveEvidence(ctx, live, exc)
+	if err != nil {
+		return Coverage{}, fmt.Errorf("Compute: %w", err)
+	}
 
 	cov := Coverage{Total: len(controls), Controls: make([]Status, 0, len(controls)), Clouds: sortedClouds(ev.clouds)}
 	// Per-framework rollup: a control counts toward every framework it satisfies.
 	fwCov := map[string]*FrameworkCoverage{}
 	for _, c := range controls {
-		state := controlState(c, failingChecks, ev)
-		switch state {
-		case StatePassing:
-			cov.Passing++
-		case StateFailing:
-			cov.Failing++
-		case StatePartial:
-			cov.Partial++
-		default:
-			cov.NotAssessed++
-		}
-		c.Frameworks = frameworksFor(c.ID)
+		ce := evidenceFor(c, live, evidence, exc[c.ID])
+		state := controlState(c, ce.failing, ev)
+		countState(&cov.Passing, &cov.Failing, &cov.Partial, &cov.NotAssessed, &cov.OutOfScope, state)
+		c.Frameworks = s.frameworks(c.ID)
 		for _, fw := range c.Frameworks {
 			fc := fwCov[fw]
 			if fc == nil {
@@ -129,28 +175,66 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 				fwCov[fw] = fc
 			}
 			fc.Total++
-			switch state {
-			case StatePassing:
-				fc.Passing++
-			case StateFailing:
-				fc.Failing++
-			case StatePartial:
-				fc.Partial++
-			default:
-				fc.NotAssessed++
-			}
+			countState(&fc.Passing, &fc.Failing, &fc.Partial, &fc.NotAssessed, &fc.OutOfScope, state)
 		}
-		cov.Controls = append(cov.Controls, Status{Control: c, State: state, Passing: state == StatePassing,
-			StaleClouds: staleClouds(c, ev), DeclaredChecks: declaredChecks(c.CheckIDs, declared)})
+		st := Status{Control: c, State: state, Passing: state == StatePassing,
+			StaleClouds: staleClouds(c, ev), DeclaredChecks: declaredChecks(c.CheckIDs, declared),
+			Exceptions: exceptionsOf(exc[c.ID]), IntendedResources: ce.intended}
+		switch state {
+		case StateFailing:
+			st.FailingChecks = s.failingChecksOf(c, ce)
+			st.FailingResources, st.FailingResourcesKnown = ce.resources, ce.resourcesKnown
+		case StateNotAssessed, StatePartial:
+			st.UnassessedChecks = s.unassessedChecks(c, ev)
+		}
+		cov.Controls = append(cov.Controls, st)
 	}
 	// Stable framework order for the UI.
-	for _, fw := range []string{FrameworkCIS, FrameworkSOC2, FrameworkPCIDSS, FrameworkHIPAA} {
+	for _, fw := range frameworkOrder {
 		if fc := fwCov[fw]; fc != nil {
 			cov.Frameworks = append(cov.Frameworks, *fc)
 		}
 	}
 	return cov, nil
 }
+
+// countState adds one control in state to its counter.
+func countState(passing, failing, partial, notAssessed, outOfScope *int, state string) {
+	switch state {
+	case StatePassing:
+		*passing++
+	case StateFailing:
+		*failing++
+	case StatePartial:
+		*partial++
+	case StateOutOfScope:
+		*outOfScope++
+	default:
+		*notAssessed++
+	}
+}
+
+// failingCheck is a check's title, severity and fix, from the registry or,
+// for a CIEM rule, the rule (the same text sync_ciem stamps on its findings).
+func (s *Service) failingCheck(id string) FailingCheck {
+	if chk, ok := s.registry.ByID(id); ok {
+		return FailingCheck{CheckID: id, Title: chk.Title, Severity: string(chk.Severity), Remediation: chk.Remediation}
+	}
+	if r, ok := privescRules[id]; ok {
+		return FailingCheck{CheckID: id, Title: ciem.PrivescTitle(r.Technique), Severity: r.Severity,
+			Remediation: ciem.PrivescRemediation(r.Technique)}
+	}
+	return FailingCheck{CheckID: id}
+}
+
+// privescRules is every CIEM rule a control maps, by ID.
+var privescRules = func() map[string]ciem.PrivescRule {
+	out := map[string]ciem.PrivescRule{}
+	for _, r := range slices.Concat(ciem.AWSPrivescRules(), ciem.GCPPrivescRules()) {
+		out[r.ID] = r
+	}
+	return out
+}()
 
 // controlState: an open live finding is evidence of failure whatever the
 // inventory says (failing holds live evidence only; an IaC declaration is
@@ -160,7 +244,8 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 // for a cloud with neither a configured connector nor inventory is out of
 // scope (a two-cloud control in a single-cloud estate), not a hole in the
 // evidence; a configured cloud with no inventory yet is in scope and
-// unevaluated.
+// unevaluated. A control whose every check is out of scope is out of scope
+// itself: it is reported apart, never as passing or not assessed.
 func controlState(c Control, failing map[string]bool, ev assessment) string {
 	n, inScope := 0, 0
 	for _, id := range c.CheckIDs {
@@ -176,6 +261,8 @@ func controlState(c Control, failing map[string]bool, ev assessment) string {
 		}
 	}
 	switch {
+	case inScope == 0 && len(c.CheckIDs) > 0:
+		return StateOutOfScope
 	case n == 0:
 		return StateNotAssessed
 	case n < inScope:
@@ -190,7 +277,9 @@ func controlState(c Control, failing map[string]bool, ev assessment) string {
 // whether its cloud's evidence is stale. clouds is every in-scope cloud's
 // evidence health, keyed by provider.
 type assessment struct {
-	evaluated  map[string]bool
+	evaluated map[string]bool
+	// why is, for a check that evaluated nothing, the Gap* reason.
+	why        map[string]string
 	outOfScope map[string]bool
 	stale      map[string]bool
 	provider   map[string]string
@@ -255,7 +344,7 @@ func (s *Service) assessedChecks(ctx context.Context) (assessment, error) {
 		return assessment{}, fmt.Errorf("assessedChecks: %w", err)
 	}
 
-	ev := assessment{evaluated: map[string]bool{}, outOfScope: map[string]bool{}, stale: map[string]bool{},
+	ev := assessment{evaluated: map[string]bool{}, why: map[string]string{}, outOfScope: map[string]bool{}, stale: map[string]bool{},
 		provider: map[string]string{}, clouds: clouds}
 	for _, id := range ids {
 		if p, ok := s.checkProvider(id); ok {
@@ -266,7 +355,7 @@ func (s *Service) assessedChecks(ctx context.Context) (assessment, error) {
 			}
 			ev.provider[id], ev.stale[id] = string(p), ce.Stale
 		}
-		ev.evaluated[id] = s.checkEvaluated(id, samples)
+		ev.evaluated[id], ev.why[id] = s.checkEvaluated(id, samples)
 	}
 	return ev, nil
 }
@@ -354,13 +443,22 @@ func (s *Service) checkProvider(id string) (asset.Provider, bool) {
 	return "", false
 }
 
-func (s *Service) checkEvaluated(id string, samples []asset.Asset) bool {
+// checkEvaluated is whether a check evaluated every live asset it applies
+// to, and, when not, why (a Gap* reason).
+func (s *Service) checkEvaluated(id string, samples []asset.Asset) (bool, string) {
 	if _, ok := s.registry.ByID(id); ok {
-		return s.classify(id, samples) == evEvaluated
+		switch s.classify(id, samples) {
+		case evEvaluated:
+			return true, ""
+		case evAbsent:
+			return false, GapNoAssets
+		default:
+			return false, GapMissingEvidence
+		}
 	}
 	sc, ok := ciemScopeFor(id)
 	if !ok {
-		return false
+		return false, GapUnknownCheck
 	}
 	seen := false
 	for _, a := range samples {
@@ -368,11 +466,42 @@ func (s *Service) checkEvaluated(id string, samples []asset.Asset) bool {
 			continue
 		}
 		if !ciem.Graded(a) {
-			return false
+			return false, GapMissingEvidence
 		}
 		seen = true
 	}
-	return seen
+	if !seen {
+		return false, GapNoAssets
+	}
+	return true, ""
+}
+
+// unassessedChecks is, for a control that is not assessed or only partly,
+// each in-scope check that cannot vouch for it and why, in mapping order.
+func (s *Service) unassessedChecks(c Control, ev assessment) []UnassessedCheck {
+	var out []UnassessedCheck
+	for _, id := range c.CheckIDs {
+		if ev.outOfScope[id] || ev.evaluated[id] && !ev.stale[id] {
+			continue
+		}
+		u := UnassessedCheck{CheckID: id, Cloud: ev.provider[id], Reason: ev.why[id]}
+		if ev.evaluated[id] {
+			u.Reason = GapStaleCloud
+		}
+		if chk, ok := s.registry.ByID(id); ok {
+			u.ResourceType = chk.AssetType
+			if u.Reason == GapMissingEvidence {
+				u.EvidenceKeys = chk.RequiredKeys
+			}
+		} else if sc, ok := ciemScopeFor(id); ok {
+			u.ResourceType = strings.Join(sc.types, ", ")
+			if u.Reason == GapMissingEvidence {
+				u.EvidenceKeys = []string{ciem.MetaPrivilegeTier}
+			}
+		}
+		out = append(out, u)
+	}
+	return out
 }
 
 // Coverage is an alias for Compute that satisfies the chat.ComplianceReader interface.

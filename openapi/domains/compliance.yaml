@@ -13,6 +13,86 @@ components:
               application/json:
                 schema: { $ref: '#/components/schemas/ComplianceCoverage' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+    getComplianceControlResources:
+      get:
+        operationId: getComplianceControlResources
+        tags: [compliance]
+        summary: One page of a failing check's resources, most urgent first
+        description: >-
+          The open live findings of check_id, one of the control's checks, in
+          score order: per resource its account, region, environment, owner,
+          the evidence that fails it, the fix, severity, score, must-fix class
+          and any intended exception. An IaC declaration or a finding on a
+          resource verified gone is left out in the query, as the control's
+          state leaves it out, and each resource is one row: a second finding
+          on a resource already listed on the page is left out, so a page can
+          hold fewer than limit; next_cursor still reads on. check.resources and
+          check.intended mean what they do on the control's failing_checks.
+        parameters:
+          - $ref: '../openapi.yaml#/components/parameters/IdPath'
+          - { name: check_id, in: query, required: true, schema: { type: string } }
+          - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100 } }
+          - { name: cursor, in: query, required: false, schema: { type: string } }
+        responses:
+          '200':
+            description: One page.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/ComplianceResourcePage' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+    complianceExceptions:
+      post:
+        operationId: markComplianceIntended
+        tags: [compliance]
+        summary: Mark a failing resource intentionally out of what one check requires for a control (admin, signed-in session only)
+        description: >-
+          A person's decision that one resource is intentionally out of what
+          one check requires for one control (an ingress load balancer
+          internet-facing by design, a repository public on purpose). Until
+          expires_at that check does not fail the control on that resource; the
+          same resource failing another of the control's checks still fails
+          it, the finding is untouched, and a finding that names no resource is
+          never covered. Only a resource the check fails on now can be marked
+          (409 otherwise). check_id, reason and expires_at (at most 365 days
+          away) are required. Upserts the (control, check, resource) triple;
+          re-marking keeps created_by and created_at, and the audit row records
+          the previous expiry and reason. An API key gets 403. Audited as
+          compliance.exception_create.
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarkIntendedRequest' }
+        responses:
+          '201':
+            description: Exception recorded.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/ComplianceException' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
+      delete:
+        operationId: revokeComplianceIntended
+        tags: [compliance]
+        summary: Revoke an intended exception (admin, signed-in session only)
+        description: >-
+          Audited as compliance.exception_revoke. The check fails the control on
+          the resource again. An empty or unknown control, a check that is not
+          the control's, or an empty resource is a 400.
+        parameters:
+          - { name: control_id, in: query, required: true, schema: { type: string } }
+          - { name: check_id, in: query, required: true, schema: { type: string } }
+          - { name: resource_id, in: query, required: true, schema: { type: string } }
+        responses:
+          '204': { description: Exception revoked. }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
     listComplianceFrameworks:
       get:
         operationId: listComplianceFrameworks
@@ -30,14 +110,25 @@ components:
         operationId: getComplianceFramework
         tags: [compliance]
         summary: One framework's requirement-level status
+        description: >-
+          Without limit, every requirement in the framework's order. With limit,
+          one page; next_cursor, present while requirements remain, reads the
+          next one. order=failing_first lists failing, then unknown, passing and
+          manual requirements, the framework's order within each. A cursor is
+          bound to its framework and order. The counts are always the whole
+          framework's.
         parameters:
           - $ref: '../openapi.yaml#/components/parameters/IdPath'
+          - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500 } }
+          - { name: cursor, in: query, required: false, schema: { type: string } }
+          - { name: order, in: query, required: false, schema: { type: string, enum: [failing_first] } }
         responses:
           '200':
-            description: The framework and every requirement.
+            description: The framework and every requirement, or one page of them.
             content:
               application/json:
                 schema: { $ref: '#/components/schemas/ComplianceFramework' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
     exportComplianceFramework:
@@ -67,6 +158,103 @@ components:
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
 
   schemas:
+    UnassessedCheck:
+      type: object
+      required: [check_id, reason, cloud, resource_type, evidence_keys]
+      properties:
+        check_id: { type: string }
+        reason:
+          type: string
+          enum: [no_assets, missing_evidence, stale_cloud, unknown_check]
+          description: >-
+            no_assets: no live asset of the type the check grades.
+            missing_evidence: some live asset lacks the evidence_keys the check
+            reads (the collector did not read them). stale_cloud: the check read
+            the estate but its cloud is stale (see the cloud's stale_connectors).
+            unknown_check: nothing is known to evaluate the check ID.
+        cloud: { type: string }
+        resource_type: { type: string }
+        evidence_keys:
+          type: array
+          items: { type: string }
+    ComplianceResourcePage:
+      type: object
+      required: [control_id, check, items]
+      properties:
+        control_id: { type: string }
+        check: { $ref: '#/components/schemas/FailingCheck' }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ComplianceResourceFinding' }
+        next_cursor:
+          type: string
+          description: Present when the page was full; the cursor for the next page.
+    ComplianceResourceFinding:
+      type: object
+      required: [finding_id, title, severity, score, score_band, must_fix_class, must_fix_reason, known_exploited,
+        resource_id, resource_name, resource_type, account_id, asset_known, region, environment,
+        owner_team, owner_source, owner_confidence, evidence, description, remediation, fix_target, fix_in_code, intended]
+      properties:
+        finding_id: { type: string }
+        title: { type: string }
+        severity: { type: string }
+        score: { type: integer }
+        score_band: { type: string }
+        must_fix_class: { type: string }
+        must_fix_reason: { type: string }
+        known_exploited: { type: boolean }
+        resource_id: { type: string, description: Empty for a finding that names no resource. }
+        resource_name: { type: string }
+        resource_type: { type: string }
+        account_id: { type: string }
+        asset_known:
+          type: boolean
+          description: False when the resource has no asset row; account_id is then unknown, not empty.
+        region: { type: string }
+        environment: { type: string }
+        owner_team: { type: string }
+        owner_source: { type: string, description: 'tag, codeowners, iac, none (resolved to nobody), or "" (not resolved yet).' }
+        owner_confidence: { type: string }
+        evidence:
+          type: array
+          description: Why this resource fails, the finding's own facts (source finding) then the inventory values the check judged (source inventory).
+          items:
+            type: object
+            required: [key, value, source]
+            properties:
+              key: { type: string }
+              value: { type: string }
+              source: { type: string, enum: [finding, inventory] }
+        description: { type: string }
+        remediation: { type: string }
+        fix_target: { type: string, description: 'Where the fix goes: repo:<org/name> for code, console:<account>:<region>, or "" when unknown.' }
+        fix_in_code: { type: boolean }
+        intended:
+          oneOf:
+            - $ref: '#/components/schemas/ComplianceException'
+            - type: 'null'
+    MarkIntendedRequest:
+      type: object
+      required: [control_id, check_id, resource_id, reason, expires_at]
+      properties:
+        control_id: { type: string }
+        check_id: { type: string, description: One of the control's checks; the exception covers this check only. }
+        resource_id: { type: string }
+        reason: { type: string }
+        expires_at: { type: string, format: date-time }
+    ComplianceException:
+      type: object
+      required: [control_id, check_id, resource_id, reason, created_at, expires_at]
+      properties:
+        control_id: { type: string }
+        check_id: { type: string }
+        resource_id: { type: string }
+        reason: { type: string }
+        created_by:
+          type: string
+          description: Who first marked it (an email). Present only for a signed-in session; never for an API key, MCP or the chat.
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
     ComplianceFrameworkSummary:
       type: object
       required: [id, name, version, source, total, passing, failing, unknown, manual]
@@ -188,7 +376,7 @@ components:
           description: The connectors that make the cloud stale, and why. Empty when it is not stale or only stale_reason applies.
           items:
             type: object
-            required: [id, name, reason, partial_streak, last_success_at]
+            required: [id, name, reason, partial_streak, last_success_at, note]
             properties:
               id: { type: string }
               name: { type: string }
@@ -198,6 +386,9 @@ components:
                 description: '`partial_streak`: its recent syncs keep finishing partial; `no_recent_success`: no successful sync within 24 hours; `never_synced`: no successful sync yet.'
               partial_streak: { type: integer, description: Consecutive partial syncs. }
               last_success_at: { type: [string, 'null'], format: date-time }
+              note:
+                type: string
+                description: The connector's last sync note, naming what it could not read (a region, a service, a missing permission); empty when it reported none.
         stale_reason:
           type: string
           enum: [no_connector, no_inventory]
@@ -214,6 +405,9 @@ components:
             requirements:
               type: array
               items: { $ref: '#/components/schemas/ComplianceRequirement' }
+            next_cursor:
+              type: string
+              description: Present on a paged read while requirements remain; the cursor for the next page.
     Control:
       type: object
       required: [id, title, check_ids, frameworks]
@@ -228,9 +422,36 @@ components:
           items: { type: string }
     ControlStatus:
       type: object
-      required: [control, state, passing, stale_clouds, declared_checks]
+      required: [control, state, passing, stale_clouds, declared_checks, failing_checks, failing_resources, exceptions, intended_resources, unassessed_checks]
       properties:
+        unassessed_checks:
+          type: array
+          description: For a not_assessed or partial control, each in-scope check that cannot vouch for it and why; empty otherwise.
+          items: { $ref: '#/components/schemas/UnassessedCheck' }
+        exceptions:
+          type: array
+          items: { $ref: '#/components/schemas/ComplianceException' }
+          description: The control's unexpired intended exceptions.
+        intended_resources:
+          type: integer
+          description: >-
+            Resources the control's live checks fail on that an unexpired
+            exception sets aside; they do not fail the control.
         control: { $ref: '#/components/schemas/Control' }
+        failing_checks:
+          type: array
+          items: { $ref: '#/components/schemas/FailingCheck' }
+          description: >-
+            The control's checks with an open live finding, in mapping order:
+            what fails it and how to fix each. Empty unless state is failing.
+        failing_resources:
+          type: [integer, 'null']
+          description: >-
+            Distinct resources with an open live finding on any failing check
+            that no exception sets aside (the remaining failing resources),
+            under the same definition of open and alive as state; the ones set
+            aside are intended_resources. null when a failing check's findings
+            name no resource (unmeasured, never 0) or the control is not failing.
         stale_clouds:
           type: array
           items: { type: string }
@@ -249,7 +470,7 @@ components:
             declares.
         state:
           type: string
-          enum: [passing, failing, partial, not_assessed]
+          enum: [passing, failing, partial, not_assessed, out_of_scope]
           description: >-
             failing — a mapped check has an open live finding (an IaC finding
             never fails a control; see declared_checks). passing — no open
@@ -259,13 +480,37 @@ components:
             finding, and no mapped check could evaluate anything (no applicable
             assets, no connector, the evidence the check reads was never
             collected, or the check's cloud evidence is stale); absence of
-            findings is not evidence of compliance.
+            findings is not evidence of compliance. out_of_scope — no open
+            finding, and every mapped check reads a cloud with neither a
+            configured connector nor inventory; nothing could be looked at, so
+            it is neither a pass nor an evidence gap.
         passing:
           type: boolean
           description: state == passing (a partial or not-assessed control is not passing).
+    FailingCheck:
+      type: object
+      required: [check_id, title, severity, remediation, resources, intended]
+      properties:
+        intended:
+          type: integer
+          description: >-
+            Resources the check fails on that an unexpired exception sets aside
+            for the control. They are not in resources.
+        check_id: { type: string }
+        title: { type: string }
+        severity: { type: string }
+        remediation:
+          type: string
+          description: The fix the check prescribes; empty when it names none.
+        resources:
+          type: [integer, 'null']
+          description: >-
+            Distinct resources with an open live finding for this check that no
+            exception sets aside (the remaining failing resources); null when
+            its findings name no resource, so the count is no measurement.
     FrameworkCoverage:
       type: object
-      required: [framework, total, passing, failing, partial, not_assessed]
+      required: [framework, total, passing, failing, partial, not_assessed, out_of_scope]
       properties:
         framework: { type: string }
         total: { type: integer }
@@ -273,15 +518,19 @@ components:
         failing: { type: integer }
         partial: { type: integer }
         not_assessed: { type: integer }
+        out_of_scope: { type: integer }
     ComplianceCoverage:
       type: object
-      required: [total, passing, failing, partial, not_assessed, controls, frameworks, clouds]
+      required: [total, passing, failing, partial, not_assessed, out_of_scope, controls, frameworks, clouds]
       properties:
         total: { type: integer }
         passing: { type: integer }
         failing: { type: integer }
         partial: { type: integer }
         not_assessed: { type: integer }
+        out_of_scope:
+          type: integer
+          description: Controls for clouds with no connector and no inventory; total counts them.
         controls:
           type: array
           items: { $ref: '#/components/schemas/ControlStatus' }

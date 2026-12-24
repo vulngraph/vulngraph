@@ -129,6 +129,68 @@ func (f fakeFindings) OpenCheckIDs(_ context.Context, _ string) (finding.OpenChe
 	return splitOpen(f.findings, nil), nil
 }
 
+func (f fakeFindings) OpenResourceSets(_ context.Context, ids []string) (map[string]finding.CheckResources, error) {
+	return openResources(f.findings, nil, ids), nil
+}
+
+func (f fakeFindings) OpenResourceCounts(_ context.Context, pairs []finding.ControlCheck) (map[string]finding.ResourceCount, map[string]finding.ResourceCount, error) {
+	byControl, byCheck := openCounts(f.findings, nil, pairs)
+	return byControl, byCheck, nil
+}
+
+// openCounts is finding.CHRepo.OpenResourceCounts over fs.
+func openCounts(fs []finding.Finding, dead map[string]bool, pairs []finding.ControlCheck) (map[string]finding.ResourceCount, map[string]finding.ResourceCount) {
+	var checks []string
+	for _, p := range pairs {
+		checks = append(checks, p.Check)
+	}
+	sets := openResources(fs, dead, checks)
+	byCheck := map[string]finding.ResourceCount{}
+	for id, cr := range sets {
+		byCheck[id] = finding.ResourceCount{Resources: len(cr.Resources), Unnamed: cr.Unnamed}
+	}
+	union, unnamed := map[string]map[string]bool{}, map[string]bool{}
+	for _, p := range pairs {
+		cr, ok := sets[p.Check]
+		if !ok {
+			continue
+		}
+		if union[p.Control] == nil {
+			union[p.Control] = map[string]bool{}
+		}
+		for _, r := range cr.Resources {
+			union[p.Control][r] = true
+		}
+		unnamed[p.Control] = unnamed[p.Control] || cr.Unnamed
+	}
+	byControl := map[string]finding.ResourceCount{}
+	for ctl, rs := range union {
+		byControl[ctl] = finding.ResourceCount{Resources: len(rs), Unnamed: unnamed[ctl]}
+	}
+	return byControl, byCheck
+}
+
+// openResources is finding.CHRepo.OpenResourceSets over fs: per requested
+// check with an open live finding, the distinct resources those findings name
+// and whether one names none.
+func openResources(fs []finding.Finding, dead map[string]bool, ids []string) map[string]finding.CheckResources {
+	out := map[string]finding.CheckResources{}
+	for _, fnd := range fs {
+		if fnd.CheckID == "" || dead[fnd.ResourceID] || fnd.Source == finding.SourceIaC || !slices.Contains(ids, fnd.CheckID) {
+			continue
+		}
+		cr := out[fnd.CheckID]
+		switch {
+		case fnd.ResourceID == "":
+			cr.Unnamed = true
+		case !slices.Contains(cr.Resources, fnd.ResourceID):
+			cr.Resources = append(cr.Resources, fnd.ResourceID)
+		}
+		out[fnd.CheckID] = cr
+	}
+	return out
+}
+
 // splitOpen is finding.CHRepo.OpenCheckIDs over fs: a finding on a verified
 // corpse (dead) is gone, a SourceIaC finding is declared, any other is live.
 func splitOpen(fs []finding.Finding, dead map[string]bool) finding.OpenChecks {
@@ -192,6 +254,15 @@ func (f livenessAwareFindings) OpenCheckIDs(context.Context, string) (finding.Op
 	// State 2 (evidence provably gone) is never counted; states 1 and 3 (live
 	// or unknown) always are.
 	return splitOpen(f.findings, f.dead), nil
+}
+
+func (f livenessAwareFindings) OpenResourceCounts(_ context.Context, pairs []finding.ControlCheck) (map[string]finding.ResourceCount, map[string]finding.ResourceCount, error) {
+	byControl, byCheck := openCounts(f.findings, f.dead, pairs)
+	return byControl, byCheck, nil
+}
+
+func (f livenessAwareFindings) OpenResourceSets(_ context.Context, ids []string) (map[string]finding.CheckResources, error) {
+	return openResources(f.findings, f.dead, ids), nil
 }
 
 // TestCompute_EvidenceStates covers the three evidence states that must be
@@ -288,17 +359,17 @@ func TestCompute_NeverAssessedIsNotPassing(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, cov.Passing, "nothing was assessed, so nothing passes")
 	require.Equal(t, 1, cov.Failing, "an open finding fails its control even without inventory")
-	require.Equal(t, cov.Total-1, cov.NotAssessed)
+	require.Equal(t, cov.Total-1, cov.OutOfScope, "no connector and no inventory: every other control is out of scope")
 	for _, st := range cov.Controls {
 		if st.Control.ID == "CIS-GH-1.1" {
 			require.Equal(t, StateFailing, st.State)
 			continue
 		}
-		require.Equal(t, StateNotAssessed, st.State, st.Control.ID)
+		require.Equal(t, StateOutOfScope, st.State, st.Control.ID)
 		require.False(t, st.Passing)
 	}
 	for _, fw := range cov.Frameworks {
-		require.Equal(t, fw.Total, fw.Passing+fw.Failing+fw.Partial+fw.NotAssessed, fw.Framework)
+		require.Equal(t, fw.Total, fw.Passing+fw.Failing+fw.Partial+fw.NotAssessed+fw.OutOfScope, fw.Framework)
 	}
 }
 
@@ -335,7 +406,7 @@ func TestCompute_AssessmentNeedsAnEvaluableApplicableAsset(t *testing.T) {
 	require.Equal(t, StatePassing, state(full, "CIS-AWS-2.1"))
 
 	wrongProvider := &fakeInventory{samples: []asset.Asset{{Provider: asset.ProviderGCP, Type: "s3_bucket", Metadata: map[string]string{"public": "false"}}}}
-	require.Equal(t, StateNotAssessed, state(wrongProvider, "CIS-AWS-2.1"))
+	require.Equal(t, StateOutOfScope, state(wrongProvider, "CIS-AWS-2.1"), "no AWS connector or inventory: nothing to assess")
 
 	// CIEM rules are not registry checks: a principal of their scope that CIEM
 	// actually graded assesses them. One it never graded, or whose permission
@@ -348,7 +419,7 @@ func TestCompute_AssessmentNeedsAnEvaluableApplicableAsset(t *testing.T) {
 		return asset.Asset{Provider: asset.ProviderAWS, Type: "iam_user", Metadata: md}
 	}
 	principals := func(as ...asset.Asset) *fakeInventory { return &fakeInventory{samples: as} }
-	require.Equal(t, StateNotAssessed, state(&fakeInventory{}, "SOC2-CC6.3-AWS"))
+	require.Equal(t, StateOutOfScope, state(&fakeInventory{}, "SOC2-CC6.3-AWS"))
 	require.Equal(t, StateNotAssessed, state(principals(principal("")), "SOC2-CC6.3-AWS"), "never graded by CIEM")
 	require.Equal(t, StateNotAssessed, state(principals(principal(ciem.TierUnknown)), "SOC2-CC6.3-AWS"), "permissions unread")
 	require.Equal(t, StatePassing, state(principals(principal(ciem.TierStandard)), "SOC2-CC6.3-AWS"))
@@ -434,7 +505,7 @@ func TestCompute_CloudWithoutInventoryIsOutOfScope(t *testing.T) {
 		"GCP has inventory but nothing the GCP check evaluated")
 	require.Equal(t, StateNotAssessed, state(asset.Asset{Provider: asset.ProviderAWS, Type: "iam_user"}),
 		"AWS inventory without hosted zones is not evidence")
-	require.Equal(t, StateNotAssessed, state(), "no inventory at all")
+	require.Equal(t, StateOutOfScope, state(), "no connector and no inventory at all: nothing could be looked at")
 }
 
 func TestControlState(t *testing.T) {
@@ -461,7 +532,10 @@ func TestControlState(t *testing.T) {
 		{"assessed checks outside the control do not count", nil, []string{"a", "b", "z"}, nil, nil, StatePartial},
 		{"out-of-scope check leaves the denominator", nil, []string{"a", "b"}, []string{"c"}, nil, StatePassing},
 		{"out-of-scope check with the rest partial", nil, []string{"a"}, []string{"c"}, nil, StatePartial},
-		{"every check out of scope", nil, nil, []string{"a", "b", "c"}, nil, StateNotAssessed},
+		{"every check out of scope", nil, nil, []string{"a", "b", "c"}, nil, StateOutOfScope},
+		{"every check out of scope, one stale", nil, nil, []string{"a", "b", "c"}, []string{"a"}, StateOutOfScope},
+		{"all but one check out of scope, the last unassessed", nil, nil, []string{"a", "b"}, nil, StateNotAssessed},
+		{"all but one check out of scope, the last on a stale cloud", nil, []string{"c"}, []string{"a", "b"}, []string{"c"}, StateNotAssessed},
 		{"open finding on an out-of-scope check still fails", []string{"c"}, []string{"a", "b"}, []string{"c"}, nil, StateFailing},
 	}
 	set := func(ids []string) map[string]bool {

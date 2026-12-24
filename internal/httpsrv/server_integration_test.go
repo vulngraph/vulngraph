@@ -136,11 +136,12 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 		Skill:           skill.NewHandler(skill.NewService(skill.NewPGRepo(pool), builtinSkills).WithAudit(audit.NewService(audit.NewCHRepo(ch)))),
 		Respond:         respond.NewHandler(respond.NewCHRepo(ch), findingSvc),
 		Refine:          respond.NewRefineHandler(respond.NewCHRepo(ch), findingSvc, nil),
-		Compliance:      compliance.NewHandler(compliance.NewService(findingSvc, compliance.NewCHInventory(ch), checks.Default(), connSvc).WithRequirements(complianceCatalog, findingSvc)),
-		Govern:          govern.NewHandler(govern.NewService(govern.NewPGRepo(pool), reasoncache.NewService(reasoncache.NewPGRepo(pool)), findingSvc, memory.NewService(memory.NewPGRepo(pool)), respond.NewCHRepo(ch))),
-		Explore:         explore.NewHandler(explore.NewService(explore.NewCHRepo(ch)), nil),
-		ChangeWebhook:   webhook.NewChangeHandler(connSvc, jobs.NewEnqueuer(insertClient)),
-		Webhook:         webhook.NewHandler(connSvc, jobs.NewEnqueuer(insertClient)),
+		Compliance: compliance.NewHandler(compliance.NewService(findingSvc, compliance.NewCHInventory(ch), checks.Default(), connSvc).WithRequirements(complianceCatalog, findingSvc).
+			WithExceptions(compliance.NewPGExceptionRepo(pool), audit.NewService(audit.NewCHRepo(ch))).WithDrilldown(findingSvc, assetSvc)),
+		Govern:        govern.NewHandler(govern.NewService(govern.NewPGRepo(pool), reasoncache.NewService(reasoncache.NewPGRepo(pool)), findingSvc, memory.NewService(memory.NewPGRepo(pool)), respond.NewCHRepo(ch))),
+		Explore:       explore.NewHandler(explore.NewService(explore.NewCHRepo(ch)), nil),
+		ChangeWebhook: webhook.NewChangeHandler(connSvc, jobs.NewEnqueuer(insertClient)),
+		Webhook:       webhook.NewHandler(connSvc, jobs.NewEnqueuer(insertClient)),
 		// Optional domains — wired so the role-gate guard below exercises their
 		// write routes too (unwired handlers fall through to the SPA catch-all).
 		Executor: executor.NewHandler(executor.NewService(connSvc).WithAudit(executor.NewCHAuditRepo(ch))),

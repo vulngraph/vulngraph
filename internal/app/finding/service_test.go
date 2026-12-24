@@ -337,6 +337,19 @@ func (f *fakeRepo) OpenResourcesByCheck(_ context.Context, checkIDs []string) (m
 	return out, nil
 }
 
+func (f *fakeRepo) OpenResourceCounts(context.Context, []ControlCheck) (map[string]ResourceCount, map[string]ResourceCount, error) {
+	return map[string]ResourceCount{}, map[string]ResourceCount{}, nil
+}
+
+func (f *fakeRepo) OpenResourceSets(ctx context.Context, checkIDs []string) (map[string]CheckResources, error) {
+	named, err := f.OpenResourcesByCheck(ctx, checkIDs)
+	out := map[string]CheckResources{}
+	for id, rs := range named {
+		out[id] = CheckResources{Resources: rs}
+	}
+	return out, err
+}
+
 func (f *fakeRepo) OpenCheckIDs(_ context.Context, _ string) (OpenChecks, error) {
 	live, declared := map[string]bool{}, map[string]bool{}
 	for _, fnd := range f.stored {

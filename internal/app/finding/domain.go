@@ -216,6 +216,32 @@ type OpenChecks struct {
 	Declared []string
 }
 
+// CheckResources is one check's open live evidence: the distinct resources its
+// findings name, and whether any of its findings names no resource (Unnamed).
+// An unnamed finding is evidence about a resource nobody can point at, so no
+// per-resource decision can account for it.
+type CheckResources struct {
+	Resources []string
+	Unnamed   bool
+}
+
+// ResourceCount is CheckResources without the IDs: how many distinct
+// resources the open live findings name, and whether one names none.
+type ResourceCount struct {
+	Resources int
+	Unnamed   bool
+}
+
+// ControlCheck pairs a compliance control with one of its checks, so
+// OpenResourceCounts can count distinct resources per control.
+type ControlCheck struct {
+	Control string
+	Check   string
+}
+
+// ErrLiveOnlyNeedsCheck: Filter.LiveOnly without a CheckID.
+var ErrLiveOnlyNeedsCheck = errors.New("finding: live_only needs a check_id")
+
 // OpenKey is the narrow identity of an open finding: enough for a caller to
 // decide whether it is a resolution candidate without hydrating the full row.
 type OpenKey struct {
@@ -401,11 +427,16 @@ type Filter struct {
 	// resolves nothing. Ordering oldest-first puts the backlog directly under the
 	// ceiling. Pairs naturally with DetectedBefore to bound the candidate set.
 	OldestFirst     bool
-	IncludeResolved bool      // include auto-resolved findings (resolved_at set); default false hides them
-	DetectedAfter   time.Time // for scan run findings: only findings after this time
-	DetectedBefore  time.Time // for scan run findings: only findings before this time
-	Limit           int
-	Cursor          string // keyset pagination cursor (opaque; see cursor.go)
+	IncludeResolved bool // include auto-resolved findings (resolved_at set); default false hides them
+	// LiveOnly keeps only live evidence, as compliance counts it (OpenCheckIDs):
+	// no IaC declaration, and no finding whose resource is verified gone (a
+	// finding that names no resource stays). It needs CheckID, which scopes the
+	// asset read; List refuses it without one (ErrLiveOnlyNeedsCheck).
+	LiveOnly       bool
+	DetectedAfter  time.Time // for scan run findings: only findings after this time
+	DetectedBefore time.Time // for scan run findings: only findings before this time
+	Limit          int
+	Cursor         string // keyset pagination cursor (opaque; see cursor.go)
 	// CVEIn restricts to findings whose check_id IS a CVE in this list, OR whose
 	// tags["cve"] metadata is — mirroring kev.findingCVE's own two-lineage match
 	// (scanner/OSV findings key check_id on the CVE directly; nuclei findings key

@@ -68,6 +68,7 @@ import {
   OAuthRedirect,
   OAuthStatus,
 } from "./api";
+import { graphReadRetry } from "./queryClient";
 
 export const meQuery = queryOptions({
   queryKey: ["me"],
@@ -1593,7 +1594,7 @@ export function useEscalationPaths(resourceId: string | undefined) {
       return { chains: res.nodes.length, truncated: res.truncated };
     },
     staleTime: 5 * 60 * 1000,
-    retry: false,
+    ...graphReadRetry,
   });
 }
 

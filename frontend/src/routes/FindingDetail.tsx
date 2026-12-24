@@ -22,6 +22,7 @@ import { openVerify } from "../lib/verify";
 import { bandLabel, scoreToBand, shortenId } from "../lib/format";
 import { assetTypeLabel, sourceLabel } from "../lib/labels";
 import type { FindingContext } from "../lib/api";
+import { GraphRetrying } from "../components/GraphRetrying";
 
 export function FindingDetail() {
   const { id } = useParams({ from: "/investigate/findings/$id" });
@@ -82,6 +83,7 @@ export function FindingDetail() {
           {f.known_exploited && <KevBadge />}
           <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} publicAccess={f.exposure?.internet_facing} />
           <ExposureEvidence exposure={f.exposure} />
+          <GraphRetrying state={escalation} />
           {f.resource_id && !escalation.isLoading && escalation.data && (
             escalation.data.chains > 0 ? (
               <Pill

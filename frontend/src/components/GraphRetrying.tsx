@@ -18,12 +18,12 @@ export function graphRetryText(s: RetryState): string | null {
   return `The graph engine is restarting, retrying (attempt ${s.failureCount + 1})…`;
 }
 
-// GraphRetrying renders graphRetryText, or nothing.
-export function GraphRetrying({ state }: { state: RetryState }) {
+// GraphRetrying renders graphRetryText, or nothing at all (no empty box).
+export function GraphRetrying({ state, className = "" }: { state: RetryState; className?: string }) {
   const text = graphRetryText(state);
   if (!text) return null;
   return (
-    <p role="status" className="text-[11px] text-amber">
+    <p role="status" className={`text-[11px] text-amber ${className}`}>
       {text}
     </p>
   );

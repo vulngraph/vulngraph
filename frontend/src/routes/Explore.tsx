@@ -408,7 +408,7 @@ export function Explore() {
       />
 
       {/* Errors — immediately below the editor so failures are impossible to miss */}
-      <div className="mt-3"><GraphRetrying state={runCypher} /></div>
+      <GraphRetrying state={runCypher} className="mt-3" />
       {runCypher.isError && (
         <div className={`mt-3 rounded-lg border px-3 py-2 text-[13px] ${isCypherSyntax(cypherErr) ? "border-red/30 bg-red/10 text-red" : "border-amber/30 bg-amber/10 text-amber"}`}>
           {cypherErr?.message || "Query failed — try again"}

@@ -13106,8 +13106,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastRadius_SentinelsDoNotSpendTheBudget", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_blast.go",
-		Old:  "\t\t\t\tcounted := !graphschema.IsSentinelNodeType(to.typ)\n",
-		New:  "\t\t\t\tcounted := !graphschema.IsSentinelNodeType(to.typ) || true\n",
+		Old:  "\treturn !graphschema.IsSentinelNodeType(ep.typ)\n",
+		New:  "\treturn true || !graphschema.IsSentinelNodeType(ep.typ)\n",
 		Why:  "sentinels spend the ClickHouse walk's budget, so a cut walk stores 500-k and is explained as an AWS identity gap",
 	},
 	{
@@ -13137,6 +13137,27 @@ var mutations = []Mutation{
 		Old:  "\tif msg := cypher.UnboundParameters(q); msg != \"\" {\n",
 		New:  "\tif msg := cypher.UnboundParameters(q); false && msg != \"\" {\n",
 		Why:  "validate passes a query with $id that the run then refuses, so validate and run disagree",
+	},
+	{
+		Guard: "TestBlastCountNativeSentinelsDoNotSpendTheBudget", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/repo_cypher.go",
+		Old:  "\treported := func(id string) bool { return id != seedID && !isSentinelID(id) }\n",
+		New:  "\treported := func(id string) bool { return id != seedID }\n",
+		Why:  "the querier fallback spends its budget on the internet node, so 499 assets read as a capped 500",
+	},
+	{
+		Guard: "TestBlastRadius_MislabelledSentinelDoesNotSpendTheBudget", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_blast.go",
+		Old:  "\t\t\tif counted && reached >= maxNodeBudget && !resolved {\n",
+		New:  "\t\t\tif false && counted && reached >= maxNodeBudget && !resolved {\n",
+		Why:  "a cut walk counts a mislabelled sentinel against the budget that the split then drops, so it reports 499",
+	},
+	{
+		Guard: "TestDecisionBlastText", Pkg: "./cmd/graph",
+		File: "cmd/graph/alert_adapters.go",
+		Old:  "\tcase d.BlastRadiusLowerBound && d.BlastRadiusLowerBoundReason != \"\":\n",
+		New:  "\tcase false && d.BlastRadiusLowerBound && d.BlastRadiusLowerBoundReason != \"\":\n",
+		Why:  "the decision alert says a floor is a lower bound but not why",
 	},
 }
 

@@ -220,7 +220,7 @@ function useDSPMSummary() {
     queryKey: ["dspm-summary"],
     queryFn: () => api.get<DSPMSummary>("/api/dspm/summary"),
     staleTime: 2 * 60 * 1000,
-    retry: false,
+    ...graphReadRetry,
   });
 }
 
@@ -264,7 +264,7 @@ function useDataAssets(lens: DataFilter) {
       return { items, truncated: result.truncated };
     },
     staleTime: 2 * 60 * 1000,
-    retry: false,
+    ...graphReadRetry,
   });
 }
 
@@ -419,7 +419,8 @@ export function DSPM() {
   const summaryQ = useDSPMSummary();
   const s = summaryQ.data;
 
-  const { data, isLoading, isError, error } = useDataAssets(filter);
+  const storesQ = useDataAssets(filter);
+  const { data, isLoading, isError, error } = storesQ;
   // No client-side re-filtering: the server already applied the lens, and a
   // second predicate here would have to agree with it.
   const items = data?.items ?? [];
@@ -524,6 +525,7 @@ export function DSPM() {
         </TabBtn>
       </div>
 
+      {tab === "risk" && <GraphRetrying state={storesQ} className="mb-2" />}
       {tab === "risk" && (
         isLoading ? <Loading /> :
         isError ? (

@@ -15,6 +15,7 @@ import type { Asset } from "../lib/api";
 import { environmentLabel } from "../lib/environment";
 import { useAssetClassification, ClassificationBadges } from "./DataClassification";
 import { AssetChangeRows } from "./AssetChangeRows";
+import { GraphRetrying, graphRetryText } from "./GraphRetrying";
 
 // AssetDetailPanel — slide-in drawer from the right showing key asset facts,
 // top findings, blast radius, and an Ask AI shortcut. Overlay, Escape, scroll
@@ -602,6 +603,8 @@ function bandBarClass(band?: string): string {
 function DataClassificationSection({ assetId }: { assetId: string }) {
   const q = useAssetClassification(assetId);
   const classes = (q.data?.classes ?? []).filter(Boolean);
+  const retrying = graphRetryText(q);
+  if (retrying) return <Section label="Data classification"><GraphRetrying state={q} /></Section>;
   if (!q.data || classes.length === 0) return null;
 
   return (

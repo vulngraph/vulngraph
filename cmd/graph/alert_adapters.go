@@ -168,6 +168,8 @@ func decisionBlastText(d respond.Decision) string {
 	switch {
 	case !d.BlastRadiusKnown:
 		return "unmeasured"
+	case d.BlastRadiusLowerBound && d.BlastRadiusLowerBoundReason != "":
+		return fmt.Sprintf("at least %d assets (a lower bound: %s)", d.BlastRadius, d.BlastRadiusLowerBoundReason)
 	case d.BlastRadiusLowerBound:
 		return fmt.Sprintf("at least %d assets (a lower bound)", d.BlastRadius)
 	}

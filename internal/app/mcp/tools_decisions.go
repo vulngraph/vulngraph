@@ -119,7 +119,7 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 		pages:       "items",
 		Description: "The decisions awaiting a person's verdict, as GET /api/queue: clusters of findings with the proposed action class, outcome, worst score, " +
 			"blast radius (blast_radius_known false means not measured, never small; blast_radius_lower_bound true means it is a floor, at least that many) and confidence with its confidence_reason. " + coldStartNote +
-			" One page at a time: limit clusters (1-" + fmt.Sprint(govern.MaxQueuePage) + ", default " + fmt.Sprint(defaultQueueLimit) + ") after cursor (next_cursor of the previous page, present while more remain; cursor_stale true means its cluster left the queue and the page resumed at its position); total counts every cluster. " +
+			" One page at a time: limit clusters (1-" + fmt.Sprint(govern.MaxQueuePage) + ", default " + fmt.Sprint(defaultQueueLimit) + ") after cursor (next_cursor of the previous page, present while more remain; a cluster that moved meanwhile is read again rather than skipped; cursor_stale true means the cursor could not be placed and the page started over); total counts every cluster. " +
 			"The queue is built from a capped scan of the pending decisions, ranked isolate, destroy, remediate, modify, then observe, so the cap cuts observe first: " +
 			"truncated true (decisions_read below decisions_total) means clusters of the lowest-ranked classes may be missing or short, and action_class narrows the scan ahead of its cap, so call once per class to read them. " +
 			"READ ONLY: this tool cannot approve, deny or resolve anything; only a signed-in person does that.",

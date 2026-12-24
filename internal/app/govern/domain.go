@@ -114,6 +114,9 @@ type QueueItem struct {
 	// must_fix (respond.UrgentEvidence). The "disabled" policy rule never
 	// hides an urgent cluster.
 	Urgent bool
+	// confidenceHigh is the confidence key's band being high, which the
+	// teaching-value order ranks last.
+	confidenceHigh bool
 }
 
 // Queue is the decisions awaiting a governor, clustered, with how many the
@@ -127,6 +130,8 @@ type Queue struct {
 	DecisionsRead  int
 	// cut: the scan found a row past its cap.
 	cut bool
+	// teaching: Items are in the teaching-value order (queueRank).
+	teaching bool
 }
 
 // Truncated reports whether the scan read fewer decisions than are pending:

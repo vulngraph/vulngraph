@@ -353,7 +353,8 @@ func TestGetReviewQueue_InvalidParamsAndFailure(t *testing.T) {
 	requireRPCError(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", map[string]any{"limit": 0}), codeInvalidParams)
 	requireRPCError(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", map[string]any{"limit": 1000}), codeInvalidParams)
 	require.Empty(t, fx.log.got())
-	requireRPCError(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", map[string]any{"cursor": "99"}), codeInvalidParams)
+	stale := fencedBody(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", map[string]any{"cursor": "99"}))
+	require.Equal(t, true, stale["cursor_stale"], "a cursor the queue cannot place starts over, saying so")
 
 	failing := newDecisionFixture(fakeTrail{}, fakeQueue{err: errors.New("pg down")})
 	requireToolError(t, callTool(t, viewerCtx(), failing.h, "get_review_queue", nil))

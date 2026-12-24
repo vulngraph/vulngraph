@@ -248,6 +248,7 @@ func (s *Service) Queue(ctx context.Context, actionClass string) (Queue, error) 
 	items, dominantResourceType := clusterQueue(pending, byID)
 	items = applyPolicyRules(pol, items)
 	q.Items = s.annotateTeachingValue(ctx, items, dominantResourceType)
+	q.teaching = s.confidence != nil
 	return q, nil
 }
 
@@ -353,7 +354,6 @@ func (s *Service) annotateTeachingValue(ctx context.Context, items []QueueItem, 
 	// result. A key with no resource type is never looked up (see below).
 	cache := s.lookupConfidence(ctx, counts)
 
-	isHigh := make(map[confKey]bool, len(items))
 	for i := range items {
 		k := keyOf(items[i])
 		// Unlocks is derived purely from key grouping above — it needs no
@@ -380,32 +380,12 @@ func (s *Service) annotateTeachingValue(ctx context.Context, items []QueueItem, 
 		if cached.conf.EffectiveN < memory.MinEffectiveN {
 			items[i].ConfidenceGap = memory.MinEffectiveN - cached.conf.EffectiveN
 		}
-		isHigh[k] = cached.conf.Band == memory.BandHigh
+		items[i].confidenceHigh = cached.conf.Band == memory.BandHigh
 	}
 
-	sort.SliceStable(items, func(i, j int) bool {
-		// Unknown confidence sorts last, and must be the first comparison key:
-		// an unmeasured item carries ConfidenceGap 0, the smallest possible
-		// gap, so comparing gaps first would rank every measurement failure
-		// ahead of the genuinely-closest-to-threshold cluster.
-		if items[i].ConfidenceKnown != items[j].ConfidenceKnown {
-			return items[i].ConfidenceKnown
-		}
-		hi, hj := isHigh[keyOf(items[i])], isHigh[keyOf(items[j])]
-		if hi != hj {
-			return hj // non-high (hi==false) sorts before high (hj==true)
-		}
-		if items[i].ConfidenceGap != items[j].ConfidenceGap {
-			return items[i].ConfidenceGap < items[j].ConfidenceGap
-		}
-		if items[i].Count != items[j].Count {
-			return items[i].Count > items[j].Count
-		}
-		if items[i].WorstScore != items[j].WorstScore {
-			return items[i].WorstScore > items[j].WorstScore
-		}
-		return items[i].ClusterKey < items[j].ClusterKey // a total order, so pages are stable
-	})
+	// queueRank.before is the order, so a page cursor can name a boundary by
+	// the values it compares.
+	sort.SliceStable(items, func(i, j int) bool { return rankOf(items[i], true).before(rankOf(items[j], true)) })
 	return items
 }
 
@@ -525,12 +505,7 @@ func clusterQueue(pending []reasoncache.Entry, byID map[string]finding.Finding) 
 		}
 		dominantResourceType[key] = best
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].WorstScore != out[j].WorstScore {
-			return out[i].WorstScore > out[j].WorstScore
-		}
-		return out[i].ClusterKey < out[j].ClusterKey // a total order, so pages are stable
-	})
+	sort.SliceStable(out, func(i, j int) bool { return rankOf(out[i], false).before(rankOf(out[j], false)) })
 	return out, dominantResourceType
 }
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sort"
 	"strings"
 	"testing"
 
@@ -79,8 +80,10 @@ func TestNewQueueResponse_Pages(t *testing.T) {
 	require.Len(t, all.Items, 3, "no limit is every cluster")
 
 	for _, bad := range []string{"x", "0", "4", "-1"} {
-		_, err := NewQueueResponse(q, bad, 2)
-		require.ErrorIsf(t, err, ErrInvalidQueuePage, "cursor %q", bad)
+		page, err := NewQueueResponse(q, bad, 2)
+		require.NoErrorf(t, err, "cursor %q", bad)
+		require.Truef(t, page.CursorStale, "a cursor the queue cannot place is stale, %q", bad)
+		require.Equal(t, "a", page.Items[0].ClusterKey, "and the page starts over")
 	}
 }
 
@@ -88,7 +91,7 @@ func TestQueueHandler_PagesAndRefusesABadLimit(t *testing.T) {
 	pending, finds := threeClusters()
 	h := NewHandler(svc(&fakeVerdicts{}, pending, finds, &fakeOutcomes{}, &fakeAudit{}))
 
-	for _, bad := range []string{"limit=0", "limit=x", "limit=201", "cursor=9"} {
+	for _, bad := range []string{"limit=0", "limit=x", "limit=201"} {
 		rec := httptest.NewRecorder()
 		h.Queue(rec, httptest.NewRequest(http.MethodGet, "/api/queue?"+bad, nil))
 		require.Equalf(t, http.StatusBadRequest, rec.Code, bad)
@@ -104,26 +107,60 @@ func TestQueueHandler_PagesAndRefusesABadLimit(t *testing.T) {
 	require.NotEmpty(t, resp.NextCursor)
 }
 
-// The cursor names the last cluster of the page, so a cluster that lands
-// ahead of it between calls does not shift the next page onto a repeat; when
-// that cluster has left the queue the page resumes at its position and says
-// the cursor is stale instead of refusing it.
-func TestNewQueueResponse_CursorFollowsItsCluster(t *testing.T) {
-	q := Queue{Items: []QueueItem{{ClusterKey: "a"}, {ClusterKey: "b"}, {ClusterKey: "c"}}}
-	first, err := NewQueueResponse(q, "", 2)
-	require.NoError(t, err)
+// queueOf is a queue of clusters ranked by worst score, sorted as Queue
+// sorts them.
+func queueOf(scores map[string]uint8) Queue {
+	var items []QueueItem
+	for k, s := range scores {
+		items = append(items, QueueItem{ClusterKey: k, WorstScore: s})
+	}
+	sort.Slice(items, func(i, j int) bool { return rankOf(items[i], false).before(rankOf(items[j], false)) })
+	return Queue{Items: items}
+}
 
-	grown := Queue{Items: []QueueItem{{ClusterKey: "new"}, {ClusterKey: "a"}, {ClusterKey: "b"}, {ClusterKey: "c"}}}
-	next, err := NewQueueResponse(grown, first.NextCursor, 2)
-	require.NoError(t, err)
-	require.Equal(t, "c", next.Items[0].ClusterKey, "continues after b wherever b now is")
-	require.False(t, next.CursorStale)
+func keysOf(items []QueueItemResponse) []string {
+	out := make([]string, len(items))
+	for i, it := range items {
+		out[i] = it.ClusterKey
+	}
+	return out
+}
 
-	shrunk := Queue{Items: []QueueItem{{ClusterKey: "c"}}}
-	next, err = NewQueueResponse(shrunk, first.NextCursor, 2)
+// The cursor holds the sort values of the page's last cluster, so the next
+// page starts at the first cluster that sorts after them. When that cluster
+// moves down between pages (a finding resolved and its worst score fell),
+// the clusters it passed are still read; it may be read again, but none is
+// skipped. A cluster landing ahead of the boundary does not shift the page.
+func TestNewQueueResponse_ABoundaryClusterThatMovesDownSkipsNothing(t *testing.T) {
+	before := queueOf(map[string]uint8{"a": 90, "b": 80, "c": 70, "d": 60, "e": 50})
+	first, err := NewQueueResponse(before, "", 2)
+	require.NoError(t, err)
+	require.Equal(t, []string{"a", "b"}, keysOf(first.Items))
+
+	// b, the boundary, falls below c and d.
+	after := queueOf(map[string]uint8{"a": 90, "b": 55, "c": 70, "d": 60, "e": 50})
+	var seen []string
+	cursor := first.NextCursor
+	for cursor != "" {
+		page, err := NewQueueResponse(after, cursor, 2)
+		require.NoError(t, err)
+		require.False(t, page.CursorStale)
+		seen = append(seen, keysOf(page.Items)...)
+		cursor = page.NextCursor
+	}
+	for _, k := range []string{"c", "d", "e"} {
+		require.Contains(t, seen, k, "no cluster after the boundary is skipped")
+	}
+
+	grown := queueOf(map[string]uint8{"new": 95, "a": 90, "b": 80, "c": 70, "d": 60, "e": 50})
+	page, err := NewQueueResponse(grown, first.NextCursor, 2)
+	require.NoError(t, err)
+	require.Equal(t, []string{"c", "d"}, keysOf(page.Items), "a cluster ahead of the boundary does not shift the page")
+
+	gone := queueOf(map[string]uint8{"c": 70})
+	page, err = NewQueueResponse(gone, first.NextCursor, 2)
 	require.NoError(t, err, "a shrunken queue does not refuse a cursor it issued")
-	require.True(t, next.CursorStale)
-	require.Empty(t, next.Items, "its position is past the end now")
+	require.Equal(t, []string{"c"}, keysOf(page.Items))
 }
 
 // One row past the cap marks the queue truncated even when the count, read

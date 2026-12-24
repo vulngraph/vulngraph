@@ -2,14 +2,12 @@ package govern
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"html/template"
 	"io"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
@@ -89,8 +87,9 @@ type QueueResponse struct {
 	Total int `json:"total"`
 	// NextCursor is present while clusters remain after this page.
 	NextCursor string `json:"next_cursor,omitempty"`
-	// CursorStale is true when the cursor's cluster has left the queue, so the
-	// page resumed at its position and a cluster may repeat or be skipped.
+	// CursorStale is true when the queue could not place the cursor (garbled,
+	// or ranked by the other order), so the page resumed at its position or
+	// the start.
 	CursorStale bool `json:"cursor_stale,omitempty"`
 	// Truncated is true when the scan read fewer pending decisions than
 	// exist (DecisionsRead < DecisionsTotal): clusters of the lowest-ranked
@@ -146,28 +145,18 @@ func (h *Handler) Queue(w http.ResponseWriter, r *http.Request) {
 
 // NewQueueResponse shapes one page of the queue as GET /api/queue returns it:
 // limit clusters after cursor ("" for the start), or every remaining cluster
-// when limit is 0. The cursor names the last cluster of the previous page,
-// and the page continues after wherever that cluster is now. The queue
-// changes as decisions arrive and verdicts land: when the cluster has left
-// it, the page resumes at the same position and says so (cursor_stale), so a
-// cluster may repeat or be skipped there; total says how many there are.
+// when limit is 0. The cursor holds the sort values of the previous page's
+// last cluster, and the page starts at the first cluster that sorts after
+// them, so a cluster that moved while the queue changed is read again rather
+// than any skipped. A cursor this queue cannot place (garbled, or ranked by
+// the other order) resumes at its position or the start with cursor_stale.
 func NewQueueResponse(q Queue, cursor string, limit int) (QueueResponse, error) {
 	if limit < 0 || limit > MaxQueuePage {
 		return QueueResponse{}, ErrInvalidQueuePage
 	}
 	start, stale := 0, false
 	if cursor != "" {
-		pos, key, err := decodeQueueCursor(cursor)
-		if err != nil {
-			return QueueResponse{}, err
-		}
-		start, stale = min(pos, len(q.Items)), true
-		for i, it := range q.Items {
-			if it.ClusterKey == key {
-				start, stale = i+1, false
-				break
-			}
-		}
+		start, stale = resumeAt(q.Items, q.teaching, cursor)
 	}
 	end := len(q.Items)
 	if limit > 0 && start+limit < end {
@@ -176,7 +165,7 @@ func NewQueueResponse(q Queue, cursor string, limit int) (QueueResponse, error) 
 	out := QueueResponse{Total: len(q.Items), Truncated: q.Truncated(), CursorStale: stale,
 		DecisionsTotal: q.DecisionsTotal, DecisionsRead: q.DecisionsRead}
 	if end < len(q.Items) && end > start {
-		out.NextCursor = encodeQueueCursor(end, q.Items[end-1].ClusterKey)
+		out.NextCursor = encodeQueueCursor(end, rankOf(q.Items[end-1], q.teaching))
 	}
 	items := q.Items[start:end]
 	out.Items = make([]QueueItemResponse, len(items))
@@ -405,24 +394,4 @@ func writeJSON(ctx context.Context, w http.ResponseWriter, status int, v any) {
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		log.FromContext(ctx).Error().Err(err).Msg("write response failed")
 	}
-}
-
-// encodeQueueCursor names a page boundary: the position after it and the
-// cluster before it.
-func encodeQueueCursor(pos int, clusterKey string) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(strconv.Itoa(pos) + "\x00" + clusterKey))
-}
-
-// decodeQueueCursor reads a cursor encodeQueueCursor made.
-func decodeQueueCursor(cursor string) (int, string, error) {
-	raw, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil {
-		return 0, "", ErrInvalidQueuePage
-	}
-	p, key, ok := strings.Cut(string(raw), "\x00")
-	pos, err := strconv.Atoi(p)
-	if !ok || err != nil || pos < 1 || key == "" {
-		return 0, "", ErrInvalidQueuePage
-	}
-	return pos, key, nil
 }

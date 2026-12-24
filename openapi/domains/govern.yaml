@@ -14,7 +14,7 @@ components:
               type: string
               enum: [observe, remediate, modify, isolate, destroy]
           - { name: limit, in: query, description: "Clusters per page (1-200). Absent returns every cluster.", schema: { type: integer, minimum: 1, maximum: 200 } }
-          - { name: cursor, in: query, description: "next_cursor of the previous page. It names the page's last cluster, and the next page continues after it wherever it now is; when that cluster has left the queue the page resumes at its position with cursor_stale true. A cursor this queue did not issue is a 400.", schema: { type: string } }
+          - { name: cursor, in: query, description: "next_cursor of the previous page. It holds the sort values of the page's last cluster, and the next page starts at the first cluster that sorts after them, so a cluster that moved meanwhile is read again rather than any skipped. A cursor the queue cannot place (garbled, or from the other order) starts over with cursor_stale true.", schema: { type: string } }
         responses:
           '200':
             description: The decision queue.
@@ -205,7 +205,7 @@ components:
           description: Present while clusters remain after this page.
         cursor_stale:
           type: boolean
-          description: The cursor's cluster has left the queue, so this page resumed at its position and a cluster may repeat or be skipped there.
+          description: The queue could not place the cursor (garbled, or ranked by the other order), so this page resumed at its position or the start.
         truncated:
           type: boolean
           description: >

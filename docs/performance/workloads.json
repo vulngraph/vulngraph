@@ -6111,6 +6111,7 @@
         "module:internal/app/govern/email_notifier.go",
         "module:internal/app/govern/emaillink.go",
         "module:internal/app/govern/handler.go",
+        "module:internal/app/govern/queue_order.go",
         "module:internal/app/govern/notifier.go",
         "module:internal/app/govern/queue_reads.go",
         "module:internal/app/govern/repo.go",

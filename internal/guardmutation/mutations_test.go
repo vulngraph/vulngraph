@@ -11799,7 +11799,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestGetReviewQueue_PagesEveryCluster", Pkg: "./internal/app/mcp",
 		File: "internal/app/govern/handler.go",
-		Old:  "\t\tout.NextCursor = encodeQueueCursor(end, q.Items[end-1].ClusterKey)\n",
+		Old:  "\t\tout.NextCursor = encodeQueueCursor(end, rankOf(q.Items[end-1], q.teaching))\n",
 		New:  "",
 		Why:  "a paged review queue gives no next_cursor, so the clusters after the first page are unreachable",
 	},
@@ -11930,11 +11930,11 @@ var mutations = []Mutation{
 		Why:  "an enabled AWS connector with no resolved account reads as having none instead of unknown",
 	},
 	{
-		Guard: "TestNewQueueResponse_CursorFollowsItsCluster", Pkg: "./internal/app/govern",
-		File: "internal/app/govern/handler.go",
-		Old:  "\t\t\t\tstart, stale = i+1, false\n",
-		New:  "\t\t\t\tstart, stale = pos+0*i, false\n",
-		Why:  "a queue page continues at the old offset when a cluster lands ahead of the cursor, so the next page repeats one",
+		Guard: "TestNewQueueResponse_ABoundaryClusterThatMovesDownSkipsNothing", Pkg: "./internal/app/govern",
+		File: "internal/app/govern/queue_order.go",
+		Old:  "\t\tif c.Rank.before(rankOf(it, teaching)) {\n",
+		New:  "\t\tif c.Rank.Key == it.ClusterKey {\n\t\t\treturn i + 1, false\n\t\t}\n\t\tif false {\n",
+		Why:  "a queue cursor resumes after its cluster's new place, so the clusters a boundary cluster moved down past are skipped",
 	},
 	{
 		Guard: "TestQueue_AnOverfullScanIsTruncatedWhateverTheCount", Pkg: "./internal/app/govern",

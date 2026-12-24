@@ -163,12 +163,12 @@ export function Decisions() {
               ones included. History, not a to-do count. */}
           {counts.escalated > 0 && (
             <button onClick={() => setOutcome("escalated")} className="text-text-2 hover:underline">
-              {counts.escalated} escalations logged, all time →
+              {counts.escalated.toLocaleString()} escalations logged, all time →
             </button>
           )}
           {counts.parked_for_approval > 0 && (
             <button onClick={() => setOutcome("parked_for_approval")} className="text-amber hover:underline">
-              {counts.parked_for_approval} parked for approval, all time →
+              {counts.parked_for_approval.toLocaleString()} parked for approval, all time →
             </button>
           )}
           {uniqueResources > 0 && (
@@ -274,6 +274,14 @@ export function Decisions() {
           >
             Any action
           </button>
+          {/* The chips split every decision on the trail by what it proposed,
+              whatever its outcome, so they sum to the trail total, not to the
+              escalation count above. */}
+          {summary && summary.total > 0 && (
+            <span className="text-[11px] text-text-3" title="Every logged decision, split by the action it proposed, whatever its outcome">
+              all {summary.total.toLocaleString()} decisions by proposed action:
+            </span>
+          )}
           {ACTION_CLASSES.map((a) => {
             const n = actionClassCounts[a.value] ?? 0;
             if (n === 0) return null;
@@ -362,7 +370,20 @@ export function Decisions() {
         <>
           {isLoading && <Loading />}
           {isError && <ErrorNote message={(error as Error).message} />}
-          {!isLoading && items.length === 0 && (
+          {!isLoading && !isError && items.length === 0 && (outcome || actionClass) && (
+            <div className="rounded-lg border border-border-subtle bg-surface p-8 text-center space-y-2">
+              <p className="text-xs text-text-3">No decisions match this filter.</p>
+              {summary && summary.total > 0 && (
+                <p className="text-[11px] text-text-3">
+                  {summary.total.toLocaleString()} decisions are on the trail; none of them is {filterLabel(outcome, actionClass)}.
+                </p>
+              )}
+              <button onClick={() => { setOutcome(""); setActionClass(""); }} className="inline-block mt-2 text-[11px] text-teal hover:underline">
+                Show all decisions
+              </button>
+            </div>
+          )}
+          {!isLoading && !isError && items.length === 0 && !outcome && !actionClass && (
             <div className="rounded-lg border border-border-subtle bg-surface p-8 text-center space-y-2">
               <p className="text-xs text-text-3">No agent decisions yet.</p>
               <p className="text-[11px] text-text-3">
@@ -570,6 +591,22 @@ function DecisionCard({ decision: d, onSelect }: { decision: Decision; onSelect:
 
 function shortenArn(s: string): string {
   return shortenId(s, { keepArnType: true, maxLen: 60 });
+}
+
+// filterLabel names the active Show / action-class filter in the empty state.
+const OUTCOME_FILTER_LABEL: Record<string, string> = {
+  needs_action: "waiting on action",
+  safe_to_fix: "safe to fix",
+  observed: "observed (read-only)",
+  escalated: "escalated",
+  parked_for_approval: "waiting for approval",
+};
+
+function filterLabel(outcome: string, actionClass: string): string {
+  const parts = [];
+  if (outcome) parts.push(OUTCOME_FILTER_LABEL[outcome] ?? outcome.replace(/_/g, " "));
+  if (actionClass) parts.push(`a ${actionClass} proposal`);
+  return parts.join(" and ");
 }
 
 function OutcomeBadge({ outcome }: { outcome?: string }) {

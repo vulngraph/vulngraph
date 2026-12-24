@@ -7,6 +7,15 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
+// An Azure NSG is a security_group too, but the AWS rules do not read it: an
+// NSG allowing SSH from * is not "clean", and one denying 0.0.0.0/0 is not
+// "open". SGWorldOpen never grades one.
+func TestSGWorldOpen_OnlyGradesAWSGroups(t *testing.T) {
+	nsg := sg(`[{"protocol":"tcp","from_port":22,"to_port":22,"cidrs":["0.0.0.0/0"],"access":"deny"}]`)
+	nsg.Provider = asset.ProviderAzure
+	require.False(t, SGWorldOpen(nsg))
+}
+
 func sg(ingress string) asset.Asset {
 	return asset.Asset{ID: "sg-1", Name: "web", Type: "security_group", Provider: asset.ProviderAWS,
 		Metadata: map[string]string{"ingress": ingress}}

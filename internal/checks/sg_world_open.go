@@ -10,10 +10,15 @@ var sgWorldOpenChecks = []Check{
 	awsSGOpenHighRiskPorts, awsSGOpenUnauthorizedPort,
 }
 
-// SGWorldOpen reports whether a security group fails any of the world-open
-// ingress checks: the same verdict the posture findings give, so the graph's
-// world-open groups and the CSPM count of them are one set.
+// SGWorldOpen reports whether an AWS security group fails any of the
+// world-open ingress checks: the same verdict the posture findings give, so the
+// graph's world-open groups and the CSPM count of them are one set. The checks
+// read AWS rules; any other provider's security_group (an Azure NSG, with
+// sources such as * and Internet and deny rules) is not graded here.
 func SGWorldOpen(a asset.Asset) bool {
+	if a.Provider != asset.ProviderAWS {
+		return false
+	}
 	for _, c := range sgWorldOpenChecks {
 		if c.Violates(a) {
 			return true

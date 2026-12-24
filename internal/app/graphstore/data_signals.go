@@ -127,12 +127,18 @@ func assetPublicTier(a asset.Asset) int32 {
 	return publicTierNone
 }
 
-// securityGroupPublicTier grades a security group by its ingress: possible
+// securityGroupPublicTier grades an AWS security group by its ingress: possible
 // (configuration admits the internet) when it fails a world-open ingress check
 // (checks.SGWorldOpen, the posture findings' own verdict), unknown when its
 // ingress was not read, otherwise not public. A group is not itself reachable;
-// what it admits is what makes its members reachable.
+// what it admits is what makes its members reachable. Any other provider's
+// security_group (an Azure NSG, whose rules carry sources such as * and
+// Internet and deny entries) is unknown: the AWS rules cannot grade it, and a
+// 0 would read as a measured "not open".
 func securityGroupPublicTier(a asset.Asset) int32 {
+	if a.Provider != asset.ProviderAWS {
+		return publicTierUnknown
+	}
 	if checks.SGWorldOpen(a) {
 		return publicTierPossible
 	}

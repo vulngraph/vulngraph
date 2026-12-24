@@ -72,9 +72,35 @@ func TestShippedUnder(t *testing.T) {
 			want:     true,
 		},
 		{
-			name:     "binNMU of a version above the span is dropped",
+			// A later upload of the same upstream series than the list knows:
+			// what a stale list looks like.
+			name:     "newer upload than the list, same series, is kept",
+			pkg:      Package{Ecosystem: noble, Name: "curl", Version: "8.5.0-2ubuntu10.17"},
+			affected: []affectedPkg{entry(noble, "curl", "8.5.0-2ubuntu10.15", "8.5.0-2ubuntu10.16")},
+			want:     true,
+		},
+		{
+			name:     "binNMU of a newer upload, same series, is kept",
 			pkg:      Package{Ecosystem: "Debian:12", Name: "bash", Version: "5.2.15-9+b1"},
 			affected: []affectedPkg{entry("Debian:12", "bash", "5.2.15-2", "5.2.15-3")},
+			want:     true,
+		},
+		{
+			name:     "a newer upstream point release of the series is kept",
+			pkg:      Package{Ecosystem: noble, Name: "curl", Version: "8.5.1-1ubuntu1"},
+			affected: []affectedPkg{entry(noble, "curl", "8.5.0-2ubuntu10.16")},
+			want:     true,
+		},
+		{
+			name:     "above the list in another upstream series is dropped",
+			pkg:      Package{Ecosystem: noble, Name: "curl", Version: "8.6.0-1"},
+			affected: []affectedPkg{entry(noble, "curl", "8.5.0-2ubuntu10.15", "8.5.0-2ubuntu10.16")},
+			want:     false,
+		},
+		{
+			name:     "a higher epoch is another series",
+			pkg:      Package{Ecosystem: noble, Name: "curl", Version: "1:8.5.0-2ubuntu10.17"},
+			affected: []affectedPkg{entry(noble, "curl", "8.5.0-2ubuntu10.16")},
 			want:     false,
 		},
 		{
@@ -123,4 +149,20 @@ func TestShippedUnder_FiltersEachAdvisory(t *testing.T) {
 	require.Len(t, got, 1)
 	require.Equal(t, "B", got[0].ID)
 	require.Nil(t, ShippedUnder(p, nil))
+}
+
+func TestUpstreamSeries(t *testing.T) {
+	for v, want := range map[string]string{
+		"7.0.0-1021.22~24.04.1":       ":7.0",
+		"1:10.0p1-7+deb13u4":          "1:10.0",
+		"8.5.0-2ubuntu10.17":          ":8.5",
+		"2.78+ubuntu24.04":            ":2.78",
+		"2.78":                        ":2.78",
+		"5.2.15-2":                    ":5.2",
+		"20240203":                    ":20240203",
+		"2026b-0+deb12u1":             ":2026",
+		"3.20251202.1ubuntu0.24.04.1": ":3.20251202",
+	} {
+		require.Equal(t, want, upstreamSeries(v), v)
+	}
 }

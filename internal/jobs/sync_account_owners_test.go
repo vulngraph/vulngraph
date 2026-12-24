@@ -27,11 +27,16 @@ type fakeOrgStore struct {
 	err    error
 	// full makes every listing come back at the listing limit: truncated.
 	full bool
+	// errFor and fullFor fail or truncate one type's listing only.
+	errFor, fullFor string
 }
 
 func (f fakeOrgStore) ListByType(_ context.Context, t string, _ int) ([]asset.Asset, error) {
-	if f.full {
+	if f.full || t == f.fullFor {
 		return make([]asset.Asset, asset.TypeListingLimit), nil
+	}
+	if t == f.errFor {
+		return nil, errors.New("ch timeout")
 	}
 	return f.byType[t], f.err
 }
@@ -106,6 +111,16 @@ func TestStampTrustedAccountOwnership(t *testing.T) {
 		{name: "a truncated stored read leaves no member list", conns: conns, stored: fakeOrgStore{full: true},
 			role: trustingRole(memberAcct),
 			want: &checks.AccountOwnership{Connectors: map[string]string{}}},
+		// The organization read succeeded and is fresh, but its member
+		// listing did not complete: the members read so far are not the list.
+		{name: "a fresh organization whose member read failed is no member list", conns: conns,
+			stored: fakeOrgStore{byType: map[string][]asset.Asset{"aws_organization": freshOrg, "aws_org_account": freshMembers}, errFor: "aws_org_account"},
+			role:   trustingRole(memberAcct),
+			want:   &checks.AccountOwnership{Connectors: map[string]string{}}},
+		{name: "a fresh organization whose member read was truncated is no member list", conns: conns,
+			stored: fakeOrgStore{byType: map[string][]asset.Asset{"aws_organization": freshOrg}, fullFor: "aws_org_account"},
+			role:   trustingRole(memberAcct),
+			want:   &checks.AccountOwnership{Connectors: map[string]string{}}},
 		{name: "members without their organization are not a complete list", conns: conns, stored: storeOf(nil, freshMembers),
 			role: trustingRole(memberAcct),
 			want: &checks.AccountOwnership{Members: []string{memberAcct}, Connectors: map[string]string{}}},

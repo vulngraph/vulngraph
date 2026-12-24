@@ -125,12 +125,14 @@ type Queue struct {
 	// verdict already covers. DecisionsRead is how many the scan read.
 	DecisionsTotal int
 	DecisionsRead  int
+	// cut: the scan found a row past its cap.
+	cut bool
 }
 
 // Truncated reports whether the scan read fewer decisions than are pending:
 // clusters of the lowest-ranked classes may then be missing, or short of
 // some of their findings.
-func (q Queue) Truncated() bool { return q.DecisionsRead < q.DecisionsTotal }
+func (q Queue) Truncated() bool { return q.cut || q.DecisionsRead < q.DecisionsTotal }
 
 // ResolveInput is a governor's verdict on a queued cluster. Only FindingIDs
 // choose what is resolved; the action class, cluster key and fingerprints are

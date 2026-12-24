@@ -3,6 +3,7 @@ package govern
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -100,7 +101,44 @@ func TestQueueHandler_PagesAndRefusesABadLimit(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	require.Len(t, resp.Items, 1)
 	require.Equal(t, 3, resp.Total)
-	require.Equal(t, "1", resp.NextCursor)
+	require.NotEmpty(t, resp.NextCursor)
+}
+
+// The cursor names the last cluster of the page, so a cluster that lands
+// ahead of it between calls does not shift the next page onto a repeat; when
+// that cluster has left the queue the page resumes at its position and says
+// the cursor is stale instead of refusing it.
+func TestNewQueueResponse_CursorFollowsItsCluster(t *testing.T) {
+	q := Queue{Items: []QueueItem{{ClusterKey: "a"}, {ClusterKey: "b"}, {ClusterKey: "c"}}}
+	first, err := NewQueueResponse(q, "", 2)
+	require.NoError(t, err)
+
+	grown := Queue{Items: []QueueItem{{ClusterKey: "new"}, {ClusterKey: "a"}, {ClusterKey: "b"}, {ClusterKey: "c"}}}
+	next, err := NewQueueResponse(grown, first.NextCursor, 2)
+	require.NoError(t, err)
+	require.Equal(t, "c", next.Items[0].ClusterKey, "continues after b wherever b now is")
+	require.False(t, next.CursorStale)
+
+	shrunk := Queue{Items: []QueueItem{{ClusterKey: "c"}}}
+	next, err = NewQueueResponse(shrunk, first.NextCursor, 2)
+	require.NoError(t, err, "a shrunken queue does not refuse a cursor it issued")
+	require.True(t, next.CursorStale)
+	require.Empty(t, next.Items, "its position is past the end now")
+}
+
+// One row past the cap marks the queue truncated even when the count, read
+// apart from the scan, says nothing more is pending.
+func TestQueue_AnOverfullScanIsTruncatedWhateverTheCount(t *testing.T) {
+	entries := make([]reasoncache.Entry, pendingScanLimit+1)
+	for i := range entries {
+		entries[i] = reasoncache.Entry{FindingID: fmt.Sprintf("f%d", i), ActionClass: "observe", Outcome: "escalated"}
+	}
+	pending := fakePending{entries: entries, total: map[string]int{"observe": pendingScanLimit}}
+	q, err := svc(&fakeVerdicts{}, pending, fakeFindings{}, &fakeOutcomes{}, &fakeAudit{}).Queue(context.Background(), "")
+	require.NoError(t, err)
+	require.Equal(t, pendingScanLimit, q.DecisionsRead)
+	require.True(t, q.Truncated())
+	require.Greater(t, q.DecisionsTotal, q.DecisionsRead)
 }
 
 // A verdict finds its targets whatever the queue's scan window holds: a

@@ -11799,7 +11799,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestGetReviewQueue_PagesEveryCluster", Pkg: "./internal/app/mcp",
 		File: "internal/app/govern/handler.go",
-		Old:  "\t\tout.NextCursor = strconv.Itoa(end)\n",
+		Old:  "\t\tout.NextCursor = encodeQueueCursor(end, q.Items[end-1].ClusterKey)\n",
 		New:  "",
 		Why:  "a paged review queue gives no next_cursor, so the clusters after the first page are unreachable",
 	},
@@ -11928,6 +11928,20 @@ var mutations = []Mutation{
 		Old:  "all[i].Enabled && rows[i].AccountID == \"\"\n",
 		New:  "all[i].Enabled && accErr != nil\n",
 		Why:  "an enabled AWS connector with no resolved account reads as having none instead of unknown",
+	},
+	{
+		Guard: "TestNewQueueResponse_CursorFollowsItsCluster", Pkg: "./internal/app/govern",
+		File: "internal/app/govern/handler.go",
+		Old:  "\t\t\t\tstart, stale = i+1, false\n",
+		New:  "\t\t\t\tstart, stale = pos+0*i, false\n",
+		Why:  "a queue page continues at the old offset when a cluster lands ahead of the cursor, so the next page repeats one",
+	},
+	{
+		Guard: "TestQueue_AnOverfullScanIsTruncatedWhateverTheCount", Pkg: "./internal/app/govern",
+		File: "internal/app/govern/service.go",
+		Old:  "\tcut := len(entries) > pendingScanLimit\n",
+		New:  "\tcut := len(entries) > pendingScanLimit+1\n",
+		Why:  "a decision resolved between the capped scan and the count makes a cut queue read as complete",
 	},
 	{
 		Guard: "TestEveryPagedToolPagesARealList", Pkg: "./internal/app/mcp",

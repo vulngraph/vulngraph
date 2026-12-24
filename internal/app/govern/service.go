@@ -167,23 +167,32 @@ func (s *Service) WithPatterns(p PatternVerdicts) *Service {
 // server-side ahead of pendingScanLimit — "" means unfiltered. The result
 // counts the pending decisions against those read, so a cut is never silent.
 func (s *Service) Queue(ctx context.Context, actionClass string) (Queue, error) {
-	entries, err := s.pending.ListPending(ctx, pendingScanLimit, actionClass)
+	// One row past the cap says the scan was cut whatever the count, read
+	// apart from the scan, says: decisions can be resolved between the two.
+	entries, err := s.pending.ListPending(ctx, pendingScanLimit+1, actionClass)
 	if err != nil {
 		return Queue{}, fmt.Errorf("Queue: %w", err)
+	}
+	cut := len(entries) > pendingScanLimit
+	if cut {
+		entries = entries[:pendingScanLimit]
 	}
 	counts, err := s.pending.CountPending(ctx)
 	if err != nil {
 		return Queue{}, fmt.Errorf("Queue: %w", err)
 	}
-	q := Queue{DecisionsRead: len(entries)}
+	q := Queue{DecisionsRead: len(entries), cut: cut}
 	for class, n := range counts {
 		if actionClass == "" || class == actionClass {
 			q.DecisionsTotal += n
 		}
 	}
-	// Decisions can land between the scan and the count; the count is never
-	// below what was read.
+	// Decisions can land or resolve between the scan and the count; the
+	// count is never below what was read, nor equal to it after a cut.
 	q.DecisionsTotal = max(q.DecisionsTotal, q.DecisionsRead)
+	if cut {
+		q.DecisionsTotal = max(q.DecisionsTotal, q.DecisionsRead+1)
+	}
 	if len(entries) == 0 {
 		return q, nil
 	}
@@ -392,7 +401,10 @@ func (s *Service) annotateTeachingValue(ctx context.Context, items []QueueItem, 
 		if items[i].Count != items[j].Count {
 			return items[i].Count > items[j].Count
 		}
-		return items[i].WorstScore > items[j].WorstScore
+		if items[i].WorstScore != items[j].WorstScore {
+			return items[i].WorstScore > items[j].WorstScore
+		}
+		return items[i].ClusterKey < items[j].ClusterKey // a total order, so pages are stable
 	})
 	return items
 }
@@ -513,7 +525,12 @@ func clusterQueue(pending []reasoncache.Entry, byID map[string]finding.Finding) 
 		}
 		dominantResourceType[key] = best
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].WorstScore > out[j].WorstScore })
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].WorstScore != out[j].WorstScore {
+			return out[i].WorstScore > out[j].WorstScore
+		}
+		return out[i].ClusterKey < out[j].ClusterKey // a total order, so pages are stable
+	})
 	return out, dominantResourceType
 }
 

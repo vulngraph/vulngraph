@@ -5503,6 +5503,8 @@ export interface components {
             total: number;
             /** @description Present while clusters remain after this page. */
             next_cursor?: string;
+            /** @description The cursor's cluster has left the queue, so this page resumed at its position and a cluster may repeat or be skipped there. */
+            cursor_stale?: boolean;
             /** @description The scan read fewer pending decisions than exist (decisions_read below decisions_total): clusters of the lowest-ranked action classes may be missing, or short of some of their findings. action_class narrows the scan ahead of its cap. */
             truncated: boolean;
             /** @description Pending decisions in the asked action class (all of them when none is asked), including any a standing verdict already covers. */
@@ -9639,7 +9641,7 @@ export interface operations {
                 action_class?: "observe" | "remediate" | "modify" | "isolate" | "destroy";
                 /** @description Clusters per page (1-200). Absent returns every cluster. */
                 limit?: number;
-                /** @description next_cursor of the previous page. A cursor past the queue's end is a 400. */
+                /** @description next_cursor of the previous page. It names the page's last cluster, and the next page continues after it wherever it now is; when that cluster has left the queue the page resumes at its position with cursor_stale true. A cursor this queue did not issue is a 400. */
                 cursor?: string;
             };
             header?: never;

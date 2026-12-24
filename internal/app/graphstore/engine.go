@@ -9,6 +9,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/vulngraph/vulngraph/internal/app/explore"
 )
 
 // cypherMaxPathDepth caps variable-length paths in caller-supplied Cypher. An
@@ -87,6 +89,9 @@ type GraphQuerier interface {
 	// budget, which is spent across every row: once it runs out, Next returns
 	// ErrResultLimit.
 	QueryUntrusted(cypher string, budget ResultBudget) (ResultRows, error)
+	// NodeKey is the asset id of the node an ElementID from this read's
+	// results names, false when it names no stored node.
+	NodeKey(id explore.ElementID) (string, bool)
 }
 
 // ResultRows iterates one query's rows. Close must be called.

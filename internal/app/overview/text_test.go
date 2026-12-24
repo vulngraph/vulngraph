@@ -17,10 +17,10 @@ func TestText_RendersKnownSections(t *testing.T) {
 		"as of 2026-12-08T10:00:00Z",
 		"findings: 12 open; severity critical 2, high 10; score band urgent 3; top owners payments 7, unresolved 4, platform 1; environments prod 9, dev 3",
 		"graph: ready; 700 assets, 20 roles, 10 repos; built 2026-12-08T09:00:00Z",
-		"connectors: 7 (6 enabled, 1 synced ok, 2 partial, 1 stale); by type gcp 3, aws 2, github 2; oldest successful sync 2026-12-07T04:00:00Z; 1 enabled never synced",
+		"connectors: 7 (6 enabled: 1 synced ok, 2 partial, 1 stale, 1 pending, 1 error); by type gcp 3, aws 2, github 2; oldest successful sync 2026-12-07T04:00:00Z; 1 enabled never synced",
 		"changes (24h): new_exposure 1, new_asset 1",
-		"- new_exposure lb-1 (load_balancer) 2026-12-08T08:00:00Z",
-		"- new_asset vm-1 (ec2_instance) 2026-12-08T09:00:00Z",
+		"- new_exposure lb-1 (load_balancer, id arn:lb/1) 2026-12-08T08:00:00Z",
+		"- new_asset vm-1 (ec2_instance, id i-0001) 2026-12-08T09:00:00Z",
 		"suppressions: 2 active, 1 expire within 14 days, 1 expired",
 		"",
 	}, "\n")
@@ -75,14 +75,14 @@ func TestText_StaysUnderTheByteCapForALargeEstate(t *testing.T) {
 	}
 	var events []ChangeEvent
 	for range 50 {
-		events = append(events, ChangeEvent{Kind: long, Asset: long, AssetType: long, DetectedAt: t0})
+		events = append(events, ChangeEvent{Kind: long, Asset: long, AssetID: long, AssetType: long, Field: long, OldValue: long, NewValue: long, DetectedAt: t0})
 	}
 	oldest := t0
 	ov := Overview{
 		GeneratedAt:  t0,
 		Findings:     FindingsSection{Known: true, Open: 1 << 40, BySeverity: many("s"), ByBand: many("b"), TopOwners: owners, TopEnvironments: owners},
 		Graph:        GraphSection{Known: true, Ready: true, Assets: 1 << 40, Roles: 1 << 40, Repos: 1 << 40, LastBuiltAt: &oldest},
-		Connectors:   ConnectorsSection{Known: true, Total: 1 << 30, Enabled: 1 << 30, SyncOK: 1 << 30, NeverSucceeded: 1 << 30, ByType: many("t"), OldestSuccessAt: &oldest},
+		Connectors:   ConnectorsSection{Known: true, Total: 1 << 30, Enabled: 1 << 30, SyncOK: 1 << 30, Partial: 1 << 30, Stale: 1 << 30, Pending: 1 << 30, Errored: 1 << 30, NeverSucceeded: 1 << 30, ByType: many("t"), OldestSuccessAt: &oldest},
 		Changes:      ChangesSection{Known: true, ByKind: many("k"), CountsAtLeast: true, Events: events},
 		Suppressions: SuppressionsSection{Known: true, Active: 1 << 30, ExpiringSoon: 1 << 30, Expired: 1 << 30},
 	}

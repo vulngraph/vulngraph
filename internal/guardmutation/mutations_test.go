@@ -3214,8 +3214,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestOnlyTheAdapterImportsTheEngine", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/engine.go",
-		Old:  "\t\"errors\"\n\t\"time\"\n)",
-		New:  "\t\"errors\"\n\t\"time\"\n\n\t_ \"github.com/vulngraph/vulngraph/internal/graphmem\"\n)",
+		Old:  "\t\"github.com/vulngraph/vulngraph/internal/app/explore\"\n)",
+		New:  "\t\"github.com/vulngraph/vulngraph/internal/app/explore\"\n\t_ \"github.com/vulngraph/vulngraph/internal/graphmem\"\n)",
 		Why:  "an engine-neutral file importing the engine packages couples graphstore to the engine's internals instead of the GraphEngine seam the adapter implements",
 	},
 	{
@@ -9925,9 +9925,23 @@ var mutations = []Mutation{
 	{
 		Guard: "TestGet_AssemblesEverySection", Pkg: "./internal/app/overview",
 		File: "internal/app/overview/service.go",
-		Old:  "\t\tswitch c.Health(now) {\n",
-		New:  "\t\tswitch _ = now; connector.HealthOK {\n",
+		Old:  "\t\tsec.countHealth(c.Health(now))\n",
+		New:  "\t\t_ = now\n\t\tsec.countHealth(connector.HealthOK)\n",
 		Why:  "get_estate_overview counts every sync_status ok as synced, so partial and stale connectors read as healthy while Home says they are not",
+	},
+	{
+		Guard: "TestConnectorsSection_EveryHealthHasABucket", Pkg: "./internal/app/overview",
+		File: "internal/app/overview/service.go",
+		Old:  "\tcase connector.HealthError:\n\t\tsec.Errored++\n",
+		New:  "",
+		Why:  "an errored connector lands in no bucket, so the overview's buckets sum to less than enabled and the failing connector appears nowhere",
+	},
+	{
+		Guard: "TestHealthsListsEveryHealth", Pkg: "./internal/app/connector",
+		File: "internal/app/connector/domain.go",
+		Old:  "HealthPending, HealthError, HealthDisabled}",
+		New:  "HealthPending, HealthDisabled}",
+		Why:  "a Health left out of Healths is a state every tally that iterates it drops without a word",
 	},
 	{
 		Guard: "TestSlotsFullAtTheCapAreBusyNotThrottled", Pkg: "./internal/worklimit",
@@ -11249,4 +11263,6 @@ var extraGuards = []string{
 	"TestEvaluabilityHooksAreAnalysable",
 	"TestRequiredKeysGeneratedIsCurrent",
 	"TestReducedEvidenceAgreesWithTheFullAsset",
+	// Iterates connector.Healths, a production registry.
+	"TestConnectorsSection_EveryHealthHasABucket",
 }

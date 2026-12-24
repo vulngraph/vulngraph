@@ -288,6 +288,13 @@ func applyDriftFindings(events []DriftEvent, rows []driftFindingRow, known bool)
 	return events
 }
 
+// ImageTagMoved reports a container_image whose name changed. The image's id
+// is its content digest and its name the tag reference it was pulled by, so
+// the content did not change: the tag pointing at it did.
+func (e DriftEvent) ImageTagMoved() bool {
+	return e.Kind == DriftKindChanged && e.AssetType == "container_image" && e.Field == "name"
+}
+
 // whyDriftEvent returns a human-readable explanation of why this drift event occurred.
 func whyDriftEvent(e DriftEvent) string {
 	switch e.Kind {
@@ -339,6 +346,9 @@ func whyDriftEvent(e DriftEvent) string {
 		case "public_ip":
 			return fmt.Sprintf("Asset's public IP changed from %q to %q — verify this reassignment was expected.", e.OldValue, e.NewValue)
 		case "name":
+			if e.ImageTagMoved() {
+				return fmt.Sprintf("The tag this image digest is referenced by changed from %q to %q — a tag was moved or the image retagged; the image content (its digest) is unchanged.", e.OldValue, e.NewValue)
+			}
 			return fmt.Sprintf("Asset was renamed from %q to %q — confirm this was an intentional change.", e.OldValue, e.NewValue)
 		case "public_ip,name":
 			return "Asset's public IP and name both changed — review whether this resource was replaced or reconfigured."

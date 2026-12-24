@@ -185,3 +185,20 @@ func TestDriftEvents_SinceErrorNamesAParseableExample(t *testing.T) {
 		require.NoError(t, err, "every suggested example must parse")
 	}
 }
+
+// A container image's id is its digest and its name the tag it was pulled
+// by: a name change is a moved tag, and is not reported as a rename to
+// confirm. Other assets keep the rename wording.
+func TestWhyDriftEvent_ImageTagMoveIsNotARename(t *testing.T) {
+	img := DriftEvent{Kind: DriftKindChanged, AssetType: "container_image", Field: "name", OldValue: "registry/app:v1", NewValue: "registry/app:latest"}
+	require.True(t, img.ImageTagMoved())
+	why := whyDriftEvent(img)
+	require.Contains(t, why, "a tag was moved")
+	require.Contains(t, why, "digest) is unchanged")
+	require.NotContains(t, why, "renamed")
+
+	vm := img
+	vm.AssetType = "ec2_instance"
+	require.False(t, vm.ImageTagMoved())
+	require.Contains(t, whyDriftEvent(vm), "renamed")
+}

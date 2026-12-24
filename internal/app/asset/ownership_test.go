@@ -170,6 +170,13 @@ func TestNormalizeOwner(t *testing.T) {
 		" Payments ":     "payments",
 		"dev@acme.io":    "dev@acme.io",
 		"repo:acme/x":    "repo:acme/x",
+		// A case difference is the same owner. An email, its local part and a
+		// first name are not provably one person (no directory maps them on
+		// this path), so they stay three owners rather than being guessed into
+		// one.
+		"Jane.Doe@Example.COM": "jane.doe@example.com",
+		"jane.doe":             "jane.doe",
+		"Jane":                 "jane",
 	} {
 		assert.Equal(t, want, NormalizeOwner(in), in)
 	}

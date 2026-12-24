@@ -32,11 +32,27 @@ func (a savedQueryCypherAdapter) RunForSavedQuery(ctx context.Context, cypher st
 		Rows:      make([]string, 0, len(out.Rows)),
 		Truncated: out.Truncated,
 	}
+	returned := make(map[string]bool, len(out.Nodes))
 	for _, n := range out.Nodes {
 		res.NodeIDs = append(res.NodeIDs, n.ID)
+		returned[n.ID] = true
 	}
+	// An edge endpoint the query did not return keys as "", as it did before
+	// results named such endpoints, so a scheduled detection's baseline stays
+	// comparable and does not re-fire on upgrade.
+	keyEnd := func(id string) string {
+		if returned[id] {
+			return id
+		}
+		return ""
+	}
+	seenKey := make(map[string]bool, len(out.Edges))
 	for _, e := range out.Edges {
-		res.EdgeKeys = append(res.EdgeKeys, e.SrcID+"|"+e.EdgeType+"|"+e.DstID)
+		k := keyEnd(e.SrcID) + "|" + e.EdgeType + "|" + keyEnd(e.DstID)
+		if !seenKey[k] {
+			seenKey[k] = true
+			res.EdgeKeys = append(res.EdgeKeys, k)
+		}
 	}
 	// One id map for the whole result: RETURN a, collect(r) or a bare
 	// collect(r) can carry a relationship whose endpoint node sits in another

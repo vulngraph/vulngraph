@@ -58,8 +58,10 @@ type GraphSection struct {
 	LastBuiltAt *time.Time `json:"last_built_at"`
 }
 
-// ConnectorsSection summarises configured connectors. SyncOK, Partial, Stale
-// and NeverSucceeded count enabled connectors only; OldestSuccessAt is the
+// ConnectorsSection summarises configured connectors. SyncOK, Partial, Stale,
+// Pending and Errored are one bucket per connector.Health of an enabled
+// connector, so they sum to Enabled. NeverSucceeded counts enabled connectors
+// with no successful sync, whatever their health; OldestSuccessAt is the
 // oldest last successful sync among enabled connectors that have one (nil when
 // none has). SyncOK is connector.Health ok, the same "synced" Home counts: a
 // connector whose last sync finished partial or that went stale is not in it.
@@ -71,15 +73,25 @@ type ConnectorsSection struct {
 	SyncOK          int            `json:"sync_ok"`
 	Partial         int            `json:"partial"`
 	Stale           int            `json:"stale"`
+	Pending         int            `json:"pending"`
+	Errored         int            `json:"error"`
 	NeverSucceeded  int            `json:"never_succeeded"`
 	OldestSuccessAt *time.Time     `json:"oldest_success_at"`
 }
 
-// ChangeEvent is one recent inventory change.
+// ChangeEvent is one recent inventory change. Asset is the display name (the
+// id when there is none); AssetID tells apart two assets that share a name,
+// such as two image digests pulled by one tag. Field, OldValue and NewValue
+// say what changed, when the change is a field edit: Field is image_tag for
+// a container image whose tag reference moved (its digest, the id, did not).
 type ChangeEvent struct {
 	Kind       string    `json:"kind"`
 	Asset      string    `json:"asset"`
+	AssetID    string    `json:"asset_id"`
 	AssetType  string    `json:"asset_type"`
+	Field      string    `json:"field,omitempty"`
+	OldValue   string    `json:"old_value,omitempty"`
+	NewValue   string    `json:"new_value,omitempty"`
 	DetectedAt time.Time `json:"detected_at"`
 }
 

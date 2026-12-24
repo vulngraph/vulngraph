@@ -139,6 +139,23 @@ type converter struct {
 	sets *propSets
 }
 
+// NodeKey is the id property of the node id names in snap, for a relationship
+// whose endpoint the result did not return. It is false for an id that names
+// no stored node (a rel, a virtual table's row, an offset past the table).
+func (c *Catalog) NodeKey(snap *graphmem.Snapshot, id explore.ElementID) (string, bool) {
+	for i := range c.nodes {
+		t := &c.nodes[i]
+		if t.tableID != id.TableID {
+			continue
+		}
+		if !t.backed || id.Offset >= uint64(snap.NodeCount(t.label)) {
+			return "", false
+		}
+		return snap.NodeID(graphmem.NodeRef{Label: t.label, Row: uint32(id.Offset)}), true
+	}
+	return "", false
+}
+
 func (cv *converter) id(table, offset uint64) explore.ElementID {
 	return explore.ElementID{TableID: table, Offset: offset}
 }

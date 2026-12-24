@@ -63,7 +63,7 @@ system. At phone width tables keep their key columns and the page never scrolls 
 | Data | Data stores by likely data class, with public access and encryption at rest; what was never observed reads unknown |
 | Domains | Monitored domains and look-alike domains found for them |
 | Cost | Billed resources carrying serious findings, and the state of AWS billing collection |
-| Settings → Connectors | Each connector's health: `ok`, `partial`, `stale`, `pending`, `error` or `disabled`. A partial sync's note names what it did not read and why |
+| Settings → Connectors | Each connector's health: `ok`, `in_progress`, `partial`, `stale`, `pending`, `error` or `disabled`. A partial sync's note names what it did not read and why; an in-progress one also lists when each part was last read in full |
 
 1. Go to **Settings → Connectors → Add connector**, choose the provider **demo**, give it a name and create it.
 2. Click **Sync now**.
@@ -201,7 +201,8 @@ database users cannot change the schema or rewrite the audit log
 | Port 8080 is in use | Stop what is using it, or change the published port in `docker-compose.yml`. |
 | The build or the stack runs out of memory | Give Docker at least 6 GB and 4 CPUs, or use the switches in step 1. |
 | A connector shows an error | Open it under **Settings → Connectors** for the message. A permission error names the missing grant. The advice under it follows the error: credentials and permissions only for a refused credential or missing permission; a cancelled or timed-out read says it was interrupted, not refused, and the next sync retries it. |
-| A connector shows `partial` | The sync finished but did not read everything. Its note names what was not read, where and why (a missing permission, a throttle, a region the collector's network cannot reach, or the time budget). A large account that runs out of its time budget is read in full over the next syncs. |
+| A connector shows `in progress` (amber) | Only a budget left the sync partial: the time budget, a read budget or a rate limit, or a region the collector's network cannot reach. What it read is current, and a large account or installation is read in full over the next syncs. Nothing needs fixing unless a region stays unreachable (check the collector's egress). |
+| A connector shows `partial` (red) | The sync finished but something no budget explains was not read. Its note names what, where and why (a missing permission, a failed read). Fix the cause; another sync will not. |
 | Reachability or a blast radius reads "not measured" or "unmeasured" | No current correlation sweep covers the asset (the worker has not completed one in 48 hours, or the asset is newer than the last one), or the graph does not walk out of that asset type. The served graph's "not reached" expires with the sweep behind it, and a failed sweep queues a graph rebuild. Check `docker compose logs worker` for correlation errors. |
 
 ## Upgrading and removing

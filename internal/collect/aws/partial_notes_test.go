@@ -94,6 +94,62 @@ func TestPartialNotes_Apply(t *testing.T) {
 	})
 }
 
+// BudgetOnly: a sweep is a budget only when every cause is one. A read that
+// failed while the sweep was live, or a reason no budget helper added, is a
+// gap; one that failed after the sweep's deadline, or at global services'
+// share, is the budget.
+func TestPartialNotes_BudgetOnly(t *testing.T) {
+	sweep := func(t *testing.T, fn func(sweepCtx context.Context, cutSweep func(), result *collect.Result)) collect.Result {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ctx, notes := withPartialNotes(ctx)
+		res := collect.Result{Partial: true}
+		fn(ctx, cancel, &res)
+		notes.apply(&res)
+		return res
+	}
+	for _, tc := range []struct {
+		name string
+		fn   func(ctx context.Context, cutSweep func(), res *collect.Result)
+		want bool
+	}{
+		{"only the deadline (unread scopes)", func(context.Context, func(), *collect.Result) {}, true},
+		{"a read cut after the sweep ended", func(ctx context.Context, cutSweep func(), _ *collect.Result) {
+			cutSweep()
+			notePartial(ctx, "eu-west-1", "lambda", "timed out")
+		}, true},
+		{"a share cut and an unreachable region", func(ctx context.Context, _ func(), res *collect.Result) {
+			budgetReason(ctx, res, "global services used their share of the collection budget")
+			budgetReason(ctx, res, "1 region not fully read, unreachable from the collector's network")
+		}, true},
+		{"a read under global services' share", func(ctx context.Context, _ func(), _ *collect.Result) {
+			share, cancel := context.WithCancelCause(ctx)
+			cancel(errGlobalServicesShare)
+			notePartial(share, "", "iam", "timed out")
+		}, true},
+		{"a read that failed while the sweep was live", func(ctx context.Context, _ func(), _ *collect.Result) {
+			notePartial(ctx, "eu-west-1", "lambda", "access denied")
+		}, false},
+		{"a reason no budget helper added", func(_ context.Context, _ func(), res *collect.Result) {
+			res.PartialReasons = append(res.PartialReasons, "the account's regions could not be listed")
+		}, false},
+		{"a budget beside a gap", func(ctx context.Context, _ func(), res *collect.Result) {
+			budgetReason(ctx, res, "1 region not fully read, unreachable from the collector's network")
+			notePartial(ctx, "", "iam", "access denied")
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, sweep(t, tc.fn).BudgetOnly)
+		})
+	}
+	t.Run("a complete sweep is not a budget", func(t *testing.T) {
+		_, notes := withPartialNotes(t.Context())
+		var res collect.Result
+		notes.apply(&res)
+		require.False(t, res.BudgetOnly)
+	})
+}
+
 // The connector's note is the only place its owner reads why a sweep was
 // partial. Every way a sweep can come back partial must name what was not
 // read, where and why, never leave the generic fallback.
@@ -140,7 +196,7 @@ var partialFlagExempt = map[string]string{
 // TestEveryAWSPartialFlagNamesItsCause makes "partial without a reason"
 // unrepresentable in this collector: every statement that sets a partial flag
 // to true must, in the same block, say why (notePartial, an ecsSweep's unread,
-// or a PartialReasons entry). Propagating a sub-collector's flag (x = x || y)
+// a PartialReasons entry, or budgetReason, which adds one). Propagating a sub-collector's flag (x = x || y)
 // is not checked here: the sub-collector named the cause where it set it.
 func TestEveryAWSPartialFlagNamesItsCause(t *testing.T) {
 	entries, err := os.ReadDir(".")
@@ -229,7 +285,7 @@ func namesCause(stmts []ast.Stmt) bool {
 			}
 			switch f := call.Fun.(type) {
 			case *ast.Ident:
-				if f.Name == "notePartial" {
+				if f.Name == "notePartial" || f.Name == "budgetReason" {
 					return true
 				}
 			case *ast.SelectorExpr:

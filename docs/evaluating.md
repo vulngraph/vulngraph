@@ -113,7 +113,8 @@ result looks clean. The code is written against that failure:
   radius no current correlation sweep stands behind is unmeasured, not 0, and an AWS role's is a floor
   ("at least N"); internet reach without a fresh exposure sweep is unknown, not contained, even in a
   graph built before the sweep went stale; a package is contained only when every place it runs was
-  read; and a sync that did not read everything is `partial` and names what it missed.
+  read; and a sync that did not read everything names what it missed and is `partial`, or `in_progress`
+  only when a budget alone explains it and every part it skipped was read in full within 24 hours.
 - **Completeness is proven before anything is deleted.** A sweep that did not list every page cannot mark
   resources as gone or findings as fixed.
 - **The gaps are written down.** [Known limitations](known-limitations.md) lists what it does not model, such

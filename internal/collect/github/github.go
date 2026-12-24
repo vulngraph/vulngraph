@@ -232,11 +232,12 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	if len(reads.panicked) > 0 {
 		return collect.Result{}, fmt.Errorf("Collect: sweep phases panicked: %v", reads.panicked)
 	}
-	ghasFindings, ghasClosed, ghasReasons, alertCov := reads.ghas.findings, reads.ghas.closed, reads.ghasReasons, reads.alertCov
+	ghasFindings, ghasClosed, causes, alertCov := reads.ghas.findings, reads.ghas.closed, reads.ghasCauses, reads.alertCov
+	causes.other = causes.other || reposPartial
 	branchProtection, reviews, ruleStates := reads.branchProtection, reads.reviews, reads.ruleStates
 	repoSettings, codeowners, codeownersFile, contextFiles := reads.repoSettings, reads.codeowners, reads.codeownersFile, reads.contextFiles
 	if ctx.Err() != nil {
-		return earlyCutResult(repos, reads.ghasRead, reads.ghas, ghasReasons), nil
+		return earlyCutResult(repos, reads.ghasRead, reads.ghas, causes), nil
 	}
 	if reads.priorErr != nil {
 		return collect.Result{}, fmt.Errorf("Collect: prior GitHub visibility: %w", reads.priorErr)
@@ -256,12 +257,15 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		return collect.Result{}, fmt.Errorf("Collect: sbom phase panicked")
 	}
 	pkgAssets, edges, sbomCoverage, sbomRollup := repoReads.pkgAssets, repoReads.pkgEdges, repoReads.sbomCoverage, repoReads.sbomRollup
-	partialReasons := slices.Clone(ghasReasons)
 	if reason := sbomRollup.reason(); reason != "" {
 		log.FromContext(ctx).Warn().Int("read", sbomRollup.read).Int("deferred", sbomRollup.skipped).
 			Int("rate_limited", sbomRollup.rateLimited).Int("not_enabled", sbomRollup.notEnabled).
 			Int("failed", sbomRollup.failed).Msg("github: sbom sweep left repositories unread")
-		partialReasons = append(partialReasons, reason)
+		if sbomRollup.failed > 0 {
+			causes.gap(reason)
+		} else {
+			causes.budget(reason)
+		}
 	}
 	workflows := sources.Workflows
 	for i := range appInventory.Assets {
@@ -345,7 +349,9 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	// reposPartial: the repo list paged out early (rate-limit/5xx), so repos on
 	// the un-fetched pages are missing from Assets — mark the result partial so
 	// the sync worker does not mistake them for deleted.
-	result := collect.Result{Assets: assets, Edges: edges, Findings: findings, Partial: reposPartial || len(partialReasons) > 0, PartialReasons: partialReasons, ClosedFindings: ghasClosed}
+	partial := reposPartial || len(causes.reasons) > 0
+	result := collect.Result{Assets: assets, Edges: edges, Findings: findings, Partial: partial, PartialReasons: causes.reasons,
+		BudgetOnly: partial && !causes.other, ClosedFindings: ghasClosed}
 	result.ClosedFindings = append(result.ClosedFindings, workflowClosures(baseURL, repos, prior, workflows, appInventory)...)
 
 	// Only authoritative complete listings license retirement. Workflow and

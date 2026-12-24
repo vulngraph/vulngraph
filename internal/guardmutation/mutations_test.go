@@ -302,7 +302,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestResponseContractGHASPageCapAndNullMustReportIncomplete", Pkg: "./internal/collect/github",
 		File: "internal/collect/github/ghas.go",
-		Old:  "return all, closed, reasons", New: "return all, closed, nil",
+		Old:  "return all, closed, causes, cov", New: "return all, closed, partialCauses{}, cov",
 		Why: "incomplete alert reads must propagate through the collector's aggregate coverage",
 	},
 	{
@@ -8857,14 +8857,14 @@ var mutations = []Mutation{
 	{
 		Guard: "TestRunGlobalScope_HeldToItsShare", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/unread.go",
-		Old:  "\t\t\tresult.PartialReasons = append(result.PartialReasons, shareCutReason(share, budget, unfinished))\n",
+		Old:  "\t\t\tbudgetReason(ctx, result, shareCutReason(share, budget, unfinished))\n",
 		New:  "\t\t\t_ = unfinished\n",
 		Why:  "a share cut is not named, so the connector note falls back to the generic text though the collection budget did not run out",
 	},
 	{
 		Guard: "TestCollect_GlobalServicesHoldOnlyTheirShare", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/unread.go",
-		Old:  "\t\t\tresult.PartialReasons = append(result.PartialReasons, shareCutReason(share, budget, unfinished))\n",
+		Old:  "\t\t\tbudgetReason(ctx, result, shareCutReason(share, budget, unfinished))\n",
 		New:  "\t\t\t_ = unfinished\n",
 		Why:  "a sweep whose global services were cut at their share says nothing of it in the connector note",
 	},
@@ -9480,14 +9480,14 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCollect_UnreachableRegionIsSkippedFast", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/aws.go",
-		Old:  "\tunreachable.apply(&result)\n",
+		Old:  "\tunreachable.apply(ctx, &result)\n",
 		New:  "\t_ = unreachable\n",
 		Why:  "the connector's note does not say the region was unreachable, so a network fault reads as a slow account or a permission gap",
 	},
 	{
 		Guard: "TestUnreachableRegionsApply", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/region_reach.go",
-		Old:  "result.PartialReasons = append(result.PartialReasons, fmt.Sprintf(\n\t\t\"%d %s not fully read",
+		Old:  "budgetReason(ctx, result, fmt.Sprintf(\n\t\t\"%d %s not fully read",
 		New:  "_ = append(result.PartialReasons, fmt.Sprintf(\n\t\t\"%d %s not fully read",
 		Why:  "an unreachable region flags the sweep partial without saying why, so the owner cannot tell an egress problem from a permission one",
 	},
@@ -10196,7 +10196,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCollect_SBOMRollupReachesThePartialReasons", Pkg: "./internal/collect/github",
 		File: "internal/collect/github/github.go",
-		Old:  "\t\tpartialReasons = append(partialReasons, reason)\n",
+		Old:  "\t\tif sbomRollup.failed > 0 {\n\t\t\tcauses.gap(reason)\n\t\t} else {\n\t\t\tcauses.budget(reason)\n\t\t}\n",
 		New:  "\t\t_ = reason\n",
 		Why: "the SBOM rollup is logged but never reaches the connector, so an operator sees a partial sweep with no " +
 			"reason",
@@ -11105,6 +11105,48 @@ var mutations = []Mutation{
 		Old:  "\t\tEnabled: h.Enabled, SyncStatus: h.SyncStatus, SyncError: h.SyncError,\n",
 		New:  "\t\tEnabled: h.Enabled, SyncStatus: h.SyncStatus,\n",
 		Why:  "an AWS Organizations member whose sync finished partial on a missing permission shows a green ok",
+	},
+	{
+		Guard: "TestConnectorHealth", Pkg: "./internal/app/connector",
+		File: "internal/app/connector/domain.go",
+		Old:  "\t\tif c.PartialCause.Budget() {\n",
+		New:  "\t\tif true {\n",
+		Why:  "a connector partial for a permission gap or an unclassified cause shows amber in progress, hiding the gap",
+	},
+	{
+		Guard: "TestRecordSyncNoted_KeepsTheCauseOnlyForAPartialSuccess", Pkg: "./internal/app/connector",
+		File: "internal/app/connector/service.go",
+		Old:  "\tif runErr != nil || !partial {\n\t\tcause = \"\"\n\t}\n",
+		New:  "",
+		Why:  "a failed or complete sync keeps a budget cause, so a later partial note reads as in progress",
+	},
+	{
+		Guard: "TestSyncPartialCause", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_budget.go",
+		Old:  "\t\tif now.Sub(last) > connector.DefaultStaleAfter {\n",
+		New:  "\t\tif false {\n",
+		Why:  "a scope no sweep reaches any more (one repository too big for the budget) reads as in progress forever",
+	},
+	{
+		Guard: "TestSyncPartialCause", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_budget.go",
+		Old:  "\tif !onlyBudget || !res.BudgetOnly || len(res.ReadScopes) == 0 {\n",
+		New:  "\tif !onlyBudget || !res.BudgetOnly {\n",
+		Why:  "a sweep that read nothing in full reads as in progress, though the next one starts from the same place",
+	},
+	{
+		Guard: "TestPartialNotes_BudgetOnly", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/partial_notes.go",
+		Old:  "\tn.other = n.other || !n.budgetCut(ctx)\n",
+		New:  "",
+		Why:  "an AWS read denied while the sweep was live counts as the budget, so a permission gap shows amber in progress",
+	},
+	{
+		Guard: "TestGHASCauses", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas.go",
+		Old:  "\t\tout.gap(fmt.Sprintf(\"GitHub alert reads failed",
+		New:  "\t\tout.budget(fmt.Sprintf(\"GitHub alert reads failed",
+		Why:  "failed GitHub alert reads count as a rate limit, so the connector shows in progress over a real failure",
 	},
 	{
 		Guard: "TestRecordSyncNoted", Pkg: "./internal/app/connector",

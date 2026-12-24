@@ -163,7 +163,8 @@ func (r *PGRepo) Delete(ctx context.Context, id string) error {
 // an outright failure) resets it to 0. See Connector.SyncStreak.
 //
 // partial advances partial_streak independently — see Connector.PartialStreak.
-func (r *PGRepo) SetSyncResult(ctx context.Context, id string, status SyncStatus, syncErr string, at time.Time, cleanNoOp, partial bool) error {
+// cause is stored as partial_cause — see Connector.PartialCause.
+func (r *PGRepo) SetSyncResult(ctx context.Context, id string, status SyncStatus, syncErr string, at time.Time, cleanNoOp, partial bool, cause PartialCause) error {
 	params := sqlcgen.SetConnectorSyncResultParams{
 		ID:           id,
 		SyncStatus:   string(status),
@@ -171,6 +172,7 @@ func (r *PGRepo) SetSyncResult(ctx context.Context, id string, status SyncStatus
 		LastSyncedAt: pgtype.Timestamptz{Time: at, Valid: true},
 		CleanNoOp:    cleanNoOp,
 		Partial:      partial,
+		PartialCause: string(cause),
 	}
 	// Advance last_success_at only on success; on failure it stays NULL here and
 	// the query's COALESCE preserves the prior success timestamp.
@@ -424,6 +426,19 @@ func (r *PGRepo) ScopeReads(ctx context.Context, connectorID string) (map[string
 	return out, nil
 }
 
+// AllScopeReads returns every connector's scope reads, oldest first.
+func (r *PGRepo) AllScopeReads(ctx context.Context) (map[string][]ScopeRead, error) {
+	rows, err := r.q.ListAllConnectorScopeReads(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("AllScopeReads: %w", err)
+	}
+	out := map[string][]ScopeRead{}
+	for _, row := range rows {
+		out[row.ConnectorID] = append(out[row.ConnectorID], ScopeRead{Scope: row.Scope, ReadAt: row.ReadAt})
+	}
+	return out, nil
+}
+
 // SetEnabled enables or disables a connector. Discovery uses it on org
 // children; disabling never deletes the child or its collected data.
 func (r *PGRepo) SetEnabled(ctx context.Context, id string, enabled bool) error {
@@ -478,7 +493,7 @@ func (r *PGRepo) ListOrgAccounts(ctx context.Context, orgID string) ([]OrgAccoun
 			h := &ChildHealth{
 				Enabled: row.ChildEnabled.Bool, SyncStatus: SyncStatus(row.ChildSyncStatus.String),
 				SyncError: row.ChildSyncError.String, CreatedAt: row.ChildCreatedAt.Time,
-				PartialStreak: row.ChildPartialStreak.Int32,
+				PartialStreak: row.ChildPartialStreak.Int32, PartialCause: PartialCause(row.ChildPartialCause.String),
 			}
 			if row.ChildLastSuccessAt.Valid {
 				t := row.ChildLastSuccessAt.Time
@@ -521,6 +536,7 @@ func toStored(row sqlcgen.Connector) storedConnector {
 		SyncFingerprint: row.SyncFingerprint,
 		SyncStreak:      row.SyncStreak,
 		PartialStreak:   row.PartialStreak,
+		PartialCause:    PartialCause(row.PartialCause),
 		Mode:            mode,
 		CreatedAt:       row.CreatedAt,
 		UpdatedAt:       row.UpdatedAt,

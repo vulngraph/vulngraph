@@ -9,6 +9,8 @@ import (
 	"context"
 	"strings"
 	"time"
+
+	"github.com/vulngraph/vulngraph/internal/app/connector"
 )
 
 // recordSyncTimeout bounds the failure-recording write with its own fresh
@@ -24,7 +26,7 @@ const recordSyncTimeout = 5 * time.Second
 // *connector.Service so a unit test can supply a trivial fake without
 // implementing connector.Repo's full (unexported-return-type) interface.
 type syncRecorder interface {
-	RecordSyncNoted(ctx context.Context, id string, runErr error, note string, at time.Time, cleanNoOp, partial bool) error
+	RecordSyncNoted(ctx context.Context, id string, runErr error, note string, at time.Time, cleanNoOp, partial bool, cause connector.PartialCause) error
 }
 
 // recordSync persists a sync outcome on a context detached from the job's own
@@ -36,7 +38,7 @@ type syncRecorder interface {
 // automated health signal (LastSuccessAt) never sees that a phase kept
 // getting skipped.
 func recordSync(ctx context.Context, connectors syncRecorder, id string, runErr error, cleanNoOp, partial bool) error {
-	return recordSyncNoted(ctx, connectors, id, runErr, "", cleanNoOp, partial)
+	return recordSyncNoted(ctx, connectors, id, runErr, "", cleanNoOp, partial, "")
 }
 
 // syncNote is the connector's note for a sync that succeeded partially: why the
@@ -57,13 +59,14 @@ func syncNote(budgetNote string, reasons []string, more ...string) string {
 	return strings.Join(parts, "; ")
 }
 
-// recordSyncNoted is recordSync with the reason a successful sync was partial.
-func recordSyncNoted(ctx context.Context, connectors syncRecorder, id string, runErr error, note string, cleanNoOp, partial bool) error {
+// recordSyncNoted is recordSync with the reason a successful sync was partial,
+// and whether a budget alone explains it (syncPartialCause).
+func recordSyncNoted(ctx context.Context, connectors syncRecorder, id string, runErr error, note string, cleanNoOp, partial bool, cause connector.PartialCause) error {
 	runErr = syncOutcome(ctx, runErr)
 	cleanNoOp = cleanNoOp && runErr == nil
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordSyncTimeout)
 	defer cancel()
-	return connectors.RecordSyncNoted(writeCtx, id, runErr, note, time.Now(), cleanNoOp, partial)
+	return connectors.RecordSyncNoted(writeCtx, id, runErr, note, time.Now(), cleanNoOp, partial, cause)
 }
 
 // Best-effort tail work can observe cancellation after mandatory writes have

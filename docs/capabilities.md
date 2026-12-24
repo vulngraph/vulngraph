@@ -46,7 +46,8 @@ connector has one `health`, used by the connector chips, the AWS Organizations p
 | Health | Means |
 |---|---|
 | `ok` | The last sync completed and left no note, and a sync succeeded within 24 hours |
-| `partial` | The last sync finished but its note names unread scopes or a missing permission, or three syncs in a row were partial |
+| `in_progress` | Shown amber. The last sync finished partial only because a budget ran out: the collection time budget, the per-sweep SBOM read budget or GitHub's rate limit, or (AWS) regions the collector's network cannot reach. It read some parts in full, and every part it left unread was read in full within 24 hours, so the next sync continues with the rest (for example `read 433 of 1044 repositories; the next sync continues with the rest`). `partial_cause` says `budget` or `unreachable`, and the connectors page lists when each part (region, repository) was last read in full |
+| `partial` | Shown red. The last sync finished but its note names something no budget explains (a missing permission, a failed read, or a cause nobody classified), or three syncs in a row were partial; also a budget-limited sync that read nothing in full, or left a part unread for over 24 hours |
 | `stale` | No successful sync within 24 hours (of creation, for one that never succeeded) |
 | `pending` | No sync has finished yet |
 | `error` | The last sync failed |

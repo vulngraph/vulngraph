@@ -32,7 +32,7 @@ func (q *Queries) CompleteAssetRetirements(ctx context.Context, arg CompleteAsse
 const createConnector = `-- name: CreateConnector :one
 INSERT INTO connectors (type, name, config_enc, enabled, event_source)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at
+RETURNING id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at, partial_cause
 `
 
 type CreateConnectorParams struct {
@@ -73,6 +73,7 @@ func (q *Queries) CreateConnector(ctx context.Context, arg CreateConnectorParams
 		&i.DiskScanEnabledBy,
 		&i.DiskScanEnabledAt,
 		&i.DeletionObservedAt,
+		&i.PartialCause,
 	)
 	return i, err
 }
@@ -153,7 +154,7 @@ func (q *Queries) GetAssetDeletions(ctx context.Context, assetIds []string) ([]G
 }
 
 const getConnector = `-- name: GetConnector :one
-SELECT id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at FROM connectors WHERE id = $1
+SELECT id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at, partial_cause FROM connectors WHERE id = $1
 `
 
 func (q *Queries) GetConnector(ctx context.Context, id string) (Connector, error) {
@@ -180,6 +181,7 @@ func (q *Queries) GetConnector(ctx context.Context, id string) (Connector, error
 		&i.DiskScanEnabledBy,
 		&i.DiskScanEnabledAt,
 		&i.DeletionObservedAt,
+		&i.PartialCause,
 	)
 	return i, err
 }
@@ -248,7 +250,8 @@ SELECT a.org_connector_id, a.account_id, a.name, a.email, a.aws_state, a.ou_path
        a.first_seen_at, a.last_seen_at, a.status_changed_at,
        c.enabled AS child_enabled, c.sync_status AS child_sync_status,
        c.sync_error AS child_sync_error, c.last_success_at AS child_last_success_at,
-       c.created_at AS child_created_at, c.partial_streak AS child_partial_streak
+       c.created_at AS child_created_at, c.partial_streak AS child_partial_streak,
+       c.partial_cause AS child_partial_cause
 FROM aws_org_accounts a
 LEFT JOIN connectors c ON c.id = a.child_connector_id
 WHERE a.org_connector_id = $1
@@ -274,6 +277,7 @@ type ListAWSOrgAccountsRow struct {
 	ChildLastSuccessAt pgtype.Timestamptz
 	ChildCreatedAt     pgtype.Timestamptz
 	ChildPartialStreak pgtype.Int4
+	ChildPartialCause  pgtype.Text
 }
 
 // The org connector's discovered accounts, joined with each child connector's
@@ -306,7 +310,34 @@ func (q *Queries) ListAWSOrgAccounts(ctx context.Context, orgConnectorID string)
 			&i.ChildLastSuccessAt,
 			&i.ChildCreatedAt,
 			&i.ChildPartialStreak,
+			&i.ChildPartialCause,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllConnectorScopeReads = `-- name: ListAllConnectorScopeReads :many
+SELECT connector_id, scope, read_at FROM connector_scope_reads
+ORDER BY connector_id, read_at, scope
+`
+
+// Every connector's scope reads at once, oldest first, for the connector list.
+func (q *Queries) ListAllConnectorScopeReads(ctx context.Context) ([]ConnectorScopeRead, error) {
+	rows, err := q.db.Query(ctx, listAllConnectorScopeReads)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ConnectorScopeRead
+	for rows.Next() {
+		var i ConnectorScopeRead
+		if err := rows.Scan(&i.ConnectorID, &i.Scope, &i.ReadAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -347,7 +378,7 @@ func (q *Queries) ListConnectorScopeReads(ctx context.Context, connectorID strin
 }
 
 const listConnectors = `-- name: ListConnectors :many
-SELECT id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at FROM connectors ORDER BY type, name
+SELECT id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at, partial_cause FROM connectors ORDER BY type, name
 `
 
 func (q *Queries) ListConnectors(ctx context.Context) ([]Connector, error) {
@@ -380,6 +411,7 @@ func (q *Queries) ListConnectors(ctx context.Context) ([]Connector, error) {
 			&i.DiskScanEnabledBy,
 			&i.DiskScanEnabledAt,
 			&i.DeletionObservedAt,
+			&i.PartialCause,
 		); err != nil {
 			return nil, err
 		}
@@ -422,7 +454,7 @@ func (q *Queries) ListConnectorsCollectingAsset(ctx context.Context, assetID str
 }
 
 const listEnabledConnectors = `-- name: ListEnabledConnectors :many
-SELECT id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at FROM connectors WHERE enabled = true ORDER BY type, name
+SELECT id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at, partial_cause FROM connectors WHERE enabled = true ORDER BY type, name
 `
 
 func (q *Queries) ListEnabledConnectors(ctx context.Context) ([]Connector, error) {
@@ -455,6 +487,7 @@ func (q *Queries) ListEnabledConnectors(ctx context.Context) ([]Connector, error
 			&i.DiskScanEnabledBy,
 			&i.DiskScanEnabledAt,
 			&i.DeletionObservedAt,
+			&i.PartialCause,
 		); err != nil {
 			return nil, err
 		}
@@ -770,6 +803,7 @@ SET sync_status = $2,
     last_success_at = COALESCE($5, last_success_at),
     sync_streak = CASE WHEN $6::boolean THEN sync_streak + 1 ELSE 0 END,
     partial_streak = CASE WHEN $7::boolean THEN partial_streak + 1 ELSE 0 END,
+    partial_cause = $8,
     updated_at = now()
 WHERE id = $1
 `
@@ -782,6 +816,7 @@ type SetConnectorSyncResultParams struct {
 	LastSuccessAt pgtype.Timestamptz
 	CleanNoOp     bool
 	Partial       bool
+	PartialCause  string
 }
 
 // last_success_at is advanced only on a successful sync: callers pass the sync
@@ -798,6 +833,9 @@ type SetConnectorSyncResultParams struct {
 // collector skipped) and resets to 0 the moment one completes non-Partial —
 // independent of last_success_at, which advances on ANY runErr==nil result.
 // See Connector.PartiallyStale.
+//
+// partial_cause is why this sync was partial when a budget alone explains it
+// ('budget' or 'unreachable'), empty otherwise. See Connector.PartialCause.
 func (q *Queries) SetConnectorSyncResult(ctx context.Context, arg SetConnectorSyncResultParams) error {
 	_, err := q.db.Exec(ctx, setConnectorSyncResult,
 		arg.ID,
@@ -807,6 +845,7 @@ func (q *Queries) SetConnectorSyncResult(ctx context.Context, arg SetConnectorSy
 		arg.LastSuccessAt,
 		arg.CleanNoOp,
 		arg.Partial,
+		arg.PartialCause,
 	)
 	return err
 }

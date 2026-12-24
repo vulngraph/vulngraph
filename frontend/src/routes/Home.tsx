@@ -82,11 +82,15 @@ export function Home() {
   // ratio, as the estate overview counts enabled connectors only.
   const totalConn = connList.length - health.disabled;
   const pendingConn = totalConn - okConn;
+  // Red is for what needs a person: a failed, stale or partial sync. Pending
+  // and in-progress syncs are amber: the next sync carries them on.
+  const connFailing = health.error + health.stale + health.partial;
   const connIssues = [
     health.pending > 0 && `${fmt(health.pending)} pending sync`,
     health.error > 0 && `${fmt(health.error)} failed`,
     health.stale > 0 && `${fmt(health.stale)} stale`,
     health.partial > 0 && `${fmt(health.partial)} partial`,
+    health.in_progress > 0 && `${fmt(health.in_progress)} in progress`,
   ].filter(Boolean).join(" · ");
   // Nothing connected yet: every zero on this page is "no data", not "all clear".
   const firstRun = connectors.isSuccess && connList.length === 0;
@@ -275,7 +279,7 @@ export function Home() {
           value={connectors.data ? `${fmt(okConn)}/${fmt(totalConn)}` : "—"}
           label="connectors synced"
           sub={!connectors.data ? undefined : pendingConn > 0 ? connIssues : `synced ${timeAgo(lastSync ?? undefined)}`}
-          accent={!connectors.data ? "text" : pendingConn > 0 ? "amber" : "emerald"}
+          accent={!connectors.data ? "text" : connFailing > 0 ? "red" : pendingConn > 0 ? "amber" : "emerald"}
           error={connError}
           errorLabel="Could not verify connector status"
           href="/settings"

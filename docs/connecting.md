@@ -68,8 +68,9 @@ account too large for one sync is read in full over the next few. Global service
 20 minutes (all but a fifth when they lead), so the regions always advance. IAM roles are read from the
 `iam:GetAccountAuthorizationDetails` listing the read-only role already allows. A region the collector's
 network cannot reach (an egress firewall, a proxy, no route, DNS) is skipped after a probe of about 25 seconds
-and reported unread with the cause; the note then says to check the collector's egress, not the role. Such a
-sync is `partial`, and its note names what was not read, where and why, for example
+and reported unread with the cause; the note then says to check the collector's egress, not the role. A
+sync left partial only by its time budget or an unreachable region is `in_progress` (amber); any other
+cause makes it `partial` (red). Either way its note names what was not read, where and why, for example
 `security group not fully read (eu-west-1): access denied (UnauthorizedOperation): the connector's role lacks the permission`.
 Nothing it did not read is retired or closed.
 

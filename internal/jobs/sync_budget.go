@@ -13,6 +13,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -71,8 +72,45 @@ func collectWithinBudget(ctx context.Context, deadline time.Time, phases *syncPh
 	if err != nil {
 		return collect.Result{ProvenCapabilities: res.ProvenCapabilities}, streamed, "", fmt.Errorf("%w (%s): %w", errCollectionBudget, budget, err)
 	}
+	// The deadline is the only cause of a collection the collector itself
+	// did not find partial; otherwise its own causes decide.
+	if !res.Partial {
+		res.BudgetOnly = true
+	}
 	res.Partial = true
 	return res, streamed, budgetNote(budget, cutScopes(res)), nil
+}
+
+// syncPartialCause is the connector's PartialCause for a successful sync:
+// set only when the collection was partial for budgets alone (onlyBudget:
+// partial, and nothing the sync itself added, such as unread CIEM evidence)
+// and made progress. Progress is at least one scope read in full, and no
+// scope left unread that went unread for longer than
+// connector.DefaultStaleAfter: one that has (or was never read, on a
+// connector older than that) is not being reached in turn, and that is a
+// gap, not progress. An unreachable region is exempt from that age: it
+// is never read while unreachable, and its own cause names it. reads are
+// the scope reads the sweep started from.
+func syncPartialCause(res collect.Result, onlyBudget bool, reads map[string]time.Time, created, now time.Time) connector.PartialCause {
+	if !onlyBudget || !res.BudgetOnly || len(res.ReadScopes) == 0 {
+		return ""
+	}
+	for _, s := range res.UnreadScopes {
+		if slices.Contains(res.UnreachableScopes, s) {
+			continue
+		}
+		last, ok := reads[s]
+		if !ok {
+			last = created
+		}
+		if now.Sub(last) > connector.DefaultStaleAfter {
+			return ""
+		}
+	}
+	if len(res.UnreachableScopes) > 0 {
+		return connector.PartialCauseUnreachable
+	}
+	return connector.PartialCauseBudget
 }
 
 // scopeReadStore keeps when each of a connector's scopes was last read in

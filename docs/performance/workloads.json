@@ -6712,6 +6712,7 @@
         "migration:migrations/postgres/00044_compliance_exceptions.sql",
         "migration:migrations/postgres/00045_enrichment_pending_change_origin.sql",
         "migration:migrations/postgres/00046_osv_rescan_unsourced_binaries.sql",
+        "migration:migrations/postgres/00046_connector_partial_cause.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

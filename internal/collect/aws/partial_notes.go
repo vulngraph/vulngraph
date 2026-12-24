@@ -27,16 +27,23 @@ type partialCause struct{ what, class string }
 // partialNotes gathers, for one sweep, every read that left it partial, so the
 // connector's note names each one instead of the generic fallback. Collectors
 // running concurrently add to it, so it is locked.
+//
+// It also decides collect.Result.BudgetOnly: budget holds the reasons a budget
+// alone explains (budgetReason), and other is set by a read that failed for
+// anything but a budget (budgetCut).
 type partialNotes struct {
 	mu     sync.Mutex
+	sweep  context.Context
 	scopes map[partialCause][]string
+	budget map[string]bool
+	other  bool
 }
 
 type partialNotesKey struct{}
 
 // withPartialNotes returns ctx carrying a fresh partialNotes for one sweep.
 func withPartialNotes(ctx context.Context) (context.Context, *partialNotes) {
-	n := &partialNotes{scopes: map[partialCause][]string{}}
+	n := &partialNotes{sweep: ctx, scopes: map[partialCause][]string{}, budget: map[string]bool{}}
 	return context.WithValue(ctx, partialNotesKey{}, n), n
 }
 
@@ -56,19 +63,44 @@ func notePartial(ctx context.Context, scope, what, class string) {
 	c := partialCause{what: what, class: class}
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.other = n.other || !n.budgetCut(ctx)
 	if !slices.Contains(n.scopes[c], scope) {
 		n.scopes[c] = append(n.scopes[c], scope)
 	}
 }
 
+// budgetCut reports whether a read that failed under ctx was cut by a budget:
+// the sweep's own context ended (the collection deadline, or a cancellation,
+// which fails the sync anyway), or ctx is global services' share of the
+// budget and that share ran out (errGlobalServicesShare). A read that failed
+// with the sweep still live, on its own timeout among others, is a gap.
+func (n *partialNotes) budgetCut(ctx context.Context) bool {
+	return n.sweep.Err() != nil || errors.Is(context.Cause(ctx), errGlobalServicesShare)
+}
+
+// budgetReason adds reason to result's PartialReasons as one a budget alone
+// explains: a share of the collection budget ran out, or regions could not be
+// reached from the collector's network. Outside a sweep it is a plain reason.
+func budgetReason(ctx context.Context, result *collect.Result, reason string) {
+	result.PartialReasons = append(result.PartialReasons, reason)
+	if n, _ := ctx.Value(partialNotesKey{}).(*partialNotes); n != nil {
+		n.mu.Lock()
+		n.budget[reason] = true
+		n.mu.Unlock()
+	}
+}
+
 // apply puts the noted causes in result's PartialReasons, one per cause with
-// the scopes it hit. Only a partial result carries reasons.
+// the scopes it hit, and sets BudgetOnly when every cause is a budget: no read
+// failed while the sweep was live, and every reason already in result came
+// from budgetReason. Only a partial result carries reasons.
 func (n *partialNotes) apply(result *collect.Result) {
 	if !result.Partial {
 		return
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	result.BudgetOnly = !n.other && !slices.ContainsFunc(result.PartialReasons, func(r string) bool { return !n.budget[r] })
 	causes := slices.SortedFunc(maps.Keys(n.scopes), func(a, b partialCause) int {
 		if c := strings.Compare(a.what, b.what); c != 0 {
 			return c

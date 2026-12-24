@@ -5889,10 +5889,24 @@ export interface components {
         /** @enum {string} */
         SyncStatus: "pending" | "ok" | "error";
         /**
-         * @description connector.Health: ok only when an enabled connector's last sync completed, is fresh and left no partial-sync note. disabled is a connector an admin turned off; it counts in no other bucket.
+         * @description connector.Health: ok only when an enabled connector's last sync completed, is fresh and left no partial-sync note. in_progress when the note's only cause is a budget (partial_cause). disabled is a connector an admin turned off; it counts in no other bucket.
          * @enum {string}
          */
-        ConnectorHealth: "ok" | "partial" | "stale" | "pending" | "error" | "disabled";
+        ConnectorHealth: "ok" | "in_progress" | "partial" | "stale" | "pending" | "error" | "disabled";
+        /**
+         * @description Why the last sync finished partial, present only when a budget alone explains it. budget: the collection time budget, a per-sweep read budget or the provider's rate limit ran out; the sync read some scopes in full and every scope it left unread was read in full within the staleness window, so the next sync continues with the rest. unreachable: as budget, with AWS regions the collector's network could not reach among the unread scopes. Absent for a permission gap, a failed read or an unclassified cause, which stay partial.
+         * @enum {string}
+         */
+        PartialCause: "budget" | "unreachable";
+        ScopeRead: {
+            /** @description An AWS region, "global services", or a GitHub repository full name. */
+            scope: string;
+            /**
+             * Format: date-time
+             * @description When the scope was last read in full.
+             */
+            read_at: string;
+        };
         /** @enum {string} */
         ConnectorMode: "read_only" | "read_write";
         Connector: {
@@ -5918,8 +5932,13 @@ export interface components {
             stale: boolean;
             /** @description Enabled connector has racked up several consecutive Partial syncs — a best-effort collector (e.g. one AWS global service) keeps skipping. Distinct from stale: a Partial sync still succeeds overall (sync_status stays ok, last_success_at still advances), so this is the only signal that catches it. */
             partially_stale: boolean;
-            /** @description The one definition of a synced connector, which Home and the connectors page both count with. ok only when the last sync completed, is fresh and left no partial-sync note; partial when sync_status is ok but partially_stale is true or sync_error carries a partial-sync note (a skipped region, a missing permission); stale when no sync succeeded inside the staleness window; disabled when an admin turned it off. */
+            /** @description The one definition of a synced connector, which Home and the connectors page both count with. ok only when the last sync completed, is fresh and left no partial-sync note; in_progress when it is partial only because a budget ran out (partial_cause budget or unreachable); partial when sync_status is ok but partially_stale is true or sync_error carries a partial-sync note for any other cause (a missing permission, a failed read); stale when no sync succeeded inside the staleness window; disabled when an admin turned it off. */
             health: components["schemas"]["ConnectorHealth"];
+            partial_cause?: components["schemas"]["PartialCause"];
+            /** @description When each collection scope was last read in full, oldest first. Only on GET /api/connectors. */
+            scope_reads?: components["schemas"]["ScopeRead"][];
+            /** @description The scope reads could not be read; not the same as none. */
+            scope_reads_unknown?: boolean;
             mode: components["schemas"]["ConnectorMode"];
             /**
              * @description Agentless disk scan opt-in; off until an admin enables it (PUT /api/connectors/{id}/disk-scan).
@@ -5979,6 +5998,7 @@ export interface components {
             last_success_at?: string;
             stale: boolean;
             health: components["schemas"]["ConnectorHealth"];
+            partial_cause?: components["schemas"]["PartialCause"];
         };
         OrgAccount: {
             account_id: string;

@@ -199,7 +199,8 @@ func TestSyncNote(t *testing.T) {
 
 func TestRecordSyncNoted_CarriesThePartialReason(t *testing.T) {
 	rec := &fakeSyncRecorder{}
-	require.NoError(t, recordSyncNoted(t.Context(), rec, "conn", nil, "collection exceeded its time budget (20m0s)", false, true))
+	require.NoError(t, recordSyncNoted(t.Context(), rec, "conn", nil, "collection exceeded its time budget (20m0s)", false, true, connector.PartialCauseBudget))
+	assert.Equal(t, connector.PartialCauseBudget, rec.cause)
 	assert.Equal(t, "collection exceeded its time budget (20m0s)", rec.note)
 	assert.True(t, rec.partial)
 }
@@ -222,6 +223,42 @@ func TestCollectWithinBudget_UnawareCollectorCutAtDeadlineIsForcedPartial(t *tes
 	require.NoError(t, err)
 	assert.True(t, res.Partial, "a deadline-cut collection is never complete, whatever the collector claims")
 	assert.Contains(t, note, "the inventory is incomplete")
+	assert.True(t, res.BudgetOnly, "the deadline is the only cause the collector did not report")
+}
+
+// A budget explains a partial sync only with progress: some scope read in
+// full and no unread scope left behind for longer than the stale window. An
+// unreachable region is exempt from the age and named as its own cause.
+func TestSyncPartialCause(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	recent, old := now.Add(-2*time.Hour), now.Add(-48*time.Hour)
+	reads := map[string]time.Time{"org/a": recent, "org/b": recent, "org/stuck": old}
+	budget := func(read, unread []string) collect.Result {
+		return collect.Result{Partial: true, BudgetOnly: true, ReadScopes: read, UnreadScopes: unread}
+	}
+	for _, tc := range []struct {
+		name       string
+		res        collect.Result
+		onlyBudget bool
+		created    time.Time
+		want       connector.PartialCause
+	}{
+		{"read some, the rest recently read", budget([]string{"org/a"}, []string{"org/b"}), true, old, connector.PartialCauseBudget},
+		{"read all, a read budget deferred SBOMs", budget([]string{"org/a", "org/b"}, nil), true, old, connector.PartialCauseBudget},
+		{"read nothing is no progress", budget(nil, []string{"org/a"}), true, old, ""},
+		{"an unread scope left behind past the window", budget([]string{"org/a"}, []string{"org/stuck"}), true, old, ""},
+		{"a never-read scope on an old connector", budget([]string{"org/a"}, []string{"org/new"}), true, old, ""},
+		{"a never-read scope on a new connector", budget([]string{"org/a"}, []string{"org/new"}), true, recent, connector.PartialCauseBudget},
+		{"the collector named a gap", collect.Result{Partial: true, ReadScopes: []string{"org/a"}}, true, old, ""},
+		{"the sync added a cause (CIEM)", budget([]string{"org/a"}, nil), false, old, ""},
+		{"an unreachable region is named, whatever its age",
+			collect.Result{Partial: true, BudgetOnly: true, ReadScopes: []string{"eu-west-1"},
+				UnreadScopes: []string{"me-south-1"}, UnreachableScopes: []string{"me-south-1"}}, true, old, connector.PartialCauseUnreachable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, syncPartialCause(tc.res, tc.onlyBudget, reads, tc.created, now))
+		})
+	}
 }
 
 // delStore records every write deletion reconciliation could make.

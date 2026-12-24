@@ -15,7 +15,7 @@ import (
 // repository before their sources: each field is one phase's answer.
 type installationReads struct {
 	ghas        ghasOutput
-	ghasReasons []string
+	ghasCauses  partialCauses
 	alertCov    *alertCoverage
 	// ghasRead is whether the GHAS phase finished before the sweep ended.
 	ghasRead bool
@@ -74,8 +74,8 @@ func (c *Collector) readInstallation(ctx context.Context, phases *sweepPhases, b
 	// through the enrichment → reasoning pipeline. Org-level list endpoints
 	// with a per-repo fallback; skipped repos are counted and summarised.
 	run("ghas", func(ctx context.Context) {
-		findings, closed, reasons, cov := c.collectGHASCovered(ctx, baseURL, token, repos)
-		out.ghas, out.ghasReasons, out.alertCov = ghasOutput{findings: findings, closed: closed}, reasons, cov
+		findings, closed, causes, cov := c.collectGHASCovered(ctx, baseURL, token, repos)
+		out.ghas, out.ghasCauses, out.alertCov = ghasOutput{findings: findings, closed: closed}, causes, cov
 		out.ghasRead = ctx.Err() == nil
 	})
 	// Branch protection, then whether the branch needs an approving review by

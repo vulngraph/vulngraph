@@ -198,6 +198,12 @@ dispatch:
 			}
 
 			pkgs, err := c.fetchSBOM(ctx, baseURL, token, r.FullName)
+			if err != nil && ctx.Err() != nil {
+				// The sweep's deadline cut the read off: not a failure, and
+				// not one to back off from.
+				count(sbomSkipped, 1)
+				return
+			}
 			if err != nil {
 				outcome := classifySBOMErr(err)
 				switch outcome {

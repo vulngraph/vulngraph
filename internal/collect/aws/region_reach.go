@@ -419,7 +419,7 @@ type unreachableRegions map[string]regionReach
 // apply flags the sweep partial and says, in the connector's note, which
 // regions were not fully read and that the cause is the collector's network,
 // not the connector's permissions.
-func (u unreachableRegions) apply(result *collect.Result) {
+func (u unreachableRegions) apply(ctx context.Context, result *collect.Result) {
 	if len(u) == 0 {
 		return
 	}
@@ -441,7 +441,7 @@ func (u unreachableRegions) apply(result *collect.Result) {
 		noun = "region"
 	}
 	result.Partial = true
-	result.PartialReasons = append(result.PartialReasons, fmt.Sprintf(
+	budgetReason(ctx, result, fmt.Sprintf(
 		"%d %s not fully read, unreachable from the collector's network: %s; %s",
 		len(regions), noun, strings.Join(named, ", "), egressAdvice))
 }

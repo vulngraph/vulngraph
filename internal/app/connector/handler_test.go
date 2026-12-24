@@ -3,10 +3,12 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -199,4 +201,38 @@ func TestPurgeHandler_NotWired_400(t *testing.T) {
 	h.Purge(rec, req)
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+// The list carries each connector's scope reads, oldest first, and its
+// partial cause; scope reads that could not be read are said, not shown as
+// none, and do not hide the connectors.
+func TestListHandler_ScopeReadsAndPartialCause(t *testing.T) {
+	svc, repo := newTestService(t)
+	h := NewHandler(svc, &fakeSyncer{})
+	c, err := svc.Create(context.Background(), TypeGitHub, "org", map[string]string{"app_id": "1", "installation_id": "2", "private_key_pem": "KEY"}, "")
+	require.NoError(t, err)
+	older, newer := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	require.NoError(t, svc.RecordScopeReads(context.Background(), c.ID, []string{"org/b"}, newer))
+	require.NoError(t, svc.RecordScopeReads(context.Background(), c.ID, []string{"org/a"}, older))
+	require.NoError(t, svc.RecordSyncNoted(context.Background(), c.ID, nil, "read 1 of 2 repositories", time.Now(), false, true, PartialCauseBudget))
+
+	list := func() []ConnectorResponse {
+		rec := httptest.NewRecorder()
+		h.List(rec, httptest.NewRequest(http.MethodGet, "/api/connectors", nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		var got []ConnectorResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		require.Len(t, got, 1)
+		return got
+	}
+	got := list()[0]
+	require.Equal(t, string(HealthInProgress), got.Health)
+	require.Equal(t, string(PartialCauseBudget), got.PartialCause)
+	require.Equal(t, []ScopeReadResponse{{Scope: "org/a", ReadAt: older}, {Scope: "org/b", ReadAt: newer}}, got.ScopeReads)
+	require.False(t, got.ScopeReadsUnknown)
+
+	repo.scopeReadsErr = errors.New("pg down")
+	got = list()[0]
+	require.Empty(t, got.ScopeReads)
+	require.True(t, got.ScopeReadsUnknown)
 }

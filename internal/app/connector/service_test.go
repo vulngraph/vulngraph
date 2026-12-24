@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -32,6 +33,7 @@ type fakeRepo struct {
 	collecting         map[string][]string
 	orgAccounts        map[string]map[string]OrgAccount
 	scopeReads         map[string]map[string]time.Time
+	scopeReadsErr      error
 	// beforeReseal, when set, runs inside ResealConfig before the
 	// compare — it simulates a concurrent writer landing mid-rewrap.
 	beforeReseal func(id string)
@@ -133,12 +135,15 @@ func (f *fakeRepo) SetDiskScan(_ context.Context, id string, mode diskscan.DiskS
 	return prev, nil
 }
 
-func (f *fakeRepo) SetSyncResult(_ context.Context, id string, status SyncStatus, syncErr string, at time.Time, cleanNoOp, partial bool) error {
+func (f *fakeRepo) SetSyncResult(_ context.Context, id string, status SyncStatus, syncErr string, at time.Time, cleanNoOp, partial bool, cause PartialCause) error {
 	sc, ok := f.rows[id]
 	if !ok {
 		return ErrNotFound
 	}
-	sc.SyncStatus, sc.SyncError, sc.LastSyncedAt = status, syncErr, &at
+	sc.SyncStatus, sc.SyncError, sc.LastSyncedAt, sc.PartialCause = status, syncErr, &at, cause
+	if status == SyncOK {
+		sc.LastSuccessAt = &at // as the real query: only a success advances it
+	}
 	if cleanNoOp {
 		sc.SyncStreak++
 	} else {
@@ -246,6 +251,20 @@ func (f *fakeRepo) RecordScopeReads(_ context.Context, connectorID string, scope
 
 func (f *fakeRepo) ScopeReads(_ context.Context, connectorID string) (map[string]time.Time, error) {
 	return f.scopeReads[connectorID], nil
+}
+
+func (f *fakeRepo) AllScopeReads(context.Context) (map[string][]ScopeRead, error) {
+	if f.scopeReadsErr != nil {
+		return nil, f.scopeReadsErr
+	}
+	out := map[string][]ScopeRead{}
+	for id, reads := range f.scopeReads {
+		for scope, at := range reads {
+			out[id] = append(out[id], ScopeRead{Scope: scope, ReadAt: at})
+		}
+		slices.SortFunc(out[id], func(a, b ScopeRead) int { return a.ReadAt.Compare(b.ReadAt) })
+	}
+	return out, nil
 }
 
 func newTestService(t *testing.T) (*Service, *fakeRepo) {
@@ -416,12 +435,12 @@ func TestRecordSyncNoted(t *testing.T) {
 	at := time.Now()
 	const note = "collection exceeded its time budget (20m0s); 2 scopes not read: r2, r3"
 
-	require.NoError(t, svc.RecordSyncNoted(context.Background(), created.ID, nil, note, at, false, true))
+	require.NoError(t, svc.RecordSyncNoted(context.Background(), created.ID, nil, note, at, false, true, ""))
 	require.Equal(t, SyncOK, repo.rows[created.ID].SyncStatus)
 	require.Equal(t, note, repo.rows[created.ID].SyncError)
 	require.EqualValues(t, 1, repo.rows[created.ID].PartialStreak)
 
-	require.NoError(t, svc.RecordSyncNoted(context.Background(), created.ID, errors.New("boom"), note, at, false, false))
+	require.NoError(t, svc.RecordSyncNoted(context.Background(), created.ID, errors.New("boom"), note, at, false, false, ""))
 	require.Equal(t, SyncError, repo.rows[created.ID].SyncStatus)
 	require.Equal(t, "boom", repo.rows[created.ID].SyncError)
 
@@ -432,6 +451,30 @@ func TestRecordSyncNoted(t *testing.T) {
 	// partial: partially_stale beside an empty note explained nothing.
 	require.NoError(t, svc.RecordSync(context.Background(), created.ID, nil, at, false, true))
 	require.Equal(t, partialNoNote, repo.rows[created.ID].SyncError)
+}
+
+// The cause is kept only for a successful partial sync: a failure or a
+// complete sync that recorded one would read as in progress.
+func TestRecordSyncNoted_KeepsTheCauseOnlyForAPartialSuccess(t *testing.T) {
+	svc, repo := newTestService(t)
+	created, err := svc.Create(context.Background(), TypeAWS, "prod", awsConfig, "")
+	require.NoError(t, err)
+	at := time.Now()
+	for _, tc := range []struct {
+		name    string
+		runErr  error
+		partial bool
+		want    PartialCause
+	}{
+		{"partial success", nil, true, PartialCauseBudget},
+		{"failure", errors.New("credentials rejected"), true, ""},
+		{"complete", nil, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, svc.RecordSyncNoted(context.Background(), created.ID, tc.runErr, "read 1 of 2", at, false, tc.partial, PartialCauseBudget))
+			require.Equal(t, tc.want, repo.rows[created.ID].PartialCause)
+		})
+	}
 }
 
 // The fallback note hides which read went unexplained, so every use of it is a
@@ -445,7 +488,7 @@ func TestRecordSync_FallbackNoteIsLoggedWithTheConnector(t *testing.T) {
 	zlog.Logger = zerolog.New(zerolog.SyncWriter(&buf))
 	t.Cleanup(func() { zlog.Logger = orig })
 
-	require.NoError(t, svc.RecordSyncNoted(context.Background(), created.ID, nil, "a reason", time.Now(), false, true))
+	require.NoError(t, svc.RecordSyncNoted(context.Background(), created.ID, nil, "a reason", time.Now(), false, true, ""))
 	require.Empty(t, buf.String(), "a partial sync with a reason is not a warning")
 
 	require.NoError(t, svc.RecordSync(context.Background(), created.ID, nil, time.Now(), false, true))
@@ -474,6 +517,26 @@ func TestConnectorHealth(t *testing.T) {
 		"disabled, partial streak":       {func(c *Connector) { c.Enabled = false; c.PartialStreak = 9 }, HealthDisabled},
 		"disabled, a partial-sync note":  {func(c *Connector) { c.Enabled = false; c.SyncError = "AccessDenied" }, HealthDisabled},
 		"disabled, failed":               {func(c *Connector) { c.Enabled = false; c.SyncStatus = SyncError }, HealthDisabled},
+		// A budget alone is in progress; anything else, or no cause, stays partial.
+		"budget note": {func(c *Connector) { c.SyncError, c.PartialCause = "read 433 of 1044 repositories", PartialCauseBudget }, HealthInProgress},
+		"unreachable region note": {func(c *Connector) {
+			c.SyncError, c.PartialCause = "1 region not fully read, unreachable", PartialCauseUnreachable
+		}, HealthInProgress},
+		"budget streak, no note": {func(c *Connector) {
+			c.PartialStreak, c.PartialCause = DefaultPartialStreakThreshold+5, PartialCauseBudget
+		}, HealthInProgress},
+		"permission gap note, no cause": {func(c *Connector) { c.SyncError = "AccessDenied" }, HealthPartial},
+		"an unknown cause is not a budget": {func(c *Connector) {
+			c.SyncError, c.PartialCause = "x", PartialCause("throttled")
+		}, HealthPartial},
+		// In progress never hides a sync that stopped working.
+		"budget cause, failed": {func(c *Connector) {
+			c.SyncStatus, c.SyncError, c.PartialCause = SyncError, "credentials rejected", PartialCauseBudget
+		}, HealthError},
+		"budget cause, stale": {func(c *Connector) {
+			c.LastSuccessAt, c.SyncError, c.PartialCause = &old, "read 1 of 9", PartialCauseBudget
+		}, HealthStale},
+		"budget cause, complete sync": {func(c *Connector) { c.PartialCause = PartialCauseBudget }, HealthOK},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := ok

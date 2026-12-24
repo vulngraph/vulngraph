@@ -125,6 +125,7 @@ type ChildHealth struct {
 	LastSuccessAt *time.Time
 	CreatedAt     time.Time
 	PartialStreak int32
+	PartialCause  PartialCause
 }
 
 // Health is the child's Connector.Health, so an org member reads the same as
@@ -133,6 +134,7 @@ func (h ChildHealth) Health(now time.Time) Health {
 	return Connector{
 		Enabled: h.Enabled, SyncStatus: h.SyncStatus, SyncError: h.SyncError,
 		LastSuccessAt: h.LastSuccessAt, CreatedAt: h.CreatedAt, PartialStreak: h.PartialStreak,
+		PartialCause: h.PartialCause,
 	}.Health(now)
 }
 

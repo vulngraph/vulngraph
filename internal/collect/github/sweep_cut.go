@@ -37,12 +37,33 @@ func repoNames(repos []repo) []string {
 	return out
 }
 
+// partialCauses are a sweep's partial reasons, and whether any of them is
+// something other than a budget running out (collect.Result.BudgetOnly).
+type partialCauses struct {
+	reasons []string
+	// other: a reason no budget explains (a permission gap, a failed read, a
+	// repository listing that stopped early), or one nobody classified.
+	other bool
+}
+
+// budget adds a reason a budget alone explains: GitHub's rate limits or the
+// per-sweep read budget. The next sweep has the budget again.
+func (p *partialCauses) budget(reason string) { p.reasons = append(p.reasons, reason) }
+
+// gap adds a reason no budget explains.
+func (p *partialCauses) gap(reason string) {
+	p.reasons = append(p.reasons, reason)
+	p.other = true
+}
+
 // earlyCutResult is what a sweep whose context ended before the repository
 // source scan can stand behind: no repository was read through every phase,
 // so none is reported and every one is unread, and only GHAS alerts and the
 // closures GitHub itself reported are kept, when that phase finished before
 // the end. Nothing is marked complete, so nothing is retired for its absence.
-func earlyCutResult(repos []repo, ghasRead bool, ghas ghasOutput, reasons []string) collect.Result {
+// It reads no repository, so it is not BudgetOnly: a sweep that made no
+// progress is not one the next sweep continues.
+func earlyCutResult(repos []repo, ghasRead bool, ghas ghasOutput, causes partialCauses) collect.Result {
 	res := collect.Result{
 		Partial:      true,
 		UnreadScopes: repoNames(repos),
@@ -50,7 +71,7 @@ func earlyCutResult(repos []repo, ghasRead bool, ghas ghasOutput, reasons []stri
 	if ghasRead {
 		res.Findings, res.ClosedFindings = ghas.findings, ghas.closed
 	}
-	res.PartialReasons = append(slices.Clone(reasons), cutReason(cutBeforeSources, len(repos), len(repos)))
+	res.PartialReasons = append(slices.Clone(causes.reasons), cutReason(cutBeforeSources, len(repos), len(repos)))
 	return res
 }
 
@@ -73,6 +94,9 @@ type ghasOutput struct {
 // completeness claims: a claim made before the end may rest on a read the end
 // cut short, so the sweep is partial and claims no listing complete, and an
 // unread repository, or anything it declares, is never retired.
+//
+// The cut is the collection's time budget, so the sweep stays BudgetOnly when
+// every other cause was a budget too.
 func cutResult(full collect.Result, repos []repo, read map[string]bool, closures []collect.FindingClosure, phase string) collect.Result {
 	res := collect.Result{
 		Edges:             full.Edges,
@@ -81,6 +105,7 @@ func cutResult(full collect.Result, repos []repo, read map[string]bool, closures
 		UndecidedFindings: full.UndecidedFindings,
 		Partial:           true,
 		PartialReasons:    full.PartialReasons,
+		BudgetOnly:        !full.Partial || full.BudgetOnly,
 	}
 	for _, a := range full.Assets {
 		if a.Type == "github_repo" && !read[a.ID] {
@@ -111,5 +136,6 @@ func readRepos(repos []repo, read map[string]bool) []repo {
 }
 
 func cutReason(phase string, unread, total int) string {
-	return fmt.Sprintf("collection stopped %s: %d of %d repositories not read this sweep; they are read first next sweep", phase, unread, total)
+	return fmt.Sprintf("collection stopped %s: read %d of %d repositories; the next sync continues with the rest (%d not read this sweep are read first)",
+		phase, total-unread, total, unread)
 }

@@ -16,7 +16,7 @@ import {
 import { Button, Card, Empty, ErrorNote, Loading, StatusDot } from "../components/ui";
 import { ConfirmButton, FormField, FormActions } from "../components/form";
 import { timeAgo } from "../lib/format";
-import { HEALTH_TONE, countConnectorHealth, syncFailureAdvice, type ConnectorHealth } from "../lib/connectorHealth";
+import { HEALTH_LABEL, HEALTH_TONE, countConnectorHealth, lastFullReads, syncFailureAdvice, type ConnectorHealth } from "../lib/connectorHealth";
 import { ConnectorDiskScan } from "../components/ConnectorDiskScan";
 import { AwsOrgPanel, AwsOrgSetupGuide, generateExternalId } from "./AwsOrg";
 
@@ -98,6 +98,7 @@ export function ConnectorsSection() {
 
 const HEALTH_CHIPS: { key: ConnectorHealth; label: string }[] = [
   { key: "ok", label: "ok" },
+  { key: "in_progress", label: "in progress" },
   { key: "partial", label: "partial" },
   { key: "stale", label: "stale" },
   { key: "pending", label: "pending" },
@@ -119,6 +120,40 @@ function SyncNote({ text }: { text: string }) {
         </button>
       )}
     </>
+  );
+}
+
+// FullReads says when each part (region, repository) was last read in full:
+// the oldest and newest, with every part listed on request.
+function FullReads({ connector }: { connector: Connector }) {
+  const [open, setOpen] = useState(false);
+  const reads = lastFullReads(connector);
+  if (reads.kind === "unknown") {
+    return <p className="mt-1 text-text-3">When each part was last read in full could not be loaded.</p>;
+  }
+  if (reads.kind === "none") {
+    return <p className="mt-1 text-text-3">No part has been read in full yet.</p>;
+  }
+  return (
+    <div className="mt-1 text-text-3">
+      {reads.count === 1
+        ? `${reads.oldest.scope} last read in full ${timeAgo(reads.oldest.read_at)}.`
+        : `${reads.count} parts last read in full between ${timeAgo(reads.oldest.read_at)} (${reads.oldest.scope}) and ${timeAgo(reads.newest.read_at)}.`}
+      {reads.count > 1 && (
+        <button type="button" onClick={() => setOpen(!open)} className="ml-1 text-teal hover:underline">
+          {open ? "hide parts" : "show each part"}
+        </button>
+      )}
+      {open && (
+        <ul className="mt-1 max-h-48 overflow-y-auto">
+          {(connector.scope_reads ?? []).map((r) => (
+            <li key={r.scope} className="break-words" title={new Date(r.read_at).toLocaleString()}>
+              {r.scope}: {timeAgo(r.read_at)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -182,7 +217,7 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
         <div className="flex flex-wrap items-center gap-2">
           {/* The dot is the connector's health, not its raw sync_status: an ok
               sync that left unread scopes or a missing permission is partial. */}
-          <StatusDot tone={HEALTH_TONE[c.health]} label={c.health} />
+          <StatusDot tone={HEALTH_TONE[c.health]} label={HEALTH_LABEL[c.health]} />
         </div>
         <div
           className="text-right text-[11px] text-text-3"
@@ -204,16 +239,29 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
           Waiting for first sync — click &quot;Sync now&quot; or wait for the next scheduled sweep.
         </p>
       )}
-      {c.sync_error && c.sync_status === "ok" && (
+      {c.sync_error && c.sync_status === "ok" && c.health === "in_progress" && (
         <div className="mt-2 rounded border border-[var(--st-med-bd)] bg-[var(--st-med-bg)] px-2.5 py-1.5 text-[11px]">
-          <span className="font-medium text-[var(--st-med-fg)]">Partial sync: </span>
+          <span className="font-medium text-[var(--st-med-fg)]">In progress: </span>
           <SyncNote text={c.sync_error} />
-          <p className="mt-1 text-text-3">What was read is stored; nothing outside it was retired.</p>
+          <p className="mt-1 text-text-3">
+            {c.partial_cause === "unreachable"
+              ? "Only a time budget or regions unreachable from the collector's network left this sync partial; what was read is current."
+              : "Only a time or rate budget left this sync partial: what was read is current, and the next sync continues with the rest."}
+          </p>
+          <FullReads connector={c} />
+        </div>
+      )}
+      {c.sync_error && c.sync_status === "ok" && c.health !== "in_progress" && (
+        <div className="mt-2 rounded border border-[var(--st-crit-bd)] bg-[var(--st-crit-bg)] px-2.5 py-1.5 text-[11px]">
+          <span className="font-medium text-[var(--st-crit-fg)]">Partial sync: </span>
+          <SyncNote text={c.sync_error} />
+          <p className="mt-1 text-text-3">What was read is stored; nothing outside it was retired. What was not read needs a fix (a permission, a failed read), not another sync.</p>
+          <FullReads connector={c} />
         </div>
       )}
       {/* A streak recorded before partial syncs carried a note: never an empty explanation. */}
       {!c.sync_error && c.partially_stale && (
-        <p className="mt-2 text-[11px] text-[var(--st-med-fg)]">
+        <p className="mt-2 text-[11px] text-[var(--st-crit-fg)]">
           Partial sync: recent syncs keep finishing partial, and the collector did not report why.
         </p>
       )}

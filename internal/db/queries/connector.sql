@@ -46,6 +46,9 @@ RETURNING prev.mode AS previous_mode;
 -- collector skipped) and resets to 0 the moment one completes non-Partial —
 -- independent of last_success_at, which advances on ANY runErr==nil result.
 -- See Connector.PartiallyStale.
+--
+-- partial_cause is why this sync was partial when a budget alone explains it
+-- ('budget' or 'unreachable'), empty otherwise. See Connector.PartialCause.
 UPDATE connectors
 SET sync_status = $2,
     sync_error = $3,
@@ -53,6 +56,7 @@ SET sync_status = $2,
     last_success_at = COALESCE(sqlc.narg('last_success_at'), last_success_at),
     sync_streak = CASE WHEN sqlc.arg('clean_no_op')::boolean THEN sync_streak + 1 ELSE 0 END,
     partial_streak = CASE WHEN sqlc.arg('partial')::boolean THEN partial_streak + 1 ELSE 0 END,
+    partial_cause = sqlc.arg('partial_cause'),
     updated_at = now()
 WHERE id = $1;
 
@@ -152,7 +156,8 @@ SELECT a.org_connector_id, a.account_id, a.name, a.email, a.aws_state, a.ou_path
        a.first_seen_at, a.last_seen_at, a.status_changed_at,
        c.enabled AS child_enabled, c.sync_status AS child_sync_status,
        c.sync_error AS child_sync_error, c.last_success_at AS child_last_success_at,
-       c.created_at AS child_created_at, c.partial_streak AS child_partial_streak
+       c.created_at AS child_created_at, c.partial_streak AS child_partial_streak,
+       c.partial_cause AS child_partial_cause
 FROM aws_org_accounts a
 LEFT JOIN connectors c ON c.id = a.child_connector_id
 WHERE a.org_connector_id = $1
@@ -256,3 +261,8 @@ SET read_at = GREATEST(connector_scope_reads.read_at, EXCLUDED.read_at);
 
 -- name: ListConnectorScopeReads :many
 SELECT scope, read_at FROM connector_scope_reads WHERE connector_id = $1;
+
+-- name: ListAllConnectorScopeReads :many
+-- Every connector's scope reads at once, oldest first, for the connector list.
+SELECT connector_id, scope, read_at FROM connector_scope_reads
+ORDER BY connector_id, read_at, scope;

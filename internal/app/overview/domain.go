@@ -58,8 +58,8 @@ type GraphSection struct {
 	LastBuiltAt *time.Time `json:"last_built_at"`
 }
 
-// ConnectorsSection summarises configured connectors. SyncOK, Partial, Stale,
-// Pending and Errored are one bucket per connector.Health of an enabled
+// ConnectorsSection summarises configured connectors. SyncOK, InProgress,
+// Partial, Stale, Pending and Errored are one bucket per connector.Health of an enabled
 // connector, so they sum to Enabled. NeverSucceeded counts enabled connectors
 // with no successful sync, whatever their health; OldestSuccessAt is the
 // oldest last successful sync among enabled connectors that have one (nil when
@@ -71,6 +71,7 @@ type ConnectorsSection struct {
 	Enabled         int            `json:"enabled"`
 	ByType          map[string]int `json:"by_type"`
 	SyncOK          int            `json:"sync_ok"`
+	InProgress      int            `json:"in_progress"`
 	Partial         int            `json:"partial"`
 	Stale           int            `json:"stale"`
 	Pending         int            `json:"pending"`

@@ -309,6 +309,52 @@ test("disk scan: a server refusal renders visibly", async () => {
   expect(await screen.findByText(/dedicated disk scan role/)).toBeInTheDocument();
 });
 
+// A GitHub sync its time budget cut short is in progress, amber, with when each
+// part was last read in full; never a red failure.
+test("a budget-limited sync renders as in progress, with its last full reads", async () => {
+  const note = "collection stopped during the repository source scan: read 433 of 1044 repositories; the next sync continues with the rest (611 not read this sweep are read first)";
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/connectors", () =>
+      HttpResponse.json([
+        {
+          ...conn, type: "github", sync_error: note, health: "in_progress", partial_cause: "budget",
+          scope_reads: [
+            { scope: "org/a", read_at: "2026-06-09T20:00:00Z" },
+            { scope: "org/b", read_at: "2026-06-10T00:00:00Z" },
+          ],
+        },
+      ]),
+    ),
+  );
+
+  renderWithClient(<ConnectorsSection />);
+
+  expect(await screen.findByText(note)).toBeInTheDocument();
+  expect(screen.getByText(/In progress:/)).toBeInTheDocument();
+  expect(screen.getByText(/the next sync continues with the rest\.$/)).toBeInTheDocument();
+  expect(screen.getByText(/2 parts last read in full between/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "in progress (1)" })).toBeInTheDocument();
+  expect(screen.queryByText(/Partial sync:/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Sync failed:/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "show each part" }));
+  expect(screen.getByText(/org\/a:/)).toBeInTheDocument();
+});
+
+test("in progress says when the last full reads could not be loaded", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/connectors", () =>
+      HttpResponse.json([{ ...conn, sync_error: "1 region not fully read, unreachable", health: "in_progress", partial_cause: "unreachable", scope_reads_unknown: true }]),
+    ),
+  );
+
+  renderWithClient(<ConnectorsSection />);
+
+  expect(await screen.findByText(/could not be loaded/)).toBeInTheDocument();
+  expect(screen.getByText(/regions unreachable from the collector/)).toBeInTheDocument();
+});
+
 test("an ok sync with a sync_error note renders as a partial sync, not a failure", async () => {
   const note = "collection exceeded its time budget (20m0s); 2 scopes not read: r2, r3";
   server.use(

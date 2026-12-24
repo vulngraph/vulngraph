@@ -14,6 +14,10 @@ type NamedQuery struct {
 	Params []string
 }
 
+// graphRiskNote ends every description that names a score threshold or
+// ranking: a reader otherwise takes score for the worst finding's score.
+const graphRiskNote = " Score is the graph risk score, propagated over the graph, not the worst finding's score (max_score)."
+
 // NamedQueries is the catalog served by GET /api/graph/queries.
 // Each entry is a read-only Cypher query validated by graphquery.IsReadOnly.
 //
@@ -38,10 +42,14 @@ type NamedQuery struct {
 //     (TestNamedPackageExposureUsesDirectEvidence). K8s workload queries match
 //     the ExposedToInternetK8sWorkload edge at every tier.
 //   - Labels that are Cypher reserved words (Group) must be backtick-quoted.
-//   - RETURN node/relationship objects, not scalar projections — named queries
-//     render as a graph via RunNamedQuery, which keeps only nodes/edges. (execCypher
-//     itself captures scalar columns into Result.Rows for the ad-hoc Cypher/NL
-//     endpoints, but that path is not wired through named queries.)
+//   - RETURN node/relationship objects — named queries render as a graph. A
+//     scalar a description promises (blast_radius_deep's reach count, a
+//     certificate's expired flag) is returned beside its node with that node's
+//     id (n.id AS id, …), so each row names the node it describes; RunNamedQuery
+//     carries those rows with the graph.
+//   - score is the graph risk score: the asset's own risk propagated over the
+//     graph by BFS, not its worst finding's score (max_score). A description
+//     that names a score threshold or ranking says so (graphRiskNote).
 //   - Enumerate explicit rel types rather than an untyped -[]->: the rel list is
 //     what decides which relationships a query follows.
 //   - Package traversals (RunsPackage, DependsOn) are not loaded into the graph engine:
@@ -61,7 +69,7 @@ type NamedQuery struct {
 var NamedQueries = append([]NamedQuery{
 	{
 		Name:        "internet_exposed_high_risk",
-		Description: "Internet-exposed assets with a risk score in the high band or above (>= 61), at every exposure tier: exposed = 1 on a returned asset is confirmed, otherwise it is possible",
+		Description: "Internet-exposed assets with a graph risk score in the high band or above (>= 61), at every exposure tier: exposed = 1 on a returned asset is confirmed, otherwise it is possible." + graphRiskNote,
 		Params:      []string{},
 		Query: `
 MATCH (a:Asset)-[e:ExposedToInternet]->(net:Asset {id: 'internet'})
@@ -129,7 +137,7 @@ LIMIT 50`,
 	},
 	{
 		Name:        "ciem_full_attack_chain",
-		Description: "Full CIEM attack chain: internet-exposed workload → IAM role → CIEM or trust-policy escalation → high-risk role (risk score >= 70). Risk score ranks findings and reachability, not the permissions a role holds.",
+		Description: "Full CIEM attack chain: internet-exposed workload → IAM role → CIEM or trust-policy escalation → high-risk role (graph risk score >= 70). Risk score ranks findings and reachability, not the permissions a role holds." + graphRiskNote,
 		Params:      []string{},
 		Query: `
 MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
@@ -153,7 +161,7 @@ LIMIT 50`,
 	},
 	{
 		Name:        "iam_privilege_escalation",
-		Description: "Workloads whose IAM role can assume a high-risk target role (risk score >= 70, 2-hop)",
+		Description: "Workloads whose IAM role can assume a high-risk target role (graph risk score >= 70, 2-hop)." + graphRiskNote,
 		Params:      []string{},
 		Query: `
 MATCH (workload:Asset)-[:ExecutesAs|HasRole]->(start:IamRole)
@@ -205,7 +213,7 @@ LIMIT 30`,
 	},
 	{
 		Name:        "top_composite_risk",
-		Description: "Top 25 assets by risk score",
+		Description: "Top 25 assets by graph risk score." + graphRiskNote,
 		Params:      []string{},
 		// Sorts directly on the score property rather than a computed composite.
 		Query: `
@@ -407,11 +415,13 @@ LIMIT 50`,
 
 	{
 		Name:        "high_risk_roles",
-		Description: "IAM roles with risk score >= 80. Risk score ranks a role's findings, escalation paths and neighbouring risk, not the permissions it holds.",
+		Description: "IAM roles with graph risk score >= 81, the page band. Risk score ranks a role's findings, escalation paths and neighbouring risk, not the permissions it holds." + graphRiskNote,
 		Params:      []string{},
+		// The page band's floor (graphschema.ScoreBandMins), as the catalogue's
+		// high-risk-roles example uses: TestHighRiskRolesUsesThePageBand.
 		Query: `
 MATCH (r:IamRole)
-WHERE r.score >= 80
+WHERE r.score >= 81
 RETURN r
 ORDER BY r.score DESC
 LIMIT 50`,
@@ -505,7 +515,7 @@ LIMIT 50`,
 	},
 	{
 		Name:        "github_oidc_high_risk_chain",
-		Description: "GitHub repos with OIDC access to a role that can assume a high-risk role (risk score >= 60, 2-hop)",
+		Description: "GitHub repos with OIDC access to a role that can assume a high-risk role (graph risk score >= 60, 2-hop)." + graphRiskNote,
 		Params:      []string{},
 		// Two explicit MATCH hops — no variable-length path, no multi-label edge return.
 		Query: `
@@ -517,7 +527,7 @@ LIMIT 25`,
 	},
 	{
 		Name:        "exposed_assets_with_high_risk_roles",
-		Description: "Internet-exposed assets executing as high-risk IAM roles (risk score >= 70)",
+		Description: "Internet-exposed assets executing as high-risk IAM roles (graph risk score >= 70)." + graphRiskNote,
 		Params:      []string{},
 		// exposed (INT32). ExecutesAs and HasRole are Asset->IamRole.
 		Query: `
@@ -529,7 +539,7 @@ LIMIT 30`,
 	},
 	{
 		Name:        "two_hop_privesc_from_internet",
-		Description: "2-hop escalation chain: internet entry point -> IAM role -> high-risk role (risk score >= 70)",
+		Description: "2-hop escalation chain: internet entry point -> IAM role -> high-risk role (graph risk score >= 70)." + graphRiskNote,
 		Params:      []string{},
 		// Three explicit MATCH hops. No variable-length paths — each hop is a
 		// separate MATCH statement.
@@ -549,7 +559,7 @@ LIMIT 25`,
 
 	{
 		Name:        "prioritised_scan_targets",
-		Description: "Internet-exposed assets ranked by risk score instead of blind 'scan everything'",
+		Description: "Internet-exposed assets ranked by graph risk score instead of blind 'scan everything'." + graphRiskNote,
 		Params:      []string{},
 		// This query orders by enriched risk score so the highest-blast-radius,
 		// KEV-affected, publicly-exploited assets get scanned first, rather than
@@ -617,19 +627,23 @@ ORDER BY app.score DESC
 LIMIT 50`,
 	},
 	{
-		Name:        "expiring_certs_on_exposed_services",
-		Description: "TLS certificates expiring within 14 days",
-		Params:      []string{},
+		Name: "expiring_certs_on_exposed_services",
+		Description: "TLS certificates already expired or expiring within 14 days, expired first: each row's expired is true for a certificate past its expiry, and days_until_expiry is negative for it. " +
+			"Not limited to exposed services, whatever the name says: no edge ties a certificate to the service it fronts. A certificate whose expiry was not read is left out.",
+		Params: []string{},
 		// No collector ever emits a service->cert edge — ProtectedBy is exclusively
 		// instance-protected-by-firewall, never cert-protects-service. Certs stand
 		// alone as Asset nodes with their own expiring_soon/days_until_expiry — query
 		// those directly instead of joining through a relationship that doesn't exist.
+		// days_until_expiry is 0 when expires_at was not read, so expires_at <> ''
+		// keeps an unread expiry from reading as "expires today". An expired
+		// certificate is the worse outage, so it is listed, not filtered out.
 		Query: `
 MATCH (cert:Asset)
 WHERE cert.type IN ['k8s_certificate', 'acm_certificate', 'gcp_ssl_certificate']
+  AND cert.expires_at <> ''
   AND cert.days_until_expiry <= 14
-  AND cert.days_until_expiry >= 0
-RETURN cert
+RETURN cert, cert.id AS id, cert.days_until_expiry AS days_until_expiry, cert.days_until_expiry < 0 AS expired
 ORDER BY cert.days_until_expiry ASC
 LIMIT 50`,
 	},
@@ -663,163 +677,4 @@ RETURN workload, awsRole, gcpSA
 ORDER BY gcpSA.score DESC
 LIMIT 30`,
 	},
-
-	// ── Attack Chains ─────────────────────────────────────────────────────────
-	// Multi-hop traversal queries that express full end-to-end attacker paths.
-	// All use explicit MATCH chains, one MATCH per hop.
-
-	{
-		Name:        "full_blast_radius_3hop",
-		Description: "3-hop blast radius from a seed asset: all nodes reachable via three explicit outbound hops",
-		Params:      []string{"id"},
-		// Go-orchestrated like "blast_radius" above (same blastRadiusGraph,
-		// hops=3) — the Query string below is documentation only, not
-		// executed. See "blast_radius"'s comment for why.
-		// Three explicit MATCH hops over the populated Asset outbound rel types.
-		// $id is substituted by substituteParams before execution.
-		Query: `
-MATCH (seed:Asset {id: $id})-[r1:ExecutesAs|HasRole|Accesses|DnsPointsTo|ProtectedBy|Binds]->(hop1:Asset)
-MATCH (hop1)-[r2:ExecutesAs|HasRole|Accesses|DnsPointsTo|ProtectedBy|Binds]->(hop2:Asset)
-MATCH (hop2)-[r3:ExecutesAs|HasRole|Accesses|DnsPointsTo|ProtectedBy|Binds]->(hop3:Asset)
-RETURN seed, r1, hop1, r2, hop2, r3, hop3
-LIMIT 100`,
-	},
-	{
-		Name:        "internet_to_high_risk_role_3hop",
-		Description: "Attack chain: internet-exposed asset → the IAM role it executes as → a high-risk role (risk score >= 70) that role can assume",
-		Params:      []string{},
-		// Three explicit MATCH hops: internet → exposed entry → its execution role → target.
-		Query: `
-MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
-MATCH (entry)-[r1:ExecutesAs|HasRole]->(role:IamRole)
-MATCH (role)-[r2:CanAssume]->(target:IamRole)
-WHERE target.score >= 70
-RETURN entry, r1, role, r2, target
-ORDER BY target.score DESC
-LIMIT 25`,
-	},
-	{
-		Name:        "supply_chain_risk",
-		Description: "Repos that deploy to internet-exposed k8s workloads (supply chain compromise path)",
-		Params:      []string{},
-		// Repo → DeploysTo → K8sWorkload, exposed at any tier.
-		// DeploysTo is Repo→K8sWorkload; no multi-hop variable-length path needed.
-		// Returns the repo and the exposed workload for graph rendering.
-		Query: `
-MATCH (repo:Repo)-[d:DeploysTo]->(asset:K8sWorkload)
-MATCH (asset)-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
-RETURN repo, d, asset
-ORDER BY asset.score DESC
-LIMIT 30`,
-	},
-	{
-		Name:        "github_to_k8s_to_exposed",
-		Description: "GitHub repos -> deploy -> k8s workload -> internet-exposed service (full CI/CD supply chain blast path)",
-		Params:      []string{},
-		// Three-hop path requiring native graph traversal: source repo -> what it deploys -> what exposes it.
-		// Useful for: 'if this repo is compromised, what internet-facing services are affected?'
-		// The svc-selector-match hop uses AccessesK8sWorkload (Asset->K8sWorkload),
-		// not the generic Accesses (Asset->Asset), which would drop every
-		// k8s_deployment/k8s_pod destination. app is typed :K8sWorkload directly
-		// (DeploysTo's dst; the label already constrains type).
-		Query: `
-MATCH (repo:Repo)-[:DeploysTo]->(app:K8sWorkload)
-MATCH (svc:Asset)-[:AccessesK8sWorkload]->(app)
-MATCH (svc {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
-WHERE svc.type = 'k8s_service'
-RETURN repo, app, svc
-ORDER BY svc.score DESC
-LIMIT 30`,
-	},
-	{
-		Name:        "high_blast_radius_exposed",
-		Description: "Internet-exposed assets and the assets one hop downstream of them, highest-risk entries first",
-		Params:      []string{},
-		// Enumerates explicit outbound rel types instead of untyped (entry)-[]->(reached)
-		// so only the intended rels count as "downstream". InVPC, ConnectedViaSG,
-		// AllowsFrom and AccessesK8sWorkload are deliberately excluded: InVPC's
-		// destination types are all NeverSyncTypes so the table is always empty;
-		// ConnectedViaSG is SG membership and AllowsFrom points against attacker
-		// movement (see lateral_movement_via_sg for the security-group path); and
-		// AccessesK8sWorkload's destination is K8sWorkload-labeled, so it can never
-		// bind against `reached:Asset`.
-		// ORDER BY uses the entry's score directly, not a per-entry blast count.
-		Query: `
-MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
-MATCH (entry)-[:ExecutesAs|HasRole|Accesses|DnsPointsTo|ProtectedBy|Binds]->(reached:Asset)
-RETURN entry, reached
-ORDER BY entry.score DESC
-LIMIT 30`,
-	},
-	{
-		Name:        "blast_radius_deep",
-		Description: "Internet-exposed assets ranked by how many nodes they reach within 3 hops of attacker movement",
-		Params:      []string{},
-		// The movement rels are the set the former blast_radius_count function
-		// walked (Asset hops plus IamRole CanAssume/CanEscalateTo/AccessesSecret),
-		// minus ExposedToInternet, whose only destination is the internet sentinel,
-		// InVPC, which is never loaded, and AllowsFrom, which an attacker moves
-		// against (a one-direction path cannot follow it).
-		Query: `
-MATCH (n:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
-MATCH (n)-[:ExecutesAs|HasRole|ConnectedViaSG|DnsPointsTo|ProtectedBy|RunsImage|Binds|Accesses|CanAssume|CanEscalateTo|AccessesSecret*1..3]->(m)
-WITH n, count(DISTINCT m) AS reach
-RETURN n
-ORDER BY reach DESC, n.id
-LIMIT 20`,
-	},
-	{
-		Name:        "attack_path_check",
-		Description: "Shortest attacker-movement path (up to 4 hops) from one node to another, by ID — empty when none exists",
-		Params:      []string{"src_id", "dst_id"},
-		Query: `
-MATCH p = (src {id: $src_id})-[:ExposedToInternet|ExecutesAs|HasRole|ConnectedViaSG|DnsPointsTo|ProtectedBy|RunsImage|Binds|Accesses|CanAssume|CanEscalateTo|AccessesSecret* SHORTEST 1..4]->(dst {id: $dst_id})
-RETURN p`,
-	},
-	{
-		Name:        "internet_exposed_assets",
-		Description: "Internet-exposed assets, highest risk first",
-		Params:      []string{},
-		// exposed (INT32) — use = 1 not = true.
-		Query: `
-MATCH (n:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
-RETURN n
-ORDER BY n.score DESC
-LIMIT 30`,
-	},
-	{
-		Name:        "sensitive_data_exposed",
-		Description: "DSPM toxic combination: internet-exposed or public data stores holding sensitive data (PII/PCI/health/financial/credentials)",
-		Params:      []string{},
-		Query: `
-MATCH (a:Asset)-[r:ContainsData]->(dc:DataClass)
-WHERE dc.id <> 'dataclass:internal' AND (a.exposed = 1 OR a.public = 1)
-RETURN a, r, dc
-ORDER BY a.score DESC
-LIMIT 100`,
-	},
-	{
-		Name:        "unencrypted_sensitive_data",
-		Description: "DSPM: sensitive data stores with no encryption-at-rest — data exposure if the storage layer is compromised",
-		Params:      []string{},
-		Query: `
-MATCH (a:Asset)-[r:ContainsData]->(dc:DataClass)
-WHERE dc.id <> 'dataclass:internal' AND a.encrypted = 0
-RETURN a, r, dc
-ORDER BY a.score DESC
-LIMIT 100`,
-	},
-	{
-		Name:        "sensitive_data_reachable_by_escalating_role",
-		Description: "DSPM data attack path: a role that can escalate to a high-risk role (risk score >= 60) also holds access to a secret store with sensitive data",
-		Params:      []string{},
-		Query: `
-MATCH (role:IamRole)-[a:AccessesSecret]->(store:Asset)
-MATCH (store)-[c:ContainsData]->(dc:DataClass)
-MATCH (role)-[e:CanEscalateTo]->(target:IamRole)
-WHERE dc.id <> 'dataclass:internal' AND target.score >= 60
-RETURN role, a, store, c, dc, e, target
-ORDER BY target.score DESC
-LIMIT 50`,
-	},
-}, githubInvestigationQueries...)
+}, append(attackChainQueries, githubInvestigationQueries...)...)

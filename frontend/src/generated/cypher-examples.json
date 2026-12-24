@@ -68,15 +68,15 @@
     {
       "id": "exposed-high-risk",
       "title": "High-risk exposed",
-      "description": "Internet-facing assets with score ≥ 61 — your highest-priority attack surface",
+      "description": "Internet-facing assets (any exposure tier; exposed = 1 on a returned asset is confirmed) with graph risk score ≥ 61 — your highest-priority attack surface. Score is the graph risk score, propagated over the graph, not the worst finding's score (max_score).",
       "category": "Internet exposure",
-      "cypher": "MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(:Asset {id: 'internet'})\nWHERE a.score >= 61\nRETURN a, e\nORDER BY a.score DESC\nLIMIT 50",
+      "cypher": "MATCH (a:Asset)-[e:ExposedToInternet]->(:Asset {id: 'internet'})\nWHERE a.score >= 61\nRETURN a, e\nORDER BY a.score DESC\nLIMIT 50",
       "source": "catalogue"
     },
     {
       "id": "all-exposed",
       "title": "Confirmed internet exposure",
-      "description": "Up to 50 assets with confirmed direct exposure, ordered by risk score. Possible-tier entry points (load balancers, CloudFront, API gateways, EKS endpoints, RDS) are left out; Assets, Internet-facing only, lists both tiers",
+      "description": "Up to 50 assets with confirmed direct exposure, ordered by graph risk score. Possible-tier entry points (load balancers, CloudFront, API gateways, EKS endpoints, RDS) are left out; Assets, Internet-facing only, lists both tiers. Score is the graph risk score, propagated over the graph, not the worst finding's score (max_score).",
       "category": "Internet exposure",
       "cypher": "MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(:Asset {id: 'internet'})\nRETURN a, e\nORDER BY a.score DESC\nLIMIT 50",
       "source": "catalogue"
@@ -84,9 +84,9 @@
     {
       "id": "exposed-with-privesc-role",
       "title": "Exposed → high-risk role",
-      "description": "Internet-facing assets running as high-risk IAM roles — the most dangerous combination",
+      "description": "Internet-facing assets (any exposure tier; exposed = 1 on a returned asset is confirmed) running as high-risk IAM roles (graph risk score ≥ 70) — the most dangerous combination. Score is the graph risk score, propagated over the graph, not the worst finding's score (max_score).",
       "category": "Internet exposure",
-      "cypher": "MATCH (a:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})\nMATCH (a)-[r:ExecutesAs|HasRole]->(role:IamRole)\nWHERE role.score >= 70\nRETURN a, r, role\nORDER BY role.score DESC\nLIMIT 30",
+      "cypher": "MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})\nMATCH (a)-[r:ExecutesAs|HasRole]->(role:IamRole)\nWHERE role.score >= 70\nRETURN a, r, role\nORDER BY role.score DESC\nLIMIT 30",
       "source": "catalogue"
     },
     {
@@ -132,7 +132,7 @@
     {
       "id": "high-risk-roles",
       "title": "High-risk roles",
-      "description": "IAM roles with risk score ≥ 81 — ranked by findings, escalation paths and neighbouring risk, not by the permissions they hold",
+      "description": "IAM roles with graph risk score ≥ 81 — ranked by findings, escalation paths and neighbouring risk, not by the permissions they hold. Score is the graph risk score, propagated over the graph, not the worst finding's score (max_score).",
       "category": "IAM / Privilege escalation",
       "cypher": "MATCH (r:IamRole)\nWHERE r.score >= 81\nRETURN r\nORDER BY r.score DESC\nLIMIT 50",
       "source": "catalogue"
@@ -164,9 +164,9 @@
     {
       "id": "repos-ci-assumes-roles",
       "title": "Repos → roles their CI assumes",
-      "description": "GitHub Actions workflows that assume AWS roles / GCP SAs, from workflow config (not just trust policies)",
+      "description": "Repos whose GitHub Actions workflows assume AWS roles / GCP SAs, from workflow config (not just trust policies): the repo's own federated_access link, and the link of a workflow it holds (GitHubWorkflow → FederatedAccessAsset). provenance carries every source of the link, e.g. gh_workflow+trust_policy.",
       "category": "OIDC / CI-CD",
-      "cypher": "MATCH (r:Repo)-[e:FederatedAccess]->(role:IamRole)\nWHERE e.provenance STARTS WITH 'gh_workflow'\nRETURN r.name AS repo, role.name AS role, e.provenance AS source\nORDER BY repo LIMIT 200",
+      "cypher": "MATCH (r:Repo)-[e:FederatedAccess]->(role:IamRole)\nWHERE e.provenance CONTAINS 'gh_workflow'\nRETURN r.name AS repo, role.name AS role, e.provenance AS source\nUNION\nMATCH (r:Repo)-[:GitHubWorkflow]->(w:Asset)-[e:FederatedAccessAsset]->(role:IamRole)\nWHERE w.type = 'github_workflow' AND e.provenance CONTAINS 'gh_workflow'\nRETURN r.name AS repo, role.name AS role, e.provenance AS source",
       "source": "catalogue"
     },
     {
@@ -188,31 +188,31 @@
     {
       "id": "internet-to-escalation",
       "title": "Internet → workload → IAM → escalation target",
-      "description": "End-to-end attack path: internet entry point through an IAM role that can escalate to or assume another role — highest-risk target first",
+      "description": "End-to-end attack path: internet entry point (any exposure tier; exposed = 1 on a returned asset is confirmed) through an IAM role that can escalate to or assume another role — highest-risk target first. Score is the graph risk score, propagated over the graph, not the worst finding's score (max_score).",
       "category": "Attack chains",
-      "cypher": "MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})\nMATCH (entry)-[r1:ExecutesAs|HasRole]->(role:IamRole)\nMATCH (role)-[r2:CanEscalateTo|CanAssume]->(target:IamRole)\nRETURN entry, r1, role, r2, target\nORDER BY target.score DESC\nLIMIT 25",
+      "cypher": "MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})\nMATCH (entry)-[r1:ExecutesAs|HasRole]->(role:IamRole)\nMATCH (role)-[r2:CanEscalateTo|CanAssume]->(target:IamRole)\nRETURN entry, r1, role, r2, target\nORDER BY target.score DESC\nLIMIT 25",
       "source": "catalogue"
     },
     {
       "id": "sg-lateral",
       "title": "Exposed → datastores via SG",
-      "description": "Internet-exposed assets whose security group a database's or cache's security group admits",
+      "description": "Internet-exposed assets (any exposure tier; exposed = 1 on a returned asset is confirmed) whose security group a database's or cache's security group admits",
       "category": "Attack chains",
-      "cypher": "MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})\nMATCH (entry)-[c1:ConnectedViaSG]->(src:Asset)\nMATCH (dst:Asset)-[a:AllowsFrom]->(src)\nMATCH (db:Asset)-[c2:ConnectedViaSG]->(dst)\nWHERE db.id <> entry.id AND db.type IN ['rds_instance', 'elasticache_cluster', 'redshift_cluster']\nRETURN entry, c1, src, a, dst, c2, db\nORDER BY db.score DESC\nLIMIT 40",
+      "cypher": "MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})\nMATCH (entry)-[c1:ConnectedViaSG]->(src:Asset)\nMATCH (dst:Asset)-[a:AllowsFrom]->(src)\nMATCH (db:Asset)-[c2:ConnectedViaSG]->(dst)\nWHERE db.id <> entry.id AND db.type IN ['rds_instance', 'elasticache_cluster', 'redshift_cluster']\nRETURN entry, c1, src, a, dst, c2, db\nORDER BY db.score DESC\nLIMIT 40",
       "source": "catalogue"
     },
     {
       "id": "highest-blast-radius",
-      "title": "Widest blast radius",
-      "description": "Internet-facing assets with the most reachable neighbours — biggest impact if compromised",
+      "title": "Exposed assets and their neighbours",
+      "description": "Internet-facing assets (any exposure tier; exposed = 1 on a returned asset is confirmed) and the assets one hop away from them, highest graph risk score first. Ranked by score, not by neighbour count: blast_radius_deep counts what each reaches. Score is the graph risk score, propagated over the graph, not the worst finding's score (max_score).",
       "category": "Attack chains",
-      "cypher": "MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})\nMATCH (entry)-[r:ConnectedViaSG|ExecutesAs|HasRole|Accesses|DnsPointsTo|ProtectedBy|Binds]->(reached)\nRETURN entry, r, reached\nORDER BY entry.score DESC\nLIMIT 30",
+      "cypher": "MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})\nMATCH (entry)-[r:ConnectedViaSG|ExecutesAs|HasRole|Accesses|DnsPointsTo|ProtectedBy|Binds]->(reached)\nRETURN entry, r, reached\nORDER BY entry.score DESC\nLIMIT 30",
       "source": "catalogue"
     },
     {
       "id": "exposed-running-as-escalating-identity",
-      "title": "Exposed workloads running as an escalating identity",
-      "description": "Cloud workloads (EC2, Lambda, ECS and the like) with confirmed direct internet exposure that run as an identity with open privilege-escalation findings. Unlike the escalation-path questions it needs no escalation edge, so self-escalation techniques count, and unlike the high-risk-role question it does not depend on the score.",
+      "title": "Confirmed-exposed workloads running as an escalating identity",
+      "description": "Cloud workloads (EC2, Lambda, ECS and the like) with confirmed direct internet exposure that run as an identity with open privilege-escalation findings. Unlike the escalation-path questions it needs no escalation edge, so self-escalation techniques count, and unlike the high-risk-role question it does not depend on the graph risk score.",
       "category": "Attack chains",
       "cypher": "MATCH (a:Asset {exposed: 1})-[r:ExecutesAs|HasRole]->(role:IamRole)\nWHERE role.privesc_count > 0\nRETURN a, r, role\nORDER BY role.privesc_count DESC, a.score DESC\nLIMIT 50",
       "source": "catalogue"
@@ -220,18 +220,18 @@
     {
       "id": "repos-deploying-to-exposed-k8s",
       "title": "Repos → exposed K8s",
-      "description": "GitHub repos deploying directly to internet-exposed Kubernetes workloads",
+      "description": "GitHub repos deploying directly to internet-exposed Kubernetes workloads (any exposure tier; exposed = 1 on a returned asset is confirmed)",
       "category": "Supply chain",
-      "cypher": "MATCH (r:Repo)-[d:DeploysTo]->(w:K8sWorkload)\nMATCH (w {exposed: 1})-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})\nRETURN r, d, w\nORDER BY w.score DESC\nLIMIT 40",
+      "cypher": "MATCH (r:Repo)-[d:DeploysTo]->(w:K8sWorkload)\nMATCH (w)-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})\nRETURN r, d, w\nORDER BY w.score DESC\nLIMIT 40",
       "requires_connector": "kubernetes",
       "source": "catalogue"
     },
     {
       "id": "repos-deploying-to-exposed-services",
       "title": "Repos → exposed services",
-      "description": "Repos deploying to internet-exposed ECS, Lambda, or Cloud Run services",
+      "description": "Repos deploying to internet-exposed ECS, Lambda, or Cloud Run services (any exposure tier; exposed = 1 on a returned asset is confirmed)",
       "category": "Supply chain",
-      "cypher": "MATCH (r:Repo)-[d:DeploysToService]->(s:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})\nRETURN r, d, s\nORDER BY s.score DESC\nLIMIT 40",
+      "cypher": "MATCH (r:Repo)-[d:DeploysToService]->(s:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})\nRETURN r, d, s\nORDER BY s.score DESC\nLIMIT 40",
       "source": "catalogue"
     },
     {
@@ -290,9 +290,9 @@
     {
       "id": "k8s-exposed-workload-to-iam-escalation",
       "title": "Exposed K8s → IAM escalation",
-      "description": "Exposed pods whose cloud role can escalate to or assume another role — highest-risk target first",
+      "description": "Exposed pods (any exposure tier; exposed = 1 on a returned asset is confirmed) whose cloud role can escalate to or assume another role — highest-risk target first. Score is the graph risk score, propagated over the graph, not the worst finding's score (max_score).",
       "category": "Kubernetes",
-      "cypher": "MATCH (w:K8sWorkload)-[:ExecutesAsK8sWorkload]->(role:IamRole)\nMATCH (role)-[:CanEscalateTo|CanAssume]->(target:IamRole)\nMATCH (w {exposed: 1})-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})\nRETURN w, role, target\nORDER BY target.score DESC\nLIMIT 30",
+      "cypher": "MATCH (w:K8sWorkload)-[:ExecutesAsK8sWorkload]->(role:IamRole)\nMATCH (role)-[:CanEscalateTo|CanAssume]->(target:IamRole)\nMATCH (w)-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})\nRETURN w, role, target\nORDER BY target.score DESC\nLIMIT 30",
       "requires_connector": "kubernetes",
       "source": "catalogue"
     },
@@ -326,9 +326,9 @@
     {
       "id": "exposed-databases",
       "title": "Databases reachable from internet",
-      "description": "Databases whose security group admits an internet-exposed asset's security group",
+      "description": "Databases whose security group admits the security group of an internet-exposed asset (any exposure tier; exposed = 1 on a returned asset is confirmed)",
       "category": "Data",
-      "cypher": "MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})\nMATCH (entry)-[c1:ConnectedViaSG]->(src:Asset)\nMATCH (dst:Asset)-[a:AllowsFrom]->(src)\nMATCH (db:Asset)-[c2:ConnectedViaSG]->(dst)\nWHERE db.id <> entry.id AND db.type IN ['rds_instance', 'redshift_cluster']\nRETURN entry, c1, src, a, dst, c2, db\nORDER BY db.score DESC\nLIMIT 40",
+      "cypher": "MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})\nMATCH (entry)-[c1:ConnectedViaSG]->(src:Asset)\nMATCH (dst:Asset)-[a:AllowsFrom]->(src)\nMATCH (db:Asset)-[c2:ConnectedViaSG]->(dst)\nWHERE db.id <> entry.id AND db.type IN ['rds_instance', 'redshift_cluster']\nRETURN entry, c1, src, a, dst, c2, db\nORDER BY db.score DESC\nLIMIT 40",
       "source": "catalogue"
     },
     {
@@ -374,9 +374,9 @@
     {
       "id": "exposed-workload-to-secret",
       "title": "Exposed workload → role → secret",
-      "description": "Internet-exposed compute that can read secrets via its IAM role — data exfiltration path",
+      "description": "Internet-exposed compute (any exposure tier; exposed = 1 on a returned asset is confirmed) that can read secrets via its IAM role — data exfiltration path",
       "category": "Permissions & Secrets",
-      "cypher": "MATCH (w:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})\nMATCH (w)-[:ExecutesAs|HasRole]->(r:IamRole)\nMATCH (r)-[:AccessesSecret]->(secret:Asset)\nRETURN w, r, secret\nORDER BY w.score DESC\nLIMIT 30",
+      "cypher": "MATCH (w:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})\nMATCH (w)-[:ExecutesAs|HasRole]->(r:IamRole)\nMATCH (r)-[:AccessesSecret]->(secret:Asset)\nRETURN w, r, secret\nORDER BY w.score DESC\nLIMIT 30",
       "source": "catalogue"
     },
     {
@@ -398,25 +398,25 @@
     {
       "id": "lateral-via-sg",
       "title": "Lateral movement via SG rules",
-      "description": "Internet-exposed assets and every asset whose security group admits theirs — lateral movement inside the VPC",
+      "description": "Internet-exposed assets (any exposure tier; exposed = 1 on a returned asset is confirmed) and every asset whose security group admits theirs — lateral movement inside the VPC",
       "category": "Network",
-      "cypher": "MATCH (a:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})\nMATCH (a)-[c1:ConnectedViaSG]->(src:Asset)\nMATCH (dst:Asset)-[r:AllowsFrom]->(src)\nMATCH (b:Asset)-[c2:ConnectedViaSG]->(dst)\nWHERE b.id <> a.id\nRETURN a, c1, src, r, dst, c2, b\nORDER BY b.score DESC\nLIMIT 40",
+      "cypher": "MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})\nMATCH (a)-[c1:ConnectedViaSG]->(src:Asset)\nMATCH (dst:Asset)-[r:AllowsFrom]->(src)\nMATCH (b:Asset)-[c2:ConnectedViaSG]->(dst)\nWHERE b.id <> a.id\nRETURN a, c1, src, r, dst, c2, b\nORDER BY b.score DESC\nLIMIT 40",
       "source": "catalogue"
     },
     {
       "id": "high-blast-radius-exposed",
-      "title": "Highest blast radius",
-      "description": "Internet-exposed assets scoring ≥ 50 — widest potential impact if compromised",
+      "title": "Highest-risk exposed assets",
+      "description": "Internet-exposed assets (any exposure tier; exposed = 1 on a returned asset is confirmed) with graph risk score ≥ 50, highest first. Ranked by score, not by blast radius: blast_radius_deep counts what each reaches. Score is the graph risk score, propagated over the graph, not the worst finding's score (max_score).",
       "category": "Blast radius",
-      "cypher": "MATCH (n:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})\nWHERE n.score >= 50\nRETURN n\nORDER BY n.score DESC\nLIMIT 20",
+      "cypher": "MATCH (n:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})\nWHERE n.score >= 50\nRETURN n\nORDER BY n.score DESC\nLIMIT 20",
       "source": "catalogue"
     },
     {
       "id": "expiring-certs-on-exposed",
-      "title": "Expiring TLS certificates",
-      "description": "TLS certificates expiring soon — outage risk",
+      "title": "Expired and expiring TLS certificates",
+      "description": "TLS certificates already expired or flagged as expiring soon, expired first: expired is true for a certificate past its expiry. Not limited to exposed services: no edge ties a certificate to the service it fronts.",
       "category": "Blast radius",
-      "cypher": "MATCH (a:Asset)\nWHERE a.expiring_soon = 1\nRETURN a\nORDER BY a.days_until_expiry ASC\nLIMIT 30",
+      "cypher": "MATCH (a:Asset)\nWHERE a.expiring_soon = 1 OR (a.expires_at <> '' AND a.days_until_expiry < 0)\nRETURN a, a.id AS id, a.days_until_expiry AS days_until_expiry, a.days_until_expiry < 0 AS expired\nORDER BY a.days_until_expiry ASC\nLIMIT 30",
       "source": "catalogue"
     },
     {
@@ -430,7 +430,7 @@
     {
       "id": "iam-users-risky",
       "title": "High-risk IAM users",
-      "description": "IAM users with score ≥ 61 — human identities with detected security issues",
+      "description": "IAM users with graph risk score ≥ 61 — human identities with detected security issues. Score is the graph risk score, propagated over the graph, not the worst finding's score (max_score).",
       "category": "IAM / Privilege escalation",
       "cypher": "MATCH (u:IamRole)\nWHERE u.type = 'iam_user' AND u.score >= 61\nRETURN u\nORDER BY u.score DESC\nLIMIT 30",
       "source": "catalogue"
@@ -486,17 +486,17 @@
     {
       "id": "dns-to-exposed",
       "title": "DNS → exposed targets",
-      "description": "DNS records pointing to internet-exposed assets — your externally-resolvable attack surface",
+      "description": "DNS records pointing to internet-exposed assets (any exposure tier; exposed = 1 on a returned asset is confirmed) — your externally-resolvable attack surface",
       "category": "DNS",
-      "cypher": "MATCH (d:Asset)-[r:DnsPointsTo]->(target:Asset)\nMATCH (target {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})\nRETURN d, r, target\nORDER BY target.score DESC\nLIMIT 40",
+      "cypher": "MATCH (d:Asset)-[r:DnsPointsTo]->(target:Asset)\nMATCH (target)-[:ExposedToInternet]->(:Asset {id: 'internet'})\nRETURN d, r, target\nORDER BY target.score DESC\nLIMIT 40",
       "source": "catalogue"
     },
     {
       "id": "org-exposed-assets",
       "title": "Org exposed assets",
-      "description": "Internet-exposed assets and the repo (any org) that deploys to them",
+      "description": "Internet-exposed k8s workloads (any exposure tier; exposed = 1 on a returned asset is confirmed) and the repo (any org) that deploys to them",
       "category": "Internet exposure",
-      "cypher": "MATCH (r:Repo)-[:DeploysTo]->(w:K8sWorkload)\nMATCH (w {exposed: 1})-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})\nRETURN r, w\nORDER BY w.score DESC\nLIMIT 50",
+      "cypher": "MATCH (r:Repo)-[:DeploysTo]->(w:K8sWorkload)\nMATCH (w)-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})\nRETURN r, w\nORDER BY w.score DESC\nLIMIT 50",
       "requires_connector": "kubernetes",
       "source": "catalogue"
     },
@@ -528,7 +528,7 @@
     {
       "id": "exposure-not-measured",
       "title": "Exposure not measured",
-      "description": "How many assets, identities and k8s workloads have internet reachability that could not be measured, by label and type. Unknown is not the same as safe. Non-empty only when a graph was published from an incomplete edge read, which happens only on a cold start with nothing else to serve: fix the build, not the assets.",
+      "description": "How many assets, identities and k8s workloads have internet reachability that was not measured, by label and type. Unknown is not the same as safe. A node is unknown when it is reached only past the measured depth (a possible-tier entry point's last move), when its own metadata claims an exposure no exposure edge draws, when it was first seen after the exposure sweep's inventory view (the next sweep measures it), or when the graph was published from an incomplete edge read. A few such rows are normal between sweeps. A resource the graph did not load is unknown too, and has no node to count here.",
       "category": "Internet exposure",
       "cypher": "MATCH (a:Asset) WHERE a.internet_hops = -2\nRETURN 'Asset' AS label, a.type AS type, count(*) AS n\nUNION ALL\nMATCH (r:IamRole) WHERE r.internet_hops = -2\nRETURN 'IamRole' AS label, r.type AS type, count(*) AS n\nUNION ALL\nMATCH (w:K8sWorkload) WHERE w.internet_hops = -2\nRETURN 'K8sWorkload' AS label, w.type AS type, count(*) AS n",
       "requires_connector": "kubernetes",
@@ -537,17 +537,17 @@
     {
       "id": "iac-orphan-lbs",
       "title": "IaC-orphan LBs",
-      "description": "Internet-exposed load balancers not deployed-to by any source repo — no IaC ownership, potential dead weight",
+      "description": "Internet-exposed load balancers (any exposure tier; exposed = 1 on a returned asset is confirmed) not deployed-to by any source repo — no IaC ownership, potential dead weight. Load balancers are possible-tier until a path evaluator proves them, so most return with exposed = 0.",
       "category": "Load balancers",
-      "cypher": "MATCH (lb:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})\nWHERE lb.type IN ['load_balancer', 'gcp_forwarding_rule', 'network_load_balancer']\nOPTIONAL MATCH (repo:Repo)-[:DeploysToService]->(lb)\nWITH lb, count(repo) AS owners\nWHERE owners = 0\nRETURN lb\nORDER BY lb.score DESC\nLIMIT 50",
+      "cypher": "MATCH (lb:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})\nWHERE lb.type IN ['load_balancer', 'gcp_forwarding_rule', 'network_load_balancer']\nOPTIONAL MATCH (repo:Repo)-[:DeploysToService]->(lb)\nWITH lb, count(repo) AS owners\nWHERE owners = 0\nRETURN lb\nORDER BY lb.score DESC\nLIMIT 50",
       "source": "catalogue"
     },
     {
       "id": "zombie-lbs",
       "title": "Zombie LBs",
-      "description": "DNS resolves to them, internet-exposed, but no IaC repo owns them and no SG protection — scanner-only traffic",
+      "description": "DNS resolves to them, internet-exposed (any exposure tier; exposed = 1 on a returned asset is confirmed), but no IaC repo owns them and no SG protection — scanner-only traffic",
       "category": "Load balancers",
-      "cypher": "MATCH (dns:Asset)-[p:DnsPointsTo]->(lb:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})\nWHERE lb.type IN ['load_balancer', 'gcp_forwarding_rule', 'network_load_balancer']\nOPTIONAL MATCH (r:Repo)-[:DeploysToService]->(lb)\nWITH dns, p, lb, count(r) AS deployers\nWHERE deployers = 0\nOPTIONAL MATCH (lb)-[:ProtectedBy]->(waf:Asset)\nWITH dns, p, lb, count(waf) AS protections\nWHERE protections = 0\nRETURN dns, p, lb\nORDER BY lb.score DESC\nLIMIT 50",
+      "cypher": "MATCH (dns:Asset)-[p:DnsPointsTo]->(lb:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})\nWHERE lb.type IN ['load_balancer', 'gcp_forwarding_rule', 'network_load_balancer']\nOPTIONAL MATCH (r:Repo)-[:DeploysToService]->(lb)\nWITH dns, p, lb, count(r) AS deployers\nWHERE deployers = 0\nOPTIONAL MATCH (lb)-[:ProtectedBy]->(waf:Asset)\nWITH dns, p, lb, count(waf) AS protections\nWHERE protections = 0\nRETURN dns, p, lb\nORDER BY lb.score DESC\nLIMIT 50",
       "source": "catalogue"
     },
     {
@@ -611,9 +611,9 @@
     {
       "id": "iac-exposed-owned-workloads",
       "title": "internet-exposed workloads and who defines them",
-      "description": "Exposed k8s workloads joined to the repo that declares them — triage 'who fixes this?'.",
+      "description": "Exposed k8s workloads (any exposure tier; exposed = 1 on a returned asset is confirmed) joined to the repo that declares them — triage 'who fixes this?'.",
       "category": "IaC / Ownership",
-      "cypher": "MATCH (w:K8sWorkload)-[:DefinedInK8sWorkload]->(r:Repo)\nMATCH (w {exposed: 1})-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})\nRETURN w.name AS workload, r.name AS repo\nORDER BY workload",
+      "cypher": "MATCH (w:K8sWorkload)-[:DefinedInK8sWorkload]->(r:Repo)\nMATCH (w)-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})\nRETURN w.name AS workload, r.name AS repo\nORDER BY workload",
       "requires_connector": "kubernetes",
       "source": "catalogue"
     },
@@ -636,9 +636,9 @@
     {
       "id": "exposed-assets-no-declaring-repo",
       "title": "Exposed assets no repo declares",
-      "description": "Internet-facing resources of a type Vulngraph can tie to Terraform state or a manifest, but that no repository declares. It needs Terraform state or manifest ingest configured; without it every exposed asset of these types is listed. EC2 instances and security groups are never tied to a repo, so they are left out; exposed k8s workloads carry their own label.",
+      "description": "Internet-facing resources (any exposure tier; exposed = 1 on a returned asset is confirmed) of a type Vulngraph can tie to Terraform state or a manifest, but that no repository declares. It needs Terraform state or manifest ingest configured; without it every exposed asset of these types is listed. EC2 instances and security groups are never tied to a repo, so they are left out; exposed k8s workloads carry their own label.",
       "category": "IaC / Ownership",
-      "cypher": "MATCH (a:Asset {exposed: 1})\nWHERE a.type IN ['api_gateway', 'azure_function', 'azure_sql_database', 'azure_sql_server', 'azure_storage_account',\n    'azure_webapp', 'cloud_function', 'cloudrun_service', 'cloudsql_instance', 'container_image', 'dynamodb_table',\n    'ecs_service', 'elasticache_cluster', 'gce_instance', 'gcp_forwarding_rule', 'k8s_service', 'lambda_function',\n    'load_balancer', 'rds_instance', 's3_bucket', 'secretsmanager_secret', 'ssm_parameter']\n  AND NOT (a)-[:DefinedInAsset]->(:Repo)\nRETURN a\nORDER BY a.score DESC\nLIMIT 50",
+      "cypher": "MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})\nWHERE a.type IN ['api_gateway', 'azure_function', 'azure_sql_database', 'azure_sql_server', 'azure_storage_account',\n    'azure_webapp', 'cloud_function', 'cloudrun_service', 'cloudsql_instance', 'container_image', 'dynamodb_table',\n    'ecs_service', 'elasticache_cluster', 'gce_instance', 'gcp_forwarding_rule', 'k8s_service', 'lambda_function',\n    'load_balancer', 'rds_instance', 's3_bucket', 'secretsmanager_secret', 'ssm_parameter']\n  AND NOT (a)-[:DefinedInAsset]->(:Repo)\nRETURN a\nORDER BY a.score DESC\nLIMIT 50",
       "requires_connector": "kubernetes",
       "source": "catalogue"
     }

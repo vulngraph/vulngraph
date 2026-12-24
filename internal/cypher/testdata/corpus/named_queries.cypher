@@ -192,7 +192,7 @@ LIMIT 50
 
 // vulngraph-corpus: high_risk_roles
 MATCH (r:IamRole)
-WHERE r.score >= 80
+WHERE r.score >= 81
 RETURN r
 ORDER BY r.score DESC
 LIMIT 50
@@ -304,9 +304,9 @@ LIMIT 50
 // vulngraph-corpus: expiring_certs_on_exposed_services
 MATCH (cert:Asset)
 WHERE cert.type IN ['k8s_certificate', 'acm_certificate', 'gcp_ssl_certificate']
+  AND cert.expires_at <> ''
   AND cert.days_until_expiry <= 14
-  AND cert.days_until_expiry >= 0
-RETURN cert
+RETURN cert, cert.id AS id, cert.days_until_expiry AS days_until_expiry, cert.days_until_expiry < 0 AS expired
 ORDER BY cert.days_until_expiry ASC
 LIMIT 50
 
@@ -329,10 +329,8 @@ ORDER BY gcpSA.score DESC
 LIMIT 30
 
 // vulngraph-corpus: full_blast_radius_3hop
-MATCH (seed:Asset {id: $id})-[r1:ExecutesAs|HasRole|Accesses|DnsPointsTo|ProtectedBy|Binds]->(hop1:Asset)
-MATCH (hop1)-[r2:ExecutesAs|HasRole|Accesses|DnsPointsTo|ProtectedBy|Binds]->(hop2:Asset)
-MATCH (hop2)-[r3:ExecutesAs|HasRole|Accesses|DnsPointsTo|ProtectedBy|Binds]->(hop3:Asset)
-RETURN seed, r1, hop1, r2, hop2, r3, hop3
+MATCH p = (seed {id: $id})-[:Accesses|AccessesK8sWorkload|AccessesSecret|AssignedTo|Binds|BindsK8sWorkload|CanAssume|CanEscalateTo|ConnectedViaSG|ContainsData|DeploysTo|DeploysToService|DnsPointsTo|ExecutesAs|ExecutesAsK8sServiceAccount|ExecutesAsK8sWorkload|FederatedAccess|FederatedAccessAsset|FederatedAccessK8sWorkload|GitHubAppInstallation|GitHubGrantRepository|GitHubInstallationGrant|GitHubTokenGrant|GitHubTokenRepository|GitHubWorkflow|GitHubWorkflowCall|GitHubWorkflowToken|GrantsAccessTo|GrantsAdmin|HasRole|HoldsSecret|KeyExposedIn|MemberOf|MemberOfGroup|ProtectedBy|RunsImage|RunsImageAsset*1..3]->(reached)
+RETURN p
 LIMIT 100
 
 // vulngraph-corpus: internet_to_high_risk_role_3hop
@@ -370,8 +368,9 @@ LIMIT 30
 // vulngraph-corpus: blast_radius_deep
 MATCH (n:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (n)-[:ExecutesAs|HasRole|ConnectedViaSG|DnsPointsTo|ProtectedBy|RunsImage|Binds|Accesses|CanAssume|CanEscalateTo|AccessesSecret*1..3]->(m)
+WHERE m.id <> 'secret:*' AND NOT m.id STARTS WITH 'dataclass:'
 WITH n, count(DISTINCT m) AS reach
-RETURN n
+RETURN n, n.id AS id, reach
 ORDER BY reach DESC, n.id
 LIMIT 20
 

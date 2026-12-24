@@ -105,9 +105,6 @@ linters:
       - path: internal/app/asset/repo\.go
         linters: [revive]
         text: file-length-limit
-      - path: internal/app/graphstore/named_queries\.go
-        linters: [revive]
-        text: file-length-limit
       - path: internal/graphschema/graphschema\.go
         linters: [revive]
         text: file-length-limit

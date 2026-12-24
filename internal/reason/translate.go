@@ -45,17 +45,40 @@ const cypherPromptHead = `You are a graph database expert. Convert the security 
 
 `
 
-const cypherPromptSentinel = `Special sentinel: Asset {id: 'internet'} — the target of confirmed and possible exposure edges. For confirmed direct exposure require exposed: 1 on the source node. A positive internet_hops value is a weighted reach distance and can also represent possible public access.
+const cypherPromptSentinel = `Special sentinel: Asset {id: 'internet'} — the target of confirmed and possible exposure edges. "Exposed", "internet-exposed", "internet-facing", "public-facing" and "reachable from the internet" mean EVERY exposure tier: match the ExposedToInternet (or ExposedToInternetK8sWorkload) edge to the sentinel and do NOT require exposed: 1. exposed = 1 is the confirmed tier only; load balancers, ECS services and API gateways stay possible-tier until a path evaluator proves them, so requiring it returns none of them. Require exposed: 1 on the source node only when the question asks for confirmed exposure. A positive internet_hops value is a weighted reach distance and can also represent possible public access.
+No edge runs from a security group to the internet: a rule open to 0.0.0.0/0 or ::/0 shows as the ExposedToInternet edge of the asset it admits, whose via names the open rule: ` + worldOpenVias + `.
 
 `
+
+// worldOpenVias is graphschema.WorldOpenViaList() written out, because the
+// regression corpus reads the prompt's constants as literals;
+// TestCypherPromptWorldOpenViasMatchSchema pins the copy.
+const worldOpenVias = `['aws_sg_world_open', 'azure_nsg_world_open', 'gcp_firewall_open']`
 
 const cypherPromptExamples = `
 EXAMPLES:
 Q: show all internet-exposed assets with high risk
-A: MATCH (a:Asset {exposed: 1})-[r:ExposedToInternet]->(:Asset {id: 'internet'})
+A: MATCH (a:Asset)-[r:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE a.score >= 61
 RETURN a, r
 ORDER BY a.score DESC LIMIT 50
+
+Q: assets with confirmed direct internet exposure
+A: MATCH (a:Asset {exposed: 1})-[r:ExposedToInternet]->(:Asset {id: 'internet'})
+RETURN a, r
+ORDER BY a.score DESC LIMIT 50
+
+Q: security groups open to 0.0.0.0/0
+A: MATCH (a:Asset)-[e:ExposedToInternet]->(:Asset {id: 'internet'})
+WHERE e.via IN ` + worldOpenVias + `
+MATCH (a)-[c:ConnectedViaSG]->(sg:Asset {type: 'security_group'})
+RETURN a, e, c, sg
+ORDER BY a.score DESC LIMIT 50
+
+Q: which IAM roles can escalate to another role
+A: MATCH (a:IamRole)-[r:CanEscalateTo]->(b:IamRole)
+RETURN a, r, b
+ORDER BY b.score DESC LIMIT 50
 
 Q: which github repos can assume AWS roles via OIDC
 A: MATCH (repo:Repo)-[f:FederatedAccess]->(role:IamRole)
@@ -75,7 +98,7 @@ RETURN a, r1, role, r2, target
 ORDER BY target.score DESC LIMIT 30
 
 Q: databases reachable from internet-exposed assets through security groups
-A: MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+A: MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (entry)-[:ConnectedViaSG]->(src:Asset)
 MATCH (dst:Asset)-[a:AllowsFrom]->(src)
 MATCH (db:Asset)-[:ConnectedViaSG]->(dst)
@@ -92,7 +115,7 @@ ORDER BY a.days_until_expiry ASC LIMIT 100
 
 Q: public-facing services deployed from github repos
 A: MATCH (r:Repo)-[d:DeploysToService]->(a:Asset)
-MATCH (a {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (a)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 RETURN r, d, a
 ORDER BY a.score DESC LIMIT 50
 
@@ -104,7 +127,7 @@ RETURN repo, role, target
 ORDER BY target.score DESC LIMIT 30
 
 Q: kubernetes services exposed to the internet
-A: MATCH (s:Asset {exposed: 1})-[r:ExposedToInternet]->(:Asset {id: 'internet'})
+A: MATCH (s:Asset)-[r:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE s.type = 'k8s_service'
 RETURN s, r
 ORDER BY s.score DESC LIMIT 50
@@ -117,17 +140,18 @@ ORDER BY n.score DESC LIMIT 50
 
 Q: how many repositories deploy to public-facing assets?
 A: MATCH (r:Repo)-[:DeploysToService]->(a:Asset)
-WHERE a.exposed = 1
+MATCH (a)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 RETURN count(DISTINCT r) AS repo_count
 
 Q: count internet-exposed assets by provider
-A: MATCH (a:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+A: MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 RETURN a.provider AS provider, count(*) AS n
 ORDER BY n DESC LIMIT 50
 
 Q: internet-exposed stores holding sensitive data (DSPM toxic combination)
-A: MATCH (a:Asset)-[c:ContainsData]->(dc:DataClass)
-WHERE a.exposed = 1 AND dc.id <> 'dataclass:internal'
+A: MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (a)-[c:ContainsData]->(dc:DataClass)
+WHERE dc.id <> 'dataclass:internal'
 RETURN a, c, dc
 ORDER BY a.score DESC LIMIT 50
 
@@ -191,7 +215,10 @@ var graphSystemPrompt = `You translate a security analyst's question about a clo
 - seed selects starting assets: by explicit "ids", or by "types" (e.g. ec2_instance, security_group, gce_instance, github_repo, vpc_network) and/or "provider" (aws|gcp|github). At least one of ids/types/provider is required, except for the empty seed below.
 - traverse is ordered hops; edge_types must use exact PascalCase rel table names: ` + expandRelNames() + `. Omit edge_types to follow any of these edges.
 - Keep max_hops small (1-3). Omit fields you don't need.
+- direction "both" always names edge_types: a two-way walk over every edge type crosses shared nodes (the internet node, a VPC) into unrelated assets.
 - ` + specCannotFilter + `
+- ` + specRelationship + `
+- ` + specBlastRadius + `
 Examples:
   "which security groups protect my EC2 instances?" → {"seed":{"types":["ec2_instance"],"provider":"aws"},"traverse":[{"edge_types":["ProtectedBy"],"direction":"out","max_hops":1}],"max_nodes":500,"max_edges":2000}
   "what can this role access?" → {"seed":{"ids":["<role-id>"],"types":[]},"traverse":[{"edge_types":["Accesses"],"direction":"out","max_hops":2}],"max_nodes":500,"max_edges":2000}
@@ -205,6 +232,17 @@ Examples:
 // written.
 const specCannotFilter = `A spec cannot filter assets by a property or condition: every seed it matches is returned, whether or not a traversal reaches anything from it. ` +
 	`If the question restricts assets by a property or condition (internet exposure, public, risk score, KEV or exploitability, encryption, age, a count), respond with {"seed":{}} so it is answered another way.`
+
+// specRelationship keeps a relationship question off the spec path: seeded by
+// type, a spec returns every asset of the type and the few edges among them,
+// so "which roles can escalate" listed every role.
+const specRelationship = `If the question asks which assets of a type take part in a relationship (which roles can escalate to another role, which repos can assume a role), respond with {"seed":{}}: a type seed returns every asset of the type, not only those in the relationship.`
+
+// specBlastRadius sends a blast-radius question to the blast walk: graph_query
+// answers a one-id spec for it with the same walk get_asset_context runs
+// (attack direction, the walked edge set, the seed's depth), which a spec's
+// traversal cannot express.
+const specBlastRadius = `For a blast-radius question about one asset ("what is the blast radius of X", "what can X reach if compromised"), respond with that asset's id as the only seed and no traverse: {"seed":{"ids":["<id>"]}}.`
 
 // expandRelNames renders the structured-expand rel set for graphSystemPrompt.
 func expandRelNames() string {

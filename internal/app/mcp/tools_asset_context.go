@@ -5,7 +5,9 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/assetctx"
 	"github.com/vulngraph/vulngraph/internal/estatescope"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -24,6 +26,35 @@ const (
 // reachableRestHint says where to read the reachable assets the bounded list left out.
 const reachableRestHint = "the rest are read with run_cypher (a variable-length MATCH from this asset's id, filtered by label or max_score) " +
 	"or, for a resource under investigation, investigate_resource"
+
+// blastSection walks one asset's blast radius and sets the blast_radius_*
+// keys of out, as get_asset_context shows them. graph_query answers a
+// blast-radius question with it too, so the two tools cannot disagree on an
+// asset's reach. measured is false when out says why the radius is unknown.
+func (h *Handler) blastSection(ctx context.Context, id string, out map[string]any) (br asset.BlastRadius, measured bool) {
+	if scopeAccounts(ctx) != nil {
+		// The walk crosses accounts and lists what it reaches.
+		out["blast_radius_known"], out["blast_radius_reason"] = false,
+			"not measured: the blast-radius walk is not limited to this credential's accounts; use run_cypher, which is"
+		return asset.BlastRadius{}, false
+	}
+	br, err := h.assets.BlastRadius(ctx, id, graphschema.BlastDepthBySeed)
+	if reason := asset.BlastUnmeasuredReason(err); reason != "" {
+		out["blast_radius_known"], out["blast_radius_reason"] = false, reason
+		return asset.BlastRadius{}, false
+	}
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("asset_id", id).Msg("mcp: blast radius unavailable")
+		out["blast_radius_known"], out["blast_radius_reason"] = false, "the blast-radius walk failed"
+		return asset.BlastRadius{}, false
+	}
+	out["blast_radius_known"] = true
+	out["blast_radius"] = len(assetctx.ReachableFrom(br, id))
+	out["blast_radius_truncated"] = br.Truncated
+	out["blast_radius_depth"] = br.MaxDepth
+	assetctx.SetBlastLowerBound(out, br)
+	return br, true
+}
 
 // AssetDetailSource reads what the single-asset read adds to an asset: its
 // resolved owner and its internet exposure tier. *asset.Service implements it.

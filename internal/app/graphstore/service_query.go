@@ -276,8 +276,9 @@ func scanCount(res ResultRows) (int64, error) {
 
 // RunNamedQuery executes a pre-built named query from the NamedQueries catalog.
 // Params are validated (ID-safe chars only) and substituted into the template.
-// Named queries are curated to return graph shape, so the result carries
-// nodes, edges, truncation and the multi-hop flag, never scalar rows.
+// Named queries are curated to return graph shape; a scalar one returns beside
+// its node (a reach count, an expired flag) comes back in Rows, keyed by the
+// node's id, so the value its description promises is not dropped.
 func (s *Service) RunNamedQuery(ctx context.Context, name string, params map[string]string) (explore.Result, error) {
 	var q *NamedQuery
 	for i := range NamedQueries {
@@ -310,7 +311,11 @@ func (s *Service) RunNamedQuery(ctx context.Context, name string, params map[str
 		res, e = execCypher(q, cypher, HardBudget)
 		return e
 	})
-	return explore.Result{Nodes: res.Nodes, Edges: res.Edges, Truncated: res.Truncated}, err
+	out := explore.Result{Nodes: res.Nodes, Edges: res.Edges, Truncated: res.Truncated}
+	if len(res.Rows) > 0 {
+		out.Columns, out.Rows = res.Columns, res.Rows
+	}
+	return out, err
 }
 
 // substituteParams replaces $name placeholders in a query template with

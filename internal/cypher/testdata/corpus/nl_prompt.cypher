@@ -2,10 +2,27 @@
 // go test ./internal/cypher -run TestCorpusIsFresh -update
 
 // vulngraph-corpus: show all internet-exposed assets with high risk
-MATCH (a:Asset {exposed: 1})-[r:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (a:Asset)-[r:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE a.score >= 61
 RETURN a, r
 ORDER BY a.score DESC LIMIT 50
+
+// vulngraph-corpus: assets with confirmed direct internet exposure
+MATCH (a:Asset {exposed: 1})-[r:ExposedToInternet]->(:Asset {id: 'internet'})
+RETURN a, r
+ORDER BY a.score DESC LIMIT 50
+
+// vulngraph-corpus: security groups open to 0.0.0.0/0
+MATCH (a:Asset)-[e:ExposedToInternet]->(:Asset {id: 'internet'})
+WHERE e.via IN ['aws_sg_world_open', 'azure_nsg_world_open', 'gcp_firewall_open']
+MATCH (a)-[c:ConnectedViaSG]->(sg:Asset {type: 'security_group'})
+RETURN a, e, c, sg
+ORDER BY a.score DESC LIMIT 50
+
+// vulngraph-corpus: which IAM roles can escalate to another role
+MATCH (a:IamRole)-[r:CanEscalateTo]->(b:IamRole)
+RETURN a, r, b
+ORDER BY b.score DESC LIMIT 50
 
 // vulngraph-corpus: which github repos can assume AWS roles via OIDC
 MATCH (repo:Repo)-[f:FederatedAccess]->(role:IamRole)
@@ -25,7 +42,7 @@ RETURN a, r1, role, r2, target
 ORDER BY target.score DESC LIMIT 30
 
 // vulngraph-corpus: databases reachable from internet-exposed assets through security groups
-MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (entry)-[:ConnectedViaSG]->(src:Asset)
 MATCH (dst:Asset)-[a:AllowsFrom]->(src)
 MATCH (db:Asset)-[:ConnectedViaSG]->(dst)
@@ -42,7 +59,7 @@ ORDER BY a.days_until_expiry ASC LIMIT 100
 
 // vulngraph-corpus: public-facing services deployed from github repos
 MATCH (r:Repo)-[d:DeploysToService]->(a:Asset)
-MATCH (a {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (a)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 RETURN r, d, a
 ORDER BY a.score DESC LIMIT 50
 
@@ -54,7 +71,7 @@ RETURN repo, role, target
 ORDER BY target.score DESC LIMIT 30
 
 // vulngraph-corpus: kubernetes services exposed to the internet
-MATCH (s:Asset {exposed: 1})-[r:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (s:Asset)-[r:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE s.type = 'k8s_service'
 RETURN s, r
 ORDER BY s.score DESC LIMIT 50
@@ -67,17 +84,18 @@ ORDER BY n.score DESC LIMIT 50
 
 // vulngraph-corpus: how many repositories deploy to public-facing assets?
 MATCH (r:Repo)-[:DeploysToService]->(a:Asset)
-WHERE a.exposed = 1
+MATCH (a)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 RETURN count(DISTINCT r) AS repo_count
 
 // vulngraph-corpus: count internet-exposed assets by provider
-MATCH (a:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 RETURN a.provider AS provider, count(*) AS n
 ORDER BY n DESC LIMIT 50
 
 // vulngraph-corpus: internet-exposed stores holding sensitive data (DSPM toxic combination)
-MATCH (a:Asset)-[c:ContainsData]->(dc:DataClass)
-WHERE a.exposed = 1 AND dc.id <> 'dataclass:internal'
+MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (a)-[c:ContainsData]->(dc:DataClass)
+WHERE dc.id <> 'dataclass:internal'
 RETURN a, c, dc
 ORDER BY a.score DESC LIMIT 50
 

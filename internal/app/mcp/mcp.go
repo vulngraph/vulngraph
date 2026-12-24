@@ -224,29 +224,11 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			h.addPrecedents(ctx, out, a, findings)
 			h.addLocations(ctx, out, a)
 			h.addPackageFindings(ctx, out, a)
-			if scopeAccounts(ctx) != nil {
-				// The walk crosses accounts and lists what it reaches.
-				out["blast_radius_known"], out["blast_radius_reason"] = false,
-					"not measured: the blast-radius walk is not limited to this credential's accounts; use run_cypher, which is"
+			br, measured := h.blastSection(ctx, id, out)
+			if !measured {
 				return out, nil
 			}
-			br, err := assets.BlastRadius(ctx, id, graphschema.BlastDepthBySeed)
-			if reason := asset.BlastUnmeasuredReason(err); reason != "" {
-				out["blast_radius_known"], out["blast_radius_reason"] = false, reason
-				return out, nil
-			}
-			if err != nil {
-				log.FromContext(ctx).Warn().Err(err).Str("asset_id", id).Msg("mcp: get_asset_context blast radius unavailable")
-				out["blast_radius_known"], out["blast_radius_reason"] = false, "the blast-radius walk failed"
-				return out, nil
-			}
-			reachable := assetctx.ReachableFrom(br, id)
-			out["blast_radius_known"] = true
-			out["blast_radius"] = len(reachable)
-			out["blast_radius_truncated"] = br.Truncated
-			out["blast_radius_depth"] = br.MaxDepth
-			assetctx.SetBlastLowerBound(out, br)
-			shown, riskKnown, cut := assetctx.RankReachable(ctx, h.assetRisk, reachable, maxContextReachable)
+			shown, riskKnown, cut := assetctx.RankReachable(ctx, h.assetRisk, assetctx.ReachableFrom(br, id), maxContextReachable)
 			out["reachable"], out["reachable_risk_known"], out["reachable_truncated"] = shown, riskKnown, cut
 			if cut {
 				out["reachable_rest"] = reachableRestHint

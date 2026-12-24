@@ -132,6 +132,41 @@ func TestRun_CycleSafe(t *testing.T) {
 	require.ElementsMatch(t, []string{"a", "b"}, ids(res))
 }
 
+// A walk shows a sentinel it reaches but never leaves through it: every
+// exposed asset shares the internet node, so a hop out of it would answer
+// "what is internet-facing", not "what does this seed reach". The node is
+// matched by type, and by id when the endpoint came back without one.
+func TestRun_NeverExpandsThroughSentinels(t *testing.T) {
+	for name, sentinel := range map[string]Node{
+		"typed internet":      {ID: "internet", Type: "internet"},
+		"untyped internet":    {ID: "internet"},
+		"wildcard secret":     {ID: "secret:*", Type: "secret_wildcard"},
+		"untyped data class":  {ID: "dataclass:pii"},
+		"sentinel type alone": {ID: "net-1", Type: "internet"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := &fakeRepo{
+				nodes: map[string]Node{"a": {ID: "a", Type: "ec2_instance"}, "lb": {ID: "lb", Type: "load_balancer"}, "db": {ID: "db", Type: "rds_instance"}},
+				out: map[string][]Edge{
+					"a":         {{SrcID: "a", DstID: sentinel.ID, EdgeType: "exposed_to_internet"}},
+					sentinel.ID: {{SrcID: "lb", DstID: sentinel.ID, EdgeType: "exposed_to_internet"}},
+					"lb":        {{SrcID: "lb", DstID: "db", EdgeType: "can_access"}},
+				},
+			}
+			if sentinel.Type != "" {
+				repo.nodes[sentinel.ID] = sentinel
+			}
+			repo.seeds = []Node{{ID: "a", Type: "ec2_instance"}}
+			res, err := NewService(repo).Run(context.Background(), GraphQuerySpec{
+				Seed:     NodeMatch{IDs: []string{"a"}},
+				Traverse: []Traverse{{Direction: DirectionBoth, MaxHops: 3}},
+			})
+			require.NoError(t, err)
+			require.ElementsMatch(t, []string{"a", sentinel.ID}, ids(res), "lb and db share only the sentinel with the seed")
+		})
+	}
+}
+
 func TestExpandNode(t *testing.T) {
 	repo := graph()
 	res, err := NewService(repo).ExpandNode(context.Background(), "a", nil, DirectionOut)

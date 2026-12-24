@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/vulngraph/vulngraph/internal/graphquery"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // Budgets — a query can never become an unbounded ClickHouse sweep.
@@ -178,11 +179,16 @@ func (s *Service) Run(ctx context.Context, spec GraphQuerySpec) (Result, error) 
 					return res, nil
 				}
 				seen[dstID] = true
-				next = append(next, dstID)
-				if n, ok := nodeByID[dstID]; ok {
-					res.Nodes = append(res.Nodes, n)
-				} else {
-					res.Nodes = append(res.Nodes, Node{ID: dstID}) // dangling endpoint
+				n, ok := nodeByID[dstID]
+				if !ok {
+					n = Node{ID: dstID} // dangling endpoint
+				}
+				res.Nodes = append(res.Nodes, n)
+				// A sentinel is shown but never expanded: every exposed asset
+				// points at the one internet node, so a hop out of it reaches
+				// the whole internet-facing estate, not what the seed reaches.
+				if !graphschema.IsSentinelNode(n.ID, n.Type) {
+					next = append(next, dstID)
 				}
 			}
 			frontier = next

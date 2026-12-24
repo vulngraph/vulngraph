@@ -72,7 +72,7 @@ RETURN repo, w, workflow, c, reference
 LIMIT 50
 
 // vulngraph-corpus: exposed-high-risk
-MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (a:Asset)-[e:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE a.score >= 61
 RETURN a, e
 ORDER BY a.score DESC
@@ -85,7 +85,7 @@ ORDER BY a.score DESC
 LIMIT 50
 
 // vulngraph-corpus: exposed-with-privesc-role
-MATCH (a:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (a)-[r:ExecutesAs|HasRole]->(role:IamRole)
 WHERE role.score >= 70
 RETURN a, r, role
@@ -156,9 +156,12 @@ LIMIT 50
 
 // vulngraph-corpus: repos-ci-assumes-roles
 MATCH (r:Repo)-[e:FederatedAccess]->(role:IamRole)
-WHERE e.provenance STARTS WITH 'gh_workflow'
+WHERE e.provenance CONTAINS 'gh_workflow'
 RETURN r.name AS repo, role.name AS role, e.provenance AS source
-ORDER BY repo LIMIT 200
+UNION
+MATCH (r:Repo)-[:GitHubWorkflow]->(w:Asset)-[e:FederatedAccessAsset]->(role:IamRole)
+WHERE w.type = 'github_workflow' AND e.provenance CONTAINS 'gh_workflow'
+RETURN r.name AS repo, role.name AS role, e.provenance AS source
 
 // vulngraph-corpus: oidc-escalation-chain
 MATCH (repo:Repo)-[f:FederatedAccess]->(role:IamRole)
@@ -174,7 +177,7 @@ RETURN repo, f, r
 LIMIT 50
 
 // vulngraph-corpus: internet-to-escalation
-MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (entry)-[r1:ExecutesAs|HasRole]->(role:IamRole)
 MATCH (role)-[r2:CanEscalateTo|CanAssume]->(target:IamRole)
 RETURN entry, r1, role, r2, target
@@ -182,7 +185,7 @@ ORDER BY target.score DESC
 LIMIT 25
 
 // vulngraph-corpus: sg-lateral
-MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (entry)-[c1:ConnectedViaSG]->(src:Asset)
 MATCH (dst:Asset)-[a:AllowsFrom]->(src)
 MATCH (db:Asset)-[c2:ConnectedViaSG]->(dst)
@@ -192,7 +195,7 @@ ORDER BY db.score DESC
 LIMIT 40
 
 // vulngraph-corpus: highest-blast-radius
-MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (entry)-[r:ConnectedViaSG|ExecutesAs|HasRole|Accesses|DnsPointsTo|ProtectedBy|Binds]->(reached)
 RETURN entry, r, reached
 ORDER BY entry.score DESC
@@ -207,13 +210,13 @@ LIMIT 50
 
 // vulngraph-corpus: repos-deploying-to-exposed-k8s
 MATCH (r:Repo)-[d:DeploysTo]->(w:K8sWorkload)
-MATCH (w {exposed: 1})-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
+MATCH (w)-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
 RETURN r, d, w
 ORDER BY w.score DESC
 LIMIT 40
 
 // vulngraph-corpus: repos-deploying-to-exposed-services
-MATCH (r:Repo)-[d:DeploysToService]->(s:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (r:Repo)-[d:DeploysToService]->(s:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 RETURN r, d, s
 ORDER BY s.score DESC
 LIMIT 40
@@ -261,7 +264,7 @@ LIMIT 50
 // vulngraph-corpus: k8s-exposed-workload-to-iam-escalation
 MATCH (w:K8sWorkload)-[:ExecutesAsK8sWorkload]->(role:IamRole)
 MATCH (role)-[:CanEscalateTo|CanAssume]->(target:IamRole)
-MATCH (w {exposed: 1})-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
+MATCH (w)-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
 RETURN w, role, target
 ORDER BY target.score DESC
 LIMIT 30
@@ -295,7 +298,7 @@ ORDER BY r.score DESC
 LIMIT 50
 
 // vulngraph-corpus: exposed-databases
-MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (entry)-[c1:ConnectedViaSG]->(src:Asset)
 MATCH (dst:Asset)-[a:AllowsFrom]->(src)
 MATCH (db:Asset)-[c2:ConnectedViaSG]->(dst)
@@ -339,7 +342,7 @@ ORDER BY r.score DESC
 LIMIT 50
 
 // vulngraph-corpus: exposed-workload-to-secret
-MATCH (w:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (w:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (w)-[:ExecutesAs|HasRole]->(r:IamRole)
 MATCH (r)-[:AccessesSecret]->(secret:Asset)
 RETURN w, r, secret
@@ -361,7 +364,7 @@ ORDER BY sg.score DESC
 LIMIT 500
 
 // vulngraph-corpus: lateral-via-sg
-MATCH (a:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (a)-[c1:ConnectedViaSG]->(src:Asset)
 MATCH (dst:Asset)-[r:AllowsFrom]->(src)
 MATCH (b:Asset)-[c2:ConnectedViaSG]->(dst)
@@ -371,7 +374,7 @@ ORDER BY b.score DESC
 LIMIT 40
 
 // vulngraph-corpus: high-blast-radius-exposed
-MATCH (n:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (n:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE n.score >= 50
 RETURN n
 ORDER BY n.score DESC
@@ -379,8 +382,8 @@ LIMIT 20
 
 // vulngraph-corpus: expiring-certs-on-exposed
 MATCH (a:Asset)
-WHERE a.expiring_soon = 1
-RETURN a
+WHERE a.expiring_soon = 1 OR (a.expires_at <> '' AND a.days_until_expiry < 0)
+RETURN a, a.id AS id, a.days_until_expiry AS days_until_expiry, a.days_until_expiry < 0 AS expired
 ORDER BY a.days_until_expiry ASC
 LIMIT 30
 
@@ -440,14 +443,14 @@ LIMIT 50
 
 // vulngraph-corpus: dns-to-exposed
 MATCH (d:Asset)-[r:DnsPointsTo]->(target:Asset)
-MATCH (target {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (target)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 RETURN d, r, target
 ORDER BY target.score DESC
 LIMIT 40
 
 // vulngraph-corpus: org-exposed-assets
 MATCH (r:Repo)-[:DeploysTo]->(w:K8sWorkload)
-MATCH (w {exposed: 1})-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
+MATCH (w)-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
 RETURN r, w
 ORDER BY w.score DESC
 LIMIT 50
@@ -484,7 +487,7 @@ MATCH (w:K8sWorkload) WHERE w.internet_hops = -2
 RETURN 'K8sWorkload' AS label, w.type AS type, count(*) AS n
 
 // vulngraph-corpus: iac-orphan-lbs
-MATCH (lb:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (lb:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE lb.type IN ['load_balancer', 'gcp_forwarding_rule', 'network_load_balancer']
 OPTIONAL MATCH (repo:Repo)-[:DeploysToService]->(lb)
 WITH lb, count(repo) AS owners
@@ -494,7 +497,7 @@ ORDER BY lb.score DESC
 LIMIT 50
 
 // vulngraph-corpus: zombie-lbs
-MATCH (dns:Asset)-[p:DnsPointsTo]->(lb:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (dns:Asset)-[p:DnsPointsTo]->(lb:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE lb.type IN ['load_balancer', 'gcp_forwarding_rule', 'network_load_balancer']
 OPTIONAL MATCH (r:Repo)-[:DeploysToService]->(lb)
 WITH dns, p, lb, count(r) AS deployers
@@ -548,7 +551,7 @@ ORDER BY repo
 
 // vulngraph-corpus: iac-exposed-owned-workloads
 MATCH (w:K8sWorkload)-[:DefinedInK8sWorkload]->(r:Repo)
-MATCH (w {exposed: 1})-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
+MATCH (w)-[:ExposedToInternetK8sWorkload]->(:Asset {id: 'internet'})
 RETURN w.name AS workload, r.name AS repo
 ORDER BY workload
 
@@ -564,7 +567,7 @@ RETURN a.name AS resource, a.type AS type, r.name AS repo, e.confidence AS confi
 ORDER BY repo LIMIT 200
 
 // vulngraph-corpus: exposed-assets-no-declaring-repo
-MATCH (a:Asset {exposed: 1})
+MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE a.type IN ['api_gateway', 'azure_function', 'azure_sql_database', 'azure_sql_server', 'azure_storage_account',
     'azure_webapp', 'cloud_function', 'cloudrun_service', 'cloudsql_instance', 'container_image', 'dynamodb_table',
     'ecs_service', 'elasticache_cluster', 'gce_instance', 'gcp_forwarding_rule', 'k8s_service', 'lambda_function',

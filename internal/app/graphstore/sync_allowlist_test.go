@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // TestSyncEdgeTypesAreMapped locks the three edge allowlists together: every
@@ -48,12 +49,23 @@ func TestNamedQueryRelsAreFedBySync(t *testing.T) {
 	}
 	// Conditional reroutes in buildEdgeRows feed these rels from a synced edge_type
 	// whose REGISTRY default maps elsewhere (RelTableFor only sees the default) —
-	// same list as graphschema_test.go's TestRegistryConsistency fedRels, MINUS
+	// the registry's Reroutes of every synced type, MINUS
 	// DeploysToService: that reroute exists in code but no deploys_to_service
 	// edges exist in ClickHouse in practice, so it stays a documented knownUnfed
 	// gap below rather than being marked fed here.
-	for _, rerouted := range []string{"RunsIn", "ExecutesAsK8sWorkload", "DefinedInK8sWorkload", "DefinedInAsset", "DefinedInIamRole", "AccessesK8sWorkload", "RunsImageAsset", "ExposedToInternetK8sWorkload"} {
-		fed[rerouted] = true
+	synced := map[string]bool{}
+	for _, et := range asset.SyncEdgeTypes {
+		synced[et] = true
+	}
+	for _, e := range graphschema.EdgeTypes {
+		if !synced[e.Type] {
+			continue
+		}
+		for _, rerouted := range e.Reroutes {
+			if rerouted != "DeploysToService" {
+				fed[rerouted] = true
+			}
+		}
 	}
 	// knownUnfed: rel tables named queries reference that nothing currently feeds.
 	// These are latent same-class bugs tracked separately — NOT license to add more.

@@ -10560,7 +10560,7 @@ var mutations = []Mutation{
 		Guard: "TestGetAssetContext_ContainerImageFitsTheCap", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/mcp.go",
 		Old:  "\t\t\tout[\"reachable\"], out[\"reachable_risk_known\"], out[\"reachable_truncated\"] = shown, riskKnown, cut\n",
-		New:  "\t\t\t_ = shown\n\t\t\tout[\"reachable\"], out[\"reachable_risk_known\"], out[\"reachable_truncated\"] = reachable, riskKnown, false\n",
+		New:  "\t\t\t_, _ = shown, cut\n\t\t\tout[\"reachable\"], out[\"reachable_risk_known\"], out[\"reachable_truncated\"] = assetctx.ReachableFrom(br, id), riskKnown, false\n",
 		Why:  "a container image's context lists every package it reaches, so get_asset_context overflows the response cap",
 	},
 	{

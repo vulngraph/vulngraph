@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -136,6 +137,7 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 	pathsByAsset := map[string][]PrivescResult{}
 	for _, d := range detected {
 		result.proof.escalates[d.asset.ID] = true
+		result.proof.identityAdmin[d.asset.ID] = d.identityAdmin
 	}
 	for _, d := range detected {
 		a, perms, paths := d.asset, d.perms, refuteAssumeChains(d, result.proof)
@@ -145,7 +147,9 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 		pathsByAsset[a.ID] = paths
 		result.Paths = append(result.Paths, paths...)
 		if d.identityAdmin {
-			paths = nil // graded and scored below, never reported
+			// Graded and scored below. Only an assume chain that leaves its
+			// account is reported (refuteAssumeChains already dropped the rest).
+			paths = slices.DeleteFunc(slices.Clone(paths), func(p PrivescResult) bool { return assumeChainRules[p.Rule.ID] == "" })
 		}
 
 		// One finding per detected path, severity capped twice, taking whichever
@@ -208,12 +212,12 @@ type detectedPaths struct {
 	paths []PrivescResult
 	// identityAdmin: the principal's own identity policies already grant
 	// every action on every resource (see identityAdmin). Its paths still
-	// grade its tier and score its node, but raise no finding, whatever its
-	// tier reads: escalating to authority it already holds is moot, an SCP
-	// binds every principal of its account alike so no technique lifts it
-	// past one, and SCPs never bind the management account. Assuming a role
-	// in another account is that account's trust decision, not this
-	// principal's escalation.
+	// grade its tier and score its node, but no technique inside its account
+	// raises a finding, whatever its tier reads: escalating to authority it
+	// already holds is moot, an SCP binds every principal of its account
+	// alike so no technique lifts it past one, and SCPs never bind the
+	// management account. An assume chain into another account, or into
+	// accounts nobody listed, is not moot and is still reported.
 	identityAdmin bool
 }
 

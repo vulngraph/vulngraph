@@ -84,7 +84,13 @@ func TestAWSCeilingAndConditionalGrantsDoNotProveAdminReach(t *testing.T) {
 			result := AnalyzeIAMAssets(t.Context(), []asset.Asset{principal, orgAsset(t, evidence)})
 			require.Equal(t, tc.tier, result.Tiers[principal.ID].Tier)
 			if tc.rule == "" {
-				require.Empty(t, result.Findings, "an identity that already grants everything raises no escalation path")
+				// An identity that already grants everything raises nothing
+				// inside its account; only its assume chains out of it
+				// (sts:AssumeRole on *, a trust rewrite on *) remain, unknown.
+				for _, f := range result.Findings {
+					require.Contains(t, assumeChainRules, f.RuleID, "only a chain out of its account is reported")
+					require.Equal(t, EscalationUnknown, f.Escalation)
+				}
 				return
 			}
 			for _, finding := range result.Findings {

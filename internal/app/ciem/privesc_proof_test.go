@@ -33,7 +33,9 @@ func TestAnalyze_TierSourceNamesUnreadOrganizationPolicy(t *testing.T) {
 	}
 	require.Greater(t, len(rules), 20, "fixture: CIEM raised its candidates from the read permissions")
 	for _, f := range res.Findings {
-		require.NotEqual(t, exec.ID, f.PrincipalID, "an identity that already grants everything is graded, never reported")
+		if f.PrincipalID == exec.ID {
+			require.Contains(t, assumeChainRules, f.RuleID, "an identity that already grants everything reports only chains out of its account")
+		}
 	}
 	require.Equal(t, TierVerdict{TierUnknown, TierSourceOrgPolicyUnread}, res.Tiers[exec.ID])
 	require.Equal(t, TierVerdict{TierUnknown, TierSourceNoPermData}, res.Tiers[unread.ID], "an unread permission set is still no_permission_data")

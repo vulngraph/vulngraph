@@ -195,9 +195,9 @@ limits are in [capabilities](capabilities.md).
 - **An assume-chain privilege escalation can stay unknown.** `aws-privesc-15` and `-16` are proven
   only toward a principal known to be admin whose trust admits the holder without a condition.
   A path is refuted only when every role it reaches was read in the holder's own account, has no
-  escalation path of its own and grants nothing the holder lacks; a grant over `arn:aws:iam::*:role/...`
-  reaches accounts whose roles were never read, so it stays `unknown`, held at `elevated`, with
-  what was not measured named. Refutation compares identity and boundary grants: a resource policy
+  escalation path of its own and grants nothing the holder lacks, and, for a pattern grant, that
+  account's roles were listed in full; a grant over `arn:aws:iam::*:role/...` reaches accounts whose
+  roles were never listed, so it stays `unknown`, held at `elevated`, with what was not measured named. Refutation compares identity and boundary grants: a resource policy
   that names the target role directly is not read, as it is not for any privilege tier.
 - **The people count is a lower bound under SSO or SAML.** People who sign in through Identity Center
   or a SAML provider are counted only when the directory behind that sign-in is collected:

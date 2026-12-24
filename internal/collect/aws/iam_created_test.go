@@ -7,6 +7,8 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/ciem"
 )
 
 // createdIAM stamps a CreateDate on every listed role and user.
@@ -54,4 +56,19 @@ func TestCollectPrincipals_CreatedDays(t *testing.T) {
 	for _, a := range roles {
 		require.NotContains(t, a.Metadata, "created_days", a.ID)
 	}
+}
+
+// Every role of a listing that completed carries the listing signal CIEM
+// needs before it refutes a pattern grant over the account.
+func TestCollectRoles_StampsRoleListingComplete(t *testing.T) {
+	roles, _, err := collectRoles(context.Background(), listed(fakeIAM{}), newManagedPolicyCache(fakeIAM{}), "1", time.Now())
+	require.NoError(t, err)
+	seen := 0
+	for _, a := range roles {
+		if a.Type == "iam_role" {
+			seen++
+			require.Equal(t, "true", a.Metadata[ciem.MetaAWSRoleListingComplete], a.ID)
+		}
+	}
+	require.Positive(t, seen, "fixture: the fake lists roles")
 }

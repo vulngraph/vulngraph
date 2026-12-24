@@ -196,14 +196,17 @@ func TestAnalyzeIAM_SCPReadErrorRetainsCandidatesWithUnknownCoverage(t *testing.
 			}
 			// The roles hold Allow * on *: unknown SCPs retain their paths (they
 			// grade the tier and score the node), but an identity that already
-			// grants everything raises no finding.
+			// grants everything reports only its assume chains out of its
+			// account.
 			require.NotEmpty(t, res.Paths)
 			foundLambda := false
 			for _, p := range res.Paths {
 				foundLambda = foundLambda || p.Rule.ID == "aws-privesc-17"
 			}
 			require.True(t, foundLambda, "unknown SCPs retain the Lambda candidate")
-			require.Empty(t, res.Findings)
+			for _, f := range res.Findings {
+				require.Contains(t, []string{"aws-privesc-15", "aws-privesc-16"}, f.RuleID)
+			}
 		})
 	}
 }

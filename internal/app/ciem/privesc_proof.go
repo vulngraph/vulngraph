@@ -79,24 +79,29 @@ type proofIndex struct {
 	tiers map[string]privilegeTier
 	// perms are each evaluated principal's effective permissions.
 	perms map[string][]EffectivePermission
-	// roleAccounts are the accounts whose roles this sweep holds: a pattern
-	// confined to one of them reaches only roles enumerated here.
+	// roleAccounts are the accounts whose roles this sweep listed in full
+	// (MetaAWSRoleListingComplete): a pattern confined to one of them reaches
+	// only roles enumerated here. Roles present without that signal say
+	// nothing about the roles absent.
 	roleAccounts map[string]bool
 	// escalates marks principals with a detected path of their own: a chain
 	// can continue through them.
 	escalates map[string]bool
+	// identityAdmin marks principals whose own identity policies already grant
+	// everything: a chain inside their account is moot.
+	identityAdmin map[string]bool
 }
 
 func newProofIndex(assets []asset.Asset, tiers map[string]privilegeTier, perms map[string][]EffectivePermission) *proofIndex {
 	idx := &proofIndex{byID: map[string]asset.Asset{}, tiers: tiers, perms: perms,
-		roleAccounts: map[string]bool{}, escalates: map[string]bool{}}
+		roleAccounts: map[string]bool{}, escalates: map[string]bool{}, identityAdmin: map[string]bool{}}
 	for _, a := range assets {
 		if isIAMAsset(a.Type) {
 			idx.byID[a.ID] = a
 		}
 		if a.Type == "iam_role" {
 			idx.roles = append(idx.roles, a)
-			if a.AccountID != "" {
+			if a.AccountID != "" && a.Metadata[MetaAWSRoleListingComplete] == "true" {
 				idx.roleAccounts[a.AccountID] = true
 			}
 		}

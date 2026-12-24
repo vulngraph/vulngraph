@@ -28,6 +28,9 @@ func identityAdmin(p Principal) bool {
 
 // pending builds the proof of one assume-chain path of principal a.
 func (idx *proofIndex) pending(finding int, rule string, a asset.Asset, tier privilegeTier, perms []EffectivePermission) pendingProof {
+	if idx.identityAdmin[a.ID] {
+		tier = tierAdmin // nothing in its own account is more privileged
+	}
 	targets, open := idx.reached(rule, a.ID, perms)
 	return pendingProof{finding: finding, rule: rule, source: a.ID, sourceAccount: a.AccountID,
 		sourceTier: tier, sourcePerms: perms, targets: targets, open: open}
@@ -60,7 +63,7 @@ func (pp pendingProof) gaps(idx *proofIndex) []string {
 			out = append(out, "the grant on "+scope+" resolves only at request time")
 			continue
 		}
-		out = append(out, "the grant on "+scope+" reaches roles in accounts whose roles were not read")
+		out = append(out, "the grant on "+scope+" reaches roles in accounts whose roles were not listed in full")
 	}
 	for _, t := range pp.targets {
 		a, inSweep := idx.byID[t]
@@ -71,6 +74,9 @@ func (pp pendingProof) gaps(idx *proofIndex) []string {
 		if a.AccountID != pp.sourceAccount {
 			out = append(out, t+" is in another account, under other service control policies")
 			continue
+		}
+		if idx.identityAdmin[pp.source] {
+			continue // every grant in its own account is already the holder's
 		}
 		perms, evaluated := idx.perms[t]
 		if _, tiered := idx.tiers[t]; !evaluated || !tiered || !permissionDataObserved(a) {

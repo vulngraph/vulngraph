@@ -85,12 +85,16 @@ func TestAnalyze_AssumeChainEscalationVerdict(t *testing.T) {
 		{"assume a role named by a policy variable", roleAsset(arn(acct, "hopper-var"), nil, assume(arn(acct, "${aws:username}"))), "aws-privesc-15", EscalationUnknown,
 			w15.unknown + "; not measured: the grant on " + arn(acct, "${aws:username}") + " resolves only at request time"},
 		{"assume any role in accounts the sweep does not hold", roleAsset(arn(acct, "hopper-wide"), nil, assume("arn:aws:iam::*:role/ingest-*")), "aws-privesc-15", EscalationUnknown,
-			w15.unknown + "; not measured: the grant on arn:aws:iam::*:role/ingest-* reaches roles in accounts whose roles were not read"},
+			w15.unknown + "; not measured: the grant on arn:aws:iam::*:role/ingest-* reaches roles in accounts whose roles were not listed in full"},
 		{"assume any role, and an admin's trust admits it", roleAsset(arn(acct, "ci"), nil, assume("*")), "aws-privesc-15", EscalationProven, ""},
 		{"assume any role, only a conditional admin trust admits it", roleAsset(arn(acct, "hopper-gated"), nil, assume("*")), "aws-privesc-15", EscalationUnknown, ""},
 		{"assume any role, no admin's trust admits it", roleAsset(arn(acct, "hopper-any"), nil, assume("*")), "aws-privesc-15", EscalationUnknown, ""},
 		{"assume a pattern covering an admitting admin", roleAsset(arn(acct, "ci"), nil, assume(arn(acct, "admin-*"))), "aws-privesc-15", EscalationProven, ""},
-		{"admin holder raises nothing", roleAsset(arn(acct, "root-like"), nil, allowAll), "aws-privesc-15", refuted, ""},
+		// Allow * on *: nothing in its own account is more, but sts:AssumeRole
+		// on * also reaches every other account, which nobody listed.
+		{"admin holder reports only the chain out of its account", roleAsset(arn(acct, "root-like"), nil, allowAll), "aws-privesc-15", EscalationUnknown,
+			w15.unknown + "; not measured: the grant on * reaches roles in accounts whose roles were not listed in full; " +
+				arn(noSCP, "admin") + " is in another account, under other service control policies"},
 		{"rewrite any trust in an account holding an admin", roleAsset(arn(acct, "trust-writer"), nil, rewrite("*")), "aws-privesc-16", EscalationProven, w16.proven},
 		{"rewrite the trust of an unread role", roleAsset(arn(acct, "trust-writer-one"), nil, rewrite(arn(acct, "external-gateway"))), "aws-privesc-16", EscalationUnknown,
 			w16.unknown + "; not measured: " + arn(acct, "external-gateway") + ": its policies were not read"},
@@ -106,6 +110,7 @@ func TestAnalyze_AssumeChainEscalationVerdict(t *testing.T) {
 			in := append(fixtures(), tc.source)
 			for i := range in {
 				in[i].Metadata["permission_boundary_complete"] = "true"
+				in[i].Metadata[MetaAWSRoleListingComplete] = "true"
 			}
 			in = append(in, orgAsset(t, AWSOrganizationEvidence{AccountID: acct, Applicability: "exempt", Reason: "standalone", Complete: true}))
 			res := AnalyzeIAMAssets(context.Background(), in)

@@ -938,11 +938,18 @@ var mutations = []Mutation{
 	{
 		Guard: "TestNonInventoryTypesCoversEveryDeclaredProducer", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/repo.go",
-		Old:  "\t\"declared_image_build\",\n\t\"declared_k8s_workload\",",
-		New:  "\t\"declared_k8s_workload\",",
+		Old:  "\t\"declared_image_build\",\n\t\"declared_image_commit\",\n\t\"declared_k8s_workload\",",
+		New:  "\t\"declared_image_commit\",\n\t\"declared_k8s_workload\",",
 		Why: "an IaC declaration type missing from NonInventoryTypes is counted as a resource we own AND " +
 			"double-counts the real resource it declares — declared_image_build and declared_cloud_identity " +
 			"were exactly that gap, parsed YAML/TF declarations shown as the Assets page's blank-provider pill",
+	},
+	{
+		Guard: "TestNonInventoryTypesCoversEveryDeclaredProducer", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo.go",
+		Old:  "\t\"declared_image_build\",\n\t\"declared_image_commit\",\n\t\"declared_k8s_workload\",",
+		New:  "\t\"declared_image_build\",\n\t\"declared_k8s_workload\",",
+		Why:  "an image's commit check is a record about a tag, not a resource: counted as inventory it adds a phantom asset per checked image",
 	},
 
 	// ── router, correlate load view, periodic registry ──────────────────

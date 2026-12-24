@@ -101,6 +101,9 @@ type Collector struct {
 	// parseContext turns a repo's context file into claims. nil by default: no
 	// context file is read; see SetContextFileParser.
 	parseContext func(repo, text string) contextfile.Result
+	// imageTags lists the images whose commit-shaped tags are checked against
+	// the installation's commits. nil by default; see SetImageTagCandidates.
+	imageTags imageTagCandidates
 }
 
 // priorRepoMetadata returns stored repo asset metadata keyed by repo ID
@@ -244,6 +247,11 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	// default branch and turned into claims by the note domain.
 	contextFiles := c.collectContextFiles(ctx, baseURL, instToken, repos)
 
+	// Image tags that are commits: checked before the source scan, which is
+	// what runs out of time, and independent of it — commit search reaches
+	// every repository the installation can see, read or not.
+	imageCommits := c.collectImageCommits(ctx, baseURL, instToken, cfg[collect.ConnectorIDConfigKey], repos, reposPartial, time.Now())
+
 	// CI workflow IaC: parse every non-archived repo's .github/workflows/ for
 	// declared cloud-identity intents (role-to-assume / service_account) into
 	// declared_ci_access assets; the ci_access correlate rule later joins these
@@ -363,6 +371,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	assets = append(assets, sources.Assets...)
 	assets = append(assets, workflows.Assets...)
 	assets = append(assets, appInventory.Assets...)
+	assets = append(assets, imageCommits...)
 	edges = append(edges, appInventory.Edges...)
 	assets = append(assets, orgs.Assets...)
 	edges = append(edges, orgs.Edges...)

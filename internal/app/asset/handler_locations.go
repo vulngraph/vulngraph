@@ -54,9 +54,11 @@ type locationImage struct {
 	RunningKnown bool                  `json:"running_known"`
 	Running      []runningWorkloadResp `json:"running"`
 	// OwnerKnown false means no evidence links a repository to the image; it
-	// does not mean the image has no owner.
-	OwnerKnown bool                 `json:"owner_known"`
-	Owners     []imageOwnerResponse `json:"owners"`
+	// does not mean the image has no owner. OwnerReason then says which
+	// lineage evidence was looked for and what of it was not read.
+	OwnerKnown  bool                 `json:"owner_known"`
+	Owners      []imageOwnerResponse `json:"owners"`
+	OwnerReason string               `json:"owner_reason,omitempty"`
 }
 
 type runningWorkloadResp struct {
@@ -69,10 +71,12 @@ type runningWorkloadResp struct {
 }
 
 type imageOwnerResponse struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Provenance string `json:"provenance"`
-	Confidence string `json:"confidence,omitempty"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Provenance    string `json:"provenance"`
+	Confidence    string `json:"confidence,omitempty"`
+	Tag           string `json:"tag,omitempty"`
+	SearchedRepos string `json:"searched_repos,omitempty"`
 }
 
 // ToLocationsResponse shapes Locations for the wire.
@@ -94,6 +98,7 @@ func ToLocationsResponse(l Locations) LocationsResponse {
 			RunningCount: im.RunningCount, RunningKnown: im.RunningKnown,
 			Running:    make([]runningWorkloadResp, 0, len(im.Running)),
 			OwnerKnown: len(im.Owners) > 0, Owners: make([]imageOwnerResponse, 0, len(im.Owners)),
+			OwnerReason: im.OwnerReason,
 		}
 		for _, w := range im.Running {
 			out.Running = append(out.Running, runningWorkloadResp(w))

@@ -470,12 +470,15 @@ For a package or a container image, `get_asset_context` returns a `locations` bl
 `GET /api/assets/{id}/locations`: the container images that ship the package (`repository`, `tag`, `digest`,
 `account_id`, `region`, `in_registry`, `in_registry_known`, `pushed_at`), the workloads running each image
 (`running_count`, and `running`, the first ten, each with the ECS or Kubernetes `cluster` it runs in, never a
-region) and the repositories linked to it (`owners`, each with the `provenance` of the link and its
-`confidence`). One package is shared by every image that ships it, so the package itself has no single location.
+region) and the repositories linked to it (`owners`, each with the `provenance` of the link, `image_ref` or
+`tag_commit`, and its `confidence`; a `tag_commit` owner also carries the `tag` and `searched_repos`, how many
+repositories the commit search covered). One package is shared by every image that ships it, so the package itself has no single location.
 
 Read the flags before trusting a count. `known: false` means the locations were not read, never that the package
 is installed nowhere. `owner_known: false` means no evidence links a repository to the image, not that the image has
-no owner. `running_known: false` means the workload read was cut short for that image, so `running_count: 0` is not a
+no owner; `owner_reason` then says, per GitHub connector, which lineage evidence was looked for (repositories
+naming the image path, with how many were read in part or not read, and the tag's commit check), that OCI labels
+are not collected, and what of it was not read. `running_known: false` means the workload read was cut short for that image, so `running_count: 0` is not a
 measurement. `in_registry_known: false` means no registry listing returned the image (it was seen only running,
 or its repository's listing stopped at its bound), so `in_registry: false` is then unknown, not "not in a
 registry": no read proves an image absent from a registry. A listing vouches for 72 hours, after which the image

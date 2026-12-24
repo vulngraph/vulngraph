@@ -1,0 +1,135 @@
+package asset
+
+import (
+	"regexp"
+	"strings"
+	"time"
+)
+
+// TypeDeclaredImageCommit is the row recording whether a container image's tag
+// was checked against the commits of the repositories one GitHub connector's
+// installation can read. One row per connector and image (ImageCommitID),
+// written by the GitHub collector; the image_ownership correlate rule turns a
+// lone match into
+// (container_image)-[:defined_in {provenance: tag_commit}]->(github_repo).
+// A commit never changes, so a row is not retired by a sweep: it ages out with
+// the table's TTL and the collector checks the image again.
+const TypeDeclaredImageCommit = "declared_image_commit"
+
+// Metadata keys of a declared_image_commit row. "target_id" (the image id),
+// "repo" and "image" (the tag-free path) are the shared keys the other
+// declared_* rows use.
+const (
+	// MetaImageCommitConnector is the GitHub connector whose installation
+	// was searched.
+	MetaImageCommitConnector = "connector"
+	MetaImageCommitVerdict   = "verdict"
+	MetaImageCommitTag       = "tag"
+	MetaImageCommitSHA       = "commit"
+	MetaImageCommitDate      = "committed_at"
+	// MetaImageCommitRepos is how many repositories the search covered: the
+	// installation's repositories, read or not — commit search does not depend
+	// on a repository's source having been read.
+	MetaImageCommitRepos = "searched_repos"
+)
+
+// Verdicts of a commit check. Only ImageCommitMatch links the image.
+const (
+	// ImageCommitMatch: the tag prefixes exactly one commit, in exactly one
+	// repository, that repository is the installation's, and the commit is
+	// no newer than the image.
+	ImageCommitMatch = "match"
+	// ImageCommitNoMatch: no repository the installation can search has a
+	// commit with this prefix on its default branch (the branch commit search
+	// indexes).
+	ImageCommitNoMatch = "no_match"
+	// ImageCommitAmbiguous: the prefix names more than one commit or
+	// repository, or a repository outside the installation's listing.
+	ImageCommitAmbiguous = "ambiguous"
+	// ImageCommitAfterPush: the only matching commit is newer than the
+	// image, so it cannot be what the image was built from.
+	ImageCommitAfterPush = "after_push"
+)
+
+// ImageCommitID is the declared_image_commit row id of an image checked by one
+// GitHub connector.
+func ImageCommitID(connectorID, imageID string) string {
+	return TypeDeclaredImageCommit + ":" + connectorID + ":" + imageID
+}
+
+// commitShapedRE is an abbreviated or full git SHA-1, bare or in
+// docker/metadata-action's "sha-<short>" form.
+var commitShapedRE = regexp.MustCompile(`^(?:sha-)?([0-9a-f]{7,40})$`)
+
+// CommitPrefix returns the commit prefix an image tag could be: the tag itself,
+// or the hex after "sha-". An all-digit tag is refused: build numbers and dates
+// (20240611) are hex too, and would prefix-match some commit somewhere by
+// chance. Looking like a SHA is a weak signal; only a commit found by
+// ImageCommitMatch links anything.
+func CommitPrefix(tag string) (string, bool) {
+	m := commitShapedRE.FindStringSubmatch(tag)
+	if m == nil || !strings.ContainsAny(m[1], "abcdef") {
+		return "", false
+	}
+	return m[1], true
+}
+
+// CommitShapedTag reports whether an image tag could be a git commit SHA.
+func CommitShapedTag(tag string) bool {
+	_, ok := CommitPrefix(tag)
+	return ok
+}
+
+// StrongCommitPrefix is the prefix length from which a lone commit match is
+// graded medium. A 7-character prefix is 28 bits: across an organisation's
+// repositories and their histories a chance match is rare but real (git itself
+// lengthens abbreviations as repositories grow), so a shorter tag links at low
+// confidence. 10 characters is 40 bits.
+const StrongCommitPrefix = 10
+
+// ImageTagCandidate is a container image whose tag is commit-shaped and has no
+// current commit check.
+type ImageTagCandidate struct {
+	ImageID string
+	// Path is the tag-free image path (NormalizeImageRef).
+	Path string
+	Tag  string
+	// PushedAt is when the registry received the image; zero when unknown.
+	PushedAt time.Time
+}
+
+// MetaImageBuildCoverage is the github_repo metadata key saying whether the
+// repository's files were read for the image paths they name (the GitHub
+// collector's declared_image_build coverage).
+const MetaImageBuildCoverage = "declared_image_build_coverage"
+
+// RepoImageCoverage counts one connector's repositories of the latest listing,
+// other than archived ones, by whether their files were read for image paths.
+// An image no repository names proves nothing while Partial or Unread is above
+// zero.
+type RepoImageCoverage struct {
+	Read    uint64
+	Partial uint64
+	Unread  uint64
+}
+
+// add counts n repositories carrying coverage. Anything but a known value, an
+// empty one included, is unread.
+func (c *RepoImageCoverage) add(coverage string, n uint64) {
+	switch coverage {
+	case "complete":
+		c.Read += n
+	case "partial":
+		c.Partial += n
+	case "not_collected_archived":
+	default:
+		c.Unread += n
+	}
+}
+
+// ImageTag splits an image reference into its tag-free path and its tag ("" when
+// it has none).
+func ImageTag(ref string) (path, tag string) {
+	repository, tag := splitImageName(ref)
+	return NormalizeImageRef(repository), tag
+}

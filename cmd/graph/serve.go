@@ -188,7 +188,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	assetSvc := asset.NewService(assetCHRepo).WithLoadSetMarker(loadset.NewService(loadset.NewPGRepo(pool)))
 	connectorSvc := connector.NewService(connector.NewPGRepo(pool), cipher).WithOrgDiscoverer(newAWSOrgDiscoverer()).
 		WithAudit(adminAudit)
-	assetSvc.WithDeletionProofs(connectorSvc)
+	assetSvc.WithDeletionProofs(connectorSvc).WithConnectorNames(connectorNames(connectorSvc))
 	findingRepo := finding.NewCHRepo(ch)
 	findingSvc := finding.NewService(findingRepo).
 		// A resolve ends the finding's alert episode, so a regression re-alerts.

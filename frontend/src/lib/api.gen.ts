@@ -2832,9 +2832,14 @@ export interface components {
         ImageOwner: {
             id: string;
             name: string;
-            /** @description How the link was derived (the defined_in edge's provenance), e.g. image_ref. */
+            /** @description How the link was derived (the defined_in edge's provenance), e.g. image_ref (a repository file names the image path) or tag_commit (the image tag is a commit of the repository). */
             provenance: string;
+            /** @description The link's grade. A tag_commit link is low from a 7-9 character commit prefix and medium from 10 characters. */
             confidence?: string;
+            /** @description For a tag_commit link: the image tag that is the commit. */
+            tag?: string;
+            /** @description For a tag_commit link: how many repositories of the GitHub installation the commit search covered; the commit was the only one the tag names among them. */
+            searched_repos?: string;
         };
         /** @description One row per image digest; several tags of the same digest are one image and show one tag. */
         InstalledImage: {
@@ -2863,6 +2868,8 @@ export interface components {
             /** @description True when a repository is linked to the image. False means no evidence links one, not that it has no owner. */
             owner_known: boolean;
             owners: components["schemas"]["ImageOwner"][];
+            /** @description Present when owner_known is false and owners were read: which lineage evidence was looked for (repository files naming the image path, the tag as a commit, OCI labels) and how much of it was not read. */
+            owner_reason?: string;
         };
         AssetLocations: {
             asset_id: string;

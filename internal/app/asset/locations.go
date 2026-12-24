@@ -119,8 +119,10 @@ type InstalledImage struct {
 	RunningKnown bool
 	Running      []RunningWorkload
 	// Owners are the repositories a defined_in edge ties the image to. Empty
-	// means no evidence links one, which is unknown, not "unowned".
-	Owners []ImageOwner
+	// means no evidence links one, which is unknown, not "unowned";
+	// OwnerReason then says which evidence was looked for and what was not read.
+	Owners      []ImageOwner
+	OwnerReason string
 }
 
 // RunningWorkload is a workload (pod, ECS service, ...) running an image.
@@ -136,12 +138,16 @@ type RunningWorkload struct {
 }
 
 // ImageOwner is a repository linked to an image. Provenance is the edge's own
-// account of how it was derived; Confidence is its grade.
+// account of how it was derived; Confidence is its grade. Tag and
+// SearchedRepos are set for a tag_commit link: the tag that is the commit,
+// and how many repositories the search covered.
 type ImageOwner struct {
-	ID         string
-	Name       string
-	Provenance string
-	Confidence string
+	ID            string
+	Name          string
+	Provenance    string
+	Confidence    string
+	Tag           string
+	SearchedRepos string
 }
 
 // splitImageName splits a container_image asset name ("registry/repo[:tag]")

@@ -302,6 +302,9 @@ var NeverSyncTypes = []string{
 	// the graph engine sync, so excluding them here cannot starve either rule.
 	"declared_cloud_identity",
 	"declared_image_build",
+	// declared_image_commit: the GitHub commit check of an image tag, joined to
+	// its container_image by id by the image_ownership rule.
+	"declared_image_commit",
 	// aws_scp_set carries an account's Service Control Policies: read by
 	// CIEM at analysis time to cap effective permissions, never traversed in a
 	// Cypher query — it must not become a graph engine Asset node.
@@ -337,6 +340,7 @@ var NonInventoryTypes = []string{
 	"declared_ci_access",
 	"declared_cloud_identity",
 	"declared_image_build",
+	"declared_image_commit",
 	"declared_k8s_workload",
 	"declared_tf_resource",
 }

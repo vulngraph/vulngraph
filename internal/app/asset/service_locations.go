@@ -278,6 +278,7 @@ func (s *Service) attachOwners(ctx context.Context, out *Locations) error {
 		}
 		owners[e.SrcID] = append(owners[e.SrcID], ImageOwner{
 			ID: repo.ID, Name: repo.Name, Provenance: provenance, Confidence: e.Properties["confidence"],
+			Tag: e.Properties["tag"], SearchedRepos: e.Properties["searched_repos"],
 		})
 	}
 	for i := range out.Images {
@@ -285,6 +286,7 @@ func (s *Service) attachOwners(ctx context.Context, out *Locations) error {
 		sort.Slice(o, func(a, b int) bool { return o[a].ID < o[b].ID })
 		out.Images[i].Owners = o
 	}
+	s.fillOwnerReasons(ctx, out)
 	return nil
 }
 

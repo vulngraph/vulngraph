@@ -247,9 +247,17 @@ One package asset is shared by every image that ships it, so the package has no 
 page shows **Installed in**: each container image that carries it (repository and tag, short digest,
 account and region), whether any workload runs that image or it only sits in a registry, and the
 repository an ownership edge links to the image (`provenance` says how: a repository that names the
-image in its deploy config is `image_ref`, medium confidence). Rebuild the image from that repository
+image in its deploy config is `image_ref`, medium confidence; an image whose tag (a bare commit prefix, or
+`sha-<prefix>`) names exactly one commit, in exactly one of the installation's repositories, committed before
+the image was pushed, is `tag_commit`, low confidence for a 7 to 9 character prefix and medium from 10). A tag
+that only looks like a commit SHA links nothing until GitHub's commit search finds that commit; a prefix that
+names two commits, a commit outside the installation, or commits from two GitHub connectors links nothing.
+Each GitHub connector checks at most 20 such tags a sweep, none while its repository listing is partial, and
+records no miss for an image pushed in the last six hours. Rebuild the image from that repository
 and redeploy the workloads listed. A finding on a package shows the same summary. An image with no linked
-repository reads "unknown", which is not proof that nobody owns it, and a list cut at its limit says so, with its counts as lower bounds. One row is one image digest, so several tags of the same digest show one tag. The
+repository reads "unknown", which is not proof that nobody owns it, with the reason beside it, per GitHub
+connector: how many repositories were read for files naming the image path and how many were not, what its
+tag's commit check found, and that OCI source labels are not collected. A list cut at its limit says so, with its counts as lower bounds. One row is one image digest, so several tags of the same digest show one tag. The
 same read is `GET /api/assets/{id}/locations`, and the MCP `get_asset_context` returns it as `locations`.
 
 ### Findings on an image's or host's packages

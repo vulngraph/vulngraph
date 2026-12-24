@@ -16,6 +16,9 @@ type Repo interface {
 	LineageSources(context.Context, []string, string, int) ([]Edge, bool, error)
 	LineageTargets(context.Context, []string, string, int) ([]Edge, bool, error)
 	RepoSBOMCoverage(context.Context) (RepoSBOMCoverage, error)
+	RepoImageCoverage(context.Context) (map[string]RepoImageCoverage, error)
+	ImageTagCandidates(ctx context.Context, connectorID string, limit int) ([]ImageTagCandidate, error)
+	ImageCommitChecks(ctx context.Context, imageIDs []string) ([]Asset, error)
 	ImagesOfPackage(ctx context.Context, packageID string, limit int) ([]string, bool, error)
 	OtherRunnersOfPackage(ctx context.Context, packageID string, limit int) (int, bool, error)
 	RunnersOfImages(ctx context.Context, imageIDs []string, limit int) ([]Edge, bool, error)
@@ -86,7 +89,8 @@ type Service struct {
 	now            func() time.Time
 	repo           Repo
 	deletionProofs DeletionProofs
-	loadSet        LoadSetMarker // nil = load-set writes are not recorded
+	connectorNames ConnectorNames // nil = reasons name connectors by id
+	loadSet        LoadSetMarker  // nil = load-set writes are not recorded
 	inventory      inventoryCache
 	sweepMarker    sweepMarkerCache
 	sbomCoverage   sbomCoverageCache
@@ -364,24 +368,6 @@ func (s *Service) EdgesTo(ctx context.Context, dstIDs []string) ([]Edge, error) 
 		return nil, fmt.Errorf("EdgesTo: %w", err)
 	}
 	return edges, nil
-}
-
-// RecordImageBases stores the base identity the image-vuln sweep read off
-// scanned container images.
-func (s *Service) RecordImageBases(ctx context.Context, bases []ImageBase) error {
-	if err := s.repo.UpsertImageBases(ctx, bases); err != nil {
-		return fmt.Errorf("RecordImageBases: %w", err)
-	}
-	return nil
-}
-
-// ImageBases returns every recorded container image base identity.
-func (s *Service) ImageBases(ctx context.Context) ([]ImageBase, error) {
-	out, err := s.repo.ImageBases(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("ImageBases: %w", err)
-	}
-	return out, nil
 }
 
 // ListExternal returns internet-facing assets (public IP or domain).

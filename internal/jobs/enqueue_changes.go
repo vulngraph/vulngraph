@@ -286,14 +286,16 @@ func earlierOf(a, b time.Time) time.Time {
 }
 
 // readChangedScopes reports whether a sync read every scope its probe found
-// written. Only then do its findings reflect the change; anything less is
+// written, in full: read, and not also unread (a scope the deadline cut while
+// it led the sweep is stamped read so it stops leading, yet was not read in
+// full). Only then do its findings reflect the change; anything less is
 // unknown, and is not measured as the change reaching them.
-func readChangedScopes(changed, read []string) bool {
+func readChangedScopes(changed, read, unread []string) bool {
 	if len(changed) == 0 {
 		return false
 	}
 	for _, scope := range changed {
-		if !slices.Contains(read, scope) {
+		if !slices.Contains(read, scope) || slices.Contains(unread, scope) {
 			return false
 		}
 	}

@@ -218,7 +218,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// A sync a probe asked for measures the change only once it has read
 	// every changed scope; one that did not cannot say the change reached
 	// its findings. Measured, its offered findings carry the change.
-	measured := runErr == nil && job.Args.ChangedAt > 0 && readChangedScopes(job.Args.ChangedScopes, res.ReadScopes)
+	measured := runErr == nil && job.Args.ChangedAt > 0 && readChangedScopes(job.Args.ChangedScopes, res.ReadScopes, res.UnreadScopes)
 	if measured {
 		ctx = withChangeOrigin(ctx, job.Args.ChangedAt)
 	} else if job.Args.ChangedAt > 0 {

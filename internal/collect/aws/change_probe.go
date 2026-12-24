@@ -111,11 +111,6 @@ var probeIgnoredEvents = map[string]bool{
 	"ecs.amazonaws.com/SubmitTaskStateChange":                  true,
 	"ecs.amazonaws.com/SubmitContainerStateChange":             true,
 	"ecs.amazonaws.com/SubmitAttachmentStateChanges":           true,
-	"ec2.amazonaws.com/CreateNetworkInterface":                 true,
-	"ec2.amazonaws.com/DeleteNetworkInterface":                 true,
-	"ec2.amazonaws.com/AttachNetworkInterface":                 true,
-	"ec2.amazonaws.com/DetachNetworkInterface":                 true,
-	"ec2.amazonaws.com/CreateNetworkInterfacePermission":       true,
 	"securityhub.amazonaws.com/BatchImportFindings":            true,
 	"securityhub.amazonaws.com/BatchUpdateFindings":            true,
 	"config.amazonaws.com/PutEvaluations":                      true,
@@ -169,7 +164,8 @@ type cloudTrailRecord struct {
 // person or their tooling changed. A failed call changed nothing; a call AWS
 // made on its own (a service, a service-linked role, a call another service
 // made for the caller) is churn the periodic sweep picks up. CloudFormation
-// is the exception: a stack deploy is the change. An unparsable record
+// is the exception: a stack deploy is the change. So is Identity Center's
+// IAM provisioning (ssoProvisioning). An unparsable record
 // counts, so a format change can only bring syncs forward.
 func relevantWrite(ev cloudtrailtypes.Event, self probeIdentity) bool {
 	source, name := sdk.ToString(ev.EventSource), sdk.ToString(ev.EventName)
@@ -185,6 +181,8 @@ func relevantWrite(ev cloudtrailtypes.Event, self probeIdentity) bool {
 	switch {
 	case r.ErrorCode != "":
 		return false
+	case ssoProvisioning(source, id.InvokedBy, issuer):
+		return true
 	case id.Type == "AWSService":
 		return false
 	case id.InvokedBy != "" && id.InvokedBy != "cloudformation.amazonaws.com" &&
@@ -198,6 +196,13 @@ func relevantWrite(ev cloudtrailtypes.Event, self probeIdentity) bool {
 		return false
 	}
 	return true
+}
+
+// ssoProvisioning reports an IAM write Identity Center makes in a member
+// account (the AWSReservedSSO_* roles of a provisioned permission set). It
+// comes from a service, but it is a privilege change a person asked for.
+func ssoProvisioning(source, invokedBy, issuer string) bool {
+	return source == "iam.amazonaws.com" && (invokedBy == "sso.amazonaws.com" || strings.HasSuffix(issuer, "/AWSServiceRoleForSSO"))
 }
 
 type cloudTrailLookup interface {

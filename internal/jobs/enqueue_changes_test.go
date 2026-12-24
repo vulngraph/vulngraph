@@ -151,9 +151,11 @@ func TestScheduleChangeSync_HoldsTheFloorAndNeverDisplacesThePeriodicSync(t *tes
 }
 
 func TestReadChangedScopes_UnknownIsNotMeasured(t *testing.T) {
-	require.True(t, readChangedScopes([]string{"eu-west-1", "global services"}, []string{"global services", "us-east-1", "eu-west-1"}))
-	require.False(t, readChangedScopes([]string{"eu-west-1", "global services"}, []string{"eu-west-1"}), "a sync that missed a changed scope says nothing about it")
-	require.False(t, readChangedScopes(nil, []string{"eu-west-1"}), "a job without scopes cannot be measured")
+	require.True(t, readChangedScopes([]string{"eu-west-1", "global services"}, []string{"global services", "us-east-1", "eu-west-1"}, []string{"us-west-2"}))
+	require.False(t, readChangedScopes([]string{"eu-west-1", "global services"}, []string{"eu-west-1"}, nil), "a sync that missed a changed scope says nothing about it")
+	require.False(t, readChangedScopes([]string{"eu-west-1"}, []string{"eu-west-1"}, []string{"eu-west-1"}),
+		"a changed scope the deadline cut while it led is stamped read but was not read in full")
+	require.False(t, readChangedScopes(nil, []string{"eu-west-1"}, nil), "a job without scopes cannot be measured")
 }
 
 // The change a probe asked a sync to read rides along with every finding the

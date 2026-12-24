@@ -92,13 +92,16 @@ These writes do not count:
   starts (`GenerateCredentialReport`, `GenerateServiceLastAccessedDetails`);
 - calls AWS makes on its own: a `userIdentity` of type `AWSService`, a service-linked role
   (`role/aws-service-role/...`), or a call another AWS service made for the caller (`invokedBy` an AWS
-  service or `AWS Internal`). A CloudFormation deploy (`invokedBy` `cloudformation.amazonaws.com`) does count;
+  service or `AWS Internal`). A CloudFormation deploy (`invokedBy` `cloudformation.amazonaws.com`) does count,
+  and so does Identity Center provisioning a permission set's IAM role in a member account (an IAM write
+  invoked by `sso.amazonaws.com` or made by `AWSServiceRoleForSSO`);
 - sign-in, session and console-shell calls (`sts`, `signin`, `sso-oauth`, the Identity Center portal's
   `Authenticate`, `Federate`, `Logout` and `GetRoleCredentials`). Identity Center administration, such as
   account assignments and permission-set changes, does count;
-- continuous churn: log streams, SSM heartbeats, inventory and sessions, ECS state reports, network
-  interface create, delete, attach and detach, Security Hub finding imports and updates, Config evaluations,
-  Auto Scaling lifecycle heartbeats, KMS grants and Athena queries.
+- continuous churn: log streams, SSM heartbeats, inventory and sessions, ECS state reports, Security Hub
+  finding imports and updates, Config evaluations, Auto Scaling lifecycle heartbeats, KMS grants and Athena
+  queries. Network interfaces Lambda or ECS manage are already left out as AWS's own calls; one a person
+  creates or changes counts.
 
 Anything filtered out is still read by the periodic sync. The history only brings a sync forward. A quiet
 history, or one the worker could not read in full (a denied or throttled call, more than 1,000 write events

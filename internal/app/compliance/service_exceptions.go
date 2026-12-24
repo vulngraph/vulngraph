@@ -196,15 +196,21 @@ func (s *Service) readLiveEvidence(ctx context.Context, live map[string]bool, ex
 	if len(pairs) == 0 {
 		return ev, nil
 	}
-	var err error
-	if ev.byControl, ev.byCheck, err = s.findings.OpenResourceCounts(ctx, pairs); err != nil {
-		return liveEvidence{}, fmt.Errorf("readLiveEvidence: %w", err)
-	}
+	// The counts and the excepted checks' resource sets are independent reads.
+	reads := []func(context.Context) error{func(ctx context.Context) (err error) {
+		ev.byControl, ev.byCheck, err = s.findings.OpenResourceCounts(ctx, pairs)
+		return err
+	}}
 	if len(excepted) > 0 {
 		slices.Sort(excepted)
-		if ev.sets, err = s.findings.OpenResourceSets(ctx, slices.Compact(excepted)); err != nil {
-			return liveEvidence{}, fmt.Errorf("readLiveEvidence: %w", err)
-		}
+		excepted = slices.Compact(excepted)
+		reads = append(reads, func(ctx context.Context) (err error) {
+			ev.sets, err = s.findings.OpenResourceSets(ctx, excepted)
+			return err
+		})
+	}
+	if err := readConcurrently(ctx, reads...); err != nil {
+		return liveEvidence{}, fmt.Errorf("readLiveEvidence: %w", err)
 	}
 	return ev, nil
 }

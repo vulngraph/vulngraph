@@ -162,7 +162,7 @@ func TestCloudsAreOneDefinitionAcrossViews(t *testing.T) {
 // inventory.
 type erroringProviders struct{ fakeInventory }
 
-func (erroringProviders) Providers(context.Context) ([]string, error) {
+func (*erroringProviders) Providers(context.Context) ([]string, error) {
 	return nil, errors.New("providers read failed")
 }
 

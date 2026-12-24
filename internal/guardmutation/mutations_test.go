@@ -14673,6 +14673,20 @@ var mutations = []Mutation{
 		New:  "\t}\n\tif name != \"\" {",
 		Why:  "a failed account name read still names the account",
 	},
+	{
+		Guard: "TestELBv2TLSAdviceSatisfiesEveryTLSCheck", Pkg: "./internal/checks",
+		File: "internal/checks/aws_edge_tls.go",
+		Old:  "or ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09 where FIPS is required (a FIPS-PQ",
+		New:  "or ELBSecurityPolicy-TLS13-1-2-FIPS-PQ-2025-09 where FIPS is required (a FIPS-PQ",
+		Why:  "the PQC advice names a FIPS-PQ policy without Res, which the weak TLS policy check then flags",
+	},
+	{
+		Guard: "TestELBv2TLSAdviceSatisfiesEveryTLSCheck", Pkg: "./internal/checks",
+		File: "internal/checks/aws_edge_tls.go",
+		Old:  "pick ELBSecurityPolicy-TLS13-1-2-Res-FIPS-PQ-2025-09, a FIPS policy",
+		New:  "pick ELBSecurityPolicy-TLS13-1-2-FIPS-2023-04, a FIPS policy",
+		Why:  "the FIPS advice names a policy the weak TLS policy and PQC checks both flag",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

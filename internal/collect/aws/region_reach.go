@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -70,7 +71,7 @@ func capConnectRetries(stack *middleware.Stack) error {
 		func(ctx context.Context, in middleware.FinalizeInput, next middleware.FinalizeHandler) (middleware.FinalizeOutput, middleware.Metadata, error) {
 			out, md, err := next.HandleFinalize(ctx, in)
 			failures, ok := ctx.Value(connectFailuresKey{}).(*int)
-			if !ok || connectFailure(err) == "" {
+			if !ok || !failedToConnect(ctx, err) {
 				return out, md, err
 			}
 			// Attempts run one after another, so the count needs no lock.
@@ -84,6 +85,18 @@ func capConnectRetries(stack *middleware.Stack) error {
 		return fmt.Errorf("capConnectRetries: %w", err)
 	}
 	return nil
+}
+
+// failedToConnect reports whether one attempt's err is a failure to connect:
+// one of connectFailure's classes, or a deadline the attempt's own context did
+// not set. The latter is net/http giving up on an answer to CONNECT through an
+// https:// proxy (a minute, reported as a bare context.DeadlineExceeded),
+// which the connection-level CONNECT bound cannot see inside TLS.
+func failedToConnect(ctx context.Context, err error) bool {
+	if connectFailure(err) != "" {
+		return true
+	}
+	return errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil
 }
 
 // noMoreConnectAttempts is a connect failure the retryer must not retry: the
@@ -120,11 +133,10 @@ type regionProbe struct {
 // no permission to prove an endpoint reachable: a refusal is an answer.
 func probeRegion(ctx context.Context, client ec2API, other func(context.Context) error, region string) regionProbe {
 	var (
-		wg               sync.WaitGroup
-		ec2Class, oClass string
-		ec2STS, oSTS     bool
+		wg     sync.WaitGroup
+		e, oth probeOutcome
 	)
-	run := func(class *string, viaSTS *bool, call func(context.Context) error) {
+	run := func(out *probeOutcome, call func(context.Context) error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -133,53 +145,130 @@ func probeRegion(ctx context.Context, client ec2API, other func(context.Context)
 					log.FromContext(ctx).Error().Interface("panic", rec).Str("region", region).Msg("region probe panicked; endpoint taken as reachable")
 				}
 			}()
-			*class, *viaSTS = probeOne(ctx, call)
+			*out = probeOne(ctx, call)
 		}()
 	}
-	run(&ec2Class, &ec2STS, func(pctx context.Context) error {
+	run(&e, func(pctx context.Context) error {
 		_, err := client.DescribeRegions(pctx, &ec2.DescribeRegionsInput{RegionNames: []string{region}})
 		return err
 	})
 	if other != nil {
-		run(&oClass, &oSTS, other)
+		run(&oth, other)
 	}
 	wg.Wait()
 	switch {
 	case ctx.Err() != nil:
 		return regionProbe{cut: true}
-	case ec2STS:
-		return regionProbe{credentials: ec2Class}
-	case oSTS:
-		return regionProbe{credentials: oClass}
+	case e.viaSTS:
+		return regionProbe{credentials: e.class}
+	case oth.viaSTS:
+		return regionProbe{credentials: oth.class}
 	}
-	return regionProbe{ec2: ec2Class, other: oClass}
+	return regionProbe{ec2: e.class, other: oth.class}
 }
 
-// probeOne runs one probe call under probeTimeout: how it could not connect
-// ("" when it got an answer, or the caller's context ended), and whether that
-// was STS failing to give it credentials. A call that ran out the bound
-// without an answer did not get a connection answered in time.
-func probeOne(ctx context.Context, call func(context.Context) error) (class string, viaSTS bool) {
+// probeOutcome is one probe call's result: how it could not connect ("" when
+// it got an answer, or the caller's context ended), and viaSTS, that it was
+// STS that could not be reached for its credentials.
+type probeOutcome struct {
+	class  string
+	viaSTS bool
+}
+
+// probeOne runs one probe call under probeTimeout. A call that ran out the
+// bound without an answer did not get a connection answered in time.
+func probeOne(ctx context.Context, call func(context.Context) error) probeOutcome {
 	pctx, cancel := context.WithTimeout(ctx, probeTimeout())
 	defer cancel()
 	err := call(pctx)
 	if ctx.Err() != nil {
-		return "", false
+		return probeOutcome{}
 	}
-	class = connectFailure(err)
-	viaSTS = fromSTS(err)
+	class := connectFailure(err)
 	if class == "" && err != nil && pctx.Err() != nil {
-		if viaSTS {
-			// STS answering slowly is not STS unreachable, nor any fault of
-			// the region: no verdict. The calls that follow are bounded by
-			// the read timeout and the connect cap as ever.
-			log.FromContext(ctx).Warn().Err(err).Dur("bound", probeTimeout()).
-				Msg("region probe: STS did not hand out credentials within the probe's bound; no verdict on the region")
-			return "", false
-		}
 		class = fmt.Sprintf("no answer within %s", probeTimeout())
 	}
-	return class, class != "" && viaSTS
+	return probeOutcome{class: class, viaSTS: class != "" && fromSTS(err)}
+}
+
+// probeWithCredentials is probeRegion after settleCredentials, which runs only
+// when there is a second probe: that is, when the sweep has credentials.
+func probeWithCredentials(ctx context.Context, client ec2API, other func(context.Context) error, rcfg map[string]string, region string) regionProbe {
+	if other != nil {
+		class, cut := settleCredentials(ctx, rcfg)
+		if cut || class != "" {
+			return regionProbe{cut: cut, credentials: class}
+		}
+	}
+	return probeRegion(ctx, client, other, region)
+}
+
+// settleSweepCredentials is settleCredentials before the sweep's first call
+// (the instance-profile read, then global services or a region): how STS
+// could not be reached, "" when it could or the sweep has no credentials to
+// fetch. A sweep cut meanwhile is the scope loop's to record.
+func settleSweepCredentials(ctx context.Context, cfg map[string]string, regions []string, hasCreds bool) string {
+	if !hasCreds || len(regions) == 0 {
+		return ""
+	}
+	if cfg["region"] == "" {
+		cfg = withRegion(cfg, regions[0])
+	}
+	class, _ := settleCredentials(ctx, cfg)
+	return class
+}
+
+// credentialFetches is how many fetches of the sweep's credentials, each
+// under probeTimeout, settleCredentials makes before it calls STS
+// unreachable: one slow answer is no verdict.
+const credentialFetches = 2
+
+// settleCredentials gets the sweep's credentials into its shared cache before
+// a region is probed, so the probes time the region's endpoints and not STS,
+// and no task waits on STS in turn. It returns how STS could not be reached
+// ("" when the credentials are in hand, or STS answered with a refusal, which
+// is not the network's: the tasks fail on it as they would have), and cut when
+// ctx ended first. A cached credential costs nothing, so every region after
+// the first pays no fetch until it expires. The cache does not cancel a fetch
+// its caller gave up on, so a second fetch joins one still in flight: an STS
+// that answers within the two bounds gets the credentials in.
+func settleCredentials(ctx context.Context, rcfg map[string]string) (class string, cut bool) {
+	for range credentialFetches {
+		fctx, cancel := context.WithTimeout(ctx, probeTimeout())
+		err := fetchCredentials(fctx, rcfg)
+		var ne net.Error
+		timedOut := fctx.Err() != nil || (errors.As(err, &ne) && ne.Timeout())
+		cancel()
+		switch {
+		case ctx.Err() != nil:
+			return "", true
+		case err == nil:
+			return "", false
+		case connectFailure(err) != "":
+			return connectFailure(err), false
+		case !timedOut:
+			log.FromContext(ctx).Warn().Err(err).Msg("credential fetch refused; the region's calls will fail on it as ever")
+			return "", false
+		}
+		log.FromContext(ctx).Warn().Dur("bound", probeTimeout()).Msg("STS did not hand out credentials within the bound")
+	}
+	return fmt.Sprintf("no answer within %s", probeTimeout()), false
+}
+
+// fetchCredentials retrieves the sweep's credentials for rcfg: through the
+// sweep's shared cache, so a success serves every later call.
+func fetchCredentials(ctx context.Context, rcfg map[string]string) error {
+	awsCfg, err := baseConfig(ctx, rcfg)
+	if err != nil {
+		return fmt.Errorf("fetchCredentials: %w", err)
+	}
+	if awsCfg.Credentials == nil {
+		return nil
+	}
+	if _, err := awsCfg.Credentials.Retrieve(ctx); err != nil {
+		return fmt.Errorf("fetchCredentials: %w", err)
+	}
+	return nil
 }
 
 // lambdaProbe is the second probe's call for a region: Lambda runs in every

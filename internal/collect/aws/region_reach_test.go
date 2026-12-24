@@ -729,15 +729,159 @@ func TestReportDenied_UnreachableWins(t *testing.T) {
 	require.False(t, reportDenied(false, "connection refused"))
 }
 
-// STS answering slowly is no verdict: neither the sweep nor the region is
-// stopped for it.
-func TestProbeRegion_SlowSTSIsNoVerdict(t *testing.T) {
+// A probe that waited out its bound on STS (credentials that expired after
+// settleCredentials got them, and STS gone silent since) is STS's verdict, not
+// the region's.
+func TestProbeRegion_SilentSTSIsTheCredentialsVerdict(t *testing.T) {
 	lowConnectTimeout(t, 10*time.Millisecond)
-	slowSTS := func(ctx context.Context) error {
+	silentSTS := func(ctx context.Context) error {
 		<-ctx.Done()
 		return sdkSendErr(&smithy.OperationError{ServiceID: "STS", OperationName: "AssumeRole", Err: ctx.Err()})
 	}
-	require.Equal(t, regionProbe{}, probeRegion(t.Context(), probeEC2{fakeEC2: &fakeEC2{}}, slowSTS, "r1"))
+	require.Equal(t, regionProbe{credentials: "no answer within " + probeTimeout().String()},
+		probeRegion(t.Context(), probeEC2{fakeEC2: &fakeEC2{}}, silentSTS, "r1"))
+}
+
+// An attempt fails to connect on a connect failure, or on a deadline its own
+// context did not set: net/http's minute for a CONNECT answer through an
+// https:// proxy. The caller's own deadline is not one.
+func TestFailedToConnect(t *testing.T) {
+	require.True(t, failedToConnect(t.Context(), refusedErr))
+	require.True(t, failedToConnect(t.Context(), sdkSendErr(context.DeadlineExceeded)), "net/http's CONNECT deadline")
+	require.False(t, failedToConnect(t.Context(), &smithy.GenericAPIError{Code: "AccessDenied"}))
+	ended, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+	<-ended.Done()
+	require.False(t, failedToConnect(ended, sdkSendErr(context.DeadlineExceeded)), "the caller's own deadline")
+}
+
+// A region skipped in part and also cut by the deadline is unread and left in
+// the budget note; one only skipped is named unreachable.
+func TestSweepLedger_Skipped(t *testing.T) {
+	var l sweepLedger
+	l.skipped("down", nil)
+	l.skipped("down-and-cut", context.DeadlineExceeded)
+	require.Equal(t, []string{"down", "down-and-cut"}, l.unread)
+	require.Equal(t, []string{"down"}, l.unreachable)
+	require.Empty(t, l.read)
+}
+
+// assumeRoleXML is STS's answer to AssumeRole.
+const assumeRoleXML = `<AssumeRoleResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><AssumeRoleResult>` +
+	`<Credentials><AccessKeyId>ASIATEST</AccessKeyId><SecretAccessKey>secret</SecretAccessKey><SessionToken>token</SessionToken>` +
+	`<Expiration>2099-01-01T00:00:00Z</Expiration></Credentials>` +
+	`<AssumedRoleUser><Arn>arn:aws:sts::111122223333:assumed-role/graph/s</Arn><AssumedRoleId>AROATEST:s</AssumedRoleId></AssumedRoleUser>` +
+	`</AssumeRoleResult><ResponseMetadata><RequestId>1</RequestId></ResponseMetadata></AssumeRoleResponse>`
+
+// heldSTSServer answers every call 400, except AssumeRole, which it answers
+// after delay, or never when delay is negative (until the caller gives up).
+func heldSTSServer(t *testing.T, delay time.Duration) (url string, assumes *atomic.Int32) {
+	t.Helper()
+	assumes = &atomic.Int32{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(body), "Action=AssumeRole") {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		assumes.Add(1)
+		if delay < 0 {
+			<-r.Context().Done()
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(delay):
+		}
+		w.Header().Set("Content-Type", "text/xml")
+		_, _ = io.WriteString(w, assumeRoleXML)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL, assumes
+}
+
+// roleCollector sweeps me-south-1 with a role, its clients the real ones.
+func roleCollector() (*Collector, map[string]string) {
+	c := &Collector{newClient: func(ctx context.Context, cfg map[string]string) (ec2API, string, error) {
+		if cfg["region"] != "me-south-1" {
+			return &fakeEC2{}, cfg["region"], nil // the opt-in lookup
+		}
+		return defaultClient(ctx, cfg)
+	}}
+	return c, map[string]string{
+		"aws_access_key_id": "AKIA", "aws_secret_access_key": "secret", "aws_account_id": "111122223333",
+		"role_arn": "arn:aws:iam::111122223333:role/graph", "regions": "me-south-1",
+	}
+}
+
+// STS answering past the first bound is no verdict: the second fetch joins the
+// one in flight and gets the credentials, cached for every call after it.
+func TestSettleCredentials_OneSlowAnswerIsNoVerdict(t *testing.T) {
+	isolatedAWSConfig(t)
+	lowConnectTimeout(t, 200*time.Millisecond)
+	endpoint, assumes := heldSTSServer(t, probeTimeout()+time.Second)
+	t.Setenv("AWS_ENDPOINT_URL", endpoint)
+	_, cfg := roleCollector()
+	cfg["region"] = "me-south-1"
+	ctx := withConfigCache(t.Context())
+
+	started := time.Now()
+	class, cut := settleCredentials(ctx, cfg)
+
+	require.Empty(t, class)
+	require.False(t, cut)
+	require.Greater(t, time.Since(started), probeTimeout(), "the first fetch ran out its bound")
+	require.Equal(t, int32(1), assumes.Load(), "one AssumeRole, waited on across both fetches")
+	require.NoError(t, fetchCredentials(ctx, cfg))
+	require.Equal(t, int32(1), assumes.Load(), "every later call is served from the sweep's cache")
+}
+
+// STS answering the fetch with a refusal is not the network's: no verdict,
+// and the tasks fail on it as ever.
+func TestSettleCredentials_ARefusalIsNotUnreachable(t *testing.T) {
+	isolatedAWSConfig(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/xml")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `<ErrorResponse><Error><Type>Sender</Type><Code>AccessDenied</Code><Message>no</Message></Error><RequestId>1</RequestId></ErrorResponse>`)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("AWS_ENDPOINT_URL", srv.URL)
+	_, cfg := roleCollector()
+	cfg["region"] = "me-south-1"
+
+	class, cut := settleCredentials(withConfigCache(t.Context()), cfg)
+
+	require.Empty(t, class)
+	require.False(t, cut)
+}
+
+// An STS that never answers stops the sweep once, naming STS, after two
+// bounded credential fetches and before the first call: not after every task
+// has waited it out.
+func TestCollect_SilentSTSStopsTheSweepWithinBounds(t *testing.T) {
+	isolatedAWSConfig(t)
+	lowConnectTimeout(t, 200*time.Millisecond)
+	prev := awsReadTimeout
+	awsReadTimeout = time.Second // so the abandoned AssumeRole ends with the test
+	t.Cleanup(func() { awsReadTimeout = prev })
+	endpoint, _ := heldSTSServer(t, -1)
+	t.Setenv("AWS_ENDPOINT_URL", endpoint)
+	c, cfg := roleCollector()
+
+	started := time.Now()
+	res, err := c.Collect(t.Context(), cfg)
+	took := time.Since(started)
+
+	require.NoError(t, err)
+	t.Logf("silent STS stopped the sweep after %s (probe bound %s)", took, probeTimeout())
+	require.Less(t, took, 2*probeTimeout()+2*time.Second, "the probe's bound and one fetch's")
+	require.Equal(t, []string{"me-south-1", globalServicesScope}, res.UnreadScopes)
+	require.Empty(t, res.ScopeDurations, "the sweep stopped before its first scope began: none waited on STS again")
+	require.Empty(t, res.ReadScopes)
+	require.Len(t, res.PartialReasons, 1, "%v", res.PartialReasons)
+	require.Contains(t, res.PartialReasons[0], "STS endpoint unreachable from the collector's network (no answer within "+probeTimeout().String()+")")
 }
 
 // An https:// proxy carries CONNECT inside TLS, where the connection-level

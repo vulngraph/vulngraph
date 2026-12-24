@@ -81,6 +81,11 @@ func regionalServiceTasks(ctx context.Context, cfg map[string]string, region, ac
 	awsCfg, err := baseConfig(ctx, cfg)
 	overridden := err != nil || endpointsOverridden(awsCfg)
 	tasks := make([]func(), 0, len(regionalServices))
+	// The default hosts identify the service, not the endpoint dialled: a
+	// catalogue entry on ec2Host builds an EC2 client from the same sweep
+	// config as the probe's, so any override (a base endpoint,
+	// AWS_ENDPOINT_URL_EC2, FIPS or dual-stack) sends it exactly where the
+	// probe went. The match is "this task calls EC2", which holds either way.
 	ec2 := ec2Host(region)
 	for _, svc := range regionalServices {
 		if h.skipEC2 && ec2 != "" && svc.host(region) == ec2 {

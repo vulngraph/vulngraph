@@ -65,10 +65,14 @@ func (l *sweepLedger) notStarted(scopes []string) {
 // front; that costs each sweep its probes (about 25 s at most) and, with only
 // EC2 down, the region's other services, whose calls are capped the same way.
 // It does not count as leading: the first scope that runs in full is the one
-// finish may stamp for leading.
-func (l *sweepLedger) skipped(scope string) {
+// finish may stamp for leading. One the deadline also cut (cut, ctx's error
+// once its other services ran) is not named unreachable alone: the budget
+// note counts it too, since the deadline left more of it unread.
+func (l *sweepLedger) skipped(scope string, cut error) {
 	l.unread = append(l.unread, scope)
-	l.unreachable = append(l.unreachable, scope)
+	if cut == nil {
+		l.unreachable = append(l.unreachable, scope)
+	}
 }
 
 // finish records one scope that ran; cut is ctx's error when it was done (nil

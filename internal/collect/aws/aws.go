@@ -204,8 +204,9 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// Instance-profile → role map, built once for the account before the region
 	// loop (IAM is global, EC2 is not). On failure the map stays nil and
 	// instances carry no iam_role_arn — an unknown role must not be guessed.
+	stsDown := settleSweepCredentials(ctx, cfg, regions, hasCreds)
 	var profileRoles map[string]string
-	if hasCreds {
+	if hasCreds && stsDown == "" {
 		tally.started()
 		if m, err := collectInstanceProfileRoles(ctx, cfg); err == nil {
 			profileRoles = m
@@ -244,6 +245,11 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// Global services are one scope among the regions, run in turn, and only
 	// with credentials (collectGlobalServices needs them).
 	scopes := sweepScopes(cfg, regions, hasCreds)
+	if stsDown != "" {
+		swept.notStarted(scopes)
+		credentialsUnreachable(&result, stsDown, len(scopes))
+		scopes = nil
+	}
 	unreachable := unreachableRegions{}
 	// leads is true until a scope has run: the first one that does leads the
 	// sweep (sweepLedger.finish), however many unreachable regions came first.
@@ -277,7 +283,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 				otherProbe = c.newOtherProbe(rcfg)
 			}
 		}
-		probe := probeRegion(ctx, client, otherProbe, region)
+		probe := probeWithCredentials(ctx, client, otherProbe, rcfg, region)
 		if probe.cut {
 			swept.notStarted(scopes[i:])
 			break
@@ -285,6 +291,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		if probe.credentials != "" {
 			// No region can be read without credentials; the scopes left are
 			// unread, and the note says so once.
+			scopeDurations[region] = time.Since(regionStarted)
 			swept.notStarted(scopes[i:])
 			credentialsUnreachable(&result, probe.credentials, len(scopes)-i)
 			log.FromContext(ctx).Warn().Str("account_id", accountID).Str("reason", probe.credentials).
@@ -294,7 +301,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		if probe.ec2 != "" && probe.other != "" {
 			scopeDurations[region] = time.Since(regionStarted)
 			unreachable[region] = regionReach{ec2: probe.ec2, other: probe.other}
-			swept.skipped(region)
+			swept.skipped(region, nil)
 			gdUnread.unreachableRegion(region, probe.other)
 			log.FromContext(ctx).Warn().Str("region", region).Str("account_id", accountID).Str("reason", unreachableReason(probe.ec2)).
 				Msg("region unreachable from the collector's network (EC2 and Lambda endpoints): not read, nothing in it marked complete")
@@ -657,7 +664,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 			swept.finish(region, ctx.Err(), leads)
 			leads = false
 		} else {
-			swept.skipped(region)
+			swept.skipped(region, ctx.Err())
 			unreachable[region] = regionReach{ec2: ec2Down, others: len(tasks), failed: connectFailures(regionFailures)}
 		}
 

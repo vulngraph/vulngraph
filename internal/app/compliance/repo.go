@@ -44,15 +44,28 @@ import (
 // argument's name (ClickHouse's ILLEGAL_AGGREGATION). type is filtered again
 // after argMax: an asset whose latest type is outside the set is not sampled.
 //
+// Each sample also counts the live assets of its shape and names up to
+// maxSampleIDs of them (whichever ClickHouse reads first), so a check that
+// cannot evaluate a shape can say which assets it is missing evidence on.
+//
+// An asset row its connector's latest successful sync did not see is not
+// inventory: spec.Sweeps binds as two parallel arrays (connector IDs, then
+// each one's cutoff in Unix seconds), and a row whose latest
+// prov_connector_id is among them with a last_seen before that cutoff is
+// left out. A row naming no listed connector stays (nothing says it is gone).
+//
 // Placeholders bind in text order: value keys, probe providers, probe types,
-// probe key sets, then the type set twice.
+// probe key sets, then the type set twice, then the sweep connectors and
+// cutoffs.
 //
 // Not a const: it concatenates asset.InventoryReadCond, a package-level var.
 var inventorySamples = `SELECT provider, type,
 		arrayMap(kv -> kv.1, evidence) AS evidence_keys,
-		arrayMap(kv -> kv.2, evidence) AS evidence_values
+		arrayMap(kv -> kv.2, evidence) AS evidence_values,
+		count() AS members,
+		groupArray(` + maxSampleIDsSQL + `)(id) AS member_ids
 	FROM (
-		SELECT provider, type,
+		SELECT id, provider, type,
 			arrayMap(kv -> (kv.1, multiIf(
 				kv.1 = 'permissions', if(kv.2 = '', '', 'observed'),
 				has(CAST(? AS Array(String)), kv.1), kv.2,
@@ -62,12 +75,12 @@ var inventorySamples = `SELECT provider, type,
 				provider = 'oci' AND kv.1 IN ('ingress', 'egress'), if(isValidJSON(kv.2) AND JSONType(kv.2) = 'Array', '[]', kv.2),
 				'')), raw) AS evidence
 		FROM (
-			SELECT provider, type, raw, arrayMap(kv -> kv.1, raw) AS present
+			SELECT id, provider, type, raw, arrayMap(kv -> kv.1, raw) AS present
 			FROM (
-				SELECT provider, type,
+				SELECT id, provider, type,
 					arraySort(arrayFilter(kv -> has([%[2]s], kv.1), JSONExtractKeysAndValues(metadata, 'String'))) AS raw
 				FROM (
-					SELECT asset_provider AS provider, asset_type AS type, latest_seen AS last_seen, asset_md AS metadata FROM (
+					SELECT id, asset_provider AS provider, asset_type AS type, latest_seen AS last_seen, asset_md AS metadata FROM (
 						SELECT id,
 							argMax(provider, synced_at) AS asset_provider,
 							argMax(type, synced_at) AS asset_type,
@@ -79,6 +92,8 @@ var inventorySamples = `SELECT provider, type,
 					)
 				)
 				WHERE type IN (%[1]s) AND ` + asset.InventoryReadCond + `
+					AND ((indexOf(CAST(? AS Array(String)), JSONExtractString(metadata, 'prov_connector_id')) AS sweep) = 0
+						OR toUnixTimestamp(last_seen) >= CAST(? AS Array(Int64))[sweep])
 			)
 		)
 	)
@@ -112,6 +127,13 @@ const sgRulesDecodable = `(kv.2 = '' OR (isValidJSON(kv.2) AND JSONType(kv.2) = 
 // Not a const: it concatenates asset.InventoryReadCond, a package-level var.
 var inventoryProviders = `SELECT provider FROM assets WHERE ` + asset.InventoryReadCond + ` GROUP BY provider`
 
+// maxSampleIDs bounds the asset IDs one sample names (maxSampleIDsSQL is the
+// same number as SQL text).
+const (
+	maxSampleIDs    = 10
+	maxSampleIDsSQL = "10"
+)
+
 // inventoryTimeout bounds the sample read; it scans the gated assets table.
 const inventoryTimeout = 30 * time.Second
 
@@ -144,7 +166,7 @@ func NewCHInventory(ch *db.CH) *CHInventory { return &CHInventory{ch: ch} }
 
 // Samples implements Inventory. spec.Keys must be non-empty: with no evidence
 // keys nothing is known to make an asset evaluable.
-func (r *CHInventory) Samples(ctx context.Context, spec EvidenceSpec) ([]asset.Asset, error) {
+func (r *CHInventory) Samples(ctx context.Context, spec EvidenceSpec) ([]Sample, error) {
 	if len(spec.Types) == 0 {
 		return nil, nil
 	}
@@ -164,12 +186,18 @@ func (r *CHInventory) Samples(ctx context.Context, spec EvidenceSpec) ([]asset.A
 	valueKeys := append([]string{}, spec.ValueKeys...) // never nil: binds as []
 	args := []any{valueKeys, probeProviders, probeTypes, probeKeys}
 	args = append(append(append(args, keyArgs...), typeArgs...), typeArgs...)
-	var out []asset.Asset
+	sweepIDs, sweepCutoffs := []string{}, []int64{} // never nil: binds as []
+	for _, sw := range spec.Sweeps {
+		sweepIDs, sweepCutoffs = append(sweepIDs, sw.ConnectorID), append(sweepCutoffs, sw.Before.Unix())
+	}
+	args = append(args, sweepIDs, sweepCutoffs)
+	var out []Sample
 	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {
 			var provider, typ string
-			var ks, vs []string
-			if err := rows.Scan(&provider, &typ, &ks, &vs); err != nil {
+			var ks, vs, ids []string
+			var members uint64 // count() is UInt64; downcast explicitly (CLAUDE.md)
+			if err := rows.Scan(&provider, &typ, &ks, &vs, &members, &ids); err != nil {
 				return fmt.Errorf("scan: %w", err)
 			}
 			if len(ks) != len(vs) {
@@ -179,7 +207,7 @@ func (r *CHInventory) Samples(ctx context.Context, spec EvidenceSpec) ([]asset.A
 			for i, k := range ks {
 				a.Metadata[k] = vs[i]
 			}
-			out = append(out, a)
+			out = append(out, Sample{Asset: a, Members: int(members), MemberIDs: ids})
 		}
 		return rows.Err()
 	}, fmt.Sprintf(inventorySamples, typePH, keyPH), args...)

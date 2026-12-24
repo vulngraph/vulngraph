@@ -2,6 +2,8 @@ package compliance
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -51,4 +53,97 @@ func TestCompute_UnassessedChecksSayWhatIsMissing(t *testing.T) {
 
 	ce := cloudEvidence([]connector.Connector{partial}, map[string]bool{"aws": true}, time.Now())
 	require.Equal(t, partial.SyncError, ce["aws"].StaleConnectors[0].Note, "a stale connector says what it could not read")
+}
+
+// TestCompute_MissingEvidenceNamesItsAssets: a check missing evidence counts
+// the live assets that lack it and names them, bounded and sorted, so a person
+// can find the bucket behind a not-assessed control.
+func TestCompute_MissingEvidenceNamesItsAssets(t *testing.T) {
+	samples := []asset.Asset{{ID: "full", Provider: asset.ProviderAWS, Type: "s3_bucket", Metadata: map[string]string{
+		"public": "false", "bpa_all_enabled": "true", "public_read": "false", "public_write": "false",
+	}}}
+	for i := 12; i >= 1; i-- {
+		samples = append(samples, asset.Asset{ID: fmt.Sprintf("b-%02d", i), Provider: asset.ProviderAWS, Type: "s3_bucket",
+			Metadata: map[string]string{"public": "false", "bpa_all_enabled": "true"}})
+	}
+	cov, err := NewService(fakeFindings{}, &fakeInventory{samples: samples}, checks.Default(), freshAWS()).Compute(context.Background())
+	require.NoError(t, err)
+	got := map[string]UnassessedCheck{}
+	for _, u := range statusOf(t, cov, "CIS-AWS-2.1").UnassessedChecks {
+		got[u.CheckID] = u
+	}
+	u := got["aws-s3-public-read"]
+	require.Equal(t, GapMissingEvidence, u.Reason)
+	require.Equal(t, 12, u.Assets, "every bucket lacking the evidence is counted, not only the named ones")
+	require.Len(t, u.AssetIDs, MaxUnassessedAssetIDs, "named up to the bound")
+	require.True(t, slices.IsSorted(u.AssetIDs))
+	for _, id := range u.AssetIDs {
+		require.Regexp(t, `^b-\d\d$`, id, "an asset the check can evaluate is not missing evidence")
+	}
+}
+
+// TestCompute_AssetsTheLatestSyncDidNotSeeAreNotInventory: a bucket row its
+// connector's latest successful sync did not see (last seen further behind
+// that sync than sweepAllowance) is a deleted bucket, not a hole in the
+// evidence; a row within the allowance, one no connector claims, and one of
+// a stale connector stay inventory.
+func TestCompute_AssetsTheLatestSyncDidNotSeeAreNotInventory(t *testing.T) {
+	full := func(id, conn string, seen time.Time) asset.Asset {
+		return asset.Asset{ID: id, Provider: asset.ProviderAWS, Type: "s3_bucket", LastSeen: seen, Metadata: map[string]string{
+			"public": "false", "bpa_all_enabled": "true", "public_read": "false", "public_write": "false", "prov_connector_id": conn,
+		}}
+	}
+	blind := func(id, conn string, seen time.Time) asset.Asset {
+		return asset.Asset{ID: id, Provider: asset.ProviderAWS, Type: "s3_bucket", LastSeen: seen,
+			Metadata: map[string]string{"public": "false", "bpa_all_enabled": "true", "prov_connector_id": conn}}
+	}
+	healthy := conn(connector.TypeAWS, &syncedAt)
+	healthy.ID = "c-aws"
+	state := func(samples []asset.Asset, conns ...connector.Connector) (Status, EvidenceSpec) {
+		t.Helper()
+		inv := &fakeInventory{samples: samples}
+		cov, err := NewService(fakeFindings{}, inv, checks.Default(), &fakeConnectors{conns: conns}).Compute(context.Background())
+		require.NoError(t, err)
+		return statusOf(t, cov, "CIS-AWS-2.1"), inv.spec
+	}
+
+	gone := syncedAt.Add(-sweepAllowance - time.Hour)
+	st, spec := state([]asset.Asset{full("live", "c-aws", syncedAt), blind("deleted", "c-aws", gone)}, healthy)
+	require.Equal(t, []ConnectorSweep{{ConnectorID: "c-aws", Before: syncedAt.Add(-sweepAllowance)}}, spec.Sweeps)
+	require.Equal(t, StatePassing, st.State, "a bucket the latest successful sync did not see is not a gap")
+
+	st, _ = state([]asset.Asset{full("live", "c-aws", syncedAt), blind("lagging", "c-aws", syncedAt.Add(-sweepAllowance+time.Hour))}, healthy)
+	require.Equal(t, StatePartial, st.State, "a stamp within the allowance is still inventory")
+	require.Equal(t, []string{"lagging"}, st.UnassessedChecks[0].AssetIDs)
+
+	st, _ = state([]asset.Asset{full("live", "c-aws", syncedAt), blind("unattributed", "", gone)}, healthy)
+	require.Equal(t, StatePartial, st.State, "a row no connector claims is kept: nothing says it is gone")
+
+	partial := healthy
+	partial.PartialStreak = connector.DefaultPartialStreakThreshold
+	st, spec = state([]asset.Asset{full("live", "c-aws", syncedAt), blind("deleted", "c-aws", gone)}, partial)
+	require.Empty(t, spec.Sweeps, "a stale connector's unread rows are no evidence of deletion")
+	require.Equal(t, StateNotAssessed, st.State)
+}
+
+// TestConnectorSweeps: only a healthy, enabled connector that has succeeded
+// gives a cutoff, sweepAllowance behind its latest success.
+func TestConnectorSweeps(t *testing.T) {
+	now := time.Now()
+	ok := conn(connector.TypeAWS, &syncedAt)
+	ok.ID = "ok"
+	never := conn(connector.TypeAWS, nil)
+	never.ID = "never"
+	old := now.Add(-48 * time.Hour)
+	stale := conn(connector.TypeAWS, &old)
+	stale.ID = "stale"
+	partial := ok
+	partial.ID, partial.PartialStreak = "partial", connector.DefaultPartialStreakThreshold
+	disabled := ok
+	disabled.ID, disabled.Enabled = "disabled", false
+	unnamed := ok
+	unnamed.ID = ""
+	require.Equal(t, []ConnectorSweep{{ConnectorID: "ok", Before: syncedAt.Add(-sweepAllowance)}},
+		connectorSweeps([]connector.Connector{ok, never, stale, partial, disabled, unnamed}, now))
+	require.Equal(t, 30*time.Hour, sweepAllowance)
 }

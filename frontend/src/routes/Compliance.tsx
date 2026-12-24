@@ -589,20 +589,36 @@ function FailingCheckCard({ controlId, check: f, cluster: cl }: { controlId: str
 }
 
 // unassessedReason says why a control with no failing finding cannot pass, in
-// terms of what would unblock it.
+// terms of what would unblock it. It is chosen from the checks' own reasons
+// (unassessed_checks[].reason): a stale cloud is named only when a check is
+// held back by it, never because the control's cloud happens to be stale.
 function unassessedReason(c: ControlStatus, clouds: Cloud[]): { why: string; stale: boolean } {
-  const stale = clouds.filter((cl) => cl.stale && (c.stale_clouds ?? []).includes(cl.provider));
+  const gaps = c.unassessed_checks ?? [];
+  const reasons = new Set(gaps.map((u) => u.reason));
+  const parts: string[] = [];
+  const staleProviders = new Set(gaps.filter((u) => u.reason === "stale_cloud").map((u) => u.cloud));
+  const stale = clouds.filter((cl) => cl.stale && staleProviders.has(cl.provider));
   if (stale.length > 0) {
-    return {
-      stale: true,
-      why: stale.map((cl) => `${cloudName(cl.provider)} evidence is stale: ${staleCloudReason(cl)}`).join(". ") +
-        ". Once those connectors sync fully this control can pass or fail.",
-    };
+    parts.push(stale.map((cl) => `${cloudName(cl.provider)} evidence is stale: ${staleCloudReason(cl)}`).join(". ") +
+      ". Once those connectors sync fully this control can pass or fail");
+  } else if (staleProviders.size > 0) {
+    parts.push(`${[...staleProviders].map(cloudName).join(", ")} evidence is stale`);
   }
-  if (c.state === "partial") {
-    return { stale: false, why: "Only some of its checks could read the live estate; the rest found no resource they grade, or the evidence they read was never collected." };
+  if (reasons.has("missing_evidence")) {
+    parts.push("some resources lack the evidence a check reads (named below): the collector did not read it, or the resource no longer exists");
   }
-  return { stale: false, why: "None of its checks found a live resource they grade, or the evidence they read was never collected. If you run these resources, check the connector's permissions." };
+  if (reasons.has("no_assets")) parts.push("a check found no live resource it grades");
+  if (reasons.has("unknown_check")) parts.push("nothing evaluates a check");
+  if (parts.length === 0) {
+    return { stale: false, why: c.state === "partial"
+      ? "Only some of its checks could read the live estate; the rest found no resource they grade, or the evidence they read was never collected."
+      : "None of its checks found a live resource they grade, or the evidence they read was never collected. If you run these resources, check the connector's permissions." };
+  }
+  const body = parts.join("; ");
+  const why = c.state === "partial"
+    ? `Only some of its checks could read the live estate: ${body}.`
+    : `${body.charAt(0).toUpperCase()}${body.slice(1)}.`;
+  return { stale: staleProviders.size > 0, why };
 }
 
 // gapLine says, for one check, what is missing and what unblocks it.
@@ -614,8 +630,13 @@ function gapLine(u: ControlStatus["unassessed_checks"][number]): string {
       return `${u.check_id}: read ${cloud}, but its evidence is stale (above).`;
     case "no_assets":
       return `${u.check_id}: no ${what} in the ${cloud} inventory. If you run them, the connector is not reading them: check its permissions for that service.`;
-    case "missing_evidence":
-      return `${u.check_id}: some ${what} lack ${u.evidence_keys.join(", ")}: the collector did not read them; give the connector read access to them.`;
+    case "missing_evidence": {
+      const ids = u.asset_ids ?? [];
+      const more = u.assets > ids.length ? ` and ${u.assets - ids.length} more` : "";
+      const named = ids.length > 0 ? `: ${ids.join(", ")}${more}` : "";
+      const count = u.assets > 0 ? `${u.assets} ${what}` : `some ${what}`;
+      return `${u.check_id}: ${count} lack ${u.evidence_keys.join(", ")}${named}. The collector did not read it: check the connector can, or whether the resource still exists.`;
+    }
     default:
       return `${u.check_id}: nothing evaluates this check.`;
   }

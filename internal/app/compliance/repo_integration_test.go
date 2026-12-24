@@ -192,3 +192,47 @@ func TestCHInventory_SamplesKeepOCIRuleListValidity(t *testing.T) {
 	}
 	require.Equal(t, map[string]string{"[]": "[]", "{not json": "[]"}, ingress)
 }
+
+// A sample counts and names the live assets of its shape, and leaves out a
+// row its connector's latest successful sync did not see (last_seen before
+// the sweep's cutoff); a row of another connector, or naming none, stays.
+func TestCHInventory_SamplesNameMembersAndDropUnseenRows(t *testing.T) {
+	ctx := context.Background()
+	ch, err := db.NewCH(ctx, "clickhouse://graph:graph@localhost:9000/graph", 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+
+	suffix := time.Now().Format("150405.000000")
+	marker := "compliance_it_s_" + suffix
+	swept, other := "conn-swept-"+suffix, "conn-other-"+suffix
+	ids := []string{"cmp-it-s1-" + suffix, "cmp-it-s2-" + suffix, "cmp-it-s3-" + suffix, "cmp-it-s4-" + suffix, "cmp-it-s5-" + suffix}
+	t.Cleanup(func() {
+		_ = ch.Exec(ctx, "ALTER TABLE assets DELETE WHERE id IN (?, ?, ?, ?, ?)", ids[0], ids[1], ids[2], ids[3], ids[4])
+	})
+	now := time.Now().Truncate(time.Second)
+	old := now.Add(-72 * time.Hour)
+	bucket := func(id, conn string, seen time.Time) asset.Asset {
+		md := map[string]string{marker: "1"}
+		if conn != "" {
+			md["prov_connector_id"] = conn
+		}
+		return asset.Asset{ID: id, Provider: asset.ProviderAWS, Type: "s3_bucket", Name: id, LastSeen: seen, Metadata: md}
+	}
+	require.NoError(t, asset.NewService(asset.NewCHRepo(ch)).IngestAssets(ctx, []asset.Asset{
+		bucket(ids[0], swept, now), bucket(ids[1], swept, now), bucket(ids[2], swept, old),
+		bucket(ids[3], other, old), bucket(ids[4], "", old),
+	}))
+
+	samples, err := NewCHInventory(ch).Samples(ctx, EvidenceSpec{Types: []string{"s3_bucket"}, Keys: []string{marker},
+		Sweeps: []ConnectorSweep{{ConnectorID: swept, Before: now.Add(-time.Hour)}}})
+	require.NoError(t, err)
+	var mine []Sample
+	for _, sm := range samples {
+		if _, ok := sm.Metadata[marker]; ok {
+			mine = append(mine, sm)
+		}
+	}
+	require.Len(t, mine, 1, "one evidence shape")
+	require.Equal(t, 4, mine[0].Members, "the row the swept connector's sync did not see is not inventory")
+	require.ElementsMatch(t, []string{ids[0], ids[1], ids[3], ids[4]}, mine[0].MemberIDs)
+}

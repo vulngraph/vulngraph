@@ -14564,6 +14564,36 @@ var mutations = []Mutation{
 		New:  "\t\tWHERE (resource_id = '' OR ",
 		Why:  "a failing check's graded distribution counting the IaC declarations that never fail it",
 	},
+
+	// ── compliance: lingering assets and named missing evidence ─────────
+	{
+		Guard: "TestCompute_AssetsTheLatestSyncDidNotSeeAreNotInventory", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service.go",
+		Old:  "spec.Sweeps = connectorSweeps(conns, s.now())",
+		New:  "spec.Sweeps = connectorSweeps(conns[:0], s.now())",
+		Why:  "a deleted S3 bucket its connector's latest successful sync never saw keeps CIS-AWS-2.1 not assessed forever",
+	},
+	{
+		Guard: "TestConnectorSweeps", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service_evidence.go",
+		Old:  "if c.ID == \"\" || !c.Enabled || c.LastSuccessAt == nil || connectorStaleReason(c, now) != \"\" {",
+		New:  "if c.ID == \"\" || !c.Enabled || c.LastSuccessAt == nil {",
+		Why:  "assets a stale or repeatedly partial connector did not read are dropped as deleted, so an unread estate reads as assessed",
+	},
+	{
+		Guard: "TestCompute_MissingEvidenceNamesItsAssets", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service.go",
+		Old:  "\t\t\tout.n += sm.Members\n",
+		New:  "\t\t\tout.n++\n",
+		Why:  "a missing-evidence gap counts evidence shapes instead of assets, so twelve unread buckets read as one",
+	},
+	{
+		Guard: "TestInventorySamplesDropsUnseenRows", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/repo.go",
+		Old:  "OR toUnixTimestamp(last_seen) >= CAST(? AS Array(Int64))[sweep])",
+		New:  "OR 1)",
+		Why:  "the sample read keeps every row its connector's latest successful sync did not see, so a deleted resource still holds a control back",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

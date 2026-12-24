@@ -210,13 +210,18 @@ func (c Catalog) mappedChecks() []string {
 // check the registry does not know is unevaluated: nothing is known to
 // evaluate it.
 func (s *Service) checkEvidence(ctx context.Context, ids []string) (map[string]checkEvidence, error) {
-	samples, err := s.inventory.Samples(ctx, s.evidenceSpec(ids))
+	spec, err := s.inventorySpec(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("checkEvidence: %w", err)
 	}
+	samples, err := s.inventory.Samples(ctx, spec)
+	if err != nil {
+		return nil, fmt.Errorf("checkEvidence: %w", err)
+	}
+	assets := sampleAssets(samples)
 	out := make(map[string]checkEvidence, len(ids))
 	for _, id := range ids {
-		out[id] = s.classify(id, samples)
+		out[id] = s.classify(id, assets)
 	}
 	return out, nil
 }

@@ -162,7 +162,7 @@ components:
   schemas:
     UnassessedCheck:
       type: object
-      required: [check_id, reason, cloud, resource_type, evidence_keys]
+      required: [check_id, reason, cloud, resource_type, evidence_keys, assets, asset_ids]
       properties:
         check_id: { type: string }
         reason:
@@ -179,6 +179,16 @@ components:
         evidence_keys:
           type: array
           items: { type: string }
+        assets:
+          type: integer
+          description: >-
+            For missing_evidence, how many live assets lack the evidence_keys;
+            0 for any other reason. An asset row its connector's latest
+            successful sync did not see is not a live asset.
+        asset_ids:
+          type: array
+          items: { type: string }
+          description: For missing_evidence, up to 10 of those assets, sorted; empty for any other reason.
     ComplianceResourcePage:
       type: object
       required: [control_id, check, items]

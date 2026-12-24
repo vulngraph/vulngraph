@@ -31,12 +31,50 @@ type fakeInventory struct {
 	providers []string
 }
 
-func (f *fakeInventory) Samples(_ context.Context, spec EvidenceSpec) ([]asset.Asset, error) {
+func (f *fakeInventory) Samples(_ context.Context, spec EvidenceSpec) ([]Sample, error) {
 	f.spec = spec
 	if f.err != nil {
 		return nil, f.err
 	}
-	return sampleByEvidence(spec, f.samples), nil
+	return samplesOf(spec, f.samples), nil
+}
+
+// samplesOf is inventorySamples over assets: rows a swept connector's latest
+// successful sync did not see are left out, then each (provider, type,
+// reduced evidence) is one sample (sampleByEvidence) counting its members and
+// naming up to maxSampleIDs of them in input order.
+func samplesOf(spec EvidenceSpec, assets []asset.Asset) []Sample {
+	var kept []asset.Asset
+	for _, a := range assets {
+		if !sweptAway(spec.Sweeps, a) {
+			kept = append(kept, a)
+		}
+	}
+	reps := sampleByEvidence(spec, kept)
+	out := make([]Sample, len(reps))
+	at := map[string]int{}
+	for i, r := range reps {
+		out[i].Asset = r
+		at[evidenceGroupKey(r)] = i
+	}
+	for _, a := range kept {
+		i := at[evidenceGroupKey(reduceEvidence(spec, a))]
+		out[i].Members++
+		if len(out[i].MemberIDs) < maxSampleIDs {
+			out[i].MemberIDs = append(out[i].MemberIDs, a.ID)
+		}
+	}
+	return out
+}
+
+// sweptAway is the SQL's sweep condition for one asset.
+func sweptAway(sweeps []ConnectorSweep, a asset.Asset) bool {
+	for _, sw := range sweeps {
+		if sw.ConnectorID == a.Metadata["prov_connector_id"] {
+			return a.LastSeen.Unix() < sw.Before.Unix()
+		}
+	}
+	return false
 }
 
 func (f *fakeInventory) Providers(context.Context) ([]string, error) {

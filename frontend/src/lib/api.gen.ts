@@ -5515,6 +5515,10 @@ export interface components {
             cloud: string;
             resource_type: string;
             evidence_keys: string[];
+            /** @description For missing_evidence, how many live assets lack the evidence_keys; 0 for any other reason. An asset row its connector's latest successful sync did not see is not a live asset. */
+            assets: number;
+            /** @description For missing_evidence, up to 10 of those assets, sorted; empty for any other reason. */
+            asset_ids: string[];
         };
         ComplianceException: {
             control_id: string;

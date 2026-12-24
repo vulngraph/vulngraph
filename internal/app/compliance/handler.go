@@ -71,6 +71,10 @@ type UnassessedCheckResponse struct {
 	Cloud        string   `json:"cloud"`
 	ResourceType string   `json:"resource_type"`
 	EvidenceKeys []string `json:"evidence_keys"`
+	// Assets and AssetIDs, for missing_evidence: how many live assets lack
+	// the evidence, and up to MaxUnassessedAssetIDs of them.
+	Assets   int      `json:"assets"`
+	AssetIDs []string `json:"asset_ids"`
 }
 
 // FailingCheckResponse is one check failing a control. Resources is null when
@@ -175,7 +179,7 @@ func unassessedResponses(us []UnassessedCheck) []UnassessedCheckResponse {
 	out := make([]UnassessedCheckResponse, 0, len(us))
 	for _, u := range us {
 		out = append(out, UnassessedCheckResponse{CheckID: u.CheckID, Reason: u.Reason, Cloud: u.Cloud,
-			ResourceType: u.ResourceType, EvidenceKeys: orEmpty(u.EvidenceKeys)})
+			ResourceType: u.ResourceType, EvidenceKeys: orEmpty(u.EvidenceKeys), Assets: u.Assets, AssetIDs: orEmpty(u.AssetIDs)})
 	}
 	return out
 }

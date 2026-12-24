@@ -85,11 +85,24 @@ func ParseFrameworkOptIn(v string) ([]string, error) {
 //
 // Everywhere else a value is noise (an AWS policy document, a rule list), and
 // grouping on it would return about one sample per asset.
+//
+// Sweeps leaves out the asset rows a connector's latest successful sync did
+// not see (ConnectorSweep).
 type EvidenceSpec struct {
 	Types     []string
 	Keys      []string
 	ValueKeys []string
 	Probes    []ProbeSet
+	Sweeps    []ConnectorSweep
+}
+
+// ConnectorSweep says an asset row whose latest prov_connector_id is
+// ConnectorID and whose last_seen is before Before was not seen by that
+// connector's latest successful sync: a resource since deleted, not
+// inventory. A row naming no swept connector is kept.
+type ConnectorSweep struct {
+	ConnectorID string
+	Before      time.Time
 }
 
 // ProbeSet is one multi-key check's RequiredKeys, on the assets it applies to
@@ -304,7 +317,14 @@ type UnassessedCheck struct {
 	// EvidenceKeys, for GapMissingEvidence, are what the check reads and
 	// some live asset lacks.
 	EvidenceKeys []string `json:"evidence_keys"`
+	// Assets, for GapMissingEvidence, counts the live assets that lack it;
+	// AssetIDs names up to MaxUnassessedAssetIDs of them, sorted.
+	Assets   int      `json:"assets"`
+	AssetIDs []string `json:"asset_ids"`
 }
+
+// MaxUnassessedAssetIDs bounds the assets an unassessed check names.
+const MaxUnassessedAssetIDs = 10
 
 // Why a check cannot vouch for its control.
 const (

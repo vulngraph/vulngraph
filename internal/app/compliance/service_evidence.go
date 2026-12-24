@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 )
 
@@ -109,6 +110,32 @@ func excludedRegions(c connector.Connector) []ExcludedRegion {
 	}
 	for _, r := range c.ExcludedRegions {
 		out = append(out, ExcludedRegion{ConnectorID: c.ID, ConnectorName: c.Name, Region: r, Reason: ExcludedByAdmin})
+	}
+	return out
+}
+
+// sweepAllowance is how far a live asset's last_seen may trail its
+// connector's latest successful sync. last_seen is stamped when a sweep
+// writes, and an unchanged set is written at most every
+// asset.RestampWriteInterval; a healthy connector's sync that finished
+// partial for a budget read every scope it skipped within
+// connector.DefaultStaleAfter. A row further behind than both was not seen by
+// the latest success.
+const sweepAllowance = connector.DefaultStaleAfter + asset.RestampWriteInterval
+
+// connectorSweeps is, per healthy connector (connectorStaleReason ""), the
+// cutoff before which an asset row it wrote was not seen by its latest
+// successful sync. A stale, partially failing or never-synced connector gives
+// none: what its sync did not read is no evidence of deletion, and its cloud
+// is stale anyway.
+func connectorSweeps(conns []connector.Connector, now time.Time) []ConnectorSweep {
+	var out []ConnectorSweep
+	for _, c := range conns {
+		// A row with no prov_connector_id reads as "", which no connector is.
+		if c.ID == "" || !c.Enabled || c.LastSuccessAt == nil || connectorStaleReason(c, now) != "" {
+			continue
+		}
+		out = append(out, ConnectorSweep{ConnectorID: c.ID, Before: c.LastSuccessAt.Add(-sweepAllowance)})
 	}
 	return out
 }

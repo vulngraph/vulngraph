@@ -18,7 +18,7 @@ type Ctl = {
   failing_resources: number | null;
   exceptions: { control_id: string; check_id: string; resource_id: string; reason: string; created_by?: string; created_at: string; expires_at: string }[];
   intended_resources: number;
-  unassessed_checks: { check_id: string; reason: string; cloud: string; resource_type: string; evidence_keys: string[] }[];
+  unassessed_checks: { check_id: string; reason: string; cloud: string; resource_type: string; evidence_keys: string[]; assets?: number; asset_ids?: string[] }[];
 };
 
 function ctl(id: string, title: string, state: string, extra: Partial<Ctl> = {}): Ctl {
@@ -360,6 +360,44 @@ test("a not-assessed control says, per check, what is missing and what unblocks 
   const gaps = within(section).getAllByTestId("unassessed-gaps").map((e) => e.textContent ?? "");
   expect(gaps[0]).toContain("aws-s3-public-bucket: read AWS, but its evidence is stale");
   expect(gaps[1]).toContain("dns-cname-takeover-risk: some route53_record lack cname_target");
+});
+
+test("a not-assessed control's reason comes from its checks: missing evidence on a stale cloud names the bucket, not the staleness", async () => {
+  mockCompliance({
+    ...COMPLIANCE,
+    controls: CONTROLS.map((c) => (c.control.id === "CIS-AWS-2.1" ? {
+      ...c,
+      stale_clouds: ["aws"],
+      unassessed_checks: [{ check_id: "aws-s3-public-bucket", reason: "missing_evidence", cloud: "aws", resource_type: "s3_bucket",
+        evidence_keys: ["public_access"], assets: 1, asset_ids: ["arn:aws:s3:::old-logs"] }],
+    } : c)),
+  });
+  renderApp("/compliance");
+
+  const section = await screen.findByTestId("unassessed-section");
+  const reasons = within(section).getAllByTestId("unassessed-reason").map((e) => e.textContent ?? "");
+  expect(reasons[0]).toContain("Some resources lack the evidence a check reads");
+  expect(reasons[0]).not.toContain("evidence is stale");
+  const gaps = within(section).getAllByTestId("unassessed-gaps").map((e) => e.textContent ?? "");
+  expect(gaps[0]).toContain("aws-s3-public-bucket: 1 s3_bucket lack public_access: arn:aws:s3:::old-logs.");
+  expect(gaps[0]).toContain("or whether the resource still exists");
+  expect(gaps[0]).not.toContain("give the connector read access");
+});
+
+test("a missing-evidence gap counts the assets it does not name", async () => {
+  mockCompliance({
+    ...COMPLIANCE,
+    controls: CONTROLS.map((c) => (c.control.id === "SEC-DNS-1.1" ? {
+      ...c,
+      unassessed_checks: [{ check_id: "dns-cname-takeover-risk", reason: "missing_evidence", cloud: "aws", resource_type: "route53_record",
+        evidence_keys: ["cname_target"], assets: 12, asset_ids: ["r-1", "r-2"] }],
+    } : c)),
+  });
+  renderApp("/compliance");
+
+  const section = await screen.findByTestId("unassessed-section");
+  const gaps = within(section).getAllByTestId("unassessed-gaps").map((e) => e.textContent ?? "");
+  expect(gaps[1]).toContain("12 route53_record lack cname_target: r-1, r-2 and 10 more.");
 });
 
 test("a control lists its intended resources with their expiry, and an admin can revoke one", async () => {

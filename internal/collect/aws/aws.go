@@ -66,6 +66,9 @@ type Collector struct {
 	// newOtherProbe builds a region's second probe (probeRegion). Nil is
 	// lambdaProbe; tests set it to fail one region's.
 	newOtherProbe func(rcfg map[string]string) func(context.Context) error
+	// globalServices reads the global services scope. Nil is
+	// collectGlobalServices; tests set it to run one for a set time.
+	globalServices globalServicesFunc
 }
 
 // globalServicesScope names the non-regional services (IAM, Route53, S3, SSO,
@@ -250,8 +253,9 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// Which scopes the deadline cut off and which to stamp as read (sweepLedger).
 	var swept sweepLedger
 	scopeDurations := map[string]time.Duration{}
-	// Global services are one scope among the regions, run in turn, and only
-	// with credentials (collectGlobalServices needs them).
+	// Global services are one scope among the regions, run in turn, held to
+	// their share of the budget (runGlobalScope), and only with credentials
+	// (collectGlobalServices needs them).
 	scopes := sweepScopes(cfg, regions, hasCreds)
 	unreachable := unreachableRegions{}
 	// leads is true until a scope has run: the first one that does leads the
@@ -263,8 +267,8 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 			break
 		}
 		if scope == globalServicesScope {
-			took, cut := runScope(ctx, skip, func(skip skipFunc) {
-				collectGlobalServices(ctx, cfg, accountID, now, skip, tally, &resultMu, &result)
+			took, cut := runGlobalScope(ctx, now, func(ctx context.Context) {
+				c.readGlobalServices()(ctx, cfg, accountID, now, skip, tally, &resultMu, &result)
 			})
 			scopeDurations[globalServicesScope] = took
 			swept.finish(globalServicesScope, cut, leads)

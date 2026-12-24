@@ -311,7 +311,10 @@ func TestPrincipalGrantMetadata(t *testing.T) {
 // AdministratorAccess is AWS-managed: the role's admin is its own finding, and
 // the policy asset carries the document facts.
 func TestRolePoliciesStampPolicyFacts(t *testing.T) {
-	pp := rolePolicies(context.Background(), fakeIAM{}, newManagedPolicyCache(fakeIAM{}), "admin-role", "arn:aws:iam::1:role/admin-role", "1", time.Now())
+	role := iamtypes.RoleDetail{Arn: awssdk.String("arn:aws:iam::1:role/admin-role"), AttachedManagedPolicies: []iamtypes.AttachedPolicy{{
+		PolicyName: awssdk.String("AdministratorAccess"), PolicyArn: awssdk.String("arn:aws:iam::aws:policy/AdministratorAccess"),
+	}}}
+	pp := roleDetailPolicies(context.Background(), newManagedPolicyCache(fakeIAM{}), role, "1", time.Now())
 	require.True(t, pp.complete)
 	require.Len(t, pp.assets, 1)
 	md := pp.assets[0].Metadata

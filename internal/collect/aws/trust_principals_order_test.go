@@ -64,7 +64,7 @@ func TestTrustPrincipalsAreSortedBeforeTruncation(t *testing.T) {
 	}, ",")
 
 	for range 5 {
-		assets, _, err := collectRoles(context.Background(), fake, newManagedPolicyCache(fake), "1", time.Now())
+		assets, _, err := collectRoles(context.Background(), listed(fake), newManagedPolicyCache(fake), "1", time.Now())
 		require.NoError(t, err)
 		role := assetByID(t, assets, "arn:aws:iam::1:role/cross-account")
 		require.Equal(t, want, role.Metadata["trust_principals"],

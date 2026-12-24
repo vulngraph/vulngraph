@@ -120,7 +120,7 @@ func collectCapEvidencePrincipal(t *testing.T, c capEvidenceIAM, kind string) as
 	var assets []asset.Asset
 	var err error
 	if kind == "iam_role" {
-		assets, _, err = collectRoles(t.Context(), c, newManagedPolicyCache(c), "1", time.Now())
+		assets, _, err = collectRoles(t.Context(), listed(c), newManagedPolicyCache(c), "1", time.Now())
 	} else {
 		assets, _, err = collectUsers(t.Context(), c, newManagedPolicyCache(c), "1", time.Now())
 	}

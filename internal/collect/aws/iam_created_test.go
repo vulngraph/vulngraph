@@ -37,7 +37,7 @@ func TestCollectPrincipals_CreatedDays(t *testing.T) {
 	now := time.Now()
 	c := createdIAM{created: now.Add(-120 * 24 * time.Hour)}
 
-	roles, _, err := collectRoles(context.Background(), c, newManagedPolicyCache(c), "1", now)
+	roles, _, err := collectRoles(context.Background(), listed(c), newManagedPolicyCache(c), "1", now)
 	require.NoError(t, err)
 	users, _, err := collectUsers(context.Background(), c, newManagedPolicyCache(c), "1", now)
 	require.NoError(t, err)
@@ -49,7 +49,7 @@ func TestCollectPrincipals_CreatedDays(t *testing.T) {
 	}
 
 	// No CreateDate → no key: absent age is unknown, never "0 days old".
-	roles, _, err = collectRoles(context.Background(), fakeIAM{}, newManagedPolicyCache(fakeIAM{}), "1", now)
+	roles, _, err = collectRoles(context.Background(), listed(fakeIAM{}), newManagedPolicyCache(fakeIAM{}), "1", now)
 	require.NoError(t, err)
 	for _, a := range roles {
 		require.NotContains(t, a.Metadata, "created_days", a.ID)

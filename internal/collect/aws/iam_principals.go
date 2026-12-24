@@ -129,51 +129,24 @@ func toManagedRefs(name, arn *string) managedPolicyRef {
 	return managedPolicyRef{name: awssdk.ToString(name), arn: awssdk.ToString(arn)}
 }
 
-// rolePolicies lists a role's attached managed and inline policies, every page.
-func rolePolicies(ctx context.Context, c iamAPI, cache *managedPolicyCache, role, roleARN, accountID string, now time.Time) principalPolicies {
+// roleDetailPolicies grades one role's policies from its authorization
+// listing row (iam_roles.go): the attached managed documents come from cache,
+// the inline documents from the row itself. The listing is read in full or
+// not at all, so the set is incomplete only when a managed document could not
+// be read or an inline one came without its document.
+func roleDetailPolicies(ctx context.Context, cache *managedPolicyCache, r iamtypes.RoleDetail, accountID string, now time.Time) principalPolicies {
 	p := principalPolicies{complete: true}
-	for marker := (*string)(nil); ; {
-		att, err := c.ListAttachedRolePolicies(ctx, &iam.ListAttachedRolePoliciesInput{RoleName: &role, Marker: marker})
-		if err != nil || att == nil {
-			p.complete = false
-			break
-		}
-		refs := make([]managedPolicyRef, 0, len(att.AttachedPolicies))
-		for _, ap := range att.AttachedPolicies {
-			refs = append(refs, toManagedRefs(ap.PolicyName, ap.PolicyArn))
-		}
-		p.addManaged(ctx, cache, refs, roleARN, "iam_role", accountID, now)
-		if !att.IsTruncated {
-			break
-		}
-		if err := checkTruncatedAdvance(marker, att.Marker); err != nil {
-			p.complete = false
-			break
-		}
-		marker = att.Marker
+	refs := make([]managedPolicyRef, 0, len(r.AttachedManagedPolicies))
+	for _, ap := range r.AttachedManagedPolicies {
+		refs = append(refs, toManagedRefs(ap.PolicyName, ap.PolicyArn))
 	}
-	for marker := (*string)(nil); ; {
-		inl, err := c.ListRolePolicies(ctx, &iam.ListRolePoliciesInput{RoleName: &role, Marker: marker})
-		if err != nil || inl == nil {
-			p.complete = false
-			break
+	p.addManaged(ctx, cache, refs, awssdk.ToString(r.Arn), "iam_role", accountID, now)
+	for _, ip := range r.RolePolicyList {
+		if ip.PolicyDocument == nil {
+			p.complete = false // listed without its document: unread, not empty
+			continue
 		}
-		for _, name := range inl.PolicyNames {
-			gp, err := c.GetRolePolicy(ctx, &iam.GetRolePolicyInput{RoleName: &role, PolicyName: &name})
-			if err != nil || gp == nil {
-				p.complete = false
-				continue
-			}
-			p.addInline(name, awssdk.ToString(gp.PolicyDocument))
-		}
-		if !inl.IsTruncated {
-			break
-		}
-		if err := checkTruncatedAdvance(marker, inl.Marker); err != nil {
-			p.complete = false
-			break
-		}
-		marker = inl.Marker
+		p.addInline(awssdk.ToString(ip.PolicyName), awssdk.ToString(ip.PolicyDocument))
 	}
 	return p
 }

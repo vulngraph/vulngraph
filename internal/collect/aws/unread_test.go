@@ -2,7 +2,6 @@ package aws
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math/rand/v2"
 	"sync"
@@ -122,14 +121,63 @@ func TestCollect_SilentlyCutRegionIsUnread(t *testing.T) {
 	require.Equal(t, []string{"r1"}, res.ReadScopes)
 }
 
-func TestRunScope_CutWhenTheDeadlinePassedWithoutAFailure(t *testing.T) {
+func TestRunGlobalScope_CutWhenTheDeadlinePassedWithoutAFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	_, cut := runScope(ctx, func(error, string, string) {}, func(skipFunc) { cancel() })
-	require.Error(t, cut, "a scope that returned nil after the deadline is cut")
+	_, cut := runGlobalScope(ctx, time.Now(), func(context.Context) { cancel() })
+	require.ErrorIs(t, cut, context.Canceled, "a scope that returned nil after the deadline is cut")
 
-	_, cut = runScope(t.Context(), func(error, string, string) {}, func(skip skipFunc) { skip(errors.New("AccessDenied"), "", "iam") })
-	require.NoError(t, cut, "a failure before the deadline is not a cut")
+	_, cut = runGlobalScope(t.Context(), time.Now(), func(context.Context) {})
+	require.NoError(t, cut, "a scope that returned before the deadline is not cut")
+}
+
+// Global services hold at most their share of the budget: past it they are
+// cut with errGlobalServicesShare while the sweep's own context lives on for
+// the scopes behind them. The share is of the whole budget, so a scope
+// started late is cut by the sweep's deadline first, with its error.
+func TestRunGlobalScope_HeldToItsShare(t *testing.T) {
+	sweepStart := time.Now()
+	ctx, cancel := context.WithDeadline(t.Context(), sweepStart.Add(400*time.Millisecond))
+	defer cancel()
+	took, cut := runGlobalScope(ctx, sweepStart, func(ctx context.Context) { <-ctx.Done() })
+	require.ErrorIs(t, cut, errGlobalServicesShare)
+	require.NotErrorIs(t, cut, context.DeadlineExceeded, "a share cut must not read as the deadline (sweepLedger.finish)")
+	require.NoError(t, ctx.Err(), "the sweep goes on")
+	require.Less(t, took, 350*time.Millisecond)
+	require.GreaterOrEqual(t, took, 150*time.Millisecond)
+
+	late, cancelLate := context.WithDeadline(t.Context(), time.Now().Add(50*time.Millisecond))
+	defer cancelLate()
+	_, cut = runGlobalScope(late, time.Now().Add(-time.Hour), func(ctx context.Context) { <-ctx.Done() })
+	require.ErrorIs(t, cut, context.DeadlineExceeded)
+}
+
+// Global services that lead the sweep and run past their share are cut there:
+// the regions behind them are still read, and global services, unread and not
+// stamped, lead the next sweep again.
+func TestCollect_GlobalServicesHoldOnlyTheirShare(t *testing.T) {
+	noNetworkCfg(t)
+	at := func(sec int64) time.Time { return time.Unix(sec, 0) }
+	cfg := staticKeysFor("123456789012")
+	cfg["region"], cfg["regions"] = "r1", "r1,r2"
+	cfg[collect.ScopeReadsConfigKey] = collect.EncodeScopeReads(map[string]time.Time{"r1": at(2), "r2": at(2), globalServicesScope: at(1)})
+	c := withSTS(&Collector{newClient: regionClient("r1", fakeRegion())}, &fakeSTS{account: "123456789012"})
+	var globalRan bool
+	c.globalServices = func(ctx context.Context, _ map[string]string, _ string, _ time.Time, _ skipFunc, _ *sweepTally, _ *sync.Mutex, _ *collect.Result) {
+		globalRan = true
+		<-ctx.Done() // an IAM read that would run on to any deadline
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+
+	res, err := c.Collect(ctx, cfg)
+
+	require.NoError(t, err)
+	require.True(t, globalRan)
+	require.True(t, res.Partial)
+	require.Equal(t, []string{globalServicesScope}, res.UnreadScopes)
+	require.ElementsMatch(t, []string{"r1", "r2"}, res.ReadScopes, "global services leading did not stamp themselves read")
+	require.Less(t, res.ScopeDurations[globalServicesScope], 3*time.Second, "held to half the budget")
 }
 
 func TestSweepLedger(t *testing.T) {
@@ -145,6 +193,7 @@ func TestSweepLedger(t *testing.T) {
 		{"deadline cut while leading: unread, and stamped so it waits its turn", context.DeadlineExceeded, true, []string{"s"}, []string{"s"}},
 		{"cancelled behind another scope", context.Canceled, false, nil, []string{"s"}},
 		{"cancelled while leading: unread, and its old stamp kept", context.Canceled, true, nil, []string{"s"}},
+		{"cut by its share while leading: unread, and its old stamp kept", errGlobalServicesShare, true, nil, []string{"s"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

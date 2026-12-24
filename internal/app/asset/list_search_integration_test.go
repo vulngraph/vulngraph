@@ -56,7 +56,8 @@ func TestCHRepo_AssetsPageReads(t *testing.T) {
 		asset(Asset{ID: anchor, Name: "payments-prod", Type: "cloud_account", Provider: ProviderAWS, AccountID: acctA}),
 		asset(Asset{ID: efs, Name: "shared", Type: "efs_file_system", Provider: ProviderAWS, AccountID: acctC}),
 		asset(Asset{ID: bareFS, Name: "scratch", Type: "fsx_file_system", Provider: ProviderAWS, AccountID: acctC}),
-		asset(Asset{ID: role, Name: "deploy", Type: "iam_role", Provider: ProviderAWS, AccountID: acctC}),
+		asset(Asset{ID: role, Name: "deploy", Type: "iam_role", Provider: ProviderAWS, AccountID: acctC,
+			Tags: map[string]string{"owner": " Jane.Doe@Example.com "}}),
 		asset(Asset{ID: lodash, Name: p + "lodash", Type: "package", Metadata: map[string]string{"version": "4.17.210"}}),
 	}))
 	require.NoError(t, repo.UpsertEdges(ctx, []Edge{
@@ -114,6 +115,10 @@ func TestCHRepo_AssetsPageReads(t *testing.T) {
 	keys := DefaultOwnerTagKeys
 	require.ElementsMatch(t, []string{web}, list(Filter{Owner: OwnerFilter{Team: "payments", Keys: keys}, Accounts: accounts}))
 	require.ElementsMatch(t, []string{rds}, list(Filter{Owner: OwnerFilter{Team: "data", Keys: keys}, Accounts: accounts}))
+	// An email owner tag is its canonical key, whichever form the filter names.
+	for _, team := range []string{"jane.doe", "Jane.Doe@example.com"} {
+		require.ElementsMatch(t, []string{role}, list(Filter{Owner: OwnerFilter{Team: team, Keys: keys}, Accounts: []string{acctC}}), team)
+	}
 
 	require.ElementsMatch(t, []string{rds}, list(Filter{Exposure: PublicAccessConfirmed, Accounts: accounts}))
 	require.ElementsMatch(t, []string{web}, list(Filter{Exposure: PublicAccessPossible, Accounts: accounts}))
@@ -172,6 +177,8 @@ func TestCHRepo_AssetsPageReads(t *testing.T) {
 	owners, _, err := repo.OwnerFacets(ctx, keys)
 	require.NoError(t, err)
 	require.Positive(t, countOf(owners, "data"))
+	require.Positive(t, countOf(owners, "jane.doe"), "an email owner tag is counted under its canonical key")
+	require.Zero(t, countOf(owners, "jane.doe@example.com"))
 	_, _, err = repo.TagKeyFacets(ctx)
 	require.NoError(t, err)
 	names2, err := repo.AccountNames(ctx)

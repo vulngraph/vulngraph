@@ -273,15 +273,18 @@ func ownerTagExpr(keys []string) (string, []any) {
 		parts = append(parts, "trimBoth(tags[?]) != ''", "trimBoth(tags[?])")
 		args = append(args, k, k)
 	}
-	raw := "lower(multiIf(" + strings.Join(parts, ", ") + ", ''))"
-	// raw appears five times; the email pattern is bound between its third
-	// and fourth use.
-	expr := "if(startsWith(" + raw + ", '@'), arrayElement(splitByChar('/', substring(" + raw + ", 2)), -1), " +
-		"if(match(" + raw + ", ?), arrayElement(splitByChar('@', " + raw + "), 1), " + raw + "))"
-	out := append(append(append([]any{}, args...), args...), args...)
-	out = append(out, ownerEmailRE)
-	return expr, append(append(out, args...), args...)
+	// The raw owner is computed once and named by an inline alias
+	// (ownerRawAlias), which the rest of the expression reads: its keys are
+	// bound once, then the email pattern.
+	raw := "(lower(multiIf(" + strings.Join(parts, ", ") + ", '')) AS " + ownerRawAlias + ")"
+	expr := "if(startsWith(" + raw + ", '@'), arrayElement(splitByChar('/', substring(" + ownerRawAlias + ", 2)), -1), " +
+		"if(match(" + ownerRawAlias + ", ?), arrayElement(splitByChar('@', " + ownerRawAlias + "), 1), " + ownerRawAlias + "))"
+	return expr, append(args, ownerEmailRE)
 }
+
+// ownerRawAlias names the raw tag owner inside ownerTagExpr. An owner
+// expression appears at most once per query, so the alias never collides.
+const ownerRawAlias = "vg_owner_raw"
 
 // listKeys builds the page-key SELECT (type, id, synced_at of the current
 // versions) and its args: the predicates over the key source, the keyset

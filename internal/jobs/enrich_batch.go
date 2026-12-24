@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -36,22 +37,41 @@ type batchEnrichCache interface {
 type batchEnrichmentProcessor struct {
 	worker   *EnrichWorker
 	findings batchEnrichmentFindingReader
+	// now is the clock the preparation budget is measured on; nil is time.Now.
+	now func() time.Time
 }
 
+// Preparing a finding reads its graph signals, a few reads each, so a page
+// prepared whole could outlive the job's deadline: it failed with "prepare:
+// context deadline exceeded", or ran out in scoring's KEV re-read, and nothing
+// it had prepared was kept. Preparation now stops starting findings once
+// prepareBudget is spent, or scoreReserve before the job's deadline, whichever
+// is first; the prepared prefix is scored and persisted in the time left, and
+// only it is reported done.
+const (
+	prepareBudget = 60 * time.Second
+	scoreReserve  = 90 * time.Second
+)
+
 // ProcessEnrichment is one bounded scoring unit. The caller owns durable work
-// revisions, retries and capacity admission; this method never acknowledges work.
-func (b *batchEnrichmentProcessor) ProcessEnrichment(ctx context.Context, inputs []enrichwork.Input) error {
+// revisions, retries and capacity admission; this method never acknowledges
+// work. done is how many leading inputs were handled (scored, or found to need
+// nothing, or deleted): the caller acknowledges exactly those, and the rest
+// stay pending for its next slice. The first finding is always prepared, so a
+// shard cannot stall on a slow one.
+func (b *batchEnrichmentProcessor) ProcessEnrichment(ctx context.Context, inputs []enrichwork.Input) (done int, err error) {
 	if len(inputs) > enrich.MaxBatchFindings {
-		return fmt.Errorf("ProcessEnrichment: too many findings")
+		return 0, fmt.Errorf("ProcessEnrichment: too many findings")
 	}
 	rows, err := b.fetch(ctx, inputs)
 	if err != nil {
-		return err
+		return 0, err
 	}
+	stop := b.prepareStop(ctx)
 	preparedScorer, peers := b.worker.preparePeers(ctx, rows)
 	scorer, ok := preparedScorer.(batchEnricher)
 	if !ok {
-		return fmt.Errorf("ProcessEnrichment: batch scorer unavailable")
+		return 0, fmt.Errorf("ProcessEnrichment: batch scorer unavailable")
 	}
 	ids := make([]string, len(rows))
 	for i, f := range rows {
@@ -60,9 +80,14 @@ func (b *batchEnrichmentProcessor) ProcessEnrichment(ctx context.Context, inputs
 	cache := b.worker.readEnrichmentCache(ctx, ids)
 	prepared := make([]preparedEnrichmentWork, 0, len(rows))
 	toScore := make([]finding.Finding, 0, len(rows))
-	for _, f := range rows {
+	done = len(inputs)
+	for i, f := range rows {
 		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("ProcessEnrichment: prepare: %w", err)
+			return 0, fmt.Errorf("ProcessEnrichment: prepare: %w", err)
+		}
+		if i > 0 && !b.clock().Before(stop) {
+			done = inputIndex(inputs, f.ID)
+			break
 		}
 		if f.Resolved() || f.AlertOnly() {
 			continue
@@ -76,8 +101,40 @@ func (b *batchEnrichmentProcessor) ProcessEnrichment(ctx context.Context, inputs
 		toScore = append(toScore, f)
 	}
 	if len(toScore) == 0 {
-		return nil
+		return done, nil
 	}
+	if err := b.score(ctx, scorer, prepared, toScore); err != nil {
+		return 0, err
+	}
+	return done, nil
+}
+
+func (b *batchEnrichmentProcessor) clock() time.Time {
+	if b.now == nil {
+		return time.Now()
+	}
+	return b.now()
+}
+
+// prepareStop is when preparation stops starting findings: prepareBudget from
+// now, or scoreReserve before the job's deadline, whichever is first.
+func (b *batchEnrichmentProcessor) prepareStop(ctx context.Context) time.Time {
+	stop := b.clock().Add(prepareBudget)
+	if deadline, ok := ctx.Deadline(); ok && deadline.Add(-scoreReserve).Before(stop) {
+		stop = deadline.Add(-scoreReserve)
+	}
+	return stop
+}
+
+// inputIndex is the position of id in inputs. fetch keeps input order, so
+// every input before it was handled or is a deleted finding.
+func inputIndex(inputs []enrichwork.Input, id string) int {
+	return slices.IndexFunc(inputs, func(in enrichwork.Input) bool { return in.ID == id })
+}
+
+// score scores the prepared findings and persists them: the unfinished cache
+// marker, the resolution recheck, every tail, then the cache completion.
+func (b *batchEnrichmentProcessor) score(ctx context.Context, scorer batchEnricher, prepared []preparedEnrichmentWork, toScore []finding.Finding) error {
 	token := enrichcache.PendingBatchPrefix + uuid.NewString()
 	if err := b.beginCache(ctx, token, prepared); err != nil {
 		if errors.Is(err, enrichcache.ErrBatchChanged) {

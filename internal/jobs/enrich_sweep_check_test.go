@@ -240,7 +240,7 @@ func TestSweepCheckDirtyRowsAreRehydratedBeforeScoring(t *testing.T) {
 	f.Severity = finding.SeverityCritical // Change after the precheck.
 	reader := &batchWorkReader{fakeFetcher: newFakeFetcher(f)}
 	worker.findings = reader
-	require.NoError(t, (&batchEnrichmentProcessor{worker: worker, findings: reader}).ProcessEnrichment(t.Context(), []enrichwork.Input{{ID: f.ID, Source: f.Source}}))
+	require.NoError(t, (&batchEnrichmentProcessor{worker: worker, findings: reader}).processAll(t, t.Context(), []enrichwork.Input{{ID: f.ID, Source: f.Source}}))
 	require.Equal(t, cachedFP(f, time.Minute).InputFP, cache.entries[f.ID].InputFP)
 	require.Equal(t, []string{f.ID}, scorer.ids)
 }

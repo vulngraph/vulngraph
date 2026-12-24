@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"testing"
@@ -16,6 +17,17 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/notify"
 	"github.com/vulngraph/vulngraph/internal/jobs/enrichwork"
 )
+
+// processAll runs one scoring unit and, when it succeeds, requires every
+// input handled: none of these pages is cut by the preparation budget.
+func (b *batchEnrichmentProcessor) processAll(t *testing.T, ctx context.Context, inputs []enrichwork.Input) error {
+	t.Helper()
+	done, err := b.ProcessEnrichment(ctx, inputs)
+	if err == nil {
+		require.Equal(t, len(inputs), done, "an uncut page handles every input")
+	}
+	return err
+}
 
 type batchWorkReader struct {
 	*fakeFetcher
@@ -168,7 +180,7 @@ func TestBatchWorkerMatchesSingletonCacheAndAlerts(t *testing.T) {
 		inputs = append(inputs, enrichwork.Input{ID: f.ID, Source: f.Source})
 	}
 	inputs = append(inputs, enrichwork.Input{ID: "missing", Source: "one"})
-	require.NoError(t, (&batchEnrichmentProcessor{worker: candidate, findings: reader}).ProcessEnrichment(t.Context(), inputs))
+	require.NoError(t, (&batchEnrichmentProcessor{worker: candidate, findings: reader}).processAll(t, t.Context(), inputs))
 	require.Equal(t, []string{"changed", "never", "version"}, candidateScore.ids)
 	require.Equal(t, baseScore.ids, candidateScore.ids)
 	require.Equal(t, baselineCache.entries, candidateCache.entries)
@@ -203,7 +215,7 @@ func TestBatchWorkerResolveDeleteAndRecheckFailure(t *testing.T) {
 				}
 			}}
 			w := &EnrichWorker{findings: reader, enrich: scorer, cache: cache, notify: alerts}
-			err := (&batchEnrichmentProcessor{worker: w, findings: reader}).ProcessEnrichment(ctx, []enrichwork.Input{{ID: f.ID, Source: f.Source}})
+			err := (&batchEnrichmentProcessor{worker: w, findings: reader}).processAll(t, ctx, []enrichwork.Input{{ID: f.ID, Source: f.Source}})
 			if mode == "read_error" || mode == "canceled" {
 				require.Error(t, err)
 			} else {
@@ -256,14 +268,14 @@ func TestBatchWorkerRetriesUnfinishedCacheAndTails(t *testing.T) {
 			worker := &EnrichWorker{findings: reader, enrich: scorer, cache: cache, notify: alerts, now: func() time.Time { return gateNow }}
 			batch := &batchEnrichmentProcessor{worker: worker, findings: reader}
 			inputs := []enrichwork.Input{{ID: "first", Source: "one"}, {ID: "second", Source: "one"}}
-			require.ErrorIs(t, batch.ProcessEnrichment(ctx, inputs), context.Canceled)
+			require.ErrorIs(t, batch.processAll(t, ctx, inputs), context.Canceled)
 			for _, id := range []string{"first", "second"} {
 				require.True(t, enrichcache.IsPendingBatch(cache.entries[id].InputFP))
 				require.Equal(t, gateNow.Add(-time.Minute), cache.entries[id].EnrichedAt, "an unfinished marker preserves the prior legitimate timestamp")
 			}
 			cache.afterBegin = nil
 			alerts.once = true
-			require.NoError(t, batch.ProcessEnrichment(t.Context(), inputs))
+			require.NoError(t, batch.processAll(t, t.Context(), inputs))
 			require.Equal(t, []string{"first", "second", "first", "second"}, scorer.ids)
 			require.Len(t, alerts.recorder.sent, 2, "both tails run; the fake durable alert state suppresses the already delivered prefix")
 			for _, f := range rows {
@@ -291,11 +303,68 @@ func TestBatchCompletionPreservesAlertAndConcurrentInvalidation(t *testing.T) {
 				cache.beforeComplete = func() { require.NoError(t, cache.InvalidateFingerprints(t.Context(), []string{f.ID})) }
 			}
 			w := &EnrichWorker{findings: reader, enrich: &batchWorkScorer{}, cache: cache, notify: alerts, now: func() time.Time { return gateNow }}
-			require.NoError(t, (&batchEnrichmentProcessor{worker: w, findings: reader}).ProcessEnrichment(t.Context(), []enrichwork.Input{{ID: f.ID, Source: f.Source}}))
+			require.NoError(t, (&batchEnrichmentProcessor{worker: w, findings: reader}).processAll(t, t.Context(), []enrichwork.Input{{ID: f.ID, Source: f.Source}}))
 			require.Len(t, alerts.sent, 1, "an unfinished token is not an old logic-version fingerprint")
 			if mode != "pending_is_not_version_only" {
 				require.Empty(t, cache.entries[f.ID].InputFP, "conditional finalization must not erase explicit invalidation")
 			}
 		})
 	}
+}
+
+// A page whose preparation outlasts its budget scores and persists only the
+// prepared prefix and reports exactly that many inputs done: every input past
+// the cut is left untouched for the next slice, never passed as handled.
+func TestBatchPreparationStopsAtItsBudgetWithoutPassingUnscoredFindings(t *testing.T) {
+	var rows []finding.Finding
+	var inputs []enrichwork.Input
+	for i := range enrich.MaxBatchFindings {
+		id := fmt.Sprintf("id-%03d", i)
+		inputs = append(inputs, enrichwork.Input{ID: id, Source: "one"})
+		if i == 5 {
+			continue // deleted: no row, still a position the cut accounts for
+		}
+		rows = append(rows, finding.Finding{ID: id, Source: "one"}) // zero score: always scored
+	}
+	reader := &batchWorkReader{fakeFetcher: newFakeFetcher(rows...)}
+	cache := &batchWorkCache{fakeEnrichCache: newFakeEnrichCache()}
+	scorer := &batchWorkScorer{}
+	worker := &EnrichWorker{findings: reader, enrich: scorer, cache: cache, now: func() time.Time { return gateNow }}
+	clock := gateNow
+	batch := &batchEnrichmentProcessor{worker: worker, findings: reader, now: func() time.Time {
+		clock = clock.Add(time.Second)
+		return clock
+	}}
+	done, err := batch.ProcessEnrichment(t.Context(), inputs)
+	require.NoError(t, err)
+	require.Greater(t, done, 5, "the cut falls after the deleted input")
+	require.Less(t, done, len(inputs), "the budget must cut the page")
+	var want []string
+	for _, in := range inputs[:done] {
+		if in.ID != "id-005" {
+			want = append(want, in.ID)
+		}
+	}
+	require.Equal(t, want, scorer.ids, "exactly the handled prefix is scored")
+	for _, in := range inputs[:done] {
+		if in.ID != "id-005" {
+			require.Equal(t, enrichcache.Fingerprint(fingerprintInput(reader.findings[in.ID])), cache.entries[in.ID].InputFP, "%s is persisted", in.ID)
+		}
+	}
+	for _, in := range inputs[done:] {
+		_, touched := cache.entries[in.ID]
+		require.False(t, touched, "%s past the cut is left for the next slice", in.ID)
+	}
+
+	// A deadline closer than the budget cuts earlier, but the first finding is
+	// always prepared, so a shard cannot stall.
+	deadline := time.Now().Add(time.Hour)
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
+	scorer.ids = nil
+	batch.now = func() time.Time { return deadline.Add(-scoreReserve) }
+	done, err = batch.ProcessEnrichment(ctx, inputs[done:])
+	require.NoError(t, err)
+	require.Equal(t, 1, done)
+	require.Len(t, scorer.ids, 1)
 }

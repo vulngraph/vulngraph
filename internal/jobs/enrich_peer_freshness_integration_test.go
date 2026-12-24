@@ -58,7 +58,7 @@ func TestWorkerPeerMovesInvalidateBothResources(t *testing.T) {
 		require.NoError(t, worker.Work(ctx, &river.Job[EnrichArgs]{Args: EnrichArgs{FindingID: id}}))
 	}
 	batch := func() {
-		require.NoError(t, processor.ProcessEnrichment(ctx, []enrichwork.Input{{ID: left.ID, Source: left.Source}, {ID: right.ID, Source: right.Source}}))
+		require.NoError(t, processor.processAll(t, ctx, []enrichwork.Input{{ID: left.ID, Source: left.Source}, {ID: right.ID, Source: right.Source}}))
 	}
 	check := func(want ...string) {
 		t.Helper()

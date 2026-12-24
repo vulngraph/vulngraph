@@ -33,7 +33,7 @@ func TestEnrichmentFindingReadsAreConsistent(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, []bool{true, true}, consistent)
-	readownwrites.RequireCalled(t, "enrich_batch.go", "ProcessEnrichment")
+	readownwrites.RequireCalled(t, "enrich_batch.go", "score")
 }
 
 type withSourceReads struct{ batchFindingReader }

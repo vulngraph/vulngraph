@@ -113,6 +113,7 @@ var workerFieldAllowlist = map[string]string{
 	"SavedQueryWorker.now":          "nil-safe injectable clock, defaults to time.Now() — see Work's nowFn fallback",
 	"ReenrichWorker.clock":          "nil-safe injectable clock, defaults to time.Now() — see clock()'s nil check",
 	"KEVWorker.now":                 "nil-safe injectable clock, defaults to time.Now() — see clock()'s nil check",
+	"Worker.now":                    "enrichwork.Worker: nil-safe injectable clock, defaults to time.Now() — see pageFits",
 	"DiskScanPlanWorker.now":        "nil-safe injectable clock, defaults to time.Now() — see clock()",
 	"DiskScanSweepWorker.now":       "nil-safe injectable clock, defaults to time.Now() — see clock()",
 	"DiskScanVolumeWorker.now":      "nil-safe injectable clock, defaults to time.Now() — see clock()",

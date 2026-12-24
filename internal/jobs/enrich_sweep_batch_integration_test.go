@@ -81,13 +81,13 @@ func (f *batchSweepFixture) SweepCandidates(ctx context.Context, scope finding.S
 	return page, eligible, err
 }
 
-func (f *batchSweepFixture) ProcessEnrichment(_ context.Context, inputs []enrichwork.Input) error {
+func (f *batchSweepFixture) ProcessEnrichment(_ context.Context, inputs []enrichwork.Input) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, input := range inputs {
 		f.measured[input.ID]++
 	}
-	return nil
+	return len(inputs), nil
 }
 
 func TestBatchSweepHotShardRestartsWithoutSkippingKeys(t *testing.T) {

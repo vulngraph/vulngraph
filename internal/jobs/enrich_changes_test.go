@@ -134,7 +134,7 @@ func (q *memoryChangeQueue) score(t *testing.T, processor *batchEnrichmentProces
 	t.Helper()
 	inputs := make([]enrichwork.Input, 0, enrichwork.PageRows)
 	flush := func() {
-		require.NoError(t, processor.ProcessEnrichment(t.Context(), inputs))
+		require.NoError(t, processor.processAll(t, t.Context(), inputs))
 		for _, input := range inputs {
 			delete(q.pending, input.ID)
 		}

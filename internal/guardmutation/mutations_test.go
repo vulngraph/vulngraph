@@ -96,6 +96,27 @@ var mutations = []Mutation{
 		Why: "a malformed security advisory must not license fixed resolutions for a release",
 	},
 	{
+		Guard: "TestBatchPreparationStopsAtItsBudgetWithoutPassingUnscoredFindings", Pkg: "./internal/jobs",
+		File: "internal/jobs/enrich_batch.go",
+		Old:  "\t\tif i > 0 && !b.clock().Before(stop) {\n",
+		New:  "\t\tif false && i > 0 && !b.clock().Before(stop) {\n",
+		Why:  "an enrich_batch page prepares every finding whatever the deadline, fails whole on it, and the retry prepares the same page again",
+	},
+	{
+		Guard: "TestBatchPreparationStopsAtItsBudgetWithoutPassingUnscoredFindings", Pkg: "./internal/jobs",
+		File: "internal/jobs/enrich_batch.go",
+		Old:  "\t\t\tdone = inputIndex(inputs, f.ID)\n",
+		New:  "\t\t\tdone = len(inputs)\n",
+		Why:  "a cut page reports its unprepared findings done, so they are acknowledged without ever being scored",
+	},
+	{
+		Guard: "TestPageFitsKeepsTheScoringReserve", Pkg: "./internal/jobs/enrichwork",
+		File: "internal/jobs/enrichwork/worker.go",
+		Old:  "\treturn deadline.Sub(now()) >= pageReserve\n",
+		New:  "\treturn deadline.Sub(now()) >= 0\n",
+		Why:  "an enrich_batch job starts a page with seconds left, the deadline cuts it, and River retries the same rows",
+	},
+	{
 		Guard: "TestNestedManifestFailuresReachScanCoverage", Pkg: "./internal/scanner/imagevuln",
 		File: "internal/scanner/pkginventory/langpackages.go",
 		Old:  "return nil, fmt.Errorf(\"parse %s: installed package identity could not be read\", p)", New: "return nil, nil",

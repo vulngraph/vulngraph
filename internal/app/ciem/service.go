@@ -141,7 +141,10 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 			if !awsOwnPermissionsObserved(a) {
 				tier = tierNormal // an unread policy may hold the Deny that makes it less
 			}
-			adminEscalationProven[a.ID] = awsGuardrailsPermitAdmin(p.Policies)
+			// A Condition-gated Deny that bears on admin (an MFA-gated Deny of
+			// iam:*) may stop the escalation; one that covers no
+			// privilege-relevant action (a region lock) does not.
+			adminEscalationProven[a.ID] = awsGuardrailsPermitAdmin(p.Policies) && !denyBearsOnAdmin(conditional)
 			for _, permission := range exact {
 				if permission.Approximate {
 					adminEscalationProven[a.ID] = false
@@ -530,11 +533,16 @@ func principalFromAsset(a asset.Asset) (Principal, error) {
 				p.Policies = append(p.Policies, Policy{Type: PolicyBoundary, Incomplete: true})
 			}
 		}
-		// A user's groups count beside its own policies, read or empty;
-		// unread, they are an unread policy (userGroupPolicies). A user whose
-		// own policies were not read at all gets no group grant either: what
-		// its groups hold can never stand in for what it holds itself.
-		if _, read := a.Metadata["policies"]; read && a.Type == "iam_user" {
+		// A user's groups count beside its own policies; unread, they are an
+		// unread policy (userGroupPolicies). A user whose own policies were not
+		// read keeps what its groups grant, and the unread own set is an
+		// unread policy too: the evaluation is approximate, so the user is
+		// never admin from its groups alone, while every escalation its groups
+		// give it is still found.
+		if a.Type == "iam_user" {
+			if _, read := a.Metadata["policies"]; !read {
+				p.Policies = append(p.Policies, Policy{Name: "unread own policies", Type: PolicyIdentity, Incomplete: true})
+			}
 			groups, err := userGroupPolicies(a)
 			if err != nil {
 				return Principal{}, fmt.Errorf("principalFromAsset %s: %w", a.ID, err)

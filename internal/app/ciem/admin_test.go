@@ -298,6 +298,29 @@ func TestAnalyze_AdminWithAGuardrailDenyIsOneAdmin(t *testing.T) {
 	}
 }
 
+// A Condition-gated Deny of iam:* (MFA-gated) may stop a policy-write
+// escalation, so that escalation is not proven: the holder grades high, not
+// can_escalate_to_admin. A conditional Deny on no privilege-relevant action
+// (a region lock exempting IAM) leaves it proven.
+func TestAnalyze_ConditionalIAMDenyLeavesEscalationUnproven(t *testing.T) {
+	standalone := orgAsset(t, AWSOrganizationEvidence{AccountID: adminAccount, Applicability: "exempt", Reason: "standalone", Complete: true})
+	write := allowStatement("iam:CreatePolicyVersion", "*")
+	for _, tc := range []struct {
+		name string
+		deny map[string]any
+		want string
+	}{
+		{"MFA-gated deny of iam:*", denyIAMNoMFA, TierHigh},
+		{"conditional deny of logs only", denyLogsMFA, TierCanEscalateToAdmin},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := adminPrincipal("arn:aws:iam::111:role/writer", "iam_role", policySet(t, policyEntry(t, "identity", write, tc.deny)), nil)
+			res := AnalyzeIAMAssets(context.Background(), []asset.Asset{r, standalone})
+			require.Equal(t, tc.want, res.Tiers[r.ID].Tier)
+		})
+	}
+}
+
 // A user whose own policies were not read is no admin, whatever its groups
 // hold: an unread policy may carry the Deny that makes it less. Its tier and
 // admin signal are unknown and it is no identity admin, so nothing is dropped
@@ -313,7 +336,19 @@ func TestAnalyze_UnreadOwnPoliciesAreNeverAdminFromGroups(t *testing.T) {
 	require.False(t, res.proof.identityAdmin[u.ID], "never an identity admin, so no finding or chain of its account is dropped")
 	p, err := principalFromAsset(u)
 	require.NoError(t, err)
-	require.Empty(t, p.Policies, "the groups' grants never stand in for the user's own unread policies")
+	require.True(t, slices.ContainsFunc(p.Policies, func(pol Policy) bool { return pol.Name == "unread own policies" && pol.Incomplete }),
+		"the unread own policies are an unread policy beside the groups' grants, never nothing")
+
+	// What its groups grant is still an escalation found: a group granting
+	// iam:CreatePolicyVersion raises aws-privesc-01 though the user's own
+	// policies were not read.
+	writer := adminPrincipal("arn:aws:iam::111:user/writer", "iam_user", "", map[string]string{
+		MetaGroupPolicies: policySet(t, policyEntry(t, "identity", allowStatement("iam:CreatePolicyVersion", "*"))),
+	})
+	res = AnalyzeIAMAssets(context.Background(), []asset.Asset{writer, standalone})
+	require.True(t, slices.ContainsFunc(res.Findings, func(f PrivescFinding) bool { return f.PrincipalID == writer.ID && f.RuleID == "aws-privesc-01" }),
+		"a group's escalation is found whether or not the user's own policies were read")
+	require.Equal(t, TierUnknown, res.Tiers[writer.ID].Tier)
 
 	// An empty own-policies value with an admin group: the group grant is
 	// evaluated, but the principal is not graded admin, so its findings keep

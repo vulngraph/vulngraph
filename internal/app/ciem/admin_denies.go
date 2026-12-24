@@ -97,6 +97,12 @@ func judgeDenies(perms []EffectivePermission, conditional []actionResource) Admi
 	return AdminVerdict{IsAdmin: true, Known: true, Denies: slices.Compact(notes)}
 }
 
+// denyBearsOnAdmin reports whether denies, together, cover any
+// PrivilegeRelevantActions pattern.
+func denyBearsOnAdmin(denies []actionResource) bool {
+	return slices.ContainsFunc(PrivilegeRelevantActions, func(p PrivilegeRelevantAction) bool { return denySetCovers(denies, p.Pattern) })
+}
+
 // denySetCovers reports whether denies cover an action pattern whole: one
 // Deny alone, or, for a pattern in patternMembers, a Deny for each member.
 func denySetCovers(denies []actionResource, pattern string) bool {

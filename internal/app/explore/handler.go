@@ -511,13 +511,14 @@ type graphSchemaResponse struct {
 }
 
 type exampleResponse struct {
-	ID          string   `json:"id"`
-	Title       string   `json:"title"`
-	Description string   `json:"description"`
-	Category    string   `json:"category"`
-	Cypher      string   `json:"cypher"`
-	Params      []string `json:"params,omitempty"`
-	Source      string   `json:"source"`
+	ID                string   `json:"id"`
+	Title             string   `json:"title"`
+	Description       string   `json:"description"`
+	Category          string   `json:"category"`
+	Cypher            string   `json:"cypher"`
+	Params            []string `json:"params,omitempty"`
+	RequiresConnector string   `json:"requires_connector,omitempty"`
+	Source            string   `json:"source"`
 }
 
 // GraphSchema serves the graph schema: the full JSON document with worked

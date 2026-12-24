@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { api, type GraphResult, type GraphStatus, type NLResult } from "../lib/api";
-import { useAssetSummary } from "../lib/queries";
+import { useAssetSummary, useConnectors } from "../lib/queries";
 import { graphNotReadyNotice, graphUnbuiltNotice, GRAPH_TRIVIAL_NODES } from "../lib/graphStatus";
 import { Empty, ErrorNote, KevBadge } from "../components/ui";
 import { scoreTone } from "../lib/format";
@@ -13,7 +13,7 @@ import { GraphView, type GroupBy } from "../components/GraphView";
 import { SavedDetections } from "../components/SavedDetections";
 import { CypherEditor, type HistoryEntry } from "../components/CypherEditor";
 import { type SavedQuery } from "../components/SaveQueryDialog";
-import { CYPHER_EXAMPLES, type CypherExample } from "../lib/queryLibrary";
+import { CYPHER_EXAMPLES, missingConnector, type CypherExample } from "../lib/queryLibrary";
 
 // ── Category accent colours (badge + active card) ────────────────────────────
 const CATEGORY_ACCENT: Record<string, { badge: string; active: string; label: string }> = {
@@ -100,15 +100,18 @@ const SUGGESTION_RULES: Array<{ nodeType: string; exampleId: string }> = [
   { nodeType: "SecurityGroup", exampleId: "sg-open-to-internet" },
 ];
 
-function buildSuggestions(result: GraphResult | undefined): CypherExample[] {
+// buildSuggestions never offers the query that produced the result (the chip
+// would just rerun it) or one whose connector is not configured.
+export function buildSuggestions(result: GraphResult | undefined, ranQuery?: string, connectorTypes?: Set<string>): CypherExample[] {
   if (!result || result.nodes.length === 0) return [];
+  const ran = ranQuery?.trim();
   const presentTypes = new Set(result.nodes.map((n) => n.type));
   const seen = new Set<string>();
   const suggestions: CypherExample[] = [];
   for (const rule of SUGGESTION_RULES) {
     if (presentTypes.has(rule.nodeType) && !seen.has(rule.exampleId)) {
       const ex = CYPHER_EXAMPLES.find((e) => e.id === rule.exampleId);
-      if (ex) {
+      if (ex && ex.cypher.trim() !== ran && !missingConnector(ex, connectorTypes)) {
         seen.add(ex.id);
         suggestions.push(ex);
         if (suggestions.length === 3) break;
@@ -144,10 +147,18 @@ export function Explore() {
     localStorage.setItem(SAVED_KEY, JSON.stringify(next));
   }
 
+  const [lastRun, setLastRun] = useState<string | undefined>(undefined);
+  const connectors = useConnectors();
+  const connectorTypes = useMemo(
+    () => (connectors.data ? new Set(connectors.data.map((c) => c.type)) : undefined),
+    [connectors.data],
+  );
+
   const runCypher = useMutation({
     mutationFn: (q: string) => api.post<GraphResult>("/api/graph/cypher", { query: q, max_nodes: 500, max_edges: 2000 }),
     onSuccess: (data, variables) => {
       setResult(data);
+      setLastRun(variables);
       // Record to query history (skip the auto-run default query on first load).
       const entry: HistoryEntry = {
         query: variables,
@@ -233,8 +244,8 @@ export function Explore() {
   // Compute query suggestions from the current graph result. Only shown when the graph engine
   // is ready and the graph has returned nodes so we have type information to match on.
   const suggestions = useMemo(
-    () => (graphStatus.data?.ready ? buildSuggestions(result) : []),
-    [result, graphStatus.data?.ready],
+    () => (graphStatus.data?.ready ? buildSuggestions(result, lastRun, connectorTypes) : []),
+    [result, lastRun, connectorTypes, graphStatus.data?.ready],
   );
   const visibleSuggestions = suggestions.filter((s) => !dismissedSuggestions.has(s.id));
 
@@ -259,7 +270,7 @@ export function Explore() {
       <div className="mb-3 space-y-4">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[11px] uppercase tracking-wide text-text-3">Quick starts:</span>
-          {FEATURED_EXAMPLES.map((ex) => (
+          {FEATURED_EXAMPLES.filter((ex) => !missingConnector(ex, connectorTypes)).map((ex) => (
             <button
               key={ex.id}
               onClick={() => {
@@ -295,6 +306,7 @@ export function Explore() {
                 {exs.map((ex) => {
                   const active = activeChipId === ex.id;
                   const failed = failedQueryIds.has(ex.id);
+                  const needs = missingConnector(ex, connectorTypes);
                   return (
                     <button
                       key={ex.id}
@@ -325,6 +337,11 @@ export function Explore() {
                       <p className="mt-1.5 text-[11px] leading-snug text-text-3">
                         {ex.desc}
                       </p>
+                      {needs && (
+                        <p className="mt-1 text-[11px] leading-snug text-amber">
+                          No {needs} connector is configured, so this returns nothing until one is added.
+                        </p>
+                      )}
                     </button>
                   );
                 })}
@@ -354,7 +371,7 @@ export function Explore() {
           {visibleSuggestions.map((s) => (
             <span key={s.id} className="inline-flex items-center gap-1 rounded-full border border-teal/30 bg-teal/5 px-2.5 py-1 text-[11px] text-teal">
               <button
-                onClick={() => { setQuery(s.cypher); setActiveChipId(null); runCypher.mutate(s.cypher); }}
+                onClick={() => { setQuery(s.cypher); setActiveChipId(s.id); runCypher.mutate(s.cypher); }}
                 className="hover:underline"
                 title={s.cypher}
               >
@@ -699,7 +716,17 @@ function ScalarResult({ columns, rows }: { columns: string[]; rows: Record<strin
   );
 }
 
-type NodeSortKey = "name" | "type" | "provider" | "region" | "max_score";
+type NodeSortKey = "name" | "type" | "provider" | "region" | "score" | "max_score";
+
+// The two scores a graph node carries, named apart. Quick starts filter and
+// order on `score`, so that is the column beside them; `max_score` is a
+// different number and says so.
+const NODE_SCORE_TITLES: Partial<Record<NodeSortKey, string>> = {
+  score:
+    "Graph risk: the node's risk score after propagation along its graph paths (n.score — what the quick starts filter and order on). Not the finding score the Assets page shows.",
+  max_score:
+    "Worst finding: the highest score among the node's open findings, including vulnerable packages it runs, as of the last graph refresh (n.max_score). The Assets page counts only the asset's own findings, read live, so the two can differ.",
+};
 
 function ResultTable({ nodes, edges, addressesKnown, navigate }: { nodes: GResultNode[]; edges: GResultEdge[]; addressesKnown: boolean; navigate: ReturnType<typeof useNavigate> }) {
   const [sort, setSort] = useState<{ key: NodeSortKey; dir: 1 | -1 } | null>(null);
@@ -736,9 +763,9 @@ function ResultTable({ nodes, edges, addressesKnown, navigate }: { nodes: GResul
             <table className="w-full border-collapse text-[12px]">
               <thead>
                 <tr className="border-b border-border-subtle bg-surface">
-                  {([["name", "Name"], ["type", "Type"], ["provider", "Provider"], ["region", "Region"], ["max_score", "Score"]] as const).map(([key, label]) => (
+                  {([["name", "Name"], ["type", "Type"], ["provider", "Provider"], ["region", "Region"], ["score", "Graph risk"], ["max_score", "Worst finding"]] as const).map(([key, label]) => (
                     <th key={key}>
-                      <button onClick={() => toggleSort(key)}
+                      <button onClick={() => toggleSort(key)} title={NODE_SCORE_TITLES[key]}
                         className="flex w-full items-center gap-1 px-3 py-2 text-left font-medium text-text-3 uppercase tracking-wide hover:text-text-2 transition-colors">
                         {label}{sortArrow(key)}
                       </button>
@@ -764,6 +791,13 @@ function ResultTable({ nodes, edges, addressesKnown, navigate }: { nodes: GResul
                       )}
                     </td>
                     <td className="px-3 py-2 text-text-3">{n.region ?? "—"}</td>
+                    <td className="px-3 py-2">
+                      {(n.score ?? 0) > 0 && (
+                        <span className={`font-medium tabular-nums ${scoreTone(n.score ?? 0)}`}>
+                          {n.score}
+                        </span>
+                      )}
+                    </td>
                     <td className="px-3 py-2">
                       {(n.max_score ?? 0) > 0 && (
                         <span className={`font-medium tabular-nums ${scoreTone(n.max_score ?? 0)}`}>

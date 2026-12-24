@@ -644,13 +644,13 @@ LIMIT 50
 
 ### Kubernetes
 
-**Exposed K8s services** (`k8s-internet-exposed-services`). LoadBalancer and Ingress services directly reachable from the internet
+**Exposed K8s workloads** (`k8s-internet-exposed-services`). Pods and deployments a public LoadBalancer Service selects, and public-class ingresses. The exposure lands on the workload the Service routes to, not on the Service.
 
 ```cypher
-MATCH (svc:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
-WHERE svc.type IN ['k8s_service', 'k8s_ingress']
-RETURN svc
-ORDER BY svc.score DESC
+MATCH (w)-[e:ExposedToInternet|ExposedToInternetK8sWorkload]->(i:Asset {id: 'internet'})
+WHERE w.type IN ['k8s_ingress', 'k8s_pod', 'k8s_deployment']
+RETURN w, e, i
+ORDER BY w.score DESC
 LIMIT 40
 ```
 
@@ -799,12 +799,13 @@ LIMIT 50
 
 ### Network
 
-**Security groups open to 0.0.0.0/0** (`sg-open-to-internet`). Internet-exposed assets and the security group responsible for that exposure
+**Instances a security group opens to 0.0.0.0/0** (`sg-open-to-internet`). EC2 instances the exposure rule found open to the whole internet (0.0.0.0/0 or ::/0) through a security-group rule, with their security groups. Exposure through an unread or prefix-list group is not included.
 
 ```cypher
-MATCH (a:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(i:Asset {id: 'internet'})
+WHERE e.via = 'aws_sg_world_open'
 MATCH (a)-[c:ConnectedViaSG]->(sg:Asset {type: 'security_group'})
-RETURN a, c, sg
+RETURN a, e, i, c, sg
 ORDER BY a.score DESC
 LIMIT 50
 ```
@@ -846,7 +847,7 @@ LIMIT 30
 
 ### IAM / Privilege escalation
 
-**All IAM users** (`iam-users-all`). Every human IAM user in the graph — see who has cloud access and at what risk score
+**All IAM users** (`iam-users-all`). Every IAM user row in the graph, programmatic-only users included, ordered by graph risk. One row per user per account, so it is not a headcount: Identity → People counts deduplicated console-capable people.
 
 ```cypher
 MATCH (u:IamRole)

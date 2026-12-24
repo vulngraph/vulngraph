@@ -35,6 +35,9 @@ export type CypherExample = {
   desc: string;
   cypher: string;
   category: string; // groups the example in the console library
+  // requiresConnector is the connector type whose data the query reads; with
+  // none configured it returns nothing by construction.
+  requiresConnector?: string;
 };
 
 export type PresetCategory = {
@@ -130,4 +133,13 @@ export const CYPHER_EXAMPLES: CypherExample[] = examples.examples.map((e) => ({
   desc: e.description,
   cypher: e.cypher,
   category: e.category,
+  requiresConnector: "requires_connector" in e ? e.requires_connector : undefined,
 }));
+
+// missingConnector names the connector type an example needs when none of
+// that type is configured. Unknown (the connector list not read) is not
+// missing: the example stays offered.
+export function missingConnector(ex: CypherExample, connectorTypes: Set<string> | undefined): string | undefined {
+  if (!ex.requiresConnector || !connectorTypes) return undefined;
+  return connectorTypes.has(ex.requiresConnector) ? undefined : ex.requiresConnector;
+}

@@ -1770,8 +1770,9 @@ export interface paths {
          *     query (its memory pool or result cap, or the value nesting depth) is
          *     a 422, with the engine's reason in `detail`. A query
          *     that exceeds the engine's per-query timeout is a 504. Results are capped
-         *     at max_nodes/max_edges. Returns 503 when the in-memory graph engine is
-         *     unavailable and 500 when it fails.
+         *     at max_nodes/max_edges. Returns 503, naming why in `detail`, when the
+         *     in-memory graph engine is unavailable (the worker is starting,
+         *     restarting or unreachable), and 500 when it fails.
          */
         post: operations["queryCypher"];
         delete?: never;
@@ -5151,7 +5152,9 @@ export interface components {
             exploitable?: boolean;
             /** @description Workload within 2 hops of the internet that executes as an identity with a privilege-escalation path. Never set on the identity itself; false also covers unmeasured reach. */
             toxic_combo?: boolean;
-            /** @description Worst enriched finding score on the asset (0-100). */
+            /** @description Graph risk (0-100): the node's risk score after propagation along its graph paths, what Cypher reads as n.score. On a Package node it is the package's worst finding score. Not the finding score the asset inventory shows. */
+            score?: number;
+            /** @description Worst enriched finding score on the asset (0-100), including the vulnerable packages it runs, as of the last graph refresh. The asset inventory's max_score counts only the asset's own findings, read live. */
             max_score?: number;
             /** @description Count of privilege-escalation (ciem_privesc) findings on the asset. */
             privesc_count?: number;
@@ -5360,6 +5363,8 @@ export interface components {
             cypher: string;
             /** @description Parameters the query needs bound. */
             params?: string[];
+            /** @description Connector type whose data the query reads (e.g. kubernetes). Without one the query returns nothing by construction. */
+            requires_connector?: string;
             /** @enum {string} */
             source: "catalogue" | "named_query";
         };
@@ -9225,6 +9230,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     getDSPMStores: {
@@ -9250,6 +9256,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     listConnectors: {

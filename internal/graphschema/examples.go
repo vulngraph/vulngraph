@@ -18,6 +18,10 @@ type Example struct {
 	Category    string   `json:"category"`
 	Cypher      string   `json:"cypher"`
 	Params      []string `json:"params,omitempty"`
+	// RequiresConnector is the connector type (connector.Type) whose data the
+	// query reads. Without one it returns nothing by construction, so the
+	// console hides or explains it rather than showing an empty graph.
+	RequiresConnector string `json:"requires_connector,omitempty"`
 	// Source is ExampleSourceCatalogue for examples.json entries and
 	// ExampleSourceNamedQuery for graphstore named queries.
 	Source string `json:"source,omitempty"`

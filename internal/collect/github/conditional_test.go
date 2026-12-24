@@ -4,8 +4,12 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -66,6 +70,49 @@ func TestETagCacheIsKeptPerInstallation(t *testing.T) {
 	require.True(t, ok, "installation 1 filling its cache evicts nothing of installation 2's")
 
 	require.Nil(t, c.etags.forScope(""), "a request naming no installation is never cached")
+}
+
+// GitHub returns a leaked secret's plaintext unless the listing asks with
+// hide_secret=true, and no GHAS alert body is kept past its request: an alert
+// listing is the one answer that could carry a credential.
+func TestGHASAlertReadsHideSecretsAndAreNeverKept(t *testing.T) {
+	var mu sync.Mutex
+	var secretQueries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/secret-scanning/") {
+			mu.Lock()
+			secretQueries = append(secretQueries, r.URL.RawQuery)
+			mu.Unlock()
+		}
+		w.Header().Set("ETag", `"alerts"`)
+		_, _ = w.Write([]byte(`[{"number":1,"state":"open","secret_type":"aws","secret":"PLAINTEXT-FIXTURE","repository":{"full_name":"org/r"}}]`))
+	}))
+	defer srv.Close()
+	c := newTestCollector(srv)
+	ctx := withETagScope(t.Context(), srv.URL, "1")
+	r := repo{FullName: "org/r", Name: "r", DefaultBranch: "main"}
+	active := map[string]repo{r.FullName: r}
+	cutoff := time.Now().Add(-time.Hour)
+
+	_, err := c.orgSecretScanningFindings(ctx, srv.URL, "tok", "org", active)
+	require.NoError(t, err)
+	c.repoSecretScanningAlerts(ctx, srv.URL, "tok", r)
+	c.orgClosedGHAS(ctx, srv.URL, "tok", "org", true, true, active, active, cutoff)
+	c.repoClosedSecretScanning(ctx, srv.URL, "tok", r, cutoff)
+	_, err = c.orgCodeScanningFindings(ctx, srv.URL, "tok", "org", active)
+	require.NoError(t, err)
+	c.repoClosedCodeScanning(ctx, srv.URL, "tok", r, cutoff)
+
+	require.Len(t, secretQueries, 4, "org and repo listings, open and resolved")
+	for _, q := range secretQueries {
+		values, err := url.ParseQuery(q)
+		require.NoError(t, err)
+		require.Equal(t, "true", values.Get("hide_secret"), "secret-scanning listing %q must not ask for the plaintext", q)
+	}
+	cache := c.etags.forScope(etagScopeOf(ctx))
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	require.Zero(t, cache.lru.Len(), "no GHAS alert body is kept")
 }
 
 func TestETagCacheErrorPaths(t *testing.T) {

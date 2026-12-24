@@ -647,7 +647,7 @@ func (c *Collector) doJSONLimit(req *http.Request, wantStatus int, out any, maxB
 	var cached []byte
 	key := ""
 	etags := c.etags.forScope(etagScopeOf(ctx))
-	if req.Method == http.MethodGet && wantStatus == http.StatusOK && etags != nil {
+	if req.Method == http.MethodGet && wantStatus == http.StatusOK && etags != nil && etagCacheable(req) {
 		key = etagKey(req)
 		if etag, body, ok := etags.get(key); ok {
 			req.Header.Set("If-None-Match", etag)

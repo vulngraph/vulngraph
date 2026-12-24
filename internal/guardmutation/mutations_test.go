@@ -9875,6 +9875,38 @@ var mutations = []Mutation{
 		Why:  "a repository over the Terraform cap is never stored and is read in full every sweep",
 	},
 	{
+		Guard: "TestGHASAlertReadsHideSecretsAndAreNeverKept", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas.go",
+		Old:  "/orgs/%s/secret-scanning/alerts?state=open&hide_secret=true&per_page=%d", New: "/orgs/%s/secret-scanning/alerts?state=open&per_page=%d",
+		Why:  "the org's open secret-scanning listing comes back with every leaked secret's plaintext in the body",
+	},
+	{
+		Guard: "TestGHASAlertReadsHideSecretsAndAreNeverKept", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas.go",
+		Old:  "/repos/%s/secret-scanning/alerts?state=open&hide_secret=true&per_page=%d", New: "/repos/%s/secret-scanning/alerts?state=open&per_page=%d",
+		Why:  "a repository's open secret-scanning listing comes back with every leaked secret's plaintext in the body",
+	},
+	{
+		Guard: "TestGHASAlertReadsHideSecretsAndAreNeverKept", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas_closed.go",
+		Old:  "/orgs/%s/secret-scanning/alerts?state=resolved&sort=updated&direction=desc&hide_secret=true",
+		New:  "/orgs/%s/secret-scanning/alerts?state=resolved&sort=updated&direction=desc",
+		Why:  "the org's resolved secret-scanning listing comes back with each secret's plaintext in the body",
+	},
+	{
+		Guard: "TestGHASAlertReadsHideSecretsAndAreNeverKept", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ghas_closed.go",
+		Old:  "/repos/%s/secret-scanning/alerts?state=resolved&sort=updated&direction=desc&hide_secret=true",
+		New:  "/repos/%s/secret-scanning/alerts?state=resolved&sort=updated&direction=desc",
+		Why:  "a repository's resolved secret-scanning listing comes back with each secret's plaintext in the body",
+	},
+	{
+		Guard: "TestGHASAlertReadsHideSecretsAndAreNeverKept", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/github.go",
+		Old:  " && etags != nil && etagCacheable(req) {", New: " && etags != nil {",
+		Why:  "GHAS alert bodies are kept in the ETag cache across sweeps, in memory, for as long as the worker runs",
+	},
+	{
 		Guard: "TestETagCacheIsKeptPerInstallation", Pkg: "./internal/collect/github",
 		File: "internal/collect/github/conditional.go",
 		Old:  "\treturn context.WithValue(ctx, etagScopeKey{}, baseURL+\"\\x00\"+installationID)\n",

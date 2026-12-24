@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"context"
 	"net/http"
+	"strings"
 	"sync"
 )
 
@@ -78,6 +79,15 @@ type etagCache struct {
 
 func newETagCache(maxBytes int) *etagCache {
 	return &etagCache{max: maxBytes, lru: list.New(), entries: map[string]*list.Element{}}
+}
+
+// etagCacheable reports whether req's answer may be kept. No GHAS alert body
+// is: a secret-scanning alert is read with hide_secret=true, but an alert
+// body is the one answer that could ever carry a leaked credential, so it is
+// never held past the request that read it.
+func etagCacheable(req *http.Request) bool {
+	p := req.URL.Path
+	return !strings.Contains(p, "/secret-scanning/") && !strings.Contains(p, "/code-scanning/")
 }
 
 func etagKey(req *http.Request) string {

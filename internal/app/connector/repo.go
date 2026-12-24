@@ -497,6 +497,19 @@ func (r *PGRepo) DeleteOrg(ctx context.Context, id string) error {
 	return nil
 }
 
+// OrgAccountName is the name AWS Organizations lists for one discovered
+// account, "" when the account was not discovered.
+func (r *PGRepo) OrgAccountName(ctx context.Context, orgID, accountID string) (string, error) {
+	name, err := r.q.GetAWSOrgAccountName(ctx, sqlcgen.GetAWSOrgAccountNameParams{OrgConnectorID: orgID, AccountID: accountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("OrgAccountName: %w", err)
+	}
+	return name, nil
+}
+
 // ListOrgAccounts returns an org connector's discovered accounts with each
 // child's health.
 func (r *PGRepo) ListOrgAccounts(ctx context.Context, orgID string) ([]OrgAccount, error) {

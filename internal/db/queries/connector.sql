@@ -197,6 +197,10 @@ LEFT JOIN connectors c ON c.id = a.child_connector_id
 WHERE a.org_connector_id = $1
 ORDER BY a.account_id;
 
+-- name: GetAWSOrgAccountName :one
+-- The name AWS Organizations lists for one discovered account.
+SELECT name FROM aws_org_accounts WHERE org_connector_id = $1 AND account_id = $2;
+
 -- name: UpsertAWSOrgAccount :exec
 -- status_changed_at moves only when the status does; last_seen_at is the
 -- caller's (the last discovery that listed the account).

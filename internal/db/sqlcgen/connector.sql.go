@@ -138,6 +138,23 @@ func (q *Queries) DisableAWSOrgChildren(ctx context.Context, orgConnectorID stri
 	return err
 }
 
+const getAWSOrgAccountName = `-- name: GetAWSOrgAccountName :one
+SELECT name FROM aws_org_accounts WHERE org_connector_id = $1 AND account_id = $2
+`
+
+type GetAWSOrgAccountNameParams struct {
+	OrgConnectorID string
+	AccountID      string
+}
+
+// The name AWS Organizations lists for one discovered account.
+func (q *Queries) GetAWSOrgAccountName(ctx context.Context, arg GetAWSOrgAccountNameParams) (string, error) {
+	row := q.db.QueryRow(ctx, getAWSOrgAccountName, arg.OrgConnectorID, arg.AccountID)
+	var name string
+	err := row.Scan(&name)
+	return name, err
+}
+
 const getAssetDeletions = `-- name: GetAssetDeletions :many
 SELECT d.asset_id, d.deleted_at FROM asset_deletions AS d
 WHERE NOT d.kubernetes_scope_unverified AND d.asset_id = ANY($1::text[])

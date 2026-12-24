@@ -35,6 +35,7 @@ type fakeRepo struct {
 	unreachable        map[string]map[string]time.Time
 	collecting         map[string][]string
 	orgAccounts        map[string]map[string]OrgAccount
+	orgListCalls       int
 	scopeReads         map[string]map[string]time.Time
 	scopeReadsErr      error
 	// beforeReseal, when set, runs inside ResealConfig before the

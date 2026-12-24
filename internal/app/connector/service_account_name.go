@@ -20,14 +20,11 @@ func (s *Service) AccountName(ctx context.Context, c Connector) (string, error) 
 	if orgID == "" {
 		return c.Name, nil
 	}
-	accounts, err := s.repo.ListOrgAccounts(ctx, orgID)
+	// One row by its key: every child sync asks, and the org's whole account
+	// list is far larger than the one name it needs.
+	name, err := s.repo.OrgAccountName(ctx, orgID, c.Config["aws_account_id"])
 	if err != nil {
 		return "", fmt.Errorf("AccountName: %w", err)
 	}
-	for _, a := range accounts {
-		if a.AccountID == c.Config["aws_account_id"] {
-			return a.Name, nil
-		}
-	}
-	return "", nil
+	return name, nil
 }

@@ -33,7 +33,12 @@ func (f *fakeRepo) DeleteOrg(ctx context.Context, id string) error {
 	return f.Delete(ctx, id)
 }
 
+func (f *fakeRepo) OrgAccountName(_ context.Context, orgID, accountID string) (string, error) {
+	return f.orgAccounts[orgID][accountID].Name, nil
+}
+
 func (f *fakeRepo) ListOrgAccounts(_ context.Context, orgID string) ([]OrgAccount, error) {
+	f.orgListCalls++
 	var out []OrgAccount
 	for _, a := range f.orgAccounts[orgID] {
 		if sc, ok := f.rows[a.ChildConnectorID]; ok {

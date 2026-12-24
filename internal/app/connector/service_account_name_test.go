@@ -39,4 +39,5 @@ func TestAccountName(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+	require.Zero(t, repo.orgListCalls, "a child sync reads its one account, never the org's whole list")
 }

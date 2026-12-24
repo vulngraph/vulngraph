@@ -140,26 +140,35 @@ func NewService(findings CheckIDs, inventory Inventory, registry *checks.Registr
 // Uses a distinct-check_id query so accuracy is not bounded by the findings
 // page size.
 func (s *Service) Compute(ctx context.Context) (Coverage, error) {
-	// The open checks, the inventory assessment and the exceptions are
-	// independent reads: run them at once. Only the live evidence needs the
-	// first and the last.
+	// The inventory assessment is independent of the findings side, which
+	// reads the open checks and the exceptions at once and then the live
+	// evidence they select: the two sides run at once.
 	var (
-		open finding.OpenChecks
-		ev   assessment
-		exc  exceptionIndex
+		open     finding.OpenChecks
+		ev       assessment
+		exc      exceptionIndex
+		evidence liveEvidence
 	)
 	err := readConcurrently(ctx,
-		func(ctx context.Context) (err error) {
-			// Empty source = all sources; controls map to checks from cspm, ciem, k8s, etc.
-			open, err = s.findings.OpenCheckIDs(ctx, "")
-			return err
-		},
 		func(ctx context.Context) (err error) {
 			ev, err = s.assessedChecks(ctx)
 			return err
 		},
-		func(ctx context.Context) (err error) {
-			exc, err = s.activeExceptions(ctx)
+		func(ctx context.Context) error {
+			err := readConcurrently(ctx,
+				func(ctx context.Context) (err error) {
+					// Empty source = all sources; controls map to checks from cspm, ciem, k8s, etc.
+					open, err = s.findings.OpenCheckIDs(ctx, "")
+					return err
+				},
+				func(ctx context.Context) (err error) {
+					exc, err = s.activeExceptions(ctx)
+					return err
+				})
+			if err != nil {
+				return err
+			}
+			evidence, err = s.readLiveEvidence(ctx, setOf(open.Live), exc)
 			return err
 		})
 	if err != nil {
@@ -167,10 +176,6 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 	}
 
 	live, declared := setOf(open.Live), setOf(open.Declared)
-	evidence, err := s.readLiveEvidence(ctx, live, exc)
-	if err != nil {
-		return Coverage{}, fmt.Errorf("Compute: %w", err)
-	}
 
 	cov := Coverage{Total: len(controls), Controls: make([]Status, 0, len(controls)), Clouds: sortedClouds(ev.clouds)}
 	// Per-framework rollup: a control counts toward every framework it satisfies.

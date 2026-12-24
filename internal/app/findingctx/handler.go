@@ -289,7 +289,10 @@ type exposureResp struct {
 	// internet-exposed asset (2 hops)") never contradicts this block. Read
 	// off the finding's already-persisted must_fix_class/must_fix_reason (no
 	// extra graph read).
-	InternetReachable bool `json:"internet_reachable"`
+	//
+	// Null when it is not true and the resource's own exposure edges were not
+	// read (edge_known false): false there would read as "not reachable".
+	InternetReachable *bool `json:"internet_reachable"`
 	// EdgeKnown is false when the resource's exposed_to_internet edges could
 	// not be read: internet_facing false is then unmeasured, not "not exposed".
 	// EdgeTier is the strongest tier the read found (confirmed, possible or
@@ -457,13 +460,10 @@ func ToResponse(fc FindingContext) Response {
 			InternetFacing:     fc.Exposure.InternetFacing,
 			PrivescPeerFinding: fc.Exposure.PrivescPeer,
 			PublicRepository:   fc.Exposure.PublicRepository,
-			// Direct facing already implies reachable; only worth asserting the
-			// transitive bit on its own when it is the reason must_fix_reason
-			// carries reachability evidence that InternetFacing didn't capture.
-			InternetReachable: fc.Exposure.InternetFacing || transitivelyReachable(f),
-			EdgeKnown:         fc.Exposure.EdgeKnown,
-			EdgeTier:          edgeTier(fc.Exposure),
-			PrivilegeTier:     fc.PrivilegeTier,
+			InternetReachable:  internetReachable(fc),
+			EdgeKnown:          fc.Exposure.EdgeKnown,
+			EdgeTier:           edgeTier(fc.Exposure),
+			PrivilegeTier:      fc.PrivilegeTier,
 		},
 		Blast: blastResp{
 			Count:            fc.Blast.Count,
@@ -544,7 +544,7 @@ func ToResponse(fc FindingContext) Response {
 	}
 	if sc := fc.SupplyChain; sc != nil {
 		out.RepositoryLineage = &repositoryLineageResp{
-			RepoRead: sc.RepoRead, WorkloadRead: sc.WorkloadRead,
+			RepoRead: sc.RepoRead, WorkloadRead: sc.ReportedWorkloadRead(),
 			Repositories: len(sc.RepoIDs), Workloads: len(sc.Workloads),
 			DeployState: string(sc.State()), InventoryGap: sc.InventoryGap,
 			WorkloadsRunning: sc.Running, ExposureKnown: sc.ExposureKnown,
@@ -560,6 +560,18 @@ func ToResponse(fc FindingContext) Response {
 	}
 
 	return out
+}
+
+// internetReachable is the transitive exposure answer. Direct facing already
+// implies reachable; the transitive bit stands on its own when must_fix_reason
+// carries reachability evidence InternetFacing did not capture. Without either
+// it is false only when the resource's exposure edges were read: nil otherwise.
+func internetReachable(fc FindingContext) *bool {
+	reachable := fc.Exposure.InternetFacing || transitivelyReachable(fc.Finding)
+	if !reachable && !fc.Exposure.EdgeKnown {
+		return nil
+	}
+	return &reachable
 }
 
 // edgeTier is the exposure edge tier, or "" when the edge read did not complete.

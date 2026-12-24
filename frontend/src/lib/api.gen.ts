@@ -4351,8 +4351,8 @@ export interface components {
             exposure: {
                 /** @description Current finding evidence of a public grant or endpoint. */
                 internet_facing?: boolean;
-                /** @description Public access evidence or a modeled path in the stored urgency assessment. */
-                internet_reachable?: boolean;
+                /** @description Public access evidence or a modeled path in the stored urgency assessment. Null when there is neither and edge_known is false: the resource's own exposure was not read, so false would read as not reachable. */
+                internet_reachable?: boolean | null;
                 /** @description The resource peer read completed below its cap or no resource applies. When false, a missing flag is unmeasured. */
                 peers_known?: boolean;
                 /** @description A current ciem_privesc finding on this resource: a privilege-escalation path through it. False means none was found, never that the identity is unprivileged. */
@@ -4422,8 +4422,11 @@ export interface components {
             repository_lineage?: {
                 /** @enum {string} */
                 repo_read: "complete" | "truncated" | "unknown" | "unavailable";
-                /** @enum {string} */
-                workload_read: "complete" | "truncated" | "unavailable";
+                /**
+                 * @description unknown: the lineage edges were read in full, but a container runtime has no workload inventory (inventory_gap), so workloads there were never observed.
+                 * @enum {string}
+                 */
+                workload_read: "complete" | "truncated" | "unknown" | "unavailable";
                 repositories_observed: number;
                 workloads_observed: number;
                 /** @enum {string} */

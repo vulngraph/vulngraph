@@ -11750,8 +11750,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestToResponse_ExposureKnownness", Pkg: "./internal/app/findingctx",
 		File: "internal/app/findingctx/handler.go",
-		Old:  "\t\t\tEdgeTier:          edgeTier(fc.Exposure),\n",
-		New:  "\t\t\tEdgeTier:          fc.Exposure.EdgeTier,\n",
+		Old:  "\t\t\tEdgeTier:           edgeTier(fc.Exposure),\n",
+		New:  "\t\t\tEdgeTier:           fc.Exposure.EdgeTier,\n",
 		Why:  "a failed exposed_to_internet read is served with edge_tier none, which reads as a measured 'not exposed'",
 	},
 	{
@@ -14403,6 +14403,21 @@ var mutations = []Mutation{
 		Old:  "\tif r.Unmeasured() {\n",
 		New:  "\tif false {\n",
 		Why:  "an image whose packages were never inventoried reads as a measured 0 with its package findings rolled in",
+	},
+	// ── Zero is not clean: unread exposure and lineage booleans ────────────
+	{
+		Guard: "TestToResponse_NotInternetFacingAndNotReachable", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/handler.go",
+		Old:  "if !reachable && !fc.Exposure.EdgeKnown {",
+		New:  "if false {",
+		Why:  "internet_reachable:false sits beside edge_known:false, so an unread exposure reads as not reachable",
+	},
+	{
+		Guard: "TestWorkloadReadIsUnknownWithAnInventoryGap", Pkg: "./internal/app/findingctx",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "if p.WorkloadRead == LineageComplete && p.InventoryGap != \"\" {",
+		New:  "if false {",
+		Why:  "workload_read says complete beside a 26-runtime inventory gap and deploy_state unknown",
 	},
 }
 

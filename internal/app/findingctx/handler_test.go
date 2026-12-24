@@ -43,7 +43,7 @@ func TestToResponse_ExposureNeverContradictsMustFixReason(t *testing.T) {
 	// The self-refuting combination from the live bug: internet_facing:false
 	// AND must_fix_reason asserting reachability, with the exposure block giving
 	// no signal that reconciles them.
-	if !out.Exposure.InternetReachable {
+	if r := out.Exposure.InternetReachable; r == nil || !*r {
 		t.Errorf("exposure.internet_reachable must be true when must_fix_reason asserts transitive reachability evidence "+
 			"(got internet_facing:false, internet_reachable:false, must_fix_reason=%q — self-refuting payload)", out.MustFixReason)
 	}
@@ -54,19 +54,26 @@ func TestToResponse_ExposureNeverContradictsMustFixReason(t *testing.T) {
 }
 
 // TestToResponse_NotInternetFacingAndNotReachable is the control: no
-// must-fix reachability evidence, so internet_reachable must stay false.
+// must-fix reachability evidence on a resource whose exposure edges were read,
+// so internet_reachable is false. With those edges unread it is null: a false
+// there read as "not reachable" beside edge_known false.
 func TestToResponse_NotInternetFacingAndNotReachable(t *testing.T) {
 	f := finding.Finding{ID: "f2", Title: "Misconfigured bucket policy"}
 	pack := respond.ContextPack{
 		Finding:  f,
-		Exposure: respond.ExposureFlags{InternetFacing: false, PrivescPeer: false},
+		Exposure: respond.ExposureFlags{InternetFacing: false, PrivescPeer: false, EdgeKnown: true},
 	}
-	fc := FindingContext{ContextPack: pack, Narrative: buildNarrative(pack)}
-	out := ToResponse(fc)
+	out := ToResponse(FindingContext{ContextPack: pack, Narrative: buildNarrative(pack)})
+	require.False(t, out.Exposure.InternetFacing)
+	require.NotNil(t, out.Exposure.InternetReachable)
+	require.False(t, *out.Exposure.InternetReachable)
 
-	if out.Exposure.InternetFacing || out.Exposure.InternetReachable {
-		t.Errorf("expected both exposure flags false with no reachability evidence, got %+v", out.Exposure)
-	}
+	pack.Exposure.EdgeKnown = false
+	out = ToResponse(FindingContext{ContextPack: pack, Narrative: buildNarrative(pack)})
+	require.Nil(t, out.Exposure.InternetReachable, "an unread exposure is not unreachable")
+	data, err := json.Marshal(out.Exposure)
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"internet_reachable":null`)
 }
 
 func TestExposureJSONKeepsIncompleteEvidenceAndModeledReach(t *testing.T) {
@@ -86,7 +93,7 @@ func TestPublicRepositoryIsNotInternetFacing(t *testing.T) {
 	pack.Exposure.PublicRepository, pack.Exposure.PeersKnown, pack.Exposure.EdgeKnown = true, true, true
 	out := ToResponse(FindingContext{ContextPack: pack, Narrative: buildNarrative(pack)})
 	require.False(t, out.Exposure.InternetFacing)
-	require.False(t, out.Exposure.InternetReachable)
+	require.False(t, *out.Exposure.InternetReachable)
 	require.True(t, out.Exposure.PublicRepository)
 	require.NotContains(t, out.Narrative, "evidence of public access")
 	require.Contains(t, out.Narrative, "source is disclosed")
@@ -106,6 +113,24 @@ func TestRepositoryDeploymentEvidenceInResponse(t *testing.T) {
 	require.JSONEq(t, `{"repo_read":"truncated","workload_read":"unavailable","repositories_observed":1,"workloads_observed":0,"deploy_state":"unknown","workloads_running":0,"exposure_known":false}`, string(encoded),
 		"the coverage read was skipped, so the count of repositories without an SBOM is unknown and omitted, never 0")
 	require.Nil(t, ToResponse(FindingContext{}).RepositoryLineage)
+}
+
+// A lineage read in full is not a complete answer while a container runtime
+// has no workload inventory: the report showed workload_read "complete"
+// beside a 26-runtime inventory gap and deploy_state unknown.
+func TestWorkloadReadIsUnknownWithAnInventoryGap(t *testing.T) {
+	gap := "26 container runtimes have no workload inventory"
+	pack := respond.ContextPack{
+		Finding:     finding.Finding{Source: "supply_chain"},
+		SupplyChain: &respond.SupplyChainPath{RepoRead: respond.LineageComplete, WorkloadRead: respond.LineageComplete, InventoryGap: gap},
+	}
+	out := ToResponse(FindingContext{ContextPack: pack})
+	require.Equal(t, respond.LineageUnknown, out.RepositoryLineage.WorkloadRead)
+	require.Equal(t, gap, out.RepositoryLineage.InventoryGap)
+
+	pack.SupplyChain.InventoryGap = ""
+	out = ToResponse(FindingContext{ContextPack: pack})
+	require.Equal(t, respond.LineageComplete, out.RepositoryLineage.WorkloadRead, "no gap: the read is complete")
 }
 
 func TestRepositoryLineageResponseReportsWithoutSBOMOnlyWhenKnown(t *testing.T) {

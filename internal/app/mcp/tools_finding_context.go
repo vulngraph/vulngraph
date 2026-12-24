@@ -104,7 +104,7 @@ func newFindingContextResult(fc findingctx.FindingContext) findingContextResult 
 		out.SupplyChain = &supplyChainResult{
 			RepoIDs: append([]string{}, repos...), RepoIDsTruncated: len(sc.RepoIDs) > len(repos),
 			Workloads: make([]workloadResult, len(workloads)), WorkloadsTruncated: len(sc.Workloads) > len(workloads),
-			Running: sc.Running, RepoRead: sc.RepoRead, WorkloadRead: sc.WorkloadRead,
+			Running: sc.Running, RepoRead: sc.RepoRead, WorkloadRead: sc.ReportedWorkloadRead(),
 		}
 		for i, w := range workloads {
 			out.SupplyChain.Workloads[i] = workloadResult{ID: w.ID, Type: w.Type}

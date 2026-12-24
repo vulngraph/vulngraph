@@ -806,7 +806,7 @@ components:
           type: object
           properties:
             internet_facing: { type: boolean, description: "Current finding evidence of a public grant or endpoint." }
-            internet_reachable: { type: boolean, description: "Public access evidence or a modeled path in the stored urgency assessment." }
+            internet_reachable: { type: [boolean, 'null'], description: "Public access evidence or a modeled path in the stored urgency assessment. Null when there is neither and edge_known is false: the resource's own exposure was not read, so false would read as not reachable." }
             peers_known: { type: boolean, description: "The resource peer read completed below its cap or no resource applies. When false, a missing flag is unmeasured." }
             privesc_peer_finding: { type: boolean, description: "A current ciem_privesc finding on this resource: a privilege-escalation path through it. False means none was found, never that the identity is unprivileged." }
             public_repository: { type: boolean, description: "A current github-public-repo finding: the repository's source is disclosed. Never counted as internet_facing, since a public repository is not a reachable runtime." }
@@ -905,7 +905,7 @@ components:
           required: [repo_read, workload_read, repositories_observed, workloads_observed, workloads_running, deploy_state, exposure_known]
           properties:
             repo_read: { type: string, enum: [complete, truncated, unknown, unavailable] }
-            workload_read: { type: string, enum: [complete, truncated, unavailable] }
+            workload_read: { type: string, enum: [complete, truncated, unknown, unavailable], description: "unknown: the lineage edges were read in full, but a container runtime has no workload inventory (inventory_gap), so workloads there were never observed." }
             repositories_observed: { type: integer, minimum: 0 }
             workloads_observed: { type: integer, minimum: 0 }
             deploy_state: { type: string, enum: [deployed, absent, unknown] }

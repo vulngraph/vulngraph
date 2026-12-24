@@ -73,6 +73,11 @@ type SupplyChainReachProvider interface {
 	// only runners and are all carried by per-fleet vm_vuln findings, which
 	// then own its urgency (sources_supply_chain_vm.go).
 	FleetCanonical(ctx context.Context, f finding.Finding) (canonical bool, instances int, err error)
+	// RepoSBOMFullyRead reports whether every repository SBOM was read
+	// (asset.RepoSBOMCoverage.FullyRead), so the repository lineage names
+	// every repository that could ship a package. Without it a missing or
+	// partial repository lineage is unread, never "no repository ships it".
+	RepoSBOMFullyRead(ctx context.Context) (bool, error)
 }
 
 // mustFixInputs are the evidence facts the pure classifier weighs.
@@ -397,7 +402,7 @@ func assessSupplyChainMustFix(ctx context.Context, f finding.Finding, scReach Su
 		// a sample, not the "not internet-reachable" containment claims.
 		return "", ""
 	case imageKnown || repoKnown:
-		return MustFixContained, "package is deployed but not internet-reachable — internal/lateral risk only"
+		return supplyChainContained(ctx, f, scReach)
 	case f.KnownExploited:
 		return MustFixElevated, kevDeployUnknownDetail
 	}

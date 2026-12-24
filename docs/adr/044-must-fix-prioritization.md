@@ -300,3 +300,32 @@ requests the graph sync, so the rebuilt graph's own rows (explore and Cypher rea
 too; an unchanged load set costs only the read. A node first seen after the sweep's view stays
 `ReachUnknown` as before (`asset.FirstSeenAfterView`, the predicate `asset.SweepCovers` applies to
 the blast walk). The graph schema load revision moved to 8.
+
+**2. A supply-chain package was contained without its repository lineage.** A libcrypto3 CVE on
+an ECS Fargate service with no public IP was `contained` ("package is deployed but not
+internet-reachable") because its image lineage resolved and found no path, while the finding
+context said `repository_lineage.repo_read` unknown and `exposure_known` false. The repository
+walk returns nothing when no `depends_on` edge names the package, which cannot tell "no
+repository ships it" from "the repository SBOMs were not read", and a repository that declares
+a package may deploy it to a workload the runtime lineage never sees.
+
+Decision: `contained` needs every deploy path the package could take to have been read.
+- The runtime lineage (images and hosts, `runs_package`) resolved with no internet path, as
+  before, and the repository SBOM lineage was read in full (`asset.RepoSBOMCoverage.FullyRead`:
+  every readable repository SBOM read). Then the `depends_on` edges name every repository that
+  declares it, and the verdict is the ordinary `contained`.
+- A distro package (`asset.RuntimeOnlyPackage`: purl type `apk`, `deb`, `rpm`, `alpm`) has no
+  repository path: a package manager installs it into an image or onto a host, and the
+  repository dependency graph Vulngraph reads is built from manifests. Its runtime lineage is
+  its only deploy path, so it may be `contained` on that lineage alone with the SBOMs unread,
+  and the reason says so: it rests on the runtime lineage (the images and VMs that run it), the
+  repository SBOM lineage is unread. This is the audit case. A repository that submits a distro
+  package to the dependency graph by hand is not read as a separate deploy path; where its
+  `depends_on` edge exists, the repository lineage still reports any exposed deployment.
+- Any other package with the SBOMs not all read is blank (unknown), not `contained`, whichever
+  lineage resolved. A known-exploited one stays `elevated` (the KEV rule runs first).
+
+The finding context decides `exposure_known` by the same rule: an unread SBOM lineage is no gap
+for a distro package, and the lineage summary says its exposure rests on the runtime lineage.
+The coverage read is estate-wide and cached for a minute. The enrichment logic version moved
+to v17.

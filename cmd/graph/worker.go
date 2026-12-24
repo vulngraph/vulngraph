@@ -270,7 +270,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	// exact same package↔deployment lineage, so they can never disagree about
 	// what "reachable" means for a supply-chain finding. Fleets lets it defer a
 	// VM-only package to its per-fleet vm_vuln findings (one finding per host fleet).
-	supplyChainExposure := enrich.SupplyChainExposure{Graph: assetSvc, Engine: supplyChainEngine, Fleets: findingSvc, Reach: reachProvider, Inventory: assetSvc}
+	supplyChainExposure := enrich.SupplyChainExposure{Graph: assetSvc, Engine: supplyChainEngine, Fleets: findingSvc, Reach: reachProvider, Inventory: assetSvc, Coverage: assetSvc}
 
 	// SSO-graph resolver: grounds the compensating-control decision so an
 	// SSO permission set that grants admin is not demoted as "SSO-gated". Shared by

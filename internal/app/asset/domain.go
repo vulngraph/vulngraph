@@ -90,6 +90,28 @@ type RepoSBOMCoverage struct {
 // Total is every repository whose SBOM can be read.
 func (c RepoSBOMCoverage) Total() uint64 { return c.Read + c.Unread }
 
+// FullyRead reports whether every repository expected to have an SBOM had it
+// read, so a package's depends_on edges name every repository that declares
+// it. No repositories at all is no coverage, not full coverage.
+func (c RepoSBOMCoverage) FullyRead() bool { return c.Read > 0 && c.Unread == 0 }
+
+// runtimeOnlyPurlTypes are the purl types of distribution packages: a
+// package manager installs them into an image or onto a host, and the
+// repository dependency graph Vulngraph reads (manifest SBOMs) does not
+// declare them, so the runtime lineage (runs_package) is where they ship.
+var runtimeOnlyPurlTypes = []string{"apk", "deb", "rpm", "alpm"}
+
+// RuntimeOnlyPackage reports whether a package's deploy paths are its
+// runtime lineage alone (runtimeOnlyPurlTypes): an unread repository SBOM
+// lineage leaves no other path open for it, so where the runtime lineage
+// resolved, its exposure rests on that lineage. Any other package can also
+// ship through a repository that declares it, so an unread SBOM leaves its
+// exposure unknown.
+func RuntimeOnlyPackage(purl string) bool {
+	typ, _, _ := strings.Cut(strings.TrimPrefix(purl, "pkg:"), "/")
+	return strings.HasPrefix(purl, "pkg:") && slices.Contains(runtimeOnlyPurlTypes, typ)
+}
+
 // Sweep is the completion marker of one full correlation sweep. ViewVersion is
 // the derivation version taken before the sweep loaded its inventory view, so an
 // asset last seen at or after it was not evaluated.

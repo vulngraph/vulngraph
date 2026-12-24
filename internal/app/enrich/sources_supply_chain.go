@@ -105,6 +105,28 @@ type SupplyChainExposure struct {
 	// Inventory decides whether "no workload runs this" is an observation.
 	// Optional: nil never proves absence, so such a package is deploy-unknown.
 	Inventory InventoryProvider
+	// Coverage says whether every repository SBOM was read (RepoSBOMFullyRead).
+	// Optional: nil never vouches for the repository lineage.
+	Coverage SBOMCoverageProvider
+}
+
+// SBOMCoverageProvider reports how many repository SBOMs were read. Satisfied
+// by asset.Service.
+type SBOMCoverageProvider interface {
+	RepoSBOMCoverage(context.Context) (asset.RepoSBOMCoverage, error)
+}
+
+// RepoSBOMFullyRead implements SupplyChainReachProvider: whether the
+// repository lineage names every repository that could ship a package.
+func (s SupplyChainExposure) RepoSBOMFullyRead(ctx context.Context) (bool, error) {
+	if s.Coverage == nil {
+		return false, nil
+	}
+	cov, err := s.Coverage.RepoSBOMCoverage(ctx)
+	if err != nil {
+		return false, fmt.Errorf("RepoSBOMFullyRead: %w", err)
+	}
+	return cov.FullyRead(), nil
 }
 
 func (SupplyChainExposure) Name() string { return "supply_chain_exposure" }

@@ -185,6 +185,14 @@ type fakeSupplyChainReach struct {
 	fleetCanonical                           bool
 	fleetInstances                           int
 	fleetErr                                 error
+	// sbomUnread scripts RepoSBOMFullyRead: the zero value is every
+	// repository SBOM read.
+	sbomUnread bool
+	sbomErr    error
+}
+
+func (f fakeSupplyChainReach) RepoSBOMFullyRead(context.Context) (bool, error) {
+	return !f.sbomUnread, f.sbomErr
 }
 
 func (f fakeSupplyChainReach) PackageDeployExposure(context.Context, string) (bool, bool, bool, error) {

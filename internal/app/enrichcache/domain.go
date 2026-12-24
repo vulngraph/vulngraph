@@ -96,7 +96,10 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // the edge freshness window, or the resource first seen after the newest
 // sweep's view) is unmeasured rather than counted, and a privilege-escalation
 // path whose blast was so unmeasured is elevated rather than routine.
-const LogicVersion = "v16"
+// v17: a supply-chain package is contained only when every deploy path was
+// read: the repository SBOM lineage in full, or, for a distro package, the
+// runtime lineage alone; otherwise it is blank (unknown).
+const LogicVersion = "v17"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

@@ -74,7 +74,7 @@ func collectInstances(ctx context.Context, client ec2API, region, accountID stri
 				if rv := rootVolumeID(inst); rv != "" {
 					meta["root_volume_id"] = rv
 				}
-				setCreatedAt(meta, instanceCreatedAt(inst))
+				setInstanceCreatedAt(meta, inst)
 				if vt := string(inst.VirtualizationType); vt != "" {
 					meta["virtualization_type"] = vt
 				}

@@ -58,10 +58,19 @@ func TestInstanceCreatedAt(t *testing.T) {
 			{Attachment: &ec2types.InstanceNetworkInterfaceAttachment{DeviceIndex: awssdk.Int32(0), AttachTime: &createdAtTest}},
 		},
 	}
-	got := instanceCreatedAt(inst)
-	require.NotNil(t, got)
-	require.Equal(t, createdAtTest, *got, "the primary interface's attach time, not a secondary device's or the launch")
-	require.Nil(t, instanceCreatedAt(ec2types.Instance{LaunchTime: &restarted}), "LaunchTime alone is not a creation time")
+	meta := map[string]string{}
+	setInstanceCreatedAt(meta, inst)
+	require.Equal(t, "2025-03-04T05:06:07Z", meta[createdAtKey], "the primary interface's attach time, not a secondary device's or the launch")
+	require.Equal(t, createdFromENIAttach, meta[createdAtSourceKey], "an inferred creation time says how it was inferred")
+
+	rootOnly := ec2types.Instance{RootDeviceName: awssdk.String("/dev/xvda"), BlockDeviceMappings: inst.BlockDeviceMappings}
+	meta = map[string]string{}
+	setInstanceCreatedAt(meta, rootOnly)
+	require.Equal(t, createdFromRootVolumeAttach, meta[createdAtSourceKey])
+
+	meta = map[string]string{}
+	setInstanceCreatedAt(meta, ec2types.Instance{LaunchTime: &restarted})
+	require.Empty(t, meta, "LaunchTime alone is not a creation time")
 }
 
 func TestCreatedAtOnCommonTypes(t *testing.T) {
@@ -80,6 +89,7 @@ func TestCreatedAtOnCommonTypes(t *testing.T) {
 	for _, a := range res.Assets {
 		if a.ID == "i-1" {
 			require.Equal(t, "2025-03-04T05:06:07Z", a.Metadata[createdAtKey], "EC2")
+			require.Equal(t, createdFromENIAttach, a.Metadata[createdAtSourceKey])
 			return
 		}
 	}

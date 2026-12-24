@@ -702,6 +702,13 @@ components:
             why says the resource was created only when this lies within a day before detected_at;
             otherwise, or when it is absent, the event is a first sighting, which may be a resource
             newly readable to the connector rather than a new one.
+        created_at_source:
+          type: string
+          description: >-
+            How created_at was inferred when the API reports no creation time for the type, such as
+            inferred:eni_attach or inferred:root_volume_attach for an EC2 instance (the attach time of
+            its primary network interface or root volume); absent when created_at is the API's own
+            field. The why names the inference.
         findings_count: { type: integer, description: Open findings on this asset. Meaningful only when findings_known is true. }
         max_score: { type: integer, description: Worst enriched score (0 = none). Meaningful only when findings_known is true. }
         findings_known: { type: boolean, description: False when the findings lookup failed; findings_count and max_score are then 0 because nothing was read. }

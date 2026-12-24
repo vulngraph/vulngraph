@@ -3518,6 +3518,8 @@ export interface components {
              * @description The resource's own creation time, where its collector records one. A new_asset event's why says the resource was created only when this lies within a day before detected_at; otherwise, or when it is absent, the event is a first sighting, which may be a resource newly readable to the connector rather than a new one.
              */
             created_at?: string;
+            /** @description How created_at was inferred when the API reports no creation time for the type, such as inferred:eni_attach or inferred:root_volume_attach for an EC2 instance (the attach time of its primary network interface or root volume); absent when created_at is the API's own field. The why names the inference. */
+            created_at_source?: string;
             /** @description Open findings on this asset. Meaningful only when findings_known is true. */
             findings_count: number;
             /** @description Worst enriched score (0 = none). Meaningful only when findings_known is true. */
@@ -5454,7 +5456,7 @@ export interface components {
                 connector_name: string;
                 region: string;
                 /**
-                 * @description `unreachable`: never read in full and unreachable from the collector's network for more than a day; `excluded`: an admin excluded it (the connector's excluded_regions setting).
+                 * @description `unreachable`: never read in full, and unreachable from the collector's network on every sync for more than 24 hours; `excluded`: an admin excluded it (the connector's excluded_regions setting).
                  * @enum {string}
                  */
                 reason: "unreachable" | "excluded";
@@ -5997,9 +5999,9 @@ export interface components {
             scope_reads_total?: number;
             /** @description The scope reads could not be read; not the same as none. */
             scope_reads_unknown?: boolean;
-            /** @description AWS regions an admin excluded (the excluded_regions config key, a comma-separated list of region names): not collected, a known coverage gap Posture names. */
+            /** @description AWS regions an admin excluded (the excluded_regions config key, a comma-separated list of region names, also accepted on an aws_org connector for its accounts): not collected, a known coverage gap Posture names. Inventory read there before stays as last known and is not retired, and its findings do not fail a control. */
             excluded_regions?: string[];
-            /** @description AWS regions excluded as unreachable: never read in full and unreachable from the collector's network for more than a day. The sync no longer counts them as partial; Posture names them as a coverage gap. */
+            /** @description AWS regions excluded as unreachable: never read in full, and unreachable from the collector's network on every sync for more than 24 hours. The sync no longer counts them as partial and reconciles the regions it read; Posture names them as a coverage gap. */
             unreachable_regions?: string[];
             mode: components["schemas"]["ConnectorMode"];
             /**

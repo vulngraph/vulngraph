@@ -25,5 +25,5 @@ func (h *Handler) QueueSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := SummarizeQueue(items)
-	writeJSON(r.Context(), w, http.StatusOK, QueueSummaryResponse{Proposals: s.Proposals, Verdicts: s.Verdicts})
+	writeJSON(r.Context(), w, http.StatusOK, QueueSummaryResponse(s))
 }

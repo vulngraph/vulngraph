@@ -56,8 +56,6 @@ func (c *Collector) readInstallation(ctx context.Context, phases *sweepPhases, b
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			phaseCtx, done := phases.phase(ctx, name)
-			defer done()
 			defer func() {
 				if rec := recover(); rec != nil {
 					mu.Lock()
@@ -66,6 +64,8 @@ func (c *Collector) readInstallation(ctx context.Context, phases *sweepPhases, b
 					log.FromContext(ctx).Error().Interface("panic", rec).Str("phase", name).Msg("github: sweep phase panicked")
 				}
 			}()
+			phaseCtx, done := phases.phase(ctx, name)
+			defer done()
 			fn(phaseCtx)
 		}()
 	}
@@ -185,6 +185,12 @@ func (c *Collector) readRepositories(ctx context.Context, phases *sweepPhases, b
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer func() {
+				if rec := recover(); rec != nil {
+					besideReads.sbomPanicked = true
+					log.FromContext(ctx).Error().Interface("panic", rec).Msg("github: sbom read beside the source scan panicked")
+				}
+			}()
 			sbom(&besideReads, beside, cache.heads, sbomMaxReadsPerSweep)
 		}()
 	}

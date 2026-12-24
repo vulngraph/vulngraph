@@ -50,8 +50,10 @@ func envIntOr(key string, fallback int) int {
 }
 
 // Collector implements collect.Collector for GitHub. It is shared across
-// concurrent sync workers, so Collect holds NO per-call state on the receiver —
-// the per-connector base URL is a local threaded through each request.
+// concurrent sync workers, so Collect keeps its per-call state (the
+// connector's base URL, token and installation) in locals and ctx, never on
+// the receiver. The one thing the receiver keeps across calls is the ETag
+// store, partitioned by installation (conditional.go).
 type Collector struct {
 	client *http.Client
 	// sbomWait is a test clock seam; nil uses a context-aware timer.
@@ -104,10 +106,10 @@ type Collector struct {
 	// imageTags lists the images whose commit-shaped tags are checked against
 	// the installation's commits. nil by default; see SetImageTagCandidates.
 	imageTags imageTagCandidates
-	// etags keeps small GET bodies with their ETags across sweeps, so an
-	// unchanged resource is asked for conditionally (conditional.go). nil
-	// sends every request unconditionally.
-	etags *etagCache
+	// etags keeps small GET bodies with their ETags across sweeps, one cache
+	// per installation, so an unchanged resource is asked for conditionally
+	// (conditional.go). nil sends every request unconditionally.
+	etags *etagStore
 }
 
 // priorRepoMetadata returns stored repo asset metadata keyed by repo ID
@@ -142,7 +144,7 @@ func (c *Collector) SetTFStateAWS(obj tfStateReader, bucketAcct bucketAccountRes
 }
 
 func New() *Collector {
-	c := &Collector{client: safenet.New(httpTimeout), baseURL: defaultBaseURL, sourceScanConcurrency: workflowConcurrency, etags: newETagCache(etagCacheBytes)}
+	c := &Collector{client: safenet.New(httpTimeout), baseURL: defaultBaseURL, sourceScanConcurrency: workflowConcurrency, etags: newETagStore()}
 	c.manifestTree = c.listManifestPaths
 	c.manifestFile = c.fetchFileContent
 	c.workflowTree = c.workflowPathsChecked
@@ -201,6 +203,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	if err != nil {
 		return collect.Result{}, fmt.Errorf("Collect: %w", err)
 	}
+	ctx = withETagScope(ctx, baseURL, installationID)
 	credential, err := c.installationTokenInfo(ctx, baseURL, installationID, jwtToken)
 	if err != nil {
 		return collect.Result{}, fmt.Errorf("Collect: %w", err)
@@ -643,9 +646,10 @@ func (c *Collector) doJSONLimit(req *http.Request, wantStatus int, out any, maxB
 	// A GET whose last body is kept goes out conditionally (conditional.go).
 	var cached []byte
 	key := ""
-	if req.Method == http.MethodGet && wantStatus == http.StatusOK && c.etags != nil {
+	etags := c.etags.forScope(etagScopeOf(ctx))
+	if req.Method == http.MethodGet && wantStatus == http.StatusOK && etags != nil {
 		key = etagKey(req)
-		if etag, body, ok := c.etags.get(key); ok {
+		if etag, body, ok := etags.get(key); ok {
 			req.Header.Set("If-None-Match", etag)
 			cached = body
 		}
@@ -688,7 +692,7 @@ func (c *Collector) doJSONLimit(req *http.Request, wantStatus int, out any, maxB
 		// Transient upstream failure — retry twice with short backoff (otherwise
 		// a single 502 fails the request, and via listRepos the whole
 		// connector sync).
-		if resp.StatusCode >= 500 && attempt < 2 {
+		if resp.StatusCode >= 500 && attempt < 2 && serverRetry(ctx) {
 			_ = resp.Body.Close()
 			release()
 			select {
@@ -699,7 +703,7 @@ func (c *Collector) doJSONLimit(req *http.Request, wantStatus int, out any, maxB
 			req = retryClone(req)
 			continue
 		}
-		err = c.decodeResponse(ctx, resp, wantStatus, out, maxBody, key, cached)
+		err = decodeResponse(ctx, resp, wantStatus, out, maxBody, etags, key, cached)
 		release()
 		return err
 	}
@@ -709,17 +713,17 @@ func (c *Collector) doJSONLimit(req *http.Request, wantStatus int, out any, maxB
 // decodeResponse checks resp's status and decodes its body into out. A 304 is
 // answered from the kept body; a body that came with an ETag is kept for the
 // next conditional request on key ("" keeps nothing).
-func (c *Collector) decodeResponse(ctx context.Context, resp *http.Response, wantStatus int, out any, maxBody int64, key string, cached []byte) error {
+func decodeResponse(ctx context.Context, resp *http.Response, wantStatus int, out any, maxBody int64, etags *etagCache, key string, cached []byte) error {
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotModified && cached != nil {
 		if err := json.Unmarshal(cached, out); err != nil {
-			c.etags.forget(key)
+			etags.forget(key)
 			return fmt.Errorf("doJSON: decode kept body: %w", err)
 		}
 		return nil
 	}
 	if resp.StatusCode != wantStatus {
-		c.etags.forget(key)
+		etags.forget(key)
 		if resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0" {
 			countLimited(ctx)
 		}
@@ -745,7 +749,7 @@ func (c *Collector) decodeResponse(ctx context.Context, resp *http.Response, wan
 			if err := json.Unmarshal(head, out); err != nil {
 				return fmt.Errorf("doJSON: decode: %w", err)
 			}
-			c.etags.put(key, etag, head)
+			etags.put(key, etag, head)
 			return nil
 		}
 		body = io.MultiReader(bytes.NewReader(head), body)

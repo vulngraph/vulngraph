@@ -28,6 +28,14 @@ const (
 	prefetchBatchFiles  = 50
 	prefetchBatchBytes  = 2 << 20
 	prefetchMaxResponse = 12 << 20
+
+	// prefetchMaxFileBytes is the largest file read in a batch. The REST
+	// contents API inlines a file only up to 1 MB and answers a larger one
+	// with encoding "none", which readFileContent skips; GraphQL would return
+	// its text. Batching only what REST also inlines (whichever way GitHub
+	// counts a megabyte, and within iacMaxFileBytes) keeps a file's answer the
+	// same whether its batch succeeded or its reader read it over REST.
+	prefetchMaxFileBytes = 1_000_000
 )
 
 // sourceCandidates is every file one of r's source readers will ask for, in
@@ -77,7 +85,7 @@ func (c *Collector) prefetchSources(ctx context.Context, baseURL, token string, 
 	}
 	var files []treeEntry
 	for _, e := range sourceCandidates(tree) {
-		if e.Size <= iacMaxFileBytes && isGitSHA(e.SHA) {
+		if e.Size < prefetchMaxFileBytes && e.Size <= iacMaxFileBytes && isGitSHA(e.SHA) {
 			files = append(files, e)
 		}
 	}

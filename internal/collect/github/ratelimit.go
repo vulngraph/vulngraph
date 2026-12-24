@@ -99,6 +99,19 @@ var (
 	inFlightPerToken  = map[string]int{resourceCore: 24, resourceGraphQL: 4}
 )
 
+type noServerRetryKey struct{}
+
+// withoutServerRetry marks ctx's requests as not to be retried on a 5xx: the
+// caller handles it (reviewSplit halves a query GitHub timed out on).
+func withoutServerRetry(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noServerRetryKey{}, true)
+}
+
+func serverRetry(ctx context.Context) bool {
+	no, _ := ctx.Value(noServerRetryKey{}).(bool)
+	return !no
+}
+
 // resourceOf is the budget req draws on.
 func resourceOf(req *http.Request) string {
 	if strings.HasSuffix(req.URL.Path, "/graphql") {
@@ -272,6 +285,20 @@ func getRateStateFor(token, resource string) *tokenRateState {
 	}
 	actual, _ := rateLimitStates.LoadOrStore(key, s)
 	return actual.(*tokenRateState)
+}
+
+// knownRateState is the token's state for resource when a request has made
+// one, without creating it.
+func knownRateState(token, resource string) (*tokenRateState, bool) {
+	key := token
+	if resource != resourceCore {
+		key = token + "\x00" + resource
+	}
+	v, ok := rateLimitStates.Load(key)
+	if !ok {
+		return nil, false
+	}
+	return v.(*tokenRateState), true
 }
 
 // updateRateState records resp's rate-limit headers on the budget they name,

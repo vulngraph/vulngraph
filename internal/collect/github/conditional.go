@@ -2,6 +2,7 @@ package github
 
 import (
 	"container/list"
+	"context"
 	"net/http"
 	"sync"
 )
@@ -13,14 +14,54 @@ import (
 // repository's metadata, tree or file then costs nothing from the
 // installation's hourly budget.
 //
-// The cache lives on the Collector, which outlives one sweep and is shared by
-// every connector. It is keyed by URL and Accept, not by token: installation
-// tokens rotate every sweep, and a 304 is GitHub's own statement that the
-// body this token would get carries the ETag the cached body was sent with.
+// The store lives on the Collector, which outlives one sweep and is shared by
+// every connector, so each installation (base URL and installation ID) has a
+// cache of its own: one installation's body is never served to another, and
+// one installation's reads never evict another's. Within an installation an
+// entry is keyed by URL and Accept, not by token, since installation tokens
+// rotate every sweep. A request whose ctx names no installation is sent
+// unconditionally.
 const (
-	etagCacheBytes = 48 << 20
+	etagCacheBytes = 32 << 20 // per installation
 	etagMaxBody    = 512 << 10
 )
+
+// etagStore holds one etagCache per installation.
+type etagStore struct {
+	mu      sync.Mutex
+	byScope map[string]*etagCache
+}
+
+func newETagStore() *etagStore {
+	return &etagStore{byScope: map[string]*etagCache{}}
+}
+
+// forScope is scope's cache, created on first use; nil for no scope.
+func (s *etagStore) forScope(scope string) *etagCache {
+	if s == nil || scope == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.byScope[scope]
+	if !ok {
+		c = newETagCache(etagCacheBytes)
+		s.byScope[scope] = c
+	}
+	return c
+}
+
+type etagScopeKey struct{}
+
+// withETagScope names the installation ctx's requests are made for.
+func withETagScope(ctx context.Context, baseURL, installationID string) context.Context {
+	return context.WithValue(ctx, etagScopeKey{}, baseURL+"\x00"+installationID)
+}
+
+func etagScopeOf(ctx context.Context) string {
+	s, _ := ctx.Value(etagScopeKey{}).(string)
+	return s
+}
 
 type etagEntry struct {
 	key, etag string

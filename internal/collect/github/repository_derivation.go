@@ -88,9 +88,12 @@ type sourceDerivation struct {
 	TFStateKnown bool
 	TFState      tfStateInputs
 	// Coverage is each declared kind's coverage as the file reads left it. A
-	// derivation is stored only when no read failed or stopped at a cap, so
-	// the one thing it can record short of complete is a file skipped for its
-	// size, which every read of the same tree skips.
+	// derivation is stored only when no read failed, so what it can record
+	// short of complete is what every read of the same tree does the same
+	// way: a file skipped for its size, and a read stopped by the Terraform,
+	// manifest or harvest file cap. Those kinds stay partial in the stored
+	// derivation, exactly as the read left them. (A workflow listing over its
+	// cap is incomplete, and that read is not stored.)
 	Coverage map[string]string
 	// IaCPosture is what the IaC scan of the tree could evaluate.
 	IaCPosture iacPosture

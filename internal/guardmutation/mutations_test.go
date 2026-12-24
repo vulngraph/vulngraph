@@ -9846,7 +9846,67 @@ var mutations = []Mutation{
 		Guard: "TestCollectReviewRequirements_TimedOutBatchIsSplit", Pkg: "./internal/collect/github",
 		File: "internal/collect/github/reviewrequirement.go",
 		Old:  "\tif !splittable || len(batch) < 2*reviewMinSplit || ctx.Err() != nil {\n", New: "\tif _ = splittable; true {\n",
-		Why: "a review query GitHub times out on leaves its whole batch unknown, so code fixes there need approval for no reason",
+		Why: "a batch GitHub times out on is never asked again in smaller parts, so every repository in it stays unknown " +
+			"and a code fix in any of them waits for a person's approval",
+	},
+	{
+		Guard: "TestCollectReviewRequirements_TimedOutBatchIsSplit", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ratelimit.go",
+		Old:  "\tno, _ := ctx.Value(noServerRetryKey{}).(bool)\n\treturn !no\n", New: "\t_, _ = ctx.Value(noServerRetryKey{}).(bool)\n\treturn true\n",
+		Why: "a review query GitHub timed out on is sent twice more as it was before it is split, tripling the cost of an outage",
+	},
+	{
+		Guard: "TestCollectReviewRequirements_RateLimitIsNotSplit", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/reviewrequirement.go",
+		Old:  "\t\tif len(e.Path) == 0 && e.Type == \"RATE_LIMITED\" {\n", New: "\t\tif false && e.Type == \"RATE_LIMITED\" {\n",
+		Why: "a GraphQL rate limit is split as if the query were too large, spending more of a budget that is gone",
+	},
+	{
+		Guard: "TestCollectReviewRequirements_PhaseBudgetBoundsAnOutage", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/reviewrequirement.go",
+		Old:  "\tctx, cancel := context.WithTimeout(ctx, reviewPhaseBudget)\n", New: "\tctx, cancel := context.WithCancel(ctx)\n",
+		Why: "a GraphQL outage holds the review phase, and the source scan waiting on it, until the sweep's deadline",
+	},
+	{
+		Guard: "TestTerraformCapIsStillTheTreesDerivation", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/iac.go",
+		Old:  "\t\t\t// The cap stops every read of the same tree at the same file, so\n",
+		New:  "\t\t\trepositoryCache(ctx).markIncomplete()\n\t\t\t// The cap stops every read of the same tree at the same file, so\n",
+		Why:  "a repository over the Terraform cap is never stored and is read in full every sweep",
+	},
+	{
+		Guard: "TestETagCacheIsKeptPerInstallation", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/conditional.go",
+		Old:  "\treturn context.WithValue(ctx, etagScopeKey{}, baseURL+\"\\x00\"+installationID)\n",
+		New:  "\treturn context.WithValue(ctx, etagScopeKey{}, baseURL+\"\\x00\"+installationID[:0])\n",
+		Why:  "one installation's kept body answers another installation's request, and its reads evict the other's entries",
+	},
+	{
+		Guard: "TestETagCacheErrorPaths", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/github.go",
+		Old:  "\tif resp.StatusCode != wantStatus {\n\t\tetags.forget(key)\n", New: "\tif resp.StatusCode != wantStatus {\n",
+		Why: "a resource that answered 404 or 403 keeps its old body, and a later 304 would serve it as current",
+	},
+	{
+		Guard: "TestETagCacheErrorPaths", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/github.go",
+		Old:  "\tif resp.StatusCode == http.StatusNotModified && cached != nil {\n",
+		New: "\tif resp.StatusCode == http.StatusNotModified && cached == nil {\n\t\treturn nil\n\t}\n" +
+			"\tif resp.StatusCode == http.StatusNotModified && cached != nil {\n",
+		Why: "a 304 with no kept body decodes nothing and reads as a successful, empty answer",
+	},
+	{
+		Guard: "TestPrefetchLeavesFilesRESTWouldNotInlineToTheirReader", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/source_prefetch.go",
+		Old:  "\t\tif e.Size < prefetchMaxFileBytes && e.Size <= iacMaxFileBytes && isGitSHA(e.SHA) {\n",
+		New:  "\t\tif e.Size <= iacMaxFileBytes && isGitSHA(e.SHA) {\n",
+		Why:  "a file REST skips as too large to inline is read as text when its batch succeeds, so its rows flip between sweeps",
+	},
+	{
+		Guard: "TestSweepWithSomeHeadsUnreadReadsEverySBOM", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sweep_read.go",
+		Old:  "\t\tmaps.Copy(treeSHAs, cache.heads)\n", New: "\t\ttreeSHAs = cache.heads\n",
+		Why: "a repository the heads query missed reads its SBOM without the tree its sources listed, so it is never stored and is read again every sweep",
 	},
 	{
 		Guard: "TestSBOMReadAllowed", Pkg: "./internal/collect/github",
@@ -9871,7 +9931,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCollectPackages_ReadBudgetBoundsASweepAndTheRestIsReadNext", Pkg: "./internal/collect/github",
 		File: "internal/collect/github/sbom.go",
-		Old:  "\t\tbudget = sbomMaxReadsPerSweep\n",
+		Old:  "\t\tbudget = readBudget\n",
 		New:  "\t\tbudget = len(candidates)\n",
 		Why: "every repository of a large installation is read in one sweep again, and the SBOM phase spends the rest " +
 			"of the installation's request budget and fails the remainder",

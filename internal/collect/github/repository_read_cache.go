@@ -135,9 +135,12 @@ func (c *repositoryReadCache) rememberFile(key repositoryReadKey, content string
 	}
 }
 
-// markIncomplete records that a read of this repository failed or stopped
-// early, so what was derived from it must not be stored as the repository's
-// content.
+// markIncomplete records that a read of this repository failed, or saw
+// something a later read of the same tree may not (a truncated listing, a
+// branch that moved), so what was derived from it must not be stored as the
+// repository's content. A read stopped by a per-repository file cap is not
+// that: the cap stops every read of the tree at the same file, so it only
+// degrades the kind to partial and the derivation is stored.
 func (c *repositoryReadCache) markIncomplete() {
 	if c == nil {
 		return

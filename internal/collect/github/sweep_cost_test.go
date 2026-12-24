@@ -38,6 +38,8 @@ type costEstate struct {
 	charged map[string]map[string]int
 	free    int
 	graphql map[string]int
+	// noHead names repositories whose alias the heads query fails.
+	noHead map[string]bool
 }
 
 type costRepo struct {
@@ -231,6 +233,9 @@ func (e *costEstate) serveGraphQL(w http.ResponseWriter, req *http.Request) {
 	case strings.Contains(in.Query, "target{ ... on Commit{ tree{ oid } } }"):
 		e.graphql["heads"]++
 		for _, m := range costRepoAliasRe.FindAllStringSubmatch(in.Query, -1) {
+			if e.noHead[m[2]+"/"+m[3]] {
+				continue
+			}
 			r := e.repos[m[2]+"/"+m[3]]
 			data[m[1]] = map[string]any{"defaultBranchRef": map[string]any{"name": "main", "target": map[string]any{"tree": map[string]string{"oid": r.treeSHA()}}}}
 		}
@@ -302,6 +307,7 @@ func TestSweepCost(t *testing.T) {
 func TestSweepLogsItsPhasesOnce(t *testing.T) {
 	e := newCostEstate(t, 3)
 	c := newTestCollector(e.srv)
+	c.SetDerivationStore(newFakeDerivationStore())
 	var buf bytes.Buffer
 	old := zlog.Logger
 	zlog.Logger = zerolog.New(zerolog.SyncWriter(&buf))
@@ -325,4 +331,39 @@ func TestSweepLogsItsPhasesOnce(t *testing.T) {
 	}
 	require.EqualValues(t, 3, phases["sources"].(map[string]any)["rest"], "one tree listing per repository")
 	require.EqualValues(t, 6, phases["sbom"].(map[string]any)["rest"], "generate and poll per repository")
+}
+
+// A heads batch that leaves some repositories unread still reads the SBOMs of
+// the rest beside the source scan; the unread ones are read after it, with the
+// tree their sources listed, so their SBOMs are stored too.
+func TestSweepWithSomeHeadsUnreadReadsEverySBOM(t *testing.T) {
+	e := newCostEstate(t, 6)
+	e.noHead = map[string]bool{"org/repo02": true}
+	c := newTestCollector(e.srv)
+	c.SetDerivationStore(newFakeDerivationStore())
+
+	first := costSweep(t, c)
+	require.False(t, first.Partial, "reasons: %v", first.PartialReasons)
+	for _, a := range first.Assets {
+		if a.Type == "github_repo" {
+			require.Equal(t, coverageComplete, a.Metadata["sbom_coverage"], a.ID)
+		}
+	}
+	require.Equal(t, 2, e.count("sbom", "org/repo02"))
+
+	e.reset()
+	costSweep(t, c)
+	require.Zero(t, e.count("sbom", "*"), "every SBOM, the headless repository's too, was stored under its tree")
+	require.Zero(t, e.count("tree", "*"), "without a head it lists its tree, which comes back a free 304")
+}
+
+func TestSplitByHead(t *testing.T) {
+	repos := []repo{{FullName: "o/a", DefaultBranch: "main"}, {FullName: "o/b", DefaultBranch: "main"}, {FullName: "o/c", DefaultBranch: "main"}, {FullName: "o/d", Archived: true}}
+	cache := derivationCache{store: newFakeDerivationStore(), connectorID: "c", heads: map[string]string{"o/a": strings.Repeat("a", 40), "o/c": ""}}
+	beside, after := splitByHead(repos, cache)
+	require.Equal(t, []string{"o/a", "o/c", "o/d"}, repoNames(beside))
+	require.Equal(t, []string{"o/b"}, repoNames(after))
+	beside, after = splitByHead(repos, derivationCache{})
+	require.Len(t, beside, 4, "without a store no SBOM needs a tree")
+	require.Empty(t, after)
 }

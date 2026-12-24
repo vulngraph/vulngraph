@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -110,10 +111,13 @@ func (c *Collector) readInstallation(ctx context.Context, phases *sweepPhases, b
 		out.contextFiles = c.collectContextFiles(ctx, baseURL, token, repos)
 	})
 	// The tree each default branch points at, so an unchanged repository is
-	// served from its stored derivation without a request of its own.
-	run("heads", func(ctx context.Context) {
-		out.heads = c.collectRepoHeads(ctx, baseURL, token, repos)
-	})
+	// served from its stored derivation without a request of its own. With
+	// no store there is nothing to serve, so nothing is asked.
+	if (derivationCache{store: c.derivations, connectorID: cfg[collect.ConnectorIDConfigKey]}).enabled() {
+		run("heads", func(ctx context.Context) {
+			out.heads = c.collectRepoHeads(ctx, baseURL, token, repos)
+		})
+	}
 	run("app_inventory", func(ctx context.Context) {
 		if c.priorRepoMeta != nil {
 			prior, err := c.priorRepoMeta(ctx, priorIDs)
@@ -153,18 +157,36 @@ type repositoryReads struct {
 func (c *Collector) readRepositories(ctx context.Context, phases *sweepPhases, baseURL, token string, repos []repo, prior map[string]map[string]string,
 	apps appInventory, stateAccountID string, cache derivationCache) repositoryReads {
 	var out repositoryReads
-	sbom := func(treeSHAs map[string]string) {
+	// Without a store an SBOM needs no tree SHA; with one, a repository whose
+	// head was not read has none until its sources list one, and its SBOM can
+	// be neither served from the store nor stored before. So the SBOMs of the
+	// repositories with a head (all of them, without a store) are read beside
+	// the source scan, and the rest after it, within one read budget.
+	beside, after := splitByHead(repos, cache)
+	var besideReads repositoryReads
+	planned := 0
+	sbom := func(into *repositoryReads, subset []repo, treeSHAs map[string]string, budget int) {
 		sbomCtx, done := phases.phase(ctx, "sbom")
 		defer done()
 		defer func() {
 			if rec := recover(); rec != nil {
-				out.sbomPanicked = true
+				into.sbomPanicked = true
 				log.FromContext(ctx).Error().Interface("panic", rec).Msg("github: sbom phase panicked")
 			}
 		}()
-		out.pkgAssets, out.pkgEdges, out.sbomCoverage, out.sbomRollup = c.collectPackages(sbomCtx, baseURL, token, repos, cache, treeSHAs)
+		var n int
+		into.pkgAssets, into.pkgEdges, into.sbomCoverage, into.sbomRollup, n = c.readPackages(sbomCtx, baseURL, token, subset, cache, treeSHAs, budget)
+		planned += n
 	}
-	sources := func() {
+	var wg sync.WaitGroup
+	if len(beside) > 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sbom(&besideReads, beside, cache.heads, sbomMaxReadsPerSweep)
+		}()
+	}
+	func() {
 		sourcesCtx, done := phases.phase(ctx, "sources")
 		defer done()
 		out.sources = c.collectRepositorySources(sourcesCtx, baseURL, token, repos, prior, apps, stateAccountID, cache)
@@ -172,36 +194,54 @@ func (c *Collector) readRepositories(ctx context.Context, phases *sweepPhases, b
 		if ctx.Err() != nil {
 			out.cutPhase = cutInSources
 		}
-	}
-	// A repository whose head was not read has no tree SHA until its sources
-	// list one, and an SBOM read without it can be neither served from the
-	// store nor stored. Then the reads wait for the source scan, as they did
-	// before heads were read.
-	if !headsCoverAll(repos, cache.heads) {
-		sources()
+	}()
+	wg.Wait()
+	out.pkgAssets, out.pkgEdges, out.sbomCoverage, out.sbomRollup, out.sbomPanicked =
+		besideReads.pkgAssets, besideReads.pkgEdges, besideReads.sbomCoverage, besideReads.sbomRollup, besideReads.sbomPanicked
+	if len(after) > 0 {
 		treeSHAs := maps.Clone(out.sources.TreeSHAs)
 		maps.Copy(treeSHAs, cache.heads)
-		sbom(treeSHAs)
-		return out
+		var afterReads repositoryReads
+		sbom(&afterReads, after, treeSHAs, max(sbomMaxReadsPerSweep-planned, 0))
+		mergePackages(&out, afterReads)
 	}
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		sbom(cache.heads)
-	}()
-	sources()
-	wg.Wait()
+	if out.sbomCoverage == nil {
+		out.sbomCoverage = map[string]string{}
+	}
 	return out
 }
 
-// headsCoverAll reports whether the heads read answered for every repository
-// an SBOM is read for (an empty repository's answer is "", no tree).
-func headsCoverAll(repos []repo, heads map[string]string) bool {
+// splitByHead splits repos into those whose SBOM can be read before the
+// source scan has listed their trees (every one without a store, else those
+// the heads read answered for, an empty repository's answer being "") and
+// the rest.
+func splitByHead(repos []repo, cache derivationCache) (beside, after []repo) {
 	for _, r := range repos {
-		if _, read := heads[r.FullName]; !read && !r.Archived && r.DefaultBranch != "" {
-			return false
+		if _, read := cache.heads[r.FullName]; !cache.enabled() || read || r.Archived || r.DefaultBranch == "" {
+			beside = append(beside, r)
+		} else {
+			after = append(after, r)
 		}
 	}
-	return true
+	return beside, after
+}
+
+// mergePackages adds a second pass's SBOM reads to out: packages once per
+// purl, every edge, each repository's coverage, and the outcome counts.
+func mergePackages(out *repositoryReads, more repositoryReads) {
+	byPurl := make(map[string]asset.Asset, len(out.pkgAssets)+len(more.pkgAssets))
+	for _, a := range append(out.pkgAssets, more.pkgAssets...) {
+		if _, seen := byPurl[a.ID]; !seen {
+			byPurl[a.ID] = a
+		}
+	}
+	if out.sbomCoverage == nil {
+		out.sbomCoverage = map[string]string{}
+	}
+	maps.Copy(out.sbomCoverage, more.sbomCoverage)
+	r := &out.sbomRollup
+	m := more.sbomRollup
+	r.read, r.rateLimited, r.notEnabled, r.failed, r.skipped = r.read+m.read, r.rateLimited+m.rateLimited, r.notEnabled+m.notEnabled, r.failed+m.failed, r.skipped+m.skipped
+	out.pkgAssets, out.pkgEdges, out.sbomCoverage, _ = finishPackages(byPurl, append(out.pkgEdges, more.pkgEdges...), out.sbomCoverage, out.sbomRollup)
+	out.sbomPanicked = out.sbomPanicked || more.sbomPanicked
 }

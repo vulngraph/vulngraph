@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -26,6 +27,12 @@ const (
 	reviewBatchSize = 25
 	reviewMinSplit  = 6
 )
+
+// reviewPhaseBudget bounds the whole review read. The phase runs beside the
+// others and the source scan waits for all of them, so a GraphQL outage must
+// not hold the sweep: once it is spent, every repository not yet read stays
+// unknown. A variable so tests need not wait it out.
+var reviewPhaseBudget = 4 * time.Minute
 
 // collectReviewRequirements reads, for every non-archived repo with a default
 // branch, whether that branch requires an approving review by people: the
@@ -57,6 +64,8 @@ func (c *Collector) collectReviewRequirements(ctx context.Context, baseURL, toke
 			targets = append(targets, r)
 		}
 	}
+	ctx, cancel := context.WithTimeout(ctx, reviewPhaseBudget)
+	defer cancel()
 	unread := 0
 	for start := 0; start < len(targets); start += reviewBatchSize {
 		batch := targets[start:min(start+reviewBatchSize, len(targets))]
@@ -137,11 +146,13 @@ func (r reviewRule) binding() bool {
 }
 
 // reviewSplit reads one batch into out and rules and returns how many of its
-// repositories stay unknown. A batch GitHub could not serve in time (a 5xx, or
-// an error naming no repository) is asked again in halves while a half keeps
-// reviewMinSplit repositories, so a GitHub outage costs a batch seven queries,
-// not fifty; a rate limit, a refused credential or a cancelled sweep is not,
-// since a smaller query cannot change that answer.
+// repositories stay unknown. A batch GitHub could not serve (a 5xx, sent once
+// and not retried as it is, or an error naming no repository) is asked again
+// in halves while each half keeps at least reviewMinSplit repositories: a
+// 25-repository batch costs at most seven queries (25, then 12 and 13, then
+// 6, 6, 6 and 7), and reviewPhaseBudget bounds them all. A rate limit (HTTP
+// or GraphQL RATE_LIMITED), a refused credential or a cancelled sweep is not
+// split, since a smaller query cannot change that answer.
 func (c *Collector) reviewSplit(ctx context.Context, baseURL, token string, batch []repo, out map[string]asset.ReviewRequirement, rules map[string]branchRules) int {
 	got, gotRules, err := c.reviewBatch(ctx, baseURL, token, batch)
 	if err == nil {
@@ -182,7 +193,9 @@ func (c *Collector) reviewBatch(ctx context.Context, baseURL, token string, batc
 	if err != nil {
 		return nil, nil, fmt.Errorf("reviewBatch: encode: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, graphQLURL(baseURL), bytes.NewReader(body))
+	// A 5xx here is a query GitHub could not serve in time; the same query
+	// sent again times out again, so reviewSplit halves it instead.
+	req, err := http.NewRequestWithContext(withoutServerRetry(ctx), http.MethodPost, graphQLURL(baseURL), bytes.NewReader(body))
 	if err != nil {
 		return nil, nil, fmt.Errorf("reviewBatch: %w", err)
 	}
@@ -195,6 +208,9 @@ func (c *Collector) reviewBatch(ctx context.Context, baseURL, token string, batc
 	}
 	failed := map[string]bool{}
 	for _, e := range out.Errors {
+		if len(e.Path) == 0 && e.Type == "RATE_LIMITED" {
+			return nil, nil, fmt.Errorf("reviewBatch: %w", &apiError{status: http.StatusOK, rateLimited: true, message: "RATE_LIMITED"})
+		}
 		if len(e.Path) == 0 {
 			return nil, nil, fmt.Errorf("reviewBatch: %w", errReviewQueryRejected)
 		}

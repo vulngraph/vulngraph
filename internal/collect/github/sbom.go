@@ -62,6 +62,14 @@ type pkgCoords struct {
 // rest of the sweep's reads are not attempted. Without a store there is no
 // memory to rotate by, so every repository is fetched.
 func (c *Collector) collectPackages(ctx context.Context, baseURL, token string, repos []repo, cache derivationCache, treeSHAs map[string]string) ([]asset.Asset, []asset.Edge, map[string]string, sbomRollup) {
+	assets, edges, coverage, rollup, _ := c.readPackages(ctx, baseURL, token, repos, cache, treeSHAs, sbomMaxReadsPerSweep)
+	return assets, edges, coverage, rollup
+}
+
+// readPackages is collectPackages asking GitHub for at most readBudget SBOMs
+// (with a store), so a sweep that reads its repositories in two passes keeps
+// one bound across both. It also returns how many reads it planned.
+func (c *Collector) readPackages(ctx context.Context, baseURL, token string, repos []repo, cache derivationCache, treeSHAs map[string]string, readBudget int) ([]asset.Asset, []asset.Edge, map[string]string, sbomRollup, int) {
 	logger := log.FromContext(ctx)
 	now := time.Now()
 	coverage := make(map[string]string, len(repos))
@@ -153,7 +161,7 @@ func (c *Collector) collectPackages(ctx context.Context, baseURL, token string, 
 	}
 	budget := len(candidates)
 	if cache.enabled() {
-		budget = sbomMaxReadsPerSweep
+		budget = readBudget
 	}
 	toRead, deferred := planSBOMReads(candidates, budget)
 	count(sbomSkipped, len(deferred))
@@ -213,7 +221,8 @@ dispatch:
 		}()
 	}
 	wg.Wait()
-	return finishPackages(byPurl, edges, coverage, rollup)
+	assets, sorted, coverage, rollup := finishPackages(byPurl, edges, coverage, rollup)
+	return assets, sorted, coverage, rollup, len(toRead)
 }
 
 // finishPackages returns the collected rows in a stable order. Map iteration

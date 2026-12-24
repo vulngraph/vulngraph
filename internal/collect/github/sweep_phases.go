@@ -115,7 +115,11 @@ func (s *sweepPhases) log(ctx context.Context, token string, repos int) {
 		Dict("phases", phases)
 	if token != "" {
 		for _, resource := range []string{resourceCore, resourceGraphQL} {
-			if known, remaining, limit := getRateStateFor(token, resource).budget(); known {
+			rs, ok := knownRateState(token, resource)
+			if !ok {
+				continue
+			}
+			if known, remaining, limit := rs.budget(); known {
 				ev = ev.Int(resource+"_remaining", remaining).Int(resource+"_limit", limit)
 			}
 		}

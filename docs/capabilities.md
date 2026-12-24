@@ -212,7 +212,9 @@ checks read the live estate; a stale cloud still withholds the pass. The control
 fails on now can be marked, nothing marks one automatically, and a finding that names no resource is
 never covered. The finding itself is untouched, and finding suppressions are a separate decision:
 suppressing a finding skips its alert and decision but never changes a control. Framework requirements
-(NIST) do not read exceptions. Each mark and revoke is audited (`compliance.exception_create`,
+(NIST) do not read exceptions. The Framework requirements section below opens collapsed with each
+framework's counts; expanding it reads the picked framework a page at a time, failing first
+(`GET /api/compliance/frameworks/{id}?limit=50&order=failing_first`, then `cursor`). Each mark and revoke is audited (`compliance.exception_create`,
 `compliance.exception_revoke`).
 
 ## Vulnerabilities and supply chain

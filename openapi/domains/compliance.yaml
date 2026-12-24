@@ -73,14 +73,25 @@ components:
         operationId: getComplianceFramework
         tags: [compliance]
         summary: One framework's requirement-level status
+        description: >-
+          Without limit, every requirement in the framework's order. With limit,
+          one page; next_cursor, present while requirements remain, reads the
+          next one. order=failing_first lists failing, then unknown, passing and
+          manual requirements, the framework's order within each. A cursor is
+          bound to its framework and order. The counts are always the whole
+          framework's.
         parameters:
           - $ref: '../openapi.yaml#/components/parameters/IdPath'
+          - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500 } }
+          - { name: cursor, in: query, required: false, schema: { type: string } }
+          - { name: order, in: query, required: false, schema: { type: string, enum: [failing_first] } }
         responses:
           '200':
-            description: The framework and every requirement.
+            description: The framework and every requirement, or one page of them.
             content:
               application/json:
                 schema: { $ref: '#/components/schemas/ComplianceFramework' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
     exportComplianceFramework:
@@ -275,6 +286,9 @@ components:
             requirements:
               type: array
               items: { $ref: '#/components/schemas/ComplianceRequirement' }
+            next_cursor:
+              type: string
+              description: Present on a paged read while requirements remain; the cursor for the next page.
     Control:
       type: object
       required: [id, title, check_ids, frameworks]

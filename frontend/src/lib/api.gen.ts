@@ -1687,7 +1687,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One framework's requirement-level status */
+        /**
+         * One framework's requirement-level status
+         * @description Without limit, every requirement in the framework's order. With limit, one page; next_cursor, present while requirements remain, reads the next one. order=failing_first lists failing, then unknown, passing and manual requirements, the framework's order within each. A cursor is bound to its framework and order. The counts are always the whole framework's.
+         */
         get: operations["getComplianceFramework"];
         put?: never;
         post?: never;
@@ -5194,6 +5197,8 @@ export interface components {
         ComplianceFramework: components["schemas"]["ComplianceFrameworkSummary"] & {
             clouds: components["schemas"]["ComplianceCloud"][];
             requirements: components["schemas"]["ComplianceRequirement"][];
+            /** @description Present on a paged read while requirements remain; the cursor for the next page. */
+            next_cursor?: string;
         };
         /** @description Selects seed assets. Empty fields are wildcards; ids take precedence. */
         NodeMatch: {
@@ -9028,7 +9033,11 @@ export interface operations {
     };
     getComplianceFramework: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                cursor?: string;
+                order?: "failing_first";
+            };
             header?: never;
             path: {
                 id: components["parameters"]["IdPath"];
@@ -9037,7 +9046,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The framework and every requirement. */
+            /** @description The framework and every requirement, or one page of them. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9046,6 +9055,7 @@ export interface operations {
                     "application/json": components["schemas"]["ComplianceFramework"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
         };

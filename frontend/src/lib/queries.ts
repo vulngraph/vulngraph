@@ -1403,11 +1403,23 @@ export function useComplianceFrameworks() {
   });
 }
 
-export function useComplianceFramework(id: string | undefined) {
-  return useQuery({
-    queryKey: ["compliance", "frameworks", id],
-    queryFn: () => api.get<ComplianceFramework>(`/api/compliance/frameworks/${encodeURIComponent(id ?? "")}`),
-    enabled: !!id,
+// REQUIREMENTS_PAGE is how many requirements one page of a framework holds.
+export const REQUIREMENTS_PAGE = 50;
+
+// useComplianceFrameworkPages reads one framework's requirements a page at a
+// time, failing first, only once enabled (the section is expanded): the
+// Posture page loads without it.
+export function useComplianceFrameworkPages(id: string | undefined, enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: ["compliance", "frameworks", id, "failing_first"],
+    initialPageParam: "",
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams({ limit: String(REQUIREMENTS_PAGE), order: "failing_first" });
+      if (pageParam) params.set("cursor", pageParam);
+      return api.get<ComplianceFramework>(`/api/compliance/frameworks/${encodeURIComponent(id ?? "")}?${params}`);
+    },
+    getNextPageParam: (last) => last.next_cursor || undefined,
+    enabled: enabled && !!id,
   });
 }
 

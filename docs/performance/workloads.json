@@ -5812,6 +5812,7 @@
         "module:internal/app/compliance/domain.go",
         "module:internal/app/compliance/handler.go",
         "module:internal/app/compliance/handler_exceptions.go",
+        "module:internal/app/compliance/handler_paging.go",
         "module:internal/app/compliance/repo.go",
         "module:internal/app/compliance/repo_exceptions.go",
         "module:internal/app/compliance/service.go",

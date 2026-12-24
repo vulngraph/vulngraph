@@ -5,66 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/compliance"
 )
 
-// maxRequirementsPage bounds limit on the framework form of get_compliance.
-const maxRequirementsPage = 500
-
-// frameworkPage is one framework's response with one page of its
-// requirements. The counts (total, passing, ...) are the whole framework's;
-// next_cursor, present when requirements remain, is the cursor for the next
-// page.
-type frameworkPage struct {
-	compliance.FrameworkResponse
-	NextCursor string `json:"next_cursor,omitempty"`
-}
-
-// pageRequirements keeps the requirements from cursor (an offset this tool
-// issued for this framework, "" for the start), at most limit of them (0 for
-// every remaining one), in the framework's own order.
-func pageRequirements(resp compliance.FrameworkResponse, cursor string, limit int) (frameworkPage, error) {
-	start := 0
-	if cursor != "" {
-		n, ok := requirementsOffset(cursor, resp.ID)
-		if !ok || n > len(resp.Requirements) {
-			return frameworkPage{}, fmt.Errorf("%w: invalid cursor (pass the next_cursor of a page of this framework)", errInvalidParams)
-		}
-		start = n
-	}
-	end := len(resp.Requirements)
-	if limit > 0 && start+limit < end {
-		end = start + limit
-	}
-	page := frameworkPage{FrameworkResponse: resp}
-	page.Requirements = resp.Requirements[start:end]
-	if end < len(resp.Requirements) {
-		page.NextCursor = requirementsCursor(resp.ID, end)
-	}
-	return page, nil
-}
-
-// requirementsCursor is "<framework>:<offset>": bound to its framework, so a
-// cursor from one framework's pages cannot silently skip into another's.
-func requirementsCursor(framework string, offset int) string {
-	return framework + ":" + strconv.Itoa(offset)
-}
-
-// requirementsOffset reads a cursor requirementsCursor issued for framework;
-// false for any other cursor, including one issued for another framework.
-func requirementsOffset(cursor, framework string) (int, bool) {
-	i := strings.LastIndexByte(cursor, ':')
-	if i < 0 || cursor[:i] != framework {
-		return 0, false
-	}
-	n, err := strconv.Atoi(cursor[i+1:])
-	if err != nil || n < 0 {
-		return 0, false
-	}
-	return n, true
-}
+// maxRequirementsPage bounds limit on the framework form of get_compliance:
+// the REST read's bound, since both page with compliance.PageRequirements.
+const maxRequirementsPage = compliance.MaxRequirementsPage
 
 // complianceNarrow is get_compliance's truncation advice: the framework form
 // pages its requirements; the other forms are summaries that do not page.
@@ -162,7 +109,10 @@ func (h *Handler) registerCompliance(comp ComplianceComputer) {
 				if err != nil {
 					return nil, fmt.Errorf("get_compliance: %w", err)
 				}
-				page, err := pageRequirements(compliance.NewFrameworkResponse(fs), cursor, limit)
+				page, err := compliance.PageRequirements(compliance.NewFrameworkResponse(fs), compliance.OrderFramework, cursor, limit)
+				if errors.Is(err, compliance.ErrInvalidPage) {
+					return nil, fmt.Errorf("get_compliance: %w: %w", errInvalidParams, err)
+				}
 				if err != nil {
 					return nil, fmt.Errorf("get_compliance: %w", err)
 				}

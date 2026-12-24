@@ -278,13 +278,25 @@ func NewFrameworkListResponse(fws []FrameworkSummary) FrameworkListResponse {
 
 // GetFramework returns one framework's requirement-level status. Route:
 // GET /api/compliance/frameworks/{id}.
+//
+// limit (1-500), cursor and order=failing_first page the requirements
+// (PageRequirements); without limit every requirement is returned. The counts
+// are always the whole framework's.
 func (h *Handler) GetFramework(w http.ResponseWriter, r *http.Request) {
+	order, cursor, limit, err := pageParams(r)
+	if writePageError(w, err) {
+		return
+	}
 	fs, err := h.svc.Framework(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeFrameworkError(w, r, err)
 		return
 	}
-	writeJSON(w, r, NewFrameworkResponse(fs))
+	page, err := PageRequirements(NewFrameworkResponse(fs), order, cursor, limit)
+	if writePageError(w, err) {
+		return
+	}
+	writeJSON(w, r, page)
 }
 
 // NewFrameworkResponse shapes one framework as GET /api/compliance/frameworks/{id}

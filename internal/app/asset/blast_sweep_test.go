@@ -235,20 +235,54 @@ func TestBlastCorrelated_MissingRowIsNotFoundNotStale(t *testing.T) {
 	require.NotErrorIs(t, err, ErrBlastStale)
 }
 
-// A resource with no exposed_to_internet edge is unexposed only while a fresh
-// exposure sweep stands behind the edges.
-func TestExposureSwept(t *testing.T) {
-	repo := newFakeRepo()
-	swept, err := NewService(repo).ExposureSwept(t.Context())
-	require.NoError(t, err)
-	assert.True(t, swept)
+// ExposureAssess says why each unknown tier is unknown, from the one rule
+// ExposureTier applies, so a reader that files the reasons apart (the decision
+// fingerprint) cannot drift from the tier.
+func TestExposureAssess_SaysWhy(t *testing.T) {
+	now := time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
+	sweep := Sweep{ViewVersion: now.Add(-time.Hour), CompletedAt: now.Add(-50 * time.Minute)}
+	wellBefore := sweep.ViewVersion.Add(-time.Hour)
+	known := sweep.ViewVersion.Add(-48 * time.Hour)
+	lb := Asset{Type: "load_balancer", FirstDiscoveredAt: known}
+	cases := []struct {
+		name     string
+		a        Asset
+		sweep    Sweep
+		sweepErr error
+		written  time.Time
+		tier     string
+		why      ExposureUnknown
+	}{
+		{"swept, no edge", lb, sweep, nil, wellBefore, PublicAccessNone, ""},
+		{"type no rule evaluates", Asset{Type: "dynamodb_table", FirstDiscoveredAt: known}, sweep, nil, wellBefore, ExposureTierUnknown, ExposureUnknownNotEvaluated},
+		{"metadata claims exposure", Asset{Type: "load_balancer", FirstDiscoveredAt: known, Metadata: map[string]string{"public": "true"}}, sweep, nil, wellBefore, ExposureTierUnknown, ExposureUnknownClaimed},
+		{"no fresh sweep", lb, Sweep{}, nil, wellBefore, ExposureTierUnknown, ExposureUnknownNoSweep},
+		{"marker unreadable", lb, sweep, errors.New("down"), wellBefore, ExposureTierUnknown, ExposureUnknownNoSweep},
+		{"dead pod the view excluded", Asset{Type: "k8s_pod", FirstDiscoveredAt: known, LastSeen: sweep.ViewVersion.Add(-ephemeralLivenessWindow - time.Hour)}, sweep, nil, wellBefore, ExposureTierUnknown, ExposureUnknownEphemeralGone},
+		{"first seen after the view", Asset{Type: "load_balancer", FirstDiscoveredAt: sweep.ViewVersion}, sweep, nil, sweep.ViewVersion.Add(time.Minute), ExposureTierUnknown, ExposureUnknownNewAsset},
+		{"known asset written again after the view", lb, sweep, nil, sweep.ViewVersion.Add(time.Minute), ExposureTierUnknown, ExposureUnknownRewritten},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			repo := newFakeRepo()
+			c.a.ID = "a"
+			repo.assets["a"] = c.a
+			repo.sweep, repo.sweepErr = c.sweep, c.sweepErr
+			repo.written = map[string]time.Time{"a": c.written}
+			svc := NewService(repo)
+			svc.now = func() time.Time { return now }
+			tier, why, _ := svc.ExposureAssessByID(t.Context(), "a")
+			assert.Equal(t, c.tier, tier)
+			assert.Equal(t, c.why, why)
+			plain, _ := svc.ExposureTier(t.Context(), c.a)
+			assert.Equal(t, tier, plain, "the tier ExposureTier serves")
+		})
+	}
 
-	repo.sweep = Sweep{ViewVersion: time.Now().Add(-50 * time.Hour), CompletedAt: time.Now().Add(-49 * time.Hour)}
-	swept, err = NewService(repo).ExposureSwept(t.Context())
-	require.NoError(t, err)
-	assert.False(t, swept, "a sweep beyond the freshness window stands behind nothing")
-
-	repo.sweepErr = errors.New("clickhouse: timeout")
-	_, err = NewService(repo).ExposureSwept(t.Context())
-	require.Error(t, err)
+	t.Run("no asset row", func(t *testing.T) {
+		tier, why, err := NewService(newFakeRepo()).ExposureAssessByID(t.Context(), "absent")
+		require.NoError(t, err)
+		assert.Equal(t, ExposureTierUnknown, tier)
+		assert.Equal(t, ExposureUnknownNotInInventory, why)
+	})
 }

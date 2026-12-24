@@ -109,6 +109,36 @@ const ExposureReachabilityRule = "internet_reachability"
 // the edge read failed, or the collector could not grade the resource.
 const ExposureTierUnknown = "unknown"
 
+// ExposureUnknown says why an exposure tier is unknown (Service.ExposureAssess).
+// The zero value means the tier is an answer.
+type ExposureUnknown string
+
+const (
+	// ExposureUnknownReadFailed: the edge, marker or row read failed.
+	ExposureUnknownReadFailed ExposureUnknown = "read_failed"
+	// ExposureUnknownNotInInventory: no asset row names the resource.
+	ExposureUnknownNotInInventory ExposureUnknown = "not_in_inventory"
+	// ExposureUnknownNotEvaluated: no exposure rule evaluates its type.
+	ExposureUnknownNotEvaluated ExposureUnknown = "not_evaluated"
+	// ExposureUnknownClaimed: its own metadata claims an exposure, or that it
+	// could not be graded, which no edge draws (ExposureClaimed).
+	ExposureUnknownClaimed ExposureUnknown = "claimed"
+	// ExposureUnknownNoSweep: no full sweep completed within the freshness
+	// window, or its marker could not be read: a correlation outage, which
+	// clears for every asset at once when correlation recovers.
+	ExposureUnknownNoSweep ExposureUnknown = "no_sweep"
+	// ExposureUnknownEphemeralGone: a pod, container or job dead by the
+	// sweep's view, which the view left out.
+	ExposureUnknownEphemeralGone ExposureUnknown = "ephemeral_gone"
+	// ExposureUnknownNewAsset: first seen after the sweep's view
+	// (FirstSeenAfterView), so no sweep has evaluated it yet.
+	ExposureUnknownNewAsset ExposureUnknown = "new_asset"
+	// ExposureUnknownRewritten: seen before the sweep's view, but its row was
+	// written again after it, so the sweep did not evaluate what it now says.
+	// It clears at the next sweep, and recurs after every collection.
+	ExposureUnknownRewritten ExposureUnknown = "rewritten"
+)
+
 // ExposureEdgeTier grades an already established exposure candidate.
 // Confirmation is something a producer has to say: an absent or unrecognized
 // value is possible, and an observed none supplies no seed.

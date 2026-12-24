@@ -2,6 +2,7 @@ package asset
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -41,46 +42,81 @@ var ephemeralTypes = []string{"k8s_pod", "container", "k8s_job"}
 // than it is, which reads unknown: the skew fails safe, and the margin absorbs
 // ordinary drift.
 func (s *Service) ExposureTier(ctx context.Context, a Asset) (string, error) {
+	tier, _, err := s.ExposureAssess(ctx, a)
+	return tier, err
+}
+
+// ExposureAssess is ExposureTier, saying why an unknown tier is unknown
+// (ExposureUnknown; "" when the tier is an answer). A failed read is
+// ExposureUnknownReadFailed with its error, except the sweep marker's, which
+// is ExposureUnknownNoSweep: an unreadable marker vouches for nothing, as a
+// stale one does.
+func (s *Service) ExposureAssess(ctx context.Context, a Asset) (string, ExposureUnknown, error) {
 	edges, err := s.repo.EdgesOut(ctx, a.ID, "exposed_to_internet")
 	if err != nil {
-		return ExposureTierUnknown, fmt.Errorf("ExposureTier: %w", err)
+		return ExposureTierUnknown, ExposureUnknownReadFailed, fmt.Errorf("ExposureTier: %w", err)
 	}
-	possible := false
-	for _, e := range edges {
-		switch ExposureEdgeTier(e.Properties) {
-		case PublicAccessConfirmed:
-			return PublicAccessConfirmed, nil
-		case PublicAccessPossible:
-			possible = true
-		}
+	if tier := ExposureEdgesTier(edges); tier != PublicAccessNone {
+		return tier, "", nil
 	}
-	if possible {
-		return PublicAccessPossible, nil
+	if !graphschema.IsExposureEvaluated(a.Type) {
+		return ExposureTierUnknown, ExposureUnknownNotEvaluated, nil
 	}
-	if !graphschema.IsExposureEvaluated(a.Type) || ExposureClaimed(a) {
-		return ExposureTierUnknown, nil
+	if ExposureClaimed(a) {
+		return ExposureTierUnknown, ExposureUnknownClaimed, nil
 	}
 	sweep, err := s.repo.LatestSweep(ctx, ExposureReachabilityRule)
 	if err != nil {
-		return ExposureTierUnknown, fmt.Errorf("ExposureTier: %w", err)
+		return ExposureTierUnknown, ExposureUnknownNoSweep, fmt.Errorf("ExposureTier: %w", err)
 	}
 	if !SweepFresh(sweep, s.now()) {
-		return ExposureTierUnknown, nil
+		return ExposureTierUnknown, ExposureUnknownNoSweep, nil
 	}
 	// The collector's LastSeen is stamped when collection starts and the row can
 	// be inserted minutes later, so it says nothing about whether the sweep's
 	// view contained the row. The row's write time does.
 	if slices.Contains(ephemeralTypes, a.Type) && a.LastSeen.Before(sweep.ViewVersion.Add(-ephemeralLivenessWindow+exposureClockSkew)) {
-		return ExposureTierUnknown, nil
+		return ExposureTierUnknown, ExposureUnknownEphemeralGone, nil
 	}
 	written, err := s.repo.AssetWrittenAt(ctx, a.ID)
 	if err != nil {
-		return ExposureTierUnknown, fmt.Errorf("ExposureTier: %w", err)
+		return ExposureTierUnknown, ExposureUnknownReadFailed, fmt.Errorf("ExposureTier: %w", err)
 	}
 	if written.IsZero() || !written.Before(sweep.ViewVersion.Add(-exposureClockSkew)) {
-		return ExposureTierUnknown, nil
+		if FirstSeenAfterView(a, sweep.ViewVersion) {
+			return ExposureTierUnknown, ExposureUnknownNewAsset, nil
+		}
+		return ExposureTierUnknown, ExposureUnknownRewritten, nil
 	}
-	return PublicAccessNone, nil
+	return PublicAccessNone, "", nil
+}
+
+// ExposureAssessByID is ExposureAssess for the asset id names. An id no asset
+// row names is unknown (ExposureUnknownNotInInventory), never none.
+func (s *Service) ExposureAssessByID(ctx context.Context, id string) (string, ExposureUnknown, error) {
+	a, err := s.repo.GetAsset(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return ExposureTierUnknown, ExposureUnknownNotInInventory, nil
+	}
+	if err != nil {
+		return ExposureTierUnknown, ExposureUnknownReadFailed, fmt.Errorf("ExposureAssessByID: %w", err)
+	}
+	return s.ExposureAssess(ctx, a)
+}
+
+// ExposureEdgesTier is the strongest tier over exposed_to_internet edges:
+// confirmed, possible, or none when none of them draws either.
+func ExposureEdgesTier(edges []Edge) string {
+	tier := PublicAccessNone
+	for _, e := range edges {
+		switch ExposureEdgeTier(e.Properties) {
+		case PublicAccessConfirmed:
+			return PublicAccessConfirmed
+		case PublicAccessPossible:
+			tier = PublicAccessPossible
+		}
+	}
+	return tier
 }
 
 // AllEdges returns the full edge set plus truncation accounting, used by the
@@ -103,19 +139,6 @@ func (s *Service) AllEdges(ctx context.Context, proj SyncProjection) (EdgeSyncRe
 		out.ExposureView = sweep.ViewVersion
 	}
 	return out, nil
-}
-
-// ExposureSwept reports whether a full exposure sweep stands behind the
-// exposed_to_internet edges (SweepFresh), so that a resource with none of
-// them is unexposed rather than unread. An unreadable marker is an error,
-// which a caller reads as unswept. The marker read is the one BlastCorrelated
-// reuses (latestSweepCached).
-func (s *Service) ExposureSwept(ctx context.Context) (bool, error) {
-	sweep, err := s.latestSweepCached(ctx)
-	if err != nil {
-		return false, fmt.Errorf("ExposureSwept: %w", err)
-	}
-	return SweepFresh(sweep, s.now()), nil
 }
 
 // SweepFresh reports whether a full exposure sweep completed within the edge

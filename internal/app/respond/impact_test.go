@@ -375,8 +375,8 @@ func (erroringLineage) EdgesIntoTypes(context.Context, string, []string) ([]asse
 	return nil, errors.New("clickhouse: timeout")
 }
 
-func (erroringLineage) ExposureSwept(context.Context) (bool, error) {
-	return false, errors.New("clickhouse: timeout")
+func (erroringLineage) ExposureAssessByID(context.Context, string) (string, asset.ExposureUnknown, error) {
+	return asset.ExposureTierUnknown, asset.ExposureUnknownReadFailed, errors.New("clickhouse: timeout")
 }
 
 func (erroringLineage) EdgesOut(context.Context, string, string) ([]asset.Edge, error) {
@@ -386,8 +386,10 @@ func (erroringLineage) EdgesOut(context.Context, string, string) ([]asset.Edge, 
 // fakeTypedLineage returns different edges per edge type, unlike fakeLineage.
 type fakeTypedLineage struct{ byType map[string][]asset.Edge }
 
-// ExposureSwept stands in for a fresh exposure sweep.
-func (fakeTypedLineage) ExposureSwept(context.Context) (bool, error) { return true, nil }
+// ExposureAssessByID stands in for a fresh sweep that drew no exposure.
+func (fakeTypedLineage) ExposureAssessByID(context.Context, string) (string, asset.ExposureUnknown, error) {
+	return asset.PublicAccessNone, "", nil
+}
 
 func (f fakeTypedLineage) EdgesOut(context.Context, string, string) ([]asset.Edge, error) {
 	return nil, nil

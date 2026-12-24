@@ -71,24 +71,21 @@ func (b *switchBlast) BlastRadius(ctx context.Context, id string, depth int) (as
 	return b.fakeBlast.BlastRadius(ctx, id, depth)
 }
 
-// switchLineage answers exposure reads with out, behind a fresh exposure
-// sweep unless unswept is set.
+// switchLineage assesses exposure over out, unknown for why without an edge.
 type switchLineage struct {
 	fakeLineage
-	out     []asset.Edge
-	unswept bool
+	out []asset.Edge
+	why asset.ExposureUnknown
 }
 
-func (l *switchLineage) EdgesOut(context.Context, string, string) ([]asset.Edge, error) {
-	return l.out, nil
+func (l *switchLineage) ExposureAssessByID(context.Context, string) (string, asset.ExposureUnknown, error) {
+	return fakeAssess(l.out, l.why)
 }
-
-func (l *switchLineage) ExposureSwept(context.Context) (bool, error) { return !l.unswept, nil }
 
 // outage starts a correlation outage: the blast walk and the exposure sweep
 // both go stale.
 func (r *outageRig) outage() {
-	r.blast.why, r.lineage.unswept = asset.StaleNoSweep, true
+	r.blast.why, r.lineage.why = asset.StaleNoSweep, asset.ExposureUnknownNoSweep
 }
 
 // outageRig is a decision service over a cache, a counting reasoner, a gate
@@ -263,6 +260,36 @@ func TestDecide_OutageExposureEvidenceStillReasons(t *testing.T) {
 			assert.Equal(t, 2, r.rsn.n, "reasoned again")
 			assert.Len(t, r.audit.events, audits+1, "recorded")
 			assert.Equal(t, notes+1, r.notifier.calls, "notified")
+		})
+	}
+}
+
+// Outside an outage every other reason the exposure tier is unknown is the
+// finding's context: a finding whose exposure turns unknown for it is reasoned,
+// recorded and notified; a known asset collected again since the sweep's view
+// is not, since it recurs after every collection and the next sweep decides it.
+func TestDecide_ExposureUnknownReasonsAreContext(t *testing.T) {
+	for why, reasons := range map[asset.ExposureUnknown]bool{
+		asset.ExposureUnknownNotEvaluated:   true,
+		asset.ExposureUnknownClaimed:        true,
+		asset.ExposureUnknownEphemeralGone:  true,
+		asset.ExposureUnknownNewAsset:       true,
+		asset.ExposureUnknownNotInInventory: true,
+		asset.ExposureUnknownReadFailed:     true,
+		asset.ExposureUnknownRewritten:      false,
+	} {
+		t.Run(string(why), func(t *testing.T) {
+			r := newOutageRig()
+			r.decide(t, aFinding)
+			audits := len(r.audit.events)
+			r.lineage.why = why
+			r.decide(t, aFinding)
+			if reasons {
+				assert.Equal(t, 2, r.rsn.n, "reasoned again")
+				assert.Len(t, r.audit.events, audits+1)
+				return
+			}
+			assert.Equal(t, 1, r.rsn.n, "not reasoned again")
 		})
 	}
 }

@@ -8,11 +8,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// testdata/queue_verdicts.json is shared with frontend/src/components/
-// queue.test.tsx: the server's count and the Decisions page's grouping read the
-// same cases, so Home's number cannot drift from the page it links to.
+// The cases live beside the frontend's queue grouping and its test
+// (queue.test.tsx), since the frontend build sees only frontend/: the server's
+// count and the Decisions page's grouping read the same cases, so Home's number
+// cannot drift from the page it links to.
+const sharedVerdictCases = "../../../frontend/src/components/queueVerdicts.cases.json"
+
 func TestSummarizeQueue_SharedCases(t *testing.T) {
-	raw, err := os.ReadFile("testdata/queue_verdicts.json")
+	raw, err := os.ReadFile(sharedVerdictCases)
 	require.NoError(t, err)
 	var cases []struct {
 		Name  string `json:"name"`

@@ -58,4 +58,12 @@ func TestCHRepo_ExcludedScopeFindingsDoNotFail(t *testing.T) {
 	_, byCheck, err := repo.OpenResourceCounts(ctx, []ControlCheck{{Control: "ctl-" + suffix, Check: check}}, excl)
 	require.NoError(t, err)
 	require.Equal(t, ResourceCount{Resources: 1}, byCheck[check])
+
+	listed, err := repo.List(ctx, Filter{CheckID: check, LiveOnly: true, ExcludedScopes: excl})
+	require.NoError(t, err)
+	require.Len(t, listed, 1, "the drill-down lists what the rollup counts")
+	require.Equal(t, readRes, listed[0].ResourceID)
+	listed, err = repo.List(ctx, Filter{CheckID: check, LiveOnly: true})
+	require.NoError(t, err)
+	require.Len(t, listed, 2)
 }

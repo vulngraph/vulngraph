@@ -559,12 +559,13 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 		predicate = " AND "
 	}
 	if f.LiveOnly {
+		cond, condArgs := liveResourceCondFor(f.CheckID, f.ExcludedScopes)
 		if match != "" || len(f.ResourceAccountIn) > 0 {
-			inner += " AND " + liveResourceCond
+			inner += " AND " + cond
 		} else {
-			inner += " HAVING " + liveResourceCond
+			inner += " HAVING " + cond
 		}
-		args = append(args, f.CheckID)
+		args = append(args, condArgs...)
 		predicate = " AND "
 	}
 	needsEnrichment := f.MinScore > 0 || f.SortByScore || f.SafeOnly || f.MustFixOnly || f.MustFixClass != "" ||

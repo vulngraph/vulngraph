@@ -373,6 +373,11 @@ func (s *Service) ResolveGoneByResourceIDs(ctx context.Context, ids []string) (i
 
 // List returns findings matching the filter, newest first.
 func (s *Service) List(ctx context.Context, f Filter) ([]Finding, error) {
+	// A live-only read lists what compliance counts, so it drops the
+	// admin-excluded regions the compliance reads drop.
+	if f.LiveOnly && f.ExcludedScopes == nil {
+		f.ExcludedScopes = s.excludedScopes(ctx)
+	}
 	out, err := s.repo.List(ctx, f)
 	if err != nil {
 		return nil, fmt.Errorf("List: %w", err)

@@ -29,6 +29,24 @@ func (r *exclRecorder) OpenResourceSets(ctx context.Context, ids []string, excl 
 	return r.fakeRepo.OpenResourceSets(ctx, ids, excl)
 }
 
+func (r *exclRecorder) List(ctx context.Context, f Filter) ([]Finding, error) {
+	r.got = append(r.got, f.ExcludedScopes)
+	return nil, nil
+}
+
+// The compliance drill-down (a live-only list) drops the excluded regions
+// too; an ordinary list is not a compliance read and is left alone.
+func TestService_LiveOnlyListExcludesAdminExcludedRegions(t *testing.T) {
+	scopes := []ExcludedScope{{ConnectorID: "c1", Region: "ap-east-1"}}
+	rec := &exclRecorder{fakeRepo: &fakeRepo{}}
+	svc := NewService(rec).WithExcludedScopes(ExcludedScopesFunc(func(context.Context) ([]ExcludedScope, error) { return scopes, nil }))
+	_, err := svc.List(context.Background(), Filter{CheckID: "k", LiveOnly: true})
+	require.NoError(t, err)
+	_, err = svc.List(context.Background(), Filter{CheckID: "k"})
+	require.NoError(t, err)
+	require.Equal(t, [][]ExcludedScope{scopes, nil}, rec.got)
+}
+
 // Every compliance read drops the admin-excluded regions; an exclusion list
 // that cannot be read drops nothing, so those findings still fail controls.
 func TestService_ComplianceReadsExcludeAdminExcludedRegions(t *testing.T) {

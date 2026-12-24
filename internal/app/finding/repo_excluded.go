@@ -48,3 +48,31 @@ func excluding(query string, args []any, excl []ExcludedScope) (string, []any, e
 	}
 	return query, out, nil
 }
+
+// liveResourceCondFor is the drill-down's liveness condition for checkID and
+// its args: liveResourceCond, plus, when scopes are excluded, a resource in
+// one of them, so the drill-down never lists a resource whose finding the
+// control rollup does not count.
+func liveResourceCondFor(checkID string, excl []ExcludedScope) (string, []any) {
+	if len(excl) == 0 {
+		return liveResourceCond, []any{checkID}
+	}
+	tuples := strings.TrimSuffix(strings.Repeat("(?, ?), ", len(excl)), ", ")
+	cond := `(argMax(f.resource_id, f.synced_at) = '' OR argMax(f.resource_id, f.synced_at) NOT IN (
+		SELECT id FROM (
+			SELECT id, asset_type AS type, latest_seen AS last_seen, asset_region, asset_connector FROM (
+				SELECT id, argMax(type, synced_at) AS asset_type, max(last_seen) AS latest_seen,
+					argMax(region, synced_at) AS asset_region,
+					argMax(JSONExtractString(metadata, 'prov_connector_id'), synced_at) AS asset_connector
+				FROM assets
+				WHERE id IN (SELECT resource_id FROM findings WHERE check_id = ? AND resource_id != '' AND ` + NotAlertOnlyCond + `)
+				GROUP BY id
+			)
+		) WHERE NOT (` + asset.EphemeralLivenessCond + `) OR (asset_connector, asset_region) IN (` + tuples + `)
+	))`
+	args := []any{checkID}
+	for _, e := range excl {
+		args = append(args, e.ConnectorID, e.Region)
+	}
+	return cond, args
+}

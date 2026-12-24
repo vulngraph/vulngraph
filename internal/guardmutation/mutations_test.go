@@ -10604,6 +10604,13 @@ var mutations = []Mutation{
 		Why:  "the excluded scopes reach the read but its SQL still counts their findings",
 	},
 	{
+		Guard: "TestService_LiveOnlyListExcludesAdminExcludedRegions", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/service.go",
+		Old:  "\tif f.LiveOnly && f.ExcludedScopes == nil {",
+		New:  "\tif false && f.ExcludedScopes == nil {",
+		Why:  "a control's drill-down lists a resource in an admin-excluded region whose finding the rollup does not count",
+	},
+	{
 		Guard: "TestList_RiskOrderListsUnscoredAssetsLast", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_list_tail.go",
 		Old:  "func hasTail(req ListRequest) bool { return !req.Risk.Any() }",

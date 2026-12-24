@@ -448,7 +448,11 @@ type Filter struct {
 	// no IaC declaration, and no finding whose resource is verified gone (a
 	// finding that names no resource stays). It needs CheckID, which scopes the
 	// asset read; List refuses it without one (ErrLiveOnlyNeedsCheck).
-	LiveOnly       bool
+	LiveOnly bool
+	// ExcludedScopes, with LiveOnly, also drops findings on resources in
+	// admin-excluded regions, as the compliance counts do. Service.List
+	// fills it for a LiveOnly read.
+	ExcludedScopes []ExcludedScope
 	DetectedAfter  time.Time // for scan run findings: only findings after this time
 	DetectedBefore time.Time // for scan run findings: only findings before this time
 	Limit          int

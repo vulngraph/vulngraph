@@ -23,10 +23,10 @@ type AgentWork interface {
 	Revise(ctx context.Context, id string, in agentwork.NewProposal) (agentwork.Proposal, error)
 	Withdraw(ctx context.Context, id string) (agentwork.Proposal, error)
 	Get(ctx context.Context, id string) (agentwork.Proposal, error)
-	List(ctx context.Context, f agentwork.ProposalFilter, mine bool) ([]agentwork.Proposal, error)
+	List(ctx context.Context, f agentwork.ProposalFilter, mine bool) ([]agentwork.Proposal, bool, error)
 	RequestReview(ctx context.Context, proposalID, question, assignee string) (agentwork.WorkItem, error)
 	SubmitReview(ctx context.Context, workItemID, verdict, notes string) (agentwork.Review, error)
-	Queue(ctx context.Context, kinds []string, limit int) ([]agentwork.WorkItem, error)
+	Queue(ctx context.Context, kinds []string, limit int) ([]agentwork.WorkItem, bool, error)
 	Claim(ctx context.Context, id string) (agentwork.WorkItem, error)
 	Complete(ctx context.Context, id, result string) (agentwork.WorkItem, error)
 	Release(ctx context.Context, id string) (agentwork.WorkItem, error)
@@ -149,13 +149,11 @@ func workView(w agentwork.WorkItem) map[string]any {
 }
 
 // limitedList is the list envelope of a tool that reads at most limit rows
-// and takes no cursor: items, and truncated when the read reached its limit,
-// so more may exist (narrow the call to read them).
-func limitedList(items []map[string]any, limit int) map[string]any {
-	if limit <= 0 || limit > agentwork.MaxListLimit {
-		limit = agentwork.MaxListLimit
-	}
-	return map[string]any{"items": items, "returned": len(items), "truncated": len(items) >= limit}
+// and takes no cursor: items, and truncated when the read reached its limit
+// (full, counted before any scope filter), so more may exist (narrow the
+// call to read them).
+func limitedList(items []map[string]any, full bool) map[string]any {
+	return map[string]any{"items": items, "returned": len(items), "truncated": full}
 }
 
 func workViews(items []agentwork.WorkItem) []map[string]any {
@@ -255,7 +253,7 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 			"limit":    intProp(fmt.Sprintf("at most this many (1-%d)", agentwork.MaxListLimit)),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
-			ps, err := work.List(ctx, agentwork.ProposalFilter{Statuses: strListArg(args, "statuses"), Limit: intArg(args, "limit", 0)}, true)
+			ps, full, err := work.List(ctx, agentwork.ProposalFilter{Statuses: strListArg(args, "statuses"), Limit: intArg(args, "limit", 0)}, true)
 			if err != nil {
 				return nil, agentWorkError("list_my_proposals", err)
 			}
@@ -263,7 +261,7 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 			for i, p := range ps {
 				out[i] = proposalView(p)
 			}
-			return limitedList(out, intArg(args, "limit", 0)), nil
+			return limitedList(out, full), nil
 		},
 	})
 	h.register(tool{
@@ -314,11 +312,11 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 			"limit": intProp(fmt.Sprintf("at most this many (1-%d)", agentwork.MaxListLimit)),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
-			items, err := work.Queue(ctx, strListArg(args, "kinds"), intArg(args, "limit", 0))
+			items, full, err := work.Queue(ctx, strListArg(args, "kinds"), intArg(args, "limit", 0))
 			if err != nil {
 				return nil, agentWorkError("get_agent_queue", err)
 			}
-			return limitedList(workViews(items), intArg(args, "limit", 0)), nil
+			return limitedList(workViews(items), full), nil
 		},
 	})
 	h.register(tool{

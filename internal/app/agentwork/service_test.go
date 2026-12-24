@@ -78,7 +78,7 @@ func TestCallerRules(t *testing.T) {
 		"decide as analyst":   {func() error { _, err := svc.Decide(session(auth.RoleAnalyst), someID, StatusApproved, ""); return err }, ErrForbidden},
 		"decide unknown":      {func() error { _, err := svc.Decide(session(auth.RoleAdmin), someID, "executed", ""); return err }, ErrInvalid},
 		"deny without reason": {func() error { _, err := svc.Decide(session(auth.RoleAdmin), someID, StatusDenied, " "); return err }, ErrInvalid},
-		"queue on a session":  {func() error { _, err := svc.Queue(session(auth.RoleAdmin), nil, 0); return err }, ErrNeedsAgent},
+		"queue on a session":  {func() error { _, _, err := svc.Queue(session(auth.RoleAdmin), nil, 0); return err }, ErrNeedsAgent},
 		"claim as viewer":     {func() error { _, err := svc.Claim(agentKey(auth.RoleViewer, "read"), someID); return err }, ErrForbidden},
 		"create work on a key": {func() error {
 			_, err := svc.CreateWork(agentKey(auth.RoleAdmin, "admin"), NewWorkItem{SubjectKind: SubjectFinding, SubjectID: "f", Title: "t"})

@@ -243,7 +243,7 @@ func TestList_AnAccountLimitedCredentialIsNotListedAnotherAgentsCodeFix(t *testi
 	svc := NewService(codeFixListRepo{rows: rows}, planner{})
 	s111, _ := estatescope.New([]string{"111"})
 
-	got, err := svc.List(estatescope.With(agentKey(auth.RoleAdmin, "admin"), s111), ProposalFilter{}, false)
+	got, _, err := svc.List(estatescope.With(agentKey(auth.RoleAdmin, "admin"), s111), ProposalFilter{}, false)
 	require.NoError(t, err)
 	var ids []string
 	for _, p := range got {
@@ -251,7 +251,7 @@ func TestList_AnAccountLimitedCredentialIsNotListedAnotherAgentsCodeFix(t *testi
 	}
 	assert.ElementsMatch(t, []string{"a", "c"}, ids, "another agent's code fix, which names a repo, is not listed")
 
-	got, err = svc.List(session(auth.RoleViewer), ProposalFilter{}, false)
+	got, _, err = svc.List(session(auth.RoleViewer), ProposalFilter{}, false)
 	require.NoError(t, err)
 	assert.Len(t, got, 3, "people see every proposal")
 }

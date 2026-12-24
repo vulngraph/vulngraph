@@ -4802,8 +4802,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestQueue_AccountLimitedAgentSeesOnlyItsAccountsReviews", Pkg: "./internal/app/agentwork",
 		File: "internal/app/agentwork/service_work.go",
-		Old:  "\tif !scoped {\n\t\treturn items, nil\n\t}\n",
-		New:  "\tif true {\n\t\treturn items, nil\n\t}\n",
+		Old:  "\tif !scoped {\n\t\treturn items, full, nil\n\t}\n",
+		New:  "\tif true {\n\t\treturn items, full, nil\n\t}\n",
 		Why:  "an account-limited agent could read, in a review item's title, the plan of a change in an account it cannot see",
 	},
 	{
@@ -11869,8 +11869,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestLimitedList_IsTheListEnvelope", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_agent.go",
-		Old:  "\"truncated\": len(items) >= limit}",
-		New:  "\"truncated\": limit < 0}",
+		Old:  "\"truncated\": full}",
+		New:  "\"truncated\": !full && full}",
 		Why:  "get_agent_queue and list_my_proposals say nothing when the read reached its limit, so a full page reads as the whole queue",
 	},
 	{
@@ -11914,6 +11914,13 @@ var mutations = []Mutation{
 		Old:  "\treturn k.Kind > o.Kind\n",
 		New:  "\treturn false\n",
 		Why:  "one asset's new_asset and new_exposure at one instant share a page key, so a page boundary between them skips one",
+	},
+	{
+		Guard: "TestQueue_AccountLimitedAgentSeesOnlyItsAccountsReviews", Pkg: "./internal/app/agentwork",
+		File: "internal/app/agentwork/service_work.go",
+		Old:  "\t\tout = append(out, w)\n\t}\n\treturn out, full, nil\n",
+		New:  "\t\tout = append(out, w)\n\t}\n\treturn out, len(out) >= limit, nil\n",
+		Why:  "get_agent_queue counts what the scope filter kept, so a full read cut by scope reads as the whole queue",
 	},
 	{
 		Guard: "TestEveryPagedToolPagesARealList", Pkg: "./internal/app/mcp",

@@ -358,33 +358,36 @@ func (s *Service) proposalInScope(ctx context.Context, c caller, p Proposal) err
 	return nil
 }
 
-// List returns proposals, newest first. mine limits an agent to its own.
-func (s *Service) List(ctx context.Context, f ProposalFilter, mine bool) ([]Proposal, error) {
+// List returns proposals, newest first. mine limits an agent to its own. full
+// reports that the read returned as many proposals as its limit, counted
+// before the scope filter drops any, so more may exist.
+func (s *Service) List(ctx context.Context, f ProposalFilter, mine bool) (ps []Proposal, full bool, err error) {
 	c, err := callerFrom(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("List: %w", err)
+		return nil, false, fmt.Errorf("List: %w", err)
 	}
 	if mine {
 		if c.agent == "" {
-			return nil, fmt.Errorf("List: %w", ErrNeedsAgent)
+			return nil, false, fmt.Errorf("List: %w", ErrNeedsAgent)
 		}
 		f.Agent = c.agent
 	}
 	for _, st := range f.Statuses {
 		if !validProposalStatus(st) {
-			return nil, fmt.Errorf("List: %w: unknown status %q", ErrInvalid, st)
+			return nil, false, fmt.Errorf("List: %w: unknown status %q", ErrInvalid, st)
 		}
 	}
 	f.Limit = clampLimit(f.Limit)
 	out, err := s.repo.ListProposals(ctx, f)
+	full = len(out) >= f.Limit
 	if err != nil {
-		return nil, fmt.Errorf("List: %w", err)
+		return nil, false, fmt.Errorf("List: %w", err)
 	}
 	if _, scoped := estatescope.From(ctx); scoped {
 		// A code fix names a repo, which belongs to no account: not another agent's, and not even a listing's.
 		out = slices.DeleteFunc(out, func(p Proposal) bool { return p.Kind == ProposalCodeFix && p.Agent != c.agent })
 	}
-	return out, nil
+	return out, full, nil
 }
 
 func validProposalStatus(s string) bool {

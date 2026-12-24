@@ -427,8 +427,8 @@ func TestStagedContextBudgetBeforeDecodingAndAnonymousFiles(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		require.NoError(t, s.appendInput(s.input, asset.Asset{ID: fmt.Sprint(i), Type: "iam_role"}))
 	}
-	require.ErrorIs(t, s.CheckContext([]string{"iam_role"}, nil, 20, 1<<20), ErrStagedBudget)
-	require.ErrorIs(t, s.CheckContext([]string{"iam_role"}, nil, 100, 10), ErrStagedBudget)
+	require.ErrorIs(t, s.CheckContext([]string{"iam_role"}, nil, 20, 1<<20, true), ErrStagedBudget)
+	require.ErrorIs(t, s.CheckContext([]string{"iam_role"}, nil, 100, 10, true), ErrStagedBudget)
 	require.Zero(t, s.Stats().ReplayRows, "reject incomplete context before decoding any page")
-	require.NoError(t, s.CheckContext([]string{"iam_role"}, nil, 100, 1<<20))
+	require.NoError(t, s.CheckContext([]string{"iam_role"}, nil, 100, 1<<20, true))
 }

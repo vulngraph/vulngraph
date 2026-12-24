@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/enrichcache"
@@ -17,15 +18,37 @@ type enrichmentCheckReader interface {
 	EnrichmentCheckPage(context.Context, finding.SweepRange, string, int, time.Time, []string) (finding.SweepKeyPage, []finding.EnrichmentCheck, error)
 }
 
+// A drift check reads each finding's graph signals and peers, a few reads per
+// finding, so a source page of thousands of findings outlived the sweep job's
+// five-minute deadline and failed whole: nothing it had checked was kept, and
+// the retry checked the same page again. A page now stops checking once
+// checkPageBudget is spent, or checkDeadlineReserve before the job's deadline,
+// and returns only the findings it checked, so the cursor advances past them
+// and no further.
+const (
+	checkPageBudget      = 90 * time.Second
+	checkDeadlineReserve = 30 * time.Second
+)
+
 type enrichmentSweepChecker struct {
 	worker   *EnrichWorker
 	findings enrichmentCheckReader
+	// now is the clock the page budget is measured on; nil is time.Now.
+	now func() time.Time
 }
 
 // Page filters drift admission only. The raw page still owns progress. Dirty
 // rows are fetched again by the ordinary processor; this narrow projection must
 // never become a scoring/persistence payload or an acknowledgement of pending work.
 func (c *enrichmentSweepChecker) Page(ctx context.Context, scope finding.SweepRange, after string, limit int, before time.Time) (finding.SweepKeyPage, []string, error) {
+	now := c.now
+	if now == nil {
+		now = time.Now
+	}
+	stop := now().Add(checkPageBudget)
+	if deadline, ok := ctx.Deadline(); ok && deadline.Add(-checkDeadlineReserve).Before(stop) {
+		stop = deadline.Add(-checkDeadlineReserve)
+	}
 	keys := append([]string{finding.SecretValidityKey}, rootCauseMetaKeys[scope.Source]...)
 	if scope.Source == "cspm" {
 		keys = append(keys, finding.GKEOpenEndpointKey)
@@ -44,18 +67,19 @@ func (c *enrichmentSweepChecker) Page(ctx context.Context, scope finding.SweepRa
 		}
 		delete(wanted, row.ID)
 	}
-	var peers map[string]string
-	if scorer, ok := c.worker.enrich.(interface {
+	scorer, _ := c.worker.enrich.(interface {
 		PeerInputsForChecks(context.Context, []finding.EnrichmentCheck) map[string]string
-	}); ok {
-		peers = scorer.PeerInputsForChecks(ctx, rows)
-	}
+	})
 	var needed []string
 	for start := 0; start < len(rows); start += finding.EnrichmentCheckLimit {
 		if err := ctx.Err(); err != nil {
 			return finding.SweepKeyPage{}, nil, fmt.Errorf("check enrichment inputs: %w", err)
 		}
 		part := rows[start:min(start+finding.EnrichmentCheckLimit, len(rows))]
+		var peers map[string]string
+		if scorer != nil {
+			peers = scorer.PeerInputsForChecks(ctx, part)
+		}
 		ids := make([]string, 0, len(part))
 		for _, row := range part {
 			ids = append(ids, row.ID)
@@ -66,11 +90,14 @@ func (c *enrichmentSweepChecker) Page(ctx context.Context, scope finding.SweepRa
 				cache[id] = entry
 			}
 		}
-		for _, row := range part {
-			f := finding.Finding{ID: row.ID, Source: row.Source, Type: row.Type, Severity: row.Severity, ResourceID: row.ResourceID, CheckID: row.CheckID, ResolvedAt: row.ResolvedAt, Score: row.Score, KnownExploited: row.KnownExploited, Metadata: row.Metadata}
+		for i, row := range part {
 			if err := ctx.Err(); err != nil {
 				return finding.SweepKeyPage{}, nil, fmt.Errorf("check enrichment inputs: %w", err)
 			}
+			if start+i > 0 && !now().Before(stop) {
+				return checkedPrefix(page, rows[start+i-1].ID), needed, nil
+			}
+			f := finding.Finding{ID: row.ID, Source: row.Source, Type: row.Type, Severity: row.Severity, ResourceID: row.ResourceID, CheckID: row.CheckID, ResolvedAt: row.ResolvedAt, Score: row.Score, KnownExploited: row.KnownExploited, Metadata: row.Metadata}
 			if f.Resolved() || f.AlertOnly() {
 				continue
 			}
@@ -86,4 +113,14 @@ func (c *enrichmentSweepChecker) Page(ctx context.Context, scope finding.SweepRa
 		return finding.SweepKeyPage{}, nil, fmt.Errorf("check enrichment inputs: %w", err)
 	}
 	return page, needed, nil
+}
+
+// checkedPrefix is the page cut after its last checked finding, last. The
+// sweep resumes after last, so the unchecked rest is read again, never passed.
+func checkedPrefix(page finding.SweepKeyPage, last string) finding.SweepKeyPage {
+	end := slices.Index(page.IDs, last) + 1
+	page.IDs = page.IDs[:end]
+	page.AfterID = last
+	page.Done = false
+	return page
 }

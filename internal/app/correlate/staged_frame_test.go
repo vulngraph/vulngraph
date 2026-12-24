@@ -44,7 +44,7 @@ func TestCompactFrameKeepsOriginalContextAdmissionCharge(t *testing.T) {
 	require.NoError(t, s.appendInput(s.input, row))
 	ref := s.groups[row.Type][""][0]
 	require.Less(t, ref.size, ref.charge)
-	require.ErrorIs(t, s.CheckContext([]string{row.Type}, nil, 2, ref.charge-1), ErrStagedBudget)
-	require.NoError(t, s.CheckContext([]string{row.Type}, nil, 2, ref.charge))
+	require.ErrorIs(t, s.CheckContext([]string{row.Type}, nil, 2, ref.charge-1, true), ErrStagedBudget)
+	require.NoError(t, s.CheckContext([]string{row.Type}, nil, 2, ref.charge, true))
 	require.Equal(t, dbutil.CHWriteMaxRows, DefaultStagedViewLimits().PageRows, "avoid a partial second insert per publication page")
 }

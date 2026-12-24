@@ -26,6 +26,7 @@ var pagedCalls = []pagedCall{
 	{"list_notes", map[string]any{"claims": "all", "limit": 1}},
 	{"list_note_suggestions", map[string]any{"limit": 1}},
 	{"get_compliance", map[string]any{"framework": "cis-aws", "limit": 1}},
+	{"get_compliance", map[string]any{"control": "CIS-AWS-4.1", "check_id": "aws-ec2-public-ip", "limit": 1}},
 }
 
 // pagedToolsHandler registers every paged tool over fakes that return at
@@ -91,6 +92,7 @@ func TestEveryPagedToolPagesARealList(t *testing.T) {
 			var tr truncation
 			require.NoError(t, json.Unmarshal(out[truncatedKey], &tr))
 			require.True(t, tr.NextCursorDropped)
+			require.NotContains(t, tr.HowToPage, "does not page", "the hint for a paged form says how to page")
 		})
 	}
 }

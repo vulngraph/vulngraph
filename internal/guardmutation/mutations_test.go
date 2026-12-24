@@ -11777,6 +11777,13 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestEveryPagedToolPagesARealList", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_compliance.go",
+		Old:  "\t\treturn \"items\"\n",
+		New:  "\t\treturn \"\"\n",
+		Why:  "get_compliance's control form keeps next_cursor on a capped page of a check's resources, so about a third of them are never read, and the hint says the form does not page",
+	},
+	{
+		Guard: "TestEveryPagedToolPagesARealList", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_list_assets.go",
 		Old:  "pages:       \"items\",",
 		New:  "pages:       \"assets\",",
@@ -13108,8 +13115,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestGetCompliance_FrameworkPagesEveryRequirement", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_compliance.go",
-		Old:  "\t\t\t\treturn \"requirements\"\n",
-		New:  "\t\t\t\treturn \"\"\n",
+		Old:  "\t\treturn \"requirements\"\n",
+		New:  "\t\treturn \"\"\n",
 		Why:  "the over-cap hint for a framework names no limit to page with, so the cut requirements read as unreachable",
 	},
 	{

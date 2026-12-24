@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
 func allow(action, resource string) EffectivePermission {
@@ -63,28 +65,39 @@ func TestScopeAccount(t *testing.T) {
 
 func TestIdentityAdmin(t *testing.T) {
 	all := Policy{Type: PolicyIdentity, Document: `{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}`}
+	observed := map[string]string{"policies": "[]", "permission_boundary_complete": "true"}
 	tests := []struct {
 		name string
 		p    Principal
 		want bool
+		meta map[string]string // the asset's metadata; nil is an observed role
 	}{
-		{"allow everything", Principal{Provider: "aws", Policies: []Policy{all}}, true},
+		{"allow everything", Principal{Provider: "aws", Policies: []Policy{all}}, true, nil},
+		{"a narrow guardrail deny does not make it less", Principal{Provider: "aws", Policies: []Policy{all,
+			{Type: PolicyIdentity, Document: `{"Statement":[{"Effect":"Deny","Action":"organizations:LeaveOrganization","Resource":"*"}]}`}}}, true, nil},
+		{"own policies not read", Principal{Provider: "aws", Policies: []Policy{all}}, false, map[string]string{"permission_boundary_complete": "true"}},
+		{"own policies empty", Principal{Provider: "aws", Policies: []Policy{all}}, false, map[string]string{"policies": "", "permission_boundary_complete": "true"}},
 		{"an SCP does not make it less than admin", Principal{Provider: "aws", Policies: []Policy{all,
-			{Type: PolicySCP, Document: `{"Statement":[{"Effect":"Allow","Action":"iam:*","Resource":"*"}]}`}}}, true},
+			{Type: PolicySCP, Document: `{"Statement":[{"Effect":"Allow","Action":"iam:*","Resource":"*"}]}`}}}, true, nil},
 		{"a boundary does", Principal{Provider: "aws", Policies: []Policy{all,
-			{Type: PolicyBoundary, Document: `{"Statement":[{"Effect":"Allow","Action":"s3:*","Resource":"*"}]}`}}}, false},
+			{Type: PolicyBoundary, Document: `{"Statement":[{"Effect":"Allow","Action":"s3:*","Resource":"*"}]}`}}}, false, nil},
 		{"an identity deny does", Principal{Provider: "aws", Policies: []Policy{all,
-			{Type: PolicyIdentity, Document: `{"Statement":[{"Effect":"Deny","Action":"iam:*","Resource":"*"}]}`}}}, false},
+			{Type: PolicyIdentity, Document: `{"Statement":[{"Effect":"Deny","Action":"iam:*","Resource":"*"}]}`}}}, false, nil},
 		{"one service on everything is not", Principal{Provider: "aws", Policies: []Policy{
-			{Type: PolicyIdentity, Document: `{"Statement":[{"Effect":"Allow","Action":"iam:*","Resource":"*"}]}`}}}, false},
+			{Type: PolicyIdentity, Document: `{"Statement":[{"Effect":"Allow","Action":"iam:*","Resource":"*"}]}`}}}, false, nil},
 		{"everything on one resource is not", Principal{Provider: "aws", Policies: []Policy{
-			{Type: PolicyIdentity, Document: `{"Statement":[{"Effect":"Allow","Action":"*","Resource":"arn:aws:s3:::b"}]}`}}}, false},
-		{"not AWS", Principal{Provider: "gcp", Policies: []Policy{all}}, false},
-		{"no policies", Principal{Provider: "aws"}, false},
+			{Type: PolicyIdentity, Document: `{"Statement":[{"Effect":"Allow","Action":"*","Resource":"arn:aws:s3:::b"}]}`}}}, false, nil},
+		{"not AWS", Principal{Provider: "gcp", Policies: []Policy{all}}, false, nil},
+		{"no policies", Principal{Provider: "aws"}, false, nil},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, identityAdmin(tc.p))
+			meta := tc.meta
+			if meta == nil {
+				meta = observed
+			}
+			a := asset.Asset{ID: "arn:aws:iam::111:role/r", Type: "iam_role", Provider: asset.ProviderAWS, Metadata: meta}
+			require.Equal(t, tc.want, identityAdmin(a, tc.p))
 		})
 	}
 }

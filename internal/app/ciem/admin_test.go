@@ -253,17 +253,25 @@ func adminWith(denies ...string) AdminVerdict {
 func TestAnalyze_AdminWithAGuardrailDenyIsOneAdmin(t *testing.T) {
 	const target = "arn:aws:iam::111:role/ops-admin"
 	leaveOrg := map[string]any{"Effect": "Deny", "Action": "organizations:LeaveOrganization", "Resource": "*"}
+	stopLoggingNoMFA := map[string]any{"Effect": "Deny", "Action": "cloudtrail:StopLogging", "Resource": "*",
+		"Condition": map[string]any{"BoolIfExists": map[string]any{"aws:MultiFactorAuthPresent": "false"}}}
 	assume := allowStatement("sts:AssumeRole", target)
+	standalone := orgAsset(t, AWSOrganizationEvidence{AccountID: adminAccount, Applicability: "exempt", Reason: "standalone", Complete: true})
 	for _, tc := range []struct {
 		name string
 		org  asset.Asset
+		deny map[string]any // the admin's own guardrail
 	}{
-		{"standalone account", orgAsset(t, AWSOrganizationEvidence{AccountID: adminAccount, Applicability: "exempt", Reason: "standalone", Complete: true})},
-		{"guardrail SCP", orgAsset(t, orgMember(orgLevel(adminAccount, "r-root", scpGuardrails), orgLevel("r-root", "", orgFullDocument)))},
+		{"standalone account", standalone, leaveOrg},
+		{"guardrail SCP", orgAsset(t, orgMember(orgLevel(adminAccount, "r-root", scpGuardrails), orgLevel("r-root", "", orgFullDocument))), leaveOrg},
+		// Condition-gated guardrails that cover no privilege-relevant action:
+		// the tier weighs them as the admin signal does.
+		{"conditional region-lock SCP", orgAsset(t, orgMember(orgLevel(adminAccount, "r-root", scpRegionLock), orgLevel("r-root", "", orgFullDocument))), leaveOrg},
+		{"conditional cloudtrail:StopLogging deny", standalone, stopLoggingNoMFA},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			trust := `{"Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::111:role/hopper"},"Action":"sts:AssumeRole"}]}`
-			admin := adminPrincipal(target, "iam_role", policySet(t, policyEntry(t, "identity", allowAll, leaveOrg)), map[string]string{"trust_policy": trust})
+			admin := adminPrincipal(target, "iam_role", policySet(t, policyEntry(t, "identity", allowAll, tc.deny)), map[string]string{"trust_policy": trust})
 			hopper := adminPrincipal("arn:aws:iam::111:role/hopper", "iam_role", policySet(t, policyEntry(t, "identity", assume)), nil)
 			res := AnalyzeIAMAssets(context.Background(), []asset.Asset{admin, hopper, tc.org})
 
@@ -288,6 +296,38 @@ func TestAnalyze_AdminWithAGuardrailDenyIsOneAdmin(t *testing.T) {
 			require.Equal(t, EscalationProven, chain.Escalation, "a chain into an admin is proven, not unknown: %s", chain.EscalationDetail)
 		})
 	}
+}
+
+// A user whose own policies were not read is no admin, whatever its groups
+// hold: an unread policy may carry the Deny that makes it less. Its tier and
+// admin signal are unknown and it is no identity admin, so nothing is dropped
+// on its account.
+func TestAnalyze_UnreadOwnPoliciesAreNeverAdminFromGroups(t *testing.T) {
+	standalone := orgAsset(t, AWSOrganizationEvidence{AccountID: adminAccount, Applicability: "exempt", Reason: "standalone", Complete: true})
+	u := adminPrincipal("arn:aws:iam::111:user/grouped", "iam_user", "", map[string]string{
+		MetaGroupPolicies: policySet(t, policyEntry(t, "identity", allowAll)),
+	})
+	res := AnalyzeIAMAssets(context.Background(), []asset.Asset{u, standalone})
+	require.Equal(t, AdminVerdict{}, res.Admin[u.ID])
+	require.Equal(t, TierVerdict{TierUnknown, TierSourceNoPermData}, res.Tiers[u.ID])
+	require.False(t, res.proof.identityAdmin[u.ID], "never an identity admin, so no finding or chain of its account is dropped")
+	p, err := principalFromAsset(u)
+	require.NoError(t, err)
+	require.Empty(t, p.Policies, "the groups' grants never stand in for the user's own unread policies")
+
+	// An empty own-policies value with an admin group: the group grant is
+	// evaluated, but the principal is not graded admin, so its findings keep
+	// their severity rather than being capped as an admin's.
+	empty := adminPrincipal("arn:aws:iam::111:user/empty", "iam_user", "", map[string]string{
+		"policies": "", MetaGroupPolicies: policySet(t, policyEntry(t, "identity", allowAll)),
+	})
+	res = AnalyzeIAMAssets(context.Background(), []asset.Asset{empty, standalone})
+	require.Equal(t, AdminVerdict{}, res.Admin[empty.ID])
+	require.Equal(t, TierUnknown, res.Tiers[empty.ID].Tier)
+	require.False(t, res.proof.identityAdmin[empty.ID])
+	require.NotEmpty(t, res.Findings)
+	require.True(t, slices.ContainsFunc(res.Findings, func(f PrivescFinding) bool { return f.Severity != SeverityLow }),
+		"an unobserved principal is never capped as an admin")
 }
 
 func TestAnalyze_AdminVerdictOnlyForAWSRolesAndUsers(t *testing.T) {
@@ -368,10 +408,9 @@ func TestAnalyze_EmptyPoliciesUserIsUnknown(t *testing.T) {
 		tier string
 	}{
 		{"groups not read", map[string]string{"policies": "", MetaGroupPoliciesComplete: "false", MetaGroupPolicies: ""}, TierUnknown},
-		// The tier keeps reading presence (compliance's projection reduces
-		// the documents to "" before Graded sees them); the admin signal is
-		// never stated from an empty value.
-		{"groups read, in none", map[string]string{"policies": ""}, TierStandard},
+		// Neither the tier nor the admin signal is stated from an empty value
+		// (Graded alone keeps reading presence, for compliance's projection).
+		{"groups read, in none", map[string]string{"policies": ""}, TierUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			u := adminPrincipal("arn:aws:iam::111:user/blank", "iam_user", "", tc.meta)
@@ -386,4 +425,20 @@ func TestAnalyze_EmptyPoliciesUserIsUnknown(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, slices.ContainsFunc(p.Policies, func(pol Policy) bool { return pol.Type == PolicyIdentity && pol.Incomplete }),
 		"the unread group policies join the principal even when its own policies are empty")
+}
+
+// A user whose groups were not read is never graded and never an identity
+// admin, whatever tier a stored row carries and whatever its own policies
+// grant.
+func TestUserWithUnreadGroupsIsNeitherGradedNorIdentityAdmin(t *testing.T) {
+	u := asset.Asset{ID: "arn:aws:iam::111:user/u", Type: "iam_user", Provider: asset.ProviderAWS, Metadata: map[string]string{
+		MetaPrivilegeTier: TierStandard, "policies": "[]", MetaAWSOrganizationComplete: "true", MetaGroupPoliciesComplete: "false",
+	}}
+	require.False(t, Graded(u), "a stored standard tier does not grade a user whose groups were not read")
+
+	all := Policy{Type: PolicyIdentity, Document: `{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}`}
+	require.False(t, identityAdmin(u, Principal{Provider: "aws", Policies: []Policy{all}}))
+	u.Metadata[MetaGroupPoliciesComplete] = "true"
+	require.True(t, Graded(u))
+	require.True(t, identityAdmin(u, Principal{Provider: "aws", Policies: []Policy{all}}))
 }

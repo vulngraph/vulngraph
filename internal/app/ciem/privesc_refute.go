@@ -12,18 +12,19 @@ import (
 const maxGapsNamed = 5
 
 // identityAdmin reports an AWS principal whose own identity policies, under
-// its permissions boundary, allow every action on every resource with nothing
-// carved out. Service control policies are left out on purpose: they bind
-// every principal of the account alike (and never the management account), so
-// they cannot make one principal of the account more privileged than another.
-func identityAdmin(p Principal) bool {
-	if p.Provider != "aws" {
+// its permissions boundary, are admin (awsPolicyTier: an Allow of every action
+// on every resource that no Deny takes away). Service control policies are left
+// out on purpose: they bind every principal of the account alike (and never the
+// management account), so they cannot make one principal of the account more
+// privileged than another. A principal whose own permissions were not fully
+// read is never one (awsOwnPermissionsObserved): an unread policy may hold the
+// Deny that would make it less.
+func identityAdmin(a asset.Asset, p Principal) bool {
+	if p.Provider != "aws" || !awsOwnPermissionsObserved(a) {
 		return false
 	}
-	own := p
-	own.Policies = slices.DeleteFunc(slices.Clone(p.Policies), func(pol Policy) bool { return pol.Type == PolicySCP })
-	perms, err := EvaluateEffectivePermissions(own)
-	return err == nil && awsPrincipalTier(perms) == tierAdmin
+	own := slices.DeleteFunc(slices.Clone(p.Policies), func(pol Policy) bool { return pol.Type == PolicySCP })
+	return awsPolicyTier(own) == tierAdmin
 }
 
 // pending builds the proof of one assume-chain path of principal a.

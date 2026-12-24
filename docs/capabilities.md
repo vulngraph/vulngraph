@@ -194,11 +194,11 @@ read, or when a privilege-relevant Deny is Condition-gated, limited to some reso
 Resource list or a NotResource), or one of `sts:AssumeRole` or `organizations:*` alone. A
 principal whose grants hold nothing as wide as `*` on `*` is known not admin even when its
 boundary or SCPs were not read: those only ever narrow a grant. The CIEM `admin` privilege tier
-judges Denies by the same rule, so an AdministratorAccess role under a guardrail Deny is an
-admin source (no self-escalation findings, never `can_escalate_to_admin`) and an admin target
-(a chain into it is a proven escalation). The tier is only stricter where its evaluation is
-approximate (a Condition-gated Deny, unread SCPs), so every admin-tier principal is
-`is_admin`, but not the reverse.
+judges Denies by the same rule, Condition-gated ones included, so an AdministratorAccess role
+under a guardrail Deny or a region lock is an admin source (no self-escalation findings, never
+`can_escalate_to_admin`) and an admin target (a chain into it is a proven escalation). A
+principal whose own policies were not read, or a user whose groups were not read, is never in
+the admin tier, whatever its groups grant: its tier is unknown, like its admin signal.
 
 For GCS, the bucket's `inherited` public-access prevention setting is not itself a verdict.
 The collector reads the nearest configured boolean policy in the project, folder and

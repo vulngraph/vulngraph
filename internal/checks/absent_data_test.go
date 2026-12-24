@@ -2130,7 +2130,7 @@ func TestChecksNeverFireOnAbsentData(t *testing.T) {
 		{
 			name: "aws-elb-http-no-https-redirect", check: awsELBHTTPNoHTTPSRedirect,
 			violating: map[string]string{"type": "application", "http_listeners_without_https_redirect": "80"},
-			compliant: map[string]string{"type": "application", "http_listeners_without_https_redirect": ""},
+			compliant: map[string]string{"type": "application", "http_listeners_without_https_redirect": "none"},
 			// A failed DescribeRules leaves the verdict out.
 			unknown: map[string]string{"type": "application", "plaintext_listeners": "HTTP:80"},
 		},

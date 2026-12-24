@@ -174,8 +174,8 @@ func awsNetLoadBalancer(r Resource, ix *Index) (translation, bool) {
 var awsNetListenerTypes = []string{"aws_lb_listener", "aws_alb_listener"}
 
 // awsNetListeners writes listener_count, plaintext_listeners,
-// tls_listener_policies and, for an ALB, http_listeners_without_https_redirect,
-// in listenerPosture's encoding. Any listener this cannot read — an unknown
+// tls_listener_policies and, for an ALB, http_listeners_without_https_redirect
+// and http_listeners_with_https_redirect, in listenerPosture's encoding. Any listener this cannot read — an unknown
 // protocol or port, or one that may attach to this balancer — leaves all of
 // them out.
 func awsNetListeners(m meta, r Resource, ix *Index, lbType string) {
@@ -221,7 +221,7 @@ func awsNetListeners(m meta, r Resource, ix *Index, lbType string) {
 		}
 	}
 	sort.SliceStable(ls, func(i, j int) bool { return ls[i].port < ls[j].port })
-	var plaintext, policies, noRedirect []string
+	var plaintext, policies, noRedirect, redirect []string
 	redirectKnown := true
 	for _, l := range ls {
 		port := strconv.FormatInt(l.port, 10)
@@ -234,7 +234,9 @@ func awsNetListeners(m meta, r Resource, ix *Index, lbType string) {
 		}
 		if lbType == "application" && l.proto == "HTTP" {
 			redirectKnown = redirectKnown && l.readable
-			if !l.redirect {
+			if l.redirect {
+				redirect = append(redirect, port)
+			} else {
 				noRedirect = append(noRedirect, port)
 			}
 		}
@@ -243,8 +245,19 @@ func awsNetListeners(m meta, r Resource, ix *Index, lbType string) {
 	m["plaintext_listeners"] = strings.Join(plaintext, ",")
 	m["tls_listener_policies"] = strings.Join(policies, ",")
 	if lbType == "application" && redirectKnown {
-		m["http_listeners_without_https_redirect"] = strings.Join(noRedirect, ",")
+		m["http_listeners_without_https_redirect"] = portList(noRedirect)
+		m["http_listeners_with_https_redirect"] = portList(redirect)
 	}
+}
+
+// portList renders listener ports for the HTTPS-redirect keys: "none" for no
+// port, so a read that found none is never the empty value of a key that was
+// not read.
+func portList(ports []string) string {
+	if len(ports) == 0 {
+		return "none"
+	}
+	return strings.Join(ports, ",")
 }
 
 // awsNetRedirectsToHTTPS is redirectsToHTTPS over an HTTP listener's

@@ -336,6 +336,10 @@ func TestEvidenceSpecKeepsEveryHookKey(t *testing.T) {
 // misses is still put on the asset here: the projected sample then loses it
 // and disagrees with the full asset.
 var hookEvidence = map[string]map[string][]string{
+	"aws-elb-http-no-https-redirect": {
+		"type":                                  {"application", "network"},
+		"http_listeners_without_https_redirect": {"none", "80", ""},
+	},
 	"aws-elbv2-listener-no-fips-tls": elbv2Evidence,
 	"aws-elbv2-listener-no-pqc-tls":  elbv2Evidence,
 	"aws-cloudfront-no-pqc-tls": {

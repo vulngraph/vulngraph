@@ -112,6 +112,26 @@ func TestCollectLoadBalancers_ALBPosture(t *testing.T) {
 	require.Equal(t, "HTTP:80,HTTP:8080", md["plaintext_listeners"])
 	require.Equal(t, "HTTPS:443=ELBSecurityPolicy-2016-08", md["tls_listener_policies"])
 	require.Equal(t, "8080", md["http_listeners_without_https_redirect"])
+	require.Equal(t, "80", md["http_listeners_with_https_redirect"])
+}
+
+// Every HTTP listener redirecting is written "none", never the empty value an
+// unread key could be confused with; the redirecting ports are listed apart.
+func TestCollectLoadBalancers_AllRedirectIsNone(t *testing.T) {
+	f := albFake(fakeELBv2Detail{
+		listenerPages: map[string][][]elbv2types.Listener{"arn:alb": {{listener("l-80", elbv2types.ProtocolEnumHttp, 80, "", redirectTo("HTTPS"))}}},
+		rules:         map[string][]elbv2types.Rule{"l-80": {{IsDefault: awssdk.Bool(true), Actions: []elbv2types.Action{redirectTo("HTTPS")}}}},
+	})
+	got, _, err := collectLoadBalancers(context.Background(), f, "eu-west-1", "1", time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "none", got[0].Metadata["http_listeners_without_https_redirect"])
+	require.Equal(t, "80", got[0].Metadata["http_listeners_with_https_redirect"])
+
+	f = albFake(fakeELBv2Detail{listenerPages: map[string][][]elbv2types.Listener{"arn:alb": {{}}}})
+	got, _, err = collectLoadBalancers(context.Background(), f, "eu-west-1", "1", time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "none", got[0].Metadata["http_listeners_without_https_redirect"], "no HTTP listener: none")
+	require.Equal(t, "none", got[0].Metadata["http_listeners_with_https_redirect"])
 }
 
 // access_logs_s3_enabled is an ALB key: an NLB's attribute of the same name is
@@ -139,6 +159,7 @@ func TestCollectLoadBalancers_FailedReadsOmitTheirKeys(t *testing.T) {
 		require.NoError(t, err)
 		require.NotContains(t, got[0].Metadata, "http_listeners_without_https_redirect",
 			"an unread rule set is not a listener that redirects")
+		require.NotContains(t, got[0].Metadata, "http_listeners_with_https_redirect")
 		require.Equal(t, "HTTP:80", got[0].Metadata["plaintext_listeners"])
 	})
 	t.Run("attributes", func(t *testing.T) {
@@ -154,7 +175,7 @@ func TestCollectLoadBalancers_FailedReadsOmitTheirKeys(t *testing.T) {
 		f := albFake(fakeELBv2Detail{listenerErr: errors.New("AccessDenied")})
 		got, _, err := collectLoadBalancers(context.Background(), f, "eu-west-1", "1", time.Now())
 		require.NoError(t, err)
-		for _, k := range []string{"listener_count", "plaintext_listeners", "tls_listener_policies", "http_listeners_without_https_redirect"} {
+		for _, k := range []string{"listener_count", "plaintext_listeners", "tls_listener_policies", "http_listeners_without_https_redirect", "http_listeners_with_https_redirect"} {
 			require.NotContains(t, got[0].Metadata, k)
 		}
 	})

@@ -14097,6 +14097,20 @@ var mutations = []Mutation{
 		New:  "Msg(\"explore: unconfirmed admin count unread\")\n\t\treturn AdminUnconfirmed{Known: true}",
 		Why:  "a failed unconfirmed-admin count reads as none, so an admin answer says nothing is left out when it does not know",
 	},
+	{
+		Guard: "TestELBHTTPRedirect_UnreadIsNeverClean", Pkg: "./internal/checks",
+		File: "internal/checks/aws_elb.go",
+		Old:  "return !lbType(a, lbTypeApplication) || a.Metadata[\"http_listeners_without_https_redirect\"] != \"\"",
+		New:  "return true",
+		Why:  "a legacy empty redirect value settles the check, so a balancer whose rules were never read can close its finding as fixed",
+	},
+	{
+		Guard: "TestCollectLoadBalancers_AllRedirectIsNone", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/elb_detail.go",
+		Old:  "\tif len(ports) == 0 {\n\t\treturn \"none\"\n",
+		New:  "\tif len(ports) == 0 {\n\t\treturn \"\"\n",
+		Why:  "every HTTP listener redirecting is written as the empty value, which reads the same as a key nobody read",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

@@ -77,12 +77,31 @@ var awsELBHTTPNoHTTPSRedirect = Check{
 	Provider:    asset.ProviderAWS,
 	AssetType:   "load_balancer",
 	Violates: func(a asset.Asset) bool {
-		return lbType(a, lbTypeApplication) && len(listedValues(a, "http_listeners_without_https_redirect")) > 0
+		return lbType(a, lbTypeApplication) && len(redirectlessPorts(a)) > 0
+	},
+	// A present but empty value is a row written before "none" was: it cannot
+	// tell every listener redirecting from a listing that was not read, so it
+	// settles nothing, and an absent value is unread.
+	Conclusive: func(a asset.Asset) bool {
+		return !lbType(a, lbTypeApplication) || a.Metadata["http_listeners_without_https_redirect"] != ""
 	},
 	SeverityFor: exposureGraded,
 	EvidenceFor: func(a asset.Asset) map[string]string {
-		return map[string]string{"http_listeners_without_https_redirect": a.Metadata["http_listeners_without_https_redirect"], "scheme": a.Metadata["scheme"]}
+		return map[string]string{
+			"http_listeners_without_https_redirect": a.Metadata["http_listeners_without_https_redirect"],
+			"http_listeners_with_https_redirect":    a.Metadata["http_listeners_with_https_redirect"],
+			"scheme":                                a.Metadata["scheme"],
+		}
 	},
+}
+
+// redirectlessPorts are the ALB's HTTP listener ports that do not redirect to
+// HTTPS: "none" is the observation that there are none.
+func redirectlessPorts(a asset.Asset) []string {
+	if a.Metadata["http_listeners_without_https_redirect"] == "none" {
+		return nil
+	}
+	return listedValues(a, "http_listeners_without_https_redirect")
 }
 
 // plaintextHTTP reports whether any listed plaintext listener speaks HTTP —

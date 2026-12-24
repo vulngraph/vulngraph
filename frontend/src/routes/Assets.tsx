@@ -34,7 +34,12 @@ export function Assets() {
   const first = list.data?.pages[0];
   const last = list.data?.pages[list.data.pages.length - 1];
   const accountNames = new Map((facets.data?.accounts ?? []).filter((a) => a.name).map((a) => [a.id, a.name as string]));
-  const ranked = view.sort === "risk" || view.sort === "findings" || view.kev || view.mustFix || !!view.riskBand || view.minRisk > 0;
+  const findingSelection = view.kev || view.mustFix || !!view.riskBand || view.minRisk > 0;
+  const rankedOrder = view.sort === "risk" || view.sort === "findings";
+  const ranked = rankedOrder || findingSelection;
+  // A ranked order without a finding selection lists every other asset after
+  // the ranking, newest first: the unscored assets come last, never hidden.
+  const withTail = rankedOrder && !findingSelection;
   const [selected, setSelected] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportNote, setExportNote] = useState("");
@@ -95,9 +100,13 @@ export function Assets() {
 
       {ranked && (
         <p className="mb-2 text-[11px] text-text-3" role="note">
-          {first?.rank_truncated
-            ? "Limited to the estate-wide top 2,000 resources with open findings: the ranking stopped there, so an asset ranked below them is not shown even when it matches the other filters."
-            : "Ranked from the estate-wide top 2,000 resources with open findings; the other filters narrow within those, and assets with no open findings are not ranked."}
+          {withTail
+            ? first?.rank_truncated
+              ? "Ranked from the estate-wide top 2,000 resources with open findings, worst first; the ranking stopped there, so every other asset, scored or not, follows newest first."
+              : "Ranked from the estate-wide top 2,000 resources with open findings, worst first; the other filters narrow within those. Assets with no open findings follow, newest first."
+            : first?.rank_truncated
+              ? "Limited to the estate-wide top 2,000 resources with open findings: the ranking stopped there, so an asset ranked below them is not shown even when it matches the other filters."
+              : "Ranked from the estate-wide top 2,000 resources with open findings; the other filters narrow within those, and assets with no open findings are not ranked."}
         </p>
       )}
 
@@ -107,7 +116,7 @@ export function Assets() {
         <Empty message={
           last?.scan_partial
             ? "No match in the rows read so far. Load more continues the search."
-            : view.sort === "risk" || view.sort === "findings"
+            : ranked && !withTail
               ? "No assets with open findings match. Enrichment may still be scoring findings."
               : "No assets match. Adjust the search or filters, or add a connector and sync."
         } />

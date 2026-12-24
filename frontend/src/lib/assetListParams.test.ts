@@ -1,12 +1,21 @@
 import { expect, test } from "vitest";
 import { activeFilterCount, assetViewQuery, assetViewToSearch, clearedFilters, parseAssetView } from "./assetListParams";
 
-test("the plain page is resources, newest first, with a plain URL", () => {
+test("the plain page is resources, worst risk first, with a plain URL", () => {
   const v = parseAssetView({});
   expect(v.kind).toBe("resource");
-  expect(v.sort).toBe("last_seen");
+  expect(v.sort).toBe("risk");
   expect(assetViewToSearch(v)).toEqual({});
-  expect(assetViewQuery(v).toString()).toBe("kind=resource");
+  expect(assetViewQuery(v).toString()).toBe("kind=resource&sort=risk");
+});
+
+test("an explicit sort in the URL still wins, newest first included", () => {
+  const v = parseAssetView({ sort: "last_seen" });
+  expect(v.sort).toBe("last_seen");
+  expect(assetViewToSearch(v)).toEqual({ sort: "last_seen" });
+  expect(parseAssetView(assetViewToSearch(v))).toEqual(v);
+  expect(assetViewQuery(v).has("sort")).toBe(false);
+  expect(parseAssetView({ sort: "name" }).sort).toBe("name");
 });
 
 test("a view round-trips through the URL and reaches the API query", () => {
@@ -38,7 +47,7 @@ test("every kind is a URL value, and garbage falls back to the defaults", () => 
   expect(assetViewToSearch(parseAssetView({ kind: "all" }))).toEqual({ kind: "all" });
   expect(assetViewQuery(parseAssetView({ kind: "all" })).has("kind")).toBe(false);
   const v = parseAssetView({ kind: "database", sort: "age", environment: "qa", running: "maybe", min_risk: "500", kev: "yes" });
-  expect(v).toMatchObject({ kind: "resource", sort: "last_seen", environment: "", running: "", minRisk: 0, kev: false });
+  expect(v).toMatchObject({ kind: "resource", sort: "risk", environment: "", running: "", minRisk: 0, kev: false });
 });
 
 test("every band the server knows survives the URL", () => {

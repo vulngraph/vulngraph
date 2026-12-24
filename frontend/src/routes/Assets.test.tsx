@@ -272,10 +272,28 @@ test("the kind tabs move with the arrow keys and label their panel", async () =>
   await waitFor(() => expect(within(tabs).getByRole("tab", { name: /All kinds/ })).toHaveAttribute("aria-selected", "true"));
 });
 
-test("a ranked view says it is cut from the estate-wide top 2,000", async () => {
+test("a finding filter says it is cut from the estate-wide top 2,000", async () => {
   serve(() => ({ items: [ec2], sort: "risk", rank_window: 2000, rank_truncated: true }));
-  renderApp("/investigate/assets?sort=risk&provider=aws");
+  renderApp("/investigate/assets?sort=risk&provider=aws&kev=true");
   expect(await screen.findByText(/Limited to the estate-wide top 2,000 resources with open findings/)).toBeInTheDocument();
+});
+
+test("the plain page opens worst risk first, and says the unscored assets follow", async () => {
+  const sorts: (string | null)[] = [];
+  serve((u) => { sorts.push(u.searchParams.get("sort")); return { items: [ec2], sort: "risk", rank_window: 1, rank_truncated: false }; });
+  renderApp("/investigate/assets");
+  expect(await screen.findByText("web")).toBeInTheDocument();
+  expect(sorts[0]).toBe("risk");
+  expect(screen.getByText(/Assets with no open findings follow, newest first/)).toBeInTheDocument();
+});
+
+test("the URL sort param still picks another order", async () => {
+  const sorts: (string | null)[] = [];
+  serve((u) => { sorts.push(u.searchParams.get("sort")); return { items: [ec2], sort: "last_seen" }; });
+  renderApp("/investigate/assets?sort=last_seen");
+  expect(await screen.findByText("web")).toBeInTheDocument();
+  expect(sorts[0]).toBeNull();
+  expect(screen.queryByText(/Ranked from the estate-wide/)).not.toBeInTheDocument();
 });
 
 test("a tag's empty value is a tag of its own, not any value", async () => {

@@ -10583,6 +10583,20 @@ var mutations = []Mutation{
 		Why:  "a region something was collected from is excluded as if it held no inventory, so its controls pass without it",
 	},
 	{
+		Guard: "TestList_RiskOrderListsUnscoredAssetsLast", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_list_tail.go",
+		Old:  "func hasTail(req ListRequest) bool { return !req.Risk.Any() }",
+		New:  "func hasTail(req ListRequest) bool { return false }",
+		Why:  "the default risk order drops every unscored asset from the Assets page instead of listing it last",
+	},
+	{
+		Guard: "TestList_RiskOrderListsUnscoredAssetsLast", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_list_explain.go",
+		Old:  "\t\tif !rankedRisk || !it.RiskKnown {\n\t\t\tit.Risk, it.RiskKnown = risk[it.ID], riskKnown",
+		New:  "\t\tif !rankedRisk {\n\t\t\tit.Risk, it.RiskKnown = risk[it.ID], riskKnown",
+		Why:  "the unscored tail of the risk order shows risk unknown on every row instead of reading it",
+	},
+	{
 		Guard: "TestRespondWorker_CancelsWhenFindingNoLongerQualifies", Pkg: "./internal/jobs",
 		File: "internal/jobs/respond.go",
 		Old:  "\tcase f.Score < enrich.ThresholdPipeline:\n",

@@ -21,10 +21,18 @@ func (l *Lister) explain(ctx context.Context, page *Page, term SearchTerm, ranke
 	for i, it := range page.Items {
 		ids[i], assets[i] = it.ID, it.Asset
 	}
+	// A ranked order's rows carry the ranking's risk; the rest (all rows of
+	// any other order, and a ranked order's unscored tail) read it here.
+	var need []string
+	for _, it := range page.Items {
+		if !rankedRisk || !it.RiskKnown {
+			need = append(need, it.ID)
+		}
+	}
 	var risk map[string]AssetRisk
-	riskKnown := rankedRisk
-	if !rankedRisk {
-		risk, riskKnown = l.riskFor(ctx, ids)
+	riskKnown := true
+	if len(need) > 0 {
+		risk, riskKnown = l.riskFor(ctx, need)
 	}
 	top, topKnown := l.topFindings(ctx, ids)
 	claims, err := l.svc.ExposureClaims(ctx, ids)
@@ -42,7 +50,7 @@ func (l *Lister) explain(ctx context.Context, page *Page, term SearchTerm, ranke
 	}
 	for i := range page.Items {
 		it := &page.Items[i]
-		if !rankedRisk {
+		if !rankedRisk || !it.RiskKnown {
 			it.Risk, it.RiskKnown = risk[it.ID], riskKnown
 		}
 		it.TopKnown = topKnown

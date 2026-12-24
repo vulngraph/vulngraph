@@ -6954,7 +6954,7 @@ export interface operations {
                 seen_within?: string;
                 /** @description Packages and container images by their running verdict (footprint.running). `no` needs a complete workload inventory: with a gap it is a 422 that names it, since nothing can then be shown as not running. A running or exposure filter whose graph-edge sets are too large to evaluate in one read is a 422 that says to narrow by kind, type or account. */
                 running?: "yes" | "no" | "unknown";
-                /** @description `last_seen` (default, newest first), `name` (A to Z), `risk` (worst finding first) or `findings` (most open findings first). risk and findings rank the 2000 riskiest resources with open findings from the finding store, intersected with the filters; rank_truncated says the ranking stopped there, and assets without open findings are not in these orders. */
+                /** @description `last_seen` (default, newest first), `name` (A to Z), `risk` (worst finding first) or `findings` (most open findings first). risk and findings rank the 2000 riskiest resources with open findings from the finding store, intersected with the filters, then list every other matching asset newest first with its risk read per row, so unscored assets come last; rank_truncated says the ranking stopped there (the assets after it follow in that newest-first tail). With a finding filter (kev, must_fix, risk_band, min_risk) there is no tail. */
                 sort?: "last_seen" | "name" | "risk" | "findings";
                 /** @description Rows per page (default and maximum 100). */
                 limit?: number;

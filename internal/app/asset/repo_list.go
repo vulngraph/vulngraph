@@ -81,6 +81,10 @@ func listPreds(f Filter) []pred {
 		ph, args := dbutil.CHIn(f.AccountIn)
 		add("account_id IN ("+ph+")", args...)
 	}
+	if len(f.IDNotIn) > 0 {
+		ph, args := dbutil.CHIn(f.IDNotIn)
+		add("id NOT IN ("+ph+")", args...)
+	}
 	if f.Search != "" {
 		cond, args := assetSearchCondition(f.Search)
 		add(cond, args...)

@@ -30,6 +30,8 @@ export type AssetView = {
 };
 
 export const DEFAULT_KIND: AssetKind = "resource";
+/** The page opens worst risk first, with the unscored assets after the scored. */
+export const DEFAULT_SORT: AssetSort = "risk";
 export const ALL_KINDS = "all";
 
 const KINDS: AssetKind[] = ["resource", "code", "software", "identity"];
@@ -76,7 +78,7 @@ export function parseAssetView(sp: Record<string, unknown>): AssetView {
     minRisk: Number.isInteger(minRisk) && minRisk > 0 && minRisk <= 100 ? minRisk : 0,
     seenWithin: str(sp.seen_within),
     running: oneOf(str(sp.running), RUNNING),
-    sort: (oneOf(sortRaw, SORTS) || "last_seen") as AssetSort,
+    sort: (oneOf(sortRaw, SORTS) || DEFAULT_SORT) as AssetSort,
   };
 }
 
@@ -98,7 +100,7 @@ export function assetViewToSearch(v: AssetView): Record<string, unknown> {
   if (v.kev) out.kev = "true";
   if (v.mustFix) out.must_fix = "true";
   if (v.minRisk > 0) out.min_risk = String(v.minRisk);
-  if (v.sort !== "last_seen") out.sort = v.sort;
+  if (v.sort !== DEFAULT_SORT) out.sort = v.sort;
   return out;
 }
 
@@ -121,6 +123,7 @@ export function assetViewQuery(v: AssetView): URLSearchParams {
   if (v.minRisk > 0) p.set("min_risk", String(v.minRisk));
   if (v.seenWithin) p.set("seen_within", v.seenWithin);
   if (v.running) p.set("running", v.running);
+  // The API's own default is last_seen.
   if (v.sort !== "last_seen") p.set("sort", v.sort);
   return p;
 }

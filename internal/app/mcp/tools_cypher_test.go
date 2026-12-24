@@ -137,3 +137,27 @@ func TestValidateCypherTool(t *testing.T) {
 	require.NotNil(t, resp.Error)
 	require.Equal(t, codeInvalidParams, resp.Error.Code)
 }
+
+// run_cypher takes no parameter values, so a query that references one (a
+// named query copied with its $id) is the caller's to fix: invalid params
+// naming every missing parameter, not "tool execution failed" from the engine.
+func TestRunCypher_MissingParametersAreNamed(t *testing.T) {
+	runner := &countingCypher{}
+	h := cypherHandler(runner)
+	for q, want := range map[string]string{
+		"MATCH (a:Asset {id: $id}) RETURN a":                                                    "references $id, but run_cypher takes no parameter values, so it is missing",
+		"MATCH (s:Asset {id: $src_id}), (d:Asset {id: $dst_id}) WHERE s.id <> $src_id RETURN s": "references $src_id, $dst_id, but run_cypher takes no parameter values, so they are missing",
+		"MATCH (r:Repo) WHERE r.id STARTS WITH $org RETURN r":                                   "references $org,",
+	} {
+		resp := rpc(t, h, toolCall(t, "run_cypher", map[string]any{"query": q}))
+		require.NotNil(t, resp.Error, q)
+		require.Equal(t, codeInvalidParams, resp.Error.Code, q)
+		require.Contains(t, resp.Error.Message, want, q)
+	}
+	require.Zero(t, runner.calls, "a query with an unsupplied parameter reached the engine")
+
+	// A $ inside a string literal or a comment is no parameter.
+	resp := rpc(t, h, toolCall(t, "run_cypher", map[string]any{"query": "MATCH (a:Asset) WHERE a.name = '$id' RETURN a // $x"}))
+	require.Nil(t, resp.Error)
+	require.Equal(t, 1, runner.calls)
+}

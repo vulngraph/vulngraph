@@ -4455,6 +4455,20 @@ var mutations = []Mutation{
 		Why:  "MCP validate_cypher lexes a multi-megabyte query in the guard and the linter",
 	},
 	{
+		Guard: "TestRunCypher_MissingParametersAreNamed", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/mcp.go",
+		Old:  "if msg := unsuppliedParams(q); msg != \"\" {",
+		New:  "if msg := unsuppliedParams(q); false && msg != \"\" {",
+		Why:  "run_cypher sends a query with $id it cannot supply to the engine and answers \"tool execution failed\"",
+	},
+	{
+		Guard: "TestParameters", Pkg: "./internal/cypher",
+		File: "internal/cypher/literals.go",
+		Old:  "if t.kind == tokParam && !seen[t.text] {",
+		New:  "if t.kind != tokString && !seen[t.text] {",
+		Why:  "every name in a query reads as an unsupplied parameter, so run_cypher refuses queries that have none",
+	},
+	{
 		Guard: "TestCompile_StarExpansionIsCapped", Pkg: "./internal/graphnative",
 		File: "internal/graphnative/bind.go",
 		Old:  "if b.plan.slots >= MaxPlanSlots {",

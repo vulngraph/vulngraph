@@ -63,6 +63,7 @@ func runCypherDescription() string {
 		"Every node has an id; get_graph_schema lists every property, with types and meanings. " +
 		"For confirmed direct internet exposure, require exposed = 1 on the source node. Exposure edges also represent possible public access. " +
 		"Check a query first with validate_cypher; a refused query comes back as invalid params with schema hints. " +
+		"It takes no parameter values: write each value into the query as a literal; a query that references $name is refused as invalid params naming it. " +
 		"Example: MATCH (r:IamRole)-[:CanAssume]->(b:IamRole) WHERE r.privesc_count>0 RETURN r,b LIMIT 20"
 }
 
@@ -314,6 +315,9 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 				}
 				if !graphquery.IsReadOnly(q) {
 					return nil, errCypherReadOnly
+				}
+				if msg := unsuppliedParams(q); msg != "" {
+					return nil, fmt.Errorf("run_cypher: %w: %s", errInvalidParams, msg)
 				}
 				reqNodes, err := optionalInt(args, "max_nodes")
 				if err != nil {

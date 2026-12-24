@@ -29,7 +29,7 @@ func TestBlastAccountProjectionPreservesDiscountAndFailureRules(t *testing.T) {
 	for _, counter := range []BlastRadiusCounter{nil, fakeCounter{count: 500}} {
 		for _, truncated := range []bool{false, true} {
 			provider := &projectedBlast{counts: asset.BlastAccountCounts{Total: 499, ByAccount: map[string]int{"same-account": 499}, Truncated: truncated}}
-			source := BlastRadius{Provider: provider, Counter: counter}
+			source := BlastRadius{Provider: provider, Sweep: coveredSweep{}, Counter: counter}
 			factor, applied, err := source.Evaluate(t.Context(), finding.Finding{ResourceID: "seed"})
 			require.NoError(t, err)
 			require.True(t, applied)
@@ -41,7 +41,7 @@ func TestBlastAccountProjectionPreservesDiscountAndFailureRules(t *testing.T) {
 			require.Equal(t, want, factor.Points)
 		}
 		provider := &projectedBlast{err: errors.New("account query failed")}
-		factor, applied, err := (BlastRadius{Provider: provider, Counter: counter}).Evaluate(t.Context(), finding.Finding{ResourceID: "seed"})
+		factor, applied, err := (BlastRadius{Provider: provider, Sweep: coveredSweep{}, Counter: counter}).Evaluate(t.Context(), finding.Finding{ResourceID: "seed"})
 		require.Equal(t, 1, provider.calls)
 		if counter == nil {
 			require.ErrorIs(t, err, provider.err)

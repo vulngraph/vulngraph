@@ -40,7 +40,8 @@ func TestBlastAccountProjectionMatchesFullWalk(t *testing.T) {
 			account = ""
 		}
 		assets = append(assets, Asset{ID: id, Type: "ec2_instance", AccountID: account, Name: id,
-			Metadata: map[string]string{"wide": strings.Repeat("payload ", 10240)}, LastSeen: time.Now()})
+			Metadata: map[string]string{"wide": strings.Repeat("payload ", 10240)}, LastSeen: time.Now(),
+			FirstDiscoveredAt: time.Now().Add(-24 * time.Hour)})
 		if i > 0 {
 			from := seed
 			if i >= 10 {
@@ -57,6 +58,8 @@ func TestBlastAccountProjectionMatchesFullWalk(t *testing.T) {
 	assets[2].Type, assets[2].LastSeen, assets[2].AccountID = "k8s_pod", time.Now().Add(-8*24*time.Hour), "historical-account"
 	assets[3].Type = "k8s_pod"
 	require.NoError(t, repo.UpsertAssets(ctx, assets))
+	// A sweep after every asset was first seen stands behind the walks.
+	require.NoError(t, repo.RecordSweep(ctx, ExposureReachabilityRule, time.Now()))
 	require.NoError(t, repo.UpsertEdges(ctx, edges))
 	assets[1].AccountID = "updated-account"
 	require.NoError(t, repo.UpsertAssets(ctx, assets[1:2]))
@@ -84,6 +87,6 @@ func TestBlastAccountProjectionMatchesFullWalk(t *testing.T) {
 	require.Positive(t, fullBytes)
 	require.Positive(t, countBytes)
 	require.Less(t, countBytes, fullBytes/4, "account counting must not read full metadata")
-	require.EqualValues(t, 4, queries, "the seed row (for its type and depth), two edge hops, and one combined seed/account lookup")
+	require.EqualValues(t, 5, queries, "the seed row (for its type and depth), the seed's first-seen time (BlastCorrelated; the full walk just read the sweep marker), two edge hops, and one combined seed/account lookup")
 	t.Logf("full_read_bytes=%d account_read_bytes=%d queries=%d", fullBytes, countBytes, queries)
 }

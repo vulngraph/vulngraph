@@ -482,6 +482,12 @@ func (h *Handler) BlastRadius(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Unprocessable(reason))
 		return
 	}
+	if reason := BlastStaleReason(err); reason != "" {
+		// Unmeasured until a correlation sweep covers the seed, never an
+		// empty radius.
+		errs.WriteHTTPError(w, errs.Unavailable(reason))
+		return
+	}
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Str("asset_id", id).Msg("blast radius failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to compute blast radius"))

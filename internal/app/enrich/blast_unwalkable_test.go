@@ -22,7 +22,7 @@ func TestBlastRadius_UnwalkableSeedIsUnmeasuredFactor(t *testing.T) {
 		name string
 		src  BlastRadius
 	}{
-		{"engine count", BlastRadius{Counter: fakeCounter{err: unwalkable}, Provider: &countingBlast{count: 5}}},
+		{"engine count", BlastRadius{Sweep: coveredSweep{}, Counter: fakeCounter{err: unwalkable}, Provider: &countingBlast{count: 5}}},
 		{"clickhouse walk", BlastRadius{Provider: fakeBlast{err: unwalkable}}},
 	}
 	for _, c := range cases {

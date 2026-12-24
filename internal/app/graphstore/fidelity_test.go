@@ -195,7 +195,11 @@ func TestLostTypes_ExemptsTypesTakenOutOfTheFetch(t *testing.T) {
 type fidelityEdges struct{ res asset.EdgeSyncResult }
 
 func (f *fidelityEdges) AllEdges(context.Context, asset.SyncProjection) (asset.EdgeSyncResult, error) {
-	return f.res, nil
+	res := f.res
+	if !res.ExposureUnswept && res.ExposureView.IsZero() {
+		res.ExposureView = fixtureSweepView
+	}
+	return res, nil
 }
 
 // VerifyDepartedAssets: no asset-table model in this stub either; see stubEdges.
@@ -350,7 +354,7 @@ func TestSyncFromSources_RefusesATruncatedAssetLoad(t *testing.T) {
 type truncatedAssets struct{ a []asset.Asset }
 
 func (s truncatedAssets) ListAll(context.Context, asset.SyncProjection) (asset.AssetSyncResult, error) {
-	return asset.AssetSyncResult{Assets: s.a, Truncated: true}, nil
+	return asset.AssetSyncResult{Assets: correlatedFixture(s.a), Truncated: true}, nil
 }
 
 // ─── Fidelity-gate hardening: edge cases ──────────────────

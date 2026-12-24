@@ -41,3 +41,10 @@ func TestToolsCall_GetAssetContext_UnwalkableBlastSaysWhy(t *testing.T) {
 	require.Contains(t, text, "the graph does not walk elastic_ip")
 	require.NotContains(t, text, `"blast_radius":`)
 }
+
+func TestToolsCall_GetAssetContext_StaleBlastSaysWhy(t *testing.T) {
+	text := getAssetContextText(t, fakeAssets{blastErr: &asset.BlastStaleError{Why: asset.StaleNoSweep}})
+	require.Contains(t, text, `"blast_radius_known":false`)
+	require.Contains(t, text, "no full correlation sweep has completed")
+	require.NotContains(t, text, `"blast_radius":`)
+}

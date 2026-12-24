@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -116,7 +117,11 @@ type stubBlastAssets struct {
 	br    asset.BlastRadius
 	err   error
 	calls int
+	// staleErr fails BlastCorrelated: no current correlation sweep covers the seed.
+	staleErr error
 }
+
+func (s *stubBlastAssets) BlastCorrelated(context.Context, string) error { return s.staleErr }
 
 func (s *stubBlastAssets) BlastRadius(_ context.Context, seedID string, _ int) (asset.BlastRadius, error) {
 	s.calls++
@@ -265,4 +270,34 @@ func TestEngineBlastProvider_PrunedNeighboursFallBackToClickHouse(t *testing.T) 
 		require.Zero(t, assets.calls)
 		require.Len(t, br.Assets, 2)
 	})
+}
+
+// The retained adjacency is loaded from the same graph_edges the ClickHouse
+// walk reads: with no current correlation sweep behind the seed, its walk is
+// unmeasured, never a count, on the in-memory path and at the node budget.
+func TestEngineBlastProvider_StaleSweepIsUnmeasured(t *testing.T) {
+	stale := &asset.BlastStaleError{Why: asset.StaleNoSweep}
+	graph := &stubBlastGraph{
+		built:  true,
+		seed:   asset.Asset{ID: "svc-1", Type: "ecs_service"},
+		seedOK: true,
+		edges:  []asset.Edge{{SrcID: "svc-1", DstID: "role-1", EdgeType: "executes_as"}},
+		nodes:  []asset.Asset{{ID: "role-1", Type: "iam_role"}},
+	}
+	assets := &stubBlastAssets{staleErr: stale}
+	p := &engineBlastProvider{graph: graph, assets: assets}
+	br, err := p.BlastRadius(context.Background(), "svc-1", 1)
+	require.ErrorIs(t, err, asset.ErrBlastStale)
+	require.Len(t, br.Assets, 1, "the seed alone")
+	require.Empty(t, br.Edges)
+	require.Zero(t, assets.calls)
+
+	wide := *graph
+	wide.nodes = make([]asset.Asset, engineBlastMaxNodes)
+	for i := range wide.nodes {
+		wide.nodes[i] = asset.Asset{ID: fmt.Sprintf("n-%d", i), Type: "iam_role"}
+	}
+	br, err = (&engineBlastProvider{graph: &wide, assets: assets}).BlastRadius(context.Background(), "svc-1", 1)
+	require.ErrorIs(t, err, asset.ErrBlastStale)
+	require.Len(t, br.Assets, 1)
 }

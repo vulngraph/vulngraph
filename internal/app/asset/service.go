@@ -60,6 +60,7 @@ type Repo interface {
 	RecordSweep(ctx context.Context, rule string, viewVersion time.Time) error
 	LatestSweep(ctx context.Context, rule string) (Sweep, error)
 	AssetWrittenAt(ctx context.Context, id string) (time.Time, error)
+	AssetFirstSeen(ctx context.Context, id string) (time.Time, error)
 	AllEdgesForSync(ctx context.Context, proj SyncProjection) (EdgeSyncResult, error)
 	ListAllForSync(ctx context.Context, proj SyncProjection) (AssetSyncResult, error)
 	WriteChangeLog(ctx context.Context, connectorID string, changes []FieldChange) error
@@ -87,6 +88,7 @@ type Service struct {
 	deletionProofs DeletionProofs
 	loadSet        LoadSetMarker // nil = load-set writes are not recorded
 	inventory      inventoryCache
+	sweepMarker    sweepMarkerCache
 }
 
 type DeletionProofs interface {

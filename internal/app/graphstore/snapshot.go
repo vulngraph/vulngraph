@@ -44,6 +44,11 @@ type GraphSnapshot struct {
 	// attacker-movement edge type and all assets untruncated; a replay must degrade
 	// internet_hops to ReachUnknown exactly like the original build did.
 	ReachComplete bool
+	// ExposureView is the writing build's asset.EdgeSyncResult.ExposureView, so
+	// a replay reads the same assets as not yet correlated. Zero (an older
+	// snapshot) holds no asset: every node the walk does not reach is unknown
+	// until the next sync rebuilds.
+	ExposureView time.Time
 	// EdgeFetchComplete is the writing build's asset.EdgeSyncResult.FetchComplete.
 	// Not implied by publication: a cold pod can publish a partial fetch.
 	EdgeFetchComplete bool

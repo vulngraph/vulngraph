@@ -33,7 +33,7 @@ var errSeedMissing = errors.New("seed not in graph")
 // read as a zero-asset reach.
 func TestBlastRadius_EmptyGraphIsUnmeasuredWithoutClickHouseWalk(t *testing.T) {
 	ch := &countingBlast{count: 12}
-	src := BlastRadius{Provider: ch, Counter: fakeCounter{err: errSeedMissing}, Graph: fakePopulation(0)}
+	src := BlastRadius{Provider: ch, Sweep: coveredSweep{}, Counter: fakeCounter{err: errSeedMissing}, Graph: fakePopulation(0)}
 
 	_, applied, err := src.Evaluate(t.Context(), finding.Finding{ResourceID: "r-1"})
 	require.ErrorIs(t, err, ErrSourceNotReady)
@@ -55,7 +55,7 @@ func TestBlastRadius_EmptyGraphIsUnmeasuredWithoutClickHouseWalk(t *testing.T) {
 // With a populated graph a missing seed still falls back to ClickHouse.
 func TestBlastRadius_PopulatedGraphMissingSeedStillFallsBack(t *testing.T) {
 	ch := &countingBlast{count: 5}
-	src := BlastRadius{Provider: ch, Counter: fakeCounter{err: errSeedMissing}, Graph: fakePopulation(100)}
+	src := BlastRadius{Provider: ch, Sweep: coveredSweep{}, Counter: fakeCounter{err: errSeedMissing}, Graph: fakePopulation(100)}
 
 	_, applied, err := src.Evaluate(t.Context(), finding.Finding{ResourceID: "r-1"})
 	require.NoError(t, err)

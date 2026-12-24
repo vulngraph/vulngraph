@@ -13,13 +13,13 @@ import (
 type stubAssets struct{ a []asset.Asset }
 
 func (s stubAssets) ListAll(context.Context, asset.SyncProjection) (asset.AssetSyncResult, error) {
-	return asset.AssetSyncResult{Assets: s.a}, nil
+	return asset.AssetSyncResult{Assets: correlatedFixture(s.a)}, nil
 }
 
 type stubEdges struct{ e []asset.Edge }
 
 func (s stubEdges) AllEdges(context.Context, asset.SyncProjection) (asset.EdgeSyncResult, error) {
-	return asset.EdgeSyncResult{Edges: s.e}, nil
+	return asset.EdgeSyncResult{Edges: s.e, ExposureView: fixtureSweepView}, nil
 }
 
 // VerifyDepartedAssets: no asset-table model in this stub, so nothing is ever

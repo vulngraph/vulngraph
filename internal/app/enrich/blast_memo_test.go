@@ -95,13 +95,13 @@ func TestBlastRadius_FallbackIsReported(t *testing.T) {
 	}
 	for _, c := range cases {
 		var got []string
-		b := BlastRadius{Counter: fakeCounter{err: c.err}, Provider: &walkCounter{}, Fallback: func(r string) { got = append(got, r) }}
+		b := BlastRadius{Sweep: coveredSweep{}, Counter: fakeCounter{err: c.err}, Provider: &walkCounter{}, Fallback: func(r string) { got = append(got, r) }}
 		_, err := b.BlastRadiusCount(context.Background(), "r", 0)
 		require.NoError(t, err)
 		assert.Equal(t, []string{c.want}, got)
 	}
 	var got []string
-	b := BlastRadius{Counter: fakeCounter{count: 2}, Fallback: func(r string) { got = append(got, r) }}
+	b := BlastRadius{Sweep: coveredSweep{}, Counter: fakeCounter{count: 2}, Fallback: func(r string) { got = append(got, r) }}
 	_, err := b.BlastRadiusCount(context.Background(), "r", 0)
 	require.NoError(t, err)
 	assert.Empty(t, got, "an engine answer is no fallback")

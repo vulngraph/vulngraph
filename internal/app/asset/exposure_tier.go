@@ -99,6 +99,9 @@ func (s *Service) AllEdges(ctx context.Context, proj SyncProjection) (EdgeSyncRe
 		log.FromContext(ctx).Warn().Err(err).Msg("asset: exposure sweep marker unreadable — graph reach reads unknown this rebuild")
 	}
 	out.ExposureUnswept = err != nil || !SweepFresh(sweep, s.now())
+	if !out.ExposureUnswept {
+		out.ExposureView = sweep.ViewVersion
+	}
 	return out, nil
 }
 
@@ -109,6 +112,57 @@ func (s *Service) AllEdges(ctx context.Context, proj SyncProjection) (EdgeSyncRe
 // so the two cannot disagree about it.
 func SweepFresh(sweep Sweep, now time.Time) bool {
 	return !sweep.CompletedAt.IsZero() && now.Sub(sweep.CompletedAt) <= graphschema.EdgeFreshnessWindow
+}
+
+// FirstSeenInsertMargin bounds how long after an asset's first-seen time its
+// row can first reach the inventory. A collector stamps first-seen when
+// collection starts, and the sync writes within its job timeout
+// (jobs.syncJobTimeout, 30 minutes; TestFirstSeenMarginCoversSyncTimeout pins
+// the pair), plus the clock skew between the writer and the database.
+const FirstSeenInsertMargin = 30*time.Minute + exposureClockSkew
+
+// SweepCovers returns nil when a full correlation sweep stands behind graph
+// reads about a: one completed within the edge freshness window (SweepFresh)
+// whose inventory view was taken after a's row could first have been written.
+// Otherwise it returns a *BlastStaleError: once the sweep's edges have aged
+// out a walk "touches nothing", and an asset the view did not hold has no
+// edges yet, so either way an empty walk is unmeasured, never zero. A zero
+// first-seen time is unknown, so it is not covered.
+//
+// ClickHouse is the source of truth for the correlation marker, so the same
+// predicate gates the ClickHouse walk, the graph engine's counts and the
+// engine's per-node reach (EdgeSyncResult.ExposureView).
+func SweepCovers(a Asset, sweep Sweep, now time.Time) error {
+	if !SweepFresh(sweep, now) {
+		return &BlastStaleError{Why: StaleNoSweep}
+	}
+	if FirstSeenAfterView(a, sweep.ViewVersion) {
+		return &BlastStaleError{Why: StaleNewAsset}
+	}
+	return nil
+}
+
+// FirstSeenAfterView reports whether a sweep whose inventory view was taken at
+// view may not have held a: its row could first have been written at or after
+// the view (FirstSeenInsertMargin), or its first-seen time is unknown. A zero
+// view holds nothing.
+func FirstSeenAfterView(a Asset, view time.Time) bool {
+	first := FirstSeen(a)
+	return first.IsZero() || view.IsZero() || !first.Before(view.Add(-FirstSeenInsertMargin))
+}
+
+// FirstSeen is the earliest observation of a on record: FirstDiscoveredAt,
+// or DiscoveredAt where that is earlier or the pin is missing. ClickHouse
+// reads an unset DateTime as the epoch, which is no observation either. Zero
+// means unknown.
+func FirstSeen(a Asset) time.Time {
+	var first time.Time
+	for _, t := range []time.Time{a.FirstDiscoveredAt, a.DiscoveredAt} {
+		if t.Unix() > 0 && (first.IsZero() || t.Before(first)) {
+			first = t
+		}
+	}
+	return first
 }
 
 // ExposureClaimed is true when the asset's own metadata says it is, may be, or

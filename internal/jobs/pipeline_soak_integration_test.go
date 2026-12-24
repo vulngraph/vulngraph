@@ -112,7 +112,7 @@ func TestPipelineSoak(t *testing.T) {
 	// External feeds, LLM decisions, registry pulls and disk scans are not consumed.
 	blast := &soakBlast{assets: inv, graph: graph}
 	enrichment := enrich.NewService(findings, enrich.NewSignalCHRepo(ch), []enrich.Source{
-		enrich.BaseSeverity{}, enrich.KEV{}, enrich.ExposureType{}, enrich.BlastRadius{Counter: blast, Provider: blast},
+		enrich.BaseSeverity{}, enrich.KEV{}, enrich.ExposureType{}, enrich.BlastRadius{Sweep: blast, Counter: blast, Provider: blast},
 	})
 	observed := &soakEnricher{service: enrichment, values: map[string]soakEnrichmentValue{}}
 	syncGraph := EngineSyncFn(func(ctx context.Context) error { return graph.SyncFromSources(ctx, 0, inv, inv, signals) })

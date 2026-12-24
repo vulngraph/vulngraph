@@ -118,8 +118,9 @@ type BlastSummary struct {
 	// measured "0 reachable assets". See summarizeBlast.
 	Known bool
 	// UnmeasuredReason, set only when !Known, says why the radius was not
-	// measured when the cause is structural: the graph does not walk the
-	// seed's type (asset.ErrBlastUnwalkable). Empty for a failed walk.
+	// measured when the cause is known: the graph does not walk the seed's
+	// type (asset.ErrBlastUnwalkable), or no current correlation sweep stands
+	// behind the walk (asset.ErrBlastStale). Empty for a failed walk.
 	UnmeasuredReason string
 	// RiskKnown says the walk's assets had their finding rollup read: false
 	// leaves TopReachable empty and every AssetRef.Score at an unread 0.

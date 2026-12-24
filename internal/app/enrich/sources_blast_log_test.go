@@ -31,7 +31,7 @@ func TestBlastRadius_EngineCountFailureLogLevel(t *testing.T) {
 			zlog.Logger = zerolog.New(&buf).Level(zerolog.DebugLevel)
 			t.Cleanup(func() { zlog.Logger = orig })
 
-			src := BlastRadius{Counter: fakeCounter{err: tt.err}, Provider: fakeBlast{count: 7}}
+			src := BlastRadius{Sweep: coveredSweep{}, Counter: fakeCounter{err: tt.err}, Provider: fakeBlast{count: 7}}
 			n, bd, err := src.countWithBreakdown(context.Background(), "r-1")
 
 			require.NoError(t, err)

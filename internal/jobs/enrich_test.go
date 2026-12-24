@@ -979,6 +979,11 @@ func (n *fixtureBlastCount) BlastRadiusCount(context.Context, string, int) (int,
 	return int(*n), nil
 }
 
+// fixtureSweep stands in for a correlation sweep that covers every resource.
+type fixtureSweep struct{}
+
+func (fixtureSweep) BlastCorrelated(context.Context, string) error { return nil }
+
 func TestBlastRadiusOnlyChangeWaitsForAgeBackstop(t *testing.T) {
 	ctx := t.Context()
 	f := finding.Finding{ID: "radius", ResourceID: "same-asset", Severity: finding.SeverityHigh, Score: 44}
@@ -987,7 +992,7 @@ func TestBlastRadiusOnlyChangeWaitsForAgeBackstop(t *testing.T) {
 	input, observed := w.fingerprintFor(ctx, f, enrichcache.GraphContext{})
 	cached := enrichcache.Entry{InputFP: enrichcache.Fingerprint(input), EnrichedAt: now}
 	count := fixtureBlastCount(3)
-	source := enrich.BlastRadius{Counter: &count}
+	source := enrich.BlastRadius{Sweep: fixtureSweep{}, Counter: &count}
 	before, applied, err := source.Evaluate(ctx, f)
 	require.NoError(t, err)
 	require.True(t, applied)

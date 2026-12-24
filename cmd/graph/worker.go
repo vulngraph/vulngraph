@@ -241,7 +241,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	//
 	// Blast radius: graph engine (single Cypher traversal) as primary, CH BFS as
 	// fallback when the graph engine is unavailable.
-	blastSource := enrich.BlastRadius{Provider: assetSvc, Fallback: metrics.ObserveBlastEngineFallback}
+	blastSource := enrich.BlastRadius{Provider: assetSvc, Sweep: assetSvc, Fallback: metrics.ObserveBlastEngineFallback}
 	// Shared DNS resolver for the takeover-corroboration sources: both
 	// DNSTakeover and TakeoverProbe use it so TakeoverProbe can corroborate its own
 	// HTTP-layer "live and owned" finding against the DNS-layer "target resolves"

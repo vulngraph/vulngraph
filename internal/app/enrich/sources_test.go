@@ -79,7 +79,7 @@ func TestBlastRadiusTruncatedAccountSampleCannotDiscount(t *testing.T) {
 		accounts[i] = "one-account"
 	}
 	for _, counter := range []BlastRadiusCounter{nil, fakeCounter{count: 500}} {
-		src := BlastRadius{Counter: counter, Provider: fakeBlast{accountIDs: accounts, truncated: true}}
+		src := BlastRadius{Sweep: coveredSweep{}, Counter: counter, Provider: fakeBlast{accountIDs: accounts, truncated: true}}
 		f, applied, err := src.Evaluate(t.Context(), finding.Finding{ResourceID: "seed"})
 		require.NoError(t, err)
 		require.True(t, applied)
@@ -128,6 +128,7 @@ func (f fakeCounter) BlastRadiusCount(_ context.Context, _ string, _ int) (int, 
 // ClickHouse confirmatory call is skipped entirely.
 func TestBlastRadius_EngineBelowCap_NoConfirmationCall(t *testing.T) {
 	src := BlastRadius{
+		Sweep:    coveredSweep{},
 		Counter:  fakeCounter{count: blastAccountCap},
 		Provider: fakeBlast{err: errors.New("should never be called")},
 	}
@@ -158,6 +159,7 @@ func TestBlastRadius_ClickHouseAuthoritativeAboveCap(t *testing.T) {
 	// the score once ClickHouse's own breakdown is available.
 	mismatched, applied, err := BlastRadius{
 		Provider: fakeBlast{count: 5},
+		Sweep:    coveredSweep{},
 		Counter:  fakeCounter{count: 11},
 	}.Evaluate(context.Background(), f)
 	require.NoError(t, err)
@@ -175,6 +177,7 @@ func TestBlastRadius_CounterErrorFallsBackToCH(t *testing.T) {
 
 	fallback, applied, err := BlastRadius{
 		Provider: fakeBlast{count: 5},
+		Sweep:    coveredSweep{},
 		Counter:  fakeCounter{err: errors.New("graph engine down")},
 	}.Evaluate(context.Background(), f)
 	require.NoError(t, err)
@@ -191,6 +194,7 @@ func TestBlastRadius_CounterErrorFallsBackToCH(t *testing.T) {
 func TestBlastRadius_BlastRadiusCountFallsBackToCH(t *testing.T) {
 	b := BlastRadius{
 		Provider: fakeBlast{count: 7},
+		Sweep:    coveredSweep{},
 		Counter:  fakeCounter{err: errors.New("graph engine down")},
 	}
 	n, err := b.BlastRadiusCount(context.Background(), "r-1", 2)
@@ -205,6 +209,7 @@ func TestBlastRadius_BlastRadiusCountFallsBackToCH(t *testing.T) {
 func TestBlastRadius_BlastRadiusCountPropagatesFailure(t *testing.T) {
 	b := BlastRadius{
 		Provider: fakeBlast{err: errors.New("ch down")},
+		Sweep:    coveredSweep{},
 		Counter:  fakeCounter{err: errors.New("graph engine down")},
 	}
 	_, err := b.BlastRadiusCount(context.Background(), "r-1", 2)
@@ -330,6 +335,7 @@ func TestBlastRadius_GCPServiceAccountMeshRegression(t *testing.T) {
 		accountIDs[i] = "gcp-project-x"
 	}
 	src := BlastRadius{
+		Sweep:    coveredSweep{},
 		Counter:  fakeCounter{count: 60},
 		Provider: fakeBlast{accountIDs: accountIDs},
 	}
@@ -360,6 +366,7 @@ func TestBlastRadius_BroadCrossAccountStaysHigh(t *testing.T) {
 	}
 	n := len(accountIDs) // 120
 	src := BlastRadius{
+		Sweep:    coveredSweep{},
 		Counter:  fakeCounter{count: n},
 		Provider: fakeBlast{accountIDs: accountIDs},
 	}
@@ -380,6 +387,7 @@ func TestBlastRadius_Determinism(t *testing.T) {
 	}
 
 	viaEngine, _, err := BlastRadius{
+		Sweep:    coveredSweep{},
 		Counter:  fakeCounter{count: 60},
 		Provider: fakeBlast{accountIDs: accountIDs},
 	}.Evaluate(context.Background(), finding.Finding{ResourceID: "sa-seed"})
@@ -398,6 +406,7 @@ func TestBlastRadius_Determinism(t *testing.T) {
 	// still agrees, because no breakdown shape below the cap can differ.
 	smallIDs := []string{"acct-x", "acct-x"}
 	viaEngineSmall, _, err := BlastRadius{
+		Sweep:    coveredSweep{},
 		Counter:  fakeCounter{count: len(smallIDs)},
 		Provider: fakeBlast{accountIDs: smallIDs},
 	}.Evaluate(context.Background(), finding.Finding{ResourceID: "small-seed"})

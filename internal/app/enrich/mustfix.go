@@ -2,7 +2,6 @@ package enrich
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,7 +10,6 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
-	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // Must-fix urgency tiers, persisted on the finding as must_fix_class. Orthogonal to
@@ -90,6 +88,11 @@ type mustFixInputs struct {
 	// safe-looking measurement) when it is really "not measured at all". See
 	// CLAUDE.md's "Degraded input" rule — this is that class, on the blast axis.
 	blastKnown bool
+	// blastStale: the blast walk is unmeasured because no current correlation
+	// sweep stands behind it (asset.ErrBlastStale). The edges it would follow
+	// aged out or were never drawn, so a privilege-escalation path is held at
+	// elevated rather than read as routine on a blast nothing measured.
+	blastStale bool
 	controlled bool
 	kev        bool
 	// activeThreat: a behavioral detection floored to the page band (crypto
@@ -251,25 +254,7 @@ func assessMustFix(ctx context.Context, f finding.Finding, seed asset.Asset, rea
 			in.reachable = hops >= 0 && hops <= maxMustFixHops
 		}
 	}
-	if blast != nil {
-		// blast == nil (unset seam) is a deliberate, permanent no-op and logs
-		// nothing — only an ACTUAL failed walk (blast wired, this call
-		// errored) warns. At enrich sweep volume this can still mean one
-		// WARN per finding per sweep in a deployment where the walk is
-		// genuinely, persistently failing (not just transiently) — if that
-		// shape shows up in practice, downgrade to a rate-limited/aggregate
-		// log rather than removing the signal.
-		if n, err := blast.BlastRadiusCount(ctx, f.ResourceID, blastDepth); err == nil {
-			in.blast, in.blastKnown = n, true
-		} else if errors.Is(err, asset.ErrBlastUnwalkable) {
-			// Structural and expected for every such finding: unmeasured, not a fault.
-			log.FromContext(ctx).Debug().Err(err).Str("resource_id", f.ResourceID).
-				Msg("must_fix: the graph does not walk this resource type, blast axis unmeasured")
-		} else {
-			log.FromContext(ctx).Warn().Err(err).Str("resource_id", f.ResourceID).
-				Msg("must_fix: blast radius walk failed, blast axis unmeasured")
-		}
-	}
+	measureMustFixBlast(ctx, f, blast, &in)
 	class, reason = classifyMustFix(in)
 	if class == MustFix && in.activeThreat && !in.kev && resourceGone(seed, now) && !isCredentialExfiltration(f) {
 		return MustFixElevated, goneHostThreatDetail
@@ -711,6 +696,10 @@ func classifyMustFix(in mustFixInputs) (class, reason string) {
 	// too, where that framing is a category error.
 	// TestAssessMustFix_NonNetworkResourceNeverReachDemoted checks for exactly this
 	// phrase leaking.
+	if in.exploitable && in.blastStale {
+		// The blast that could promote it was not measured: never routine.
+		return MustFixElevated, mustFixReason(in)
+	}
 	if in.exploitable {
 		// A privilege-escalation path with neither reach nor a measured blast of
 		// mustFixBlastThreshold assets: weighed and not promoted, but "not
@@ -725,6 +714,10 @@ func classifyMustFix(in mustFixInputs) (class, reason string) {
 func activeThreatReason(in mustFixInputs) string {
 	return "must fix on the observed threat itself, whatever its reach or blast radius · " + mustFixReason(in)
 }
+
+// blastStaleDetail is the must-fix evidence clause for a blast walk no
+// current correlation sweep stands behind.
+const blastStaleDetail = "blast radius unmeasured: no current correlation sweep covers this resource"
 
 // NoExploitabilityEvidence is the routine reason for a finding with no
 // exploitability evidence. It names what was not found, never a verdict: an
@@ -756,6 +749,8 @@ func mustFixReason(in mustFixInputs) string {
 	}
 	if in.blastKnown && in.blast >= mustFixBlastThreshold {
 		parts = append(parts, fmt.Sprintf("blast radius %d", in.blast))
+	} else if in.blastStale {
+		parts = append(parts, blastStaleDetail)
 	} else if !in.blastKnown {
 		parts = append(parts, "blast radius unmeasured")
 	}

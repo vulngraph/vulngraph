@@ -287,7 +287,7 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 	trace.write(map[string]any{"event": "correlation_budgets", "limits": limits})
 	blast := &soakBlast{assets: inv, graph: graph}
 	observed := &soakEnricher{service: enrich.NewService(findings, enrich.NewSignalCHRepo(ch), []enrich.Source{
-		enrich.BaseSeverity{}, enrich.KEV{}, enrich.ExposureType{}, enrich.BlastRadius{Counter: blast, Provider: blast}}), values: map[string]soakEnrichmentValue{}}
+		enrich.BaseSeverity{}, enrich.KEV{}, enrich.ExposureType{}, enrich.BlastRadius{Sweep: blast, Counter: blast, Provider: blast}}), values: map[string]soakEnrichmentValue{}}
 	observed.skipObservation = r.Dense != nil
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &envelopeSyncWorker{SyncWorker: &SyncWorker{connectors: conns, registry: registry, assets: inv, findings: findings, checks: checks.Default()}, trace: trace})

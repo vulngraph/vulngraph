@@ -3,6 +3,7 @@ package graphstore
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -14,6 +15,14 @@ type unsweptEdges struct{ stubEdges }
 func (s unsweptEdges) AllEdges(ctx context.Context, p asset.SyncProjection) (asset.EdgeSyncResult, error) {
 	res, err := s.stubEdges.AllEdges(ctx, p)
 	res.ExposureUnswept = true
+	return res, err
+}
+
+type viewlessEdges struct{ stubEdges }
+
+func (s viewlessEdges) AllEdges(ctx context.Context, p asset.SyncProjection) (asset.EdgeSyncResult, error) {
+	res, err := s.stubEdges.AllEdges(ctx, p)
+	res.ExposureView = time.Time{}
 	return res, err
 }
 
@@ -44,6 +53,19 @@ func TestSync_ReachNoneNeedsExposureEvidence(t *testing.T) {
 		require.Equal(t, ReachNone, hops(t, svc, "i-public"), "a fresh sweep drew no exposure for it: measured unreachable")
 		require.Equal(t, ReachUnknown, hops(t, svc, "fn-claimed"), "its metadata claims exposure no edge draws")
 		require.Equal(t, 0, hops(t, svc, "lb-1"))
+	})
+	t.Run("first seen after the sweep's view", func(t *testing.T) {
+		fresh := ec2
+		fresh.ID, fresh.FirstDiscoveredAt = "i-new", fixtureSweepView.Add(-time.Minute)
+		svc := syncCatalogueFixture(t, append([]asset.Asset{fresh}, assets...), stubEdges{edges}, nil)
+		require.Equal(t, ReachUnknown, hops(t, svc, "i-new"), "no sweep has drawn its edges yet")
+		require.Equal(t, ReachNone, hops(t, svc, "i-public"), "an asset the sweep evaluated keeps its answer")
+		require.True(t, svc.reachComplete.Load(), "the edge set itself is complete")
+	})
+	t.Run("no sweep view", func(t *testing.T) {
+		svc := syncCatalogueFixture(t, assets, viewlessEdges{stubEdges{edges}}, nil)
+		require.Equal(t, ReachUnknown, hops(t, svc, "i-public"), "a zero view holds no asset")
+		require.Equal(t, 0, hops(t, svc, "lb-1"), "a drawn seed is still positive evidence")
 	})
 	t.Run("unswept", func(t *testing.T) {
 		svc := syncCatalogueFixture(t, assets, unsweptEdges{stubEdges{edges}}, nil)

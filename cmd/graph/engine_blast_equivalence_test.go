@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -17,14 +19,28 @@ import (
 // exported cross-package for a one-test need.
 type equivAssets struct{ a []asset.Asset }
 
+// ListAll stamps an asset with no first-seen time as first seen at
+// equivFirstSeen, so the sweep behind equivEdges evaluated it.
 func (s equivAssets) ListAll(context.Context, asset.SyncProjection) (asset.AssetSyncResult, error) {
+	for i := range s.a {
+		if asset.FirstSeen(s.a[i]).IsZero() {
+			s.a[i].FirstDiscoveredAt = equivFirstSeen
+		}
+	}
 	return asset.AssetSyncResult{Assets: s.a}, nil
 }
+
+// equivFirstSeen is long before equivSweepView, the inventory view of the
+// exposure sweep behind equivEdges.
+var (
+	equivFirstSeen = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	equivSweepView = time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+)
 
 type equivEdges struct{ e []asset.Edge }
 
 func (s equivEdges) AllEdges(context.Context, asset.SyncProjection) (asset.EdgeSyncResult, error) {
-	return asset.EdgeSyncResult{Edges: s.e}, nil
+	return asset.EdgeSyncResult{Edges: s.e, ExposureView: equivSweepView}, nil
 }
 
 func (s equivEdges) VerifyDepartedAssets(context.Context, []string) (map[string]bool, error) {
@@ -70,7 +86,8 @@ func TestEngineBlastEquivalence_RetainedAdjacencyMatchesCypherCount(t *testing.T
 	}
 	require.NoError(t, svc.SyncFromSources(ctx, 0, equivAssets{assets}, equivEdges{edges}, nil))
 
-	provider := &engineBlastProvider{graph: svc, assets: nil} // no CH fallback expected — the seed is loaded
+	// No CH fallback expected (the seed is loaded); a covering sweep vouches for the walk.
+	provider := &engineBlastProvider{graph: svc, assets: &stubBlastAssets{err: errors.New("no ClickHouse fallback in this test")}}
 
 	for _, depth := range []int{1, 2, 3} {
 		t.Run(fmt.Sprintf("depth=%d", depth), func(t *testing.T) {

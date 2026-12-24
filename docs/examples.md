@@ -4,18 +4,24 @@ Every image on this page, except the two agent recordings, which say otherwise, 
 is fictional. Load it yourself with the **demo** connector ([`demo.md`](demo.md)). Where a step uses an
 LLM, the page says so, and the domain-monitor verdicts are fixed sample text.
 
-## Walkthrough: from the Urgent list to a fix
+## Walkthrough: from the Urgent tab to a fix
 
-1. **Start at Home.** Four findings scored in the top band. That is the score band; the Findings
-   **Urgent** tab is a separate, evidence-based set, so open Home's Urgent card or **Findings → Urgent**.
+1. **Start at Home.** Four findings scored in the top band. That is the score band; the Urgent card
+   beside it is the separate, evidence-based set, and on the demo it reads "No urgent finding" and says
+   that is not evidence that nothing is reachable or exploitable.
 
-   ![Home: four findings that need a fix now](images/overview-dark.png)
+   ![Home: no urgent finding, four findings in the top score band, 1 of 10 in-scope controls passing and 33 inventory changes, then the highest-scored signals](images/overview-dark.png)
 
-2. **Read the evidence on the row.** One finding is on the list: the `iam:PassRole` and `ec2:RunInstances`
-   escalation on the `acme-web` role. The row says why it is there: reachable from an internet-exposed
-   asset, one hop, an active escalation path, blast radius 6.
+2. **See why nothing is urgent.** **Findings → Urgent** is empty and counts the elevated findings: an
+   urgent signal whose reach or blast radius is unknown or below the bar. The `iam:PassRole` and
+   `ec2:RunInstances` escalation on the `acme-web` role is one of them. It has a modeled internet path and
+   an active escalation path, but its blast radius is a floor of 2, "at least 2": the graph does not model
+   the data-plane access the role's policies grant. Must-fix treats a floor under 5 as unknown, not small,
+   so the finding is Elevated, not Urgent.
 
-   ![The Urgent tab: the escalation, with its evidence](images/must-fix-dark.png)
+   ![The Urgent tab: no finding is currently urgent, 46 are elevated, and that is not evidence that nothing is reachable or exploitable](images/must-fix-dark.png)
+
+   ![The All tab filtered to aws-privesc-11: the iam:PassRole and ec2:RunInstances escalation, scored 54, on two resources](images/escalation-dark.png)
 
 3. **Open it.** The finding page leads with where it is: what is affected, where it lives (images, account,
    region, repository or file), whether it runs (from the resource's own run state, never from its
@@ -25,7 +31,7 @@ LLM, the page says so, and the domain-monitor verdicts are fixed sample text.
    hygiene and internet reach; the severity reasoning and the risk story sit under "How this was decided".
    **Verify live** asks the cloud directly whether it is still true before anyone acts.
 
-   ![Finding detail: true severity, grounded in, risk story, score breakdown](images/finding-detail-dark.png)
+   ![Finding detail for the escalation: Elevated, modeled internet path, the true severity and what it is grounded in, the risk story and why it scores 54](images/finding-detail-dark.png)
 
 4. **See what it touches.** From the web server, the blast radius reaches the admin role, its policies and a
    secret.
@@ -260,21 +266,19 @@ internet, so it does not appear.
 
 ## Why a finding scores what it does
 
-The Urgent tab holds only findings with an exploitable path from the internet and real blast radius, an observed active compromise such as stolen credentials in use, or a credential leaked in a public repository that is not known to be revoked. It is not the score band: [prioritisation](capabilities.md#prioritisation) lists every class.
-
-![The Urgent tab: the iam:PassRole and ec2:RunInstances escalation on the acme-web role, reachable from an internet-exposed asset, blast radius 6](images/must-fix-dark.png)
+The Urgent tab holds only findings with an exploitable path from the internet and real blast radius, an observed active compromise such as stolen credentials in use, or a credential leaked in a public repository that is not known to be revoked. It is not the score band: [prioritisation](capabilities.md#prioritisation) lists every class. On the demo the `acme-web` escalation is Elevated: its role's blast radius is only known as a floor ("at least 2"), and a floor under 5 is unknown, not small.
 
 Open a finding to see its evidence: the severity reasoning, the graph facts it is grounded in, a plain
 risk story, and a score broken into attack paths, blast radius, identity hygiene and internet reach.
 **Verify live** asks the cloud directly whether it is still true.
 
-![Finding detail for the PassRole and RunInstances escalation: true severity, what it is grounded in, the risk story and the score breakdown](images/finding-detail-dark.png)
+![Finding detail for the PassRole and RunInstances escalation: Elevated, the true severity, what it is grounded in, the risk story and why it scores 54](images/finding-detail-dark.png)
 
 ## Blast radius of one asset
 
-![Asset detail for acme-web-1: its details, tags, two findings and a blast-radius graph reaching the admin role, policies and a secret](images/asset-detail-dark.png)
+![Asset detail for acme-web-1: its details, tags, two findings and a blast radius of at least 5, a graph reaching the admin role, a policy and a secret](images/asset-detail-dark.png)
 
-![Assets filtered to internet-facing](images/assets-internet-facing-dark.png)
+![Assets filtered to internet-facing: ai-gateway and acme-web-1, whose risk 54 is the worst of its two own findings](images/assets-internet-facing-dark.png)
 
 ![Clip: the asset list filtered to internet-facing, then acme-web-1 opened in the side panel with its exposure, its findings and the assets it can reach](images/clip-assets-dark.gif)
 
@@ -283,14 +287,14 @@ risk story, and a score broken into attack paths, blast radius, identity hygiene
 Every sync records new assets, changed fields and new exposures, so "what changed since the last
 sweep" has a direct answer.
 
-The Home page leads with it: what needs a fix now, the highest-scored open findings, and the recent
-inventory and exposure changes with the findings attached to each.
+The Home page shows it below the Urgent and top-band cards and the highest-scored open findings: the
+recent inventory and exposure changes with the findings attached to each.
 
-![The Home page: four findings that need a fix now, the highest-scored signals and the 25 recent inventory changes with their finding scores](images/home-changes-dark.png)
+![The Home page: no urgent finding, four in the top score band, the highest-scored signals and the 33 recent inventory and exposure changes](images/home-changes-dark.png)
 
 The Drift page lists every change with its findings.
 
-![The Drift page: 25 new inventory changes from the first sync, each with its findings](images/drift-dark.png)
+![The Drift page: 33 changes from the first sync, filterable by New, Changed, Exposed and Removed, each with its findings](images/drift-dark.png)
 
 ![Clip: scrolling the Drift page, each new asset listed with its type, account and findings](images/clip-drift-dark.gif)
 
@@ -402,9 +406,9 @@ failing checks, the resources they fail on and the fix. A control that cannot be
 data is missing is grouped apart with the reason and what unblocks it, never shown as passing, and the
 controls for clouds with no connector are out of scope.
 
-![Posture: 2 of 31 controls passing, with the failing CIS and SOC 2 controls and the findings behind them](images/compliance-dark.png)
+![Posture: AWS and GitHub assessed, Azure, GCP and Kubernetes out of scope; 5 failing, 1 passing and 4 not yet assessable of the 10 controls that apply, the failing ones first with their severity, resources and failing checks](images/compliance-dark.png)
 
-![Clip: the Posture page with a failing control opened to the finding that causes it, then the controls of the other frameworks](images/clip-posture-dark.gif)
+![Clip: the Posture page with a failing control opened to its failing check and the resource it fails on, then the rest of the list](images/clip-posture-dark.gif)
 
 ## Disk scan results
 

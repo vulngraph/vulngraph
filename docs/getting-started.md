@@ -77,8 +77,9 @@ What you should see, and when:
 | Within a minute | Assets, the posture findings, the benchmark control rollup, the Drift page |
 | About 5 minutes after the worker starts | The graph: attack paths, blast radius, the Graph page queries |
 | About 12 to 16 minutes after the worker starts | Known-exploited and package vulnerability findings, which need internet access to OSV and the CISA KEV feed |
+| About an hour after the first sync | Measured blast radius on the asset pages. A full correlation sweep runs every 30 minutes (`CORRELATE_INTERVAL`) and covers an asset only when it starts more than 30 minutes after the asset was first seen; until then a blast radius reads unmeasured. The demo has no Urgent finding: its escalation stays Elevated, because the role's blast radius is a floor under 5 |
 
-Then try the [examples](examples.md): ask the graph a question, open the Urgent finding, trace a package
+Then try the [examples](examples.md): ask the graph a question, see why the escalation is Elevated, trace a package
 to its repository. The [query cookbook](queries.md) lists every ready-made query.
 
 To see the checks without the stack at all: `docker compose exec serve /graph scan demo`, or install the CLI

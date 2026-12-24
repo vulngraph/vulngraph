@@ -144,7 +144,7 @@
     "title": "Repos → roles their CI assumes",
     "description": "GitHub Actions workflows that assume AWS roles / GCP SAs, from workflow config (not just trust policies)",
     "category": "OIDC / CI-CD",
-    "cypher": "MATCH (r:Repo)-[e:FederatedAccess]->(role:IamRole)\nWHERE e.provenance IN ['gh_workflow', 'gh_workflow+live']\nRETURN r.name AS repo, role.name AS role, e.provenance AS source\nORDER BY repo LIMIT 200"
+    "cypher": "MATCH (r:Repo)-[e:FederatedAccess]->(role:IamRole)\nWHERE e.provenance STARTS WITH 'gh_workflow'\nRETURN r.name AS repo, role.name AS role, e.provenance AS source\nORDER BY repo LIMIT 200"
   },
   {
     "id": "oidc-escalation-chain",

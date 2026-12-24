@@ -143,6 +143,10 @@ func (r *CIAccess) Edges(g Graph) iter.Seq[asset.Edge] {
 	}
 }
 
+// confidenceDeclared marks a link a CI workflow declares: the target it names,
+// not proof of the grant or of a run. See confidenceRank for how it merges.
+const confidenceDeclared = "declared"
+
 func ciAccessEdge(repoID, targetID, targetType, workflowPath string) asset.Edge {
 	return asset.Edge{
 		SrcID: repoID, SrcType: "github_repo",
@@ -152,7 +156,7 @@ func ciAccessEdge(repoID, targetID, targetType, workflowPath string) asset.Edge 
 			"origin":        edgeOrigin,
 			"rule":          "ci_access",
 			"provenance":    "gh_workflow",
-			"confidence":    "declared",
+			"confidence":    confidenceDeclared,
 			"workflow_path": workflowPath,
 		},
 	}

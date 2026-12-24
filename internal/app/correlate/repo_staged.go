@@ -36,10 +36,33 @@ func (r stagedInputRef) chargeFor(context bool) int64 {
 	return r.charge
 }
 
+// stagedEdgeRef locates a staged edge's latest frame. merge summarises what
+// mergeDuplicate reads from it, so a duplicate that would change nothing is
+// dropped without reading the frame back.
 type stagedEdgeRef struct {
-	ref  stagedRef
-	rank int
+	ref   stagedRef
+	rank  int
+	merge mergeKey
 }
+
+// mergeKey is the part of an edge a merge reads or can change: its
+// provenance, whether it is only declared, and which declaration keys it has.
+type mergeKey struct {
+	provenance string
+	declared   bool
+	keys       string
+}
+
+func mergeKeyOf(e asset.Edge) mergeKey {
+	k := mergeKey{provenance: e.Properties["provenance"], declared: e.Properties["confidence"] == confidenceDeclared}
+	for _, key := range declarationKeys {
+		if _, ok := e.Properties[key]; ok {
+			k.keys += key + ","
+		}
+	}
+	return k
+}
+
 type stagedFile struct {
 	input, output *os.File
 	groups        map[string]map[string][]stagedInputRef
@@ -394,19 +417,32 @@ func (s *stagedFile) StageEdges(edges []asset.Edge) error {
 		key := edge.SrcID + "|" + edge.EdgeType + "|" + edge.DstID
 		rank := confidenceRank[edge.Properties["confidence"]]
 		i, exists := s.edgeIndex[key]
-		if exists && rank <= s.edges[i].rank {
+		if exists {
+			// A duplicate is merged as dedupe merges it (mergeDuplicate). One
+			// with nothing to add, and no claim to be the base, is dropped unread.
+			stored := s.edges[i]
+			wins := rank > stored.rank || (rank == stored.rank && stored.merge.declared && edge.Properties["confidence"] != confidenceDeclared)
+			k8s := rank == stored.rank && edge.Properties["via"] == "k8s_public_service"
+			if !wins && !k8s && mergeKeyOf(edge) == stored.merge {
+				continue
+			}
+			var previous asset.Edge
+			if err := s.readJSON(s.output, stored.ref, &previous); err != nil {
+				return err
+			}
 			// K8s owner exposure can appear on several workload pages. The
 			// rule's winner order must span those pages, before global dedupe.
-			replace := false
-			if rank == s.edges[i].rank && edge.Properties["via"] == "k8s_public_service" {
-				var previous asset.Edge
-				if err := s.readJSON(s.output, s.edges[i].ref, &previous); err != nil {
-					return err
-				}
-				replace = previous.Properties["via"] == "k8s_public_service" && betterExposure(edge, previous)
+			if k8s && previous.Properties["via"] == "k8s_public_service" && betterExposure(edge, previous) {
+				wins = true
 			}
-			if !replace {
-				continue
+			if wins {
+				edge = mergeDuplicate(edge, previous)
+			} else {
+				edge = mergeDuplicate(previous, edge)
+				if mergeKeyOf(edge) == stored.merge {
+					continue
+				}
+				rank = stored.rank
 			}
 		}
 		if !exists && s.limits.OutputRows > 0 && len(s.edges)+len(s.annotations) >= s.limits.OutputRows {
@@ -422,10 +458,10 @@ func (s *stagedFile) StageEdges(edges []asset.Edge) error {
 			return err
 		}
 		if exists {
-			s.edges[i] = stagedEdgeRef{ref, rank}
+			s.edges[i] = stagedEdgeRef{ref, rank, mergeKeyOf(edge)}
 		} else {
 			s.edgeIndex[key] = len(s.edges)
-			s.edges = append(s.edges, stagedEdgeRef{ref, rank})
+			s.edges = append(s.edges, stagedEdgeRef{ref, rank, mergeKeyOf(edge)})
 		}
 	}
 	s.stats.OutputRows = len(s.edges) + len(s.annotations)

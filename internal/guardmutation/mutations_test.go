@@ -11479,6 +11479,27 @@ var mutations = []Mutation{
 		Why:  "a Debian-unimportant or DISPUTED CVE on an exposed package is must-fix elevated",
 	},
 	{
+		Guard: "TestKEV_DistroDownratedHeldBelowPage", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/sources.go",
+		Old:  "\t\tfactor.Floor, factor.Ceiling = ThresholdHigh, ThresholdPage\n",
+		New:  "",
+		Why:  "a KEV CVE Debian rates unimportant for openssh-client (a server CVE on the client) pages",
+	},
+	{
+		Guard: "TestAssessMustFix_KEVDistroDownratedStaysElevated", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/mustfix.go",
+		Old:  "\tif kevReason, ok := kevDistroDownrated(f); ok && (class == MustFix || class == MustFixElevated) {\n",
+		New:  "\tif kevReason, ok := kevDistroDownrated(f); false && ok && (class == MustFix || class == MustFixElevated) {\n",
+		Why:  "a KEV CVE its distribution rates unimportant for the package is must_fix on a reachable host",
+	},
+	{
+		Guard: "TestAssessMustFix_KEVDistroDownratedStaysElevated", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/mustfix_advisory.go",
+		Old:  "\tif kev, ok := kevDistroDownrated(f); ok && class == MustFixElevated {\n",
+		New:  "\tif kev, ok := kevDistroDownrated(f); false && ok && class == MustFixElevated {\n",
+		Why:  "an elevated KEV package never says the distribution rates its CVE unimportant for it",
+	},
+	{
 		Guard: "TestSupplyChainExposure_InternetExposedPath", Pkg: "./internal/app/enrich",
 		File: "internal/app/enrich/sources_supply_chain.go",
 		Old:  "\t\tif reason, downrated := advisoryDownrated(f); downrated {\n",
@@ -11529,7 +11550,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestAssessMustFix_FleetCopyAgreesOnDownratedAdvisory", Pkg: "./internal/app/enrich",
-		File: "internal/app/enrich/mustfix.go",
+		File: "internal/app/enrich/mustfix_advisory.go",
 		Old:  "\tif f.KnownExploited {\n\t\treturn \"\", false\n\t}\n",
 		New:  "",
 		Why:  "a known-exploited DISPUTED CVE pages on the KEV floor under a routine badge",

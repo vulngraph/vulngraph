@@ -279,6 +279,9 @@ func assessMustFix(ctx context.Context, f finding.Finding, seed asset.Asset, rea
 	if downReason, ok := advisoryDownrated(f); ok && (class == MustFix || class == MustFixElevated) {
 		return MustFixRoutine, downReason
 	}
+	if kevReason, ok := kevDistroDownrated(f); ok && (class == MustFix || class == MustFixElevated) {
+		return MustFixElevated, kevReason
+	}
 	return class, reason
 }
 
@@ -316,7 +319,7 @@ func threatNotRoutine(f finding.Finding) (class, reason string) {
 	return "", ""
 }
 
-// assessSupplyChainMustFix classifies must-fix urgency for a package finding.
+// supplyChainMustFix classifies must-fix urgency for a package finding.
 // A package purl carries no reachKnown/blast/controlled facts of its own, so this
 // weighs deployment exposure instead of the asset-seed evidence classifyMustFix
 // uses. Deliberately narrower than the general classifier: any internet-exposed
@@ -350,7 +353,7 @@ func threatNotRoutine(f finding.Finding) (class, reason string) {
 // this deploy-exposure logic at all — see the early return below. Deployment
 // and reachability are the wrong axis for install-time compromise; do not
 // "fix" this a second time by adding another reachability gate here.
-func assessSupplyChainMustFix(ctx context.Context, f finding.Finding, scReach SupplyChainReachProvider, reach ReachProvider) (class, reason string) {
+func supplyChainMustFix(ctx context.Context, f finding.Finding, scReach SupplyChainReachProvider, reach ReachProvider) (class, reason string) {
 	// Installation or a build can execute a malicious dependency before any
 	// deployment. The inventory match warrants investigation even when the
 	// graph has no deployment or reach evidence.
@@ -419,25 +422,6 @@ func assessSupplyChainMustFix(ctx context.Context, f finding.Finding, scReach Su
 // whose deployment neither lineage resolved. Blank would drop it from every
 // must-fix view; must_fix would claim a reach nobody measured.
 const kevDeployUnknownDetail = "known-exploited (KEV) vulnerable package — where it runs is unknown (no lineage resolved its deployment), so its reach is unmeasured; held at elevated until a deployment is observed"
-
-// advisoryDownrated reports a package finding whose advisory itself says the
-// CVE is not a vulnerability worth fixing urgently (osv.Hit.Metadata): the CVE
-// is DISPUTED, or the distribution rates it unimportant/negligible for its
-// build. A known-exploited CVE keeps its urgency over both: exploitation in
-// the wild outranks a vendor's dispute or a triage note, and the KEV floor
-// pages it anyway, so a routine badge would contradict its band.
-func advisoryDownrated(f finding.Finding) (reason string, ok bool) {
-	if f.KnownExploited {
-		return "", false
-	}
-	if f.Metadata[finding.DisputedKey] == "true" {
-		return "the CVE is DISPUTED — its vendor rejects that it is a vulnerability — so exposure does not make it urgent", true
-	}
-	if r := f.Metadata[finding.DistroSeverityKey]; r == "unimportant" || r == "negligible" {
-		return "the distribution rates this CVE " + r + " for the package it ships, so exposure does not make it urgent", true
-	}
-	return "", false
-}
 
 // isGHASSecret reports whether a finding is a GitHub secret-scanning alert
 // (internal/collect/github/ghas.go secretFinding) — a leaked-credential

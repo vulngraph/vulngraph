@@ -470,7 +470,11 @@ had. Moving packages into the pipeline band means one more reasoning job per fin
 sweep re-queues it and more entries in Quick wins, so a first estate with many unread runtimes
 sees both rise; connecting a Kubernetes connector to each cluster brings them down. A
 known-exploited (KEV) package floors to the page band when deployed or unknown, and to the high
-band only when absent. The finding context reports `deploy_state`, the workloads running the
+band only when absent. A KEV CVE that the distribution's own tracker rates `unimportant` or
+`negligible` for the package (an OpenSSH server CVE on `openssh-client`, which ships no server)
+is held in the high band, below page, whatever else it scores. It stays open and `elevated`, never
+`routine`, and its must-fix reason names the distribution and the package ("KEV, but Debian rates
+it unimportant for openssh-client"). A plain KEV CVE, or one that is only DISPUTED, still pages. The finding context reports `deploy_state`, the workloads running the
 package and the strongest exposure tier among them, and says why a state is unknown. The coverage
 report counts managed clusters against Kubernetes clusters with a workload inventory.
 

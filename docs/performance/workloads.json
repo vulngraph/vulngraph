@@ -5128,6 +5128,7 @@
         "module:internal/app/enrich/export.go",
         "module:internal/app/enrich/factor_text.go",
         "module:internal/app/enrich/mustfix.go",
+        "module:internal/app/enrich/mustfix_advisory.go",
         "module:internal/app/enrich/mustfix_blast.go",
         "module:internal/app/enrich/mustfix_k8s_rbac.go",
         "module:internal/app/enrich/mustfix_supply_chain.go",

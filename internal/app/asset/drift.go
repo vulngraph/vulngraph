@@ -91,7 +91,7 @@ FROM assets
 WHERE first_discovered_at >= now() - INTERVAL ? SECOND
   AND ` + inventoryReadCond + `
 GROUP BY id
-HAVING (detected_at, id) < (?, ?)
+HAVING (detected_at, id) < (?, ?) OR ((detected_at, id) = (?, ?) AND ? = 1)
 ORDER BY detected_at DESC, id DESC
 LIMIT ?
 `
@@ -122,7 +122,7 @@ WHERE e.edge_type = 'exposed_to_internet'
   AND e.synced_at >= now() - INTERVAL ? SECOND
   AND ` + inventoryReadCond + `
 GROUP BY e.src_id
-HAVING (detected_at, id) < (?, ?)
+HAVING (detected_at, id) < (?, ?) OR ((detected_at, id) = (?, ?) AND ? = 1)
 ORDER BY detected_at DESC, id DESC
 LIMIT ?
 `
@@ -181,7 +181,7 @@ func (r *CHRepo) ReadDrift(ctx context.Context, q DriftQuery) (DriftRead, error)
 	if kind == "" || kind == DriftKindNewAsset {
 		err := r.ch.Select(ctx, func(rows driver.Rows) error {
 			return scanRow(rows, DriftKindNewAsset)
-		}, driftNewAssets, secs, bound.At, bound.AssetID, limit)
+		}, driftNewAssets, secs, bound.At, bound.AssetID, bound.At, bound.AssetID, bound.admitsEqual(DriftKindNewAsset), limit)
 		if err != nil {
 			return DriftRead{}, fmt.Errorf("ReadDrift new_asset: %w", err)
 		}
@@ -193,7 +193,7 @@ func (r *CHRepo) ReadDrift(ctx context.Context, q DriftQuery) (DriftRead, error)
 		before := len(events)
 		err := r.ch.Select(ctx, func(rows driver.Rows) error {
 			return scanRow(rows, DriftKindNewExposure)
-		}, driftNewExposures, secs, bound.At, bound.AssetID, limit)
+		}, driftNewExposures, secs, bound.At, bound.AssetID, bound.At, bound.AssetID, bound.admitsEqual(DriftKindNewExposure), limit)
 		if err != nil {
 			return DriftRead{}, fmt.Errorf("ReadDrift new_exposure: %w", err)
 		}

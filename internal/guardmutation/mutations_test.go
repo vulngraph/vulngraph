@@ -11827,8 +11827,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestPageDrift_EndsAtTheNewestCut", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/drift_page.go",
-		Old:  "\t\tevents, truncated = events[:complete], true\n",
-		New:  "\t\ttruncated = complete >= 0\n",
+		Old:  "\t\tevents, truncated, next = events[:complete], true, frontier\n",
+		New:  "\t\ttruncated, next = complete >= 0, frontier\n",
 		Why:  "a drift page runs past the newest row a cut query ended on, so the next page starts after events that query never returned and they are never read",
 	},
 	{
@@ -11900,6 +11900,20 @@ var mutations = []Mutation{
 		Old:  "\"eventbridge_bus\", \"lb_target_group\", \"mq_broker\", ",
 		New:  "\"eventbridge_bus\", \"lb_target_group\", ",
 		Why:  "a type a collector writes through a constant has no kind, so MCP refuses a list_assets type filter on it (mq_broker)",
+	},
+	{
+		Guard: "TestPageDrift_AnEmptyCutPageStillMovesOn", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/drift_page.go",
+		Old:  "\t\tevents, truncated, next = events[:complete], true, frontier\n",
+		New:  "\t\tevents, truncated = events[:complete], true\n\t\tif len(events) > 0 {\n\t\t\tnext = keyOf(events[len(events)-1])\n\t\t}\n",
+		Why:  "a drift page whose rows up to the frontier were all dropped as non-inventory is empty and truncated with no cursor, so the rest of the window is unreachable",
+	},
+	{
+		Guard: "TestPageDrift_KindSplitsAnAssetsTwoEvents", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/drift_page.go",
+		Old:  "\treturn k.Kind > o.Kind\n",
+		New:  "\treturn false\n",
+		Why:  "one asset's new_asset and new_exposure at one instant share a page key, so a page boundary between them skips one",
 	},
 	{
 		Guard: "TestEveryPagedToolPagesARealList", Pkg: "./internal/app/mcp",

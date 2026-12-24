@@ -55,15 +55,46 @@ func TestPageDrift_TiesBreakOnAssetID(t *testing.T) {
 }
 
 func TestDriftCursor_RoundTripsAndRefusesForgeries(t *testing.T) {
-	k := DriftKey{At: time.Date(2026, 12, 24, 12, 0, 0, 123456000, time.UTC), AssetID: "arn:aws:ec2:us-east-1:111:instance/i-1"}
+	k := DriftKey{At: time.Date(2026, 12, 24, 12, 0, 0, 123456000, time.UTC), AssetID: "arn:aws:ec2:us-east-1:111:instance/i-1", Kind: DriftKindNewExposure}
 	got, err := ParseDriftCursor(EncodeDriftCursor(k))
 	require.NoError(t, err)
 	require.True(t, got.At.Equal(k.At), "sub-second precision survives: Postgres stamps microseconds")
 	require.Equal(t, k.AssetID, got.AssetID)
+	require.Equal(t, k.Kind, got.Kind)
 	for _, bad := range []string{"", "!!", "bm90LWEta2V5"} {
 		_, err := ParseDriftCursor(bad)
 		require.ErrorIs(t, err, ErrBadCursor, bad)
 	}
+}
+
+// A query cut at a row that was then dropped as non-inventory leaves nothing
+// up to the frontier: the page is empty and truncated, and the cursor is the
+// frontier itself, so the next page moves past the dropped rows instead of
+// the read ending with no way on.
+func TestPageDrift_AnEmptyCutPageStillMovesOn(t *testing.T) {
+	at := func(m int) time.Time { return time.Date(2026, 12, 24, 12, m, 0, 0, time.UTC) }
+	frontier := DriftKey{At: at(40), AssetID: "dropped"}
+	events := []DriftEvent{{AssetID: "older", DetectedAt: at(30)}}
+	page, next, truncated := pageDrift(events, []DriftKey{frontier}, 10)
+	require.Empty(t, page)
+	require.True(t, truncated)
+	require.Equal(t, frontier, next, "the next page starts after the frontier")
+}
+
+// One asset's new_asset and new_exposure detected at one instant are two
+// events with one time and id: the kind orders them, and a page boundary
+// between them keeps the second for the next page.
+func TestPageDrift_KindSplitsAnAssetsTwoEvents(t *testing.T) {
+	at := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	events := []DriftEvent{
+		{AssetID: "vm", DetectedAt: at, Kind: DriftKindNewAsset},
+		{AssetID: "vm", DetectedAt: at, Kind: DriftKindNewExposure},
+	}
+	page, next, _ := pageDrift(events, nil, 1)
+	require.Equal(t, DriftKindNewExposure, page[0].Kind, "new_exposure sorts first")
+	require.Equal(t, uint8(1), next.admitsEqual(DriftKindNewAsset), "the new_asset query reads the same time and id again")
+	require.Equal(t, uint8(0), next.admitsEqual(DriftKindNewExposure), "the new_exposure query does not repeat its row")
+	require.Equal(t, uint8(0), UntilKey(at).admitsEqual(DriftKindNewAsset), "until keeps nothing detected at it")
 }
 
 func TestTighterBound(t *testing.T) {
@@ -81,8 +112,8 @@ func TestDriftQueries_PageByTheSameKey(t *testing.T) {
 	for name, q := range map[string]struct{ sql, keyset, order string }{
 		"pgDriftNew":        {pgDriftNew, "(first_seen_at, asset_id) < ($3, $4)", "ORDER BY first_seen_at DESC, asset_id DESC"},
 		"pgDriftChanged":    {pgDriftChanged, "(last_changed_at, asset_id) < ($3, $4)", "ORDER BY last_changed_at DESC, asset_id DESC"},
-		"driftNewAssets":    {driftNewAssets, "HAVING (detected_at, id) < (?, ?)", "ORDER BY detected_at DESC, id DESC"},
-		"driftNewExposures": {driftNewExposures, "HAVING (detected_at, id) < (?, ?)", "ORDER BY detected_at DESC, id DESC"},
+		"driftNewAssets":    {driftNewAssets, "HAVING (detected_at, id) < (?, ?) OR ((detected_at, id) = (?, ?) AND ? = 1)", "ORDER BY detected_at DESC, id DESC"},
+		"driftNewExposures": {driftNewExposures, "HAVING (detected_at, id) < (?, ?) OR ((detected_at, id) = (?, ?) AND ? = 1)", "ORDER BY detected_at DESC, id DESC"},
 	} {
 		require.Containsf(t, q.sql, q.keyset, "%s continues after the page key", name)
 		require.Containsf(t, q.sql, q.order, "%s orders by the page key", name)

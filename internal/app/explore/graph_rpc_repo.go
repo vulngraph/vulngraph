@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/estatescope"
@@ -130,6 +132,30 @@ func (r *EngineRPCRepo) post(ctx context.Context, client *http.Client, path stri
 	return err
 }
 
+// transportError classifies a call that got no response. A worker that is
+// down or restarting refuses or resets the connection, or its name or address
+// does not resolve or answer the dial: the engine is unavailable, the same
+// answer a proxy's bare 503 gets. A caller that went away, or any other
+// failure, is returned as it is.
+func transportError(ctx context.Context, path string, err error) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	var dns *net.DNSError
+	var op *net.OpError
+	switch {
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return fmt.Errorf("RPC %s: %w", path, &EngineUnavailable{Reason: "the graph worker refused the connection; it may be restarting"})
+	case errors.Is(err, syscall.ECONNRESET):
+		return fmt.Errorf("RPC %s: %w", path, &EngineUnavailable{Reason: "the graph worker reset the connection; it may be restarting"})
+	case errors.As(err, &dns):
+		return fmt.Errorf("RPC %s: %w", path, &EngineUnavailable{Reason: "the graph worker's address does not resolve"})
+	case errors.As(err, &op) && op.Op == "dial":
+		return fmt.Errorf("RPC %s: %w", path, &EngineUnavailable{Reason: "the graph worker could not be reached"})
+	}
+	return err
+}
+
 // unclassifiedRPCFailure is a failure that says nothing about the query: the
 // worker was unreachable or answered a bare 5xx, and the caller is still there.
 func unclassifiedRPCFailure(ctx context.Context, err error) bool {
@@ -148,7 +174,7 @@ func (r *EngineRPCRepo) doPost(ctx context.Context, client *http.Client, path st
 	r.setAuth(req)
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return transportError(ctx, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {

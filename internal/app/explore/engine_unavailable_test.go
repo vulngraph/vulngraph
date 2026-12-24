@@ -3,9 +3,12 @@ package explore
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -60,4 +63,48 @@ func TestEngineRPCRepo_Worker500IsNotUnavailable(t *testing.T) {
 	_, err := NewEngineRPCRepo(srv.URL, "").RunCypher(context.Background(), "q", 1, 1)
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrEngineUnavailable)
+}
+
+// On Helm a restarting worker is not behind a proxy that answers 503: the
+// connection is refused. That is the same unavailable engine, so every graph
+// page answers 503 with the reason, not a 500.
+func TestGraphCalls_RefusedConnectionIs503(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := ln.Addr().String()
+	require.NoError(t, ln.Close()) // nothing listens there now
+
+	rpc := NewEngineRPCRepo("http://"+addr, "")
+	_, err = rpc.RunCypher(context.Background(), "MATCH (n) RETURN n", 10, 10)
+	require.ErrorIs(t, err, ErrEngineUnavailable)
+	require.Contains(t, err.Error(), "refused the connection")
+
+	h := NewHandler(NewService(graph()), rpc)
+	for path, serve := range map[string]func(http.ResponseWriter, *http.Request){
+		"/api/graph/cypher":               h.Cypher,
+		"/api/dspm/summary":               h.DSPMSummary,
+		"/api/dspm/stores?lens=sensitive": h.DSPMStores,
+	} {
+		rec := httptest.NewRecorder()
+		serve(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"query":"MATCH (n) RETURN n"}`)))
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code, path)
+		require.Contains(t, rec.Body.String(), "refused the connection", path)
+	}
+}
+
+// A caller that went away is not an unavailable engine.
+func TestTransportError_CancelledCallerIsNotUnavailable(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := transportError(ctx, "/x", &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED})
+	require.NotErrorIs(t, err, ErrEngineUnavailable)
+
+	for _, e := range []error{
+		&net.OpError{Op: "read", Err: syscall.ECONNRESET},
+		&net.DNSError{Err: "no such host", Name: "worker"},
+		&net.OpError{Op: "dial", Err: errors.New("i/o timeout")},
+	} {
+		require.ErrorIs(t, transportError(context.Background(), "/x", e), ErrEngineUnavailable, e.Error())
+	}
+	require.NotErrorIs(t, transportError(context.Background(), "/x", errors.New("boom")), ErrEngineUnavailable)
 }

@@ -220,7 +220,7 @@ func TestRegionLedgerSettle(t *testing.T) {
 	t.Run("withdrawals are logged with service, region and host", func(t *testing.T) {
 		var buf bytes.Buffer
 		saved := zlog.Logger
-		zlog.Logger = zerolog.New(&buf)
+		zlog.Logger = zerolog.New(zerolog.SyncWriter(&buf))
 		t.Cleanup(func() { zlog.Logger = saved })
 		var l regionLedger
 		l.coreSucceeded()

@@ -32,7 +32,7 @@ func TestCollect_GlobalServicesLogTheirTiming(t *testing.T) {
 	noNetworkCfg(t)
 	var buf bytes.Buffer
 	orig := zlog.Logger
-	zlog.Logger = zerolog.New(&buf).Level(zerolog.InfoLevel)
+	zlog.Logger = zerolog.New(zerolog.SyncWriter(&buf)).Level(zerolog.InfoLevel)
 	t.Cleanup(func() { zlog.Logger = orig })
 	cfg := staticKeysFor("123456789012")
 	cfg["region"], cfg["regions"] = "r1", "r1"

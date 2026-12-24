@@ -5452,6 +5452,8 @@ export interface components {
             rows: {
                 [key: string]: unknown;
             }[];
+            /** @description Rows the Cypher query returned, counted before nodes and edges were deduplicated, so a caller can tell the query's LIMIT was reached. Absent when not counted (a traversal, or an older worker): unknown, not 0. */
+            result_rows?: number;
         };
         TranslateRequest: {
             natural_language: string;
@@ -5500,8 +5502,16 @@ export interface components {
                 /** @description May be empty. */
                 reason: string;
             }[];
-            /** @description The server's own deterministic check, independent of the model: each filter the question states (internet exposure, known exploited (KEV), encryption, admin) that the query's MATCH patterns and WHERE conditions do not apply. The result then answers a broader question. */
-            unapplied_filters: string[];
+            /** @description The server's own deterministic check, independent of the model: each filter the question states (internet exposure, world-open ingress (0.0.0.0/0), known exploited (KEV), encryption, admin) that the query's MATCH patterns and WHERE conditions do not apply. The result then answers a broader question. */
+            unapplied_filters: {
+                name: string;
+                /** @description How to apply the filter when the query language hides it (world-open ingress is an ExposedToInternet edge's via; admin exists only on permission sets). Absent when there is nothing to add. */
+                hint?: string;
+            }[];
+            /** @description True when the question asks about internet exposure and the query filters on exposed, which is 1 only for CONFIRMED exposure: possible-tier assets are left out. */
+            confirmed_only_exposure: boolean;
+            /** @description Rows the Cypher query returned, counted before nodes and edges were deduplicated, so a caller can tell the query's LIMIT was reached. Absent when not counted (a traversal, or an older worker): unknown, not 0. */
+            result_rows?: number;
         };
         WorkerCapacity: {
             /**
@@ -6732,6 +6742,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** @description At most 1000 distinct ids. Empty and repeated ids are dropped before the cap is applied, so a longer list of repeats is accepted. */
                     ids: string[];
                 };
             };

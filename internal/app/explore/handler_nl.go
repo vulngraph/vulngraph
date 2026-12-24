@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/llm"
 	"github.com/vulngraph/vulngraph/pkg/errs"
@@ -26,7 +27,15 @@ type nlResponse struct {
 	GeneratedCypher  string                  `json:"generated_cypher"`
 	Interpretation   string                  `json:"interpretation"`
 	NotApplied       []unappliedTermResponse `json:"not_applied"`
-	UnappliedFilters []string                `json:"unapplied_filters"`
+	UnappliedFilters []unappliedFilterResp   `json:"unapplied_filters"`
+	// ConfirmedOnlyExposure: the question asks about internet exposure and the
+	// query filters on exposed, which keeps only the confirmed tier.
+	ConfirmedOnlyExposure bool `json:"confirmed_only_exposure"`
+}
+
+type unappliedFilterResp struct {
+	Name string `json:"name"`
+	Hint string `json:"hint,omitempty"`
 }
 
 type unappliedTermResponse struct {
@@ -49,7 +58,7 @@ func (h *Handler) NL(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.InvalidInput("request body must be JSON with a question field"))
 		return
 	}
-	if req.Question == "" {
+	if strings.TrimSpace(req.Question) == "" {
 		errs.WriteHTTPError(w, errs.InvalidInput("question is required"))
 		return
 	}
@@ -63,12 +72,17 @@ func (h *Handler) NL(w http.ResponseWriter, r *http.Request) {
 	for _, u := range tr.NotApplied {
 		notApplied = append(notApplied, unappliedTermResponse(u))
 	}
+	filters := make([]unappliedFilterResp, 0, len(tr.UnappliedFilters))
+	for _, f := range tr.UnappliedFilters {
+		filters = append(filters, unappliedFilterResp(f))
+	}
 	writeJSON(r.Context(), w, http.StatusOK, nlResponse{
-		graphResultResponse: h.withAddresses(r.Context(), res),
-		GeneratedCypher:     tr.Cypher,
-		Interpretation:      tr.Interpretation,
-		NotApplied:          notApplied,
-		UnappliedFilters:    append([]string{}, tr.UnappliedFilters...),
+		graphResultResponse:   h.withAddresses(r.Context(), res),
+		GeneratedCypher:       tr.Cypher,
+		Interpretation:        tr.Interpretation,
+		NotApplied:            notApplied,
+		UnappliedFilters:      filters,
+		ConfirmedOnlyExposure: tr.ConfirmedOnlyExposure,
 	})
 }
 
@@ -94,6 +108,10 @@ func writeNLError(ctx context.Context, w http.ResponseWriter, err error, questio
 	var lim *QueryResourceLimit
 	logger := log.FromContext(ctx)
 	switch {
+	case errors.Is(err, context.Canceled):
+		// The person stopped the question or left: there is no one to tell,
+		// and nothing failed.
+		logger.Debug().Err(err).Msg("nl graph query cancelled by the caller")
 	case errors.Is(err, ErrTranslateUnavailable):
 		errs.WriteHTTPError(w, errs.InvalidInput(nlNotConfiguredMsg))
 	case errors.Is(err, llm.ErrBudgetExceeded):
@@ -113,7 +131,7 @@ func writeNLError(ctx context.Context, w http.ResponseWriter, err error, questio
 		errs.WriteHTTPError(w, errs.Unprocessable(nlNotReadOnlyMsg))
 	case errors.As(err, &rej):
 		logger.Warn().Err(err).Str("question", question).Str("cypher", cypher).Msg("nl graph query: engine rejected the generated query")
-		errs.WriteHTTPError(w, errs.Unprocessable(nlRejectedPrefix+rej.Reason+"."+nlRejectedSuffix))
+		errs.WriteHTTPError(w, errs.Unprocessable(nlRejectedPrefix+strings.TrimSuffix(strings.TrimSpace(rej.Reason), ".")+"."+nlRejectedSuffix))
 	case errors.As(err, &lim):
 		logger.Warn().Err(err).Str("cypher", cypher).Msg("nl graph query exceeded a resource limit")
 		errs.WriteHTTPError(w, errs.Unprocessable(cypherLimitMessage(lim.Reason)))

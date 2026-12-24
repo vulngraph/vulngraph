@@ -159,11 +159,12 @@ type cypherRequest struct {
 
 // graphResponse is the common response shape — same as the public explore API.
 type graphResponse struct {
-	Nodes     []explore.Node   `json:"nodes"`
-	Edges     []explore.Edge   `json:"edges"`
-	Truncated bool             `json:"truncated"`
-	Columns   []string         `json:"columns,omitempty"`
-	Rows      []map[string]any `json:"rows,omitempty"`
+	Nodes      []explore.Node   `json:"nodes"`
+	Edges      []explore.Edge   `json:"edges"`
+	Truncated  bool             `json:"truncated"`
+	Columns    []string         `json:"columns,omitempty"`
+	Rows       []map[string]any `json:"rows,omitempty"`
+	ResultRows *int             `json:"result_rows,omitempty"`
 }
 
 // Cypher handles POST /internal/graph/cypher.
@@ -200,11 +201,12 @@ func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, graphResponse{
-		Nodes:     coalesceNodes(res.Nodes),
-		Edges:     coalesceEdges(res.Edges),
-		Truncated: res.Truncated,
-		Columns:   res.Columns,
-		Rows:      res.Rows,
+		Nodes:      coalesceNodes(res.Nodes),
+		Edges:      coalesceEdges(res.Edges),
+		Truncated:  res.Truncated,
+		Columns:    res.Columns,
+		Rows:       res.Rows,
+		ResultRows: res.ResultRows,
 	})
 }
 

@@ -176,6 +176,11 @@ type Result struct {
 	Truncated bool             `json:"truncated"` // hit the node/edge budget
 	Columns   []string         `json:"columns"`   // scalar/tabular column order
 	Rows      []map[string]any `json:"rows"`      // one entry per scalar result row
+	// ResultRows is how many rows the Cypher query returned before nodes and
+	// edges were deduplicated, so a caller can tell a LIMIT was reached. nil
+	// when the producer did not count them (a traversal, an older worker):
+	// unknown, not zero.
+	ResultRows *int `json:"result_rows,omitempty"`
 }
 
 // NonNil guarantees the slices marshal as JSON arrays, never null. The OpenAPI
@@ -262,10 +267,12 @@ type CypherTranslation struct {
 	Cypher         string
 	Interpretation string
 	NotApplied     []UnappliedTerm
-	// UnappliedFilters is the service's own check, not the model's: each
-	// filter the question states that the query's MATCH/WHERE does not apply
-	// (UnappliedFilters).
-	UnappliedFilters []string
+	// UnappliedFilters and ConfirmedOnlyExposure are the service's own check,
+	// not the model's: each filter the question states that the query's
+	// MATCH/WHERE does not apply, and an exposure question the query keeps to
+	// the confirmed tier (see UnappliedFilters, ConfirmedOnlyExposure).
+	UnappliedFilters      []UnappliedFilter
+	ConfirmedOnlyExposure bool
 }
 
 // UnappliedTerm is a part of the question the generated query does not apply,

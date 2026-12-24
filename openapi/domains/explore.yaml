@@ -657,10 +657,11 @@ components:
           items:
             type: object
             additionalProperties: true
+        result_rows: { type: integer, minimum: 0, description: "Rows the Cypher query returned, counted before nodes and edges were deduplicated, so a caller can tell the query's LIMIT was reached. Absent when not counted (a traversal, or an older worker): unknown, not 0." }
     NLResult:
       type: object
       description: A graph result plus the Cypher that was generated and run.
-      required: [nodes, edges, truncated, addresses_known, columns, rows, generated_cypher, interpretation, not_applied, unapplied_filters]
+      required: [nodes, edges, truncated, addresses_known, columns, rows, generated_cypher, interpretation, not_applied, unapplied_filters, confirmed_only_exposure]
       properties:
         nodes:
           type: array
@@ -693,8 +694,15 @@ components:
               reason: { type: string, description: "May be empty." }
         unapplied_filters:
           type: array
-          description: "The server's own deterministic check, independent of the model: each filter the question states (internet exposure, known exploited (KEV), encryption, admin) that the query's MATCH patterns and WHERE conditions do not apply. The result then answers a broader question."
-          items: { type: string }
+          description: "The server's own deterministic check, independent of the model: each filter the question states (internet exposure, world-open ingress (0.0.0.0/0), known exploited (KEV), encryption, admin) that the query's MATCH patterns and WHERE conditions do not apply. The result then answers a broader question."
+          items:
+            type: object
+            required: [name]
+            properties:
+              name: { type: string }
+              hint: { type: string, description: "How to apply the filter when the query language hides it (world-open ingress is an ExposedToInternet edge's via; admin exists only on permission sets). Absent when there is nothing to add." }
+        confirmed_only_exposure: { type: boolean, description: "True when the question asks about internet exposure and the query filters on exposed, which is 1 only for CONFIRMED exposure: possible-tier assets are left out." }
+        result_rows: { type: integer, minimum: 0, description: "Rows the Cypher query returned, counted before nodes and edges were deduplicated, so a caller can tell the query's LIMIT was reached. Absent when not counted (a traversal, or an older worker): unknown, not 0." }
     TranslateRequest:
       type: object
       required: [natural_language]

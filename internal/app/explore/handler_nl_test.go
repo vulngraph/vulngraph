@@ -57,7 +57,52 @@ func TestNL_ReturnsInterpretationAndUnappliedParts(t *testing.T) {
 	require.Equal(t, tr.Cypher, got["generated_cypher"])
 	require.Equal(t, tr.Interpretation, got["interpretation"])
 	require.Equal(t, []any{map[string]any{"term": "admin", "reason": "no admin property on IamRole"}}, got["not_applied"])
-	require.Equal(t, []any{"admin"}, got["unapplied_filters"], "the check is the service's own, not the model's")
+	filters := got["unapplied_filters"].([]any)
+	require.Len(t, filters, 1, "the check is the service's own, not the model's")
+	require.Equal(t, "admin", filters[0].(map[string]any)["name"])
+	require.Contains(t, filters[0].(map[string]any)["hint"], "permission sets")
+	require.Equal(t, false, got["confirmed_only_exposure"])
+}
+
+// An exposure question answered by exposed = 1 is kept to the confirmed tier,
+// and the answer says so.
+func TestNL_ConfirmedOnlyExposureIsReported(t *testing.T) {
+	tr := CypherTranslation{Cypher: "MATCH (a:Asset) WHERE a.exposed = 1 RETURN a LIMIT 50"}
+	h := NewHandler(NewService(&fakeRepo{}, WithCypherTranslator(scriptedTranslator{tr: tr})), &fakeCypher{})
+	rec := postNL(t, h, "which assets are exposed to the internet")
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `"confirmed_only_exposure":true`)
+}
+
+// The result row count the engine reports reaches the caller, so a LIMIT
+// reached on deduplicated nodes is still visible.
+func TestNL_CarriesTheResultRowCount(t *testing.T) {
+	rows := 50
+	tr := CypherTranslation{Cypher: "MATCH (r:IamRole)-[e:CanEscalateTo]->(t:IamRole) RETURN r,e,t LIMIT 50"}
+	h := NewHandler(NewService(&fakeRepo{}, WithCypherTranslator(scriptedTranslator{tr: tr})), fixedResultCypher{Result{ResultRows: &rows}})
+	rec := postNL(t, h, "roles that can escalate")
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `"result_rows":50`)
+}
+
+type fixedResultCypher struct{ res Result }
+
+func (f fixedResultCypher) RunCypher(context.Context, string, int, int) (Result, error) {
+	return f.res, nil
+}
+
+// A blank question is the caller's mistake, not an LLM call.
+func TestNL_BlankQuestionIs400(t *testing.T) {
+	h := NewHandler(NewService(&fakeRepo{}, WithCypherTranslator(scriptedTranslator{err: errors.New("must not be called")})), &fakeCypher{})
+	require.Equal(t, http.StatusBadRequest, postNL(t, h, "   ").Code)
+}
+
+// A caller who stopped the question gets no 503 and no body: nothing failed.
+func TestNL_CancelledIsNotAFailure(t *testing.T) {
+	h := NewHandler(NewService(&fakeRepo{}, WithCypherTranslator(scriptedTranslator{err: fmt.Errorf("do: %w", context.Canceled)})), &fakeCypher{})
+	rec := postNL(t, h, "q")
+	require.NotEqual(t, http.StatusServiceUnavailable, rec.Code)
+	require.Empty(t, rec.Body.String())
 }
 
 // With nothing unapplied the lists are empty arrays, never null: the UI reads
@@ -90,7 +135,7 @@ func TestNL_EveryFailureNamesItsReason(t *testing.T) {
 		{"provider timeout", scriptedTranslator{err: fmt.Errorf("do: %w", context.DeadlineExceeded)}, &fakeCypher{}, http.StatusGatewayTimeout, "did not answer in time"},
 		{"provider error", scriptedTranslator{err: provider}, &fakeCypher{}, http.StatusServiceUnavailable, "AI provider returned an error"},
 		{"write cypher", scriptedTranslator{tr: CypherTranslation{Cypher: "MATCH (n) DETACH DELETE n"}}, &fakeCypher{}, http.StatusUnprocessableEntity, "not read-only"},
-		{"engine rejects", scriptedTranslator{tr: good}, erroringCypher{&QueryRejection{Reason: "Binder exception: table Foo does not exist"}}, http.StatusUnprocessableEntity, "table Foo does not exist"},
+		{"engine rejects", scriptedTranslator{tr: good}, erroringCypher{&QueryRejection{Reason: "Binder exception: table Foo does not exist."}}, http.StatusUnprocessableEntity, "table Foo does not exist. Rephrase"},
 		{"engine limit", scriptedTranslator{tr: good}, erroringCypher{&QueryResourceLimit{Reason: "buffer pool is full."}}, http.StatusUnprocessableEntity, "resource limit"},
 		{"engine timeout", scriptedTranslator{tr: good}, erroringCypher{fmt.Errorf("rpc: %w", ErrQueryTimeout)}, http.StatusGatewayTimeout, "timed out on the graph engine"},
 		{"engine unavailable", scriptedTranslator{tr: good}, erroringCypher{&EngineUnavailable{Reason: "worker restarting"}}, http.StatusServiceUnavailable, "worker restarting"},

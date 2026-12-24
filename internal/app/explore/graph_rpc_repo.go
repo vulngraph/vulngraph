@@ -239,11 +239,12 @@ func (r *EngineRPCRepo) RunCypher(ctx context.Context, query string, maxNodes, m
 }
 
 type graphResp struct {
-	Nodes     []Node           `json:"nodes"`
-	Edges     []Edge           `json:"edges"`
-	Truncated bool             `json:"truncated"`
-	Columns   []string         `json:"columns"`
-	Rows      []map[string]any `json:"rows"`
+	Nodes      []Node           `json:"nodes"`
+	Edges      []Edge           `json:"edges"`
+	Truncated  bool             `json:"truncated"`
+	Columns    []string         `json:"columns"`
+	Rows       []map[string]any `json:"rows"`
+	ResultRows *int             `json:"result_rows,omitempty"`
 }
 
 // rpcStatsResp mirrors graphstore.internalStatsResponse.

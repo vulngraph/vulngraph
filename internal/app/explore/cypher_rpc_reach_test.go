@@ -40,3 +40,26 @@ func TestCypherRPC_OmittedLegacyReachIsUnknown(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(b), `"internet_hops":-2`)
 }
+
+// The worker's result row count crosses the RPC; an older worker that sends
+// none leaves it absent (unknown), never 0.
+func TestCypherRPC_ResultRowsCrossTheRPC(t *testing.T) {
+	for name, tc := range map[string]struct{ body, want string }{
+		"counted":   {`{"nodes":[],"edges":[],"result_rows":50}`, `"result_rows":50`},
+		"uncounted": {`{"nodes":[],"edges":[]}`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(tc.body)) }))
+			defer srv.Close()
+			h := NewHandler(NewService(graph()), NewEngineRPCRepo(srv.URL, ""))
+			rec := httptest.NewRecorder()
+			h.Cypher(rec, httptest.NewRequest(http.MethodPost, "/api/graph/cypher", strings.NewReader(`{"query":"MATCH (n:Asset) RETURN n"}`)))
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			if tc.want == "" {
+				require.NotContains(t, rec.Body.String(), "result_rows")
+				return
+			}
+			require.Contains(t, rec.Body.String(), tc.want)
+		})
+	}
+}

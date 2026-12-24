@@ -104,9 +104,9 @@ func (s *Service) TranslateAndRunCypher(ctx context.Context, runner CypherRunner
 	if !graphquery.IsReadOnly(tr.Cypher) {
 		return Result{}, tr, fmt.Errorf("TranslateAndRunCypher: %w", ErrGeneratedNotReadOnly)
 	}
-	for _, f := range UnappliedFilters(nl, CypherFilterText(tr.Cypher)) {
-		tr.UnappliedFilters = append(tr.UnappliedFilters, f.Name)
-	}
+	filterText := CypherFilterText(tr.Cypher)
+	tr.UnappliedFilters = UnappliedFilters(nl, filterText)
+	tr.ConfirmedOnlyExposure = ConfirmedOnlyExposure(nl, filterText)
 	maxNodes, maxEdges = CypherCaps(maxNodes, maxEdges)
 	res, err := runner.RunCypher(ctx, tr.Cypher, maxNodes, maxEdges)
 	if err != nil {

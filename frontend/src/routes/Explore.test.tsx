@@ -261,7 +261,7 @@ test("table view shows graph risk beside the worst finding score", async () => {
 
 test("a Try suggestion never offers the query that just ran", () => {
   const ex = CYPHER_EXAMPLES.find((e) => e.id === "exposed-high-risk")!;
-  const result = { nodes: [{ id: "i-1", type: "ec2_instance", name: "web", provider: "aws" }], edges: [], truncated: false };
+  const result = { nodes: [{ id: "i-1", type: "ec2_instance", name: "web", provider: "aws" }], edges: [], truncated: false, addresses_known: true, columns: [], rows: [] };
   expect(buildSuggestions(result, undefined).map((s) => s.id)).toContain("exposed-high-risk");
   expect(buildSuggestions(result, ex.cypher).map((s) => s.id)).not.toContain("exposed-high-risk");
 });

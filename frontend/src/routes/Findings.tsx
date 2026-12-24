@@ -126,12 +126,15 @@ type Filters = {
   owner: string;
   environment: string;
   q: string;
+  // checks is an exact check_id set (comma-separated in the URL): a link that
+  // counts several checks lands on exactly those, never a substring search.
+  checks: string[];
   sort: FindingSort;
   grouped: boolean;
 };
 
 // LIST_FILTER_KEYS are the filters a deep link into Findings can name.
-const LIST_FILTER_KEYS = ["band", "source", "provider", "category", "owner", "environment", "q"];
+const LIST_FILTER_KEYS = ["band", "source", "provider", "category", "owner", "environment", "q", "checks"];
 
 // parseFilters reads every filter off the router's parsed search object (NOT the
 // raw query string: the router JSON-encodes values, so a literal "0" round-trips
@@ -158,6 +161,7 @@ function parseFilters(sp: Record<string, unknown>): Filters {
     owner: str("owner"),
     environment: str("environment"),
     q: str("q"),
+    checks: str("checks").split(",").map((c) => c.trim()).filter(Boolean),
     sort: sortParam === "detected" ? "detected" : sortParam === "score" ? "score" : alias?.sort ?? "score",
     grouped: str("grouped") !== "false",
   };
@@ -170,7 +174,7 @@ export function Findings() {
   // shareable/bookmarkable and survives reload. No filter may also live in
   // useState mirrored from the URL: that is two sources of truth for one value.
   const f = useMemo(() => parseFilters(location.search as Record<string, unknown>), [location.search]);
-  const { view, band, source, provider, category, owner, environment, q, sort, grouped } = f;
+  const { view, band, source, provider, category, owner, environment, q, checks, sort, grouped } = f;
   // Owner/environment filter server-side on the instance list; the grouped view
   // is built from per-check clusters that carry no owner, so either filter
   // lists instances rather than silently ignoring it.
@@ -342,7 +346,13 @@ export function Findings() {
 
         <div className="ml-auto flex items-center gap-2">
           {/* Clear all — visible when any non-default filter is active */}
-          {(band || source || provider || category || owner || environment || qInput) && (
+          {checks.length > 0 && (
+            <span className="inline-flex items-center gap-1 rounded border border-teal/60 bg-teal/5 px-2 py-0.5 text-[11px] text-teal">
+              {checks.length === 1 ? checks[0] : `${checks.length} checks`}
+              <button onClick={() => setParam("checks", "")} aria-label="Clear the check filter" className="hover:text-red">✕</button>
+            </span>
+          )}
+          {(band || source || provider || category || owner || environment || qInput || checks.length > 0) && (
             <button
               onClick={clearAll}
               className="text-[11px] text-text-3 hover:text-red transition-colors"
@@ -397,7 +407,7 @@ export function Findings() {
       {view === "startHere" && <StartHereView search={q} />}
       {view === "all" && (
         grouped && !routed
-          ? <ClusterView band={band} source={source} provider={provider} category={category} search={q} />
+          ? <ClusterView band={band} source={source} provider={provider} category={category} search={q} checks={checks} />
           : <InstanceView band={band} source={source} provider={provider} category={category} owner={owner} environment={environment} search={q} sort={sort} />
       )}
     </div>
@@ -419,9 +429,11 @@ function matchesProvider(provider: string, checkId: string, source: string): boo
   }
 }
 
-function ClusterView({ band, source, provider, category, search }: { band: string; source: string; provider: string; category: string; search: string }) {
+function ClusterView({ band, source, provider, category, search, checks = [] }: { band: string; source: string; provider: string; category: string; search: string; checks?: string[] }) {
   const isAdmin = useIsAdmin();
-  const [showExpected, setShowExpected] = useState(false);
+  // A link that names its checks shows every one of them, monitor band
+  // included: hiding one would leave the count it came from unmatched.
+  const [showExpected, setShowExpected] = useState(checks.length > 0);
   const { data, isLoading, isError } = useFindingClusters();
   const all = data?.items ?? [];
 
@@ -431,6 +443,7 @@ function ClusterView({ band, source, provider, category, search }: { band: strin
     if (source && (c.source ?? "") !== source) return false;
     if (!matchesProvider(provider, c.check_id, c.source ?? "")) return false;
     if (sq && !c.title.toLowerCase().includes(sq) && !c.check_id.toLowerCase().includes(sq)) return false;
+    if (checks.length > 0 && !checks.includes(c.check_id)) return false;
     if (category) {
       const cat = CATEGORIES.find((ct) => ct.value === category);
       if (cat?.test && !cat.test(c.check_id.toLowerCase())) return false;
@@ -468,6 +481,11 @@ function ClusterView({ band, source, provider, category, search }: { band: strin
             ) : (
               clusters.length === 1 ? "needs attention" : "need attention"
             )}
+            {checks.length > 0 && (
+              <span className="text-text-3">
+                {" "}· {clusters.reduce((n, c) => n + c.resources, 0)} affected resources
+              </span>
+            )}
             {data?.truncated && (
               <span className="text-text-3">
                 {" "}· showing the top {all.length} of {data.total_checks} checks by score
@@ -496,7 +514,7 @@ function ClusterView({ band, source, provider, category, search }: { band: strin
       {!isLoading && !isError && clusters.length === 0 && all.length > 0 && (
         <div className="rounded-lg border border-border-subtle bg-surface p-4 text-[11px] text-text-2">
           {/* Use filtered count not total — "All 500" is misleading when search narrows to 89 */}
-          {sq || band || source || provider || category ? (
+          {sq || band || source || provider || category || checks.length > 0 ? (
             <>
               <span className="font-medium text-text">{filtered.length}</span> matching finding{filtered.length !== 1 ? "s" : ""} {filtered.length === 0 ? "found." : `scored under ${SCORE_THRESHOLDS.pipeline} (monitor band), below the pipeline threshold.`}{" "}
               {filtered.length > 0 && (

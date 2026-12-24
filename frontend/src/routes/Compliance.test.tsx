@@ -262,8 +262,13 @@ test("worst-finding and view-all links route to the All findings view, not Must 
   for (const link of links) {
     const url = new URL(link.getAttribute("href") ?? "", "http://localhost");
     expect(url.searchParams.get("view")).toBe("all");
-    expect(url.searchParams.get("q")).toBe("aws-privesc-1");
+    // An exact check filter, not a text search that matches other checks.
+    expect(url.searchParams.get("checks")).toBe("aws-privesc-1");
   }
+  // The count names what the link lands on: the cluster's resources (2), not
+  // its finding instances (3), which the Findings cards do not show.
+  const count = screen.getByRole("link", { name: /2 affected resources/ });
+  expect(new URL(count.getAttribute("href") ?? "", "http://localhost").searchParams.get("checks")).toBe("aws-privesc-1");
 });
 
 test("an error loading finding clusters is shown, not silently swallowed", async () => {

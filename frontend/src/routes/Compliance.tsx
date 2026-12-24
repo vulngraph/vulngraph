@@ -104,8 +104,10 @@ function pctBarTone(pct: number): string {
   return "bg-red";
 }
 
-function findingsSearch(q: string): Record<string, string> {
-  return findingsListSearch({ q });
+// findingsSearch links to exactly one check, not a text search that also
+// matches every check whose id or title contains it.
+function findingsSearch(checkID: string): Record<string, string> {
+  return findingsListSearch({ checks: checkID });
 }
 
 // declaredWithoutLiveEvidence: the control has IaC declarations and no live
@@ -564,7 +566,11 @@ function ControlRow({
   const notAssessed = c.state === "not_assessed";
   const partial = c.state === "partial";
   const canExpand = !failing || failingClusters.length > 0;
-  const totalInstances = failingClusters.reduce((n, cl) => n + cl.instances, 0);
+  // The count and its link name the same set: the resources the failing
+  // checks' clusters report, and a link to exactly those checks, where each
+  // card shows the same per-check resource count.
+  const totalResources = failingClusters.reduce((n, cl) => n + cl.resources, 0);
+  const failingCheckIDs = failingClusters.map((cl) => cl.check_id);
   const worst = worstCluster(failingClusters);
   const provider = providerOf(c.control.id);
   const declared = c.declared_checks ?? [];
@@ -632,14 +638,15 @@ function ControlRow({
               >{truncate(worst.title, 55)}</Link>
               {worst.known_exploited && <KevBadge />}
               <SeverityBadge severity={worst.severity} />
-              {totalInstances > 0 && (
+              {totalResources > 0 && (
                 <Link
                   to="/investigate/findings"
-                  search={findingsSearch(worst.check_id)}
+                  search={findingsListSearch({ checks: failingCheckIDs.join(",") })}
                   className="text-[11px] tabular-nums text-text-3 hover:text-teal"
                   onClick={(e) => e.stopPropagation()}
                 >
-                  {totalInstances} instance{totalInstances !== 1 ? "s" : ""} →
+                  {totalResources} affected resource{totalResources !== 1 ? "s" : ""}
+                  {failingCheckIDs.length > 1 ? ` in ${failingCheckIDs.length} checks` : ""} →
                 </Link>
               )}
             </div>

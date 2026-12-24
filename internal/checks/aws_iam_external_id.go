@@ -120,8 +120,11 @@ func unguardedForeignTrust(a asset.Asset) (principals []string, membershipUnread
 			if m == nil || m[1] == a.AccountID || serviceLinkedPrincipal.MatchString(p) {
 				continue
 			}
-			if read && management != "" && m[1] == management || ours[m[1]] {
+			if read && management != "" && m[1] == management {
 				continue
+			}
+			if ours[m[1]] {
+				continue // an account this estate operates (trustedOwnership)
 			}
 			foreign = append(foreign, p)
 		}

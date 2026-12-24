@@ -35,7 +35,8 @@ func sortedCopy(in []string) []string {
 const maxGrantedBy = 5
 
 // grantingSources returns the statements that grant a rule's required actions
-// (statementSource), sorted and distinct, at most maxGrantedBy: the grant a
+// (statementSource), sorted and distinct, at most maxGrantedBy and then a
+// "+N more" marker, so a cut list never reads as every grant: the grant a
 // person would edit to remove the path. An Allow the matching Deny cancels is
 // not one; neither is a source with no statement (GCP metadata, Azure RBAC).
 func grantingSources(permissions []EffectivePermission, requiredActions []string) []string {
@@ -60,5 +61,8 @@ func grantingSources(permissions []EffectivePermission, requiredActions []string
 		out = append(out, s)
 	}
 	slices.Sort(out)
-	return out[:min(len(out), maxGrantedBy)]
+	if len(out) > maxGrantedBy {
+		return append(out[:maxGrantedBy:maxGrantedBy], fmt.Sprintf("+%d more", len(out)-maxGrantedBy))
+	}
+	return out
 }

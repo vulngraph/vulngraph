@@ -2,6 +2,7 @@ package ciem
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -91,4 +92,16 @@ func TestAnalyze_UnreadExternalTargetsAreNotUnproven(t *testing.T) {
 	require.True(t, f.TargetUnread)
 	require.Equal(t, externalTargetsUnreadDetail, f.EscalationDetail)
 	require.Greater(t, scoreOf(t, res, holder), capped, "a failed read is not capped as an unproven escalation")
+}
+
+// A grant list cut at maxGrantedBy says how many it left out, so it never
+// reads as every grant.
+func TestGrantingSources_MarksWhatItCut(t *testing.T) {
+	var perms []EffectivePermission
+	for i := range maxGrantedBy + 2 {
+		perms = append(perms, EffectivePermission{Action: "sts:AssumeRole", Resource: "*", Effect: EffectAllow, SourcePolicy: fmt.Sprintf("p%d statement 1 (00000000)", i)})
+	}
+	got := grantingSources(perms, []string{"sts:AssumeRole"})
+	require.Len(t, got, maxGrantedBy+1)
+	require.Equal(t, "+2 more", got[maxGrantedBy])
 }

@@ -42,7 +42,7 @@ components:
           - name: must_fix_class
             in: query
             description: 'Only findings of this urgency class. `must_fix` is the same set as `must_fix=true`; combining `must_fix=true` with another class is a 400. `unknown` selects the findings with no class (never enriched, or the classifier failed open on missing evidence): the `unknown` key of by_must_fix_class. An empty value is a 400, never "no filter".'
-            schema: { type: string, enum: [must_fix, elevated, unproven, contained, routine, unknown] }
+            schema: { type: string, enum: [must_fix, elevated, unproven, contained, controlled, routine, unknown] }
           - name: include_resolved
             in: query
             description: '`true` includes auto-resolved findings (no longer observed by their emitting check, or resource deleted). Default excludes them.'
@@ -147,7 +147,10 @@ components:
               Findings collapsed into one cluster per check and source (an IaC
               declaration of a check is a cluster of its own). The filters narrow
               the instances before they are grouped, so `total_checks` and
-              `truncated` describe the filtered set.
+              `truncated` describe the filtered set. A privilege-escalation
+              check is clustered per granting policy statement, so
+              `total_checks` counts cluster rows: such a check counts once per
+              grant.
             content:
               application/json:
                 schema: { $ref: '#/components/schemas/FindingClusters' }

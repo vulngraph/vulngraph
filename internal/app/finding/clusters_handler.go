@@ -39,7 +39,8 @@ type ClusterResponse struct {
 
 // ClustersResponse is GET /api/findings/clusters. TotalChecks is the true
 // cluster population before the server-side LIMIT, so a reader discloses
-// truncation instead of presenting len(items) as a total.
+// truncation instead of presenting len(items) as a total. It counts cluster
+// rows: a privilege-escalation check split per grant counts once per grant.
 type ClustersResponse struct {
 	Items       []ClusterResponse `json:"items"`
 	TotalChecks int               `json:"total_checks"`

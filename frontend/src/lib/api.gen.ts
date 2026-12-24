@@ -7977,7 +7977,7 @@ export interface operations {
                 /** @description `true` returns only evidence-backed must-fix findings (internet-reachable + exploitable + real blast on a present resource, an observed active compromise, or a non-test-mode credential leaked in a public repository that GitHub's validity check reports active or has not checked) — the "must fix now" worklist. */
                 must_fix?: "true";
                 /** @description Only findings of this urgency class. `must_fix` is the same set as `must_fix=true`; combining `must_fix=true` with another class is a 400. `unknown` selects the findings with no class (never enriched, or the classifier failed open on missing evidence): the `unknown` key of by_must_fix_class. An empty value is a 400, never "no filter". */
-                must_fix_class?: "must_fix" | "elevated" | "unproven" | "contained" | "routine" | "unknown";
+                must_fix_class?: "must_fix" | "elevated" | "unproven" | "contained" | "controlled" | "routine" | "unknown";
                 /** @description `true` includes auto-resolved findings (no longer observed by their emitting check, or resource deleted). Default excludes them. */
                 include_resolved?: "true";
                 /** @description Only findings whose resolved owner (owner tag, CODEOWNERS or the declaring repository, stamped by enrichment) is this team: normalised server-side, so "@acme/Payments" and "payments" select the same team, matched across the team's alias group (Settings → Ownership) and without an email address's domain. `unowned` selects findings whose owner resolved to nobody. A finding enrichment has not reached yet matches no owner. */
@@ -8060,7 +8060,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Findings collapsed into one cluster per check and source (an IaC declaration of a check is a cluster of its own). The filters narrow the instances before they are grouped, so `total_checks` and `truncated` describe the filtered set. */
+            /** @description Findings collapsed into one cluster per check and source (an IaC declaration of a check is a cluster of its own). The filters narrow the instances before they are grouped, so `total_checks` and `truncated` describe the filtered set. A privilege-escalation check is clustered per granting policy statement, so `total_checks` counts cluster rows: such a check counts once per grant. */
             200: {
                 headers: {
                     [name: string]: unknown;

@@ -58,10 +58,11 @@ const openKEVIDsBehindCutoffQ = `SELECT legacy.id FROM (
 	FROM findings WHERE ` + NotAlertOnlyCond + ` GROUP BY source, id
 ) legacy
 INNER JOIN (
-	SELECT id, max(enriched_at) AS enr, argMax(known_exploited, enriched_at) AS kev
+	SELECT id, max(enriched_at) AS enr
 	FROM finding_enrichment GROUP BY id
+	HAVING argMax(known_exploited, enriched_at) = 1
 ) fe ON legacy.id = fe.id
-WHERE res < toDateTime('2000-01-01') AND fe.kev = 1 AND fe.enr < ? AND legacy.id > ?
+WHERE res < toDateTime('2000-01-01') AND fe.enr < ? AND legacy.id > ?
 ORDER BY legacy.id ASC LIMIT ?`
 
 // reenrichPageTimeout bounds one page read. The whole-corpus argMax collapse

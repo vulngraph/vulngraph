@@ -20,7 +20,7 @@ var validEnvironments = map[string]bool{"prod": true, "staging": true, "dev": tr
 // MustFixClasses are the urgency classes ?must_fix_class= accepts: the
 // classifier's verdicts (enrich.MustFix and its siblings), and
 // MustFixClassUnknown for the findings it gave none.
-var MustFixClasses = []string{"must_fix", "elevated", "unproven", "contained", "routine", MustFixClassUnknown}
+var MustFixClasses = []string{"must_fix", "elevated", "unproven", "contained", "controlled", "routine", MustFixClassUnknown}
 
 // MustFixClassUnknown names the findings with no must-fix class (never
 // enriched, or the classifier failed open on missing evidence): stored as "",
@@ -64,7 +64,7 @@ func ParseListFilter(q url.Values) (Filter, error) {
 	if c := q.Get("must_fix_class"); q.Has("must_fix_class") {
 		// An empty value is no class at all: ignoring it returned every finding.
 		if !slices.Contains(MustFixClasses, c) {
-			return Filter{}, errors.New("must_fix_class must be one of must_fix, elevated, unproven, contained, routine, unknown")
+			return Filter{}, errors.New("must_fix_class must be one of must_fix, elevated, unproven, contained, controlled, routine, unknown")
 		}
 		if f.MustFixOnly && c != "must_fix" {
 			return Filter{}, errors.New("must_fix=true selects must_fix_class must_fix; do not combine it with another class")

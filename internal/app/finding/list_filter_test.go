@@ -21,6 +21,7 @@ func TestParseListFilter_MustFixClass(t *testing.T) {
 		{"must_fix_class=contained", "contained", false},
 		{"must_fix_class=routine", "routine", false},
 		{"must_fix_class=unproven", "unproven", false},
+		{"must_fix_class=controlled", "controlled", false},
 		{"must_fix_class=unknown", MustFixClassUnknown, false},
 		// An empty value was silently ignored and returned every finding.
 		{"must_fix_class=", "", true},

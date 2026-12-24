@@ -40,7 +40,7 @@ func (h *Handler) WithFindingClusters(r FindingClusterReader) *Handler {
 		Description: "Findings grouped by check and source, worst score first, as GET /api/findings/clusters (the grouped Findings view; " +
 			"an IaC declaration of a check is a group of its own, so a check can appear once per source): " +
 			"per group its title, severity, source, remediation (only when every instance shares one fix; remediation_differs is true when they differ), top_finding_id (the highest-scored instance), worst score and band, how many findings (instances) on how many resources, " +
-			"whether it is known exploited, and when it was last detected. total_checks is the true number of checks; " +
+			"whether it is known exploited, and when it was last detected. total_checks is the true number of cluster rows (a privilege-escalation check is split per granting policy statement, granted_by, so it counts once per grant); " +
 			"truncated true means more checks exist than items (cut by the server or by limit). The counts come first. " +
 			"Optional source narrows it. Not available to a credential limited to some accounts: the groups cover the whole estate.",
 		InputSchema: objSchema(map[string]any{

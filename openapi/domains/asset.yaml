@@ -511,6 +511,13 @@ components:
             Present only when is_admin is true and the principal holds narrow Denies beside its
             grant (a region lock, a CloudTrail guardrail): the denied actions, comma-separated,
             "(conditional)" marking a Condition-gated one.
+        admin_unless_scp:
+          type: boolean
+          description: >-
+            Present (true) only beside admin_known false, when the principal's identity and
+            boundary policies grant administrator authority and only its organization's service
+            control policies, which were not read, keep the verdict unknown: admin policies,
+            admin unconfirmed. Never admin.
     OwnerSource:
       type: string
       description: >-

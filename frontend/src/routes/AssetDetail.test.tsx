@@ -463,6 +463,7 @@ test("an AWS role states its admin signal, and unknown is never no", async () =>
     [{ admin_known: true, is_admin: true, admin_denies: "organizations:LeaveOrganization" }, "yes — every action, every resource, except organizations:LeaveOrganization"],
     [{ admin_known: true, is_admin: false }, "no"],
     [{ admin_known: false }, "unknown — policies, boundary or SCPs not fully read"],
+    [{ admin_known: false, admin_unless_scp: true }, "unconfirmed — its policies grant admin, but the organization's SCPs were not read"],
   ] as const) {
     const role = { ...asset, id: "role-a", name: "deployer", type: "iam_role", ...signal };
     server.use(

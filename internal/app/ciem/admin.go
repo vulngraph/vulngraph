@@ -10,10 +10,14 @@ import (
 // AdminVerdict is whether an AWS IAM role or user holds administrator
 // authority. IsAdmin means nothing unless Known. Denies names the narrow
 // Denies an admin holds beside its grant, for the admin_denies note.
+// UnlessSCP is set only beside Known false: the identity and boundary
+// policies (and every SCP that was read) make the principal admin, and only
+// the SCPs that were not read keep the verdict unknown. It is never admin.
 type AdminVerdict struct {
-	IsAdmin bool
-	Known   bool
-	Denies  []string
+	IsAdmin   bool
+	Known     bool
+	Denies    []string
+	UnlessSCP bool
 }
 
 // awsAdminVerdict decides the admin signal of an AWS role or user from its
@@ -36,7 +40,43 @@ type AdminVerdict struct {
 // A principal whose grants hold nothing as wide as "*" on "*" is known not
 // admin even when its boundary or SCPs were not read, because those only
 // ever narrow a grant.
+//
+// An unknown verdict with the SCPs not fully read is decided again without the
+// unread-SCP marker (withoutUnreadSCPs): admin there sets UnlessSCP, so a
+// member account whose SCPs this connector cannot read still shows which
+// principals hold admin policies, unconfirmed.
 func awsAdminVerdict(a asset.Asset, p Principal, organizationComplete bool) AdminVerdict {
+	v := awsAdminVerdictOf(a, p, organizationComplete)
+	if v.Known || organizationComplete {
+		return v
+	}
+	if bare, ok := withoutUnreadSCPs(p); ok {
+		if w := awsAdminVerdictOf(a, bare, true); w.Known && w.IsAdmin {
+			v.UnlessSCP = true
+		}
+	}
+	return v
+}
+
+// withoutUnreadSCPs is p without the marker an unread SCP set leaves
+// (awsOrganizationPolicies). Every SCP level that was read stays, so its
+// Denies and its allow-list still apply. ok is false when there is no marker
+// to drop.
+func withoutUnreadSCPs(p Principal) (Principal, bool) {
+	out := p
+	out.Policies = make([]Policy, 0, len(p.Policies))
+	dropped := false
+	for _, pol := range p.Policies {
+		if pol.Type == PolicySCP && pol.Incomplete && pol.SCPLevel == nil && pol.Document == "" {
+			dropped = true
+			continue
+		}
+		out.Policies = append(out.Policies, pol)
+	}
+	return out, dropped
+}
+
+func awsAdminVerdictOf(a asset.Asset, p Principal, organizationComplete bool) AdminVerdict {
 	// An empty value is no observation either: the collector writes "[]"
 	// for a principal it read and found holding no policy.
 	if a.Metadata["policies"] == "" {
@@ -77,9 +117,10 @@ func awsAdminVerdict(a asset.Asset, p Principal, organizationComplete bool) Admi
 
 // StampAdmin writes each verdict onto the matching asset's metadata:
 // admin_known always, is_admin only when known, so an unknown principal
-// carries no is_admin a reader could take for "not admin", and admin_denies
-// only on an admin that holds narrow Denies. Assets without a verdict are
-// left untouched.
+// carries no is_admin a reader could take for "not admin", admin_denies
+// only on an admin that holds narrow Denies, and admin_unless_scp "true" only
+// on an unknown principal that only its unread SCPs keep from admin. Assets
+// without a verdict are left untouched.
 func StampAdmin(assets []asset.Asset, verdicts map[string]AdminVerdict) {
 	for i := range assets {
 		v, ok := verdicts[assets[i].ID]
@@ -93,7 +134,11 @@ func StampAdmin(assets []asset.Asset, verdicts map[string]AdminVerdict) {
 		}
 		delete(meta, asset.MetaIsAdmin)
 		delete(meta, asset.MetaAdminDenies)
+		delete(meta, asset.MetaAdminUnlessSCP)
 		meta[asset.MetaAdminKnown] = "false"
+		if !v.Known && v.UnlessSCP {
+			meta[asset.MetaAdminUnlessSCP] = "true"
+		}
 		if v.Known {
 			meta[asset.MetaAdminKnown] = "true"
 			meta[asset.MetaIsAdmin] = "false"

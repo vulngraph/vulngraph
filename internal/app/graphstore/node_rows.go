@@ -130,8 +130,10 @@ func appendNodeValues(vals []any, label string, a *asset.Asset, sig NodeSignals)
 		// that a privesc-capable role is IdP- or cross-account-gated. The admin
 		// signal is CIEM's stamp (ciem.StampAdmin): is_admin loads 1 only beside
 		// admin_known 1, so an unknown principal is never an admin row.
+		// admin_unless_scp loads 1 only beside admin_known 0.
 		known := a.Metadata["admin_known"] == "true"
-		return append(vals, a.Metadata["trust_entry"], b2i(known && a.Metadata["is_admin"] == "true"), b2i(known))
+		return append(vals, a.Metadata["trust_entry"], b2i(known && a.Metadata["is_admin"] == "true"), b2i(known),
+			b2i(!known && a.Metadata["admin_unless_scp"] == "true"))
 	case NodeRepo:
 		return append(vals, a.ID, a.Name, string(a.Provider))
 	case NodePackage:

@@ -45,11 +45,18 @@ func quoted(vals []string) []string {
 	return out
 }
 
+// adminFilter: admin is applied by an Identity Center permission set's
+// grants_admin or GrantsAdmin edge, or by an IAM role's or user's is_admin read
+// with admin_known: is_admin alone reads an unknown principal's 0 as "not
+// admin". admin_unless_scp applies no admin filter: it is admin unconfirmed.
+var adminFilter = queryFilter{name: "admin",
+	terms:    regexp.MustCompile(`(?i)\badmin\w*`),
+	evidence: []string{"grants_admin", "GrantsAdmin", "admin_known is_admin"},
+	hint: "an IAM role or user is admin where admin_known = 1 AND is_admin = 1, an Identity Center permission set where grants_admin = 1 or by its GrantsAdmin edge; " +
+		"admin_unless_scp = 1 is admin unconfirmed (its SCPs were not read), never admin"}
+
 // Question terms are word stems: internet-accessible, exposures and publicly
-// all state the exposure filter, and unencrypted the encryption one. Admin is
-// applied by an Identity Center permission set's grants_admin or GrantsAdmin
-// edge, or by an IAM role's or user's is_admin read with admin_known: is_admin
-// alone reads an unknown principal's 0 as "not admin".
+// all state the exposure filter, and unencrypted the encryption one.
 var queryFilters = []queryFilter{
 	exposureFilter,
 	{name: "world-open ingress (0.0.0.0/0)",
@@ -63,10 +70,7 @@ var queryFilters = []queryFilter{
 	{name: "encryption",
 		terms:    regexp.MustCompile(`(?i)\b(un)?encrypt\w*`),
 		evidence: []string{"encrypted"}},
-	{name: "admin",
-		terms:    regexp.MustCompile(`(?i)\badmin\w*`),
-		evidence: []string{"grants_admin", "GrantsAdmin", "admin_known is_admin"},
-		hint:     "an IAM role or user is admin where admin_known = 1 AND is_admin = 1, an Identity Center permission set where grants_admin = 1 or by its GrantsAdmin edge"},
+	adminFilter,
 }
 
 // UnappliedFilter is a filter the question states that the query does not

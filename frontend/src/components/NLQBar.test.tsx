@@ -97,6 +97,16 @@ test("a reply with no query is an error, not a silent no-op", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("The AI returned no query for this question.");
 });
 
+// An admin answer with roles whose SCPs were not read says how many hold admin
+// policies, unconfirmed, and never counts them as admin.
+test("an admin answer names the roles whose admin is unconfirmed", async () => {
+  const note = "3 roles have admin policies; admin unconfirmed because SCPs were not read (admin_unless_scp = 1), so they are not counted as admin";
+  server.use(http.post("/api/graph/nl", () =>
+    HttpResponse.json({ ...answered, not_applied: [], unapplied_filters: [], admin_unconfirmed: { known: true, roles: 3, users: 0, note } })));
+  ask();
+  expect(await screen.findByText(`Admin unconfirmed: ${note}`)).toBeInTheDocument();
+});
+
 test("an exposure answer kept to confirmed exposure says so", async () => {
   server.use(http.post("/api/graph/nl", () => HttpResponse.json({ ...answered, not_applied: [], unapplied_filters: [], confirmed_only_exposure: true })));
   ask();

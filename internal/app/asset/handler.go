@@ -124,6 +124,10 @@ type AssetResponse struct {
 	// AdminDenies lists the narrow Denies an admin holds beside its grant (a
 	// region lock, a CloudTrail guardrail); absent unless is_admin is true.
 	AdminDenies string `json:"admin_denies,omitempty"`
+	// AdminUnlessSCP is true beside admin_known false when only the unread
+	// SCPs keep the verdict unknown (AdminUnlessSCP): admin policies, admin
+	// unconfirmed. Absent otherwise.
+	AdminUnlessSCP bool `json:"admin_unless_scp,omitempty"`
 }
 
 type ownerResponse struct {
@@ -401,6 +405,7 @@ func toAssetResponse(a Asset, risk AssetRisk, riskKnown bool) AssetResponse {
 		if isAdmin {
 			resp.AdminDenies = a.Metadata[MetaAdminDenies]
 		}
+		resp.AdminUnlessSCP = AdminUnlessSCP(a)
 	}
 	return resp
 }

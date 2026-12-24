@@ -14069,6 +14069,34 @@ var mutations = []Mutation{
 		New:  "isStr && s == \"-\" && prop[\"type\"]",
 		Why:  "must_fix_class \"\" reads as no filter, so a caller asking for the unclassified bucket gets every finding",
 	},
+	{
+		Guard: "TestAnalyze_AdminVerdict", Pkg: "./internal/app/ciem",
+		File: "internal/app/ciem/admin.go",
+		Old:  "if bare, ok := withoutUnreadSCPs(p); ok {",
+		New:  "if bare, ok := withoutUnreadSCPs(p); ok && false {",
+		Why:  "a member account whose SCPs are unread shows no role with admin policies, so 'which roles are admin' answers 0 with no explanation",
+	},
+	{
+		Guard: "TestAnalyze_AdminVerdict", Pkg: "./internal/app/ciem",
+		File: "internal/app/ciem/admin.go",
+		Old:  "if w := awsAdminVerdictOf(a, bare, true); w.Known && w.IsAdmin {",
+		New:  "if w := awsAdminVerdictOf(a, bare, true); !w.Known || w.IsAdmin {",
+		Why:  "a principal an unread boundary or a conditional Deny keeps unknown is flagged admin_unless_scp, though reading the SCPs would not settle it",
+	},
+	{
+		Guard: "TestIamRoleAdminColumns", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/node_rows.go",
+		Old:  "b2i(!known && a.Metadata[\"admin_unless_scp\"] == \"true\"))",
+		New:  "b2i(a.Metadata[\"admin_unless_scp\"] == \"true\"))",
+		Why:  "a stale admin_unless_scp under a known verdict loads 1, so a known non-admin counts as admin unconfirmed",
+	},
+	{
+		Guard: "TestTranslateAndRunCypher_CountsUnconfirmedAdmins", Pkg: "./internal/app/explore",
+		File: "internal/app/explore/admin_unconfirmed.go",
+		Old:  "Msg(\"explore: unconfirmed admin count unread\")\n\t\treturn AdminUnconfirmed{}",
+		New:  "Msg(\"explore: unconfirmed admin count unread\")\n\t\treturn AdminUnconfirmed{Known: true}",
+		Why:  "a failed unconfirmed-admin count reads as none, so an admin answer says nothing is left out when it does not know",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

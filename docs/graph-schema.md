@@ -5,12 +5,12 @@
 The node labels, properties and relationships the graph holds, the rules a Cypher query must
 follow, and worked examples. Agents read the same schema from `GET /api/graph/schema` and the MCP
 `get_graph_schema` tool, and can check a query with `validate_cypher` before running it.
-Schema fingerprint: `dfb1d49b525e39e7`.
+Schema fingerprint: `6f1338dcd855c80f`.
 
 ## Query rules
 
 - Queries are read-only: CREATE, MERGE, SET, DELETE, DROP, COPY, ALTER, CALL and multiple statements are rejected
-- Flag fields (exposed, has_kev, exploitable, toxic_combo, public, expiring_soon, is_admin, admin_known, grants_admin) are INT32 — use = 1 not = true
+- Flag fields (exposed, has_kev, exploitable, toxic_combo, public, expiring_soon, is_admin, admin_known, admin_unless_scp, grants_admin) are INT32 — use = 1 not = true
 - `Group` is a reserved word: always write the label backtick-escaped, (g:`Group`), and never alias anything AS group
 - Package, RunsPackage and DependsOn are not queryable through Cypher: package inventory is served on demand
 - Variable-length paths need an upper bound of at most 6, e.g. -[:CanAssume*1..3]->; always add LIMIT (max 200) when returning nodes
@@ -105,6 +105,7 @@ Asset types: `iam_role`, `iam_user`, `iam_group`, `gcp_service_account`, `azure_
 | `trust_entry` | string | who can assume the role, from its trust policy: public = wildcard, mixed, federated = IdP or OIDC only (human SSO and machine OIDC alike), cross_account, same_account, service = AWS services only; empty when not collected. Not a compensating control | public, mixed, federated, cross_account, same_account, service |
 | `is_admin` | flag | AWS iam_role/iam_user: 1 = admin (Allow * on * no boundary or SCP narrows, no Deny of *, iam:*, IAM policy writes or PassRole; narrower Denies allowed), 0 = not. Only meaningful with admin_known = 1: admin is admin_known = 1 AND is_admin = 1, never a risk score |  |
 | `admin_known` | flag | 1 = is_admin was decided from fully read policies, boundary and SCPs; 0 = unknown (never not-admin) or not an AWS role/user |  |
+| `admin_unless_scp` | flag | 1 only beside admin_known = 0: its policies grant admin, only unread SCPs keep it unknown (unconfirmed, NEVER admin) |  |
 
 ### K8sWorkload
 

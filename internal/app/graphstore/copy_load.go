@@ -23,7 +23,7 @@ import (
 // the HEADER=true header names. Row maps already key on these column names.
 var nodeCSVCols = map[string][]string{
 	NodeAsset:        {"id", "name", "type", "provider", "region", "account_id", "score", "exposed", "has_kev", "exploitable", "toxic_combo", "max_score", "privesc_count", "internet_hops", "encrypted", "public", "public_tier", "expires_at", "days_until_expiry", "expiring_soon"},
-	NodeIamRole:      {"id", "name", "provider", "account_id", "score", "type", "region", "exposed", "has_kev", "exploitable", "toxic_combo", "max_score", "privesc_count", "internet_hops", "trust_entry", "is_admin", "admin_known"},
+	NodeIamRole:      {"id", "name", "provider", "account_id", "score", "type", "region", "exposed", "has_kev", "exploitable", "toxic_combo", "max_score", "privesc_count", "internet_hops", "trust_entry", "is_admin", "admin_known", "admin_unless_scp"},
 	NodeRepo:         {"id", "name", "provider"},
 	NodePackage:      {"id", "name", "ecosystem", "version", "score", "has_kev", "exploitable", "cve_id", "epss_score"},
 	NodeK8sWorkload:  {"id", "name", "type", "provider", "region", "account_id", "score", "exposed", "has_kev", "exploitable", "toxic_combo", "max_score", "privesc_count", "internet_hops"},

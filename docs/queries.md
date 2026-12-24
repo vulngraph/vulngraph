@@ -371,7 +371,9 @@ resource that no permissions boundary or SCP narrows and no Deny on a privilege-
 (IAM writes, `iam:PassRole`, `sts:AssumeRole`, Organizations) takes away; a narrow Deny such as a
 region lock leaves it 1 and is named in the asset's `admin_denies`. Read it only beside
 `admin_known = 1`: an unread policy, boundary or SCP leaves `admin_known = 0`, which is unknown, not
-"not admin".
+"not admin". `admin_unless_scp = 1` (only beside `admin_known = 0`) marks a role or user whose
+policies grant admin while its SCPs were not read: admin unconfirmed, never admin. To list them:
+`MATCH (r:IamRole) WHERE r.admin_known = 0 AND r.admin_unless_scp = 1 RETURN r`.
 
 ### CIEM + CanAssume chain
 

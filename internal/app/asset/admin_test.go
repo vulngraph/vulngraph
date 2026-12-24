@@ -53,6 +53,11 @@ func TestAssetResponse_AdminSignal(t *testing.T) {
 		{"unknown role", Asset{ID: "r", Type: "iam_role", Provider: ProviderAWS, Metadata: map[string]string{MetaAdminKnown: "false", MetaIsAdmin: "true"}},
 			map[string]any{"admin_known": false}},
 		{"never stamped role", Asset{ID: "r", Type: "iam_role", Provider: ProviderAWS}, map[string]any{"admin_known": false}},
+		{"admin unless the unread SCPs", Asset{ID: "r", Type: "iam_role", Provider: ProviderAWS, Metadata: map[string]string{MetaAdminKnown: "false", MetaAdminUnlessSCP: "true"}},
+			map[string]any{"admin_known": false, "admin_unless_scp": true}},
+		{"stale admin_unless_scp under a known stamp", Asset{ID: "r", Type: "iam_role", Provider: ProviderAWS,
+			Metadata: map[string]string{MetaAdminKnown: "true", MetaIsAdmin: "false", MetaAdminUnlessSCP: "true"}},
+			map[string]any{"admin_known": true, "is_admin": false}},
 		{"bucket", Asset{ID: "b", Type: "s3_bucket", Provider: ProviderAWS}, map[string]any{}},
 		{"gcp service account", Asset{ID: "sa", Type: "gcp_service_account", Provider: ProviderGCP, Metadata: map[string]string{MetaAdminKnown: "true", MetaIsAdmin: "true"}},
 			map[string]any{}},
@@ -63,7 +68,7 @@ func TestAssetResponse_AdminSignal(t *testing.T) {
 			var got map[string]any
 			require.NoError(t, json.Unmarshal(b, &got))
 			present := map[string]any{}
-			for _, k := range []string{"admin_known", "is_admin", "admin_denies"} {
+			for _, k := range []string{"admin_known", "is_admin", "admin_denies", "admin_unless_scp"} {
 				if v, ok := got[k]; ok {
 					present[k] = v
 				}

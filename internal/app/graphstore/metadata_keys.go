@@ -27,6 +27,7 @@ import (
 // Keep sorted — the guard test compares against a sorted derivation.
 var SyncMetadataKeys = []string{
 	"admin_known",         // IamRole admin signal: is_admin was decided (ciem.StampAdmin)
+	"admin_unless_scp",    // IamRole admin signal: admin unless the unread SCPs say otherwise
 	"classification",      // storage node data classification
 	"days_until_expiry",   // certificate expiry (appendCertValues)
 	"ecosystem",           // package node

@@ -194,7 +194,12 @@ or a grant is nearly as wide (`*:*`, `*` on `arn:*`), when the SCPs over a `*` g
 read, or when a privilege-relevant Deny is Condition-gated, limited to some resources (a
 Resource list or a NotResource), or one of `sts:AssumeRole` or `organizations:*` alone. A
 principal whose grants hold nothing as wide as `*` on `*` is known not admin even when its
-boundary or SCPs were not read: those only ever narrow a grant. The CIEM `admin` privilege tier
+boundary or SCPs were not read: those only ever narrow a grant. In a member account whose SCPs
+the connector cannot read, a principal whose own, group and boundary policies grant admin, and
+which only the unread SCPs keep unknown, carries `admin_unless_scp` true (the API and the graph's
+`IamRole` nodes, where it is 1 only beside `admin_known = 0`). It is admin unconfirmed, never
+admin: an admin question in Ask AI or `graph_query` answers with the known admins and says how
+many roles and users have admin policies while their SCPs were not read. The CIEM `admin` privilege tier
 judges Denies by the same rule, Condition-gated ones included, so an AdministratorAccess role
 under a guardrail Deny or a region lock is an admin source (no self-escalation findings, never
 `can_escalate_to_admin`) and an admin target (a chain into it is a proven escalation). A

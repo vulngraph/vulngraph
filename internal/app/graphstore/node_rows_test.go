@@ -154,7 +154,7 @@ func TestNodeRowValuesLandOnTheRightColumns(t *testing.T) {
 		"score": int32(7), "type": "iam_role", "region": "eu-west-1",
 		"exposed": int32(0), "has_kev": int32(0), "exploitable": int32(0), "toxic_combo": int32(0),
 		"max_score": int32(55), "privesc_count": int32(3), "internet_hops": int32(1),
-		"trust_entry": "federated", "is_admin": int32(1), "admin_known": int32(1),
+		"trust_entry": "federated", "is_admin": int32(1), "admin_known": int32(1), "admin_unless_scp": int32(0),
 	}, rowOf(NodeIamRole, "role-1"))
 
 	// A role nothing reaches is measured unreachable (the edge set is complete).

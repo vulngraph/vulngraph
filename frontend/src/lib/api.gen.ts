@@ -2873,6 +2873,8 @@ export interface components {
             is_admin?: boolean;
             /** @description Present only when is_admin is true and the principal holds narrow Denies beside its grant (a region lock, a CloudTrail guardrail): the denied actions, comma-separated, "(conditional)" marking a Condition-gated one. */
             admin_denies?: string;
+            /** @description Present (true) only beside admin_known false, when the principal's identity and boundary policies grant administrator authority and only its organization's service control policies, which were not read, keep the verdict unknown: admin policies, admin unconfirmed. Never admin. */
+            admin_unless_scp?: boolean;
         };
         /** @description The asset's worst open finding (by score, a KEV breaking ties) and the signals across all its open findings. max_score on the row is this finding's score. */
         AssetWhy: {
@@ -5702,11 +5704,19 @@ export interface components {
             /** @description The server's own deterministic check, independent of the model: each filter the question states (internet exposure, world-open ingress (0.0.0.0/0), known exploited (KEV), encryption, admin) that the query's MATCH patterns and WHERE conditions do not apply. The result then answers a broader question. */
             unapplied_filters: {
                 name: string;
-                /** @description How to apply the filter when the query language hides it (world-open ingress is an ExposedToInternet edge's via; admin exists only on permission sets). Absent when there is nothing to add. */
+                /** @description How to apply the filter when the query language hides it (world-open ingress is an ExposedToInternet edge's via; admin is admin_known = 1 AND is_admin = 1). Absent when there is nothing to add. */
                 hint?: string;
             }[];
             /** @description True when the question asks about internet exposure and the query filters on exposed, which is 1 only for CONFIRMED exposure: possible-tier assets are left out. */
             confirmed_only_exposure: boolean;
+            /** @description Present on an admin question whose query applies the AWS role and user admin signal: the roles and users whose own and boundary policies grant admin while their organization's SCPs were not read (admin_unless_scp = 1). They are never counted as admin. known false means the count could not be read, so the answer may leave such principals out; it is never zero. */
+            admin_unconfirmed?: {
+                known: boolean;
+                roles: number;
+                users: number;
+                /** @description The sentence to show beside the answer, for example "3 roles have admin policies; admin unconfirmed because SCPs were not read". Absent when there is nothing to say. */
+                note?: string;
+            };
             /** @description Rows the Cypher query returned, counted before nodes and edges were deduplicated, so a caller can tell the query's LIMIT was reached. Absent when not counted (a traversal, or an older worker): unknown, not 0. */
             result_rows?: number;
         };

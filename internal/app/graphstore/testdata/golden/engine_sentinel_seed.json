@@ -1,4 +1,4 @@
 {
-  "MATCH (n) WHERE n.id IN ['internet', 'secret:*'] RETURN label(n), n, id(n)": "ok [\"LABEL(n._ID,[Asset,Package,Repo,IamRole,K8sWorkload,Subnet,_SchemaMeta,CloudAccount,DNSZone,IamPolicy,DataClass,Group,PermissionSet])\",\"n\",\"n._ID\"] rows=3 sha=55686b533351d2ab",
+  "MATCH (n) WHERE n.id IN ['internet', 'secret:*'] RETURN label(n), n, id(n)": "ok [\"LABEL(n._ID,[Asset,Package,Repo,IamRole,K8sWorkload,Subnet,_SchemaMeta,CloudAccount,DNSZone,IamPolicy,DataClass,Group,PermissionSet])\",\"n\",\"n._ID\"] rows=3 sha=b256d275aa51a569",
   "MATCH (n:DataClass) RETURN n.id, n.classification, id(n)": "ok [\"n.id\",\"n.classification\",\"n._ID\"] rows=1 sha=2536dca304e8bcd0"
 }

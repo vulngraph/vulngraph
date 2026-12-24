@@ -4392,6 +4392,7 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "module:internal/app/explore/admin_unconfirmed.go",
         "module:internal/app/explore/domain.go",
         "module:internal/app/explore/dspm.go",
         "module:internal/app/explore/fallback_repo.go",

@@ -273,6 +273,10 @@ type CypherTranslation struct {
 	// the confirmed tier (see UnappliedFilters, ConfirmedOnlyExposure).
 	UnappliedFilters      []UnappliedFilter
 	ConfirmedOnlyExposure bool
+	// AdminUnconfirmed is set on an admin question about AWS roles and users
+	// (AsksIAMAdmin): the principals the answer cannot count as admin because
+	// only their unread SCPs keep the verdict unknown. nil otherwise.
+	AdminUnconfirmed *AdminUnconfirmed
 }
 
 // UnappliedTerm is a part of the question the generated query does not apply,

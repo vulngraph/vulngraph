@@ -32,7 +32,10 @@ import "time"
 // admin target), so it raises no self-escalation and an escalation into it
 // grades can_escalate_to_admin; and a principal whose own policies were not
 // read (absent or empty) is never admin and is not graded.
-const LogicVersion = "v5"
+// v6: an AWS principal whose admin verdict only its unread SCPs keep unknown
+// is stamped admin_unless_scp; no finding changes, but the stamp reaches an
+// unchanged principal only through the backfill this version forces.
+const LogicVersion = "v6"
 
 // An IAM user's group policies, kept apart from its own "policies" (posture
 // checks read those as direct grants). MetaGroupPolicies is the merged

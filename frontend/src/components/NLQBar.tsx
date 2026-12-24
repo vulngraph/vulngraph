@@ -208,6 +208,15 @@ export function NLQBar({ onQuery, placeholder, className = "" }: Props) {
             </div>
           )}
 
+          {/* Roles and users whose policies grant admin but whose SCPs were
+              not read: never counted as admin, and said so beside the answer. */}
+          {answered.result.admin_unconfirmed?.note && (
+            <p className="flex items-start gap-1 rounded border border-amber/30 bg-amber/10 px-2 py-1.5 text-[11px] text-amber">
+              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
+              <span>Admin unconfirmed: {answered.result.admin_unconfirmed.note}</span>
+            </p>
+          )}
+
           <details>
             <summary className="cursor-pointer text-[11px] text-text-3 hover:text-text-2">Generated Cypher</summary>
             <pre className="mt-1 overflow-x-auto rounded bg-surface-2 px-2 py-1.5 font-mono text-[11px] leading-relaxed text-teal">

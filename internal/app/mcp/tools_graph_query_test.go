@@ -224,3 +224,38 @@ func TestCypherFilterText_HostileInput(t *testing.T) {
 		"n.where is a property in RETURN, not a WHERE clause")
 	require.Contains(t, explore.CypherFilterText("MATCH (n:Host) WHERE n.exposed = true RETURN n"), "exposed")
 }
+
+// adminGraph answers on the Cypher path with an admin query and the
+// unconfirmed admins the explore service counted.
+type adminGraph struct {
+	pathGraph
+	unconfirmed *explore.AdminUnconfirmed
+}
+
+func (g adminGraph) TranslateAndRunCypher(context.Context, explore.CypherRunner, string, int, int) (explore.Result, explore.CypherTranslation, error) {
+	return explore.Result{}, explore.CypherTranslation{
+		Cypher:           "MATCH (r:IamRole) WHERE r.admin_known = 1 AND r.is_admin = 1 RETURN r",
+		AdminUnconfirmed: g.unconfirmed,
+	}, nil
+}
+
+// An admin answer warns how many roles hold admin policies with their SCPs
+// unread, and never counts them as admin.
+func TestGraphQuery_AdminAnswerNamesUnconfirmedAdmins(t *testing.T) {
+	call := func(g GraphExplorer) map[string]any {
+		t.Helper()
+		h := NewHandler(fakeAssets{}, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, g, noopCypher{}, nil, &fakeSuppress{}, nil, nil, nil).
+			WithLimits(unlimited{}, unlimited{})
+		return fencedBody(t, callTool(t, viewerCtx(), h, "graph_query", map[string]any{"question": "which roles are admin"}))
+	}
+	noSpec := pathGraph{specErr: explore.ErrNoSeed}
+	out := call(adminGraph{pathGraph: noSpec, unconfirmed: &explore.AdminUnconfirmed{Known: true, Roles: 3}})
+	require.Equal(t, []any{"3 roles have admin policies; admin unconfirmed because SCPs were not read (admin_unless_scp = 1), so they are not counted as admin"}, out["warnings"])
+
+	out = call(adminGraph{pathGraph: noSpec, unconfirmed: &explore.AdminUnconfirmed{Known: true}})
+	require.NotContains(t, out, "warnings", "none unconfirmed: nothing to add")
+
+	out = call(adminGraph{pathGraph: noSpec, unconfirmed: &explore.AdminUnconfirmed{}})
+	require.Len(t, out["warnings"], 1)
+	require.Contains(t, out["warnings"].([]any)[0], "could not be read")
+}

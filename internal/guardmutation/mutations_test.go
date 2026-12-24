@@ -3707,9 +3707,16 @@ var mutations = []Mutation{
 	{
 		Guard: "TestWhere_CloudRunningNeedsRunState", Pkg: "./internal/app/findingctx",
 		File: "internal/app/findingctx/where.go",
-		Old:  "\t\tcase okW && want == 0:\n",
-		New:  "\t\tcase false:\n",
+		Old:  "\t\tcase okW && want == 0:\n\t\t\treturn line(WhereNo, \"no: it is scaled to zero replicas\")\n",
+		New:  "\t\tcase false:\n\t\t\treturn line(WhereNo, \"no: it is scaled to zero replicas\")\n",
 		Why:  "a deployment scaled to zero replicas reads as running",
+	},
+	{
+		Guard: "TestWhere_CloudRunningNeedsRunState", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/where.go",
+		Old:  "\t\t\t// Pods may run without being ready: wanted but not available is no answer.\n\t\t\treturn unknown(",
+		New:  "\t\t\treturn line(WhereNo, ",
+		Why:  "a deployment with replicas wanted but none ready reads as not running, though its pods may run",
 	},
 	{
 		Guard: "TestWhere_ScopedCallerSeesNoLineage", Pkg: "./internal/app/findingctx",
@@ -3729,7 +3736,7 @@ var mutations = []Mutation{
 		Guard: "TestCurrentFactorText_RewritesStoredLegacyWording", Pkg: "./internal/app/enrich",
 		File: "internal/app/enrich/factor_text.go",
 		Old:  "\t\t\treturn m[1] + \" \" + asset.RuntimeNoun(m[2], n)\n",
-		New:  "\t\t\treturn part\n",
+		New:  "\t\t\t_ = n\n\t\t\treturn part\n",
 		Why:  "a factor stored before the inventory gap named runtimes in plain words still counts them by type id",
 	},
 	{

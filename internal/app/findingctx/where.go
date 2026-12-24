@@ -300,14 +300,19 @@ func cloudRunningLine(fc FindingContext) WhereLine {
 		case okA && avail > 0:
 			return line(WhereYes, fmt.Sprintf("yes: %d of %s available", avail, countNoun(want, false, "replica", "replicas")))
 		case okA && okW:
-			return line(WhereNo, fmt.Sprintf("no: none of its %s is available", countNoun(want, false, "replica", "replicas")))
+			// Pods may run without being ready: wanted but not available is no answer.
+			return unknown(fmt.Sprintf("none of its %s is ready; whether its pods run is not known", countNoun(want, false, "replica", "replicas")))
 		}
 	case "k8s_daemonset":
-		if avail, ok := num("available_replicas"); ok {
-			if avail > 0 {
-				return line(WhereYes, fmt.Sprintf("yes: %s available", countNoun(avail, false, "pod", "pods")))
-			}
-			return line(WhereNo, "no: none of its pods is available")
+		want, okW := num("desired_scheduled")
+		avail, okA := num("available_replicas")
+		switch {
+		case okW && want == 0:
+			return line(WhereNo, "no: it is scheduled on no node")
+		case okA && avail > 0:
+			return line(WhereYes, fmt.Sprintf("yes: %s available", countNoun(avail, false, "pod", "pods")))
+		case okA && okW:
+			return unknown(fmt.Sprintf("none of its %s is ready; whether its pods run is not known", countNoun(want, false, "scheduled pod", "scheduled pods")))
 		}
 	case "k8s_job":
 		active, okA := num("active")

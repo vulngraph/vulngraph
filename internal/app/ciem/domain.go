@@ -27,8 +27,9 @@ import "time"
 // everything raises no finding inside its account, only its assume chains out
 // of it.
 // v5: an IAM user's group policies join its own in every evaluation, and an
-// escalation into an admin principal that holds only narrow Denies grades
-// can_escalate_to_admin.
+// AWS principal holding an Allow of * on * beside only narrow Denies is admin
+// (admin tier, identity admin, admin target), so it raises no self-escalation
+// and an escalation into it grades can_escalate_to_admin.
 const LogicVersion = "v5"
 
 // An IAM user's group policies, kept apart from its own "policies" (posture

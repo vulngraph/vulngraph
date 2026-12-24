@@ -23,7 +23,12 @@ func TestAWSPrincipalTierRequiresUnrestrictedAuthority(t *testing.T) {
 		{"full wildcard", []Policy{identity(full)}, tierAdmin, false},
 		{"IAM wildcard", []Policy{identity(`{"Statement":[{"Effect":"Allow","Action":"IAM:*","Resource":"*"}]}`)}, tierNormal, false},
 		{"identity deny", []Policy{identity(denied)}, tierNormal, false},
-		{"narrow resource deny", []Policy{identity(`{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"},{"Effect":"Deny","Action":"iam:PutRolePolicy","Resource":"arn:aws:iam::1:role/Protected"}]}`)}, tierNormal, false},
+		// One write denied on one role leaves every other route to a grant, so
+		// the principal is admin, as the admin signal (judgeDenies) reads it.
+		{"narrow resource deny", []Policy{identity(`{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"},{"Effect":"Deny","Action":"iam:PutRolePolicy","Resource":"arn:aws:iam::1:role/Protected"}]}`)}, tierAdmin, false},
+		{"guardrail deny", []Policy{identity(`{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"},{"Effect":"Deny","Action":"organizations:LeaveOrganization","Resource":"*"}]}`)}, tierAdmin, false},
+		{"PassRole deny", []Policy{identity(`{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"},{"Effect":"Deny","Action":"iam:PassRole","Resource":"*"}]}`)}, tierNormal, false},
+		{"iam deny on one role", []Policy{identity(`{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"},{"Effect":"Deny","Action":"iam:*","Resource":"arn:aws:iam::1:role/Protected"}]}`)}, tierNormal, false},
 		{"other service deny", []Policy{identity(`{"Statement":[{"Effect":"Allow","Action":"iam:*","Resource":"*"},{"Effect":"Deny","Action":"s3:GetObject","Resource":"*"}]}`)}, tierNormal, false},
 		{"boundary deny", []Policy{identity(full), {Type: PolicyBoundary, Document: denied}}, tierNormal, false},
 		{"SCP deny", []Policy{identity(full), {Type: PolicySCP, Document: denied}}, tierNormal, false},

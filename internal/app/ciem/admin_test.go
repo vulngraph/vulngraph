@@ -3,6 +3,7 @@ package ciem
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -242,12 +243,16 @@ func adminWith(denies ...string) AdminVerdict {
 // The signal is stated for AWS roles and users only. A GCP service account,
 // an Azure principal or an IAM group gets no verdict, and the reader says
 // unknown for it whatever its metadata holds.
-// A path into an admin that holds only narrow Denies (outside the strict admin
-// tier, but is_admin) reaches admin: the holder is can_escalate_to_admin, the
-// same as a path into an unrestricted admin, and a guardrail SCP over the
-// holder does not stop that.
-func TestAnalyze_EscalationIntoAnAdminWithNarrowDenies(t *testing.T) {
+// One definition of admin: a role with AdministratorAccess and a guardrail
+// Deny (organizations:LeaveOrganization) is admin by its admin signal, by its
+// own tier and as the source of its paths, so it raises no self-escalation
+// finding (only an assume chain that may leave its account, as any identity
+// admin does) and no "can escalate" tier; and as a target it is an admin, so an
+// assume chain into it is a proven escalation to admin. A guardrail SCP over
+// the account changes none of it.
+func TestAnalyze_AdminWithAGuardrailDenyIsOneAdmin(t *testing.T) {
 	const target = "arn:aws:iam::111:role/ops-admin"
+	leaveOrg := map[string]any{"Effect": "Deny", "Action": "organizations:LeaveOrganization", "Resource": "*"}
 	assume := allowStatement("sts:AssumeRole", target)
 	for _, tc := range []struct {
 		name string
@@ -257,12 +262,30 @@ func TestAnalyze_EscalationIntoAnAdminWithNarrowDenies(t *testing.T) {
 		{"guardrail SCP", orgAsset(t, orgMember(orgLevel(adminAccount, "r-root", scpGuardrails), orgLevel("r-root", "", orgFullDocument)))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			admin := adminPrincipal(target, "iam_role", policySet(t, policyEntry(t, "identity", allowAll, denyS3Delete)), nil)
+			trust := `{"Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::111:role/hopper"},"Action":"sts:AssumeRole"}]}`
+			admin := adminPrincipal(target, "iam_role", policySet(t, policyEntry(t, "identity", allowAll, leaveOrg)), map[string]string{"trust_policy": trust})
 			hopper := adminPrincipal("arn:aws:iam::111:role/hopper", "iam_role", policySet(t, policyEntry(t, "identity", assume)), nil)
 			res := AnalyzeIAMAssets(context.Background(), []asset.Asset{admin, hopper, tc.org})
+
 			require.True(t, res.Admin[target].IsAdmin)
-			require.NotEqual(t, TierAdmin, res.Tiers[target].Tier, "the strict tier still keeps a Deny-holding admin out")
+			require.Equal(t, TierAdmin, res.Tiers[target].Tier, "never can_escalate_to_admin: it is admin")
+			for _, f := range res.Findings {
+				if f.PrincipalID == target {
+					// Only an assume chain that may leave the account is kept, as
+					// for any identity admin.
+					require.NotEmpty(t, assumeChainRules[f.RuleID], "an admin raises no self-escalation (%s)", f.RuleID)
+				}
+			}
+
 			require.Equal(t, TierCanEscalateToAdmin, res.Tiers[hopper.ID].Tier)
+			var chain *PrivescFinding
+			for i := range res.Findings {
+				if res.Findings[i].PrincipalID == hopper.ID && res.Findings[i].RuleID == "aws-privesc-15" {
+					chain = &res.Findings[i]
+				}
+			}
+			require.NotNil(t, chain)
+			require.Equal(t, EscalationProven, chain.Escalation, "a chain into an admin is proven, not unknown: %s", chain.EscalationDetail)
 		})
 	}
 }
@@ -332,4 +355,35 @@ func TestAnalyze_UserWithUnreadGroupsIsNotGraded(t *testing.T) {
 			require.Equal(t, tc.graded, Graded(stamped[0]))
 		})
 	}
+}
+
+// An empty policies value is no observation: a user holding it is unknown,
+// whether or not its groups were read, and an unread group set is an unread
+// policy whatever its own policies hold.
+func TestAnalyze_EmptyPoliciesUserIsUnknown(t *testing.T) {
+	standalone := orgAsset(t, AWSOrganizationEvidence{AccountID: adminAccount, Applicability: "exempt", Reason: "standalone", Complete: true})
+	for _, tc := range []struct {
+		name string
+		meta map[string]string
+		tier string
+	}{
+		{"groups not read", map[string]string{"policies": "", MetaGroupPoliciesComplete: "false", MetaGroupPolicies: ""}, TierUnknown},
+		// The tier keeps reading presence (compliance's projection reduces
+		// the documents to "" before Graded sees them); the admin signal is
+		// never stated from an empty value.
+		{"groups read, in none", map[string]string{"policies": ""}, TierStandard},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := adminPrincipal("arn:aws:iam::111:user/blank", "iam_user", "", tc.meta)
+			res := AnalyzeIAMAssets(context.Background(), []asset.Asset{u, standalone})
+			require.Equal(t, AdminVerdict{}, res.Admin[u.ID], "an empty policy list read nothing, so admin is unknown")
+			require.Equal(t, tc.tier, res.Tiers[u.ID].Tier)
+		})
+	}
+
+	u := adminPrincipal("arn:aws:iam::111:user/blank", "iam_user", "", map[string]string{"policies": "", MetaGroupPoliciesComplete: "false", MetaGroupPolicies: ""})
+	p, err := principalFromAsset(u)
+	require.NoError(t, err)
+	require.True(t, slices.ContainsFunc(p.Policies, func(pol Policy) bool { return pol.Type == PolicyIdentity && pol.Incomplete }),
+		"the unread group policies join the principal even when its own policies are empty")
 }

@@ -37,7 +37,9 @@ type AdminVerdict struct {
 // admin even when its boundary or SCPs were not read, because those only
 // ever narrow a grant.
 func awsAdminVerdict(a asset.Asset, p Principal, organizationComplete bool) AdminVerdict {
-	if _, read := a.Metadata["policies"]; !read {
+	// An empty value is no observation either: the collector writes "[]"
+	// for a principal it read and found holding no policy.
+	if a.Metadata["policies"] == "" {
 		return AdminVerdict{}
 	}
 	// A user whose groups were not read carries an unread identity policy

@@ -208,7 +208,7 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 		f.Escalation, f.EscalationDetail = pp.verdict(result.proof, nil)
 	}
 
-	result.Tiers = classifyTiers(assets, tierByAsset, pathsByAsset, adminEscalationProven, unevaluable, result.Admin)
+	result.Tiers = classifyTiers(assets, tierByAsset, pathsByAsset, adminEscalationProven, unevaluable)
 	// The analysis result carries the same tier interpretation as its scores.
 	StampTiers(result.ScoredAssets, result.Tiers)
 	StampAdmin(result.ScoredAssets, result.Admin)
@@ -514,13 +514,15 @@ func principalFromAsset(a asset.Asset) (Principal, error) {
 			if (a.Type == "iam_role" || a.Type == "iam_user") && boundaryReadUnknown(a.Metadata["permission_boundary_complete"], policies) {
 				p.Policies = append(p.Policies, Policy{Type: PolicyBoundary, Incomplete: true})
 			}
-			if a.Type == "iam_user" {
-				groups, err := userGroupPolicies(a)
-				if err != nil {
-					return Principal{}, fmt.Errorf("principalFromAsset %s: %w", a.ID, err)
-				}
-				p.Policies = append(p.Policies, groups...)
+		}
+		// Whatever its own policies hold, read or not, a user's groups count:
+		// unread, they are an unread policy (userGroupPolicies).
+		if a.Type == "iam_user" {
+			groups, err := userGroupPolicies(a)
+			if err != nil {
+				return Principal{}, fmt.Errorf("principalFromAsset %s: %w", a.ID, err)
 			}
+			p.Policies = append(p.Policies, groups...)
 		}
 	}
 	return p, nil

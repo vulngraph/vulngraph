@@ -11352,6 +11352,13 @@ var mutations = []Mutation{
 		New:  "\t\tif false && used+bytes > s.staged.ContextBytes {\n",
 		Why:  "the can_assume grant index grows without a bound",
 	},
+	{
+		Guard: "TestSweepCheckStopsAtItsBudgetWithoutPassingUncheckedFindings", Pkg: "./internal/jobs",
+		File: "internal/jobs/enrich_sweep_check.go",
+		Old:  "\t\t\tif start+i > 0 && !now().Before(stop) {\n",
+		New:  "\t\t\tif false && start+i > 0 && !now().Before(stop) {\n",
+		Why:  "a drift-check page runs past the sweep job's deadline and fails whole, so the retry checks the same page forever",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

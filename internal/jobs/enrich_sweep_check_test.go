@@ -170,6 +170,60 @@ func TestSweepCheckBoundsErrorsAndGraphContext(t *testing.T) {
 	require.Equal(t, []string{f.ID}, got)
 }
 
+// A page whose checks outlast the budget returns the checked prefix only: its
+// cursor ends at the last checked finding, it is not Done, and every finding
+// past it is left for the next page rather than passed as checked.
+func TestSweepCheckStopsAtItsBudgetWithoutPassingUncheckedFindings(t *testing.T) {
+	reader := &sweepCheckReader{rows: map[string]finding.Finding{}}
+	cache := &batchWorkCache{fakeEnrichCache: newFakeEnrichCache()}
+	var ids []string
+	for i := range 1200 {
+		id := fmt.Sprintf("id-%04d", i)
+		ids = append(ids, id)
+		if i%3 == 0 {
+			// Resolved rows hold page positions but need no check.
+			reader.rows[id] = finding.Finding{ID: id, Source: "vm_vuln", Score: 30, ResolvedAt: gateNow}
+			continue
+		}
+		reader.rows[id] = finding.Finding{ID: id, Source: "vm_vuln"} // zero score: always needed
+	}
+	reader.ids = ids
+	clock := gateNow
+	worker := &EnrichWorker{cache: cache, now: func() time.Time { return gateNow }}
+	checker := &enrichmentSweepChecker{worker: worker, findings: reader, now: func() time.Time {
+		clock = clock.Add(time.Second)
+		return clock
+	}}
+	page, needed, err := checker.Page(t.Context(), finding.SweepRange{Source: "vm_vuln"}, "", len(ids), gateNow)
+	require.NoError(t, err)
+	require.False(t, page.Done, "a page cut by its budget is not the end of the source")
+	require.NotEmpty(t, page.IDs)
+	require.Less(t, len(page.IDs), len(ids), "the budget must cut the page")
+	require.Equal(t, page.IDs[len(page.IDs)-1], page.AfterID)
+	require.Equal(t, ids[:len(page.IDs)], page.IDs, "the cursor covers a contiguous checked prefix")
+	var open []string
+	for _, id := range page.IDs {
+		if reader.rows[id].ResolvedAt.IsZero() {
+			open = append(open, id)
+		}
+	}
+	require.Equal(t, open, needed, "every open finding the cursor passes was checked and admitted")
+	require.True(t, reader.rows[page.AfterID].ResolvedAt.IsZero(), "the cut follows the last checked finding")
+
+	// A deadline closer than the budget cuts the page earlier, but a page
+	// always checks one finding, so a sweep cannot stall.
+	deadline := time.Now().Add(time.Hour)
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
+	checker.now = func() time.Time { return deadline.Add(-checkDeadlineReserve) }
+	reader.ids = ids[1:]
+	page, needed, err = checker.Page(ctx, finding.SweepRange{Source: "vm_vuln"}, "", len(ids), gateNow)
+	require.NoError(t, err)
+	require.Equal(t, []string{ids[1]}, page.IDs)
+	require.Equal(t, []string{ids[1]}, needed)
+	require.False(t, page.Done)
+}
+
 func TestSweepCheckDirtyRowsAreRehydratedBeforeScoring(t *testing.T) {
 	f := finding.Finding{ID: "changed", Source: "fixture", Severity: finding.SeverityHigh, Score: 30}
 	cache := &batchWorkCache{fakeEnrichCache: newFakeEnrichCache()}

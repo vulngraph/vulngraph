@@ -23,6 +23,7 @@ type fakeSyncRecorder struct {
 	cleanNoOp     bool
 	partial       bool
 	note          string
+	cause         connector.PartialCause
 }
 
 func TestRecordSyncDoesNotStampSuccessAfterPressureCancellation(t *testing.T) {
@@ -38,8 +39,8 @@ func TestRecordSyncDoesNotStampSuccessAfterPressureCancellation(t *testing.T) {
 	require.ErrorIs(t, rec.runErr, providerErr)
 }
 
-func (f *fakeSyncRecorder) RecordSyncNoted(ctx context.Context, _ string, runErr error, note string, _ time.Time, cleanNoOp, partial bool) error {
-	f.note = note
+func (f *fakeSyncRecorder) RecordSyncNoted(ctx context.Context, _ string, runErr error, note string, _ time.Time, cleanNoOp, partial bool, cause connector.PartialCause) error {
+	f.note, f.cause = note, cause
 	if ctx.Err() != nil {
 		f.sawExpiredCtx = true
 	}

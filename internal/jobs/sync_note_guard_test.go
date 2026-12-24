@@ -28,17 +28,23 @@ func TestSyncRecordsTheCollectorsPartialReasons(t *testing.T) {
 			return true
 		}
 		recorded++
-		require.Len(t, call.Args, 7)
+		require.Len(t, call.Args, 8)
 		note, ok := call.Args[4].(*ast.CallExpr)
 		require.True(t, ok, "the note passed to recordSyncNoted must be built by syncNote")
 		require.Equal(t, "syncNote", note.Fun.(*ast.Ident).Name)
-		require.Len(t, note.Args, 3)
+		require.Len(t, note.Args, 4)
 		reasons, ok := note.Args[1].(*ast.SelectorExpr)
 		require.True(t, ok)
 		require.Equal(t, "PartialReasons", reasons.Sel.Name, "syncNote must be given the collector's reasons")
 		ciem, ok := note.Args[2].(*ast.Ident)
 		require.True(t, ok)
 		require.Equal(t, "ciemUnread", ciem.Name, "a sweep CIEM made partial must say so, or it shows only the generic fallback")
+		since, ok := note.Args[3].(*ast.CallExpr)
+		require.True(t, ok)
+		require.Equal(t, "unreachableSince", since.Fun.(*ast.Ident).Name, "a region unreachable past the window must say since when")
+		cause, ok := call.Args[7].(*ast.CallExpr)
+		require.True(t, ok, "the partial cause passed to recordSyncNoted must be built by syncPartialCause")
+		require.Equal(t, "syncPartialCause", cause.Fun.(*ast.Ident).Name)
 		return true
 	})
 	require.Equal(t, 1, recorded, "sync.go records a sync's outcome in one place")

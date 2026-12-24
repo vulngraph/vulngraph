@@ -13,6 +13,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/cypherlint"
+	"github.com/vulngraph/vulngraph/internal/graphquery"
 	"github.com/vulngraph/vulngraph/pkg/promptfence"
 )
 
@@ -95,9 +96,17 @@ func TestCypherTools_RefuseOverlongQueryUnlexed(t *testing.T) {
 	q := "RETURN 1" + strings.Repeat(" + 1", 512<<10) + " AS s"
 	runner := &countingCypher{}
 	h := cypherHandler(runner)
+	// Lexing the text, timed in the same run so a loaded machine slows both
+	// sides alike: the guard and the linter each lex it at least once.
+	// Warm the lexer on a slice of the text first, so the sample is not a
+	// cold first call.
+	graphquery.IsReadOnly(q[:len(q)/8])
+	start := time.Now()
+	graphquery.IsReadOnly(q)
+	lex := time.Since(start)
 	for _, tool := range []string{"run_cypher", toolValidateCypher} {
 		call := toolCall(t, tool, map[string]any{"query": q})
-		start := time.Now()
+		start = time.Now()
 		resp := rpc(t, h, call)
 		took := time.Since(start)
 		require.NotNil(t, resp.Error, tool)
@@ -106,7 +115,7 @@ func TestCypherTools_RefuseOverlongQueryUnlexed(t *testing.T) {
 		require.NotContains(t, resp.Error.Message, "Schema check", "%s: the linter saw the text", tool)
 		// Decoding the 2 MB call is most of it (tens of ms under the race
 		// detector); lexing it took 230-850 ms.
-		require.Less(t, took, 200*time.Millisecond, tool)
+		require.Less(t, took, lex/2, "%s took %s; lexing the text takes %s", tool, took, lex)
 	}
 	require.Zero(t, runner.calls, "an overlong query reached the engine")
 }

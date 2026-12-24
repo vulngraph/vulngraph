@@ -229,6 +229,8 @@ test.each([
   ["stale", { stale: true, health: "stale" }, "1 stale"],
   ["partially stale", { partially_stale: true, health: "partial" }, "1 partial"],
   ["finished partial (a missing permission)", { sync_error: "iam: AccessDenied on GetAccountAuthorizationDetails", health: "partial" }, "1 partial"],
+  // Cut short by its time budget: not complete, so not synced, but in progress rather than failed.
+  ["in progress (a time budget)", { sync_error: "read 400 of 1000 repositories", health: "in_progress", partial_cause: "budget" }, "1 in progress"],
 ])("a connector with sync ok but %s is not counted as synced and the banner is not an all-clear", async (_n, flags, sub) => {
   server.use(
     http.get("/api/connectors", () => HttpResponse.json([{ ...okConnector, ...flags }])),

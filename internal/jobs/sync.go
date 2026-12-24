@@ -202,7 +202,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// recorded keeps the changes and IDs of this sweep's findings once their
 	// payloads are released (sync_findings.go).
 	var recorded recordedFindings
-	cfg := withScopeReads(ctx, w.connectors, c.ID, withConnectorID(configWithProvenCapabilities(ctx, w.connectors, c), c.ID))
+	cfg, readsKnown := withScopeReads(ctx, w.connectors, c.ID, withConnectorID(configWithProvenCapabilities(ctx, w.connectors, c), c.ID))
 	if len(job.Args.ChangedScopes) > 0 {
 		cfg = maps.Clone(cfg)
 		cfg[collect.PriorityScopesConfigKey] = strings.Join(job.Args.ChangedScopes, ",")
@@ -638,7 +638,11 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	}
 
 	runErr = syncOutcome(ctx, runErr)
-	if recErr := recordSyncNoted(ctx, w.connectors, c.ID, runErr, syncNote(partialNote, res.PartialReasons, ciemUnread), cleanNoOp(runErr, skipped, partial, needBackfill) && !deletionWork, partial); recErr != nil {
+	reads, now := scopeReadTimes{at: collect.DecodeScopeReads(cfg[collect.ScopeReadsConfigKey]), known: readsKnown}, time.Now()
+	if recErr := recordSyncNoted(ctx, w.connectors, c.ID, runErr,
+		syncNote(partialNote, res.PartialReasons, ciemUnread, unreachableSince(res, reads, c.CreatedAt, now)),
+		cleanNoOp(runErr, skipped, partial, needBackfill) && !deletionWork, partial,
+		syncPartialCause(res, partial && ciemUnread == "", reads, c.CreatedAt, now)); recErr != nil {
 		logger.Error().Err(recErr).Msg("record sync failed")
 		if job.Args.ConnectorReceipt {
 			return errors.Join(runErr, recErr)

@@ -144,23 +144,26 @@ func (s *ghasStats) add(skip ghasSkip, kind ghasKind, repos int) {
 	}
 }
 
-// reasons says why the alert listing is incomplete, one line per cause. A
+// causes says why the alert listing is incomplete, one line per cause. A
 // repository without the feature is a finished answer and adds nothing; a
 // permission gap, starvation or a failed read leaves alerts unknown.
-func (s *ghasStats) reasons() []string {
+//
+// Each is marked: a rate-limited read is a budget the next sweep has again; a
+// permission gap or a failed read is not.
+func (s *ghasStats) causes() partialCauses {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []string
+	var out partialCauses
 	for _, kind := range []ghasKind{kindCodeScanning, kindSecretScanning} {
 		if n := s.denied[kind]; n > 0 {
-			out = append(out, fmt.Sprintf("GitHub App lacks %s: %s alerts are unknown on %d repositories", kind.permission, kind.name, n))
+			out.gap(fmt.Sprintf("GitHub App lacks %s: %s alerts are unknown on %d repositories", kind.permission, kind.name, n))
 		}
 	}
 	if s.rateLimited > 0 {
-		out = append(out, fmt.Sprintf("GitHub alert reads were rate limited on %d repository reads", s.rateLimited))
+		out.budget(fmt.Sprintf("GitHub alert reads were rate limited on %d repository reads", s.rateLimited))
 	}
 	if s.failed > 0 {
-		out = append(out, fmt.Sprintf("GitHub alert reads failed on %d repository reads", s.failed))
+		out.gap(fmt.Sprintf("GitHub alert reads failed on %d repository reads", s.failed))
 	}
 	return out
 }
@@ -186,12 +189,13 @@ func (s *ghasStats) deniedTotal() int {
 // warn line, and the returned reasons are non-empty exactly when some alerts
 // are unknown (a missing App permission, starvation or a failed read).
 func (c *Collector) collectGHAS(ctx context.Context, baseURL, token string, repos []repo) ([]finding.Finding, []collect.FindingClosure, []string) {
-	fs, closed, reasons, _ := c.collectGHASCovered(ctx, baseURL, token, repos)
-	return fs, closed, reasons
+	fs, closed, causes, _ := c.collectGHASCovered(ctx, baseURL, token, repos)
+	return fs, closed, causes.reasons
 }
 
-// collectGHASCovered is collectGHAS with each repository's alert-read coverage.
-func (c *Collector) collectGHASCovered(ctx context.Context, baseURL, token string, repos []repo) ([]finding.Finding, []collect.FindingClosure, []string, *alertCoverage) {
+// collectGHASCovered is collectGHAS with each repository's alert-read coverage,
+// and its reasons marked by whether a rate limit alone explains them.
+func (c *Collector) collectGHASCovered(ctx context.Context, baseURL, token string, repos []repo) ([]finding.Finding, []collect.FindingClosure, partialCauses, *alertCoverage) {
 	logger := log.FromContext(ctx)
 	cov := newAlertCoverage()
 	// Two repo sets, because archival means different things to the two alert
@@ -256,7 +260,8 @@ func (c *Collector) collectGHASCovered(ctx context.Context, baseURL, token strin
 		}
 	}
 
-	reasons := st.reasons()
+	causes := st.causes()
+	reasons := causes.reasons
 	if len(reasons) > 0 || st.notEnabled > 0 || st.unlicensed > 0 {
 		logger.Warn().
 			Int("reads_skipped_rate_limit", st.rateLimited).
@@ -267,7 +272,7 @@ func (c *Collector) collectGHASCovered(ctx context.Context, baseURL, token strin
 			Strs("unknown_because", reasons).
 			Msg("ghas: repo reads skipped this sweep")
 	}
-	return all, closed, reasons, cov
+	return all, closed, causes, cov
 }
 
 // readableRepos counts the repos a kind's alerts are read for: every repo for

@@ -110,7 +110,7 @@ func runGlobalScope(ctx context.Context, sweepStart time.Time, led bool, result 
 	if scoped.Err() != nil {
 		cut = context.Cause(scoped)
 		if errors.Is(cut, errGlobalServicesShare) {
-			result.PartialReasons = append(result.PartialReasons, shareCutReason(share, budget, unfinished))
+			budgetReason(ctx, result, shareCutReason(share, budget, unfinished))
 		}
 		return took, cut
 	}

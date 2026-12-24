@@ -39,7 +39,7 @@ type Repo interface {
 	Get(ctx context.Context, id string) (storedConnector, error)
 	List(ctx context.Context, enabledOnly bool) ([]storedConnector, error)
 	Delete(ctx context.Context, id string) error
-	SetSyncResult(ctx context.Context, id string, status SyncStatus, syncErr string, at time.Time, cleanNoOp, partial bool) error
+	SetSyncResult(ctx context.Context, id string, status SyncStatus, syncErr string, at time.Time, cleanNoOp, partial bool, cause PartialCause) error
 	SetSyncFingerprint(ctx context.Context, id, fingerprint string) error
 	// SetMode stores mode and returns the mode it replaced, read under the
 	// same row lock, so the audit row's before value is exact.
@@ -63,6 +63,9 @@ type Repo interface {
 	ListProvenCapabilities(ctx context.Context, connectorID string) ([]ProvenCapability, error)
 	RecordScopeReads(ctx context.Context, connectorID string, scopes []string, at time.Time) error
 	ScopeReads(ctx context.Context, connectorID string) (map[string]time.Time, error)
+	// AllScopeReads is every connector's oldest perConnector scope reads,
+	// oldest first, and its total, keyed by connector id.
+	AllScopeReads(ctx context.Context, perConnector int) (map[string]ScopeReads, error)
 	SetEnabled(ctx context.Context, id string, enabled bool) error
 	// DeleteOrg deletes an aws_org connector and disables its children
 	// atomically.
@@ -615,14 +618,16 @@ func (s *Service) AssetDeletions(ctx context.Context, ids []string) (map[string]
 // as fully healthy via LastSuccessAt alone (Connector.PartiallyStale is the
 // fix — it reads PartialStreak instead).
 func (s *Service) RecordSync(ctx context.Context, id string, runErr error, at time.Time, cleanNoOp, partial bool) error {
-	return s.RecordSyncNoted(ctx, id, runErr, "", at, cleanNoOp, partial)
+	return s.RecordSyncNoted(ctx, id, runErr, "", at, cleanNoOp, partial, "")
 }
 
 // RecordSyncNoted is RecordSync plus note: why a successful sync was partial
 // (for example "collection exceeded its time budget"). The note is stored as
 // sync_error beside an OK status, so the connector page explains the partial
-// flag; an actual failure keeps its own error text instead.
-func (s *Service) RecordSyncNoted(ctx context.Context, id string, runErr error, note string, at time.Time, cleanNoOp, partial bool) error {
+// flag; an actual failure keeps its own error text instead. cause is kept
+// only for a successful partial sync, so a failure or a complete sync never
+// reads as in progress.
+func (s *Service) RecordSyncNoted(ctx context.Context, id string, runErr error, note string, at time.Time, cleanNoOp, partial bool, cause PartialCause) error {
 	status, msg := SyncOK, note
 	if runErr != nil {
 		status, msg = SyncError, runErr.Error()
@@ -631,7 +636,10 @@ func (s *Service) RecordSyncNoted(ctx context.Context, id string, runErr error, 
 		log.FromContext(ctx).Warn().Str("connector_id", id).
 			Msg("connector: sync recorded partial with no reason; the connector shows the generic fallback note — a collector set Partial without PartialReasons")
 	}
-	if err := s.repo.SetSyncResult(ctx, id, status, msg, at, cleanNoOp, partial); err != nil {
+	if runErr != nil || !partial {
+		cause = ""
+	}
+	if err := s.repo.SetSyncResult(ctx, id, status, msg, at, cleanNoOp, partial, cause); err != nil {
 		return fmt.Errorf("RecordSync: %w", err)
 	}
 	return nil
@@ -748,6 +756,16 @@ func (s *Service) ScopeReads(ctx context.Context, connectorID string) (map[strin
 	reads, err := s.repo.ScopeReads(ctx, connectorID)
 	if err != nil {
 		return nil, fmt.Errorf("ScopeReads: %w", err)
+	}
+	return reads, nil
+}
+
+// AllScopeReads returns, per connector id, its MaxListedScopeReads scopes read
+// longest ago, oldest first, and how many it has read in full.
+func (s *Service) AllScopeReads(ctx context.Context) (map[string]ScopeReads, error) {
+	reads, err := s.repo.AllScopeReads(ctx, MaxListedScopeReads)
+	if err != nil {
+		return nil, fmt.Errorf("AllScopeReads: %w", err)
 	}
 	return reads, nil
 }

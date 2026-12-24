@@ -75,6 +75,7 @@ func TestCollect_DeadlineDuringSourceScanKeepsTheReadPart(t *testing.T) {
 	slices.Sort(repos)
 	require.Equal(t, []string{"org/repo0", "org/repo1", "org/repo3"}, repos)
 	require.Contains(t, res.PartialReasons, cutReason(cutInSources, 1, 4))
+	require.True(t, res.BudgetOnly, "the deadline is the only cause: the next sync continues: %q", res.PartialReasons)
 }
 
 func TestCollect_DeadlineBeforeSourceScanReadsNoRepository(t *testing.T) {
@@ -93,4 +94,5 @@ func TestCollect_DeadlineBeforeSourceScanReadsNoRepository(t *testing.T) {
 	require.Empty(t, res.Assets)
 	require.Empty(t, res.CompletedEnumerations)
 	require.Contains(t, res.PartialReasons, cutReason(cutBeforeSources, 2, 2))
+	require.False(t, res.BudgetOnly, "a sweep that read no repository made no progress")
 }

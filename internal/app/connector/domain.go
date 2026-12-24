@@ -158,6 +158,50 @@ type Connector struct {
 	// let a connector go weeks without once completing its global-services
 	// phase while Stale() kept reading it as healthy. See PartiallyStale.
 	PartialStreak int32
+
+	// PartialCause is why the last sync finished partial when a budget alone
+	// explains it (PartialCauseBudget, PartialCauseUnreachable); "" when the
+	// sync was complete, failed, or partial for anything else.
+	PartialCause PartialCause
+}
+
+// ScopeRead is when one of a connector's collection scopes (an AWS region,
+// "global services", a GitHub repository) was last read in full.
+type ScopeRead struct {
+	Scope  string
+	ReadAt time.Time
+}
+
+// ScopeReads is a connector's oldest scope reads (at most
+// MaxListedScopeReads), and Total, how many scopes it has read in full.
+type ScopeReads struct {
+	Oldest []ScopeRead
+	Total  int
+}
+
+// MaxListedScopeReads bounds the scope reads the connector list carries per
+// connector: the parts read longest ago, which are the ones a person checks.
+const MaxListedScopeReads = 50
+
+// PartialCause says that a budget alone explains a partial sync, so it is
+// progress the next sync continues, not a gap a person must close.
+type PartialCause string
+
+const (
+	// PartialCauseBudget: the collection's time budget, a per-sweep read budget
+	// or the provider's rate limit ran out; the sync read some scopes in full,
+	// and every scope it left unread was read in full within DefaultStaleAfter
+	// (or the connector is younger than that).
+	PartialCauseBudget PartialCause = "budget"
+	// PartialCauseUnreachable: as budget, with (AWS) regions whose endpoints
+	// the collector's network could not reach among the unread scopes.
+	PartialCauseUnreachable PartialCause = "unreachable"
+)
+
+// Budget reports whether the cause is a budget (or an unreachable region),
+// the only causes a partial sync reads as in progress for.
+func (p PartialCause) Budget() bool {
+	return p == PartialCauseBudget || p == PartialCauseUnreachable
 }
 
 // DefaultStaleAfter is how long an enabled connector may go without any sync
@@ -208,7 +252,13 @@ func (c Connector) PartiallyStale(threshold int32) bool {
 type Health string
 
 const (
-	HealthOK      Health = "ok"
+	HealthOK Health = "ok"
+	// HealthInProgress is a sync that finished partial only because a budget
+	// ran out (PartialCause.Budget): what it read is current and the next sync
+	// continues with the rest.
+	HealthInProgress Health = "in_progress"
+	// HealthPartial is a sync that left something unread for any other
+	// reason: a permission gap, a failed read, or a cause nobody classified.
 	HealthPartial Health = "partial"
 	HealthStale   Health = "stale"
 	HealthPending Health = "pending"
@@ -220,11 +270,13 @@ const (
 
 // Healths is every Health value, for a tally that must give each one a
 // bucket. TestHealthsListsEveryHealth keeps it complete.
-var Healths = []Health{HealthOK, HealthPartial, HealthStale, HealthPending, HealthError, HealthDisabled}
+var Healths = []Health{HealthOK, HealthInProgress, HealthPartial, HealthStale, HealthPending, HealthError, HealthDisabled}
 
 // Health classifies the connector. A note beside SyncOK is the partial-sync
 // note (a skipped region, a missing permission), so it is partial even before
-// the streak reaches PartiallyStale.
+// the streak reaches PartiallyStale; in progress only when the last sync
+// recorded a budget as its whole cause. Disabled, an error, pending and stale
+// outrank both, so in progress never hides a sync that stopped working.
 func (c Connector) Health(now time.Time) Health {
 	switch {
 	case !c.Enabled:
@@ -236,6 +288,9 @@ func (c Connector) Health(now time.Time) Health {
 	case c.Stale(now, DefaultStaleAfter):
 		return HealthStale
 	case c.PartiallyStale(DefaultPartialStreakThreshold) || c.SyncError != "":
+		if c.PartialCause.Budget() {
+			return HealthInProgress
+		}
 		return HealthPartial
 	}
 	return HealthOK

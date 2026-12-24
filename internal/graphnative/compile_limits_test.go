@@ -190,8 +190,22 @@ func TestCompile_StarExpansionIsCapped(t *testing.T) {
 	require.ErrorAs(t, err, &ne)
 	assert.Equal(t, ClassRejected, ne.Class)
 	assert.Equal(t, tooManySlotsMessage, ne.Message)
-	assert.Less(t, took, 100*time.Millisecond*raceSlowdown)
 	assert.Less(t, alloc, uint64(64<<20))
+	// The refusal costs about what the widest plan the cap admits costs to
+	// compile (1.5x measured), timed beside it so a loaded machine slows both;
+	// without the cap it is 6.4 s, over a thousand times that. A preempted
+	// pair is measured again.
+	widest := withStars(100, 98)
+	var base time.Duration
+	for range 3 {
+		base, _, err = compileCost(t, cat, widest)
+		require.NoError(t, err)
+		if took < 20*base {
+			break
+		}
+		took, _, _ = compileCost(t, cat, q)
+	}
+	assert.Less(t, took, 20*base, "refusing the star query took %s; compiling the widest admitted plan takes %s", took, base)
 
 	// Up to the cap a star query compiles: 100 variables in 99 projections
 	// and the returned one; one more star passes the cap.

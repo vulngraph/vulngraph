@@ -278,6 +278,7 @@ type Connector struct {
 	DiskScanEnabledBy  string
 	DiskScanEnabledAt  pgtype.Timestamptz
 	DeletionObservedAt pgtype.Timestamptz
+	PartialCause       string
 }
 
 type ConnectorAssetHash struct {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/graphquery"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 )
 
@@ -259,8 +260,17 @@ func TestCypherHandler_EngineErrorStatuses(t *testing.T) {
 // A query over the parser's length cap is refused before the read-only
 // guard or the linter lexes it, by both Cypher endpoints.
 func TestCypherEndpoints_RefuseOverlongQueryUnlexed(t *testing.T) {
-	body, err := json.Marshal(map[string]string{"query": "RETURN 1" + strings.Repeat(" + 1", 512<<10) + " AS s"})
+	q := "RETURN 1" + strings.Repeat(" + 1", 512<<10) + " AS s"
+	body, err := json.Marshal(map[string]string{"query": q})
 	require.NoError(t, err)
+	// Lexing the text, timed in the same run so a loaded machine slows both
+	// sides alike: the guard and the linter each lex it at least once.
+	// Warm the lexer on a slice of the text first, so the sample is not a
+	// cold first call.
+	graphquery.IsReadOnly(q[:len(q)/8])
+	start := time.Now()
+	graphquery.IsReadOnly(q)
+	lex := time.Since(start)
 	runner := &countingCypher{}
 	h := NewHandler(NewService(&fakeRepo{}), runner)
 	for _, c := range []struct {
@@ -271,7 +281,7 @@ func TestCypherEndpoints_RefuseOverlongQueryUnlexed(t *testing.T) {
 		{"/api/graph/cypher/validate", h.ValidateCypher},
 	} {
 		rec := httptest.NewRecorder()
-		start := time.Now()
+		start = time.Now()
 		c.serve(rec, httptest.NewRequest(http.MethodPost, c.path, bytes.NewReader(body)))
 		took := time.Since(start)
 		require.Equal(t, http.StatusBadRequest, rec.Code, c.path)
@@ -281,7 +291,7 @@ func TestCypherEndpoints_RefuseOverlongQueryUnlexed(t *testing.T) {
 		require.Nil(t, p.ValidationErrors, "%s: the linter saw the text", c.path)
 		// Decoding the 2 MB body is most of it (tens of ms under the race
 		// detector); lexing it took 230-850 ms.
-		require.Less(t, took, 200*time.Millisecond, c.path)
+		require.Less(t, took, lex/2, "%s took %s; lexing the text takes %s", c.path, took, lex)
 	}
 	require.Zero(t, runner.calls, "an overlong query reached the engine")
 }

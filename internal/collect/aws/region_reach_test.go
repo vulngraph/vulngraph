@@ -261,7 +261,7 @@ func TestSettleWith(t *testing.T) {
 
 func TestUnreachableRegionsApply(t *testing.T) {
 	var none collect.Result
-	unreachableRegions{}.apply(&none)
+	unreachableRegions{}.apply(t.Context(), &none)
 	require.False(t, none.Partial)
 	require.Empty(t, none.PartialReasons)
 
@@ -272,7 +272,7 @@ func TestUnreachableRegionsApply(t *testing.T) {
 		"il-central-1": {ec2: "connection timed out", other: "connection timed out"},
 	}
 	var res collect.Result
-	u.apply(&res)
+	u.apply(t.Context(), &res)
 	require.True(t, res.Partial)
 	require.Equal(t, []string{
 		"3 regions not fully read, unreachable from the collector's network: " +

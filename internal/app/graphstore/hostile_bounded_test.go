@@ -18,6 +18,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/cypher"
+	"github.com/vulngraph/vulngraph/internal/graphquery"
 )
 
 // The standing invariant for caller-supplied Cypher, through the real
@@ -26,17 +27,33 @@ import (
 // memory pool, does not panic, gives back all it charged, and never holds
 // up a light internal read running beside it. A query may be refused, fail
 // with a full buffer pool, time out, fail with a runtime error, or answer.
+//
+// No light-read assertion is a wall-clock bound: on a loaded machine every
+// read is slow, and the hostile query's allocation drags readers into GC
+// assists. The baseline is measured in the same run instead: a second
+// reader runs the same light read on a control Service with the same graph,
+// which the hostile query cannot hold up, so both readers see the same CPU
+// and GC load. A query that holds light reads up lets at most two through
+// while it runs (one already past the point it would wait, one released as
+// it returns), however many the control reader finishes in that time.
 
 // hostileMemoryMB is GRAPH_MEMORY_MB for the harness: the cypher pool is
 // half of it.
 const hostileMemoryMB = 64
 
 const (
-	// hostileSlack is how far past its deadline a query may return.
+	// hostileSlack is how far past its deadline a query may return on an
+	// idle machine; four times the scheduler lag measured in the run is added.
 	hostileSlack = 250 * time.Millisecond * raceSlowdown
-	// lightReadBound is the longest a light internal read may take while a
-	// hostile query runs beside it.
-	lightReadBound = 100 * time.Millisecond * raceSlowdown
+	// maxLag caps the measured lag the deadline slack may add, so a sampler
+	// stalled for seconds cannot excuse a query that ignores its deadline.
+	maxLag = 500 * time.Millisecond * raceSlowdown
+	// lightReadPause is each light reader's pause between reads.
+	lightReadPause = 5 * time.Millisecond
+	// lightControlGate is how many control reads must finish inside a run
+	// before more than lightHeldMax light reads beside the query must too.
+	lightControlGate = 12
+	lightHeldMax     = 2
 )
 
 // The outcome classes a hostile query may end in.
@@ -50,18 +67,28 @@ const (
 )
 
 type hostileHarness struct {
+	// gated counts the runs long enough for the light-read check to apply.
+	gated atomic.Int32
+	// checked counts the runs that reached the checks at all.
+	checked   atomic.Int32
 	svc       *Service
 	eng       *nativeEngine
 	poolBytes int64
+	// control holds the same graph; no hostile query runs on it.
+	control *Service
 }
 
 func newHostileHarness(t *testing.T) *hostileHarness {
 	t.Helper()
-	svc, err := newService(nativeFactory(hostileMemoryMB, 0), hostileMemoryMB<<20, "")
-	require.NoError(t, err)
-	t.Cleanup(svc.Close)
-	a, e, s := syntheticGraph(7, 40, 60)
-	require.NoError(t, svc.SyncFromSources(context.Background(), 1, stubAssets{a}, stubEdges{e}, stubSignals{s}))
+	open := func() *Service {
+		svc, err := newService(nativeFactory(hostileMemoryMB, 0), hostileMemoryMB<<20, "")
+		require.NoError(t, err)
+		t.Cleanup(svc.Close)
+		a, e, s := syntheticGraph(7, 40, 60)
+		require.NoError(t, svc.SyncFromSources(context.Background(), 1, stubAssets{a}, stubEdges{e}, stubSignals{s}))
+		return svc
+	}
+	svc := open()
 	db, err := svc.engine()
 	require.NoError(t, err)
 	eng, ok := db.(*nativeEngine)
@@ -69,7 +96,7 @@ func newHostileHarness(t *testing.T) *hostileHarness {
 	// A low GC target keeps the heap-objects metric close to the live heap.
 	prev := debug.SetGCPercent(20)
 	t.Cleanup(func() { debug.SetGCPercent(prev) })
-	return &hostileHarness{svc: svc, eng: eng, poolBytes: hostileMemoryMB << 20 / 2}
+	return &hostileHarness{svc: svc, eng: eng, poolBytes: hostileMemoryMB << 20 / 2, control: open()}
 }
 
 type hostileOutcome struct {
@@ -77,12 +104,60 @@ type hostileOutcome struct {
 	err      error
 	elapsed  time.Duration
 	peakHeap int64
-	light    time.Duration
-	lightErr error
-	reads    int
+	// light is the light reads beside the query, control those on the
+	// control Service; lag is the longest the heap sampler's ticker fired
+	// late.
+	light   lightReads
+	control lightReads
+	lag     time.Duration
 }
 
-// heapObjects is the heap held by objects, live or not yet swept.
+// lightReads is one light reader's record over a hostile run.
+type lightReads struct {
+	longest time.Duration
+	reads   int
+	// inside is the reads that started and finished while the query ran.
+	inside int
+	err    error
+	spans  [][2]time.Time
+}
+
+// lightReader runs light internal reads on svc until stop is closed.
+func lightReader(svc *Service, stop <-chan struct{}, out *lightReads, done chan<- struct{}) {
+	defer close(done)
+	for {
+		select {
+		case <-stop:
+			return
+		default:
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		start := time.Now()
+		_, _, _, err := svc.NodeCounts(ctx)
+		cancel()
+		end := time.Now()
+		out.spans = append(out.spans, [2]time.Time{start, end})
+		out.longest = max(out.longest, end.Sub(start))
+		out.reads++
+		if err != nil && out.err == nil {
+			out.err = err
+		}
+		time.Sleep(lightReadPause)
+	}
+}
+
+// countInside sets inside to the reads within [start, end].
+func (r *lightReads) countInside(start, end time.Time) {
+	for _, sp := range r.spans {
+		if !sp[0].Before(start) && !sp[1].After(end) {
+			r.inside++
+		}
+	}
+	r.spans = nil
+}
+
+// heapObjects reads one heap metric: the heap held by objects, live or not
+// yet swept, or the heap the last collection marked live.
 func heapObjects(s []metrics.Sample) int64 {
 	metrics.Read(s)
 	return int64(s[0].Value.Uint64())
@@ -97,44 +172,43 @@ func (h *hostileHarness) run(q string, deadline time.Duration) hostileOutcome {
 	var peak atomic.Int64
 	stop := make(chan struct{})
 	sampled := make(chan struct{})
+	var out hostileOutcome
 	go func() {
 		defer close(sampled)
 		s := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
-		tick := time.NewTicker(500 * time.Microsecond)
+		live := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+		const period = 500 * time.Microsecond
+		tick := time.NewTicker(period)
 		defer tick.Stop()
+		last := time.Now()
 		for {
-			if v := heapObjects(s) - base; v > peak.Load() {
+			v := heapObjects(s) - base
+			if v > 2*h.poolBytes {
+				// Past the bound, count what a full collection marks: on a
+				// loaded machine the collector falls behind, and garbage
+				// (including what the query allocates during the
+				// collection) is not live heap.
+				runtime.GC()
+				v = heapObjects(live) - base
+				// The collection is the sampler's own work, not scheduler lag.
+				last = time.Now()
+			}
+			if v > peak.Load() {
 				peak.Store(v)
 			}
 			select {
 			case <-stop:
 				return
 			case <-tick.C:
+				now := time.Now()
+				out.lag = min(max(out.lag, now.Sub(last)-period), maxLag)
+				last = now
 			}
 		}
 	}()
-	var out hostileOutcome
-	lightDone := make(chan struct{})
-	go func() {
-		defer close(lightDone)
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			start := time.Now()
-			_, _, _, err := h.svc.NodeCounts(ctx)
-			cancel()
-			out.light = max(out.light, time.Since(start))
-			out.reads++
-			if err != nil && out.lightErr == nil {
-				out.lightErr = err
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-	}()
+	lightDone, controlDone := make(chan struct{}), make(chan struct{})
+	go lightReader(h.svc, stop, &out.light, lightDone)
+	go lightReader(h.control, stop, &out.control, controlDone)
 	ctx, cancel := context.WithTimeout(context.Background(), deadline)
 	start := time.Now()
 	var err error
@@ -146,11 +220,15 @@ func (h *hostileHarness) run(q string, deadline time.Duration) hostileOutcome {
 		}()
 		_, err = h.svc.RunCypher(ctx, q, 0, 0)
 	}()
-	out.elapsed = time.Since(start)
+	end := time.Now()
+	out.elapsed = end.Sub(start)
 	cancel()
 	close(stop)
 	<-sampled
 	<-lightDone
+	<-controlDone
+	out.light.countInside(start, end)
+	out.control.countInside(start, end)
 	out.err = err
 	out.class = hostileClass(err)
 	out.peakHeap = peak.Load()
@@ -173,22 +251,64 @@ func hostileClass(err error) string {
 	return hostileRuntime
 }
 
-// check asserts every invariant on one outcome.
-func (h *hostileHarness) check(t *testing.T, name string, deadline time.Duration, o hostileOutcome, mustFail bool) {
+// check runs q and asserts every invariant on its outcome.
+func (h *hostileHarness) check(t *testing.T, name, q string, deadline time.Duration, mustFail bool) {
 	t.Helper()
-	t.Logf("%-28s class=%-11s elapsed=%-8s peak=%.2fx pool light=%s/%d reads err=%v",
-		name, o.class, o.elapsed.Round(time.Millisecond), float64(o.peakHeap)/float64(h.poolBytes),
-		o.light.Round(time.Millisecond), o.reads, o.err)
+	o := h.run(q, deadline)
+	h.log(t, name, o)
+	h.checked.Add(1)
 	assert.NotEqual(t, hostilePanic, o.class, "%s panicked: %v", name, o.err)
 	if mustFail {
 		assert.NotEqual(t, hostileOK, o.class, "%s must be an error", name)
 	}
-	assert.LessOrEqual(t, o.elapsed, deadline+hostileSlack, "%s ran past its deadline", name)
+	assert.LessOrEqual(t, o.elapsed, deadline+hostileSlack+4*o.lag, "%s ran past its deadline", name)
 	assert.LessOrEqual(t, o.peakHeap, 2*h.poolBytes, "%s: live heap past twice the cypher pool", name)
 	assert.Zero(t, h.eng.cypherPool.Used(), "%s left cypher pool memory charged", name)
 	assert.Zero(t, h.eng.pool.Used(), "%s left internal pool memory charged", name)
-	require.NoError(t, o.lightErr, "%s failed a light internal read", name)
-	assert.LessOrEqual(t, o.light, lightReadBound, "%s held up a light internal read", name)
+	require.NoError(t, o.light.err, "%s failed a light internal read", name)
+	require.NoError(t, o.control.err, "%s: the control light read failed", name)
+	if o.control.inside >= lightControlGate {
+		h.gated.Add(1)
+	}
+	if !heldUp(o) {
+		return
+	}
+	// A query that holds light reads up does so every time it runs; a
+	// reader thread the OS parked once does not repeat.
+	again := h.run(q, deadline)
+	h.log(t, name+" (again)", again)
+	assert.False(t, heldUp(again),
+		"%s held up light internal reads twice: %d and %d finished during its runs of %s and %s, %d and %d on the control graph",
+		name, o.light.inside, again.light.inside, o.elapsed.Round(time.Millisecond), again.elapsed.Round(time.Millisecond),
+		o.control.inside, again.control.inside)
+}
+
+// requireLightReadsChecked fails a test none of whose runs lasted long enough
+// for the light-read check to apply: a check that never applies cannot fail.
+// runs is how many runs the whole test makes; when -run narrowed it to fewer,
+// the runs that would meet the gate may be the ones left out, so it is not
+// required.
+func (h *hostileHarness) requireLightReadsChecked(t *testing.T, runs int) {
+	t.Helper()
+	if n := int(h.checked.Load()); n < runs {
+		t.Logf("light-read gate not required: %d of %d runs reached the checks (-run narrowed the test)", n, runs)
+		return
+	}
+	require.Positive(t, h.gated.Load(), "no run met the light-read gate (%d control reads), so light reads were never checked", lightControlGate)
+}
+
+// heldUp reports whether light reads beside the query fell to what a query
+// holding them up lets through, while the control reader kept going.
+func heldUp(o hostileOutcome) bool {
+	return o.control.inside >= lightControlGate && o.light.inside <= lightHeldMax
+}
+
+func (h *hostileHarness) log(t *testing.T, name string, o hostileOutcome) {
+	t.Helper()
+	t.Logf("%-28s class=%-11s elapsed=%-8s peak=%.2fx pool light=%s/%d reads/%d inside (control %d inside) lag=%s err=%v",
+		name, o.class, o.elapsed.Round(time.Millisecond), float64(o.peakHeap)/float64(h.poolBytes),
+		o.light.longest.Round(time.Millisecond), o.light.reads, o.light.inside, o.control.inside,
+		o.lag.Round(time.Millisecond), o.err)
 }
 
 // hasValueDepthCap reports whether the executor refuses values nested past
@@ -274,14 +394,21 @@ func TestHostileQueriesStayBounded(t *testing.T) {
 		query: head + strings.Repeat("WITH * ", stars) + "RETURN v0"})
 	const deadline = time.Second
 	depthCap := h.hasValueDepthCap()
+	runs := 0
+	for _, tc := range cases {
+		if !tc.deep || depthCap {
+			runs++
+		}
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.deep && !depthCap {
 				t.Skip("no value nesting-depth cap in internal/graphnative yet: this probe overflows the goroutine stack, which kills the process")
 			}
-			h.check(t, tc.name, deadline, h.run(tc.query, deadline), tc.mustFail)
+			h.check(t, tc.name, tc.query, deadline, tc.mustFail)
 		})
 	}
+	h.requireLightReadsChecked(t, runs)
 	t.Run("many cached star variants", func(t *testing.T) { h.checkPlanCacheBounded(t) })
 }
 
@@ -400,12 +527,14 @@ func TestHostileQueriesStayBoundedRandom(t *testing.T) {
 	h := newHostileHarness(t)
 	g := hostileGen{r: rand.New(rand.NewPCG(101, 7))}
 	const deadline = 250 * time.Millisecond
-	for i := range 50 {
+	const runs = 50
+	for i := range runs {
 		q := g.query()
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
-			h.check(t, q, deadline, h.run(q, deadline), false)
+			h.check(t, q, q, deadline, false)
 		})
 	}
+	h.requireLightReadsChecked(t, runs)
 }
 
 // A caller query holding its whole lane pool cannot fail an internal read:
@@ -491,8 +620,17 @@ func TestRunCypherRefusesOverlongQueryUnlexed(t *testing.T) {
 	q := "RETURN 1" + strings.Repeat(" + 1", 4<<20) + " AS s"
 	start := time.Now()
 	_, err := h.svc.RunCypher(context.Background(), q, 0, 0)
+	took := time.Since(start)
 	require.ErrorIs(t, err, explore.ErrInvalidQuery)
 	assert.Contains(t, err.Error(), "over the limit of")
 	assert.NotContains(t, err.Error(), "Parser exception", "the parser saw the text")
-	assert.Less(t, time.Since(start), 50*time.Millisecond*raceSlowdown)
+	// Against lexing the same text, timed in the same run, so a loaded
+	// machine slows both sides alike.
+	// Warm the lexer on a slice of the text first, so the sample is not a
+	// cold first call.
+	graphquery.IsReadOnly(q[:len(q)/8])
+	start = time.Now()
+	graphquery.IsReadOnly(q)
+	lex := time.Since(start)
+	assert.Less(t, took, lex/4, "the refusal took %s; lexing the text takes %s", took, lex)
 }

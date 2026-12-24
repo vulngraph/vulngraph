@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { HEALTH_TONE } from "../lib/connectorHealth";
+import { HEALTH_LABEL, HEALTH_TONE } from "../lib/connectorHealth";
 import type { Connector, OrgAccount, OrgTestReport } from "../lib/api";
 import { useOrgAccounts, useTestConnector } from "../lib/queries";
 import { Button, ErrorNote, Loading, StatusDot } from "../components/ui";
@@ -162,7 +162,7 @@ function AccountList({ accounts }: { accounts: OrgAccount[] }) {
                 {a.child ? (
                   <>
                     {/* The member's connector health, as the connector list shows it. */}
-                    <StatusDot tone={HEALTH_TONE[a.child.health]} label={a.child.health} />
+                    <StatusDot tone={HEALTH_TONE[a.child.health]} label={HEALTH_LABEL[a.child.health]} />
                     <div className="text-text-3">
                       {a.child.last_success_at ? `synced ${timeAgo(a.child.last_success_at)}` : "never synced"}
                     </div>

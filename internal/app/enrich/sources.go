@@ -61,12 +61,14 @@ func (BaseSeverity) Evaluate(_ context.Context, f finding.Finding) (Factor, bool
 
 // KEV contributes when a finding is flagged known-exploited (set on the finding
 // by the KEV refresh job — no second catalog lifecycle here). A KEV hit
-// floors the score so it always pages, with one exception: a package that
-// PROVABLY runs nowhere (asset.DeployAbsent — every container runtime Vulngraph
-// collects has a workload inventory and none runs it) floors to the high band
-// instead. Known exploited, but nothing to exploit yet: fix it, do not wake
+// floors the score so it always pages, with two exceptions that floor to the
+// high band instead. A package that PROVABLY runs nowhere (asset.DeployAbsent —
+// every container runtime Vulngraph collects has a workload inventory and none
+// runs it): known exploited, but nothing to exploit yet: fix it, do not wake
 // anyone. Deployed and unknown deploy state both keep the page floor — a package
-// nothing was reading the runtime of must not be read as undeployed.
+// nothing was reading the runtime of must not be read as undeployed. And a CVE
+// the distribution rates unimportant or negligible for the package
+// (kevDistroDownrated), which is also capped below page.
 type KEV struct {
 	// Deploy decides a supply-chain package's deploy state. Optional: nil keeps
 	// the page floor for every KEV finding.
@@ -90,6 +92,14 @@ func (k KEV) Evaluate(ctx context.Context, f finding.Finding) (Factor, bool, err
 		Points: 30,
 		Floor:  ThresholdPage,
 		Detail: "known exploited (CISA KEV)",
+	}
+	if reason, ok := kevDistroDownrated(f); ok {
+		// The distribution's own tracker says the package does not ship the
+		// vulnerable code in a form that matters: held in the high band, below
+		// page, whatever else it scores. Still open, still elevated.
+		factor.Floor, factor.Ceiling = ThresholdHigh, ThresholdPage
+		factor.Detail = "known exploited (CISA KEV), held below page: " + reason
+		return factor, true, nil
 	}
 	if k.Deploy == nil || !isSupplyChainPackage(f) || isMaliciousPackage(f) {
 		return factor, true, nil

@@ -120,7 +120,10 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // (an unresolved deployment, an incomplete runtime lineage, unread repository
 // SBOMs, a truncated walk), so findings stored blank with no reason re-enrich
 // once.
-const LogicVersion = "v20"
+// v21: a known-exploited CVE the distribution rates unimportant or negligible
+// is held in the high band (below page) and is elevated, not must_fix, with a
+// reason naming the distribution and the package it rated.
+const LogicVersion = "v21"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

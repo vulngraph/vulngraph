@@ -195,8 +195,24 @@ components:
       enum: [active, pending, suspended, closed, excluded, removed, conflict, unknown, error]
     ConnectorHealth:
       type: string
-      enum: [ok, partial, stale, pending, error, disabled]
-      description: 'connector.Health: ok only when an enabled connector''s last sync completed, is fresh and left no partial-sync note. disabled is a connector an admin turned off; it counts in no other bucket.'
+      enum: [ok, in_progress, partial, stale, pending, error, disabled]
+      description: 'connector.Health: ok only when an enabled connector''s last sync completed, is fresh and left no partial-sync note. in_progress when the note''s only cause is a budget (partial_cause). disabled is a connector an admin turned off; it counts in no other bucket.'
+    PartialCause:
+      type: string
+      enum: [budget, unreachable]
+      description: >-
+        Why the last sync finished partial, present only when a budget alone explains it. budget: the
+        collection time budget, a per-sweep read budget or the provider's rate limit ran out; the sync read
+        some scopes in full and every scope it left unread was read in full within the staleness window, so
+        the next sync continues with the rest. unreachable: as budget, with AWS regions the collector's
+        network could not reach among the unread scopes. Absent for a permission gap, a failed read or an
+        unclassified cause, which stay partial.
+    ScopeRead:
+      type: object
+      required: [scope, read_at]
+      properties:
+        scope: { type: string, description: 'An AWS region, "global services", or a GitHub repository full name.' }
+        read_at: { type: string, format: date-time, description: 'When the scope was last read in full.' }
     OrgChildHealth:
       type: object
       required: [enabled, sync_status, stale, health]
@@ -207,6 +223,7 @@ components:
         last_success_at: { type: string, format: date-time }
         stale: { type: boolean }
         health: { $ref: '#/components/schemas/ConnectorHealth' }
+        partial_cause: { $ref: '#/components/schemas/PartialCause' }
     OrgAccount:
       type: object
       required: [account_id, name, email, aws_state, status, first_seen_at, last_seen_at, status_changed_at]
@@ -281,10 +298,18 @@ components:
           allOf: [{ $ref: '#/components/schemas/ConnectorHealth' }]
           description: >-
             The one definition of a synced connector, which Home and the connectors page both count with.
-            ok only when the last sync completed, is fresh and left no partial-sync note; partial when
-            sync_status is ok but partially_stale is true or sync_error carries a partial-sync note (a skipped
-            region, a missing permission); stale when no sync succeeded inside the staleness window;
-            disabled when an admin turned it off.
+            ok only when the last sync completed, is fresh and left no partial-sync note; in_progress when
+            it is partial only because a budget ran out (partial_cause budget or unreachable); partial when
+            sync_status is ok but partially_stale is true or sync_error carries a partial-sync note for any
+            other cause (a missing permission, a failed read); stale when no sync succeeded inside the
+            staleness window; disabled when an admin turned it off.
+        partial_cause: { $ref: '#/components/schemas/PartialCause' }
+        scope_reads:
+          type: array
+          description: 'When the collection scopes read longest ago were last read in full, oldest first, at most 50. Only on GET /api/connectors.'
+          items: { $ref: '#/components/schemas/ScopeRead' }
+        scope_reads_total: { type: integer, description: 'How many scopes have been read in full; scope_reads lists the oldest of them.' }
+        scope_reads_unknown: { type: boolean, description: 'The scope reads could not be read; not the same as none.' }
         mode: { $ref: '#/components/schemas/ConnectorMode' }
         disk_scan_mode: { type: string, enum: [off, existing_snapshots, create_snapshots], description: 'Agentless disk scan opt-in; off until an admin enables it (PUT /api/connectors/{id}/disk-scan).' }
     CreateConnectorRequest:

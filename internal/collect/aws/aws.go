@@ -697,7 +697,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 			Msg("all-regions collection took longer than expected (global services included) — the least recently read scopes ran first")
 	}
 	swept.record(ctx, accountID, scopeDurations, &result)
-	unreachable.apply(&result)
+	unreachable.apply(ctx, &result)
 
 	// Every call AWS refused, none failing for any other reason: the connector
 	// cannot read this account at all, which is an error to fix, not a sweep

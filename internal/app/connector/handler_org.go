@@ -19,6 +19,8 @@ type childHealthResponse struct {
 	Stale         bool       `json:"stale"`
 	// Health is Connector.Health, the same "synced" the connector list uses.
 	Health string `json:"health"`
+	// PartialCause is Connector.PartialCause, as on the connector list.
+	PartialCause string `json:"partial_cause,omitempty"`
 }
 
 type orgAccountResponse struct {
@@ -65,6 +67,7 @@ func (h *Handler) OrgAccounts(w http.ResponseWriter, r *http.Request) {
 			out[i].Child = &childHealthResponse{
 				Enabled: c.Enabled, SyncStatus: string(c.SyncStatus), SyncError: c.SyncError,
 				LastSuccessAt: c.LastSuccessAt, Stale: stale, Health: string(c.Health(now)),
+				PartialCause: string(c.PartialCause),
 			}
 		}
 	}

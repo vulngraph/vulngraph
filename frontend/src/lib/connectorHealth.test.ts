@@ -1,12 +1,12 @@
 import { expect, test } from "vitest";
-import { countConnectorHealth, syncFailureAdvice } from "./connectorHealth";
+import { HEALTH_TONE, countConnectorHealth, lastFullReads, syncFailureAdvice } from "./connectorHealth";
 
 // Home's "N/M synced" is counts.ok over the list; every connector lands in
 // exactly one bucket, so the chips and Home's issue line add up to the total.
 test("every connector lands in exactly one bucket", () => {
-  const list = (["ok", "partial", "partial", "stale", "error", "pending", "disabled"] as const).map((health) => ({ health }));
+  const list = (["ok", "in_progress", "partial", "partial", "stale", "error", "pending", "disabled"] as const).map((health) => ({ health }));
   const counts = countConnectorHealth(list);
-  expect(counts).toEqual({ ok: 1, partial: 2, stale: 1, pending: 1, error: 1, disabled: 1 });
+  expect(counts).toEqual({ ok: 1, in_progress: 1, partial: 2, stale: 1, pending: 1, error: 1, disabled: 1 });
   expect(Object.values(counts).reduce((a, b) => a + b, 0)).toBe(list.length);
 });
 
@@ -30,4 +30,28 @@ test("credential advice only for credential or permission errors", () => {
     expect(syncFailureAdvice(e), e).not.toMatch(/credential/i);
   }
   expect(syncFailureAdvice("Select: context canceled")).toMatch(/interrupted/);
+});
+
+// Amber is only for a sync a budget cut short; a partial sync for any other
+// cause is red with the failures, so amber never hides one.
+test("in progress is amber, partial is red with real failures", () => {
+  expect(HEALTH_TONE.in_progress).toBe("warning");
+  expect(HEALTH_TONE.pending).toBe("warning");
+  for (const h of ["partial", "stale", "error"] as const) expect(HEALTH_TONE[h], h).toBe("error");
+});
+
+test("last full reads: unknown is never none", () => {
+  expect(lastFullReads({ scope_reads_unknown: true })).toEqual({ kind: "unknown" });
+  expect(lastFullReads({})).toEqual({ kind: "none" });
+  const reads = lastFullReads({
+    scope_reads: [
+      { scope: "org/b", read_at: "2026-12-01T10:00:00Z" },
+      { scope: "org/a", read_at: "2026-12-01T08:00:00Z" },
+    ],
+  });
+  expect(reads).toMatchObject({ kind: "known", count: 2, oldest: { scope: "org/a" }, newest: { scope: "org/b" } });
+});
+
+test("last full reads counts every part, not only the oldest listed", () => {
+  expect(lastFullReads({ scope_reads: [{ scope: "org/a", read_at: "2026-12-01T08:00:00Z" }], scope_reads_total: 1200 })).toMatchObject({ kind: "known", count: 1200 });
 });

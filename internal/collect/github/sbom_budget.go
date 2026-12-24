@@ -59,7 +59,10 @@ const (
 	sbomRateLimited                    // the installation budget or a secondary limit stopped the read
 	sbomNotEnabled                     // 404: the dependency graph is not enabled
 	sbomFailed                         // any other failure
-	sbomSkipped                        // not attempted: over this sweep's read budget, in backoff, or cut off
+	sbomSkipped                        // not attempted: over this sweep's read budget, or cut off
+	// sbomBackoff: not attempted, in the retry delay after a failed read. Not a
+	// budget: the read failed, and every sweep inside the delay repeats that.
+	sbomBackoff
 )
 
 // classifySBOMErr buckets a failed read. Only a rate limit leaves the question
@@ -81,7 +84,7 @@ func classifySBOMErr(err error) sbomOutcome {
 // sbomRollup counts one sweep's SBOM outcomes. Every non-archived repository is
 // counted exactly once; only sbomRead repositories report sbom_coverage complete.
 type sbomRollup struct {
-	read, rateLimited, notEnabled, failed, skipped int
+	read, rateLimited, notEnabled, failed, skipped, backoff int
 }
 
 func (r *sbomRollup) add(o sbomOutcome) {
@@ -96,6 +99,8 @@ func (r *sbomRollup) add(o sbomOutcome) {
 		r.failed++
 	case sbomSkipped:
 		r.skipped++
+	case sbomBackoff:
+		r.backoff++
 	}
 }
 
@@ -104,8 +109,12 @@ func (r *sbomRollup) add(o sbomOutcome) {
 // a later sweep does will read it, so counting it would keep every sweep
 // partial for good.
 func (r sbomRollup) unread() int {
-	return r.rateLimited + r.failed + r.skipped
+	return r.rateLimited + r.failed + r.skipped + r.backoff
 }
+
+// gap reports an unread SBOM no budget explains: a failed read, this sweep's
+// or one still in its retry delay.
+func (r sbomRollup) gap() bool { return r.failed > 0 || r.backoff > 0 }
 
 // reason is the connector note for a sweep that left readable repositories
 // unread, or "" when it read them all. Repositories without the dependency
@@ -120,9 +129,10 @@ func (r sbomRollup) reason() string {
 		n    int
 		what string
 	}{
-		{r.skipped, "deferred to later sweeps by the per-sweep read budget or a retry delay"},
+		{r.skipped, "deferred to later sweeps by the per-sweep read budget"},
 		{r.rateLimited, "stopped by GitHub rate limits"},
 		{r.failed, "failed"},
+		{r.backoff, "in their retry delay after a failed read"},
 	} {
 		if c.n > 0 {
 			causes = append(causes, fmt.Sprintf("%d %s", c.n, c.what))

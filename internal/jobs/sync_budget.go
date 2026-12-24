@@ -13,6 +13,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -71,8 +72,90 @@ func collectWithinBudget(ctx context.Context, deadline time.Time, phases *syncPh
 	if err != nil {
 		return collect.Result{ProvenCapabilities: res.ProvenCapabilities}, streamed, "", fmt.Errorf("%w (%s): %w", errCollectionBudget, budget, err)
 	}
+	// The deadline is the only cause of a collection the collector itself
+	// did not find partial; otherwise its own causes decide.
+	if !res.Partial {
+		res.BudgetOnly = true
+	}
 	res.Partial = true
 	return res, streamed, budgetNote(budget, cutScopes(res)), nil
+}
+
+// syncPartialCause is the connector's PartialCause for a successful sync:
+// set only when the collection was partial for budgets alone (onlyBudget:
+// partial, and nothing the sync itself added, such as unread CIEM evidence)
+// and made progress. Progress is at least one scope read in full, and no
+// scope left unread that went unread for longer than
+// connector.DefaultStaleAfter: one that has (or was never read, on a
+// connector older than that) is not being reached in turn, and that is a
+// gap, not progress. An unreachable region is held to the same age: one an
+// egress rule always blocks is never read, so after the window it is
+// partial (unreachableSince says since when). reads are the scope reads
+// the sweep started from; when they could not be loaded the age of every
+// unread scope is unknown, and unknown is not progress.
+func syncPartialCause(res collect.Result, onlyBudget bool, reads scopeReadTimes, created, now time.Time) connector.PartialCause {
+	if !onlyBudget || !res.BudgetOnly || len(res.ReadScopes) == 0 {
+		return ""
+	}
+	if !reads.known && len(res.UnreadScopes) > 0 {
+		return ""
+	}
+	for _, s := range res.UnreadScopes {
+		if now.Sub(lastFullRead(reads.at, s, created)) > connector.DefaultStaleAfter {
+			return ""
+		}
+	}
+	if len(res.UnreachableScopes) > 0 {
+		return connector.PartialCauseUnreachable
+	}
+	return connector.PartialCauseBudget
+}
+
+// lastFullRead is when scope was last read in full; a scope never read in
+// full counts from the connector's creation.
+func lastFullRead(reads map[string]time.Time, scope string, created time.Time) time.Time {
+	if last, ok := reads[scope]; ok {
+		return last
+	}
+	return created
+}
+
+// scopeReadTimes is when each scope was last read in full, as the sweep
+// started from (collect.ScopeReadsConfigKey), and whether they could be
+// loaded at all: a scope absent from at is never read only when known.
+type scopeReadTimes struct {
+	at    map[string]time.Time
+	known bool
+}
+
+// unreachableSince is the connector's note for regions left unreachable past
+// connector.DefaultStaleAfter, which syncPartialCause no longer reads as in
+// progress: "region me-south-1 unreachable since <its last full read>", or
+// "never read in full". When the read times could not be loaded it says so
+// instead of guessing ("region X unreachable; last full read unknown"), and
+// says why a budget-limited sync is not counted as progress. Empty when none
+// applies.
+func unreachableSince(res collect.Result, reads scopeReadTimes, created, now time.Time) string {
+	var parts []string
+	if !reads.known {
+		for _, s := range res.UnreachableScopes {
+			parts = append(parts, fmt.Sprintf("region %s unreachable; last full read unknown", s))
+		}
+		if res.BudgetOnly && len(res.UnreadScopes) > len(res.UnreachableScopes) {
+			parts = append(parts, "when the unread parts were last read in full is unknown (the read times could not be loaded), so this sync is not counted as progress")
+		}
+		return strings.Join(parts, "; ")
+	}
+	for _, s := range res.UnreachableScopes {
+		last, ok := reads.at[s]
+		switch {
+		case ok && now.Sub(last) > connector.DefaultStaleAfter:
+			parts = append(parts, fmt.Sprintf("region %s unreachable since %s (its last full read)", s, last.UTC().Format(time.RFC3339)))
+		case !ok && now.Sub(created) > connector.DefaultStaleAfter:
+			parts = append(parts, fmt.Sprintf("region %s unreachable and never read in full", s))
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 // scopeReadStore keeps when each of a connector's scopes was last read in
@@ -85,22 +168,23 @@ type scopeReadStore interface {
 // withScopeReads returns a copy of cfg carrying when each of the connector's
 // scopes was last read in full (collect.ScopeReadsConfigKey), so the collector
 // reads the least recently read first. Kept across worker restarts, unlike
-// anything the collector could hold itself. A read failure only loses that
-// order: the sweep runs in its plain order, and what it leaves unread is
-// reported as ever.
-func withScopeReads(ctx context.Context, store scopeReadStore, connectorID string, cfg map[string]string) map[string]string {
+// anything the collector could hold itself. known is false when the read
+// times could not be loaded: the sweep runs in its plain order, and the age
+// of what it leaves unread is unknown, which syncPartialCause and
+// unreachableSince must not read as "never read".
+func withScopeReads(ctx context.Context, store scopeReadStore, connectorID string, cfg map[string]string) (out map[string]string, known bool) {
 	reads, err := store.ScopeReads(ctx, connectorID)
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Str("connector_id", connectorID).
-			Msg("sync: scope read times unreadable — collecting in the plain order")
-		return cfg
+			Msg("sync: scope read times unreadable — collecting in the plain order, read ages unknown")
+		return cfg, false
 	}
 	if len(reads) == 0 {
-		return cfg
+		return cfg, true
 	}
-	out := maps.Clone(cfg)
+	out = maps.Clone(cfg)
 	out[collect.ScopeReadsConfigKey] = collect.EncodeScopeReads(reads)
-	return out
+	return out, true
 }
 
 // recordScopeReads stamps the scopes this sweep read in full as read at at. A

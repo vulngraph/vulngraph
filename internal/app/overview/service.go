@@ -344,6 +344,8 @@ func (sec *ConnectorsSection) countHealth(h connector.Health) {
 	switch h {
 	case connector.HealthOK:
 		sec.SyncOK++
+	case connector.HealthInProgress:
+		sec.InProgress++
 	case connector.HealthPartial:
 		sec.Partial++
 	case connector.HealthStale:

@@ -54,12 +54,30 @@ type ConnectorResponse struct {
 	// incomplete for weeks while reading as fully healthy.
 	PartiallyStale bool `json:"partially_stale"`
 	// Health is Connector.Health: ok only when the last sync completed, is
-	// fresh and left no partial-sync note.
+	// fresh and left no partial-sync note; in_progress when a budget alone
+	// left it partial.
 	Health string `json:"health"`
-	Mode   string `json:"mode"` // "read_only" | "read_write"
+	// PartialCause is Connector.PartialCause: "budget" or "unreachable"
+	// when a budget alone explains the last sync's partial note, else absent.
+	PartialCause string `json:"partial_cause,omitempty"`
+	// ScopeReads is when the collection scopes (an AWS region, "global
+	// services", a GitHub repository) read longest ago were last read in
+	// full, oldest first, at most MaxListedScopeReads; ScopeReadsTotal is how
+	// many scopes have been read in full. Only on the list.
+	// ScopeReadsUnknown: they could not be read, which is not the same as none.
+	ScopeReads        []ScopeReadResponse `json:"scope_reads,omitempty"`
+	ScopeReadsTotal   int                 `json:"scope_reads_total,omitempty"`
+	ScopeReadsUnknown bool                `json:"scope_reads_unknown,omitempty"`
+	Mode              string              `json:"mode"` // "read_only" | "read_write"
 	// DiskScanMode is the agentless disk-scan opt-in: "off" (the default),
 	// "existing_snapshots" or "create_snapshots".
 	DiskScanMode string `json:"disk_scan_mode"`
+}
+
+// ScopeReadResponse is one scope's last full read.
+type ScopeReadResponse struct {
+	Scope  string    `json:"scope"`
+	ReadAt time.Time `json:"read_at"`
 }
 
 type createConnectorRequest struct {
@@ -108,9 +126,20 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to list connectors"))
 		return
 	}
+	// The scope reads explain a partial sync; failing to read them must not
+	// hide the connectors, and is said rather than shown as none.
+	reads, readsErr := h.svc.AllScopeReads(r.Context())
+	if readsErr != nil {
+		log.FromContext(r.Context()).Warn().Err(readsErr).Msg("list connectors: scope reads unreadable")
+	}
 	out := make([]ConnectorResponse, len(cs))
 	for i, c := range cs {
 		out[i] = ToResponse(c)
+		out[i].ScopeReadsUnknown = readsErr != nil
+		out[i].ScopeReadsTotal = reads[c.ID].Total
+		for _, sr := range reads[c.ID].Oldest {
+			out[i].ScopeReads = append(out[i].ScopeReads, ScopeReadResponse(sr))
+		}
 	}
 	writeJSON(r.Context(), w, http.StatusOK, out)
 }
@@ -256,6 +285,7 @@ func ToResponse(c Connector) ConnectorResponse {
 		Stale:          c.Stale(now, DefaultStaleAfter),
 		PartiallyStale: c.PartiallyStale(DefaultPartialStreakThreshold),
 		Health:         string(c.Health(now)),
+		PartialCause:   string(c.PartialCause),
 		Mode:           string(c.Mode),
 		DiskScanMode:   diskScanModeName(c.DiskScanMode),
 	}

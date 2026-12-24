@@ -82,6 +82,15 @@ type Result struct {
 	// explain it.
 	PartialReasons []string
 
+	// BudgetOnly reports that a budget alone explains Partial: the
+	// collection's time budget (or a share of it), a per-sweep read budget or
+	// the provider's rate limit ran out, or (AWS) regions could not be reached
+	// from the collector's network. The scopes in ReadScopes were read in
+	// full, and the unread ones lead the next sweep. A collector sets it only
+	// where it sees every cause it set Partial for; false, the zero value, is
+	// "not known to be a budget" and the connector shows as partial.
+	BudgetOnly bool
+
 	// UnreadScopes names the scopes (AWS: regions and "global services") the
 	// collector did not fully read: a collection deadline stopped it, (AWS)
 	// credentials could not be obtained, or the scope's endpoints could not be

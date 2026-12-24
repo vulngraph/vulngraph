@@ -369,9 +369,11 @@ func walk(a Asset, k string) bool {
 var c = Check{ID: "c", Violates: func(a Asset) bool { return a.Metadata["v"] == "x" },
 	Conclusive: func(a Asset) bool { return walk(a, "k0") }}
 `
+	// A generous bound: the linear walk takes about a millisecond, and the
+	// factorial one walks 12! orderings and was still running after 30 s.
 	start := time.Now()
 	r := scanSrc(t, src)["c"]
-	require.Less(t, time.Since(start), 100*time.Millisecond)
+	require.Less(t, time.Since(start), 5*time.Second)
 	want := make([]string, n)
 	for i := range n {
 		want[i] = fmt.Sprintf("k%d", i)

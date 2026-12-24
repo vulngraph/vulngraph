@@ -5,9 +5,33 @@ import type { Connector } from "./api";
 // Organizations members, the estate overview and list_connectors all use it.
 export type ConnectorHealth = Connector["health"];
 
+// in_progress is amber: a sync a time or rate budget cut short (or an AWS
+// region the collector cannot reach) that the next sync continues. partial is
+// red: something left unread for any other cause (a missing permission, a
+// failed read, or one nobody classified), which amber must not hide.
 export const HEALTH_TONE: Record<ConnectorHealth, "ok" | "warning" | "error"> = {
-  ok: "ok", partial: "warning", stale: "error", pending: "warning", error: "error", disabled: "warning",
+  ok: "ok", in_progress: "warning", partial: "error", stale: "error", pending: "warning", error: "error", disabled: "warning",
 };
+
+export const HEALTH_LABEL: Record<ConnectorHealth, string> = {
+  ok: "ok", in_progress: "in progress", partial: "partial", stale: "stale", pending: "pending", error: "error", disabled: "disabled",
+};
+
+type ScopeRead = NonNullable<Connector["scope_reads"]>[number];
+
+// lastFullReads says when the connector's parts (regions, repositories) were
+// last read in full: the oldest, the newest and how many. Unknown when the
+// reads could not be loaded, and "none" is never inferred from that.
+export function lastFullReads(c: Pick<Connector, "scope_reads" | "scope_reads_total" | "scope_reads_unknown">):
+  | { kind: "unknown" }
+  | { kind: "none" }
+  | { kind: "known"; count: number; oldest: ScopeRead; newest: ScopeRead } {
+  if (c.scope_reads_unknown) return { kind: "unknown" };
+  const reads = c.scope_reads ?? [];
+  if (reads.length === 0) return { kind: "none" };
+  const sorted = [...reads].sort((a, b) => a.read_at.localeCompare(b.read_at));
+  return { kind: "known", count: Math.max(c.scope_reads_total ?? 0, sorted.length), oldest: sorted[0], newest: sorted[sorted.length - 1] };
+}
 
 // A refused credential or a missing permission, as AWS, GCP, Azure, GitHub and
 // Kubernetes word it.
@@ -29,7 +53,7 @@ export function syncFailureAdvice(error: string): string {
 }
 
 export function countConnectorHealth(list: Pick<Connector, "health">[]): Record<ConnectorHealth, number> {
-  const counts: Record<ConnectorHealth, number> = { ok: 0, partial: 0, stale: 0, pending: 0, error: 0, disabled: 0 };
+  const counts: Record<ConnectorHealth, number> = { ok: 0, in_progress: 0, partial: 0, stale: 0, pending: 0, error: 0, disabled: 0 };
   for (const c of list) counts[c.health]++;
   return counts;
 }

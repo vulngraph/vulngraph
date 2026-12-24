@@ -11,7 +11,7 @@ import (
 // healthBuckets are the section's per-health counts, in one place so the
 // test below sees a bucket the moment it is added.
 func healthBuckets(s ConnectorsSection) []int {
-	return []int{s.SyncOK, s.Partial, s.Stale, s.Pending, s.Errored}
+	return []int{s.SyncOK, s.InProgress, s.Partial, s.Stale, s.Pending, s.Errored}
 }
 
 // Every health an enabled connector can have lands in exactly one bucket, and

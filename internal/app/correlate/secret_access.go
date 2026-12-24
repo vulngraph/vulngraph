@@ -104,11 +104,11 @@ func (SecretAccess) Edges(g Graph) iter.Seq[asset.Edge] {
 					SrcID: role.ID, SrcType: role.Type,
 					DstID: SecretWildcardID, DstType: SecretWildcardType,
 					EdgeType: "accesses_secret",
-					Properties: map[string]string{
+					Properties: permissionEdgeProps(role, map[string]string{
 						"origin": edgeOrigin,
 						"rule":   "secret_access",
 						"scope":  "wildcard",
-					},
+					}),
 				}) {
 					return
 				}
@@ -129,10 +129,10 @@ func (SecretAccess) Edges(g Graph) iter.Seq[asset.Edge] {
 						SrcID: role.ID, SrcType: role.Type,
 						DstID: sec.ID, DstType: sec.Type,
 						EdgeType: "accesses_secret",
-						Properties: map[string]string{
+						Properties: permissionEdgeProps(role, map[string]string{
 							"origin": edgeOrigin,
 							"rule":   "secret_access",
-						},
+						}),
 					}) {
 						return
 					}

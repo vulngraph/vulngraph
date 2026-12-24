@@ -222,7 +222,7 @@ func iamPermissionStream(role asset.Asset, scps []collectedPolicy) iter.Seq[asse
 					DstID:    policyID,
 					DstType:  "iam_policy",
 					EdgeType: EdgeAllowsAction,
-					Properties: map[string]string{
+					Properties: permissionEdgeProps(role, map[string]string{
 						// origin/rule are stamped by every correlation rule, so an
 						// edge's origin is auditable.
 						"origin":      edgeOrigin,
@@ -230,7 +230,7 @@ func iamPermissionStream(role asset.Asset, scps []collectedPolicy) iter.Seq[asse
 						"category":    category,
 						"policy_name": p.Name,
 						"managed":     boolStr(p.Managed),
-					},
+					}),
 				}) {
 					return
 				}
@@ -256,7 +256,40 @@ func principalPolicySet(principal asset.Asset, scps []collectedPolicy) ([]collec
 	if (principal.Type == "iam_role" || principal.Type == "iam_user") && collectedBoundaryReadUnknown(principal.Metadata["permission_boundary_complete"], policies) {
 		policies = append(policies, collectedPolicy{Type: "boundary", Incomplete: true})
 	}
+	if principal.Type == "iam_user" {
+		if groupPoliciesUnread(principal) {
+			// What the user's groups grant is unknown, never "nothing": the
+			// marker makes the evaluation approximate, as an unread boundary does.
+			policies = append(policies, collectedPolicy{Name: "unread group policies", Type: "identity", Incomplete: true})
+		} else {
+			var groups []collectedPolicy
+			if err := json.Unmarshal([]byte(principal.Metadata["group_policies"]), &groups); err != nil {
+				return nil, false
+			}
+			policies = append(policies, groups...)
+		}
+	}
 	return append(policies, applicableOrganizationPolicies(principal, scps)...), true
+}
+
+// groupPoliciesUnread reports an IAM user whose group memberships and group
+// policies were not read (collector group_policies_complete, ciem
+// MetaGroupPoliciesComplete). A user stored before that key existed is unread
+// too. The edges derived from such a user's permissions are a lower bound:
+// they carry permissions_complete=false (permissionEdgeProps), and its account's
+// account-trust edges principals_complete=false.
+func groupPoliciesUnread(principal asset.Asset) bool {
+	return principal.Type == "iam_user" && principal.Metadata["group_policies_complete"] != "true"
+}
+
+// permissionEdgeProps stamps an edge derived from principal's effective
+// permissions with permissions_complete=false when part of its policy set was
+// not read, so the edge set from it reads as a lower bound.
+func permissionEdgeProps(principal asset.Asset, props map[string]string) map[string]string {
+	if groupPoliciesUnread(principal) {
+		props["permissions_complete"] = "false"
+	}
+	return props
 }
 
 // effectivePermissionsForCollectedPolicies converts the collector's raw policy
@@ -284,7 +317,8 @@ func toCIEMPolicies(policies []collectedPolicy) []ciem.Policy {
 }
 
 // notActionWidenings maps each AWS principal (iam_role, iam_user) in g to the
-// policies, its own plus its account's SCPs, that hold a NotAction-only Allow.
+// policies, its own, a user's group policies and its account's SCPs, that hold
+// a NotAction-only Allow.
 // The evaluator widens those to Allow * when the allows_action and
 // secret_access rules compute their edges; rules do no I/O, so the service
 // logs this map to keep that over-approximation traceable.
@@ -294,15 +328,10 @@ func notActionWidenings(g Graph) map[string][]string {
 		if p.Type != "iam_role" && p.Type != "iam_user" {
 			continue
 		}
-		raw := p.Metadata["policies"]
-		if raw == "" {
+		policies, ok := principalPolicySet(p, g.SCPPoliciesForAccount(p.AccountID))
+		if !ok {
 			continue
 		}
-		var policies []collectedPolicy
-		if json.Unmarshal([]byte(raw), &policies) != nil {
-			continue
-		}
-		policies = append(policies, applicableOrganizationPolicies(p, g.SCPPoliciesForAccount(p.AccountID))...)
 		if names := ciem.NotActionAllowPolicies(toCIEMPolicies(policies)); len(names) > 0 {
 			out[p.ID] = names
 		}

@@ -50,5 +50,6 @@ func projectedContextMetadata(a asset.Asset) (map[string]string, bool) {
 	}
 	projected := maps.Clone(a.Metadata)
 	delete(projected, "policies")
+	delete(projected, "group_policies") // an IAM user's group documents, as large
 	return projected, true
 }

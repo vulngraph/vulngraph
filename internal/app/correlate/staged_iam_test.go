@@ -315,7 +315,7 @@ var policyEvaluatingRules = map[string]bool{"IAMCanAssume": true, "IAMEffectiveP
 
 // identityPolicyReaders are the functions that read Metadata["policies"] for
 // a principal's permissions.
-var identityPolicyReaders = []string{"principalPolicySet", "notActionWidenings"}
+var identityPolicyReaders = []string{"principalPolicySet"}
 
 // policyKeyReadersExempt read Metadata["policies"] for something else.
 var policyKeyReadersExempt = map[string]string{
@@ -453,7 +453,7 @@ func packageCallGraph(t *testing.T) map[string]callGraphNode {
 					node.calls[n.Name] = true
 				}
 			case *ast.IndexExpr:
-				if lit, ok := n.Index.(*ast.BasicLit); ok && lit.Kind == token.STRING && lit.Value == `"policies"` {
+				if lit, ok := n.Index.(*ast.BasicLit); ok && lit.Kind == token.STRING && (lit.Value == `"policies"` || lit.Value == `"group_policies"`) {
 					if sel, ok := n.X.(*ast.SelectorExpr); ok && sel.Sel.Name == "Metadata" {
 						node.readsPolicies = true
 					}

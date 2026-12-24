@@ -93,13 +93,12 @@ func TestStampTrustedAccountOwnership(t *testing.T) {
 			assets := append([]asset.Asset{tc.role}, tc.sweep...)
 			stampTrustedAccountOwnership(context.Background(), tc.conns, tc.stored, assets)
 			got := assets[0].Metadata
-			_, stamped := got[checks.MetaAccountOwnership]
+			_, stamped := got[checks.MetaTrustedAccountOwnership]
 			require.Equal(t, tc.wantStamped, stamped)
-			_, mutated := before[checks.MetaAccountOwnership]
+			_, mutated := before[checks.MetaTrustedAccountOwnership]
 			require.False(t, mutated, "the collector's metadata map is copied, not written through")
 			if tc.wantStamped {
-				require.Equal(t, tc.wantKnown, got[checks.MetaTrustedAccountsKnown])
-				require.Equal(t, tc.wantOwnership, got[checks.MetaAccountOwnership])
+				require.Equal(t, tc.wantOwnership+":"+tc.wantKnown, got[checks.MetaTrustedAccountOwnership])
 			}
 		})
 	}

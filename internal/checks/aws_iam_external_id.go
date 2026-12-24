@@ -5,6 +5,7 @@ package checks
 
 import (
 	"encoding/json"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -28,18 +29,23 @@ var serviceLinkedPrincipal = regexp.MustCompile(`^arn:aws[a-z-]*:iam::[0-9]{12}:
 // member of the same organization, which this sweep could not tell.
 const externalIDUnreadMembership = "unread — the trusted account may belong to this role's AWS Organization; membership was not collected this sweep, so it is reported as a third party"
 
-// Trusted-account ownership, stamped on a role at the sync chokepoint
-// (internal/jobs/sync_account_owners.go) from what the whole estate knows:
-// MetaTrustedAccountsKnown lists the accounts the role trusts that a connector
-// or the role's AWS Organization covers; MetaAccountOwnership says whether
-// the organization's member list was part of that.
+// MetaTrustedAccountOwnership is trusted-account ownership, stamped on a role
+// at the sync chokepoint (internal/jobs/sync_account_owners.go) from what the
+// whole estate knows: "<mode>:<accounts>", where mode says whether the
+// organization's member list was read (AccountOwnership*) and accounts lists,
+// comma-separated, the accounts the role trusts that a connector or the
+// organization covers. One key, so an absent stamp is one unknown.
 const (
-	MetaTrustedAccountsKnown = "trusted_accounts_known"
-	MetaAccountOwnership     = "account_ownership"
+	MetaTrustedAccountOwnership = "trusted_account_ownership"
 
 	AccountOwnershipOrganization = "organization_and_connectors"
 	AccountOwnershipConnectors   = "connectors_only"
 )
+
+// TrustedAccountOwnership encodes the stamp.
+func TrustedAccountOwnership(mode string, accounts []string) string {
+	return mode + ":" + strings.Join(accounts, ",")
+}
 
 // externalIDOwnershipUnknown and externalIDNotMember are the finding detail
 // for a trusted account the estate does not know as its own: its ownership was
@@ -54,12 +60,13 @@ const (
 // trustedOwnership reads the stamped ownership. read is false when the sync
 // stamped nothing, so no account can be called the estate's own.
 func trustedOwnership(a asset.Asset) (known map[string]bool, orgListed, read bool) {
-	mode, ok := a.Metadata["account_ownership"]
+	raw, ok := a.Metadata["trusted_account_ownership"]
 	if !ok {
 		return nil, false, false
 	}
+	mode, accounts, _ := strings.Cut(raw, ":")
 	known = map[string]bool{}
-	for _, acct := range strings.Split(a.Metadata["trusted_accounts_known"], ",") {
+	for _, acct := range strings.Split(accounts, ",") {
 		if acct != "" {
 			known[acct] = true
 		}
@@ -167,30 +174,23 @@ var awsIAMRoleThirdPartyNoExternalID = Check{
 	Provider:    asset.ProviderAWS,
 	AssetType:   "iam_role",
 	Violates:    foreignAccountTrustWithoutExternalID,
-	// The policies settle it. Organization membership and trusted-account
-	// ownership only ever exempt an account, so their absence makes the check
-	// fire more, never less: silence on a role with readable policies is a
-	// clean answer whatever else was read.
-	Settles: func(a asset.Asset) (evaluable, settled bool) {
-		_, ok := iamPolicies(a)
-		return ok, true
-	},
 	EvidenceFor: func(a asset.Asset) map[string]string {
 		principals, unread := unguardedForeignTrust(a)
 		ev := map[string]string{"trusted_principals": strings.Join(principals, ",")}
 		if unread {
 			ev["organization_membership"] = externalIDUnreadMembership
 		}
-		switch _, orgListed, read := trustedOwnership(a); {
+		known, orgListed, read := trustedOwnership(a)
+		switch {
 		case !read:
-			ev["trusted_account_ownership"] = externalIDOwnershipUnknown
+			ev["account_ownership"] = externalIDOwnershipUnknown
 		case !orgListed:
-			ev["trusted_account_ownership"] = externalIDMemberListUnread
+			ev["account_ownership"] = externalIDMemberListUnread
 		default:
-			ev["trusted_account_ownership"] = externalIDThirdParty
+			ev["account_ownership"] = externalIDThirdParty
 		}
-		if ours := a.Metadata["trusted_accounts_known"]; ours != "" {
-			ev["trusted_estate_accounts_not_reported"] = ours
+		if len(known) > 0 {
+			ev["trusted_estate_accounts_not_reported"] = strings.Join(slices.Sorted(maps.Keys(known)), ",")
 		}
 		return ev
 	},

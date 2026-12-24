@@ -101,8 +101,7 @@ func TestForeignAccountTrustWithoutExternalID_EstateAccounts(t *testing.T) {
 		pol, _ := json.Marshal([]iamPolicyEntry{{Name: "t", Type: "trust", Document: trust}})
 		meta := map[string]string{"policies": string(pol)}
 		if ownership != "" {
-			meta[MetaAccountOwnership] = ownership
-			meta[MetaTrustedAccountsKnown] = known
+			meta[MetaTrustedAccountOwnership] = ownership + ":" + known
 		}
 		return asset.Asset{ID: "arn:aws:iam::" + self + ":role/r", Type: "iam_role", AccountID: self, Metadata: meta}
 	}
@@ -138,7 +137,7 @@ func TestForeignAccountTrustWithoutExternalID_EstateAccounts(t *testing.T) {
 			}
 			ev := awsIAMRoleThirdPartyNoExternalID.EvidenceFor(tc.a)
 			assert.Equal(t, tc.wantPrincipals, ev["trusted_principals"])
-			assert.Equal(t, tc.wantOwnership, ev["trusted_account_ownership"])
+			assert.Equal(t, tc.wantOwnership, ev["account_ownership"])
 			assert.Equal(t, tc.wantNotListed, ev["trusted_estate_accounts_not_reported"])
 		})
 	}

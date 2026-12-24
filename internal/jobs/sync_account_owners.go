@@ -4,7 +4,6 @@ import (
 	"context"
 	"regexp"
 	"slices"
-	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/checks"
@@ -75,12 +74,11 @@ func stampTrustedAccountOwnership(ctx context.Context, conns awsAccountsSource, 
 			}
 		}
 		slices.Sort(ours)
-		metadata := make(map[string]string, len(a.Metadata)+2)
+		metadata := make(map[string]string, len(a.Metadata)+1)
 		for k, v := range a.Metadata {
 			metadata[k] = v
 		}
-		metadata[checks.MetaTrustedAccountsKnown] = strings.Join(ours, ",")
-		metadata[checks.MetaAccountOwnership] = ownership
+		metadata[checks.MetaTrustedAccountOwnership] = checks.TrustedAccountOwnership(ownership, ours)
 		a.Metadata = metadata
 	}
 }

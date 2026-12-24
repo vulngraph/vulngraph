@@ -109,6 +109,14 @@ function findingsSearch(q: string): Record<string, string> {
   return { view: "all", q };
 }
 
+// declaredWithoutLiveEvidence: the control has IaC declarations and no live
+// result at all (not assessed, which includes a cloud out of scope). A
+// passing, partial or failing control has live evidence, so its declarations
+// are "also declared in code", never "no live evidence".
+function declaredWithoutLiveEvidence(c: ControlStatus): boolean {
+  return c.state === "not_assessed" && (c.declared_checks ?? []).length > 0;
+}
+
 type Filters = { framework: string; failingOnly: boolean; q: string };
 
 // parseFilters reads every filter off the URL — the single source of truth,
@@ -220,11 +228,9 @@ export function Compliance() {
     (fw) => fw.total > 0 && fw.passing === fw.total
   ).length;
   const staleClouds = (data?.clouds ?? []).filter((c) => c.stale).map((c) => c.provider);
-  // Controls whose only findings are IaC declarations: a separate signal,
-  // never counted as failing.
-  const declaredOnly = (data?.controls ?? []).filter(
-    (c) => c.state !== "failing" && (c.declared_checks ?? []).length > 0
-  ).length;
+  // Controls whose sole evidence is an IaC declaration (nothing live was
+  // assessed): a separate signal, never counted as failing.
+  const declaredOnly = (data?.controls ?? []).filter(declaredWithoutLiveEvidence).length;
 
   // Worst failing cluster across all controls for the summary callout
   const allFailingClusters: FindingCluster[] = [];
@@ -611,7 +617,7 @@ function ControlRow({
               data-testid="declared-checks"
               title="An IaC finding: a repository's Terraform or manifests declare this misconfiguration. It is not live evidence and does not fail the control."
             >
-              {failing ? "also declared in code" : "declared in code; no live evidence"}:{" "}
+              {declaredWithoutLiveEvidence(c) ? "declared in code; no live evidence" : "also declared in code"}:{" "}
               <span className="font-mono">{declared.join(", ")}</span>
             </div>
           )}

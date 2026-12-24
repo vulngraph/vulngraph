@@ -11185,7 +11185,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestGetCompliance_FrameworkPagesEveryRequirement", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_compliance.go",
-		Old:  "\t\tpage.NextCursor = strconv.Itoa(end)\n",
+		Old:  "\t\tpage.NextCursor = requirementsCursor(resp.ID, end)\n",
 		New:  "",
 		Why:  "a paged framework gives no next_cursor, so the requirements after the first page are unreachable",
 	},
@@ -11199,9 +11199,16 @@ var mutations = []Mutation{
 	{
 		Guard: "TestGetCompliance_PagingParams", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_compliance.go",
-		Old:  "err != nil || n < 0 || n > len(resp.Requirements)",
-		New:  "err != nil || n < 0",
+		Old:  "if !ok || n > len(resp.Requirements) {",
+		New:  "if !ok {",
 		Why:  "a cursor past the end of the requirements is accepted instead of refused as invalid",
+	},
+	{
+		Guard: "TestGetCompliance_CursorIsBoundToItsFramework", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_compliance.go",
+		Old:  "if i < 0 || cursor[:i] != framework {",
+		New:  "if i < 0 {",
+		Why:  "a next_cursor from one framework is read as an offset into another, silently skipping its first requirements",
 	},
 }
 

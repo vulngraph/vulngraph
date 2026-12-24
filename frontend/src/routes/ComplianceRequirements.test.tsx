@@ -39,7 +39,7 @@ const PCI = {
       unjoined_source_checks: 2,
       partial_mapping: "partial mapping: 2 source checks without a graph control",
     },
-    req("8.4.2", "MFA for all CDE access", "passing"),
+    req("8.4.2", "MFA for all CDE access", "passing", { declared_checks: ["aws-s3-public-bucket"] }),
     req("1.4.1", "No public compute IPs", "unknown", { out_of_scope: ["cis-gcp/4.9"], declared_checks: ["gcp-gce-public-ip"] }),
   ],
 };
@@ -100,8 +100,11 @@ test("a requirement with only IaC findings says declared in code, not failing", 
   const section = await screen.findByRole("region", { name: "Framework requirements" });
   await within(section).findByText("No public compute IPs");
 
-  expect(within(section).getByText(/1 check declared in code; no live evidence/)).toBeInTheDocument();
+  expect(within(section).getAllByText(/1 check declared in code/)).toHaveLength(2);
   expect(within(section).getByText(/^declared in code; no live evidence:/)).toHaveTextContent("gcp-gce-public-ip");
+  // The passing requirement's declared check was graded live: "also", never "no live evidence".
+  expect(within(section).getByText(/^also declared in code:/)).toHaveTextContent("aws-s3-public-bucket");
+  expect(within(section).getAllByText(/^declared in code; no live evidence:/)).toHaveLength(1);
   // Not under failing: the failing filter leaves it out.
   fireEvent.click(within(section).getByRole("button", { name: "failing" }));
   expect(within(section).queryByText("No public compute IPs")).not.toBeInTheDocument();

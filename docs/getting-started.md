@@ -68,7 +68,7 @@ to an asset, or one of a findings list's first rows, starts loading it, so the p
 | Data | Data stores by likely data class, with public access and encryption at rest; what was never observed reads unknown |
 | Domains | Monitored domains and look-alike domains found for them. **Attack Surface** counts exposed assets at every exposure tier, not only confirmed ones |
 | Cost | Billed resources carrying serious findings, and the state of AWS billing collection |
-| Settings → Connectors | Each connector's health: `ok`, `in_progress`, `partial`, `stale`, `pending`, `error` or `disabled`. A partial sync's note names what it did not read and why; an in-progress one also lists when each part was last read in full |
+| Settings → Connectors | Each connector's health: `ok`, `in_progress`, `partial`, `stale`, `pending`, `error`, `interrupted` (a deploy cut the last sync off; retried) or `disabled`. A partial sync's note names what it did not read and why; an in-progress one also lists when each part was last read in full |
 
 1. Go to **Settings → Connectors → Add connector**, choose the provider **demo**, give it a name and create it.
 2. Click **Sync now**.

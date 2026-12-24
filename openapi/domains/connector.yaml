@@ -195,8 +195,8 @@ components:
       enum: [active, pending, suspended, closed, excluded, removed, conflict, unknown, error]
     ConnectorHealth:
       type: string
-      enum: [ok, in_progress, partial, stale, pending, error, disabled]
-      description: 'connector.Health: ok only when an enabled connector''s last sync completed, is fresh and left no partial-sync note. in_progress when the note''s only cause is a budget (partial_cause). disabled is a connector an admin turned off; it counts in no other bucket.'
+      enum: [ok, in_progress, partial, stale, pending, error, interrupted, disabled]
+      description: 'connector.Health: ok only when an enabled connector''s last sync completed, is fresh and left no partial-sync note. in_progress when the note''s only cause is a budget (partial_cause). interrupted when a worker shutdown (a deploy or restart) cut the last sync off: not synced and not failing, retried by the next sweep. disabled is a connector an admin turned off; it counts in no other bucket.'
     PartialCause:
       type: string
       enum: [budget, unreachable]
@@ -275,7 +275,11 @@ components:
       enum: [aws, aws_org, gcp, github, kubernetes, okta, google_workspace, azure, cloudflare, oci, demo]
     SyncStatus:
       type: string
-      enum: [pending, ok, error]
+      enum: [pending, ok, error, interrupted]
+      description: >-
+        interrupted: a worker shutdown (a deploy or restart) cut the last sync off. last_success_at does not
+        move, and a second interruption in a row is stored as error, so a sync that never gets to finish
+        surfaces.
     ConnectorMode:
       type: string
       enum: [read_only, read_write]
@@ -302,7 +306,8 @@ components:
             it is partial only because a budget ran out (partial_cause budget or unreachable); partial when
             sync_status is ok but partially_stale is true or sync_error carries a partial-sync note for any
             other cause (a missing permission, a failed read); stale when no sync succeeded inside the
-            staleness window; disabled when an admin turned it off.
+            staleness window; interrupted when a worker shutdown cut the last sync off (retried by the next
+            sweep; stale still outranks it); disabled when an admin turned it off.
         partial_cause: { $ref: '#/components/schemas/PartialCause' }
         scope_reads:
           type: array

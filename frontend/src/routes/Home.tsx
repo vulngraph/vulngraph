@@ -100,6 +100,7 @@ export function Home() {
     health.stale > 0 && `${fmt(health.stale)} stale`,
     health.partial > 0 && `${fmt(health.partial)} partial`,
     health.in_progress > 0 && `${fmt(health.in_progress)} in progress`,
+    health.interrupted > 0 && `${fmt(health.interrupted)} interrupted, retrying`,
   ].filter(Boolean).join(" · ");
   // Nothing connected yet: every zero on this page is "no data", not "all clear".
   const firstRun = connectors.isSuccess && connList.length === 0;

@@ -341,6 +341,27 @@ test("a budget-limited sync renders as in progress, with its last full reads", a
   expect(screen.getByText(/org\/a:/)).toBeInTheDocument();
 });
 
+// A deploy that cut a sync off is amber "interrupted, retrying", never a red
+// "Sync failed", and the last successful sync time is the one shown.
+test("a sync a worker restart cut off renders as interrupted, not failed", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/connectors", () =>
+      HttpResponse.json([{
+        ...conn, sync_status: "interrupted", health: "interrupted",
+        sync_error: "connector: sync interrupted by a worker shutdown: load-set marker: begin: context canceled",
+      }]),
+    ),
+  );
+
+  renderWithClient(<ConnectorsSection />);
+
+  expect(await screen.findByText(/Interrupted, retrying:/)).toBeInTheDocument();
+  expect(screen.getByText(/the next sweep retries it/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "interrupted (1)" })).toBeInTheDocument();
+  expect(screen.queryByText(/Sync failed:/)).not.toBeInTheDocument();
+});
+
 test("in progress says when the last full reads could not be loaded", async () => {
   server.use(
     meHandler("viewer"),

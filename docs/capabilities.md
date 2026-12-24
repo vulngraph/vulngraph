@@ -50,7 +50,8 @@ connector has one `health`, used by the connector chips, the AWS Organizations p
 | `partial` | Shown red. The last sync finished but its note names something no budget explains (a missing permission, a failed read, or a cause nobody classified), or three syncs in a row were partial; also a budget-limited sync that read nothing in full or left a part unread for over 24 hours (a region unreachable that long is noted "region X unreachable since …"), and an SBOM still in its retry delay after a failed read |
 | `stale` | No successful sync within 24 hours (of creation, for one that never succeeded) |
 | `pending` | No sync has finished yet |
-| `error` | The last sync failed |
+| `error` | The last sync failed, or two syncs in a row were interrupted |
+| `interrupted` | Shown amber, "interrupted, retrying". A worker shutdown (a deploy or a restart) cut the last sync off. It is neither a success nor a failure: `last_success_at` stays where it was, the next sweep retries it, a second interruption in a row is `error`, and `stale` still outranks it |
 | `disabled` | Turned off by an admin; counted in no other bucket |
 
 For an `in_progress` or `partial` connector the Connectors page lists when each part (a region or a

@@ -629,7 +629,9 @@ func (s *Service) RecordSync(ctx context.Context, id string, runErr error, at ti
 // reads as in progress.
 func (s *Service) RecordSyncNoted(ctx context.Context, id string, runErr error, note string, at time.Time, cleanNoOp, partial bool, cause PartialCause) error {
 	status, msg := SyncOK, note
-	if runErr != nil {
+	if errors.Is(runErr, ErrSyncInterrupted) {
+		status, msg = SyncInterrupted, runErr.Error()
+	} else if runErr != nil {
 		status, msg = SyncError, runErr.Error()
 	} else if partial && msg == "" {
 		msg = partialNoNote

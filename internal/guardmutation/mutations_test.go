@@ -308,7 +308,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestRecordSyncDoesNotStampSuccessAfterPressureCancellation", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_record.go",
-		Old:  "runErr = syncOutcome(ctx, runErr)", New: "_ = syncOutcome(ctx, runErr)",
+		Old:  "runErr = interruptedOutcome(ctx, syncOutcome(ctx, runErr))", New: "runErr = interruptedOutcome(ctx, runErr)",
 		Why: "a detached outcome write must not stamp success after pressure interrupted the sync tail",
 	},
 	{
@@ -11502,8 +11502,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestHealthsListsEveryHealth", Pkg: "./internal/app/connector",
 		File: "internal/app/connector/domain.go",
-		Old:  "HealthPending, HealthError, HealthDisabled}",
-		New:  "HealthPending, HealthDisabled}",
+		Old:  "HealthPending, HealthError, HealthInterrupted, HealthDisabled}",
+		New:  "HealthPending, HealthError, HealthDisabled}",
 		Why:  "a Health left out of Healths is a state every tally that iterates it drops without a word",
 	},
 	{

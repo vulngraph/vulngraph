@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -140,7 +141,16 @@ func (f *fakeRepo) SetSyncResult(_ context.Context, id string, status SyncStatus
 	if !ok {
 		return ErrNotFound
 	}
-	sc.SyncStatus, sc.SyncError, sc.LastSyncedAt, sc.PartialCause = status, syncErr, &at, cause
+	// As the real query: an interruption keeps the partial streak and cause,
+	// and a second one in a row is stored as an error.
+	interrupted := status == SyncInterrupted
+	if interrupted && sc.SyncStatus == SyncInterrupted {
+		status, syncErr = SyncError, "interrupted by worker shutdowns twice in a row, so no sync has finished since the last success: "+syncErr
+	}
+	sc.SyncStatus, sc.SyncError, sc.LastSyncedAt = status, syncErr, &at
+	if !interrupted {
+		sc.PartialCause = cause
+	}
 	if status == SyncOK {
 		sc.LastSuccessAt = &at // as the real query: only a success advances it
 	}
@@ -149,9 +159,11 @@ func (f *fakeRepo) SetSyncResult(_ context.Context, id string, status SyncStatus
 	} else {
 		sc.SyncStreak = 0
 	}
-	if partial {
+	switch {
+	case interrupted:
+	case partial:
 		sc.PartialStreak++
-	} else {
+	default:
 		sc.PartialStreak = 0
 	}
 	f.rows[id] = sc
@@ -479,6 +491,38 @@ func TestRecordSyncNoted_KeepsTheCauseOnlyForAPartialSuccess(t *testing.T) {
 	}
 }
 
+// A sync the worker's shutdown cut off is interrupted, not failed: the last
+// success stays, the partial streak is untouched, and a second interruption
+// in a row surfaces as an error.
+func TestRecordSyncNoted_ShutdownIsInterruptedNotFailed(t *testing.T) {
+	svc, repo := newTestService(t)
+	created, err := svc.Create(context.Background(), TypeAWS, "prod", awsConfig, "")
+	require.NoError(t, err)
+	ctx := context.Background()
+	first := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, nil, "read 1 of 2", first, false, true, PartialCauseBudget))
+
+	cut := fmt.Errorf("%w: load-set marker: begin: %w", ErrSyncInterrupted, context.Canceled)
+	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, cut, "", first.Add(time.Hour), false, false, ""))
+	row := repo.rows[created.ID]
+	require.Equal(t, SyncInterrupted, row.SyncStatus)
+	require.Contains(t, row.SyncError, "context canceled")
+	require.Equal(t, first, *row.LastSuccessAt, "an interruption is not a success")
+	require.EqualValues(t, 1, row.PartialStreak, "an interruption read nothing about the partial streak")
+	require.Equal(t, PartialCauseBudget, row.PartialCause)
+	require.Equal(t, HealthInterrupted, Connector{Enabled: true, SyncStatus: row.SyncStatus, SyncError: row.SyncError,
+		LastSuccessAt: row.LastSuccessAt, CreatedAt: first}.Health(first.Add(2*time.Hour)))
+
+	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, cut, "", first.Add(2*time.Hour), false, false, ""))
+	row = repo.rows[created.ID]
+	require.Equal(t, SyncError, row.SyncStatus, "a second interruption in a row surfaces")
+	require.Contains(t, row.SyncError, "twice in a row")
+	require.Equal(t, first, *row.LastSuccessAt)
+
+	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, errors.New("AccessDenied"), "", first.Add(3*time.Hour), false, false, ""))
+	require.Equal(t, SyncError, repo.rows[created.ID].SyncStatus, "any other failure is an error")
+}
+
 // The fallback note hides which read went unexplained, so every use of it is a
 // warning naming the connector: a remaining case is findable in the logs.
 func TestRecordSync_FallbackNoteIsLoggedWithTheConnector(t *testing.T) {
@@ -539,6 +583,12 @@ func TestConnectorHealth(t *testing.T) {
 			c.LastSuccessAt, c.SyncError, c.PartialCause = &old, "read 1 of 9", PartialCauseBudget
 		}, HealthStale},
 		"budget cause, complete sync": {func(c *Connector) { c.PartialCause = PartialCauseBudget }, HealthOK},
+		// An interruption is neither synced nor failed; stale still outranks it.
+		"interrupted": {func(c *Connector) { c.SyncStatus, c.SyncError = SyncInterrupted, "context canceled" }, HealthInterrupted},
+		"interrupted, stale": {func(c *Connector) {
+			c.SyncStatus, c.LastSuccessAt = SyncInterrupted, &old
+		}, HealthStale},
+		"interrupted, disabled": {func(c *Connector) { c.Enabled, c.SyncStatus = false, SyncInterrupted }, HealthDisabled},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := ok

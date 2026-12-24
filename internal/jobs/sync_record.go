@@ -7,6 +7,7 @@ package jobs
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -62,7 +63,7 @@ func syncNote(budgetNote string, reasons []string, more ...string) string {
 // recordSyncNoted is recordSync with the reason a successful sync was partial,
 // and whether a budget alone explains it (syncPartialCause).
 func recordSyncNoted(ctx context.Context, connectors syncRecorder, id string, runErr error, note string, cleanNoOp, partial bool, cause connector.PartialCause) error {
-	runErr = syncOutcome(ctx, runErr)
+	runErr = interruptedOutcome(ctx, syncOutcome(ctx, runErr))
 	cleanNoOp = cleanNoOp && runErr == nil
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordSyncTimeout)
 	defer cancel()
@@ -76,6 +77,43 @@ func syncOutcome(ctx context.Context, runErr error) error {
 		return runErr
 	}
 	return context.Cause(ctx)
+}
+
+// shutdownKey holds the worker process's shutdown channel (WithShutdownSignal).
+type shutdownKey struct{}
+
+// WithShutdownSignal records ctx's own Done channel as the process shutdown
+// signal for every job context River derives from it. River detaches the job
+// contexts from the start context (SoftStopTimeout) but keeps its values, so a
+// job can tell the worker's own shutdown from any other cancellation.
+func WithShutdownSignal(ctx context.Context) context.Context {
+	return context.WithValue(ctx, shutdownKey{}, ctx.Done())
+}
+
+// shuttingDown reports whether the worker process has begun shutting down.
+func shuttingDown(ctx context.Context) bool {
+	done, _ := ctx.Value(shutdownKey{}).(<-chan struct{})
+	if done == nil {
+		return false
+	}
+	select {
+	case <-done:
+		return true
+	default:
+		return false
+	}
+}
+
+// interruptedOutcome marks a failed sync whose job context was cancelled
+// because the worker is shutting down (a deploy, a restart) as interrupted: the
+// connector reads "interrupted, retrying", not a failed sync, and its last
+// success does not move. Any other failure, and a failure while the process is
+// up, stays an error.
+func interruptedOutcome(ctx context.Context, runErr error) error {
+	if runErr == nil || ctx.Err() == nil || !shuttingDown(ctx) {
+		return runErr
+	}
+	return fmt.Errorf("%w: %w", connector.ErrSyncInterrupted, runErr)
 }
 
 // cleanNoOp reports whether a sync qualifies to advance the connector's

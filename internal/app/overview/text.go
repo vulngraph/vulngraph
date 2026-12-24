@@ -87,6 +87,9 @@ func (c ConnectorsSection) line() string {
 	}
 	parts := []string{fmt.Sprintf("connectors: %d (%d enabled: %d synced ok, %d partial, %d stale, %d pending, %d error)",
 		c.Total, c.Enabled, c.SyncOK, c.Partial, c.Stale, c.Pending, c.Errored)}
+	if c.Interrupted > 0 {
+		parts = append(parts, fmt.Sprintf("%d interrupted by a worker restart, retried by the next sweep", c.Interrupted))
+	}
 	if s := counts(c.ByType, nil); s != "" {
 		parts = append(parts, "by type "+s)
 	}

@@ -59,7 +59,7 @@ type GraphSection struct {
 }
 
 // ConnectorsSection summarises configured connectors. SyncOK, InProgress,
-// Partial, Stale, Pending and Errored are one bucket per connector.Health of an enabled
+// Partial, Stale, Pending, Errored and Interrupted are one bucket per connector.Health of an enabled
 // connector, so they sum to Enabled. NeverSucceeded counts enabled connectors
 // with no successful sync, whatever their health; OldestSuccessAt is the
 // oldest last successful sync among enabled connectors that have one (nil when
@@ -76,6 +76,7 @@ type ConnectorsSection struct {
 	Stale           int            `json:"stale"`
 	Pending         int            `json:"pending"`
 	Errored         int            `json:"error"`
+	Interrupted     int            `json:"interrupted"`
 	NeverSucceeded  int            `json:"never_succeeded"`
 	OldestSuccessAt *time.Time     `json:"oldest_success_at"`
 }

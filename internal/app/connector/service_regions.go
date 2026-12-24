@@ -27,15 +27,16 @@ func ExcludedRegionList(cfg map[string]string) []string {
 }
 
 // validateExcludedRegions refuses an excluded_regions value that names
-// something other than AWS regions, on a connector that is not AWS, or that
+// something other than AWS regions, on a connector that is not AWS (an
+// aws_org connector takes it for every account it manages), or that
 // excludes every region an explicit regions list names, which would leave the
 // connector nothing to read.
 func validateExcludedRegions(typ Type, cfg map[string]string) error {
 	if strings.TrimSpace(cfg[ConfigKeyExcludedRegions]) == "" {
 		return nil
 	}
-	if typ != TypeAWS {
-		return fmt.Errorf("%w: %s applies only to aws connectors", ErrInvalidConfig, ConfigKeyExcludedRegions)
+	if typ != TypeAWS && typ != TypeAWSOrg {
+		return fmt.Errorf("%w: %s applies only to aws and aws_org connectors", ErrInvalidConfig, ConfigKeyExcludedRegions)
 	}
 	excluded := ExcludedRegionList(cfg)
 	for _, r := range excluded {

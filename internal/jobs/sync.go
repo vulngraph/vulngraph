@@ -648,10 +648,8 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 
 	runErr = syncOutcome(ctx, runErr)
 	rec := sweepRecordFor(res, gap, partial, partialNote, ciemUnread, reads, c.CreatedAt, time.Now())
-	// A gap-only sweep is no clean no-op: its backoff must not grow, so the
-	// excluded region is retried at the normal cadence.
 	if recErr := recordSyncNoted(ctx, w.connectors, c.ID, runErr, rec.note,
-		cleanNoOp(runErr, skipped, rec.partial || gap.only, needBackfill) && !deletionWork, rec.partial, rec.cause); recErr != nil {
+		cleanNoOp(runErr, skipped, rec.notClean, needBackfill) && !deletionWork, rec.partial, rec.cause); recErr != nil {
 		logger.Error().Err(recErr).Msg("record sync failed")
 		if job.Args.ConnectorReceipt {
 			return errors.Join(runErr, recErr)

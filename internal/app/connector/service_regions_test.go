@@ -113,3 +113,28 @@ func TestRecordUnreachableScopes_KeepsTheFirstSighting(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, map[string]time.Time{"ap-east-1": first.Add(time.Hour)}, got, "reaching a scope ends its run")
 }
+
+// An aws_org connector takes excluded_regions for every account it manages:
+// each child stores and resolves it, so the collector skips those regions in
+// every member account.
+func TestOrgChildrenInheritExcludedRegions(t *testing.T) {
+	svc, repo, disc, org := newOrgFixture(t, map[string]string{ConfigKeyExcludedRegions: "me-south-1"})
+	disc.accounts = []DiscoveredAccount{active("222222222222")}
+	_, err := svc.ReconcileOrg(context.Background(), org.ID)
+	require.NoError(t, err)
+	childID := accountRow(t, repo, org.ID, "222222222222").ChildConnectorID
+	child, err := svc.Get(context.Background(), childID)
+	require.NoError(t, err)
+	require.Equal(t, "me-south-1", child.Config[ConfigKeyExcludedRegions])
+
+	_, err = svc.Create(context.Background(), TypeAWSOrg, "bad", orgConfig(map[string]string{ConfigKeyExcludedRegions: "not a region"}), "")
+	require.ErrorIs(t, err, ErrInvalidConfig, "validated on aws_org as on aws")
+}
+
+// A child created before its org excluded regions inherits them on read.
+func TestResolveChild_InheritsTheOrgsExcludedRegions(t *testing.T) {
+	svc, _, _, org := newOrgFixture(t, map[string]string{ConfigKeyExcludedRegions: "ap-east-1"})
+	resolved, err := svc.resolveChild(context.Background(), map[string]string{ChildKeyOrgConnectorID: org.ID, "role_arn": "r"})
+	require.NoError(t, err)
+	require.Equal(t, "ap-east-1", resolved[ConfigKeyExcludedRegions])
+}

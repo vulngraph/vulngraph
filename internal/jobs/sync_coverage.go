@@ -125,6 +125,9 @@ type sweepRecord struct {
 	cause   connector.PartialCause
 	partial bool
 	gap     []string
+	// notClean: never a clean no-op, so the sync backoff does not grow and
+	// an excluded region is retried at the normal cadence.
+	notClean bool
 }
 
 // sweepRecordFor is the record of a sweep: as it was collected, unless its
@@ -134,13 +137,14 @@ type sweepRecord struct {
 // stored and named instead, never dropped from view.
 func sweepRecordFor(res collect.Result, gap coverageGap, partial bool, budgetNote, ciemUnread string, reads scopeReadTimes, created, now time.Time) sweepRecord {
 	if gap.only {
-		return sweepRecord{gap: gap.regions}
+		return sweepRecord{gap: gap.regions, notClean: true}
 	}
 	return sweepRecord{
-		note:    syncNote(budgetNote, res.PartialReasons, ciemUnread, unreachableSince(res, reads, created, now), stuckNote(res, reads, created, now)),
-		cause:   syncPartialCause(res, partial && ciemUnread == "", reads, created, now),
-		partial: partial,
-		gap:     gap.regions,
+		note:     syncNote(budgetNote, res.PartialReasons, ciemUnread, unreachableSince(res, reads, created, now), stuckNote(res, reads, created, now)),
+		cause:    syncPartialCause(res, partial && ciemUnread == "", reads, created, now),
+		partial:  partial,
+		gap:      gap.regions,
+		notClean: partial,
 	}
 }
 

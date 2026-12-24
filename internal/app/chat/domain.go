@@ -80,6 +80,12 @@ type ConnInfo struct {
 	Name string `json:"name"`
 	Type string `json:"type"`
 	OK   bool   `json:"ok"`
+	// ExcludedRegions (by an admin) and UnreachableRegions (excluded as
+	// unreachable) are regions the connector does not read: a known coverage
+	// gap, so an answer about the connector's cloud never reads as covering
+	// them.
+	ExcludedRegions    []string `json:"excluded_regions,omitempty"`
+	UnreachableRegions []string `json:"unreachable_regions,omitempty"`
 }
 
 // ConnectorLister lists available cloud connectors.

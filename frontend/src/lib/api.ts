@@ -387,6 +387,7 @@ export const connectorOptionalConfigKeys: Partial<Record<ConnectorType, string[]
     "member_role_name",
     "region",
     "regions",
+    "excluded_regions",
     "include_ous",
     "exclude_ous",
     "include_accounts",

@@ -90,6 +90,7 @@ func TestObserveCoverageGap_UnreachableRegionIsANamedGap(t *testing.T) {
 	assert.Empty(t, rec.note)
 	assert.Empty(t, rec.cause)
 	assert.Equal(t, []string{"me-south-1"}, rec.gap)
+	assert.True(t, rec.notClean, "a gap-only sweep never grows the clean no-op backoff")
 
 	unreadable := &fakeRunStore{readErr: errors.New("connection refused")}
 	assert.False(t, observeCoverageGap(context.Background(), unreadable, "conn", unreachableRegionSweep(), gapReads, "", "", gapNow).only,

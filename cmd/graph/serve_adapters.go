@@ -28,6 +28,9 @@ func (a chatConnectorAdapter) ListForChat(ctx context.Context) ([]chat.ConnInfo,
 			Name: c.Name,
 			Type: string(c.Type),
 			OK:   string(c.SyncStatus) == "ok",
+
+			ExcludedRegions:    c.ExcludedRegions,
+			UnreachableRegions: c.UnreachableRegions,
 		}
 	}
 	return out, nil

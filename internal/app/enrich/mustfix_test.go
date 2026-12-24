@@ -912,8 +912,8 @@ func TestClassifyMustFix_IdentityNotDemotedByNetworkUnreachability(t *testing.T)
 //     constant;
 //   - unintended → you just changed the classifier by accident; fix the code.
 //
-// Set for enrichcache v17 (a blast count that is only a
-// floor below the threshold holds a privilege-escalation path at elevated).
+// Set for enrichcache v23 (a blast floor of 0 reads "blast radius unmeasured:
+// <why>", never "unmeasured beyond a floor of 0").
 const classifyMustFixPin = "0f19c40c1b6702ef9c8d6a01e4edd4340d76ac46d3494edee6a0969d991b5f21"
 
 func TestClassifyMustFixDecisionTableIsPinned(t *testing.T) {

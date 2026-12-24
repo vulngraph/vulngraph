@@ -244,7 +244,7 @@ func (s *Service) toolDefs() []llm.Tool {
 	if s.connectors != nil {
 		listConnectorsTool := llm.Tool{
 			Name:        "list_connectors",
-			Description: "List available cloud connectors with their IDs and sync status. Call this first whenever you need a connector_id for live_aws_describe or get_cloudtrail_events.",
+			Description: "List available cloud connectors with their IDs and sync status. Call this first whenever you need a connector_id for live_aws_describe or get_cloudtrail_events. excluded_regions (by an admin) and unreachable_regions (excluded as unreachable) are regions the connector does not read: never answer as if they were covered.",
 			InputSchema: toolSchema{Properties: map[string]any{}}.object(),
 		}
 		tools = append(tools, listConnectorsTool)

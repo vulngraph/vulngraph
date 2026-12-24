@@ -1,7 +1,9 @@
 # Query cookbook
 
-The Graph page offers Cypher investigations and point-and-click presets.
-Pick one from **Browse all queries**, or paste a Cypher example into an MCP client's `run_cypher` tool.
+The Graph page offers Cypher investigations and point-and-click presets. Six run with one click from
+the **Quick starts** row (CanAssume chains, high-risk exposed assets, internet to escalation target,
+security groups open to the internet, exposed Kubernetes services and the full supply chain);
+the rest are under **Browse all queries**. Or paste a Cypher example into an MCP client's `run_cypher` tool.
 They are read-only and run against the graph Vulngraph builds from your connectors. The queryable
 node labels are `Asset`, `IamRole`, `Repo`, `K8sWorkload`, `` `Group` ``, `PermissionSet`, `DataClass`
 and `CloudAccount`; [`architecture.md`](architecture.md) describes the graph.

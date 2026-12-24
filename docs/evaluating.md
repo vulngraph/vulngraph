@@ -67,7 +67,8 @@ Use a sandbox or a read-only role first. Do not hand a new tool broader access t
   its role must be given the write permissions, and every state-changing action then needs an admin's explicit
   request. Destructive actions also need a second admin's approval. An API key cannot switch a connector to
   `read_write` ([details](security-hardening.md#connectors-and-remediation)).
-- **Nothing remediates on its own.** Only read-only actions run without a person.
+- **Nothing remediates on its own.** Only read-only `observe` actions run without a person; every
+  state-changing action is proposed and waits for a person's approval ([ADR 087](adr/087-no-autonomous-remediation.md)).
 - **Credentials are isolated.** The scanner runs in its own pod with no encryption key, LLM key or cloud
   identity. On ClickHouse the application's user cannot change the schema or rewrite the audit log; on
   Postgres, serve and the worker connect as `graph`, which owns the database.
@@ -85,6 +86,9 @@ Use a sandbox or a read-only role first. Do not hand a new tool broader access t
 | Nothing state-changing runs without a person | `TestAutoExecuteGateRequiresKnownEvidence`, `TestGate_NoStateChangingInputIsAutonomous` in `internal/policy`; `TestOnlyHumanTransportsBuildExecutionRequests` in `internal/app/executor` |
 | Every write route is role-gated | `TestEveryWriteRouteIsGatedOrExempt` in `internal/httpsrv` |
 | Data it could not read is not reported as clean | the "degraded input" rule in [`AGENTS.md`](../AGENTS.md) and the tests that pin it |
+| A blast radius with no current correlation sweep behind it is unmeasured, never 0 | `TestBlastRadius_StaleSweepIsUnmeasured` in `internal/app/asset` and `internal/app/enrich` |
+| Reach reads unknown, never contained, without a fresh exposure sweep | `TestAllEdges_ExposureUnsweptAgreesWithExposureTier` in `internal/app/asset` |
+| A partial AWS sync always names its cause | `TestEveryAWSPartialFlagNamesItsCause` in `internal/collect/aws` |
 
 ## How much is behind it
 
@@ -102,7 +106,10 @@ result looks clean. The code is written against that failure:
 - **Missing data is unknown, never clean.** A collector that could not read something records that it could
   not, and checks that depend on it stay silent instead of passing. The project rule is "a zero value is not a
   measurement" ([`AGENTS.md`](../AGENTS.md)), and tests pin it for the paths that matter. For example, an
-  unreadable permission boundary or SCP fails open, so it can only add findings, never hide one.
+  unreadable permission boundary or SCP fails open, so it can only add findings, never hide one. A blast
+  radius no current correlation sweep stands behind is unmeasured, not 0; internet reach without a fresh
+  exposure sweep is unknown, not contained; and a sync that did not read everything is `partial` and
+  names what it missed.
 - **Completeness is proven before anything is deleted.** A sweep that did not list every page cannot mark
   resources as gone or findings as fixed.
 - **The gaps are written down.** [Known limitations](known-limitations.md) lists what it does not model, such

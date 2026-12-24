@@ -62,6 +62,17 @@ worker and serve pods federate their service account, so no cloud secret is stor
 Many accounts? Use [AWS Organization onboarding](onboarding-aws-org.md) instead: one StackSet, no key copied
 into any account, new accounts picked up automatically.
 
+**A large account.** A sync has 20 minutes to collect. It reads the account's scopes (each region, plus the
+global services such as IAM) least recently read first, and remembers the order across restarts, so an
+account too large for one sync is read in full over the next few. Global services hold at most half of the
+20 minutes (all but a fifth when they lead), so the regions always advance. IAM roles are read from the
+`iam:GetAccountAuthorizationDetails` listing the read-only role already allows. A region the collector's
+network cannot reach (an egress firewall, a proxy, no route, DNS) is skipped after a probe of about 25 seconds
+and reported unread with the cause; the note then says to check the collector's egress, not the role. Such a
+sync is `partial`, and its note names what was not read, where and why, for example
+`security group not fully read (eu-west-1): access denied (UnauthorizedOperation): the connector's role lacks the permission`.
+Nothing it did not read is retired or closed.
+
 ### Refresh an EC2 security group after a rule change
 
 Run one full sync first. Set `event_queue_name` on the AWS connector and
@@ -530,8 +541,10 @@ For GCP Pub/Sub, Azure Event Grid or another trusted event consumer, see the [co
 
 ## Check it worked
 
-- The connector shows a recent sync time and no error. Assets appear within a few minutes, and the graph
-  follows shortly after.
+- The connector shows a recent sync time and health `ok`. Assets appear within a few minutes, and the graph
+  follows shortly after. `partial` means the sync finished but its note names scopes it did not read, or three
+  syncs in a row were partial; `stale` means no successful sync within 24 hours; `pending` means no sync has
+  finished yet; `error` means the last one failed ([connector health](capabilities.md#sync-coverage-and-connector-health)).
 - A missing permission is reported as **unknown**, never as passing, so a thin result usually means a missing
   grant. Compare the connector's error against the permission reference for that provider.
 - To check an account from the command line before you install anything, use [quick scan](quick-scan.md).

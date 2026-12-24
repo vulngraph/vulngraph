@@ -12,7 +12,9 @@ name: Release image
 #     build of the current main commit.
 # Neither re-runs CI. The commit must already have a successful CI run from a
 # push to main (a tag must point at a main commit), so a release waits for
-# main to be green instead of repeating the whole suite. Both build and
+# main to be green instead of repeating the whole suite. An edge build run by
+# hand with skip_ci_wait builds a main commit before its CI finishes, for a
+# deploy that cannot wait; a tag never skips. Both build and
 # smoke-test AMD64 and ARM64 natively, then publish one signed multi-platform
 # index. No public tag advances with only one architecture.
 # A `vX.Y.Z` tag also attaches the CLI binaries to the GitHub Release:
@@ -31,6 +33,11 @@ on:
   schedule:
     - cron: '23 3 * * *'
   workflow_dispatch:
+    inputs:
+      skip_ci_wait:
+        description: "Edge only: build this main commit without waiting for its CI run to pass"
+        type: boolean
+        default: false
 
 # Least privilege: read-only by default, elevated per job below.
 permissions:
@@ -48,6 +55,7 @@ jobs:
       - name: Require a green CI run on main for this commit
         env:
           GH_TOKEN: ${{ github.token }}
+          SKIP_CI_WAIT: ${{ inputs.skip_ci_wait }}
         run: |
           if [[ "$GITHUB_REF_TYPE" != tag && "$GITHUB_REF" != refs/heads/main ]]; then
             echo "::error::edge builds come from main only, not $GITHUB_REF"
@@ -58,6 +66,12 @@ jobs:
           if [[ "$status" != identical && "$status" != ahead ]]; then
             echo "::error::$GITHUB_SHA is not on main (compare status: $status)"
             exit 1
+          fi
+          # An edge build run by hand may skip the CI wait. The commit still has
+          # to be on main, and a tag release always waits.
+          if [[ "$GITHUB_REF_TYPE" != tag && "$SKIP_CI_WAIT" == true ]]; then
+            echo "::warning::edge build of $GITHUB_SHA without waiting for main CI"
+            exit 0
           fi
           ok="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yaml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&status=success&per_page=1" --jq .total_count)"
           if [[ "$ok" -lt 1 ]]; then

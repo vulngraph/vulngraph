@@ -56,6 +56,15 @@ const (
 	// the junk ratio: the provider's reason is not visible to us, so it cannot
 	// grade the finding either way.
 	ReasonProviderClosed ResolutionReason = "provider_closed"
+
+	// ReasonWithdrawn: the producer no longer stands behind the match that raised
+	// the finding, without anything about the resource changing: a supply-chain
+	// finding a lower-bound advisory question raised (a binary asked by its own
+	// name) that the same question no longer returns, because the advisory moved
+	// or never described this package. Deliberately NOT "fixed": nobody
+	// remediated anything, and the finding may never have applied. Excluded from
+	// the junk ratio like provider_closed: it grades the matching, not the check.
+	ReasonWithdrawn ResolutionReason = "withdrawn"
 )
 
 // validResolutionReasons is the closed set the repo accepts.
@@ -64,6 +73,7 @@ var validResolutionReasons = map[ResolutionReason]bool{
 	ReasonResourceGone:   true,
 	ReasonManual:         true,
 	ReasonProviderClosed: true,
+	ReasonWithdrawn:      true,
 }
 
 // Valid reports whether r is a known reason. Service.Resolve rejects anything else:

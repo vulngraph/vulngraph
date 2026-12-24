@@ -133,7 +133,8 @@ func (w *OSVWorker) Work(ctx context.Context, _ *river.Job[RefreshOSVArgs]) erro
 	var inv packageInventory
 	purlFor := make(map[osv.Package][]string)
 	binaryName := map[string]string{}
-	unsourced := map[string]bool{}
+	// unsourced maps each such purl to its binary's own name.
+	unsourced := map[string]string{}
 	unserved := map[string]int{}
 	held := map[osv.Package][]heldPurl{}
 	// unverified: purls this job holds no complete advisory read for — not
@@ -145,7 +146,7 @@ func (w *OSVWorker) Work(ctx context.Context, _ *river.Job[RefreshOSVArgs]) erro
 		purlFor[p] = append(purlFor[p], h.id)
 		binaryName[h.id] = h.binary
 		if h.unsourced {
-			unsourced[h.id] = true
+			unsourced[h.id] = h.binary
 		}
 	}
 	scan, err := w.assets.ScanLivePackages(ctx, func(coords []asset.PackageCoord) error {
@@ -263,6 +264,18 @@ func (w *OSVWorker) Work(ctx context.Context, _ *river.Job[RefreshOSVArgs]) erro
 	if err != nil {
 		return fmt.Errorf("Work: query osv: %w", err)
 	}
+	// An unsourced kernel asked by the source its version names
+	// (distro.UbuntuKernelSource) that OSV answers with nothing has not been
+	// shown clean: the inferred name may be one OSV does not know. It is
+	// incomplete: never stamped scanned, never reconciled by absence.
+	for p := range purlFor {
+		if len(affected[p]) == 0 && inferredSourceOnly(p, purlFor[p], unsourced) {
+			if incomplete == nil {
+				incomplete = map[osv.Package]bool{}
+			}
+			incomplete[p] = true
+		}
+	}
 	for p := range incomplete {
 		for _, purl := range purlFor[p] {
 			unverified[purl] = true
@@ -305,7 +318,7 @@ func (w *OSVWorker) Work(ctx context.Context, _ *river.Job[RefreshOSVArgs]) erro
 		var shipped []osv.Hit
 		for _, purl := range purlFor[p] {
 			purlHits := hits
-			if unsourced[purl] {
+			if unsourced[purl] != "" {
 				if shipped == nil {
 					shipped = osv.Hits(p, osv.ShippedUnder(p, vulns))
 				}
@@ -354,7 +367,7 @@ func (w *OSVWorker) Work(ctx context.Context, _ *river.Job[RefreshOSVArgs]) erro
 
 // reconcile runs reconcileSupplyChain and logs its outcome. Best-effort: a
 // list/resolve error is logged without failing the refresh.
-func (w *OSVWorker) reconcile(ctx context.Context, inv packageInventory, purlFor map[osv.Package][]string, incomplete map[osv.Package]bool, unsourced map[string]bool, found []finding.Finding) {
+func (w *OSVWorker) reconcile(ctx context.Context, inv packageInventory, purlFor map[osv.Package][]string, incomplete map[osv.Package]bool, unsourced map[string]string, found []finding.Finding) {
 	fixed, gone, err := w.reconcileSupplyChain(ctx, inv, purlFor, incomplete, unsourced, found)
 	logger := log.FromContext(ctx)
 	if err != nil {
@@ -373,22 +386,23 @@ func (w *OSVWorker) reconcile(ctx context.Context, inv packageInventory, purlFor
 //     not a remediation claim.
 //
 // Returns the counts resolved.
-func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInventory, purlFor map[osv.Package][]string, incomplete map[osv.Package]bool, unsourced map[string]bool, found []finding.Finding) (fixed, gone int, err error) {
+func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInventory, purlFor map[osv.Package][]string, incomplete map[osv.Package]bool, unsourced map[string]string, found []finding.Finding) (fixed, gone int, err error) {
 	// Only reconcile purls whose advisory set was FULLY read this run. A package
 	// with an incomplete hydrate, or a source-keyed binary asked by its own name,
 	// has a lower-bound `found`, so resolving its "missing" findings could close a
 	// still-valid advisory — strictly worse than leaving it to dangle.
 	//
 	// A lower-bound answer is still the whole answer to its own question: a
-	// finding THIS job raised from that same question (askedUnsourced) and
-	// absent from it now is fixed or withdrawn.
+	// finding THIS job provably raised from that same question (askedUnsourced,
+	// raisedByQuery) and absent from it now is withdrawn — not fixed: nothing
+	// on the resource changed, and the match may never have applied.
 	scannedPurls := make(map[string]bool, len(purlFor))
-	askedUnsourced := map[string]string{}
+	askedUnsourced := map[string]unsourcedQuestion{}
 	for pkg, purls := range purlFor {
 		if !incomplete[pkg] {
 			for _, purl := range purls {
-				if unsourced[purl] {
-					askedUnsourced[purl] = pkg.Name
+				if binary := unsourced[purl]; binary != "" {
+					askedUnsourced[purl] = unsourcedQuestion{asked: pkg.Name, binary: binary}
 				} else {
 					scannedPurls[purl] = true
 				}
@@ -401,8 +415,8 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 	}
 
 	var (
-		toFix, departed []finding.Finding
-		cursor          string
+		toFix, toWithdraw, departed []finding.Finding
+		cursor                      string
 	)
 	for {
 		batch, err := w.findings.List(ctx, finding.Filter{Source: "supply_chain", Limit: osvReconcilePageLimit, Cursor: cursor})
@@ -417,8 +431,8 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 			// the advisory is gone from the fresh scan, close it.
 			case scannedPurls[f.ResourceID] && !currentIDs[f.ID]:
 				toFix = append(toFix, f)
-			case askedUnsourced[f.ResourceID] != "" && !currentIDs[f.ID] && raisedByQuery(f, askedUnsourced[f.ResourceID]):
-				toFix = append(toFix, f)
+			case askedUnsourced[f.ResourceID].asked != "" && !currentIDs[f.ID] && raisedByQuery(f, askedUnsourced[f.ResourceID]):
+				toWithdraw = append(toWithdraw, f)
 			}
 		}
 		if len(batch) < osvReconcilePageLimit {
@@ -432,10 +446,13 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 	if err := w.findings.Resolve(ctx, toFix, finding.ReasonFixed); err != nil {
 		return 0, 0, fmt.Errorf("reconcileSupplyChain: resolve fixed: %w", err)
 	}
-	if err := w.findings.Resolve(ctx, toGone, finding.ReasonResourceGone); err != nil {
-		return len(toFix), 0, fmt.Errorf("reconcileSupplyChain: resolve gone: %w", err)
+	if err := w.findings.Resolve(ctx, toWithdraw, finding.ReasonWithdrawn); err != nil {
+		return len(toFix), 0, fmt.Errorf("reconcileSupplyChain: resolve withdrawn: %w", err)
 	}
-	return len(toFix), len(toGone), nil
+	if err := w.findings.Resolve(ctx, toGone, finding.ReasonResourceGone); err != nil {
+		return len(toFix) + len(toWithdraw), 0, fmt.Errorf("reconcileSupplyChain: resolve gone: %w", err)
+	}
+	return len(toFix) + len(toWithdraw), len(toGone), nil
 }
 
 // packageInventory is one COMPLETE pass over the live package listing
@@ -505,15 +522,49 @@ func OSVScanStaleness(ctx context.Context, pool *pgxpool.Pool) (scannedCount int
 // node that carries one, else the binary's own name.
 const advisoryQueryKey = "advisory_query"
 
-// raisedByQuery reports whether this job raised f by asking about name. Every
-// other producer of a package finding stamps its origin (the image scanner
-// "container_image"), so a finding with neither key predates advisoryQueryKey
-// and was last written by this job, asked the same way it is asked now.
-func raisedByQuery(f finding.Finding, name string) bool {
+// unsourcedQuestion is how an unsourced purl was asked this run: by asked,
+// which is its binary's own name unless distro.UbuntuKernelSource named the
+// source of a backported kernel.
+type unsourcedQuestion struct{ asked, binary string }
+
+// raisedByQuery reports whether this job provably raised f by asking q's
+// question, or (for a remapped kernel) the binary-name question q replaces.
+// A finding stamped with advisoryQueryKey says which question raised it. One
+// written before the key existed is closed only on evidence it was raised by
+// the binary's own name, never on the absence of other evidence:
+//
+//   - its fixed_package is the binary: this job sets fixed_package to the
+//     name it asked;
+//   - the purl is a remapped kernel: before UbuntuKernelSource, an unsourced
+//     node could only ever be asked by its binary name.
+//
+// Anything else stays open, a finding raised from the source name (libssl3
+// asked as openssl) above all. The image scanner stamps origin on every
+// finding it writes. The distro advisory feeds (distro_advisories.go) stamp
+// no origin, but they cover Amazon Linux and Oracle Linux, which OSV does not
+// serve, so their purls never reach this reconcile.
+func raisedByQuery(f finding.Finding, q unsourcedQuestion) bool {
 	if asked, ok := f.Metadata[advisoryQueryKey]; ok {
-		return asked == name
+		return asked == q.asked
 	}
-	return f.Metadata["origin"] == ""
+	switch {
+	case f.Metadata["origin"] != "":
+		return false
+	case q.asked != q.binary:
+		return true
+	}
+	return f.Metadata["fixed_package"] == q.binary
+}
+
+// inferredSourceOnly reports whether every purl of p is an unsourced binary
+// asked by a name other than its own: p's name was inferred, not recorded.
+func inferredSourceOnly(p osv.Package, purls []string, unsourced map[string]string) bool {
+	for _, purl := range purls {
+		if binary := unsourced[purl]; binary == "" || binary == p.Name {
+			return false
+		}
+	}
+	return len(purls) > 0
 }
 
 // upgradeRemediation names the fix. Source-keyed distributions are queried by

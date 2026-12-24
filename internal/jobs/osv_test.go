@@ -555,8 +555,13 @@ func TestOSVWorker_ReconcileOfSourceKeyedPackagesWithoutSourceName(t *testing.T)
 		{name: "raised by the image scanner from the source name", meta: map[string]string{"origin": "container_image"}, resolved: false},
 		{name: "raised by this job asked by the source name", meta: map[string]string{advisoryQueryKey: "openssl"}, resolved: false},
 		{name: "raised by this job asked by the same binary name", meta: map[string]string{advisoryQueryKey: "libssl3"}, resolved: true},
-		{name: "written by this job before the query was recorded", meta: map[string]string{"advisory": "USN-6039-1"}, resolved: true},
-		{name: "image scanner origin wins over a missing query key", meta: map[string]string{"origin": "container_image", "advisory": "USN-6039-1"}, resolved: false},
+		// Written before advisory_query existed: closed only on evidence it was
+		// the binary-name question. A libssl3 finding the source question
+		// (openssl) raised carries fixed_package openssl, or none at all.
+		{name: "legacy, fixed_package names the binary", meta: map[string]string{"advisory": "USN-6039-1", "fixed_package": "libssl3"}, resolved: true},
+		{name: "legacy, fixed_package names the source", meta: map[string]string{"advisory": "USN-6039-1", "fixed_package": "openssl"}, resolved: false},
+		{name: "legacy, no evidence which question raised it", meta: map[string]string{"advisory": "USN-6039-1"}, resolved: false},
+		{name: "image scanner origin wins over a missing query key", meta: map[string]string{"origin": "container_image", "advisory": "USN-6039-1", "fixed_package": "libssl3"}, resolved: false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -576,7 +581,7 @@ func TestOSVWorker_ReconcileOfSourceKeyedPackagesWithoutSourceName(t *testing.T)
 				"still asked: a binary that shares its source's name does match")
 			if tc.resolved {
 				require.Len(t, store.resolved, 1)
-				require.Equal(t, finding.ReasonFixed, store.reasons[openID])
+				require.Equal(t, finding.ReasonWithdrawn, store.reasons[openID], "nothing was remediated: the match no longer stands")
 			} else {
 				require.Empty(t, store.resolved)
 			}
@@ -677,7 +682,56 @@ func TestOSVWorker_UnsourcedBackportedKernelAskedByItsSource(t *testing.T) {
 	require.Equal(t, "linux-aws-7.0", store.recorded[0].Metadata[advisoryQueryKey])
 	require.Len(t, store.resolved, 1, "only the stale finding the old question raised resolves")
 	require.Equal(t, staleID, store.resolved[0].ID)
-	require.Equal(t, finding.ReasonFixed, store.reasons[staleID])
+	require.Equal(t, finding.ReasonWithdrawn, store.reasons[staleID])
+}
+
+// An inferred kernel source OSV answers with nothing is unknown, not clean:
+// the name may be one OSV does not know. Nothing resolves on it.
+func TestOSVWorker_EmptyAnswerForAnInferredSourceClosesNothing(t *testing.T) {
+	const noble = "Ubuntu:24.04:LTS"
+	const version = "7.0.0-1021.22~24.04.1"
+	purl := "pkg:deb/ubuntu/linux-aws@" + version
+	staleID := dbutil.DeterministicID("CVE-2026-0001", purl)
+	store := &fakeFindingStore{list: []finding.Finding{
+		{ID: staleID, Source: "supply_chain", ResourceType: "package", ResourceID: purl, CheckID: "CVE-2026-0001", Metadata: map[string]string{"advisory": "UBUNTU-CVE-2026-0001"}},
+	}}
+	q := &fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{}}
+	w := &OSVWorker{
+		querier:  q,
+		assets:   &fakePackageStore{assets: []asset.Asset{pkgAsset(purl, noble, "linux-aws", version)}},
+		findings: store,
+	}
+	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshOSVArgs]{}))
+	require.Equal(t, []osv.Package{{Ecosystem: noble, Name: "linux-aws-7.0", Version: version}}, q.queried)
+	require.Empty(t, store.recorded)
+	require.Empty(t, store.resolved, "an empty answer to an inferred question resolves nothing")
+}
+
+func TestRaisedByQuery(t *testing.T) {
+	same := unsourcedQuestion{asked: "libssl3", binary: "libssl3"}
+	kernel := unsourcedQuestion{asked: "linux-aws-7.0", binary: "linux-aws"}
+	tests := []struct {
+		name string
+		meta map[string]string
+		q    unsourcedQuestion
+		want bool
+	}{
+		{"stamped with this question", map[string]string{advisoryQueryKey: "libssl3"}, same, true},
+		{"stamped with another question", map[string]string{advisoryQueryKey: "openssl"}, same, false},
+		{"stamped with the binary, asked as the kernel source now", map[string]string{advisoryQueryKey: "linux-aws"}, kernel, false},
+		{"stamped with the kernel source", map[string]string{advisoryQueryKey: "linux-aws-7.0"}, kernel, true},
+		{"legacy, fixed_package is the binary", map[string]string{"fixed_package": "libssl3"}, same, true},
+		{"legacy, fixed_package is the source", map[string]string{"fixed_package": "openssl"}, same, false},
+		{"legacy, no evidence", map[string]string{"advisory": "USN-1"}, same, false},
+		{"legacy remapped kernel", map[string]string{"advisory": "UBUNTU-CVE-1"}, kernel, true},
+		{"image scanner finding", map[string]string{"origin": "container_image", "fixed_package": "libssl3"}, same, false},
+		{"image scanner finding on a remapped kernel", map[string]string{"origin": "container_image"}, kernel, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, raisedByQuery(finding.Finding{Metadata: tc.meta}, tc.q))
+		})
+	}
 }
 
 // ubuntuRecord is a per-CVE Ubuntu OSV record whose entry for (ecosystem,

@@ -219,7 +219,7 @@ func (s *Service) resolve(ctx context.Context, findings []Finding, reason Resolu
 		return 0, nil
 	}
 	if !reason.Valid() {
-		return 0, fmt.Errorf("Resolve: %w: %q is not one of fixed/resource_gone/manual/provider_closed",
+		return 0, fmt.Errorf("Resolve: %w: %q is not one of fixed/resource_gone/manual/provider_closed/withdrawn",
 			ErrInvalidResolution, reason)
 	}
 	now := time.Now()

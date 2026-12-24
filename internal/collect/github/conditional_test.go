@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -63,7 +64,7 @@ func TestETagCacheIsKeptPerInstallation(t *testing.T) {
 	one := c.etags.forScope(etagScopeOf(withETagScope(t.Context(), "https://api.example", "1")))
 	two := c.etags.forScope(etagScopeOf(withETagScope(t.Context(), "https://api.example", "2")))
 	require.NotSame(t, one, two)
-	for i := range etagCacheBytes/etagMaxBody + 2 {
+	for i := range etagScopeBytes/etagMaxBody + 2 {
 		one.put(keyFor(t, srv.URL+"/fill/"+string(rune('a'+i%26))+string(rune('a'+i/26))), "e", make([]byte, etagMaxBody))
 	}
 	_, _, ok := two.get(keyFor(t, srv.URL+"/repos/o/r"))
@@ -162,4 +163,37 @@ func TestETagCacheErrorPaths(t *testing.T) {
 		require.Error(t, err, "an empty 304 must not read as an answer")
 		require.Empty(t, v)
 	})
+}
+
+// Every installation's caches together stay under etagStoreBytes: past it the
+// installation used least recently goes whole, and one left idle goes too.
+func TestETagStoreBoundsEveryInstallationTogether(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s := newETagStore()
+	s.now = func() time.Time { return now }
+	fill := func(scope string, bytes int) {
+		c := s.forScope(scope)
+		for i := 0; i < bytes/etagMaxBody; i++ {
+			c.put(fmt.Sprintf("%s-%d", scope, i), "e", make([]byte, etagMaxBody-200))
+		}
+	}
+	fill("a", 20<<20)
+	now = now.Add(time.Minute)
+	fill("b", 20<<20)
+	now = now.Add(time.Minute)
+	fill("c", 20<<20)
+	now = now.Add(time.Minute)
+	s.forScope("c")
+	require.NotContains(t, s.byScope, "a", "the installation used least recently goes first")
+	require.Contains(t, s.byScope, "b")
+	total := 0
+	for _, sc := range s.byScope {
+		total += sc.cache.size()
+	}
+	require.LessOrEqual(t, total, etagStoreBytes)
+
+	now = now.Add(etagScopeIdle + time.Hour)
+	s.forScope("c")
+	require.NotContains(t, s.byScope, "b", "an installation idle past etagScopeIdle is dropped")
+	require.Contains(t, s.byScope, "c")
 }

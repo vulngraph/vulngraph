@@ -40,6 +40,9 @@ type costEstate struct {
 	graphql map[string]int
 	// noHead names repositories whose alias the heads query fails.
 	noHead map[string]bool
+	// sbomLimited answers every SBOM generation with a rate limit that asks
+	// for a one-second wait, short enough that a later read would try again.
+	sbomLimited bool
 }
 
 type costRepo struct {
@@ -190,6 +193,11 @@ func (e *costEstate) serveGET(w http.ResponseWriter, req *http.Request) {
 		e.reply(w, req, "contents", name, map[string]any{"encoding": "base64", "size": len(content), "content": base64.StdEncoding.EncodeToString([]byte(content))})
 	case rest == "dependency-graph/sbom/generate-report":
 		e.charge("sbom", name)
+		if e.sbomLimited {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
 		w.WriteHeader(http.StatusCreated)
 		fmt.Fprintf(w, `{"sbom_url":%q}`, "https://"+req.Host+"/repos/"+name+"/dependency-graph/sbom/fetch-report/"+sbomFixtureUUID)
 	case strings.HasPrefix(rest, "dependency-graph/sbom/fetch-report/"):
@@ -366,4 +374,24 @@ func TestSplitByHead(t *testing.T) {
 	beside, after = splitByHead(repos, derivationCache{})
 	require.Len(t, beside, 4, "without a store no SBOM needs a tree")
 	require.Empty(t, after)
+}
+
+// A rate limit in the SBOM reads beside the source scan also stops the reads
+// after it: the repositories the heads query missed are not asked, and are
+// counted deferred, their SBOMs unknown.
+func TestSBOMRateLimitStopsTheSecondPass(t *testing.T) {
+	e := newCostEstate(t, 6)
+	e.noHead = map[string]bool{"org/repo02": true}
+	e.sbomLimited = true
+	c := newTestCollector(e.srv)
+	c.SetDerivationStore(newFakeDerivationStore())
+
+	res := costSweep(t, c)
+	require.Zero(t, e.count("sbom", "org/repo02"), "the second pass is not asked once the first was rate limited")
+	for _, a := range res.Assets {
+		if a.ID == "org/repo02" {
+			require.Equal(t, coverageUnknown, a.Metadata["sbom_coverage"])
+		}
+	}
+	require.True(t, res.Partial)
 }

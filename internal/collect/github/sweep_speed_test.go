@@ -1,6 +1,7 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -13,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -189,12 +192,18 @@ func TestCollectReviewRequirements_PhaseBudgetBoundsAnOutage(t *testing.T) {
 		names[i] = fmt.Sprintf("org/r%03d", i)
 		bp[names[i]] = branchProtectionEnabled
 	}
+	var logs bytes.Buffer
+	oldLogger := zlog.Logger
+	zlog.Logger = zerolog.New(zerolog.SyncWriter(&logs))
+	t.Cleanup(func() { zlog.Logger = oldLogger })
 	start := time.Now()
 	reviews, _ := c.collectReviewRequirements(t.Context(), srv.URL, "tok", bpRepos(names...), bp)
 	require.Less(t, time.Since(start), 5*time.Second)
 	for _, name := range names {
 		require.Equal(t, asset.UnknownReview(), reviews[name])
 	}
+	require.Contains(t, logs.String(), "review budget exhausted", "the unknown tail says why")
+	require.Contains(t, logs.String(), fmt.Sprintf(`"unread":%d`, 3*reviewBatchSize), "the batches never started are counted")
 }
 
 func TestSBOMReadAllowed(t *testing.T) {

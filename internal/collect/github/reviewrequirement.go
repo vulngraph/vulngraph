@@ -64,10 +64,18 @@ func (c *Collector) collectReviewRequirements(ctx context.Context, baseURL, toke
 			targets = append(targets, r)
 		}
 	}
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, reviewPhaseBudget)
 	defer cancel()
 	unread := 0
 	for start := 0; start < len(targets); start += reviewBatchSize {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) && parent.Err() == nil {
+			left := len(targets) - start
+			unread += left
+			log.FromContext(ctx).Warn().Int("unread", left).Int("targets", len(targets)).Dur("budget", reviewPhaseBudget).
+				Msg("review-requirement: review budget exhausted; the repositories not yet read are unknown")
+			break
+		}
 		batch := targets[start:min(start+reviewBatchSize, len(targets))]
 		unread += c.reviewSplit(ctx, baseURL, token, batch, out, rules)
 	}

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 // GitHub answers a GET carrying If-None-Match with 304 Not Modified when the
@@ -17,39 +18,78 @@ import (
 //
 // The store lives on the Collector, which outlives one sweep and is shared by
 // every connector, so each installation (base URL and installation ID) has a
-// cache of its own: one installation's body is never served to another, and
-// one installation's reads never evict another's. Within an installation an
-// entry is keyed by URL and Accept, not by token, since installation tokens
-// rotate every sweep. A request whose ctx names no installation is sent
-// unconditionally.
+// cache of its own: one installation's body is never served to another.
+// Within an installation an entry is keyed by URL and Accept, not by token,
+// since installation tokens rotate every sweep. A request whose ctx names no
+// installation is sent unconditionally.
+//
+// Memory is bounded twice: an installation's cache by etagScopeBytes (its own
+// LRU), and every installation's together by etagStoreBytes. Past the second,
+// the installations used least recently are dropped whole; an installation
+// unused for etagScopeIdle (a deleted connector, a rotated installation) is
+// dropped too.
 const (
-	etagCacheBytes = 32 << 20 // per installation
+	etagScopeBytes = 32 << 20
+	etagStoreBytes = 48 << 20
+	etagScopeIdle  = 24 * time.Hour
 	etagMaxBody    = 512 << 10
 )
 
 // etagStore holds one etagCache per installation.
 type etagStore struct {
 	mu      sync.Mutex
-	byScope map[string]*etagCache
+	max     int
+	idle    time.Duration
+	now     func() time.Time
+	byScope map[string]*etagScope
+}
+
+type etagScope struct {
+	cache    *etagCache
+	lastUsed time.Time
 }
 
 func newETagStore() *etagStore {
-	return &etagStore{byScope: map[string]*etagCache{}}
+	return &etagStore{max: etagStoreBytes, idle: etagScopeIdle, now: time.Now, byScope: map[string]*etagScope{}}
 }
 
-// forScope is scope's cache, created on first use; nil for no scope.
+// forScope is scope's cache, created on first use; nil for no scope. Each call
+// marks the scope used and enforces the store's bounds on the others.
 func (s *etagStore) forScope(scope string) *etagCache {
 	if s == nil || scope == "" {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, ok := s.byScope[scope]
+	now := s.now()
+	sc, ok := s.byScope[scope]
 	if !ok {
-		c = newETagCache(etagCacheBytes)
-		s.byScope[scope] = c
+		sc = &etagScope{cache: newETagCache(etagScopeBytes)}
+		s.byScope[scope] = sc
 	}
-	return c
+	sc.lastUsed = now
+	total := 0
+	for name, other := range s.byScope {
+		if name != scope && now.Sub(other.lastUsed) > s.idle {
+			delete(s.byScope, name)
+			continue
+		}
+		total += other.cache.size()
+	}
+	for total > s.max {
+		victim, oldest := "", now
+		for name, other := range s.byScope {
+			if name != scope && !other.lastUsed.After(oldest) {
+				victim, oldest = name, other.lastUsed
+			}
+		}
+		if victim == "" {
+			break // only this installation is left; its own bound holds it
+		}
+		total -= s.byScope[victim].cache.size()
+		delete(s.byScope, victim)
+	}
+	return sc.cache
 }
 
 type etagScopeKey struct{}
@@ -144,6 +184,13 @@ func (c *etagCache) forget(key string) {
 		c.lru.Remove(el)
 		delete(c.entries, key)
 	}
+}
+
+// size is the bytes the cache holds.
+func (c *etagCache) size() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.bytes
 }
 
 func entrySize(e *etagEntry) int { return len(e.key) + len(e.etag) + len(e.body) + 64 }

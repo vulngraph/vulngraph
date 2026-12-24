@@ -164,7 +164,7 @@ func (c *Collector) readRepositories(ctx context.Context, phases *sweepPhases, b
 	// the source scan, and the rest after it, within one read budget.
 	beside, after := splitByHead(repos, cache)
 	var besideReads repositoryReads
-	planned := 0
+	planned, rateLimited := 0, false
 	sbom := func(into *repositoryReads, subset []repo, treeSHAs map[string]string, budget int) {
 		sbomCtx, done := phases.phase(ctx, "sbom")
 		defer done()
@@ -175,8 +175,10 @@ func (c *Collector) readRepositories(ctx context.Context, phases *sweepPhases, b
 			}
 		}()
 		var n int
-		into.pkgAssets, into.pkgEdges, into.sbomCoverage, into.sbomRollup, n = c.readPackages(sbomCtx, baseURL, token, subset, cache, treeSHAs, budget)
+		var limited bool
+		into.pkgAssets, into.pkgEdges, into.sbomCoverage, into.sbomRollup, n, limited = c.readPackages(sbomCtx, baseURL, token, subset, cache, treeSHAs, budget)
 		planned += n
+		rateLimited = rateLimited || limited
 	}
 	var wg sync.WaitGroup
 	if len(beside) > 0 {
@@ -198,7 +200,11 @@ func (c *Collector) readRepositories(ctx context.Context, phases *sweepPhases, b
 	wg.Wait()
 	out.pkgAssets, out.pkgEdges, out.sbomCoverage, out.sbomRollup, out.sbomPanicked =
 		besideReads.pkgAssets, besideReads.pkgEdges, besideReads.sbomCoverage, besideReads.sbomRollup, besideReads.sbomPanicked
-	if len(after) > 0 {
+	if len(after) > 0 && rateLimited {
+		// GitHub rate limited the first pass: the second would only ask
+		// again. Its repositories are deferred, their SBOMs unknown.
+		mergePackages(&out, deferredPackages(after))
+	} else if len(after) > 0 {
 		treeSHAs := maps.Clone(out.sources.TreeSHAs)
 		maps.Copy(treeSHAs, cache.heads)
 		var afterReads repositoryReads
@@ -224,6 +230,17 @@ func splitByHead(repos []repo, cache derivationCache) (beside, after []repo) {
 		}
 	}
 	return beside, after
+}
+
+// deferredPackages is a pass that read none of repos: each is counted
+// deferred and reports sbom_coverage unknown.
+func deferredPackages(repos []repo) repositoryReads {
+	out := repositoryReads{sbomCoverage: make(map[string]string, len(repos))}
+	for _, r := range repos {
+		out.sbomCoverage[r.FullName] = coverageUnknown
+		out.sbomRollup.add(sbomSkipped)
+	}
+	return out
 }
 
 // mergePackages adds a second pass's SBOM reads to out: packages once per

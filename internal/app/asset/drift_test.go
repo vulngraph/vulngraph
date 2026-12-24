@@ -92,6 +92,39 @@ func TestClassifyHashChange(t *testing.T) {
 	}
 }
 
+// A first sighting said "New EC2 instance launched" or "New IAM identity
+// created" for resources that were only newly readable (a region or IAM read
+// for the first time). "Created" needs the resource's own creation time near
+// the sighting; otherwise the event says first seen.
+func TestWhyDriftEvent_NewAssetClaimsCreationOnlyWithEvidence(t *testing.T) {
+	seen := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	ts := func(d time.Duration) *time.Time { t := seen.Add(d); return &t }
+	cases := []struct {
+		name      string
+		ev        DriftEvent
+		want, not []string
+	}{
+		{"no creation time", DriftEvent{AssetType: "ec2_instance"},
+			[]string{"First seen", "creation time was not collected", "newly readable"}, []string{"launched", "created"}},
+		{"created long before", DriftEvent{AssetType: "iam_role", CreatedAt: ts(-90 * 24 * time.Hour)},
+			[]string{"First seen", "created 2026-09-21", "not new", "trust relationships"}, []string{"New IAM identity created"}},
+		{"created at the sighting", DriftEvent{AssetType: "iam_role", CreatedAt: ts(-2 * time.Hour)},
+			[]string{"New IAM identity created"}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			c.ev.Kind, c.ev.DetectedAt = DriftKindNewAsset, seen
+			why := whyDriftEvent(c.ev)
+			for _, w := range c.want {
+				require.Contains(t, why, w)
+			}
+			for _, n := range c.not {
+				require.NotContains(t, why, n)
+			}
+		})
+	}
+}
+
 func TestWhyDriftEvent_ExposureWithRename(t *testing.T) {
 	ev := DriftEvent{AssetName: "b", PublicIP: "1.1.1.1"}
 	classifyHashChange(&ev, "a", "")

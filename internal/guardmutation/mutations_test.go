@@ -3520,6 +3520,20 @@ var mutations = []Mutation{
 		Why:  "an attack walk of a package answers 500, hiding that its blast radius is structurally unmeasured",
 	},
 	{
+		Guard: "TestWhyDriftEvent_NewAssetClaimsCreationOnlyWithEvidence", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/drift.go",
+		Old:  "\t\tif !createdAtSighting(e) {\n\t\t\treturn whyFirstSeen(e)\n\t\t}\n",
+		New:  "",
+		Why:  "a resource first read because a region or IAM became readable is described as newly launched or created",
+	},
+	{
+		Guard: "TestWhyDriftEvent_NewAssetClaimsCreationOnlyWithEvidence", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/drift.go",
+		Old:  "\treturn e.CreatedAt != nil && !e.CreatedAt.Before(e.DetectedAt.Add(-createdNearSighting))\n",
+		New:  "\treturn e.CreatedAt != nil\n",
+		Why:  "a resource created months before its first sighting is described as just created",
+	},
+	{
 		Guard: "TestCollectDNSRecords_DecodesEscapedNames", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/route53.go",
 		Old:  "\t\t\t\t\tname := decodeRoute53Name(rawName)\n",

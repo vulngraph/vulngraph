@@ -3219,6 +3219,11 @@ export interface components {
             endpoint?: string;
             /** Format: date-time */
             detected_at: string;
+            /**
+             * Format: date-time
+             * @description The resource's own creation time, where its collector records one. A new_asset event's why says the resource was created only when this lies within a day before detected_at; otherwise, or when it is absent, the event is a first sighting, which may be a resource newly readable to the connector rather than a new one.
+             */
+            created_at?: string;
             /** @description Open findings on this asset. Meaningful only when findings_known is true. */
             findings_count: number;
             /** @description Worst enriched score (0 = none). Meaningful only when findings_known is true. */

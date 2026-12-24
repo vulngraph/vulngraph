@@ -48,15 +48,20 @@ func TestDrainStopsBeforeThePhaseDeadline(t *testing.T) {
 	defer releaseGraph()
 	used.Store(1000 * mib)
 	c.Refresh()
-	c.buildReserve = 300 * time.Millisecond
-	short, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	// The drain should stop at 800 ms, the deadline less the reserve. Each
+	// side keeps a wide margin, so a loaded machine's late wake-ups cannot
+	// reach the deadline a drain without the reserve runs into.
+	const phase, reserve = 2 * time.Second, 1200 * time.Millisecond
+	c.buildReserve = reserve
+	short, cancel := context.WithTimeout(ctx, phase)
 	defer cancel()
 	start := time.Now()
 	err = c.CheckHeadroom(short, 3000*mib)
+	took := time.Since(start)
 	require.ErrorIs(t, err, ErrDeferred)
 	require.NotErrorIs(t, err, ErrNoHeadroom)
-	require.Less(t, time.Since(start), 350*time.Millisecond, "the drain stops with the build's reserve still left")
-	require.Greater(t, time.Since(start), 100*time.Millisecond)
+	require.Less(t, took, phase-reserve/2, "the drain stops with the build's reserve still left")
+	require.Greater(t, took, (phase-reserve)/2, "the drain waited for the light work")
 }
 
 func TestDrainCompletionRebasesThePeakBaseline(t *testing.T) {

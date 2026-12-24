@@ -4913,6 +4913,13 @@ var mutations = []Mutation{
 		Why:  "1,024 cached plans of up to 1.3 MB each hold over a gigabyte (572 MB measured for the hostile row)",
 	},
 	{
+		Guard: "TestHostileQueriesStayBoundedRandom", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/service.go",
+		Old:  "\treturn db.ReadCypher(ctx, defaultQueryTimeout, fn)\n",
+		New:  "\ts.mu.Lock()\n\tdefer s.mu.Unlock()\n\treturn db.ReadCypher(ctx, defaultQueryTimeout, fn)\n",
+		Why:  "caller Cypher runs under the swap lock, so a hostile query holds every light internal read until it ends",
+	},
+	{
 		Guard: "TestPoolBoundsBuiltValues", Pkg: "./internal/graphnative",
 		File: "internal/graphnative/mem.go",
 		Old:  "fail(ClassResourceLimit, bufferFullMessage)",

@@ -221,7 +221,7 @@ func ReachModeled(reason string) bool {
 // the rest: a working credential is usable from anywhere once read.
 func assessMustFix(ctx context.Context, f finding.Finding, seed asset.Asset, reach ReachProvider, blast BlastRadiusCounter, scReach SupplyChainReachProvider, sso SSOResolver, rbac RBACBindingResolver, now time.Time) (class, reason string) {
 	if f.ResourceID == "" {
-		return "", ""
+		return "", unknownNoResource
 	}
 	if isSupplyChainPackage(f) {
 		return assessSupplyChainMustFix(ctx, f, scReach, reach)
@@ -406,13 +406,13 @@ func assessSupplyChainMustFix(ctx context.Context, f finding.Finding, scReach Su
 	case repoTruncated:
 		// The lineage walk hit a fan-out cap: "no exposure among the first N" is
 		// a sample, not the "not internet-reachable" containment claims.
-		return "", ""
+		return "", unknownLineageTruncated
 	case imageKnown || repoKnown:
 		return supplyChainContained(ctx, f, scReach)
 	case f.KnownExploited:
 		return MustFixElevated, kevDeployUnknownDetail
 	}
-	return "", ""
+	return "", unknownDeploymentDetail
 }
 
 // kevDeployUnknownDetail is the must-fix reason for a known-exploited package

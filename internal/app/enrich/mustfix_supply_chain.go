@@ -25,10 +25,14 @@ import (
 // reports by the same rule (respond rollUpExposure).
 func supplyChainContained(ctx context.Context, f finding.Finding, scReach SupplyChainReachProvider) (class, reason string) {
 	if scReach == nil {
-		return "", ""
+		return "", unknownLineageUnavailable
 	}
-	if proven, err := scReach.PackageRuntimeProven(ctx, f.ResourceID); err != nil || !proven {
-		return "", ""
+	proven, err := scReach.PackageRuntimeProven(ctx, f.ResourceID)
+	switch {
+	case err != nil:
+		return "", unknownRuntimeUnread
+	case !proven:
+		return "", unknownRuntimeIncomplete
 	}
 	read, err := scReach.RepoSBOMFullyRead(ctx)
 	switch {
@@ -37,8 +41,16 @@ func supplyChainContained(ctx context.Context, f finding.Finding, scReach Supply
 	case asset.RuntimeOnlyPackage(f.ResourceID):
 		return MustFixContained, runtimeLineageContainedDetail
 	}
-	return "", ""
+	return "", unknownRepoLineageUnread
 }
+
+// Reasons a deployed package's containment is unknown.
+const (
+	unknownLineageUnavailable = "unknown: the supply-chain lineage was not available to this assessment, so where the package runs is unmeasured"
+	unknownRuntimeUnread      = "unknown: the package's runtime lineage could not be read this time, so where it runs is unmeasured"
+	unknownRuntimeIncomplete  = "unknown: the package runs on no workload with a modeled internet path, but not every place it runs was read (a container runtime without a workload inventory, an image no workload is known to run, or a truncated walk), so that is not containment"
+	unknownRepoLineageUnread  = "unknown: the package runs on no workload with a modeled internet path, but the repository SBOM lineage is unread, and a language package can deploy through a repository the runtime lineage does not see"
+)
 
 // runtimeLineageContainedDetail is the contained reason that rests on the
 // runtime lineage alone, with the repository SBOM lineage unread.

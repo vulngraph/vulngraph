@@ -9,7 +9,7 @@ import {
   type RouteComponent,
 } from "@tanstack/react-router";
 import { AppShell } from "./components/AppShell";
-import { assetQuery, findingQuery } from "./lib/queries";
+import { prefetchAsset, prefetchFinding } from "./lib/queries";
 import { NotFound } from "./routes/NotFound";
 
 // Every page is its own chunk, so the first load fetches the shell and the
@@ -151,15 +151,17 @@ function investigateChild<const P extends string>(path: P, component: RouteCompo
   return createRoute({ getParentRoute: () => investigateRoute, path, component });
 }
 
-// The detail pages warm their main read when a link to them is hovered or
-// focused (defaultPreload "intent") as well as on navigation. Not awaited: the
-// page renders its skeleton at once and fills in when the read lands.
+// Hovering or focusing a link to a detail page (defaultPreload "intent")
+// loads the page's chunk. The asset page's record, a plain row read, is warmed
+// then too. The finding page's read runs the blast walk, so the route warms it
+// on navigation only; the lists warm it for their first rows and focused
+// links (prefetchFinding). Never awaited: the page renders its skeleton at once.
 const findingDetailRoute = createRoute({
   getParentRoute: () => investigateRoute,
   path: "/findings/$id",
   component: FindingDetail,
-  loader: ({ context, params }) => {
-    void context.queryClient.prefetchQuery(findingQuery(params.id));
+  loader: ({ context, params, preload }) => {
+    if (!preload) void prefetchFinding(context.queryClient, params.id);
   },
 });
 const assetDetailRoute = createRoute({
@@ -167,7 +169,7 @@ const assetDetailRoute = createRoute({
   path: "/assets/$id",
   component: AssetDetail,
   loader: ({ context, params }) => {
-    void context.queryClient.prefetchQuery(assetQuery(params.id));
+    void prefetchAsset(context.queryClient, params.id);
   },
 });
 

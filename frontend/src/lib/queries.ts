@@ -1,7 +1,7 @@
 // TanStack Query hooks + mutations over the typed api client. queryOptions-style
 // factories keep keys and fetchers colocated.
-import { useEffect } from "react";
-import { keepPreviousData, queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect } from "react";
+import { keepPreviousData, queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { clearChatStorage } from "./chatStorage";
 import { assetViewQuery, type AssetSort, type AssetView } from "./assetListParams";
 import {
@@ -298,6 +298,23 @@ export function findingQuery(id: string) {
 
 export function useFinding(id: string) {
   return useQuery(findingQuery(id));
+}
+
+// A prefetched detail read counts as fresh for this long, so moving the
+// pointer back and forth over a list does not repeat it. GET
+// /api/findings/{id} runs the finding's blast walk, so it is warmed only for
+// a list's first rows (PREVIEW_PREFETCH_ROWS) and for a link that takes
+// keyboard focus, never for every link a pointer crosses.
+export const DETAIL_PREFETCH_STALE_MS = 60_000;
+export const PREVIEW_PREFETCH_ROWS = 10;
+
+export function prefetchFinding(qc: QueryClient, id: string) {
+  return qc.prefetchQuery({ ...findingQuery(id), staleTime: DETAIL_PREFETCH_STALE_MS });
+}
+
+export function usePrefetchFinding() {
+  const qc = useQueryClient();
+  return useCallback((id: string) => void prefetchFinding(qc, id), [qc]);
 }
 
 // useBelief fetches the belief engine's grounded true-severity belief for a
@@ -936,6 +953,10 @@ export function assetQuery(id: string) {
 
 export function useAsset(id: string) {
   return useQuery(assetQuery(id));
+}
+
+export function prefetchAsset(qc: QueryClient, id: string) {
+  return qc.prefetchQuery({ ...assetQuery(id), staleTime: DETAIL_PREFETCH_STALE_MS });
 }
 
 // useBlastRadius fetches the reachability graph for an asset. direction picks

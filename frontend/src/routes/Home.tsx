@@ -16,6 +16,7 @@ import {
   useGraphStats,
   useGraphStatus,
   useQueueSummary,
+  usePrefetchFinding,
   useRecentDecisions,
   type DriftEvent,
 } from "../lib/queries";
@@ -447,6 +448,8 @@ function SectionHeader({
 
 function ClusterRow({ cluster: c }: { cluster: import("../lib/api").FindingCluster }) {
   const [expanded, setExpanded] = useState(false);
+  // Signals is a handful of rows, each a primary link: warm the one pointed at.
+  const prefetch = usePrefetchFinding();
 
   // Score is zero but findings exist — enrichment still pending.
   const enriching = c.max_score === 0 && c.instances > 0;
@@ -488,6 +491,8 @@ function ClusterRow({ cluster: c }: { cluster: import("../lib/api").FindingClust
             <Link
               to="/investigate/findings/$id"
               params={{ id: c.top_finding_id }}
+              onMouseEnter={() => prefetch(c.top_finding_id!)}
+              onFocus={() => prefetch(c.top_finding_id!)}
               className="block truncate text-sm text-text hover:text-teal hover:underline"
             >
               {c.title}

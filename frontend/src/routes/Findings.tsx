@@ -821,7 +821,7 @@ function InstanceView({ band, source, provider, category, owner, environment, mu
   // toolbar; this view must not carry its own, which would shadow the parent
   // search and apply a second, different score threshold.
   if (isFilterBand(band)) filter.min_score = SCORE_THRESHOLDS[band];
-  const query = useFindings(filter, { keepPrevious: true });
+  const query = useFindings(filter);
   const { data, isLoading, isError, error, hasNextPage, isFetchingNextPage } = query;
 
   // Auto-load next page when the sentinel scrolls into view.

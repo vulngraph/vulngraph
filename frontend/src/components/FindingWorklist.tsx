@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import type { Finding } from "../lib/api";
-import { useBulkSuppress, useIsAdmin, type useFindings } from "../lib/queries";
+import { PREVIEW_PREFETCH_ROWS, useBulkSuppress, useIsAdmin, usePrefetchFinding, type useFindings } from "../lib/queries";
 import { useInfiniteSentinel } from "../lib/useInfiniteSentinel";
 import { ErrorNote, KevBadge, Loading, ScoreBadge } from "./ui";
 import { BulkSuppressBar, type BulkAccent } from "./BulkSuppressBar";
@@ -47,6 +47,7 @@ export function FindingWorklist({
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const bulk = useBulkSuppress();
+  const prefetch = usePrefetchFinding();
 
   const { data, isLoading, isError, error, hasNextPage, isFetchingNextPage } = query;
   // The previous filter's rows, kept up while the new filter's first page
@@ -128,10 +129,13 @@ export function FindingWorklist({
               </tr>
             </thead>
             <tbody>
-              {items.map((f) => (
+              {items.map((f, i) => (
                 <tr
                   key={f.id}
                   onClick={() => setSelectedFindingId(f.id)}
+                  // The first rows are what a reader opens; warming every row a
+                  // pointer crosses would run a blast walk per row.
+                  onMouseEnter={i < PREVIEW_PREFETCH_ROWS ? () => prefetch(f.id) : undefined}
                   className="group cursor-pointer border-b border-border-subtle/50 align-top hover:bg-surface-2/40 max-md:flex max-md:flex-wrap max-md:items-start"
                 >
                   {isAdmin && (
@@ -156,6 +160,7 @@ export function FindingWorklist({
                         to="/investigate/findings/$id"
                         params={{ id: f.id }}
                         onClick={(e) => e.stopPropagation()}
+                        onFocus={() => prefetch(f.id)}
                         title="Open the full finding page"
                         className="text-[11px] text-text-3 hover:text-teal"
                       >

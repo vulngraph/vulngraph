@@ -1,7 +1,9 @@
 package jobs
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -540,23 +542,122 @@ func TestOSVWorker_DebianQueriesSourceNameAndVersion(t *testing.T) {
 
 // A source-keyed node with no source name (dpkg via SSM, GCP OS Config, or an
 // image-scanned node last rewritten by one of those) is still asked by binary
-// name, which can only under-match: an absent advisory there is not a fix, and
-// the reconcile must not resolve the finding the image scanner raised.
-func TestOSVWorker_ReconcileSkipsSourceKeyedPackagesWithoutSourceName(t *testing.T) {
+// name, which can only under-match the source's advisories: an absent advisory
+// there is not a fix for a finding raised another way. It IS a fix for a
+// finding this job raised from the same binary-name question.
+func TestOSVWorker_ReconcileOfSourceKeyedPackagesWithoutSourceName(t *testing.T) {
 	purl := "pkg:deb/ubuntu/libssl3@3.0.2-0ubuntu1.10"
-	openID := dbutil.DeterministicID("CVE-2023-0464", purl)
-	store := &fakeFindingStore{list: []finding.Finding{
-		{ID: openID, Source: "supply_chain", ResourceID: purl, CheckID: "CVE-2023-0464"},
-	}}
-	q := &fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{}}
+	tests := []struct {
+		name     string
+		meta     map[string]string
+		resolved bool
+	}{
+		{name: "raised by the image scanner from the source name", meta: map[string]string{"origin": "container_image"}, resolved: false},
+		{name: "raised by this job asked by the source name", meta: map[string]string{advisoryQueryKey: "openssl"}, resolved: false},
+		{name: "raised by this job asked by the same binary name", meta: map[string]string{advisoryQueryKey: "libssl3"}, resolved: true},
+		{name: "written by this job before the query was recorded", meta: map[string]string{"advisory": "USN-6039-1"}, resolved: true},
+		{name: "image scanner origin wins over a missing query key", meta: map[string]string{"origin": "container_image", "advisory": "USN-6039-1"}, resolved: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			openID := dbutil.DeterministicID("CVE-2023-0464", purl)
+			store := &fakeFindingStore{list: []finding.Finding{
+				{ID: openID, Source: "supply_chain", ResourceType: "package", ResourceID: purl, CheckID: "CVE-2023-0464", Metadata: tc.meta},
+			}}
+			q := &fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{}}
+			w := &OSVWorker{
+				querier:  q,
+				assets:   &fakePackageStore{assets: []asset.Asset{pkgAsset(purl, "Ubuntu:22.04:LTS", "libssl3", "3.0.2-0ubuntu1.10")}},
+				findings: store,
+			}
+
+			require.NoError(t, w.Work(context.Background(), &river.Job[RefreshOSVArgs]{}))
+			require.Equal(t, []osv.Package{{Ecosystem: "Ubuntu:22.04:LTS", Name: "libssl3", Version: "3.0.2-0ubuntu1.10"}}, q.queried,
+				"still asked: a binary that shares its source's name does match")
+			if tc.resolved {
+				require.Len(t, store.resolved, 1)
+				require.Equal(t, finding.ReasonFixed, store.reasons[openID])
+			} else {
+				require.Empty(t, store.resolved)
+			}
+		})
+	}
+}
+
+// An incomplete answer resolves nothing, binary-name question or not.
+func TestOSVWorker_ReconcileSkipsIncompleteBinaryNameAnswer(t *testing.T) {
+	purl := "pkg:deb/ubuntu/libssl3@3.0.2-0ubuntu1.10"
+	p := osv.Package{Ecosystem: "Ubuntu:22.04:LTS", Name: "libssl3", Version: "3.0.2-0ubuntu1.10"}
+	store := &fakeFindingStore{list: []finding.Finding{{
+		ID: dbutil.DeterministicID("CVE-2023-0464", purl), Source: "supply_chain", ResourceType: "package",
+		ResourceID: purl, CheckID: "CVE-2023-0464", Metadata: map[string]string{advisoryQueryKey: "libssl3"},
+	}}}
 	w := &OSVWorker{
-		querier:  q,
-		assets:   &fakePackageStore{assets: []asset.Asset{pkgAsset(purl, "Ubuntu:22.04:LTS", "libssl3", "3.0.2-0ubuntu1.10")}},
+		querier:  &fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{}, incomplete: map[osv.Package]bool{p: true}},
+		assets:   &fakePackageStore{assets: []asset.Asset{pkgAsset(purl, p.Ecosystem, p.Name, p.Version)}},
 		findings: store,
 	}
-
 	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshOSVArgs]{}))
-	require.Equal(t, []osv.Package{{Ecosystem: "Ubuntu:22.04:LTS", Name: "libssl3", Version: "3.0.2-0ubuntu1.10"}}, q.queried,
-		"still asked: a binary that shares its source's name does match")
-	require.Empty(t, store.resolved, "a binary-name answer for a source-keyed distro is a lower bound")
+	require.Empty(t, store.resolved)
+}
+
+// Ubuntu 24.04's HWE kernel binary "linux-aws" is built from linux-aws-7.0,
+// but asked by its own name it matches the 6.8 linux-aws SOURCE, whose
+// unfixed CVEs OSV reports for any version. Only an advisory enumerating the
+// installed version describes it; a sourced binary keeps OSV's verdict.
+func TestOSVWorker_UnsourcedBinaryKeepsOnlyAdvisoriesForShippedVersions(t *testing.T) {
+	const noble = "Ubuntu:24.04:LTS"
+	p := osv.Package{Ecosystem: noble, Name: "linux-aws", Version: "7.0.0-1021.22~24.04.1"}
+	other := ubuntuRecord(t, "CVE-2026-0001", noble, "linux-aws", "6.8.0-1073.79")
+	own := ubuntuRecord(t, "CVE-2026-0002", noble, "linux-aws", "6.8.0-1073.79", p.Version)
+	purl := "pkg:deb/ubuntu/linux-aws@" + p.Version
+
+	tests := []struct {
+		name   string
+		source string
+		want   []string
+	}{
+		{name: "unsourced binary keeps only the advisory naming its version", want: []string{"CVE-2026-0002"}},
+		{name: "a node naming its source keeps OSV's verdict", source: "linux-aws", want: []string{"CVE-2026-0001", "CVE-2026-0002"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			a := pkgAsset(purl, noble, p.Name, p.Version)
+			if tc.source != "" {
+				a.Metadata[pkginventory.MetaSourcePackage] = tc.source
+			}
+			store := &fakeFindingStore{}
+			w := &OSVWorker{
+				querier:  &fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{p: {other, own}}},
+				assets:   &fakePackageStore{assets: []asset.Asset{a}},
+				findings: store,
+			}
+			require.NoError(t, w.Work(context.Background(), &river.Job[RefreshOSVArgs]{}))
+			var got []string
+			for _, f := range store.recorded {
+				got = append(got, f.CheckID)
+				require.Equal(t, "linux-aws", f.Metadata[advisoryQueryKey])
+			}
+			require.ElementsMatch(t, tc.want, got)
+		})
+	}
+}
+
+// ubuntuRecord is a per-CVE Ubuntu OSV record whose entry for (ecosystem,
+// name) enumerates versions, decoded the way the client decodes a record.
+func ubuntuRecord(t *testing.T, cve, ecosystem, name string, versions ...string) osv.Vuln {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"id":       "UBUNTU-" + cve,
+		"upstream": []string{cve},
+		"affected": []map[string]any{{
+			"package":  map[string]string{"ecosystem": ecosystem, "name": name},
+			"ranges":   []map[string]any{{"type": "ECOSYSTEM", "events": []map[string]string{{"introduced": "0"}}}},
+			"versions": versions,
+		}},
+	})
+	require.NoError(t, err)
+	v, err := osv.ParseVuln(bytes.NewReader(raw))
+	require.NoError(t, err)
+	return v
 }

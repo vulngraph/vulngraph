@@ -296,8 +296,20 @@ func (w *OSVWorker) Work(ctx context.Context, _ *river.Job[RefreshOSVArgs]) erro
 	now := time.Now()
 	var found []finding.Finding
 	for p, vulns := range affected {
-		for _, h := range osv.Hits(p, vulns) {
-			for _, purl := range purlFor[p] {
+		hits := osv.Hits(p, vulns)
+		// An unsourced binary asked by its own name matches any source of that
+		// name at any version; only advisories for a version that source
+		// actually shipped describe it (osv.ShippedUnder).
+		var shipped []osv.Hit
+		for _, purl := range purlFor[p] {
+			purlHits := hits
+			if unsourced[purl] {
+				if shipped == nil {
+					shipped = osv.Hits(p, osv.ShippedUnder(p, vulns))
+				}
+				purlHits = shipped
+			}
+			for _, h := range purlHits {
 				found = append(found, supplyChainFinding(p, purl, binaryName[purl], h, now))
 			}
 		}
@@ -325,7 +337,7 @@ func (w *OSVWorker) Work(ctx context.Context, _ *river.Job[RefreshOSVArgs]) erro
 	// untouched — absence there means "not re-checked", not "resolved").
 	if len(unsourced) > 0 {
 		logger.Info().Int("packages", len(unsourced)).
-			Msg("osv refresh: source-keyed distro packages without a source name asked by binary name — lower bound, excluded from the reconcile")
+			Msg("osv refresh: source-keyed distro packages without a source name asked by binary name — lower bound; only findings raised by that same question are reconciled")
 	}
 	w.reconcile(ctx, inv, purlFor, incomplete, unsourced, found)
 
@@ -364,11 +376,18 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 	// with an incomplete hydrate, or a source-keyed binary asked by its own name,
 	// has a lower-bound `found`, so resolving its "missing" findings could close a
 	// still-valid advisory — strictly worse than leaving it to dangle.
+	//
+	// A binary-name answer is still the whole answer to the binary-name
+	// question: a finding THIS job raised from that same question
+	// (askedByBinary) and absent from it now is fixed or withdrawn.
 	scannedPurls := make(map[string]bool, len(purlFor))
+	askedByBinary := map[string]string{}
 	for pkg, purls := range purlFor {
 		if !incomplete[pkg] {
 			for _, purl := range purls {
-				if !unsourced[purl] {
+				if unsourced[purl] {
+					askedByBinary[purl] = pkg.Name
+				} else {
 					scannedPurls[purl] = true
 				}
 			}
@@ -395,6 +414,8 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 			// Only touch findings on packages we actually re-scanned this run; if
 			// the advisory is gone from the fresh scan, close it.
 			case scannedPurls[f.ResourceID] && !currentIDs[f.ID]:
+				toFix = append(toFix, f)
+			case askedByBinary[f.ResourceID] != "" && !currentIDs[f.ID] && raisedByQuery(f, askedByBinary[f.ResourceID]):
 				toFix = append(toFix, f)
 			}
 		}
@@ -477,6 +498,22 @@ func OSVScanStaleness(ctx context.Context, pool *pgxpool.Pool) (scannedCount int
 	return row.ScannedCount, row.OldestScannedAt, nil
 }
 
+// advisoryQueryKey is the finding metadata naming the package this job asked
+// OSV about when it raised the finding: the source package for a source-keyed
+// node that carries one, else the binary's own name.
+const advisoryQueryKey = "advisory_query"
+
+// raisedByQuery reports whether this job raised f by asking about name. Every
+// other producer of a package finding stamps its origin (the image scanner
+// "container_image"), so a finding with neither key predates advisoryQueryKey
+// and was last written by this job, asked the same way it is asked now.
+func raisedByQuery(f finding.Finding, name string) bool {
+	if asked, ok := f.Metadata[advisoryQueryKey]; ok {
+		return asked == name
+	}
+	return f.Metadata["origin"] == ""
+}
+
 // upgradeRemediation names the fix. Source-keyed distributions are queried by
 // SOURCE package, so the fixed version is the source's: for a binary built
 // from a differently-named source (libssl3 from openssl) the text says so, or
@@ -509,6 +546,7 @@ func supplyChainFinding(p osv.Package, purl, name string, h osv.Hit, now time.Ti
 	malicious := osv.IsMalicious(v.ID)
 	title, description := h.Describe(p.Name)
 	meta := h.Metadata()
+	meta[advisoryQueryKey] = p.Name
 	remediation := "No fixed version identified for this package release; review the advisory."
 	if fixed := h.FixedVersion(p); !malicious && fixed != "" {
 		meta["fixed_package"] = p.Name

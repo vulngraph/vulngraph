@@ -3,6 +3,7 @@ package asset
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -23,6 +24,10 @@ type AssetListResponse struct {
 	// at its window, the estate-wide top 2000.
 	RankWindow    *int `json:"rank_window,omitempty"`
 	RankTruncated bool `json:"rank_truncated,omitempty"`
+	// RankUnrankedTypes, beside a ranking, are the asset types it cannot rank
+	// by their risk: a container image's findings sit on its packages
+	// (RiskHeldByPackages), so its place in the order reflects only its own.
+	RankUnrankedTypes []string `json:"rank_unranked_types,omitempty"`
 	// ScanPartial: an environment filter read its bound before the page
 	// filled; next_cursor continues, and a short page is not the end.
 	ScanPartial bool `json:"scan_partial,omitempty"`
@@ -149,6 +154,7 @@ func NewListResponse(p Page, req ListRequest) AssetListResponse {
 	if req.Rank != "" || req.Risk.Any() {
 		window := p.RankWindow
 		resp.RankWindow, resp.RankTruncated = &window, p.RankTruncated
+		resp.RankUnrankedTypes = slices.Clone(PackageRiskTypes)
 	}
 	switch {
 	case req.Rank != "":

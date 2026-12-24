@@ -440,7 +440,7 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
                 <MetaItem label="Environment" value={environmentLabel(a.environment, a.environment_source)} />
                 <MetaItem label="Type" value={assetTypeLabel(a.type)} />
                 {!a.risk_known ? (
-                  <MetaItem label="Risk score" value="unmeasured — the finding rollup could not be read" />
+                  <MetaItem label="Risk score" value={`unmeasured — ${a.risk_unknown_reason || "the finding rollup could not be read"}`} />
                 ) : a.max_score > 0 && (
                   <MetaItem label="Risk score" value={
                     <ScoreBadge score={a.max_score} band={a.risk_band} />

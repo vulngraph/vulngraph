@@ -2898,8 +2898,12 @@ export interface components {
             domain?: string;
             /** @description The graph's stored base score before propagation, not the asset's risk: the correlate sweep raises it to 80 (critical) or 60 (high) from the asset's worst open finding, and CIEM raises it from privilege-escalation paths; otherwise it is 0, including for an asset whose worst finding is medium. The asset's risk is max_score. */
             graph_base_score: number;
-            /** @description False when the finding rollup could not be read; finding_count, max_score and risk_band are then unmeasured, never 0. */
+            /** @description False when the finding rollup could not be read, or for a container image whose package findings were not rolled in (every list row; risk_unknown_reason says so); finding_count, max_score and risk_band are then unmeasured, never 0. */
             risk_known: boolean;
+            /** @description Why risk_known is false when the cause is not a failed read: a container image's findings are keyed to the packages it ships, so its own rollup counts none of them. */
+            risk_unknown_reason?: string;
+            /** @description On the single-asset read of a container image: finding_count and max_score include the findings on the packages it ships. */
+            risk_includes_packages?: boolean;
             /** @description Number of open findings on this asset. Meaningful only when risk_known is true. */
             finding_count: number;
             /** @description The asset's risk: its highest enriched finding score (0 with finding_count 0 = no open findings). Meaningful only when risk_known is true. */
@@ -3022,6 +3026,8 @@ export interface components {
             rank_window?: number;
             /** @description The ranking stopped at its window, the estate-wide top 2000: lower-ranked assets are not in the order or the selection. Always true for an account-limited MCP caller, since the ranking is read across accounts. */
             rank_truncated?: boolean;
+            /** @description Beside a ranking, the asset types it cannot place by their risk. A container image's findings sit on the packages it ships, so its place reflects only its own findings. */
+            rank_unranked_types?: string[];
             /** @description An environment or owner filter read its bound of rows before the page filled; next_cursor continues the scan and a short page is not the end. */
             scan_partial?: boolean;
         };

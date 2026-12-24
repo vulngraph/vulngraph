@@ -2,10 +2,13 @@ package httpsrv
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 )
 
 // findingRisk is the slice of finding.Service the asset list needs to show each
@@ -49,6 +52,40 @@ func (a assetRiskAdapter) RiskiestResources(ctx context.Context, limit int) ([]a
 		}
 	}
 	return out, nil
+}
+
+// packageRollup is the slice of finding.PackageRollupService an image's risk
+// needs.
+type packageRollup interface {
+	OnPackagesOf(ctx context.Context, assetID string, accountIn []string, top int) (finding.PackageRollup, error)
+}
+
+// packageRiskAdapter bridges the package rollup to asset.PackageRiskReader.
+type packageRiskAdapter struct{ p packageRollup }
+
+// AssetPackageRisk adapts the package rollup into the reader that rolls an
+// image's package findings into its risk.
+func AssetPackageRisk(p packageRollup) asset.PackageRiskReader { return packageRiskAdapter{p: p} }
+
+// errPackagesUnjudged is a rollup that found nothing on packages it could not
+// judge: its zero is no measurement.
+var errPackagesUnjudged = errors.New("the image's packages could not be judged")
+
+func (a packageRiskAdapter) PackageRisk(ctx context.Context, img asset.Asset) (asset.AssetRisk, error) {
+	var accountIn []string
+	if scope, scoped := estatescope.From(ctx); scoped {
+		if accountIn = scope.Accounts(); len(accountIn) == 0 {
+			return asset.AssetRisk{}, fmt.Errorf("PackageRisk: %w", asset.ErrNotFound)
+		}
+	}
+	r, err := a.p.OnPackagesOf(ctx, img.ID, accountIn, 1)
+	if err != nil {
+		return asset.AssetRisk{}, fmt.Errorf("PackageRisk: %w", err)
+	}
+	if r.Unmeasured() {
+		return asset.AssetRisk{}, fmt.Errorf("PackageRisk: %w (%s)", errPackagesUnjudged, strings.Join(r.LowerBounds(), ", "))
+	}
+	return asset.AssetRisk{Count: r.Total, MaxScore: r.MaxScore, Band: r.MaxScoreBand, IncludesPackages: true}, nil
 }
 
 // findingRanker is the slice of finding.Service the Assets page's ranked

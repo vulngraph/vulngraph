@@ -504,7 +504,11 @@ on such a floor gets a verification concern and goes to a person. See
 
 **An asset's risk is its findings.** The Assets page, asset detail and the investigation summary show
 the asset's risk as its worst open finding score (`max_score`), labelled "worst finding" beside the
-open finding count, with `risk_known` false when that rollup could not be read. The graph's base score (80 for an open critical finding, 60 for high, a CIEM
+open finding count, with `risk_known` false when that rollup could not be read. A container image's
+findings sit on the packages it ships, so its own rollup counts none of them: the single-asset read
+(and `get_asset_context`) rolls its package findings in (`risk_includes_packages`), and a list row,
+which reads no package rollup, serves an image's risk as unmeasured with `risk_unknown_reason`, never
+as a known 0. A ranking names the types it cannot place (`rank_unranked_types`). The graph's base score (80 for an open critical finding, 60 for high, a CIEM
 privilege-escalation score, otherwise 0) is served apart as `graph_base_score` and is not the asset's
 risk.
 

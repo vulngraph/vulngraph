@@ -14382,6 +14382,28 @@ var mutations = []Mutation{
 		New:  "if false && pack.Blast.LowerBound != \"\" &&",
 		Why:  "a rationale that calls a floor-of-0 role's damage limited is audited as grounded",
 	},
+	// ── Zero is not clean: an image's risk is on its packages ──────────────
+	{
+		Guard: "TestGet_ImageRiskIncludesItsPackages", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/handler.go",
+		Old:  "if riskKnown && RiskHeldByPackages(a.Type) && !risk.IncludesPackages {",
+		New:  "if false {",
+		Why:  "an image with 957 package findings, 3 of them KEV, reads finding_count 0, max_score 0, risk_known true",
+	},
+	{
+		Guard: "TestList_ImageRiskIsUnmeasuredOnARow", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/handler.go",
+		Old:  "if riskKnown && RiskHeldByPackages(a.Type) && !risk.IncludesPackages {",
+		New:  "if riskKnown && RiskHeldByPackages(a.Type) && risk.IncludesPackages {",
+		Why:  "the Assets list ranks an image that carries KEV packages as having no open findings",
+	},
+	{
+		Guard: "TestAssetPackageRisk", Pkg: "./internal/httpsrv",
+		File: "internal/httpsrv/risk.go",
+		Old:  "\tif r.Unmeasured() {\n",
+		New:  "\tif false {\n",
+		Why:  "an image whose packages were never inventoried reads as a measured 0 with its package findings rolled in",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

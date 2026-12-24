@@ -128,10 +128,13 @@ func awsPrincipalTier(perms []EffectivePermission) privilegeTier {
 	return tierNormal
 }
 
-// A grant-writing action cannot establish unrestricted escalation while an
+// A grant-writing action cannot establish escalation to admin while an
 // observed permissions boundary or SCP still caps that grant. Evaluate the
 // same guardrails against a hypothetical full identity grant to test the cap,
 // without treating cap Allows as permissions the identity currently holds.
+// The cap is judged as the admin signal judges a real grant (judgeDenies): a
+// narrow guardrail Deny, such as one on organizations:LeaveOrganization,
+// does not stop the full grant from being admin.
 func awsGuardrailsPermitAdmin(policies []Policy) bool {
 	caps := []Policy{{Type: PolicyIdentity, Document: `{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}`}}
 	for _, policy := range policies {
@@ -139,8 +142,18 @@ func awsGuardrailsPermitAdmin(policies []Policy) bool {
 			caps = append(caps, policy)
 		}
 	}
-	permissions, err := EvaluateEffectivePermissions(Principal{Policies: caps})
-	return err == nil && awsPrincipalTier(permissions) == tierAdmin
+	var conditional []actionResource
+	permissions, err := evaluatePermissions(Principal{Policies: caps}, &conditional)
+	if err != nil {
+		return false
+	}
+	for _, p := range permissions {
+		if p.Effect == EffectAllow && allowsEverything(p) && !p.Approximate {
+			v := judgeDenies(permissions, conditional)
+			return v.Known && v.IsAdmin
+		}
+	}
+	return false
 }
 
 // privilegeCeiling returns the severity ceiling implied by the privilege delta, or

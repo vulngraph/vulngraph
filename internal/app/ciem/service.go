@@ -208,7 +208,7 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 		f.Escalation, f.EscalationDetail = pp.verdict(result.proof, nil)
 	}
 
-	result.Tiers = classifyTiers(assets, tierByAsset, pathsByAsset, adminEscalationProven, unevaluable)
+	result.Tiers = classifyTiers(assets, tierByAsset, pathsByAsset, adminEscalationProven, unevaluable, result.Admin)
 	// The analysis result carries the same tier interpretation as its scores.
 	StampTiers(result.ScoredAssets, result.Tiers)
 	StampAdmin(result.ScoredAssets, result.Admin)
@@ -513,6 +513,13 @@ func principalFromAsset(a asset.Asset) (Principal, error) {
 			p.Policies = policies
 			if (a.Type == "iam_role" || a.Type == "iam_user") && boundaryReadUnknown(a.Metadata["permission_boundary_complete"], policies) {
 				p.Policies = append(p.Policies, Policy{Type: PolicyBoundary, Incomplete: true})
+			}
+			if raw := a.Metadata[MetaGroupPolicies]; a.Type == "iam_user" && raw != "" {
+				groups, err := parsePolicies(raw)
+				if err != nil {
+					return Principal{}, fmt.Errorf("principalFromAsset %s: group policies: %w", a.ID, err)
+				}
+				p.Policies = append(p.Policies, groups...)
 			}
 		}
 	}

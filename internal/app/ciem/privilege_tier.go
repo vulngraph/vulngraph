@@ -131,15 +131,18 @@ func Graded(a asset.Asset) bool {
 
 // classifyTiers assigns every IAM asset a tier. tierByAsset holds the
 // principals whose permissions evaluated; pathsByAsset their detected paths;
-// unevaluable the principals whose collected policies failed to evaluate.
-func classifyTiers(assets []asset.Asset, tierByAsset map[string]privilegeTier, pathsByAsset map[string][]PrivescResult, adminEscalationProven, unevaluable map[string]bool) map[string]TierVerdict {
+// unevaluable the principals whose collected policies failed to evaluate;
+// adminSignal the AWS admin verdicts. A path into a principal the admin
+// signal knows to be admin reaches admin even when that principal holds a
+// narrow Deny that keeps it out of the admin tier.
+func classifyTiers(assets []asset.Asset, tierByAsset map[string]privilegeTier, pathsByAsset map[string][]PrivescResult, adminEscalationProven, unevaluable map[string]bool, adminSignal map[string]AdminVerdict) map[string]TierVerdict {
 	admins := map[string]bool{}
 	scopeHasAdmin := map[string]bool{}
 	for _, a := range assets {
 		if !isIAMAsset(a.Type) {
 			continue
 		}
-		if tierByAsset[a.ID] == tierAdmin {
+		if v := adminSignal[a.ID]; tierByAsset[a.ID] == tierAdmin || v.Known && v.IsAdmin {
 			admins[a.ID] = true
 			scopeHasAdmin[a.AccountID] = true
 		}

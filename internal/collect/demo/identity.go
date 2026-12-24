@@ -133,7 +133,8 @@ func (b *builder) identity() {
 		Metadata: map[string]string{
 			ciem.MetaAWSOrganizationMembership: membership,
 			"permission_boundary_complete":     "true",
-			"console_access":                   "true", "mfa_enabled": "false", "password_last_used_days": "3",
+			ciem.MetaGroupPoliciesComplete:     "true", ciem.MetaGroupPolicies: "[]",
+			"console_access": "true", "mfa_enabled": "false", "password_last_used_days": "3",
 			"policies": encode(policy{
 				Name: "ops", Type: "identity", Document: document(statement("Allow", []string{"ec2:*", "s3:*"}, "*")),
 			}),

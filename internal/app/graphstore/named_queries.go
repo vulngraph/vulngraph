@@ -161,15 +161,17 @@ LIMIT 50`,
 	},
 	{
 		Name: "roles_escalating_to_admin",
-		Description: "Identities that are not admin themselves but reach an AWS admin principal (admin_known = 1 AND is_admin = 1) in one or two CIEM escalation or trust-policy steps. " +
-			"A principal whose admin signal is unknown (admin_known = 0) is never a target, so while any remain the list is a lower bound.",
+		Description: "Identities not known to be admin themselves that reach an AWS admin principal (admin_known = 1 AND is_admin = 1) in one or two CIEM escalation or trust-policy steps, one path per identity, riskiest first. " +
+			"A principal whose admin signal is unknown (admin_known = 0) is never a target, so while any remain the list is a lower bound." + graphRiskNote,
 		Params: []string{},
 		Query: `
 MATCH p = (a:IamRole)-[:CanEscalateTo|CanAssume*1..2]->(t:IamRole)
 WHERE t.admin_known = 1 AND t.is_admin = 1
   AND NOT (a.admin_known = 1 AND a.is_admin = 1)
-RETURN p
-LIMIT 50`,
+WITH a, list_extract(collect(p), 1) AS p
+ORDER BY a.score DESC
+LIMIT 50
+RETURN p`,
 	},
 	{
 		Name:        "iam_privilege_escalation",

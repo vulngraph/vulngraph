@@ -1183,6 +1183,7 @@
         "module:internal/collect/aws/iam_principals.go",
         "module:internal/collect/aws/iam_roles.go",
         "module:internal/collect/aws/iam_root.go",
+        "module:internal/collect/aws/iam_user_groups.go",
         "module:internal/collect/aws/instanceprofile.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -5805,6 +5806,7 @@
       "status": "unmeasured",
       "entries": [
         "module:internal/app/ciem/admin.go",
+        "module:internal/app/ciem/admin_denies.go",
         "module:internal/app/ciem/aws_organization.go",
         "module:internal/app/ciem/azure_rbac.go",
         "module:internal/app/ciem/azure_scope.go",

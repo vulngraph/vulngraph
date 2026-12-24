@@ -109,7 +109,7 @@ var NodeLabels = []NodeLabel{
 		Props: concat([]Prop{propID, propName, propProvider, propAccountID, propRiskScore, propType, propRegion}, signalColumns, []Prop{
 			{Name: "trust_entry", Type: PropString, Values: []string{"public", "mixed", "federated", "cross_account", "same_account", "service"},
 				Doc: "who can assume the role, from its trust policy: public = wildcard, mixed, federated = IdP or OIDC only (human SSO and machine OIDC alike), cross_account, same_account, service = AWS services only; empty when not collected. Not a compensating control"},
-			{Name: "is_admin", Type: PropFlag, Doc: "AWS iam_role/iam_user: 1 = admin (Allow * on * no boundary or SCP narrows, no Deny on iam, sts:AssumeRole or organizations), 0 = not. Only meaningful with admin_known = 1: admin is admin_known = 1 AND is_admin = 1, never a risk score"},
+			{Name: "is_admin", Type: PropFlag, Doc: "AWS iam_role/iam_user: 1 = admin (Allow * on * no boundary or SCP narrows, no Deny of *, iam:*, IAM policy writes or PassRole; narrower Denies allowed), 0 = not. Only meaningful with admin_known = 1: admin is admin_known = 1 AND is_admin = 1, never a risk score"},
 			{Name: "admin_known", Type: PropFlag, Doc: "1 = is_admin was decided from fully read policies, boundary and SCPs; 0 = unknown (never not-admin) or not an AWS role/user"},
 		})},
 	{Name: NodeK8sWorkload, Doc: "k8s_pod, k8s_deployment, k8s_daemonset, k8s_statefulset, k8s_job, k8s_service_account (NOT Asset)",

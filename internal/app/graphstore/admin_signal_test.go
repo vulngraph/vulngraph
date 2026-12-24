@@ -109,7 +109,8 @@ func adminIDs(t *testing.T, svc *Service) []string {
 	return ids
 }
 
-// escalationFixture: dev escalates straight to admin; ci reaches it through
+// escalationFixture: dev escalates straight to admin, and again through hop;
+// ci reaches it through
 // hop; x1 → x2 → admin is two steps from x1 and three from far; ops reaches
 // only a role whose stamp is unknown; boss is admin already.
 func escalationFixture(t *testing.T) *Service {
@@ -123,7 +124,7 @@ func escalationFixture(t *testing.T) *Service {
 		return asset.Edge{SrcID: src, SrcType: "iam_role", DstID: dst, DstType: "iam_role", EdgeType: typ}
 	}
 	edges := stubEdges{[]asset.Edge{
-		edge("dev", "can_escalate_to", "admin"),
+		edge("dev", "can_escalate_to", "admin"), edge("dev", "can_assume", "hop"),
 		edge("ci", "can_assume", "hop"), edge("hop", "can_escalate_to", "admin"),
 		edge("far", "can_assume", "x1"), edge("x1", "can_assume", "x2"), edge("x2", "can_escalate_to", "admin"),
 		edge("ops", "can_escalate_to", "stale"),
@@ -143,6 +144,19 @@ func TestNamedQuery_RolesEscalatingToAdmin(t *testing.T) {
 	for _, not := range []string{"far", "ops", "stale", "boss"} {
 		require.False(t, ids[not], "%s must not be returned: %v", not, ids)
 	}
+
+	// One path per identity: dev's two paths to admin are one row.
+	var query string
+	for _, nq := range NamedQueries {
+		if nq.Name == "roles_escalating_to_admin" {
+			query = nq.Query
+		}
+	}
+	require.NoError(t, escalationFixture(t).withCypher(t.Context(), func(q GraphQuerier) error {
+		rows, err := querierRows(q, query)
+		require.Len(t, rows, 5, "dev, ci, hop, x1 and x2, once each")
+		return err
+	}))
 }
 
 // The catalogue question answers the one-step form of the same rule.

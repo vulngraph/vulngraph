@@ -38,6 +38,7 @@ func TestFilterEnums_RefuseUnknownValuesAndNameTheAllowed(t *testing.T) {
 	}{
 		{h, "list_assets", map[string]any{"type": "ec2_instance", "provider": "aws"}},
 		{h, "list_assets", map[string]any{"provider": "unattributed"}},
+		{h, "list_assets", map[string]any{"type": "rds_cluster"}},
 		{h, "search_assets", map[string]any{"query": "web", "type": "load_balancer", "provider": "okta"}},
 		{fh, "list_findings", map[string]any{"source": "aws_guardduty"}},
 		{fh, "list_findings", map[string]any{"source": "nuclei"}},

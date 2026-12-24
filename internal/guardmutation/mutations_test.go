@@ -11895,6 +11895,13 @@ var mutations = []Mutation{
 		Why:  "get_graph_stats counts the internet sentinel as a loaded asset type, which no inventory holds",
 	},
 	{
+		Guard: "TestEveryEmittedTypeHasAKind", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/domain_kind.go",
+		Old:  "\"eventbridge_bus\", \"lb_target_group\", \"mq_broker\", ",
+		New:  "\"eventbridge_bus\", \"lb_target_group\", ",
+		Why:  "a type a collector writes through a constant has no kind, so MCP refuses a list_assets type filter on it (mq_broker)",
+	},
+	{
 		Guard: "TestEveryPagedToolPagesARealList", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_compliance.go",
 		Old:  "\t\treturn \"items\"\n",

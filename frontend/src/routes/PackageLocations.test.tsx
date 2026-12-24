@@ -306,7 +306,7 @@ test("installedSummary treats a truncated list as a lower bound in every count",
 // The live case: one image, no workload seen, but 17 runtimes have no
 // workload inventory. That is "running: unknown", never "(0 running)".
 test("installedSummary says running is unknown when runtimes lack workload inventory", () => {
-  const gap = "17 container runtimes have no workload inventory (10 eks_cluster, 7 lambda_function)";
+  const gap = "17 container runtimes have no workload inventory (10 EKS clusters, 7 Lambda functions)";
   const unmeasured = { ...registryImage, running_known: false };
   expect(
     installedSummary({ ...locations, image_count: 1, accounts: ["444455556666"], running_image_count: 0, images: [unmeasured], running_gap: gap }),

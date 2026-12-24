@@ -130,7 +130,7 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 		Finding:         finding.NewHandler(findingSvc, suppressSvc),
 		PackageFindings: finding.NewPackageRollupHandler(finding.NewPackageRollupService(assetSvc, finding.NewCHRepo(ch))),
 		AlertCtx:        alertctx.NewHandler(alertctx.NewService(alertctx.NewCHRepo(ch), assetSvc, assetSvc, findingSvc)),
-		FindingCtx:      findingctx.NewHandler(findingctx.NewService(findingSvc, respond.NewReadService(assetSvc, findingSvc, assetSvc), reasoncache.NewService(reasoncache.NewPGRepo(pool)), enrich.NewSignalCHRepo(ch)).WithSuppressions(suppressSvc).WithNotes(noteSvc)),
+		FindingCtx:      findingctx.NewHandler(findingctx.NewService(findingSvc, respond.NewReadService(assetSvc, findingSvc, assetSvc), reasoncache.NewService(reasoncache.NewPGRepo(pool)), enrich.NewSignalCHRepo(ch)).WithSuppressions(suppressSvc).WithNotes(noteSvc).WithInstalls(assetSvc)),
 		Suppress:        suppress.NewHandler(suppressSvc),
 		Note:            note.NewHandler(noteSvc),
 		Skill:           skill.NewHandler(skill.NewService(skill.NewPGRepo(pool), builtinSkills).WithAudit(audit.NewService(audit.NewCHRepo(ch)))),

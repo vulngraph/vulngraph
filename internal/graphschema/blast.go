@@ -99,38 +99,41 @@ func loadedRels(e EdgeType) []Rel {
 // says what is missing. graphstore's TestBlastSinkTypesMatchProducers pins
 // this set to the producer triples.
 var blastSinkTypes = map[string]string{
-	"package":                   "a package is only the destination of runs_package and depends_on; its reach is that of what runs it",
-	"elastic_ip":                "no edge records the instance or network interface an Elastic IP is associated with",
-	"iam_policy":                "a policy is only the destination of has_policy and allows_action; its reach is that of the principals holding it",
-	"dns_zone":                  "a zone is only the destination of member_of_zone",
-	"vpc":                       "a network is a container; peering and membership are not attacker steps the walk follows",
-	"k8s_role":                  "a role is only the destination of binds; its reach is that of the subjects bound to it",
-	"k8s_cluster_role":          "a cluster role is only the destination of binds; its reach is that of the subjects bound to it",
-	"k8s_deployment":            "a workload controller carries no identity of its own; its reach is that of its pods",
-	"k8s_statefulset":           "a workload controller carries no identity of its own; its reach is that of its pods",
-	"k8s_daemonset":             "a workload controller carries no identity of its own; its reach is that of its pods",
-	"k8s_job":                   "a workload controller carries no identity of its own; its reach is that of its pods",
-	"container_image":           "an image carries no identity of its own; its reach is that of the workloads running it",
-	"container":                 "a container is only the destination of runs_container; it carries no identity of its own",
-	"github_workflow_reference": "a workflow reference is only the destination of github_workflow_call",
-	"exposed_secret":            "a leaked secret is only the destination of holds_secret; what it unlocks is not modelled",
-	"secretsmanager_secret":     "a secret's only outgoing edge is to a data class; what it unlocks is not modelled",
-	"ssm_parameter":             "a parameter's only outgoing edge is to a data class; what it unlocks is not modelled",
-	"gcp_secret":                "a secret's only outgoing edge is to a data class; what it unlocks is not modelled",
-	"s3_bucket":                 "a bucket's only outgoing edge is to a data class; what its contents reach is not modelled",
-	"gcs_bucket":                "a bucket's only outgoing edge is to a data class; what its contents reach is not modelled",
-	"cloudsql_instance":         "a database's only outgoing edge is to a data class",
-	"azure_sql_server":          "a database server's only outgoing edge is to a data class",
-	"azure_sql_database":        "a database's only outgoing edge is to a data class",
-	"azure_public_ip":           "its only edge is its internet exposure; no edge records what the address fronts",
-	"azure_managed_identity":    "no edge records an Azure identity's role assignments; what it can reach is not modelled",
-	"azure_service_principal":   "no edge records an Azure identity's role assignments; what it can reach is not modelled",
+	"package":                   "a package has no blast radius of its own; its reach is that of the workloads running it",
+	"elastic_ip":                "an Elastic IP has no blast radius of its own, and the instance or network interface it is attached to is not recorded",
+	"iam_policy":                "a policy has no blast radius of its own; its reach is that of the users and roles holding it",
+	"dns_zone":                  "a DNS zone has no blast radius of its own; it only groups its records",
+	"vpc":                       "a network has no blast radius of its own; it only contains resources, and peering is not a step an attacker takes",
+	"k8s_role":                  "a Kubernetes role has no blast radius of its own; its reach is that of the accounts bound to it",
+	"k8s_cluster_role":          "a Kubernetes cluster role has no blast radius of its own; its reach is that of the accounts bound to it",
+	"k8s_deployment":            "a workload controller has no identity of its own; its reach is that of its pods",
+	"k8s_statefulset":           "a workload controller has no identity of its own; its reach is that of its pods",
+	"k8s_daemonset":             "a workload controller has no identity of its own; its reach is that of its pods",
+	"k8s_job":                   "a workload controller has no identity of its own; its reach is that of its pods",
+	"container_image":           "an image has no identity of its own; its reach is that of the workloads running it",
+	"container":                 "a container has no identity of its own; its reach is that of the workload running it",
+	"github_workflow_reference": "a workflow reference has no blast radius of its own; its reach is that of the workflows calling it",
+	"exposed_secret":            "what a leaked secret unlocks is not recorded, so its reach cannot be measured",
+	"secretsmanager_secret":     "what a secret unlocks is not recorded, so its reach cannot be measured",
+	"ssm_parameter":             "what a parameter unlocks is not recorded, so its reach cannot be measured",
+	"gcp_secret":                "what a secret unlocks is not recorded, so its reach cannot be measured",
+	"s3_bucket":                 "what a bucket's contents unlock is not recorded, so its reach cannot be measured",
+	"gcs_bucket":                "what a bucket's contents unlock is not recorded, so its reach cannot be measured",
+	"cloudsql_instance":         "what a database's contents unlock is not recorded, so its reach cannot be measured",
+	"azure_sql_server":          "what a database server's contents unlock is not recorded, so its reach cannot be measured",
+	"azure_sql_database":        "what a database's contents unlock is not recorded, so its reach cannot be measured",
+	"azure_public_ip":           "what a public IP address fronts is not recorded, so its reach cannot be measured",
+	"azure_managed_identity":    "an Azure identity's role assignments are not recorded, so what it can reach cannot be measured",
+	"azure_service_principal":   "an Azure identity's role assignments are not recorded, so what it can reach cannot be measured",
 	"cloud_account":             accountReachReason,
 }
 
 // accountReachReason is why an account-level seed (the account, or its root
 // principal) has no measurable blast radius.
-const accountReachReason = "its reach is every resource in the account, held by ownership rather than through any edge the walk follows"
+const accountReachReason = "an account's reach is every resource in it, held by ownership, which the blast radius does not count"
+
+// RootUserReachReason is why an account's root user has no measurable blast radius.
+const RootUserReachReason = "the root user holds every permission in its account, so its reach is the whole account, which the blast radius does not count"
 
 // AccountRootReason returns why a blast-radius walk cannot measure the reach
 // of an account's root principal, or "" when id is not one. The AWS root user
@@ -140,7 +143,7 @@ const accountReachReason = "its reach is every resource in the account, held by 
 // measurement.
 func AccountRootReason(id string) string {
 	if IsAWSAccountRoot(id) {
-		return "the account root user holds every permission in its account implicitly; " + accountReachReason
+		return RootUserReachReason
 	}
 	return ""
 }
@@ -180,9 +183,8 @@ func BlastUnwalkedReason(assetType string) string {
 	if why, ok := blastSinkTypes[assetType]; ok {
 		return why
 	}
-	label := LabelForAssetType(assetType)
-	if !exitLabels[label] {
-		return "no relationship the walk follows leads out of a " + label + " node"
+	if !exitLabels[LabelForAssetType(assetType)] {
+		return "none of its relationships is a step an attacker can take, so it has no blast radius of its own"
 	}
 	return ""
 }

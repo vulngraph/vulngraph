@@ -88,9 +88,10 @@ test("renders a finding's full context", async () => {
   expect(screen.getByText(/isolate would sever prod traffic/)).toBeInTheDocument();
   // the true-severity belief panel: verdict, adjudicated provenance, cited evidence
   expect(await screen.findByText("True severity")).toBeInTheDocument();
-  expect(screen.getByText("adjudicated")).toBeInTheDocument();
+  expect(screen.getByText("AI review")).toBeInTheDocument();
   expect(screen.getByText(/is not justified/)).toBeInTheDocument();
-  expect(screen.getByText(/trust_entry: contained/)).toBeInTheDocument();
+  expect(screen.getByText("Trusted entry point:")).toBeInTheDocument();
+  expect(screen.getByText("contained")).toBeInTheDocument();
 });
 
 test("identifiers read as labels: source, connector, reachable types and score factors", async () => {
@@ -240,7 +241,7 @@ test("a package finding with dependents and installs is never isolated or escala
     http.get(`/api/assets/${encodeURIComponent(pkg)}/locations`, () =>
       HttpResponse.json({
         asset_id: pkg, image_count: 1, running_image_count: 0, accounts: [], truncated: false, running_truncated: false,
-        running_gap: "17 container runtimes have no workload inventory (10 eks_cluster, 7 lambda_function)",
+        running_gap: "17 container runtimes have no workload inventory (10 EKS clusters, 7 Lambda functions)",
         other_runner_count: 0, other_runners_known: true, other_runners_at_least: false,
         images: [{
           id: "image/sha256:abc", repository: "app", digest: "sha256:abc", in_registry: true, in_registry_known: true,
@@ -331,19 +332,33 @@ test("the affected resource links to its asset page", async () => {
   expect(link.getAttribute("href")).toBe("/investigate/assets/i-123");
 });
 
-// A long evidence chip (a KEV package's fact) wraps; a nowrap chip widened
-// the page past the viewport.
-test("a belief evidence chip wraps instead of widening the page", async () => {
+// A must-fix fact that repeats its clause is said once, as prose, not again
+// as a chip that ran off the page; a fact that adds something keeps its chip,
+// and the chip wraps anywhere.
+test("a belief evidence fact is not repeated, and a chip wraps", async () => {
+  const reason = "known-exploited (KEV) vulnerable package — where it runs is unknown (no lineage resolved its deployment)";
   server.use(
     meHandler("viewer"),
     http.get("/api/findings/f1", () => HttpResponse.json(context)),
-    http.get("/api/beliefs/f1", () => HttpResponse.json(belief)),
+    http.get("/api/beliefs/f1", () => HttpResponse.json({
+      ...belief,
+      provenance: "deterministic",
+      evidence: [
+        { clause: 'enriched risk score 97 (band "page")', source: "enrich_score", fact: "97/page" },
+        { clause: reason, source: "must_fix", fact: reason },
+        ...belief.evidence,
+      ],
+    })),
     http.get("/api/assets/i-123/blast-radius", () =>
       HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, sentinels: [], assets: [], edges: [] }),
     ),
   );
   renderApp("/investigate/findings/f1");
-  const chip = await screen.findByText(/trust_entry: contained/);
+  expect(await screen.findByText("risk score 97 (top band)")).toBeInTheDocument();
+  expect(screen.queryByText("97/page")).not.toBeInTheDocument();
+  expect(screen.getAllByText(reason)).toHaveLength(1);
+  expect(screen.queryByText(/Deterministic: reached by grounded rules/)).not.toBeInTheDocument();
+  const chip = screen.getByText("contained");
   expect(chip).not.toHaveClass("whitespace-nowrap");
-  expect(chip).toHaveClass("break-all");
+  expect(chip).toHaveClass("wrap-anywhere");
 });

@@ -591,10 +591,62 @@ components:
           description: A proposed note was written by an agent and no person has confirmed it yet.
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
+    FindingWhere:
+      type: object
+      additionalProperties: false
+      description: >
+        The plain-words summary the finding page leads with, built from the
+        rest of this response (and, for a package or container image, from
+        where it is installed): what is affected, where it is, whether it
+        runs, whether it is internet-exposed, what it reaches, where it came
+        from, its owner, environment and fix. Every line has a state and a
+        text; an unknown line's text says why, never blank.
+      required: [kind, what, location, running, exposure, blast, origin, owner, environment, fix]
+      properties:
+        kind:
+          type: string
+          enum: [package, container_image, cloud, iac, github, secret, code]
+          description: Which evidence the summary is built from.
+        what: { $ref: '#/components/schemas/FindingWhereLine' }
+        location: { $ref: '#/components/schemas/FindingWhereLine' }
+        running: { $ref: '#/components/schemas/FindingWhereLine' }
+        exposure: { $ref: '#/components/schemas/FindingWhereLine' }
+        blast: { $ref: '#/components/schemas/FindingWhereLine' }
+        origin: { $ref: '#/components/schemas/FindingWhereLine' }
+        owner: { $ref: '#/components/schemas/FindingWhereLine' }
+        environment: { $ref: '#/components/schemas/FindingWhereLine' }
+        fix: { $ref: '#/components/schemas/FindingWhereLine' }
+    FindingWhereLine:
+      type: object
+      additionalProperties: false
+      required: [state, text]
+      properties:
+        state:
+          type: string
+          enum: ['yes', 'no', unknown, possible, known, not_applicable]
+          description: >
+            yes or no answers the line's question; known is a descriptive line
+            that was read; unknown means the evidence is missing (text says
+            why), never "no"; possible means its configuration allows it but no
+            evidence confirms it (text starts "possibly:"); not_applicable is a question this kind of finding
+            cannot have an answer to.
+        text: { type: string, description: 'One plain sentence, e.g. "in 12 container images (team/api 2.3.0–2.4.1) in account 123456789012, us-east-2".' }
+        links:
+          type: array
+          maxItems: 3
+          description: The pages the line names. Absent when it names none.
+          items:
+            type: object
+            additionalProperties: false
+            required: [label, kind, id]
+            properties:
+              label: { type: string }
+              kind: { type: string, enum: [asset, finding] }
+              id: { type: string, description: The asset or finding id the link opens. }
     FindingContext:
       type: object
       description: Full assembled detail for one finding — the connected-graph context plus reasoning and score factors.
-      required: [id, source, type, severity, title, score, known_exploited, detected_at, exposure, blast, provenance, impact, enrichment_state, score_band, must_fix_class, safety_class, owner_source, environment, suppression_known, is_suppressed, exception_expired, notes_known, code_links_known, reasoning_known, factors_known]
+      required: [id, source, type, severity, title, score, known_exploited, detected_at, exposure, blast, provenance, impact, enrichment_state, score_band, must_fix_class, safety_class, owner_source, environment, suppression_known, is_suppressed, exception_expired, notes_known, code_links_known, reasoning_known, factors_known, where]
       properties:
         id: { type: string }
         source: { type: string }
@@ -682,6 +734,7 @@ components:
             declares. A declared finding never closes a live one. Absent when
             code_links_known is false or there are none.
           items: { $ref: '#/components/schemas/FindingCodeLink' }
+        where: { $ref: '#/components/schemas/FindingWhere' }
         narrative: { type: string, description: "Deterministic plain-English risk story built from the graph signals (exposure, blast radius, identity chain, supply-chain path) — the readable 'why this matters (or doesn't)' framing." }
         matched_url: { type: string, description: "Scanner-native: the exact URL/endpoint the check matched (including historical external-scanner evidence)." }
         evidence: { type: string, description: "Scanner-native: matched or extracted values that triggered the result." }

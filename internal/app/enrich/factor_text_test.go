@@ -5,7 +5,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // A breakdown stored before a wording fix reads back in the current wording:
@@ -18,13 +20,28 @@ func TestCurrentFactorText_RewritesStoredLegacyWording(t *testing.T) {
 	}{
 		{
 			"unmeasured blast verdict said twice",
-			Factor{Source: sourceBlastRadius, Detail: "unmeasured: the graph does not walk package (no edges leave it); blast radius is unmeasured"},
-			"unmeasured: the graph does not walk package (no edges leave it)",
+			Factor{Source: sourceBlastRadius, Detail: "unmeasured: the graph does not walk package (a package is only the destination of runs_package and depends_on; its reach is that of what runs it); blast radius is unmeasured"},
+			"unmeasured: " + graphschema.BlastUnwalkedReason("package"),
 		},
 		{
 			"current unmeasured blast",
-			Factor{Source: sourceBlastRadius, Detail: "unmeasured: the graph does not walk package (no edges leave it)"},
-			"unmeasured: the graph does not walk package (no edges leave it)",
+			Factor{Source: sourceBlastRadius, Detail: "unmeasured: " + graphschema.BlastUnwalkedReason("package")},
+			"unmeasured: " + graphschema.BlastUnwalkedReason("package"),
+		},
+		{
+			"old account root reason",
+			Factor{Source: sourceBlastRadius, Detail: "unmeasured: the graph does not walk an account root user (the account root user holds every permission in its account implicitly; its reach is every resource in the account, held by ownership rather than through any edge the walk follows)"},
+			"unmeasured: " + graphschema.RootUserReachReason,
+		},
+		{
+			"old sentinel-only reason",
+			Factor{Source: sourceBlastRadius, Detail: "unmeasured: the graph does not walk iam_role (every edge it leaves by ends at a sentinel (the internet, every secret, a data class), and what that reaches is not modelled)"},
+			"unmeasured: " + asset.BlastOnlySentinelsWhy,
+		},
+		{
+			"old inventory gap counts by type id, in any factor",
+			Factor{Source: "supply_chain_exposure", Detail: "deploy state unknown: no workload found running the package, but 3 container runtimes have no workload inventory (2 eks_cluster, 1 lambda_function)"},
+			"deploy state unknown: no workload found running the package, but 3 container runtimes have no workload inventory (2 EKS clusters, 1 Lambda function)",
 		},
 		{
 			"measured blast is untouched",

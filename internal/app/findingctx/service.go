@@ -7,12 +7,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -48,6 +50,12 @@ type Notes interface {
 	ForSubject(ctx context.Context, kind, subjectID string) ([]note.Note, error)
 }
 
+// Installs reads where a package or container image is installed.
+// asset.Service implements it.
+type Installs interface {
+	Locations(ctx context.Context, id string, f asset.LocationsFilter) (asset.Locations, error)
+}
+
 type Service struct {
 	findings     Findings
 	context      ContextBuilder
@@ -59,6 +67,7 @@ type Service struct {
 	// links unknown.
 	ownership        OwnershipEdges
 	resourceFindings ResourceFindings
+	installs         Installs // nil => install locations unknown
 }
 
 func NewService(f Findings, c ContextBuilder, r Reasoner, fr FactorReader) *Service {
@@ -68,6 +77,10 @@ func NewService(f Findings, c ContextBuilder, r Reasoner, fr FactorReader) *Serv
 // WithSuppressions wires the suppression read, so the detail view's
 // Suppress/Unsuppress toggle reflects the finding's real standing.
 func (s *Service) WithSuppressions(sp Suppressions) *Service { s.suppressions = sp; return s }
+
+// WithInstalls wires the install-locations read the Where summary of a
+// package or container image finding names. Without it they are unknown.
+func (s *Service) WithInstalls(i Installs) *Service { s.installs = i; return s }
 
 // WithNotes wires the notes read. Without it NotesKnown is false.
 func (s *Service) WithNotes(n Notes) *Service { s.notes = n; return s }
@@ -103,12 +116,15 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		codeLinks      []CodeLink
 		codeLinksKnown bool
 
+		installs      *asset.Locations
+		installsKnown bool
+
 		wg sync.WaitGroup
 	)
 
 	logger := log.FromContext(ctx)
 
-	wg.Add(6)
+	wg.Add(7)
 	go func() {
 		defer wg.Done()
 		// Critical path: a panic here must fail the request, not crash the pod.
@@ -201,6 +217,21 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		}
 		codeLinks, codeLinksKnown = links, known
 	}()
+	go func() {
+		defer wg.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Error().Any("panic", r).Str("finding_id", id).Msg("findingctx: installs read panicked; installs unknown")
+			}
+		}()
+		loc, err := s.readInstalls(ctx, f)
+		if err != nil {
+			// Unknown, not "installed nowhere": the summary says so.
+			logger.Warn().Err(err).Str("finding_id", id).Msg("findingctx: installs read failed; installs unknown")
+			return
+		}
+		installs, installsKnown = loc, loc != nil
+	}()
 	wg.Wait()
 
 	if packErr != nil {
@@ -213,6 +244,7 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		Suppression:    suppression, SuppressionKnown: suppressionKnown,
 		Notes: notes, NotesKnown: notesKnown,
 		CodeLinks: codeLinks, CodeLinksKnown: codeLinksKnown,
+		Installs: installs, InstallsKnown: installsKnown,
 	}
 	out.FactorsKnown = factorsKnown
 	if reasonEntry.ActionClass != "" {
@@ -239,7 +271,36 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		}
 		reconcileBlast(out.Reasoning, pack.Blast)
 	}
+	_, scoped := estatescope.From(ctx)
+	out.Where = buildWhere(out, scoped)
 	return out, nil
+}
+
+// maxWhereImages bounds the images the installs read returns: the summary
+// names a few and counts the rest, as the finding page's install list does.
+const maxWhereImages = asset.DefaultLocationImages
+
+// readInstalls reads where a package or container image finding's resource
+// is installed, limited to an account-limited caller's accounts. It returns
+// nil and no error for any other finding, or when no reader is wired.
+func (s *Service) readInstalls(ctx context.Context, f finding.Finding) (*asset.Locations, error) {
+	kind := whereKind(f)
+	if s.installs == nil || f.ResourceID == "" || (kind != WhereKindPackage && kind != WhereKindImage) {
+		return nil, nil
+	}
+	filter := asset.LocationsFilter{Limit: maxWhereImages}
+	if scope, ok := estatescope.From(ctx); ok {
+		// An empty AccountIn is no limit at all, so a scope of no accounts
+		// reads nothing: the installs stay unknown rather than estate-wide.
+		if filter.AccountIn = scope.Accounts(); len(filter.AccountIn) == 0 {
+			return nil, nil
+		}
+	}
+	loc, err := s.installs.Locations(ctx, f.ResourceID, filter)
+	if err != nil {
+		return nil, fmt.Errorf("readInstalls: %w", err)
+	}
+	return &loc, nil
 }
 
 // reconcileBlast withdraws a recorded blast radius of zero that the live walk

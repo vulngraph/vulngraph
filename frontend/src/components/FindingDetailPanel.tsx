@@ -11,6 +11,8 @@ import { openAssistant } from "../lib/assistant";
 import { openVerify } from "../lib/verify";
 import { SafetyBadge, FixLocationLine, fixSafetyStatement } from "./SafetyBadge";
 import { BeliefPanel } from "./BeliefPanel";
+import { WhereCard } from "./WhereCard";
+import { HowDecided } from "./HowDecided";
 import { SlideOver } from "./SlideOver";
 import { shortenId } from "../lib/format";
 import { factorLabel, sourceLabel } from "../lib/labels";
@@ -89,27 +91,29 @@ function PanelBody({ findingId, onClose }: { findingId: string; onClose: () => v
       <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-[18px] py-4">
         {f && (
           <>
-            {/* True-severity belief — the headline "is this REALLY this severe?"
-                verdict, same as the full detail page. Leads the body
-                for the same reason it does there: it can re-frame the score
-                below. */}
-            <BeliefPanel belief={belief.data} />
-
-            {/* Risk story — the plain-English "why this matters", leads the body */}
-            {f.narrative && (
-              <div className="rounded-lg border border-teal/30 bg-teal/5 p-3">
-                <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-teal">Risk story</div>
-                <p className="text-[12px] leading-relaxed text-text-1">{f.narrative}</p>
-              </div>
-            )}
+            {/* Where first, as on the full detail page: what is affected, where
+                it is, whether it runs, what it reaches, where it came from. */}
+            <WhereCard finding={f} />
 
             <ScoreFactors finding={f} />
 
-            {/* Fix */}
-            {f.remediation && (
+            {/* How it was decided — the true-severity belief and the risk
+                story, collapsed below the facts as on the full page. */}
+            <HowDecided>
+              <BeliefPanel belief={belief.data} />
+              {f.narrative && (
+                <div className="rounded-lg border border-teal/30 bg-teal/5 p-3">
+                  <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-teal">Risk story</div>
+                  <p className="text-[12px] leading-relaxed text-text-1 wrap-anywhere">{f.narrative}</p>
+                </div>
+              )}
+            </HowDecided>
+
+            {/* The full fix, when it says more than the Where card's one line */}
+            {f.remediation && f.remediation.trim() !== f.where?.fix.text && (
               <div className="rounded-lg border border-teal/20 bg-teal/5 px-3 py-2.5">
                 <span className="text-[11px] uppercase tracking-wide text-teal">Fix: </span>
-                <span className="text-[12px] text-text-2">{f.remediation}</span>
+                <span className="text-[12px] text-text-2 wrap-anywhere">{f.remediation}</span>
               </div>
             )}
 

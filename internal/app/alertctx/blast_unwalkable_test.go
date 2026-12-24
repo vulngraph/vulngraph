@@ -22,7 +22,7 @@ func TestContext_UnwalkableBlastSaysWhy(t *testing.T) {
 	b := res.Assets[0].Blast
 	assert.False(t, b.Known)
 	assert.Zero(t, b.Count)
-	assert.Contains(t, b.Reason, "the graph does not walk elastic_ip")
+	assert.Contains(t, b.Reason, "an Elastic IP has no blast radius of its own")
 	assert.NotEqual(t, failBlast, b.Reason)
 }
 

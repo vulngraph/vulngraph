@@ -22,7 +22,7 @@ export function AssetChangeRows({ changes }: { changes: AssetChange[] }) {
               <ul className="min-w-0 flex-1 space-y-0.5 text-[11px]">
                 {leaves.map((l) => (
                   <li key={l.path} className="flex min-w-0 items-center gap-2">
-                    <span className="shrink-0 font-mono text-text-2">{l.path}</span>
+                    <span className="min-w-0 max-w-[50%] font-mono text-text-2 wrap-anywhere">{l.path}</span>
                     <ChangeValues oldValue={l.old} newValue={l.new} />
                   </li>
                 ))}

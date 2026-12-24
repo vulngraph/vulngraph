@@ -151,9 +151,9 @@ export function FixLocationLine({ fix, className = "" }: { fix?: FixLocation | n
   if (fix.kind === "source_repo" && fix.repo) {
     const caveat = repoCaveat(fix.confidence);
     return (
-      <span className={`inline-flex items-center gap-1 text-[11px] text-text-3 ${className}`} title={fix.hint}>
+      <span className={`inline-flex min-w-0 max-w-full flex-wrap items-center gap-1 text-[11px] text-text-3 ${className}`} title={fix.hint}>
         <GitBranch className="h-3 w-3 text-teal" />
-        Fix in <span className="font-mono text-text-2">{fix.repo}</span> → redeploy
+        Fix in <span className="min-w-0 font-mono text-text-2 wrap-anywhere">{fix.repo}</span> → redeploy
         {caveat && <span className="text-amber">({caveat})</span>}
       </span>
     );
@@ -161,9 +161,9 @@ export function FixLocationLine({ fix, className = "" }: { fix?: FixLocation | n
   if (fix.kind === "cloud_console") {
     const where = [fix.account, fix.region].filter(Boolean).join(" · ");
     return (
-      <span className={`inline-flex items-center gap-1 text-[11px] text-text-3 ${className}`} title={fix.hint}>
+      <span className={`inline-flex min-w-0 max-w-full flex-wrap items-center gap-1 text-[11px] text-text-3 ${className}`} title={fix.hint}>
         <Cloud className="h-3 w-3 text-text-3" />
-        Apply in console{where ? <span className="font-mono text-text-2">{where}</span> : null}
+        Apply in console{where ? <span className="min-w-0 font-mono text-text-2 wrap-anywhere">{where}</span> : null}
         <span className="text-text-3">— no IaC owner</span>
       </span>
     );

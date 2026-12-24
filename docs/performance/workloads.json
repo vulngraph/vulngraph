@@ -5952,7 +5952,9 @@
         "module:internal/app/findingctx/domain.go",
         "module:internal/app/findingctx/handler.go",
         "module:internal/app/findingctx/narrative.go",
-        "module:internal/app/findingctx/service.go"
+        "module:internal/app/findingctx/service.go",
+        "module:internal/app/findingctx/where.go",
+        "module:internal/app/findingctx/where_text.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

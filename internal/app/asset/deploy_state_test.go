@@ -137,7 +137,7 @@ func TestBuildWorkloadInventory(t *testing.T) {
 
 func TestWorkloadInventory_GapNamesTheCause(t *testing.T) {
 	require.Contains(t, WorkloadInventory{Sources: 1, Unread: []UnreadRuntime{{Type: "eks_cluster"}, {Type: "lambda_function"}, {Type: "eks_cluster"}}}.Gap(),
-		"3 container runtimes have no workload inventory (2 eks_cluster, 1 lambda_function)")
+		"3 container runtimes have no workload inventory (2 EKS clusters, 1 Lambda function)")
 	require.Contains(t, WorkloadInventory{}.Gap(), "no workload inventory source exists")
 	require.Contains(t, WorkloadInventory{Sources: 1, Truncated: true}.Gap(), "cut short")
 }

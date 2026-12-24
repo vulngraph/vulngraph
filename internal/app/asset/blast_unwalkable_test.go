@@ -16,12 +16,12 @@ func TestBlastRadius_UnwalkableSeedIsUnmeasured(t *testing.T) {
 		unwalked  bool
 		reasonHas string
 	}{
-		{"package", true, "destination of runs_package"},
+		{"package", true, "a package has no blast radius of its own; its reach is that of the workloads running it"},
 		{"elastic_ip", true, "Elastic IP"},
-		{"subnet", true, "Subnet"},
-		{"cloud_account", true, "every resource in the account"},
-		{"iam_policy", true, "destination of has_policy"},
-		{"dns_zone", true, "destination of member_of_zone"},
+		{"subnet", true, "none of its relationships is a step an attacker can take"},
+		{"cloud_account", true, "every resource in it"},
+		{"iam_policy", true, "its reach is that of the users and roles holding it"},
+		{"dns_zone", true, "a DNS zone has no blast radius of its own"},
 		{"ec2_instance", false, ""},
 		{"iam_role", false, ""},
 	}
@@ -43,8 +43,9 @@ func TestBlastRadius_UnwalkableSeedIsUnmeasured(t *testing.T) {
 			require.ErrorIs(t, err, ErrBlastUnwalkable)
 			require.ErrorIs(t, accErr, ErrBlastUnwalkable)
 			reason := BlastUnwalkableReason(err)
-			assert.Contains(t, reason, c.seedType)
 			assert.Contains(t, reason, c.reasonHas)
+			// The reason is for a person: no snake_case type or edge name.
+			assert.NotContains(t, reason, "_")
 			assert.Contains(t, err.Error(), "unmeasured")
 			// The seed is still returned: it carries the provenance.
 			require.Len(t, br.Assets, 1)
@@ -64,7 +65,7 @@ func TestBlastRadius_AccountRootIsUnmeasured(t *testing.T) {
 
 	br, err := svc.BlastRadius(t.Context(), root, 2)
 	require.ErrorIs(t, err, ErrBlastUnwalkable)
-	assert.Contains(t, BlastUnwalkableReason(err), "account root user")
+	assert.Contains(t, BlastUnwalkableReason(err), "the root user holds every permission")
 	assert.NotContains(t, BlastUnwalkableReason(err), "iam_user")
 	require.Len(t, br.Assets, 1)
 
@@ -122,7 +123,7 @@ func TestBlastRadius_OnlySentinelsIsUnmeasured(t *testing.T) {
 	svc := NewService(repo)
 	br, err := svc.BlastRadius(t.Context(), "role", 0)
 	require.ErrorIs(t, err, ErrBlastUnwalkable)
-	assert.Contains(t, BlastUnwalkableReason(err), "sentinel")
+	assert.Contains(t, BlastUnwalkableReason(err), "connects only to placeholders")
 	require.Len(t, br.Sentinels, 1)
 	_, err = svc.BlastRadiusAccounts(t.Context(), "role", 0)
 	require.ErrorIs(t, err, ErrBlastUnwalkable)

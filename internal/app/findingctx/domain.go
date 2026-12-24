@@ -9,6 +9,7 @@ package findingctx
 import (
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
@@ -54,7 +55,81 @@ type FindingContext struct {
 	// "no link".
 	CodeLinks      []CodeLink
 	CodeLinksKnown bool
+	// Installs is where a package or container image finding's resource is
+	// installed, nil for any other finding and when the read failed
+	// (InstallsKnown false: unread, never "installed nowhere"). Not served:
+	// Where says what it holds, and the locations endpoint serves it whole.
+	Installs      *asset.Locations `json:"-"`
+	InstallsKnown bool             `json:"-"`
+	// Where is the plain-words summary the finding page leads with: what is
+	// affected, where it is, whether it runs, what it reaches and where it
+	// came from (where.go). Built from the fields above; no read of its own.
+	Where Where
 }
+
+// WhereState is the answer one Where line gives.
+type WhereState string
+
+const (
+	WhereYes     WhereState = "yes"
+	WhereNo      WhereState = "no"
+	WhereUnknown WhereState = "unknown"
+	// WherePossible is a "possibly": the configuration allows it, but no
+	// evidence confirms it.
+	WherePossible WhereState = "possible"
+	// WhereKnown is a descriptive line that was read (what, where, owner).
+	WhereKnown WhereState = "known"
+	// WhereNotApplicable is a question the finding's kind cannot have an
+	// answer to, such as whether an IAM policy is running.
+	WhereNotApplicable WhereState = "not_applicable"
+)
+
+// Where kinds: which evidence the summary is built from.
+const (
+	WhereKindPackage = "package"
+	WhereKindImage   = "container_image"
+	WhereKindCloud   = "cloud"
+	WhereKindIaC     = "iac"
+	WhereKindGitHub  = "github"
+	WhereKindSecret  = "secret"
+	// WhereKindCode is a code-scanning alert: a flaw in a repository's source.
+	WhereKindCode = "code"
+)
+
+// Where answers, in plain words, what a finding is about and where it is.
+// Every line has a state and a text; a line whose data is missing is
+// WhereUnknown with the reason in its text, never blank.
+type Where struct {
+	Kind        string
+	What        WhereLine
+	Location    WhereLine
+	Running     WhereLine
+	Exposure    WhereLine
+	Blast       WhereLine
+	Origin      WhereLine
+	Owner       WhereLine
+	Environment WhereLine
+	Fix         WhereLine
+}
+
+// WhereLine is one answer of the summary and the pages it points at.
+type WhereLine struct {
+	State WhereState
+	Text  string
+	Links []WhereLink
+}
+
+// WhereLink points at an asset or a finding page.
+type WhereLink struct {
+	Label string
+	Kind  string // WhereLinkAsset or WhereLinkFinding
+	ID    string
+}
+
+const (
+	WhereLinkAsset   = "asset"
+	WhereLinkFinding = "finding"
+)
 
 // Reasoning is the cached 7-step layered decision for a finding:
 // the plan (reason), the confidence from decaying memory, the blast radius, the

@@ -3818,6 +3818,40 @@ export interface components {
             line?: number;
             resolved: boolean;
         };
+        FindingWhereLine: {
+            /**
+             * @description yes or no answers the line's question; known is a descriptive line that was read; unknown means the evidence is missing (text says why), never "no"; possible means its configuration allows it but no evidence confirms it (text starts "possibly:"); not_applicable is a question this kind of finding cannot have an answer to.
+             * @enum {string}
+             */
+            state: "yes" | "no" | "unknown" | "possible" | "known" | "not_applicable";
+            /** @description One plain sentence, e.g. "in 12 container images (team/api 2.3.0–2.4.1) in account 123456789012, us-east-2". */
+            text: string;
+            /** @description The pages the line names. Absent when it names none. */
+            links?: {
+                label: string;
+                /** @enum {string} */
+                kind: "asset" | "finding";
+                /** @description The asset or finding id the link opens. */
+                id: string;
+            }[];
+        };
+        /** @description The plain-words summary the finding page leads with, built from the rest of this response (and, for a package or container image, from where it is installed): what is affected, where it is, whether it runs, whether it is internet-exposed, what it reaches, where it came from, its owner, environment and fix. Every line has a state and a text; an unknown line's text says why, never blank. */
+        FindingWhere: {
+            /**
+             * @description Which evidence the summary is built from.
+             * @enum {string}
+             */
+            kind: "package" | "container_image" | "cloud" | "iac" | "github" | "secret" | "code";
+            what: components["schemas"]["FindingWhereLine"];
+            location: components["schemas"]["FindingWhereLine"];
+            running: components["schemas"]["FindingWhereLine"];
+            exposure: components["schemas"]["FindingWhereLine"];
+            blast: components["schemas"]["FindingWhereLine"];
+            origin: components["schemas"]["FindingWhereLine"];
+            owner: components["schemas"]["FindingWhereLine"];
+            environment: components["schemas"]["FindingWhereLine"];
+            fix: components["schemas"]["FindingWhereLine"];
+        };
         /** @description Full assembled detail for one finding — the connected-graph context plus reasoning and score factors. */
         FindingContext: {
             id: string;
@@ -3922,6 +3956,7 @@ export interface components {
             code_links_known: boolean;
             /** @description The same check's finding across a Terraform state ownership (defined_in) edge: for a live finding, the IaC findings in the repository that declares the resource, matched by Terraform type and name; for an IaC finding, the live findings on the resources it declares. A declared finding never closes a live one. Absent when code_links_known is false or there are none. */
             code_links?: components["schemas"]["FindingCodeLink"][];
+            where: components["schemas"]["FindingWhere"];
             /** @description Deterministic plain-English risk story built from the graph signals (exposure, blast radius, identity chain, supply-chain path) — the readable 'why this matters (or doesn't)' framing. */
             narrative?: string;
             /** @description Scanner-native: the exact URL/endpoint the check matched (including historical external-scanner evidence). */

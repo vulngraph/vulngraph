@@ -19,7 +19,7 @@ test("an empty blast radius is isolated only when measured and nothing points at
   const cases: [Parameters<typeof emptyBlastText>[0], string][] = [
     [{ known: false }, "Blast radius unmeasured"],
     [{}, "Blast radius unmeasured"],
-    [{ known: false, unmeasuredReason: "the graph does not walk package", installs: 10 }, "Blast radius unmeasured: the graph does not walk package"],
+    [{ known: false, unmeasuredReason: "a package has no blast radius of its own", installs: 10 }, "Blast radius unmeasured: a package has no blast radius of its own"],
     [{ known: true, dependents: 1, installs: 1 }, "Nothing reachable from it, but not isolated: 1 dependent, installed in 1 image"],
     [{ known: true, dependents: 0, installs: 10 }, "Nothing reachable from it, but not isolated: installed in 10 images"],
     [{ known: true, dependents: 3 }, "Nothing reachable from it, but not isolated: 3 dependents"],

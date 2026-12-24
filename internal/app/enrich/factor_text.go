@@ -2,7 +2,11 @@ package enrich
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // A factor's detail is stored when the finding is scored and read back until
@@ -28,16 +32,57 @@ func currentFactorText(factors []Factor) []Factor {
 	return factors
 }
 
+// legacyUnwalkable is an unwalkable seed's old reason, "the graph does not
+// walk <type> (<why>)", which named the type id and graph internals.
+var legacyUnwalkable = regexp.MustCompile(`the graph does not walk (an account root user|[a-z0-9_]+) \((?:[^()]|\([^()]*\))*\)`)
+
+// legacyInventoryGap is the workload-inventory gap's old parenthesis, which
+// counted runtimes by type id ("18 eks_cluster, 8 lambda_function").
+var legacyInventoryGap = regexp.MustCompile(`no workload inventory \(([0-9]+ [a-z0-9_]+(?:, [0-9]+ [a-z0-9_]+)*)\)`)
+
+var legacyRuntimeCount = regexp.MustCompile(`([0-9]+) ([a-z0-9_]+)`)
+
 func currentFactorDetail(f Factor) string {
+	d := currentPlainWords(f.Detail)
 	switch f.Source {
 	case sourceBlastRadius:
-		if strings.HasPrefix(f.Detail, "unmeasured: ") {
-			return strings.TrimSuffix(f.Detail, legacyUnmeasuredVerdict)
+		if strings.HasPrefix(d, "unmeasured: ") {
+			return strings.TrimSuffix(d, legacyUnmeasuredVerdict)
 		}
 	case sourceSignalFloor:
-		if m := legacySignalFloor.FindStringSubmatch(f.Detail); m != nil {
+		if m := legacySignalFloor.FindStringSubmatch(d); m != nil {
 			return signalFloorDetail(m[1], m[2])
 		}
 	}
-	return f.Detail
+	return d
+}
+
+// currentPlainWords rewrites the old unwalkable-seed reason and the old
+// inventory-gap counts into the words the current code writes, whichever
+// factor carries them, so a factor stored before the change reads the same
+// as one stored after, whatever the deploy order.
+func currentPlainWords(d string) string {
+	d = legacyUnwalkable.ReplaceAllStringFunc(d, func(old string) string {
+		m := legacyUnwalkable.FindStringSubmatch(old)
+		switch {
+		case m[1] == "an account root user":
+			return graphschema.RootUserReachReason
+		case strings.Contains(old, "ends at a sentinel"):
+			return asset.BlastOnlySentinelsWhy
+		}
+		if why := graphschema.BlastUnwalkedReason(m[1]); why != "" {
+			return why
+		}
+		return old
+	})
+	return legacyInventoryGap.ReplaceAllStringFunc(d, func(old string) string {
+		return legacyRuntimeCount.ReplaceAllStringFunc(old, func(part string) string {
+			m := legacyRuntimeCount.FindStringSubmatch(part)
+			n, err := strconv.Atoi(m[1])
+			if err != nil {
+				return part
+			}
+			return m[1] + " " + asset.RuntimeNoun(m[2], n)
+		})
+	})
 }

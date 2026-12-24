@@ -99,7 +99,7 @@ func TestLocations_RunningKnownFollowsWorkloadInventory(t *testing.T) {
 		{"an EKS cluster has no workload inventory", func(f *fakeRepo) Repo {
 			f.assets["eks/prod"] = Asset{ID: "eks/prod", Type: "eks_cluster", LastSeen: time.Now()}
 			return f
-		}, false, "1 container runtime has no workload inventory (1 eks_cluster)"},
+		}, false, "1 container runtime has no workload inventory (1 EKS cluster)"},
 		{"no inventory source at all", func(f *fakeRepo) Repo {
 			delete(f.assets, "ecs/main")
 			return f
@@ -136,10 +136,10 @@ func TestLocations_RunningCoverageIsScopedToTheCallersAccounts(t *testing.T) {
 		wantKnown bool
 		wantGap   string
 	}{
-		{"unscoped, runtime in another account", own, other, nil, false, "1 container runtime has no workload inventory (1 eks_cluster)"},
+		{"unscoped, runtime in another account", own, other, nil, false, "1 container runtime has no workload inventory (1 EKS cluster)"},
 		{"scoped, runtime in another account", own, other, []string{own}, true, ""},
 		{"scoped, runtime with no account", own, "", []string{own}, true, ""},
-		{"scoped, runtime in the caller's account", own, own, []string{own}, false, "1 container runtime has no workload inventory (1 eks_cluster)"},
+		{"scoped, runtime in the caller's account", own, own, []string{own}, false, "1 container runtime has no workload inventory (1 EKS cluster)"},
 		{"scoped, the only source is in another account", other, other, []string{own}, false, "no workload inventory source exists (no ECS, Kubernetes or Cloud Run inventory)"},
 	}
 	for _, tc := range tests {

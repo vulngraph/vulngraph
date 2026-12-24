@@ -38,7 +38,7 @@ func TestContext_SentinelOnlyWalkWithdrawsARecordedZero(t *testing.T) {
 	fc, err := s.Context(t.Context(), f.ID)
 	require.NoError(t, err)
 	assert.False(t, fc.Blast.Known)
-	assert.Contains(t, fc.Blast.UnmeasuredReason, "sentinel")
+	assert.Contains(t, fc.Blast.UnmeasuredReason, "connects only to placeholders")
 	assert.False(t, fc.Reasoning.BlastRadiusKnown, "the recorded zero is withdrawn")
 	assert.Contains(t, fc.Narrative, "The blast radius is unmeasured:")
 }

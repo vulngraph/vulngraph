@@ -14048,6 +14048,20 @@ var mutations = []Mutation{
 		New:  "\t\tif n >= 2 {\n",
 		Why:  "Home's verdict count folds a title family of two into one verdict while the Decisions page it links to shows two",
 	},
+	{
+		Guard: "TestEveryToolRefusesUnknownArguments", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/args_check.go",
+		Old:  "prop, ok := props[k].(map[string]any)\n\t\tif !ok {",
+		New:  "prop, ok := props[k].(map[string]any)\n\t\tif !ok && false {",
+		Why:  "list_findings called with asset_id drops the key and answers estate-wide, and the client reports that page as the asset's",
+	},
+	{
+		Guard: "TestEveryToolRefusesAnEmptyOptionalString", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/args_check.go",
+		Old:  "isStr && s == \"\" && prop[\"type\"]",
+		New:  "isStr && s == \"-\" && prop[\"type\"]",
+		Why:  "must_fix_class \"\" reads as no filter, so a caller asking for the unclassified bucket gets every finding",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

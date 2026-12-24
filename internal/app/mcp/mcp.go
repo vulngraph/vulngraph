@@ -494,6 +494,9 @@ func (h *Handler) call(ctx context.Context, params json.RawMessage) (any, *rpcEr
 	if msg := toolRefusal(ctx, p.Name); msg != "" {
 		return nil, &rpcError{Code: codeForbidden, Message: msg}
 	}
+	if err := checkArgs(t, p.Arguments); err != nil {
+		return nil, &rpcError{Code: codeInvalidParams, Message: err.Error()}
+	}
 	if rerr := h.checkLimit(ctx, t); rerr != nil {
 		return nil, rerr
 	}

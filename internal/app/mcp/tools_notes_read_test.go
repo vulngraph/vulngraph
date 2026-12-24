@@ -158,13 +158,10 @@ func TestListNotes_InvalidArgumentsNeverReachTheService(t *testing.T) {
 // each form needs, never the service's terse "invalid subject kind".
 func TestListNotes_MissingFormNamesTheRequiredArguments(t *testing.T) {
 	for name, args := range map[string]map[string]any{
-		"no arguments":         nil,
-		"empty arguments":      {},
-		"subject_kind alone":   {"subject_kind": "asset"},
-		"subject_id alone":     {"subject_id": "a1"},
-		"empty subject_kind":   {"subject_kind": "", "subject_id": "a1"},
-		"empty subject_id":     {"subject_kind": "finding", "subject_id": ""},
-		"empty relation alone": {"relation": ""},
+		"no arguments":       nil,
+		"empty arguments":    {},
+		"subject_kind alone": {"subject_kind": "asset"},
+		"subject_id alone":   {"subject_id": "a1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeNotes()
@@ -173,6 +170,23 @@ func TestListNotes_MissingFormNamesTheRequiredArguments(t *testing.T) {
 			for _, arg := range []string{"subject_kind", "subject_id", "relation", "claims=all"} {
 				require.Contains(t, resp.Error.Message, arg)
 			}
+			require.Empty(t, *f.called, "the service is not asked")
+		})
+	}
+}
+
+// An empty argument is refused before the tool runs (checkArgs), naming it.
+func TestListNotes_EmptyArgumentIsRefused(t *testing.T) {
+	for name, args := range map[string]map[string]any{
+		"subject_kind": {"subject_kind": "", "subject_id": "a1"},
+		"subject_id":   {"subject_kind": "finding", "subject_id": ""},
+		"relation":     {"relation": ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeNotes()
+			resp := callTool(t, viewerCtx(), notesHandler(f), "list_notes", args)
+			requireRPCError(t, resp, codeInvalidParams)
+			require.Contains(t, resp.Error.Message, name+" is empty")
 			require.Empty(t, *f.called, "the service is not asked")
 		})
 	}

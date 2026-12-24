@@ -14517,8 +14517,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSupplyChainMustFix_ShippedInImagesNoneKnownToRun", Pkg: "./internal/app/enrich",
 		File: "internal/app/enrich/mustfix_unknown.go",
-		Old:  "err == nil && n > 0 {\n\t\t\treturn unknownImagesNotRunning(n, atLeast)",
-		New:  "err == nil && n < 0 {\n\t\t\treturn unknownImagesNotRunning(n, atLeast)",
+		Old:  "\tcase n > 0:\n\t\treturn unknownImagesNotRunning(n, atLeast)",
+		New:  "\tcase n < 0:\n\t\treturn unknownImagesNotRunning(n, atLeast)",
 		Why:  "a package the Where card shows in 19 images reads 'no container image, VM or repository lineage reaches it'",
 	},
 	{
@@ -14752,6 +14752,13 @@ var mutations = []Mutation{
 		Old:  "|\\b(?:limited|contained|minimal|small|low)\\s+(?:blast[- ]radius|reach|damage\\s+potential)\\b|",
 		New:  "|\\b(?:limited|contained|minimal|small|low)\\s+(?:blast[- ]radius|reach|damage\\s+potential|impact)\\b|",
 		Why:  "any plan that says its change has minimal impact is flagged as calling a floor-of-0 role's blast radius small",
+	},
+	{
+		Guard: "TestSupplyChainMustFix_ShippedInImagesNoneKnownToRun", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/mustfix_unknown.go",
+		Old:  "\tcase lineageErr != nil:\n\t\treturn unknownLineageUnread\n",
+		New:  "",
+		Why:  "a package whose lineage read failed says no container image, VM or repository lineage reaches it",
 	},
 }
 

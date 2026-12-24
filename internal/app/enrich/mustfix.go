@@ -397,9 +397,10 @@ func supplyChainMustFix(ctx context.Context, f finding.Finding, scReach SupplyCh
 		}
 	}
 
-	repoKnown, repoExposed, repoTruncated := false, false, false
+	repoKnown, repoExposed, repoTruncated, lineageErr := false, false, false, error(nil)
 	if scReach != nil {
-		if anyDeployed, anyExposed, truncated, err := scReach.PackageDeployExposure(ctx, f.ResourceID); err == nil && anyDeployed {
+		anyDeployed, anyExposed, truncated, err := scReach.PackageDeployExposure(ctx, f.ResourceID)
+		if lineageErr = err; err == nil && anyDeployed {
 			repoKnown = true
 			repoExposed = anyExposed
 			repoTruncated = truncated
@@ -427,7 +428,7 @@ func supplyChainMustFix(ctx context.Context, f finding.Finding, scReach SupplyCh
 	case f.KnownExploited:
 		return MustFixElevated, kevDeployUnknownDetail
 	}
-	return "", unresolvedDeploymentReason(ctx, f, scReach)
+	return "", unresolvedDeploymentReason(ctx, f, scReach, lineageErr)
 }
 
 // kevDeployUnknownDetail is the must-fix reason for a known-exploited package

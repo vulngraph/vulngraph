@@ -36,14 +36,28 @@ const (
 	unknownLineageTruncated = "unknown: the deployment lineage walk stopped at its fan-out cap, so finding none of the workloads it read reachable from outside is a sample, not containment"
 )
 
+// unknownLineageUnread is the reason when the deployment lineage read
+// failed: nothing was learned about where the package runs, which is not
+// "no lineage reaches it".
+const unknownLineageUnread = "unknown: the package's deployment lineage could not be read, so where it runs is unmeasured"
+
 // unresolvedDeploymentReason is why a package's deployment is unknown: the
-// images it ships in, none known to run, when the lineage counts any (a failed
-// count says nothing more), else that no lineage reaches it.
-func unresolvedDeploymentReason(ctx context.Context, f finding.Finding, scReach SupplyChainReachProvider) string {
-	if scReach != nil {
-		if n, atLeast, err := scReach.PackageImages(ctx, f.ResourceID); err == nil && n > 0 {
-			return unknownImagesNotRunning(n, atLeast)
-		}
+// lineage could not be read (lineageErr, or a failed image count), or was not
+// wired; the images it ships in, none known to run; else that no lineage
+// reaches it.
+func unresolvedDeploymentReason(ctx context.Context, f finding.Finding, scReach SupplyChainReachProvider, lineageErr error) string {
+	switch {
+	case scReach == nil:
+		return unknownLineageUnavailable
+	case lineageErr != nil:
+		return unknownLineageUnread
+	}
+	n, atLeast, err := scReach.PackageImages(ctx, f.ResourceID)
+	switch {
+	case err != nil:
+		return unknownLineageUnread
+	case n > 0:
+		return unknownImagesNotRunning(n, atLeast)
 	}
 	return unknownDeploymentDetail
 }

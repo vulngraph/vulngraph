@@ -2,6 +2,7 @@ package enrich
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -34,6 +35,12 @@ func TestSupplyChainMustFix_ShippedInImagesNoneKnownToRun(t *testing.T) {
 
 	_, reason = run(fakeSupplyChainReach{})
 	require.Equal(t, unknownDeploymentDetail, reason)
+
+	// A failed lineage read learned nothing: never "no lineage reaches it".
+	_, reason = run(fakeSupplyChainReach{err: errors.New("clickhouse down"), images: 6})
+	require.Equal(t, unknownLineageUnread, reason)
+	_, reason = run(nil)
+	require.Equal(t, unknownLineageUnavailable, reason)
 
 	r := unknownImagesNotRunning(3, false)
 	require.False(t, ReachabilityEvidenced(MustFixElevated, r), "an unknown is no reach evidence")

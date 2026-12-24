@@ -108,9 +108,17 @@ func TestCHRepo_CheckFiltersNarrowListAndClusters(t *testing.T) {
 	}
 
 	// Without a source the filters still run on the server: the other
-	// source's finding on the same check is in the check set's cluster.
-	clusters, _, err := repo.Clusters(ctx, Filter{CheckIDIn: []string{public.CheckID}})
+	// source's finding on the same check is found too. A cluster is one
+	// (source, check) pair, so it is its own cluster, not an instance of this one.
+	clusters, total, err := repo.Clusters(ctx, Filter{CheckIDIn: []string{public.CheckID}})
 	require.NoError(t, err)
-	require.Len(t, clusters, 1)
-	require.Equal(t, 2, clusters[0].Instances)
+	require.Equal(t, 2, total)
+	bySource := map[string]Cluster{}
+	for _, c := range clusters {
+		require.Equal(t, public.CheckID, c.CheckID)
+		bySource[c.Source] = c
+	}
+	require.Len(t, bySource, 2)
+	require.Equal(t, 1, bySource[src].Instances)
+	require.Equal(t, 1, bySource[other].Instances)
 }

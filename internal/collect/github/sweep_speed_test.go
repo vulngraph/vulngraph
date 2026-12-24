@@ -196,8 +196,13 @@ func TestCollectReviewRequirements_PhaseBudgetBoundsAnOutage(t *testing.T) {
 	oldLogger := zlog.Logger
 	zlog.Logger = zerolog.New(zerolog.SyncWriter(&logs))
 	t.Cleanup(func() { zlog.Logger = oldLogger })
+	// The test's own deadline stands in for the sweep's: without the phase
+	// budget the read is held until it, and the elapsed time says so, instead
+	// of hanging on a server that never answers.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
 	start := time.Now()
-	reviews, _ := c.collectReviewRequirements(t.Context(), srv.URL, "tok", bpRepos(names...), bp)
+	reviews, _ := c.collectReviewRequirements(ctx, srv.URL, "tok", bpRepos(names...), bp)
 	require.Less(t, time.Since(start), 5*time.Second)
 	for _, name := range names {
 		require.Equal(t, asset.UnknownReview(), reviews[name])

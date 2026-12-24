@@ -200,7 +200,7 @@ func (s *Service) Enrich(ctx context.Context, f finding.Finding) (Score, error) 
 	if f.AlertOnly() {
 		return Score{}, fmt.Errorf("Enrich: %s: %w", f.ID, ErrAlertOnly)
 	}
-	prepared, err := s.prepare(ctx, f, s.scoringSources(ctx, []finding.Finding{f}))
+	prepared, err := s.prepare(withPageMemo(ctx), f, s.scoringSources(ctx, []finding.Finding{f}))
 	if err != nil {
 		return Score{}, err
 	}
@@ -222,20 +222,26 @@ func (s *Service) prepare(ctx context.Context, f finding.Finding, sources []Sour
 	// lookup saturated ClickHouse (the assets sort key can't serve WHERE id = ?).
 	// The seed may legitimately not exist yet (a resource not yet correlated
 	// into the graph) — a zero asset, not an error, matching the assessors'
-	// fail-open semantics.
+	// fail-open semantics. Its reads are shared with the page's other findings
+	// on the same resource (pageMemo).
+	var safety FixSafetyProvider
+	if s.safety != nil {
+		safety = pageSafety{s.safety}
+	}
 	var seed asset.Asset
 	var sr seedRead
-	if s.safety != nil && f.ResourceID != "" {
-		seed, sr.err = s.safety.Get(ctx, f.ResourceID)
+	if safety != nil && f.ResourceID != "" {
+		seed, sr.err = safety.Get(ctx, f.ResourceID)
 		sr.asset, sr.fetched = seed, true
-	} else if s.safety != nil {
+	} else if safety != nil {
 		sr.fetched = true // no resource: nothing to fetch, and nothing unmeasured
 	}
-	// Every blast walk of this finding asks whether a sweep covers the seed;
-	// with the row in hand none of them reads its first-seen time again.
+	// Every blast walk of this finding asks whether a sweep covers the seed,
+	// and what the seed's type and account are; with the row in hand none of
+	// them reads either again.
 	ctx = asset.WithFirstSeen(ctx)
 	if sr.fetched && sr.err == nil {
-		ctx = asset.WithFirstSeen(ctx, seed)
+		ctx = asset.WithCurrentRow(ctx, seed)
 	}
 
 	factors, unmeasured, awaitingSweep := s.gather(ctx, f, sources)
@@ -284,7 +290,7 @@ func (s *Service) prepare(ctx context.Context, f finding.Finding, sources []Sour
 					Msg("enrich: safety assessment panicked; left unknown")
 			}
 		}()
-		sig = assessSafety(ctx, s.safety, s.reach, f, seed, s.now())
+		sig = assessSafety(ctx, safety, s.reach, f, seed, s.now())
 	}()
 	go func() {
 		defer wg.Done()

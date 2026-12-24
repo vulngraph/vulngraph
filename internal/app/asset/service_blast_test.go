@@ -112,3 +112,53 @@ func TestBlastAccountSummaryReadsSeedAndAccountsTogether(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound, "orphaned edges must not establish a measured distribution for an absent seed")
 	require.Nil(t, counts.ByAccount)
 }
+
+// A walk that reaches nothing reads the seed once, not a second time to
+// hydrate nobody (it read it twice); and a seed whose current row the caller
+// holds is not read for its type at all, that row answering exactly as the
+// read does. Enrichment's zero-count confirmations, the bulk of its
+// ClickHouse blast walks, are the first case.
+func TestBlastAccountSummarySeedReads(t *testing.T) {
+	newRepo := func(withEdge bool) *failedAccountRepo {
+		repo := &failedAccountRepo{fakeRepo: newFakeRepo()}
+		repo.assets["seed"] = Asset{ID: "seed", Type: "iam_role", AccountID: "1", FirstDiscoveredAt: longBeforeAnySweep}
+		repo.assets["other"] = Asset{ID: "other", Type: "s3_bucket", AccountID: "2"}
+		if withEdge {
+			repo.link("seed", "other", "routes_to")
+		}
+		return repo
+	}
+	cases := []struct {
+		name      string
+		withEdge  bool
+		held      bool
+		wantReads int
+	}{
+		{"zero walk", false, false, 1},
+		{"zero walk, row held", false, true, 0},
+		{"walk", true, false, 2},
+		{"walk, row held", true, true, 1},
+	}
+	var want [2]BlastAccountCounts
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			repo := newRepo(c.withEdge)
+			ctx := t.Context()
+			if c.held {
+				ctx = WithCurrentRow(ctx, repo.assets["seed"])
+			}
+			counts, err := NewService(repo).BlastRadiusAccounts(ctx, "seed", 2)
+			require.NoError(t, err)
+			require.Equal(t, c.wantReads, repo.calls)
+			i := 0
+			if c.withEdge {
+				i = 1
+			}
+			if !c.held {
+				want[i] = counts
+				return
+			}
+			require.Equal(t, want[i], counts, "the held row answers exactly as the read did")
+		})
+	}
+}

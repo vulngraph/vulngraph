@@ -5103,6 +5103,7 @@
         "module:internal/app/enrich/mustfix_k8s_rbac.go",
         "module:internal/app/enrich/mustfix_supply_chain.go",
         "module:internal/app/enrich/observed_exposure.go",
+        "module:internal/app/enrich/page_memo.go",
         "module:internal/app/enrich/repo.go",
         "module:internal/app/enrich/peers.go",
         "module:internal/app/enrich/repo_batch.go",

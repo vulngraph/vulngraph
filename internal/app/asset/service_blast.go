@@ -85,14 +85,17 @@ func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth in
 // independent accounts and can be much wider than the graph itself.
 func (s *Service) BlastRadiusAccounts(ctx context.Context, seedID string, maxDepth int) (BlastAccountCounts, error) {
 	// The seed's type sets its depth and walkability; read only that, not the
-	// full row, whose metadata can be far wider than the walk.
-	seeds, err := s.repo.AccountTypesByIDs(ctx, []string{seedID})
-	if err != nil {
-		return BlastAccountCounts{}, fmt.Errorf("BlastRadiusAccounts: seed: %w", err)
-	}
-	seed, ok := seeds[seedID]
+	// full row, whose metadata can be far wider than the walk. A current row
+	// the caller holds (WithCurrentRow) answers it without a read.
+	seed, ok := KnownAccountType(ctx, seedID)
 	if !ok {
-		return BlastAccountCounts{}, fmt.Errorf("BlastRadiusAccounts: seed: %w", ErrNotFound)
+		seeds, err := s.repo.AccountTypesByIDs(ctx, []string{seedID})
+		if err != nil {
+			return BlastAccountCounts{}, fmt.Errorf("BlastRadiusAccounts: seed: %w", err)
+		}
+		if seed, ok = seeds[seedID]; !ok {
+			return BlastAccountCounts{}, fmt.Errorf("BlastRadiusAccounts: seed: %w", ErrNotFound)
+		}
 	}
 	if maxDepth <= 0 {
 		maxDepth = graphschema.BlastDepthFor(seed.Type)
@@ -104,6 +107,12 @@ func (s *Service) BlastRadiusAccounts(ctx context.Context, seedID string, maxDep
 	if err != nil {
 		return BlastAccountCounts{}, err
 	}
+	out := BlastAccountCounts{ByAccount: map[string]int{}, Truncated: walk.truncated, LowerBound: BlastLowerBound(seed.Type)}
+	if len(walk.nodes) == 0 {
+		// Nothing to hydrate, and the seed was found above: a second lookup of
+		// the seed alone would only repeat that answer.
+		return out, nil
+	}
 	// Validate the seed and read reachable accounts in the same current-version
 	// lookup. An orphaned edge cannot make an absent seed look measured.
 	ids := append(blastNodeIDs(walk.nodes), seedID)
@@ -114,7 +123,6 @@ func (s *Service) BlastRadiusAccounts(ctx context.Context, seedID string, maxDep
 	if _, ok := accounts[seedID]; !ok {
 		return BlastAccountCounts{}, fmt.Errorf("BlastRadiusAccounts: seed: %w", ErrNotFound)
 	}
-	out := BlastAccountCounts{ByAccount: map[string]int{}, Truncated: walk.truncated, LowerBound: BlastLowerBound(seed.Type)}
 	for i, ep := range walk.nodes {
 		// Classified as the full walk does: by the hydrated type, else the
 		// edge's endpoint type for a node with no asset row.
@@ -186,6 +194,41 @@ type firstSeenMemoKey struct{}
 type firstSeenMemo struct {
 	mu   sync.Mutex
 	seen map[string]time.Time
+	// current holds the account and type of the current rows the caller
+	// passed to WithCurrentRow.
+	current map[string]AccountType
+}
+
+// WithCurrentRow is WithFirstSeen for a full current row (Get's answer): its
+// account and type are remembered too, so a blast walk from it reads neither
+// (KnownAccountType). Only a row read whole may be passed: a projection that
+// left the account out would be remembered as accountless.
+func WithCurrentRow(ctx context.Context, row Asset) context.Context {
+	ctx = WithFirstSeen(ctx, row)
+	if row.ID == "" || row.Type == "" {
+		return ctx
+	}
+	m := ctx.Value(firstSeenMemoKey{}).(*firstSeenMemo)
+	m.mu.Lock()
+	if m.current == nil {
+		m.current = map[string]AccountType{}
+	}
+	m.current[row.ID] = AccountType{AccountID: row.AccountID, Type: row.Type}
+	m.mu.Unlock()
+	return ctx
+}
+
+// KnownAccountType returns the account and type of a current row the ctx's
+// memo holds (WithCurrentRow).
+func KnownAccountType(ctx context.Context, id string) (AccountType, bool) {
+	m, _ := ctx.Value(firstSeenMemoKey{}).(*firstSeenMemo)
+	if m == nil {
+		return AccountType{}, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	at, ok := m.current[id]
+	return at, ok
 }
 
 // WithFirstSeen returns ctx carrying a memo of first-seen times, filled from

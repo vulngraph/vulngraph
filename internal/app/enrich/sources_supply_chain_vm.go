@@ -111,11 +111,11 @@ type packageRunners struct {
 }
 
 func (s SupplyChainExposure) runnersOf(ctx context.Context, packageID string) (packageRunners, error) {
-	deps, depTruncated, err := s.Graph.LineageSources(ctx, []string{packageID}, "depends_on", maxSupplyChainRepos)
+	deps, depTruncated, err := s.lineage().LineageSources(ctx, []string{packageID}, "depends_on", maxSupplyChainRepos)
 	if err != nil {
 		return packageRunners{}, fmt.Errorf("depends_on: %w", err)
 	}
-	runs, runTruncated, err := s.Graph.LineageSources(ctx, []string{packageID}, "runs_package", maxSupplyChainImages+maxSupplyChainVMs)
+	runs, runTruncated, err := s.lineage().LineageSources(ctx, []string{packageID}, "runs_package", maxSupplyChainImages+maxSupplyChainVMs)
 	if err != nil {
 		return packageRunners{}, fmt.Errorf("runs_package: %w", err)
 	}
@@ -156,7 +156,7 @@ func (s SupplyChainExposure) fleetInstances(ctx context.Context, f finding.Findi
 	seen := false
 	cursor := ""
 	for range maxFleetListPages {
-		page, err := s.Fleets.List(ctx, finding.Filter{Source: vmVulnSource, CheckID: f.CheckID, Limit: fleetListPageLimit, Cursor: cursor})
+		page, err := pageFleets{s.Fleets}.List(ctx, finding.Filter{Source: vmVulnSource, CheckID: f.CheckID, Limit: fleetListPageLimit, Cursor: cursor})
 		if err != nil {
 			return fleetCover{}, fmt.Errorf("fleetInstances: %w", err)
 		}

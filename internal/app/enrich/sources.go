@@ -359,7 +359,36 @@ func (b BlastRadius) countWithBreakdown(ctx context.Context, resourceID string) 
 
 // measure is countWithBreakdown with the walk's lower-bound reason.
 func (b BlastRadius) measure(ctx context.Context, resourceID string) (blastCount, error) {
-	return blastMemoFrom(ctx).count(ctx, resourceID, b.walkCount)
+	return blastMemoFrom(ctx).count(ctx, resourceID, b.pageWalk)
+}
+
+// pageWalk is walkCount shared by the findings of one enrich page (pageMemo):
+// a measured count, or the structural answer that the seed cannot be walked,
+// is the same for every finding on the resource. Anything else (a stale
+// sweep, an unbuilt graph, a failed read) is walked again by the next one.
+func (b BlastRadius) pageWalk(ctx context.Context, resourceID string) (blastCount, error) {
+	op := fmt.Sprintf("blast/%t/%t/%t", b.Counter != nil, b.Sweep != nil, b.Graph != nil)
+	return pageRead(ctx, b.Provider, op, resourceID, isBlastUnwalkable, func() (blastCount, error) {
+		return b.walkCount(ctx, resourceID)
+	})
+}
+
+func isBlastUnwalkable(err error) bool { return asset.BlastUnwalkableReason(err) != "" }
+
+// knownUnwalkable is the unwalkable answer for a seed whose current row the
+// enrichment holds (asset.WithCurrentRow) and whose type no walk can leave. It
+// is the answer both walks give such a seed (the engine when it holds the
+// seed, ClickHouse from the seed's type), so a seed the engine never loaded,
+// a package above all, is answered without asking either.
+func knownUnwalkable(ctx context.Context, resourceID string) error {
+	at, ok := asset.KnownAccountType(ctx, resourceID)
+	if !ok {
+		return nil
+	}
+	if err := asset.BlastUnwalkable(at.Type, resourceID); err != nil {
+		return fmt.Errorf("blast radius: %w", err)
+	}
+	return nil
 }
 
 // walkCount is countWithBreakdown without the per-finding memo.
@@ -381,6 +410,9 @@ func (b BlastRadius) walkCount(ctx context.Context, resourceID string) (blastCou
 		// is built, so say so; the finding is re-enriched once it is.
 		if b.Graph != nil && b.Graph.NodeCount() == 0 {
 			return blastCount{}, fmt.Errorf("graph engine holds no nodes yet: %w", ErrSourceNotReady)
+		}
+		if err := knownUnwalkable(ctx, resourceID); err != nil {
+			return blastCount{}, err
 		}
 		n, lowerBound, err := b.engineCount(ctx, resourceID)
 		if errors.Is(err, asset.ErrBlastUnwalkable) {
@@ -408,6 +440,9 @@ func (b BlastRadius) walkCount(ctx context.Context, resourceID string) (blastCou
 	}
 	if b.Provider == nil {
 		return blastCount{}, nil
+	}
+	if err := knownUnwalkable(ctx, resourceID); err != nil {
+		return blastCount{}, err
 	}
 	bd, truncated, err := b.accountBreakdown(ctx, resourceID)
 	if err != nil {

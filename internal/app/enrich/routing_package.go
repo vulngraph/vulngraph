@@ -45,7 +45,7 @@ func WithPackageRunners(r RunnerLineage) Option {
 func (s *Service) packageRouting(ctx context.Context, f finding.Finding) (asset.Ownership, string, error) {
 	var ids []string
 	for _, et := range []string{"runs_package", "depends_on"} {
-		edges, err := s.runners.EdgesInto(ctx, f.ResourceID, et)
+		edges, err := pageRunners{s.runners}.EdgesInto(ctx, f.ResourceID, et)
 		if err != nil {
 			return asset.Ownership{}, "", fmt.Errorf("packageRouting: %s: %w", et, err)
 		}
@@ -57,7 +57,7 @@ func (s *Service) packageRouting(ctx context.Context, f finding.Finding) (asset.
 	}
 	sort.Strings(ids)
 	ids = ids[:min(len(ids), maxRoutingRunners)]
-	exp, err := s.runners.EdgesOutBatch(ctx, ids, "exposed_to_internet")
+	exp, err := pageRunners{s.runners}.EdgesOutBatch(ctx, ids, "exposed_to_internet")
 	if err != nil {
 		return asset.Ownership{}, "", fmt.Errorf("packageRouting: exposure: %w", err)
 	}
@@ -68,7 +68,7 @@ func (s *Service) packageRouting(ctx context.Context, f finding.Finding) (asset.
 	// Exposed runners first, each group in id order, so the pick is stable.
 	sort.SliceStable(ids, func(i, j int) bool { return exposed[ids[i]] && !exposed[ids[j]] })
 	pick := ids[:min(len(ids), maxOwnerRunners)]
-	assets, err := s.runners.ByIDs(ctx, pick)
+	assets, err := pageRunners{s.runners}.ByIDs(ctx, pick)
 	if err != nil {
 		return asset.Ownership{}, "", fmt.Errorf("packageRouting: runners: %w", err)
 	}
@@ -83,7 +83,7 @@ func (s *Service) packageRouting(ctx context.Context, f finding.Finding) (asset.
 		if !ok {
 			a = asset.Asset{ID: id} // not in inventory: defined_in may still name it
 		}
-		o, err := s.owners.ResolveOwner(ctx, a, s.ownerTagKeys)
+		o, err := pageOwners{s.owners}.ResolveOwner(ctx, a, s.ownerTagKeys)
 		if err != nil {
 			return asset.Ownership{}, "", fmt.Errorf("packageRouting: owner of %s: %w", id, err)
 		}

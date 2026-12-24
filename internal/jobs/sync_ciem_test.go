@@ -194,16 +194,19 @@ func TestAnalyzeIAM_SCPReadErrorRetainsCandidatesWithUnknownCoverage(t *testing.
 				require.Equal(t, "false", a.Metadata[ciem.MetaAWSOrganizationComplete])
 				require.False(t, ciem.Graded(a))
 			}
-			require.NotEmpty(t, res.Findings)
+			// The roles hold Allow * on *: unknown SCPs retain their paths (they
+			// grade the tier and score the node), but an identity that already
+			// grants everything reports only its assume chains out of its
+			// account.
 			require.NotEmpty(t, res.Paths)
 			foundLambda := false
-			for _, f := range res.Findings {
-				if f.RuleID == "aws-privesc-17" {
-					foundLambda = true
-					require.Equal(t, "high", string(f.Severity))
-				}
+			for _, p := range res.Paths {
+				foundLambda = foundLambda || p.Rule.ID == "aws-privesc-17"
 			}
-			require.True(t, foundLambda, "unknown SCPs retain Lambda candidate without admin demotion")
+			require.True(t, foundLambda, "unknown SCPs retain the Lambda candidate")
+			for _, f := range res.Findings {
+				require.Contains(t, []string{"aws-privesc-15", "aws-privesc-16"}, f.RuleID)
+			}
 		})
 	}
 }

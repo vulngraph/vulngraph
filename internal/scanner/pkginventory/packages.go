@@ -158,6 +158,7 @@ type osRelease struct {
 	id        string // ID= — "debian", "ubuntu", "alpine"
 	idLike    string // ID_LIKE= — "debian" on derivatives (raspbian, …)
 	versionID string // VERSION_ID= — "12", "22.04", "3.19.1"
+	codename  string // VERSION_CODENAME= — "bookworm"; the only release field testing/sid carry
 }
 
 // detectRelease reads /etc/os-release, falling back to /etc/alpine-release for
@@ -206,6 +207,8 @@ func parseOSRelease(root fs.FS) osRelease {
 			rel.idLike = strings.ToLower(value)
 		case "VERSION_ID":
 			rel.versionID = value
+		case "VERSION_CODENAME":
+			rel.codename = strings.ToLower(value)
 		}
 	}
 	_ = sc.Err()
@@ -228,12 +231,19 @@ func readAlpineRelease(root fs.FS) string {
 // an Ubuntu image "Debian" reports it as unpatched against advisories that do not
 // describe it. Derivatives are routed by ID_LIKE.
 //
-// An undetectable release falls back to the unqualified ecosystem: that is
-// over-inclusive (it is the union of all releases) but it keeps coverage, and it
-// is rare — a dpkg-managed image without /etc/os-release is close to nonexistent.
-// This is a property of the "Debian" ecosystem specifically and does NOT
-// generalise: OSV publishes no unqualified "Alpine" ecosystem, so the equivalent
-// Alpine fallback loses coverage entirely (see alpineEcosystem).
+// Testing and sid carry no VERSION_ID, only the codename of the release in
+// preparation (VERSION_CODENAME=forky on both), so the release is read from
+// debianCodenames. The unqualified ecosystem is not a safe fallback for them:
+// it is the union of every release, so a testing image is held against each
+// stable release's own fix versions, and the per-release urgency
+// (distroRating) never matches — an "unimportant" glibc CVE reads at NVD's
+// severity.
+//
+// An undetectable release still falls back to the unqualified ecosystem: it is
+// over-inclusive but keeps coverage. This is a property of the "Debian"
+// ecosystem specifically and does NOT generalise: OSV publishes no unqualified
+// "Alpine" ecosystem, so the equivalent Alpine fallback loses coverage entirely
+// (see alpineEcosystem).
 func debianEcosystem(rel osRelease) string {
 	switch family(rel) {
 	case "ubuntu":
@@ -242,13 +252,24 @@ func debianEcosystem(rel osRelease) string {
 		// other releases' advisories. See ubuntuEcosystem.
 		return ubuntuEcosystem(rel.versionID)
 	case "debian":
-		// Debian releases are OSV-keyed by major only ("12"); testing/sid carry
-		// no VERSION_ID and fall through to the unqualified fallback.
+		// Debian releases are OSV-keyed by major only ("12").
 		if major, _, _ := strings.Cut(rel.versionID, "."); major != "" {
+			return "Debian:" + major
+		}
+		if major, ok := debianCodenames[rel.codename]; ok {
 			return "Debian:" + major
 		}
 	}
 	return "Debian"
+}
+
+// debianCodenames maps a Debian codename to the major release OSV keys it
+// under (https://wiki.debian.org/DebianReleases). Only releases OSV already
+// publishes are listed: a query for a release it does not know returns no
+// advisories, which would read as clean, so a codename missing here falls back
+// to the unqualified ecosystem instead.
+var debianCodenames = map[string]string{
+	"buster": "10", "bullseye": "11", "bookworm": "12", "trixie": "13", "forky": "14",
 }
 
 // alpineUnqualified is what alpineEcosystem returns when it cannot resolve a

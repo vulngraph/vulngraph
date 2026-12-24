@@ -60,11 +60,14 @@ func TestAWSCeilingAndConditionalGrantsDoNotProveAdminReach(t *testing.T) {
 		tier                        string
 		rule                        string
 	}{
-		{"IAM-only SCP", orgFullDocument, "", true, TierHigh, "aws-privesc-01"},
+		// Allow * in identity under an IAM-only SCP: the SCP binds every
+		// principal of the account alike, so no technique lifts this one past
+		// it. No path, and the tier still says the ceiling holds it below admin.
+		{"IAM-only SCP", orgFullDocument, "", true, TierHigh, ""},
 		{"IAM-only boundary", orgFullDocument, iamOnly, false, TierHigh, "aws-privesc-01"},
 		{"conditional policy write", `{"Statement":[{"Effect":"Allow","Action":"iam:AttachUserPolicy","Resource":"*","Condition":{"ArnEquals":{"iam:PolicyARN":"arn:aws:iam::aws:policy/ReadOnlyAccess"}}}]}`, "", false, TierHigh, "aws-privesc-03"},
 		{"unrestricted self grant", `{"Statement":[{"Effect":"Allow","Action":"iam:AttachUserPolicy","Resource":"*"}]}`, "", false, TierCanEscalateToAdmin, "aws-privesc-03"},
-		{"full grant control", orgFullDocument, "", false, TierAdmin, "aws-privesc-17"},
+		{"full grant control", orgFullDocument, "", false, TierAdmin, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			policies := []Policy{identity(tc.identityDoc)}
@@ -80,6 +83,16 @@ func TestAWSCeilingAndConditionalGrantsDoNotProveAdminReach(t *testing.T) {
 			}
 			result := AnalyzeIAMAssets(t.Context(), []asset.Asset{principal, orgAsset(t, evidence)})
 			require.Equal(t, tc.tier, result.Tiers[principal.ID].Tier)
+			if tc.rule == "" {
+				// An identity that already grants everything raises nothing
+				// inside its account; only its assume chains out of it
+				// (sts:AssumeRole on *, a trust rewrite on *) remain, unknown.
+				for _, f := range result.Findings {
+					require.Contains(t, assumeChainRules, f.RuleID, "only a chain out of its account is reported")
+					require.Equal(t, EscalationUnknown, f.Escalation)
+				}
+				return
+			}
 			for _, finding := range result.Findings {
 				if finding.RuleID == tc.rule {
 					if tc.tier != TierAdmin {

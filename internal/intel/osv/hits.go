@@ -115,6 +115,10 @@ type Hit struct {
 	DistroRating string
 	// Disputed reports that a merged advisory carries the CVE's DISPUTED marker.
 	Disputed bool
+	// DataNotice is the notice type when every merged advisory is a CVE-less
+	// distribution data notice (dataNotices): severity info, not a
+	// vulnerability. "" otherwise.
+	DataNotice string
 	// Advisories lists every merged advisory id, sorted.
 	Advisories []string
 	// RelatedCVEs are upstream CVEs of the merged advisories that are context,
@@ -156,9 +160,12 @@ func Hits(p Package, vulns []Vuln) []Hit {
 		for _, check := range v.CheckIDs(p) {
 			h := byCheck[check]
 			if h == nil {
-				h = &Hit{CheckID: check, Vuln: v, RecordSeverity: v.Severity, pkg: p}
+				h = &Hit{CheckID: check, Vuln: v, RecordSeverity: v.Severity, DataNotice: v.dataNotice(), pkg: p}
 				byCheck[check] = h
 			} else {
+				if h.DataNotice != v.dataNotice() {
+					h.DataNotice = "" // one advisory that is not the same notice keeps the hit a vulnerability
+				}
 				other := v.affected
 				if moreSpecific(p, v, h.Vuln) {
 					other = h.Vuln.affected
@@ -190,6 +197,9 @@ func Hits(p Package, vulns []Vuln) []Hit {
 		h.Severity = h.RecordSeverity
 		if h.DistroRating != "" {
 			h.Severity = ratedSeverity(h.DistroRating, h.RecordSeverity)
+		}
+		if h.DataNotice != "" {
+			h.Severity = finding.SeverityInfo
 		}
 		out = append(out, *h)
 	}
@@ -235,6 +245,9 @@ func (h Hit) Metadata() map[string]string {
 	}
 	if h.Disputed {
 		meta[finding.DisputedKey] = "true"
+	}
+	if h.DataNotice != "" {
+		meta[finding.DataNoticeKey] = h.DataNotice
 	}
 	if len(h.RelatedCVEs) > 0 {
 		meta[finding.RelatedCVEsKey] = strings.Join(h.RelatedCVEs, ",")

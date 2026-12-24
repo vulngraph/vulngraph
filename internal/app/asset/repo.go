@@ -1225,6 +1225,11 @@ func bulkTruncation(all []Edge, criticalCount, perTypeLimit, totalLimit int) map
 // than the general inventory view, so the cap is its own, higher ceiling.
 const defaultTypeLimit = 20000
 
+// TypeListingLimit is the most ListByType returns. A caller that must know
+// whether a listing was complete compares its length against this, never
+// against a ceiling of its own.
+const TypeListingLimit = defaultTypeLimit
+
 func (r *CHRepo) ListByType(ctx context.Context, assetType string, limit int) ([]Asset, error) {
 	if limit <= 0 || limit > defaultTypeLimit {
 		limit = defaultTypeLimit

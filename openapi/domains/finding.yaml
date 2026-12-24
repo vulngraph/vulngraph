@@ -547,7 +547,7 @@ components:
         resolved_at: { type: string, format: date-time, description: 'When the finding stopped being observed (fixed, or resource deleted). Absent while open; resolved findings appear only with include_resolved=true.' }
         resolution_reason:
           type: string
-          enum: [fixed, resource_gone, manual, provider_closed]
+          enum: [fixed, resource_gone, manual, provider_closed, withdrawn]
           description: >
             Why the finding closed. `fixed` = the emitting check ran again against a live
             resource and no longer reports it, or GitHub reported the remediation itself
@@ -557,7 +557,10 @@ components:
             GitHub. `provider_closed` = a provider-native feed (GuardDuty, SCC) stopped
             listing it as active (archived, suppressed, inactive or aged out), or GitHub
             closed a secret alert for another reason (its custom pattern changed) — not
-            evidence of remediation. Absent while open.
+            evidence of remediation. `withdrawn` = the advisory match that raised a
+            supply-chain finding no longer stands (a binary asked by its own name that the
+            same question stopped returning): not a fix, and it may never have applied.
+            Absent while open.
             The fixed-vs-resource_gone split is
             what makes per-check usefulness measurable (graph_check_junk_rate).
         owner_team: { type: string, description: 'Normalised owner team; absent when unowned or not yet resolved.' }
@@ -667,7 +670,7 @@ components:
         first_detected_at: { type: string, format: date-time, description: 'The first observation of this finding (detected_at is the latest). Absent when never established.' }
         last_observed_at: { type: string, format: date-time, description: 'When the emitting check last re-observed this finding. Absent when never set.' }
         resolved_at: { type: string, format: date-time, description: 'When the finding stopped being observed. Absent while it is open.' }
-        resolution_reason: { type: string, enum: [fixed, resource_gone, manual, provider_closed], description: 'Why the finding was resolved, as on the findings list. Absent while it is open.' }
+        resolution_reason: { type: string, enum: [fixed, resource_gone, manual, provider_closed, withdrawn], description: 'Why the finding was resolved, as on the findings list. Absent while it is open.' }
         fix_target: { type: string, description: 'Compact "where to fix" hint from enrichment, e.g. "repo:org/name".' }
         metadata:
           type: object

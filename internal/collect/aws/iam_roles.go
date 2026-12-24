@@ -81,6 +81,14 @@ func collectRoles(ctx context.Context, c roleAPI, cache *managedPolicyCache, acc
 		getRoleCalls, lastUnknown, policyGaps, usageCalls int
 	)
 	for _, r := range reads {
+		for i := range r.assets {
+			// listRoleDetails fails the whole listing on any page error, so
+			// every role here comes from a complete listing: CIEM may then
+			// read what a pattern grant over this account's roles reaches.
+			if r.assets[i].Type == "iam_role" && r.assets[i].Metadata != nil {
+				r.assets[i].Metadata[ciem.MetaAWSRoleListingComplete] = "true"
+			}
+		}
 		assets = append(assets, r.assets...)
 		edges = append(edges, r.edges...)
 		getRoleCalls += boolInt(r.getRole)

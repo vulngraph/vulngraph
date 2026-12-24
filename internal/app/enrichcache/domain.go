@@ -116,7 +116,11 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // confirms it, and a page floor is always cited; a blast walk cut at its
 // 500-asset budget is a floor ("at least 500"); the signal floor's factor no
 // longer says the resource has no graph edges.
-const LogicVersion = "v19"
+// v20: a blank must-fix class always carries a reason saying what is unknown
+// (an unresolved deployment, an incomplete runtime lineage, unread repository
+// SBOMs, a truncated walk), so findings stored blank with no reason re-enrich
+// once.
+const LogicVersion = "v20"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

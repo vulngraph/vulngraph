@@ -199,6 +199,10 @@ const (
 	// not identity: a different implementation's vulnerability. Deliberately
 	// not "cve", which KEV and EPSS match on.
 	RelatedCVEsKey = "related_upstream_cves"
+	// DataNoticeKey marks a distribution notice that ships reference data
+	// (timezones, CA certificates, release tables) and names no CVE: an
+	// outdated package, not a vulnerability. Its value says which notice type.
+	DataNoticeKey = "data_notice"
 )
 
 // SourceIaC is the source of findings raised by scanning the code a repository

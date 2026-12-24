@@ -26,12 +26,17 @@ func TestAnalyze_TierSourceNamesUnreadOrganizationPolicy(t *testing.T) {
 
 	res := AnalyzeIAMAssets(context.Background(), []asset.Asset{exec, unread})
 	rules := map[string]bool{}
-	for _, f := range res.Findings {
-		if f.PrincipalID == exec.ID {
-			rules[f.RuleID] = true
+	for _, p := range res.Paths {
+		if p.SourcePrincipal == exec.ID {
+			rules[p.Rule.ID] = true
 		}
 	}
 	require.Greater(t, len(rules), 20, "fixture: CIEM raised its candidates from the read permissions")
+	for _, f := range res.Findings {
+		if f.PrincipalID == exec.ID {
+			require.Contains(t, assumeChainRules, f.RuleID, "an identity that already grants everything reports only chains out of its account")
+		}
+	}
 	require.Equal(t, TierVerdict{TierUnknown, TierSourceOrgPolicyUnread}, res.Tiers[exec.ID])
 	require.Equal(t, TierVerdict{TierUnknown, TierSourceNoPermData}, res.Tiers[unread.ID], "an unread permission set is still no_permission_data")
 

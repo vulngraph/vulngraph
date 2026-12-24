@@ -3886,10 +3886,10 @@ export interface components {
              */
             resolved_at?: string;
             /**
-             * @description Why the finding closed. `fixed` = the emitting check ran again against a live resource and no longer reports it, or GitHub reported the remediation itself (a code-scanning alert fixed, a leaked secret revoked). `resource_gone` = the resource no longer exists, so it closed without anyone acting. `manual` = a human resolved it explicitly, in Vulngraph or by dismissing the GHAS alert on GitHub. `provider_closed` = a provider-native feed (GuardDuty, SCC) stopped listing it as active (archived, suppressed, inactive or aged out), or GitHub closed a secret alert for another reason (its custom pattern changed) — not evidence of remediation. Absent while open. The fixed-vs-resource_gone split is what makes per-check usefulness measurable (graph_check_junk_rate).
+             * @description Why the finding closed. `fixed` = the emitting check ran again against a live resource and no longer reports it, or GitHub reported the remediation itself (a code-scanning alert fixed, a leaked secret revoked). `resource_gone` = the resource no longer exists, so it closed without anyone acting. `manual` = a human resolved it explicitly, in Vulngraph or by dismissing the GHAS alert on GitHub. `provider_closed` = a provider-native feed (GuardDuty, SCC) stopped listing it as active (archived, suppressed, inactive or aged out), or GitHub closed a secret alert for another reason (its custom pattern changed) — not evidence of remediation. `withdrawn` = the advisory match that raised a supply-chain finding no longer stands (a binary asked by its own name that the same question stopped returning): not a fix, and it may never have applied. Absent while open. The fixed-vs-resource_gone split is what makes per-check usefulness measurable (graph_check_junk_rate).
              * @enum {string}
              */
-            resolution_reason?: "fixed" | "resource_gone" | "manual" | "provider_closed";
+            resolution_reason?: "fixed" | "resource_gone" | "manual" | "provider_closed" | "withdrawn";
             /** @description Normalised owner team; absent when unowned or not yet resolved. */
             owner_team?: string;
             owner_source: components["schemas"]["FindingOwnerSource"];
@@ -4096,7 +4096,7 @@ export interface components {
              * @description Why the finding was resolved, as on the findings list. Absent while it is open.
              * @enum {string}
              */
-            resolution_reason?: "fixed" | "resource_gone" | "manual" | "provider_closed";
+            resolution_reason?: "fixed" | "resource_gone" | "manual" | "provider_closed" | "withdrawn";
             /** @description Compact "where to fix" hint from enrichment, e.g. "repo:org/name". */
             fix_target?: string;
             /** @description Scanner-native context with no column of its own (for example a secret's validity, which feeds must_fix_class). matched_url, evidence and references are read from it. */

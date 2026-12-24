@@ -306,6 +306,7 @@ func (s *Service) prepare(ctx context.Context, f finding.Finding, sources []Sour
 		mustFixReason = observedExposureReason(ctx, s.exposure, f, mustFixClass, mustFixReason)
 	}()
 	wg.Wait()
+	mustFixReason = statedReason(mustFixClass, mustFixReason)
 	f.Dependents = clampU16(sig.Dependents)
 	f.Unused = sig.Unused
 	f.SafetyClass = sig.Class

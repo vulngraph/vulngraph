@@ -15,6 +15,10 @@ const (
 	MetaAWSOrganization           = "organization_policies"
 	MetaAWSOrganizationComplete   = "organization_policy_complete"
 	MetaAWSOrganizationMembership = "organization_membership"
+	// MetaAWSRoleListingComplete is "true" on every role of an account whose
+	// role listing this sweep read in full (internal/collect/aws collectRoles):
+	// what a pattern grant over that account's roles can reach is then known.
+	MetaAWSRoleListingComplete = "role_listing_complete"
 	// The scheduler backs unchanged connectors off to 12h; tolerate one missed
 	// cycle, then stop using persisted restrictions or exemptions as proof.
 	AWSOrganizationMaxAge = 24 * time.Hour

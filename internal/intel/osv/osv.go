@@ -414,7 +414,18 @@ func (c *Client) getVuln(ctx context.Context, id string) (Vuln, error) {
 	if resp.StatusCode != http.StatusOK {
 		return Vuln{}, fmt.Errorf("getVuln: %s: unexpected status %d", id, resp.StatusCode)
 	}
+	v, err := ParseVuln(resp.Body)
+	if err != nil {
+		return Vuln{}, fmt.Errorf("getVuln: %w", err)
+	}
+	if v.ID != id {
+		return Vuln{}, fmt.Errorf("getVuln: requested %q, received advisory %q", id, v.ID)
+	}
+	return v, nil
+}
 
+// ParseVuln decodes one OSV record (the /v1/vulns/{id} body).
+func ParseVuln(r io.Reader) (Vuln, error) {
 	var body struct {
 		ID        string        `json:"id"`
 		Withdrawn *time.Time    `json:"withdrawn"`
@@ -430,11 +441,8 @@ func (c *Client) getVuln(ctx context.Context, id string) (Vuln, error) {
 			Severity string `json:"severity"`
 		} `json:"database_specific"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return Vuln{}, fmt.Errorf("getVuln: decode: %w", err)
-	}
-	if body.ID != id {
-		return Vuln{}, fmt.Errorf("getVuln: requested %q, received advisory %q", id, body.ID)
+	if err := json.NewDecoder(r).Decode(&body); err != nil {
+		return Vuln{}, fmt.Errorf("ParseVuln: decode: %w", err)
 	}
 	return Vuln{
 		ID:        body.ID,

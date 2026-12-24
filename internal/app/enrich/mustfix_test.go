@@ -343,7 +343,10 @@ func TestAssessSupplyChainMustFix(t *testing.T) {
 			if tc.wantReason && reason == "" {
 				t.Error("expected a non-empty evidence reason")
 			}
-			if !tc.wantReason && reason != "" {
+			if !tc.wantReason && class == "" && !strings.HasPrefix(reason, "unknown: ") {
+				t.Errorf("a blank class must say why it is unknown, got %q", reason)
+			}
+			if !tc.wantReason && class != "" && reason != "" {
 				t.Errorf("expected empty reason, got %q", reason)
 			}
 		})

@@ -1,0 +1,154 @@
+package ciem
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+)
+
+// maxGapsNamed bounds how many unmeasured items an unknown verdict names.
+const maxGapsNamed = 5
+
+// identityAdmin reports an AWS principal whose own identity policies, under
+// its permissions boundary, allow every action on every resource with nothing
+// carved out. Service control policies are left out on purpose: they bind
+// every principal of the account alike (and never the management account), so
+// they cannot make one principal of the account more privileged than another.
+func identityAdmin(p Principal) bool {
+	if p.Provider != "aws" {
+		return false
+	}
+	own := p
+	own.Policies = slices.DeleteFunc(slices.Clone(p.Policies), func(pol Policy) bool { return pol.Type == PolicySCP })
+	perms, err := EvaluateEffectivePermissions(own)
+	return err == nil && awsPrincipalTier(perms) == tierAdmin
+}
+
+// pending builds the proof of one assume-chain path of principal a.
+func (idx *proofIndex) pending(finding int, rule string, a asset.Asset, tier privilegeTier, perms []EffectivePermission) pendingProof {
+	if idx.identityAdmin[a.ID] {
+		tier = tierAdmin // nothing in its own account is more privileged
+	}
+	targets, open := idx.reached(rule, a.ID, perms)
+	return pendingProof{finding: finding, rule: rule, source: a.ID, sourceAccount: a.AccountID,
+		sourceTier: tier, sourcePerms: perms, targets: targets, open: open}
+}
+
+// refuteAssumeChains drops the assume-chain paths that are refuted: not proven,
+// and nothing about them left unmeasured (gaps). Every other path is kept.
+func refuteAssumeChains(d detectedPaths, idx *proofIndex) []PrivescResult {
+	var out []PrivescResult
+	for _, p := range d.paths {
+		if assumeChainRules[p.Rule.ID] != "" {
+			pp := idx.pending(0, p.Rule.ID, d.asset, idx.tiers[d.asset.ID], d.perms)
+			if verdict, _ := pp.verdict(idx, nil); verdict != EscalationProven && len(pp.gaps(idx)) == 0 {
+				continue
+			}
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// gaps names what an assume-chain verdict could not measure. Empty means
+// every principal the path reaches is read, in the holder's own account, has
+// no path of its own and grants nothing the holder lacks, or (for
+// sts:AssumeRole) refuses the holder.
+func (pp pendingProof) gaps(idx *proofIndex) []string {
+	var out []string
+	for _, scope := range pp.open {
+		if strings.Contains(scope, "${") {
+			out = append(out, "the grant on "+scope+" resolves only at request time")
+			continue
+		}
+		out = append(out, "the grant on "+scope+" reaches roles in accounts whose roles were not listed in full")
+	}
+	for _, t := range pp.targets {
+		a, inSweep := idx.byID[t]
+		if !inSweep {
+			out = append(out, t+" was not read")
+			continue
+		}
+		if a.AccountID != pp.sourceAccount {
+			out = append(out, t+" is in another account, under other service control policies")
+			continue
+		}
+		if idx.identityAdmin[pp.source] {
+			continue // every grant in its own account is already the holder's
+		}
+		perms, evaluated := idx.perms[t]
+		if _, tiered := idx.tiers[t]; !evaluated || !tiered || !permissionDataObserved(a) {
+			out = append(out, t+": its policies were not read")
+			continue
+		}
+		switch {
+		case needsTrust[pp.rule] && trustAdmits(a, pp.source) == admissionRefused:
+			// The holder cannot become it, so nothing it holds or reaches counts.
+		case idx.escalates[t]:
+			out = append(out, t+" can escalate further on its own")
+		case contained(pp.sourcePerms, perms):
+		default:
+			out = append(out, t+" grants permissions this principal does not hold")
+		}
+	}
+	if len(out) > maxGapsNamed {
+		out = append(out[:maxGapsNamed], fmt.Sprintf("%d more", len(out)-maxGapsNamed))
+	}
+	return out
+}
+
+// contained reports whether holder already allows everything target allows.
+// It is conservative: any approximate entry, any Deny of the holder's that the
+// target does not share, or any target Allow no single holder Allow covers
+// (action pattern and whole resource scope) is not contained.
+func contained(holder, target []EffectivePermission) bool {
+	for _, p := range slices.Concat(holder, target) {
+		if p.Approximate {
+			return false
+		}
+	}
+	for _, d := range holder {
+		if d.Effect == EffectDeny && !slices.ContainsFunc(target, func(t EffectivePermission) bool { return sameEntry(t, d) }) {
+			return false
+		}
+	}
+	for _, t := range target {
+		if t.Effect != EffectAllow {
+			continue
+		}
+		if !slices.ContainsFunc(holder, func(h EffectivePermission) bool { return covers(h, t) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// covers reports whether holder Allow h covers target Allow t whole.
+func covers(h, t EffectivePermission) bool {
+	if h.Effect != EffectAllow || len(h.NotResources) > 0 || strings.Contains(h.Resource, "${") {
+		return false
+	}
+	if len(t.NotActions) > 0 || len(t.NotResources) > 0 {
+		// A negated target grant is everything but its exceptions: only an
+		// unrestricted holder grant covers it.
+		return len(h.NotActions) == 0 && h.Action == "*" && (h.Resource == "*" || h.Resource == "")
+	}
+	return h.MatchesAction(t.Action) && h.CoversResource(t.Resource)
+}
+
+func sameEntry(a, b EffectivePermission) bool {
+	return a.Effect == b.Effect && a.Action == b.Action && a.Resource == b.Resource && a.Grant == b.Grant &&
+		slices.Equal(a.NotActions, b.NotActions) && slices.Equal(a.NotResources, b.NotResources)
+}
+
+// scopeAccount is the account segment of an IAM ARN pattern, "" when the
+// pattern names no single account ("*", "arn:aws:iam::*:role/x").
+func scopeAccount(scope string) string {
+	parts := strings.SplitN(scope, ":", 6)
+	if len(parts) < 6 || strings.ContainsAny(parts[4], "*?") {
+		return ""
+	}
+	return parts[4]
+}

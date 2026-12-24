@@ -62,7 +62,8 @@ func TestAssessSupplyChainMustFix_ContainedNeedsEveryDeployPathRead(t *testing.T
 			class, reason := assessSupplyChainMustFix(context.Background(), f, tc.sc, tc.reach)
 			require.Equal(t, tc.wantClass, class, reason)
 			if tc.wantReason == "" {
-				require.Empty(t, reason)
+				require.Empty(t, class)
+				require.True(t, strings.HasPrefix(reason, "unknown: "), "a blank class says why: %q", reason)
 				return
 			}
 			require.True(t, strings.Contains(reason, tc.wantReason), reason)

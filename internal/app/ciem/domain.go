@@ -19,7 +19,14 @@ import "time"
 // so every finding carries its escalation proof (assumeChainRules), and so a
 // principal with read policies but unread SCP coverage is stamped
 // organization_policy_unread instead of no_permission_data.
-const LogicVersion = "v3"
+// v4: an assume-chain path every target of which is read, in the holder's
+// account, without a path of its own and granting nothing the holder lacks
+// (or refusing it), and, for a pattern grant, in an account whose roles were
+// listed in full, is refuted and raises no finding; an unknown one names what
+// was not measured; and a principal whose identity policies already grant
+// everything raises no finding inside its account, only its assume chains out
+// of it.
+const LogicVersion = "v4"
 
 // Principal types.
 const (

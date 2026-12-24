@@ -146,5 +146,13 @@ func assertCapEvidenceLambda(t *testing.T, assets []asset.Asset, principalID str
 			return
 		}
 	}
+	// A principal whose identity already allows everything keeps its paths
+	// (they grade its tier) but raises no finding: the candidate must still be
+	// there, unreported.
+	for _, p := range result.Paths {
+		if p.Rule.ID == "aws-privesc-17" && p.SourcePrincipal == principalID {
+			return
+		}
+	}
 	t.Fatal("Lambda code-update candidate was lost")
 }

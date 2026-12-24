@@ -2,7 +2,8 @@
 
 The Graph page offers Cypher investigations and point-and-click presets. Six run with one click from
 the **Quick starts** row (CanAssume chains, high-risk exposed assets, internet to escalation target,
-security groups open to 0.0.0.0/0, exposed Kubernetes workloads and the full supply chain attack path);
+security groups open to 0.0.0.0/0, and, with a Kubernetes connector, exposed Kubernetes workloads and the
+full supply chain attack path);
 the rest are under **Browse all queries**. Or paste a Cypher example into an MCP client's `run_cypher` tool.
 They are read-only and run against the graph Vulngraph builds from your connectors. The queryable
 node labels are `Asset`, `IamRole`, `Repo`, `K8sWorkload`, `` `Group` ``, `PermissionSet`, `DataClass`
@@ -636,6 +637,8 @@ RETURN repo, d, w, x, role
 ORDER BY role.score DESC
 LIMIT 30
 ```
+
+It needs a Kubernetes connector; without one the Graph page leaves it out of the quick starts.
 
 ### Repos with IAM exposure
 

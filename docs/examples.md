@@ -15,7 +15,7 @@ LLM, the page says so, and the domain-monitor verdicts are fixed sample text.
    escalation on the `acme-web` role. The row says why it is there: reachable from an internet-exposed
    asset, one hop, an active escalation path, blast radius 6.
 
-   ![Must fix: the escalation, with its evidence](images/must-fix-dark.png)
+   ![The Urgent tab: the escalation, with its evidence](images/must-fix-dark.png)
 
 3. **Open it.** The finding page leads with where it is: what is affected, where it lives (images, account,
    region, repository or file), whether it runs (from the resource's own run state, never from its
@@ -158,7 +158,7 @@ Query the finding and its graph path again when the worker reports ready.
 
 ## Ask the graph
 
-Everything is a node or an edge, so a question that spans tools is one query. The Graph page ships 46
+Everything is a node or an edge, so a question that spans tools is one query. The Graph page ships 78
 ready-made queries and takes plain English when an LLM key is configured. Any MCP client can run the
 same queries through `/api/mcp` and the read-only `run_cypher` tool.
 
@@ -262,7 +262,7 @@ internet, so it does not appear.
 
 The Urgent tab holds only findings with an exploitable path from the internet and real blast radius, an observed active compromise such as stolen credentials in use, or a credential leaked in a public repository that is not known to be revoked. It is not the score band: [prioritisation](capabilities.md#prioritisation) lists every class.
 
-![Must fix: the iam:PassRole and ec2:RunInstances escalation on the acme-web role, reachable from an internet-exposed asset, blast radius 6](images/must-fix-dark.png)
+![The Urgent tab: the iam:PassRole and ec2:RunInstances escalation on the acme-web role, reachable from an internet-exposed asset, blast radius 6](images/must-fix-dark.png)
 
 Open a finding to see its evidence: the severity reasoning, the graph facts it is grounded in, a plain
 risk story, and a score broken into attack paths, blast radius, identity hygiene and internet reach.
@@ -397,7 +397,10 @@ person approves it.
 
 ## Posture and unknown controls
 
-A control that cannot be assessed because the data is missing is shown as unknown, never as passing.
+The Posture page says which clouds are assessed, then lists the failing controls first, each with its
+failing checks, the resources they fail on and the fix. A control that cannot be assessed because the
+data is missing is grouped apart with the reason and what unblocks it, never shown as passing, and the
+controls for clouds with no connector are out of scope.
 
 ![Posture: 2 of 31 controls passing, with the failing CIS and SOC 2 controls and the findings behind them](images/compliance-dark.png)
 

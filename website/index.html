@@ -175,7 +175,8 @@ execute_proposal      <span class="code-ok">executed</span>, once</code></pre></
           <h4>How current</h4>
           <p class="panel-sub">What triggers a refresh, with the documented defaults.</p>
           <dl>
-            <div><dt>Schedule</dt><dd>Each connector fully re-syncs every 2 hours by default. The scheduler checks every 15 minutes, so about 15 minutes is the fastest cadence; quiet connectors back off, up to 12 hours.</dd></div>
+            <div><dt>Schedule</dt><dd>Each connector fully re-syncs every 2 hours by default. The scheduler checks every 5 minutes, so about 5 minutes is the fastest cadence; quiet connectors back off, up to 12 hours.</dd></div>
+            <div><dt>AWS changes</dt><dd>Every check also reads each AWS account&rsquo;s CloudTrail event history. A write since the account was last read syncs it within minutes, reading the changed regions first, with no setup. A quiet or unreadable history never postpones the periodic sync.</dd></div>
             <div><dt>GitHub webhook</dt><dd>A verified event syncs that connector immediately. A burst of events coalesces into one sync.</dd></div>
             <div><dt>Cloud change events</dt><dd>Signed change notifications from your cloud queue an earlier sync, and an EC2 security-group rule change can refresh that one group.</dd></div>
             <div><dt>Large accounts</dt><dd>A sync collects for 20 minutes and reads the scopes read least recently first, so an AWS account or GitHub installation too large for one sync is read in full over the next few. A partial sync names what it did not read.</dd></div>

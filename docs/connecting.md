@@ -389,7 +389,9 @@ through a GitHub App you own.
 
 1. **Create the App** under Settings → Developer settings → GitHub Apps → New GitHub App. Give it only the
    read-only repository permissions in [`iam/identity-and-code-connectors.md`](iam/identity-and-code-connectors.md#github-app):
-   Metadata, Contents, Administration, Pull requests, Code scanning alerts and Secret scanning alerts. No
+   Metadata, Contents, Administration, Code scanning alerts and Secret scanning alerts, all read. Grant no
+   write permission and no Dependabot alerts permission. Pull requests: read is optional, only for agents
+   that link a code-fix pull request (`link_pull_request`). No
    organization or account permissions are needed for the repository inventory. Optionally add organization
    Administration: read, so Vulngraph can list the other Apps installed in the organization and read the organization's
    two-factor, base-permission and Actions settings; organization Secrets: read, for the age and visibility of
@@ -397,7 +399,7 @@ through a GitHub App you own.
    inventory of fine-grained tokens. An organization owner must approve each one. Without them the matching
    settings stay unknown and the organization's asset names the missing permission.
    With repository Administration: read the connector also reads each repository's secret
-   scanning, push protection, Dependabot alerts, security policy and deploy keys; the secret scanning read is
+   scanning, push protection, whether Dependabot alerts are enabled, security policy and deploy keys; the secret scanning read is
    one request per repository, and setting `repo_security_settings` to `off` in the connector configuration
    (any case; no other value turns it off) skips it.
    If the App lacks Code scanning alerts: read or Secret scanning alerts: read, the connector's sync note says

@@ -42,8 +42,8 @@ and [sizing evidence](https://docs.vulngraph.ai/performance/sizing/).
 
 Evaluating an infrastructure graph such as Cartography or a commercial CNAPP? Start with
 [what Vulngraph covers](https://docs.vulngraph.ai/capabilities/) and the [roadmap](ROADMAP.md).
-Event-driven refresh covers GitHub webhooks, EC2 security-group rule changes and signed change
-notifications from your cloud providers.
+Event-driven refresh covers GitHub webhooks, writes in an AWS account's CloudTrail history, EC2
+security-group rule changes and signed change notifications from your cloud providers.
 
 ![On the bundled demo estate, a question typed in plain English becomes a Cypher query and a graph. Attack paths highlights the route from the internet through a web server and its role to an administrator role, with each step labelled. Opening the server shows its risk score and relationships, and the assistant then explains the risk and the confirmed path. The recording is sped up and the model's thinking time is cut](docs/images/hero-dark.gif)
 
@@ -124,7 +124,7 @@ ground rules such as "never fix in the console". Agents get them on the resource
 | | |
 |---|---|
 | **Sources** | AWS, GCP, Azure, GitHub and Kubernetes, plus Okta and Google Workspace identity, and Oracle Cloud (object storage, compute, Kubernetes Engine, volumes, networking, Vault, IAM) and Cloudflare (DNS records, Access applications and policies, Tunnels). |
-| **Posture and identity** | About 900 checks across AWS, GCP, Azure, Oracle Cloud, Cloudflare and Kubernetes, with control-by-control mapping to CIS Benchmarks and AWS FSBP ([posture check coverage](https://docs.vulngraph.ai/cspm-coverage/)), and 66 privilege-escalation techniques across AWS, GCP and Azure. |
+| **Posture and identity** | About 950 checks across AWS, GCP, Azure, Oracle Cloud, Cloudflare, Kubernetes and GitHub, with control-by-control mapping to CIS Benchmarks and AWS FSBP ([posture check coverage](https://docs.vulngraph.ai/cspm-coverage/)), and 66 privilege-escalation techniques across AWS, GCP and Azure. The Posture page leads with the failing controls, the resources each fails on and the fix; controls for clouds you have not connected are out of scope, an admin can mark a resource intended for one check with a reason and an expiry, and PCI-DSS and HIPAA are reported only when you opt in ([Posture](https://docs.vulngraph.ai/capabilities/#posture-checks-and-ciem)). |
 | **Infrastructure as code** | Terraform, Kubernetes manifests and Dockerfiles in connected repositories, judged by the same posture checks as the deployed resource (hundreds of checks settle a Terraform declaration), plus a CI endpoint for Terraform plans ([IaC](https://docs.vulngraph.ai/capabilities/#iac), [plans in CI](https://docs.vulngraph.ai/iac-plan/)). |
 | **Vulnerabilities** | Package CVEs from VM inventories, SBOMs and container images (including registry images no workload runs yet in ECR, Artifact Registry and Azure Container Registry), matched against OSV, CISA KEV and EPSS. Opt-in scans of images and VM disks also look for credentials, known malware and your own file rules. |
 | **Runtime context** | Events from the Falco, Tetragon, Sysdig Secure or GuardDuty sensors you already run, attached to the workload they happened on, with container drift and the image findings and exposure of what they hit, shown on the asset page and given to the assistant and MCP. GuardDuty, GCP SCC and Defender for Cloud detections are imported as findings. A person can mark a rule as expected, and critical events can raise alert-only findings if you opt in. ([How](https://docs.vulngraph.ai/runtime-events/).) |

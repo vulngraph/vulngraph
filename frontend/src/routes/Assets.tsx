@@ -13,6 +13,7 @@ import { AssetDetailPanel } from "../components/AssetDetailPanel";
 import { NetworkCell } from "../components/NetworkCell";
 import { openAssistant } from "../lib/assistant";
 import { downloadCSV, toCSV } from "../lib/csv";
+import { hasPackageList } from "../lib/locations";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 
@@ -22,7 +23,7 @@ export function Assets() {
   const [provider, setProvider] = useState("");
   const [type, setType] = useState("");
   const [exposed, setExposed] = useState(false);
-  const [minScore, setMinScore] = useState(0);
+  const [minRisk, setMinRisk] = useState(0);
   const [search, setSearch] = useState("");
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<"" | "risk">(
@@ -40,7 +41,7 @@ export function Assets() {
     if (type) filter.type = type;
     if (q) filter.q = q;
     if (exposed) filter.exposed = true;
-    if (minScore > 0) filter.minScore = minScore;
+    if (minRisk > 0) filter.minRisk = minRisk;
   }
   const { data, isLoading, isError, error, fetchNextPage, hasNextPage, isFetchingNextPage } = useAssets(filter);
   const items = data?.pages.flatMap((p) => p.items) ?? [];
@@ -198,16 +199,15 @@ export function Assets() {
 
             {/* Min score filter */}
             <div className="flex items-center gap-1.5">
-              {/* min_score filters graph_base_score (80 critical, 60 high, CIEM privesc),
-                  not the finding risk in the Risk column, so it is labelled as what it is. */}
-              <span className="text-[11px] text-text-3" title="Graph base score: 80 for an open critical finding, 60 for high, or a CIEM privilege-escalation score. It is not the Risk column.">Min base score</span>
+              {/* min_risk filters the score the Risk column shows (max_score). */}
+              <span className="text-[11px] text-text-3" title="The asset's risk as the Risk column shows it: the highest score among its open findings.">Min risk</span>
               {[0, 50, 70, 85].map((s) => (
                 <button
                   key={s}
-                  onClick={() => setMinScore(s)}
-                  aria-pressed={minScore === s}
+                  onClick={() => setMinRisk(s)}
+                  aria-pressed={minRisk === s}
                   className={`rounded border px-2 py-1 text-[11px] transition-colors ${
-                    minScore === s
+                    minRisk === s
                       ? "border-teal/50 bg-teal/10 text-teal"
                       : "border-border-subtle bg-bg text-text-3 hover:text-text-2"
                   }`}
@@ -331,11 +331,17 @@ function useWorstFinding(assetId: string, enabled: boolean) {
   });
 }
 
+// The row's risk and count are the asset's own findings. An image's or a VM's
+// package findings are keyed to the shared package assets, and only its page
+// reads them.
+const PACKAGE_HOST_NOTE = "This asset's own findings only. The findings on its packages are not counted here: open the asset to see them.";
+
 function AssetRow({ a, onOpenPanel, onAskAI }: { a: Asset; onOpenPanel: () => void; onAskAI: () => void }) {
   const [open, setOpen] = useState(false);
   const meta = typeMetaFor(a.type);
   const Icon = meta.icon;
   const findings = a.finding_count ?? 0;
+  const packageHost = hasPackageList(a.type);
   // The list row carries the backend's exposure claim, by the rule the asset
   // read uses; an address or domain is not one (an S3 bucket has a domain).
   const exposureClaim = a.exposure_tier === "confirmed" || a.exposure_tier === "possible" ? a.exposure_tier : null;
@@ -402,12 +408,14 @@ function AssetRow({ a, onOpenPanel, onAskAI }: { a: Asset; onOpenPanel: () => vo
                     <span className={`font-medium ${bandTone(a.risk_band)}`}>{bandText}</span>
                   )}
                   {bandText && <span className="text-text-3">·</span>}
-                  <span className="text-text-3">
-                    {findings} {findings === 1 ? "finding" : "findings"}
+                  <span className="text-text-3" title={packageHost ? PACKAGE_HOST_NOTE : undefined}>
+                    {findings} {packageHost ? "own " : ""}{findings === 1 ? "finding" : "findings"}
                   </span>
                 </div>
               )}
             </div>
+          ) : packageHost ? (
+            <span className="text-[11px] text-text-3" title={PACKAGE_HOST_NOTE}>no own findings</span>
           ) : (
             <span className="text-[11px] text-text-3">—</span>
           )}
@@ -496,7 +504,7 @@ function AssetRow({ a, onOpenPanel, onAskAI }: { a: Asset; onOpenPanel: () => vo
 
         <td className="vg-col-optional px-3 py-2">
           <span
-            title={providerTitle(a.provider)}
+            title={providerTitle(a.provider, a.type)}
             className={`inline-flex rounded border px-1.5 py-0.5 text-[11px] font-medium uppercase ${providerClass(a.provider)}`}
           >
             {providerLabel(a.provider)}

@@ -822,6 +822,11 @@ func listQuery(f Filter) (string, []any, error) {
 		conds = append(conds, cond)
 		args = append(args, searchArgs...)
 	}
+	if len(f.IDIn) > 0 {
+		ph, idArgs := dbutil.CHIn(f.IDIn)
+		conds = append(conds, "id IN ("+ph+")")
+		args = append(args, idArgs...)
+	}
 
 	// With FINAL the table is already deduplicated — use WHERE/AND for all filters,
 	// no GROUP BY or HAVING needed.

@@ -599,8 +599,11 @@ type Filter struct {
 	Search    string
 	Exposed   bool // only assets with an ExposedToInternet edge
 	MinScore  int  // only assets with risk_score >= MinScore (0 = no filter)
-	Limit     int
-	Cursor    string
+	// IDIn restricts to these asset ids. Empty means no filter, so a caller
+	// whose id set came back empty answers with an empty page itself.
+	IDIn   []string
+	Limit  int
+	Cursor string
 }
 
 // Summary is the inventory breakdown that drives the asset filter UI: total

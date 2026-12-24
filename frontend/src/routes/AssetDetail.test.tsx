@@ -87,6 +87,29 @@ test("an unread finding rollup counts the listed findings, not its own 0", async
   expect(screen.queryByText("0 on this asset")).not.toBeInTheDocument();
 });
 
+// A private-zone DNS record has a domain, which once badged it internet-facing.
+// The badge is the exposure tier; no exposure rule evaluates a DNS record, and
+// its private name is labelled as one.
+test("a private DNS record is never badged internet-facing", async () => {
+  const record = {
+    ...asset, id: "Z1/A/db.internal.example", name: "db.internal.example", type: "dns_record",
+    public_ip: undefined, private_ip: undefined, domain: "db.internal.example", exposure_tier: "unknown",
+    metadata: { private: "true", public: "false", type: "A" },
+  };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/:id", () => HttpResponse.json(record)),
+    http.get("/api/assets/:id/blast-radius", () =>
+      HttpResponse.json({ seed_id: record.id, max_depth: 2, truncated: false, sentinels: [], assets: [record], edges: [] }),
+    ),
+    http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
+  );
+  renderApp(`/investigate/assets/${encodeURIComponent(record.id)}`);
+
+  expect(await screen.findByText("Domain (private zone)")).toBeInTheDocument();
+  expect(screen.queryByText("internet-facing")).not.toBeInTheDocument();
+});
+
 test("an image page hides the raw registry verdict, which may have expired, but keeps the push time", async () => {
   const image = {
     ...asset,

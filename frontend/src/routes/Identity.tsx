@@ -134,10 +134,10 @@ LIMIT 50`,
     id: "attack-chain",
     icon: Swords,
     label: "Full attack chains",
-    description: "Internet → workload → IAM role → escalation or assumption → high-risk role (risk score ≥ 70). Risk score ranks findings and reachability, not the permissions a role holds",
+    description: "Internet (any exposure tier, confirmed or possible) → workload → IAM role → escalation or assumption → high-risk role (risk score ≥ 70). Risk score ranks findings and reachability, not the permissions a role holds",
     color: "red" as ColorKey,
     badge: "attack" as Badge,
-    cypher: `MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+    cypher: `MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (entry)-[r1:ExecutesAs|HasRole]->(role:IamRole)
 MATCH (role)-[r2:CanEscalateTo|CanAssume]->(target:IamRole)
 WHERE target.score >= 70

@@ -64,8 +64,8 @@
   },
   {
     "id": "all-exposed",
-    "title": "Internet-exposed assets",
-    "description": "Up to 50 assets with confirmed direct exposure, ordered by risk score",
+    "title": "Confirmed internet exposure",
+    "description": "Up to 50 assets with confirmed direct exposure, ordered by risk score. Possible-tier entry points (load balancers, CloudFront, API gateways, EKS endpoints, RDS) are left out; Assets, Internet-facing only, lists both tiers",
     "category": "Internet exposure",
     "cypher": "MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(:Asset {id: 'internet'})\nRETURN a, e\nORDER BY a.score DESC\nLIMIT 50"
   },

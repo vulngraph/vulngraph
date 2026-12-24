@@ -395,7 +395,7 @@ ORDER BY a.score DESC
 LIMIT 50
 ```
 
-**Internet-exposed assets** (`all-exposed`). Up to 50 assets with confirmed direct exposure, ordered by risk score
+**Confirmed internet exposure** (`all-exposed`). Up to 50 assets with confirmed direct exposure, ordered by risk score. Possible-tier entry points (load balancers, CloudFront, API gateways, EKS endpoints, RDS) are left out; Assets, Internet-facing only, lists both tiers
 
 ```cypher
 MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(:Asset {id: 'internet'})

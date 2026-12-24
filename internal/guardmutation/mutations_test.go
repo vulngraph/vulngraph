@@ -10149,8 +10149,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestDiffFields_CarriedRegistryFactsAreNotRemovals", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/change.go",
-		Old:  "if carriedUnknown(k, next) || !loggedMetadataKey(k) {",
-		New:  "if !loggedMetadataKey(k) {",
+		Old:  "if carriedUnknown(k, next) || !loggedMetadataKey(k) || ObservationOnlyChange(\"meta:\"+k, ov[0], ov[1]) {",
+		New:  "if !loggedMetadataKey(k) || ObservationOnlyChange(\"meta:\"+k, ov[0], ov[1]) {",
 		Why:  "every workload sweep logs the carried in_registry, pushed_at and in_registry_as_of as removed",
 	},
 	{
@@ -11452,8 +11452,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestDiffFields_SkipsUnloggedMetadata", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/change.go",
-		Old:  "if carriedUnknown(k, next) || !loggedMetadataKey(k) {",
-		New:  "if carriedUnknown(k, next) {",
+		Old:  "if carriedUnknown(k, next) || !loggedMetadataKey(k) || ObservationOnlyChange(\"meta:\"+k, ov[0], ov[1]) {",
+		New:  "if carriedUnknown(k, next) || ObservationOnlyChange(\"meta:\"+k, ov[0], ov[1]) {",
 		Why:  "the 7-year change log records every credential key's old and new value, and each sweep's alert-read coverage",
 	},
 	{
@@ -11462,6 +11462,34 @@ var mutations = []Mutation{
 		Old:  "\t\tout[i] = \"meta:\" + k\n",
 		New:  "\t\tout[i] = k\n",
 		Why:  "the change-log read excludes field names no row carries, so credential rows an earlier version wrote are served on the asset's change history",
+	},
+	{
+		Guard: "TestDiffFields_ObservationRestampIsNoChange", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/change.go",
+		Old:  " || ObservationOnlyChange(\"meta:\"+k, ov[0], ov[1]) {",
+		New:  " {",
+		Why:  "every sweep that re-reads an organization logs an organization membership change whose only difference is observed_at",
+	},
+	{
+		Guard: "TestChangeLog_DropsStoredObservationRestamps", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service.go",
+		Old:  "return ObservationOnlyChange(c.Field, c.OldValue, c.NewValue)",
+		New:  "return false",
+		Why:  "the re-stamp rows an earlier version wrote stay on the asset's change history",
+	},
+	{
+		Guard: "TestList_MinRiskFiltersTheShownRisk", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/handler.go",
+		Old:  "\t\tf.IDIn = ids\n",
+		New:  "\t\t_ = ids\n",
+		Why:  "the min risk chip lists the whole inventory whatever the risk it asks for",
+	},
+	{
+		Guard: "TestDSPMStoresHandler_PageHoldsWholePage", Pkg: "./internal/app/explore",
+		File: "internal/app/explore/dspm.go",
+		Old:  "{nodes: dspmStoreLimit + 1 + 64, edges: 5000}",
+		New:  "{nodes: dspmStoreLimit, edges: dspmStoreLimit}",
+		Why:  "the Data page's All classified tile opens a list six stores short, the DataClass nodes having taken their places",
 	},
 	{
 		Guard: "TestFilterWarnings", Pkg: "./internal/app/mcp",

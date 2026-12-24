@@ -155,6 +155,13 @@ contain breaking changes; they are called out in its entry.
 - Posture's framework group headers counted the whole family ("CIS-AWS 0/7 · 6 failing" above one row); they count the controls the framework and search select. A failing control whose checks ranked below the estate's top 500 showed no findings; each failing control's checks are now read directly.
 - A long check id on the Must-fix list overflowed the page at phone width; it wraps.
 - The graph examples' regression corpus (`internal/cypher/testdata/corpus/examples.cypher`) is regenerated for the changed quick starts.
+- The Assets minimum-score chips filtered the hidden `graph_base_score`, so "≥85" listed assets whose Risk read 21–50. They now filter the risk the list shows, through a new `min_risk` parameter on `GET /api/assets` (resources whose open findings score at least that much; more than 2000 matching ids is a 422). `min_score` keeps its base-score meaning.
+- A container image or VM row showed its own findings ("risk 14 · 1 finding") beside a detail page with at least 325 findings on its packages. The row now says "own findings" and points to the asset page for the package findings.
+- Domains → Attack Surface showed only confirmed exposures (about 17 EC2 and Lambda nodes) while Assets → Internet-facing only listed 92 (load balancers, EKS, CloudFront, API gateways, RDS): the surface matched `{exposed: 1}`, the confirmed tier, and those assets are at the possible tier. It now matches the exposure edge at every tier, Kubernetes workloads included, counts exposed assets rather than graph nodes, and says what it counts. The console example that lists only confirmed exposure is titled "Confirmed internet exposure".
+- The Data page's "All classified" tile (526) opened a "Data risk" list of 494: the page limit counted store–class rows and the node budget was spent on the data-class nodes. The list holds up to 500 stores and says when there are more.
+- A record in a private DNS zone showed its name as a public address; it is shown as a private name, and the detail page labels it "Domain (private zone)".
+- Asset change history recorded "Organization membership" changes whose only difference was `observed_at`, shown as raw JSON. Those re-stamps are no longer written or served, and a change between two JSON documents shows the fields that differ.
+- A package's provider chip says it names the package source (a VM inventory or a repository SBOM), not an owner, which is why a package found on an EC2 host reads AWS while image packages read unattributed.
 
 ## [0.1.7] - 2026-12-23
 

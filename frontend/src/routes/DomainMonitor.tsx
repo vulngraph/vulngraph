@@ -314,19 +314,28 @@ function CandidatesTab() {
 
 // ── Attack surface graph ──────────────────────────────────────────────────────
 
+// The exposure every surface preset counts: an exposed_to_internet edge at any
+// tier, confirmed or possible, from an asset or a Kubernetes workload. It is
+// the set Assets -> "Internet-facing only" lists. `exposed: 1` is the confirmed
+// tier alone, which load balancers, CloudFront, API gateways, EKS endpoints and
+// RDS never reach until a path evaluator proves them, so requiring it showed
+// only the EC2 and Lambda entries.
+const SURFACE_EXPOSURE_NOTE =
+  "Every internet exposure, confirmed or possible: the same assets as Assets \u2192 Internet-facing only.";
+
 const SURFACE_PRESETS = [
   {
     id: "exposed",
     label: "Internet-exposed assets",
-    cypher: `MATCH (a:Asset {exposed: 1})-[r:ExposedToInternet]->(i:Asset)
+    cypher: `MATCH (a)-[r:ExposedToInternet|ExposedToInternetK8sWorkload]->(i:Asset {id: 'internet'})
 RETURN a, r, i
 ORDER BY a.score DESC
-LIMIT 100`,
+LIMIT 250`,
   },
   {
     id: "exposed-findings",
     label: "Exposed with findings",
-    cypher: `MATCH (a:Asset {exposed: 1})-[r:ExposedToInternet]->(i:Asset)
+    cypher: `MATCH (a)-[r:ExposedToInternet|ExposedToInternetK8sWorkload]->(i:Asset {id: 'internet'})
 WHERE a.score >= ${SCORE_THRESHOLDS.pipeline}
 RETURN a, r, i
 ORDER BY a.score DESC
@@ -338,7 +347,7 @@ LIMIT 50`,
     // Services an exposed asset can reach: the service's security group admits
     // the exposed asset's (AllowsFrom, a self-loop when an SG admits its own
     // members). Sharing a security group alone is not a path.
-    cypher: `MATCH (exposed:Asset {exposed: 1})-[r3:ExposedToInternet]->(i:Asset {id: 'internet'})
+    cypher: `MATCH (exposed:Asset)-[r3:ExposedToInternet]->(i:Asset {id: 'internet'})
 MATCH (exposed)-[r2:ConnectedViaSG]->(src:Asset)
 MATCH (dst:Asset)-[a:AllowsFrom]->(src)
 MATCH (svc:Asset)-[r1:ConnectedViaSG]->(dst)
@@ -350,6 +359,18 @@ LIMIT 50`,
 ] as const;
 
 type SurfacePresetId = typeof SURFACE_PRESETS[number]["id"];
+
+// exposedCount is the number of assets with an exposure edge in the result:
+// the internet sentinel and the assets reached through them are not counted.
+function exposedCount(result: GraphResult): number {
+  const sources = new Set<string>();
+  for (const e of result.edges) {
+    if (e.dst_id === "internet" && (e.edge_type === "ExposedToInternet" || e.edge_type === "ExposedToInternetK8sWorkload")) {
+      sources.add(e.src_id);
+    }
+  }
+  return sources.size;
+}
 
 function AttackSurface() {
   const navigate = useNavigate();
@@ -392,6 +413,7 @@ function AttackSurface() {
         onSelect={(id) => setActiveId(id as SurfacePresetId)}
       />
 
+      <p className="mb-2 text-[11px] text-text-3">{SURFACE_EXPOSURE_NOTE}</p>
       <div className="rounded-xl border border-border-subtle bg-surface overflow-hidden">
         <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2">
           <div className="flex items-center gap-2">
@@ -399,7 +421,9 @@ function AttackSurface() {
             <span className="text-[11px] font-medium text-text">{activePreset.label}</span>
             {result && (
               <span className="text-[11px] text-text-3">
-                · {result.nodes.length} nodes · {result.edges.length} edges
+                {` · ${exposedCount(result)} exposed assets`}
+                {result.truncated && " (first page)"}
+                {` · ${result.edges.length} edges`}
               </span>
             )}
           </div>

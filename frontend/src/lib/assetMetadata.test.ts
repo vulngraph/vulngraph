@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { changeFieldLabel, metaValue, presentMetadata } from "./assetMetadata";
+import { changeFieldLabel, jsonFieldDiff, metaValue, presentMetadata } from "./assetMetadata";
 import { formatDateTime } from "./format";
 
 describe("presentMetadata", () => {
@@ -63,5 +63,28 @@ describe("changeFieldLabel", () => {
     expect(changeFieldLabel("meta:package_type")).toBe("Package type");
     expect(changeFieldLabel("meta:url_qualifiers")).toBe("Function URL qualifiers");
     expect(changeFieldLabel("public_ip")).toBe("Public IP");
+  });
+});
+
+// A change between two organization documents rendered both raw. It shows the
+// fields that differ, without the read time beside a real change.
+describe("jsonFieldDiff", () => {
+  test("lists the leaves that differ", () => {
+    const before = JSON.stringify({ observed_at: "2026-11-25T10:00:00Z", management_account_id: "456", levels: [{ target_id: "a" }] });
+    const after = JSON.stringify({ observed_at: "2026-11-25T11:00:00Z", management_account_id: "789", levels: [{ target_id: "a" }, { target_id: "b" }] });
+    expect(jsonFieldDiff(before, after)).toEqual([
+      { path: "levels[1].target_id", old: "", new: "b" },
+      { path: "management_account_id", old: "456", new: "789" },
+    ]);
+  });
+
+  test("keeps observed_at when it is all that changed", () => {
+    expect(jsonFieldDiff('{"observed_at":"a"}', '{"observed_at":"b"}')).toEqual([{ path: "observed_at", old: "a", new: "b" }]);
+  });
+
+  test("is null for a value that is not a JSON object", () => {
+    expect(jsonFieldDiff("t3.micro", "t3.large")).toBeNull();
+    expect(jsonFieldDiff("[1]", "[2]")).toBeNull();
+    expect(jsonFieldDiff('{"a":1}', "")).toBeNull();
   });
 });

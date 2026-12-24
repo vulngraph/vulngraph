@@ -248,6 +248,7 @@ func TestAssetReadersApplyLiveness(t *testing.T) {
 		{Search: "prod"},
 		{Exposed: true},
 		{MinScore: 70},
+		{IDIn: []string{"i-1", "i-2"}},
 		{Cursor: cursor},
 		{Provider: "aws", Type: "k8s_pod", Search: "prod", Exposed: true, MinScore: 70, Cursor: cursor},
 	} {

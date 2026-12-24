@@ -676,7 +676,7 @@ export interface AssetFilter {
   q?: string;
   sort?: "risk";
   exposed?: boolean;   // only internet-facing assets
-  minScore?: number;   // only assets with graph_base_score >= minScore (not the finding risk)
+  minRisk?: number;    // only assets whose finding risk (max_score, the Risk column) is >= minRisk
 }
 
 // isClientError is a 4xx answer: the request itself is wrong, so sending it
@@ -706,7 +706,7 @@ export function useAssets(filter: AssetFilter = {}) {
       if (filter.q) params.set("q", filter.q);
       if (filter.sort) params.set("sort", filter.sort);
       if (filter.exposed) params.set("exposed", "true");
-      if (filter.minScore) params.set("min_score", String(filter.minScore));
+      if (filter.minRisk) params.set("min_risk", String(filter.minRisk));
       if (pageParam) params.set("cursor", pageParam);
       const qs = params.toString();
       return api.get<AssetPage>(`/api/assets${qs ? `?${qs}` : ""}`);

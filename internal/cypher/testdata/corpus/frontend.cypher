@@ -34,20 +34,20 @@ ORDER BY w.score DESC
 LIMIT 50
 
 // vulngraph-corpus: frontend/src/routes/DomainMonitor.tsx#exposed
-MATCH (a:Asset {exposed: 1})-[r:ExposedToInternet]->(i:Asset)
+MATCH (a)-[r:ExposedToInternet|ExposedToInternetK8sWorkload]->(i:Asset {id: 'internet'})
 RETURN a, r, i
 ORDER BY a.score DESC
-LIMIT 100
+LIMIT 250
 
 // vulngraph-corpus: frontend/src/routes/DomainMonitor.tsx#exposed-findings
-MATCH (a:Asset {exposed: 1})-[r:ExposedToInternet]->(i:Asset)
+MATCH (a)-[r:ExposedToInternet|ExposedToInternetK8sWorkload]->(i:Asset {id: 'internet'})
 WHERE a.score >= 0
 RETURN a, r, i
 ORDER BY a.score DESC
 LIMIT 50
 
 // vulngraph-corpus: frontend/src/routes/DomainMonitor.tsx#connected-exposed
-MATCH (exposed:Asset {exposed: 1})-[r3:ExposedToInternet]->(i:Asset {id: 'internet'})
+MATCH (exposed:Asset)-[r3:ExposedToInternet]->(i:Asset {id: 'internet'})
 MATCH (exposed)-[r2:ConnectedViaSG]->(src:Asset)
 MATCH (dst:Asset)-[a:AllowsFrom]->(src)
 MATCH (svc:Asset)-[r1:ConnectedViaSG]->(dst)
@@ -97,7 +97,7 @@ ORDER BY b.score DESC
 LIMIT 50
 
 // vulngraph-corpus: frontend/src/routes/Identity.tsx#attack-chain
-MATCH (entry:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 MATCH (entry)-[r1:ExecutesAs|HasRole]->(role:IamRole)
 MATCH (role)-[r2:CanEscalateTo|CanAssume]->(target:IamRole)
 WHERE target.score >= 70

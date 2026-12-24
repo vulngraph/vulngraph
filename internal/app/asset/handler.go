@@ -159,6 +159,23 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		h.listByRisk(w, r)
 		return
 	}
+	minRisk, err := parseMinRisk(q)
+	if err != nil {
+		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
+		return
+	}
+	if minRisk > 0 {
+		ids, problem := h.idsAtRisk(r.Context(), minRisk)
+		if problem != nil {
+			errs.WriteHTTPError(w, problem)
+			return
+		}
+		if len(ids) == 0 {
+			writeJSON(r.Context(), w, http.StatusOK, assetPage{Items: []AssetResponse{}})
+			return
+		}
+		f.IDIn = ids
+	}
 
 	assets, err := h.svc.List(r.Context(), f)
 	if errors.Is(err, ErrBadCursor) {
@@ -229,11 +246,57 @@ func ParseListFilter(q url.Values) (Filter, error) {
 	return f, nil
 }
 
+// minRiskIDLimit bounds the assets a min_risk filter may select: the filter is
+// the id set of every resource scoring at least min_risk, bound into the
+// inventory query.
+const minRiskIDLimit = 2000
+
+// parseMinRisk reads min_risk, the floor on the finding risk (max_score) the
+// list shows as each asset's risk. 0 is no filter.
+func parseMinRisk(q url.Values) (uint8, error) {
+	raw := q.Get("min_risk")
+	if raw == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 || n > 100 {
+		return 0, errors.New("min_risk must be an integer from 0 to 100")
+	}
+	return uint8(n), nil
+}
+
+// idsAtRisk returns the resources whose finding risk is at least minRisk:
+// the head of the worst-first ranking. More of them than the filter can bind
+// is an error, never a page cut short.
+func (h *Handler) idsAtRisk(ctx context.Context, minRisk uint8) ([]string, error) {
+	if h.risk == nil {
+		return nil, errs.Unavailable("min_risk needs the finding risk, which is not available")
+	}
+	ranked, err := h.risk.RiskiestResources(ctx, minRiskIDLimit+1)
+	if err != nil {
+		log.FromContext(ctx).Error().Err(err).Msg("min_risk: riskiest resources failed")
+		return nil, errs.Internal("failed to read finding risk")
+	}
+	var ids []string
+	for _, rr := range ranked {
+		if rr.MaxScore < minRisk {
+			break
+		}
+		ids = append(ids, rr.ResourceID)
+	}
+	if len(ids) > minRiskIDLimit {
+		return nil, errs.Unprocessable(fmt.Sprintf(
+			"more than %d resources have a risk of %d or more; raise min_risk, or use sort=risk for the worst-first ranking",
+			minRiskIDLimit, minRisk))
+	}
+	return ids, nil
+}
+
 // riskIgnoredParams are the query parameters the inventory list honours and the
 // risk view cannot. Kept next to Filter's construction above so a new filter
 // can't be added to one path and silently dropped by the other.
 var riskIgnoredParams = []string{
-	"provider", "type", "region", "account_id", "q", "exposed", "min_score", "cursor",
+	"provider", "type", "region", "account_id", "q", "exposed", "min_score", "min_risk", "cursor",
 }
 
 // unsupportedRiskParams returns which inventory filters were sent alongside

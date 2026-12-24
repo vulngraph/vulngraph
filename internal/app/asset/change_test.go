@@ -1,6 +1,7 @@
 package asset
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -24,6 +25,49 @@ func TestDiffFields_SkipsUnloggedMetadata(t *testing.T) {
 		require.Contains(t, unloggedMetadataKeys, k)
 	}
 	require.Contains(t, unloggedMetadataKeys, MetaSecretScanningAlerts)
+}
+
+// An organization observation re-stamped by an unchanged sweep differs only in
+// observed_at: that is a sighting, never a change-log row. A real change to the
+// same document is one.
+func TestDiffFields_ObservationRestampIsNoChange(t *testing.T) {
+	const membership = `{"observed_at":"2026-11-25T10:00:00Z","account_id":"123","management_account_id":"456"}`
+	restamped := strings.Replace(membership, "10:00:00", "11:00:00", 1)
+	moved := strings.Replace(restamped, `"456"`, `"789"`, 1)
+	old := Asset{ID: "acct", Metadata: map[string]string{"organization_membership": membership}}
+
+	next := Asset{ID: "acct", Metadata: map[string]string{"organization_membership": restamped}}
+	require.Empty(t, DiffFields(old, next))
+
+	next.Metadata["organization_membership"] = moved
+	changes := DiffFields(old, next)
+	require.Len(t, changes, 1)
+	require.Equal(t, "meta:organization_membership", changes[0].Field)
+
+	require.False(t, ObservationOnlyChange("meta:instance_type", `{"observed_at":"a"}`, `{"observed_at":"b"}`),
+		"only the observation-stamped keys ignore observed_at")
+}
+
+type changeLogRepo struct {
+	*fakeRepo
+	changes []FieldChange
+}
+
+func (r changeLogRepo) ChangeLog(context.Context, string, int) ([]FieldChange, error) {
+	return r.changes, nil
+}
+
+// Rows an earlier version wrote for a re-stamp are left out when served.
+func TestChangeLog_DropsStoredObservationRestamps(t *testing.T) {
+	const membership = `{"observed_at":"2026-11-25T10:00:00Z","account_id":"123"}`
+	repo := changeLogRepo{fakeRepo: newFakeRepo(), changes: []FieldChange{
+		{Field: "meta:organization_membership", OldValue: membership, NewValue: strings.Replace(membership, "10:00", "11:00", 1)},
+		{Field: "name", OldValue: "a", NewValue: "b"},
+	}}
+	got, err := NewService(repo).ChangeLog(t.Context(), "acct", 100)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, "name", got[0].Field)
 }
 
 // Rows an earlier version wrote for a credential key are left out by the

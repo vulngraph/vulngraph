@@ -37,6 +37,9 @@ import (
 // every classified store receives, so it is not a finding.
 const dspmSensitiveWhere = "dc.id <> 'dataclass:internal'"
 
+// dspmClassPrefix starts every DataClass sentinel node id.
+const dspmClassPrefix = "dataclass:"
+
 // DSPM heuristic caveat, served with the payload so the UI cannot render a
 // substring-derived classification as a scan result: the classifier reads
 // resource names and tags, never file contents.
@@ -262,7 +265,7 @@ func DSPMSummaryFrom(ctx context.Context, runner CypherRunner) (DSPMSummary, err
 		if n == 0 {
 			continue
 		}
-		key := strings.TrimPrefix(rowString(row["class"]), "dataclass:")
+		key := strings.TrimPrefix(rowString(row["class"]), dspmClassPrefix)
 		c := byClass[key]
 		if c == nil {
 			c = &DSPMClassCount{Class: key, Sensitive: key != "internal"}
@@ -395,7 +398,9 @@ func vaultPredicate() string {
 	return "(a.type IN [" + strings.Join(quoted, ", ") + "])"
 }
 
-// dspmStoresQuery builds the worklist for a lens.
+// dspmStoresQuery builds the worklist for a lens: the first limit stores, then
+// every class edge of each. The LIMIT counts stores, not (store, class) rows:
+// on rows, a store carrying two classes took two of the page's slots.
 //
 // The ORDER BY is a CASE, not `a.public_tier DESC`. Tier 3 (unobserved) is
 // numerically the largest but is the LEAST urgent — a raw DESC on the column
@@ -410,11 +415,60 @@ func dspmStoresQuery(lens DSPMLens, limit int) (string, error) {
 	if where != "" {
 		clause = "\nWHERE " + where
 	}
-	return fmt.Sprintf(`MATCH (a:Asset)-[r:ContainsData]->(dc:DataClass)%s
+	// The template takes (clause, limit) only: the corpus extractor
+	// (internal/cypher corpus_extract_test.go) renders it with those two.
+	return fmt.Sprintf(`MATCH (a:Asset)-[:ContainsData]->(dc:DataClass)%[1]s
+WITH DISTINCT a
+ORDER BY CASE a.public_tier WHEN 2 THEN 3 WHEN 1 THEN 2 WHEN 3 THEN 1 ELSE 0 END DESC,
+         a.exposed DESC, a.encrypted ASC, a.score DESC, a.id ASC
+LIMIT %[2]d
+MATCH (a)-[r:ContainsData]->(dc:DataClass)%[1]s
 RETURN a, r, dc
 ORDER BY CASE a.public_tier WHEN 2 THEN 3 WHEN 1 THEN 2 WHEN 3 THEN 1 ELSE 0 END DESC,
-         a.exposed DESC, a.encrypted ASC, a.score DESC
-LIMIT %d`, clause, limit), nil
+         a.exposed DESC, a.encrypted ASC, a.score DESC, a.id ASC`, clause, limit), nil
+}
+
+// dspmStoreLimit is the worklist's page size, in stores.
+const dspmStoreLimit = 500
+
+// dspmPageBudget is the node and edge budget for one worklist page. The node
+// budget is charged for the DataClass sentinels as well as the stores, and the
+// edge budget for every class of every store, so a budget of the page size
+// stopped the read before the page's own stores were all in: 500 nodes held
+// 494 stores and the six class nodes. The engine's hard edge cap is 5000.
+var dspmPageBudget = struct{ nodes, edges int }{nodes: dspmStoreLimit + 1 + 64, edges: 5000}
+
+// dspmTrimPage keeps the first limit stores of a page read one store past the
+// limit, and reports whether more stores exist than the page holds. Nodes come
+// in the query's rank order, so the store past the limit is the last one.
+func dspmTrimPage(res Result, limit int) Result {
+	var stores []string
+	for _, n := range res.Nodes {
+		if !strings.HasPrefix(n.ID, dspmClassPrefix) {
+			stores = append(stores, n.ID)
+		}
+	}
+	if len(stores) <= limit {
+		return res
+	}
+	drop := map[string]bool{}
+	for _, id := range stores[limit:] {
+		drop[id] = true
+	}
+	nodes := res.Nodes[:0:0]
+	for _, n := range res.Nodes {
+		if !drop[n.ID] {
+			nodes = append(nodes, n)
+		}
+	}
+	edges := res.Edges[:0:0]
+	for _, e := range res.Edges {
+		if !drop[e.SrcID] {
+			edges = append(edges, e)
+		}
+	}
+	res.Nodes, res.Edges, res.Truncated = nodes, edges, true
+	return res
 }
 
 // DSPMStores serves GET /api/dspm/stores?lens=…&limit=…, returning the same
@@ -429,13 +483,12 @@ func (h *Handler) DSPMStores(w http.ResponseWriter, r *http.Request) {
 	if lens == "" {
 		lens = LensSensitive
 	}
-	limit := 500
-	query, err := dspmStoresQuery(lens, limit)
+	query, err := dspmStoresQuery(lens, dspmStoreLimit+1)
 	if err != nil {
 		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
 		return
 	}
-	res, err := h.cypher.RunCypher(r.Context(), query, limit, limit)
+	res, err := h.cypher.RunCypher(r.Context(), query, dspmPageBudget.nodes, dspmPageBudget.edges)
 	if writeIfGraphUnavailable(w, err) {
 		log.FromContext(r.Context()).Warn().Err(err).Str("lens", string(lens)).Msg("dspm stores: graph engine unavailable")
 		return
@@ -445,7 +498,7 @@ func (h *Handler) DSPMStores(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("dspm stores failed: "+err.Error()))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, h.withAddresses(r.Context(), res))
+	writeJSON(r.Context(), w, http.StatusOK, h.withAddresses(r.Context(), dspmTrimPage(res, dspmStoreLimit)))
 }
 
 // rowInt reads a numeric scalar out of a Cypher row. the graph engine/JSON round-trips

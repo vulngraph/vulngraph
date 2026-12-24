@@ -6406,7 +6406,9 @@ export interface operations {
                 exposed?: boolean;
                 /** @description Minimum graph_base_score (60 = an open high or critical finding). Not supported with sort=risk (400). */
                 min_score?: number;
-                /** @description `risk` returns assets with findings, worst-score first (a single ranked page, no cursor); otherwise the keyset inventory. It ranks the whole estate, so combining it with any inventory filter (provider, type, region, account_id, q, exposed, min_score, cursor) is a 400 rather than a silently unfiltered result. */
+                /** @description Minimum finding risk (max_score, the risk the list shows for each asset), 0-100. Selects the resources whose open findings score at least this much; more than 2000 of them is a 422 (raise it, or use sort=risk). Not supported with sort=risk (400). */
+                min_risk?: number;
+                /** @description `risk` returns assets with findings, worst-score first (a single ranked page, no cursor); otherwise the keyset inventory. It ranks the whole estate, so combining it with any inventory filter (provider, type, region, account_id, q, exposed, min_score, min_risk, cursor) is a 400 rather than a silently unfiltered result. */
                 sort?: "risk";
                 limit?: number;
                 /** @description opaque keyset cursor from a prior page's next_cursor */
@@ -6429,6 +6431,8 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            422: components["responses"]["UnprocessableEntity"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     getAssetsSummary: {

@@ -173,7 +173,7 @@ export function AssetDetail() {
                 <dl className="space-y-1.5 text-xs">
                   {asset.data.public_ip && <Row label="Public IP" value={asset.data.public_ip} mono accent />}
                   {asset.data.private_ip && <Row label="Private IP" value={asset.data.private_ip} mono />}
-                  {asset.data.domain && <Row label="Domain" value={asset.data.domain} mono accent />}
+                  {asset.data.domain && <Row label={asset.data.metadata?.private === "true" ? "Domain (private zone)" : "Domain"} value={asset.data.domain} mono accent={asset.data.metadata?.private !== "true"} />}
                   {asset.data.endpoint && <Row label="Endpoint" value={asset.data.endpoint} mono />}
                 </dl>
               </Card>

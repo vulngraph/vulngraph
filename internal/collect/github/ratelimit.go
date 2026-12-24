@@ -79,16 +79,101 @@ func peekBody(resp *http.Response) string {
 	return string(head)
 }
 
-// tokenRateState tracks the current rate-limit window for one installation token.
+// GitHub budgets REST ("core") and GraphQL separately, and names the budget a
+// response drew on in X-RateLimit-Resource. One token has one state per
+// resource, so a GraphQL answer never overwrites what is left of the REST
+// budget, nor the other way round.
+const (
+	resourceCore    = "core"
+	resourceGraphQL = "graphql"
+)
+
+// Secondary limits (docs.github.com, "Rate limits for the REST API"): at most
+// 100 concurrent requests, and at most 900 points a minute against REST
+// endpoints (a GET is one point). Requests on one token are kept well inside
+// both: a bounded number in flight per resource, and REST requests started
+// no closer together than 60s/restPacePerMinute. GraphQL queries are costlier
+// to serve, so fewer of them run at once. Variables so tests need not pace.
+var (
+	restPacePerMinute = 840
+	inFlightPerToken  = map[string]int{resourceCore: 24, resourceGraphQL: 4}
+)
+
+// resourceOf is the budget req draws on.
+func resourceOf(req *http.Request) string {
+	if strings.HasSuffix(req.URL.Path, "/graphql") {
+		return resourceGraphQL
+	}
+	return resourceCore
+}
+
+// tokenRateState tracks the current rate-limit window for one installation
+// token's budget on one resource.
 type tokenRateState struct {
 	mu        sync.Mutex
 	known     bool // false until the first X-RateLimit-Remaining header is seen
 	remaining int
-	resetAt   time.Time
+	// limit is the window's size (X-RateLimit-Limit); 0 until seen.
+	limit   int
+	resetAt time.Time
 	// pausedUntil is the end of a secondary-limit back-off. It is shared by
 	// every request on the token: the other readers must stay away too, not
 	// each discover the limit with a request of their own.
 	pausedUntil time.Time
+	// slots bounds the requests in flight, and interval is the least time
+	// between two request starts (nextStart is the earliest next one). A
+	// state built without them (tests) bounds neither.
+	slots     chan struct{}
+	interval  time.Duration
+	nextStart time.Time
+}
+
+// budget is the window as last seen: whether any response reported it, the
+// requests left, and the window's size (0 when not reported). Like
+// waitIfNeeded, it counts only a window whose reset is still ahead: once that
+// has passed, what is left of the budget now is unreported.
+func (s *tokenRateState) budget() (known bool, remaining, limit int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.known || !s.resetAt.After(time.Now()) {
+		return false, 0, s.limit
+	}
+	return true, s.remaining, s.limit
+}
+
+// acquire waits for a request slot and the pace, and returns the release of
+// the slot. It returns ctx's error when ctx ends first.
+func (s *tokenRateState) acquire(ctx context.Context) (func(), error) {
+	release := func() {}
+	if s.slots != nil {
+		select {
+		case s.slots <- struct{}{}:
+			release = func() { <-s.slots }
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	if s.interval <= 0 {
+		return release, nil
+	}
+	s.mu.Lock()
+	start := time.Now()
+	if s.nextStart.After(start) {
+		start = s.nextStart
+	}
+	s.nextStart = start.Add(s.interval)
+	s.mu.Unlock()
+	if wait := time.Until(start); wait > 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			release()
+			return nil, ctx.Err()
+		}
+	}
+	return release, nil
 }
 
 // pause records a secondary-limit back-off ending at until.
@@ -116,6 +201,9 @@ func (s *tokenRateState) update(resp *http.Response) {
 	if n, err := strconv.Atoi(remaining); err == nil {
 		s.remaining = n
 		s.known = true
+	}
+	if n, err := strconv.Atoi(resp.Header.Get("X-RateLimit-Limit")); err == nil && n > 0 {
+		s.limit = n
 	}
 	if ts, err := strconv.ParseInt(reset, 10, 64); err == nil {
 		s.resetAt = time.Unix(ts, 0)
@@ -157,15 +245,43 @@ func (s *tokenRateState) waitIfNeeded(ctx context.Context) error {
 	}
 }
 
-// rateLimitStates is a global registry keyed by installation token so concurrent
-// syncs for different connectors don't interfere with each other's tracking.
+// rateLimitStates is a global registry keyed by installation token (and, for
+// any budget but core, the resource) so concurrent syncs for different
+// connectors don't interfere with each other's tracking.
 var rateLimitStates sync.Map // map[string]*tokenRateState
 
+// getRateState is the token's REST (core) budget.
 func getRateState(token string) *tokenRateState {
-	if v, ok := rateLimitStates.Load(token); ok {
+	return getRateStateFor(token, resourceCore)
+}
+
+func getRateStateFor(token, resource string) *tokenRateState {
+	key := token
+	if resource != resourceCore {
+		key = token + "\x00" + resource
+	}
+	if v, ok := rateLimitStates.Load(key); ok {
 		return v.(*tokenRateState)
 	}
 	s := &tokenRateState{} // known=false until the first response headers arrive
-	actual, _ := rateLimitStates.LoadOrStore(token, s)
+	if n := inFlightPerToken[resource]; n > 0 {
+		s.slots = make(chan struct{}, n)
+	}
+	if resource == resourceCore && restPacePerMinute > 0 {
+		s.interval = time.Minute / time.Duration(restPacePerMinute)
+	}
+	actual, _ := rateLimitStates.LoadOrStore(key, s)
 	return actual.(*tokenRateState)
+}
+
+// updateRateState records resp's rate-limit headers on the budget they name,
+// which is the request's own unless X-RateLimit-Resource says otherwise.
+func updateRateState(token string, own *tokenRateState, resp *http.Response) {
+	if resource := resp.Header.Get("X-RateLimit-Resource"); resource != "" && resource != resourceCore && resource != resourceGraphQL {
+		return // search, code scanning upload, ...: a budget no reader here waits on
+	} else if resource != "" {
+		getRateStateFor(token, resource).update(resp)
+		return
+	}
+	own.update(resp)
 }

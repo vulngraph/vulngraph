@@ -212,7 +212,8 @@ func (c *Collector) fetchHarvestFiles(ctx context.Context, baseURL, token string
 		files[e.Path] = content
 	}
 	if capped > 0 {
-		cache.markIncomplete()
+		// Deterministic for a tree: the derivation of this partial read is
+		// stored like any other, and its coverage says it is partial.
 		cache.degrade(coveragePartial, kindImageBuild, kindCloudIdentity)
 		logger.Warn().Str("repo", r.FullName).Int("cap", harvestMaxFiles).Int("skipped", capped).
 			Msg("repo harvest: content-fetch cap hit — those files' identifiers not read")

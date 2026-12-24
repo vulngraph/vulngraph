@@ -5,9 +5,15 @@ import (
 	"sync"
 )
 
+// One repository's reads share its tree listing and file contents: the five
+// source readers ask for overlapping files, and the batched reads of
+// source_prefetch.go land here before any reader asks. The bounds cover the
+// per-reader file caps together (300 + 300 + 50 + 400 files); with
+// workflowConcurrency repositories in flight they bound what the source scan
+// retains at once.
 const (
-	repositoryCacheBytes   = 4 << 20
-	repositoryCacheEntries = 64
+	repositoryCacheBytes   = 16 << 20
+	repositoryCacheEntries = 1200
 )
 
 // URL contains the exact base, repository, ref, path and request options. These
@@ -16,12 +22,14 @@ const (
 type repositoryReadKey struct{ URL, Token string }
 type repositoryCacheContextKey struct{}
 type repositoryReadCache struct {
-	mu      sync.Mutex
-	trees   map[repositoryReadKey]treeResponse
-	files   map[repositoryReadKey]string
-	bytes   int
-	entries int
-	closed  bool
+	mu    sync.Mutex
+	trees map[repositoryReadKey]treeResponse
+	files map[repositoryReadKey]string
+	// emptyTrees are listings GitHub answered 409 (an empty repository).
+	emptyTrees map[repositoryReadKey]bool
+	bytes      int
+	entries    int
+	closed     bool
 	// What this repository's reads proved, for the stored derivation
 	// (repository_derivation.go): the tree SHA they saw, and whether any of
 	// them failed or stopped early.
@@ -33,7 +41,7 @@ type repositoryReadCache struct {
 }
 
 func withRepositoryReadCache(ctx context.Context) (context.Context, *repositoryReadCache) {
-	c := &repositoryReadCache{trees: map[repositoryReadKey]treeResponse{}, files: map[repositoryReadKey]string{}}
+	c := &repositoryReadCache{trees: map[repositoryReadKey]treeResponse{}, files: map[repositoryReadKey]string{}, emptyTrees: map[repositoryReadKey]bool{}}
 	return context.WithValue(ctx, repositoryCacheContextKey{}, c), c
 }
 
@@ -83,6 +91,27 @@ func (c *repositoryReadCache) rememberTree(key repositoryReadKey, tree treeRespo
 	if _, exists := c.trees[key]; !exists && c.admit(key, size) {
 		c.trees[key] = cloneRepositoryTree(tree)
 	}
+}
+
+// rememberEmpty records that the listing behind key is of an empty repository.
+func (c *repositoryReadCache) rememberEmpty(key repositoryReadKey) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.closed {
+		c.emptyTrees[key] = true
+	}
+}
+
+func (c *repositoryReadCache) empty(key repositoryReadKey) bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.emptyTrees[key]
 }
 
 func (c *repositoryReadCache) file(key repositoryReadKey) (string, bool) {
@@ -188,6 +217,6 @@ func (c *repositoryReadCache) observed() (treeSHA string, complete bool) {
 func (c *repositoryReadCache) close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.trees, c.files = nil, nil
+	c.trees, c.files, c.emptyTrees = nil, nil, nil
 	c.bytes, c.entries, c.closed = 0, 0, true
 }

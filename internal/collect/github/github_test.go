@@ -30,8 +30,12 @@ import (
 // stream mid-run, which reads as a different arbitrary set of tests "failing"
 // on every run. The assertions here are all on returned values, never on log
 // output, so discarding it loses nothing.
+//
+// It also turns off the REST pace (ratelimit.go): the fixtures here make
+// thousands of requests a test, and TestAcquirePacesRequestStarts covers it.
 func TestMain(m *testing.M) {
 	zlog.Logger = zerolog.Nop()
+	restPacePerMinute = 0
 	os.Exit(m.Run())
 }
 

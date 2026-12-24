@@ -78,14 +78,17 @@ alerts, and a repository whose alerts are `unknown` is not clean.
 ### SBOM reads and the rate budget
 
 Each repository's SBOM costs a generate request plus up to six polls against the
-installation's 5,000 requests per hour, shared with every other read of the
-sweep. A sweep therefore asks GitHub for at most 120 SBOMs, the repositories
-attempted longest ago first (never-attempted first); a repository whose tree is
-unchanged is served from its stored SBOM and costs nothing. The rest wait for a
-later sweep, a repository without the dependency graph (404) is asked again after
-12 hours, and any other failed read after one hour. When GitHub rate limits a
-read, the sweep stops asking. The connector's note counts the outcomes ("SBOM read
-for 800 of 950 repositories; 120 deferred to later sweeps ..."), and a repository
+installation's hourly REST budget, shared with every other read of the sweep.
+The SBOM reads run beside the repository source scan, the repositories attempted
+longest ago first (never-attempted first), at most 400 a sweep; a repository
+whose tree is unchanged is served from its stored SBOM and costs nothing. A read
+starts only while the sweep has time to finish it and the installation's REST
+budget, as GitHub last reported it, stays above a fifth of the hourly window (at
+least 500 requests), which the source scan needs. The rest wait for a later
+sweep, a repository without the dependency graph (404) is asked again after 12
+hours, and any other failed read after one hour. When GitHub rate limits a read,
+the sweep stops asking. The connector's note counts the outcomes ("SBOM read for
+800 of 950 repositories; 150 deferred to later sweeps ..."), and a repository
 whose SBOM was not read reports `sbom_coverage: unknown`, so a missing dependency
 is never read as an absent one. A repository whose dependency graph is off reports
 `sbom_coverage: not_enabled` instead: nothing later will read it, so it does not

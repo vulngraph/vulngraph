@@ -16,11 +16,20 @@ import (
 const (
 	// sbomMaxReadsPerSweep bounds how many SBOMs one sweep asks GitHub for. A
 	// read costs a generate request plus up to sbomMaxPolls polls against the
-	// installation's 5,000/hour budget, which every other collector of the sweep
-	// draws on first; reading every repository of a large installation in one
-	// pass spends what is left and fails the remainder. The repositories not
-	// read this sweep are the oldest-read ones of the next.
-	sbomMaxReadsPerSweep = 120
+	// installation's hourly budget, which the rest of the sweep draws on too;
+	// reading every repository of a large installation in one pass spends it
+	// and fails the remainder. Within the bound, sbomReadAllowed stops the
+	// reads earlier when the sweep's time or the budget runs short. The
+	// repositories not read this sweep are the oldest-read ones of the next.
+	sbomMaxReadsPerSweep = 400
+
+	// sbomCallsPerRead is what one read is assumed to cost: the generate
+	// request and a couple of polls. sbomBudgetFloorMin and
+	// sbomBudgetFloorShare set the REST budget no SBOM read may spend below,
+	// which is what the source scan running beside the reads needs.
+	sbomCallsPerRead     = 4
+	sbomBudgetFloorMin   = 500
+	sbomBudgetFloorShare = 5 // a fifth of the window
 
 	// A repository whose dependency graph is off (404) is asked again after
 	// sbomBackoffNotEnabled, long enough not to spend reads on a setting that
@@ -173,6 +182,21 @@ func (d derivationCache) putSBOMState(ctx context.Context, r repo, st sbomState)
 		log.FromContext(ctx).Warn().Err(err).Str("repo", r.FullName).
 			Msg("github: sbom attempt not recorded — the repository may be asked for again sooner")
 	}
+}
+
+// sbomReadAllowed reports whether one more SBOM read may start: the sweep has
+// time to finish it (a report may take sbomReportTimeout), and the token's
+// REST budget, as last seen, stays above its floor once the read is paid for.
+// A budget no response has reported yet does not stop a read.
+func sbomReadAllowed(ctx context.Context, token string) bool {
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < sbomReportTimeout {
+		return false
+	}
+	known, remaining, limit := getRateState(token).budget()
+	if !known {
+		return true
+	}
+	return remaining-sbomCallsPerRead > max(sbomBudgetFloorMin, limit/sbomBudgetFloorShare)
 }
 
 // sbomCandidate is a repository whose SBOM has to be read from GitHub.

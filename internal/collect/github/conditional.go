@@ -1,0 +1,98 @@
+package github
+
+import (
+	"container/list"
+	"net/http"
+	"sync"
+)
+
+// GitHub answers a GET carrying If-None-Match with 304 Not Modified when the
+// resource still has that ETag, and a 304 made with an Authorization header
+// is not charged to the rate limit. So the body of each small GET is kept
+// with its ETag, and the next sweep asks for it conditionally: an unchanged
+// repository's metadata, tree or file then costs nothing from the
+// installation's hourly budget.
+//
+// The cache lives on the Collector, which outlives one sweep and is shared by
+// every connector. It is keyed by URL and Accept, not by token: installation
+// tokens rotate every sweep, and a 304 is GitHub's own statement that the
+// body this token would get carries the ETag the cached body was sent with.
+const (
+	etagCacheBytes = 48 << 20
+	etagMaxBody    = 512 << 10
+)
+
+type etagEntry struct {
+	key, etag string
+	body      []byte
+}
+
+type etagCache struct {
+	mu      sync.Mutex
+	max     int
+	bytes   int
+	lru     *list.List // front: most recently used
+	entries map[string]*list.Element
+}
+
+func newETagCache(maxBytes int) *etagCache {
+	return &etagCache{max: maxBytes, lru: list.New(), entries: map[string]*list.Element{}}
+}
+
+func etagKey(req *http.Request) string {
+	return req.URL.String() + "\x00" + req.Header.Get("Accept")
+}
+
+func (c *etagCache) get(key string) (etag string, body []byte, ok bool) {
+	if c == nil {
+		return "", nil, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	el, ok := c.entries[key]
+	if !ok {
+		return "", nil, false
+	}
+	c.lru.MoveToFront(el)
+	e := el.Value.(*etagEntry)
+	return e.etag, e.body, true
+}
+
+func (c *etagCache) put(key, etag string, body []byte) {
+	if c == nil || etag == "" || len(body) > etagMaxBody {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.entries[key]; ok {
+		c.bytes -= entrySize(el.Value.(*etagEntry))
+		c.lru.Remove(el)
+		delete(c.entries, key)
+	}
+	e := &etagEntry{key: key, etag: etag, body: body}
+	c.entries[key] = c.lru.PushFront(e)
+	c.bytes += entrySize(e)
+	for c.bytes > c.max && c.lru.Len() > 0 {
+		last := c.lru.Back()
+		old := last.Value.(*etagEntry)
+		c.bytes -= entrySize(old)
+		c.lru.Remove(last)
+		delete(c.entries, old.key)
+	}
+}
+
+// forget drops key: its resource answered with something other than the body.
+func (c *etagCache) forget(key string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.entries[key]; ok {
+		c.bytes -= entrySize(el.Value.(*etagEntry))
+		c.lru.Remove(el)
+		delete(c.entries, key)
+	}
+}
+
+func entrySize(e *etagEntry) int { return len(e.key) + len(e.etag) + len(e.body) + 64 }

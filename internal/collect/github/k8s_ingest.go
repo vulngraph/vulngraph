@@ -122,7 +122,7 @@ func (c *Collector) listManifestPaths(ctx context.Context, baseURL, token string
 	var paths []string
 	for _, e := range tree.Tree {
 		if len(paths) >= k8sManifestMaxFiles {
-			repositoryCache(ctx).markIncomplete()
+			// Deterministic for a tree, like the other per-repository caps.
 			repositoryCache(ctx).degrade(coveragePartial, kindK8sWorkload)
 			log.FromContext(ctx).Warn().Str("repo", r.FullName).Int("cap", k8sManifestMaxFiles).Msg("k8s manifest: file cap hit — remaining YAML not scanned")
 			break

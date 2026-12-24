@@ -29,7 +29,7 @@ import (
 //
 // TestDerivationInputsPinned fails when one of the files that hold these
 // changes without the pin beside this version being reviewed.
-const derivationVersion = 33
+const derivationVersion = 34
 
 const (
 	derivationSources = "sources"
@@ -119,6 +119,9 @@ func (d *sourceDerivation) UnmarshalJSON(b []byte) error {
 type derivationCache struct {
 	store       DerivationStore
 	connectorID string
+	// heads is the tree SHA each repository's default branch points at, as
+	// collectRepoHeads read it this sweep; a repository not read is absent.
+	heads map[string]string
 }
 
 func (d derivationCache) enabled() bool { return d.store != nil && d.connectorID != "" }
@@ -130,10 +133,15 @@ func (d derivationCache) load(ctx context.Context, r repo, kind, treeSHA string,
 	if !d.enabled() || treeSHA == "" {
 		return false
 	}
+	if ctx.Err() != nil {
+		return false // the sweep is over: nothing is read, in full or otherwise
+	}
 	e, found, err := d.store.Get(ctx, d.connectorID, r.FullName, kind)
 	if err != nil {
-		log.FromContext(ctx).Warn().Err(err).Str("repo", r.FullName).Str("kind", kind).
-			Msg("github: stored derivation unreadable — reading the repository in full")
+		if ctx.Err() == nil {
+			log.FromContext(ctx).Warn().Err(err).Str("repo", r.FullName).Str("kind", kind).
+				Msg("github: stored derivation unreadable — reading the repository in full")
+		}
 		return false
 	}
 	if !found || e.TreeSHA != treeSHA || e.DefaultBranch != r.DefaultBranch || e.Version != derivationVersion {

@@ -9799,10 +9799,66 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCollectGHAS_PermissionAnswerCarriesThroughDoJSON", Pkg: "./internal/collect/github",
 		File: "internal/collect/github/github.go",
-		Old:  "\t\t\t\tmessage:     errorMessage(peekBody(resp)),\n",
-		New:  "\t\t\t\tmessage:     \"\",\n",
+		Old:  "\t\t\tmessage:     errorMessage(peekBody(resp)),\n",
+		New:  "\t\t\tmessage:     \"\",\n",
 		Why: "the 403 message never reaches the classifier, so every refusal is an unexplained 403 and a licensing or " +
 			"permission answer cannot be told apart",
+	},
+	{
+		Guard: "TestSweepCost", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/github.go",
+		Old:  "\t\t\treq.Header.Set(\"If-None-Match\", etag)\n", New: "\t\t\t_ = etag\n",
+		Why: "every GET of an unchanged repository is asked unconditionally again, and each one is charged to the " +
+			"installation's hourly budget instead of coming back a free 304",
+	},
+	{
+		Guard: "TestSweepCost", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/repository_sources.go",
+		Old:  "\t\ttreeSHA := cache.heads[r.FullName]\n", New: "\t\ttreeSHA := \"\"\n",
+		Why: "an unchanged repository lists its whole tree every sweep only to learn it did not change",
+	},
+	{
+		Guard: "TestSweepCost", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/repository_sources.go",
+		Old:  "\tc.prefetchSources(ctx, baseURL, token, r)\n", New: "",
+		Why: "a changed repository reads each of up to a thousand files with a REST request of its own",
+	},
+	{
+		Guard: "TestCappedReadsAreStillTheTreesDerivation", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/identity_harvest.go",
+		Old:  "\tif capped > 0 {\n", New: "\tif capped > 0 {\n\t\tcache.markIncomplete()\n",
+		Why: "a repository over the harvest cap is never stored, so the largest repositories are read in full " +
+			"every sweep and spend the budget the rest of the installation needs",
+	},
+	{
+		Guard: "TestCappedReadsAreStillTheTreesDerivation", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/k8s_ingest.go",
+		Old:  "\t\tif len(paths) >= k8sManifestMaxFiles {\n", New: "\t\tif len(paths) >= k8sManifestMaxFiles {\n\t\t\trepositoryCache(ctx).markIncomplete()\n",
+		Why: "a repository over the manifest cap is never stored and is read in full every sweep",
+	},
+	{
+		Guard: "TestEmptyRepositoryTreeIsAskedOncePerRead", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/iac.go",
+		Old:  "\tif cache.empty(key) {\n", New: "\tif false && cache.empty(key) {\n",
+		Why: "each reader of an empty repository asks for its tree again and is told 409 again",
+	},
+	{
+		Guard: "TestCollectReviewRequirements_TimedOutBatchIsSplit", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/reviewrequirement.go",
+		Old:  "\tif !splittable || len(batch) < 2*reviewMinSplit || ctx.Err() != nil {\n", New: "\tif _ = splittable; true {\n",
+		Why: "a review query GitHub times out on leaves its whole batch unknown, so code fixes there need approval for no reason",
+	},
+	{
+		Guard: "TestSBOMReadAllowed", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom_budget.go",
+		Old:  "\treturn remaining-sbomCallsPerRead > max(sbomBudgetFloorMin, limit/sbomBudgetFloorShare)\n", New: "\treturn remaining|limit >= 0\n",
+		Why: "the SBOM reads spend the REST budget the source scan running beside them needs",
+	},
+	{
+		Guard: "TestRateStateIsKeptPerResource", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/ratelimit.go",
+		Old:  "\t} else if resource != \"\" {\n\t\tgetRateStateFor(token, resource).update(resp)\n\t\treturn\n\t}\n", New: "\t}\n",
+		Why: "a GraphQL answer overwrites what is left of the REST budget, so REST requests wait for a window they still have",
 	},
 	{
 		Guard: "TestPeekBodyLeavesTheBodyReadable", Pkg: "./internal/collect/github",

@@ -104,6 +104,10 @@ type Collector struct {
 	// imageTags lists the images whose commit-shaped tags are checked against
 	// the installation's commits. nil by default; see SetImageTagCandidates.
 	imageTags imageTagCandidates
+	// etags keeps small GET bodies with their ETags across sweeps, so an
+	// unchanged resource is asked for conditionally (conditional.go). nil
+	// sends every request unconditionally.
+	etags *etagCache
 }
 
 // priorRepoMetadata returns stored repo asset metadata keyed by repo ID
@@ -138,7 +142,7 @@ func (c *Collector) SetTFStateAWS(obj tfStateReader, bucketAcct bucketAccountRes
 }
 
 func New() *Collector {
-	c := &Collector{client: safenet.New(httpTimeout), baseURL: defaultBaseURL, sourceScanConcurrency: workflowConcurrency}
+	c := &Collector{client: safenet.New(httpTimeout), baseURL: defaultBaseURL, sourceScanConcurrency: workflowConcurrency, etags: newETagCache(etagCacheBytes)}
 	c.manifestTree = c.listManifestPaths
 	c.manifestFile = c.fetchFileContent
 	c.workflowTree = c.workflowPathsChecked
@@ -202,96 +206,53 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		return collect.Result{}, fmt.Errorf("Collect: %w", err)
 	}
 	instToken := credential.Token
-	repos, reposPartial, err := c.listRepos(ctx, baseURL, instToken)
+	phases := newSweepPhases()
+	listCtx, listed := phases.phase(ctx, "repos")
+	repos, reposPartial, err := c.listRepos(listCtx, baseURL, instToken)
+	listed()
 	if err != nil {
 		return collect.Result{}, fmt.Errorf("Collect: %w", err)
 	}
+	defer func() { phases.log(ctx, instToken, len(repos)) }()
 	repos = sweepOrder(cfg, repos)
-
-	// GHAS: code-scanning + secret-scanning alerts become findings that flow
-	// through the enrichment → reasoning pipeline. Org-level list endpoints
-	// with a per-repo fallback; skipped repos are counted and summarised.
-	ghasFindings, ghasClosed, ghasReasons, alertCov := c.collectGHASCovered(ctx, baseURL, instToken, repos)
-	ghasRead := ctx.Err() == nil
-	ghas := ghasOutput{findings: ghasFindings, closed: ghasClosed}
-
-	// Branch protection: check whether each repo's default branch is protected.
-	// Without Administration: read a silent null is indistinguishable from "no
-	// protection", and only the 50-repo floor would catch it; so nothing is
-	// asked, and every repo's protection and rules stay unknown.
-	// branch_protection and the rules come from two queries a few seconds apart;
-	// a change between them is accepted and corrected on the next sweep.
-	branchProtection := map[string]string{}
-	if canReadBranchRules(credential.Permissions) {
-		branchProtection = c.collectBranchProtection(ctx, baseURL, instToken, repos)
-	} else {
-		log.FromContext(ctx).Warn().Msg("github: the installation token lacks administration:read; branch protection, rulesets and review rules are unknown on every repo")
-	}
-	// Review requirement: whether that branch needs an approving review by people
-	// (ADR 107). Unknown, never false, for a repo whose rule was not read.
-	reviews, ruleStates := c.collectReviewRequirements(ctx, baseURL, instToken, repos, branchProtection)
-
-	// Repo settings: Dependabot alerts, security policy, deploy keys and, unless
-	// the connector turns it off, secret scanning (one request per repo). All
-	// need Administration: read; without it nothing is asked.
-	var repoSettings map[string]map[string]string
-	if canReadBranchRules(credential.Permissions) {
-		repoSettings = c.collectRepoSettings(ctx, baseURL, instToken, repos, !repoSettingsOff(cfg))
-	}
-
-	// CODEOWNERS: stamped on each repo asset so owner resolution can route a
-	// resource declared in this repo to the team owning the declaring file.
-	codeowners, codeownersFile := c.collectCodeowners(ctx, baseURL, instToken, repos)
-
-	// .vulngraph/context.yaml: what each repo says about itself, read from its
-	// default branch and turned into claims by the note domain.
-	contextFiles := c.collectContextFiles(ctx, baseURL, instToken, repos)
 
 	// Image tags that are commits: checked before the source scan, which is
 	// what runs out of time, and independent of it — commit search reaches
 	// every repository the installation can see, read or not.
 	imageCommits := c.collectImageCommits(ctx, baseURL, instToken, cfg[collect.ConnectorIDConfigKey], repos, reposPartial, time.Now())
 
-	// CI workflow IaC: parse every non-archived repo's .github/workflows/ for
-	// declared cloud-identity intents (role-to-assume / service_account) into
-	// declared_ci_access assets; the ci_access correlate rule later joins these
-	// to live iam_role/gcp_service_account assets.
 	priorIDs := []string{visibilityID(baseURL, "inventory", installationID)}
 	for _, r := range repos {
 		priorIDs = append(priorIDs, r.FullName)
 	}
+	reads := c.readInstallation(ctx, phases, baseURL, jwtToken, credential, installationID, repos, reposPartial, cfg, priorIDs)
+	if len(reads.panicked) > 0 {
+		return collect.Result{}, fmt.Errorf("Collect: sweep phases panicked: %v", reads.panicked)
+	}
+	ghasFindings, ghasClosed, ghasReasons, alertCov := reads.ghas.findings, reads.ghas.closed, reads.ghasReasons, reads.alertCov
+	branchProtection, reviews, ruleStates := reads.branchProtection, reads.reviews, reads.ruleStates
+	repoSettings, codeowners, codeownersFile, contextFiles := reads.repoSettings, reads.codeowners, reads.codeownersFile, reads.contextFiles
 	if ctx.Err() != nil {
-		return earlyCutResult(repos, ghasRead, ghas, ghasReasons), nil
+		return earlyCutResult(repos, reads.ghasRead, reads.ghas, ghasReasons), nil
 	}
-	prior := map[string]map[string]string{}
-	if c.priorRepoMeta != nil {
-		prior, err = c.priorRepoMeta(ctx, priorIDs)
-		if err != nil && ctx.Err() != nil {
-			return earlyCutResult(repos, ghasRead, ghas, ghasReasons), nil
-		}
-		if err != nil {
-			return collect.Result{}, fmt.Errorf("Collect: prior GitHub visibility: %w", err)
-		}
+	if reads.priorErr != nil {
+		return collect.Result{}, fmt.Errorf("Collect: prior GitHub visibility: %w", reads.priorErr)
 	}
-	appInventory := c.collectAppInventory(ctx, baseURL, jwtToken, instToken, installationID, repos, reposPartial, prior[priorIDs[0]])
-	orgs := c.collectOrgPosture(ctx, baseURL, instToken, credential.Permissions, repos, time.Now())
-	if ctx.Err() != nil {
-		return earlyCutResult(repos, ghasRead, ghas, ghasReasons), nil
-	}
-	cache := derivationCache{store: c.derivations, connectorID: cfg[collect.ConnectorIDConfigKey]}
-	sources := c.collectRepositorySources(ctx, baseURL, instToken, repos, prior, appInventory, cfg["tfstate_aws_account_id"], cache)
-	cutPhase := cutInSBOM
-	if ctx.Err() != nil {
-		cutPhase = cutInSources
-	}
+	prior, appInventory, orgs := reads.prior, reads.apps, reads.orgs
+
+	// CI workflow IaC, Terraform, manifests and the harvest (the repository
+	// sources), and each repository's SBOM, which yields package assets and
+	// repo→package depends_on edges.
+	cache := derivationCache{store: c.derivations, connectorID: cfg[collect.ConnectorIDConfigKey], heads: reads.heads}
+	repoReads := c.readRepositories(ctx, phases, baseURL, instToken, repos, prior, appInventory, cfg["tfstate_aws_account_id"], cache)
+	sources, cutPhase := repoReads.sources, repoReads.cutPhase
 	if sources.Failed {
 		return collect.Result{}, fmt.Errorf("Collect: repository source scan panicked")
 	}
-
-	// Dependencies become graph nodes: each repo's SBOM yields package assets
-	// and repo→package depends_on edges. Runs after the source scan because
-	// that is what learns each repository's tree SHA.
-	pkgAssets, edges, sbomCoverage, sbomRollup := c.collectPackages(ctx, baseURL, instToken, repos, cache, sources.TreeSHAs)
+	if repoReads.sbomPanicked {
+		return collect.Result{}, fmt.Errorf("Collect: sbom phase panicked")
+	}
+	pkgAssets, edges, sbomCoverage, sbomRollup := repoReads.pkgAssets, repoReads.pkgEdges, repoReads.sbomCoverage, repoReads.sbomRollup
 	partialReasons := slices.Clone(ghasReasons)
 	if reason := sbomRollup.reason(); reason != "" {
 		log.FromContext(ctx).Warn().Int("read", sbomRollup.read).Int("deferred", sbomRollup.skipped).
@@ -676,24 +637,44 @@ func (c *Collector) doJSONLimit(req *http.Request, wantStatus int, out any, maxB
 	// Derive the rate-limit bucket from the installation token so concurrent
 	// syncs for different connectors track independently.
 	token := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
-	rs := getRateState(token)
+	ctx := req.Context()
+	rs := getRateStateFor(token, resourceOf(req))
+
+	// A GET whose last body is kept goes out conditionally (conditional.go).
+	var cached []byte
+	key := ""
+	if req.Method == http.MethodGet && wantStatus == http.StatusOK && c.etags != nil {
+		key = etagKey(req)
+		if etag, body, ok := c.etags.get(key); ok {
+			req.Header.Set("If-None-Match", etag)
+			cached = body
+		}
+	}
 
 	for attempt := 0; attempt < 3; attempt++ {
 		// Wait proactively if we're near the rate limit ceiling, or another
 		// request on this token was just told to back off.
-		if err := rs.waitIfNeeded(req.Context()); err != nil {
+		if err := rs.waitIfNeeded(ctx); err != nil {
+			countLimited(ctx)
 			return fmt.Errorf("doJSON: rate limit wait: %w", err)
 		}
-
-		resp, err := c.client.Do(req)
+		release, err := rs.acquire(ctx)
 		if err != nil {
 			return fmt.Errorf("doJSON: %w", err)
 		}
+		resp, err := c.client.Do(req)
+		if err != nil {
+			release()
+			return fmt.Errorf("doJSON: %w", err)
+		}
 		// Always update rate state from response headers, even on error responses.
-		rs.update(resp)
+		updateRateState(token, rs, resp)
+		countRequest(ctx, req, resp)
 
 		if wait, limited := secondaryLimit(resp); limited {
 			_ = resp.Body.Close()
+			release()
+			countSecondary(ctx)
 			// Out of attempts, or told to wait longer than this sync is
 			// willing to: the caller gets a rate-limit error at once and
 			// reports the work unread, rather than sleeping the job away.
@@ -709,36 +690,74 @@ func (c *Collector) doJSONLimit(req *http.Request, wantStatus int, out any, maxB
 		// connector sync).
 		if resp.StatusCode >= 500 && attempt < 2 {
 			_ = resp.Body.Close()
+			release()
 			select {
-			case <-req.Context().Done():
-				return req.Context().Err()
+			case <-ctx.Done():
+				return ctx.Err()
 			case <-time.After(time.Duration(attempt+1) * 500 * time.Millisecond):
 			}
 			req = retryClone(req)
 			continue
 		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != wantStatus {
-			return fmt.Errorf("doJSON: %w", &apiError{
-				status:      resp.StatusCode,
-				rateLimited: resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0",
-				message:     errorMessage(peekBody(resp)),
-			})
-		}
-		var body io.Reader = resp.Body
-		if maxBody > 0 {
-			body = io.LimitReader(resp.Body, maxBody+1)
-		}
-		cr := &countingReader{r: body}
-		if err := json.NewDecoder(cr).Decode(out); err != nil {
-			return fmt.Errorf("doJSON: decode: %w", err)
-		}
-		if maxBody > 0 && cr.n > maxBody {
-			return fmt.Errorf("doJSON: response larger than %d bytes", maxBody)
+		err = c.decodeResponse(ctx, resp, wantStatus, out, maxBody, key, cached)
+		release()
+		return err
+	}
+	return fmt.Errorf("doJSON: exceeded 3 attempts")
+}
+
+// decodeResponse checks resp's status and decodes its body into out. A 304 is
+// answered from the kept body; a body that came with an ETag is kept for the
+// next conditional request on key ("" keeps nothing).
+func (c *Collector) decodeResponse(ctx context.Context, resp *http.Response, wantStatus int, out any, maxBody int64, key string, cached []byte) error {
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotModified && cached != nil {
+		if err := json.Unmarshal(cached, out); err != nil {
+			c.etags.forget(key)
+			return fmt.Errorf("doJSON: decode kept body: %w", err)
 		}
 		return nil
 	}
-	return fmt.Errorf("doJSON: exceeded 3 attempts")
+	if resp.StatusCode != wantStatus {
+		c.etags.forget(key)
+		if resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0" {
+			countLimited(ctx)
+		}
+		return fmt.Errorf("doJSON: %w", &apiError{
+			status:      resp.StatusCode,
+			rateLimited: resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0",
+			message:     errorMessage(peekBody(resp)),
+		})
+	}
+	var body io.Reader = resp.Body
+	if maxBody > 0 {
+		body = io.LimitReader(resp.Body, maxBody+1)
+	}
+	if etag := resp.Header.Get("ETag"); key != "" && etag != "" {
+		head, err := io.ReadAll(io.LimitReader(body, etagMaxBody+1))
+		if err != nil {
+			return fmt.Errorf("doJSON: read: %w", err)
+		}
+		if len(head) <= etagMaxBody {
+			if maxBody > 0 && int64(len(head)) > maxBody {
+				return fmt.Errorf("doJSON: response larger than %d bytes", maxBody)
+			}
+			if err := json.Unmarshal(head, out); err != nil {
+				return fmt.Errorf("doJSON: decode: %w", err)
+			}
+			c.etags.put(key, etag, head)
+			return nil
+		}
+		body = io.MultiReader(bytes.NewReader(head), body)
+	}
+	cr := &countingReader{r: body}
+	if err := json.NewDecoder(cr).Decode(out); err != nil {
+		return fmt.Errorf("doJSON: decode: %w", err)
+	}
+	if maxBody > 0 && cr.n > maxBody {
+		return fmt.Errorf("doJSON: response larger than %d bytes", maxBody)
+	}
+	return nil
 }
 
 // retryClone prepares a request for another attempt. Cloning alone is not

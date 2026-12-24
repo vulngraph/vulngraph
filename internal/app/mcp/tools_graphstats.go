@@ -146,26 +146,34 @@ func loadedByType(ctx context.Context, cypher GraphCypher) (map[string]int64, ma
 			if t == "" || graphschema.IsSentinelNodeType(t) {
 				continue
 			}
-			out[t] += countValue(row["c"])
+			n, err := countValue(row["c"])
+			if err != nil {
+				return nil, nil, fmt.Errorf("loadedByType %s: %w", name, err)
+			}
+			out[t] += n
 		}
 		counted[name] = true
 	}
 	return out, counted, nil
 }
 
-// countValue reads a count cell, whatever numeric type the engine gave it.
-func countValue(v any) int64 {
+// countValue reads a count cell, whatever integer type the engine gave it.
+// Any other value is an error: read as 0 it would show a loaded type as
+// pruned.
+func countValue(v any) (int64, error) {
 	switch n := v.(type) {
 	case int64:
-		return n
+		return n, nil
 	case int:
-		return int64(n)
+		return int64(n), nil
 	case int32:
-		return int64(n)
+		return int64(n), nil
+	case uint32:
+		return int64(n), nil
 	case uint64:
-		return int64(n)
+		return int64(n), nil
 	case float64:
-		return int64(n)
+		return int64(n), nil
 	}
-	return 0
+	return 0, fmt.Errorf("count cell %v (%T) is not a number", v, v)
 }

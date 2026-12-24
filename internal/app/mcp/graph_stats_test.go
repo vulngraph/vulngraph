@@ -92,6 +92,7 @@ func TestGetGraphStats_NeverBuiltGraphIsNotReadyAndHasNoAge(t *testing.T) {
 // typeCountCypher answers the per-label count queries get_graph_stats runs.
 type typeCountCypher struct {
 	err     error
+	oddCell bool // answer a count cell that is not a number
 	queries []string
 }
 
@@ -101,6 +102,8 @@ func (c *typeCountCypher) RunCypher(_ context.Context, q string, _, _ int) (expl
 		return explore.Result{}, c.err
 	}
 	switch {
+	case c.oddCell:
+		return explore.Result{Rows: []map[string]any{{"asset_type": "security_group", "c": "298"}}}, nil
 	case strings.Contains(q, "(n:Asset)"):
 		return explore.Result{Rows: []map[string]any{{"asset_type": "security_group", "c": float64(298)}, {"asset_type": "internet", "c": float64(1)}}}, nil
 	case strings.Contains(q, "(n:Repo)"):
@@ -153,4 +156,6 @@ func TestGetGraphStats_ComparesLoadedWithInventoryPerType(t *testing.T) {
 	require.NotEmpty(t, got["by_type_reason"])
 	got = coverageOf(t, &typeCountCypher{}, typeSummary{err: errors.New("clickhouse down")})
 	require.Equal(t, false, got["by_type_known"])
+	got = coverageOf(t, &typeCountCypher{oddCell: true}, typeSummary{})
+	require.Equal(t, false, got["by_type_known"], "a count the server cannot read is unknown, not 0")
 }

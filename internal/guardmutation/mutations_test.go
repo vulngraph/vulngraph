@@ -11951,6 +11951,13 @@ var mutations = []Mutation{
 		Why:  "a cluster cursor past the end reports total_checks 0, which reads as no checks at all",
 	},
 	{
+		Guard: "TestGetGraphStats_ComparesLoadedWithInventoryPerType", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_graphstats.go",
+		Old:  "\treturn 0, fmt.Errorf(\"count cell %v (%T) is not a number\", v, v)\n",
+		New:  "\treturn 0, nil\n",
+		Why:  "a count cell of an unexpected type reads as 0 loaded, so a loaded type looks pruned",
+	},
+	{
 		Guard: "TestEveryPagedToolPagesARealList", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_compliance.go",
 		Old:  "\t\treturn \"items\"\n",

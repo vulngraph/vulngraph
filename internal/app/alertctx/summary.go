@@ -18,11 +18,16 @@ func finish(ac *AssetContext) {
 			where = append(where, v)
 		}
 	}
-	if a.Environment != "" && a.Environment != string(asset.EnvUnknown) {
+	if a.Environment != "" {
 		where = append(where, "env "+a.Environment)
 	}
-	if a.Owner != "" {
+	switch {
+	case a.Owner != "":
 		where = append(where, "owner "+a.Owner)
+	case a.OwnerSource == OwnerUnknown:
+		where = append(where, "owner unknown")
+	case a.OwnerSource == string(asset.OwnerSourceNone):
+		where = append(where, "unowned")
 	}
 	head := a.Type + " " + a.Name
 	if len(where) > 0 {

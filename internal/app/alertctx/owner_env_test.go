@@ -79,6 +79,25 @@ func TestContext_OwnerComesFromTheResolver(t *testing.T) {
 	assert.Equal(t, OwnerUnknown, got.OwnerSource, "no resolver wired is unknown, never unowned")
 }
 
+func TestSummary_SaysWhenEnvironmentOrOwnerIsUnknown(t *testing.T) {
+	untagged := asset.Asset{ID: "i-0123456789abcdef0", Name: "web-1", Type: "ec2_instance"}
+	store := &fakeStore{assets: []asset.Asset{untagged}}
+	summary := func(svc *Service) string {
+		res, err := svc.Context(context.Background(), []string{untagged.ID})
+		require.NoError(t, err)
+		require.Len(t, res.Assets, 1)
+		return res.Assets[0].Summary
+	}
+
+	s := summary(newSvc(store, fakeBlast{}, fakeFindings{}).WithOwners(fakeOwners{err: errors.New("ch down")}, nil))
+	assert.Contains(t, s, "env unknown")
+	assert.Contains(t, s, "owner unknown")
+
+	s = summary(newSvc(store, fakeBlast{}, fakeFindings{}).WithOwners(fakeOwners{}, nil))
+	assert.Contains(t, s, "unowned")
+	assert.NotContains(t, s, "owner unknown")
+}
+
 func TestContext_OwnerHonoursTheConfiguredTagKeys(t *testing.T) {
 	a := asset.Asset{ID: "i-0123456789abcdef0", Name: "web-1", Type: "ec2_instance", Tags: map[string]string{"cost-center": "Billing", "team": "payments"}}
 	svc := newSvc(&fakeStore{assets: []asset.Asset{a}}, fakeBlast{}, fakeFindings{}).

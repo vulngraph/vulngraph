@@ -50,10 +50,13 @@ func (tagOwners) ResolveOwner(_ context.Context, a asset.Asset, keys []string) (
 	return asset.ResolveOwnership(a, asset.OwnershipEvidence{}, keys), nil
 }
 
-// TestEnvironmentAndOwnerAgreeAcrossSurfaces: an alert's context, the decide
-// context pack and GET /api/assets/{id} name the same environment, with the
-// same evidence, and the same owner for the same asset.
-func TestEnvironmentAndOwnerAgreeAcrossSurfaces(t *testing.T) {
+// TestEnvironmentAndTagOwnerAgreeAcrossSurfaces: an alert's context, the
+// decide context pack and GET /api/assets/{id} name the same environment,
+// with the same evidence, for the same asset. Owner agreement is checked
+// only for owners that come from tags: the pack carries the raw owner tag,
+// not the resolver's CODEOWNERS or IaC owner, so for an untagged asset the
+// alert and the asset page can name an owner the pack does not.
+func TestEnvironmentAndTagOwnerAgreeAcrossSurfaces(t *testing.T) {
 	keys := asset.OwnerTagKeys([]string{"cost-center"})
 	cases := map[string]asset.Asset{
 		"tagged prod, mixed case":  {Tags: map[string]string{"Environment": "Production", "Owner": "Payments"}},

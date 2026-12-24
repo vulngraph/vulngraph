@@ -98,7 +98,7 @@ export function FindingDetail() {
       {/* True-severity belief — the headline "is this REALLY this severe?" verdict
           with its grounded evidence chain. Leads the body: it frames the
           score factors below, and can re-frame the raw score itself. */}
-      <BeliefPanel belief={belief.data} blastUnmeasured={f.blast?.known === false} />
+      <BeliefPanel belief={belief.data} />
 
       {/* Attack-path narrative — the plain-English risk story, leads everything */}
       {f.narrative && (

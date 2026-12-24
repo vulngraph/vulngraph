@@ -11712,8 +11712,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestReconcile_ModeledPathIsNotConfirmed", Pkg: "./internal/app/belief",
 		File: "internal/app/belief/reconcile.go",
-		Old:  "enrich.ReachModeled(in.MustFixReason) && !in.PageFloor {\n\t\tconfidence, status = ConfidenceMedium, StatusProposed\n",
-		New:  "enrich.ReachModeled(in.MustFixReason) && !in.PageFloor {\n\t\tconfidence, status = ConfidenceHigh, StatusConfirmed\n",
+		Old:  "\t\tif enrich.ReachModeled(in.MustFixReason) {\n",
+		New:  "\t\tif false && enrich.ReachModeled(in.MustFixReason) {\n",
 		Why:  "a must-fix resting on a modeled internet path is stamped confirmed at high confidence, as if the path had been observed",
 	},
 	{
@@ -12966,8 +12966,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestReconcile_UnmeasuredEvidenceIsNotConfirmed", Pkg: "./internal/app/belief",
 		File: "internal/app/belief/reconcile.go",
-		Old:  "enrich.ReasonLeavesEvidenceUnmeasured(in.MustFixReason) && !in.PageFloor {\n\t\tconfidence, status = ConfidenceMedium, StatusProposed\n",
-		New:  "enrich.ReasonLeavesEvidenceUnmeasured(in.MustFixReason) && !in.PageFloor {\n\t\tconfidence, status = ConfidenceHigh, StatusConfirmed\n",
+		Old:  "\t\tif enrich.ReasonLeavesEvidenceUnmeasured(in.MustFixReason, walkable) {\n",
+		New:  "\t\tif false && enrich.ReasonLeavesEvidenceUnmeasured(in.MustFixReason, walkable) {\n",
 		Why:  "an elevated verdict whose blast radius was never measured reads CONFIRMED on the true-severity chip",
 	},
 	{
@@ -13053,6 +13053,55 @@ var mutations = []Mutation{
 		Old:  "\tif msg := cypher.UnboundParameters(req.Query); msg != \"\" {\n",
 		New:  "\tif msg := cypher.UnboundParameters(req.Query); false && msg != \"\" {\n",
 		Why:  "POST /api/graph/cypher sends a query with $id to the worker instead of a 400 naming it",
+	},
+	{
+		Guard: "TestReconcile_UnmeasuredEvidenceIsNotConfirmed", Pkg: "./internal/app/belief",
+		File: "internal/app/belief/reconcile.go",
+		Old:  "\t\twalkable := graphschema.BlastUnwalkedSeedReason(in.ResourceType, in.ResourceID) == \"\"\n",
+		New:  "\t\twalkable := graphschema.BlastUnwalkedSeedReason(in.ResourceType, in.ResourceID) == \"\" || true\n",
+		Why:  "a package's blast, unmeasured by construction, withholds confirmation from a KEV must-fix package",
+	},
+	{
+		Guard: "TestReconcile_PageFloorIsAlwaysCited", Pkg: "./internal/app/belief",
+		File: "internal/app/belief/reconcile.go",
+		Old:  "\tif in.PageFloor {\n\t\tev = append(ev, Evidence{",
+		New:  "\tif false && in.PageFloor {\n\t\tev = append(ev, Evidence{",
+		Why:  "a page floor that left the severity unchanged is not cited, so nothing shows what confirms the verdict",
+	},
+	{
+		Guard: "TestReconcile_OneNotConfirmedSuffix", Pkg: "./internal/app/belief",
+		File: "internal/app/belief/reconcile.go",
+		Old:  "\t\t\tclaim += \" — \" + strings.Join(why, \", and \") + \", so the verdict is not confirmed\"\n",
+		New:  "\t\t\tfor _, w := range why {\n\t\t\t\tclaim += \" — \" + strings.TrimSpace(w) + \", so the verdict is not confirmed\"\n\t\t\t}\n",
+		Why:  "a belief with a modeled path and an unmeasured blast says \"not confirmed\" twice",
+	},
+	{
+		Guard: "TestReasonLeavesEvidenceUnmeasured", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/mustfix_blast.go",
+		Old:  "\tfor _, part := range strings.Split(reason, \" · \") {\n",
+		New:  "\tif strings.Contains(reason, \"unknown\") {\n\t\treturn true\n\t}\n\tfor _, part := range strings.Split(reason, \" · \") {\n",
+		Why:  "a word match catches the leaked public secret whose validity is unknown and downgrades its must-fix",
+	},
+	{
+		Guard: "TestReasonLeavesEvidenceUnmeasured", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/mustfix_blast.go",
+		Old:  "\t\t\tif blastWalkable {\n\t\t\t\treturn true\n",
+		New:  "\t\t\tif blastWalkable || true {\n\t\t\t\treturn true\n",
+		Why:  "a sink's unmeasured-by-construction blast reads as an evidence gap",
+	},
+	{
+		Guard: "TestBlastLowerBoundNoteFor", Pkg: "./internal/graphschema",
+		File: "internal/graphschema/blast.go",
+		Old:  "\tif count >= BlastNodeBudget {\n\t\treturn BlastBudgetNote\n",
+		New:  "\tif false && count >= BlastNodeBudget {\n\t\treturn BlastBudgetNote\n",
+		Why:  "a decision cut at the 500-asset budget is described as an AWS identity's unmodelled grants",
+	},
+	{
+		Guard: "TestBlastAdjacency_CappedWalkIsALowerBound", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/blast_adjacency.go",
+		Old:  "\t\t\t\t\treturn blastRadiusCountCap, cappedLowerBound(a.lowerBound(seen)), nil\n",
+		New:  "\t\t\t\t\treturn blastRadiusCountCap, a.lowerBound(seen), nil\n",
+		Why:  "the engine's capped count of 500 reads as a whole measurement, so the factor and reason drop \"at least\"",
 	},
 }
 

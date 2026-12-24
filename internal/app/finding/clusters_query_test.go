@@ -17,8 +17,9 @@ func TestClustersQuery_GroupsBySourceAndCheck(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			q, _ := clustersQuery(f)
-			compact := strings.Join(strings.Fields(q), " ")
-			require.True(t, strings.Contains(compact, "GROUP BY source, check_id") || strings.Contains(compact, "GROUP BY source,check_id"), q)
+			// One spacing for both query forms: single spaces, none after a comma.
+			compact := strings.ReplaceAll(strings.Join(strings.Fields(q), " "), ", ", ",")
+			require.Contains(t, compact, "GROUP BY source,check_id", q)
 			require.NotContains(t, compact, "any(source)")
 			require.NotContains(t, compact, "uniq(resource_id)")
 		})

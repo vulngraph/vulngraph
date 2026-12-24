@@ -108,7 +108,7 @@ func refineBlastRadius(details map[string]any) string {
 		return "unmeasured (lookup failed)"
 	}
 	if floor, _ := details["blast_radius_lower_bound"].(bool); floor {
-		return fmt.Sprintf("at least %v assets (a lower bound: %s)", details["blast_radius"], graphschema.BlastLowerBoundNote)
+		return fmt.Sprintf("at least %v assets (a lower bound: %s)", details["blast_radius"], graphschema.BlastLowerBoundNoteFor(detailInt(details["blast_radius"])))
 	}
 	return fmt.Sprintf("%v assets", details["blast_radius"])
 }
@@ -198,4 +198,16 @@ func (h *RefineHandler) Refine(w http.ResponseWriter, r *http.Request) {
 		out.Text("_The model returned an empty reply. Try rephrasing the question._")
 	}
 	out.Done()
+}
+
+// detailInt is a numeric audit detail as an int: a decoded JSON number is a
+// float64, one built in memory an int.
+func detailInt(v any) int {
+	switch n := v.(type) {
+	case float64:
+		return int(n)
+	case int:
+		return n
+	}
+	return 0
 }

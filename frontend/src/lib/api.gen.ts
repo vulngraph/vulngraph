@@ -3728,7 +3728,7 @@ export interface components {
             /** @description Open findings classed safe to fix (`safety_class` safe) in the pipeline band or above: the Findings Quick wins tab's set (`safe=true` with `min_score` at the pipeline threshold). */
             quick_wins: number;
         };
-        /** @description All findings of one check collapsed into a single triage row. */
+        /** @description All findings of one check from one source collapsed into a single triage row; resources are counted exactly. */
         FindingCluster: {
             check_id: string;
             title: string;
@@ -5020,7 +5020,7 @@ export interface components {
             blast_radius: number;
             /** @description False when at least one finding in this cluster had a failed blast-radius walk. blast_radius is a max across the cluster's findings, so it must never be read as "small" when the true state is "partially unmeasured" — render as unmeasured, not a trustworthy 0. */
             blast_radius_known?: boolean;
-            /** @description True when any finding's blast-radius walk was a lower bound (it held an AWS IAM role or user, whose data-plane access and sts:AssumeRole grants on roles outside the inventory are not modelled): the cluster reaches at least blast_radius assets, maybe more. Render "at least N", never a small reach. */
+            /** @description True when any finding's blast-radius walk was a lower bound: it held an AWS IAM role or user, whose data-plane access and sts:AssumeRole grants on roles outside the inventory are not modelled, or it stopped at its 500-asset budget (blast_radius is then 500). The cluster reaches at least blast_radius assets, maybe more. Render "at least N", never a small reach. */
             blast_radius_lower_bound?: boolean;
             cove_concerns?: string[];
             /** @description Most cautious safe-to-fix band across the cluster — safe | caution | risky. */
@@ -7397,7 +7397,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Findings collapsed into one cluster per check. The filters narrow the instances before they are grouped, so `total_checks` and `truncated` describe the filtered set. */
+            /** @description Findings collapsed into one cluster per check and source (an IaC declaration of a check is a cluster of its own). The filters narrow the instances before they are grouped, so `total_checks` and `truncated` describe the filtered set. */
             200: {
                 headers: {
                     [name: string]: unknown;

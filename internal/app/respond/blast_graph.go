@@ -151,7 +151,7 @@ func lineageReachHint(b BlastSummary, sc *SupplyChainPath) string {
 }
 
 // truncatedWalkFloor is why a walk cut at its node budget is a lower bound.
-const truncatedWalkFloor = "the walk stopped at its node budget, so more may be reachable"
+const truncatedWalkFloor = graphschema.BlastBudgetNote
 
 func summarizeBlast(br asset.BlastRadius, known bool, risk reachRisk) BlastSummary {
 	reachable := reachableAssets(br.Assets)

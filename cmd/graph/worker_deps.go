@@ -160,7 +160,7 @@ func (b beliefFormer) FormBeliefs(ctx context.Context, ins []enrich.BeliefInput)
 	out := make([]belief.SeverityInputs, len(ins))
 	for i, in := range ins {
 		out[i] = belief.SeverityInputs{
-			FindingID: in.FindingID, ResourceID: in.ResourceID,
+			FindingID: in.FindingID, ResourceID: in.ResourceID, ResourceType: in.ResourceType,
 			Score: in.Score, Band: in.Band,
 			MustFixClass: in.MustFixClass, MustFixReason: in.MustFixReason,
 			TrustEntry: in.TrustEntry, PageFloor: in.PageFloor, HighFloor: in.HighFloor,

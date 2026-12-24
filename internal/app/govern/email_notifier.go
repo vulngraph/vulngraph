@@ -294,7 +294,7 @@ func blastRadiusText(r approvalRequest) string {
 		return strconv.Itoa(r.BlastRadius) + " (blast-radius walk failed — unmeasured)"
 	}
 	if r.BlastRadiusLowerBound {
-		return "at least " + strconv.Itoa(r.BlastRadius) + " (a lower bound: " + graphschema.BlastLowerBoundNote + ")"
+		return "at least " + strconv.Itoa(r.BlastRadius) + " (a lower bound: " + graphschema.BlastLowerBoundNoteFor(r.BlastRadius) + ")"
 	}
 	return strconv.Itoa(r.BlastRadius)
 }

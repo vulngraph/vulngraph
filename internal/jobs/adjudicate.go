@@ -147,6 +147,7 @@ func (w *AdjudicateWorker) Work(ctx context.Context, _ *river.Job[AdjudicateArgs
 		si := belief.SeverityInputs{
 			FindingID:     f.ID,
 			ResourceID:    f.ResourceID,
+			ResourceType:  f.ResourceType,
 			Score:         f.Score,
 			Band:          f.ScoreBand,
 			MustFixClass:  f.MustFixClass,

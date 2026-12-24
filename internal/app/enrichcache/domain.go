@@ -110,7 +110,13 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // never qualifies, and an IAM role is risky only on observed recent use. A
 // routine finding whose own check observed public access says so in its reason,
 // and a directly exposed one's reach factor says observed rather than modeled.
-const LogicVersion = "v18"
+// v19: a must-fix or elevated belief whose reason names evidence that was not
+// measured (a KEV package's deployment, an escalation target, or a walkable
+// resource's blast) is proposed rather than confirmed unless a page floor
+// confirms it, and a page floor is always cited; a blast walk cut at its
+// 500-asset budget is a floor ("at least 500"); the signal floor's factor no
+// longer says the resource has no graph edges.
+const LogicVersion = "v19"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

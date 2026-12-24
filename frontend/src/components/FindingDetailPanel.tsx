@@ -93,7 +93,7 @@ function PanelBody({ findingId, onClose }: { findingId: string; onClose: () => v
                 verdict, same as the full detail page. Leads the body
                 for the same reason it does there: it can re-frame the score
                 below. */}
-            <BeliefPanel belief={belief.data} blastUnmeasured={f.blast?.known === false} />
+            <BeliefPanel belief={belief.data} />
 
             {/* Risk story — the plain-English "why this matters", leads the body */}
             {f.narrative && (

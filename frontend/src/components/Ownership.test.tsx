@@ -83,7 +83,7 @@ test("owner and environment filters list facet counts and report changes", async
 // A declaring repository is named as one, an email as the address, a team as
 // @team; an email and a team sharing a local part are never merged.
 test("owner display names repositories, emails and teams apart", () => {
-  expect(ownerDisplay("repo:clickhouse/infra")).toBe("repository: clickhouse/infra");
+  expect(ownerDisplay("repo:example-org/infra")).toBe("repository: example-org/infra");
   expect(ownerDisplay("alice@example.com")).toBe("alice@example.com");
   expect(ownerDisplay("alice")).toBe("@alice");
 });

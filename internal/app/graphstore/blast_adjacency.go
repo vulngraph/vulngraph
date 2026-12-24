@@ -244,7 +244,7 @@ func (a *blastAdjacency) measure(ctx context.Context, seed string, depth int) (n
 				}
 				seen[neighbor.id] = true
 				if len(seen)-1 >= blastRadiusCountCap {
-					return blastRadiusCountCap, a.lowerBound(seen), nil
+					return blastRadiusCountCap, cappedLowerBound(a.lowerBound(seen)), nil
 				}
 				next = append(next, neighbor.id)
 			}
@@ -294,4 +294,13 @@ func countReached(seen map[string]bool, seed string, sentinel func(string) bool)
 		return 0, errOnlySentinels
 	}
 	return n, nil
+}
+
+// cappedLowerBound is why a walk stopped at its budget is a floor: an
+// identity's unmodelled grants when it holds one, else the budget itself.
+func cappedLowerBound(identity string) string {
+	if identity != "" {
+		return identity
+	}
+	return graphschema.BlastBudgetNote
 }

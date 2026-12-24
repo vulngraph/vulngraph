@@ -20,8 +20,8 @@ func TestOwnerPart_NamesTheResolvedOwner(t *testing.T) {
 	}{
 		{"resource tag", respond.Provenance{Owner: "payments"}, "owner=" + fence("payments")},
 		{"resolved from CODEOWNERS",
-			respond.Provenance{Routed: respond.RoutedOwner{Team: "clickpipes", Source: "codeowners", Confidence: "low"}},
-			"owner=" + fence("clickpipes") + " (resolved from codeowners, low confidence)"},
+			respond.Provenance{Routed: respond.RoutedOwner{Team: "payments-team", Source: "codeowners", Confidence: "low"}},
+			"owner=" + fence("payments-team") + " (resolved from codeowners, low confidence)"},
 		{"resolved to nobody", respond.Provenance{Routed: respond.RoutedOwner{Source: "none"}}, "owner=none (owner resolution ran and found no owner)"},
 		{"not resolved yet", respond.Provenance{}, "owner=unknown"},
 	}
@@ -33,7 +33,7 @@ func TestOwnerPart_NamesTheResolvedOwner(t *testing.T) {
 }
 
 func TestProvenanceLine_CarriesTheResolvedOwner(t *testing.T) {
-	p := respond.Provenance{Connector: "aws", Routed: respond.RoutedOwner{Team: "clickpipes", Source: "codeowners", Confidence: "low"}}
+	p := respond.Provenance{Connector: "aws", Routed: respond.RoutedOwner{Team: "payments-team", Source: "codeowners", Confidence: "low"}}
 	line := provenanceLine(p)
 	require.Contains(t, line, "resolved from codeowners")
 	require.NotContains(t, line, "owner=unknown")

@@ -1,6 +1,7 @@
 package belief
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -224,28 +225,58 @@ func TestReconcile_HighFloorNeverGroundsBelowHigh(t *testing.T) {
 	require.Equal(t, finding.SeverityCritical, mf.Severity)
 }
 
-// An elevated verdict whose reason says its blast or deployment was not
+// A must-fix or elevated verdict whose reason names evidence that was not
 // measured is proposed, not confirmed, unless a page floor confirms the
-// severity on its own (KEV, active compromise).
+// severity on its own (KEV, active compromise). A sink's blast (a package the
+// walk cannot leave) is unmeasured by construction and confirms as before,
+// and so does a leaked public credential whose validity is unknown.
 func TestReconcile_UnmeasuredEvidenceIsNotConfirmed(t *testing.T) {
 	now := time.Unix(0, 0)
+	const kevDeployUnknown = "known-exploited (KEV) vulnerable package — where it runs is unknown (no lineage resolved its deployment), so its reach is unmeasured; held at elevated until a deployment is observed"
 	cases := []struct {
-		name       string
-		reason     string
-		pageFloor  bool
-		wantStatus string
+		name         string
+		class        string
+		resourceType string
+		reason       string
+		pageFloor    bool
+		wantStatus   string
 	}{
-		{"blast unmeasured", "assumable from an internet-exposed asset · blast radius unmeasured", false, StatusProposed},
-		{"deployment unknown", "known-exploited (KEV) vulnerable package — where it runs is unknown", false, StatusProposed},
-		{"page floor confirms", "assumable from an internet-exposed asset · blast radius unmeasured", true, StatusConfirmed},
-		{"fully measured", "active privilege-escalation path · blast radius 12", false, StatusConfirmed},
+		{"walkable blast unmeasured", "elevated", "iam_role", "active privilege-escalation path · blast radius unmeasured", false, StatusProposed},
+		{"stale sweep", "elevated", "ec2_instance", "active privilege-escalation path · blast radius unmeasured: no current correlation sweep covers this resource", false, StatusProposed},
+		{"KEV deployment unknown", "elevated", "package", kevDeployUnknown, false, StatusProposed},
+		{"sink blast is no gap", "elevated", "package", "active privilege-escalation path · blast radius unmeasured", false, StatusConfirmed},
+		{"page floor confirms", "elevated", "iam_role", "active privilege-escalation path · blast radius unmeasured", true, StatusConfirmed},
+		{"fully measured", "must_fix", "iam_role", "active privilege-escalation path · blast radius 12", false, StatusConfirmed},
+		{"leaked secret, validity unknown", "must_fix", "github_repo", "credential exposed in acme/app — not a test-mode key, validity unknown (GitHub has not reported whether it still works), so graded as urgent; readable by anyone", false, StatusConfirmed},
+		{"contained is never downgraded", "contained", "iam_role", "blast radius unmeasured", false, StatusConfirmed},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			b := Reconcile(SeverityInputs{FindingID: "f", ResourceID: "r", Score: 65, Band: "high",
-				MustFixClass: "elevated", MustFixReason: c.reason, PageFloor: c.pageFloor}, now)
+			b := Reconcile(SeverityInputs{FindingID: "f", ResourceID: "r", ResourceType: c.resourceType, Score: 65, Band: "high",
+				MustFixClass: c.class, MustFixReason: c.reason, PageFloor: c.pageFloor}, now)
 			require.Equal(t, c.wantStatus, b.Status)
 			require.NoError(t, b.Validate())
 		})
 	}
+}
+
+// A page floor is cited whether or not it moved the severity, so a reader
+// can see what confirms the verdict.
+func TestReconcile_PageFloorIsAlwaysCited(t *testing.T) {
+	b := Reconcile(SeverityInputs{FindingID: "f", ResourceID: "r", Score: 95, Band: "page", MustFixClass: "must_fix",
+		MustFixReason: "known-exploited (KEV)", PageFloor: true}, time.Unix(0, 0))
+	var facts []string
+	for _, e := range b.Evidence {
+		facts = append(facts, e.Fact)
+	}
+	require.Contains(t, facts, "page_floor")
+	require.NotContains(t, b.Claim, "floors it at", "a floor that changed nothing adds no claim")
+}
+
+// Both gaps at once give one "not confirmed" clause, not two.
+func TestReconcile_OneNotConfirmedSuffix(t *testing.T) {
+	b := Reconcile(SeverityInputs{FindingID: "f", ResourceID: "r", ResourceType: "iam_role", Score: 65, Band: "high", MustFixClass: "elevated",
+		MustFixReason: "modeled internet path (weighted distance 1) · active privilege-escalation path · blast radius unmeasured"}, time.Unix(0, 0))
+	require.Equal(t, StatusProposed, b.Status)
+	require.Equal(t, 1, strings.Count(b.Claim, "not confirmed"), b.Claim)
 }

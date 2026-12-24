@@ -133,7 +133,8 @@ components:
         responses:
           '200':
             description: >-
-              Findings collapsed into one cluster per check. The filters narrow
+              Findings collapsed into one cluster per check and source (an IaC
+              declaration of a check is a cluster of its own). The filters narrow
               the instances before they are grouped, so `total_checks` and
               `truncated` describe the filtered set.
             content:
@@ -429,7 +430,7 @@ components:
           items: { $ref: '#/components/schemas/FindingCluster' }
     FindingCluster:
       type: object
-      description: All findings of one check collapsed into a single triage row.
+      description: All findings of one check from one source collapsed into a single triage row; resources are counted exactly.
       required: [check_id, title, severity, max_score, instances, resources, known_exploited, last_detected, remediation_differs]
       properties:
         check_id: { type: string }

@@ -12,6 +12,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/memory"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/internal/policy"
 )
 
@@ -73,6 +74,11 @@ func TestRefineBlastRadius_LowerBound(t *testing.T) {
 	require.Equal(t, "2 assets", refineBlastRadius(map[string]any{"blast_radius_known": true, "blast_radius": 2}))
 	got := refineBlastRadius(map[string]any{"blast_radius_known": true, "blast_radius": 1, "blast_radius_lower_bound": true})
 	require.True(t, strings.HasPrefix(got, "at least 1 assets (a lower bound: "), got)
+	require.Contains(t, got, graphschema.BlastLowerBoundNote)
+	// A count at the walk's budget was cut by it, stored as a JSON number.
+	capped := refineBlastRadius(map[string]any{"blast_radius_known": true, "blast_radius": float64(graphschema.BlastNodeBudget), "blast_radius_lower_bound": true})
+	require.Contains(t, capped, graphschema.BlastBudgetNote)
+	require.NotContains(t, capped, "AWS identity")
 	require.Equal(t, "unmeasured (lookup failed)",
 		refineBlastRadius(map[string]any{"blast_radius_known": false, "blast_radius": 0, "blast_radius_lower_bound": true}))
 }

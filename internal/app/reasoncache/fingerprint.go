@@ -103,7 +103,16 @@ type FingerprintInput struct {
 // under v2 could say "the graph shows the role is not privileged" or cite a
 // measured zero blast radius for a package; they re-reason on their next
 // Decide, at the same bounded cost as v2.
-const LogicVersion = "v3"
+//
+// v4: the decide prompt frames an IaC finding as declared in code, never
+// observed exposure; its Provenance line names the owner enrichment resolved
+// (with its source and confidence) where it said owner=unknown; and the system
+// prompt tells the model to describe evidence in plain words, never quoting
+// field names or restating the notes that define them. Plans cached under v3
+// could call a declared attribute confirmed exposure, an owned finding
+// unowned, or parrot "false there does not prove"; they re-reason on their
+// next Decide, at the same bounded cost as v2.
+const LogicVersion = "v4"
 
 // Fingerprint returns a stable hex sha256 over the canonical serialization of
 // in, prefixed with LogicVersion so a version bump invalidates every existing

@@ -83,7 +83,7 @@ type Repo interface {
 
 // maxNodeBudget bounds a walk's reachable nodes, the seed not among them (as
 // the engine's cap counts). Depth <= 0 walks graphschema.BlastDepthFor.
-const maxNodeBudget = 500
+const maxNodeBudget = graphschema.BlastNodeBudget
 
 type Service struct {
 	now            func() time.Time

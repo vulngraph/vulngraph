@@ -246,7 +246,7 @@ func execCypher(q GraphQuerier, query string, budget QueryBudget) (explore.Resul
 
 // blastRadiusCountCap is the node budget for blast-radius counting.
 // Covers all blastPoints() band thresholds (max meaningful band = 50+ nodes).
-const blastRadiusCountCap = 500
+const blastRadiusCountCap = graphschema.BlastNodeBudget
 
 // blastHop runs one blast-walk hop from frontier over every blastHopQueries
 // entry and returns each newly reached id (marking it in seen), stopping early

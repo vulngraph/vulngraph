@@ -3,6 +3,8 @@ package finding
 import (
 	"context"
 	"fmt"
+	"slices"
+	"sort"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
@@ -45,6 +47,22 @@ var ExpectedActivitySources = []string{
 	"iac",
 	"iac_terraform",
 	"ci_access",
+}
+
+// RetiredSources are producers that no longer run, whose findings remain.
+var RetiredSources = []string{"nuclei", "openvas", "qualys", "burp", "custom"}
+
+// KnownSources is every finding source, sorted: the automated producers
+// (ExpectedActivitySources), the ones with no activity SLA
+// (ExcludedActivitySources), which together hold every source the tree can
+// declare, and the retired ones whose findings remain.
+func KnownSources() []string {
+	out := append(slices.Clone(ExpectedActivitySources), RetiredSources...)
+	for s := range ExcludedActivitySources {
+		out = append(out, s)
+	}
+	sort.Strings(out)
+	return slices.Compact(out)
 }
 
 // ExcludedActivitySources is the other half of the conscious-decision pair
@@ -174,12 +192,9 @@ func (s *Service) SourceActivity(ctx context.Context) ([]SourceActivity, error) 
 	}
 	active := make([]SourceActivity, 0, len(live))
 	for _, activity := range live {
-		switch activity.Source {
-		case "nuclei", "openvas", "qualys", "burp", "custom":
-			// Retired producers retain historical findings, but cannot produce fresh
-			// activity and must not trigger a permanently stale-source alert.
-			continue
-		default:
+		// Retired producers retain historical findings, but cannot produce fresh
+		// activity and must not trigger a permanently stale-source alert.
+		if !slices.Contains(RetiredSources, activity.Source) {
 			active = append(active, activity)
 		}
 	}

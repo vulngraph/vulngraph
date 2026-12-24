@@ -11804,6 +11804,27 @@ var mutations = []Mutation{
 		Why:  "a paged review queue gives no next_cursor, so the clusters after the first page are unreachable",
 	},
 	{
+		Guard: "TestKnownProvidersCoverEveryProducer", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/domain.go",
+		Old:  "string(ProviderOCI), \"okta\", ProviderUnattributed,",
+		New:  "string(ProviderOCI), ProviderUnattributed,",
+		Why:  "a provider a collector writes is missing from KnownProviders, so MCP refuses a filter on it and its assets cannot be listed by provider",
+	},
+	{
+		Guard: "TestFilterEnums_RefuseUnknownValuesAndNameTheAllowed", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_list_args.go",
+		Old:  "if !ok || v == \"\" || slices.Contains(allowed, v) {",
+		New:  "if !ok || v == \"\" || slices.Contains(allowed, v) || len(allowed) > 0 {",
+		Why:  "list_assets type=ec2 or list_findings source=cloud returns an empty page with no error, which reads as \"there are none\"",
+	},
+	{
+		Guard: "TestFilterEnums_RefuseUnknownValuesAndNameTheAllowed", Pkg: "./internal/app/mcp",
+		File: "internal/app/finding/source_activity.go",
+		Old:  "\tfor s := range ExcludedActivitySources {\n\t\tout = append(out, s)\n\t}\n",
+		New:  "",
+		Why:  "a real finding source (aws_guardduty) is refused as unknown, so its findings cannot be filtered",
+	},
+	{
 		Guard: "TestEveryPagedToolPagesARealList", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_compliance.go",
 		Old:  "\t\treturn \"items\"\n",

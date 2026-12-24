@@ -3,8 +3,21 @@ package mcp
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 )
+
+// enumArg refuses a present, non-empty string argument that is not one of
+// allowed, naming the allowed values: a filter value nothing can match would
+// return an empty page indistinguishable from "there are none".
+func enumArg(args map[string]any, key string, allowed []string) error {
+	v, ok := args[key].(string)
+	if !ok || v == "" || slices.Contains(allowed, v) {
+		return nil
+	}
+	return fmt.Errorf("%w: %s %q is not a known value; one of: %s", errInvalidParams, key, v, strings.Join(allowed, ", "))
+}
 
 func boolProp(desc string) map[string]any {
 	return map[string]any{"type": "boolean", "description": desc}

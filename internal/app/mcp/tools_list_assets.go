@@ -49,8 +49,8 @@ func (h *Handler) WithAssetList(l AssetLister) *Handler {
 		InputSchema: objSchema(map[string]any{
 			"query":       strProp("optional search: IP, CIDR, ARN, instance id, image digest or repo:tag, name@version, org/name, DNS name or free text"),
 			"kind":        strProp("optional: resource, code, software or identity"),
-			"type":        strProp("optional: one asset type (ec2_instance, package, ...)"),
-			"provider":    strProp("optional: aws, gcp, azure, github, kubernetes, or 'unattributed' for assets tied to no cloud account (packages found in scanned images)"),
+			"type":        strProp("optional: one asset type (ec2_instance, package, ...); an unknown type is refused with the known ones"),
+			"provider":    strProp("optional: aws, gcp, azure, github, kubernetes, oci, cloudflare, okta, google, or 'unattributed' for assets tied to no cloud account (packages found in scanned images); any other value is refused"),
 			"account_id":  strListProp("optional: cloud account ids, any of"),
 			"region":      strListProp("optional: regions, any of"),
 			"tag":         strListProp("optional: tags, all of; each key=value, or key alone for any value (e.g. team=payments)"),
@@ -70,6 +70,9 @@ func (h *Handler) WithAssetList(l AssetLister) *Handler {
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			vals, err := listAssetsArgs.query(args)
 			if err != nil {
+				return nil, fmt.Errorf("list_assets: %w", err)
+			}
+			if err := assetEnums(args); err != nil {
 				return nil, fmt.Errorf("list_assets: %w", err)
 			}
 			if err := arrayArgs(args, vals, listAssetsArrays); err != nil {
@@ -104,6 +107,14 @@ func (h *Handler) WithAssetList(l AssetLister) *Handler {
 		},
 	})
 	return h
+}
+
+// assetEnums refuses a type or provider no asset can carry.
+func assetEnums(args map[string]any) error {
+	if err := enumArg(args, "type", asset.KnownTypes()); err != nil {
+		return err
+	}
+	return enumArg(args, "provider", asset.KnownProviders)
 }
 
 // withholdCrossAccount drops what an account-limited caller may not see on

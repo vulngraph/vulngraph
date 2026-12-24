@@ -1,6 +1,9 @@
 package asset
 
-import "slices"
+import (
+	"slices"
+	"sort"
+)
 
 // Kind is the broad class an asset type belongs to on the Assets page. It
 // answers "what is this": a deployed cloud or cluster resource, code, a piece
@@ -92,6 +95,17 @@ func KindOf(assetType string) Kind {
 		}
 	}
 	return KindResource
+}
+
+// KnownTypes is every asset type a kind lists, sorted: the types a list
+// filter can match.
+func KnownTypes() []string {
+	var out []string
+	for _, types := range KindTypes {
+		out = append(out, types...)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // ParseKind validates a kind name; ok is false for anything not in Kinds.

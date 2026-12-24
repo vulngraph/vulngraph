@@ -9,26 +9,28 @@ import (
 	"context"
 )
 
-const listResolvedVerdicts = `-- name: ListResolvedVerdicts :many
+const listResolvedVerdictsFor = `-- name: ListResolvedVerdictsFor :many
 SELECT finding_id, fingerprint FROM decision_verdicts
+WHERE finding_id = ANY($1::text[])
 `
 
-type ListResolvedVerdictsRow struct {
+type ListResolvedVerdictsForRow struct {
 	FindingID   string
 	Fingerprint string
 }
 
-// finding_id + the context fingerprint captured when the verdict was recorded, so
+// finding_id + the context fingerprint captured when the verdict was recorded,
+// for the given findings only (primary-key lookups, never the whole table), so
 // the queue can re-surface a resolved finding whose fingerprint has since changed.
-func (q *Queries) ListResolvedVerdicts(ctx context.Context) ([]ListResolvedVerdictsRow, error) {
-	rows, err := q.db.Query(ctx, listResolvedVerdicts)
+func (q *Queries) ListResolvedVerdictsFor(ctx context.Context, findingIds []string) ([]ListResolvedVerdictsForRow, error) {
+	rows, err := q.db.Query(ctx, listResolvedVerdictsFor, findingIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListResolvedVerdictsRow
+	var items []ListResolvedVerdictsForRow
 	for rows.Next() {
-		var i ListResolvedVerdictsRow
+		var i ListResolvedVerdictsForRow
 		if err := rows.Scan(&i.FindingID, &i.Fingerprint); err != nil {
 			return nil, err
 		}

@@ -31,7 +31,7 @@ func (s *Service) pendingTargets(ctx context.Context, findingIDs []string) (reso
 	if err != nil {
 		return resolveTargets{}, fmt.Errorf("pendingTargets: %w", err)
 	}
-	resolved, err := s.verdicts.ResolvedFingerprints(ctx)
+	resolved, err := s.verdicts.ResolvedFingerprints(ctx, findingIDs)
 	if err != nil {
 		return resolveTargets{}, fmt.Errorf("pendingTargets: %w", err)
 	}

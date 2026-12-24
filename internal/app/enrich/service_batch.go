@@ -62,6 +62,9 @@ func (s *Service) EnrichBatch(ctx context.Context, rows []finding.Finding) ([]Sc
 		}
 	}
 	sources := s.scoringSources(ctx, rows)
+	// The page's findings share identical reads (pageMemo); the scoring
+	// writes below run on the same ctx but read nothing through it.
+	ctx = withPageMemo(ctx)
 	prepared := make([]preparedEnrichment, 0, len(rows))
 	for _, f := range rows {
 		if err := ctx.Err(); err != nil {

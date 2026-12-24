@@ -148,7 +148,7 @@ func (h IdentityHygiene) Evaluate(ctx context.Context, f finding.Finding) (Facto
 	if rt != "iam_user" && rt != "iam_role" {
 		return Factor{}, false, nil
 	}
-	a, err := h.Assets.Get(ctx, f.ResourceID)
+	a, err := pageGet(ctx, h.Assets, f.ResourceID)
 	if err != nil {
 		return Factor{}, false, err // degrade: score without this source
 	}
@@ -240,7 +240,7 @@ func (h IdentityHygiene) humanMFAGap(ctx context.Context, roleID string) (int, s
 	if h.Edges == nil {
 		return 0, "", nil
 	}
-	edges, err := h.Edges.EdgesInto(ctx, roleID, "federated_access")
+	edges, err := pageEdges{h.Edges}.EdgesInto(ctx, roleID, "federated_access")
 	if err != nil {
 		return 0, "", fmt.Errorf("humanMFAGap: federated edges: %w", err)
 	}
@@ -256,7 +256,7 @@ func (h IdentityHygiene) humanMFAGap(ctx context.Context, roleID string) (int, s
 	if len(ids) == 0 {
 		return 0, "", nil
 	}
-	humans, err := h.Edges.ByIDs(ctx, ids)
+	humans, err := pageEdges{h.Edges}.ByIDs(ctx, ids)
 	if err != nil {
 		return 0, "", fmt.Errorf("humanMFAGap: human identities: %w", err)
 	}

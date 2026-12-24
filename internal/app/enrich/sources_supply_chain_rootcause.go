@@ -93,7 +93,7 @@ func (s SupplyChainExposure) baseImageRootCauses(ctx context.Context) (map[strin
 	out := map[string]rootCauseRef{}
 	cursor := ""
 	for range maxFleetListPages {
-		page, err := s.Fleets.List(ctx, finding.Filter{Source: baseImageSource, CheckID: baseImageRootCauseID, Limit: fleetListPageLimit, Cursor: cursor})
+		page, err := pageFleets{s.Fleets}.List(ctx, finding.Filter{Source: baseImageSource, CheckID: baseImageRootCauseID, Limit: fleetListPageLimit, Cursor: cursor})
 		if err != nil {
 			return nil, fmt.Errorf("baseImageRootCauses: %w", err)
 		}

@@ -3,6 +3,7 @@ package correlate
 import (
 	"encoding/binary"
 	"fmt"
+	"maps"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
@@ -10,13 +11,33 @@ import (
 // Private, process-local frames avoid reparsing JSON on every rule replay.
 // References keep the original JSON byte charge for context/page admission.
 // The encoding is not a durable format or an external input protocol.
-func appendStagedSourceFrame(dst []byte, row asset.Asset) []byte {
-	dst = append(dst, 1)
+//
+// A row whose identity policies a projected read drops (projectsContextPolicies)
+// is a version 2 frame: the row without `policies`, then the policies alone.
+// head is the length of everything before them, so a projected read reads and
+// decodes only the head, never the documents that are the bulk of the row.
+// For a version 1 frame head is the whole frame.
+func appendStagedSourceFrame(dst []byte, row asset.Asset) (frame []byte, head int) {
+	start := len(dst)
+	split := projectsContextPolicies(row)
+	metadata := row.Metadata
+	if split {
+		dst = append(dst, 2)
+		metadata = maps.Clone(row.Metadata)
+		delete(metadata, "policies")
+	} else {
+		dst = append(dst, 1)
+	}
 	for _, value := range []string{row.ID, row.Name, row.Type, row.AccountID, row.PublicIP, row.PrivateIP, row.Domain} {
 		dst = appendFrameString(dst, value)
 	}
 	dst = appendFrameMap(dst, row.Tags)
-	return appendFrameMap(dst, row.Metadata)
+	dst = appendFrameMap(dst, metadata)
+	head = len(dst) - start
+	if split {
+		dst = appendFrameString(dst, row.Metadata["policies"])
+	}
+	return dst, head
 }
 
 func appendFrameString(dst []byte, value string) []byte {
@@ -95,13 +116,33 @@ func (r *stagedFrameReader) values() map[string]string {
 	return values
 }
 
+// decodeStagedSourceFrame decodes a whole frame.
 func decodeStagedSourceFrame(data []byte, row *asset.Asset) error {
-	if len(data) == 0 || data[0] != 1 {
+	return decodeFrame(data, row, false)
+}
+
+// decodeStagedSourceHead decodes the head of a frame (appendStagedSourceFrame):
+// a version 2 row without its identity policies, a version 1 row whole.
+func decodeStagedSourceHead(data []byte, row *asset.Asset) error {
+	return decodeFrame(data, row, true)
+}
+
+func decodeFrame(data []byte, row *asset.Asset, headOnly bool) error {
+	if len(data) == 0 || (data[0] != 1 && data[0] != 2) {
 		return fmt.Errorf("invalid staged source frame version")
 	}
+	split := data[0] == 2
 	r := stagedFrameReader{data: data[1:]}
 	*row = asset.Asset{ID: r.text(), Name: r.text(), Type: r.text(), AccountID: r.text(), PublicIP: r.text(), PrivateIP: r.text(), Domain: r.text()}
 	row.Tags, row.Metadata = r.values(), r.values()
+	if split && !headOnly && r.err == nil {
+		if _, duplicate := row.Metadata["policies"]; row.Metadata == nil || duplicate {
+			return fmt.Errorf("invalid split staged frame metadata")
+		}
+		if policies := r.text(); r.err == nil {
+			row.Metadata["policies"] = policies
+		}
+	}
 	if r.err != nil {
 		return r.err
 	}

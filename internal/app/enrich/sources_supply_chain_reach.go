@@ -5,7 +5,7 @@ import "context"
 // workloadExposure consults runtime nodes, so package reachability does not
 // require projecting every installed package membership into the graph engine.
 func (s SupplyChainExposure) workloadExposure(ctx context.Context, ids []string) (exposed, unknown bool, err error) {
-	direct, err := s.Graph.AnyConfirmedExposure(ctx, ids)
+	direct, err := s.lineage().AnyConfirmedExposure(ctx, ids)
 	if err != nil {
 		return false, true, err
 	}

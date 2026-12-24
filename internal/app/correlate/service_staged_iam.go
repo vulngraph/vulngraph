@@ -43,7 +43,9 @@ func (s *Service) runStagedCanAssume(ctx context.Context, snapshot stagedView, r
 	}
 	rule := stagedCanAssume{accounts: index}
 	called := false
-	if err := snapshot.Read(ctx, []string{"iam_role"}, nil, s.staged.PageRows, s.staged.PageBytes, func(page []asset.Asset) error {
+	// The grants are in the index, so the roles are read for their trust
+	// documents alone: without identity policies, as a context holds them.
+	if err := snapshot.ReadProjected(ctx, []string{"iam_role"}, nil, s.staged.PageRows, s.staged.PageBytes, true, func(page []asset.Asset) error {
 		called = true
 		return runner.run(rule, page)
 	}); err != nil {

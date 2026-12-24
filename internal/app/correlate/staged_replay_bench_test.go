@@ -37,3 +37,33 @@ func BenchmarkStagedReplay(b *testing.B) {
 		}
 	}
 }
+
+// Replays principals as a rule that never reads identity policies does (frame
+// heads only), and as one that evaluates them (whole rows).
+func BenchmarkStagedPrincipalReplay(b *testing.B) {
+	s, err := newStagedFile(DefaultStagedViewLimits())
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer s.Close()
+	for _, a := range iamEstate(1000, 300) {
+		if a.Type == "iam_role" || a.Type == "iam_user" {
+			if err := s.appendInput(s.input, a); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+	for _, project := range []bool{true, false} {
+		b.Run(fmt.Sprintf("project=%t", project), func(b *testing.B) {
+			b.ReportAllocs()
+			before := s.stats.SpoolReadBytes
+			for range b.N {
+				err := s.ReadProjected(context.Background(), []string{"iam_role", "iam_user"}, nil, 2048, 2<<20, project, func([]asset.Asset) error { return nil })
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(s.stats.SpoolReadBytes-before)/float64(b.N), "spool-bytes/op")
+		})
+	}
+}

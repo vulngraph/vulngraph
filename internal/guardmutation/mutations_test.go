@@ -4958,7 +4958,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestPackageDeployExposure_CapsWorkloadFanout", Pkg: "./internal/app/enrich",
 		File: "internal/app/enrich/sources_supply_chain.go",
-		Old: `	repoOut, truncated, err := s.Graph.LineageTargets(ctx, repoIDs, "deploys_to", maxSupplyChainWorkloads)
+		Old: `	repoOut, truncated, err := s.lineage().LineageTargets(ctx, repoIDs, "deploys_to", maxSupplyChainWorkloads)
 	if err != nil {
 		return deployExposure{}, err
 	}
@@ -4971,7 +4971,7 @@ var mutations = []Mutation{
 		workloadIDs = workloadIDs[:min(len(workloadIDs), maxSupplyChainWorkloads)]
 	}
 `,
-		New: `	repoOut, truncated, err := s.Graph.LineageTargets(ctx, repoIDs, "deploys_to", maxSupplyChainWorkloads+50)
+		New: `	repoOut, truncated, err := s.lineage().LineageTargets(ctx, repoIDs, "deploys_to", maxSupplyChainWorkloads+50)
 	if err != nil {
 		return deployExposure{}, err
 	}
@@ -11956,7 +11956,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestEnrich_SweepCheckReadsFirstSeenAtMostOncePerFinding", Pkg: "./internal/app/enrich",
 		File: "internal/app/enrich/service.go",
-		Old:  "\t\tctx = asset.WithFirstSeen(ctx, seed)\n",
+		Old:  "\t\tctx = asset.WithCurrentRow(ctx, seed)\n",
 		New:  "",
 		Why:  "every enriched finding pays a first-seen point read for a seed row prepare already fetched",
 	},
@@ -12457,6 +12457,20 @@ var mutations = []Mutation{
 		Old:  "\tcase \"iam_user\":\n\t\treturn true\n",
 		New:  "\tcase \"iam_user\":\n\t\treturn false\n",
 		Why:  "a complete context keeps every user's identity policy documents and outgrows its budget",
+	},
+	{
+		Guard: "TestStagedIAMRulesCompleteAtProductionScale", Pkg: "./internal/app/correlate",
+		File: "internal/app/correlate/service_staged.go",
+		Old:  "\tproject := !evaluatesIdentityPolicies(rule)\n\terr = snapshot.ReadProjected(",
+		New:  "\tproject := false\n\terr = snapshot.ReadProjected(",
+		Why:  "every page of a rule that never reads identity policies reads and decodes them again, the bulk of the correlate replay",
+	},
+	{
+		Guard: "TestSplitFrameHeadOmitsOnlyIdentityPolicies", Pkg: "./internal/app/correlate",
+		File: "internal/app/correlate/repo_staged_frame.go",
+		Old:  "\t\tdelete(metadata, \"policies\")\n",
+		New:  "",
+		Why:  "a projected read decodes every principal's identity policies from its head, and a whole read finds them twice",
 	},
 	{
 		Guard: "TestStagedCanAssumeGrantIndexIsBudgeted", Pkg: "./internal/app/correlate",

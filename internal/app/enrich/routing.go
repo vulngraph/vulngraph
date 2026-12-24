@@ -73,7 +73,7 @@ func (s *Service) routingOf(ctx context.Context, f finding.Finding, seed seedRea
 		// keyed by resource id and may already say who declares it.
 		a = asset.Asset{ID: f.ResourceID}
 	}
-	o, err := s.owners.ResolveOwner(ctx, a, s.ownerTagKeys)
+	o, err := pageOwners{s.owners}.ResolveOwner(ctx, a, s.ownerTagKeys)
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Str("finding_id", f.ID).
 			Msg("enrich: owner resolution failed; owner left unresolved")

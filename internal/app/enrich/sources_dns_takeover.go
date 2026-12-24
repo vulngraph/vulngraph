@@ -55,7 +55,7 @@ func (d DNSTakeover) Evaluate(ctx context.Context, f finding.Finding) (Factor, b
 	if d.Assets == nil || d.Resolver == nil || !takeoverCheckIDs[f.CheckID] || f.ResourceID == "" {
 		return Factor{}, false, nil
 	}
-	a, err := d.Assets.Get(ctx, f.ResourceID)
+	a, err := pageGet(ctx, d.Assets, f.ResourceID)
 	if err != nil {
 		return Factor{}, false, err // degrade: score without this source
 	}

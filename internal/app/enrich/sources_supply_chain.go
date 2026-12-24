@@ -131,6 +131,11 @@ func (s SupplyChainExposure) RepoSBOMFullyRead(ctx context.Context) (bool, error
 
 func (SupplyChainExposure) Name() string { return "supply_chain_exposure" }
 
+// lineage is Graph with its reads shared within an enrich page (pageMemo): the
+// scoring source, the KEV floor, the must-fix assessment and the fleet check
+// all walk the same package, and so do the page's other findings on it.
+func (s SupplyChainExposure) lineage() LineageProvider { return pageLineage{s.Graph} }
+
 func (s SupplyChainExposure) Evaluate(ctx context.Context, f finding.Finding) (Factor, bool, error) {
 	if !isSupplyChainPackage(f) {
 		return Factor{}, false, nil
@@ -339,7 +344,7 @@ func (s SupplyChainExposure) packageDeployExposure(ctx context.Context, packageI
 
 	// One runs_package read serves both runtime lineages: a VM source is a host
 	// whose exposure is its own, an image source is reached through its pods.
-	runEdges, truncated, err := s.Graph.LineageSources(ctx, []string{packageID}, "runs_package", maxSupplyChainImages+maxSupplyChainVMs)
+	runEdges, truncated, err := s.lineage().LineageSources(ctx, []string{packageID}, "runs_package", maxSupplyChainImages+maxSupplyChainVMs)
 	if err != nil {
 		return deployExposure{}, err
 	}
@@ -369,7 +374,7 @@ func (s SupplyChainExposure) packageDeployExposure(ctx context.Context, packageI
 // deploys_to → workload → exposed_to_internet.
 func (s SupplyChainExposure) repoDeployExposure(ctx context.Context, packageID string) (deployExposure, error) {
 	// Step 1: package ← repo (depends_on edges always from CH — not in the graph engine).
-	depEdges, truncated, err := s.Graph.LineageSources(ctx, []string{packageID}, "depends_on", maxSupplyChainRepos)
+	depEdges, truncated, err := s.lineage().LineageSources(ctx, []string{packageID}, "depends_on", maxSupplyChainRepos)
 	if err != nil {
 		return deployExposure{}, err
 	}
@@ -404,7 +409,7 @@ func (s SupplyChainExposure) reposDeployExposure(ctx context.Context, repoIDs []
 	}
 
 	// CH fallback: steps 2+3 as typed reads.
-	repoOut, truncated, err := s.Graph.LineageTargets(ctx, repoIDs, "deploys_to", maxSupplyChainWorkloads)
+	repoOut, truncated, err := s.lineage().LineageTargets(ctx, repoIDs, "deploys_to", maxSupplyChainWorkloads)
 	if err != nil {
 		return deployExposure{}, err
 	}
@@ -438,7 +443,7 @@ func (s SupplyChainExposure) imageDeployExposure(ctx context.Context, imgEdges [
 
 	// One batched read covers all selected images and deduplicates workloads
 	// in storage. Shared pods cannot consume the cap once per image.
-	runners, err := asset.ImageRunnersOf(ctx, s.Graph, imageIDs, maxSupplyChainImages, maxSupplyChainWorkloads)
+	runners, err := asset.ImageRunnersOf(ctx, s.lineage(), imageIDs, maxSupplyChainImages, maxSupplyChainWorkloads)
 	if err != nil {
 		return deployExposure{lineage: true, imageLineage: true}, err
 	}

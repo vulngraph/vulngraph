@@ -96,7 +96,7 @@ func (p TakeoverProbe) Evaluate(ctx context.Context, f finding.Finding) (Factor,
 	if p.Assets == nil || p.HTTP == nil || !takeoverCheckIDs[f.CheckID] || f.ResourceID == "" {
 		return Factor{}, false, nil
 	}
-	a, err := p.Assets.Get(ctx, f.ResourceID)
+	a, err := pageGet(ctx, p.Assets, f.ResourceID)
 	if err != nil {
 		return Factor{}, false, err
 	}

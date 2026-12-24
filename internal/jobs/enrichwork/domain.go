@@ -14,11 +14,32 @@ const (
 	maxShardBytes   = 1 << 20
 )
 
+// Routine work (drift, re-enrichment: any priority after the default) may
+// fill a shard only to these limits. The rest is reserved for fresh changes
+// at the default priority, so a re-enrichment backlog can never refuse the
+// admission of a finding that just changed.
+const (
+	routineShardRows  = maxShardRows * 3 / 4
+	routineShardBytes = maxShardBytes * 3 / 4
+)
+
+// shardLimits are the rows and bytes work at priority may fill a shard to.
+func shardLimits(priority int) (rows, bytes int32) {
+	if priority > 1 {
+		return routineShardRows, routineShardBytes
+	}
+	return maxShardRows, maxShardBytes
+}
+
 var ErrFull = errors.New("enrichwork: pending capacity exhausted")
 
 type Input struct {
 	ID     string
 	Source string
+	// ChangedAt is when the cloud change behind this invalidation happened,
+	// in unix milliseconds; 0 is no known change. It is carried only to
+	// measure change-to-finding latency and never affects scoring or order.
+	ChangedAt int64
 }
 
 type Pending struct {

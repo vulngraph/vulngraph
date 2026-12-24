@@ -118,10 +118,7 @@ func TestBatchSweepHotShardRestartsWithoutSkippingKeys(t *testing.T) {
 	require.NoError(t, err)
 	_, err = rm.Migrate(ctx, rivermigrate.DirectionUp, nil)
 	require.NoError(t, err)
-	data, err := migrations.FS.ReadFile("postgres/00012_enrichment_pending.sql")
-	require.NoError(t, err)
-	_, err = pool.Exec(ctx, strings.Split(string(data), "-- +goose Down")[0])
-	require.NoError(t, err)
+	applyPendingSchema(t, ctx, pool)
 	fixture := &batchSweepFixture{measured: map[string]int{}}
 	for i := 0; len(fixture.ids) < 1024; i++ {
 		id := fmt.Sprintf("hot-%08d", i)
@@ -296,5 +293,17 @@ func (f *slowSweepFixture) SweepCandidates(ctx context.Context, scope finding.Sw
 		return page, eligible, nil
 	case <-ctx.Done():
 		return finding.SweepKeyPage{}, nil, ctx.Err()
+	}
+}
+
+// applyPendingSchema creates the pending enrichment tables in pool's schema:
+// the table and every later migration of it.
+func applyPendingSchema(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
+	for _, file := range []string{"postgres/00012_enrichment_pending.sql", "postgres/00045_enrichment_pending_change_origin.sql"} {
+		data, err := migrations.FS.ReadFile(file)
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, strings.Split(string(data), "-- +goose Down")[0])
+		require.NoError(t, err)
 	}
 }

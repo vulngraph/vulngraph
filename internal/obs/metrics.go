@@ -57,6 +57,8 @@ type Metrics struct {
 
 	// deletion is the observe-only deletion signal — see metrics_deletion.go.
 	deletion deletionMetrics
+	// change is the change-to-finding latency — see metrics_change_latency.go.
+	change changeMetrics
 
 	checkEvaluable  *prometheus.GaugeVec
 	checkApplicable *prometheus.GaugeVec
@@ -66,15 +68,6 @@ type Metrics struct {
 	// per sync would make the gauge mean "whatever the last connector saw".
 	evalMu          sync.Mutex
 	evalByConnector map[string]map[string]CheckEvaluability
-}
-
-// CheckEvaluability is one check's ability to see the estate it grades, for one
-// connector: how many assets it applied to, and how many of those carried
-// enough data for its predicate to reach a conclusion.
-type CheckEvaluability struct {
-	CheckID    string
-	Applicable int
-	Evaluable  int
 }
 
 // New builds a Metrics with its own registry (not the global default, so tests
@@ -192,12 +185,14 @@ func New() *Metrics {
 			Help: "Outbound alert-channel (Slack/webhook) delivery attempts by channel, event type, and terminal status (ok/error) — the aggregate signal for the outbound-alerting path, which otherwise shows failures only as log lines and notify.Channel's last_status column. Deliberately NOT labelled with channel_type: it is fixed for a given channel_id, so it adds no dimension channel_id doesn't already carry. GraphNotifyDeliveryFailing alerts on the error ratio summed across ALL channels, not per channel_id, so one channel with a revoked token/stale URL is a config problem that doesn't page forever.",
 		}, []string{"channel_id", "event_type", "status"}),
 		deletion:          newDeletionMetrics(),
+		change:            newChangeMetrics(),
 		baseImageRunning:  newBaseImageRunning(),
 		packageDepartures: newPackageDepartures(),
 		malFeedSkipped:    newMalFeedSkipped(),
 		evalByConnector:   map[string]map[string]CheckEvaluability{},
 	}
 	reg.MustRegister(m.deletion.collectors()...)
+	reg.MustRegister(m.change.collectors()...)
 	reg.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
@@ -743,46 +738,4 @@ func (c *liveCollector) Collect(ch chan<- prometheus.Metric) {
 	c.collectImageScanCoverage(ctx, ch)
 	c.collectMigration(ctx, ch)
 	c.collectQueueAge(ctx, ch)
-}
-
-// ObserveCheckEvaluability records one connector's per-check evaluability and
-// republishes the estate-wide gauges.
-//
-// Readings are kept per connector and summed rather than Set directly: a check
-// like aws-ec2-public-ip applies across every AWS connector, so a plain Set
-// would leave the gauge showing whichever account synced last — the same
-// last-writer-wins mistake that makes an average look healthy while one account
-// is completely dark.
-func (m *Metrics) ObserveCheckEvaluability(connectorID string, stats []CheckEvaluability) {
-	if m == nil || connectorID == "" {
-		return
-	}
-	m.evalMu.Lock()
-	defer m.evalMu.Unlock()
-	if m.evalByConnector == nil {
-		m.evalByConnector = map[string]map[string]CheckEvaluability{}
-	}
-	byCheck := make(map[string]CheckEvaluability, len(stats))
-	for _, s := range stats {
-		byCheck[s.CheckID] = s
-	}
-	m.evalByConnector[connectorID] = byCheck
-
-	totals := map[string]CheckEvaluability{}
-	for _, conn := range m.evalByConnector {
-		for id, s := range conn {
-			t := totals[id]
-			t.Applicable += s.Applicable
-			t.Evaluable += s.Evaluable
-			totals[id] = t
-		}
-	}
-	for id, t := range totals {
-		m.checkApplicable.WithLabelValues(id).Set(float64(t.Applicable))
-		ratio := 1.0 // nothing applies: idle, not blind
-		if t.Applicable > 0 {
-			ratio = float64(t.Evaluable) / float64(t.Applicable)
-		}
-		m.checkEvaluable.WithLabelValues(id).Set(ratio)
-	}
 }

@@ -104,9 +104,11 @@ const (
 	// its tick fired, so checking at the same cadence as the backoff base would
 	// silently stretch every connector's effective interval by however long its
 	// sync plus queue wait took. Checking far more often than we ACT keeps that
-	// timing slop small, at the cost of one cheap connector-list query every 15
-	// min.
-	enqueueCheckInterval = 15 * time.Minute
+	// timing slop small. Each tick also runs the AWS change probe
+	// (enqueue_changes.go), so this interval is how often a CloudTrail write
+	// can bring a sync forward: one cheap connector-list query and about one
+	// LookupEvents call per AWS scope every 5 min.
+	enqueueCheckInterval = 5 * time.Minute
 	// defaultCorrelateInterval: the full whole-graph sweep, kept separate from
 	// sync so it can be tuned independently. A completed sweep takes several
 	// minutes end-to-end, so 30m leaves comfortable idle time between runs;
@@ -439,7 +441,8 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 	if baseSyncInterval <= 0 {
 		baseSyncInterval = defaultSyncInterval
 	}
-	river.AddWorker(workers, &EnqueueWorker{connectors: deps.Connectors, baseSyncInterval: baseSyncInterval})
+	river.AddWorker(workers, &EnqueueWorker{connectors: deps.Connectors, baseSyncInterval: baseSyncInterval,
+		probe: awsProber(deps.Registry), metrics: deps.Metrics})
 	river.AddWorker(workers, &DiscoverAWSOrgsWorker{orgs: deps.Connectors})
 	if deps.Findings != nil {
 		watchResolvedPeers(deps.Findings)
@@ -448,7 +451,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		enrich: deps.Enrich, findings: newEnrichFindingFetcher(deps.Findings), suppress: deps.Suppress,
 		cache: deps.EnrichCache, maxAge: deps.EnrichMaxAge,
 		graph: deps.GraphContext, now: time.Now, notify: noticeDeliverer(deps.Notify),
-		carriers: deps.AlertCarriers, sweep: correlationSweep(deps.Assets),
+		carriers: deps.AlertCarriers, sweep: correlationSweep(deps.Assets), metrics: deps.Metrics,
 	}, deps.Findings)
 	// metrics is not optional in practice: without it recordSweepPhase silently
 	// no-ops and the sweep-effectiveness signal — the whole point of which is that

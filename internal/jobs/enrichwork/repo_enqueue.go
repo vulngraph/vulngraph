@@ -20,6 +20,7 @@ func enqueueGroups(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx],
 	var shards []int16
 	var ids, sources []string
 	var inputShards []int16
+	var origins []int64
 	for shard := int16(0); shard < Shards; shard++ {
 		batch := groups[shard]
 		if len(batch) == 0 {
@@ -30,6 +31,7 @@ func enqueueGroups(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx],
 			ids = append(ids, input.ID)
 			sources = append(sources, input.Source)
 			inputShards = append(inputShards, shard)
+			origins = append(origins, input.ChangedAt)
 		}
 	}
 	q := sqlcgen.New(tx)
@@ -66,20 +68,23 @@ func enqueueGroups(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx],
 		}
 	}
 	adjust := sqlcgen.AdjustEnrichmentShardsParams{Shards: shards}
+	limitRows, limitBytes := shardLimits(priority)
 	var wake []river.InsertManyParams
 	for i, state := range states {
 		shard := shards[i]
 		if state.Shard != shard {
 			return fmt.Errorf("Enqueue: unordered shard accounting")
 		}
-		if state.RowsPending+rowsDelta[shard] > maxShardRows || state.BytesPending+bytesDelta[shard] > maxShardBytes {
+		// Only growth is limited: a routine re-invalidation of rows already
+		// pending in a shard above its routine limit still records its revision.
+		if (rowsDelta[shard] > 0 && state.RowsPending+rowsDelta[shard] > limitRows) || (bytesDelta[shard] > 0 && state.BytesPending+bytesDelta[shard] > limitBytes) {
 			return fmt.Errorf("Enqueue: shard %d: %w", shard, ErrFull)
 		}
 		adjust.RowsDeltas = append(adjust.RowsDeltas, rowsDelta[shard])
 		adjust.BytesDeltas = append(adjust.BytesDeltas, bytesDelta[shard])
 		wake = append(wake, river.InsertManyParams{Args: EnrichBatchArgs{Shard: shard}, InsertOpts: &river.InsertOpts{Priority: priority}})
 	}
-	if err := q.UpsertPendingEnrichmentBatch(ctx, sqlcgen.UpsertPendingEnrichmentBatchParams{Ids: ids, Sources: sources, Shards: inputShards, Priority: int16(priority)}); err != nil {
+	if err := q.UpsertPendingEnrichmentBatch(ctx, sqlcgen.UpsertPendingEnrichmentBatchParams{Ids: ids, Sources: sources, Shards: inputShards, Priority: int16(priority), ChangeOrigins: origins}); err != nil {
 		return fmt.Errorf("Enqueue: pending rows: %w", err)
 	}
 	if err := q.AdjustEnrichmentShards(ctx, adjust); err != nil {

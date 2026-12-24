@@ -23,13 +23,25 @@ type skipFunc = func(err error, region, what string)
 // sweeps (N scopes, k read per sweep). A scope too big for the whole budget is
 // stamped when it leads a sweep (sweepLedger.finish), so it waits its turn
 // instead of leading, and starving, every sweep after.
+//
+// Scopes a change probe found written (collect.PriorityScopesConfigKey) go
+// first of all, so the sync it asked for reads the change.
 func sweepScopes(cfg map[string]string, regions []string, withGlobal bool) []string {
 	out := slices.Clone(regions)
 	if withGlobal {
 		out = append(out, globalServicesScope)
 	}
 	reads := collect.DecodeScopeReads(cfg[collect.ScopeReadsConfigKey])
-	slices.SortStableFunc(out, func(a, b string) int { return reads[a].Compare(reads[b]) })
+	first := strings.Split(cfg[collect.PriorityScopesConfigKey], ",")
+	slices.SortStableFunc(out, func(a, b string) int {
+		if pa, pb := slices.Contains(first, a), slices.Contains(first, b); pa != pb {
+			if pa {
+				return -1
+			}
+			return 1
+		}
+		return reads[a].Compare(reads[b])
+	})
 	return out
 }
 

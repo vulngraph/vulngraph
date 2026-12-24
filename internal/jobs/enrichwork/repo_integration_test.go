@@ -64,10 +64,12 @@ func pendingStore(t *testing.T) (*Repo, string) {
 	require.NoError(t, err)
 	_, err = rm.Migrate(t.Context(), rivermigrate.DirectionUp, nil)
 	require.NoError(t, err)
-	data, err := migrations.FS.ReadFile("postgres/00012_enrichment_pending.sql")
-	require.NoError(t, err)
-	_, err = pool.Exec(t.Context(), strings.Split(string(data), "-- +goose Down")[0])
-	require.NoError(t, err)
+	for _, file := range []string{"postgres/00012_enrichment_pending.sql", "postgres/00045_enrichment_pending_change_origin.sql"} {
+		data, err := migrations.FS.ReadFile(file)
+		require.NoError(t, err)
+		_, err = pool.Exec(t.Context(), strings.Split(string(data), "-- +goose Down")[0])
+		require.NoError(t, err)
+	}
 	return NewRepo(pool), schema
 }
 
@@ -189,8 +191,12 @@ func TestPendingCapacityAndCompletionRollback(t *testing.T) {
 			inputs = append(inputs, Input{ID: id, Source: "source"})
 		}
 	}
-	require.NoError(t, repo.Enqueue(ctx, client, inputs[:maxShardRows], 2))
-	require.ErrorIs(t, repo.Enqueue(ctx, client, inputs[maxShardRows:], 2), ErrFull)
+	// Routine work stops at its share of the shard; fresh changes fill the rest.
+	require.NoError(t, repo.Enqueue(ctx, client, inputs[:routineShardRows], 2))
+	require.ErrorIs(t, repo.Enqueue(ctx, client, inputs[routineShardRows:routineShardRows+1], 3), ErrFull)
+	require.NoError(t, repo.Enqueue(ctx, client, inputs[:1], 3), "re-invalidating a pending row adds nothing and is not refused")
+	require.NoError(t, repo.Enqueue(ctx, client, inputs[routineShardRows:maxShardRows], 1))
+	require.ErrorIs(t, repo.Enqueue(ctx, client, inputs[maxShardRows:], 1), ErrFull)
 	var count int
 	require.NoError(t, repo.pool.QueryRow(ctx, "SELECT count(*) FROM enrichment_pending").Scan(&count))
 	require.Equal(t, maxShardRows, count)
@@ -259,8 +265,10 @@ func TestPendingBytesAndSourceAccounting(t *testing.T) {
 			ids = append(ids, Input{ID: id, Source: strings.Repeat("x", 400000)})
 		}
 	}
-	require.NoError(t, repo.Enqueue(ctx, client, ids[:2], 2))
-	require.ErrorIs(t, repo.Enqueue(ctx, client, ids[2:], 2), ErrFull)
+	require.NoError(t, repo.Enqueue(ctx, client, ids[:1], 2))
+	require.ErrorIs(t, repo.Enqueue(ctx, client, ids[1:2], 2), ErrFull, "routine work leaves a quarter of the payload to fresh changes")
+	require.NoError(t, repo.Enqueue(ctx, client, ids[1:2], 1))
+	require.ErrorIs(t, repo.Enqueue(ctx, client, ids[2:], 1), ErrFull)
 	var rows, bytes int
 	require.NoError(t, repo.pool.QueryRow(ctx, "SELECT rows_pending,bytes_pending FROM enrichment_pending_shards WHERE shard=0").Scan(&rows, &bytes))
 	require.Equal(t, 2, rows)
@@ -598,4 +606,26 @@ func TestCutPageAcknowledgesOnlyHandledInputs(t *testing.T) {
 	proc.mu.Lock()
 	defer proc.mu.Unlock()
 	require.Equal(t, map[string]int{ids[0]: 1, ids[1]: 1, ids[2]: 1}, proc.seen)
+}
+
+// A pending row keeps the earliest known change behind it across later
+// invalidations, with or without a change of their own, so the measured
+// latency is never shortened by a later write.
+func TestChangeOriginKeepsTheEarliestChange(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	repo, schema := pendingStore(t)
+	client := pendingClient(t, repo, schema, nil)
+	id := "origin-1"
+	require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: id, Source: "cspm"}}, 2))
+	page, err := repo.Page(ctx, shardFor(id))
+	require.NoError(t, err)
+	require.Zero(t, page[0].ChangedAt, "routine work has no change to measure")
+	require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: id, ChangedAt: 2000}, {ID: id, ChangedAt: 3000}}, 1))
+	require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: id}}, 3))
+	require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: id, ChangedAt: 5000}}, 1))
+	page, err = repo.Page(ctx, shardFor(id))
+	require.NoError(t, err)
+	require.Equal(t, int64(2000), page[0].ChangedAt)
+	require.Error(t, repo.Enqueue(ctx, client, []Input{{ID: id, ChangedAt: -1}}, 1))
 }

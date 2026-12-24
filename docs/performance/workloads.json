@@ -1306,6 +1306,7 @@
         "module:internal/collect/aws/elastic_ip.go",
         "module:internal/collect/aws/network.go",
         "module:internal/collect/aws/peering.go",
+        "module:internal/collect/aws/change_probe.go",
         "module:internal/collect/aws/secgroups.go",
         "module:internal/collect/aws/security_group_event.go",
         "module:internal/collect/aws/vpc_flowlogs.go",
@@ -5273,6 +5274,7 @@
       "entries": [
         "job:enqueue_syncs",
         "module:internal/jobs/enqueue.go",
+        "module:internal/jobs/enqueue_changes.go",
         "module:internal/jobs/enqueuer.go",
         "module:internal/jobs/enrich_enqueue.go"
       ],
@@ -6655,6 +6657,7 @@
         "migration:migrations/postgres/00042_reasoning_cache_context_fingerprint.sql",
         "migration:migrations/postgres/00043_reasoning_cache_blast_lower_bound.sql",
         "migration:migrations/postgres/00044_compliance_exceptions.sql",
+        "migration:migrations/postgres/00045_enrichment_pending_change_origin.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

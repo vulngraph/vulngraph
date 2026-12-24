@@ -19,7 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/jobs/enrichwork"
-	"github.com/vulngraph/vulngraph/migrations"
 )
 
 type driftCheckFixture struct{ *batchSweepFixture }
@@ -63,10 +62,7 @@ func TestDriftPrecheckPreservesPendingAndFailedCheckpoint(t *testing.T) {
 	require.NoError(t, err)
 	_, err = rm.Migrate(ctx, rivermigrate.DirectionUp, nil)
 	require.NoError(t, err)
-	data, err := migrations.FS.ReadFile("postgres/00012_enrichment_pending.sql")
-	require.NoError(t, err)
-	_, err = pool.Exec(ctx, strings.Split(string(data), "-- +goose Down")[0])
-	require.NoError(t, err)
+	applyPendingSchema(t, ctx, pool)
 	fixture := &driftCheckFixture{&batchSweepFixture{ids: []string{"a-fresh", "b-dirty", "c-fresh-pending"}, measured: map[string]int{}}}
 	repo := enrichwork.NewRepo(pool)
 	workers := river.NewWorkers()

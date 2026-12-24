@@ -262,13 +262,20 @@ func nextRound(cur ReenrichAllArgs, cutoff time.Time, skipped bool, lastID strin
 	}
 }
 
+// reenrichPriority ranks a version-bump pass below everything else enrich
+// does: a fresh change (river.PriorityDefault) and the drift sweep
+// (enrichSweepPriority), which re-scores findings whose graph context really
+// moved. A pass only re-applies new scoring logic to unchanged findings, so it
+// waits behind both, in River's fetch order and in each shard's page order.
+// Like the drift sweep it is routine work, so it also cannot take the pending
+// capacity reserved for fresh changes (enrichwork.shardLimits).
+const reenrichPriority = enrichSweepPriority + 1
+
 // reenrichInsertParams builds the per-finding InsertMany params for a round, each
-// demoted to enrichSweepPriority: this is routine full-corpus convergence work, not
-// a new detection or a KEV escalation, so it must never compete for a worker slot
-// against either. Pulled out as its own pure function so the priority can be
+// at reenrichPriority. Pulled out as its own pure function so the priority can be
 // asserted on directly without needing a real river client in a test.
 func reenrichInsertParams(ids []string) []river.InsertManyParams {
-	opts := &river.InsertOpts{Priority: enrichSweepPriority}
+	opts := &river.InsertOpts{Priority: reenrichPriority}
 	params := make([]river.InsertManyParams, 0, len(ids))
 	for _, id := range ids {
 		params = append(params, river.InsertManyParams{Args: EnrichArgs{FindingID: id}, InsertOpts: opts})

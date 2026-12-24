@@ -168,7 +168,8 @@ func TestIsDueForSync_TickSimulationMatchesIntendedInterval(t *testing.T) {
 			var gaps []time.Duration
 			var prevSync time.Time
 
-			for i := 0; i < 40; i++ {
+			// A day of ticks: at least two syncs at every interval in the table.
+			for i := 0; i < int(24*time.Hour/enqueueCheckInterval); i++ {
 				now = now.Add(enqueueCheckInterval)
 				c := connector.Connector{SyncStreak: int32(tc.streak), LastSyncedAt: lastSynced}
 				if isDueForSync(c, base, now) {

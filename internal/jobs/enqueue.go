@@ -9,6 +9,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/vulngraph/vulngraph/internal/app/connector"
+	"github.com/vulngraph/vulngraph/internal/obs"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -91,10 +92,15 @@ func isDueForSync(c connector.Connector, base time.Duration, now time.Time) bool
 // fingerprint signal already computed, no new provider integration.
 // SyncConnectorArgs is unique-while-queued, so a connector already pending is
 // not enqueued twice.
+//
+// An AWS connector that is not due is probed instead (enqueue_changes.go):
+// a write in its CloudTrail history since its last read schedules a sync now.
 type EnqueueWorker struct {
 	river.WorkerDefaults[EnqueueSyncsArgs]
 	connectors       *connector.Service
 	baseSyncInterval time.Duration
+	probe            awsChangeProber // nil = no change probe
+	metrics          *obs.Metrics    // nil = probe metrics disabled
 }
 
 // Timeout overrides River's 1-minute default: enqueuing syncs for every
@@ -118,6 +124,7 @@ func (w *EnqueueWorker) Work(ctx context.Context, _ *river.Job[EnqueueSyncsArgs]
 	client := river.ClientFromContext[pgx.Tx](ctx)
 	now := time.Now()
 	enqueued, skippedBackoff := 0, 0
+	var probe []connector.Connector
 	for _, c := range conns {
 		// An aws_org connector has no collector: DiscoverAWSOrgsArgs is its
 		// sync, and it syncs the org's children, which are listed here.
@@ -126,6 +133,9 @@ func (w *EnqueueWorker) Work(ctx context.Context, _ *river.Job[EnqueueSyncsArgs]
 		}
 		if !isDueForSync(c, base, now) {
 			skippedBackoff++
+			if c.Type == connector.TypeAWS && w.probe != nil {
+				probe = append(probe, c)
+			}
 			continue
 		}
 		if _, err := client.Insert(ctx, SyncConnectorArgs{ConnectorID: c.ID}, nil); err != nil {
@@ -133,7 +143,15 @@ func (w *EnqueueWorker) Work(ctx context.Context, _ *river.Job[EnqueueSyncsArgs]
 		}
 		enqueued++
 	}
+	changed := 0
+	for _, t := range probeChangedConnectors(ctx, w.connectors, w.probe, w.metrics, probe, now) {
+		if err := scheduleChangeSync(ctx, client, w.metrics, t, base, now); err != nil {
+			return fmt.Errorf("Work: %w", err)
+		}
+		changed++
+	}
 	log.FromContext(ctx).Info().Int("connectors", enqueued).Int("skipped_backoff", skippedBackoff).
+		Int("probed", len(probe)).Int("changed", changed).
 		Msg("sync sweep enqueued")
 	return nil
 }

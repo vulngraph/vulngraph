@@ -54,6 +54,9 @@ func groupInputs(inputs []Input, priority int) (map[int16][]Input, error) {
 		if len(input.ID) > 1024 {
 			return nil, fmt.Errorf("Enqueue: finding ID exceeds 1024 bytes")
 		}
+		if input.ChangedAt < 0 {
+			return nil, fmt.Errorf("Enqueue: negative change origin")
+		}
 		bytes += len(input.ID) + len(input.Source)
 		if bytes > MaxRequestBytes {
 			return nil, fmt.Errorf("Enqueue: identifier payload exceeds 1 MiB")
@@ -64,6 +67,9 @@ func groupInputs(inputs []Input, priority int) (map[int16][]Input, error) {
 		}
 		if input.Source == "" {
 			input.Source = previous.Source
+		}
+		if exists && previous.ChangedAt != 0 && (input.ChangedAt == 0 || previous.ChangedAt < input.ChangedAt) {
+			input.ChangedAt = previous.ChangedAt
 		}
 		unique[input.ID] = input
 	}
@@ -88,7 +94,7 @@ func (r *Repo) Page(ctx context.Context, shard int16) ([]Pending, error) {
 	}
 	out := make([]Pending, len(rows))
 	for i, row := range rows {
-		out[i] = Pending{Input: Input{ID: row.FindingID, Source: row.Source}, Revision: row.Revision}
+		out[i] = Pending{Input: Input{ID: row.FindingID, Source: row.Source, ChangedAt: row.ChangeOriginMs}, Revision: row.Revision}
 	}
 	return out, nil
 }

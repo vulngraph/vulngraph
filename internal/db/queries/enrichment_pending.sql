@@ -5,11 +5,16 @@ SELECT rows_pending, bytes_pending FROM enrichment_pending_shards WHERE shard = 
 SELECT finding_id, source FROM enrichment_pending WHERE finding_id = ANY(@ids::text[]);
 
 -- name: UpsertPendingEnrichmentBatch :exec
-INSERT INTO enrichment_pending (finding_id, source, shard, priority)
-SELECT unnest(@ids::text[]), unnest(@sources::text[]), unnest(@shards::smallint[]), @priority
+INSERT INTO enrichment_pending (finding_id, source, shard, priority, change_origin_ms)
+SELECT unnest(@ids::text[]), unnest(@sources::text[]), unnest(@shards::smallint[]), @priority, unnest(@change_origins::bigint[])
 ON CONFLICT (finding_id) DO UPDATE SET
     source = CASE WHEN EXCLUDED.source <> '' THEN EXCLUDED.source ELSE enrichment_pending.source END,
     priority = least(enrichment_pending.priority, EXCLUDED.priority),
+    change_origin_ms = CASE
+        WHEN enrichment_pending.change_origin_ms = 0 THEN EXCLUDED.change_origin_ms
+        WHEN EXCLUDED.change_origin_ms = 0 THEN enrichment_pending.change_origin_ms
+        ELSE least(enrichment_pending.change_origin_ms, EXCLUDED.change_origin_ms)
+    END,
     revision = nextval('enrichment_pending_revision');
 
 -- name: AdjustEnrichmentShard :exec
@@ -18,7 +23,7 @@ SET rows_pending = rows_pending + @rows_delta, bytes_pending = bytes_pending + @
 WHERE shard = @shard;
 
 -- name: PendingEnrichmentPage :many
-SELECT finding_id, source, revision FROM enrichment_pending
+SELECT finding_id, source, revision, change_origin_ms FROM enrichment_pending
 WHERE shard = @shard ORDER BY priority, revision LIMIT @page_limit;
 
 -- name: AckPendingEnrichment :many

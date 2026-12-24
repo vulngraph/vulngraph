@@ -29,12 +29,17 @@ const LABELS: Record<string, string> = {
 };
 
 // Keys that are bookkeeping, or whole recorded documents, rather than facts a
-// row can show. admin_known, is_admin and admin_denies are the asset's own
-// fields of those names, which the page states as one row.
-const INTERNAL_KEYS = new Set(["admin_denies", "admin_known", "context_repo_id", "is_admin", "organization_membership", "trust_policy"]);
+// row can show.
+const INTERNAL_KEYS = new Set(["context_repo_id", "organization_membership", "trust_policy"]);
 
-function isInternal(key: string): boolean {
-  return key.startsWith("prov_") || key.endsWith("_snapshot") || INTERNAL_KEYS.has(key);
+// The CIEM admin signal's keys, which the page states as one Administrator
+// row from the asset's own fields. They are bookkeeping only beside
+// admin_known: a Google Workspace identity carries an is_admin of its own,
+// a fact about the person that stays a row.
+const ADMIN_SIGNAL_KEYS = new Set(["admin_denies", "admin_known", "is_admin"]);
+
+function isInternal(key: string, adminSignal: boolean): boolean {
+  return key.startsWith("prov_") || key.endsWith("_snapshot") || INTERNAL_KEYS.has(key) || (adminSignal && ADMIN_SIGNAL_KEYS.has(key));
 }
 
 // Firewall rules (security group, NSG, NACL) read as "tcp 22 from
@@ -201,9 +206,10 @@ export function presentMetadata(
 ): { rows: MetaRow[]; raw: [string, string][] } {
   const rows: MetaRow[] = [];
   const raw: [string, string][] = [];
+  const adminSignal = meta?.admin_known !== undefined;
   for (const [key, value] of Object.entries(meta ?? {})) {
     if (!value || hidden.has(key)) continue;
-    if (isInternal(key)) {
+    if (isInternal(key, adminSignal)) {
       raw.push([key, value]);
       continue;
     }

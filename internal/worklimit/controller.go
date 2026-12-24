@@ -33,7 +33,10 @@ const (
 // reservation plus a light allowance; otherwise it drains admitted work and runs
 // alone. Unknown or stale telemetry admits nothing.
 type Controller struct {
-	mu           sync.Mutex
+	mu sync.Mutex
+	// refreshMu orders Refresh's read and publish; never held with mu waiting
+	// on it the other way round.
+	refreshMu    sync.Mutex
 	read         func() (Sample, error)
 	now          func() time.Time
 	status       Status
@@ -139,7 +142,13 @@ func logCapacityChange(ctx context.Context, s Status, previous string) string {
 	return s.State
 }
 
+// Refresh reads one sample and publishes it. Concurrent refreshes publish in
+// the order they read (refreshMu): an older sample published after a newer
+// one would put memory that was already freed back in the status, and a
+// headroom check deciding on it would refuse work that fits.
 func (c *Controller) Refresh() {
+	c.refreshMu.Lock()
+	defer c.refreshMu.Unlock()
 	sample, err := c.read()
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -518,6 +518,12 @@ var mutations = []Mutation{
 		Why: "the peak keeps the growth of light work seen while the build waited, overstating what the class needs",
 	},
 	{
+		Guard: "TestRefreshPublishesInReadOrder", Pkg: "./internal/worklimit",
+		File: "internal/worklimit/controller.go",
+		Old:  "\tc.refreshMu.Lock()\n\tdefer c.refreshMu.Unlock()\n", New: "",
+		Why: "an older sample published after a newer one puts freed memory back, and a headroom check refuses a build that fits",
+	},
+	{
 		Guard: "TestDrainRebasePeakIsNeverNegative", Pkg: "./internal/worklimit",
 		File: "internal/worklimit/controller.go",
 		Old:  "c.heavyPeak = max(0, used-c.heavyBase)", New: "c.heavyPeak = used - c.heavyBase",

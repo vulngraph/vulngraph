@@ -3,6 +3,7 @@ package worklimit
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -332,4 +333,46 @@ func TestDrainRebasePeakIsNeverNegative(t *testing.T) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	require.GreaterOrEqual(t, c.heavyPeak, int64(0))
+}
+
+// Two refreshes racing publish in the order they read: the older sample never
+// lands after the newer one. TestDrainRebaseDiscardsPeakInflatedByLightWork
+// failed under load on exactly that: the drain's own refresh read the light
+// work's 1900 MiB, the test's refresh then read and published 500 MiB, and the
+// drain's stale 1900 MiB landed last, so the build was refused room it had.
+func TestRefreshPublishesInReadOrder(t *testing.T) {
+	c, sample := ampleController(t)
+	var used atomic.Int64
+	used.Store(1900 * mib)
+	inRead, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	base := *sample
+	c.read = func() (Sample, error) {
+		s := base
+		s.MemoryUsed = used.Load()
+		if calls.Add(1) == 1 {
+			close(inRead)
+			<-release
+		}
+		return s, nil
+	}
+	older := make(chan struct{})
+	go func() { defer close(older); c.Refresh() }()
+	<-inRead
+	used.Store(500 * mib)
+	newer := make(chan struct{})
+	go func() { defer close(newer); c.Refresh() }()
+	// Without the ordering the newer refresh finishes at once, before the older
+	// one publishes; with it, it waits for the older one. Either way the older
+	// one is let go after this, so neither case hangs.
+	select {
+	case <-newer:
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	<-older
+	<-newer
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	require.Equal(t, 500*mib, c.status.MemoryUsedBytes, "the last sample read is the one published")
 }

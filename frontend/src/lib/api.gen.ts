@@ -5008,7 +5008,27 @@ export interface components {
              * @description Oldest last successful sync across the provider's connectors; null when one never synced.
              */
             evidence_as_of: string | null;
+            /** @description The cloud's evidence cannot vouch for a pass: one of its connectors is stale, keeps finishing partial or never synced, or it has no connector or no inventory. One stale connector makes the whole cloud stale, since checks are evaluated across the cloud and an unread account can hold a failing resource. Staleness only withholds passing: a control failing on a live finding still reads failing. */
             stale: boolean;
+            /** @description The connectors that make the cloud stale, and why. Empty when it is not stale or only stale_reason applies. */
+            stale_connectors: {
+                id: string;
+                name: string;
+                /**
+                 * @description `partial_streak`: its recent syncs keep finishing partial; `no_recent_success`: no successful sync within 24 hours; `never_synced`: no successful sync yet.
+                 * @enum {string}
+                 */
+                reason: "partial_streak" | "no_recent_success" | "never_synced";
+                /** @description Consecutive partial syncs. */
+                partial_streak: number;
+                /** Format: date-time */
+                last_success_at: string | null;
+            }[];
+            /**
+             * @description A cloud-level reason, when the cloud has inventory no enabled connector refreshes, or a connector that produced no inventory.
+             * @enum {string}
+             */
+            stale_reason?: "no_connector" | "no_inventory";
         };
         ComplianceCoverage: {
             total: number;

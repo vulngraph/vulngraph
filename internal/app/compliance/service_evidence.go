@@ -57,8 +57,13 @@ func cloudEvidence(conns []connector.Connector, inventory map[string]bool, now t
 			ce := out[p]
 			ce.Provider = p
 			ce.Connectors++
-			if c.Stale(now, connector.DefaultStaleAfter) || c.PartiallyStale(connector.DefaultPartialStreakThreshold) {
+			if reason := connectorStaleReason(c, now); reason != "" {
 				ce.Stale = true
+				sc := StaleConnector{ID: c.ID, Name: c.Name, Reason: reason, PartialStreak: c.PartialStreak}
+				if c.LastSuccessAt != nil {
+					sc.LastSuccessAt = *c.LastSuccessAt
+				}
+				ce.StaleConnectors = append(ce.StaleConnectors, sc)
 			}
 			switch {
 			case c.LastSuccessAt == nil:
@@ -79,12 +84,31 @@ func cloudEvidence(conns []connector.Connector, inventory map[string]bool, now t
 		if never[p] {
 			ce.EvidenceAsOf, ce.Stale = time.Time{}, true
 		}
-		if ce.Connectors == 0 || !ce.HasInventory {
-			ce.Stale = true
+		switch {
+		case ce.Connectors == 0:
+			ce.Stale, ce.StaleReason = true, StaleNoConnector
+		case !ce.HasInventory:
+			ce.Stale, ce.StaleReason = true, StaleNoInventory
 		}
+		slices.SortFunc(ce.StaleConnectors, func(a, b StaleConnector) int { return strings.Compare(a.Name+a.ID, b.Name+b.ID) })
 		out[p] = ce
 	}
 	return out
+}
+
+// connectorStaleReason is why an enabled connector cannot vouch for its
+// cloud's inventory, or "" when it can. A never-synced connector is stale from
+// the start (cloudEvidence has always read it so), before Stale's 24h grace.
+func connectorStaleReason(c connector.Connector, now time.Time) string {
+	switch {
+	case c.LastSuccessAt == nil:
+		return StaleNeverSynced
+	case c.Stale(now, connector.DefaultStaleAfter):
+		return StaleNoRecentSuccess
+	case c.PartiallyStale(connector.DefaultPartialStreakThreshold):
+		return StalePartial
+	}
+	return ""
 }
 
 // sortedClouds is the clouds in provider order, for the response.

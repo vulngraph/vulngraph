@@ -162,7 +162,7 @@ components:
           description: Oldest last successful sync behind the requirement; null when unknown.
     ComplianceCloud:
       type: object
-      required: [provider, connectors, has_inventory, evidence_as_of, stale]
+      required: [provider, connectors, has_inventory, evidence_as_of, stale, stale_connectors]
       properties:
         provider: { type: string }
         connectors: { type: integer, description: Enabled collecting connectors. }
@@ -175,7 +175,33 @@ components:
           type: [string, 'null']
           format: date-time
           description: Oldest last successful sync across the provider's connectors; null when one never synced.
-        stale: { type: boolean }
+        stale:
+          type: boolean
+          description: >-
+            The cloud's evidence cannot vouch for a pass: one of its connectors is stale, keeps
+            finishing partial or never synced, or it has no connector or no inventory. One stale
+            connector makes the whole cloud stale, since checks are evaluated across the cloud and
+            an unread account can hold a failing resource. Staleness only withholds passing: a
+            control failing on a live finding still reads failing.
+        stale_connectors:
+          type: array
+          description: The connectors that make the cloud stale, and why. Empty when it is not stale or only stale_reason applies.
+          items:
+            type: object
+            required: [id, name, reason, partial_streak, last_success_at]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              reason:
+                type: string
+                enum: [partial_streak, no_recent_success, never_synced]
+                description: '`partial_streak`: its recent syncs keep finishing partial; `no_recent_success`: no successful sync within 24 hours; `never_synced`: no successful sync yet.'
+              partial_streak: { type: integer, description: Consecutive partial syncs. }
+              last_success_at: { type: [string, 'null'], format: date-time }
+        stale_reason:
+          type: string
+          enum: [no_connector, no_inventory]
+          description: A cloud-level reason, when the cloud has inventory no enabled connector refreshes, or a connector that produced no inventory.
     ComplianceFramework:
       allOf:
         - $ref: '#/components/schemas/ComplianceFrameworkSummary'

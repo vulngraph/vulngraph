@@ -73,8 +73,11 @@ func TestCloudEvidence(t *testing.T) {
 	require.Equal(t, CloudEvidence{Provider: "aws", Connectors: 2, HasInventory: true, EvidenceAsOf: older}, got["aws"])
 	require.True(t, got["azure"].Stale)
 	require.True(t, got["gcp"].Stale, "a partially failing connector cannot vouch for its cloud")
-	require.Equal(t, CloudEvidence{Provider: "kubernetes", HasInventory: true, Stale: true}, got["kubernetes"],
+	require.Equal(t, CloudEvidence{Provider: "kubernetes", HasInventory: true, Stale: true, StaleReason: StaleNoConnector}, got["kubernetes"],
 		"inventory no enabled connector refreshes is stale")
+	require.Equal(t, []StaleConnector{{Reason: StalePartial, PartialStreak: connector.DefaultPartialStreakThreshold, LastSuccessAt: syncedAt}},
+		got["gcp"].StaleConnectors, "the stale cloud names the connector and why")
+	require.Equal(t, StaleNoRecentSuccess, got["azure"].StaleConnectors[0].Reason)
 
 	never := cloudEvidence([]connector.Connector{conn(connector.TypeAWS, &syncedAt), conn(connector.TypeAWS, nil)},
 		map[string]bool{"aws": true}, now)["aws"]
@@ -86,7 +89,7 @@ func TestCloudEvidence(t *testing.T) {
 		cloudEvidence([]connector.Connector{conn(connector.TypeOCI, &syncedAt)}, map[string]bool{"oci": true}, now)["oci"], "a healthy Oracle Cloud connector vouches for its inventory")
 	require.True(t, cloudEvidence([]connector.Connector{conn(connector.TypeOCI, nil)}, map[string]bool{"oci": true}, now)["oci"].Stale, "a never-synced Oracle Cloud connector is stale")
 	require.True(t, cloudEvidence([]connector.Connector{ociPartial}, map[string]bool{"oci": true}, now)["oci"].Stale, "a repeatedly partial Oracle Cloud connector cannot vouch")
-	require.Equal(t, CloudEvidence{Provider: "oci", Connectors: 1, EvidenceAsOf: syncedAt, Stale: true},
+	require.Equal(t, CloudEvidence{Provider: "oci", Connectors: 1, EvidenceAsOf: syncedAt, Stale: true, StaleReason: StaleNoInventory},
 		cloudEvidence([]connector.Connector{conn(connector.TypeOCI, &syncedAt)}, nil, now)["oci"], "a configured Oracle Cloud connector with no inventory is in scope and stale")
 	require.True(t, never.EvidenceAsOf.IsZero(), "and its evidence age unknown, not the other account's date")
 
@@ -108,7 +111,7 @@ func TestCloudEvidence(t *testing.T) {
 		"the demo connector refreshes both clouds it collects")
 
 	empty := cloudEvidence([]connector.Connector{conn(connector.TypeAzure, &syncedAt)}, nil, now)["azure"]
-	require.Equal(t, CloudEvidence{Provider: "azure", Connectors: 1, EvidenceAsOf: syncedAt, Stale: true}, empty,
+	require.Equal(t, CloudEvidence{Provider: "azure", Connectors: 1, EvidenceAsOf: syncedAt, Stale: true, StaleReason: StaleNoInventory}, empty,
 		"a connector that produced no inventory is in scope and stale")
 }
 
@@ -141,7 +144,7 @@ func TestFrameworkRollupConnectorWithoutAssets(t *testing.T) {
 		WithRequirements(serviceCatalog(), &fakeOpen{})
 	fs, err := svc.Framework(context.Background(), "fw")
 	require.NoError(t, err)
-	require.Equal(t, []CloudEvidence{{Provider: "aws", Connectors: 1, EvidenceAsOf: syncedAt, Stale: true}}, fs.Clouds)
+	require.Equal(t, []CloudEvidence{{Provider: "aws", Connectors: 1, EvidenceAsOf: syncedAt, Stale: true, StaleReason: StaleNoInventory}}, fs.Clouds)
 	require.Equal(t, RequirementUnknown, fs.Requirements[0].State)
 	require.Equal(t, []string{"aws-b/s3"}, fs.Requirements[0].EvidenceGaps)
 

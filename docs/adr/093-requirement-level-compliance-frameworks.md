@@ -77,7 +77,18 @@ tags that come from public, license-clean mappings instead.
   connector has had no successful sync within `connector.DefaultStaleAfter` (24h), has never
   synced, or is `PartiallyStale` (`DefaultPartialStreakThreshold`). It is also stale when it
   has a connector but no inventory (a connector that never produced assets), or inventory
-  that no enabled connector refreshes. Per cloud and per requirement, the response carries
+  that no enabled connector refreshes. *Amendment (2026-12):* one stale connector makes its
+  whole cloud stale, even one AWS account of nine that keeps finishing partial. Per-connector
+  precision was considered and not adopted: checks are evaluated across a cloud's inventory,
+  not per account, so scoping staleness to the accounts behind it would mean evaluating every
+  check per account, and the unread part of one account can hold the resource that fails a
+  control, so a pass cannot rest on it. The rule stays and the wording follows what it does:
+  staleness only withholds a pass. A control failing on a live finding stays failing, and one
+  with no failing finding is partial or not assessed. Each cloud's response names the
+  connectors that make it stale and why (`stale_connectors`: a partial streak, no successful
+  sync in 24 hours, or never synced, with the streak and last success), or a cloud-level
+  `stale_reason`, and the UI banner names them instead of calling every control on the cloud
+  unassessed. Per cloud and per requirement, the response carries
   `evidence_as_of`: the oldest last successful sync, or null when one never synced. The same
   value is shown in the UI and the CSV. A control whose benchmark has no in-scope provider is
   out of scope, so an AWS-only estate is not held unknown by Azure gaps. A requirement whose

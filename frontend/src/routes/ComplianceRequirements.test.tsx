@@ -28,8 +28,8 @@ const req = (id: string, title: string, state: string, extra: Record<string, str
 
 const PCI = {
   clouds: [
-    { provider: "aws", connectors: 2, has_inventory: true, evidence_as_of: "2026-10-12T06:00:00Z", stale: false },
-    { provider: "azure", connectors: 1, has_inventory: false, evidence_as_of: null, stale: true },
+    { provider: "aws", connectors: 2, has_inventory: true, evidence_as_of: "2026-10-12T06:00:00Z", stale: false, stale_connectors: [] },
+    { provider: "azure", connectors: 1, has_inventory: false, evidence_as_of: null, stale: true, stale_connectors: [], stale_reason: "no_inventory" },
   ],
   ...SUMMARY,
   requirements: [
@@ -68,7 +68,7 @@ test("shows requirement-level state with the evidence behind it", async () => {
   expect(within(section).getByText("aws-sg-open-all-ports")).toBeInTheDocument();
   expect(within(section).getByText(/1 control without full checks/)).toBeInTheDocument();
   expect(within(section).getByText("partial mapping: 2 source checks without a graph control")).toBeInTheDocument();
-  expect(within(section).getByText(/azure: stale or missing evidence · as of unknown/)).toBeInTheDocument();
+  expect(within(section).getByText(/azure: stale \(its connector has produced no inventory\) · as of unknown/)).toBeInTheDocument();
   expect(within(section).getAllByText(/evidence as of 2026-10-12 06:00 UTC/).length).toBeGreaterThan(0);
   // Unknown is labelled as such, never folded into passing.
   for (const badge of within(section).getAllByTitle(/evidence is incomplete — not a pass/)) {

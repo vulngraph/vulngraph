@@ -3520,6 +3520,13 @@ var mutations = []Mutation{
 		Why:  "an attack walk of a package answers 500, hiding that its blast radius is structurally unmeasured",
 	},
 	{
+		Guard: "TestCloudEvidence", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service_evidence.go",
+		Old:  "\t\t\t\tce.StaleConnectors = append(ce.StaleConnectors, sc)\n",
+		New:  "\t\t\t\t_ = sc\n",
+		Why:  "the posture banner says a cloud's evidence is stale without naming the connector that makes it so, or why",
+	},
+	{
 		Guard: "TestWhyDriftEvent_NewAssetClaimsCreationOnlyWithEvidence", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/drift.go",
 		Old:  "\t\tif !createdAtSighting(e) {\n\t\t\treturn whyFirstSeen(e)\n\t\t}\n",

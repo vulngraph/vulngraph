@@ -5,6 +5,7 @@ import { useCompliance, useFindingClusters } from "../lib/queries";
 import type { ComplianceCoverage, FindingCluster } from "../lib/api";
 import { Empty, ErrorNote, KevBadge, Loading, PageHeader, ScoreBadge, SeverityBadge } from "../components/ui";
 import { openAssistant } from "../lib/assistant";
+import { staleCloudsNotice } from "../lib/cloudEvidence";
 import { findingsListSearch } from "../lib/findingLinks";
 import { ConnectSourceNotice, useNoConnectors } from "../components/ConnectSourceNotice";
 import { ComplianceRequirements } from "./ComplianceRequirements";
@@ -225,7 +226,7 @@ export function Compliance() {
   const fullyCoveredFrameworks = (data?.frameworks ?? []).filter(
     (fw) => fw.total > 0 && fw.passing === fw.total
   ).length;
-  const staleClouds = (data?.clouds ?? []).filter((c) => c.stale).map((c) => c.provider);
+  const staleNotice = staleCloudsNotice(data?.clouds ?? []);
   // Controls whose sole evidence is an IaC declaration (nothing live was
   // assessed): a separate signal, never counted as failing.
   const declaredOnly = (data?.controls ?? []).filter(declaredWithoutLiveEvidence).length;
@@ -349,13 +350,12 @@ export function Compliance() {
               </div>
             )}
             {/* A cloud whose connector is stale, partially failing or never
-                synced cannot vouch for its inventory: its controls read not
-                assessed, never passing. Say which clouds, so the count above
-                is not mistaken for missing checks. */}
-            {staleClouds.length > 0 && (
+                synced cannot vouch for a pass. Say which connectors and why,
+                so the count above is not mistaken for missing checks, and
+                never call a control failing on a live finding unassessed. */}
+            {staleNotice && (
               <p className="mt-3 text-[11px] text-amber" data-testid="stale-clouds">
-                Evidence is stale for {staleClouds.join(", ")}: controls that read{" "}
-                {staleClouds.length === 1 ? "it" : "them"} are not assessed until a connector syncs successfully.
+                {staleNotice}
               </p>
             )}
             {/* Per-framework coverage — the same checks rolled up under each

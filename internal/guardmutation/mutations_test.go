@@ -43,6 +43,13 @@ type Mutation struct {
 // still applied and verified independently.
 var mutations = []Mutation{
 	{
+		Guard: "TestWithStoredProvenance_FreshDeclarationKeysWin", Pkg: "./internal/app/correlate",
+		File: "internal/app/correlate/partial_provenance.go",
+		Old:  "edges[i] = freshDeclaration(mergeDuplicate(st, edges[i]), edges[i])",
+		New:  "edges[i] = mergeDuplicate(st, edges[i])",
+		Why:  "a partial that re-runs the workflow declaration serves the stored, superseded workflow_path and coverage until the next full sweep",
+	},
+	{
 		Guard: "TestRun_NeverExpandsThroughSentinels", Pkg: "./internal/app/explore",
 		File: "internal/app/explore/service.go",
 		Old:  "\t\t\t\tif !graphschema.IsSentinelNode(n.ID, n.Type) {\n",

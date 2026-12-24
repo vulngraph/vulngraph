@@ -53,7 +53,7 @@ func (s *Service) withStoredProvenance(ctx context.Context, edges []asset.Edge) 
 					continue
 				}
 				if outranks(st, edges[i]) {
-					edges[i] = mergeDuplicate(st, edges[i])
+					edges[i] = freshDeclaration(mergeDuplicate(st, edges[i]), edges[i])
 				} else {
 					edges[i] = mergeDuplicate(edges[i], st)
 				}
@@ -61,6 +61,32 @@ func (s *Service) withStoredProvenance(ctx context.Context, edges []asset.Edge) 
 		}
 	}
 	return edges, nil
+}
+
+// freshDeclaration puts the declaration keys of a freshly derived edge onto
+// merged, whose base is a stored row. The stored row's declaration keys came
+// from an earlier run of the same producer (the workflow declaration), so the
+// fresh derivation supersedes them; mergeDuplicate alone keeps a base's own
+// keys and would serve a removed workflow path until the next full sweep.
+func freshDeclaration(merged, fresh asset.Edge) asset.Edge {
+	var set []string
+	for _, k := range declarationKeys {
+		if _, ok := fresh.Properties[k]; ok && merged.Properties[k] != fresh.Properties[k] {
+			set = append(set, k)
+		}
+	}
+	if len(set) == 0 {
+		return merged
+	}
+	props := make(map[string]string, len(merged.Properties))
+	for k, v := range merged.Properties {
+		props[k] = v
+	}
+	for _, k := range set {
+		props[k] = fresh.Properties[k]
+	}
+	merged.Properties = props
+	return merged
 }
 
 func edgeKey(e asset.Edge) string { return e.SrcID + "|" + e.EdgeType + "|" + e.DstID }

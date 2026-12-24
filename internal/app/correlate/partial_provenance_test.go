@@ -65,6 +65,28 @@ func TestPartialCorrelate_KeepsProvenanceItDidNotRederive(t *testing.T) {
 	}
 }
 
+// A partial that re-runs only the workflow declaration keeps the stored trust
+// grant as the base (it outranks a declaration), but the declaration's own
+// keys come from the fresh run: the stored ones are that producer's earlier,
+// superseded output.
+func TestWithStoredProvenance_FreshDeclarationKeysWin(t *testing.T) {
+	stored := dedupe([]asset.Edge{trustEdge(""), workflowEdge()})[0]
+	require.Equal(t, ".github/workflows/deploy.yml", stored.Properties["workflow_path"])
+	w := &fakeWriter{got: []asset.Edge{stored}}
+	svc := NewService(fakeLoader{}, w, nil)
+	fresh := ciAccessEdge("org/app", "arn:aws:iam::1:role/deploy", "iam_role", ".github/workflows/release.yml")
+	fresh.Properties["coverage"] = "partial"
+	got, err := svc.withStoredProvenance(context.Background(), []asset.Edge{fresh})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	p := got[0].Properties
+	require.Equal(t, "gh_workflow+trust_policy", p["provenance"])
+	require.Equal(t, "federation_trust", p["rule"], "the grant stays the base")
+	require.Equal(t, ".github/workflows/release.yml", p["workflow_path"], "the fresh declaration's path, not the stored one")
+	require.Equal(t, "partial", p["coverage"])
+	require.Equal(t, ".github/workflows/deploy.yml", stored.Properties["workflow_path"], "the stored row's map is not modified")
+}
+
 // A stored row whose provenance the new derivation already covers is the same
 // derivation superseded: its properties are not carried forward.
 func TestWithStoredProvenance_SameDerivationIsReplaced(t *testing.T) {

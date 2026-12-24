@@ -24,7 +24,7 @@ type Repo interface {
 	ByIDs(ctx context.Context, ids []string) ([]Finding, error)
 	ByResourceIDs(ctx context.Context, ids []string) ([]Finding, error)
 	OpenKeysByConnector(ctx context.Context, source, connectorID string) ([]OpenKey, error)
-	DistinctCheckIDs(ctx context.Context, source string) ([]string, error)
+	OpenCheckIDs(ctx context.Context, source string) (OpenChecks, error)
 	OpenResourcesByCheck(ctx context.Context, checkIDs []string) (map[string][]string, error)
 	CountByCheckID(ctx context.Context, source, checkID string) (int, error)
 	UnenrichedCounts(ctx context.Context) ([]SeverityCount, error)
@@ -382,18 +382,19 @@ func (s *Service) OpenKeysByConnector(ctx context.Context, source, connectorID s
 	return out, nil
 }
 
-// DistinctCheckIDs returns the set of check_ids that have at least one current
-// finding, optionally scoped by source. Used by compliance without pagination.
-func (s *Service) DistinctCheckIDs(ctx context.Context, source string) ([]string, error) {
-	ids, err := s.repo.DistinctCheckIDs(ctx, source)
+// OpenCheckIDs returns the check_ids that have at least one current finding,
+// split into live and declared (SourceIaC) evidence, optionally scoped by
+// source. Used by compliance without pagination.
+func (s *Service) OpenCheckIDs(ctx context.Context, source string) (OpenChecks, error) {
+	ids, err := s.repo.OpenCheckIDs(ctx, source)
 	if err != nil {
-		return nil, fmt.Errorf("DistinctCheckIDs: %w", err)
+		return OpenChecks{}, fmt.Errorf("OpenCheckIDs: %w", err)
 	}
 	return ids, nil
 }
 
 // OpenResourcesByCheck returns, for the given checks, the distinct resources
-// with an open finding — the same open-and-alive set DistinctCheckIDs reads.
+// with an open live finding — the same open-and-alive set OpenCheckIDs reads.
 // Used by the compliance auditor export.
 func (s *Service) OpenResourcesByCheck(ctx context.Context, checkIDs []string) (map[string][]string, error) {
 	out, err := s.repo.OpenResourcesByCheck(ctx, checkIDs)

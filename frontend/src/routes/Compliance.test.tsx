@@ -161,6 +161,57 @@ test("a control held back by stale cloud evidence says which cloud, and the bann
   expect(screen.getByText("not assessed")).toBeInTheDocument();
 });
 
+test("a control with only IaC findings reads declared in code, never failing", async () => {
+  const declared = {
+    ...COMPLIANCE,
+    controls: CONTROLS.map((c) => {
+      const declaredBy: Record<string, string[]> = {
+        "soc2-3-1": ["aws-cloudtrail-1"], // not assessed: the declaration is all there is
+        "cis-1-1": ["aws-privesc-1"], // failing on live evidence
+        "cis-1-2": ["aws-privesc-2"], // passing on live evidence
+        "soc2-4-1": ["dns-a"], // partial on live evidence
+      };
+      return { ...c, declared_checks: declaredBy[c.control.id] ?? [] };
+    }),
+  };
+  mockCompliance();
+  server.use(http.get("/api/compliance", () => HttpResponse.json(declared)));
+  renderApp("/compliance");
+
+  // The banner counts only the control whose sole evidence is the declaration
+  // (not the passing or partial ones, which have live evidence), apart from failing.
+  expect(await screen.findByTestId("declared-only")).toHaveTextContent("1 declared in code only");
+  expect(screen.getAllByText("1 failing").length).toBe(2);
+  // A live-failing control that code also declares says "also", not "no live evidence".
+  expect(screen.getByTestId("declared-checks")).toHaveTextContent("also declared in code: aws-privesc-1");
+
+  fireEvent.click(screen.getByRole("button", { name: "Failing only" }));
+  fireEvent.click(await screen.findByText("soc2-3", { selector: "span" }));
+  expect(await screen.findByText("Audit trail retained")).toBeInTheDocument();
+  const rows = screen.getAllByTestId("declared-checks");
+  expect(rows.map((r) => r.textContent)).toContain("declared in code; no live evidence: aws-cloudtrail-1");
+  expect(screen.getByText("not assessed")).toBeInTheDocument();
+
+  // Passing and partial controls have live evidence: "also", never "no live evidence".
+  fireEvent.click(screen.getByText("soc2-4", { selector: "span" }));
+  expect(await screen.findByText("DNS records not dangling")).toBeInTheDocument();
+  const texts = () => screen.getAllByTestId("declared-checks").map((r) => r.textContent);
+  expect(texts()).toContain("also declared in code: dns-a");
+  expect(texts()).toContain("also declared in code: aws-privesc-2");
+  expect(texts().filter((t) => t?.startsWith("declared in code; no live evidence"))).toEqual([
+    "declared in code; no live evidence: aws-cloudtrail-1",
+  ]);
+});
+
+test("no IaC findings shows no declared-in-code notice", async () => {
+  mockCompliance();
+  renderApp("/compliance");
+
+  await screen.findByText(/fully covered/);
+  expect(screen.queryByTestId("declared-only")).not.toBeInTheDocument();
+  expect(screen.queryByTestId("declared-checks")).not.toBeInTheDocument();
+});
+
 test("fresh cloud evidence shows no stale notice", async () => {
   mockCompliance();
   renderApp("/compliance");

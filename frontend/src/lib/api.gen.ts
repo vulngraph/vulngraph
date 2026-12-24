@@ -1682,7 +1682,7 @@ export interface paths {
         };
         /**
          * Auditor CSV of one framework (analyst or admin)
-         * @description One row per requirement: framework, framework_version, requirement, title, status, mapped_controls, mapped_checks, failing_checks, unevaluated_checks, gaps, partial_mapping, evidence_gaps (list cells are "; "-separated), evidence_as_of ("unknown" when a cloud never synced) and failing_resources (distinct resources with an open finding for a failing check; "n/a" when a failing check's findings name no resource).
+         * @description One row per requirement: framework, framework_version, requirement, title, status, mapped_controls, mapped_checks, failing_checks, unevaluated_checks, gaps, partial_mapping, evidence_gaps (list cells are "; "-separated), evidence_as_of ("unknown" when a cloud never synced), failing_resources (distinct resources with an open live finding for a failing check; "n/a" when a failing check's findings name no resource) and declared_in_code_checks (checks with an open IaC finding: declared in code, no live evidence, never a failure).
          */
         get: operations["exportComplianceFramework"];
         put?: never;
@@ -4964,8 +4964,10 @@ export interface components {
             control: components["schemas"]["Control"];
             /** @description Providers whose evidence is stale (see ComplianceCloud.stale): their checks count as unevaluated, so a control whose only checks read a stale cloud is not_assessed, never passing. */
             stale_clouds: string[];
+            /** @description Declared in code; no live evidence. The control's checks with an open IaC finding (on the repository that declares the resource). Never a failure: state is decided by live evidence, and a control whose cloud has no connector stays out of scope whatever code declares. */
+            declared_checks: string[];
             /**
-             * @description failing — a mapped check has an open finding. passing — no open finding, and every mapped check evaluated a live asset. partial — no open finding, but only some mapped checks could evaluate anything; the rest are not evidence of compliance. not_assessed — no open finding, and no mapped check could evaluate anything (no applicable assets, no connector, the evidence the check reads was never collected, or the check's cloud evidence is stale); absence of findings is not evidence of compliance.
+             * @description failing — a mapped check has an open live finding (an IaC finding never fails a control; see declared_checks). passing — no open finding, and every mapped check evaluated a live asset. partial — no open finding, but only some mapped checks could evaluate anything; the rest are not evidence of compliance. not_assessed — no open finding, and no mapped check could evaluate anything (no applicable assets, no connector, the evidence the check reads was never collected, or the check's cloud evidence is stale); absence of findings is not evidence of compliance.
              * @enum {string}
              */
             state: "passing" | "failing" | "partial" | "not_assessed";
@@ -4984,6 +4986,7 @@ export interface components {
             provider: string;
             /** @description Enabled collecting connectors. */
             connectors: number;
+            /** @description The provider has live inventory (the Assets page's definition). The same in every view, whichever checks it maps. */
             has_inventory: boolean;
             /**
              * Format: date-time
@@ -5024,19 +5027,22 @@ export interface components {
             /** @description Short title, paraphrased where the standard is copyrighted. */
             title: string;
             /**
-             * @description failing — a mapped check has an open finding. passing — every in-scope mapped control is fully covered by checks, at least one evaluated live evidence, none is unevaluable, none fails. unknown — no open finding but the evidence is incomplete (a gap, an unevaluable check, or nothing evaluated); never counted as passing. manual — no benchmark control maps to the requirement.
+             * @description failing — a mapped check has an open live finding (an IaC finding never fails a requirement; see declared_checks). passing — every in-scope mapped control is fully covered by checks, at least one evaluated live evidence, none is unevaluable, none fails. unknown — no open finding but the evidence is incomplete (a gap, an unevaluable check, or nothing evaluated); never counted as passing. manual — no benchmark control maps to the requirement.
              * @enum {string}
              */
             state: "passing" | "failing" | "unknown" | "manual";
             /** @description Mapped benchmark controls, "<benchmark>/<control>". */
             controls: string[];
             check_ids: string[];
+            /** @description Checks with an open live finding. */
             failing_checks: string[];
+            /** @description Declared in code; no live evidence. Checks of any mapped control, in scope or not, with an open IaC finding (a misconfiguration a repository's Terraform or manifests declare, which may never have been applied). Never a failure, and never brings a cloud into scope: live evidence decides the state. */
+            declared_checks: string[];
             /** @description Checks whose applicable assets lack the evidence they read. */
             unevaluated_checks: string[];
             /** @description In-scope controls no check fully evaluates (partial, missing, manual, not_applicable). */
             gaps: string[];
-            /** @description Controls of benchmarks whose providers have no inventory. */
+            /** @description Controls of benchmarks whose providers have neither a configured connector nor inventory, and no open live finding. */
             out_of_scope: string[];
             /** @description Source mappings (a Prowler check, an AWS related FSBP control) that reach no graph control. Above zero the requirement is never passing. */
             unjoined_source_checks: number;

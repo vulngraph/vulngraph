@@ -49,9 +49,11 @@ components:
           One row per requirement: framework, framework_version, requirement,
           title, status, mapped_controls, mapped_checks, failing_checks,
           unevaluated_checks, gaps, partial_mapping, evidence_gaps (list cells are
-          "; "-separated), evidence_as_of ("unknown" when a cloud never synced) and
-          failing_resources (distinct resources with an open finding for a
-          failing check; "n/a" when a failing check's findings name no resource).
+          "; "-separated), evidence_as_of ("unknown" when a cloud never synced),
+          failing_resources (distinct resources with an open live finding for a
+          failing check; "n/a" when a failing check's findings name no resource)
+          and declared_in_code_checks (checks with an open IaC finding: declared
+          in code, no live evidence, never a failure).
         parameters:
           - $ref: '../openapi.yaml#/components/parameters/IdPath'
         responses:
@@ -89,7 +91,7 @@ components:
           items: { $ref: '#/components/schemas/ComplianceFrameworkSummary' }
     ComplianceRequirement:
       type: object
-      required: [id, title, state, controls, check_ids, failing_checks, unevaluated_checks, gaps, out_of_scope, unjoined_source_checks, partial_mapping, evidence_gaps, evidence_as_of]
+      required: [id, title, state, controls, check_ids, failing_checks, declared_checks, unevaluated_checks, gaps, out_of_scope, unjoined_source_checks, partial_mapping, evidence_gaps, evidence_as_of]
       properties:
         id: { type: string }
         title: { type: string, description: 'Short title, paraphrased where the standard is copyrighted.' }
@@ -97,7 +99,8 @@ components:
           type: string
           enum: [passing, failing, unknown, manual]
           description: >-
-            failing — a mapped check has an open finding. passing — every
+            failing — a mapped check has an open live finding (an IaC finding
+            never fails a requirement; see declared_checks). passing — every
             in-scope mapped control is fully covered by checks, at least one
             evaluated live evidence, none is unevaluable, none fails. unknown —
             no open finding but the evidence is incomplete (a gap, an
@@ -113,6 +116,16 @@ components:
         failing_checks:
           type: array
           items: { type: string }
+          description: Checks with an open live finding.
+        declared_checks:
+          type: array
+          items: { type: string }
+          description: >-
+            Declared in code; no live evidence. Checks of any mapped control, in
+            scope or not, with an open IaC finding (a misconfiguration a
+            repository's Terraform or manifests declare, which may never have
+            been applied). Never a failure, and never brings a cloud into scope:
+            live evidence decides the state.
         unevaluated_checks:
           type: array
           items: { type: string }
@@ -124,7 +137,9 @@ components:
         out_of_scope:
           type: array
           items: { type: string }
-          description: Controls of benchmarks whose providers have no inventory.
+          description: >-
+            Controls of benchmarks whose providers have neither a configured
+            connector nor inventory, and no open live finding.
         unjoined_source_checks:
           type: integer
           description: >-
@@ -151,7 +166,11 @@ components:
       properties:
         provider: { type: string }
         connectors: { type: integer, description: Enabled collecting connectors. }
-        has_inventory: { type: boolean }
+        has_inventory:
+          type: boolean
+          description: >-
+            The provider has live inventory (the Assets page's definition). The
+            same in every view, whichever checks it maps.
         evidence_as_of:
           type: [string, 'null']
           format: date-time
@@ -183,7 +202,7 @@ components:
           items: { type: string }
     ControlStatus:
       type: object
-      required: [control, state, passing, stale_clouds]
+      required: [control, state, passing, stale_clouds, declared_checks]
       properties:
         control: { $ref: '#/components/schemas/Control' }
         stale_clouds:
@@ -193,11 +212,21 @@ components:
             Providers whose evidence is stale (see ComplianceCloud.stale): their
             checks count as unevaluated, so a control whose only checks read a
             stale cloud is not_assessed, never passing.
+        declared_checks:
+          type: array
+          items: { type: string }
+          description: >-
+            Declared in code; no live evidence. The control's checks with an
+            open IaC finding (on the repository that declares the resource).
+            Never a failure: state is decided by live evidence, and a control
+            whose cloud has no connector stays out of scope whatever code
+            declares.
         state:
           type: string
           enum: [passing, failing, partial, not_assessed]
           description: >-
-            failing — a mapped check has an open finding. passing — no open
+            failing — a mapped check has an open live finding (an IaC finding
+            never fails a control; see declared_checks). passing — no open
             finding, and every mapped check evaluated a live asset. partial — no
             open finding, but only some mapped checks could evaluate anything;
             the rest are not evidence of compliance. not_assessed — no open

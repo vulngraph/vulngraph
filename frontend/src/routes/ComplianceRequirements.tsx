@@ -16,7 +16,7 @@ const STATE_STYLE: Record<State, string> = {
 // mapped check could not read its evidence, or a mapped control has no check.
 const STATE_HELP: Record<State, string> = {
   passing: "every mapped control is checked and nothing fails",
-  failing: "a mapped check has an open finding",
+  failing: "a mapped check has an open live finding",
   unknown: "no finding, but the evidence is incomplete — not a pass",
   manual: "no automated mapping; needs human evidence",
 };
@@ -40,11 +40,31 @@ function evidenceNote(r: ComplianceRequirement): string {
   if (r.gaps.length) parts.push(`${r.gaps.length} control${r.gaps.length > 1 ? "s" : ""} without full checks`);
   if (r.evidence_gaps.length)
     parts.push(`${r.evidence_gaps.length} control${r.evidence_gaps.length > 1 ? "s" : ""} on stale or missing cloud evidence`);
+  const declared = r.declared_checks ?? [];
+  if (declared.length) parts.push(`${declared.length} check${declared.length > 1 ? "s" : ""} declared in code`);
   if (!parts.length && r.check_ids.length === 0) parts.push("no in-scope controls");
   if (!parts.length) parts.push(`${r.check_ids.length} check${r.check_ids.length > 1 ? "s" : ""} evaluated`);
   parts.push(`evidence as of ${asOf(r.evidence_as_of)}`);
   return parts.join(" · ");
 }
+
+// splitDeclared sorts a requirement's IaC-declared checks by whether live
+// evidence stands beside them. A check with no live result is one on an
+// out-of-scope control (absent from check_ids) or one that could not read its
+// evidence (unevaluated); any other declared check was graded live, so it is
+// only "also declared in code".
+function splitDeclared(r: ComplianceRequirement): { noLive: string[]; also: string[] } {
+  const noLive: string[] = [];
+  const also: string[] = [];
+  for (const id of r.declared_checks ?? []) {
+    if (!r.check_ids.includes(id) || r.unevaluated_checks.includes(id)) noLive.push(id);
+    else also.push(id);
+  }
+  return { noLive, also };
+}
+
+const DECLARED_TITLE =
+  "An IaC finding: a repository's Terraform or manifests declare this misconfiguration. It is not live evidence and does not fail the requirement.";
 
 function asOf(t: string | null): string {
   return t ? new Date(t).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "unknown";
@@ -139,6 +159,17 @@ export function ComplianceRequirements() {
                   {r.partial_mapping && <span className="block text-[11px] text-amber">{r.partial_mapping}</span>}
                   {r.failing_checks.length > 0 && (
                     <span className="block font-mono text-[11px] text-red">{r.failing_checks.join(", ")}</span>
+                  )}
+                  {/* IaC findings: what code declares, never a failure. */}
+                  {splitDeclared(r).noLive.length > 0 && (
+                    <span className="block text-[11px] text-text-3" title={DECLARED_TITLE}>
+                      declared in code; no live evidence: <span className="font-mono">{splitDeclared(r).noLive.join(", ")}</span>
+                    </span>
+                  )}
+                  {splitDeclared(r).also.length > 0 && (
+                    <span className="block text-[11px] text-text-3" title={DECLARED_TITLE}>
+                      also declared in code: <span className="font-mono">{splitDeclared(r).also.join(", ")}</span>
+                    </span>
                   )}
                 </span>
                 <StateBadge state={r.state} />

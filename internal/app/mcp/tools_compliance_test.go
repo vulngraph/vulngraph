@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,4 +97,99 @@ func TestGetCompliance_ServiceFailureIsAnError(t *testing.T) {
 
 func TestGetCompliance_RefusedToAccountLimitedCallers(t *testing.T) {
 	requireRefusedWhenScoped(t, complianceHandler(fakeCompliance{}), scopedViewer(), "get_compliance", map[string]any{"framework": "cis-aws"})
+}
+
+// bigCompliance holds one framework with n requirements, each with a long
+// title, so the whole framework is over the response cap.
+type bigCompliance struct {
+	fakeCompliance
+	n int
+}
+
+func (b bigCompliance) Framework(_ context.Context, id string) (compliance.FrameworkStatus, error) {
+	fs := testFramework()
+	fs.ID, fs.Requirements = id, nil
+	for i := range b.n {
+		fs.Requirements = append(fs.Requirements, compliance.RequirementStatus{
+			ID: fmt.Sprintf("AC-%03d", i), Title: strings.Repeat("t", 600), State: compliance.RequirementFailing,
+			FailingChecks: []string{"aws-ec2-public-ip"}})
+	}
+	fs.Total, fs.Failing = b.n, b.n
+	return fs, nil
+}
+
+// TestGetCompliance_FrameworkPagesEveryRequirement: a framework over the
+// response cap is cut, and the hint names paging the requirements, not a mode
+// switch (list_frameworks) that cannot reach the rest. Following it reads
+// every requirement exactly once, with the whole framework's counts on each
+// page.
+func TestGetCompliance_FrameworkPagesEveryRequirement(t *testing.T) {
+	h := complianceHandler(bigCompliance{n: 222})
+	got := fencedBody(t, callTool(t, viewerCtx(), h, "get_compliance", map[string]any{"framework": "nist"}))
+	cut, ok := got["response_truncated"].(map[string]any)
+	require.True(t, ok, "222 long requirements are over the cap")
+	hint := cut["how_to_page"].(string)
+	require.Contains(t, hint, "limit=")
+	require.Contains(t, hint, "next_cursor")
+	require.NotContains(t, hint, "list_frameworks", "a mode switch reaches no requirement the cut left out")
+	kept := len(got["requirements"].([]any))
+	require.Less(t, kept, 222)
+
+	seen := map[string]bool{}
+	args := map[string]any{"framework": "nist", "limit": kept}
+	for range 222 {
+		page := fencedBody(t, callTool(t, viewerCtx(), h, "get_compliance", args))
+		require.NotContains(t, page, "response_truncated", "the advised limit fits")
+		require.EqualValues(t, 222, page["total"], "counts are the whole framework's on every page")
+		for _, r := range page["requirements"].([]any) {
+			id := r.(map[string]any)["id"].(string)
+			require.False(t, seen[id], "requirement %s on two pages", id)
+			seen[id] = true
+		}
+		next, more := page["next_cursor"].(string)
+		if !more {
+			break
+		}
+		args = map[string]any{"framework": "nist", "limit": kept, "cursor": next}
+	}
+	require.Len(t, seen, 222, "every requirement is reachable")
+}
+
+func TestGetCompliance_PagingParams(t *testing.T) {
+	h := complianceHandler(fakeCompliance{})
+	page := fencedBody(t, callTool(t, viewerCtx(), h, "get_compliance", map[string]any{"framework": "cis-aws", "limit": 1}))
+	require.Len(t, page["requirements"], 1)
+	require.Equal(t, "cis-aws:1", page["next_cursor"])
+	last := fencedBody(t, callTool(t, viewerCtx(), h, "get_compliance", map[string]any{"framework": "cis-aws", "cursor": "cis-aws:1"}))
+	require.Len(t, last["requirements"], 1)
+	require.NotContains(t, last, "next_cursor", "the last page carries no cursor")
+
+	for name, args := range map[string]map[string]any{
+		"limit without framework":  {"limit": 5},
+		"cursor without framework": {"cursor": "cis-aws:1"},
+		"limit zero":               {"framework": "cis-aws", "limit": 0},
+		"limit over the max":       {"framework": "cis-aws", "limit": maxRequirementsPage + 1},
+		"cursor not an offset":     {"framework": "cis-aws", "cursor": "cis-aws:abc"},
+		"cursor past the end":      {"framework": "cis-aws", "cursor": "cis-aws:3"},
+		"cursor negative":          {"framework": "cis-aws", "cursor": "cis-aws:-1"},
+		"bare offset":              {"framework": "cis-aws", "cursor": "1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			requireRPCError(t, callTool(t, viewerCtx(), h, "get_compliance", args), codeInvalidParams)
+		})
+	}
+}
+
+// TestGetCompliance_CursorIsBoundToItsFramework: a next_cursor from one
+// framework's pages is refused on another framework, never read as an offset
+// into it (which would silently skip that framework's first requirements).
+func TestGetCompliance_CursorIsBoundToItsFramework(t *testing.T) {
+	h := complianceHandler(bigCompliance{n: 10})
+	page := fencedBody(t, callTool(t, viewerCtx(), h, "get_compliance", map[string]any{"framework": "nist", "limit": 4}))
+	next, ok := page["next_cursor"].(string)
+	require.True(t, ok)
+
+	same := fencedBody(t, callTool(t, viewerCtx(), h, "get_compliance", map[string]any{"framework": "nist", "limit": 4, "cursor": next}))
+	require.Equal(t, "AC-004", same["requirements"].([]any)[0].(map[string]any)["id"])
+	requireRPCError(t, callTool(t, viewerCtx(), h, "get_compliance", map[string]any{"framework": "pci", "limit": 4, "cursor": next}), codeInvalidParams)
 }

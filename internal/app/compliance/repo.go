@@ -99,8 +99,42 @@ const sgRulesDecodable = `(kv.2 = '' OR (isValidJSON(kv.2) AND JSONType(kv.2) = 
 				AND (JSONType(e, 'cidrs') = 'Null' OR (JSONType(e, 'cidrs') = 'Array' AND arrayAll(c -> JSONType(c) IN ('Null', 'String'), JSONExtractArrayRaw(e, 'cidrs')))),
 			JSONExtractArrayRaw(kv.2))))`
 
+// inventoryProviders is every provider with a live inventory row, under the
+// Assets page's definition (asset.InventoryReadCond, which also keeps IaC
+// declared_* rows from counting as a cloud's inventory). It asks only
+// whether a row exists, never how many, so it reads the unmerged table
+// without FINAL or a per-id argMax: an older version of an asset passes the
+// liveness gate only when its newest does (last_seen only grows), so the one
+// way it names an extra provider is an asset whose provider or type changed
+// between versions, which then has inventory under both. A full-table read of
+// three narrow columns.
+//
+// Not a const: it concatenates asset.InventoryReadCond, a package-level var.
+var inventoryProviders = `SELECT provider FROM assets WHERE ` + asset.InventoryReadCond + ` GROUP BY provider`
+
 // inventoryTimeout bounds the sample read; it scans the gated assets table.
 const inventoryTimeout = 30 * time.Second
+
+// Providers implements Inventory.
+func (r *CHInventory) Providers(ctx context.Context) ([]string, error) {
+	qCtx, cancel := context.WithTimeout(ctx, inventoryTimeout)
+	defer cancel()
+	var out []string
+	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
+		for rows.Next() {
+			var p string
+			if err := rows.Scan(&p); err != nil {
+				return fmt.Errorf("scan: %w", err)
+			}
+			out = append(out, p)
+		}
+		return rows.Err()
+	}, inventoryProviders)
+	if err != nil {
+		return nil, fmt.Errorf("Providers: %w", err)
+	}
+	return out, nil
+}
 
 // CHInventory reads inventory samples from ClickHouse.
 type CHInventory struct{ ch *db.CH }

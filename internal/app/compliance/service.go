@@ -10,14 +10,16 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/ciem"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/checks"
 )
 
-// CheckIDs supplies the set of check_ids that have open findings. finding.Service
-// implements it. Using distinct check_ids (not paginated findings) ensures
-// compliance coverage is accurate regardless of how many findings exist.
+// CheckIDs supplies the check_ids that have open findings, split into live
+// and declared (IaC) evidence. finding.Service implements it. Using distinct
+// check_ids (not paginated findings) ensures compliance coverage is accurate
+// regardless of how many findings exist.
 type CheckIDs interface {
-	DistinctCheckIDs(ctx context.Context, source string) ([]string, error)
+	OpenCheckIDs(ctx context.Context, source string) (finding.OpenChecks, error)
 }
 
 // Inventory supplies, among spec.Types, one representative live asset per
@@ -25,9 +27,12 @@ type CheckIDs interface {
 // projected onto spec.Keys and reduced as EvidenceSpec describes — every
 // distinct evaluability shape in the estate. A sample's metadata holds only
 // the projected keys, and a value evaluability does not read is "".
-// CHInventory implements it.
+// Providers is every provider with live inventory, under the Assets page's
+// definition (asset.InventoryReadCond): the one source of a cloud's
+// has_inventory, whichever checks a view maps. CHInventory implements it.
 type Inventory interface {
 	Samples(ctx context.Context, spec EvidenceSpec) ([]asset.Asset, error)
+	Providers(ctx context.Context) ([]string, error)
 }
 
 // ciemEvidenceKeys are the metadata keys ciem.Graded reads.
@@ -79,16 +84,18 @@ func NewService(findings CheckIDs, inventory Inventory, registry *checks.Registr
 }
 
 // Compute reports control coverage. A control fails when any of its check_ids
-// has at least one open finding; otherwise it passes only if every one of its
+// has at least one open live finding; otherwise it passes only if every one of its
 // in-scope checks evaluated every live asset it applies to on a cloud whose
 // evidence is current, is partial when only some did, and is not assessed when
 // none did. A check on a stale cloud (cloudEvidence, the gate the requirement
 // rollup applies) evaluated nothing anyone can vouch for.
+// An IaC finding never fails a control: it is what a repository declares, not
+// what runs, and is reported apart in DeclaredChecks (ADR 111).
 // Uses a distinct-check_id query so accuracy is not bounded by the findings
 // page size.
 func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 	// Empty source = all sources; controls map to checks from cspm, ciem, k8s, etc.
-	ids, err := s.findings.DistinctCheckIDs(ctx, "")
+	open, err := s.findings.OpenCheckIDs(ctx, "")
 	if err != nil {
 		return Coverage{}, fmt.Errorf("Compute: %w", err)
 	}
@@ -97,10 +104,7 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 		return Coverage{}, fmt.Errorf("Compute: %w", err)
 	}
 
-	failingChecks := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		failingChecks[id] = true
-	}
+	failingChecks, declared := setOf(open.Live), setOf(open.Declared)
 
 	cov := Coverage{Total: len(controls), Controls: make([]Status, 0, len(controls)), Clouds: sortedClouds(ev.clouds)}
 	// Per-framework rollup: a control counts toward every framework it satisfies.
@@ -136,7 +140,8 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 				fc.NotAssessed++
 			}
 		}
-		cov.Controls = append(cov.Controls, Status{Control: c, State: state, Passing: state == StatePassing, StaleClouds: staleClouds(c, ev)})
+		cov.Controls = append(cov.Controls, Status{Control: c, State: state, Passing: state == StatePassing,
+			StaleClouds: staleClouds(c, ev), DeclaredChecks: declaredChecks(c.CheckIDs, declared)})
 	}
 	// Stable framework order for the UI.
 	for _, fw := range []string{FrameworkCIS, FrameworkSOC2, FrameworkPCIDSS, FrameworkHIPAA} {
@@ -147,8 +152,9 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 	return cov, nil
 }
 
-// controlState: an open finding is evidence of failure whatever the inventory
-// says; without one, the control passes only if every in-scope mapped check
+// controlState: an open live finding is evidence of failure whatever the
+// inventory says (failing holds live evidence only; an IaC declaration is
+// never in it); without one, the control passes only if every in-scope mapped check
 // was evaluated on a cloud whose evidence is current. A check that evaluated nothing is not evidence of compliance,
 // so a control with some unevaluated checks is partial, never passing. A check
 // for a cloud with neither a configured connector nor inventory is out of
@@ -191,6 +197,28 @@ type assessment struct {
 	clouds     map[string]CloudEvidence
 }
 
+// setOf is ids as a set.
+func setOf(ids []string) map[string]bool {
+	out := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out
+}
+
+// declaredChecks is, in mapping order, the checks with an open IaC finding:
+// declared in code, with no live evidence behind it. It is a separate signal,
+// never a failure.
+func declaredChecks(ids []string, declared map[string]bool) []string {
+	var out []string
+	for _, id := range ids {
+		if declared[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // staleClouds is the sorted providers whose stale evidence holds back some of
 // the control's in-scope checks.
 func staleClouds(c Control, ev assessment) []string {
@@ -218,11 +246,11 @@ func (s *Service) assessedChecks(ctx context.Context) (assessment, error) {
 	for _, c := range controls {
 		ids = append(ids, c.CheckIDs...)
 	}
-	samples, inventory, err := s.sampleInventory(ctx, ids)
+	samples, err := s.inventory.Samples(ctx, s.evidenceSpec(ids))
 	if err != nil {
 		return assessment{}, fmt.Errorf("assessedChecks: %w", err)
 	}
-	clouds, err := s.clouds(ctx, inventory)
+	clouds, err := s.clouds(ctx)
 	if err != nil {
 		return assessment{}, fmt.Errorf("assessedChecks: %w", err)
 	}
@@ -241,22 +269,6 @@ func (s *Service) assessedChecks(ctx context.Context) (assessment, error) {
 		ev.evaluated[id] = s.checkEvaluated(id, samples)
 	}
 	return ev, nil
-}
-
-// sampleInventory reads the inventory samples the given checks are classified
-// against, and which providers have inventory. The read is scoped to the
-// checks' asset types and projected onto the evidence their evaluability
-// reads (evidenceSpec).
-func (s *Service) sampleInventory(ctx context.Context, ids []string) ([]asset.Asset, map[string]bool, error) {
-	samples, err := s.inventory.Samples(ctx, s.evidenceSpec(ids))
-	if err != nil {
-		return nil, nil, fmt.Errorf("sampleInventory: %w", err)
-	}
-	providers := map[string]bool{}
-	for _, a := range samples {
-		providers[string(a.Provider)] = true
-	}
-	return samples, providers, nil
 }
 
 // evidenceSpec is what decides evaluability for the given checks: every

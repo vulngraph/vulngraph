@@ -201,6 +201,21 @@ const (
 	RelatedCVEsKey = "related_upstream_cves"
 )
 
+// SourceIaC is the source of findings raised by scanning the code a repository
+// declares (Terraform, Kubernetes manifests, Helm), not by observing a deployed
+// resource. Its check IDs are live registry check IDs, but the finding sits on
+// the github_repo, and the declaration may be a sample, a fork or a module that
+// was never applied: it is evidence of what code says, never of live state.
+const SourceIaC = "iac"
+
+// OpenChecks is the check IDs with an open finding, split by what the
+// finding observed. Live: a finding from any source but SourceIaC. Declared: a
+// SourceIaC finding. A check can be in both.
+type OpenChecks struct {
+	Live     []string
+	Declared []string
+}
+
 // OpenKey is the narrow identity of an open finding: enough for a caller to
 // decide whether it is a resolution candidate without hydrating the full row.
 type OpenKey struct {

@@ -47,6 +47,9 @@ type ControlStatusResponse struct {
 	// StaleClouds: providers whose stale evidence kept some of the control's
 	// checks from counting as evaluated.
 	StaleClouds []string `json:"stale_clouds"`
+	// DeclaredChecks: checks with an open IaC finding — declared in code, no
+	// live evidence. Never a failure; State is decided by live evidence.
+	DeclaredChecks []string `json:"declared_checks"`
 }
 
 // FrameworkCoverageResponse is the per-state rollup for one framework.
@@ -84,6 +87,7 @@ func NewCoverageResponse(c Coverage) CoverageResponse {
 			Control: ControlResponse{ID: st.Control.ID, Title: st.Control.Title,
 				CheckIDs: orEmpty(st.Control.CheckIDs), Frameworks: orEmpty(st.Control.Frameworks)},
 			State: st.State, Passing: st.Passing, StaleClouds: orEmpty(st.StaleClouds),
+			DeclaredChecks: orEmpty(st.DeclaredChecks),
 		})
 	}
 	for _, f := range c.Frameworks {
@@ -121,12 +125,15 @@ type FrameworkListResponse struct {
 
 // RequirementResponse is one requirement's live state and its evidence.
 type RequirementResponse struct {
-	ID                string   `json:"id"`
-	Title             string   `json:"title"`
-	State             string   `json:"state"`
-	Controls          []string `json:"controls"`
-	CheckIDs          []string `json:"check_ids"`
-	FailingChecks     []string `json:"failing_checks"`
+	ID            string   `json:"id"`
+	Title         string   `json:"title"`
+	State         string   `json:"state"`
+	Controls      []string `json:"controls"`
+	CheckIDs      []string `json:"check_ids"`
+	FailingChecks []string `json:"failing_checks"`
+	// DeclaredChecks: checks with an open IaC finding — declared in code, no
+	// live evidence. Never a failure.
+	DeclaredChecks    []string `json:"declared_checks"`
 	UnevaluatedChecks []string `json:"unevaluated_checks"`
 	Gaps              []string `json:"gaps"`
 	OutOfScope        []string `json:"out_of_scope"`
@@ -219,7 +226,7 @@ func NewFrameworkResponse(fs FrameworkStatus) FrameworkResponse {
 	for _, q := range fs.Requirements {
 		resp.Requirements = append(resp.Requirements, RequirementResponse{
 			ID: q.ID, Title: q.Title, State: q.State, Controls: orEmpty(q.Controls), CheckIDs: orEmpty(q.CheckIDs),
-			FailingChecks: orEmpty(q.FailingChecks), UnevaluatedChecks: orEmpty(q.UnevaluatedChecks),
+			FailingChecks: orEmpty(q.FailingChecks), DeclaredChecks: orEmpty(q.DeclaredChecks), UnevaluatedChecks: orEmpty(q.UnevaluatedChecks),
 			Gaps: orEmpty(q.Gaps), OutOfScope: orEmpty(q.OutOfScope),
 			UnjoinedSourceChecks: q.UnjoinedSourceChecks, PartialMapping: partialMapping(q.UnjoinedSourceChecks),
 			EvidenceGaps: orEmpty(q.EvidenceGaps), EvidenceAsOf: timeOrNil(q.EvidenceAsOf),
@@ -230,11 +237,12 @@ func NewFrameworkResponse(fs FrameworkStatus) FrameworkResponse {
 
 // exportHeader is the auditor CSV's columns.
 var exportHeader = []string{"framework", "framework_version", "requirement", "title", "status",
-	"mapped_controls", "mapped_checks", "failing_checks", "unevaluated_checks", "gaps", "partial_mapping", "evidence_gaps", "evidence_as_of", "failing_resources"}
+	"mapped_controls", "mapped_checks", "failing_checks", "unevaluated_checks", "gaps", "partial_mapping", "evidence_gaps", "evidence_as_of", "failing_resources",
+	"declared_in_code_checks"}
 
 // ExportFramework writes one framework as CSV for auditors: per requirement,
-// its status, mapped controls and checks, and how many distinct resources fail
-// it. Route: GET /api/compliance/frameworks/{id}/export (analyst and above).
+// its status, mapped controls and checks, how many distinct resources fail
+// it, and, last, the checks only IaC declares (no live evidence). Route: GET /api/compliance/frameworks/{id}/export (analyst and above).
 func (h *Handler) ExportFramework(w http.ResponseWriter, r *http.Request) {
 	fs, err := h.svc.ExportFramework(r.Context(), r.PathValue("id"))
 	if err != nil {
@@ -249,7 +257,7 @@ func (h *Handler) ExportFramework(w http.ResponseWriter, r *http.Request) {
 	for _, q := range fs.Requirements {
 		rows = append(rows, []string{fs.Name, fs.Version, q.ID, q.Title, q.State,
 			join(q.Controls), join(q.CheckIDs), join(q.FailingChecks), join(q.UnevaluatedChecks), join(q.Gaps), partialMapping(q.UnjoinedSourceChecks),
-			join(q.EvidenceGaps), asOfCell(q.EvidenceAsOf), resourcesCell(q)})
+			join(q.EvidenceGaps), asOfCell(q.EvidenceAsOf), resourcesCell(q), join(q.DeclaredChecks)})
 	}
 	for _, row := range rows {
 		for i := range row {

@@ -15,6 +15,7 @@ const req = (id: string, title: string, state: string, extra: Record<string, str
   controls: ["aws-fsbp/S3.1"],
   check_ids: ["aws-s3-public-bucket"],
   failing_checks: [],
+  declared_checks: [] as string[],
   unevaluated_checks: [],
   gaps: [],
   out_of_scope: [],
@@ -38,7 +39,8 @@ const PCI = {
       unjoined_source_checks: 2,
       partial_mapping: "partial mapping: 2 source checks without a graph control",
     },
-    req("8.4.2", "MFA for all CDE access", "passing"),
+    req("8.4.2", "MFA for all CDE access", "passing", { declared_checks: ["aws-s3-public-bucket"] }),
+    req("1.4.1", "No public compute IPs", "unknown", { out_of_scope: ["cis-gcp/4.9"], declared_checks: ["gcp-gce-public-ip"] }),
   ],
 };
 
@@ -69,7 +71,9 @@ test("shows requirement-level state with the evidence behind it", async () => {
   expect(within(section).getByText(/azure: stale or missing evidence · as of unknown/)).toBeInTheDocument();
   expect(within(section).getAllByText(/evidence as of 2026-10-12 06:00 UTC/).length).toBeGreaterThan(0);
   // Unknown is labelled as such, never folded into passing.
-  expect(within(section).getByTitle(/evidence is incomplete — not a pass/)).toHaveTextContent("unknown");
+  for (const badge of within(section).getAllByTitle(/evidence is incomplete — not a pass/)) {
+    expect(badge).toHaveTextContent("unknown");
+  }
 
   const exportLink = within(section).getByText("Export CSV for auditors");
   expect(exportLink.getAttribute("href")).toBe("/api/compliance/frameworks/pci-dss-4.0/export");
@@ -88,6 +92,22 @@ test("filters by state and switches framework", async () => {
   fireEvent.click(within(section).getByRole("button", { name: "all" }));
   fireEvent.click(within(section).getByRole("tab", { name: /NIST SP 800-53/ }));
   expect(await within(section).findByText("Policy and Procedures")).toBeInTheDocument();
+});
+
+test("a requirement with only IaC findings says declared in code, not failing", async () => {
+  mock("analyst");
+  renderApp("/compliance");
+  const section = await screen.findByRole("region", { name: "Framework requirements" });
+  await within(section).findByText("No public compute IPs");
+
+  expect(within(section).getAllByText(/1 check declared in code/)).toHaveLength(2);
+  expect(within(section).getByText(/^declared in code; no live evidence:/)).toHaveTextContent("gcp-gce-public-ip");
+  // The passing requirement's declared check was graded live: "also", never "no live evidence".
+  expect(within(section).getByText(/^also declared in code:/)).toHaveTextContent("aws-s3-public-bucket");
+  expect(within(section).getAllByText(/^declared in code; no live evidence:/)).toHaveLength(1);
+  // Not under failing: the failing filter leaves it out.
+  fireEvent.click(within(section).getByRole("button", { name: "failing" }));
+  expect(within(section).queryByText("No public compute IPs")).not.toBeInTheDocument();
 });
 
 test("viewers do not get an export link the server would refuse", async () => {

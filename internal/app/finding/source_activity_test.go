@@ -94,7 +94,7 @@ func (erroringSourceActivityRepo) SourceActivity(context.Context) ([]SourceActiv
 // Regression: Service.SourceActivity returned the repo's error bare (`return nil, err`) instead
 // of wrapping it with context — CLAUDE.md: "Always wrap with context...
 // never bare return err" — unlike every sibling method in this package
-// (List/Get/ByIDs/ByResourceIDs/DistinctCheckIDs/CountByCheckID all wrap).
+// (List/Get/ByIDs/ByResourceIDs/OpenCheckIDs/CountByCheckID all wrap).
 func TestServiceSourceActivity_WrapsRepoError(t *testing.T) {
 	svc := NewService(erroringSourceActivityRepo{fakeRepo: &fakeRepo{}})
 

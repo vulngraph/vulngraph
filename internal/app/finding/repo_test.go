@@ -89,6 +89,23 @@ func TestDistinctCheckIDsEmbedsEphemeralLivenessCond(t *testing.T) {
 	}
 }
 
+// TestOpenCheckIDsSplitsDeclaredFromLive pins that the compliance reads tell
+// an IaC declaration from live evidence: distinctCheckIDs flags each check's
+// SourceIaC rows as declared, and the export never counts the repository that
+// declares a resource as a failing resource. The ClickHouse half is
+// TestCHRepo_OpenCheckIDs_SplitsDeclaredFromLive.
+func TestOpenCheckIDsSplitsDeclaredFromLive(t *testing.T) {
+	for name, pin := range map[string][2]string{
+		"distinctCheckIDs flags declared rows":    {distinctCheckIDs, "SELECT DISTINCT check_id, source = 'iac' AS declared FROM open_findings"},
+		"the export counts live resources only":   {openResourcesByCheck, "source != 'iac'"},
+		"open_findings carries the source column": {openFindingsCTE, "SELECT source, check_id, resource_id FROM ("},
+	} {
+		if !strings.Contains(pin[0], pin[1]) {
+			t.Errorf("%s: missing %q", name, pin[1])
+		}
+	}
+}
+
 // TestDistinctCheckIDsNeverExcludesOnMissingAssetRow pins the
 // unmeasured-is-not-zero shape of the query (see distinctCheckIDs' doc comment, state 3): the corpses
 // subquery it filters resource_id against can only ever contain ids that

@@ -606,7 +606,7 @@ func TestCHRepo_ResolvedFindingsExcludedFromAggregates(t *testing.T) {
 	}
 }
 
-func TestCHRepo_DistinctCheckIDs_ExcludesResolved(t *testing.T) {
+func TestCHRepo_OpenCheckIDs_ExcludesResolved(t *testing.T) {
 	ctx := context.Background()
 	ch, err := db.NewCH(ctx, "clickhouse://graph:graph@localhost:9000/graph", 0)
 	require.NoError(t, err)
@@ -634,9 +634,9 @@ func TestCHRepo_DistinctCheckIDs_ExcludesResolved(t *testing.T) {
 			Score: 60, ScoreBand: "high", EnrichedAt: now, DetectedAt: now},
 	}))
 
-	ids, err := repo.DistinctCheckIDs(ctx, src)
+	ids, err := repo.OpenCheckIDs(ctx, src)
 	require.NoError(t, err)
-	require.Contains(t, ids, checkID, "an open finding's check_id must be reported")
+	require.Contains(t, ids.Live, checkID, "an open finding's check_id must be reported")
 
 	// Re-upsert the same (source, resource_id, check_id) with a later synced_at
 	// marking it resolved — this is what enrich does when a violation clears.
@@ -647,9 +647,49 @@ func TestCHRepo_DistinctCheckIDs_ExcludesResolved(t *testing.T) {
 			ResolvedAt: now.Add(time.Second)},
 	}))
 
-	ids, err = repo.DistinctCheckIDs(ctx, src)
+	ids, err = repo.OpenCheckIDs(ctx, src)
 	require.NoError(t, err)
-	require.NotContains(t, ids, checkID, "a resolved finding's check_id must not keep a compliance control failing forever")
+	require.NotContains(t, ids.Live, checkID, "a resolved finding's check_id must not keep a compliance control failing forever")
+}
+
+// TestCHRepo_OpenCheckIDs_SplitsDeclaredFromLive: an IaC finding carries a
+// live registry check ID on the repository that declares the resource. It is
+// declared evidence, never live, and the export never counts its repository as
+// a failing resource.
+func TestCHRepo_OpenCheckIDs_SplitsDeclaredFromLive(t *testing.T) {
+	ctx := context.Background()
+	ch, err := db.NewCH(ctx, "clickhouse://graph:graph@localhost:9000/graph", 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+	repo := NewCHRepo(ch)
+
+	suffix := time.Now().Format("150405.000000")
+	declaredOnly, both := "iacsplit-declared-"+suffix, "iacsplit-both-"+suffix
+	repoRes, liveRes := "iacsplit-org/repo-"+suffix, "iacsplit-live-"+suffix
+	now := time.Now().Truncate(time.Second)
+	t.Cleanup(func() {
+		_ = ch.Exec(ctx, "ALTER TABLE findings DELETE WHERE resource_id IN (?, ?)", repoRes, liveRes)
+	})
+	require.NoError(t, repo.Upsert(ctx, []Finding{
+		{ID: "iac:" + repoRes + ":a:" + declaredOnly, Source: SourceIaC, Type: "misconfiguration", Severity: SeverityHigh,
+			Title: "declared", ResourceType: "github_repo", ResourceID: repoRes, CheckID: declaredOnly, DetectedAt: now},
+		{ID: "iac:" + repoRes + ":b:" + both, Source: SourceIaC, Type: "misconfiguration", Severity: SeverityHigh,
+			Title: "declared", ResourceType: "github_repo", ResourceID: repoRes, CheckID: both, DetectedAt: now},
+		{ID: "iacsplit-live-" + suffix, Source: "cspm", Type: "misconfiguration", Severity: SeverityHigh,
+			Title: "live", ResourceID: liveRes, CheckID: both, DetectedAt: now},
+	}))
+
+	ids, err := repo.OpenCheckIDs(ctx, "")
+	require.NoError(t, err)
+	require.Contains(t, ids.Declared, declaredOnly)
+	require.NotContains(t, ids.Live, declaredOnly, "an IaC declaration is not live evidence")
+	require.Contains(t, ids.Live, both)
+	require.Contains(t, ids.Declared, both)
+
+	resources, err := repo.OpenResourcesByCheck(ctx, []string{declaredOnly, both})
+	require.NoError(t, err)
+	require.NotContains(t, resources, declaredOnly)
+	require.Equal(t, []string{liveRes}, resources[both], "the declaring repository is not a failing resource")
 }
 
 // A finding set larger than findingBatchSize must all land, none dropped at a
@@ -927,9 +967,10 @@ func TestCHRepo_CurrentCheckMembership(t *testing.T) {
 		require.ElementsMatch(t, []string{"new-host", "other-host"}, resources[check])
 	})
 	t.Run("compliance rollup", func(t *testing.T) {
-		checks, err := repo.DistinctCheckIDs(ctx, src)
+		checks, err := repo.OpenCheckIDs(ctx, src)
 		require.NoError(t, err)
-		require.ElementsMatch(t, []string{check, src + "-other"}, checks)
+		require.ElementsMatch(t, []string{check, src + "-other"}, checks.Live)
+		require.Empty(t, checks.Declared)
 	})
 }
 

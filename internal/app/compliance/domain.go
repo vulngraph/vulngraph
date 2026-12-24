@@ -1,6 +1,7 @@
 // Package compliance maps CSPM checks to framework controls (CIS, SOC2,
 // PCI-DSS, HIPAA) and reports per-control and per-requirement state. A control
-// fails when any mapped check has an open finding. Without one, it passes only
+// fails when any mapped check has an open live finding; an IaC finding is
+// what code declares, reported apart and never a failure. Without one, it passes only
 // when every in-scope mapped check evaluated the live estate, is partial when
 // only some did, and is not assessed when none did. No finding is not evidence
 // of compliance when nothing was looked at. A check for a cloud with neither a
@@ -228,6 +229,9 @@ type Status struct {
 	// StaleClouds are the providers whose stale evidence (CloudEvidence.Stale)
 	// kept some of the control's checks from counting as evaluated.
 	StaleClouds []string `json:"stale_clouds"`
+	// DeclaredChecks are the control's checks with an open IaC finding:
+	// declared in code, no live evidence. They never change State.
+	DeclaredChecks []string `json:"declared_checks"`
 }
 
 // FrameworkCoverage is the per-state rollup for one framework.
@@ -281,8 +285,12 @@ type RequirementStatus struct {
 	Controls []string
 	// CheckIDs evidence the in-scope covered and partial controls.
 	CheckIDs []string
-	// FailingChecks have an open finding.
+	// FailingChecks have an open live finding.
 	FailingChecks []string
+	// DeclaredChecks have an open IaC finding: declared in code, no live
+	// evidence. Listed for every mapped control, in scope or not; they never
+	// change State.
+	DeclaredChecks []string
 	// UnevaluatedChecks apply to live assets that lack the evidence they read.
 	UnevaluatedChecks []string
 	// Gaps are in-scope controls a check does not fully evaluate (status

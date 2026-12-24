@@ -100,15 +100,24 @@ func (c *Collector) collectRepositorySources(ctx context.Context, baseURL, token
 func (c *Collector) repositorySourcesFor(ctx context.Context, baseURL, token string, r repo, prior map[string]map[string]string, index appScopeIndex, stateAccountID string, cache derivationCache) ([]asset.Asset, []finding.Finding, workflowInventory, map[string]string, iacPosture) {
 	tfState := tfStateEnabled(c.tfStateObj, c.tfStateBucketAcct, c.tfStateConn, stateAccountID)
 	if cache.enabled() && !r.Archived && r.DefaultBranch != "" {
-		if tree, ok := c.repoTree(ctx, baseURL, token, r); ok && !tree.Truncated {
-			var stored sourceDerivation
-			if cache.load(ctx, r, derivationSources, tree.SHA, 0, &stored) && (stored.TFStateKnown || !tfState) {
-				assets, findings, workflows, stateCoverage := c.storedRepositorySources(ctx, baseURL, r, stored, index, stateAccountID)
-				return assets, findings, workflows, declaredCoverage(r, stored.Coverage, stateCoverage), stored.IaCPosture
+		// The heads read of this sweep names the tree without a request of
+		// this repository's own; only a repository without one lists its tree
+		// to learn it.
+		treeSHA := cache.heads[r.FullName]
+		if treeSHA == "" {
+			if tree, ok := c.repoTree(ctx, baseURL, token, r); ok && !tree.Truncated {
+				treeSHA = tree.SHA
 			}
+		}
+		var stored sourceDerivation
+		if treeSHA != "" && cache.load(ctx, r, derivationSources, treeSHA, 0, &stored) && (stored.TFStateKnown || !tfState) {
+			repositoryCache(ctx).observeTree(treeSHA)
+			assets, findings, workflows, stateCoverage := c.storedRepositorySources(ctx, baseURL, r, stored, index, stateAccountID)
+			return assets, findings, workflows, declaredCoverage(r, stored.Coverage, stateCoverage), stored.IaCPosture
 		}
 	}
 
+	c.prefetchSources(ctx, baseURL, token, r)
 	one := []repo{r}
 	iacFindings, posture := c.collectIaC(ctx, baseURL, token, one)
 	derived := sourceDerivation{Findings: iacFindings, IaCPosture: posture[r.FullName]}

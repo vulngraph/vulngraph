@@ -29,7 +29,7 @@ import (
 //
 // TestDerivationInputsPinned fails when one of the files that hold these
 // changes without the pin beside this version being reviewed.
-const derivationVersion = 33
+const derivationVersion = 34
 
 const (
 	derivationSources = "sources"
@@ -88,9 +88,12 @@ type sourceDerivation struct {
 	TFStateKnown bool
 	TFState      tfStateInputs
 	// Coverage is each declared kind's coverage as the file reads left it. A
-	// derivation is stored only when no read failed or stopped at a cap, so
-	// the one thing it can record short of complete is a file skipped for its
-	// size, which every read of the same tree skips.
+	// derivation is stored only when no read failed, so what it can record
+	// short of complete is what every read of the same tree does the same
+	// way: a file skipped for its size, and a read stopped by the Terraform,
+	// manifest or harvest file cap. Those kinds stay partial in the stored
+	// derivation, exactly as the read left them. (A workflow listing over its
+	// cap is incomplete, and that read is not stored.)
 	Coverage map[string]string
 	// IaCPosture is what the IaC scan of the tree could evaluate.
 	IaCPosture iacPosture
@@ -119,6 +122,9 @@ func (d *sourceDerivation) UnmarshalJSON(b []byte) error {
 type derivationCache struct {
 	store       DerivationStore
 	connectorID string
+	// heads is the tree SHA each repository's default branch points at, as
+	// collectRepoHeads read it this sweep; a repository not read is absent.
+	heads map[string]string
 }
 
 func (d derivationCache) enabled() bool { return d.store != nil && d.connectorID != "" }
@@ -130,10 +136,15 @@ func (d derivationCache) load(ctx context.Context, r repo, kind, treeSHA string,
 	if !d.enabled() || treeSHA == "" {
 		return false
 	}
+	if ctx.Err() != nil {
+		return false // the sweep is over: nothing is read, in full or otherwise
+	}
 	e, found, err := d.store.Get(ctx, d.connectorID, r.FullName, kind)
 	if err != nil {
-		log.FromContext(ctx).Warn().Err(err).Str("repo", r.FullName).Str("kind", kind).
-			Msg("github: stored derivation unreadable — reading the repository in full")
+		if ctx.Err() == nil {
+			log.FromContext(ctx).Warn().Err(err).Str("repo", r.FullName).Str("kind", kind).
+				Msg("github: stored derivation unreadable — reading the repository in full")
+		}
 		return false
 	}
 	if !found || e.TreeSHA != treeSHA || e.DefaultBranch != r.DefaultBranch || e.Version != derivationVersion {

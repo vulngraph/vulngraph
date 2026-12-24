@@ -14,9 +14,10 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// sbomConcurrency bounds concurrent report jobs. It does not guarantee that
-// requests avoid primary or secondary GitHub rate limits.
-const sbomConcurrency = 3
+// sbomConcurrency bounds concurrent report jobs. A report is mostly waiting
+// for GitHub to build it, so the reads run beside the source scan; the token's
+// request slots and pace (ratelimit.go) bound what they send.
+const sbomConcurrency = 4
 
 // purlEcosystems maps a purl type to the OSV ecosystem name. A purl
 // type not listed here has no OSV feed coverage and is skipped.
@@ -54,12 +55,22 @@ type pkgCoords struct {
 // previously observed packages.
 //
 // A repository whose tree SHA (treeSHAs) has a stored SBOM derivation is not
-// fetched: its stored packages are used as if just read. At most
-// sbomMaxReadsPerSweep of the others are fetched, the ones attempted longest
-// ago first; once GitHub rate limits a read the rest of the sweep's reads are
-// not attempted. Without a store there is no memory to rotate by, so every
-// repository is fetched.
+// fetched: its stored packages are used as if just read. Of the others, the
+// ones attempted longest ago go first, at most sbomMaxReadsPerSweep, and each
+// starts only while sbomReadAllowed: the sweep has the time to finish it and
+// the token's REST budget keeps its floor. Once GitHub rate limits a read the
+// rest of the sweep's reads are not attempted. Without a store there is no
+// memory to rotate by, so every repository is fetched.
 func (c *Collector) collectPackages(ctx context.Context, baseURL, token string, repos []repo, cache derivationCache, treeSHAs map[string]string) ([]asset.Asset, []asset.Edge, map[string]string, sbomRollup) {
+	assets, edges, coverage, rollup, _, _ := c.readPackages(ctx, baseURL, token, repos, cache, treeSHAs, sbomMaxReadsPerSweep)
+	return assets, edges, coverage, rollup
+}
+
+// readPackages is collectPackages asking GitHub for at most readBudget SBOMs
+// (with a store), so a sweep that reads its repositories in two passes keeps
+// one bound across both. It also returns how many reads it planned and
+// whether GitHub rate limited one, which stops the second pass too.
+func (c *Collector) readPackages(ctx context.Context, baseURL, token string, repos []repo, cache derivationCache, treeSHAs map[string]string, readBudget int) ([]asset.Asset, []asset.Edge, map[string]string, sbomRollup, int, bool) {
 	logger := log.FromContext(ctx)
 	now := time.Now()
 	coverage := make(map[string]string, len(repos))
@@ -127,6 +138,12 @@ func (c *Collector) collectPackages(ctx context.Context, baseURL, token string, 
 		if r.Archived {
 			continue
 		}
+		if ctx.Err() != nil {
+			// The sweep ended: what is left is unread, and asking the store
+			// about it would only fail.
+			count(sbomSkipped, 1)
+			continue
+		}
 		var pkgs []pkgCoords
 		if cache.load(ctx, r, derivationSBOM, treeSHAs[r.FullName], sbomMaxAgeFor(r), &pkgs) {
 			record(r, pkgs)
@@ -145,7 +162,7 @@ func (c *Collector) collectPackages(ctx context.Context, baseURL, token string, 
 	}
 	budget := len(candidates)
 	if cache.enabled() {
-		budget = sbomMaxReadsPerSweep
+		budget = readBudget
 	}
 	toRead, deferred := planSBOMReads(candidates, budget)
 	count(sbomSkipped, len(deferred))
@@ -156,6 +173,11 @@ dispatch:
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
+			count(sbomSkipped, len(toRead)-i)
+			break dispatch
+		}
+		if cache.enabled() && !sbomReadAllowed(ctx, token) {
+			<-sem
 			count(sbomSkipped, len(toRead)-i)
 			break dispatch
 		}
@@ -200,7 +222,8 @@ dispatch:
 		}()
 	}
 	wg.Wait()
-	return finishPackages(byPurl, edges, coverage, rollup)
+	assets, sorted, coverage, rollup := finishPackages(byPurl, edges, coverage, rollup)
+	return assets, sorted, coverage, rollup, len(toRead), rateLimited.Load()
 }
 
 // finishPackages returns the collected rows in a stable order. Map iteration

@@ -178,6 +178,15 @@ throughput, quota or full-profile acceptance. GitHub posture stage 3 adds one re
 [App/workflow visibility](../specs/github-app-workflow-visibility.md) and
 [async SBOM reports](../specs/github-async-sbom-reports.md).
 
+`TestSweepCost` (`internal/collect/github/sweep_cost_test.go`) pins the per-repository cost of a sweep
+against a fixture that answers ETags, 304s and the heads and blob GraphQL queries the way GitHub does. A cold
+sweep charges each repository one tree listing, no file request (its files come in one GraphQL batch of up to
+50) and the SBOM generate and poll; an unchanged sweep charges no tree, file, SBOM or settings request per
+repository (one heads query per 100 repositories names the trees, stored derivations and SBOMs serve the
+rows, and the settings GET comes back 304); a sweep after one push charges that repository alone. Each
+assertion fails with the conditional request, the heads lookup or the batched file read removed
+(`internal/guardmutation`). These are fixture request counts, not live-provider latency.
+
 The exact-entry guard continues to reconcile these modules and their workload ownership.
 Keep App grants, workflow declarations and SBOM protocol scenarios distinct when their
 pagination, request costs, membership or fan-out differ.

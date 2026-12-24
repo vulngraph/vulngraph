@@ -20,10 +20,7 @@ func (c *Collector) workflowPathsChecked(ctx context.Context, baseURL, token str
 	complete := !tree.Truncated
 	var paths []string
 	for _, e := range tree.Tree {
-		if e.Type != "blob" || !strings.HasPrefix(e.Path, ".github/workflows/") || strings.Contains(strings.TrimPrefix(e.Path, ".github/workflows/"), "/") {
-			continue
-		}
-		if !strings.HasSuffix(e.Path, ".yml") && !strings.HasSuffix(e.Path, ".yaml") {
+		if e.Type != "blob" || !isActionsWorkflow(e.Path) {
 			continue
 		}
 		if len(paths) >= workflowMaxFiles {
@@ -33,4 +30,11 @@ func (c *Collector) workflowPathsChecked(ctx context.Context, baseURL, token str
 		paths = append(paths, e.Path)
 	}
 	return paths, complete
+}
+
+// isActionsWorkflow reports whether p is a workflow GitHub Actions runs: a YAML
+// file directly under .github/workflows/.
+func isActionsWorkflow(p string) bool {
+	rest, ok := strings.CutPrefix(p, ".github/workflows/")
+	return ok && !strings.Contains(rest, "/") && (strings.HasSuffix(p, ".yml") || strings.HasSuffix(p, ".yaml"))
 }

@@ -409,6 +409,13 @@ through a GitHub App you own.
    read through every step, names the rest in the note, and leaves their stored rows as the last sync that read
    them saw. Nothing is retired on such a sync. Each sync reads the repositories read least recently first, so
    an installation too large for one budget is read in full over successive syncs.
+   A repository whose default branch has not moved costs nothing from the rate limit: one GraphQL query names a
+   hundred repositories' trees, an unchanged tree is served from what its last read derived without listing it,
+   and the GETs it still sends (its security settings, and its tree when the heads query missed it) carry the
+   ETag of their last answer, which GitHub answers 304 without charging the rate limit. A changed repository
+   lists its tree once and reads its files in GraphQL batches of fifty. Each sync logs one
+   `github: sweep phases` line with every phase's time and requests, and what is left of the REST and GraphQL
+   budgets.
 2. **Generate a private key** and download the `.pem` file.
 3. **Install the App** only on the repositories you want inventoried. The installation id is the number at the
    end of the installation's URL.

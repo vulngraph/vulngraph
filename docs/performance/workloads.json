@@ -2509,19 +2509,25 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "collection:internal/collect/github:collectRepoHeads",
         "collection:internal/collect/github:collectRepositorySources",
         "collector:TypeGitHub",
         "module:internal/app/repocache/domain.go",
         "module:internal/app/repocache/repo.go",
         "module:internal/collect/github/github.go",
         "module:internal/collect/github/image_evidence.go",
+        "module:internal/collect/github/conditional.go",
         "module:internal/collect/github/ratelimit.go",
+        "module:internal/collect/github/repo_heads.go",
         "module:internal/collect/github/repository_derivation.go",
         "module:internal/collect/github/repository_read_cache.go",
         "module:internal/collect/github/repository_sources.go",
         "module:internal/collect/github/resolve.go",
         "module:internal/collect/github/source_coverage.go",
-        "module:internal/collect/github/sweep_cut.go"
+        "module:internal/collect/github/source_prefetch.go",
+        "module:internal/collect/github/sweep_cut.go",
+        "module:internal/collect/github/sweep_phases.go",
+        "module:internal/collect/github/sweep_read.go"
       ],
       "next_action": "Retain populated deterministic API/native fixtures; complete latency, quota, denied/partial and recovery scenarios across profiles before coverage credit. Async SBOM ready and pending report costs are distinct."
     },

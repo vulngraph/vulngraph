@@ -264,7 +264,7 @@ func TestCollectReviewRequirements_NoProtectionObservationMeansNoQuery(t *testin
 	require.Zero(t, f.requests, "a discarded protection read (a permission gap) must not be second-guessed by a query")
 }
 
-func TestCollectReviewRequirements_BatchesByHundred(t *testing.T) {
+func TestCollectReviewRequirements_BatchesByReviewBatchSize(t *testing.T) {
 	names := make([]string, 250)
 	bp := map[string]string{}
 	for i := range names {
@@ -275,5 +275,5 @@ func TestCollectReviewRequirements_BatchesByHundred(t *testing.T) {
 	srv := reviewServer(t, f)
 	c := newTestCollector(srv)
 	_, _ = c.collectReviewRequirements(context.Background(), srv.URL, "tok", bpRepos(names...), bp)
-	require.Equal(t, 3, f.requests)
+	require.Equal(t, (250+reviewBatchSize-1)/reviewBatchSize, f.requests)
 }

@@ -207,12 +207,20 @@ func (c *Collector) sbomRequest(ctx context.Context, client *http.Client, target
 			req.Header.Set("Accept", "application/vnd.github+json")
 			req.Header.Set("X-GitHub-Api-Version", sbomAPIVersion)
 		}
+		release := func() {}
+		if token != "" {
+			if release, err = getRateState(token).acquire(ctx); err != nil {
+				return nil, fmt.Errorf("SBOM request canceled: %w", err)
+			}
+		}
 		resp, err := client.Do(req)
+		release()
 		if err != nil {
 			return nil, &sbomReadError{cause: err}
 		}
 		if token != "" {
-			getRateState(token).update(resp)
+			updateRateState(token, getRateState(token), resp)
+			countRequest(ctx, req, resp)
 		}
 		retry := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 || (resp.StatusCode == http.StatusForbidden && (resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0"))
 		if !retry || attempt+1 == sbomMaxAttempts {

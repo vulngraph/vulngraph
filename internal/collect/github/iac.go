@@ -347,14 +347,21 @@ func iacFinding(r repo, source string, is iac.Issue, now time.Time) finding.Find
 	}
 }
 
-// treeEntry is one node in a git tree listing.
+// treeResponse is a recursive git tree listing. An entry's SHA is its blob's
+// object ID and Size its byte size (blobs only), which is what lets the files
+// be read by ID in batches (source_prefetch.go).
 type treeResponse struct {
+	SHA       string      `json:"sha"`
+	Tree      []treeEntry `json:"tree"`
+	Truncated bool        `json:"truncated"`
+}
+
+// treeEntry is one node in a git tree listing.
+type treeEntry struct {
+	Path string `json:"path"`
+	Type string `json:"type"`
 	SHA  string `json:"sha"`
-	Tree []struct {
-		Path string `json:"path"`
-		Type string `json:"type"`
-	} `json:"tree"`
-	Truncated bool `json:"truncated"`
+	Size int64  `json:"size"`
 }
 
 // repoTree lists a repo's default-branch tree recursively. Shared because every
@@ -381,6 +388,9 @@ func (c *Collector) readRepoTree(ctx context.Context, baseURL, token string, r r
 	if tree, ok := cache.tree(key); ok {
 		return tree, true
 	}
+	if cache.empty(key) {
+		return treeResponse{}, false
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return treeResponse{}, false
@@ -390,6 +400,12 @@ func (c *Collector) readRepoTree(ctx context.Context, baseURL, token string, r r
 
 	var tree treeResponse
 	if err := c.doJSON(req, http.StatusOK, &tree); err != nil {
+		// 409 is an empty repository: every reader would ask again and be
+		// told the same, so the answer is kept for this repository's read.
+		var ae *apiError
+		if errors.As(err, &ae) && ae.status == http.StatusConflict {
+			cache.rememberEmpty(key)
+		}
 		if !isGHASSkippable(err) {
 			log.FromContext(ctx).Debug().Err(err).Str("repo", r.FullName).Msg("github: tree fetch failed")
 		}
@@ -425,7 +441,8 @@ func (c *Collector) fetchTerraformFiles(ctx context.Context, baseURL, token stri
 			continue
 		}
 		if len(files) >= iacMaxFiles {
-			repositoryCache(ctx).markIncomplete()
+			// The cap stops every read of the same tree at the same file, so
+			// the partial read is still that tree's derivation.
 			repositoryCache(ctx).degrade(coveragePartial, kindTFResource)
 			log.FromContext(ctx).Warn().Str("repo", r.FullName).Int("cap", iacMaxFiles).Msg("iac: .tf file cap hit — remaining files not scanned")
 			break
@@ -491,8 +508,14 @@ func (c *Collector) fetchFileContent(ctx context.Context, baseURL, token string,
 	return content, ok
 }
 
+// contentsURL is the REST URL of one file on r's default branch, which also
+// keys the file in the repository's read cache.
+func contentsURL(baseURL string, r repo, path string) string {
+	return fmt.Sprintf("%s/repos/%s/contents/%s?ref=%s", baseURL, r.FullName, escapePath(path), neturl.QueryEscape(r.DefaultBranch))
+}
+
 func (c *Collector) readFileContent(ctx context.Context, baseURL, token string, r repo, path string) (content string, skipped, ok bool) {
-	url := fmt.Sprintf("%s/repos/%s/contents/%s?ref=%s", baseURL, r.FullName, escapePath(path), neturl.QueryEscape(r.DefaultBranch))
+	url := contentsURL(baseURL, r, path)
 	if ctx.Err() != nil {
 		return "", false, false
 	}

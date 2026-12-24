@@ -14775,6 +14775,13 @@ var mutations = []Mutation{
 		Why:  "a privesc path whose cross-account targets failed to read is classed unproven on a failed read",
 	},
 	{
+		Guard: "TestAssessMustFix_UnreadTargetsAreHeldAtElevated", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/mustfix.go",
+		Old:  "\tif in.escalationUnread {\n\t\t// Its targets were not read",
+		New:  "\tif false {\n\t\t// Its targets were not read",
+		Why:  "a privesc path whose targets failed to read is routine when its reach is unknown and its measured blast is small",
+	},
+	{
 		Guard: "TestDrainWait_SpendsItsOwnBudget", Pkg: "./internal/jobs",
 		File: "internal/jobs/reenrich.go",
 		Old:  "Corpus: cur.Corpus, StaleWalk: cur.StaleWalk, Restarts: cur.Restarts, DrainWaits: cur.DrainWaits + 1,",

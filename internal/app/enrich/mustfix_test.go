@@ -921,8 +921,8 @@ func TestClassifyMustFix_IdentityNotDemotedByNetworkUnreachability(t *testing.T)
 //
 // Set for enrichcache v26 (an escalation nobody measured is unproven, below
 // elevated, whatever its reach or blast; one whose targets could not be read
-// is held at elevated, never unproven).
-const classifyMustFixPin = "1a0e07951dfa5703a213700009756a505cf637ec6ebc8bf217e6b54069ae93b0"
+// is at least elevated, never unproven or routine).
+const classifyMustFixPin = "f1517d0051b903e933095c0a7cb56e3bde4c5b450c613e68286dba5242daf7c3"
 
 func TestClassifyMustFixDecisionTableIsPinned(t *testing.T) {
 	bools := []bool{false, true}

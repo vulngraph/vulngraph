@@ -719,6 +719,11 @@ func classifyMustFix(in mustFixInputs) (class, reason string) {
 	// too, where that framing is a category error.
 	// TestAssessMustFix_NonNetworkResourceNeverReachDemoted checks for exactly this
 	// phrase leaking.
+	if in.escalationUnread {
+		// Its targets were not read, so no reach or blast below the bar says
+		// it is minor: held at elevated, never routine on a failed read.
+		return MustFixElevated, mustFixReason(in)
+	}
 	if in.exploitable && (in.blastStale || in.blastFloor != "") {
 		// The blast that could promote it was not measured: never routine.
 		return MustFixElevated, mustFixReason(in)

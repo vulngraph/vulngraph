@@ -104,4 +104,8 @@ func TestAssessMustFix_UnreadTargetsAreHeldAtElevated(t *testing.T) {
 	require.Equal(t, MustFixElevated, class)
 	require.Contains(t, reason, unreadEscalationDetail)
 	require.True(t, ReasonLeavesEvidenceUnmeasured(reason, true), "a belief on it is proposed, not confirmed")
+
+	// No reach and a measured blast below the bar: still at least elevated.
+	class, _ = assessMustFix(context.Background(), f, asset.Asset{ID: seed.ID, Type: "ec2_instance", LastSeen: now}, nil, fixedBlast(1), nil, nil, nil, now)
+	require.Equal(t, MustFixElevated, class)
 }

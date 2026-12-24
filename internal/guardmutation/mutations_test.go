@@ -1377,6 +1377,27 @@ var mutations = []Mutation{
 		Why:  "an exception made for a resource the control does not fail on, set aside in advance for whatever later lands on it",
 	},
 	{
+		Guard: "TestControlResources", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service_drilldown.go",
+		Old:  "if fnd.Source == finding.SourceIaC || fnd.ResourceID == \"\" && !cr.Unnamed || fnd.ResourceID != \"\" && !alive[fnd.ResourceID] {",
+		New:  "if fnd.ResourceID == \"\" && !cr.Unnamed {",
+		Why:  "a control's drill-down listing the repository that declares a resource, or a resource verified gone, as a failing resource the control's state never counted",
+	},
+	{
+		Guard: "TestControlResources", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service_drilldown.go",
+		Old:  "	chk, ok := s.registry.ByID(fnd.CheckID)\n	if !ok || !known {\n		return out\n	}",
+		New:  "	if true {\n		return out\n	}\n	chk, ok := s.registry.ByID(fnd.CheckID)\n	if !ok || !known {\n		return out\n	}",
+		Why:  "a failing resource shown with only the check's title, never the inventory values (the open ingress rule) that fail it",
+	},
+	{
+		Guard: "TestCompute_UnassessedChecksSayWhatIsMissing", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service.go",
+		Old:  "		if ev.evaluated[id] {\n			u.Reason = GapStaleCloud\n		}",
+		New:  "",
+		Why:  "a check withheld only by a stale cloud reported as missing evidence, sending a person to fix permissions that are fine",
+	},
+	{
 		Guard: "TestCompute_FailingControlsNameTheirChecksAndResources", Pkg: "./internal/app/compliance",
 		File: "internal/app/compliance/service_exceptions.go",
 		Old:  "fc.Resources, fc.ResourcesKnown = len(rest), !ce.unknown[id]",

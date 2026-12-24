@@ -251,6 +251,8 @@ export type DecisionRunResult = Schemas["DecisionRunResult"];
 export type DecisionAuditRow = Schemas["DecisionAuditRow"];
 export type ComplianceCoverage = Schemas["ComplianceCoverage"];
 export type ComplianceException = Schemas["ComplianceException"];
+export type ComplianceResourcePage = Schemas["ComplianceResourcePage"];
+export type ComplianceResourceFinding = Schemas["ComplianceResourceFinding"];
 // Requirement-level frameworks (ADR 093): NIST 800-53 plus any loaded from FRAMEWORKS_DIR.
 export type ComplianceFrameworkList = Schemas["ComplianceFrameworkList"];
 export type ComplianceFramework = Schemas["ComplianceFramework"];

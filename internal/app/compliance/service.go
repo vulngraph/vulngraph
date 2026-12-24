@@ -85,6 +85,10 @@ type Service struct {
 	// (service_exceptions.go); set by WithExceptions.
 	exceptions ExceptionStore
 	audit      Auditor
+	// drillFindings and drillAssets back the per-resource drill-down
+	// (service_drilldown.go); set by WithDrilldown.
+	drillFindings FindingReader
+	drillAssets   AssetReader
 }
 
 // WithFrameworkOptIn reports the opt-in frameworks fws (ParseFrameworkOptIn)
@@ -175,8 +179,11 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 		st := Status{Control: c, State: state, Passing: state == StatePassing,
 			StaleClouds: staleClouds(c, ev), DeclaredChecks: declaredChecks(c.CheckIDs, declared),
 			Exceptions: exceptionsOf(exc[c.ID]), IntendedResources: ce.intended}
-		if state == StateFailing {
+		switch state {
+		case StateFailing:
 			st.FailingChecks, st.FailingResources, st.FailingResourcesKnown = s.failingChecksOf(c, ce)
+		case StateNotAssessed, StatePartial:
+			st.UnassessedChecks = s.unassessedChecks(c, ev)
 		}
 		cov.Controls = append(cov.Controls, st)
 	}
@@ -268,7 +275,9 @@ func controlState(c Control, failing map[string]bool, ev assessment) string {
 // whether its cloud's evidence is stale. clouds is every in-scope cloud's
 // evidence health, keyed by provider.
 type assessment struct {
-	evaluated  map[string]bool
+	evaluated map[string]bool
+	// why is, for a check that evaluated nothing, the Gap* reason.
+	why        map[string]string
 	outOfScope map[string]bool
 	stale      map[string]bool
 	provider   map[string]string
@@ -333,7 +342,7 @@ func (s *Service) assessedChecks(ctx context.Context) (assessment, error) {
 		return assessment{}, fmt.Errorf("assessedChecks: %w", err)
 	}
 
-	ev := assessment{evaluated: map[string]bool{}, outOfScope: map[string]bool{}, stale: map[string]bool{},
+	ev := assessment{evaluated: map[string]bool{}, why: map[string]string{}, outOfScope: map[string]bool{}, stale: map[string]bool{},
 		provider: map[string]string{}, clouds: clouds}
 	for _, id := range ids {
 		if p, ok := s.checkProvider(id); ok {
@@ -344,7 +353,7 @@ func (s *Service) assessedChecks(ctx context.Context) (assessment, error) {
 			}
 			ev.provider[id], ev.stale[id] = string(p), ce.Stale
 		}
-		ev.evaluated[id] = s.checkEvaluated(id, samples)
+		ev.evaluated[id], ev.why[id] = s.checkEvaluated(id, samples)
 	}
 	return ev, nil
 }
@@ -432,13 +441,22 @@ func (s *Service) checkProvider(id string) (asset.Provider, bool) {
 	return "", false
 }
 
-func (s *Service) checkEvaluated(id string, samples []asset.Asset) bool {
+// checkEvaluated is whether a check evaluated every live asset it applies
+// to, and, when not, why (a Gap* reason).
+func (s *Service) checkEvaluated(id string, samples []asset.Asset) (bool, string) {
 	if _, ok := s.registry.ByID(id); ok {
-		return s.classify(id, samples) == evEvaluated
+		switch s.classify(id, samples) {
+		case evEvaluated:
+			return true, ""
+		case evAbsent:
+			return false, GapNoAssets
+		default:
+			return false, GapMissingEvidence
+		}
 	}
 	sc, ok := ciemScopeFor(id)
 	if !ok {
-		return false
+		return false, GapUnknownCheck
 	}
 	seen := false
 	for _, a := range samples {
@@ -446,11 +464,42 @@ func (s *Service) checkEvaluated(id string, samples []asset.Asset) bool {
 			continue
 		}
 		if !ciem.Graded(a) {
-			return false
+			return false, GapMissingEvidence
 		}
 		seen = true
 	}
-	return seen
+	if !seen {
+		return false, GapNoAssets
+	}
+	return true, ""
+}
+
+// unassessedChecks is, for a control that is not assessed or only partly,
+// each in-scope check that cannot vouch for it and why, in mapping order.
+func (s *Service) unassessedChecks(c Control, ev assessment) []UnassessedCheck {
+	var out []UnassessedCheck
+	for _, id := range c.CheckIDs {
+		if ev.outOfScope[id] || ev.evaluated[id] && !ev.stale[id] {
+			continue
+		}
+		u := UnassessedCheck{CheckID: id, Cloud: ev.provider[id], Reason: ev.why[id]}
+		if ev.evaluated[id] {
+			u.Reason = GapStaleCloud
+		}
+		if chk, ok := s.registry.ByID(id); ok {
+			u.ResourceType = chk.AssetType
+			if u.Reason == GapMissingEvidence {
+				u.EvidenceKeys = chk.RequiredKeys
+			}
+		} else if sc, ok := ciemScopeFor(id); ok {
+			u.ResourceType = strings.Join(sc.types, ", ")
+			if u.Reason == GapMissingEvidence {
+				u.EvidenceKeys = []string{ciem.MetaPrivilegeTier}
+			}
+		}
+		out = append(out, u)
+	}
+	return out
 }
 
 // Coverage is an alias for Compute that satisfies the chat.ComplianceReader interface.

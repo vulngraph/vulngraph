@@ -75,7 +75,8 @@
       "status": "unmeasured",
       "entries": [
         "browser:Compliance",
-        "browser:ComplianceRequirements"
+        "browser:ComplianceRequirements",
+        "browser:ComplianceResources"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -4561,11 +4562,13 @@
       "entries": [
         "http:DELETE /api/compliance/exceptions",
         "http:GET /api/compliance",
+        "http:GET /api/compliance/controls/{id}/resources",
         "http:GET /api/compliance/frameworks",
         "http:GET /api/compliance/frameworks/{id}",
         "http:GET /api/compliance/frameworks/{id}/export",
         "http:POST /api/compliance/exceptions",
         "openapi:/api/compliance",
+        "openapi:/api/compliance/controls/{id}/resources",
         "openapi:/api/compliance/exceptions",
         "openapi:/api/compliance/frameworks",
         "openapi:/api/compliance/frameworks/{id}",
@@ -5811,11 +5814,13 @@
       "entries": [
         "module:internal/app/compliance/domain.go",
         "module:internal/app/compliance/handler.go",
+        "module:internal/app/compliance/handler_drilldown.go",
         "module:internal/app/compliance/handler_exceptions.go",
         "module:internal/app/compliance/handler_paging.go",
         "module:internal/app/compliance/repo.go",
         "module:internal/app/compliance/repo_exceptions.go",
         "module:internal/app/compliance/service.go",
+        "module:internal/app/compliance/service_drilldown.go",
         "module:internal/app/compliance/service_evidence.go",
         "module:internal/app/compliance/service_exceptions.go",
         "module:internal/app/compliance/service_requirements.go"

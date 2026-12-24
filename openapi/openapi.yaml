@@ -236,6 +236,8 @@ paths:
 
   /api/compliance:
     $ref: './domains/compliance.yaml#/components/pathItems/getCompliance'
+  /api/compliance/controls/{id}/resources:
+    $ref: './domains/compliance.yaml#/components/pathItems/getComplianceControlResources'
   /api/compliance/exceptions:
     $ref: './domains/compliance.yaml#/components/pathItems/complianceExceptions'
   /api/compliance/frameworks:

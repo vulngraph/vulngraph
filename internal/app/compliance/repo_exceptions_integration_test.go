@@ -4,6 +4,7 @@ package compliance
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -12,10 +13,14 @@ import (
 	"github.com/vulngraph/vulngraph/internal/db"
 )
 
-// Requires `docker compose up` and applied migrations (graph migrate).
+// Requires a migrated Postgres at TEST_DATABASE_URL (graph migrate).
 func TestPGExceptionRepo_Lifecycle(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("requires isolated migrated Postgres")
+	}
 	ctx := context.Background()
-	pool, err := db.NewPool(ctx, "postgres://graph:graph@localhost:5432/graph?sslmode=disable", db.MaxConnsWorker)
+	pool, err := db.NewPool(ctx, dsn, db.MaxConnsWorker)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	repo := NewPGExceptionRepo(pool)

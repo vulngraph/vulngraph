@@ -202,6 +202,19 @@ only when `COMPLIANCE_FRAMEWORKS` names them ([configuration](configuration.md))
 IPs (`aws-eip-unassociated`) are cost hygiene, not posture: the finding stays on the Findings page and
 counts toward no control.
 
+**Drilling into a control.** Expanding a failing check lists its failing resources, most urgent
+first and a page at a time (`GET /api/compliance/controls/{id}/resources?check_id=…`; MCP
+`get_compliance` with `control` and `check_id`). Each resource shows its name (linked to the asset),
+type, account, region and environment; why it fails, from the finding's own facts and the inventory
+values the check judged (`ingress: tcp/22 from 0.0.0.0/0`, `scheme: internet-facing`,
+`visibility: public`); the check's fix and where it goes (a repository when a code location is
+known, else the console account and region); the resolved owner and its confidence; severity, score,
+band and must-fix class; and a link to the finding. The list holds what the control's state counts,
+so an IaC declaration or a resource verified gone is not listed. A control that cannot be assessed
+says, per check, what is missing: no asset of the type, the evidence keys a live asset lacks, or a
+stale cloud, whose connectors carry their last sync note (for example "bedrock agentcore service not
+fully read (il-central-1): access denied").
+
 **Intended exceptions.** Some failing resources are failing by design: an ingress load balancer is
 internet-facing (CIS-AWS-5.3), an open-source repository is public (CIS-GH-1.1). A signed-in admin can
 mark such a resource **intended** for that one control from its failing-resource row, with a reason

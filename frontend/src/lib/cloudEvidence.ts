@@ -3,6 +3,12 @@ import { timeAgo } from "./format";
 
 export type ComplianceCloud = ComplianceCoverage["clouds"][number];
 
+// noteOf is a connector's sync note (what it could not read), bounded.
+function noteOf(note: string | undefined): string {
+  if (!note) return "";
+  return `: ${note.length > 300 ? `${note.slice(0, 300)}…` : note}`;
+}
+
 // staleCloudReason says why one stale cloud's evidence cannot vouch for a
 // pass: each connector behind it and why (a partial streak, no recent
 // success, never synced), or the cloud-level reason.
@@ -12,7 +18,7 @@ export function staleCloudReason(c: ComplianceCloud): string {
     const name = sc.name || sc.id;
     switch (sc.reason) {
       case "partial_streak":
-        return `${name} finished partial ${sc.partial_streak} syncs in a row (${last})`;
+        return `${name} finished partial ${sc.partial_streak} syncs in a row (${last})${noteOf(sc.note)}`;
       case "no_recent_success":
         return `${name} has not synced successfully in 24 hours (${last})`;
       default:

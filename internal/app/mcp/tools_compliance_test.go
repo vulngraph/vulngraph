@@ -41,6 +41,39 @@ func (failingCompliance) Framework(context.Context, string) (compliance.Framewor
 	return compliance.FrameworkStatus{}, errors.New("clickhouse down")
 }
 
+func (failingCompliance) ControlResources(context.Context, string, string, string, int) (compliance.ResourcePage, error) {
+	return compliance.ResourcePage{}, errors.New("clickhouse down")
+}
+
+// TestGetCompliance_ControlFormReturnsActionableResources: an agent can read a
+// failing check's resources with the evidence, fix and owner, paged.
+func TestGetCompliance_ControlFormReturnsActionableResources(t *testing.T) {
+	h := complianceHandler(fakeCompliance{})
+	page := fencedBody(t, callTool(t, viewerCtx(), h, "get_compliance", map[string]any{"control": "CIS-AWS-4.1", "check_id": "aws-ec2-public-ip", "limit": 10}))
+	require.Equal(t, "next", page["next_cursor"])
+	item := page["items"].([]any)[0].(map[string]any)
+	for k, want := range map[string]any{"resource_name": "bastion", "account_id": "111", "owner_team": "platform",
+		"owner_confidence": "high", "remediation": "Remove the public IP.", "must_fix_class": "routine", "fix_in_code": false} {
+		require.Equal(t, want, item[k], k)
+	}
+	require.Equal(t, "203.0.113.7", item["evidence"].([]any)[0].(map[string]any)["value"])
+
+	for name, args := range map[string]map[string]any{
+		"control without check": {"control": "CIS-AWS-4.1"},
+		"check without control": {"check_id": "aws-ec2-public-ip"},
+		"with a framework too":  {"control": "CIS-AWS-4.1", "check_id": "aws-ec2-public-ip", "framework": "nist"},
+		"limit over the max":    {"control": "CIS-AWS-4.1", "check_id": "aws-ec2-public-ip", "limit": compliance.MaxResourcesPage + 1},
+		"a check of no control": {"control": "CIS-AWS-4.1", "check_id": "nope"},
+		"a bad cursor":          {"control": "CIS-AWS-4.1", "check_id": "aws-ec2-public-ip", "cursor": "bad"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			requireRPCError(t, callTool(t, viewerCtx(), h, "get_compliance", args), codeInvalidParams)
+		})
+	}
+	requireRPCError(t, callTool(t, viewerCtx(), h, "get_compliance", map[string]any{"control": "NOPE", "check_id": "x"}), codeInvalidParams)
+	requireRefusedWhenScoped(t, h, scopedViewer(), "get_compliance", map[string]any{"control": "CIS-AWS-4.1", "check_id": "aws-ec2-public-ip"})
+}
+
 func complianceHandler(c ComplianceComputer) *Handler {
 	return NewHandler(fakeAssets{}, fakeFindings{}, fakeFindingCtx{}, c, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
 		WithLimits(unlimited{}, unlimited{})

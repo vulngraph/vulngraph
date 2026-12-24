@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { ChevronRight, Sparkles } from "lucide-react";
-import { useCompliance, useFindingClusters, useIsAdmin, useMarkIntended, useRevokeIntended } from "../lib/queries";
-import { ExpiryLabel, ExpiryPicker } from "../components/SuppressionExpiry";
-import { expiryBounds, expiryToISO } from "../lib/expiry";
+import { useCompliance, useFindingClusters, useIsAdmin, useRevokeIntended } from "../lib/queries";
+import { ExpiryLabel } from "../components/SuppressionExpiry";
+import { CheckResources } from "./ComplianceResources";
 import type { ComplianceCoverage, FindingCluster } from "../lib/api";
 import { Empty, ErrorNote, KevBadge, Loading, PageHeader, ScoreBadge, SeverityBadge } from "../components/ui";
 import { openAssistant } from "../lib/assistant";
@@ -517,18 +517,7 @@ function FailingCheckCard({ controlId, check: f, cluster: cl }: { controlId: str
               <span className="text-text-2">{fix}</span>
             </div>
           )}
-          {(f.resource_ids ?? []).length > 0 && (
-            <ul className="mt-1.5 space-y-1">
-              {f.resource_ids.map((r) => (
-                <ResourceRow key={r} controlId={controlId} resourceId={r} />
-              ))}
-              {f.resources !== null && f.resources > f.resource_ids.length && (
-                <li className="text-[11px] text-text-3">
-                  and {f.resources - f.resource_ids.length} more — open "View findings" for every one
-                </li>
-              )}
-            </ul>
-          )}
+          <CheckResources controlId={controlId} checkId={f.check_id} />
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Link
@@ -557,66 +546,6 @@ function FailingCheckCard({ controlId, check: f, cluster: cl }: { controlId: str
   );
 }
 
-// ResourceRow is one failing resource. An admin can mark it intended for this
-// control: a form asks for the reason and the expiry, never a browser dialog.
-function ResourceRow({ controlId, resourceId }: { controlId: string; resourceId: string }) {
-  const isAdmin = useIsAdmin();
-  const mark = useMarkIntended();
-  const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState("");
-  const [expiry, setExpiry] = useState(() => expiryBounds().initial);
-  return (
-    <li className="text-[11px]" data-testid="failing-resource">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="break-all font-mono text-text-2">{resourceId}</span>
-        {isAdmin && !open && (
-          <button type="button" className="text-teal hover:underline" onClick={() => setOpen(true)}>
-            Mark intended
-          </button>
-        )}
-      </div>
-      {open && (
-        <form
-          aria-label={`Mark ${resourceId} intended`}
-          className="mt-1 flex flex-wrap items-end gap-2 rounded border border-border-subtle bg-surface-2 p-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!reason.trim()) return;
-            mark.mutate(
-              { controlId, resourceId, reason: reason.trim(), expiresAt: expiryToISO(expiry) },
-              { onSuccess: () => setOpen(false) },
-            );
-          }}
-        >
-          <label className="flex min-w-[220px] flex-1 flex-col gap-1 text-text-3">
-            Why is this intended?
-            <textarea
-              aria-label="reason"
-              required
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              rows={2}
-              placeholder="e.g. public ingress load balancer for the API"
-              className="rounded border border-border-subtle bg-surface px-1.5 py-1 text-[11px] text-text"
-            />
-          </label>
-          <ExpiryPicker value={expiry} onChange={setExpiry} label="until" ariaLabel="exception expiry" />
-          <button type="submit" disabled={!reason.trim() || mark.isPending}
-            className="rounded border border-teal/30 bg-teal/10 px-2 py-1 text-teal hover:bg-teal/20 disabled:opacity-50">
-            Save
-          </button>
-          <button type="button" className="px-2 py-1 text-text-3 hover:text-text" onClick={() => setOpen(false)}>
-            Cancel
-          </button>
-          {mark.isError && (
-            <span className="w-full text-red" role="alert">{(mark.error as Error).message}</span>
-          )}
-        </form>
-      )}
-    </li>
-  );
-}
-
 // unassessedReason says why a control with no failing finding cannot pass, in
 // terms of what would unblock it.
 function unassessedReason(c: ControlStatus, clouds: Cloud[]): { why: string; stale: boolean } {
@@ -634,8 +563,25 @@ function unassessedReason(c: ControlStatus, clouds: Cloud[]): { why: string; sta
   return { stale: false, why: "None of its checks found a live resource they grade, or the evidence they read was never collected. If you run these resources, check the connector's permissions." };
 }
 
+// gapLine says, for one check, what is missing and what unblocks it.
+function gapLine(u: ControlStatus["unassessed_checks"][number]): string {
+  const what = u.resource_type || "resource";
+  const cloud = cloudName(u.cloud || "");
+  switch (u.reason) {
+    case "stale_cloud":
+      return `${u.check_id}: read ${cloud}, but its evidence is stale (above).`;
+    case "no_assets":
+      return `${u.check_id}: no ${what} in the ${cloud} inventory. If you run them, the connector is not reading them: check its permissions for that service.`;
+    case "missing_evidence":
+      return `${u.check_id}: some ${what} lack ${u.evidence_keys.join(", ")}: the collector did not read them; give the connector read access to them.`;
+    default:
+      return `${u.check_id}: nothing evaluates this check.`;
+  }
+}
+
 function UnassessedRow({ status: c, clouds }: { status: ControlStatus; clouds: Cloud[] }) {
   const { why, stale } = unassessedReason(c, clouds);
+  const gaps = c.unassessed_checks ?? [];
   return (
     <div className="border-b border-border-subtle/40 px-4 py-3 last:border-0">
       <div className="flex items-start justify-between gap-3">
@@ -648,6 +594,11 @@ function UnassessedRow({ status: c, clouds }: { status: ControlStatus; clouds: C
             {why}{" "}
             {stale && <Link to="/connectors" className="text-teal hover:underline">Open connectors →</Link>}
           </p>
+          {gaps.length > 0 && (
+            <ul className="mt-1 space-y-0.5 text-[11px] text-text-3" data-testid="unassessed-gaps">
+              {gaps.map((u) => <li key={u.check_id}>{gapLine(u)}</li>)}
+            </ul>
+          )}
         </div>
         <span className={`shrink-0 text-[11px] ${c.state === "partial" ? "text-amber" : "text-text-3"}`}>
           {c.state === "partial" ? "partially assessed" : "not assessed"}

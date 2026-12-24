@@ -59,6 +59,18 @@ type ControlStatusResponse struct {
 	// sets aside.
 	Exceptions        []ExceptionResponse `json:"exceptions"`
 	IntendedResources int                 `json:"intended_resources"`
+	// UnassessedChecks: for a control not assessed or partial, each in-scope
+	// check that cannot vouch for it and why.
+	UnassessedChecks []UnassessedCheckResponse `json:"unassessed_checks"`
+}
+
+// UnassessedCheckResponse is one check that cannot vouch for its control.
+type UnassessedCheckResponse struct {
+	CheckID      string   `json:"check_id"`
+	Reason       string   `json:"reason"`
+	Cloud        string   `json:"cloud"`
+	ResourceType string   `json:"resource_type"`
+	EvidenceKeys []string `json:"evidence_keys"`
 }
 
 // FailingCheckResponse is one check failing a control. Resources is null when
@@ -69,8 +81,6 @@ type FailingCheckResponse struct {
 	Severity    string `json:"severity"`
 	Remediation string `json:"remediation"`
 	Resources   *int   `json:"resources"`
-	// ResourceIDs: at most 50 of those resources, sorted.
-	ResourceIDs []string `json:"resource_ids"`
 }
 
 // FrameworkCoverageResponse is the per-state rollup for one framework.
@@ -115,6 +125,7 @@ func NewCoverageResponse(c Coverage) CoverageResponse {
 			FailingChecks:    failingCheckResponses(st.FailingChecks),
 			FailingResources: countOrNil(st.FailingResources, st.FailingResourcesKnown),
 			Exceptions:       exceptionResponses(st.Exceptions), IntendedResources: st.IntendedResources,
+			UnassessedChecks: unassessedResponses(st.UnassessedChecks),
 		})
 	}
 	for _, f := range c.Frameworks {
@@ -127,7 +138,16 @@ func failingCheckResponses(fcs []FailingCheck) []FailingCheckResponse {
 	out := make([]FailingCheckResponse, 0, len(fcs))
 	for _, fc := range fcs {
 		out = append(out, FailingCheckResponse{CheckID: fc.CheckID, Title: fc.Title, Severity: fc.Severity,
-			Remediation: fc.Remediation, Resources: countOrNil(fc.Resources, fc.ResourcesKnown), ResourceIDs: orEmpty(fc.ResourceIDs)})
+			Remediation: fc.Remediation, Resources: countOrNil(fc.Resources, fc.ResourcesKnown)})
+	}
+	return out
+}
+
+func unassessedResponses(us []UnassessedCheck) []UnassessedCheckResponse {
+	out := make([]UnassessedCheckResponse, 0, len(us))
+	for _, u := range us {
+		out = append(out, UnassessedCheckResponse{CheckID: u.CheckID, Reason: u.Reason, Cloud: u.Cloud,
+			ResourceType: u.ResourceType, EvidenceKeys: orEmpty(u.EvidenceKeys)})
 	}
 	return out
 }
@@ -154,7 +174,7 @@ func cloudResponses(clouds []CloudEvidence) []CloudResponse {
 		stale := make([]StaleConnectorResponse, 0, len(c.StaleConnectors))
 		for _, sc := range c.StaleConnectors {
 			stale = append(stale, StaleConnectorResponse{ID: sc.ID, Name: sc.Name, Reason: sc.Reason,
-				PartialStreak: sc.PartialStreak, LastSuccessAt: timeOrNil(sc.LastSuccessAt)})
+				PartialStreak: sc.PartialStreak, LastSuccessAt: timeOrNil(sc.LastSuccessAt), Note: sc.Note})
 		}
 		out = append(out, CloudResponse{Provider: c.Provider, Connectors: c.Connectors,
 			HasInventory: c.HasInventory, EvidenceAsOf: timeOrNil(c.EvidenceAsOf), Stale: c.Stale,
@@ -225,6 +245,8 @@ type StaleConnectorResponse struct {
 	Reason        string     `json:"reason"`
 	PartialStreak int32      `json:"partial_streak"`
 	LastSuccessAt *time.Time `json:"last_success_at"`
+	// Note is the connector's last sync note: what it could not read.
+	Note string `json:"note"`
 }
 
 // FrameworkResponse is one framework with every requirement.

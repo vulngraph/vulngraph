@@ -1639,6 +1639,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/compliance/controls/{id}/resources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One page of a failing check's resources, most urgent first
+         * @description The open live findings of check_id, one of the control's checks, in score order: per resource its account, region, environment, owner, the evidence that fails it, the fix, severity, score, must-fix class and any intended exception. An IaC declaration or a finding on a resource verified gone is left out, as the control's state leaves it out, so a page can hold fewer than limit; next_cursor still reads on.
+         */
+        get: operations["getComplianceControlResources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/compliance/exceptions": {
         parameters: {
             query?: never;
@@ -5033,6 +5053,17 @@ export interface components {
             verdict: "approved" | "risk_accepted" | "denied";
             note?: string;
         };
+        UnassessedCheck: {
+            check_id: string;
+            /**
+             * @description no_assets: no live asset of the type the check grades. missing_evidence: some live asset lacks the evidence_keys the check reads (the collector did not read them). stale_cloud: the check read the estate but its cloud is stale (see the cloud's stale_connectors). unknown_check: nothing is known to evaluate the check ID.
+             * @enum {string}
+             */
+            reason: "no_assets" | "missing_evidence" | "stale_cloud" | "unknown_check";
+            cloud: string;
+            resource_type: string;
+            evidence_keys: string[];
+        };
         ComplianceException: {
             control_id: string;
             resource_id: string;
@@ -5050,8 +5081,6 @@ export interface components {
             frameworks: string[];
         };
         FailingCheck: {
-            /** @description At most 50 of the failing resources, sorted; resources is the full count. */
-            resource_ids: string[];
             check_id: string;
             title: string;
             severity: string;
@@ -5061,6 +5090,8 @@ export interface components {
             resources: number | null;
         };
         ControlStatus: {
+            /** @description For a not_assessed or partial control, each in-scope check that cannot vouch for it and why; empty otherwise. */
+            unassessed_checks: components["schemas"]["UnassessedCheck"][];
             /** @description The control's unexpired intended exceptions. */
             exceptions: components["schemas"]["ComplianceException"][];
             /** @description Resources the control's live checks fail on that an unexpired exception sets aside; they do not fail the control. */
@@ -5117,6 +5148,8 @@ export interface components {
                 partial_streak: number;
                 /** Format: date-time */
                 last_success_at: string | null;
+                /** @description The connector's last sync note, naming what it could not read (a region, a service, a missing permission); empty when it reported none. */
+                note: string;
             }[];
             /**
              * @description A cloud-level reason, when the cloud has inventory no enabled connector refreshes, or a connector that produced no inventory.
@@ -5136,6 +5169,49 @@ export interface components {
             frameworks: components["schemas"]["FrameworkCoverage"][];
             /** @description Evidence health of every in-scope cloud, in provider order. */
             clouds: components["schemas"]["ComplianceCloud"][];
+        };
+        ComplianceResourceFinding: {
+            finding_id: string;
+            title: string;
+            severity: string;
+            score: number;
+            score_band: string;
+            must_fix_class: string;
+            must_fix_reason: string;
+            known_exploited: boolean;
+            /** @description Empty for a finding that names no resource. */
+            resource_id: string;
+            resource_name: string;
+            resource_type: string;
+            account_id: string;
+            /** @description False when the resource has no asset row; account_id is then unknown, not empty. */
+            asset_known: boolean;
+            region: string;
+            environment: string;
+            owner_team: string;
+            /** @description tag, codeowners, iac, none (resolved to nobody), or "" (not resolved yet). */
+            owner_source: string;
+            owner_confidence: string;
+            /** @description Why this resource fails, the finding's own facts (source finding) then the inventory values the check judged (source inventory). */
+            evidence: {
+                key: string;
+                value: string;
+                /** @enum {string} */
+                source: "finding" | "inventory";
+            }[];
+            description: string;
+            remediation: string;
+            /** @description Where the fix goes: repo:<org/name> for code, console:<account>:<region>, or "" when unknown. */
+            fix_target: string;
+            fix_in_code: boolean;
+            intended: components["schemas"]["ComplianceException"] | null;
+        };
+        ComplianceResourcePage: {
+            control_id: string;
+            check: components["schemas"]["FailingCheck"];
+            items: components["schemas"]["ComplianceResourceFinding"][];
+            /** @description Present when the page was full; the cursor for the next page. */
+            next_cursor?: string;
         };
         MarkIntendedRequest: {
             control_id: string;
@@ -8956,6 +9032,35 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    getComplianceControlResources: {
+        parameters: {
+            query: {
+                check_id: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceResourcePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     markComplianceIntended: {

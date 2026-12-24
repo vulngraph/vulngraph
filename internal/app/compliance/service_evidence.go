@@ -59,7 +59,7 @@ func cloudEvidence(conns []connector.Connector, inventory map[string]bool, now t
 			ce.Connectors++
 			if reason := connectorStaleReason(c, now); reason != "" {
 				ce.Stale = true
-				sc := StaleConnector{ID: c.ID, Name: c.Name, Reason: reason, PartialStreak: c.PartialStreak}
+				sc := StaleConnector{ID: c.ID, Name: c.Name, Reason: reason, PartialStreak: c.PartialStreak, Note: c.SyncError}
 				if c.LastSuccessAt != nil {
 					sc.LastSuccessAt = *c.LastSuccessAt
 				}

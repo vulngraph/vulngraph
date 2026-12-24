@@ -34,10 +34,6 @@ func (s *Service) WithExceptions(store ExceptionStore, audit Auditor) *Service {
 	return s
 }
 
-// maxListedResources bounds the resource IDs a failing check lists; its
-// Resources count is always the full one.
-const maxListedResources = 50
-
 // MarkIntended records a person's decision that resourceID is intentionally
 // out of controlID's requirement, until expiresAt. Only a resource the control
 // fails on now can be marked, so an exception always names something someone
@@ -212,7 +208,6 @@ func (s *Service) failingChecksOf(c Control, ce controlEvidence) ([]FailingCheck
 		rest := ce.remaining[id]
 		fc := s.failingCheck(id)
 		fc.Resources, fc.ResourcesKnown = len(rest), !ce.unknown[id]
-		fc.ResourceIDs = rest[:min(len(rest), maxListedResources)]
 		known = known && fc.ResourcesKnown
 		for _, r := range rest {
 			seen[r] = true

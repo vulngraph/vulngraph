@@ -96,6 +96,7 @@ type (
 		Compute(ctx context.Context) (compliance.Coverage, error)
 		Frameworks(ctx context.Context) ([]compliance.FrameworkSummary, error)
 		Framework(ctx context.Context, id string) (compliance.FrameworkStatus, error)
+		ControlResources(ctx context.Context, controlID, checkID, cursor string, limit int) (compliance.ResourcePage, error)
 	}
 	GraphExplorer interface {
 		Translate(ctx context.Context, nl string) (explore.GraphQuerySpec, error)

@@ -11,17 +11,18 @@ type Ctl = {
   passing: boolean;
   stale_clouds: string[];
   declared_checks: string[];
-  failing_checks: { check_id: string; title: string; severity: string; remediation: string; resources: number | null; resource_ids: string[] }[];
+  failing_checks: { check_id: string; title: string; severity: string; remediation: string; resources: number | null }[];
   failing_resources: number | null;
   exceptions: { control_id: string; resource_id: string; reason: string; created_by: string; created_at: string; expires_at: string }[];
   intended_resources: number;
+  unassessed_checks: { check_id: string; reason: string; cloud: string; resource_type: string; evidence_keys: string[] }[];
 };
 
 function ctl(id: string, title: string, state: string, extra: Partial<Ctl> = {}): Ctl {
   return {
     control: { id, title, check_ids: [`${id}-check`], frameworks: ["SOC2"] },
     state, passing: state === "passing", stale_clouds: [], declared_checks: [], failing_checks: [], failing_resources: null,
-    exceptions: [], intended_resources: 0,
+    exceptions: [], intended_resources: 0, unassessed_checks: [],
     ...extra,
   };
 }
@@ -29,24 +30,29 @@ function ctl(id: string, title: string, state: string, extra: Partial<Ctl> = {})
 const CONTROLS: Ctl[] = [
   ctl("CIS-AWS-5.2", "Subnets do not auto-assign public IPs", "failing", {
     control: { id: "CIS-AWS-5.2", title: "Subnets do not auto-assign public IPs", check_ids: ["aws-subnet-auto-assign-public-ip"], frameworks: [] },
-    failing_checks: [{ check_id: "aws-subnet-auto-assign-public-ip", title: "Subnet auto-assigns public IPs", severity: "low", remediation: "Turn it off.", resources: 40, resource_ids: [] }],
+    failing_checks: [{ check_id: "aws-subnet-auto-assign-public-ip", title: "Subnet auto-assigns public IPs", severity: "low", remediation: "Turn it off.", resources: 40 }],
     failing_resources: 40,
   }),
   ctl("SOC2-CC6.3-AWS", "IAM principals hold no privesc", "failing", {
     control: { id: "SOC2-CC6.3-AWS", title: "IAM principals hold no privesc", check_ids: ["aws-privesc-18", "aws-privesc-02"], frameworks: ["SOC2", "HIPAA"] },
     failing_checks: [
-      { check_id: "aws-privesc-18", title: "Privilege escalation: ec2:ModifyInstanceAttribute", severity: "high", remediation: "Scope the permissions.", resources: 96, resource_ids: [] },
-      { check_id: "aws-privesc-02", title: "Privilege escalation: iam:SetDefaultPolicyVersion", severity: "critical", remediation: "", resources: null, resource_ids: [] },
+      { check_id: "aws-privesc-18", title: "Privilege escalation: ec2:ModifyInstanceAttribute", severity: "high", remediation: "Scope the permissions.", resources: 96 },
+      { check_id: "aws-privesc-02", title: "Privilege escalation: iam:SetDefaultPolicyVersion", severity: "critical", remediation: "", resources: null },
     ],
     failing_resources: null,
   }),
   ctl("CIS-AWS-4.1", "EC2 not internet-exposed", "failing", {
     control: { id: "CIS-AWS-4.1", title: "EC2 not internet-exposed", check_ids: ["aws-ec2-public-ip"], frameworks: ["SOC2"] },
-    failing_checks: [{ check_id: "aws-ec2-public-ip", title: "EC2 instance has a public IP", severity: "low", remediation: "Remove the public IP.", resources: 70, resource_ids: ["i-1", "i-2"] }],
+    failing_checks: [{ check_id: "aws-ec2-public-ip", title: "EC2 instance has a public IP", severity: "low", remediation: "Remove the public IP.", resources: 70 }],
     failing_resources: 70,
   }),
-  ctl("CIS-AWS-2.1", "S3 buckets not public", "not_assessed", { stale_clouds: ["aws"] }),
-  ctl("SEC-DNS-1.1", "DNS not dangling", "partial"),
+  ctl("CIS-AWS-2.1", "S3 buckets not public", "not_assessed", {
+    stale_clouds: ["aws"],
+    unassessed_checks: [{ check_id: "aws-s3-public-bucket", reason: "stale_cloud", cloud: "aws", resource_type: "s3_bucket", evidence_keys: [] }],
+  }),
+  ctl("SEC-DNS-1.1", "DNS not dangling", "partial", {
+    unassessed_checks: [{ check_id: "dns-cname-takeover-risk", reason: "missing_evidence", cloud: "aws", resource_type: "route53_record", evidence_keys: ["cname_target"] }],
+  }),
   ctl("CIS-GH-2.1", "Branch protection", "passing"),
   ctl("CIS-GCP-4.1", "GCE no public IP", "out_of_scope", {
     control: { id: "CIS-GCP-4.1", title: "GCE no public IP", check_ids: ["gcp-gce-public-ip"], frameworks: ["CIS", "PCI-DSS"] },
@@ -63,7 +69,8 @@ const COMPLIANCE = {
   ],
   clouds: [
     { provider: "aws", connectors: 9, has_inventory: true, evidence_as_of: "2026-12-20T00:00:00Z", stale: true, stale_connectors: [
-      { id: "c7", name: "pg-staging", reason: "partial_streak", partial_streak: 5, last_success_at: new Date(Date.now() - 2 * 3600_000).toISOString() },
+      { id: "c7", name: "pg-staging", reason: "partial_streak", partial_streak: 5, last_success_at: new Date(Date.now() - 2 * 3600_000).toISOString(),
+        note: "bedrock agentcore service not fully read (il-central-1): access denied (AccessDeniedException): the connector's role lacks the permission" },
     ] },
     { provider: "github", connectors: 1, has_inventory: true, evidence_as_of: new Date(Date.now() - 3600_000).toISOString(), stale: false, stale_connectors: [] },
   ],
@@ -85,7 +92,27 @@ function mockCompliance(body: typeof COMPLIANCE = COMPLIANCE) {
     http.get("/api/compliance/frameworks", () => HttpResponse.json({ frameworks: [] })),
     http.get("/api/connectors", () => HttpResponse.json([{ id: "c1", type: "aws", name: "aws-1", sync_status: "ok" }])),
     http.get("/api/findings/clusters", () => HttpResponse.json(CLUSTERS)),
+    http.get("/api/compliance/controls/:id/resources", ({ params, request }) => {
+      const url = new URL(request.url);
+      if (params.id !== "CIS-AWS-4.1") return HttpResponse.json({ control_id: params.id, check: {}, items: [] });
+      if (url.searchParams.get("cursor") === "p2") {
+        return HttpResponse.json({ control_id: "CIS-AWS-4.1", check: {}, items: [resource("f-2", "i-2", { score: 20 })] });
+      }
+      return HttpResponse.json({ control_id: "CIS-AWS-4.1", check: {}, items: [resource("f-1", "i-1")], next_cursor: "p2" });
+    }),
   );
+}
+
+function resource(id: string, resourceId: string, extra: Record<string, unknown> = {}) {
+  return {
+    finding_id: id, title: "EC2 instance has a public IP", severity: "medium", score: 44, score_band: "pipeline",
+    must_fix_class: "elevated", must_fix_reason: "internet-reachable", known_exploited: false,
+    resource_id: resourceId, resource_name: `bastion-${resourceId}`, resource_type: "ec2_instance", account_id: "463754717262",
+    asset_known: true, region: "us-east-2", environment: "prod", owner_team: "platform", owner_source: "tag", owner_confidence: "high",
+    evidence: [{ key: "public_ip", value: "203.0.113.7", source: "inventory" }],
+    description: "", remediation: "Remove the public IP.", fix_target: "repo:org/infra", fix_in_code: true, intended: null,
+    ...extra,
+  };
 }
 
 function rowTitles(section: HTMLElement): string[] {
@@ -240,6 +267,27 @@ test("PCI-DSS and HIPAA appear only when the server reports them (COMPLIANCE_FRA
 
 const IN_30_DAYS = new Date(Date.now() + 30 * 24 * 3600_000).toISOString();
 
+test("expanding a failing check lists each resource with account, evidence, fix, owner and urgency, paged", async () => {
+  mockCompliance();
+  renderApp("/compliance");
+
+  fireEvent.click(await screen.findByText("EC2 not internet-exposed"));
+  const rows = await screen.findAllByTestId("failing-resource");
+  expect(rows).toHaveLength(1);
+  const row = rows[0];
+  expect(within(row).getByRole("link", { name: "bastion-i-1" }).getAttribute("href")).toBe("/investigate/assets/i-1");
+  expect(within(row).getByRole("link", { name: "View finding →" }).getAttribute("href")).toBe("/investigate/findings/f-1");
+  expect(row).toHaveTextContent("ec2_instance · account 463754717262 · us-east-2 · env prod");
+  expect(row).toHaveTextContent("elevated");
+  expect(within(row).getByTestId("resource-evidence")).toHaveTextContent("public_ip: 203.0.113.7");
+  expect(within(row).getByTestId("resource-fix")).toHaveTextContent("Fix in code: org/infra: Remove the public IP.");
+  expect(within(row).getByTestId("resource-owner")).toHaveTextContent("platform (tag, high confidence)");
+
+  fireEvent.click(screen.getByRole("button", { name: "Load more resources" }));
+  await waitFor(() => expect(screen.getAllByTestId("failing-resource")).toHaveLength(2));
+  expect(screen.queryByRole("button", { name: "Load more resources" })).not.toBeInTheDocument();
+});
+
 test("an admin marks a failing resource intended through a form with a reason and an expiry", async () => {
   mockCompliance();
   let posted: Record<string, string> | undefined;
@@ -250,10 +298,8 @@ test("an admin marks a failing resource intended through a form with a reason an
   renderApp("/compliance");
 
   fireEvent.click(await screen.findByText("EC2 not internet-exposed"));
-  const rows = await screen.findAllByTestId("failing-resource");
-  expect(rows.map((r) => r.querySelector("span")?.textContent)).toEqual(["i-1", "i-2"]);
-  expect(screen.getByText(/and 68 more/)).toBeInTheDocument();
-  fireEvent.click(within(rows[0]).getByRole("button", { name: "Mark intended" }));
+  const [row] = await screen.findAllByTestId("failing-resource");
+  fireEvent.click(within(row).getByRole("button", { name: "Mark intended" }));
 
   const form = await screen.findByRole("form", { name: "Mark i-1 intended" });
   const save = within(form).getByRole("button", { name: "Save" });
@@ -276,8 +322,21 @@ test("a non-admin sees the failing resources but cannot mark one intended", asyn
   renderApp("/compliance");
 
   fireEvent.click(await screen.findByText("EC2 not internet-exposed"));
-  expect(await screen.findAllByTestId("failing-resource")).toHaveLength(2);
+  expect(await screen.findAllByTestId("failing-resource")).toHaveLength(1);
   expect(screen.queryByRole("button", { name: "Mark intended" })).not.toBeInTheDocument();
+});
+
+test("a not-assessed control says, per check, what is missing and what unblocks it", async () => {
+  mockCompliance();
+  renderApp("/compliance");
+
+  const section = await screen.findByTestId("unassessed-section");
+  const reasons = within(section).getAllByTestId("unassessed-reason").map((e) => e.textContent ?? "");
+  expect(reasons[0]).toContain("pg-staging finished partial 5 syncs in a row");
+  expect(reasons[0]).toContain("bedrock agentcore service not fully read (il-central-1): access denied");
+  const gaps = within(section).getAllByTestId("unassessed-gaps").map((e) => e.textContent ?? "");
+  expect(gaps[0]).toContain("aws-s3-public-bucket: read AWS, but its evidence is stale");
+  expect(gaps[1]).toContain("dns-cname-takeover-risk: some route53_record lack cname_target");
 });
 
 test("a control lists its intended resources with their expiry, and an admin can revoke one", async () => {

@@ -15,10 +15,11 @@ func TestCoverageResponse_MapsEveryFieldAndKeepsListsLists(t *testing.T) {
 		Total: 4, Passing: 1, Failing: 1, Partial: 0, NotAssessed: 1, OutOfScope: 1,
 		Controls: []Status{
 			{Control: Control{ID: "1.1", Title: "Root MFA", CheckIDs: []string{"aws_root_mfa"}, Frameworks: []string{FrameworkCIS}}, State: StatePassing, Passing: true},
-			{Control: Control{ID: "1.2", Title: "No checks yet"}, State: StateNotAssessed, StaleClouds: []string{"gcp"}, DeclaredChecks: []string{"gcp-gce-public-ip"}},
+			{Control: Control{ID: "1.2", Title: "No checks yet"}, State: StateNotAssessed, StaleClouds: []string{"gcp"}, DeclaredChecks: []string{"gcp-gce-public-ip"},
+				UnassessedChecks: []UnassessedCheck{{CheckID: "gcp-gce-public-ip", Reason: GapStaleCloud, Cloud: "gcp", ResourceType: "gce_instance"}}},
 			{Control: Control{ID: "1.3", Title: "Public IPs", CheckIDs: []string{"a", "b"}}, State: StateFailing,
 				FailingChecks: []FailingCheck{
-					{CheckID: "a", Title: "A", Severity: "high", Remediation: "fix a", Resources: 3, ResourcesKnown: true, ResourceIDs: []string{"r1", "r2", "r3"}},
+					{CheckID: "a", Title: "A", Severity: "high", Remediation: "fix a", Resources: 3, ResourcesKnown: true},
 					{CheckID: "b", Title: "B", Severity: "low"},
 				}, FailingResources: 3, IntendedResources: 1, Exceptions: []Exception{
 					{ControlID: "1.3", ResourceID: "r9", Reason: "ingress", CreatedBy: "a@x", CreatedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), ExpiresAt: time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)},
@@ -29,7 +30,7 @@ func TestCoverageResponse_MapsEveryFieldAndKeepsListsLists(t *testing.T) {
 		Clouds: []CloudEvidence{
 			{Provider: "aws", Connectors: 1, HasInventory: true, EvidenceAsOf: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)},
 			{Provider: "gcp", Connectors: 1, HasInventory: true, Stale: true, StaleConnectors: []StaleConnector{
-				{ID: "c-gcp", Name: "gcp-prod", Reason: StalePartial, PartialStreak: 4, LastSuccessAt: time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)},
+				{ID: "c-gcp", Name: "gcp-prod", Reason: StalePartial, PartialStreak: 4, Note: "us-east-1 not read", LastSuccessAt: time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)},
 			}},
 		},
 	}
@@ -39,22 +40,22 @@ func TestCoverageResponse_MapsEveryFieldAndKeepsListsLists(t *testing.T) {
 	require.JSONEq(t, `{
 		"total": 4, "passing": 1, "failing": 1, "partial": 0, "not_assessed": 1, "out_of_scope": 1,
 		"controls": [
-			{"control": {"id": "1.1", "title": "Root MFA", "check_ids": ["aws_root_mfa"], "frameworks": ["CIS"]}, "state": "passing", "passing": true, "stale_clouds": [], "declared_checks": [], "failing_checks": [], "failing_resources": null, "exceptions": [], "intended_resources": 0},
-			{"control": {"id": "1.2", "title": "No checks yet", "check_ids": [], "frameworks": []}, "state": "not_assessed", "passing": false, "stale_clouds": ["gcp"], "declared_checks": ["gcp-gce-public-ip"], "failing_checks": [], "failing_resources": null, "exceptions": [], "intended_resources": 0},
+			{"control": {"id": "1.1", "title": "Root MFA", "check_ids": ["aws_root_mfa"], "frameworks": ["CIS"]}, "state": "passing", "passing": true, "stale_clouds": [], "declared_checks": [], "failing_checks": [], "failing_resources": null, "exceptions": [], "intended_resources": 0, "unassessed_checks": []},
+			{"control": {"id": "1.2", "title": "No checks yet", "check_ids": [], "frameworks": []}, "state": "not_assessed", "passing": false, "stale_clouds": ["gcp"], "declared_checks": ["gcp-gce-public-ip"], "failing_checks": [], "failing_resources": null, "exceptions": [], "intended_resources": 0, "unassessed_checks": [{"check_id": "gcp-gce-public-ip", "reason": "stale_cloud", "cloud": "gcp", "resource_type": "gce_instance", "evidence_keys": []}]},
 			{"control": {"id": "1.3", "title": "Public IPs", "check_ids": ["a", "b"], "frameworks": []}, "state": "failing", "passing": false, "stale_clouds": [], "declared_checks": [],
 				"failing_checks": [
-					{"check_id": "a", "title": "A", "severity": "high", "remediation": "fix a", "resources": 3, "resource_ids": ["r1", "r2", "r3"]},
-					{"check_id": "b", "title": "B", "severity": "low", "remediation": "", "resources": null, "resource_ids": []}
-				], "failing_resources": null, "intended_resources": 1, "exceptions": [
+					{"check_id": "a", "title": "A", "severity": "high", "remediation": "fix a", "resources": 3},
+					{"check_id": "b", "title": "B", "severity": "low", "remediation": "", "resources": null}
+				], "failing_resources": null, "intended_resources": 1, "unassessed_checks": [], "exceptions": [
 					{"control_id": "1.3", "resource_id": "r9", "reason": "ingress", "created_by": "a@x", "created_at": "2026-12-01T00:00:00Z", "expires_at": "2027-03-01T00:00:00Z"}
 				]},
-			{"control": {"id": "1.4", "title": "Azure only", "check_ids": ["az"], "frameworks": []}, "state": "out_of_scope", "passing": false, "stale_clouds": [], "declared_checks": [], "failing_checks": [], "failing_resources": null, "exceptions": [], "intended_resources": 0}
+			{"control": {"id": "1.4", "title": "Azure only", "check_ids": ["az"], "frameworks": []}, "state": "out_of_scope", "passing": false, "stale_clouds": [], "declared_checks": [], "failing_checks": [], "failing_resources": null, "exceptions": [], "intended_resources": 0, "unassessed_checks": []}
 		],
 		"frameworks": [{"framework": "CIS", "total": 2, "passing": 1, "failing": 0, "partial": 0, "not_assessed": 1, "out_of_scope": 0}],
 		"clouds": [
 			{"provider": "aws", "connectors": 1, "has_inventory": true, "evidence_as_of": "2026-12-01T00:00:00Z", "stale": false, "stale_connectors": []},
 			{"provider": "gcp", "connectors": 1, "has_inventory": true, "evidence_as_of": null, "stale": true, "stale_connectors": [
-				{"id": "c-gcp", "name": "gcp-prod", "reason": "partial_streak", "partial_streak": 4, "last_success_at": "2026-12-02T00:00:00Z"}
+				{"id": "c-gcp", "name": "gcp-prod", "reason": "partial_streak", "partial_streak": 4, "last_success_at": "2026-12-02T00:00:00Z", "note": "us-east-1 not read"}
 			]}
 		]
 	}`, string(raw))

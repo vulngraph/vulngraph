@@ -101,6 +101,25 @@ func (fakeCompliance) Frameworks(context.Context) ([]compliance.FrameworkSummary
 	return []compliance.FrameworkSummary{testFramework().FrameworkSummary}, nil
 }
 
+// ControlResources serves one failing resource of CIS-AWS-4.1's EC2 check.
+func (fakeCompliance) ControlResources(_ context.Context, control, check, cursor string, limit int) (compliance.ResourcePage, error) {
+	switch {
+	case control != "CIS-AWS-4.1":
+		return compliance.ResourcePage{}, compliance.ErrUnknownControl
+	case check != "aws-ec2-public-ip":
+		return compliance.ResourcePage{}, compliance.ErrCheckNotInControl
+	case cursor == "bad":
+		return compliance.ResourcePage{}, compliance.ErrInvalidPage
+	}
+	return compliance.ResourcePage{ControlID: control, NextCursor: "next",
+		Check: compliance.FailingCheck{CheckID: check, Title: "EC2 instance has a public IP", Severity: "low", Remediation: "Remove the public IP.", Resources: 70, ResourcesKnown: true},
+		Items: []compliance.ResourceFinding{{FindingID: "f1", Severity: "low", Score: 44, MustFixClass: "routine", ResourceID: "i-1", ResourceName: "bastion",
+			ResourceType: "ec2_instance", AccountID: "111", AssetKnown: true, Region: "us-east-1", Environment: "prod",
+			OwnerTeam: "platform", OwnerSource: "tag", OwnerConfidence: "high",
+			Evidence:    []compliance.EvidenceItem{{Key: "public_ip", Value: "203.0.113.7", Source: compliance.EvidenceInventory}},
+			Remediation: "Remove the public IP.", FixTarget: "console:111:us-east-1"}}}, nil
+}
+
 func (fakeCompliance) Framework(_ context.Context, id string) (compliance.FrameworkStatus, error) {
 	if id != testFramework().ID {
 		return compliance.FrameworkStatus{}, compliance.ErrFrameworkNotFound

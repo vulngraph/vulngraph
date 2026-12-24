@@ -228,7 +228,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	}
 	complianceSvc := compliance.NewService(findingSvc, compliance.NewCHInventory(ch), checks.Default(), connectorSvc).
 		WithRequirements(complianceCatalog, findingSvc).WithFrameworkOptIn(complianceOptIn).
-		WithExceptions(compliance.NewPGExceptionRepo(pool), adminAudit)
+		WithExceptions(compliance.NewPGExceptionRepo(pool), adminAudit).WithDrilldown(findingSvc, assetSvc)
 	metrics.RegisterSources(obs.Sources{
 		QueueDepth: func(ctx context.Context) []obs.QueueStat { return jobs.QueueDepths(ctx, pool) },
 		Connectors: func(ctx context.Context) []obs.ConnectorStat {

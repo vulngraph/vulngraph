@@ -63,7 +63,9 @@ func (h *Handler) registerCompliance(comp ComplianceComputer) {
 			"a control whose cloud evidence is stale never passes: with no failing finding it reads partial or not_assessed and names the cloud in stale_clouds, and one failing on a live finding reads failing; each cloud names the connectors that make it stale in stale_connectors. " +
 			"Only live evidence fails a control: declared_checks are checks with an open IaC finding (declared in code, no live evidence), " +
 			"never a failure, and a cloud with no connector or inventory stays out of scope whatever code declares: a control whose every check reads such a cloud reads out_of_scope (counted in out_of_scope, never passing or not_assessed). " +
-			"A failing control lists failing_checks (check_id, title, severity, remediation, resources: distinct live resources, null when its findings name none, and up to 50 resource_ids) and failing_resources (null when any failing check's count is unknown). " +
+			"A failing control lists failing_checks (check_id, title, severity, remediation, resources: distinct live resources, null when its findings name none) and failing_resources (null when any failing check's count is unknown). " +
+			"A control that is not_assessed or partial lists unassessed_checks: per check, reason (no_assets, missing_evidence with the evidence_keys a live asset lacks, stale_cloud, unknown_check), cloud and resource_type; a stale cloud's stale_connectors carry the connector's sync note (what it could not read, e.g. a region or a missing permission). " +
+			"control=<id> with check_id=<one of its failing_checks> returns that check's failing resources, most urgent first (score order), limit (1-100, default 25) from cursor: per resource finding_id, severity, score, score_band, must_fix_class and reason, resource name, type, account_id, region, environment, owner_team, owner_source and owner_confidence, evidence (the finding's facts and the inventory values the check judged), description, remediation, fix_target and fix_in_code, and intended (an exception, or null). " +
 			"exceptions are resources a signed-in admin marked intentionally out of the control's requirement, with a reason and expiry: until it expires the control does not fail on that resource (intended_resources counts them); this tool cannot create or change one. " +
 			"framework=<id> returns that framework's requirement-level status (each requirement's state, failing, declared and " +
 			"unevaluated checks, gaps, and the evidence age per cloud), every requirement unless paged: limit (1-" + strconv.Itoa(maxRequirementsPage) +
@@ -74,8 +76,10 @@ func (h *Handler) registerCompliance(comp ComplianceComputer) {
 		InputSchema: objSchema(map[string]any{
 			"framework":       strProp("framework id from list_frameworks; returns that framework's requirements"),
 			"list_frameworks": map[string]any{"type": "boolean", "description": "list every framework with its requirement counts"},
-			"limit":           intProp(fmt.Sprintf("with framework: requirements per page (1-%d; default every remaining one)", maxRequirementsPage)),
-			"cursor":          strProp("with framework: next_cursor of the previous page"),
+			"control":         strProp("control id from controls; with check_id, returns that failing check's resources"),
+			"check_id":        strProp("with control: one of the control's failing_checks"),
+			"limit":           intProp(fmt.Sprintf("with framework: requirements per page (1-%d; default every remaining one); with control: resources per page (1-%d; default %d)", maxRequirementsPage, compliance.MaxResourcesPage, compliance.DefaultResourcesPage)),
+			"cursor":          strProp("with framework or control: next_cursor of the previous page"),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			id, err := optionalString(args, "framework")
@@ -93,6 +97,17 @@ func (h *Handler) registerCompliance(comp ComplianceComputer) {
 			cursor, err := optionalString(args, "cursor")
 			if err != nil {
 				return nil, fmt.Errorf("get_compliance: %w", err)
+			}
+			control, err := optionalString(args, "control")
+			if err != nil {
+				return nil, fmt.Errorf("get_compliance: %w", err)
+			}
+			check, err := optionalString(args, "check_id")
+			if err != nil {
+				return nil, fmt.Errorf("get_compliance: %w", err)
+			}
+			if control != "" || check != "" {
+				return controlResources(ctx, comp, args, control, check, cursor, limit)
 			}
 			switch {
 			case id != "" && list:
@@ -131,4 +146,27 @@ func (h *Handler) registerCompliance(comp ComplianceComputer) {
 			return compliance.NewCoverageResponse(cov), nil
 		},
 	})
+}
+
+// controlResources is get_compliance's control form: one page of a failing
+// check's resources, in the shape of GET /api/compliance/controls/{id}/resources.
+func controlResources(ctx context.Context, comp ComplianceComputer, args map[string]any, control, check, cursor string, limit int) (any, error) {
+	switch {
+	case control == "" || check == "":
+		return nil, fmt.Errorf("get_compliance: %w: control and check_id go together", errInvalidParams)
+	case args["framework"] != nil || args["list_frameworks"] != nil:
+		return nil, fmt.Errorf("get_compliance: %w: pass control or framework or list_frameworks, not more than one", errInvalidParams)
+	case args["limit"] != nil && (limit < 1 || limit > compliance.MaxResourcesPage):
+		return nil, fmt.Errorf("get_compliance: %w: limit must be 1-%d", errInvalidParams, compliance.MaxResourcesPage)
+	}
+	page, err := comp.ControlResources(ctx, control, check, cursor, limit)
+	switch {
+	case errors.Is(err, compliance.ErrUnknownControl):
+		return nil, errNotFound("compliance control", control)
+	case errors.Is(err, compliance.ErrCheckNotInControl), errors.Is(err, compliance.ErrInvalidPage):
+		return nil, fmt.Errorf("get_compliance: %w: %w", errInvalidParams, err)
+	case err != nil:
+		return nil, fmt.Errorf("get_compliance: %w", err)
+	}
+	return compliance.NewResourcePageResponse(page), nil
 }

@@ -288,7 +288,35 @@ type Status struct {
 	// exception sets aside.
 	Exceptions        []Exception `json:"exceptions"`
 	IntendedResources int         `json:"intended_resources"`
+	// UnassessedChecks are, for a control not assessed or partial, the
+	// in-scope checks that cannot vouch for it and why.
+	UnassessedChecks []UnassessedCheck `json:"unassessed_checks"`
 }
+
+// UnassessedCheck is one check that cannot vouch for its control, and why.
+type UnassessedCheck struct {
+	CheckID string `json:"check_id"`
+	// Reason is a Gap* value.
+	Reason string `json:"reason"`
+	// Cloud is the provider the check reads; ResourceType what it grades.
+	Cloud        string `json:"cloud"`
+	ResourceType string `json:"resource_type"`
+	// EvidenceKeys, for GapMissingEvidence, are what the check reads and
+	// some live asset lacks.
+	EvidenceKeys []string `json:"evidence_keys"`
+}
+
+// Why a check cannot vouch for its control.
+const (
+	// GapNoAssets: no live asset of the type the check grades.
+	GapNoAssets = "no_assets"
+	// GapMissingEvidence: some live asset lacks what the check reads.
+	GapMissingEvidence = "missing_evidence"
+	// GapStaleCloud: the check read the estate, but its cloud is stale.
+	GapStaleCloud = "stale_cloud"
+	// GapUnknownCheck: nothing is known to evaluate the check ID.
+	GapUnknownCheck = "unknown_check"
+)
 
 // Exception is a person's decision that one resource is intentionally out of
 // one control's requirement (an ingress load balancer internet-facing by
@@ -335,9 +363,67 @@ type FailingCheck struct {
 	// ResourcesKnown is false when its findings name no resource.
 	Resources      int  `json:"resources"`
 	ResourcesKnown bool `json:"resources_known"`
-	// ResourceIDs are the first maxListedResources of those resources, sorted.
-	ResourceIDs []string `json:"resource_ids"`
 }
+
+// ResourcePage is one page of a failing check's open live findings
+// (Service.ControlResources), most urgent first.
+type ResourcePage struct {
+	ControlID  string            `json:"control_id"`
+	Check      FailingCheck      `json:"check"`
+	Items      []ResourceFinding `json:"items"`
+	NextCursor string            `json:"next_cursor,omitempty"`
+}
+
+// ResourceFinding is one failing resource of a check: what it is, why it
+// fails, how to fix it, who owns it, how urgent it is, and whether a person
+// marked it intended for the control.
+type ResourceFinding struct {
+	FindingID      string `json:"finding_id"`
+	Title          string `json:"title"`
+	Severity       string `json:"severity"`
+	Score          uint8  `json:"score"`
+	ScoreBand      string `json:"score_band"`
+	MustFixClass   string `json:"must_fix_class"`
+	MustFixReason  string `json:"must_fix_reason"`
+	KnownExploited bool   `json:"known_exploited"`
+	ResourceID     string `json:"resource_id"`
+	ResourceName   string `json:"resource_name"`
+	ResourceType   string `json:"resource_type"`
+	// AccountID is from the asset row; AssetKnown is false when the resource
+	// has none, so an empty account is unknown, not account-less.
+	AccountID   string `json:"account_id"`
+	AssetKnown  bool   `json:"asset_known"`
+	Region      string `json:"region"`
+	Environment string `json:"environment"`
+	// Owner as enrichment resolved it; OwnerSource "" is not resolved yet,
+	// "none" is resolved to nobody.
+	OwnerTeam       string `json:"owner_team"`
+	OwnerSource     string `json:"owner_source"`
+	OwnerConfidence string `json:"owner_confidence"`
+	// Evidence is why this resource fails: the finding's own facts, then the
+	// inventory values the check judged.
+	Evidence    []EvidenceItem `json:"evidence"`
+	Description string         `json:"description"`
+	Remediation string         `json:"remediation"`
+	// FixTarget is where the fix goes ("repo:org/name" for code, a console
+	// account and region, or "" unknown); FixInCode says a repository is known.
+	FixTarget string     `json:"fix_target"`
+	FixInCode bool       `json:"fix_in_code"`
+	Intended  *Exception `json:"intended"`
+}
+
+// EvidenceItem is one fact about why a resource fails.
+type EvidenceItem struct {
+	Key    string `json:"key"`
+	Value  string `json:"value"`
+	Source string `json:"source"`
+}
+
+// Where an evidence fact comes from.
+const (
+	EvidenceFinding   = "finding"
+	EvidenceInventory = "inventory"
+)
 
 // FrameworkCoverage is the per-state rollup for one framework.
 type FrameworkCoverage struct {
@@ -454,6 +540,9 @@ type StaleConnector struct {
 	Reason        string
 	PartialStreak int32
 	LastSuccessAt time.Time // zero when it never succeeded
+	// Note is the connector's last sync note: which regions, services or
+	// permissions it could not read, the thing to fix.
+	Note string
 }
 
 // Why a connector or a cloud reads stale.

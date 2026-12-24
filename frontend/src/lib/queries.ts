@@ -29,6 +29,7 @@ import {
   type BlastRadius,
   type ComplianceCoverage,
   type ComplianceException,
+  type ComplianceResourcePage,
   type ComplianceFramework,
   type ComplianceFrameworkList,
   type Connector,
@@ -1382,6 +1383,21 @@ export function useMarkIntended() {
         control_id: p.controlId, resource_id: p.resourceId, reason: p.reason, expires_at: p.expiresAt,
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["compliance"] }),
+  });
+}
+
+// useControlResources reads a failing check's resources, most urgent first,
+// a page at a time.
+export function useControlResources(controlId: string, checkId: string) {
+  return useInfiniteQuery({
+    queryKey: ["compliance", "control-resources", controlId, checkId],
+    initialPageParam: "",
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams({ check_id: checkId, limit: "25" });
+      if (pageParam) params.set("cursor", pageParam);
+      return api.get<ComplianceResourcePage>(`/api/compliance/controls/${encodeURIComponent(controlId)}/resources?${params}`);
+    },
+    getNextPageParam: (last) => last.next_cursor || undefined,
   });
 }
 

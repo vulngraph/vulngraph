@@ -107,15 +107,21 @@ type AdminPrincipal struct {
 }
 
 // unconfirmedReason is why a's admin grant is unconfirmed, or "" when it is
-// confirmed either way or no grant was seen.
+// confirmed either way or no grant was seen. CIEM stamping the verdict unknown
+// because the SCPs are unread is an unconfirmed admin whatever the collector's
+// grant hint says: the hint is off for AdministratorAccess beside any Deny, and
+// for a conditional or near-wildcard grant, and CIEM only withholds a verdict
+// over unread SCPs when the principal's own policies reach admin.
 func unconfirmedReason(a AdminSignal) string {
 	switch {
-	case !a.Grant || a.Known:
+	case a.Known:
+		return ""
+	case a.Stamped && a.TierSource == tierSourceOrgPolicyUnread:
+		return AdminReasonSCPsUnread
+	case !a.Grant:
 		return ""
 	case !a.Stamped:
 		return AdminReasonNotEvaluated
-	case a.TierSource == tierSourceOrgPolicyUnread:
-		return AdminReasonSCPsUnread
 	default:
 		return AdminReasonGrantUnresolved
 	}
@@ -128,8 +134,9 @@ func unconfirmedReason(a AdminSignal) string {
 //   - privilege_tier_source policy_unevaluable → unevaluable
 //   - no admin_known stamp and no tier source → not_evaluated
 //   - admin_known=false for any other reason → unevaluable, except
-//     organization_policy_unread: SCPs only remove permissions, so with no
-//     grant in the principal's own fully read policies it cannot be admin.
+//     organization_policy_unread, which unconfirmedReason counts as an
+//     unconfirmed admin (scps_unread)
+//   - organization_policy_unread with no admin_known stamp → not_evaluated
 func unknownReason(a AdminSignal) string {
 	switch {
 	case a.Grant || a.Known:
@@ -140,8 +147,10 @@ func unknownReason(a AdminSignal) string {
 		return AdminUnknownUnevaluable
 	case !a.Stamped && a.TierSource == "":
 		return AdminUnknownNotEvaluated
-	case a.TierSource == tierSourceOrgPolicyUnread:
+	case a.TierSource == tierSourceOrgPolicyUnread && a.Stamped:
 		return ""
+	case a.TierSource == tierSourceOrgPolicyUnread:
+		return AdminUnknownNotEvaluated
 	case a.Stamped:
 		return AdminUnknownUnevaluable
 	}

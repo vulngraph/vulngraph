@@ -15,7 +15,9 @@ func TestUnconfirmedReason(t *testing.T) {
 		in   AdminSignal
 		want string
 	}{
-		{"no grant seen", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread}, ""},
+		{"no grant seen", AdminSignal{Stamped: true, Known: true}, ""},
+		{"SCPs unread without the collector's hint (AdministratorAccess beside a Deny)", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread}, AdminReasonSCPsUnread},
+		{"SCPs unread before CIEM stamped, no hint", AdminSignal{TierSource: tierSourceOrgPolicyUnread}, ""},
 		{"confirmed admin", AdminSignal{Grant: true, Stamped: true, Known: true, IsAdmin: true}, ""},
 		{"confirmed not admin (a boundary caps it)", AdminSignal{Grant: true, Stamped: true, Known: true}, ""},
 		{"SCPs unread", AdminSignal{Grant: true, Stamped: true, TierSource: tierSourceOrgPolicyUnread}, AdminReasonSCPsUnread},
@@ -99,7 +101,8 @@ func TestUnknownReason(t *testing.T) {
 		{"a policy could not be evaluated", AdminSignal{Stamped: true, TierSource: tierSourcePolicyUnevaluable}, AdminUnknownUnevaluable},
 		{"unknown for an unnamed reason", AdminSignal{Stamped: true, TierSource: "ciem"}, AdminUnknownUnevaluable},
 		{"never evaluated", AdminSignal{}, AdminUnknownNotEvaluated},
-		{"SCPs unread with no own grant cannot be admin", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread}, ""},
+		{"SCPs unread is counted as unconfirmed, not unknown", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread}, ""},
+		{"SCPs unread before CIEM stamped", AdminSignal{TierSource: tierSourceOrgPolicyUnread}, AdminUnknownNotEvaluated},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -145,4 +148,22 @@ func TestIdentityQueriesReadTheAdminSignal(t *testing.T) {
 	for _, q := range []string{identityPrincipals, identityRoles} {
 		assert.Contains(t, q, adminSignalColumns)
 	}
+}
+
+// The collector's admin hint is off for AdministratorAccess beside any Deny,
+// and for a conditional or near-wildcard grant. CIEM still withheld the verdict
+// over unread SCPs, so the role is an unconfirmed admin, never counted nowhere.
+func TestBuildCensus_AdminWithADenyAndSCPsUnreadIsUnconfirmed(t *testing.T) {
+	r := role("111122223333", "AdministratorAccess-with-deny", fresh())
+	r.Admin = AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread}
+
+	c := buildCensus(censusInput{WorkloadRoleIDs: map[string]bool{}, Roles: []Role{r}}, censusNow)
+
+	assert.Zero(t, c.Admins.Confirmed)
+	assert.Equal(t, 1, c.Admins.Unconfirmed)
+	assert.Equal(t, map[string]int{AdminReasonSCPsUnread: 1}, c.Admins.UnconfirmedByReason)
+	assert.Zero(t, c.Admins.Unknown, "counted once, as unconfirmed")
+	require.Len(t, c.Admins.Principals, 1)
+	assert.Equal(t, r.ID, c.Admins.Principals[0].ID)
+	assert.Equal(t, AdminReasonSCPsUnread, c.Admins.Principals[0].Reason)
 }

@@ -6222,6 +6222,13 @@ var mutations = []Mutation{
 		Why:  "a package alert routes to whoever runs it most, not to the owner of the exposed host that makes it urgent",
 	},
 	{
+		Guard: "TestBuildCensus_AdminWithADenyAndSCPsUnreadIsUnconfirmed", Pkg: "./internal/app/identity",
+		File: "internal/app/identity/admins.go",
+		Old:  "\tcase a.Stamped && a.TierSource == tierSourceOrgPolicyUnread:\n\t\treturn AdminReasonSCPsUnread\n\tcase !a.Grant:\n",
+		New:  "\tcase !a.Grant:\n",
+		Why:  "an AdministratorAccess role beside a Deny, with SCPs unread, is counted as neither admin, unconfirmed nor unknown",
+	},
+	{
 		Guard: "TestImageOwnership_OCISourceAloneLinksNothing", Pkg: "./internal/app/correlate",
 		File: "internal/app/correlate/image_ownership.go",
 		Old:  "\t\timageCommitEdges(g, yield)\n",
@@ -11434,8 +11441,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBuildCensus_AdminGrantsUnconfirmedBySCPsAreListed", Pkg: "./internal/app/identity",
 		File: "internal/app/identity/admins.go",
-		Old:  "\tcase a.TierSource == tierSourceOrgPolicyUnread:\n\t\treturn AdminReasonSCPsUnread\n",
-		New:  "\tcase false:\n\t\treturn AdminReasonSCPsUnread\n",
+		Old:  "\tcase a.Stamped && a.TierSource == tierSourceOrgPolicyUnread:\n",
+		New:  "\tcase false:\n",
 		Why:  "grants left unconfirmed by unread SCPs lose their reason, so the summary never says SCPs are unread and names no remedy",
 	},
 	{

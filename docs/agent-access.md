@@ -356,8 +356,8 @@ destructive, open world) and some clients read a tool with no hints as a read:
 | --- | --- | --- | --- | --- | --- |
 | Read | true | false | true | false | Every tool not listed below. |
 | Live read | true | false | true | true | `live_aws_describe`, `get_cloudtrail_events` |
-| Write | false | false | false | false | `add_note`, `propose_knowledge`, `mark_runtime_event_expected`, `propose_fix`, `request_second_opinion`, `submit_review`, `claim_work_item`, `complete_work_item`, `release_work_item`, `plan_code_fix` (it stores a tag for an admin agent), `propose_code_fix` |
-| Destructive write | false | true | false | false | `suppress_finding`, `revise_proposal`, `withdraw_proposal`, `submit_package_inventory` (it replaces the key's previous inventory) |
+| Write (adds a record, changes nothing that exists) | false | false | false | false | `add_note`, `propose_knowledge`, `mark_runtime_event_expected`, `propose_fix`, `request_second_opinion`, `plan_code_fix` (it stores a tag for an admin agent), `propose_code_fix` |
+| Destructive write (updates, ends or replaces existing state) | false | true | false | false | `suppress_finding`, `revise_proposal`, `withdraw_proposal`, `submit_review` and `complete_work_item` (they finish a work item), `claim_work_item`, `release_work_item`, `submit_package_inventory` (it replaces the key's previous inventory) |
 | External write | false | false | false | true | `request_security_group_refresh`, `request_connector_refresh`, `link_pull_request` |
 | Cloud change | false | true | false | true | `execute_action`, `execute_proposal` |
 

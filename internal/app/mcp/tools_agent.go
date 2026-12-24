@@ -276,7 +276,7 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 	})
 	h.register(tool{
 		Name:        "submit_review",
-		Annotations: annWrite,
+		Annotations: annDestructiveWrite,
 		Description: "Give your second opinion on the proposal a review item you claimed is about: agree, disagree or " +
 			"needs_changes, with notes. Read it with get_proposal and check the evidence first. This completes the item.",
 		InputSchema: objSchema(map[string]any{
@@ -312,7 +312,7 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 	})
 	h.register(tool{
 		Name:        "claim_work_item",
-		Annotations: annWrite,
+		Annotations: annDestructiveWrite,
 		Description: fmt.Sprintf("Claim a queue item so no other agent works on it. A claim lasts %s; claim again to renew it.", agentwork.LeaseTTL),
 		InputSchema: objSchema(map[string]any{"work_item_id": strProp("the item to claim")}, "work_item_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
@@ -325,7 +325,7 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 	})
 	h.register(tool{
 		Name:        "complete_work_item",
-		Annotations: annWrite,
+		Annotations: annDestructiveWrite,
 		Description: "Finish an item you claimed, with what you found or did. A review item is finished with submit_review.",
 		InputSchema: objSchema(map[string]any{
 			"work_item_id": strProp("the item you claimed"),
@@ -341,7 +341,7 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 	})
 	h.register(tool{
 		Name:        "release_work_item",
-		Annotations: annWrite,
+		Annotations: annDestructiveWrite,
 		Description: "Hand an item you claimed back to the queue for another agent.",
 		InputSchema: objSchema(map[string]any{"work_item_id": strProp("the item you claimed")}, "work_item_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {

@@ -19,11 +19,12 @@ var (
 	annRead = toolAnnotations{ReadOnlyHint: true, IdempotentHint: true}
 	// annLiveRead reads a cloud provider's API live and changes nothing.
 	annLiveRead = toolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: true}
-	// annWrite adds to Vulngraph's state (a note, a proposal, a claim) and
-	// takes nothing away.
+	// annWrite only adds a new record to Vulngraph's state (a note, a
+	// proposal, a review request) and changes nothing that already exists.
 	annWrite = toolAnnotations{}
-	// annDestructiveWrite changes or replaces state people see in Vulngraph
-	// (a suppression, a withdrawn proposal, a replaced inventory).
+	// annDestructiveWrite updates, ends or replaces state that already exists
+	// in Vulngraph (a suppression, a withdrawn or revised proposal, a claimed,
+	// completed or released work item, a replaced inventory).
 	annDestructiveWrite = toolAnnotations{DestructiveHint: true}
 	// annExternalWrite adds to Vulngraph's state from a call outside it (a
 	// queued cloud reread, a linked pull request read from GitHub).

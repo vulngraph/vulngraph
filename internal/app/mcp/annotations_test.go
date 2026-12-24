@@ -103,9 +103,11 @@ func parseDir(t *testing.T, fset *token.FileSet, dir string) []*ast.File {
 	return files
 }
 
-// agentworkGatedMethods names the agentwork.Service methods that refuse an
-// agent below the analyst or admin role: the agent-work tools are gated
-// there, not in this package.
+// agentworkGatedMethods names the agentwork.Service methods that refuse a
+// caller below the analyst or admin role, through agentCaller or an inline
+// c.user.Role check: the agent-work tools are gated there, not in this
+// package. A method is gated when its body names auth.RoleAnalyst or
+// auth.RoleAdmin; agentwork's reads ask for no more than auth.RoleViewer.
 func agentworkGatedMethods(t *testing.T) map[string]bool {
 	t.Helper()
 	gated := map[string]bool{}
@@ -116,12 +118,8 @@ func agentworkGatedMethods(t *testing.T) map[string]bool {
 				continue
 			}
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok || len(call.Args) != 2 {
-					return true
-				}
-				if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "agentCaller" {
-					if role, ok := call.Args[1].(*ast.SelectorExpr); ok && role.Sel.Name != "RoleViewer" {
+				if sel, ok := n.(*ast.SelectorExpr); ok {
+					if x, ok := sel.X.(*ast.Ident); ok && x.Name == "auth" && (sel.Sel.Name == "RoleAnalyst" || sel.Sel.Name == "RoleAdmin") {
 						gated[fn.Name.Name] = true
 					}
 				}
@@ -130,6 +128,7 @@ func agentworkGatedMethods(t *testing.T) map[string]bool {
 		}
 	}
 	require.NotEmpty(t, gated, "no role-gated agentwork.Service method found: the derivation no longer reads the gate")
+	require.True(t, gated["RequestReview"], "RequestReview checks the role inline, and the derivation no longer sees it")
 	return gated
 }
 
@@ -171,8 +170,35 @@ var annotationClasses = map[string]toolAnnotations{
 	"annCloudChange":      annCloudChange,
 }
 
+// writeTools pins every tool that changes anything to its exact class. A
+// tool not listed here must be a read (annRead or annLiveRead); a listed
+// tool must exist and declare exactly this class. Adding a write means
+// adding it here, which is where its class is reviewed.
+var writeTools = map[string]string{
+	"add_note":                       "annWrite",
+	toolProposeKnowledge:             "annWrite",
+	"mark_runtime_event_expected":    "annWrite",
+	"propose_fix":                    "annWrite",
+	"request_second_opinion":         "annWrite",
+	toolProposeCodeFix:               "annWrite",
+	toolPlanCodeFix:                  "annWrite", // stores a tag for an admin agent
+	"suppress_finding":               "annDestructiveWrite",
+	"revise_proposal":                "annDestructiveWrite",
+	"withdraw_proposal":              "annDestructiveWrite",
+	"submit_review":                  "annDestructiveWrite",
+	"claim_work_item":                "annDestructiveWrite",
+	"complete_work_item":             "annDestructiveWrite",
+	"release_work_item":              "annDestructiveWrite",
+	toolSubmitPackageInventory:       "annDestructiveWrite", // replaces the key's previous inventory
+	"request_security_group_refresh": "annExternalWrite",
+	"request_connector_refresh":      "annExternalWrite",
+	toolLinkPullRequest:              "annExternalWrite",
+	"execute_action":                 "annCloudChange",
+	"execute_proposal":               "annCloudChange",
+}
+
 // roleGatedReads are the tools gated on a role that only read. Every other
-// role-gated tool is taken to write and may not say readOnlyHint.
+// role-gated tool is taken to write and must be in writeTools.
 var roleGatedReads = map[string]string{
 	"get_note_gaps":               "aggregate counts of missing knowledge across the estate; admin only, changes nothing",
 	"list_note_suggestions":       "reads the unconfirmed suggestions; admin only, changes nothing",
@@ -183,9 +209,11 @@ var roleGatedReads = map[string]string{
 }
 
 // TestEveryMCPToolDeclaresAnnotations keeps a client that reads a tool with
-// no hints as a read from taking an admin write for one: every tool declares
-// one annotation class, and a tool gated on a role is a write unless it is
-// listed in roleGatedReads with the reason it only reads.
+// no hints as a read from taking a write for one: every tool declares one
+// annotation class; every write is pinned to its exact class in writeTools
+// and every other tool is a read; and, as a cross-check derived from the
+// code, a tool gated on a role is in writeTools unless roleGatedReads says
+// why it only reads.
 func TestEveryMCPToolDeclaresAnnotations(t *testing.T) {
 	lits := toolLiterals(t)
 	require.NotEmpty(t, lits)
@@ -197,6 +225,12 @@ func TestEveryMCPToolDeclaresAnnotations(t *testing.T) {
 		if !assert.Truef(t, ok, "%s (%s) declares no annotation class: set Annotations to one of annotations.go's classes", lit.name, lit.pos) {
 			continue
 		}
+		want, pinned := writeTools[lit.name]
+		if pinned {
+			assert.Equalf(t, want, lit.annotations, "%s (%s) is pinned to %s in writeTools but declares %s", lit.name, lit.pos, want, lit.annotations)
+		} else {
+			assert.Truef(t, ann.ReadOnlyHint, "%s (%s) declares %s, a write, but is not in writeTools: pin it there with its class", lit.name, lit.pos, lit.annotations)
+		}
 		if !lit.gated {
 			continue
 		}
@@ -204,10 +238,16 @@ func TestEveryMCPToolDeclaresAnnotations(t *testing.T) {
 			continue
 		}
 		gatedWrites++
-		assert.Falsef(t, ann.ReadOnlyHint, "%s (%s) is gated on a role, so it writes, but is annotated %s (readOnlyHint): "+
-			"annotate it as a write, or list it in roleGatedReads with why it only reads", lit.name, lit.pos, lit.annotations)
+		assert.Truef(t, pinned, "%s (%s) is gated on a role, so it writes, but is not in writeTools: "+
+			"pin it there, or list it in roleGatedReads with why it only reads", lit.name, lit.pos)
 	}
 	require.NotZero(t, gatedWrites, "no role-gated write found: the gate derivation no longer reads the handlers")
+
+	for name, class := range writeTools {
+		_, ok := byName[name]
+		assert.Truef(t, ok, "writeTools names %s (%s), which is not a registered tool", name, class)
+		assert.Falsef(t, annotationClasses[class].ReadOnlyHint, "writeTools pins %s to %s, a read class", name, class)
+	}
 
 	for name, why := range roleGatedReads {
 		lit, ok := byName[name]

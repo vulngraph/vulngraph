@@ -539,9 +539,28 @@ var mutations = []Mutation{
 	{
 		Guard: "TestEveryMCPToolDeclaresAnnotations", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_agent.go",
-		Old:  "\t\tName:        \"claim_work_item\",\n\t\tAnnotations: annWrite,\n",
+		Old:  "\t\tName:        \"claim_work_item\",\n\t\tAnnotations: annDestructiveWrite,\n",
 		New:  "\t\tName:        \"claim_work_item\",\n\t\tAnnotations: annRead,\n",
 		Why:  "claim_work_item, gated on the analyst role in agentwork rather than in the handler, says readOnlyHint although it takes a lease",
+	},
+	{
+		Guard: "TestEveryMCPToolDeclaresAnnotations", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_inventory.go",
+		Old:  "\t\tAnnotations: annDestructiveWrite,\n", New: "\t\tAnnotations: annRead,\n",
+		Why: "submit_package_inventory, gated by key scope rather than role, says readOnlyHint although it replaces the key's inventory",
+	},
+	{
+		Guard: "TestEveryMCPToolDeclaresAnnotations", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_cloud.go",
+		Old:  "\t\tName:        \"execute_action\",\n\t\tAnnotations: annCloudChange,\n",
+		New:  "\t\tName:        \"execute_action\",\n\t\tAnnotations: annWrite,\n",
+		Why:  "execute_action says it is a non-destructive write inside Vulngraph, so a client does not warn before a cloud change",
+	},
+	{
+		Guard: "TestEveryMCPToolDeclaresAnnotations", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_suppress.go",
+		Old:  "\t\tAnnotations: annDestructiveWrite,\n", New: "\t\tAnnotations: annWrite,\n",
+		Why: "suppress_finding says destructiveHint false, so a client treats hiding a finding as a purely additive write",
 	},
 	{
 		Guard: "TestInventoryReconcilesShippedWorkloads", Pkg: "./internal/perfassurance",

@@ -116,6 +116,22 @@ type QueueItem struct {
 	Urgent bool
 }
 
+// Queue is the decisions awaiting a governor, clustered, with how many the
+// capped scan read against how many are pending.
+type Queue struct {
+	Items []QueueItem
+	// DecisionsTotal counts every decision awaiting a governor in the asked
+	// action class (every class when none was asked), including any a standing
+	// verdict already covers. DecisionsRead is how many the scan read.
+	DecisionsTotal int
+	DecisionsRead  int
+}
+
+// Truncated reports whether the scan read fewer decisions than are pending:
+// clusters of the lowest-ranked classes may then be missing, or short of
+// some of their findings.
+func (q Queue) Truncated() bool { return q.DecisionsRead < q.DecisionsTotal }
+
 // ResolveInput is a governor's verdict on a queued cluster. Only FindingIDs
 // choose what is resolved; the action class, cluster key and fingerprints are
 // derived from the pending decisions server-side.
@@ -141,7 +157,10 @@ type ExecutedFix struct {
 
 var (
 	ErrBadVerdict = errors.New("govern: invalid verdict")
-	ErrNoTargets  = errors.New("govern: no targets")
+	// ErrInvalidQueuePage means a queue cursor or limit is not one the queue
+	// can serve.
+	ErrInvalidQueuePage = errors.New("govern: invalid queue page")
+	ErrNoTargets        = errors.New("govern: no targets")
 	// ErrAlreadyResolved means a verdict was already recorded for a finding
 	// against its current context fingerprint. Resolving it again would record
 	// a second memory outcome for the same judgment, so it is refused.

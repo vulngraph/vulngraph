@@ -22,7 +22,7 @@ type DecisionReader interface {
 
 // ReviewQueueReader reads the decisions awaiting a person. *govern.Service implements it.
 type ReviewQueueReader interface {
-	Queue(ctx context.Context, actionClass string) ([]govern.QueueItem, error)
+	Queue(ctx context.Context, actionClass string) (govern.Queue, error)
 }
 
 // coldStartNote explains confidence_reason in the decision tool descriptions,
@@ -36,6 +36,9 @@ const coldStartNote = "confidence_reason cold_start means cold start (no outcome
 // small enough that a page of decisions, each with its fix guidance, fits
 // under maxResultBytes.
 const defaultDecisionsLimit = 25
+
+// defaultQueueLimit is get_review_queue's page size when none is asked for.
+const defaultQueueLimit = 50
 
 // WithDecisions registers the read-only decision trail and review queue tools.
 func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler {
@@ -105,11 +108,17 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 	h.register(tool{
 		Name:        "get_review_queue",
 		Annotations: annRead,
+		pages:       "items",
 		Description: "The decisions awaiting a person's verdict, as GET /api/queue: clusters of findings with the proposed action class, outcome, worst score, " +
-			"blast radius (blast_radius_known false means not measured, never small; blast_radius_lower_bound true means it is a floor, at least that many) and confidence with its confidence_reason. " + coldStartNote + " READ ONLY: this tool cannot approve, deny or resolve anything; " +
-			"only a signed-in person does that.",
+			"blast radius (blast_radius_known false means not measured, never small; blast_radius_lower_bound true means it is a floor, at least that many) and confidence with its confidence_reason. " + coldStartNote +
+			" One page at a time: limit clusters (1-" + fmt.Sprint(govern.MaxQueuePage) + ", default " + fmt.Sprint(defaultQueueLimit) + ") from cursor (next_cursor of the previous page, present while more remain); total counts every cluster. " +
+			"The queue is built from a capped scan of the pending decisions, ranked isolate, destroy, remediate, modify, then observe, so the cap cuts observe first: " +
+			"truncated true (decisions_read below decisions_total) means clusters of the lowest-ranked classes may be missing or short, and action_class narrows the scan ahead of its cap, so call once per class to read them. " +
+			"READ ONLY: this tool cannot approve, deny or resolve anything; only a signed-in person does that.",
 		InputSchema: objSchema(map[string]any{
 			"action_class": strProp("optional: only clusters of this action class (observe, remediate, modify, isolate or destroy)"),
+			"limit":        intProp(fmt.Sprintf("clusters per page (1-%d, default %d)", govern.MaxQueuePage, defaultQueueLimit)),
+			"cursor":       strProp("next_cursor of the previous page"),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			class, err := optionalString(args, "action_class")
@@ -119,11 +128,32 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 			if class != "" && !respond.ValidActionClassFilters[class] {
 				return nil, fmt.Errorf("get_review_queue: %w: invalid action_class: %s", errInvalidParams, class)
 			}
-			items, err := q.Queue(ctx, class)
+			limit, err := optionalInt(args, "limit")
 			if err != nil {
 				return nil, fmt.Errorf("get_review_queue: %w", err)
 			}
-			return govern.NewQueueResponse(items), nil
+			if args["limit"] == nil {
+				limit = defaultQueueLimit
+			}
+			if limit < 1 || limit > govern.MaxQueuePage {
+				return nil, fmt.Errorf("get_review_queue: %w: limit must be 1-%d", errInvalidParams, govern.MaxQueuePage)
+			}
+			cursor, err := optionalString(args, "cursor")
+			if err != nil {
+				return nil, fmt.Errorf("get_review_queue: %w", err)
+			}
+			queue, err := q.Queue(ctx, class)
+			if err != nil {
+				return nil, fmt.Errorf("get_review_queue: %w", err)
+			}
+			page, err := govern.NewQueueResponse(queue, cursor, limit)
+			if errors.Is(err, govern.ErrInvalidQueuePage) {
+				return nil, fmt.Errorf("get_review_queue: %w: cursor is not one this queue issued", errInvalidParams)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("get_review_queue: %w", err)
+			}
+			return page, nil
 		},
 	})
 	return h

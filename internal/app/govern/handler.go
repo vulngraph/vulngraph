@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
@@ -76,36 +77,96 @@ type QueueItemResponse struct {
 	ConfidenceReason string `json:"confidence_reason"`
 }
 
-// QueueResponse is the governor queue.
+// MaxQueuePage bounds limit on a paged queue read.
+const MaxQueuePage = 200
+
+// QueueResponse is the governor queue, or one page of it.
 type QueueResponse struct {
 	Items []QueueItemResponse `json:"items"`
+	// Total is the clusters in the whole queue, every page included.
+	Total int `json:"total"`
+	// NextCursor is present while clusters remain after this page.
+	NextCursor string `json:"next_cursor,omitempty"`
+	// Truncated is true when the scan read fewer pending decisions than
+	// exist (DecisionsRead < DecisionsTotal): clusters of the lowest-ranked
+	// action classes may be missing or short. The scan ranks isolate,
+	// destroy, remediate and modify ahead of observe, and action_class
+	// narrows it ahead of its cap.
+	Truncated      bool `json:"truncated"`
+	DecisionsTotal int  `json:"decisions_total"`
+	DecisionsRead  int  `json:"decisions_read"`
 }
 
 // Queue returns the decisions awaiting a human governor. Route:
-// GET /api/queue?action_class.
+// GET /api/queue?action_class&limit&cursor.
 //
 // action_class is an optional filter, applied server-side — mirrors
 // respond.ListDecisions' action_class filter (the same truncation-bug shape:
 // filtering an already-fetched, capped slice client-side silently hides
 // matches beyond the cap instead of narrowing the query that produces it).
+// Without limit every cluster is returned; with it, one page from cursor.
 func (h *Handler) Queue(w http.ResponseWriter, r *http.Request) {
-	actionClass := r.URL.Query().Get("action_class")
+	q := r.URL.Query()
+	actionClass := q.Get("action_class")
 	if actionClass != "" && !respond.ValidActionClassFilters[actionClass] {
 		errs.WriteHTTPError(w, errs.InvalidInput("invalid action_class: "+actionClass))
 		return
 	}
-	items, err := h.svc.Queue(r.Context(), actionClass)
+	limit := 0
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > MaxQueuePage {
+			errs.WriteHTTPError(w, errs.InvalidInput("limit must be 1-"+strconv.Itoa(MaxQueuePage)))
+			return
+		}
+		limit = n
+	}
+	queue, err := h.svc.Queue(r.Context(), actionClass)
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Msg("governor queue failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to load the decision queue"))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, NewQueueResponse(items))
+	page, err := NewQueueResponse(queue, q.Get("cursor"), limit)
+	if errors.Is(err, ErrInvalidQueuePage) {
+		errs.WriteHTTPError(w, errs.InvalidInput("cursor is not one this queue issued"))
+		return
+	}
+	if err != nil {
+		errs.WriteHTTPError(w, errs.Internal("failed to page the decision queue"))
+		return
+	}
+	writeJSON(r.Context(), w, http.StatusOK, page)
 }
 
-// NewQueueResponse shapes the queue as GET /api/queue returns it.
-func NewQueueResponse(items []QueueItem) QueueResponse {
-	out := QueueResponse{Items: make([]QueueItemResponse, len(items))}
+// NewQueueResponse shapes one page of the queue as GET /api/queue returns it:
+// limit clusters from cursor (an offset into the queue as ordered now, ""
+// for the start), or every remaining cluster when limit is 0. The queue
+// reorders as decisions arrive and verdicts land, so a page read later may
+// repeat or skip a cluster that moved; total says how many there are.
+func NewQueueResponse(q Queue, cursor string, limit int) (QueueResponse, error) {
+	start := 0
+	if cursor != "" {
+		n, err := strconv.Atoi(cursor)
+		if err != nil || n < 1 || n > len(q.Items) {
+			return QueueResponse{}, ErrInvalidQueuePage
+		}
+		start = n
+	}
+	if limit < 0 || limit > MaxQueuePage {
+		return QueueResponse{}, ErrInvalidQueuePage
+	}
+	end := len(q.Items)
+	if limit > 0 && start+limit < end {
+		end = start + limit
+	}
+	out := QueueResponse{Total: len(q.Items), Truncated: q.Truncated(),
+		DecisionsTotal: q.DecisionsTotal, DecisionsRead: q.DecisionsRead}
+	if end < len(q.Items) {
+		out.NextCursor = strconv.Itoa(end)
+	}
+	items := q.Items[start:end]
+	out.Items = make([]QueueItemResponse, len(items))
 	for i, it := range items {
 		reason := it.ConfidenceReason
 		if !it.ConfidenceKnown || reason == "" {
@@ -141,7 +202,7 @@ func NewQueueResponse(items []QueueItem) QueueResponse {
 			ConfidenceReason:      reason,
 		}
 	}
-	return out
+	return out, nil
 }
 
 // resolveRequest is the queue card's verdict. cluster_key is accepted for

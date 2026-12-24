@@ -27,6 +27,7 @@ var pagedCalls = []pagedCall{
 	{"list_note_suggestions", map[string]any{"limit": 1}},
 	{"get_compliance", map[string]any{"framework": "cis-aws", "limit": 1}},
 	{"get_compliance", map[string]any{"control": "CIS-AWS-4.1", "check_id": "aws-ec2-public-ip", "limit": 1}},
+	{"get_review_queue", map[string]any{"limit": 1}},
 }
 
 // pagedToolsHandler registers every paged tool over fakes that return at
@@ -35,7 +36,7 @@ func pagedToolsHandler() *Handler {
 	notes := newFakeNotes()
 	notes.rows, notes.next = []note.Evaluated{sampleClaim()}, "n"
 	notes.page = note.SuggestionPage{Items: []note.Suggestion{sampleSuggestion()}, Next: "111"}
-	dec := newDecisionFixture(fakeTrail{events: trailEvents(3)}, fakeQueue{})
+	dec := newDecisionFixture(fakeTrail{events: trailEvents(3)}, fakeQueue{items: queueItems()})
 	return dec.h.WithNoteReads(notes).WithAssetList(&fakeLister{})
 }
 

@@ -90,7 +90,7 @@ func TestQueue_AsksVerdictsForThePendingFindings(t *testing.T) {
 	finds := fakeFindings{byID: map[string]finding.Finding{
 		"f1": {ID: "f1", CheckID: "c"}, "f2": {ID: "f2", CheckID: "c"},
 	}}
-	items, err := svc(v, pending, finds, &fakeOutcomes{}, &fakeAudit{}).Queue(context.Background(), "")
+	items, err := queueItemsOf(svc(v, pending, finds, &fakeOutcomes{}, &fakeAudit{}).Queue(context.Background(), ""))
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"f1", "f2"}, v.asked)
 	require.Len(t, items, 1)
@@ -111,7 +111,7 @@ func TestQueue_PolicyFailsOpenFindingsFailClosed(t *testing.T) {
 	finds := fakeFindings{byID: map[string]finding.Finding{"f1": {ID: "f1", CheckID: "c"}}}
 	s := svc(&fakeVerdicts{}, pending, finds, &fakeOutcomes{}, &fakeAudit{})
 	s.WithPolicy(failingPolicy{})
-	items, err := s.Queue(context.Background(), "")
+	items, err := queueItemsOf(s.Queue(context.Background(), ""))
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	require.Equal(t, "parked_for_approval", items[0].Outcome)

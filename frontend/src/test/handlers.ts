@@ -34,8 +34,12 @@ export const defaultHandlers = [
       confirmation: "I accept the snapshot cost and the snapshot permissions", warning: "Disk scanning reads your VMs' disks from cloud snapshots.",
     }),
   ),
-  http.get("/api/queue", () => HttpResponse.json({ items: [] })),
-  http.get("/api/queue/summary", () => HttpResponse.json({ proposals: 0, verdicts: 0 })),
+  http.get("/api/queue", () =>
+    HttpResponse.json({ items: [], total: 0, truncated: false, decisions_total: 0, decisions_read: 0 }),
+  ),
+  http.get("/api/queue/summary", () =>
+    HttpResponse.json({ proposals: 0, verdicts: 0, truncated: false, decisions_total: 0, decisions_read: 0 }),
+  ),
   // MCP OAuth is off unless a test turns it on.
   http.get("/api/oauth/status", () => HttpResponse.json({ enabled: false })),
   // The Findings Quick wins view fetches ?safe=true on mount; empty by

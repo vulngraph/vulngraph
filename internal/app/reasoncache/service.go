@@ -6,9 +6,15 @@ import "context"
 type Repo interface {
 	Get(ctx context.Context, findingID string) (Entry, error)
 	// ListPending returns cached decisions awaiting a human governor, capped
-	// at limit. actionClass narrows the scan to a single action class server
-	// side, ahead of the cap — "" means unfiltered.
+	// at limit, ranked by action class (containment first, observe last) and
+	// newest first within a class. actionClass narrows the scan to a single
+	// action class server side, ahead of the cap — "" means unfiltered.
 	ListPending(ctx context.Context, limit int, actionClass string) ([]Entry, error)
+	// CountPending counts the decisions awaiting a governor per action class.
+	CountPending(ctx context.Context) (map[string]int, error)
+	// PendingFor returns the pending decisions of the given findings, with no
+	// cap: the ones with none are left out.
+	PendingFor(ctx context.Context, findingIDs []string) ([]Entry, error)
 	Upsert(ctx context.Context, e Entry) error
 	// DeleteForFindings removes cache entries for the given finding IDs,
 	// forcing a cache miss (and a fresh Decide) the next time each is
@@ -38,11 +44,22 @@ func (s *Service) Put(ctx context.Context, e Entry) error {
 	return s.repo.Upsert(ctx, e)
 }
 
-// ListPending returns cached decisions awaiting a human governor, newest
-// first. actionClass narrows the scan to a single action class server-side,
-// ahead of the cap — "" means unfiltered.
+// ListPending returns cached decisions awaiting a human governor, ranked by
+// action class and newest first within one. actionClass narrows the scan to a
+// single action class server-side, ahead of the cap — "" means unfiltered.
 func (s *Service) ListPending(ctx context.Context, limit int, actionClass string) ([]Entry, error) {
 	return s.repo.ListPending(ctx, limit, actionClass)
+}
+
+// CountPending counts the decisions awaiting a human governor, per action
+// class.
+func (s *Service) CountPending(ctx context.Context) (map[string]int, error) {
+	return s.repo.CountPending(ctx)
+}
+
+// PendingFor returns the pending decisions of the given findings.
+func (s *Service) PendingFor(ctx context.Context, findingIDs []string) ([]Entry, error) {
+	return s.repo.PendingFor(ctx, findingIDs)
 }
 
 // DeleteForFindings removes cached entries for specific findings, forcing a

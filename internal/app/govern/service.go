@@ -16,8 +16,8 @@ import (
 )
 
 // pendingScanLimit caps how many pending decisions the queue assembles from.
-// There are far fewer pending decisions than findings, so this is a generous
-// backstop, not a paging boundary.
+// The scan ranks by action class before the cap (reasoncache.ListPending), so
+// a full window cuts observe decisions first, and Queue reports the cut.
 const pendingScanLimit = 1000
 
 // Verdicts stores governor verdicts. PGRepo implements it.
@@ -33,9 +33,15 @@ type Verdicts interface {
 // implements it.
 type Pending interface {
 	// ListPending returns cached decisions awaiting a governor, capped at
-	// limit. actionClass narrows the scan to a single action class
-	// server-side, ahead of the cap — "" means unfiltered.
+	// limit, ranked by action class (isolate, destroy, remediate, modify,
+	// others, observe) before the cap. actionClass narrows the scan to a
+	// single action class server-side, ahead of the cap — "" means unfiltered.
 	ListPending(ctx context.Context, limit int, actionClass string) ([]reasoncache.Entry, error)
+	// CountPending counts the decisions awaiting a governor per action class.
+	CountPending(ctx context.Context) (map[string]int, error)
+	// PendingFor returns the pending decisions of the given findings, with no
+	// cap.
+	PendingFor(ctx context.Context, findingIDs []string) ([]reasoncache.Entry, error)
 }
 
 // Findings resolves decision targets to their finding context. finding.Service
@@ -158,14 +164,28 @@ func (s *Service) WithPatterns(p PatternVerdicts) *Service {
 // action class and ordered worst-score first. Already-resolved findings are
 // excluded. No new reasoning happens here — it surfaces decisions respond already
 // made. actionClass narrows the queue to a single action class, filtered
-// server-side ahead of pendingScanLimit — "" means unfiltered.
-func (s *Service) Queue(ctx context.Context, actionClass string) ([]QueueItem, error) {
+// server-side ahead of pendingScanLimit — "" means unfiltered. The result
+// counts the pending decisions against those read, so a cut is never silent.
+func (s *Service) Queue(ctx context.Context, actionClass string) (Queue, error) {
 	entries, err := s.pending.ListPending(ctx, pendingScanLimit, actionClass)
 	if err != nil {
-		return nil, fmt.Errorf("Queue: %w", err)
+		return Queue{}, fmt.Errorf("Queue: %w", err)
 	}
+	counts, err := s.pending.CountPending(ctx)
+	if err != nil {
+		return Queue{}, fmt.Errorf("Queue: %w", err)
+	}
+	q := Queue{DecisionsRead: len(entries)}
+	for class, n := range counts {
+		if actionClass == "" || class == actionClass {
+			q.DecisionsTotal += n
+		}
+	}
+	// Decisions can land between the scan and the count; the count is never
+	// below what was read.
+	q.DecisionsTotal = max(q.DecisionsTotal, q.DecisionsRead)
 	if len(entries) == 0 {
-		return nil, nil
+		return q, nil
 	}
 	ids := make([]string, len(entries))
 	for i, e := range entries {
@@ -194,7 +214,7 @@ func (s *Service) Queue(ctx context.Context, actionClass string) ([]QueueItem, e
 			return nil
 		})
 	if err != nil {
-		return nil, fmt.Errorf("Queue: %w", err)
+		return Queue{}, fmt.Errorf("Queue: %w", err)
 	}
 
 	// Drop resolved decisions. A verdict holds only while the finding's context
@@ -209,7 +229,7 @@ func (s *Service) Queue(ctx context.Context, actionClass string) ([]QueueItem, e
 		pending = append(pending, e)
 	}
 	if len(pending) == 0 {
-		return nil, nil
+		return q, nil
 	}
 	byID := make(map[string]finding.Finding, len(findings))
 	for _, f := range findings {
@@ -218,8 +238,8 @@ func (s *Service) Queue(ctx context.Context, actionClass string) ([]QueueItem, e
 
 	items, dominantResourceType := clusterQueue(pending, byID)
 	items = applyPolicyRules(pol, items)
-	items = s.annotateTeachingValue(ctx, items, dominantResourceType)
-	return items, nil
+	q.Items = s.annotateTeachingValue(ctx, items, dominantResourceType)
+	return q, nil
 }
 
 // readPolicy is the remediation policy, or nil when none is wired or it

@@ -59,10 +59,10 @@ type fakeQueue struct {
 	log      *reads
 }
 
-func (f fakeQueue) Queue(_ context.Context, class string) ([]govern.QueueItem, error) {
+func (f fakeQueue) Queue(_ context.Context, class string) (govern.Queue, error) {
 	f.log.add("Queue")
 	*f.gotClass = class
-	return f.items, f.err
+	return govern.Queue{Items: f.items, DecisionsTotal: len(f.items), DecisionsRead: len(f.items)}, f.err
 }
 
 type decisionFixture struct {
@@ -261,7 +261,10 @@ func TestGetReviewQueue_MatchesTheRESTShapeAndKeepsBlastRadiusKnownness(t *testi
 	fx := newDecisionFixture(fakeTrail{}, fakeQueue{items: queueItems()})
 
 	got := fencedBody(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", nil))
-	require.Equal(t, asMap(t, govern.NewQueueResponse(queueItems())), got)
+	n := len(queueItems())
+	want, err := govern.NewQueueResponse(govern.Queue{Items: queueItems(), DecisionsTotal: n, DecisionsRead: n}, "", defaultQueueLimit)
+	require.NoError(t, err)
+	require.Equal(t, asMap(t, want), got)
 	first := got["items"].([]any)[0].(map[string]any)
 	require.Equal(t, false, first["blast_radius_known"], "an unmeasured blast radius is not small")
 	require.Equal(t, "", *fx.class)
@@ -270,11 +273,45 @@ func TestGetReviewQueue_MatchesTheRESTShapeAndKeepsBlastRadiusKnownness(t *testi
 	require.Equal(t, "modify", *fx.class, "the filter reaches the service")
 }
 
+// The queue pages: every cluster is read once across the pages, total counts
+// them all, and the last page carries no cursor.
+func TestGetReviewQueue_PagesEveryCluster(t *testing.T) {
+	items := queueItems()
+	require.Greater(t, len(items), 1)
+	fx := newDecisionFixture(fakeTrail{}, fakeQueue{items: items})
+	var seen []string
+	cursor := ""
+	for range len(items) + 1 {
+		args := map[string]any{"limit": 1}
+		if cursor != "" {
+			args["cursor"] = cursor
+		}
+		got := fencedBody(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", args))
+		require.EqualValues(t, len(items), got["total"])
+		for _, it := range got["items"].([]any) {
+			seen = append(seen, it.(map[string]any)["cluster_key"].(string))
+		}
+		next, more := got["next_cursor"].(string)
+		if !more {
+			break
+		}
+		cursor = next
+	}
+	want := make([]string, len(items))
+	for i, it := range items {
+		want[i] = it.ClusterKey
+	}
+	require.Equal(t, want, seen)
+}
+
 func TestGetReviewQueue_InvalidParamsAndFailure(t *testing.T) {
 	fx := newDecisionFixture(fakeTrail{}, fakeQueue{items: queueItems()})
 	requireRPCError(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", map[string]any{"action_class": "format_disk"}), codeInvalidParams)
 	requireRPCError(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", map[string]any{"action_class": 3}), codeInvalidParams)
+	requireRPCError(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", map[string]any{"limit": 0}), codeInvalidParams)
+	requireRPCError(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", map[string]any{"limit": 1000}), codeInvalidParams)
 	require.Empty(t, fx.log.got())
+	requireRPCError(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", map[string]any{"cursor": "99"}), codeInvalidParams)
 
 	failing := newDecisionFixture(fakeTrail{}, fakeQueue{err: errors.New("pg down")})
 	requireToolError(t, callTool(t, viewerCtx(), failing.h, "get_review_queue", nil))

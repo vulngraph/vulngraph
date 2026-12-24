@@ -2,8 +2,11 @@
 SELECT * FROM reasoning_cache WHERE finding_id = $1;
 
 -- name: ListPendingReasoning :many
--- Decisions awaiting a human governor: parked-for-approval or escalated, newest
--- first. The govern queue composes these with finding context and excludes any
+-- Decisions awaiting a human governor: parked-for-approval or escalated,
+-- ranked by action class before the limit (isolate, destroy, remediate,
+-- modify, any other class, then observe) and newest first within a class, so
+-- a full scan window cuts observe decisions before any containment or fix.
+-- The govern queue composes these with finding context and excludes any
 -- finding that already has a verdict. action_class narrows the scan to a
 -- single action class (NULL means unfiltered) — filtered server-side, ahead of
 -- the limit, so a narrow filter can't be starved by unrelated rows filling the
@@ -11,8 +14,25 @@ SELECT * FROM reasoning_cache WHERE finding_id = $1;
 SELECT * FROM reasoning_cache
 WHERE outcome IN ('parked_for_approval', 'escalated')
   AND (sqlc.narg('action_class')::text IS NULL OR plan_action_class = sqlc.narg('action_class'))
-ORDER BY decided_at DESC
+ORDER BY CASE plan_action_class
+    WHEN 'isolate' THEN 0 WHEN 'destroy' THEN 1 WHEN 'remediate' THEN 2 WHEN 'modify' THEN 3
+    WHEN 'observe' THEN 5 ELSE 4 END,
+  decided_at DESC
 LIMIT $1;
+
+-- name: CountPendingReasoning :many
+-- How many decisions await a governor, per action class: what the queue's
+-- capped scan is measured against, so a cut is reported, never silent.
+SELECT plan_action_class, count(*)::bigint AS n FROM reasoning_cache
+WHERE outcome IN ('parked_for_approval', 'escalated')
+GROUP BY plan_action_class;
+
+-- name: ListPendingReasoningFor :many
+-- The pending decisions of the given findings, whatever the queue's scan
+-- window holds: a verdict names its targets, so it must find them all.
+SELECT * FROM reasoning_cache
+WHERE outcome IN ('parked_for_approval', 'escalated')
+  AND finding_id = ANY(@finding_ids::text[]);
 
 -- name: UpsertReasoningCache :exec
 INSERT INTO reasoning_cache (

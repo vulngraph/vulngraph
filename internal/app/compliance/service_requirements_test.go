@@ -277,7 +277,7 @@ func TestFrameworkHandlers(t *testing.T) {
 	rows, err := csv.NewReader(rec.Body).ReadAll()
 	require.NoError(t, err)
 	require.Equal(t, exportHeader, rows[0])
-	require.Equal(t, []string{"FW", "1", "R2", "both", "failing", "aws-b/s3; aws-b/ec2", s3Public + "; " + ec2IP, ec2IP, "", "", "", "", syncedAt.Format(time.RFC3339), "1"}, rows[2])
+	require.Equal(t, []string{"FW", "1", "R2", "both", "failing", "aws-b/s3; aws-b/ec2", s3Public + "; " + ec2IP, ec2IP, "", "", "", "", syncedAt.Format(time.RFC3339), "1", ""}, rows[2])
 }
 
 // TestExportFramework_NonAdmin_403: the export is gated to analysts (and

@@ -575,7 +575,9 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 }
 
 // distinctCheckIDs lists unique check_ids with at least one currently OPEN
-// finding whose evidence is not PROVABLY GONE, optionally scoped by source.
+// finding whose evidence is not PROVABLY GONE, optionally scoped by source,
+// each with whether that finding is a SourceIaC declaration (declared = 1) or
+// an observation of live state (declared = 0); a check can appear once each way.
 // This feeds compliance.Service.Compute (a control fails iff one of its
 // check_ids appears here) — without the liveness gate below, a control could
 // report Failing forever on an open finding whose only asset is a long-dead,
@@ -616,12 +618,12 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 //     finding: only a MATCHED, VERIFIED-DEAD row can appear in the corpses
 //     subquery, so an unknown asset behaves like a live one — unmeasured
 //     evidence can only push a control toward Failing, never silently toward
-//     Passing. A query error surfaces as a Go error from DistinctCheckIDs,
+//     Passing. A query error surfaces as a Go error from OpenCheckIDs,
 //     which compliance.Service.Compute propagates rather than returning a
 //     partial []string, reaching the handler as a 500 — never a 200 that
 //     quietly cleared a control.
 const distinctCheckIDs = openFindingsCTE + `
-	SELECT DISTINCT check_id FROM open_findings
+	SELECT DISTINCT check_id, source = '` + SourceIaC + `' AS declared FROM open_findings
 	WHERE resource_id = '' OR ` + notVerifiedDead
 
 // Filter candidate identities before grouping, then apply mutable check and
@@ -634,7 +636,7 @@ const distinctCheckIDs = openFindingsCTE + `
 // An alert-only finding is never compliance or check evidence: its check id
 // carries a rule name a runtime events key chose (ADR 103).
 const openFindingsCTE = `WITH open_findings AS (
-		SELECT check_id, resource_id FROM (
+		SELECT source, check_id, resource_id FROM (
 			SELECT source, check_id, resource_id, resolved_at FROM findings %s
 			ORDER BY source, id, synced_at DESC LIMIT 1 BY source, id
 		)
@@ -660,9 +662,9 @@ const notVerifiedDead = `resource_id NOT IN (
 		) WHERE NOT (` + asset.EphemeralLivenessCond + `)
 	)`
 
-// DistinctCheckIDs returns the set of check_ids that have at least one current
-// finding. source="" means all sources.
-func (r *CHRepo) DistinctCheckIDs(ctx context.Context, source string) ([]string, error) {
+// OpenCheckIDs returns the check_ids with at least one current finding, split
+// into live and declared (SourceIaC) evidence. source="" means all sources.
+func (r *CHRepo) OpenCheckIDs(ctx context.Context, source string) (OpenChecks, error) {
 	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
@@ -674,21 +676,26 @@ func (r *CHRepo) DistinctCheckIDs(ctx context.Context, source string) ([]string,
 	}
 	query := fmt.Sprintf(distinctCheckIDs, innerWhere, "check_id != ''")
 
-	var ids []string
+	var out OpenChecks
 	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {
 			var id string
-			if err := rows.Scan(&id); err != nil {
+			var declared bool
+			if err := rows.Scan(&id, &declared); err != nil {
 				return fmt.Errorf("scan: %w", err)
 			}
-			ids = append(ids, id)
+			if declared {
+				out.Declared = append(out.Declared, id)
+			} else {
+				out.Live = append(out.Live, id)
+			}
 		}
-		return nil
+		return rows.Err()
 	}, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("DistinctCheckIDs: %w", err)
+		return OpenChecks{}, fmt.Errorf("OpenCheckIDs: %w", err)
 	}
-	return ids, nil
+	return out, nil
 }
 
 // A former check match identifies a candidate, but only its current version

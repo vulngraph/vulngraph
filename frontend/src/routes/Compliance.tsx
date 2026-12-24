@@ -58,6 +58,11 @@ function ComplianceLegend() {
         baseline coverage computed from the current posture and scan checks — a snapshot, not a
         certified audit or a substitute for one.
       </p>
+      <p className="text-[11px] leading-snug text-text-3">
+        Only live evidence fails a control. A misconfiguration found in a repository's Terraform or
+        manifests is shown as "declared in code; no live evidence": the code may be a sample, a fork or
+        a module that was never applied, and a cloud with no connector stays out of scope.
+      </p>
       <div className="grid gap-2 sm:grid-cols-2">
         {Object.entries(FRAMEWORK_GLOSSARY).map(([fw, desc]) => (
           <div key={fw} className="flex items-start gap-2">
@@ -215,6 +220,11 @@ export function Compliance() {
     (fw) => fw.total > 0 && fw.passing === fw.total
   ).length;
   const staleClouds = (data?.clouds ?? []).filter((c) => c.stale).map((c) => c.provider);
+  // Controls whose only findings are IaC declarations: a separate signal,
+  // never counted as failing.
+  const declaredOnly = (data?.controls ?? []).filter(
+    (c) => c.state !== "failing" && (c.declared_checks ?? []).length > 0
+  ).length;
 
   // Worst failing cluster across all controls for the summary callout
   const allFailingClusters: FindingCluster[] = [];
@@ -297,6 +307,15 @@ export function Compliance() {
               {data.not_assessed > 0 && (
                 <span className="rounded border border-border-subtle px-2 py-0.5 text-[11px] font-medium text-text-3">
                   {data.not_assessed} not assessed
+                </span>
+              )}
+              {declaredOnly > 0 && (
+                <span
+                  className="rounded border border-dashed border-border-subtle px-2 py-0.5 text-[11px] font-medium text-text-3"
+                  data-testid="declared-only"
+                  title="Controls with a misconfiguration only declared in code (IaC). Not live evidence and not counted as failing."
+                >
+                  {declaredOnly} declared in code only
                 </span>
               )}
               {worst && (
@@ -544,6 +563,7 @@ function ControlRow({
   const totalInstances = failingClusters.reduce((n, cl) => n + cl.instances, 0);
   const worst = worstCluster(failingClusters);
   const provider = providerOf(c.control.id);
+  const declared = c.declared_checks ?? [];
 
   return (
     <>
@@ -583,6 +603,18 @@ function ControlRow({
               </span>
             )}
           </div>
+          {/* IaC findings are what code declares, never a live failure: shown
+              apart, worded so they cannot be read as the control's state. */}
+          {declared.length > 0 && (
+            <div
+              className="mt-0.5 font-sans text-[10px] text-text-3"
+              data-testid="declared-checks"
+              title="An IaC finding: a repository's Terraform or manifests declare this misconfiguration. It is not live evidence and does not fail the control."
+            >
+              {failing ? "also declared in code" : "declared in code; no live evidence"}:{" "}
+              <span className="font-mono">{declared.join(", ")}</span>
+            </div>
+          )}
 
           {/* Inline worst finding preview — visible without expanding */}
           {failing && worst && (

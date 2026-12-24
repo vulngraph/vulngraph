@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -24,6 +26,9 @@ type fakeInventory struct {
 	samples []asset.Asset
 	err     error
 	spec    EvidenceSpec
+	// providers, when set, is what Providers returns; otherwise it is the
+	// providers of samples, as the live inventory would hold them.
+	providers []string
 }
 
 func (f *fakeInventory) Samples(_ context.Context, spec EvidenceSpec) ([]asset.Asset, error) {
@@ -32,6 +37,22 @@ func (f *fakeInventory) Samples(_ context.Context, spec EvidenceSpec) ([]asset.A
 		return nil, f.err
 	}
 	return sampleByEvidence(spec, f.samples), nil
+}
+
+func (f *fakeInventory) Providers(context.Context) ([]string, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.providers != nil {
+		return f.providers, nil
+	}
+	var out []string
+	for _, a := range f.samples {
+		if !slices.Contains(out, string(a.Provider)) {
+			out = append(out, string(a.Provider))
+		}
+	}
+	return out, nil
 }
 
 // fullInventory holds, per (provider, type) any mapped check reads, one asset
@@ -101,21 +122,27 @@ type fakeFindings struct {
 	err      error
 }
 
-func (f fakeFindings) DistinctCheckIDs(_ context.Context, _ string) ([]string, error) {
+func (f fakeFindings) OpenCheckIDs(_ context.Context, _ string) (finding.OpenChecks, error) {
 	if f.err != nil {
-		return nil, f.err
+		return finding.OpenChecks{}, f.err
 	}
-	seen := map[string]bool{}
-	for _, fnd := range f.findings {
-		if fnd.CheckID != "" {
-			seen[fnd.CheckID] = true
+	return splitOpen(f.findings, nil), nil
+}
+
+// splitOpen is finding.CHRepo.OpenCheckIDs over fs: a finding on a verified
+// corpse (dead) is gone, a SourceIaC finding is declared, any other is live.
+func splitOpen(fs []finding.Finding, dead map[string]bool) finding.OpenChecks {
+	live, declared := map[string]bool{}, map[string]bool{}
+	for _, fnd := range fs {
+		switch {
+		case fnd.CheckID == "", fnd.ResourceID != "" && dead[fnd.ResourceID]:
+		case fnd.Source == finding.SourceIaC:
+			declared[fnd.CheckID] = true
+		default:
+			live[fnd.CheckID] = true
 		}
 	}
-	out := make([]string, 0, len(seen))
-	for id := range seen {
-		out = append(out, id)
-	}
-	return out, nil
+	return finding.OpenChecks{Live: slices.Sorted(maps.Keys(live)), Declared: slices.Sorted(maps.Keys(declared))}
 }
 
 func TestCompute_AllPassingWhenNoFindings(t *testing.T) {
@@ -161,22 +188,10 @@ type livenessAwareFindings struct {
 	dead     map[string]bool // resource_id -> verified corpse
 }
 
-func (f livenessAwareFindings) DistinctCheckIDs(context.Context, string) ([]string, error) {
-	seen := map[string]bool{}
-	for _, fnd := range f.findings {
-		if fnd.CheckID == "" {
-			continue
-		}
-		if fnd.ResourceID != "" && f.dead[fnd.ResourceID] {
-			continue // state 2: evidence provably gone — never counted
-		}
-		seen[fnd.CheckID] = true // states 1 & 3: live or unknown — always counted
-	}
-	out := make([]string, 0, len(seen))
-	for id := range seen {
-		out = append(out, id)
-	}
-	return out, nil
+func (f livenessAwareFindings) OpenCheckIDs(context.Context, string) (finding.OpenChecks, error) {
+	// State 2 (evidence provably gone) is never counted; states 1 and 3 (live
+	// or unknown) always are.
+	return splitOpen(f.findings, f.dead), nil
 }
 
 // TestCompute_EvidenceStates covers the three evidence states that must be

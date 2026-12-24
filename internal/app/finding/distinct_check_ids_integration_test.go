@@ -106,8 +106,9 @@ func TestCHRepo_DistinctCheckIDsAppliesEphemeralLiveness(t *testing.T) {
 	}
 	require.NoError(t, findingSvc.Record(ctx, findings))
 
-	ids, err := findingSvc.DistinctCheckIDs(ctx, "")
+	open, err := findingSvc.OpenCheckIDs(ctx, "")
 	require.NoError(t, err)
+	ids := open.Live
 
 	require.Contains(t, ids, "it-dci-check-live",
 		"a finding on a live asset must keep its check_id (and control) failing")

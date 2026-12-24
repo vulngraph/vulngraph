@@ -71,10 +71,13 @@ const (
 	evEvaluated
 )
 
-// estate is the live evidence a rollup reads. clouds holds every provider
-// with a configured connector or inventory.
+// estate is the evidence a rollup reads. failing holds the checks with an
+// open live finding, declared those with an open IaC finding (never a
+// failure). clouds holds every provider with a configured connector or
+// inventory.
 type estate struct {
 	failing  map[string]bool
+	declared map[string]bool
 	evidence map[string]checkEvidence
 	clouds   map[string]CloudEvidence
 }
@@ -147,19 +150,15 @@ func (s *Service) frameworkStatuses(ctx context.Context) ([]FrameworkStatus, err
 	if s.open == nil || s.conns == nil {
 		return nil, errors.New("frameworkStatuses: requirement rollup not wired")
 	}
-	ids, err := s.findings.DistinctCheckIDs(ctx, "")
+	open, err := s.findings.OpenCheckIDs(ctx, "")
 	if err != nil {
 		return nil, fmt.Errorf("frameworkStatuses: %w", err)
 	}
-	est := estate{failing: map[string]bool{}}
-	for _, id := range ids {
-		est.failing[id] = true
-	}
-	var inventory map[string]bool
-	if est.evidence, inventory, err = s.checkEvidence(ctx, s.catalog.mappedChecks()); err != nil {
+	est := estate{failing: setOf(open.Live), declared: setOf(open.Declared)}
+	if est.evidence, err = s.checkEvidence(ctx, s.catalog.mappedChecks()); err != nil {
 		return nil, fmt.Errorf("frameworkStatuses: %w", err)
 	}
-	if est.clouds, err = s.clouds(ctx, inventory); err != nil {
+	if est.clouds, err = s.clouds(ctx); err != nil {
 		return nil, fmt.Errorf("frameworkStatuses: %w", err)
 	}
 	clouds := sortedClouds(est.clouds)
@@ -207,19 +206,19 @@ func (c Catalog) mappedChecks() []string {
 	return out
 }
 
-// checkEvidence classifies each check against one inventory sample read and
-// reports which providers have inventory. A check the registry does not know
-// is unevaluated: nothing is known to evaluate it.
-func (s *Service) checkEvidence(ctx context.Context, ids []string) (map[string]checkEvidence, map[string]bool, error) {
-	samples, providers, err := s.sampleInventory(ctx, ids)
+// checkEvidence classifies each check against one inventory sample read. A
+// check the registry does not know is unevaluated: nothing is known to
+// evaluate it.
+func (s *Service) checkEvidence(ctx context.Context, ids []string) (map[string]checkEvidence, error) {
+	samples, err := s.inventory.Samples(ctx, s.evidenceSpec(ids))
 	if err != nil {
-		return nil, nil, fmt.Errorf("checkEvidence: %w", err)
+		return nil, fmt.Errorf("checkEvidence: %w", err)
 	}
 	out := make(map[string]checkEvidence, len(ids))
 	for _, id := range ids {
 		out[id] = s.classify(id, samples)
 	}
-	return out, providers, nil
+	return out, nil
 }
 
 // classify: evaluated only when EVERY applicable sample carries the evidence.
@@ -245,8 +244,10 @@ func (s *Service) classify(id string, samples []asset.Asset) checkEvidence {
 }
 
 // rollupRequirement decides one requirement's state from its mapped controls
-// and the estate. Failing wins over everything: an open finding is evidence
-// whatever else is missing. Passing needs complete evidence; every hole is
+// and the estate. Failing wins over everything: an open live finding is
+// evidence whatever else is missing. An open IaC finding is listed in
+// DeclaredChecks, for in-scope and out-of-scope controls alike, and changes
+// neither the state nor the scope. Passing needs complete evidence; every hole is
 // recorded and makes the requirement unknown.
 func rollupRequirement(r frameworks.Requirement, ix frameworks.Index, est estate) RequirementStatus {
 	st := RequirementStatus{ID: r.ID, Title: r.Title, Controls: r.Controls, UnjoinedSourceChecks: r.Unjoined}
@@ -259,7 +260,14 @@ func rollupRequirement(r frameworks.Requirement, ix frameworks.Index, est estate
 	seen := map[string]bool{}
 	evaluated := 0
 	asOfKnown := true
+	declared := map[string]bool{}
 	for _, c := range found {
+		for _, id := range c.CheckIDs {
+			if est.declared[id] && !declared[id] {
+				declared[id] = true
+				st.DeclaredChecks = append(st.DeclaredChecks, id)
+			}
+		}
 		if !inScope(c, est) {
 			st.OutOfScope = append(st.OutOfScope, c.Ref())
 			continue
@@ -315,8 +323,10 @@ func rollupRequirement(r frameworks.Requirement, ix frameworks.Index, est estate
 }
 
 // inScope: the control's benchmark covers a provider with a configured
-// connector or inventory, or one of its checks has an open finding (a
-// finding is evidence even when neither surfaced that provider).
+// connector or inventory, or one of its checks has an open live finding (a
+// finding is evidence even when neither surfaced that provider). An IaC
+// finding does not bring a cloud into scope: code that declares a GCP
+// resource is not a GCP estate.
 func inScope(c frameworks.MappedControl, est estate) bool {
 	for _, p := range c.Providers {
 		if _, ok := est.clouds[p]; ok {

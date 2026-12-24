@@ -97,10 +97,35 @@ func sortedClouds(m map[string]CloudEvidence) []CloudEvidence {
 	return out
 }
 
-func (s *Service) clouds(ctx context.Context, inventory map[string]bool) (map[string]CloudEvidence, error) {
+// clouds is every cloud's evidence health, from the configured connectors and
+// the providers with live inventory. Both views read it, so a cloud's
+// has_inventory and stale never depend on which checks a view maps. A
+// provider no connector type collects (unattributed packages) is not a cloud.
+func (s *Service) clouds(ctx context.Context) (map[string]CloudEvidence, error) {
 	conns, err := s.conns.List(ctx, true)
 	if err != nil {
 		return nil, fmt.Errorf("clouds: %w", err)
 	}
+	providers, err := s.inventory.Providers(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("clouds: %w", err)
+	}
+	inventory := map[string]bool{}
+	for _, p := range providers {
+		if collectedProviders[p] {
+			inventory[p] = true
+		}
+	}
 	return cloudEvidence(conns, inventory, s.now()), nil
 }
+
+// collectedProviders is every provider some connector type collects.
+var collectedProviders = func() map[string]bool {
+	out := map[string]bool{}
+	for _, ps := range collectorProviders {
+		for _, p := range ps {
+			out[p] = true
+		}
+	}
+	return out
+}()

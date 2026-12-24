@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -164,8 +165,8 @@ func TestExportUnmeasuredResourcesAreNotZero(t *testing.T) {
 	NewHandler(svc).ExportFramework(rec, req)
 	rows, err := csv.NewReader(rec.Body).ReadAll()
 	require.NoError(t, err)
-	last := len(exportHeader) - 1
-	require.Equal(t, "n/a", rows[2][last])
-	require.Equal(t, "0", rows[1][last])
-	require.Equal(t, syncedAt.Format(time.RFC3339), rows[1][last-1])
+	resources, asOf := slices.Index(exportHeader, "failing_resources"), slices.Index(exportHeader, "evidence_as_of")
+	require.Equal(t, "n/a", rows[2][resources])
+	require.Equal(t, "0", rows[1][resources])
+	require.Equal(t, syncedAt.Format(time.RFC3339), rows[1][asOf])
 }

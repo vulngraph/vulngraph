@@ -301,6 +301,11 @@ with the same check IDs as the deployed resource ([ADR 102](adr/102-iac-posture-
   open too.
 - Finding detail links a live finding and the IaC finding of the same check through Terraform
   state ownership (`code_links`).
+- An IaC finding never fails a compliance control or framework requirement, and never brings a
+  cloud into scope: it sits on the repository, and the code may be a sample, a fork or a module
+  that was never applied. Compliance lists it apart as `declared_checks` ("declared in code; no
+  live evidence"). On a connected cloud the live check decides the state; on a cloud with no
+  connector or inventory the control stays out of scope.
 
 Declared infrastructure (k8s manifests, Terraform state, CI-workflow role federation, role ARNs
 and service-account emails written in repo files) is also joined to the live graph by

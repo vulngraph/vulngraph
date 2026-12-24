@@ -4,9 +4,55 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/vulngraph/vulngraph/internal/app/compliance"
 )
+
+// maxRequirementsPage bounds limit on the framework form of get_compliance.
+const maxRequirementsPage = 500
+
+// frameworkPage is one framework's response with one page of its
+// requirements. The counts (total, passing, ...) are the whole framework's;
+// next_cursor, present when requirements remain, is the cursor for the next
+// page.
+type frameworkPage struct {
+	compliance.FrameworkResponse
+	NextCursor string `json:"next_cursor,omitempty"`
+}
+
+// pageRequirements keeps the requirements from cursor (an offset this tool
+// issued, "" for the start), at most limit of them (0 for every remaining
+// one), in the framework's own order.
+func pageRequirements(resp compliance.FrameworkResponse, cursor string, limit int) (frameworkPage, error) {
+	start := 0
+	if cursor != "" {
+		n, err := strconv.Atoi(cursor)
+		if err != nil || n < 0 || n > len(resp.Requirements) {
+			return frameworkPage{}, fmt.Errorf("%w: invalid cursor", errInvalidParams)
+		}
+		start = n
+	}
+	end := len(resp.Requirements)
+	if limit > 0 && start+limit < end {
+		end = start + limit
+	}
+	page := frameworkPage{FrameworkResponse: resp}
+	page.Requirements = resp.Requirements[start:end]
+	if end < len(resp.Requirements) {
+		page.NextCursor = strconv.Itoa(end)
+	}
+	return page, nil
+}
+
+// complianceNarrow is get_compliance's truncation advice: the framework form
+// pages its requirements; the other forms are summaries that do not page.
+func complianceNarrow(args map[string]any) string {
+	if id, _ := args["framework"].(string); id != "" {
+		return "page the requirements with a smaller limit and cursor (next_cursor of the previous page) until next_cursor is absent"
+	}
+	return "this form does not page; framework=<id> with limit and cursor pages one framework's requirements"
+}
 
 // optionalString reads an optional string argument: "" when absent, an
 // invalid-params error when present but not a string.
@@ -38,16 +84,26 @@ func optionalBool(args map[string]any, key string) (bool, error) {
 // of GET /api/compliance/frameworks/{id} and /frameworks.
 func (h *Handler) registerCompliance(comp ComplianceComputer) {
 	h.register(tool{
-		Name: "get_compliance",
+		Name:  "get_compliance",
+		pages: "requirements",
+		// Only the framework form pages; the summaries take no cursor or limit.
+		pagedWhen: func(args map[string]any) bool { id, _ := args["framework"].(string); return id != "" },
+		narrow:    complianceNarrow,
 		Description: "Current CIS control coverage, with a per-framework passing/total rollup and each cloud's evidence health (clouds); " +
 			"a control whose cloud evidence is stale reads not_assessed, never passing, and names the cloud in stale_clouds. " +
-			"framework=<id> returns that framework's requirement-level status (each requirement's state, failing and " +
-			"unevaluated checks, gaps, and the evidence age per cloud); list_frameworks=true lists every framework with " +
+			"Only live evidence fails a control: declared_checks are checks with an open IaC finding (declared in code, no live evidence), " +
+			"never a failure, and a cloud with no connector or inventory stays out of scope whatever code declares. " +
+			"framework=<id> returns that framework's requirement-level status (each requirement's state, failing, declared and " +
+			"unevaluated checks, gaps, and the evidence age per cloud), every requirement unless paged: limit (1-" + strconv.Itoa(maxRequirementsPage) +
+			") requirements from cursor (next_cursor of the previous page, present while more remain); the counts are always the whole framework's. " +
+			"list_frameworks=true lists every framework with " +
 			"its requirement counts (total, passing, failing, unknown, manual). unknown means the evidence is incomplete, never passing. " +
 			"Computed over the whole estate, so a credential limited to some accounts cannot call it.",
 		InputSchema: objSchema(map[string]any{
 			"framework":       strProp("framework id from list_frameworks; returns that framework's requirements"),
 			"list_frameworks": map[string]any{"type": "boolean", "description": "list every framework with its requirement counts"},
+			"limit":           intProp(fmt.Sprintf("with framework: requirements per page (1-%d; default every remaining one)", maxRequirementsPage)),
+			"cursor":          strProp("with framework: next_cursor of the previous page"),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			id, err := optionalString(args, "framework")
@@ -58,9 +114,21 @@ func (h *Handler) registerCompliance(comp ComplianceComputer) {
 			if err != nil {
 				return nil, fmt.Errorf("get_compliance: %w", err)
 			}
+			limit, err := optionalInt(args, "limit")
+			if err != nil {
+				return nil, fmt.Errorf("get_compliance: %w", err)
+			}
+			cursor, err := optionalString(args, "cursor")
+			if err != nil {
+				return nil, fmt.Errorf("get_compliance: %w", err)
+			}
 			switch {
 			case id != "" && list:
 				return nil, fmt.Errorf("get_compliance: %w: pass framework or list_frameworks, not both", errInvalidParams)
+			case id == "" && (args["limit"] != nil || cursor != ""):
+				return nil, fmt.Errorf("get_compliance: %w: limit and cursor page a framework's requirements; pass framework", errInvalidParams)
+			case args["limit"] != nil && (limit < 1 || limit > maxRequirementsPage):
+				return nil, fmt.Errorf("get_compliance: %w: limit must be 1-%d", errInvalidParams, maxRequirementsPage)
 			case id != "":
 				fs, err := comp.Framework(ctx, id)
 				if errors.Is(err, compliance.ErrFrameworkNotFound) {
@@ -69,7 +137,11 @@ func (h *Handler) registerCompliance(comp ComplianceComputer) {
 				if err != nil {
 					return nil, fmt.Errorf("get_compliance: %w", err)
 				}
-				return compliance.NewFrameworkResponse(fs), nil
+				page, err := pageRequirements(compliance.NewFrameworkResponse(fs), cursor, limit)
+				if err != nil {
+					return nil, fmt.Errorf("get_compliance: %w", err)
+				}
+				return page, nil
 			case list:
 				fws, err := comp.Frameworks(ctx)
 				if err != nil {

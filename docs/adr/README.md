@@ -154,3 +154,4 @@ unused). A trailing "(NNN proposed: …)" is the change proposed ADR NNN would m
 | [108](108-code-fix-tags-and-precedents.md) | Agents tag their pull requests so Vulngraph finds them, and earlier fixes become leads | accepted |
 | [109](109-per-purpose-llm-model-routing.md) | Per-purpose model routing in the metering client | accepted |
 | [110](110-compliance-is-a-findings-view.md) | Compliance is a view of Findings; control exceptions are suppression rules | proposed |
+| [111](111-iac-findings-are-declared-evidence.md) | IaC findings are declared evidence, never a live compliance failure | accepted |

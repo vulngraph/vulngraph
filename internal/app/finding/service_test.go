@@ -3,6 +3,8 @@ package finding
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -335,18 +337,18 @@ func (f *fakeRepo) OpenResourcesByCheck(_ context.Context, checkIDs []string) (m
 	return out, nil
 }
 
-func (f *fakeRepo) DistinctCheckIDs(_ context.Context, _ string) ([]string, error) {
-	seen := map[string]bool{}
+func (f *fakeRepo) OpenCheckIDs(_ context.Context, _ string) (OpenChecks, error) {
+	live, declared := map[string]bool{}, map[string]bool{}
 	for _, fnd := range f.stored {
-		if fnd.CheckID != "" {
-			seen[fnd.CheckID] = true
+		switch {
+		case fnd.CheckID == "":
+		case fnd.Source == SourceIaC:
+			declared[fnd.CheckID] = true
+		default:
+			live[fnd.CheckID] = true
 		}
 	}
-	out := make([]string, 0, len(seen))
-	for id := range seen {
-		out = append(out, id)
-	}
-	return out, nil
+	return OpenChecks{Live: slices.Sorted(maps.Keys(live)), Declared: slices.Sorted(maps.Keys(declared))}, nil
 }
 
 func (f *fakeRepo) Clusters(_ context.Context, filter Filter) ([]Cluster, int, error) {

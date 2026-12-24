@@ -161,6 +161,44 @@ test("a control held back by stale cloud evidence says which cloud, and the bann
   expect(screen.getByText("not assessed")).toBeInTheDocument();
 });
 
+test("a control with only IaC findings reads declared in code, never failing", async () => {
+  const declared = {
+    ...COMPLIANCE,
+    controls: CONTROLS.map((c) =>
+      c.control.id === "soc2-3-1"
+        ? { ...c, declared_checks: ["aws-cloudtrail-1"] }
+        : c.control.id === "cis-1-1"
+          ? { ...c, declared_checks: ["aws-privesc-1"] }
+          : { ...c, declared_checks: [] as string[] },
+    ),
+  };
+  mockCompliance();
+  server.use(http.get("/api/compliance", () => HttpResponse.json(declared)));
+  renderApp("/compliance");
+
+  // The banner counts it apart from failing: still one failing control.
+  expect(await screen.findByTestId("declared-only")).toHaveTextContent("1 declared in code only");
+  expect(screen.getAllByText("1 failing").length).toBe(2);
+  // A live-failing control that code also declares says "also", not "no live evidence".
+  expect(screen.getByTestId("declared-checks")).toHaveTextContent("also declared in code: aws-privesc-1");
+
+  fireEvent.click(screen.getByRole("button", { name: "Failing only" }));
+  fireEvent.click(await screen.findByText("soc2-3", { selector: "span" }));
+  expect(await screen.findByText("Audit trail retained")).toBeInTheDocument();
+  const rows = screen.getAllByTestId("declared-checks");
+  expect(rows.map((r) => r.textContent)).toContain("declared in code; no live evidence: aws-cloudtrail-1");
+  expect(screen.getByText("not assessed")).toBeInTheDocument();
+});
+
+test("no IaC findings shows no declared-in-code notice", async () => {
+  mockCompliance();
+  renderApp("/compliance");
+
+  await screen.findByText(/fully covered/);
+  expect(screen.queryByTestId("declared-only")).not.toBeInTheDocument();
+  expect(screen.queryByTestId("declared-checks")).not.toBeInTheDocument();
+});
+
 test("fresh cloud evidence shows no stale notice", async () => {
   mockCompliance();
   renderApp("/compliance");

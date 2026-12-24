@@ -11,13 +11,15 @@ import (
 )
 
 // openResourcesByCheck lists, per check_id, the distinct resources with an
-// open finding, under exactly distinctCheckIDs' definition of open and alive
-// (shared CTE and liveness gate): a compliance export counting failing
+// open live finding, under exactly distinctCheckIDs' definition of open and
+// alive (shared CTE and liveness gate): a compliance export counting failing
 // resources must not disagree with the rollup that called the check failing.
+// A SourceIaC finding names the repository that declares a resource, not a
+// failing resource, and never fails a check, so it is not counted.
 // Discover matching identities using the check index, then validate their current check.
 const openResourcesByCheck = openFindingsCTE + `
 	SELECT check_id, groupUniqArray(resource_id) FROM open_findings
-	WHERE resource_id != '' AND ` + notVerifiedDead + `
+	WHERE resource_id != '' AND source != '` + SourceIaC + `' AND ` + notVerifiedDead + `
 	GROUP BY check_id`
 
 // openResourcesTimeout bounds the export read: it aggregates every open
@@ -25,7 +27,7 @@ const openResourcesByCheck = openFindingsCTE + `
 const openResourcesTimeout = 30 * time.Second
 
 // OpenResourcesByCheck returns check_id → distinct resource IDs with an open
-// finding, for the given checks. A check with no open resource-bearing
+// live finding, for the given checks. A check with no open resource-bearing
 // finding is absent from the map.
 func (r *CHRepo) OpenResourcesByCheck(ctx context.Context, checkIDs []string) (map[string][]string, error) {
 	out := map[string][]string{}

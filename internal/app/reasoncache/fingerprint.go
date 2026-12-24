@@ -112,7 +112,14 @@ type FingerprintInput struct {
 // could call a declared attribute confirmed exposure, an owned finding
 // unowned, or parrot "false there does not prove"; they re-reason on their
 // next Decide, at the same bounded cost as v2.
-const LogicVersion = "v4"
+//
+// v5: the decide prompt says a blast radius that is a floor (an AWS
+// identity's unmodelled grants) is never limited damage, and shows a
+// reachable container image's score as unknown rather than 0 (its findings
+// sit on its packages). Plans cached under v4 could call a floor-of-0 role's
+// damage limited, or rank a reachable image with KEV packages as clean; they
+// re-reason on their next Decide, at the same bounded cost as v2.
+const LogicVersion = "v5"
 
 // Fingerprint returns a stable hex sha256 over the canonical serialization of
 // in, prefixed with LogicVersion so a version bump invalidates every existing

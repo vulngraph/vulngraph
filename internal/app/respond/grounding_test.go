@@ -95,6 +95,8 @@ func TestGroundingConcerns_UnmeasuredClaims(t *testing.T) {
 		{"reaches nothing beside a floor", floor, "The role reaches nothing else.", true},
 		{"floor said as a floor", floor, "The blast radius is at least 0: its S3 and assume grants are not modelled.", false},
 		{"limited damage beside a measured walk", measured, "The damage potential is limited.", false},
+		{"limited blast radius beside a floor", floor, "A limited blast radius, so observe.", true},
+		{"minimal impact of the change beside a floor", floor, "Tagging the role has minimal impact on running workloads.", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

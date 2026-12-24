@@ -14746,6 +14746,13 @@ var mutations = []Mutation{
 		New:  "\t\t\tRiskUnknown: false})",
 		Why:  "get_alert_context lists a reachable image with KEV packages at max_score 0",
 	},
+	{
+		Guard: "TestGroundingConcerns_UnmeasuredClaims", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/grounding.go",
+		Old:  "|\\b(?:limited|contained|minimal|small|low)\\s+(?:blast[- ]radius|reach|damage\\s+potential)\\b|",
+		New:  "|\\b(?:limited|contained|minimal|small|low)\\s+(?:blast[- ]radius|reach|damage\\s+potential|impact)\\b|",
+		Why:  "any plan that says its change has minimal impact is flagged as calling a floor-of-0 role's blast radius small",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

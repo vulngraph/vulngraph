@@ -50,9 +50,11 @@ func groundingConcerns(plan Plan, pack ContextPack) []string {
 // "blast radius is empty".
 var zeroBlastClaim = regexp.MustCompile(`(?i)\b(?:measured\s+(?:a\s+)?(?:zero|empty|0)|zero|empty|0[- ]asset)\s+blast[- ]radius\b|\bblast[- ]radius\s+(?:of|is|=|was)\s+(?:zero|empty|0)\b`)
 
-// containedClaim matches prose that calls an asset's reach or damage small:
-// "damage potential is limited", "limited blast radius", "reaches nothing".
-var containedClaim = regexp.MustCompile(`(?i)\b(?:damage|impact|blast[- ]radius|reach)(?:\s+potential)?\s+(?:is|was|remains|stays)\s+(?:limited|contained|minimal|small|low)\b|\b(?:limited|contained|minimal|small|low)\s+(?:damage|impact|blast[- ]radius|reach)\b|\breaches\s+(?:nothing|no other asset)\b`)
+// containedClaim matches prose that calls an asset's blast radius small: "the
+// blast radius is limited", "damage potential is limited", "limited reach",
+// "reaches nothing". A plain "minimal impact" is about the change a plan
+// makes, not what the asset reaches, so it is not one.
+var containedClaim = regexp.MustCompile(`(?i)\b(?:blast[- ]radius|reach|damage\s+potential)\s+(?:is|was|remains|stays)\s+(?:limited|contained|minimal|small|low)\b|\b(?:limited|contained|minimal|small|low)\s+(?:blast[- ]radius|reach|damage\s+potential)\b|\breaches\s+(?:nothing|no other asset)\b`)
 
 // unprivilegedClaim matches prose that states an identity holds no privilege.
 var unprivilegedClaim = regexp.MustCompile(`(?i)\b(?:not|non|un|isn't|is not)[- ]?privileged\b|\bno (?:elevated |special )?privileges?\b|\blow[- ]privilege\b`)

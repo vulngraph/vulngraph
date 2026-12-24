@@ -114,7 +114,7 @@ func TestService_LogicVersionBump_ForcesRecompute(t *testing.T) {
 	// Simulate the fingerprint a caller would compute after a LogicVersion
 	// bump: same inputs, different version prefix. It must not equal what is
 	// stored, which is what makes respond.planFor treat the entry as stale.
-	fpUnderNext := fingerprintWithVersion(in, "v5")
+	fpUnderNext := fingerprintWithVersion(in, "v6")
 	require.NotEqual(t, got.Fingerprint, fpUnderNext,
 		"a key computed under the next version must not be served as a hit under the current one")
 }

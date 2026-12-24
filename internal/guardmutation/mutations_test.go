@@ -9600,8 +9600,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestDecide_BlastRadiusLowerBound_PropagatesToDecisionAuditAndCache", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/service.go",
-		Old:  "\t\t// The floor flag is only meaningful on a measured walk.\n\t\tBlastRadiusLowerBound: blastKnown && blastIsFloor(br),\n",
-		New:  "\t\t// The floor flag is only meaningful on a measured walk.\n\t\tBlastRadiusLowerBound: false,\n",
+		Old:  "\t\t// The floor flag is only meaningful on a measured walk.\n\t\tBlastRadiusLowerBound:       blastKnown && blastIsFloor(br),\n",
+		New:  "\t\t// The floor flag is only meaningful on a measured walk.\n\t\tBlastRadiusLowerBound:       false,\n",
 		Why:  "a decision on a floor loses the flag, so the webhook, the alert and the refine prompt show a bare count",
 	},
 	{
@@ -9613,8 +9613,8 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestDecide_BlastRadiusLowerBound_PropagatesToDecisionAuditAndCache", Pkg: "./internal/app/respond",
-		File: "internal/app/respond/service.go",
-		Old:  "\t\t\"blast_radius_lower_bound\": d.BlastRadiusLowerBound,\n",
+		File: "internal/app/respond/audit.go",
+		Old:  "\t\t\"blast_radius_lower_bound\":        d.BlastRadiusLowerBound,\n",
 		New:  "",
 		Why:  "the audit details lose the flag, so the Decisions page and the refine prompt read a floor as complete",
 	},
@@ -12762,8 +12762,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSummarizeBlast_LowerBoundIsCarried", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/blast_graph.go",
-		Old:  "\t\ts.LowerBound = br.LowerBound\n",
-		New:  "\t\ts.LowerBound = \"\"\n",
+		Old:  "\t\ts.LowerBound = graphschema.BlastFloorReason(br.Truncated, br.LowerBound)\n",
+		New:  "\t\ts.LowerBound = graphschema.BlastFloorReason(br.Truncated, \"\")\n",
 		Why:  "the finding context and the decide prompt show a role's floor as a small blast radius",
 	},
 	{
@@ -12987,15 +12987,15 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastFloor_TruncatedWalkIsALowerBound", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/blast_graph.go",
-		Old:  "\t\tif s.LowerBound == \"\" && br.Truncated {\n",
-		New:  "\t\tif false && s.LowerBound == \"\" && br.Truncated {\n",
+		Old:  "\t\ts.LowerBound = graphschema.BlastFloorReason(br.Truncated, br.LowerBound)\n",
+		New:  "\t\ts.LowerBound = graphschema.BlastFloorReason(false, br.LowerBound)\n",
 		Why:  "the risk story states a truncated walk's count as the whole reach",
 	},
 	{
 		Guard: "TestBlastRadius_TruncatesAtNodeBudget", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_blast.go",
-		Old:  "if len(seen)-1 >= maxNodeBudget {",
-		New:  "if len(seen) >= maxNodeBudget {",
+		Old:  "if counted && reached >= maxNodeBudget {",
+		New:  "if counted && reached >= maxNodeBudget-1 {",
 		Why:  "the ClickHouse walk counts its seed against the budget and reads 499 where the engine's capped count reads 500",
 	},
 	{
@@ -13102,6 +13102,41 @@ var mutations = []Mutation{
 		Old:  "\t\t\t\t\treturn blastRadiusCountCap, cappedLowerBound(a.lowerBound(seen)), nil\n",
 		New:  "\t\t\t\t\treturn blastRadiusCountCap, a.lowerBound(seen), nil\n",
 		Why:  "the engine's capped count of 500 reads as a whole measurement, so the factor and reason drop \"at least\"",
+	},
+	{
+		Guard: "TestBlastRadius_SentinelsDoNotSpendTheBudget", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_blast.go",
+		Old:  "\t\t\t\tcounted := !graphschema.IsSentinelNodeType(to.typ)\n",
+		New:  "\t\t\t\tcounted := !graphschema.IsSentinelNodeType(to.typ) || true\n",
+		Why:  "sentinels spend the ClickHouse walk's budget, so a cut walk stores 500-k and is explained as an AWS identity gap",
+	},
+	{
+		Guard: "TestBlastFloorReason", Pkg: "./internal/graphschema",
+		File: "internal/graphschema/blast.go",
+		Old:  "\tcase cut && identity != \"\":\n\t\treturn BlastBudgetNote + \"; \" + BlastIdentityAlsoNote\n",
+		New:  "\tcase cut && identity != \"\":\n\t\treturn BlastBudgetNote\n",
+		Why:  "a cut walk that also holds an AWS identity names only the budget, hiding the identity gap",
+	},
+	{
+		Guard: "TestBlastRadiusText_LowerBound", Pkg: "./internal/app/govern",
+		File: "internal/app/govern/email_notifier.go",
+		Old:  "\t\twhy := r.BlastRadiusLowerBoundReason\n",
+		New:  "\t\twhy := \"\"\n",
+		Why:  "the approval email ignores the recorded reason and names only one gap of a walk that had both",
+	},
+	{
+		Guard: "TestRefineBlastRadius_LowerBound", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/refine_handler.go",
+		Old:  "\t\twhy, _ := details[\"blast_radius_lower_bound_reason\"].(string)\n",
+		New:  "\t\twhy := \"\"\n",
+		Why:  "the refine prompt ignores the recorded reason and names only one gap of a walk that had both",
+	},
+	{
+		Guard: "TestValidate", Pkg: "./internal/cypherlint",
+		File: "internal/cypherlint/lint.go",
+		Old:  "\tif msg := cypher.UnboundParameters(q); msg != \"\" {\n",
+		New:  "\tif msg := cypher.UnboundParameters(q); false && msg != \"\" {\n",
+		Why:  "validate passes a query with $id that the run then refuses, so validate and run disagree",
 	},
 }
 

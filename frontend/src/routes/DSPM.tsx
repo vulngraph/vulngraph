@@ -16,6 +16,7 @@ import { typeMetaFor } from "../lib/assetMeta";
 import { dataClassStyle, isSensitive, confidenceTitle } from "../lib/dataClasses";
 import { scoreTone } from "../lib/format";
 import { graphReadRetry } from "../lib/queryClient";
+import { GraphRetrying } from "../components/GraphRetrying";
 
 // ── Graph presets ─────────────────────────────────────────────────────────────
 
@@ -165,6 +166,7 @@ function DataGraph() {
           {runQuery.isPending && <span className="text-[11px] text-text-3 animate-pulse">Loading…</span>}
         </div>
 
+        <GraphRetrying state={runQuery} />
         {runQuery.isPending && !result && <div className="flex h-64 items-center justify-center"><Loading /></div>}
         {runQuery.isError && (
           <div className="flex h-32 items-center justify-center">
@@ -453,6 +455,7 @@ export function DSPM() {
         </span>
       </div>
 
+      <GraphRetrying state={summaryQ} />
       {summaryQ.isError && (
         <div role="alert" className="mb-2 rounded-lg border border-red/30 bg-red/10 px-3 py-2 text-[11px] text-red">
           The counts could not be read, so the tiles show — (unknown), not zero: {errorMessage(summaryQ.error)}

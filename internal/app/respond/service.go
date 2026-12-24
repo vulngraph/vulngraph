@@ -2,7 +2,6 @@ package respond
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -451,15 +450,16 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 		BlastRadius:      blastCount,
 		BlastRadiusKnown: blastKnown,
 		// The floor flag is only meaningful on a measured walk.
-		BlastRadiusLowerBound: blastKnown && blastIsFloor(br),
-		CoVeConcerns:          cove.concerns,
-		PlanNotes:             planNotes,
-		EscalationReason:      escalationReason,
-		SafetyBand:            safety,
-		FixLocation:           pack.Impact.FixLocation,
-		Outcome:               outcome,
-		DecidedAt:             s.now(),
-		Fingerprint:           fp,
+		BlastRadiusLowerBound:       blastKnown && blastIsFloor(br),
+		BlastRadiusLowerBoundReason: blastFloorReasonOf(blastKnown, br),
+		CoVeConcerns:                cove.concerns,
+		PlanNotes:                   planNotes,
+		EscalationReason:            escalationReason,
+		SafetyBand:                  safety,
+		FixLocation:                 pack.Impact.FixLocation,
+		Outcome:                     outcome,
+		DecidedAt:                   s.now(),
+		Fingerprint:                 fp,
 	}
 
 	// A cache hit that reaches every one of the same conclusions as the
@@ -767,33 +767,4 @@ func concernDigest(concerns []string) string {
 	}
 	sort.Strings(normalized)
 	return strings.Join(normalized, "\x1f")
-}
-
-func auditFor(d Decision) AuditEvent {
-	details, _ := json.Marshal(map[string]any{
-		"action_class":             string(d.Plan.ActionClass),
-		"summary":                  d.Plan.Summary,
-		"rationale":                d.Plan.Rationale,
-		"confidence_band":          d.ConfidenceBand,
-		"confidence_score":         d.ConfidenceScore,
-		"effective_n":              d.EffectiveN,
-		"sample_count":             d.SampleCount,
-		"blast_radius":             d.BlastRadius,
-		"blast_radius_known":       d.BlastRadiusKnown,
-		"blast_radius_lower_bound": d.BlastRadiusLowerBound,
-		"cove_concerns":            d.CoVeConcerns,
-		"plan_notes":               d.PlanNotes,
-		"escalation_reason":        d.EscalationReason,
-		"safety_band":              d.SafetyBand,
-		"fix_location":             d.FixLocation.fixLocationJSON(),
-		"outcome":                  string(d.Outcome),
-	})
-	return AuditEvent{
-		TS:         d.DecidedAt,
-		Actor:      "agent",
-		Action:     "decision",
-		TargetType: "finding",
-		TargetID:   d.FindingID,
-		Details:    string(details),
-	}
 }

@@ -104,10 +104,13 @@ type Decision struct {
 	// known-ness discipline blastRadiusFor applies wherever the radius goes.
 	BlastRadiusKnown bool
 	// BlastRadiusLowerBound, meaningful only with BlastRadiusKnown, says the
-	// count is a floor (asset.BlastRadius.LowerBound): the walk held an AWS IAM
-	// role or user whose data-plane and out-of-inventory assume grants are not
-	// modelled, so every renderer says "at least N".
+	// count is a floor: the walk held an AWS IAM role or user whose data-plane
+	// and out-of-inventory assume grants are not modelled, or stopped at its
+	// node budget, so every renderer says "at least N".
 	BlastRadiusLowerBound bool
+	// BlastRadiusLowerBoundReason says which of those made it a floor, both
+	// when both did (graphschema.BlastFloorReason); "" when it is none.
+	BlastRadiusLowerBoundReason string
 	// CoVeConcerns are the chain-of-verification guardrail concerns. A
 	// non-empty list forced the outcome to escalation regardless of the gate.
 	CoVeConcerns []string

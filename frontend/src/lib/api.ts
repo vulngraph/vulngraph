@@ -31,12 +31,11 @@ export const FORBIDDEN_MESSAGE =
 // RATE_LIMITED_MESSAGE is the UI copy for a 429 whose body carries no detail.
 export const RATE_LIMITED_MESSAGE = "Rate limited — try again shortly.";
 
-// GRAPH_RESTARTING_MESSAGE is the UI copy for a graph read that met the graph
-// engine down: the worker restarting after a deploy, or still loading the
-// graph from ClickHouse. It clears by itself, and the query retries with
-// backoff (lib/queryClient.ts), so it says so rather than "failed".
-export const GRAPH_RESTARTING_MESSAGE =
-  "The graph engine is restarting or still loading the graph. This page retries by itself in a moment.";
+// GRAPH_RESTARTING_MESSAGE is the UI copy for a graph read whose retries all
+// met the graph engine down (the worker restarting after a deploy, or still
+// loading the graph). While it retries, GraphRetrying says so with the
+// attempt; this is what stays once they are spent.
+export const GRAPH_RESTARTING_MESSAGE = "The graph engine is restarting. Try again in a moment.";
 
 // GRAPH_UNAVAILABLE_DETAIL starts the detail of the server's graph 503
 // (explore.writeIfGraphUnavailable).

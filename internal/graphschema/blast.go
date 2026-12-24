@@ -210,11 +210,28 @@ const BlastNodeBudget = 500
 // BlastBudgetNote is why a walk that reached BlastNodeBudget is a lower bound.
 const BlastBudgetNote = "the walk stopped at its 500-asset budget, so more may be reachable"
 
-// BlastLowerBoundNoteFor says why a stored lower-bound count is one, for a
-// renderer that holds only the flag and the count (a decision, a governance
-// cluster) and not the walk that set them. A walk stops at exactly the budget,
-// so a count there was cut by it; any other floor is an AWS identity's
-// unmodelled grants.
+// BlastIdentityAlsoNote is the identity gap of a walk that was also cut at
+// its budget.
+const BlastIdentityAlsoNote = "an AWS identity's data-plane grants are also not modelled"
+
+// BlastFloorReason is why a walk's count is a floor: cut says it stopped at
+// the budget, identity is the identity gap the walk holds ("" for none).
+// Both can hold at once, and then both are named.
+func BlastFloorReason(cut bool, identity string) string {
+	switch {
+	case cut && identity != "":
+		return BlastBudgetNote + "; " + BlastIdentityAlsoNote
+	case cut:
+		return BlastBudgetNote
+	}
+	return identity
+}
+
+// BlastLowerBoundNoteFor says why a stored lower-bound count is one when the
+// record carries only the flag and the count (a decision recorded before its
+// reason was stored). Every walk counts only what it reports against the
+// budget, so a cut walk stores exactly the budget; any other floor is an AWS
+// identity's unmodelled grants.
 func BlastLowerBoundNoteFor(count int) string {
 	if count >= BlastNodeBudget {
 		return BlastBudgetNote

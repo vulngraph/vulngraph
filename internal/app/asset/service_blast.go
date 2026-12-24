@@ -333,6 +333,7 @@ func (s *Service) walkBlastRadius(ctx context.Context, seedID string, maxDepth i
 		return result, fmt.Errorf("BlastRadius: %w", err)
 	}
 	seen := map[string]bool{seedID: true}
+	reached := 0 // nodes the walk reports: neither the seed nor a sentinel
 	seenEdge := map[string]bool{}
 	frontier := []string{seedID}
 	for depth := 0; depth < maxDepth && len(frontier) > 0; depth++ {
@@ -355,9 +356,16 @@ func (s *Service) walkBlastRadius(ctx context.Context, seedID string, maxDepth i
 	endpoints:
 		for _, e := range hopEdges {
 			for _, to := range farEndpoints(e, frontier, dir, seen) {
-				if len(seen)-1 >= maxNodeBudget { // the seed is not its own reach
+				// The budget counts what the walk reports, as the engine's
+				// does: the seed and a sentinel never use it, so a cut walk
+				// reads exactly the budget.
+				counted := !graphschema.IsSentinelNodeType(to.typ)
+				if counted && reached >= maxNodeBudget {
 					result.truncated = true
 					break endpoints
+				}
+				if counted {
+					reached++
 				}
 				seen[to.id] = true
 				result.nodes = append(result.nodes, to)

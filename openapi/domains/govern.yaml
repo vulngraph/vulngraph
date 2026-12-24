@@ -202,9 +202,11 @@ components:
             True when any finding's blast-radius walk was a lower bound: it
             held an AWS IAM role or user, whose data-plane access and
             sts:AssumeRole grants on roles outside the inventory are not
-            modelled, or it stopped at its 500-asset budget (blast_radius is
-            then 500). The cluster reaches at least blast_radius assets, maybe
-            more. Render "at least N", never a small reach.
+            modelled, or it stopped at its 500-asset budget, or both. A walk
+            counts only the assets it reports against the budget, so one cut
+            there reaches exactly 500. The cluster reaches at least
+            blast_radius assets, maybe more. Render "at least N", never a
+            small reach.
         cove_concerns: { type: array, items: { type: string } }
         safety_band: { type: string, description: "Most cautious safe-to-fix band across the cluster — safe | caution | risky." }
         unused_count: { type: integer, description: "Findings in the cluster whose resource looks decommissioned (stale / inactive / orphaned) — the evidence for confident bulk approval." }

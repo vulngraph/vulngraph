@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/vulngraph/vulngraph/internal/cypher"
 	"github.com/vulngraph/vulngraph/internal/graphquery"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
@@ -32,6 +33,9 @@ const (
 	CodeReservedLabel      = "reserved_label_unquoted"
 	CodeOnDemandOnly       = "on_demand_only"
 	CodeFlagComparedToBool = "flag_compared_to_bool"
+	// CodeUnboundParameter is a $name the query references: caller-supplied
+	// Cypher carries no parameter values, so the run refuses it (400).
+	CodeUnboundParameter = "unbound_parameter"
 )
 
 // Issue is one problem found in a query. Pos is a byte offset; Line and Col
@@ -69,6 +73,11 @@ func Validate(q string) Result {
 		}
 		issues = append(issues, Issue{Line: 1, Col: 1, Code: CodeNotReadOnly, Message: msg,
 			Hint: "drop write clauses, comments and extra statements; the graph is read-only"})
+	}
+	// The run refuses a referenced parameter, so validation does too.
+	if msg := cypher.UnboundParameters(q); msg != "" {
+		issues = append(issues, Issue{Line: 1, Col: 1, Code: CodeUnboundParameter, Message: msg,
+			Hint: "write each value into the query as a literal"})
 	}
 	issues = append(issues, Lint(q)...)
 	return Result{OK: len(issues) == 0, Errors: issues}

@@ -1813,6 +1813,10 @@ export interface paths {
          *     `POST /api/graph/cypher/validate`. A query over 65536 bytes, or one
          *     past the engine's structural caps (syntax nodes, pattern elements,
          *     bound variables and projected items), is a 400 without `violations`.
+         *     The endpoint takes no parameter values: a query that references one
+         *     (`$id` in a pasted named query) is a 400 naming every missing
+         *     parameter, before it reaches the engine; validate reports it as
+         *     `unbound_parameter`.
          *     A valid query that outgrows a resource limit the engine keeps on one
          *     query (its memory pool or result cap, or the value nesting depth) is
          *     a 422, with the engine's reason in `detail`. A query
@@ -5020,7 +5024,7 @@ export interface components {
             blast_radius: number;
             /** @description False when at least one finding in this cluster had a failed blast-radius walk. blast_radius is a max across the cluster's findings, so it must never be read as "small" when the true state is "partially unmeasured" — render as unmeasured, not a trustworthy 0. */
             blast_radius_known?: boolean;
-            /** @description True when any finding's blast-radius walk was a lower bound: it held an AWS IAM role or user, whose data-plane access and sts:AssumeRole grants on roles outside the inventory are not modelled, or it stopped at its 500-asset budget (blast_radius is then 500). The cluster reaches at least blast_radius assets, maybe more. Render "at least N", never a small reach. */
+            /** @description True when any finding's blast-radius walk was a lower bound: it held an AWS IAM role or user, whose data-plane access and sts:AssumeRole grants on roles outside the inventory are not modelled, or it stopped at its 500-asset budget, or both. A walk counts only the assets it reports against the budget, so one cut there reaches exactly 500. The cluster reaches at least blast_radius assets, maybe more. Render "at least N", never a small reach. */
             blast_radius_lower_bound?: boolean;
             cove_concerns?: string[];
             /** @description Most cautious safe-to-fix band across the cluster — safe | caution | risky. */
@@ -5391,7 +5395,7 @@ export interface components {
              * @description Stable issue code.
              * @enum {string}
              */
-            code: "empty_query" | "not_read_only" | "unterminated_literal" | "unknown_label" | "unknown_rel" | "unloaded_rel" | "wrong_direction" | "endpoint_mismatch" | "unknown_property" | "reserved_label_unquoted" | "on_demand_only" | "flag_compared_to_bool";
+            code: "empty_query" | "not_read_only" | "unbound_parameter" | "unterminated_literal" | "unknown_label" | "unknown_rel" | "unloaded_rel" | "wrong_direction" | "endpoint_mismatch" | "unknown_property" | "reserved_label_unquoted" | "on_demand_only" | "flag_compared_to_bool";
             message: string;
             /** @description What to change, such as a did-you-mean suggestion. */
             hint?: string;

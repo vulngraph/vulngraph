@@ -469,11 +469,7 @@ func (b BlastRadius) walkCount(ctx context.Context, resourceID string) (blastCou
 	if truncated {
 		// The visited assets are a lower bound, not an account distribution
 		// for the whole walk. A partial sample must never establish a discount.
-		lb := bd.lowerBound
-		if lb == "" {
-			lb = graphschema.BlastBudgetNote
-		}
-		return blastCount{n: bd.Total, lowerBound: lb}, nil
+		return blastCount{n: bd.Total, lowerBound: graphschema.BlastFloorReason(true, bd.lowerBound)}, nil
 	}
 	return blastCount{n: bd.Total, bd: &bd, lowerBound: bd.lowerBound}, nil
 }

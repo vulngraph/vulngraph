@@ -156,3 +156,11 @@ func TestBlastLowerBoundNoteFor(t *testing.T) {
 	assert.Equal(t, BlastLowerBoundNote, BlastLowerBoundNoteFor(BlastNodeBudget-1))
 	assert.Equal(t, BlastLowerBoundNote, BlastLowerBoundNoteFor(0))
 }
+
+// A floor names what made it one, both when both did.
+func TestBlastFloorReason(t *testing.T) {
+	assert.Equal(t, "", BlastFloorReason(false, ""))
+	assert.Equal(t, BlastLowerBoundNote, BlastFloorReason(false, BlastLowerBoundNote))
+	assert.Equal(t, BlastBudgetNote, BlastFloorReason(true, ""))
+	assert.Equal(t, BlastBudgetNote+"; "+BlastIdentityAlsoNote, BlastFloorReason(true, BlastLowerBoundNote))
+}

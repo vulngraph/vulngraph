@@ -79,6 +79,11 @@ func TestRefineBlastRadius_LowerBound(t *testing.T) {
 	capped := refineBlastRadius(map[string]any{"blast_radius_known": true, "blast_radius": float64(graphschema.BlastNodeBudget), "blast_radius_lower_bound": true})
 	require.Contains(t, capped, graphschema.BlastBudgetNote)
 	require.NotContains(t, capped, "AWS identity")
+	// A recorded reason is used as it is: both gaps of a cut identity walk.
+	dual := refineBlastRadius(map[string]any{"blast_radius_known": true, "blast_radius": float64(graphschema.BlastNodeBudget), "blast_radius_lower_bound": true,
+		"blast_radius_lower_bound_reason": graphschema.BlastFloorReason(true, graphschema.BlastLowerBoundNote)})
+	require.Contains(t, dual, graphschema.BlastBudgetNote)
+	require.Contains(t, dual, graphschema.BlastIdentityAlsoNote)
 	require.Equal(t, "unmeasured (lookup failed)",
 		refineBlastRadius(map[string]any{"blast_radius_known": false, "blast_radius": 0, "blast_radius_lower_bound": true}))
 }

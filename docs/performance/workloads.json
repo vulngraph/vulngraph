@@ -4079,6 +4079,7 @@
         "module:internal/app/chat/service.go",
         "module:internal/app/chat/tools_assetctx.go",
         "module:internal/app/chat/tools_cypher.go",
+        "module:internal/app/respond/audit.go",
         "module:internal/app/respond/blast_graph.go",
         "module:internal/app/respond/blast_stale.go",
         "module:internal/app/respond/contextpack.go",

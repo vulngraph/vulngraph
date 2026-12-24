@@ -15,6 +15,7 @@ import { PresetPicker } from "../components/PresetPicker";
 import { Empty, ErrorNote, Loading, PageHeader } from "../components/ui";
 import { timeAgo as timeAgoBase, bandLabel, SCORE_THRESHOLDS } from "../lib/format";
 import { graphReadRetry } from "../lib/queryClient";
+import { GraphRetrying } from "../components/GraphRetrying";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 
@@ -304,6 +305,7 @@ function IdentityGraph({ census }: { census?: IdentityCensus }) {
           )}
         </div>
 
+        <GraphRetrying state={runQuery} />
         {runQuery.isPending && !result && (
           <div className="flex h-64 items-center justify-center"><Loading /></div>
         )}

@@ -185,8 +185,9 @@ func (n *EmailApprovalNotifier) Notify(ctx context.Context, f finding.Finding, d
 	req := approvalRequest{
 		Title: title, ActionClass: string(d.Plan.ActionClass), ConfidenceBand: d.ConfidenceBand,
 		BlastRadius: d.BlastRadius, BlastRadiusKnown: d.BlastRadiusKnown, BlastRadiusLowerBound: d.BlastRadiusLowerBound,
-		WorstScore: f.Score,
-		Count:      1, Summary: d.Plan.Summary,
+		BlastRadiusLowerBoundReason: d.BlastRadiusLowerBoundReason,
+		WorstScore:                  f.Score,
+		Count:                       1, Summary: d.Plan.Summary,
 	}
 	body := buildEmailBody(req, emailButtons{approveURL, approveLabel, denyURL, denyLabel})
 	msg := buildMIMEMessage(n.from, n.to, "[Vulngraph] Decision requires approval: "+title, body)
@@ -278,11 +279,13 @@ type approvalRequest struct {
 	ConfidenceBand   string
 	BlastRadius      int
 	BlastRadiusKnown bool
-	// BlastRadiusLowerBound renders the count as "at least N".
-	BlastRadiusLowerBound bool
-	WorstScore            uint8
-	Count                 int
-	Summary               string
+	// BlastRadiusLowerBound renders the count as "at least N", and
+	// BlastRadiusLowerBoundReason says why ("" falls back to the count).
+	BlastRadiusLowerBound       bool
+	BlastRadiusLowerBoundReason string
+	WorstScore                  uint8
+	Count                       int
+	Summary                     string
 }
 
 // blastRadiusText renders the human-facing blast radius, with an explicit
@@ -294,7 +297,11 @@ func blastRadiusText(r approvalRequest) string {
 		return strconv.Itoa(r.BlastRadius) + " (blast-radius walk failed — unmeasured)"
 	}
 	if r.BlastRadiusLowerBound {
-		return "at least " + strconv.Itoa(r.BlastRadius) + " (a lower bound: " + graphschema.BlastLowerBoundNoteFor(r.BlastRadius) + ")"
+		why := r.BlastRadiusLowerBoundReason
+		if why == "" {
+			why = graphschema.BlastLowerBoundNoteFor(r.BlastRadius)
+		}
+		return "at least " + strconv.Itoa(r.BlastRadius) + " (a lower bound: " + why + ")"
 	}
 	return strconv.Itoa(r.BlastRadius)
 }

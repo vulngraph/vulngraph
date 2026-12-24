@@ -108,7 +108,12 @@ func refineBlastRadius(details map[string]any) string {
 		return "unmeasured (lookup failed)"
 	}
 	if floor, _ := details["blast_radius_lower_bound"].(bool); floor {
-		return fmt.Sprintf("at least %v assets (a lower bound: %s)", details["blast_radius"], graphschema.BlastLowerBoundNoteFor(detailInt(details["blast_radius"])))
+		why, _ := details["blast_radius_lower_bound_reason"].(string)
+		if why == "" {
+			// Recorded before the reason was stored.
+			why = graphschema.BlastLowerBoundNoteFor(detailInt(details["blast_radius"]))
+		}
+		return fmt.Sprintf("at least %v assets (a lower bound: %s)", details["blast_radius"], why)
 	}
 	return fmt.Sprintf("%v assets", details["blast_radius"])
 }

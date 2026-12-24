@@ -150,9 +150,6 @@ func lineageReachHint(b BlastSummary, sc *SupplyChainPath) string {
 		len(sc.RepoIDs), len(sc.Workloads), sc.Running)
 }
 
-// truncatedWalkFloor is why a walk cut at its node budget is a lower bound.
-const truncatedWalkFloor = graphschema.BlastBudgetNote
-
 func summarizeBlast(br asset.BlastRadius, known bool, risk reachRisk) BlastSummary {
 	reachable := reachableAssets(br.Assets)
 	s := BlastSummary{Count: len(reachable), Known: known, RiskKnown: risk.known, ByType: map[string]int{}, Truncated: br.Truncated}
@@ -161,10 +158,7 @@ func summarizeBlast(br asset.BlastRadius, known bool, risk reachRisk) BlastSumma
 		// has none.
 		s.UnmeasuredReason = br.UnmeasuredReason
 	} else {
-		s.LowerBound = br.LowerBound
-		if s.LowerBound == "" && br.Truncated {
-			s.LowerBound = truncatedWalkFloor
-		}
+		s.LowerBound = graphschema.BlastFloorReason(br.Truncated, br.LowerBound)
 	}
 	for _, a := range reachable {
 		if a.Type != "" {
@@ -218,4 +212,13 @@ func topReachable(assets []asset.Asset, n int, risk reachRisk) []AssetRef {
 // (a truncated walk's 500 is where it stopped, not what it reaches).
 func blastIsFloor(br asset.BlastRadius) bool {
 	return br.LowerBound != "" || br.Truncated
+}
+
+// blastFloorReasonOf is the decision's recorded reason for a floor, "" when
+// the walk was unmeasured or complete.
+func blastFloorReasonOf(known bool, br asset.BlastRadius) string {
+	if !known || !blastIsFloor(br) {
+		return ""
+	}
+	return graphschema.BlastFloorReason(br.Truncated, br.LowerBound)
 }

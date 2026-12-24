@@ -233,10 +233,10 @@ MATCH (w)-[ri:RunsImage|RunsImageAsset]->(img:Asset)
 RETURN w, ri, img
 ```
 
-![ai-gateway and support-bot run two images; expanding them adds litellm, which both images run. Only ai-gateway is exposed to the internet](images/litellm-where-running-dark.png)
+![ai-gateway and support-bot run two images; expanding them adds litellm, which both images run](images/litellm-where-running-dark.png)
 
 The same LiteLLM release (1.83.0, affected by CVE-2026-40217, which CISA lists as exploited) runs on two
-services. Only `ai-gateway`, marked with the red dot, faces the internet.
+services. Only `ai-gateway` faces the internet: add the `ExposedToInternet` match from the next query to see which.
 
 A script or an agent gets the same answer in one call from the structured query API, seeded with the
 package:

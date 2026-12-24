@@ -14,9 +14,9 @@ import (
 // installationReads is what one sweep reads about the installation and every
 // repository before their sources: each field is one phase's answer.
 type installationReads struct {
-	ghas        ghasOutput
-	ghasCauses  partialCauses
-	alertCov    *alertCoverage
+	ghas       ghasOutput
+	ghasCauses partialCauses
+	alertCov   *alertCoverage
 	// ghasRead is whether the GHAS phase finished before the sweep ended.
 	ghasRead bool
 

@@ -74,6 +74,12 @@ func (s *Service) RunCypherBudget(ctx context.Context, query string, budget Quer
 		}
 		return explore.Result{}, fmt.Errorf("RunCypherBudget: %w: %w", ErrReadOnly, &explore.QueryRejection{Reason: reason})
 	}
+	// Caller-supplied Cypher carries no parameter values, so a reference to
+	// one ($id in a pasted named query) is the caller's error, named before
+	// the engine runs, never a 500.
+	if msg := cypher.UnboundParameters(query); msg != "" {
+		return explore.Result{}, fmt.Errorf("RunCypherBudget: %w", &explore.QueryRejection{Reason: msg})
+	}
 	if graphquery.ReferencesLabels(query, NodePackage, RelRunsPackage, RelDependsOn) {
 		return explore.Result{}, &explore.QueryRejection{Reason: "package inventory is queried on demand; use a package named query or the structured graph query/expand API"}
 	}

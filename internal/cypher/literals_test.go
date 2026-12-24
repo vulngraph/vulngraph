@@ -6,6 +6,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// The refusal names each referenced parameter once, in text order, and says
+// nothing for a query with none ($ in a string or a comment is no reference).
+func TestUnboundParameters(t *testing.T) {
+	require.Contains(t, UnboundParameters("MATCH (a {id: $id}) RETURN a"), "references $id, but a caller-supplied query takes no parameter values, so it is missing")
+	require.Contains(t, UnboundParameters("MATCH (s {id: $src}), (d {id: $dst}) WHERE s <> $src RETURN s"), "references $src, $dst, but a caller-supplied query takes no parameter values, so they are missing")
+	require.Empty(t, UnboundParameters("MATCH (a) WHERE a.name = '$id' RETURN a // $x"))
+	require.Empty(t, UnboundParameters("RETURN 'open"), "a lexing error is the parser's to report")
+}
+
 func TestStringLiterals(t *testing.T) {
 	q := "MATCH (a {id: 'x\\'1'}) // 'not a literal'\nWHERE a.`it's` = \"y\" RETURN 'z'"
 	lits, err := StringLiterals(q)

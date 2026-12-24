@@ -1,5 +1,10 @@
 package cypher
 
+import (
+	"fmt"
+	"strings"
+)
+
 // Literal is one string literal in a query: its byte span in the text, quotes
 // included, and its decoded value.
 type Literal struct {
@@ -42,4 +47,27 @@ func Parameters(q string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// UnboundParameters is the refusal for a query run without parameter values
+// that references some ($id, $src_id): it names each and says how to write
+// the value instead. "" when q references none, or does not lex (the parser
+// reports that error itself). Caller-supplied Cypher never carries values, so
+// every reference it makes is unbound.
+func UnboundParameters(q string) string {
+	names, err := Parameters(q)
+	if err != nil || len(names) == 0 {
+		return ""
+	}
+	refs := make([]string, len(names))
+	for i, n := range names {
+		refs[i] = "$" + n
+	}
+	verb := "it is"
+	if len(refs) > 1 {
+		verb = "they are"
+	}
+	return fmt.Sprintf("the query references %s, but a caller-supplied query takes no parameter values, so %s missing; "+
+		"write each value into the query as a literal (for example {id: 'the-id'} in place of {id: $id})",
+		strings.Join(refs, ", "), verb)
 }

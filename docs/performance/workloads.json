@@ -6179,6 +6179,7 @@
         "module:internal/app/asset/locations.go",
         "module:internal/app/asset/metadata_byoa.go",
         "module:internal/app/asset/optimize.go",
+        "module:internal/app/asset/org_types.go",
         "module:internal/app/asset/ownership.go",
         "module:internal/app/asset/packages_of.go",
         "module:internal/app/asset/purge.go",

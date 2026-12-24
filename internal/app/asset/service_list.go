@@ -60,6 +60,7 @@ type ListedAsset struct {
 	Top            *TopFinding // nil with TopKnown: no open finding
 	TopKnown       bool
 	Exposure       string // the exposure claim, confirmed or possible; "" is no claim
+	ExposureKnown  bool   // false: the claims could not be read, so "" is unmeasured
 	Owner          Ownership
 	OwnerKnown     bool
 	Footprint      *Footprint // packages and container images only
@@ -101,9 +102,6 @@ var (
 	// ErrRankUnavailable is a ranked order or finding selection without the
 	// finding store.
 	ErrRankUnavailable = errors.New("asset: the finding ranking is not available")
-	// ErrTooManyRisky is a finding selection matching more resources than the
-	// list can bind.
-	ErrTooManyRisky = errors.New("asset: too many resources match the finding filters")
 )
 
 // Lister serves the Assets page and the MCP list tool, so both answer the
@@ -114,6 +112,7 @@ type Lister struct {
 	risk      RiskProvider
 	ranker    RiskRanker
 	ownerKeys []string
+	ranks     rankCache
 }
 
 // NewLister builds the Assets page reader. risk and ranker nil leave the
@@ -142,19 +141,12 @@ func (l *Lister) Page(ctx context.Context, req ListRequest) (Page, error) {
 	}
 	var page Page
 	var err error
-	if req.Rank != "" {
+	switch {
+	case req.Rank != "":
 		page, err = l.ranked(ctx, req, f)
-	} else {
-		if req.Risk.Any() {
-			ids, err := l.riskIDs(ctx, req.Risk)
-			if err != nil {
-				return Page{}, err
-			}
-			f.IDIn = intersectIDs(f.IDIn, ids)
-			if len(f.IDIn) == 0 {
-				return Page{Items: []ListedAsset{}}, nil
-			}
-		}
+	case req.Risk.Any():
+		page, err = l.selected(ctx, req, f)
+	default:
 		page, err = l.keyset(ctx, f, req.Environment)
 	}
 	if err != nil {
@@ -162,26 +154,70 @@ func (l *Lister) Page(ctx context.Context, req ListRequest) (Page, error) {
 	}
 	l.explain(ctx, &page, f.Term, req.Rank != "")
 	page.Items = groupBySource(page.Items)
+	if req.Rank != "" || req.Risk.Any() {
+		page = l.scoped(f, page)
+	}
 	return page, nil
 }
 
-// riskIDs is the id set of a finding selection, at most rankWindow.
-func (l *Lister) riskIDs(ctx context.Context, sel RiskSelect) ([]string, error) {
+// scoped hides from an account-limited caller what the estate-wide ranking
+// would tell it about other accounts: the ranking is read across every
+// account, so its size and whether it was cut say how many resources
+// elsewhere have findings. Such a caller is always told the ranking may be
+// cut, which is true of every ranking it is served and says nothing.
+func (l *Lister) scoped(f Filter, page Page) Page {
+	if len(f.AccountIn) > 0 {
+		page.RankWindow, page.RankTruncated = 0, true
+	}
+	return page
+}
+
+// selected reads a page of the inventory narrowed to a finding selection's
+// first rankWindow resources, saying when the selection was cut there.
+func (l *Lister) selected(ctx context.Context, req ListRequest, f Filter) (Page, error) {
+	ids, truncated, err := l.riskIDs(ctx, req.Risk)
+	if err != nil {
+		return Page{}, err
+	}
+	f.IDIn = intersectIDs(f.IDIn, ids)
+	page := Page{Items: []ListedAsset{}}
+	if len(f.IDIn) > 0 {
+		if page, err = l.keyset(ctx, f, req.Environment); err != nil {
+			return Page{}, err
+		}
+	}
+	page.RankWindow, page.RankTruncated = len(ids), truncated
+	return page, nil
+}
+
+// riskIDs is the id set of a finding selection: its first rankWindow
+// resources, worst first, and whether more matched.
+func (l *Lister) riskIDs(ctx context.Context, sel RiskSelect) ([]string, bool, error) {
+	ranked, err := l.rank(ctx, sel, RankByRisk)
+	if err != nil {
+		return nil, false, err
+	}
+	truncated := len(ranked) > rankWindow
+	ranked = ranked[:min(len(ranked), rankWindow)]
+	return rankedIDs(ranked), truncated, nil
+}
+
+// rank reads the finding store's ranking for a selection and order, one past
+// the window to know it was cut. A page and the next ask for the same
+// ranking, so it is kept briefly (rankCache) rather than read per page.
+func (l *Lister) rank(ctx context.Context, sel RiskSelect, by RankedSort) ([]RankedRisk, error) {
 	if l.ranker == nil {
 		return nil, ErrRankUnavailable
 	}
-	ranked, err := l.ranker.RankResources(ctx, sel, RankByRisk, rankWindow+1)
+	if ranked, ok := l.ranks.get(sel, by, l.svc.now()); ok {
+		return ranked, nil
+	}
+	ranked, err := l.ranker.RankResources(ctx, sel, by, rankWindow+1)
 	if err != nil {
 		return nil, fmt.Errorf("Page: rank: %w", err)
 	}
-	if len(ranked) > rankWindow {
-		return nil, fmt.Errorf("Page: %w: more than %d", ErrTooManyRisky, rankWindow)
-	}
-	ids := make([]string, len(ranked))
-	for i, rr := range ranked {
-		ids[i] = rr.ResourceID
-	}
-	return ids, nil
+	l.ranks.put(sel, by, ranked, l.svc.now())
+	return ranked, nil
 }
 
 // keyset reads a page in last-seen or name order. An environment filter is
@@ -229,9 +265,6 @@ func (l *Lister) keyset(ctx context.Context, f Filter, env Environment) (Page, e
 // finding on a deleted pod does not outrank live infrastructure), paged by
 // offset.
 func (l *Lister) ranked(ctx context.Context, req ListRequest, f Filter) (Page, error) {
-	if l.ranker == nil {
-		return Page{}, ErrRankUnavailable
-	}
 	offset := 0
 	if f.Cursor != "" {
 		var err error
@@ -239,9 +272,9 @@ func (l *Lister) ranked(ctx context.Context, req ListRequest, f Filter) (Page, e
 			return Page{}, err
 		}
 	}
-	ranked, err := l.ranker.RankResources(ctx, req.Risk, req.Rank, rankWindow+1)
+	ranked, err := l.rank(ctx, req.Risk, req.Rank)
 	if err != nil {
-		return Page{}, fmt.Errorf("Page: rank: %w", err)
+		return Page{}, err
 	}
 	page := Page{RankTruncated: len(ranked) > rankWindow}
 	ranked = ranked[:min(len(ranked), rankWindow)]

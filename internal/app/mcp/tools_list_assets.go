@@ -43,7 +43,7 @@ func (h *Handler) WithAssetList(l AssetLister) *Handler {
 			"Each row carries its finding risk (max_score is its WORST finding's score; finding_count beside it), why (the worst finding, KEV, must-fix class and reason), owner (with source), environment, account_name, exposure_tier (confirmed or possible; absent is no claim, not 'none'), " +
 			"and for a package or image a footprint: images, hosts and repos it is in, running yes/no/unknown with running_why, and the top locations. " +
 			"known false on a footprint, owner_known false and why_known false mean NOT READ, never zero or none. Binary packages of one source package and version are one row (group, members), with issues deduplicated by CVE. " +
-			"sort=risk or findings ranks the 2000 riskiest resources with findings (rank_truncated says the ranking stopped there). " +
+			"sort=risk or findings, and kev, must_fix, risk_band and min_risk, are cut from the estate-wide top 2000 resources with findings; the other filters narrow within those, and rank_truncated says the ranking stopped there (always true for an account-limited credential). " +
 			"An account-limited credential gets only its accounts' assets, and no owners or footprints (both cross accounts).",
 		InputSchema: objSchema(map[string]any{
 			"query":       strProp("optional search: IP, CIDR, ARN, instance id, image digest or repo:tag, name@version, org/name, DNS name or free text"),

@@ -93,6 +93,9 @@ func (r *CHRepo) RankResources(ctx context.Context, sel RankSelect) ([]RankedRes
 	}
 	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	// The ranking aggregates every open finding: the server kills it at its
+	// bound rather than leaving it running after the caller gave up.
+	qCtx = r.ch.WithQuerySettings(qCtx, map[string]any{"max_execution_time": 8})
 	query, args := rankQuery(sel)
 	var out []RankedResource
 	err := r.ch.Select(qCtx, func(rows driver.Rows) error {

@@ -265,7 +265,9 @@ same read is `GET /api/assets/{id}/locations`, and the MCP `get_asset_context` r
 The Assets page opens on **Cloud & infrastructure**, the deployed resources, and has a tab per kind,
 each defined on the page: **Code** (repositories and workflows), **Software** (packages and the
 container images that ship them) and **Identities** (roles, users, service accounts, SSO groups and
-permission sets, app installations and tokens). Every filter applies in every sort, Riskiest included.
+permission sets, app installations and tokens). The inventory filters apply in every sort. Riskiest,
+most findings and the finding filters (KEV, must-fix, risk band) are cut from the estate-wide top
+2,000 resources with open findings, and the page says so.
 
 - **One search box**, matched on the server by shape: a name or id, an ARN or AWS id (`i-…`), an IP
   address (private or public, Elastic IPs included), a CIDR such as `10.1.0.0/16` (assets with an
@@ -278,7 +280,8 @@ permission sets, app installations and tokens). Every filter applies in every so
   software running yes/no/unknown. Environment, running and the finding filters have no count,
   because each is decided per asset.
 - **Sorts**: riskiest (worst finding first), most findings, name and last seen. The ranked sorts
-  cover the 2,000 riskiest resources with open findings and say when the ranking stopped there.
+  and the finding filters cover the 2,000 riskiest resources with open findings; when more match,
+  the page shows those 2,000 and says the ranking stopped there.
 - **Each row explains itself**: the risk as the worst finding's score with the open finding count,
   **Why** (the worst finding's title and CVE, KEV, the must-fix class and its evidence, such as
   "internet-reachable · KEV · blast 42"), the owner and where it came from (tag, CODEOWNERS or the

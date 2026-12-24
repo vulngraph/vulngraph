@@ -24,6 +24,10 @@ func MatchedOn(t SearchTerm, a Asset) string {
 		if strings.EqualFold(a.ID, t.Value) {
 			return "matched ID " + a.ID
 		}
+		if lid := strings.ToLower(a.ID); t.Kind == SearchCloudID &&
+			(strings.HasSuffix(lid, "/"+t.Value) || strings.HasSuffix(lid, ":"+t.Value)) {
+			return "matched ID " + t.Value + " in " + a.ID
+		}
 		if id, ok := ARNResourceID(t.Value); ok && strings.EqualFold(a.ID, id) {
 			return "matched ID " + a.ID + " (the ARN's resource)"
 		}

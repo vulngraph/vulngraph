@@ -964,6 +964,13 @@ var mutations = []Mutation{
 		Why:  "the provider chip shows as applied in Riskiest while the ranking ignores it",
 	},
 	{
+		Guard: "TestEveryEmittedTypeHasAKind", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/domain_kind.go",
+		Old:  "\t\t\"human_identity\", \"identity\", ",
+		New:  "\t\t\"identity\", ",
+		Why:  "a type a collector writes with no kind falls among Cloud & infrastructure: people from Identity Center lead the Riskiest resources",
+	},
+	{
 		Guard: "TestNonInventoryTypesCoversEveryDeclaredProducer", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/repo.go",
 		Old:  "\t\"declared_image_build\",\n\t\"declared_image_commit\",\n\t\"declared_k8s_workload\",",
@@ -12090,8 +12097,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestList_FindingFilters", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_list.go",
-		Old:  "\t\t\tf.IDIn = intersectIDs(f.IDIn, ids)\n",
-		New:  "\t\t\t_ = ids\n",
+		Old:  "\tf.IDIn = intersectIDs(f.IDIn, ids)\n\tpage := Page{Items: []ListedAsset{}}\n",
+		New:  "\t_ = ids\n\tpage := Page{Items: []ListedAsset{}}\n",
 		Why:  "the min risk chip lists the whole inventory whatever the risk it asks for",
 	},
 	{

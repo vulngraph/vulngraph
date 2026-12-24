@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"regexp"
 	"strings"
 	"time"
 
@@ -134,23 +135,27 @@ func searchPred(t SearchTerm) (pred, bool) {
 	case SearchCIDR:
 		return cidrPred(t.Prefix), true
 	case SearchARN:
-		ids := []any{t.Value}
-		if id, ok := ARNResourceID(t.Value); ok {
-			ids = append(ids, id)
-		}
-		ph := strings.TrimSuffix(strings.Repeat("?, ", len(ids)), ", ")
-		return pred{cond: "id IN (" + ph + ")", args: ids, index: "id IN (" + ph + ")", indexArgs: ids}, true
+		return arnPred(t.Value), true
 	case SearchCloudID:
-		return pred{cond: "id = ?", args: []any{t.Value}, index: "id = ?", indexArgs: []any{t.Value}}, true
+		// An AWS id keys some assets bare (an EC2 instance is "i-…") and
+		// others inside their ARN (an EFS file system is "…:file-system/fs-…"),
+		// so the id is matched whole or as the ARN's resource suffix. A
+		// suffix has no index; the predicate is a scan of the id column.
+		return pred{
+			cond: "(id = ? OR endsWith(id, ?) OR endsWith(id, ?))",
+			args: []any{t.Value, "/" + t.Value, ":" + t.Value},
+		}, true
 	case SearchImageDigest:
 		ids := []any{"image/" + t.Value, t.Value}
 		return pred{cond: "id IN (?, ?)", args: ids, index: "id IN (?, ?)", indexArgs: ids}, true
 	case SearchImageRef:
 		return pred{cond: "type = 'container_image' AND positionCaseInsensitive(name, ?) > 0", args: []any{t.Raw}}, true
 	case SearchPackage:
+		// The purl's version runs from its "@" to a qualifier ("?"), a subpath
+		// ("#") or the end, so 4.17.21 never matches 4.17.210.
 		return pred{
-			cond: "type = 'package' AND lower(name) = lower(?) AND positionCaseInsensitive(id, ?) > 0",
-			args: []any{t.Name, "@" + t.Version},
+			cond: "type = 'package' AND lower(name) = lower(?) AND match(id, ?)",
+			args: []any{t.Name, purlVersionPattern(t.Version)},
 		}, true
 	case SearchRepo:
 		return pred{cond: "(lower(name) = lower(?) OR id = ?)", args: []any{t.Raw, t.Raw}}, true
@@ -158,6 +163,35 @@ func searchPred(t SearchTerm) (pred, bool) {
 		cond, args := assetSearchCondition(t.Value)
 		return pred{cond: cond, args: args}, true
 	}
+}
+
+// arnPred matches an ARN: the asset keyed by it, or the asset keyed by its
+// resource id alone (an EC2 instance is keyed "i-…") in the ARN's own account,
+// so arn:aws:iam::111:role/deploy never finds another account's "deploy". An
+// S3 ARN names no account; its bucket name is matched among buckets only.
+// Any other ARN without an account matches whole only.
+func arnPred(arn string) pred {
+	res, hasRes := ARNResourceID(arn)
+	service, account := arnServiceAccount(arn)
+	switch {
+	case hasRes && account != "":
+		return pred{cond: "(id = ? OR (id = ? AND account_id = ?))", args: []any{arn, res, account},
+			index: "id IN (?, ?)", indexArgs: []any{arn, res}}
+	case hasRes && service == "s3":
+		return pred{cond: "(id = ? OR (id = ? AND type = 's3_bucket'))", args: []any{arn, res},
+			index: "id IN (?, ?)", indexArgs: []any{arn, res}}
+	}
+	return pred{cond: "id = ?", args: []any{arn}, index: "id = ?", indexArgs: []any{arn}}
+}
+
+// purlVersionPattern is the re2 pattern for a version in a purl id, in its
+// written and its purl-encoded form (a Go "+incompatible" is "%2B").
+func purlVersionPattern(version string) string {
+	alts := []string{regexp.QuoteMeta(version)}
+	if enc := strings.ReplaceAll(version, "+", "%2B"); enc != version {
+		alts = append(alts, regexp.QuoteMeta(enc))
+	}
+	return "(?i)@(" + strings.Join(alts, "|") + ")([?#]|$)"
 }
 
 // cidrPred matches an address in a range. An IPv4 range of /8 or narrower is
@@ -237,7 +271,7 @@ func ownerTagExpr(keys []string) (string, []any) {
 // explicit id set or an indexed predicate is read by argMax over just those
 // ids (a filtered FINAL would scan the table, CLAUDE.md), and a derived-score
 // floor reads the derivations view.
-func listKeys(f Filter, limit int) (string, []any, error) {
+func listKeys(f Filter, limit int, scan bool) (string, []any, error) {
 	preds := listPreds(f)
 	var conds, idWhere []string
 	var args, idArgs []any
@@ -253,6 +287,13 @@ func listKeys(f Filter, limit int) (string, []any, error) {
 		ph, ids := dbutil.CHIn(f.IDIn)
 		idWhere = append([]string{"id IN (" + ph + ")"}, idWhere...)
 		idArgs = append(ids, idArgs...)
+	}
+	// The Assets page's filters and the environment scan select their keys by
+	// argMax over the columns they filter and sort on, then hydrate the page
+	// by id (CLAUDE.md: LIMIT bounds a result set, not an aggregation). The
+	// FINAL key read stays only for the filters that had it before them.
+	if len(idWhere) == 0 && (scan || pageFilter(f)) {
+		idWhere = []string{"1"}
 	}
 
 	keys := "SELECT type, id, synced_at FROM assets FINAL"
@@ -286,6 +327,14 @@ func listKeys(f Filter, limit int) (string, []any, error) {
 	return query, append(args, limit), nil
 }
 
+// pageFilter reports whether f uses a filter the Assets page added, which is
+// read through the argMax key select rather than the FINAL one.
+func pageFilter(f Filter) bool {
+	return f.Kind != "" || len(f.Accounts) > 0 || len(f.Regions) > 0 || f.Term.Kind != SearchNone ||
+		len(f.Tags) > 0 || f.Owner.Team != "" || f.Exposure != "" || f.SeenWithin > 0 ||
+		f.Running.State != RunningAny || f.Sort == SortName
+}
+
 // cursorCond is the keyset predicate resuming after a cursor of sort.
 func cursorCond(sort ListSort, cursor string) (string, []any, error) {
 	if sort == SortName {
@@ -314,13 +363,13 @@ func cursorCond(sort ListSort, cursor string) (string, []any, error) {
 // including the cursor path, where a WHERE-clause mistake produces
 // `assets FINAL AND (...)` on every page but the first.
 func listQuery(f Filter) (string, []any, error) {
-	return listQueryN(f, pageLimit(f.Limit))
+	return listQueryN(f, pageLimit(f.Limit), false)
 }
 
 // listQueryN is listQuery for n rows: a page, or the bounded scan a filter
 // evaluated in Go reads (ListScan).
-func listQueryN(f Filter, n int) (string, []any, error) {
-	keys, args, err := listKeys(f, n)
+func listQueryN(f Filter, n int, scan bool) (string, []any, error) {
+	keys, args, err := listKeys(f, n, scan)
 	if err != nil {
 		return "", nil, err
 	}
@@ -350,7 +399,7 @@ func (r *CHRepo) ListScan(ctx context.Context, f Filter, n int) ([]Asset, error)
 	if n < 1 || n > MaxListScan {
 		return nil, fmt.Errorf("ListScan: invalid read bounds")
 	}
-	query, args, err := listQueryN(f, n)
+	query, args, err := listQueryN(f, n, true)
 	if err != nil {
 		return nil, err
 	}
@@ -366,7 +415,7 @@ func (r *CHRepo) ListScan(ctx context.Context, f Filter, n int) ([]Asset, error)
 // ranking with the inventory filters. truncated is true when more match.
 func (r *CHRepo) MatchingIDs(ctx context.Context, f Filter, limit int) ([]string, bool, error) {
 	f.Cursor, f.Sort = "", SortLastSeen
-	keys, args, err := listKeys(f, limit+1)
+	keys, args, err := listKeys(f, limit+1, false)
 	if err != nil {
 		return nil, false, err
 	}
@@ -394,10 +443,21 @@ func (r *CHRepo) MatchingIDs(ctx context.Context, f Filter, limit int) ([]string
 
 // listContext bounds one inventory read: the Go wait, and a server-side
 // limit that kills the ClickHouse query rather than leaving it running.
+//
+// The running and exposure filters are IN subqueries over graph_edges, whose
+// sets grow with the estate: a set past listSetBytes fails the read
+// (set_overflow_mode throw) rather than holding memory without a bound, and
+// never answers from a cut set.
 func (r *CHRepo) listContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	qCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	return r.ch.WithQuerySettings(qCtx, map[string]any{"max_execution_time": 12}), cancel
+	return r.ch.WithQuerySettings(qCtx, map[string]any{
+		"max_execution_time": 12, "max_bytes_in_set": listSetBytes, "set_overflow_mode": "throw",
+	}), cancel
 }
+
+// listSetBytes bounds one IN set of an inventory read: room for a few million
+// ids of the length assets have.
+const listSetBytes = 256 << 20
 
 func (r *CHRepo) listRows(ctx context.Context, query string, args []any) ([]Asset, error) {
 	qCtx, cancel := r.listContext(ctx)

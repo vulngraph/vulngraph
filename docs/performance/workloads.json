@@ -6218,6 +6218,7 @@
         "module:internal/app/asset/service_facets.go",
         "module:internal/app/asset/service_lineage.go",
         "module:internal/app/asset/service_list.go",
+        "module:internal/app/asset/service_list_cache.go",
         "module:internal/app/asset/service_list_explain.go",
         "module:internal/app/asset/service_loadset.go",
         "module:internal/app/asset/service_locations.go",

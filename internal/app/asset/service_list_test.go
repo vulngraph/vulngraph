@@ -223,6 +223,81 @@ func TestCursorsAreOrderBound(t *testing.T) {
 	require.ErrorIs(t, err, ErrBadCursor)
 }
 
+// A ranking serves the pages after the one that read it: paging does not
+// recompute it, and it is read again once it is stale.
+func TestList_RankingIsCachedBriefly(t *testing.T) {
+	lf := newListFake()
+	lf.assets["a"] = Asset{ID: "a", Name: "a", Type: "ec2_instance"}
+	calls := 0
+	ranker := &countingRanker{fakeRanker: fakeRanker{ranked: []RankedRisk{{ResourceID: "a", AssetRisk: AssetRisk{Count: 1, MaxScore: 50}}}}, calls: &calls}
+	svc := NewService(lf)
+	now := time.Unix(1_700_000_000, 0)
+	svc.now = func() time.Time { return now }
+	h := NewHandler(svc, nil).WithLister(NewLister(svc, lf, nil, ranker, nil))
+	getList(t, h, "sort=risk")
+	getList(t, h, "sort=risk")
+	require.Equal(t, 1, calls)
+	getList(t, h, "sort=findings")
+	require.Equal(t, 2, calls, "another order is another ranking")
+	now = now.Add(rankCacheTTL)
+	getList(t, h, "sort=risk")
+	require.Equal(t, 3, calls, "a stale ranking is read again")
+}
+
+// batchEdgeErrRepo fails the batched edge read the list's exposure claims use.
+type batchEdgeErrRepo struct{ *fakeRepo }
+
+func (batchEdgeErrRepo) EdgesOutBatch(context.Context, []string, string) ([]Edge, error) {
+	return nil, errors.New("ch down")
+}
+
+type countingRanker struct {
+	fakeRanker
+	calls *int
+}
+
+func (r *countingRanker) RankResources(ctx context.Context, sel RiskSelect, by RankedSort, limit int) ([]RankedRisk, error) {
+	*r.calls++
+	return r.fakeRanker.RankResources(ctx, sel, by, limit)
+}
+
+// An account-limited caller is never told the size of the estate-wide
+// ranking or whether it was cut: it is always told the ranking may be cut.
+func TestList_ScopedCallerLearnsNothingFromTheRanking(t *testing.T) {
+	lf := newListFake()
+	lf.assets["a"] = Asset{ID: "a", Name: "a", Type: "ec2_instance", AccountID: "111"}
+	ranker := &fakeRanker{ranked: []RankedRisk{{ResourceID: "a", AssetRisk: AssetRisk{MaxScore: 50}, HasKEV: true}}}
+	svc := NewService(lf)
+	l := NewLister(svc, lf, nil, ranker, nil)
+	for _, req := range []ListRequest{
+		{Filter: Filter{AccountIn: []string{"111"}}, Rank: RankByRisk},
+		{Filter: Filter{AccountIn: []string{"111"}}, Risk: RiskSelect{KEV: true}},
+	} {
+		page, err := l.Page(context.Background(), req)
+		require.NoError(t, err)
+		require.True(t, page.RankTruncated)
+		require.Zero(t, page.RankWindow)
+	}
+	page, err := l.Page(context.Background(), ListRequest{Rank: RankByRisk})
+	require.NoError(t, err)
+	require.False(t, page.RankTruncated, "an unscoped caller is told the truth")
+	require.Equal(t, 1, page.RankWindow)
+}
+
+// A failed exposure read is unknown on every row, never "no claim".
+func TestList_ExposureUnreadIsUnknown(t *testing.T) {
+	repo := newFakeRepo()
+	repo.assets["lb"] = Asset{ID: "lb", Name: "lb", Type: "load_balancer"}
+	lf := &listFake{fakeRepo: repo}
+	_, page, _ := getList(t, listHandler(lf, nil, nil), "")
+	require.True(t, page.Items[0].ExposureKnown)
+	svc := NewService(batchEdgeErrRepo{repo})
+	h := NewHandler(svc, nil).WithLister(NewLister(svc, lf, nil, nil, nil))
+	_, page, _ = getList(t, h, "")
+	require.False(t, page.Items[0].ExposureKnown)
+	require.Empty(t, page.Items[0].ExposureTier)
+}
+
 // Without the finding store a ranked order or finding filter is unavailable,
 // never an unranked page.
 func TestList_RankedWithoutFindingStoreIsUnavailable(t *testing.T) {
@@ -260,12 +335,20 @@ func TestList_FindingFilters(t *testing.T) {
 	code, _, _ := getList(t, h, "min_risk=50&min_score=50")
 	require.Equal(t, http.StatusBadRequest, code, "two different scores")
 
+	// More matches than the window is the first rankWindow, said to be cut,
+	// never a refusal and never a silently short list.
 	many := &fakeRanker{}
 	for i := 0; i <= rankWindow; i++ {
-		many.ranked = append(many.ranked, RankedRisk{ResourceID: strconv.Itoa(i), AssetRisk: AssetRisk{MaxScore: 90}})
+		id := strconv.Itoa(i)
+		many.ranked = append(many.ranked, RankedRisk{ResourceID: id, AssetRisk: AssetRisk{MaxScore: 90}, HasKEV: true})
 	}
-	code, _, _ = getList(t, listHandler(lf, nil, many), "min_risk=50")
-	require.Equal(t, http.StatusUnprocessableEntity, code)
+	lf.assets["0"] = Asset{ID: "0", Name: "first", Type: "ec2_instance"}
+	lf.assets[strconv.Itoa(rankWindow)] = Asset{ID: strconv.Itoa(rankWindow), Name: "cut", Type: "ec2_instance"}
+	code, page, body := getList(t, listHandler(lf, nil, many), "kev=true")
+	require.Equal(t, http.StatusOK, code, body)
+	require.True(t, page.RankTruncated)
+	require.Equal(t, rankWindow, *page.RankWindow)
+	require.Equal(t, []string{"0"}, rowIDs(page), "the resource past the window is not listed")
 
 	code, _, _ = getList(t, listHandler(lf, nil, &fakeRanker{err: errors.New("ch down")}), "min_risk=50")
 	require.Equal(t, http.StatusInternalServerError, code, "an unread ranking is an error, never an unfiltered page")

@@ -34,9 +34,12 @@ var assetTagKeyFacets = `SELECT k, uniqExact(id) AS n
 	WHERE ` + inventoryReadCond + `
 	GROUP BY k ORDER BY n DESC, k LIMIT ?`
 
-// assetTagValueFacets counts the values of one tag key. The candidates come
-// through the tag-key index; their current versions are collapsed by argMax
-// (a filtered read, so never FINAL) and gated. %s is the index predicate.
+// assetTagValueFacets counts the values of one tag key among live inventory.
+// The ids carrying the key in any stored version are read through the
+// tag-key index; each one's current version is collapsed by argMax (a
+// filtered read, so never FINAL), gated by inventoryReadCond, and counted only
+// when that version still carries the key. Args: the key three times (the
+// value read, the index probe, the current-version check) and the limit.
 var assetTagValueFacets = `SELECT v, uniqExact(id) AS n FROM (
 		SELECT id, argMax(type, synced_at) AS type, argMax(last_seen, synced_at) AS last_seen,
 			argMax(tags, synced_at) AS cur_tags, cur_tags[?] AS v

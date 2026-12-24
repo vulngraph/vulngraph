@@ -280,7 +280,7 @@ func TestAssetReadersApplyLiveness(t *testing.T) {
 		switch {
 		case f.MinScore > 0:
 			keySource = "FROM asset_current_with_derivations WHERE "
-		case len(f.IDIn) > 0 || indexed:
+		case len(f.IDIn) > 0 || indexed || pageFilter(f):
 			keySource = "GROUP BY id) WHERE "
 		}
 		require.Contains(t, q, keySource,

@@ -31,7 +31,11 @@ func TestCHRepo_AssetsPageReads(t *testing.T) {
 	web, eip, rds := p+"i-web", p+"eip", p+"rds"
 	pkg, img, wl, repoID := p+"pkg:deb/debian/openssl@3.5.6", p+"image/sha256:aa", p+"ecs-svc", p+"org/repo"
 	anchor := "aws:" + acctA
-	ids := []string{web, eip, rds, pkg, img, wl, repoID, anchor}
+	hex := fmt.Sprintf("%08x", uint32(time.Now().UnixNano()))
+	acctC := p + "acct-c"
+	efs, bareFS := "arn:aws:elasticfilesystem:eu-west-1:"+acctC+":file-system/fs-"+hex+"aa", "fs-"+hex+"bb"
+	role, lodash := p+"deploy", p+"pkg:npm/lodash@4.17.210"
+	ids := []string{web, eip, rds, pkg, img, wl, repoID, anchor, efs, bareFS, role, lodash}
 	t.Cleanup(func() {
 		in := "'" + strings.Join(ids, "','") + "'"
 		_ = ch.Exec(ctx, "ALTER TABLE assets DELETE WHERE id IN ("+in+")")
@@ -50,6 +54,10 @@ func TestCHRepo_AssetsPageReads(t *testing.T) {
 		asset(Asset{ID: wl, Name: p + "svc", Type: "ecs_service", Provider: ProviderAWS, AccountID: acctA}),
 		asset(Asset{ID: repoID, Name: p + "org/repo", Type: "github_repo", Provider: ProviderGitHub}),
 		asset(Asset{ID: anchor, Name: "payments-prod", Type: "cloud_account", Provider: ProviderAWS, AccountID: acctA}),
+		asset(Asset{ID: efs, Name: "shared", Type: "efs_file_system", Provider: ProviderAWS, AccountID: acctC}),
+		asset(Asset{ID: bareFS, Name: "scratch", Type: "fsx_file_system", Provider: ProviderAWS, AccountID: acctC}),
+		asset(Asset{ID: role, Name: "deploy", Type: "iam_role", Provider: ProviderAWS, AccountID: acctC}),
+		asset(Asset{ID: lodash, Name: p + "lodash", Type: "package", Metadata: map[string]string{"version": "4.17.210"}}),
 	}))
 	require.NoError(t, repo.UpsertEdges(ctx, []Edge{
 		{SrcID: img, SrcType: "container_image", DstID: pkg, DstType: "package", EdgeType: "runs_package"},
@@ -88,6 +96,14 @@ func TestCHRepo_AssetsPageReads(t *testing.T) {
 	require.ElementsMatch(t, []string{web}, list(Filter{Term: term(web)}), "an id")
 	require.ElementsMatch(t, []string{pkg}, list(Filter{Term: term(p + "openssl@3.5.6")}))
 	require.Empty(t, list(Filter{Term: term(p + "openssl@3.5.7")}), "another version")
+	require.Empty(t, list(Filter{Term: term(p + "lodash@4.17.21")}), "4.17.21 is not a prefix match of 4.17.210")
+	require.ElementsMatch(t, []string{lodash}, list(Filter{Term: term(p + "lodash@4.17.210")}))
+	// An AWS id finds the asset keyed by its ARN and the one keyed bare.
+	require.ElementsMatch(t, []string{efs}, list(Filter{Term: term("fs-" + hex + "aa")}))
+	require.ElementsMatch(t, []string{bareFS}, list(Filter{Term: term("fs-" + hex + "bb")}))
+	// An ARN finds a bare-keyed asset in its own account only.
+	require.ElementsMatch(t, []string{role}, list(Filter{Term: term("arn:aws:iam::" + acctC + ":role/" + role)}))
+	require.Empty(t, list(Filter{Term: term("arn:aws:iam::" + acctA + ":role/" + role)}), "another account's role of that name")
 	require.ElementsMatch(t, []string{repoID}, list(Filter{Term: term(p + "org/repo")}))
 	require.ElementsMatch(t, []string{img}, list(Filter{Term: term(p + "registry.example/app:v1")}))
 
@@ -103,10 +119,10 @@ func TestCHRepo_AssetsPageReads(t *testing.T) {
 	require.ElementsMatch(t, []string{web}, list(Filter{Exposure: PublicAccessPossible, Accounts: accounts}))
 	require.ElementsMatch(t, []string{web, rds}, list(Filter{Exposed: true, Accounts: accounts}))
 
-	require.ElementsMatch(t, []string{pkg, img}, list(Filter{Kind: KindSoftware, Search: p}))
+	require.ElementsMatch(t, []string{pkg, img, lodash}, list(Filter{Kind: KindSoftware, Search: p}))
 	require.ElementsMatch(t, []string{repoID}, list(Filter{Kind: KindCode, Search: p}))
 	require.ElementsMatch(t, []string{pkg, img}, list(Filter{Running: RunningFilter{State: RunningYes}, Search: p}))
-	require.Empty(t, list(Filter{Running: RunningFilter{State: RunningUnknown}, Search: p}))
+	require.ElementsMatch(t, []string{lodash}, list(Filter{Running: RunningFilter{State: RunningUnknown}, Search: p}), "installed nowhere recorded is unknown")
 	require.ElementsMatch(t, []string{web, eip}, list(Filter{Regions: []string{"eu-west-1"}, Accounts: accounts, Kind: KindResource}))
 	require.Len(t, list(Filter{Accounts: accounts, SeenWithin: time.Hour}), 5)
 

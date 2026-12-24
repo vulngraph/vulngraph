@@ -84,6 +84,10 @@ func TestParseSearch(t *testing.T) {
 		{"localhost:5000/app:dev", SearchImageRef, "localhost:5000/app:dev", "localhost:5000/app", "dev"},
 		// host:port is a listener, not an image
 		{"db.internal.example:5432", SearchHostname, "db.internal.example", "", ""},
+		{"localhost:8080", SearchHostname, "localhost", "", ""},
+		{"10.1.2.3:443", SearchIP, "10.1.2.3", "", ""},
+		{"[2001:db8::1]:443", SearchIP, "2001:db8::1", "", ""},
+		{"fs-0abc1234", SearchCloudID, "fs-0abc1234", "", ""},
 		// repositories
 		{"vulngraph/vulngraph", SearchRepo, "vulngraph/vulngraph", "", ""},
 		{"Org-1/repo.name_x", SearchRepo, "Org-1/repo.name_x", "", ""},

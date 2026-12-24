@@ -84,6 +84,15 @@ func ParseSearch(raw string) (SearchTerm, error) {
 		t.Kind, t.Value = SearchIP, addr.String()
 		return t, nil
 	}
+	if ap, err := netip.ParseAddrPort(s); err == nil {
+		// An address with a port is the address: a listener on it.
+		t.Kind, t.Value = SearchIP, ap.Addr().Unmap().WithZone("").String()
+		return t, nil
+	}
+	if host, port, ok := strings.Cut(lower, ":"); ok && host == "localhost" && allDigits(port) {
+		t.Kind, t.Value = SearchHostname, host
+		return t, nil
+	}
 	if p, err := netip.ParsePrefix(s); err == nil {
 		p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-unmapBits(p)).Masked()
 		minBits := minIPv4SearchBits
@@ -185,6 +194,16 @@ func packageCoords(s string) (name, version string, ok bool) {
 		return "", "", false
 	}
 	return name, version, true
+}
+
+// arnServiceAccount returns an ARN's service and account fields
+// (arn:partition:service:region:account:resource); either may be empty.
+func arnServiceAccount(arn string) (service, account string) {
+	parts := strings.SplitN(arn, ":", 6)
+	if len(parts) < 6 {
+		return "", ""
+	}
+	return strings.ToLower(parts[2]), parts[4]
 }
 
 // ARNResourceID returns the resource id at the end of an ARN, the form some

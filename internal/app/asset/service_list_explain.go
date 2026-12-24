@@ -28,8 +28,9 @@ func (l *Lister) explain(ctx context.Context, page *Page, term SearchTerm, ranke
 	}
 	top, topKnown := l.topFindings(ctx, ids)
 	claims, err := l.svc.ExposureClaims(ctx, ids)
+	exposureKnown := err == nil
 	if err != nil {
-		log.FromContext(ctx).Warn().Err(err).Msg("asset list: exposure claims unreadable; rows show no claim")
+		log.FromContext(ctx).Warn().Err(err).Msg("asset list: exposure claims unreadable; rows show exposure unknown")
 	}
 	owners, err := l.svc.ResolveOwners(ctx, assets, l.ownerKeys)
 	if err != nil {
@@ -49,6 +50,7 @@ func (l *Lister) explain(ctx context.Context, page *Page, term SearchTerm, ranke
 			it.Top = &tf
 		}
 		it.Exposure = claims[it.ID]
+		it.ExposureKnown = exposureKnown
 		it.Owner, it.OwnerKnown = owners[it.ID]
 		if hasFootprint(it.Type) {
 			if fpErr != nil {

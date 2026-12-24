@@ -17,8 +17,10 @@ type AssetListResponse struct {
 	NextCursor string             `json:"next_cursor,omitempty"`
 	// Sort is the order the page is in: last_seen, name, risk or findings.
 	Sort string `json:"sort"`
-	// RankWindow and RankTruncated describe a risk or findings order: how
-	// many ranked resources it covered, and whether the ranking stopped there.
+	// RankWindow and RankTruncated describe the finding store's ranking behind
+	// a risk or findings order or a finding filter (kev, must_fix, risk_band,
+	// min_risk): how many ranked resources it covered, and whether it stopped
+	// at its window, the estate-wide top 2000.
 	RankWindow    *int `json:"rank_window,omitempty"`
 	RankTruncated bool `json:"rank_truncated,omitempty"`
 	// ScanPartial: an environment filter read its bound before the page
@@ -32,6 +34,9 @@ type AssetRowResponse struct {
 	Kind Kind `json:"kind"`
 	// AccountName is the account's name when its anchor row names it.
 	AccountName string `json:"account_name,omitempty"`
+	// ExposureKnown false means the exposure claims could not be read: an
+	// absent exposure_tier is then unmeasured, not "no claim".
+	ExposureKnown bool `json:"exposure_known"`
 	// OwnerKnown false means the owner could not be resolved; owner is then
 	// absent and that is not "unowned" (source none is).
 	OwnerKnown bool `json:"owner_known"`
@@ -91,7 +96,8 @@ type groupResponse struct {
 }
 
 // List returns a page of the Assets list. Route: GET /api/assets with the
-// filters ParseListRequest reads. Every filter applies in every order.
+// filters ParseListRequest reads. The inventory filters apply in every order;
+// the ranked orders and finding filters are cut from the estate-wide ranking.
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	req, err := ParseListRequest(r.URL.Query())
 	if err != nil {
@@ -122,8 +128,6 @@ func ListProblem(err error) error {
 		return errs.InvalidInput("invalid cursor")
 	case errors.Is(err, ErrRankUnavailable):
 		return errs.Unavailable("sorting or filtering by findings needs the finding store, which is not available")
-	case errors.Is(err, ErrTooManyRisky):
-		return errs.Unprocessable("more than 2000 resources match the finding filters; narrow them (raise min_risk, add kev or risk_band)")
 	case errors.Is(err, ErrRunningUnmeasured):
 		var gap *RunningGapError
 		if errors.As(err, &gap) {
@@ -137,11 +141,13 @@ func ListProblem(err error) error {
 // NewListResponse shapes a page for the wire.
 func NewListResponse(p Page, req ListRequest) AssetListResponse {
 	resp := AssetListResponse{Items: make([]AssetRowResponse, 0, len(p.Items)), NextCursor: p.NextCursor, ScanPartial: p.ScanPartial}
+	if req.Rank != "" || req.Risk.Any() {
+		window := p.RankWindow
+		resp.RankWindow, resp.RankTruncated = &window, p.RankTruncated
+	}
 	switch {
 	case req.Rank != "":
 		resp.Sort = string(req.Rank)
-		window := p.RankWindow
-		resp.RankWindow, resp.RankTruncated = &window, p.RankTruncated
 	case req.Sort == SortName:
 		resp.Sort = "name"
 	default:
@@ -157,7 +163,7 @@ func rowResponse(it ListedAsset, names map[string]string) AssetRowResponse {
 	out := AssetRowResponse{
 		AssetResponse: toAssetResponse(it.Asset, it.Risk, it.RiskKnown),
 		Kind:          KindOf(it.Type), AccountName: names[it.AccountID],
-		OwnerKnown: it.OwnerKnown, WhyKnown: it.TopKnown, MatchedOn: it.Match,
+		OwnerKnown: it.OwnerKnown, WhyKnown: it.TopKnown, MatchedOn: it.Match, ExposureKnown: it.ExposureKnown,
 	}
 	out.ExposureTier = it.Exposure
 	if it.OwnerKnown {

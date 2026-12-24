@@ -158,6 +158,19 @@ func (s *Service) BlastCorrelated(ctx context.Context, id string) error {
 	return SweepCovers(Asset{ID: id, FirstDiscoveredAt: first}, sweep, s.now())
 }
 
+// CorrelationCurrent reports whether a full correlation sweep completed within
+// the edge freshness window (SweepFresh), over the cached marker read
+// BlastCorrelated uses. Without one every blast walk is unmeasured, so the
+// enrichment change gate hashes it: a finding scored while a sweep was current
+// must re-score, and rewrite its stored factors, once none is.
+func (s *Service) CorrelationCurrent(ctx context.Context) (bool, error) {
+	sweep, err := s.latestSweepCached(ctx)
+	if err != nil {
+		return false, fmt.Errorf("CorrelationCurrent: %w", err)
+	}
+	return SweepFresh(sweep, s.now()), nil
+}
+
 type firstSeenMemoKey struct{}
 
 // firstSeenMemo holds the first-seen times of the assets one unit of work

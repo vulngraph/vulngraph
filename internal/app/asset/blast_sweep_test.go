@@ -175,6 +175,31 @@ func TestBlastCorrelated_ReusesTheMarkerReadBriefly(t *testing.T) {
 	assert.Equal(t, 3, repo.sweepReads)
 }
 
+// CorrelationCurrent is the estate-wide half of SweepCovers over the same
+// cached marker read: a failed read is an error, never "current".
+func TestCorrelationCurrent(t *testing.T) {
+	repo := newFakeRepo()
+	svc := NewService(repo)
+	now := time.Now()
+	svc.now = func() time.Time { return now }
+
+	repo.sweepErr = errors.New("clickhouse: timeout")
+	_, err := svc.CorrelationCurrent(t.Context())
+	require.Error(t, err)
+
+	repo.sweepErr = nil
+	repo.sweep = Sweep{CompletedAt: now.Add(-time.Hour)}
+	current, err := svc.CorrelationCurrent(t.Context())
+	require.NoError(t, err)
+	assert.True(t, current)
+
+	repo.sweep = Sweep{CompletedAt: now.Add(-graphschema.EdgeFreshnessWindow - time.Minute)}
+	now = now.Add(sweepMarkerTTL)
+	current, err = svc.CorrelationCurrent(t.Context())
+	require.NoError(t, err)
+	assert.False(t, current, "no sweep within the freshness window is not current")
+}
+
 // The sweep check reads a first-seen time at most once per unit of work, and
 // not at all when the caller holds the asset row: the enrich path asks it for
 // every finding, and the scoring walk, the engine count and the must-fix axis

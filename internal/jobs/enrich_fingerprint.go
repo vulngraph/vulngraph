@@ -107,6 +107,7 @@ func observationDiff(changedAssets map[string]bool) finding.ObservationDiff {
 // are typically cache hits (zero the graph engine latency), but parallelism guards cold starts.
 func (w *EnrichWorker) fingerprintFor(ctx context.Context, f finding.Finding, prev enrichcache.GraphContext) (enrichcache.FingerprintInput, enrichcache.GraphContext) {
 	in := fingerprintInput(f)
+	in.CorrelationStale = w.correlationStale(ctx, f)
 	if w.graph == nil || f.ResourceID == "" {
 		return in, enrichcache.GraphContext{}
 	}
@@ -154,4 +155,18 @@ func (w *EnrichWorker) fingerprintFor(ctx context.Context, f finding.Finding, pr
 	}
 	wg.Wait()
 	return enrichcache.CarryForward(in, m, prev)
+}
+
+// correlationStale reports a read marker showing no current correlation sweep,
+// for a finding on a resource (the only kind with a blast walk). The scorer
+// then reads every blast radius unmeasured, so the fingerprint must move: a
+// version-only or change-gated skip would otherwise leave the stored factors
+// saying "0 reachable assets" until the freshness backstop. A failed read is
+// not a measurement and leaves the fingerprint as it was.
+func (w *EnrichWorker) correlationStale(ctx context.Context, f finding.Finding) bool {
+	if w.sweep == nil || f.ResourceID == "" {
+		return false
+	}
+	current, err := w.sweep.CorrelationCurrent(ctx)
+	return err == nil && !current
 }

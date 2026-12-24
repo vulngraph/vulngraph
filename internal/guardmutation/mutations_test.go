@@ -5408,6 +5408,20 @@ var mutations = []Mutation{
 		Why:  "a failed graph read hashes its zero value, so the fingerprint flaps on every outage and recovery",
 	},
 	{
+		Guard: "TestEnrichWorker_CorrelationGoingStaleReScoresACachedFinding", Pkg: "./internal/jobs",
+		File: "internal/jobs/enrich_fingerprint.go",
+		Old:  "\tin.CorrelationStale = w.correlationStale(ctx, f)\n",
+		New:  "",
+		Why:  "a finding scored while a correlation sweep was current keeps its fingerprint once none is, so its stored factors report the old blast count until the freshness backstop",
+	},
+	{
+		Guard: "TestEnrichWorker_CorrelationGoingStaleReScoresACachedFinding", Pkg: "./internal/jobs",
+		File: "internal/jobs/enrich_fingerprint.go",
+		Old:  "\treturn err == nil && !current\n",
+		New:  "\treturn !current || err != nil\n",
+		Why:  "an unreadable sweep marker flips the fingerprint, so every marker read blip re-scores the findings it touched",
+	},
+	{
 		Guard: "TestSupplyChain_TruncatedWalkNeverContained", Pkg: "./internal/app/enrich",
 		File: "internal/app/enrich/mustfix.go",
 		Old:  "\tcase repoTruncated:\n",

@@ -93,7 +93,7 @@ func TestNodeRowValuesLandOnTheRightColumns(t *testing.T) {
 		{
 			ID: "role-1", Name: "deployer", Type: "iam_role", Provider: "aws",
 			Region: "eu-west-1", AccountID: "222", RiskScore: 7,
-			Metadata: map[string]string{"trust_entry": "federated"},
+			Metadata: map[string]string{"trust_entry": "federated", "admin_known": "true", "is_admin": "true"},
 		},
 		{ID: "role-2", Name: "unused", Type: "iam_role", Provider: "aws", AccountID: "222", RiskScore: 3},
 		{
@@ -154,7 +154,7 @@ func TestNodeRowValuesLandOnTheRightColumns(t *testing.T) {
 		"score": int32(7), "type": "iam_role", "region": "eu-west-1",
 		"exposed": int32(0), "has_kev": int32(0), "exploitable": int32(0), "toxic_combo": int32(0),
 		"max_score": int32(55), "privesc_count": int32(3), "internet_hops": int32(1),
-		"trust_entry": "federated",
+		"trust_entry": "federated", "is_admin": int32(1), "admin_known": int32(1),
 	}, rowOf(NodeIamRole, "role-1"))
 
 	// A role nothing reaches is measured unreachable (the edge set is complete).

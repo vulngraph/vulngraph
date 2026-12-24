@@ -115,6 +115,12 @@ type AssetResponse struct {
 	// absent field is no claim, not "none". An absent field never means
 	// "none".
 	ExposureTier string `json:"exposure_tier,omitempty"`
+	// AdminKnown and IsAdmin are the CIEM admin signal of an AWS IAM role or
+	// user (AdminVerdict). admin_known is set on every such asset; is_admin
+	// only when admin_known is true, so an unknown principal never reads as
+	// "not admin". Both are absent on every other asset.
+	AdminKnown *bool `json:"admin_known,omitempty"`
+	IsAdmin    *bool `json:"is_admin,omitempty"`
 }
 
 type ownerResponse struct {
@@ -374,7 +380,7 @@ func (h *Handler) throughPods(ctx context.Context, br BlastRadius, depth int, di
 
 func toAssetResponse(a Asset, risk AssetRisk, riskKnown bool) AssetResponse {
 	env := ClassifyEnvironment(a)
-	return AssetResponse{
+	resp := AssetResponse{
 		Environment: env.Env, EnvironmentSource: env.Source,
 		ID: a.ID, Name: a.Name, Type: a.Type, Provider: string(a.Provider),
 		Region: a.Region, AccountID: a.AccountID, Endpoint: a.Endpoint,
@@ -383,6 +389,14 @@ func toAssetResponse(a Asset, risk AssetRisk, riskKnown bool) AssetResponse {
 		FindingCount: risk.Count, MaxScore: risk.MaxScore, RiskBand: risk.Band,
 		Tags: a.Tags, Metadata: WireMetadata(a.Metadata), LastSeen: a.LastSeen,
 	}
+	if AdminSignalApplies(a) {
+		isAdmin, known := AdminVerdict(a)
+		resp.AdminKnown = &known
+		if known {
+			resp.IsAdmin = &isAdmin
+		}
+	}
+	return resp
 }
 
 func writeJSON(ctx context.Context, w http.ResponseWriter, status int, v any) {

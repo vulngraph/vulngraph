@@ -5,12 +5,12 @@
 The node labels, properties and relationships the graph holds, the rules a Cypher query must
 follow, and worked examples. Agents read the same schema from `GET /api/graph/schema` and the MCP
 `get_graph_schema` tool, and can check a query with `validate_cypher` before running it.
-Schema fingerprint: `745fa600e8dc7905`.
+Schema fingerprint: `544ce4d141b31f40`.
 
 ## Query rules
 
 - Queries are read-only: CREATE, MERGE, SET, DELETE, DROP, COPY, ALTER, CALL and multiple statements are rejected
-- Flag fields (exposed, has_kev, exploitable, toxic_combo, public, expiring_soon, grants_admin) are INT32 — use = 1 not = true
+- Flag fields (exposed, has_kev, exploitable, toxic_combo, public, expiring_soon, is_admin, admin_known, grants_admin) are INT32 — use = 1 not = true
 - `Group` is a reserved word: always write the label backtick-escaped, (g:`Group`), and never alias anything AS group
 - Package, RunsPackage and DependsOn are not queryable through Cypher: package inventory is served on demand
 - Variable-length paths need an upper bound of at most 6, e.g. -[:CanAssume*1..3]->; always add LIMIT (max 200) when returning nodes
@@ -103,6 +103,8 @@ Asset types: `iam_role`, `iam_user`, `iam_group`, `gcp_service_account`, `azure_
 | `privesc_count` | int | number of open ciem_privesc findings (privilege-escalation techniques) on the resource |  |
 | `internet_hops` | int | attacker-movement distance from the internet: 0 = directly exposed, 1-3 = reachable in that many hops, -1 = measured unreachable within 3 hops, -2 = not measured (unknown, never unreachable) | -2, -1, 0, 1, 2, 3 |
 | `trust_entry` | string | who can assume the role, from its trust policy: public = wildcard, mixed, federated = IdP or OIDC only (human SSO and machine OIDC alike), cross_account, same_account, service = AWS services only; empty when not collected. Not a compensating control | public, mixed, federated, cross_account, same_account, service |
+| `is_admin` | flag | AWS iam_role/iam_user: 1 = unrestricted admin (Allow * on * that no boundary, SCP or Deny narrows), 0 = not. Only meaningful with admin_known = 1: admin is admin_known = 1 AND is_admin = 1, never a risk score |  |
+| `admin_known` | flag | 1 = is_admin was decided from fully read policies, boundary and SCPs; 0 = unknown (never not-admin) or not an AWS role/user |  |
 
 ### K8sWorkload
 
@@ -423,6 +425,17 @@ LIMIT 30
 MATCH (a:IamRole)-[r:CanEscalateTo]->(b:IamRole)
 RETURN a, r, b
 ORDER BY b.score DESC
+LIMIT 50
+```
+
+**Roles that can escalate to admin** (`roles-escalating-to-admin`). Roles and users, not admin themselves, with a CIEM escalation or trust-policy step to an AWS principal known to hold unrestricted admin. A principal whose admin signal is unknown (admin_known = 0) is never a target, so the list is a lower bound while any remain
+
+```cypher
+MATCH (a:IamRole)-[r:CanEscalateTo|CanAssume]->(t:IamRole)
+WHERE t.admin_known = 1 AND t.is_admin = 1
+  AND NOT (a.admin_known = 1 AND a.is_admin = 1)
+RETURN a, r, t
+ORDER BY a.score DESC
 LIMIT 50
 ```
 

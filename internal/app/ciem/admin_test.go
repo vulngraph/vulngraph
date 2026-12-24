@@ -1,0 +1,186 @@
+package ciem
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+)
+
+const adminAccount = "111"
+
+// policySet renders a collected policy list ({name,type,document}) the way the
+// AWS collector stores it in metadata["policies"].
+func policySet(t *testing.T, entries ...map[string]any) string {
+	t.Helper()
+	raw, err := json.Marshal(entries)
+	require.NoError(t, err)
+	return string(raw)
+}
+
+func policyEntry(t *testing.T, typ string, statements ...map[string]any) map[string]any {
+	t.Helper()
+	doc, err := json.Marshal(map[string]any{"Version": "2012-10-17", "Statement": statements})
+	require.NoError(t, err)
+	return map[string]any{"name": typ + "-policy", "type": typ, "document": string(doc)}
+}
+
+func allowStatement(action, resource any) map[string]any {
+	return map[string]any{"Effect": "Allow", "Action": action, "Resource": resource}
+}
+
+var (
+	allowAll     = allowStatement("*", "*")
+	allowIAM     = allowStatement("iam:*", "*")
+	allowS3Read  = allowStatement("s3:GetObject", "*")
+	allowAllMFA  = map[string]any{"Effect": "Allow", "Action": "*", "Resource": "*", "Condition": map[string]any{"Bool": map[string]any{"aws:MultiFactorAuthPresent": "true"}}}
+	allowNotIAM  = map[string]any{"Effect": "Allow", "NotAction": "iam:*", "Resource": "*"}
+	denyS3Delete = map[string]any{"Effect": "Deny", "Action": "s3:DeleteBucket", "Resource": "*"}
+)
+
+func adminPrincipal(id, typ string, policies string, meta map[string]string) asset.Asset {
+	m := map[string]string{"permission_boundary_complete": "true"}
+	if policies != "" {
+		m["policies"] = policies
+	}
+	for k, v := range meta {
+		m[k] = v
+	}
+	return asset.Asset{ID: id, Name: id, Type: typ, Provider: asset.ProviderAWS, AccountID: adminAccount, Metadata: m}
+}
+
+// The admin signal of an AWS role or user: admin only from an unrestricted
+// grant read in full, unknown whenever an unread or approximated piece of
+// evidence could be the difference, and "not admin" only when no grant could
+// be admin whatever the unread caps say.
+func TestAnalyze_AdminVerdict(t *testing.T) {
+	standalone := orgAsset(t, AWSOrganizationEvidence{AccountID: adminAccount, Applicability: "exempt", Reason: "standalone", Complete: true})
+	memberCapped := func(scp string) asset.Asset {
+		return orgAsset(t, orgMember(orgLevel(adminAccount, "r-root", scp), orgLevel("r-root", "", orgFullDocument)))
+	}
+	unknown := AdminVerdict{}
+	admin := AdminVerdict{IsAdmin: true, Known: true}
+	notAdmin := AdminVerdict{Known: true}
+	const slr = "arn:aws:iam::111:role/aws-service-role/sso.amazonaws.com/AWSServiceRoleForSSO"
+
+	for _, tc := range []struct {
+		name string
+		typ  string
+		id   string
+		pol  func(t *testing.T) string
+		meta map[string]string
+		org  *asset.Asset // nil: no organization evidence for the account
+		want AdminVerdict
+	}{
+		{name: "*:* identity grant", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) }, org: &standalone, want: admin},
+		{name: "AdministratorAccess as an action list", pol: func(t *testing.T) string {
+			return policySet(t, policyEntry(t, "identity", allowStatement([]string{"*"}, []string{"*"})))
+		}, org: &standalone, want: admin},
+		{name: "iam user with *:*", typ: "iam_user", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) }, org: &standalone, want: admin},
+		{name: "iam:* only is one step from admin, not admin", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowIAM)) }, org: &standalone, want: notAdmin},
+		{name: "NotAction allow widens to * but is not proof", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowNotIAM)) }, org: &standalone, want: unknown},
+		{name: "conditional *:* is not proof", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAllMFA)) }, org: &standalone, want: unknown},
+		{name: "explicit deny narrows *:*", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyS3Delete)) }, org: &standalone, want: notAdmin},
+		{name: "boundary limits *:* to s3", pol: func(t *testing.T) string {
+			return policySet(t, policyEntry(t, "identity", allowAll), policyEntry(t, "boundary", allowStatement("s3:*", "*")))
+		}, org: &standalone, want: notAdmin},
+		{name: "boundary of *:* leaves *:* whole", pol: func(t *testing.T) string {
+			return policySet(t, policyEntry(t, "identity", allowAll), policyEntry(t, "boundary", allowAll))
+		}, org: &standalone, want: admin},
+		{name: "boundary unread over *:*", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
+			meta: map[string]string{"permission_boundary_complete": "false"}, org: &standalone, want: unknown},
+		{name: "boundary unread over a read-only grant", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowS3Read)) },
+			meta: map[string]string{"permission_boundary_complete": "false"}, org: &standalone, want: notAdmin},
+		{name: "SCP unknown over *:*", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) }, want: unknown},
+		{name: "SCP unknown over a read-only grant", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowS3Read)) }, want: notAdmin},
+		{name: "SCP read and permitting everything", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
+			org: ptr(memberCapped(orgFullDocument)), want: admin},
+		{name: "SCP read and capping to one action", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
+			org: ptr(memberCapped(orgLambdaDocument)), want: notAdmin},
+		{name: "policies never read", pol: func(*testing.T) string { return "" }, org: &standalone, want: unknown},
+		{name: "policies unparseable", pol: func(*testing.T) string { return `{not json` }, org: &standalone, want: unknown},
+		{name: "an identity policy was unread", pol: func(t *testing.T) string {
+			return policySet(t, policyEntry(t, "identity", allowS3Read), map[string]any{"name": "unread", "type": "identity", "incomplete": true})
+		}, org: &standalone, want: unknown},
+		{name: "no grants at all", pol: func(*testing.T) string { return "[]" }, org: &standalone, want: notAdmin},
+		{name: "service-linked role: SCPs do not apply, *:* is admin", id: slr, pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
+			meta: map[string]string{"trust_entry": TrustEntryServiceOnly}, want: admin},
+		{name: "service-linked role: scoped grant is not admin without SCP evidence", id: slr, pol: func(t *testing.T) string { return scopedTrustPolicies(t, ssoReservedRoles) },
+			meta: map[string]string{"trust_entry": TrustEntryServiceOnly}, want: notAdmin},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			typ, id := tc.typ, tc.id
+			if typ == "" {
+				typ = "iam_role"
+			}
+			if id == "" {
+				id = "arn:aws:iam::111:" + typ[4:] + "/subject"
+			}
+			principal := adminPrincipal(id, typ, tc.pol(t), tc.meta)
+			in := []asset.Asset{principal}
+			if tc.org != nil {
+				in = append(in, *tc.org)
+			}
+			res := AnalyzeIAMAssets(context.Background(), in)
+			got, ok := res.Admin[id]
+			require.True(t, ok, "every AWS role and user gets an admin verdict")
+			require.Equal(t, tc.want, got)
+			if got.IsAdmin {
+				require.Equal(t, TierAdmin, res.Tiers[id].Tier, "is_admin is the admin tier, never a second definition")
+			}
+
+			stamped := []asset.Asset{principal}
+			StampAdmin(stamped, res.Admin)
+			isAdmin, known := asset.AdminVerdict(stamped[0])
+			require.Equal(t, tc.want, AdminVerdict{IsAdmin: isAdmin, Known: known}, "the stamp reads back as the verdict")
+			if !known {
+				require.NotContains(t, stamped[0].Metadata, asset.MetaIsAdmin, "an unknown principal carries no is_admin to misread")
+			}
+		})
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// The signal is stated for AWS roles and users only. A GCP service account,
+// an Azure principal or an IAM group gets no verdict, and the reader says
+// unknown for it whatever its metadata holds.
+func TestAnalyze_AdminVerdictOnlyForAWSRolesAndUsers(t *testing.T) {
+	group := adminPrincipal("arn:aws:iam::111:group/admins", "iam_group", `[]`, nil)
+	sa := asset.Asset{ID: "sa", Type: "gcp_service_account", Provider: asset.ProviderGCP, AccountID: "proj",
+		Metadata: map[string]string{"roles": "roles/owner", "permissions": "resourcemanager.projects.setIamPolicy", "permissions_complete": "true"}}
+	res := AnalyzeIAMAssets(context.Background(), []asset.Asset{group, sa})
+	require.Empty(t, res.Admin)
+
+	sa.Metadata[asset.MetaAdminKnown], sa.Metadata[asset.MetaIsAdmin] = "true", "true"
+	_, known := asset.AdminVerdict(sa)
+	require.False(t, known, "the reader never states the signal for a principal it does not apply to")
+}
+
+// The scored copies the sync folds into the observation carry the admin
+// signal, as they carry the tier.
+func TestAnalyze_ScoredAssetsCarryAdminSignal(t *testing.T) {
+	standalone := orgAsset(t, AWSOrganizationEvidence{AccountID: adminAccount, Applicability: "exempt", Reason: "standalone", Complete: true})
+	putter := adminPrincipal("arn:aws:iam::111:role/putter", "iam_role", policySet(t, policyEntry(t, "identity", allowStatement("iam:PutRolePolicy", "*"))), nil)
+	res := AnalyzeIAMAssets(context.Background(), []asset.Asset{putter, standalone})
+	require.NotEmpty(t, res.ScoredAssets)
+	for _, s := range res.ScoredAssets {
+		require.Equal(t, "true", s.Metadata[asset.MetaAdminKnown])
+		require.Equal(t, "false", s.Metadata[asset.MetaIsAdmin])
+	}
+}
+
+// StampAdmin copies metadata, and a principal that turns unknown loses an
+// is_admin left from an earlier verdict.
+func TestStampAdmin_CopiesAndClears(t *testing.T) {
+	shared := map[string]string{asset.MetaIsAdmin: "true", asset.MetaAdminKnown: "true"}
+	assets := []asset.Asset{{ID: "a", Metadata: shared}, {ID: "b", Metadata: shared}}
+	StampAdmin(assets, map[string]AdminVerdict{"a": {}})
+	require.Equal(t, "false", assets[0].Metadata[asset.MetaAdminKnown])
+	require.NotContains(t, assets[0].Metadata, asset.MetaIsAdmin)
+	require.Equal(t, "true", shared[asset.MetaIsAdmin], "stamping one asset must not leak through a shared map")
+	require.Equal(t, "true", assets[1].Metadata[asset.MetaIsAdmin])
+}

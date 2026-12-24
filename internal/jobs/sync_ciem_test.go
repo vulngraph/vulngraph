@@ -193,6 +193,9 @@ func TestAnalyzeIAM_SCPReadErrorRetainsCandidatesWithUnknownCoverage(t *testing.
 				require.Equal(t, ciem.TierUnknown, a.Metadata[ciem.MetaPrivilegeTier])
 				require.Equal(t, "false", a.Metadata[ciem.MetaAWSOrganizationComplete])
 				require.False(t, ciem.Graded(a))
+				_, known := asset.AdminVerdict(a)
+				require.False(t, known, "an admin grant under unread SCPs is unknown, never not-admin")
+				require.Equal(t, "false", a.Metadata[asset.MetaAdminKnown])
 			}
 			// The roles hold Allow * on *: unknown SCPs retain their paths (they
 			// grade the tier and score the node), but an identity that already
@@ -235,6 +238,9 @@ func TestAnalyzeIAM_ObservedOrganizationAndServiceLinkedControls(t *testing.T) {
 			require.Empty(t, partial)
 			require.True(t, ciem.Graded(swept[0]))
 			require.Equal(t, tc.admin, swept[0].Metadata[ciem.MetaPrivilegeTier] == ciem.TierAdmin)
+			isAdmin, known := asset.AdminVerdict(swept[0])
+			require.True(t, known, "read SCPs decide the admin signal")
+			require.Equal(t, tc.admin, isAdmin, "the persisted admin signal is the admin tier")
 			found := false
 			for _, path := range result.Paths {
 				if path.Rule.ID == "aws-privesc-11" {

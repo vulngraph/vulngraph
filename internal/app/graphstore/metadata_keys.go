@@ -26,6 +26,7 @@ import (
 //
 // Keep sorted — the guard test compares against a sorted derivation.
 var SyncMetadataKeys = []string{
+	"admin_known",         // IamRole admin signal: is_admin was decided (ciem.StampAdmin)
 	"classification",      // storage node data classification
 	"days_until_expiry",   // certificate expiry (appendCertValues)
 	"ecosystem",           // package node
@@ -35,6 +36,7 @@ var SyncMetadataKeys = []string{
 	"grants_admin",        // trust/permission node
 	"ingress",             // security-group ingress rules (securityGroupPublicTier)
 	"ingress_rules",       // security-group ingress rule count: "0" is read and empty
+	"is_admin",            // IamRole admin signal, read only beside admin_known
 	"public",              // config-level public exposure (assetPublic)
 	"public_access",       // public tier: confirmed vs possible (assetPublicTier)
 	"publicly_accessible", // RDS/CloudSQL network reachability

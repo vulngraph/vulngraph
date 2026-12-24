@@ -11,7 +11,8 @@ import (
 
 // digestCharCap keeps the digest under about 4k tokens (≈4 chars a token), so
 // an agent can afford to read it before every session. Raise it deliberately.
-const digestCharCap = 16000
+// 16500: the IamRole admin signal (is_admin, admin_known).
+const digestCharCap = 16500
 
 func TestDigestSizeCap(t *testing.T) {
 	assert.LessOrEqual(t, len(Digest()), digestCharCap, "the agent digest outgrew its cap")

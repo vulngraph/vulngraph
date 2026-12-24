@@ -239,3 +239,39 @@ func TestGetAssetContext_AssetBlockIsTheRESTDetail(t *testing.T) {
 		})
 	}
 }
+
+// roleAssets serves one AWS role carrying the given metadata.
+type roleAssets struct {
+	fakeAssets
+	meta map[string]string
+}
+
+func (r roleAssets) GetInventory(_ context.Context, id string) (asset.Asset, error) {
+	return asset.Asset{ID: id, Name: id, Type: "iam_role", Provider: asset.ProviderAWS, AccountID: "111", Metadata: r.meta}, nil
+}
+
+// The asset block states an AWS role's admin signal as the REST detail does:
+// admin_known always, is_admin only when it is known.
+func TestGetAssetContext_AdminSignal(t *testing.T) {
+	for name, tc := range map[string]struct {
+		meta  map[string]string
+		known bool
+		admin any // nil: absent
+	}{
+		"admin":     {map[string]string{asset.MetaAdminKnown: "true", asset.MetaIsAdmin: "true"}, true, true},
+		"not admin": {map[string]string{asset.MetaAdminKnown: "true", asset.MetaIsAdmin: "false"}, true, false},
+		"unknown":   {map[string]string{asset.MetaAdminKnown: "false", asset.MetaIsAdmin: "true"}, false, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := NewHandler(roleAssets{meta: tc.meta}, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
+				WithLimits(unlimited{}, unlimited{})
+			a := fencedBody(t, callTool(t, viewerCtx(), h, "get_asset_context", map[string]any{"asset_id": "arn:aws:iam::111:role/r"}))["asset"].(map[string]any)
+			require.Equal(t, tc.known, a["admin_known"])
+			if tc.admin == nil {
+				require.NotContains(t, a, "is_admin", "an unknown admin signal is never stated as not admin")
+			} else {
+				require.Equal(t, tc.admin, a["is_admin"])
+			}
+		})
+	}
+}

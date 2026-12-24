@@ -2847,6 +2847,10 @@ export interface components {
              * @enum {string}
              */
             exposure_tier?: "confirmed" | "possible" | "none" | "unknown";
+            /** @description Present on every AWS IAM role and user, absent on every other asset. true when CIEM decided is_admin from the principal's fully read identity policies, permissions boundary and service control policies. false means unknown (a policy, the boundary or the SCPs could not be read or evaluated well enough to tell), never "not admin". */
+            admin_known?: boolean;
+            /** @description Present only when admin_known is true. true when the principal holds unrestricted administrator authority: an Allow of every action on every resource that no permissions boundary, SCP or explicit Deny narrows. */
+            is_admin?: boolean;
         };
         /** @description The asset's worst open finding (by score, a KEV breaking ties) and the signals across all its open findings. max_score on the row is this finding's score. */
         AssetWhy: {

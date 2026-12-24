@@ -489,6 +489,19 @@ components:
             written found no edge. Anything less is `unknown`: an
             unreadable edge or sweep record, a type no rule evaluates, a resource the collector
             could not grade, or a stale or missing sweep. An edge with no tier counts as possible.
+        admin_known:
+          type: boolean
+          description: >-
+            Present on every AWS IAM role and user, absent on every other asset. true when CIEM
+            decided is_admin from the principal's fully read identity policies, permissions boundary
+            and service control policies. false means unknown (a policy, the boundary or the SCPs
+            could not be read or evaluated well enough to tell), never "not admin".
+        is_admin:
+          type: boolean
+          description: >-
+            Present only when admin_known is true. true when the principal holds unrestricted
+            administrator authority: an Allow of every action on every resource that no permissions
+            boundary, SCP or explicit Deny narrows.
     OwnerSource:
       type: string
       description: >-

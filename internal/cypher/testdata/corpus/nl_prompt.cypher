@@ -24,6 +24,13 @@ MATCH (a:IamRole)-[r:CanEscalateTo]->(b:IamRole)
 RETURN a, r, b
 ORDER BY b.score DESC LIMIT 50
 
+// vulngraph-corpus: which IAM roles can escalate to admin
+MATCH (a:IamRole)-[r:CanEscalateTo|CanAssume]->(t:IamRole)
+WHERE t.admin_known = 1 AND t.is_admin = 1
+  AND NOT (a.admin_known = 1 AND a.is_admin = 1)
+RETURN a, r, t
+ORDER BY a.score DESC LIMIT 50
+
 // vulngraph-corpus: which github repos can assume AWS roles via OIDC
 MATCH (repo:Repo)-[f:FederatedAccess]->(role:IamRole)
 RETURN repo, f, role

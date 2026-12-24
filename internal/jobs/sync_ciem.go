@@ -34,7 +34,8 @@ type assetReader interface {
 }
 
 // analyzeIAM runs the CIEM engine over a sweep and stamps each identity's
-// privilege tier onto assets in place. It runs BEFORE the fingerprint, diff and
+// privilege tier, and each AWS role's and user's admin signal, onto assets in
+// place. It runs BEFORE the fingerprint, diff and
 // ingest so the tier is part of the persisted asset and of its content hash: a
 // tier change re-checks the principal, and the posture checks — which only see
 // collector output — can read it.
@@ -88,6 +89,7 @@ func analyzeIAM(ctx context.Context, store assetReader, assets []asset.Asset) ([
 	}
 	ciem.StampAWSOrganizationCoverage(assets, result.OrganizationPolicyCoverage)
 	ciem.StampTiers(assets, result.Tiers)
+	ciem.StampAdmin(assets, result.Admin)
 	return input, result, unread, nil
 }
 

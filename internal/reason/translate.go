@@ -100,6 +100,13 @@ A: MATCH (a:IamRole)-[r:CanEscalateTo]->(b:IamRole)
 RETURN a, r, b
 ORDER BY b.score DESC LIMIT 50
 
+Q: which IAM roles can escalate to admin
+A: MATCH (a:IamRole)-[r:CanEscalateTo|CanAssume]->(t:IamRole)
+WHERE t.admin_known = 1 AND t.is_admin = 1
+  AND NOT (a.admin_known = 1 AND a.is_admin = 1)
+RETURN a, r, t
+ORDER BY a.score DESC LIMIT 50
+
 Q: which github repos can assume AWS roles via OIDC
 A: MATCH (repo:Repo)-[f:FederatedAccess]->(role:IamRole)
 RETURN repo, f, role

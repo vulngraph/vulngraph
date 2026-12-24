@@ -5804,6 +5804,7 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "module:internal/app/ciem/admin.go",
         "module:internal/app/ciem/aws_organization.go",
         "module:internal/app/ciem/azure_rbac.go",
         "module:internal/app/ciem/azure_scope.go",
@@ -6150,6 +6151,7 @@
       "status": "partial",
       "entries": [
         "module:internal/app/asset/account_iac.go",
+        "module:internal/app/asset/admin.go",
         "module:internal/app/asset/blast_lower_bound.go",
         "module:internal/app/asset/change.go",
         "module:internal/app/asset/codeowners.go",

@@ -456,3 +456,37 @@ test("the list row and the asset page name the same exposure the same way", asyn
   expect(within(listRow).getByText("Possibly internet-exposed").title).toBe(pageLabels[0]!.closest("[title]")?.getAttribute("title"));
   expect(listRow.textContent).not.toMatch(/internet\?/i);
 });
+
+test("an AWS role states its admin signal, and unknown is never no", async () => {
+  for (const [signal, want] of [
+    [{ admin_known: true, is_admin: true }, "yes — unrestricted (every action, every resource)"],
+    [{ admin_known: true, is_admin: false }, "no"],
+    [{ admin_known: false }, "unknown — policies, boundary or SCPs not fully read"],
+  ] as const) {
+    const role = { ...asset, id: "role-a", name: "deployer", type: "iam_role", ...signal };
+    server.use(
+      meHandler("viewer"),
+      http.get("/api/assets/role-a", () => HttpResponse.json(role)),
+      http.get("/api/assets/role-a/blast-radius", () =>
+        HttpResponse.json({ seed_id: "role-a", max_depth: 2, truncated: false, sentinels: [], assets: [role], edges: [] }),
+      ),
+    );
+    const { unmount } = renderApp("/investigate/assets/role-a");
+    const row = (await screen.findByText("Administrator")).closest("div")!;
+    expect(within(row).getByText(want)).toBeInTheDocument();
+    unmount();
+  }
+});
+
+test("an asset the admin signal does not apply to shows no administrator row", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/i-1", () => HttpResponse.json(asset)),
+    http.get("/api/assets/i-1/blast-radius", () =>
+      HttpResponse.json({ seed_id: "i-1", max_depth: 2, truncated: false, sentinels: [], assets: [asset], edges: [] }),
+    ),
+  );
+  renderApp("/investigate/assets/i-1");
+  expect(await screen.findByRole("heading", { name: "web-server" })).toBeInTheDocument();
+  expect(screen.queryByText("Administrator")).not.toBeInTheDocument();
+});

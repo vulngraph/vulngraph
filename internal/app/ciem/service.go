@@ -27,6 +27,9 @@ type AnalysisResult struct {
 	// Tiers is the privilege tier of every IAM asset in the input, keyed by
 	// asset id; StampTiers writes them onto the assets.
 	Tiers map[string]TierVerdict
+	// Admin is the admin signal of every AWS IAM role and user in the input,
+	// keyed by asset id; StampAdmin writes them onto the assets.
+	Admin map[string]AdminVerdict
 
 	// pending are the assume-chain findings, kept so ResolveExternalTargets
 	// can re-decide the unknown ones against other connectors' principals.
@@ -97,9 +100,13 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 	// aws-privesc-19/-28's scope names an EC2 instance, not a principal, so
 	// resolveTargetPrincipals can never resolve it; see resolveSSMInstanceTargets.
 	ec2Roles := ec2InstanceRoleByID(assets)
+	result.Admin = map[string]AdminVerdict{}
 	for _, a := range assets {
 		if !isIAMAsset(a.Type) {
 			continue
+		}
+		if asset.AdminSignalApplies(a) {
+			result.Admin[a.ID] = AdminVerdict{} // unknown until the evaluation below decides it
 		}
 		p, err := principalFromAsset(a)
 		if err != nil {
@@ -113,6 +120,9 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 		if err != nil {
 			unevaluable[a.ID] = true
 			continue // the main pass logs and skips this asset too
+		}
+		if asset.AdminSignalApplies(a) {
+			result.Admin[a.ID] = awsAdminVerdict(a, p.Policies, perms, result.OrganizationPolicyCoverage[a.ID])
 		}
 		if a.Provider == asset.ProviderAWS {
 			adminEscalationProven[a.ID] = awsGuardrailsPermitAdmin(p.Policies)
@@ -201,6 +211,7 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 	result.Tiers = classifyTiers(assets, tierByAsset, pathsByAsset, adminEscalationProven, unevaluable)
 	// The analysis result carries the same tier interpretation as its scores.
 	StampTiers(result.ScoredAssets, result.Tiers)
+	StampAdmin(result.ScoredAssets, result.Admin)
 	return result
 }
 

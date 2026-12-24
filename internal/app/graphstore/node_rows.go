@@ -127,8 +127,11 @@ func appendNodeValues(vals []any, label string, a *asset.Asset, sig NodeSignals)
 		vals = appendSignalValues(vals, sig)
 		// Inbound assumability (collector trust_entry): public/mixed/federated/
 		// cross_account/same_account/service — lets Cypher and narratives see
-		// that a privesc-capable role is IdP- or cross-account-gated.
-		return append(vals, a.Metadata["trust_entry"])
+		// that a privesc-capable role is IdP- or cross-account-gated. The admin
+		// signal is CIEM's stamp (ciem.StampAdmin): is_admin loads 1 only beside
+		// admin_known 1, so an unknown principal is never an admin row.
+		known := a.Metadata["admin_known"] == "true"
+		return append(vals, a.Metadata["trust_entry"], b2i(known && a.Metadata["is_admin"] == "true"), b2i(known))
 	case NodeRepo:
 		return append(vals, a.ID, a.Name, string(a.Provider))
 	case NodePackage:

@@ -55,6 +55,13 @@ RETURN a, b
 ORDER BY b.score DESC
 LIMIT 50
 
+// vulngraph-corpus: roles_escalating_to_admin
+MATCH p = (a:IamRole)-[:CanEscalateTo|CanAssume*1..2]->(t:IamRole)
+WHERE t.admin_known = 1 AND t.is_admin = 1
+  AND NOT (a.admin_known = 1 AND a.is_admin = 1)
+RETURN p
+LIMIT 50
+
 // vulngraph-corpus: iam_privilege_escalation
 MATCH (workload:Asset)-[:ExecutesAs|HasRole]->(start:IamRole)
 MATCH (start)-[:CanAssume]->(target:IamRole)

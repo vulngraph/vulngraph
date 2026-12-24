@@ -312,7 +312,7 @@ test("disk scan: a server refusal renders visibly", async () => {
 // A GitHub sync its time budget cut short is in progress, amber, with when each
 // part was last read in full; never a red failure.
 test("a budget-limited sync renders as in progress, with its last full reads", async () => {
-  const note = "collection stopped during the repository source scan: read 433 of 1044 repositories; the next sync continues with the rest (611 not read this sweep are read first)";
+  const note = "collection stopped during the repository source scan: read 400 of 1000 repositories; the next sync continues with the rest (600 not read this sweep are read first)";
   server.use(
     meHandler("viewer"),
     http.get("/api/connectors", () =>

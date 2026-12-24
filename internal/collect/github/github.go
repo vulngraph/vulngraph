@@ -261,7 +261,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		log.FromContext(ctx).Warn().Int("read", sbomRollup.read).Int("deferred", sbomRollup.skipped).
 			Int("rate_limited", sbomRollup.rateLimited).Int("not_enabled", sbomRollup.notEnabled).
 			Int("failed", sbomRollup.failed).Msg("github: sbom sweep left repositories unread")
-		if sbomRollup.failed > 0 {
+		if sbomRollup.gap() {
 			causes.gap(reason)
 		} else {
 			causes.budget(reason)

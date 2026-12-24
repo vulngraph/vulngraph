@@ -183,7 +183,7 @@ func TestCollectPackages_RetryDelaysAreRemembered(t *testing.T) {
 		{
 			"failed read", http.StatusInternalServerError,
 			func(n int) sbomRollup { return sbomRollup{failed: n} },
-			func(n int) sbomRollup { return sbomRollup{skipped: n} },
+			func(n int) sbomRollup { return sbomRollup{backoff: n} },
 			"unknown",
 		},
 		{
@@ -289,11 +289,15 @@ func TestSBOMRollup(t *testing.T) {
 		{"nothing to read", sbomRollup{}, 0, ""},
 		{
 			"deferred by budget", sbomRollup{read: 7, skipped: 3}, 3,
-			"SBOM read for 7 of 10 readable repositories; 3 deferred to later sweeps by the per-sweep read budget or a retry delay; the others report sbom_coverage unknown",
+			"SBOM read for 7 of 10 readable repositories; 3 deferred to later sweeps by the per-sweep read budget; the others report sbom_coverage unknown",
 		},
 		{
 			"every class", sbomRollup{read: 1, skipped: 2, rateLimited: 3, notEnabled: 4, failed: 5}, 10,
-			"SBOM read for 1 of 11 readable repositories; 2 deferred to later sweeps by the per-sweep read budget or a retry delay, 3 stopped by GitHub rate limits, 5 failed; the others report sbom_coverage unknown; 4 more have no dependency graph enabled (sbom_coverage not_enabled) and are not covered",
+			"SBOM read for 1 of 11 readable repositories; 2 deferred to later sweeps by the per-sweep read budget, 3 stopped by GitHub rate limits, 5 failed; the others report sbom_coverage unknown; 4 more have no dependency graph enabled (sbom_coverage not_enabled) and are not covered",
+		},
+		{
+			"in a retry delay after a failure", sbomRollup{read: 4, backoff: 1}, 1,
+			"SBOM read for 4 of 5 readable repositories; 1 in their retry delay after a failed read; the others report sbom_coverage unknown",
 		},
 		{
 			"none read", sbomRollup{failed: 2}, 2,
@@ -319,10 +323,28 @@ func TestSBOMCoverageVocabularyMatchesTheAssetDomain(t *testing.T) {
 
 func TestSBOMRollupCountsEveryOutcomeOnce(t *testing.T) {
 	var r sbomRollup
-	for _, o := range []sbomOutcome{sbomRead, sbomRateLimited, sbomNotEnabled, sbomFailed, sbomSkipped, sbomSkipped} {
+	for _, o := range []sbomOutcome{sbomRead, sbomRateLimited, sbomNotEnabled, sbomFailed, sbomSkipped, sbomSkipped, sbomBackoff} {
 		r.add(o)
 	}
-	require.Equal(t, sbomRollup{read: 1, rateLimited: 1, notEnabled: 1, failed: 1, skipped: 2}, r)
+	require.Equal(t, sbomRollup{read: 1, rateLimited: 1, notEnabled: 1, failed: 1, skipped: 2, backoff: 1}, r)
+}
+
+// A repository in its retry delay after a failed read is a gap, not a budget:
+// counted as deferred, it read as in progress for the whole delay and again
+// on every failure after it.
+func TestSBOMRollup_RetryDelayAfterAFailureIsAGap(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		r    sbomRollup
+		gap  bool
+	}{
+		{"read budget only", sbomRollup{read: 3, skipped: 9}, false},
+		{"rate limited", sbomRollup{read: 3, rateLimited: 2}, false},
+		{"in a retry delay", sbomRollup{read: 3, backoff: 1}, true},
+		{"failed this sweep", sbomRollup{read: 3, failed: 1}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) { require.Equal(t, tc.gap, tc.r.gap()) })
+	}
 }
 
 func TestCollect_SBOMRollupReachesThePartialReasons(t *testing.T) {

@@ -236,6 +236,11 @@ func TestSyncPartialCause(t *testing.T) {
 	budget := func(read, unread []string) collect.Result {
 		return collect.Result{Partial: true, BudgetOnly: true, ReadScopes: read, UnreadScopes: unread}
 	}
+	unreachable := func(region string) collect.Result {
+		res := budget([]string{"eu-west-1"}, []string{region})
+		res.UnreachableScopes = []string{region}
+		return res
+	}
 	for _, tc := range []struct {
 		name       string
 		res        collect.Result
@@ -251,9 +256,9 @@ func TestSyncPartialCause(t *testing.T) {
 		{"a never-read scope on a new connector", budget([]string{"org/a"}, []string{"org/new"}), true, recent, connector.PartialCauseBudget},
 		{"the collector named a gap", collect.Result{Partial: true, ReadScopes: []string{"org/a"}}, true, old, ""},
 		{"the sync added a cause (CIEM)", budget([]string{"org/a"}, nil), false, old, ""},
-		{"an unreachable region is named, whatever its age",
-			collect.Result{Partial: true, BudgetOnly: true, ReadScopes: []string{"eu-west-1"},
-				UnreadScopes: []string{"me-south-1"}, UnreachableScopes: []string{"me-south-1"}}, true, old, connector.PartialCauseUnreachable},
+		{"a region unreachable since a recent full read", unreachable("org/a"), true, old, connector.PartialCauseUnreachable},
+		{"a region unreachable past the window is a gap", unreachable("org/stuck"), true, old, ""},
+		{"a region never read, on an old connector", unreachable("me-south-1"), true, old, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, syncPartialCause(tc.res, tc.onlyBudget, reads, tc.created, now))
@@ -424,4 +429,18 @@ func TestScopeReads_StoreFailuresFallBackToThePlainOrder(t *testing.T) {
 	failing := &fakeScopeReadStore{setErr: errors.New("connection refused")}
 	recordScopeReads(ctx, failing, "conn", []string{"r1"}, time.Unix(1, 0))
 	assert.Equal(t, 1, failing.writes, "a failed write is logged, not fatal")
+}
+
+// A region unreachable past the window is partial, and the note says since
+// when, so an egress rule that always blocks a region is not in progress forever.
+func TestUnreachableSince(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	created := now.Add(-30 * 24 * time.Hour)
+	reads := map[string]time.Time{"eu-west-1": now.Add(-2 * time.Hour), "me-south-1": time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC)}
+	res := collect.Result{UnreachableScopes: []string{"eu-west-1", "me-south-1", "af-south-1"}}
+	assert.Equal(t, "region me-south-1 unreachable since 2026-11-20T08:00:00Z (its last full read); "+
+		"region af-south-1 unreachable and never read in full", unreachableSince(res, reads, created, now))
+	assert.Empty(t, unreachableSince(collect.Result{UnreachableScopes: []string{"af-south-1"}}, reads, now.Add(-time.Hour), now),
+		"a young connector has not had the window yet")
+	assert.Empty(t, unreachableSince(collect.Result{}, reads, created, now))
 }

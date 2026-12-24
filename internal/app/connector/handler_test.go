@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -229,10 +230,31 @@ func TestListHandler_ScopeReadsAndPartialCause(t *testing.T) {
 	require.Equal(t, string(HealthInProgress), got.Health)
 	require.Equal(t, string(PartialCauseBudget), got.PartialCause)
 	require.Equal(t, []ScopeReadResponse{{Scope: "org/a", ReadAt: older}, {Scope: "org/b", ReadAt: newer}}, got.ScopeReads)
+	require.Equal(t, 2, got.ScopeReadsTotal)
 	require.False(t, got.ScopeReadsUnknown)
 
 	repo.scopeReadsErr = errors.New("pg down")
 	got = list()[0]
 	require.Empty(t, got.ScopeReads)
 	require.True(t, got.ScopeReadsUnknown)
+}
+
+// An installation with thousands of repositories lists only the parts read
+// longest ago, with the total.
+func TestListHandler_ScopeReadsAreBounded(t *testing.T) {
+	svc, _ := newTestService(t)
+	h := NewHandler(svc, &fakeSyncer{})
+	c, err := svc.Create(context.Background(), TypeGitHub, "org", map[string]string{"app_id": "1", "installation_id": "2", "private_key_pem": "KEY"}, "")
+	require.NoError(t, err)
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for i := range MaxListedScopeReads + 10 {
+		require.NoError(t, svc.RecordScopeReads(context.Background(), c.ID, []string{fmt.Sprintf("org/r%03d", i)}, base.Add(time.Duration(i)*time.Minute)))
+	}
+	rec := httptest.NewRecorder()
+	h.List(rec, httptest.NewRequest(http.MethodGet, "/api/connectors", nil))
+	var got []ConnectorResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Len(t, got[0].ScopeReads, MaxListedScopeReads)
+	require.Equal(t, MaxListedScopeReads+10, got[0].ScopeReadsTotal)
+	require.Equal(t, "org/r000", got[0].ScopeReads[0].Scope, "the oldest first")
 }

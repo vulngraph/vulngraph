@@ -10152,8 +10152,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSBOMRollup", Pkg: "./internal/collect/github",
 		File: "internal/collect/github/sbom_budget.go",
-		Old:  "\treturn r.rateLimited + r.failed + r.skipped\n",
-		New:  "\treturn r.rateLimited + r.failed\n",
+		Old:  "\treturn r.rateLimited + r.failed + r.skipped + r.backoff\n",
+		New:  "\treturn r.rateLimited + r.failed + r.backoff\n",
 		Why: "repositories deferred by the read budget are not counted unread, so a sweep that read a fraction of the " +
 			"estate reports no reason and the connector reads healthy",
 	},
@@ -10196,7 +10196,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCollect_SBOMRollupReachesThePartialReasons", Pkg: "./internal/collect/github",
 		File: "internal/collect/github/github.go",
-		Old:  "\t\tif sbomRollup.failed > 0 {\n\t\t\tcauses.gap(reason)\n\t\t} else {\n\t\t\tcauses.budget(reason)\n\t\t}\n",
+		Old:  "\t\tif sbomRollup.gap() {\n\t\t\tcauses.gap(reason)\n\t\t} else {\n\t\t\tcauses.budget(reason)\n\t\t}\n",
 		New:  "\t\t_ = reason\n",
 		Why: "the SBOM rollup is logged but never reaches the connector, so an operator sees a partial sweep with no " +
 			"reason",
@@ -10298,15 +10298,15 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSyncRecordsTheCollectorsPartialReasons", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync.go",
-		Old:  "syncNote(partialNote, res.PartialReasons, ciemUnread)",
-		New:  "syncNote(partialNote, nil, ciemUnread)",
+		Old:  "syncNote(partialNote, res.PartialReasons, ciemUnread, unreachableSince(res, reads, c.CreatedAt, now))",
+		New:  "syncNote(partialNote, nil, ciemUnread, unreachableSince(res, reads, c.CreatedAt, now))",
 		Why:  "a sync records its note from the deadline alone, so a connector missing a permission shows as healthy",
 	},
 	{
 		Guard: "TestSyncRecordsTheCollectorsPartialReasons", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync.go",
-		Old:  "syncNote(partialNote, res.PartialReasons, ciemUnread)",
-		New:  "syncNote(partialNote, res.PartialReasons, \"\")",
+		Old:  "syncNote(partialNote, res.PartialReasons, ciemUnread, unreachableSince(res, reads, c.CreatedAt, now))",
+		New:  "syncNote(partialNote, res.PartialReasons, \"\", unreachableSince(res, reads, c.CreatedAt, now))",
 		Why:  "a sweep CIEM made partial (its SCP evidence unreadable) records no reason, so the connector shows only the generic fallback note",
 	},
 	{
@@ -10595,8 +10595,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSBOMRollup_NotEnabledRepositoriesNeverKeepASweepPartial", Pkg: "./internal/collect/github",
 		File: "internal/collect/github/sbom_budget.go",
-		Old:  "\treturn r.rateLimited + r.failed + r.skipped\n",
-		New:  "\treturn r.rateLimited + r.notEnabled + r.failed + r.skipped\n",
+		Old:  "\treturn r.rateLimited + r.failed + r.skipped + r.backoff\n",
+		New:  "\treturn r.rateLimited + r.notEnabled + r.failed + r.skipped + r.backoff\n",
 		Why: "repositories with the dependency graph off are counted as waiting to be read, so every sweep of an " +
 			"installation with one of them is partial for good",
 	},
@@ -11123,8 +11123,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSyncPartialCause", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_budget.go",
-		Old:  "\t\tif now.Sub(last) > connector.DefaultStaleAfter {\n",
-		New:  "\t\tif false {\n",
+		Old:  "\t\tif now.Sub(lastFullRead(reads, s, created)) > connector.DefaultStaleAfter {\n",
+		New:  "\t\tif false && now.Sub(lastFullRead(reads, s, created)) > connector.DefaultStaleAfter {\n",
 		Why:  "a scope no sweep reaches any more (one repository too big for the budget) reads as in progress forever",
 	},
 	{
@@ -11147,6 +11147,56 @@ var mutations = []Mutation{
 		Old:  "\t\tout.gap(fmt.Sprintf(\"GitHub alert reads failed",
 		New:  "\t\tout.budget(fmt.Sprintf(\"GitHub alert reads failed",
 		Why:  "failed GitHub alert reads count as a rate limit, so the connector shows in progress over a real failure",
+	},
+	{
+		Guard: "TestSBOMRollup_RetryDelayAfterAFailureIsAGap", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom_budget.go",
+		Old:  "func (r sbomRollup) gap() bool { return r.failed > 0 || r.backoff > 0 }",
+		New:  "func (r sbomRollup) gap() bool { return r.failed > 0 }",
+		Why:  "a repository in its retry delay after a failed read reads as a budget, so the connector shows in progress for the whole delay and again on every failure",
+	},
+	{
+		Guard: "TestCollectPackages_RetryDelaysAreRemembered", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom.go",
+		Old:  "\t\t\t\tcount(sbomBackoff, 1)\n",
+		New:  "\t\t\t\tcount(sbomSkipped, 1)\n",
+		Why:  "a repository in its retry delay after a failed read is counted as deferred by the read budget, a budget the connector shows as in progress",
+	},
+	{
+		Guard: "TestSyncPartialCause", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_budget.go",
+		Old:  "\tfor _, s := range res.UnreadScopes {\n\t\tif now.Sub(lastFullRead(reads, s, created))",
+		New:  "\tfor _, s := range res.UnreadScopes {\n\t\tif slices.Contains(res.UnreachableScopes, s) {\n\t\t\tcontinue\n\t\t}\n\t\tif now.Sub(lastFullRead(reads, s, created))",
+		Why:  "a region an egress rule always blocks is exempt from the age rule, so it reads as in progress forever",
+	},
+	{
+		Guard: "TestUnreachableSince", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_budget.go",
+		Old:  "\t\tcase ok && now.Sub(last) > connector.DefaultStaleAfter:\n",
+		New:  "\t\tcase false && ok && now.Sub(last) > connector.DefaultStaleAfter:\n",
+		Why:  "a region unreachable past the window turns partial with no note saying since when",
+	},
+	{
+		Guard: "TestKEVDistroDownrated", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/mustfix_advisory.go",
+		Old:  "\t\treturn \"source package \" + p\n",
+		New:  "\t\treturn installedPackage(f)\n",
+		Why:  "the reason says Debian rated the binary package, though the rating is for its source package",
+	},
+	{
+		Guard: "TestHits_DistroRatingDecidesSeverity", Pkg: "./internal/intel/osv",
+		File: "internal/intel/osv/hits.go",
+		Old:  "\t\tmeta[finding.DistroRatedPackageKey] = h.pkg.Name\n",
+		New:  "",
+		Why:  "a package finding does not record which package the distribution rated, so the KEV reason cannot name it",
+	},
+	{
+		Guard: "TestHostileQueriesStayBoundedRandom", Pkg: "./internal/app/graphstore",
+		File:        "internal/app/graphstore/hostile_bounded_test.go",
+		Old:         "\tlightControlGate = 12\n",
+		New:         "\tlightControlGate = 1 << 30\n",
+		Why:         "no run meets the light-read gate, so the check never applies and a hostile query holding light reads up passes unnoticed",
+		MutatesTest: true,
 	},
 	{
 		Guard: "TestRecordSyncNoted", Pkg: "./internal/app/connector",

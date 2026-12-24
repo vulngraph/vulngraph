@@ -63,9 +63,9 @@ type Repo interface {
 	ListProvenCapabilities(ctx context.Context, connectorID string) ([]ProvenCapability, error)
 	RecordScopeReads(ctx context.Context, connectorID string, scopes []string, at time.Time) error
 	ScopeReads(ctx context.Context, connectorID string) (map[string]time.Time, error)
-	// AllScopeReads is every connector's scope reads, oldest first, keyed by
-	// connector id.
-	AllScopeReads(ctx context.Context) (map[string][]ScopeRead, error)
+	// AllScopeReads is every connector's oldest perConnector scope reads,
+	// oldest first, and its total, keyed by connector id.
+	AllScopeReads(ctx context.Context, perConnector int) (map[string]ScopeReads, error)
 	SetEnabled(ctx context.Context, id string, enabled bool) error
 	// DeleteOrg deletes an aws_org connector and disables its children
 	// atomically.
@@ -760,10 +760,10 @@ func (s *Service) ScopeReads(ctx context.Context, connectorID string) (map[strin
 	return reads, nil
 }
 
-// AllScopeReads returns, per connector id, when each scope was last read in
-// full, oldest first.
-func (s *Service) AllScopeReads(ctx context.Context) (map[string][]ScopeRead, error) {
-	reads, err := s.repo.AllScopeReads(ctx)
+// AllScopeReads returns, per connector id, its MaxListedScopeReads scopes read
+// longest ago, oldest first, and how many it has read in full.
+func (s *Service) AllScopeReads(ctx context.Context) (map[string]ScopeReads, error) {
+	reads, err := s.repo.AllScopeReads(ctx, MaxListedScopeReads)
 	if err != nil {
 		return nil, fmt.Errorf("AllScopeReads: %w", err)
 	}

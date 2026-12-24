@@ -172,6 +172,17 @@ type ScopeRead struct {
 	ReadAt time.Time
 }
 
+// ScopeReads is a connector's oldest scope reads (at most
+// MaxListedScopeReads), and Total, how many scopes it has read in full.
+type ScopeReads struct {
+	Oldest []ScopeRead
+	Total  int
+}
+
+// MaxListedScopeReads bounds the scope reads the connector list carries per
+// connector: the parts read longest ago, which are the ones a person checks.
+const MaxListedScopeReads = 50
+
 // PartialCause says that a budget alone explains a partial sync, so it is
 // progress the next sync continues, not a gap a person must close.
 type PartialCause string

@@ -5935,8 +5935,10 @@ export interface components {
             /** @description The one definition of a synced connector, which Home and the connectors page both count with. ok only when the last sync completed, is fresh and left no partial-sync note; in_progress when it is partial only because a budget ran out (partial_cause budget or unreachable); partial when sync_status is ok but partially_stale is true or sync_error carries a partial-sync note for any other cause (a missing permission, a failed read); stale when no sync succeeded inside the staleness window; disabled when an admin turned it off. */
             health: components["schemas"]["ConnectorHealth"];
             partial_cause?: components["schemas"]["PartialCause"];
-            /** @description When each collection scope was last read in full, oldest first. Only on GET /api/connectors. */
+            /** @description When the collection scopes read longest ago were last read in full, oldest first, at most 50. Only on GET /api/connectors. */
             scope_reads?: components["schemas"]["ScopeRead"][];
+            /** @description How many scopes have been read in full; scope_reads lists the oldest of them. */
+            scope_reads_total?: number;
             /** @description The scope reads could not be read; not the same as none. */
             scope_reads_unknown?: boolean;
             mode: components["schemas"]["ConnectorMode"];

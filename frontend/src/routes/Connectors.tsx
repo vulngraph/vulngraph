@@ -138,10 +138,12 @@ function FullReads({ connector }: { connector: Connector }) {
     <div className="mt-1 text-text-3">
       {reads.count === 1
         ? `${reads.oldest.scope} last read in full ${timeAgo(reads.oldest.read_at)}.`
-        : `${reads.count} parts last read in full between ${timeAgo(reads.oldest.read_at)} (${reads.oldest.scope}) and ${timeAgo(reads.newest.read_at)}.`}
+        : reads.count > (connector.scope_reads ?? []).length
+          ? `${reads.count} parts read in full; the oldest ${timeAgo(reads.oldest.read_at)} (${reads.oldest.scope}).`
+          : `${reads.count} parts last read in full between ${timeAgo(reads.oldest.read_at)} (${reads.oldest.scope}) and ${timeAgo(reads.newest.read_at)}.`}
       {reads.count > 1 && (
         <button type="button" onClick={() => setOpen(!open)} className="ml-1 text-teal hover:underline">
-          {open ? "hide parts" : "show each part"}
+          {open ? "hide parts" : reads.count > (connector.scope_reads ?? []).length ? `show the ${(connector.scope_reads ?? []).length} read longest ago` : "show each part"}
         </button>
       )}
       {open && (

@@ -60,11 +60,13 @@ type ConnectorResponse struct {
 	// PartialCause is Connector.PartialCause: "budget" or "unreachable"
 	// when a budget alone explains the last sync's partial note, else absent.
 	PartialCause string `json:"partial_cause,omitempty"`
-	// ScopeReads is when each collection scope (an AWS region, "global
-	// services", a GitHub repository) was last read in full, oldest first;
-	// only on the list. ScopeReadsUnknown: they could not be read, which is
-	// not the same as none.
+	// ScopeReads is when the collection scopes (an AWS region, "global
+	// services", a GitHub repository) read longest ago were last read in
+	// full, oldest first, at most MaxListedScopeReads; ScopeReadsTotal is how
+	// many scopes have been read in full. Only on the list.
+	// ScopeReadsUnknown: they could not be read, which is not the same as none.
 	ScopeReads        []ScopeReadResponse `json:"scope_reads,omitempty"`
+	ScopeReadsTotal   int                 `json:"scope_reads_total,omitempty"`
 	ScopeReadsUnknown bool                `json:"scope_reads_unknown,omitempty"`
 	Mode              string              `json:"mode"` // "read_only" | "read_write"
 	// DiskScanMode is the agentless disk-scan opt-in: "off" (the default),
@@ -134,7 +136,8 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	for i, c := range cs {
 		out[i] = ToResponse(c)
 		out[i].ScopeReadsUnknown = readsErr != nil
-		for _, sr := range reads[c.ID] {
+		out[i].ScopeReadsTotal = reads[c.ID].Total
+		for _, sr := range reads[c.ID].Oldest {
 			out[i].ScopeReads = append(out[i].ScopeReads, ScopeReadResponse(sr))
 		}
 	}

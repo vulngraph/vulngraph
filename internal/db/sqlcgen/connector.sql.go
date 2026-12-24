@@ -323,21 +323,41 @@ func (q *Queries) ListAWSOrgAccounts(ctx context.Context, orgConnectorID string)
 }
 
 const listAllConnectorScopeReads = `-- name: ListAllConnectorScopeReads :many
-SELECT connector_id, scope, read_at FROM connector_scope_reads
+SELECT connector_id, scope, read_at, total::bigint AS total FROM (
+    SELECT connector_id, scope, read_at,
+           count(*) OVER (PARTITION BY connector_id) AS total,
+           row_number() OVER (PARTITION BY connector_id ORDER BY read_at, scope) AS rn
+    FROM connector_scope_reads
+) r
+WHERE rn <= $1::bigint
 ORDER BY connector_id, read_at, scope
 `
 
-// Every connector's scope reads at once, oldest first, for the connector list.
-func (q *Queries) ListAllConnectorScopeReads(ctx context.Context) ([]ConnectorScopeRead, error) {
-	rows, err := q.db.Query(ctx, listAllConnectorScopeReads)
+type ListAllConnectorScopeReadsRow struct {
+	ConnectorID string
+	Scope       string
+	ReadAt      time.Time
+	Total       int64
+}
+
+// The oldest @per_connector scope reads of every connector, oldest first, with
+// each connector's total, for the connector list: an installation with
+// thousands of repositories lists only the parts read longest ago.
+func (q *Queries) ListAllConnectorScopeReads(ctx context.Context, perConnector int64) ([]ListAllConnectorScopeReadsRow, error) {
+	rows, err := q.db.Query(ctx, listAllConnectorScopeReads, perConnector)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ConnectorScopeRead
+	var items []ListAllConnectorScopeReadsRow
 	for rows.Next() {
-		var i ConnectorScopeRead
-		if err := rows.Scan(&i.ConnectorID, &i.Scope, &i.ReadAt); err != nil {
+		var i ListAllConnectorScopeReadsRow
+		if err := rows.Scan(
+			&i.ConnectorID,
+			&i.Scope,
+			&i.ReadAt,
+			&i.Total,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

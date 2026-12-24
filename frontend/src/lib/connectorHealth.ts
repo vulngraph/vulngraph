@@ -22,7 +22,7 @@ type ScopeRead = NonNullable<Connector["scope_reads"]>[number];
 // lastFullReads says when the connector's parts (regions, repositories) were
 // last read in full: the oldest, the newest and how many. Unknown when the
 // reads could not be loaded, and "none" is never inferred from that.
-export function lastFullReads(c: Pick<Connector, "scope_reads" | "scope_reads_unknown">):
+export function lastFullReads(c: Pick<Connector, "scope_reads" | "scope_reads_total" | "scope_reads_unknown">):
   | { kind: "unknown" }
   | { kind: "none" }
   | { kind: "known"; count: number; oldest: ScopeRead; newest: ScopeRead } {
@@ -30,7 +30,7 @@ export function lastFullReads(c: Pick<Connector, "scope_reads" | "scope_reads_un
   const reads = c.scope_reads ?? [];
   if (reads.length === 0) return { kind: "none" };
   const sorted = [...reads].sort((a, b) => a.read_at.localeCompare(b.read_at));
-  return { kind: "known", count: sorted.length, oldest: sorted[0], newest: sorted[sorted.length - 1] };
+  return { kind: "known", count: Math.max(c.scope_reads_total ?? 0, sorted.length), oldest: sorted[0], newest: sorted[sorted.length - 1] };
 }
 
 // A refused credential or a missing permission, as AWS, GCP, Azure, GitHub and

@@ -88,22 +88,16 @@ func collectWithinBudget(ctx context.Context, deadline time.Time, phases *syncPh
 // scope left unread that went unread for longer than
 // connector.DefaultStaleAfter: one that has (or was never read, on a
 // connector older than that) is not being reached in turn, and that is a
-// gap, not progress. An unreachable region is exempt from that age: it
-// is never read while unreachable, and its own cause names it. reads are
-// the scope reads the sweep started from.
+// gap, not progress. An unreachable region is held to the same age: one an
+// egress rule always blocks is never read, so after the window it is
+// partial (unreachableSince says since when). reads are the scope reads
+// the sweep started from.
 func syncPartialCause(res collect.Result, onlyBudget bool, reads map[string]time.Time, created, now time.Time) connector.PartialCause {
 	if !onlyBudget || !res.BudgetOnly || len(res.ReadScopes) == 0 {
 		return ""
 	}
 	for _, s := range res.UnreadScopes {
-		if slices.Contains(res.UnreachableScopes, s) {
-			continue
-		}
-		last, ok := reads[s]
-		if !ok {
-			last = created
-		}
-		if now.Sub(last) > connector.DefaultStaleAfter {
+		if now.Sub(lastFullRead(reads, s, created)) > connector.DefaultStaleAfter {
 			return ""
 		}
 	}
@@ -111,6 +105,33 @@ func syncPartialCause(res collect.Result, onlyBudget bool, reads map[string]time
 		return connector.PartialCauseUnreachable
 	}
 	return connector.PartialCauseBudget
+}
+
+// lastFullRead is when scope was last read in full; a scope never read in
+// full counts from the connector's creation.
+func lastFullRead(reads map[string]time.Time, scope string, created time.Time) time.Time {
+	if last, ok := reads[scope]; ok {
+		return last
+	}
+	return created
+}
+
+// unreachableSince is the connector's note for regions left unreachable past
+// connector.DefaultStaleAfter, which syncPartialCause no longer reads as in
+// progress: "region me-south-1 unreachable since <its last full read>", or
+// "never read in full". Empty when none is past it.
+func unreachableSince(res collect.Result, reads map[string]time.Time, created, now time.Time) string {
+	var parts []string
+	for _, s := range res.UnreachableScopes {
+		last, ok := reads[s]
+		switch {
+		case ok && now.Sub(last) > connector.DefaultStaleAfter:
+			parts = append(parts, fmt.Sprintf("region %s unreachable since %s (its last full read)", s, last.UTC().Format(time.RFC3339)))
+		case !ok && now.Sub(created) > connector.DefaultStaleAfter:
+			parts = append(parts, fmt.Sprintf("region %s unreachable and never read in full", s))
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 // scopeReadStore keeps when each of a connector's scopes was last read in

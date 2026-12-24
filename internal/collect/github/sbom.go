@@ -154,7 +154,7 @@ func (c *Collector) readPackages(ctx context.Context, baseURL, token string, rep
 			if st.NotEnabled {
 				markNotEnabled(r)
 			} else {
-				count(sbomSkipped, 1)
+				count(sbomBackoff, 1)
 			}
 			continue
 		}

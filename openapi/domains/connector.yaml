@@ -306,8 +306,9 @@ components:
         partial_cause: { $ref: '#/components/schemas/PartialCause' }
         scope_reads:
           type: array
-          description: 'When each collection scope was last read in full, oldest first. Only on GET /api/connectors.'
+          description: 'When the collection scopes read longest ago were last read in full, oldest first, at most 50. Only on GET /api/connectors.'
           items: { $ref: '#/components/schemas/ScopeRead' }
+        scope_reads_total: { type: integer, description: 'How many scopes have been read in full; scope_reads lists the oldest of them.' }
         scope_reads_unknown: { type: boolean, description: 'The scope reads could not be read; not the same as none.' }
         mode: { $ref: '#/components/schemas/ConnectorMode' }
         disk_scan_mode: { type: string, enum: [off, existing_snapshots, create_snapshots], description: 'Agentless disk scan opt-in; off until an admin enables it (PUT /api/connectors/{id}/disk-scan).' }

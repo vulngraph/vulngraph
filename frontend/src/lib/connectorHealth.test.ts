@@ -51,3 +51,7 @@ test("last full reads: unknown is never none", () => {
   });
   expect(reads).toMatchObject({ kind: "known", count: 2, oldest: { scope: "org/a" }, newest: { scope: "org/b" } });
 });
+
+test("last full reads counts every part, not only the oldest listed", () => {
+  expect(lastFullReads({ scope_reads: [{ scope: "org/a", read_at: "2026-12-01T08:00:00Z" }], scope_reads_total: 1200 })).toMatchObject({ kind: "known", count: 1200 });
+});

@@ -263,6 +263,14 @@ SET read_at = GREATEST(connector_scope_reads.read_at, EXCLUDED.read_at);
 SELECT scope, read_at FROM connector_scope_reads WHERE connector_id = $1;
 
 -- name: ListAllConnectorScopeReads :many
--- Every connector's scope reads at once, oldest first, for the connector list.
-SELECT connector_id, scope, read_at FROM connector_scope_reads
+-- The oldest @per_connector scope reads of every connector, oldest first, with
+-- each connector's total, for the connector list: an installation with
+-- thousands of repositories lists only the parts read longest ago.
+SELECT connector_id, scope, read_at, total::bigint AS total FROM (
+    SELECT connector_id, scope, read_at,
+           count(*) OVER (PARTITION BY connector_id) AS total,
+           row_number() OVER (PARTITION BY connector_id ORDER BY read_at, scope) AS rn
+    FROM connector_scope_reads
+) r
+WHERE rn <= sqlc.arg(per_connector)::bigint
 ORDER BY connector_id, read_at, scope;

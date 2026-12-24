@@ -253,16 +253,18 @@ func (f *fakeRepo) ScopeReads(_ context.Context, connectorID string) (map[string
 	return f.scopeReads[connectorID], nil
 }
 
-func (f *fakeRepo) AllScopeReads(context.Context) (map[string][]ScopeRead, error) {
+func (f *fakeRepo) AllScopeReads(_ context.Context, perConnector int) (map[string]ScopeReads, error) {
 	if f.scopeReadsErr != nil {
 		return nil, f.scopeReadsErr
 	}
-	out := map[string][]ScopeRead{}
+	out := map[string]ScopeReads{}
 	for id, reads := range f.scopeReads {
+		var all []ScopeRead
 		for scope, at := range reads {
-			out[id] = append(out[id], ScopeRead{Scope: scope, ReadAt: at})
+			all = append(all, ScopeRead{Scope: scope, ReadAt: at})
 		}
-		slices.SortFunc(out[id], func(a, b ScopeRead) int { return a.ReadAt.Compare(b.ReadAt) })
+		slices.SortFunc(all, func(a, b ScopeRead) int { return a.ReadAt.Compare(b.ReadAt) })
+		out[id] = ScopeReads{Oldest: all[:min(len(all), perConnector)], Total: len(all)}
 	}
 	return out, nil
 }
@@ -518,7 +520,7 @@ func TestConnectorHealth(t *testing.T) {
 		"disabled, a partial-sync note":  {func(c *Connector) { c.Enabled = false; c.SyncError = "AccessDenied" }, HealthDisabled},
 		"disabled, failed":               {func(c *Connector) { c.Enabled = false; c.SyncStatus = SyncError }, HealthDisabled},
 		// A budget alone is in progress; anything else, or no cause, stays partial.
-		"budget note": {func(c *Connector) { c.SyncError, c.PartialCause = "read 433 of 1044 repositories", PartialCauseBudget }, HealthInProgress},
+		"budget note": {func(c *Connector) { c.SyncError, c.PartialCause = "read 400 of 1000 repositories", PartialCauseBudget }, HealthInProgress},
 		"unreachable region note": {func(c *Connector) {
 			c.SyncError, c.PartialCause = "1 region not fully read, unreachable", PartialCauseUnreachable
 		}, HealthInProgress},

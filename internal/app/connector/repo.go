@@ -426,15 +426,18 @@ func (r *PGRepo) ScopeReads(ctx context.Context, connectorID string) (map[string
 	return out, nil
 }
 
-// AllScopeReads returns every connector's scope reads, oldest first.
-func (r *PGRepo) AllScopeReads(ctx context.Context) (map[string][]ScopeRead, error) {
-	rows, err := r.q.ListAllConnectorScopeReads(ctx)
+// AllScopeReads returns every connector's oldest perConnector scope reads,
+// oldest first, and its total.
+func (r *PGRepo) AllScopeReads(ctx context.Context, perConnector int) (map[string]ScopeReads, error) {
+	rows, err := r.q.ListAllConnectorScopeReads(ctx, int64(perConnector))
 	if err != nil {
 		return nil, fmt.Errorf("AllScopeReads: %w", err)
 	}
-	out := map[string][]ScopeRead{}
+	out := map[string]ScopeReads{}
 	for _, row := range rows {
-		out[row.ConnectorID] = append(out[row.ConnectorID], ScopeRead{Scope: row.Scope, ReadAt: row.ReadAt})
+		sr := out[row.ConnectorID]
+		sr.Oldest, sr.Total = append(sr.Oldest, ScopeRead{Scope: row.Scope, ReadAt: row.ReadAt}), int(row.Total)
+		out[row.ConnectorID] = sr
 	}
 	return out, nil
 }

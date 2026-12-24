@@ -54,7 +54,9 @@ func analyzeIAM(ctx context.Context, store assetReader, assets []asset.Asset) ([
 	partial := err != nil
 	var unread string
 	if partial {
-		unread = fmt.Sprintf("the service control policies of %d accounts could not be read from the inventory store (%v), so their privilege tiers and organization coverage are unknown this sweep", len(remote), err)
+		// The store's error text (query, host) goes to the log, not the note
+		// the UI and MCP show.
+		unread = fmt.Sprintf("the service control policies of %d accounts could not be read from the inventory store, so their privilege tiers and organization coverage are unknown this sweep", len(remote))
 		log.FromContext(ctx).Warn().Err(err).Int("accounts", len(remote)).
 			Msg("ciem: scp asset fetch failed — organization coverage unknown; retaining permission candidates")
 	} else if len(scps) > 0 {

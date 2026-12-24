@@ -273,8 +273,10 @@ func (e *fakeEngine) BlastRadiusCount(context.Context, string, int) (int, error)
 }
 
 // A package the engine never loads is answered from the row the enrichment
-// holds, with the answer the ClickHouse fallback gives it, asking neither.
-func TestBlastRadius_UnloadedSinkSeedAsksNeitherWalk(t *testing.T) {
+// holds, with the answer the ClickHouse fallback gives it: the engine miss
+// (an in-memory lookup) is no longer handed to ClickHouse or counted as a
+// fallback. A seed the engine holds is still answered by the engine.
+func TestBlastRadius_UnloadedSinkSeedSkipsClickHouse(t *testing.T) {
 	for _, typ := range []string{"package", "elastic_ip", "iam_policy"} {
 		t.Run(typ, func(t *testing.T) {
 			e := newPageEstate()
@@ -296,7 +298,7 @@ func TestBlastRadius_UnloadedSinkSeedAsksNeitherWalk(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, applied)
 			assert.Equal(t, viaFallback, held, "the same unmeasured factor and reason")
-			assert.Equal(t, 1, engine.calls, "the engine is not asked")
+			assert.Equal(t, 2, engine.calls, "the engine is asked first, as before")
 			assert.Equal(t, 1, e.reads["blast_walk"], "ClickHouse is not walked")
 			assert.Len(t, fallbacks, 1, "no fallback is counted")
 		})
@@ -329,4 +331,40 @@ func TestEnrich_OneFindingWalksItsLineageOnce(t *testing.T) {
 	assert.Equal(t, 3, after.reads["lineage_sources"])
 	assert.Equal(t, 2, before.reads["any_confirmed_exposure"])
 	assert.Equal(t, 1, after.reads["any_confirmed_exposure"])
+}
+
+// flakyAccounts fails its first account breakdown, then answers one that
+// caps a 20-node reach spread over two accounts.
+type flakyAccounts struct{ calls int }
+
+func (f *flakyAccounts) BlastRadius(context.Context, string, int) (asset.BlastRadius, error) {
+	return asset.BlastRadius{}, errors.New("unused")
+}
+
+func (f *flakyAccounts) BlastRadiusAccounts(context.Context, string, int) (asset.BlastAccountCounts, error) {
+	f.calls++
+	if f.calls == 1 {
+		return asset.BlastAccountCounts{}, errors.New("clickhouse: too many simultaneous queries")
+	}
+	return asset.BlastAccountCounts{Total: 20, ByAccount: map[string]int{"1": 10, "2": 10}}, nil
+}
+
+// A breakdown that failed to read leaves the engine count undiscounted for
+// that finding alone: the page's next finding on the resource confirms it
+// again, as it did before the page shared walks.
+func TestBlastRadius_UnconfirmedBreakdownIsNotShared(t *testing.T) {
+	ch := &flakyAccounts{}
+	b := BlastRadius{Provider: ch, Sweep: coveredSweep{}, Counter: fakeCounter{count: 20}}
+	page := withPageMemo(context.Background())
+	f := finding.Finding{ID: "f", ResourceID: "r"}
+	first, _, err := b.Evaluate(withBlastMemo(page), f)
+	require.NoError(t, err)
+	second, _, err := b.Evaluate(withBlastMemo(page), f)
+	require.NoError(t, err)
+	third, _, err := b.Evaluate(withBlastMemo(page), f)
+	require.NoError(t, err)
+	assert.Equal(t, 16, first.Points, "the failed confirmation scores the raw count of 20")
+	assert.Equal(t, 10, second.Points, "the next finding confirms and is discounted")
+	assert.Equal(t, second, third, "a confirmed answer is shared")
+	assert.Equal(t, 2, ch.calls)
 }

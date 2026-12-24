@@ -175,6 +175,9 @@ type blastCount struct {
 	n          int
 	bd         *BlastBreakdown
 	lowerBound string
+	// unconfirmed: the account breakdown that could discount n failed to
+	// read, so n stands undiscounted for this finding only.
+	unconfirmed bool
 }
 
 // BlastRadius scores how many assets a finding's resource can reach — a wider
@@ -368,10 +371,20 @@ func (b BlastRadius) measure(ctx context.Context, resourceID string) (blastCount
 // sweep, an unbuilt graph, a failed read) is walked again by the next one.
 func (b BlastRadius) pageWalk(ctx context.Context, resourceID string) (blastCount, error) {
 	op := fmt.Sprintf("blast/%t/%t/%t", b.Counter != nil, b.Sweep != nil, b.Graph != nil)
-	return pageRead(ctx, b.Provider, op, resourceID, isBlastUnwalkable, func() (blastCount, error) {
-		return b.walkCount(ctx, resourceID)
+	c, err := pageRead(ctx, b.Provider, op, resourceID, isBlastUnwalkable, func() (blastCount, error) {
+		c, err := b.walkCount(ctx, resourceID)
+		if err == nil && c.unconfirmed {
+			return c, errBreakdownUnconfirmed // not kept: the next finding confirms again
+		}
+		return c, err
 	})
+	if errors.Is(err, errBreakdownUnconfirmed) {
+		return c, nil
+	}
+	return c, err
 }
+
+var errBreakdownUnconfirmed = errors.New("blast radius: account breakdown unread")
 
 func isBlastUnwalkable(err error) bool { return asset.BlastUnwalkableReason(err) != "" }
 
@@ -411,20 +424,25 @@ func (b BlastRadius) walkCount(ctx context.Context, resourceID string) (blastCou
 		if b.Graph != nil && b.Graph.NodeCount() == 0 {
 			return blastCount{}, fmt.Errorf("graph engine holds no nodes yet: %w", ErrSourceNotReady)
 		}
-		if err := knownUnwalkable(ctx, resourceID); err != nil {
-			return blastCount{}, err
-		}
 		n, lowerBound, err := b.engineCount(ctx, resourceID)
 		if errors.Is(err, asset.ErrBlastUnwalkable) {
 			return blastCount{}, err // ClickHouse walks the same types, so it cannot answer either
 		}
 		if err == nil {
-			if bd := b.confirmBreakdown(ctx, resourceID, n); bd != nil {
+			bd, failed := b.confirmBreakdown(ctx, resourceID, n)
+			if bd != nil {
 				// The breakdown is the ClickHouse walk's own: its lower bound
 				// stands beside the engine's.
 				return blastCount{n: bd.Total, bd: bd, lowerBound: firstNonEmpty(lowerBound, bd.lowerBound)}, nil
 			}
-			return blastCount{n: n, lowerBound: lowerBound}, nil
+			return blastCount{n: n, lowerBound: lowerBound, unconfirmed: failed}, nil
+		}
+		if errors.Is(err, ErrBlastSeedUnloaded) {
+			// A seed the engine never loaded whose type no walk leaves:
+			// ClickHouse would refuse it on that type, so it is not asked.
+			if err := knownUnwalkable(ctx, resourceID); err != nil {
+				return blastCount{}, err
+			}
 		}
 		// A seed outside the loaded topology is the normal state between a sync
 		// and the next graph rebuild; ClickHouse answers it below.
@@ -481,20 +499,23 @@ func firstNonEmpty(a, b string) string {
 // and a failed confirmation must not block or degrade it (see
 // countWithBreakdown doc). A truncated walk is also insufficient evidence for
 // discounting: its account sample may omit independent targets.
-func (b BlastRadius) confirmBreakdown(ctx context.Context, resourceID string, n int) *BlastBreakdown {
+//
+// failed reports the swallowed error, so the answer is not shared with the
+// page's other findings (pageWalk): each of them confirms again.
+func (b BlastRadius) confirmBreakdown(ctx context.Context, resourceID string, n int) (bd *BlastBreakdown, failed bool) {
 	if n <= blastAccountCap || b.Provider == nil {
-		return nil
+		return nil, false
 	}
-	bd, truncated, err := b.accountBreakdown(ctx, resourceID)
+	got, truncated, err := b.accountBreakdown(ctx, resourceID)
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Str("resource_id", resourceID).
 			Msg("blast_radius: account breakdown fetch failed, scoring without same-account dedupe")
-		return nil
+		return nil, true
 	}
 	if truncated {
-		return nil // retain the native count; an incomplete sample cannot discount it
+		return nil, false // retain the native count; an incomplete sample cannot discount it
 	}
-	return &bd
+	return &got, false
 }
 
 func (b BlastRadius) accountBreakdown(ctx context.Context, resourceID string) (BlastBreakdown, bool, error) {

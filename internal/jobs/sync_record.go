@@ -7,6 +7,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -107,13 +108,38 @@ func shuttingDown(ctx context.Context) bool {
 // interruptedOutcome marks a failed sync whose job context was cancelled
 // because the worker is shutting down (a deploy, a restart) as interrupted: the
 // connector reads "interrupted, retrying", not a failed sync, and its last
-// success does not move. Any other failure, and a failure while the process is
-// up, stays an error.
+// success does not move. Only a cancellation qualifies, and only one that is
+// the whole failure (onlyCanceled): a deadline, or a real failure joined with
+// the cancellation, stays an error, as does any failure while the process is
+// up.
 func interruptedOutcome(ctx context.Context, runErr error) error {
-	if runErr == nil || ctx.Err() == nil || !shuttingDown(ctx) {
+	if runErr == nil || !errors.Is(ctx.Err(), context.Canceled) || !shuttingDown(ctx) || !onlyCanceled(runErr) {
 		return runErr
 	}
 	return fmt.Errorf("%w: %w", connector.ErrSyncInterrupted, runErr)
+}
+
+// onlyCanceled reports whether every branch of err's tree ends in
+// context.Canceled: a wrapped cancellation does, an errors.Join (or a
+// multi-%w) of a cancellation and a real failure does not.
+func onlyCanceled(err error) bool {
+	for err != nil {
+		if multi, ok := err.(interface{ Unwrap() []error }); ok {
+			branches := multi.Unwrap()
+			for _, b := range branches {
+				if !onlyCanceled(b) {
+					return false
+				}
+			}
+			return len(branches) > 0
+		}
+		next := errors.Unwrap(err)
+		if next == nil {
+			return errors.Is(err, context.Canceled)
+		}
+		err = next
+	}
+	return false
 }
 
 // cleanNoOp reports whether a sync qualifies to advance the connector's

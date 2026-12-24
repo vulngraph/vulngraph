@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -204,8 +205,22 @@ func TestPGRepo_InterruptedSync_AcrossRealPostgres(t *testing.T) {
 	got, err = svc.Get(ctx, created.ID)
 	require.NoError(t, err)
 	require.Equal(t, SyncError, got.SyncStatus, "a second interruption in a row surfaces")
-	require.Contains(t, got.SyncError, "twice in a row")
+	require.True(t, strings.HasPrefix(got.SyncError, InterruptedRepeatedly))
 	require.True(t, success.Equal(*got.LastSuccessAt))
+
+	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, cut, "", time.Now(), false, false, ""))
+	got, err = svc.Get(ctx, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, SyncError, got.SyncStatus, "a third interruption stays surfaced")
+	require.True(t, strings.HasPrefix(got.SyncError, InterruptedRepeatedly))
+
+	// A real error followed by an interruption keeps the real error.
+	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, errors.New("AccessDenied"), "", time.Now(), false, false, ""))
+	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, cut, "", time.Now(), false, false, ""))
+	got, err = svc.Get(ctx, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, SyncError, got.SyncStatus)
+	require.Equal(t, "AccessDenied", got.SyncError)
 
 	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, nil, "", time.Now(), false, false, ""))
 	got, err = svc.Get(ctx, created.ID)

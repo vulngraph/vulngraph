@@ -14139,6 +14139,13 @@ var mutations = []Mutation{
 		New:  "return CodeownersMatched, clipFix(NormalizeOwner(owner)), clipFix(pat)",
 		Why:  "a CODEOWNERS email is shown as its bare local part, so the reviewers on a fix plan cannot be contacted",
 	},
+	{
+		Guard: "TestRecordSync_ShutdownCancellationIsInterrupted", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_record.go",
+		Old:  "|| !shuttingDown(ctx) || !onlyCanceled(runErr) {",
+		New:  "|| !shuttingDown(ctx) {",
+		Why:  "a deadline, or a real failure joined with the shutdown's cancellation, reads as interrupted, retrying instead of the failure it is",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

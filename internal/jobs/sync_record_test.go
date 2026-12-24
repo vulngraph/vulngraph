@@ -25,6 +25,10 @@ func TestRecordSync_ShutdownCancellationIsInterrupted(t *testing.T) {
 		"cancelled while the process is up": {shutdown: false, jobCanceled: true, runErr: canceledErr},
 		"shutdown began, the job still ran": {shutdown: true, jobCanceled: false, runErr: errors.New("AccessDenied")},
 		"no shutdown signal on the context": {jobCanceled: true, runErr: canceledErr},
+		"a deadline is not a shutdown":      {shutdown: true, jobCanceled: true, runErr: fmt.Errorf("collect: %w", context.DeadlineExceeded)},
+		"a real failure joined with the cancellation": {shutdown: true, jobCanceled: true,
+			runErr: errors.Join(errors.New("AccessDenied"), canceledErr)},
+		"two wrapped cancellations are still one": {shutdown: true, jobCanceled: true, runErr: errors.Join(canceledErr, canceledErr), interrupted: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root, stop := context.WithCancel(t.Context())

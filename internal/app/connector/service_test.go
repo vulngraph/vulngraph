@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -142,10 +143,16 @@ func (f *fakeRepo) SetSyncResult(_ context.Context, id string, status SyncStatus
 		return ErrNotFound
 	}
 	// As the real query: an interruption keeps the partial streak and cause,
-	// and a second one in a row is stored as an error.
+	// never replaces a real error, and one after an interruption (or after the
+	// repeated-interruption error) is stored as that error.
 	interrupted := status == SyncInterrupted
-	if interrupted && sc.SyncStatus == SyncInterrupted {
-		status, syncErr = SyncError, "interrupted by worker shutdowns twice in a row, so no sync has finished since the last success: "+syncErr
+	if interrupted {
+		switch {
+		case sc.SyncStatus == SyncError && !strings.HasPrefix(sc.SyncError, InterruptedRepeatedly):
+			status, syncErr = SyncError, sc.SyncError
+		case sc.SyncStatus == SyncInterrupted || sc.SyncStatus == SyncError:
+			status, syncErr = SyncError, InterruptedRepeatedly+", so no sync has finished since the last success: "+syncErr
+		}
 	}
 	sc.SyncStatus, sc.SyncError, sc.LastSyncedAt = status, syncErr, &at
 	if !interrupted {
@@ -516,11 +523,22 @@ func TestRecordSyncNoted_ShutdownIsInterruptedNotFailed(t *testing.T) {
 	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, cut, "", first.Add(2*time.Hour), false, false, ""))
 	row = repo.rows[created.ID]
 	require.Equal(t, SyncError, row.SyncStatus, "a second interruption in a row surfaces")
-	require.Contains(t, row.SyncError, "twice in a row")
+	require.True(t, strings.HasPrefix(row.SyncError, InterruptedRepeatedly))
 	require.Equal(t, first, *row.LastSuccessAt)
 
-	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, errors.New("AccessDenied"), "", first.Add(3*time.Hour), false, false, ""))
+	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, cut, "", first.Add(3*time.Hour), false, false, ""))
+	row = repo.rows[created.ID]
+	require.Equal(t, SyncError, row.SyncStatus, "a third interruption stays surfaced, never back to interrupted")
+	require.True(t, strings.HasPrefix(row.SyncError, InterruptedRepeatedly))
+
+	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, errors.New("AccessDenied"), "", first.Add(4*time.Hour), false, false, ""))
 	require.Equal(t, SyncError, repo.rows[created.ID].SyncStatus, "any other failure is an error")
+
+	// A real error followed by an interruption keeps the real error.
+	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, cut, "", first.Add(5*time.Hour), false, false, ""))
+	row = repo.rows[created.ID]
+	require.Equal(t, SyncError, row.SyncStatus)
+	require.Equal(t, "AccessDenied", row.SyncError, "an interruption never hides a real error behind 'retrying'")
 }
 
 // The fallback note hides which read went unexplained, so every use of it is a

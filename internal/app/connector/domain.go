@@ -85,11 +85,18 @@ const (
 	SyncError   SyncStatus = "error"
 	// SyncInterrupted is a sync the worker's own shutdown cut off (a deploy or
 	// a restart), recorded from ErrSyncInterrupted. It is not a success:
-	// last_success_at stays where it was. A second interruption in a row is
-	// stored as SyncError (SetConnectorSyncResult), so a worker that never
-	// stays up long enough to finish a sync surfaces.
+	// last_success_at stays where it was. It never replaces a real error,
+	// and a second interruption in a row, or any later one, is stored as
+	// SyncError with InterruptedRepeatedly leading its text
+	// (SetConnectorSyncResult), so a worker that never stays up long enough to
+	// finish a sync surfaces and stays surfaced.
 	SyncInterrupted SyncStatus = "interrupted"
 )
+
+// InterruptedRepeatedly leads the sync_error of a connector whose syncs keep
+// being cut off by worker shutdowns. The SQL in SetConnectorSyncResult writes
+// and matches the same text.
+const InterruptedRepeatedly = "interrupted by worker shutdowns in a row"
 
 // ErrSyncInterrupted marks a sync run the worker's shutdown cut off, so the
 // connector records it as interrupted rather than failed.

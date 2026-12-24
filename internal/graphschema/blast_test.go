@@ -148,3 +148,19 @@ func TestIsSentinelNode(t *testing.T) {
 	assert.False(t, IsSentinelNode("i-1", "ec2_instance"))
 	assert.False(t, IsSentinelNode("internet_gateway", ""), "an id that only starts with internet is a resource")
 }
+
+// A stored floor at the walk's budget was cut by it; any other is an AWS
+// identity's unmodelled grants.
+func TestBlastLowerBoundNoteFor(t *testing.T) {
+	assert.Equal(t, BlastBudgetNote, BlastLowerBoundNoteFor(BlastNodeBudget))
+	assert.Equal(t, BlastLowerBoundNote, BlastLowerBoundNoteFor(BlastNodeBudget-1))
+	assert.Equal(t, BlastLowerBoundNote, BlastLowerBoundNoteFor(0))
+}
+
+// A floor names what made it one, both when both did.
+func TestBlastFloorReason(t *testing.T) {
+	assert.Equal(t, "", BlastFloorReason(false, ""))
+	assert.Equal(t, BlastLowerBoundNote, BlastFloorReason(false, BlastLowerBoundNote))
+	assert.Equal(t, BlastBudgetNote, BlastFloorReason(true, ""))
+	assert.Equal(t, BlastBudgetNote+"; "+BlastIdentityAlsoNote, BlastFloorReason(true, BlastLowerBoundNote))
+}

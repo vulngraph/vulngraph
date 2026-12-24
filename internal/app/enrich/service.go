@@ -47,6 +47,7 @@ type SignalRepo interface {
 // (a cmd-level adapter maps it to belief.SeverityInputs).
 type BeliefInput struct {
 	FindingID, ResourceID string
+	ResourceType          string
 	Score                 uint8
 	Band                  string
 	MustFixClass          string

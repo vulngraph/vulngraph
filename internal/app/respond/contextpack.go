@@ -118,7 +118,12 @@ type Provenance struct {
 	// the asset API and alert context serve. It is what the reasoner is shown
 	// and what the reason fingerprint (prov:env) hashes.
 	Environment string
-	AgeBucket   string // "new" | "established" | "stale" | "" (unknown)
+	// Routed is the owner enrichment resolved for the finding (tag, CODEOWNERS
+	// or the declaring repository), the one the finding page shows. Owner is
+	// only the resource's own tag, so a resource without one still has an owner
+	// when Routed names it.
+	Routed    RoutedOwner
+	AgeBucket string // "new" | "established" | "stale" | "" (unknown)
 	// Env is the classified environment (asset.ClassifyEnvironment) with its
 	// evidence, which the safety band decides on.
 	Env asset.EnvClassification
@@ -199,8 +204,11 @@ type AssetRef struct {
 // PeerSummary is another finding on the same resource.
 // Score and Title let the reasoner rank co-located risk.
 type PeerSummary struct {
-	Type      string
-	CheckID   string
+	Type    string
+	CheckID string
+	// Severity is the peer's own detection severity, the one its page shows;
+	// ScoreBand is the band of its enriched score, a different scale.
+	Severity  finding.Severity
 	ScoreBand string
 	Score     uint8
 	Title     string
@@ -317,6 +325,7 @@ func (s *Service) buildContextPack(ctx context.Context, f finding.Finding, br as
 			s.addSourceRepo(ctx, f, &pack.Provenance)
 		}
 	}
+	pack.Provenance.Routed = RoutedOwner{Team: f.OwnerTeam, Source: f.OwnerSource, Confidence: f.OwnerConfidence}
 	pack.PrivilegeTier = privilegeTierOf(seed, f.ResourceType)
 
 	// ── Peers ──────────────────────────────────────────────────────────────────
@@ -370,6 +379,7 @@ func (s *Service) buildContextPack(ctx context.Context, f finding.Finding, br as
 				pack.Peers = append(pack.Peers, PeerSummary{
 					Type:      p.Type,
 					CheckID:   p.CheckID,
+					Severity:  p.Severity,
 					ScoreBand: p.ScoreBand,
 					Score:     p.Score,
 					Title:     truncate(p.Title, 60),
@@ -532,6 +542,15 @@ func (s *Service) buildIdentityLinks(ctx context.Context, assetID string, br ass
 		return nil
 	}
 	return links
+}
+
+// RoutedOwner is the finding's resolved owner with where it came from and how
+// sure the resolver was. Source "none" means resolution ran and found nobody;
+// an empty Source means it has not run.
+type RoutedOwner struct {
+	Team       string
+	Source     string
+	Confidence string
 }
 
 // ownerTag is the raw owner label, read through the shared tag tier of owner

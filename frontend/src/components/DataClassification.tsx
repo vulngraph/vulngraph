@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, type GraphResult } from "../lib/api";
 import { dataClassStyle, isSensitive } from "../lib/dataClasses";
+import { graphReadRetry } from "../lib/queryClient";
 
 // Shared DSPM classification lookup — used by both AssetDetailPanel's slide-over
 // and AssetDetail's full page. Query logic and badge markup live here once; each
@@ -24,7 +25,7 @@ export function useAssetClassification(assetId: string) {
       return (res.rows?.[0] ?? null) as AssetClassificationRow | null;
     },
     staleTime: 2 * 60 * 1000,
-    retry: false,
+    ...graphReadRetry,
   });
 }
 

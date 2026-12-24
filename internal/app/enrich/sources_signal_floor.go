@@ -138,6 +138,13 @@ func (SignalFloor) Evaluate(_ context.Context, f finding.Finding) (Factor, bool,
 	return Factor{
 		Source: sourceSignalFloor,
 		Floor:  floor,
-		Detail: "context-blind finding (" + f.Source + ") floored to the " + band + " band — no graph edges for scoring to attach to",
+		Detail: signalFloorDetail(f.Source, band),
 	}, true, nil
+}
+
+// signalFloorDetail says what the floor does and nothing about the resource's
+// graph: the family is scored without graph signals, but its resource may
+// still have edges, and the page beside this factor shows the live walk.
+func signalFloorDetail(family, band string) string {
+	return "floored to the " + band + " band: " + family + " findings are scored by severity, not graph context"
 }

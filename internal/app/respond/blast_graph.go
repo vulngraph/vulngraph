@@ -158,7 +158,7 @@ func summarizeBlast(br asset.BlastRadius, known bool, risk reachRisk) BlastSumma
 		// has none.
 		s.UnmeasuredReason = br.UnmeasuredReason
 	} else {
-		s.LowerBound = br.LowerBound
+		s.LowerBound = graphschema.BlastFloorReason(br.Truncated, br.LowerBound)
 	}
 	for _, a := range reachable {
 		if a.Type != "" {
@@ -205,4 +205,20 @@ func topReachable(assets []asset.Asset, n int, risk reachRisk) []AssetRef {
 		refs[i] = AssetRef{ID: a.ID, Name: a.Name, Type: a.Type, Score: risk.score(a.ID)}
 	}
 	return refs
+}
+
+// blastIsFloor reports a walk whose count is a lower bound: it holds an
+// identity whose grants are not modelled, or it stopped at its node budget
+// (a truncated walk's 500 is where it stopped, not what it reaches).
+func blastIsFloor(br asset.BlastRadius) bool {
+	return br.LowerBound != "" || br.Truncated
+}
+
+// blastFloorReasonOf is the decision's recorded reason for a floor, "" when
+// the walk was unmeasured or complete.
+func blastFloorReasonOf(known bool, br asset.BlastRadius) string {
+	if !known || !blastIsFloor(br) {
+		return ""
+	}
+	return graphschema.BlastFloorReason(br.Truncated, br.LowerBound)
 }

@@ -15,10 +15,12 @@ package guardmutation
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -55,9 +57,10 @@ func TestGuardsBite(t *testing.T) {
 	// A guard that is ALREADY red proves nothing when it goes red under
 	// mutation, so establish the baseline once per guard first.
 	shardK, shardN := shardFromEnv(t)
+	selected := runSelection(t)
 	baseline := map[string]bool{}
 	for i, m := range mutations {
-		if !inShard(i, shardK, shardN) {
+		if !inShard(i, shardK, shardN) || !selected(m.Guard) {
 			continue
 		}
 		key := m.Pkg + " " + m.Guard
@@ -283,6 +286,26 @@ func TestTablesAreKnownButChecksNothing(t *testing.T) {
 
 // shardFromEnv is what the harness calls; a bad value fails the run loudly
 // instead of silently auditing nothing.
+// runSelection reports which guards a -run 'TestGuardsBite/(A|B)$' pattern
+// selects, so the baseline pass checks only the guards whose subtests will
+// run rather than the whole catalogue. With no subtest pattern every guard is
+// selected.
+func runSelection(t *testing.T) func(string) bool {
+	t.Helper()
+	all := func(string) bool { return true }
+	f := flag.Lookup("test.run")
+	if f == nil {
+		return all
+	}
+	_, sub, ok := strings.Cut(f.Value.String(), "/")
+	if !ok || sub == "" {
+		return all
+	}
+	re, err := regexp.Compile(sub)
+	require.NoError(t, err, "the -run subtest pattern")
+	return re.MatchString
+}
+
 func shardFromEnv(t *testing.T) (k, n int) {
 	t.Helper()
 	k, n, err := parseShard(os.Getenv(shardEnv))

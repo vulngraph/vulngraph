@@ -130,6 +130,9 @@ func TestValidate(t *testing.T) {
 		{"two statements", "MATCH (a:Asset) RETURN a; MATCH (b) RETURN b", false, []string{CodeNotReadOnly}},
 		{"write and schema", "MATCH (a:Nope) SET a.x = 1", false, []string{CodeNotReadOnly, CodeUnknownLabel}},
 		{"schema only", "MATCH (a:Asset)-[:PeeredWith]->(b) RETURN a LIMIT 1", false, []string{CodeUnloadedRel}},
+		// Validate and run agree: the run refuses a referenced parameter.
+		{"unbound parameter", "MATCH (a:Asset {id: $id}) RETURN a", false, []string{CodeUnboundParameter}},
+		{"$ in a string is no parameter", "MATCH (a:Asset) WHERE a.name = '$id' RETURN a LIMIT 1", true, []string{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

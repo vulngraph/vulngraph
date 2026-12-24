@@ -246,15 +246,22 @@ func execCypher(q GraphQuerier, query string, budget QueryBudget) (explore.Resul
 
 // blastRadiusCountCap is the node budget for blast-radius counting.
 // Covers all blastPoints() band thresholds (max meaningful band = 50+ nodes).
-const blastRadiusCountCap = 500
+const blastRadiusCountCap = graphschema.BlastNodeBudget
 
 // blastHop runs one blast-walk hop from frontier over every blastHopQueries
 // entry and returns each newly reached id (marking it in seen), stopping early
-// once seen holds limit ids. capped reports that the limit cut the hop short.
+// once seen holds limit ids that counted accepts. capped reports that the
+// limit cut the hop short.
 // A row-iteration error is returned, never treated as the end of the rows: a
 // short read here is an UNDER-count of blast radius, the unsafe direction for
 // the gate it feeds.
-func blastHop(q GraphQuerier, frontier []string, seen map[string]bool, limit int) (next []string, capped bool, err error) {
+func blastHop(q GraphQuerier, frontier []string, seen map[string]bool, limit int, counted func(string) bool) (next []string, capped bool, err error) {
+	n := 0
+	for id := range seen {
+		if counted(id) {
+			n++
+		}
+	}
 	idList := make([]any, len(frontier))
 	for i, id := range frontier {
 		idList[i] = id
@@ -281,7 +288,10 @@ func blastHop(q GraphQuerier, frontier []string, seen map[string]bool, limit int
 			}
 			seen[id] = true
 			next = append(next, id)
-			if len(seen) >= limit {
+			if counted(id) {
+				n++
+			}
+			if n >= limit {
 				res.Close()
 				return next, true, nil
 			}
@@ -300,10 +310,14 @@ func blastRadiusCount(q GraphQuerier, seedID string, depth int) (int, error) {
 	}
 	seen := map[string]bool{seedID: true}
 	frontier := []string{seedID}
+	// The budget counts what the walk reports, as the other two walks do:
+	// neither the seed nor a sentinel spends it.
+	reported := func(id string) bool { return id != seedID && !isSentinelID(id) }
 	for d := 0; d < depth && len(frontier) > 0; d++ {
-		// The frontier never exceeds maxQueryItems uncapped: seen would have
-		// reached blastRadiusCountCap (== maxQueryItems) first.
-		next, capped, err := blastHop(q, frontier, seen, blastRadiusCountCap+1)
+		// The frontier never exceeds maxQueryItems uncapped: the walk would
+		// have counted blastRadiusCountCap (== maxQueryItems) assets first,
+		// sentinels being a handful.
+		next, capped, err := blastHop(q, frontier, seen, blastRadiusCountCap, reported)
 		if err != nil {
 			return 0, fmt.Errorf("blastRadiusCount hop %d: %w", d+1, err)
 		}
@@ -350,7 +364,7 @@ func blastRadiusGraph(q GraphQuerier, seedID string, hops int, budget QueryBudge
 			frontier = frontier[:maxQueryItems]
 			truncated = true
 		}
-		next, capped, err := blastHop(q, frontier, seen, nodeCap)
+		next, capped, err := blastHop(q, frontier, seen, nodeCap, func(string) bool { return true })
 		if err != nil {
 			return explore.Result{}, fmt.Errorf("blastRadiusGraph hop %d: %w", d+1, err)
 		}

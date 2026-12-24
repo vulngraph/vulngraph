@@ -2,10 +2,12 @@ package belief
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // SeverityInputs are the cited facts the deterministic reconciler weighs. Every
@@ -13,8 +15,12 @@ import (
 // belief can defend itself.
 type SeverityInputs struct {
 	FindingID, ResourceID string
-	Score                 uint8
-	Band                  string // enrich.Band value: page|high|pipeline|monitor
+	// ResourceType is the finding's resource type. A type the blast walk
+	// cannot leave (graphschema.BlastUnwalkedReason) has an unmeasured blast
+	// by construction, which says nothing about how settled its verdict is.
+	ResourceType string
+	Score        uint8
+	Band         string // enrich.Band value: page|high|pipeline|monitor
 	// MustFixClass is the enrich must-fix class:
 	// must_fix|elevated|contained|controlled|routine|"" (unenriched). Only the three
 	// decisive ones move the severity below; routine and elevated leave it
@@ -125,10 +131,16 @@ func Reconcile(in SeverityInputs, now time.Time) Belief {
 	// A page floor outranks the must-fix demotions, exactly as it outranks
 	// suppression and ceilings in enrich.Aggregate: a demotion here would
 	// confirm a known-exploited finding as Low and take it out of adjudication.
+	//
+	// The floor is cited whether or not it moved the severity: it is what
+	// confirms a verdict whose reach was modeled or whose evidence was not all
+	// measured, and a reader of the belief must be able to see it.
+	if in.PageFloor {
+		ev = append(ev, Evidence{Clause: "an enrich source floors this finding at the page band", Source: "enrich_score", Fact: "page_floor"})
+	}
 	if pageSev := bandToSeverity("page"); in.PageFloor && sev != pageSev {
 		sev = pageSev
 		claim += " — but an active page-level signal (KEV / active compromise) floors it at " + string(pageSev)
-		ev = append(ev, Evidence{Clause: "an enrich source floored this finding to the page band", Source: "enrich_score", Fact: "page_floor"})
 	}
 	if in.HighFloor && (sev == finding.SeverityLow || sev == finding.SeverityMedium) {
 		sev = finding.SeverityHigh
@@ -155,10 +167,28 @@ func Reconcile(in SeverityInputs, now time.Time) Belief {
 			confidence, status = ConfidenceMedium, StatusProposed
 		}
 	}
-	if (in.MustFixClass == "must_fix" || in.MustFixClass == "elevated") && enrich.ReachModeled(in.MustFixReason) && !in.PageFloor {
-		confidence, status = ConfidenceMedium, StatusProposed
-		claim += " — the internet path is modeled from the graph, not observed, so the verdict is not confirmed"
-		ev = append(ev, Evidence{Clause: "internet reachability is a modeled graph path, not an observed connection", Source: "reachability", Fact: "modeled"})
+	// A must-fix or elevated verdict resting on a modeled internet path, or on
+	// evidence its own reason says was not measured (a deployment or an
+	// escalation target unread, or a blast walk that can be measured but was
+	// not), is the rule's answer pending confirmation: proposed, unless a page
+	// floor (KEV, active compromise) confirms the severity on its own. A sink's
+	// blast (a package, bucket or secret the graph does not walk out of) is
+	// unmeasured by construction, so it never withholds confirmation.
+	if (in.MustFixClass == "must_fix" || in.MustFixClass == "elevated") && !in.PageFloor {
+		var why []string
+		if enrich.ReachModeled(in.MustFixReason) {
+			why = append(why, "the internet path is modeled from the graph, not observed")
+			ev = append(ev, Evidence{Clause: "internet reachability is a modeled graph path, not an observed connection", Source: "reachability", Fact: "modeled"})
+		}
+		walkable := graphschema.BlastUnwalkedSeedReason(in.ResourceType, in.ResourceID) == ""
+		if enrich.ReasonLeavesEvidenceUnmeasured(in.MustFixReason, walkable) {
+			why = append(why, "part of its evidence was not measured")
+			ev = append(ev, Evidence{Clause: "the must-fix reason names evidence that was not measured", Source: "evidence_gap", Fact: "unmeasured"})
+		}
+		if len(why) > 0 {
+			confidence, status = ConfidenceMedium, StatusProposed
+			claim += " — " + strings.Join(why, ", and ") + ", so the verdict is not confirmed"
+		}
 	}
 
 	return Belief{

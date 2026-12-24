@@ -223,7 +223,11 @@ func (a *blastAdjacency) measure(ctx context.Context, seed string, depth int) (n
 	if err := ctx.Err(); err != nil {
 		return 0, "", err
 	}
+	sentinel := func(id string) bool {
+		return isSentinelID(id) || graphschema.IsSentinelNodeType(a.meta[id].typ)
+	}
 	seen := map[string]bool{seed: true}
+	reached := 0 // assets the walk counts: neither the seed nor a sentinel
 	frontier := []string{seed}
 	for hop := 0; hop < depth && len(frontier) > 0; hop++ {
 		var next []string
@@ -243,8 +247,13 @@ func (a *blastAdjacency) measure(ctx context.Context, seed string, depth int) (n
 					continue
 				}
 				seen[neighbor.id] = true
-				if len(seen)-1 >= blastRadiusCountCap {
-					return blastRadiusCountCap, a.lowerBound(seen), nil
+				if !sentinel(neighbor.id) {
+					reached++
+				}
+				// The budget counts what the walk reports: a sentinel on the
+				// way never uses it, so a cut walk always reads the budget.
+				if reached >= blastRadiusCountCap {
+					return blastRadiusCountCap, cappedLowerBound(a.lowerBound(seen)), nil
 				}
 				next = append(next, neighbor.id)
 			}
@@ -254,9 +263,7 @@ func (a *blastAdjacency) measure(ctx context.Context, seed string, depth int) (n
 	if err := ctx.Err(); err != nil {
 		return 0, "", err
 	}
-	n, err = countReached(seen, seed, func(id string) bool {
-		return isSentinelID(id) || graphschema.IsSentinelNodeType(a.meta[id].typ)
-	})
+	n, err = countReached(seen, seed, sentinel)
 	if err != nil {
 		return 0, "", err
 	}
@@ -294,4 +301,10 @@ func countReached(seen map[string]bool, seed string, sentinel func(string) bool)
 		return 0, errOnlySentinels
 	}
 	return n, nil
+}
+
+// cappedLowerBound is why a walk stopped at its budget is a floor: the
+// budget, and an identity's unmodelled grants too when it holds one.
+func cappedLowerBound(identity string) string {
+	return graphschema.BlastFloorReason(true, identity)
 }

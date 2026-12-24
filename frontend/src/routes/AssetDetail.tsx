@@ -20,6 +20,7 @@ import { PackageFindings } from "../components/PackageFindings";
 import { AlertCoverageNote } from "../components/AlertCoverageNote";
 import { identityRiskNote } from "../lib/findingSignals";
 import { blastHeading, emptyBlastNotice, hasPackageList, installProbe, installedSummary, isPackageId, type BlastDir, type Probe } from "../lib/locations";
+import { GraphRetrying } from "../components/GraphRetrying";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 
@@ -191,6 +192,7 @@ export function AssetDetail() {
                 </div>
               </Card>
             )}
+            <GraphRetrying state={classification} />
             {classes.length > 0 && (
               <Card>
                 <span className="mb-2 block text-[11px] uppercase text-text-3">Data classification</span>

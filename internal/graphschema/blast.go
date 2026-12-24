@@ -198,10 +198,46 @@ var blastLowerBoundTypes = map[string]string{
 	"iam_user": awsIdentityUnmodelled,
 }
 
-// BlastLowerBoundNote says what a lower-bound radius leaves out, for a
-// renderer that holds only the stored flag (a decision, a governance cluster)
-// and not the walk that set it. Every lower-bound type shares it today.
+// BlastLowerBoundNote says what an AWS identity's lower-bound radius leaves
+// out. Every lower-bound type shares it today.
 const BlastLowerBoundNote = awsIdentityUnmodelled
+
+// BlastNodeBudget is the reachable assets every blast walk may count, the
+// seed not among them: the ClickHouse walk, the engine's count and its
+// adjacency walk all stop there, so a walk cut short reads exactly this.
+const BlastNodeBudget = 500
+
+// BlastBudgetNote is why a walk that reached BlastNodeBudget is a lower bound.
+const BlastBudgetNote = "the walk stopped at its 500-asset budget, so more may be reachable"
+
+// BlastIdentityAlsoNote is the identity gap of a walk that was also cut at
+// its budget.
+const BlastIdentityAlsoNote = "an AWS identity's data-plane grants are also not modelled"
+
+// BlastFloorReason is why a walk's count is a floor: cut says it stopped at
+// the budget, identity is the identity gap the walk holds ("" for none).
+// Both can hold at once, and then both are named.
+func BlastFloorReason(cut bool, identity string) string {
+	switch {
+	case cut && identity != "":
+		return BlastBudgetNote + "; " + BlastIdentityAlsoNote
+	case cut:
+		return BlastBudgetNote
+	}
+	return identity
+}
+
+// BlastLowerBoundNoteFor says why a stored lower-bound count is one when the
+// record carries only the flag and the count (a decision recorded before its
+// reason was stored). Every walk counts only what it reports against the
+// budget, so a cut walk stores exactly the budget; any other floor is an AWS
+// identity's unmodelled grants.
+func BlastLowerBoundNoteFor(count int) string {
+	if count >= BlastNodeBudget {
+		return BlastBudgetNote
+	}
+	return BlastLowerBoundNote
+}
 
 const awsIdentityUnmodelled = "data-plane access an AWS identity policy grants (S3, DynamoDB, KMS and the like) " +
 	"and sts:AssumeRole grants on roles outside the inventory are not modelled"

@@ -146,7 +146,8 @@ func (p *Plan) Run(ctx context.Context, snap *graphmem.Snapshot, params map[stri
 	}
 	for _, name := range p.params {
 		if _, ok := r.params[name]; !ok {
-			return nil, newError(ClassRuntime, "Parameter %s not found.", name)
+			// An unbound parameter is the caller's query, not a failure.
+			return nil, newError(ClassRejected, "Parameter %s not found.", name)
 		}
 	}
 	defer func() {

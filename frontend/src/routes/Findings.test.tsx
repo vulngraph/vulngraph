@@ -116,8 +116,10 @@ test("expanding a cluster drills into its instances", async () => {
       // cluster drill carries check_id, so key on that rather than excluding each
       // sibling request by name as they get added.
       if (!params.has("check_id")) return HttpResponse.json({ items: [], next_cursor: "" });
-      // Expanding fetches the instances for that check.
+      // Expanding fetches the instances for that check, from the cluster's
+      // source: an IaC declaration of the check is a cluster of its own.
       expect(params.get("check_id")).toBe("aws-public-ip");
+      expect(params.get("source")).toBe("cspm");
       return HttpResponse.json({ items: [sampleFinding], next_cursor: "" });
     }),
   );
@@ -815,4 +817,23 @@ test("a one-character search is not sent; two are", async () => {
   expect(qs.every((q) => q === null)).toBe(true);
   renderApp("/investigate/findings?view=all&q=s3");
   await waitFor(() => expect(qs).toContain("s3"));
+});
+
+// The source filter lists every source the server can produce, from the one
+// label map, and a list row labels its source rather than showing the key.
+test("the source filter offers every finding source by its label", async () => {
+  server.use(
+    meHandler("viewer"),
+    ...grouped([{ ...sampleCluster, source: "vm_vuln" }]),
+    http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
+  );
+  renderApp("/investigate/findings");
+  const select = await screen.findByLabelText("Source filter");
+  const labels = Array.from(select.querySelectorAll("option")).map((o) => o.textContent);
+  for (const want of ["Posture checks", "Supply chain", "VM vulnerabilities", "Infrastructure as code", "GuardDuty"]) {
+    expect(labels).toContain(want);
+  }
+  await openAllView();
+  expect(await screen.findByText("VM vulnerabilities", { selector: "span" })).toBeInTheDocument();
+  expect(screen.queryByText("vm_vuln")).not.toBeInTheDocument();
 });

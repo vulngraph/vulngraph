@@ -189,7 +189,7 @@ func fixLocationOf(p Provenance) FixLocation {
 	if p.AccountID != "" {
 		hint := "No IaC owner found — apply directly"
 		if p.Connector != "" {
-			hint += " in the " + p.Connector + " console"
+			hint += " in the " + connectorConsoleName(p.Connector) + " console"
 		}
 		hint += fmt.Sprintf(" (account %s", p.AccountID)
 		if p.Region != "" {
@@ -322,4 +322,22 @@ func impactDepsFingerprint(imp ImpactAssessment) string {
 		return "impact:deps=unknown"
 	}
 	return fmt.Sprintf("impact:deps=%d", imp.Dependents)
+}
+
+// connectorConsoleName is a connector type as its console is named: "aws"
+// reads "AWS console", "github" "GitHub console".
+func connectorConsoleName(connector string) string {
+	switch connector {
+	case "aws", "gcp":
+		return strings.ToUpper(connector)
+	case "azure":
+		return "Azure"
+	case "github":
+		return "GitHub"
+	case "gitlab":
+		return "GitLab"
+	case "kubernetes":
+		return "Kubernetes"
+	}
+	return connector
 }

@@ -1,6 +1,11 @@
 import type { ComponentType } from "react";
-import { Database, DollarSign, Globe, Users } from "lucide-react";
-import { Activity, Crosshair, GitCompare, Layers, Network, ShieldAlert, ShieldCheck } from "../icons";
+// Every sidebar icon is a monochrome lucide glyph drawn in currentColor, so
+// each entry reads the same weight and colour; only the active entry's icon
+// turns teal, from CSS (.vg-nav-item[aria-current="page"] svg). The
+// two-tone brand icons in ../icons carry fixed colours and stay off the nav.
+import {
+  Activity, Crosshair, Database, DollarSign, GitCompare, Globe, Layers, Network, ShieldAlert, ShieldCheck, Users,
+} from "lucide-react";
 import { SETTINGS_SECTIONS, SETTINGS_SECTION_IDS, settingsSection } from "../../routes/Settings";
 
 // The app sidebar's contents. Every page the router serves is one entry here;

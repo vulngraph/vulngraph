@@ -14,6 +14,8 @@ import { SavedDetections } from "../components/SavedDetections";
 import { CypherEditor, type HistoryEntry } from "../components/CypherEditor";
 import { type SavedQuery } from "../components/SaveQueryDialog";
 import { CYPHER_EXAMPLES, missingConnector, type CypherExample } from "../lib/queryLibrary";
+import { graphReadRetry } from "../lib/queryClient";
+import { GraphRetrying } from "../components/GraphRetrying";
 
 // ── Category accent colours (badge + active card) ────────────────────────────
 const CATEGORY_ACCENT: Record<string, { badge: string; active: string; label: string }> = {
@@ -156,6 +158,7 @@ export function Explore() {
 
   const runCypher = useMutation({
     mutationFn: (q: string) => api.post<GraphResult>("/api/graph/cypher", { query: q, max_nodes: 500, max_edges: 2000 }),
+    ...graphReadRetry,
     onSuccess: (data, variables) => {
       setResult(data);
       setLastRun(variables);
@@ -405,6 +408,7 @@ export function Explore() {
       />
 
       {/* Errors — immediately below the editor so failures are impossible to miss */}
+      <GraphRetrying state={runCypher} className="mt-3" />
       {runCypher.isError && (
         <div className={`mt-3 rounded-lg border px-3 py-2 text-[13px] ${isCypherSyntax(cypherErr) ? "border-red/30 bg-red/10 text-red" : "border-amber/30 bg-amber/10 text-amber"}`}>
           {cypherErr?.message || "Query failed — try again"}

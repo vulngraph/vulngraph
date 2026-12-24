@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -74,7 +75,34 @@ func blastClause(in mustFixInputs) string {
 	case in.blastFloor != "":
 		return fmt.Sprintf("blast radius unmeasured beyond a floor of %d: %s", in.blast, in.blastFloor)
 	case !in.blastKnown:
-		return "blast radius unmeasured"
+		return blastUnmeasuredClause
 	}
 	return ""
+}
+
+// blastUnmeasuredClause is the must-fix reason's blast part when no walk
+// answered and no sweep was stale.
+const blastUnmeasuredClause = "blast radius unmeasured"
+
+// ReasonLeavesEvidenceUnmeasured reports whether a must-fix reason names
+// evidence the classifier did not read, matched on the exact clauses
+// mustFixReason joins with " · ", never on a word that may appear elsewhere:
+// the deployment of a KEV package (kevDeployUnknownDetail), an escalation
+// target (unknownEscalationDetail), and, for a resource the blast walk can
+// leave, the blast radius (blastStaleDetail, blastUnmeasuredClause). A sink's
+// blast is unmeasured by construction and is not a gap. A leaked public
+// credential whose validity GitHub has not reported is out of scope on
+// purpose: an unknown validity is never safe, so that must-fix stands.
+func ReasonLeavesEvidenceUnmeasured(reason string, blastWalkable bool) bool {
+	for _, part := range strings.Split(reason, " · ") {
+		switch part {
+		case kevDeployUnknownDetail, unknownEscalationDetail:
+			return true
+		case blastStaleDetail, blastUnmeasuredClause:
+			if blastWalkable {
+				return true
+			}
+		}
+	}
+	return false
 }

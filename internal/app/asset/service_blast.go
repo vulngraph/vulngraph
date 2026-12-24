@@ -312,6 +312,48 @@ func (s *Service) latestSweepCached(ctx context.Context) (Sweep, error) {
 	return sweep, nil
 }
 
+// blastReported reports a walked node the walk counts against its budget:
+// anything but a sentinel (the seed is never a walked node).
+func blastReported(ep endpoint) bool {
+	return !graphschema.IsSentinelNodeType(ep.typ)
+}
+
+// hopCandidates is one hop's not-yet-seen endpoints in edge order, each
+// typed as its edge names it.
+func hopCandidates(hopEdges []Edge, frontier []string, dir Direction, seen map[string]bool) []endpoint {
+	var cands []endpoint
+	pending := map[string]bool{}
+	for _, e := range hopEdges {
+		for _, to := range farEndpoints(e, frontier, dir, seen) {
+			if !pending[to.id] {
+				pending[to.id] = true
+				cands = append(cands, to)
+			}
+		}
+	}
+	return cands
+}
+
+// resolveBlastTypes types each endpoint by its asset row's current type,
+// where it has one: an edge producer can stamp an endpoint with a type its
+// row contradicts, and the full walk and the account counts classify
+// sentinels by the row.
+func (s *Service) resolveBlastTypes(ctx context.Context, eps []endpoint) error {
+	if len(eps) == 0 {
+		return nil
+	}
+	types, err := s.repo.AccountTypesByIDs(ctx, blastNodeIDs(eps))
+	if err != nil {
+		return fmt.Errorf("resolve types: %w", err)
+	}
+	for i, ep := range eps {
+		if at, ok := types[ep.id]; ok && at.Type != "" {
+			eps[i].typ = at.Type
+		}
+	}
+	return nil
+}
+
 func blastNodeIDs(nodes []endpoint) []string {
 	ids := make([]string, len(nodes))
 	for i, ep := range nodes {
@@ -333,6 +375,10 @@ func (s *Service) walkBlastRadius(ctx context.Context, seedID string, maxDepth i
 		return result, fmt.Errorf("BlastRadius: %w", err)
 	}
 	seen := map[string]bool{seedID: true}
+	reached := 0 // nodes the walk reports: neither the seed nor a sentinel
+	// resolved: the walk's nodes are typed by their asset rows, as the
+	// splits classify them (see resolveBlastTypes).
+	resolved := false
 	seenEdge := map[string]bool{}
 	frontier := []string{seedID}
 	for depth := 0; depth < maxDepth && len(frontier) > 0; depth++ {
@@ -351,18 +397,47 @@ func (s *Service) walkBlastRadius(ctx context.Context, seedID string, maxDepth i
 				result.edges = append(result.edges, e)
 			}
 		}
-		var next []string
-	endpoints:
-		for _, e := range hopEdges {
-			for _, to := range farEndpoints(e, frontier, dir, seen) {
-				if len(seen) >= maxNodeBudget {
-					result.truncated = true
-					break endpoints
-				}
-				seen[to.id] = true
-				result.nodes = append(result.nodes, to)
-				next = append(next, to.id)
+		cands := hopCandidates(hopEdges, frontier, dir, seen)
+		if resolved {
+			if err := s.resolveBlastTypes(ctx, cands); err != nil {
+				return result, fmt.Errorf("BlastRadius: depth %d: %w", depth, err)
 			}
+		}
+		var next []string
+		for i := 0; i < len(cands); i++ {
+			// The budget counts what the walk reports, as the engine's does:
+			// the seed and a sentinel never use it, so a cut walk reads
+			// exactly the budget.
+			counted := blastReported(cands[i])
+			if counted && reached >= maxNodeBudget && !resolved {
+				// About to cut: count what the walk holds by the types the
+				// splits classify by, so the cut walk reports exactly the
+				// budget. Only a walk that reaches the budget pays this read.
+				resolved = true
+				if err := s.resolveBlastTypes(ctx, result.nodes); err != nil {
+					return result, fmt.Errorf("BlastRadius: %w", err)
+				}
+				if err := s.resolveBlastTypes(ctx, cands[i:]); err != nil {
+					return result, fmt.Errorf("BlastRadius: %w", err)
+				}
+				reached = 0
+				for _, n := range result.nodes {
+					if blastReported(n) {
+						reached++
+					}
+				}
+				counted = blastReported(cands[i])
+			}
+			if counted && reached >= maxNodeBudget {
+				result.truncated = true
+				break
+			}
+			if counted {
+				reached++
+			}
+			seen[cands[i].id] = true
+			result.nodes = append(result.nodes, cands[i])
+			next = append(next, cands[i].id)
 		}
 		frontier = next
 		if result.truncated {

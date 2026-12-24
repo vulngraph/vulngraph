@@ -475,6 +475,12 @@ func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPErrorViolations(w, errs.InvalidInput(msg), lintViolations(req.Query))
 		return
 	}
+	// The endpoint takes no parameter values: a $name the query references is
+	// named here, before a worker round trip.
+	if msg := cypher.UnboundParameters(req.Query); msg != "" {
+		errs.WriteHTTPError(w, errs.InvalidInput(msg))
+		return
+	}
 	maxNodes, maxEdges := CypherCaps(req.MaxNodes, req.MaxEdges)
 	res, err := h.cypher.RunCypher(r.Context(), req.Query, maxNodes, maxEdges)
 	var rej *QueryRejection

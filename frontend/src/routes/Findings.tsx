@@ -23,10 +23,11 @@ import { ExceptionExpiredBadge, ExpiryPicker } from "../components/SuppressionEx
 import { expiryBounds, expiryToISO } from "../lib/expiry";
 import { useInfiniteSentinel } from "../lib/useInfiniteSentinel";
 import { MustFixBadge, MustFixLegend, StalenessNote } from "../components/MustFixBadge";
-import { assetTypeLabel, factorLabel } from "../lib/labels";
+import { FINDING_SOURCES, assetTypeLabel, factorLabel, sourceLabel } from "../lib/labels";
 import { SCORE_THRESHOLDS, bandAtLeast, bandLabel, bandTone, shortenId } from "../lib/format";
 import { EnvironmentBadge, ExportFindingsButton, OwnerBadge, OwnerEnvFilters } from "../components/Ownership";
 import { clusterFixText } from "../lib/findingLinks";
+import { detectionRows } from "../lib/findingSignals";
 
 function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
@@ -52,11 +53,10 @@ function isFilterBand(band: string): band is FilterBand {
   return band === "page" || band === "high" || band === "pipeline";
 }
 
+// Every source the Go tree can produce, from the one label map.
 const SOURCES = [
   { value: "", label: "All sources" },
-  { value: "cspm", label: "Posture checks" },
-  { value: "supply_chain", label: "Supply chain" },
-  { value: "nuclei", label: "Nuclei (historical)" },
+  ...Object.entries(FINDING_SOURCES).map(([value, label]) => ({ value, label })),
 ];
 
 const PROVIDERS = [
@@ -82,15 +82,6 @@ const CATEGORIES = [
   { value: "network", label: "Network access" },
   { value: "audit", label: "Audit & logging" },
 ];
-
-// sourceLabel returns a short display label for a source value.
-function sourceLabel(source?: string): string {
-  if (!source) return "";
-  if (source === "cspm") return "Posture checks";
-  if (source === "supply_chain") return "Supply chain";
-  if (source === "nuclei") return "Nuclei (historical)";
-  return source;
-}
 
 // isCVE returns true if the check_id looks like a CVE identifier.
 function isCVE(checkID: string): boolean {
@@ -576,7 +567,7 @@ function ClusterView({ band, source, provider, category, search, checks = [] }: 
       )}
       <div className="space-y-2">
         {clusters.map((c) => (
-          <ClusterCard key={c.check_id} cluster={c} isAdmin={isAdmin} />
+          <ClusterCard key={`${c.source}:${c.check_id}`} cluster={c} isAdmin={isAdmin} />
         ))}
       </div>
     </>
@@ -708,7 +699,7 @@ function ClusterCard({ cluster: c, isAdmin }: { cluster: FindingCluster; isAdmin
               Ask AI →
             </button>
           </div>
-          <ClusterInstances checkID={c.check_id} isAdmin={isAdmin} />
+          <ClusterInstances checkID={c.check_id} source={c.source} isAdmin={isAdmin} />
         </div>
       )}
     </div>
@@ -719,12 +710,14 @@ function ClusterCard({ cluster: c, isAdmin }: { cluster: FindingCluster; isAdmin
 // context up front; the rest fetch when opened.
 const PREVIEW_ROWS = 10;
 
-// ClusterInstances lazily fetches the instances for one check when expanded.
+// ClusterInstances lazily fetches the instances for one check when expanded,
+// from the cluster's source: a cluster is one check from one source, so its
+// instance list counts what its badge counts.
 // Groups by resource type so it's immediately clear what categories of thing
 // are affected (packages, EC2 instances, IAM roles, etc.) rather than just
 // an opaque account number that only works for AWS ARNs.
-function ClusterInstances({ checkID, isAdmin }: { checkID: string; isAdmin: boolean }) {
-  const { data, isLoading } = useFindings({ check_id: checkID, sort: "score" });
+function ClusterInstances({ checkID, source, isAdmin }: { checkID: string; source?: string; isAdmin: boolean }) {
+  const { data, isLoading } = useFindings({ check_id: checkID, source, sort: "score" });
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
   const items = data?.pages.flatMap((p) => p.items) ?? [];
   if (isLoading) return <Loading />;
@@ -1299,11 +1292,12 @@ function FindingRow({ finding: f, isAdmin, compact, preview, selectable, selecte
                     </div>
                   )}
 
-                  {/* Detected */}
-                  <div>
-                    <div className="text-[11px] uppercase tracking-wide text-text-3">Detected</div>
-                    <div className="mt-0.5 text-text-3">{new Date(ctx.detected_at).toLocaleDateString()}</div>
-                  </div>
+                  {detectionRows(ctx, (d) => d.toLocaleDateString()).map((r) => (
+                    <div key={r.label}>
+                      <div className="text-[11px] uppercase tracking-wide text-text-3">{r.label}</div>
+                      <div className="mt-0.5 text-text-3">{r.value}</div>
+                    </div>
+                  ))}
                 </div>
 
                 {/* AHC reasoning — why the agent escalated or deprioritised this */}

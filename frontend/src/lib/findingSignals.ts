@@ -6,6 +6,19 @@ import { isPackageId } from "./locations";
 // are a snapshot from then, while the risk story is read live, so a count in a
 // factor may differ from the same count in the story; the label says which is
 // which.
+// detectionRows labels the finding's two detection times. detected_at is the
+// latest evaluation of the check (re-stamped each time it runs again on a
+// changed resource), so shown alone as "Detected" it read as newer than the
+// scoring it followed. first_detected_at is when it was first found.
+export function detectionRows(f: { detected_at: string; first_detected_at?: string }, format: (d: Date) => string): { label: string; value: string }[] {
+  const last = format(new Date(f.detected_at));
+  if (!f.first_detected_at) return [{ label: "Last evaluated", value: last }];
+  const first = format(new Date(f.first_detected_at));
+  return first === last
+    ? [{ label: "First detected", value: first }]
+    : [{ label: "First detected", value: first }, { label: "Last evaluated", value: last }];
+}
+
 export function factorsAsOfLabel(asOf: string | undefined): string {
   return asOf ? `as scored ${timeAgo(asOf)}` : "scored at an unrecorded time";
 }

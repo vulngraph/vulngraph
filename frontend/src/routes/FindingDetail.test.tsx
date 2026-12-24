@@ -35,7 +35,7 @@ const context = {
     decided_at: "2026-06-14T01:00:00Z",
   },
   factors: [{ source: "kev", points: 30, detail: "CISA KEV" }],
-  peers: [{ type: "exposure", check_id: "aws-ec2-public-ip", score_band: "high" }],
+  peers: [{ type: "exposure", check_id: "aws-ec2-public-ip", severity: "high", score: 62, score_band: "pipeline" }],
 };
 
 const belief = {
@@ -78,9 +78,11 @@ test("renders a finding's full context", async () => {
   expect(screen.getByText("4 reachable")).toBeInTheDocument();
   expect(screen.getByText("aws-ec2-public-ip")).toBeInTheDocument();
   // a peer's band chip names the score band: not the wire value, and not a
-  // bare word that reads as the detection severity
+  // bare word that reads as the detection severity. The peer's own severity
+  // shows beside it, as its page shows it.
   const peerRow = screen.getByText("aws-ec2-public-ip").parentElement!;
-  expect(within(peerRow).getByText("high band")).toHaveClass("text-orange");
+  expect(within(peerRow).getByText("score 62 · medium band")).toBeInTheDocument();
+  expect(within(peerRow).getByText("high")).toBeInTheDocument();
   // the 7-step AHC trace renders confidence evidence + the CoVe concern
   expect(screen.getByText(/41% decayed success rate/)).toBeInTheDocument();
   expect(screen.getByText(/isolate would sever prod traffic/)).toBeInTheDocument();

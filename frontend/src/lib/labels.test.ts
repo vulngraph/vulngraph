@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { assetTypeLabel, factorLabel, humanize, sourceLabel } from "./labels";
+import { FINDING_SOURCES, assetTypeLabel, factorLabel, humanize, sourceLabel } from "./labels";
 
 describe("labels", () => {
   test.each([
@@ -21,7 +21,9 @@ describe("labels", () => {
     ["aws", "AWS"],
     ["github", "GitHub"],
     ["aws_guardduty", "GuardDuty"],
-    ["cspm", "CSPM"],
+    ["cspm", "Posture checks"],
+    ["vm_vuln", "VM vulnerabilities"],
+    ["iac", "Infrastructure as code"],
     ["kubernetes", "Kubernetes"],
   ])("source %s reads %s", (source, want) => {
     expect(sourceLabel(source)).toBe(want);
@@ -43,5 +45,13 @@ describe("labels", () => {
     expect(sourceLabel(null)).toBe("");
     expect(factorLabel("")).toBe("");
     expect(humanize("")).toBe("");
+  });
+
+  // Every finding source has a label, so no row shows a raw key.
+  test("every finding source is labelled, never its raw key", () => {
+    for (const [key, label] of Object.entries(FINDING_SOURCES)) {
+      expect(sourceLabel(key)).toBe(label);
+      expect(label).not.toBe(key);
+    }
   });
 });

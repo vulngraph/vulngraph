@@ -9,6 +9,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // A cluster's blast radius is a max over its findings, so one floor anywhere
@@ -62,4 +63,20 @@ func TestBlastRadiusText_LowerBound(t *testing.T) {
 	got := blastRadiusText(approvalRequest{BlastRadius: 1, BlastRadiusKnown: true, BlastRadiusLowerBound: true})
 	require.True(t, strings.HasPrefix(got, "at least 1 (a lower bound: "), got)
 	require.Contains(t, blastRadiusText(approvalRequest{BlastRadius: 0, BlastRadiusLowerBound: true}), "unmeasured")
+	// A floor is named for what made it one: an AWS identity's grants, or the
+	// walk's budget for a count cut there.
+	require.Contains(t, got, graphschema.BlastLowerBoundNote)
+	capped := blastRadiusText(approvalRequest{BlastRadius: graphschema.BlastNodeBudget, BlastRadiusKnown: true, BlastRadiusLowerBound: true})
+	require.Contains(t, capped, graphschema.BlastBudgetNote)
+	require.NotContains(t, capped, "AWS identity")
+	// A decision that recorded its reason is named by it: an IAM floor below
+	// the budget, or a cut walk that also held an AWS identity, both named.
+	iam := blastRadiusText(approvalRequest{BlastRadius: 12, BlastRadiusKnown: true, BlastRadiusLowerBound: true,
+		BlastRadiusLowerBoundReason: graphschema.BlastLowerBoundNote})
+	require.Contains(t, iam, graphschema.BlastLowerBoundNote)
+	require.NotContains(t, iam, graphschema.BlastBudgetNote)
+	dual := blastRadiusText(approvalRequest{BlastRadius: graphschema.BlastNodeBudget, BlastRadiusKnown: true, BlastRadiusLowerBound: true,
+		BlastRadiusLowerBoundReason: graphschema.BlastFloorReason(true, graphschema.BlastLowerBoundNote)})
+	require.Contains(t, dual, graphschema.BlastBudgetNote)
+	require.Contains(t, dual, graphschema.BlastIdentityAlsoNote)
 }

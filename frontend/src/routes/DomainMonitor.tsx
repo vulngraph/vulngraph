@@ -17,6 +17,8 @@ const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 import { api, errorMessage, type GraphResult } from "../lib/api";
 import { GraphView } from "../components/GraphView";
 import { PresetPicker } from "../components/PresetPicker";
+import { graphReadRetry } from "../lib/queryClient";
+import { GraphRetrying } from "../components/GraphRetrying";
 
 type Tab = "candidates" | "surface" | "domains";
 
@@ -380,6 +382,7 @@ function AttackSurface() {
   const runQuery = useMutation({
     mutationFn: (cypher: string) =>
       api.post<GraphResult>("/api/graph/cypher", { query: cypher, max_nodes: 300, max_edges: 600 }),
+    ...graphReadRetry,
     onSuccess: setResult,
   });
 
@@ -429,6 +432,7 @@ function AttackSurface() {
           </div>
           {runQuery.isPending && <span className="text-[11px] text-text-3 animate-pulse">Loading…</span>}
         </div>
+        <GraphRetrying state={runQuery} />
         {runQuery.isPending && !result && <div className="flex h-64 items-center justify-center"><Loading /></div>}
         {runQuery.isError && (
           <div className="flex h-32 items-center justify-center">

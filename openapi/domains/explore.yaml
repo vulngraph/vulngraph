@@ -58,6 +58,10 @@ components:
           `POST /api/graph/cypher/validate`. A query over 65536 bytes, or one
           past the engine's structural caps (syntax nodes, pattern elements,
           bound variables and projected items), is a 400 without `violations`.
+          The endpoint takes no parameter values: a query that references one
+          (`$id` in a pasted named query) is a 400 naming every missing
+          parameter, before it reaches the engine; validate reports it as
+          `unbound_parameter`.
           A valid query that outgrows a resource limit the engine keeps on one
           query (its memory pool or result cap, or the value nesting depth) is
           a 422, with the engine's reason in `detail`. A query
@@ -422,7 +426,7 @@ components:
         code:
           type: string
           description: Stable issue code.
-          enum: [empty_query, not_read_only, unterminated_literal, unknown_label, unknown_rel, unloaded_rel, wrong_direction, endpoint_mismatch, unknown_property, reserved_label_unquoted, on_demand_only, flag_compared_to_bool]
+          enum: [empty_query, not_read_only, unbound_parameter, unterminated_literal, unknown_label, unknown_rel, unloaded_rel, wrong_direction, endpoint_mismatch, unknown_property, reserved_label_unquoted, on_demand_only, flag_compared_to_bool]
         message: { type: string }
         hint: { type: string, description: 'What to change, such as a did-you-mean suggestion.' }
     DSPMSummary:

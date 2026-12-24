@@ -386,16 +386,25 @@ holds for the asset, else the connector's home region. The answer's `live_target
 (`region_source`: `request`, `arn`, `graph`, `connector_default`, or `not_regional` for IAM and S3);
 a read that fell back to the home region carries `region_fallback: true` and a `note`, because a
 resource elsewhere is not found there. An ARN also gives the read its id (the group id, the instance
-id, the role name, the bucket name). When the ARN or the graph places the resource in another
-account than the one the connector's role is in, the read is refused with `account_mismatch`, naming
-both accounts, instead of being made in the wrong account; `live_target.account_check` is `match`,
-`resource_account_unknown` or `connector_account_unknown` (a static key whose account is not
-recorded).
+id, the role name, the bucket name). When the ARN or the graph places the resource (S3 buckets and
+IAM roles included) in another account than the one the connector's role is in, the read is refused
+with `account_mismatch`, naming both accounts, instead of being made in the wrong account;
+`live_target.account_check` is `match`, `resource_account_unknown` or `connector_account_unknown` (a
+static key whose account is not recorded). `get_cloudtrail_events` is never refused for this: CloudTrail
+always searches the connector's own account, which `account_check: connector_account_searched` and
+`account_note` say. No events from a fallback region carry `empty_result_conclusive: false`: an empty
+answer there proves nothing. A credential failure in a region other than the connector's home says
+the region may not be enabled for the account (an opt-in region) or may be in another partition.
+`describe_bucket` reads the policy in the bucket's own region.
 
 `describe_load_balancer` takes an ELBv2 load balancer's ARN or name and returns its scheme, security
 groups and listeners, with each default action and rule spelled out (a redirect's protocol, port,
 host, path, query and status code), and `drop_invalid_header_fields` and `deletion_protection`. An
-attribute AWS did not return is `null` and named in `attributes_unreported`, never `false`. Each read has 20 seconds and a 2 MiB answer; a larger answer is refused, not cut short. The
+attribute AWS did not return is `null` and named in `attributes_unreported`, never `false`. Each rule
+condition reports its own values (host header, path pattern, HTTP header with `header_name`, request
+method, source IP, query string as `query_strings`); one whose values AWS did not report carries
+`values_unreported: true`, never an empty list. A port, priority or `is_default` AWS left out is
+`null`. Only ELBv2 is read: a Classic Load Balancer ARN is refused as `invalid_argument`. Each read has 20 seconds and a 2 MiB answer; a larger answer is refused, not cut short. The
 route refuses every request without the RPC secret, including on a worker run with
 `GRAPH_RPC_INSECURE=true`, and refuses a request limited to some accounts.
 

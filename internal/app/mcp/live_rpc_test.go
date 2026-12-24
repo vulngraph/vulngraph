@@ -300,7 +300,7 @@ func TestClassifyLiveAWSError(t *testing.T) {
 		"empty reservation":      {fmt.Errorf("x: %w", errLiveResourceNotFound), LiveErrNotFound},
 		"connector missing":      {fmt.Errorf("Get: %w", connector.ErrNotFound), LiveErrConnectorNotFound},
 		"group not found":        {api("InvalidGroup.NotFound"), LiveErrNotFound},
-		"group id malformed":     {api("InvalidGroupId.Malformed"), LiveErrNotFound},
+		"group id malformed":     {api("InvalidGroupId.Malformed"), LiveErrInvalidArgument},
 		"no such balancer":       {api("LoadBalancerNotFound"), LiveErrNotFound},
 		"throttled":              {api("Throttling"), LiveErrThrottled},
 		"request limit":          {api("RequestLimitExceeded"), LiveErrThrottled},

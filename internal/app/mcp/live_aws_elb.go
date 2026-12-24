@@ -106,7 +106,7 @@ func liveListeners(ctx context.Context, client *elbv2.Client, lbARN string) ([]m
 		for _, l := range res.Listeners {
 			entry := map[string]any{
 				"listener_arn":    awssdk.ToString(l.ListenerArn),
-				"port":            awssdk.ToInt32(l.Port),
+				"port":            optional(l.Port),
 				"protocol":        string(l.Protocol),
 				"ssl_policy":      awssdk.ToString(l.SslPolicy),
 				"default_actions": liveLBActions(l.DefaultActions),
@@ -141,18 +141,11 @@ func liveRules(ctx context.Context, client *elbv2.Client, listenerARN string) ([
 		for _, r := range res.Rules {
 			conds := make([]map[string]any, 0, len(r.Conditions))
 			for _, c := range r.Conditions {
-				values := append([]string{}, c.Values...)
-				if c.HostHeaderConfig != nil {
-					values = append(values, c.HostHeaderConfig.Values...)
-				}
-				if c.PathPatternConfig != nil {
-					values = append(values, c.PathPatternConfig.Values...)
-				}
-				conds = append(conds, map[string]any{"field": awssdk.ToString(c.Field), "values": values})
+				conds = append(conds, liveRuleCondition(c))
 			}
 			out = append(out, map[string]any{
-				"priority":   awssdk.ToString(r.Priority),
-				"is_default": awssdk.ToBool(r.IsDefault),
+				"priority":   optional(r.Priority),
+				"is_default": optional(r.IsDefault),
 				"conditions": conds,
 				"actions":    liveLBActions(r.Actions),
 			})
@@ -199,4 +192,59 @@ func liveLBActions(actions []elbv2types.Action) []map[string]any {
 		out = append(out, m)
 	}
 	return out
+}
+
+// optional is *p, or nil (JSON null) when AWS left the field out: an absent
+// port or is_default is unknown, never 0 or false.
+func optional[T any](p *T) any {
+	if p == nil {
+		return nil
+	}
+	return *p
+}
+
+// liveRuleCondition reports one rule condition from its typed config (host
+// header, path pattern, HTTP header, request method, source IP, query
+// string), falling back to the legacy Values only when no config is set, so
+// a value is never reported twice. A condition whose values AWS did not
+// report carries values_unreported: true, because an empty list would read
+// as "matches anything".
+func liveRuleCondition(c elbv2types.RuleCondition) map[string]any {
+	m := map[string]any{"field": awssdk.ToString(c.Field)}
+	var values, regex []string
+	var pairs []map[string]any
+	switch {
+	case c.HostHeaderConfig != nil:
+		values, regex = c.HostHeaderConfig.Values, c.HostHeaderConfig.RegexValues
+	case c.PathPatternConfig != nil:
+		values, regex = c.PathPatternConfig.Values, c.PathPatternConfig.RegexValues
+	case c.HttpHeaderConfig != nil:
+		m["header_name"] = awssdk.ToString(c.HttpHeaderConfig.HttpHeaderName)
+		values, regex = c.HttpHeaderConfig.Values, c.HttpHeaderConfig.RegexValues
+	case c.HttpRequestMethodConfig != nil:
+		values = c.HttpRequestMethodConfig.Values
+	case c.SourceIpConfig != nil:
+		values = c.SourceIpConfig.Values
+	case c.QueryStringConfig != nil:
+		for _, kv := range c.QueryStringConfig.Values {
+			// A nil key matches any key: it stays null, never "".
+			pairs = append(pairs, map[string]any{"key": optional(kv.Key), "value": awssdk.ToString(kv.Value)})
+		}
+	default:
+		values, regex = c.Values, c.RegexValues
+	}
+	if len(values)+len(regex)+len(pairs) == 0 {
+		m["values_unreported"] = true
+		return m
+	}
+	if len(values) > 0 {
+		m["values"] = append([]string{}, values...)
+	}
+	if len(regex) > 0 {
+		m["regex_values"] = append([]string{}, regex...)
+	}
+	if len(pairs) > 0 {
+		m["query_strings"] = pairs
+	}
+	return m
 }

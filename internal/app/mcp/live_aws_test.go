@@ -474,3 +474,37 @@ func TestLiveSecurityGroupIncludesReferencedPeers(t *testing.T) {
 	require.Empty(t, out[0]["ranges"])
 	require.Equal(t, []string{"pl-peer"}, out[0]["prefix_lists"])
 }
+
+// The bucket policy is read in the bucket's own region, not the connector's:
+// S3 redirects a policy read sent elsewhere, which would read as unknown.
+func TestDescribeBucket_ReadsThePolicyInTheBucketsRegion(t *testing.T) {
+	for constraint, want := range map[string]string{"eu-west-2": "eu-west-2", "EU": "eu-west-1", "": "us-east-1"} {
+		var mu sync.Mutex
+		policyRegion := ""
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/xml")
+			if isGetBucketLocationRequest(r) {
+				_, _ = w.Write([]byte(locationXML(constraint)))
+				return
+			}
+			_, scope, _ := strings.Cut(r.Header.Get("Authorization"), "Credential=")
+			if parts := strings.Split(scope, "/"); len(parts) > 2 {
+				mu.Lock()
+				policyRegion = parts[2]
+				mu.Unlock()
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"Version":"2012-10-17","Statement":[]}`))
+		}))
+		t.Setenv("AWS_ENDPOINT_URL_S3", srv.URL)
+		caller := NewLiveAWSCaller(&fakeConnectorConfig{cfg: staticConnectorCfg("ap-south-1")})
+		got, err := caller.DescribeBucket(context.Background(), "c1", "", "state-bucket")
+		srv.Close()
+		require.NoError(t, err, constraint)
+		require.Equal(t, want, got["region"], constraint)
+		require.Equal(t, "present", got["policy_status"], constraint)
+		mu.Lock()
+		require.Equal(t, want, policyRegion, "%q: GetBucketPolicy is signed for the bucket's region", constraint)
+		mu.Unlock()
+	}
+}

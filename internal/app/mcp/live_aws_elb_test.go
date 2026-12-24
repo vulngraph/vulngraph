@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,6 +11,8 @@ import (
 	"sync"
 	"testing"
 
+	awssdk "github.com/aws/aws-sdk-go-v2/aws"
+	elbv2types "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -102,6 +105,87 @@ func TestDescribeLoadBalancer_ReportsListenersRedirectsAndAttributes(t *testing.
 	for _, r := range *regions {
 		require.Equal(t, "eu-west-1", r, "every read is signed for the requested region, not the connector's")
 	}
+}
+
+// Every condition type reports its own values once; a condition with none
+// reported says so instead of an empty list that reads as "matches anything".
+func TestLiveRuleCondition(t *testing.T) {
+	s := awssdk.String
+	cases := map[string]struct {
+		in   elbv2types.RuleCondition
+		want map[string]any
+	}{
+		"host header, legacy values too, reported once": {
+			in: elbv2types.RuleCondition{Field: s("host-header"), Values: []string{"a.example"},
+				HostHeaderConfig: &elbv2types.HostHeaderConditionConfig{Values: []string{"a.example"}}},
+			want: map[string]any{"field": "host-header", "values": []string{"a.example"}},
+		},
+		"path pattern with regex": {
+			in: elbv2types.RuleCondition{Field: s("path-pattern"),
+				PathPatternConfig: &elbv2types.PathPatternConditionConfig{Values: []string{"/admin/*"}, RegexValues: []string{"^/api/v[0-9]+"}}},
+			want: map[string]any{"field": "path-pattern", "values": []string{"/admin/*"}, "regex_values": []string{"^/api/v[0-9]+"}},
+		},
+		"source ip": {
+			in: elbv2types.RuleCondition{Field: s("source-ip"),
+				SourceIpConfig: &elbv2types.SourceIpConditionConfig{Values: []string{"203.0.113.0/24"}}},
+			want: map[string]any{"field": "source-ip", "values": []string{"203.0.113.0/24"}},
+		},
+		"http header": {
+			in: elbv2types.RuleCondition{Field: s("http-header"),
+				HttpHeaderConfig: &elbv2types.HttpHeaderConditionConfig{HttpHeaderName: s("X-Internal"), Values: []string{"yes"}}},
+			want: map[string]any{"field": "http-header", "header_name": "X-Internal", "values": []string{"yes"}},
+		},
+		"request method": {
+			in: elbv2types.RuleCondition{Field: s("http-request-method"),
+				HttpRequestMethodConfig: &elbv2types.HttpRequestMethodConditionConfig{Values: []string{"POST"}}},
+			want: map[string]any{"field": "http-request-method", "values": []string{"POST"}},
+		},
+		"query string, a nil key matches any key": {
+			in: elbv2types.RuleCondition{Field: s("query-string"),
+				QueryStringConfig: &elbv2types.QueryStringConditionConfig{Values: []elbv2types.QueryStringKeyValuePair{
+					{Key: s("debug"), Value: s("1")}, {Value: s("x")},
+				}}},
+			want: map[string]any{"field": "query-string", "query_strings": []map[string]any{
+				{"key": "debug", "value": "1"}, {"key": nil, "value": "x"},
+			}},
+		},
+		"legacy values only": {
+			in:   elbv2types.RuleCondition{Field: s("path-pattern"), Values: []string{"/x"}},
+			want: map[string]any{"field": "path-pattern", "values": []string{"/x"}},
+		},
+		"source ip with no values reported": {
+			in:   elbv2types.RuleCondition{Field: s("source-ip"), SourceIpConfig: &elbv2types.SourceIpConditionConfig{}},
+			want: map[string]any{"field": "source-ip", "values_unreported": true},
+		},
+		"nothing reported": {
+			in:   elbv2types.RuleCondition{Field: s("http-header")},
+			want: map[string]any{"field": "http-header", "values_unreported": true},
+		},
+	}
+	for name, tc := range cases {
+		require.Equal(t, tc.want, liveRuleCondition(tc.in), name)
+	}
+}
+
+// A port or is_default AWS left out is null, never 0 or false.
+func TestDescribeLoadBalancer_AbsentPortAndDefaultAreNull(t *testing.T) {
+	responses := maps.Clone(elbResponses)
+	responses["DescribeListeners"] = `<DescribeListenersResponse` + elbNS + `><DescribeListenersResult><Listeners>
+<member><ListenerArn>arn:listener/x</ListenerArn><Protocol>HTTP</Protocol><DefaultActions/></member>
+</Listeners></DescribeListenersResult></DescribeListenersResponse>`
+	responses["DescribeRules"] = `<DescribeRulesResponse` + elbNS + `><DescribeRulesResult><Rules>
+<member><Conditions/><Actions/></member></Rules></DescribeRulesResult></DescribeRulesResponse>`
+	fakeELB(t, responses)
+	caller := NewLiveAWSCaller(&fakeConnectorConfig{cfg: staticConnectorCfg("us-east-1")})
+	got, err := caller.DescribeLoadBalancer(context.Background(), "c1", "", testLBARN)
+	require.NoError(t, err)
+	l := got["listeners"].([]map[string]any)[0]
+	require.Contains(t, l, "port")
+	require.Nil(t, l["port"])
+	r := l["rules"].([]map[string]any)[0]
+	require.Contains(t, r, "is_default")
+	require.Nil(t, r["is_default"])
+	require.Nil(t, r["priority"])
 }
 
 func TestDescribeLoadBalancer_NotFound(t *testing.T) {

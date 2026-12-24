@@ -255,13 +255,17 @@ func roleNameFromARN(arn string) string {
 	return res
 }
 
-// DescribeBucket returns location and policy for an S3 bucket.
+// DescribeBucket returns location and policy for an S3 bucket. The policy is
+// read in the bucket's own region (GetBucketLocation): S3 answers a policy
+// read sent to another region with a redirect, which would read as an
+// unknown policy for every bucket outside the connector's region.
 func (c *LiveAWSCallerImpl) DescribeBucket(ctx context.Context, connectorID, region, bucketName string) (map[string]any, error) {
 	awsCfg, err := c.awsConfig(ctx, connectorID, region)
 	if err != nil {
 		return nil, fmt.Errorf("DescribeBucket: %w", err)
 	}
-	client := s3.NewFromConfig(awsCfg)
+	usePathStyle := os.Getenv("AWS_ENDPOINT_URL_S3") != ""
+	client := s3.NewFromConfig(awsCfg, func(o *s3.Options) { o.UsePathStyle = usePathStyle })
 
 	locOut, err := client.GetBucketLocation(ctx, &s3.GetBucketLocationInput{
 		Bucket: awssdk.String(bucketName),
@@ -270,17 +274,17 @@ func (c *LiveAWSCallerImpl) DescribeBucket(ctx context.Context, connectorID, reg
 		return nil, fmt.Errorf("DescribeBucket: location: %w", err)
 	}
 
-	bucketRegion := string(locOut.LocationConstraint)
-	if bucketRegion == "" {
-		bucketRegion = "us-east-1" // SDK returns "" for us-east-1
-	}
-
+	bucketRegion := bucketLocationRegion(string(locOut.LocationConstraint))
 	result := map[string]any{
 		"bucket_name": bucketName,
 		"region":      bucketRegion,
 	}
 
-	policyOut, err := client.GetBucketPolicy(ctx, &s3.GetBucketPolicyInput{
+	policyClient := s3.NewFromConfig(awsCfg, func(o *s3.Options) {
+		o.Region = bucketRegion
+		o.UsePathStyle = usePathStyle
+	})
+	policyOut, err := policyClient.GetBucketPolicy(ctx, &s3.GetBucketPolicyInput{
 		Bucket: awssdk.String(bucketName),
 	})
 	maps.Copy(result, bucketPolicyFields(policyOut, err))
@@ -369,8 +373,12 @@ func (c *LiveAWSCallerImpl) resolveBucketRegion(ctx context.Context, awsCfg awss
 			Msg("GetObject: GetBucketLocation failed, falling back to connector region")
 		return fallbackRegion
 	}
-	region := string(out.LocationConstraint)
-	switch region {
+	return bucketLocationRegion(string(out.LocationConstraint))
+}
+
+// bucketLocationRegion is the region a GetBucketLocation constraint names.
+func bucketLocationRegion(constraint string) string {
+	switch constraint {
 	case "":
 		// AWS returns "" (not "us-east-1") for buckets in the US Standard region.
 		return "us-east-1"
@@ -378,7 +386,7 @@ func (c *LiveAWSCallerImpl) resolveBucketRegion(ctx context.Context, awsCfg awss
 		// Legacy constraint value for the original EU region.
 		return "eu-west-1"
 	default:
-		return region
+		return constraint
 	}
 }
 

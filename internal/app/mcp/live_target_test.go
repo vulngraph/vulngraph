@@ -19,6 +19,7 @@ type recordingCaller struct {
 	calls            int
 	region, resource string
 	err              error
+	events           []map[string]any
 }
 
 func (r *recordingCaller) read(region, resource string) (map[string]any, error) {
@@ -55,7 +56,7 @@ func (r *recordingCaller) LookupCloudTrailEvents(_ context.Context, _, region, i
 	if err != nil {
 		return nil, err
 	}
-	res["events"] = []map[string]any{}
+	res["events"] = append([]map[string]any{}, r.events...)
 	return res, nil
 }
 
@@ -436,4 +437,123 @@ func TestLiveConnectorAccount(t *testing.T) {
 	} {
 		require.Equal(t, tc.want, liveConnectorAccount(tc.cfg), name)
 	}
+}
+
+// S3 and IAM are global, but their account still counts: a bucket or role
+// the graph places in another account is refused, not read.
+func TestLiveTargeting_AccountCheckOnGlobalResources(t *testing.T) {
+	ctx := context.Background()
+	roleARN := "arn:aws:iam::" + otherAccount + ":role/deploy"
+	graph := graphWith(
+		asset.Asset{ID: "their-bucket", Type: "s3_bucket", Provider: asset.ProviderAWS, Region: "eu-west-1", AccountID: otherAccount},
+		asset.Asset{ID: "our-bucket", Type: "s3_bucket", Provider: asset.ProviderAWS, Region: "eu-west-1", AccountID: homeAccount},
+	)
+	for name, call := range map[string]func(*LiveAWSTargeting) error{
+		"bucket from the graph": func(l *LiveAWSTargeting) error {
+			_, err := l.DescribeBucket(ctx, "c1", "", "their-bucket")
+			return err
+		},
+		"bucket ARN, account from the graph": func(l *LiveAWSTargeting) error {
+			_, err := l.DescribeBucket(ctx, "c1", "", "arn:aws:s3:::their-bucket")
+			return err
+		},
+		"role ARN": func(l *LiveAWSTargeting) error {
+			_, err := l.ListRolePolicies(ctx, "c1", "", roleARN)
+			return err
+		},
+	} {
+		inner := &recordingCaller{}
+		err := call(NewLiveAWSTargeting(inner, graph, targetConnectors()))
+		var te *liveTargetError
+		require.ErrorAs(t, err, &te, name)
+		require.Equal(t, LiveErrAccountMismatch, te.Class, name)
+		require.Zero(t, inner.calls, name)
+	}
+
+	inner := &recordingCaller{}
+	res, err := NewLiveAWSTargeting(inner, graph, targetConnectors()).DescribeBucket(ctx, "c1", "", "our-bucket")
+	require.NoError(t, err)
+	lt := targetOf(t, res)
+	require.Equal(t, "match", lt["account_check"])
+	require.Equal(t, regionNotRegional, lt["region_source"], "a bucket's region is S3's to report, not the graph's")
+	require.Empty(t, inner.region)
+}
+
+// CloudTrail searches the connector's own account whatever account a
+// principal ARN names, so it is never refused for that, and says so.
+func TestLiveTargeting_CloudTrailSearchesTheConnectorAccount(t *testing.T) {
+	inner := &recordingCaller{events: []map[string]any{{"event_name": "AssumeRole"}}}
+	res, err := NewLiveAWSTargeting(inner, graphWith(), targetConnectors()).
+		LookupCloudTrailEvents(context.Background(), "c1", "eu-west-1", "arn:aws:iam::"+otherAccount+":role/deploy", 24, 50)
+	require.NoError(t, err)
+	require.Equal(t, 1, inner.calls)
+	lt := targetOf(t, res)
+	require.Equal(t, "connector_account_searched", lt["account_check"])
+	require.Contains(t, lt["account_note"], homeAccount)
+	require.Contains(t, lt["account_note"], "connector c1")
+	require.NotContains(t, lt, "empty_result_conclusive")
+}
+
+// No events from a fallback region prove nothing, and the answer says so.
+func TestLiveTargeting_EmptyFallbackCloudTrailProvesNothing(t *testing.T) {
+	inner := &recordingCaller{}
+	res, err := NewLiveAWSTargeting(inner, graphWith(), targetConnectors()).
+		LookupCloudTrailEvents(context.Background(), "c1", "", "deploy", 24, 50)
+	require.NoError(t, err)
+	lt := targetOf(t, res)
+	require.Equal(t, false, lt["empty_result_conclusive"])
+	require.Contains(t, lt["note"], "proves nothing")
+
+	// Events found, or an empty answer from the resource's own region, carry no such note.
+	for name, tc := range map[string]struct {
+		region string
+		events []map[string]any
+	}{
+		"events in the fallback": {events: []map[string]any{{"event_name": "x"}}},
+		"empty in its region":    {region: "eu-west-1"},
+	} {
+		inner := &recordingCaller{events: tc.events}
+		res, err := NewLiveAWSTargeting(inner, graphWith(), targetConnectors()).
+			LookupCloudTrailEvents(context.Background(), "c1", tc.region, "deploy", 24, 50)
+		require.NoError(t, err, name)
+		require.NotContains(t, targetOf(t, res), "empty_result_conclusive", name)
+	}
+}
+
+func TestLiveTargeting_ClassicLoadBalancerIsNotRead(t *testing.T) {
+	ctx := context.Background()
+	inner := &recordingCaller{}
+	_, err := NewLiveAWSTargeting(inner, graphWith(), targetConnectors()).
+		DescribeLoadBalancer(ctx, "c1", "", "arn:aws:elasticloadbalancing:eu-west-1:"+homeAccount+":loadbalancer/legacy-web")
+	var te *liveTargetError
+	require.ErrorAs(t, err, &te)
+	require.Equal(t, LiveErrInvalidArgument, te.Class)
+	require.Contains(t, te.LiveSafeText(), "Classic Load Balancer")
+	require.Contains(t, te.LiveSafeText(), "only ELBv2")
+	require.Zero(t, inner.calls)
+
+	// By name the kind is unknown before the read; a not-found says only ELBv2 is read.
+	inner = &recordingCaller{err: &LiveAWSError{Op: "live_aws.describe_load_balancer", Class: LiveErrNotFound}}
+	_, err = NewLiveAWSTargeting(inner, graphWith(), targetConnectors()).DescribeLoadBalancer(ctx, "c1", "eu-west-1", "legacy-web")
+	require.ErrorAs(t, err, &te)
+	require.Contains(t, te.LiveSafeText(), "only ELBv2 load balancers are read")
+}
+
+// A credential failure in a region other than the connector's home says the
+// region may not be enabled; in the home region it keeps the plain class text.
+func TestLiveTargeting_CredentialFailureOutsideTheHomeRegion(t *testing.T) {
+	ctx := context.Background()
+	credErr := &LiveAWSError{Op: "live_aws.describe_security_group", Class: LiveErrCredential}
+
+	inner := &recordingCaller{err: credErr}
+	_, err := NewLiveAWSTargeting(inner, graphWith(), targetConnectors()).DescribeSecurityGroup(ctx, "c1", "ap-east-1", "sg-0abc")
+	var te *liveTargetError
+	require.ErrorAs(t, err, &te)
+	require.Equal(t, LiveErrCredential, te.Class)
+	require.Contains(t, te.LiveSafeText(), "region may not be enabled for this account")
+
+	inner = &recordingCaller{err: credErr}
+	_, err = NewLiveAWSTargeting(inner, graphWith(), targetConnectors()).DescribeSecurityGroup(ctx, "c1", "us-east-1", "sg-0abc")
+	require.False(t, errors.As(err, &te))
+	require.ErrorIs(t, err, credErr)
 }

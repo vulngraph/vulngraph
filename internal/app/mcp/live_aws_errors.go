@@ -121,12 +121,13 @@ var (
 		"AccessDenied": true, "AccessDeniedException": true, "UnauthorizedOperation": true,
 		"AuthorizationError": true, "UnauthorizedException": true, "AllAccessDisabled": true,
 	}
-	// liveNotFoundCodes are checked before the .Malformed rule: EC2 answers
-	// InvalidGroupId.Malformed for a group id it cannot place in the region
-	// read, which is a resource not found there, not a bad request.
+	// liveNotFoundCodes name a well-formed id AWS has no resource for in the
+	// account and region read. A malformed id (InvalidGroupId.Malformed,
+	// InvalidInstanceID.Malformed) is the request's fault, invalid_argument,
+	// through the .Malformed rule below.
 	liveNotFoundCodes = map[string]bool{
 		"NoSuchEntity": true, "NoSuchBucket": true, "NotFound": true, "ResourceNotFoundException": true,
-		"InvalidGroup.NotFound": true, "InvalidGroupId.Malformed": true, "InvalidInstanceID.NotFound": true,
+		"InvalidGroup.NotFound": true, "InvalidInstanceID.NotFound": true,
 		"LoadBalancerNotFound": true, "ListenerNotFound": true,
 	}
 	liveInvalidCodes = map[string]bool{

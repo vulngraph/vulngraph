@@ -156,7 +156,7 @@ export interface paths {
         };
         /**
          * The Assets page list, searched, filtered, sorted and paginated
-         * @description Every filter applies in every order. Live inventory only (dead ephemeral resources and IaC declarations are excluded). Each row explains itself: its worst finding (why), owner, environment, account name, exposure claim and, for a package or container image, where it is installed (footprint). Binary packages of one source package and version on the same page are one row (group, members).
+         * @description The inventory filters apply in every order. The risk and findings orders and the finding filters (kev, must_fix, risk_band, min_risk) are cut from the finding store's estate-wide ranking, its top 2000 resources with open findings, and the filters narrow within those (rank_window, rank_truncated). Live inventory only (dead ephemeral resources and IaC declarations are excluded). Each row explains itself: its worst finding (why), owner, environment, account name, exposure claim and, for a package or container image, where it is installed (footprint). Binary packages of one source package and version on the same page are one row (group, members).
          */
         get: operations["listAssets"];
         put?: never;
@@ -2907,6 +2907,8 @@ export interface components {
             kind: "resource" | "code" | "software" | "identity";
             /** @description The account's name where its anchor row names it; absent means only the id is known. */
             account_name?: string;
+            /** @description False when the exposure claims could not be read: an absent exposure_tier is then unmeasured, not "no claim". */
+            exposure_known: boolean;
             /** @description False when the owner could not be resolved: owner is then absent, which is not "unowned" (source none is). */
             owner_known: boolean;
             /** @description False when the worst finding could not be read: why is then absent, which is not "no findings". */
@@ -2925,9 +2927,9 @@ export interface components {
             next_cursor?: string;
             /** @enum {string} */
             sort: "last_seen" | "name" | "risk" | "findings";
-            /** @description For sort=risk or findings: how many ranked resources the order covered. Absent for an account-limited MCP caller. */
+            /** @description For sort=risk or findings, or a finding filter: how many ranked resources the estate-wide ranking covered. 0 for an account-limited MCP caller, who is not told it. */
             rank_window?: number;
-            /** @description The ranking stopped at its window (2000): lower-ranked assets are not in the order. */
+            /** @description The ranking stopped at its window, the estate-wide top 2000: lower-ranked assets are not in the order or the selection. Always true for an account-limited MCP caller, since the ranking is read across accounts. */
             rank_truncated?: boolean;
             /** @description An environment filter read its bound of rows before the page filled; next_cursor continues the scan and a short page is not the end. */
             scan_partial?: boolean;
@@ -6862,7 +6864,7 @@ export interface operations {
                 must_fix?: boolean;
                 /** @description Only assets whose worst open finding is in this score band (page is the top band, then high, pipeline and monitor). */
                 risk_band?: "page" | "high" | "pipeline" | "monitor";
-                /** @description Minimum finding risk (max_score, the worst finding's score), 0-100. The finding filters (kev, must_fix, risk_band, min_risk) select through the finding store's ranking; more than 2000 matching resources is a 422. Not supported with min_score, a different score (400). */
+                /** @description Minimum finding risk (max_score, the worst finding's score), 0-100. The finding filters (kev, must_fix, risk_band, min_risk) select through the finding store's ranking: its first 2000 matches, worst first, with rank_truncated set when more matched. Not supported with min_score, a different score (400). */
                 min_risk?: number;
                 /** @description Minimum graph_base_score (60 = an open high or critical finding). */
                 min_score?: number;

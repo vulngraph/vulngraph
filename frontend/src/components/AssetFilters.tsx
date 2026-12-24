@@ -26,15 +26,32 @@ const SORTS: { id: AssetSort; label: string; desc: string }[] = [
   { id: "last_seen", label: "Last seen", desc: "Newest first" },
 ];
 
+export const KIND_PANEL_ID = "asset-kind-panel";
+
 export function KindTabs({ view, facets, onChange }: Props) {
   const kinds = facets?.kinds ?? [];
   const current = kinds.find((k) => k.id === view.kind);
+  const order: (AssetKind | "")[] = [...kinds.map((k) => k.id as AssetKind), ""];
+  const select = (id: AssetKind | "") => onChange({ ...view, kind: id, type: "", running: id === "software" ? view.running : "" });
+  // Arrow keys move between the tabs and select, as a tablist does.
+  const onKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const keys: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+    if (!(e.key in keys) && e.key !== "Home" && e.key !== "End") return;
+    e.preventDefault();
+    const at = order.indexOf(view.kind);
+    const next = e.key === "Home" ? 0 : e.key === "End" ? order.length - 1 : (at + keys[e.key]! + order.length) % order.length;
+    select(order[next]!);
+    (e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next])?.focus();
+  };
   const tab = (id: AssetKind | "", label: string, count?: number) => (
     <button
       key={id || "all"}
+      id={`asset-kind-tab-${id || "all"}`}
       role="tab"
       aria-selected={view.kind === id}
-      onClick={() => onChange({ ...view, kind: id, type: "", running: id === "software" ? view.running : "" })}
+      aria-controls={KIND_PANEL_ID}
+      tabIndex={view.kind === id ? 0 : -1}
+      onClick={() => select(id)}
       className={`rounded px-2.5 py-1 text-[12px] transition-colors ${
         view.kind === id ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"
       }`}
@@ -45,7 +62,7 @@ export function KindTabs({ view, facets, onChange }: Props) {
   );
   return (
     <div className="mb-3">
-      <div role="tablist" aria-label="Asset kind" className="flex flex-wrap items-center gap-1">
+      <div role="tablist" aria-label="Asset kind" className="flex flex-wrap items-center gap-1" onKeyDown={onKey}>
         {kinds.map((k) => tab(k.id as AssetKind, k.label, k.count))}
         {tab("", "All kinds", facets?.total)}
       </div>
@@ -86,6 +103,12 @@ export function SearchBox({ view, onChange }: Props) {
     </form>
   );
 }
+
+// The tag menu's item ids: a value is prefixed, so the empty value never
+// reads as "any value" and no value reads as a control.
+const TAG_BACK = "back";
+const TAG_ANY = "any";
+const TAG_VALUE = "v:";
 
 function counted(n?: number): string {
   return n == null ? "" : n.toLocaleString();
@@ -225,16 +248,17 @@ export function FilterBar({ view, facets, onChange }: Props) {
       )}
       {menu(
         tagKey
-          ? [{ id: "\u0000back", label: "← all tag keys" },
-            { id: "", label: `${tagKey} (any value)` },
-            ...(tagValues.data?.values ?? []).map((v) => ({ id: v.value, label: v.value || "(empty)", meta: counted(v.count) }))]
+          ? [{ id: TAG_BACK, label: "← all tag keys" },
+            { id: TAG_ANY, label: `${tagKey} (any value)` },
+            ...(tagValues.data?.values ?? []).map((v) => ({ id: TAG_VALUE + v.value, label: v.value === "" ? "(empty value)" : v.value, meta: counted(v.count) }))]
           : (facets?.tag_keys.items ?? []).map((k) => ({ id: k.value, label: k.value, meta: counted(k.count) })),
         tagKey ? `Tag: ${tagKey}=…` : "Add tag",
         false,
         (id) => {
           if (!tagKey) { setTagKey(id); return; }
-          if (id === "\u0000back") { setTagKey(""); return; }
-          const tag = id === "" ? tagKey : `${tagKey}=${id}`;
+          if (id === TAG_BACK) { setTagKey(""); return; }
+          // key alone is any value; key= is the empty value, a different tag.
+          const tag = id === TAG_ANY ? tagKey : `${tagKey}=${id.slice(TAG_VALUE.length)}`;
           if (!view.tags.includes(tag)) set({ tags: [...view.tags, tag] });
           setTagKey("");
         },

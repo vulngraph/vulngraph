@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight, Download } from "lucide-react";
-import { fetchAssetsForExport, useAssetFacets, useAssetList, EXPORT_ROW_LIMIT } from "../lib/queries";
+import { fetchAssetsForExport, useAssetFacets, useAssetList } from "../lib/queries";
 import type { AssetRow } from "../lib/api";
 import { Button, Empty, ErrorNote, KevBadge, Loading, PageHeader, ScoreBadge } from "../components/ui";
 import { providerClass, providerLabel, providerTitle, typeMetaFor } from "../lib/assetMeta";
@@ -12,7 +12,7 @@ import { AssetDetailPanel } from "../components/AssetDetailPanel";
 import { openAssistant } from "../lib/assistant";
 import { downloadCSV, toCSV } from "../lib/csv";
 import { assetViewToSearch, parseAssetView, type AssetView } from "../lib/assetListParams";
-import { FilterBar, KindTabs, SearchBox } from "../components/AssetFilters";
+import { FilterBar, KIND_PANEL_ID, KindTabs, SearchBox } from "../components/AssetFilters";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 
@@ -33,6 +33,7 @@ export function Assets() {
   const first = list.data?.pages[0];
   const last = list.data?.pages[list.data.pages.length - 1];
   const accountNames = new Map((facets.data?.accounts ?? []).filter((a) => a.name).map((a) => [a.id, a.name as string]));
+  const ranked = view.sort === "risk" || view.sort === "findings" || view.kev || view.mustFix || !!view.riskBand || view.minRisk > 0;
   const [selected, setSelected] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportNote, setExportNote] = useState("");
@@ -41,22 +42,25 @@ export function Assets() {
     setExporting(true);
     setExportNote("");
     try {
-      const { rows, truncated } = await fetchAssetsForExport(view);
+      const { rows, truncated, reason, rankTruncated } = await fetchAssetsForExport(view);
       const header = ["id", "name", "kind", "type", "provider", "account_id", "account_name", "region", "environment",
         "owner", "owner_source", "exposure", "risk_worst_finding", "open_findings", "worst_finding", "worst_finding_cve", "kev",
         "images", "hosts", "repos", "running", "last_seen"];
       const csv = rows.map((a) => [
         a.id, a.name, a.kind, a.type, providerLabel(a.provider), a.account_id ?? "", a.account_name ?? "", a.region ?? "",
         a.environment, a.owner_known ? (a.owner?.team ?? "") : "unknown", a.owner?.source ?? "",
-        a.exposure_tier ?? "",
+        a.exposure_known ? (a.exposure_tier ?? "none claimed") : "unknown",
         // An unmeasured risk is an empty cell, never a 0 that reads as "no risk".
         a.risk_known ? a.max_score : "", a.risk_known ? a.finding_count : "",
-        a.why?.title ?? "", a.why?.check_id ?? "", a.why ? String(a.why.any_kev) : "",
+        a.why?.title ?? "", a.why?.check_id ?? "", a.why_known ? String(a.why?.any_kev ?? false) : "unknown",
         a.footprint?.known ? a.footprint.images : "", a.footprint?.known ? a.footprint.hosts : "",
         a.footprint?.known ? a.footprint.repos : "", a.footprint?.running ?? "", a.last_seen,
       ]);
       downloadCSV("assets.csv", toCSV(header, csv));
-      if (truncated) setExportNote(`Exported the first ${EXPORT_ROW_LIMIT.toLocaleString()} rows; narrow the filters for the rest.`);
+      const notes: string[] = [];
+      if (truncated) notes.push(`The export is incomplete: it ${reason}. Narrow the filters for the rest.`);
+      if (rankTruncated) notes.push("It covers the estate-wide top 2,000 resources with open findings only.");
+      setExportNote(notes.join(" "));
     } catch (e) {
       setExportNote(`Export failed: ${(e as Error).message}`);
     } finally {
@@ -84,16 +88,16 @@ export function Assets() {
       {exportNote && <p className="mb-2 text-[11px] text-amber">{exportNote}</p>}
 
       <KindTabs view={view} facets={facets.data} onChange={setView} />
+      <div role="tabpanel" id={KIND_PANEL_ID} aria-labelledby={`asset-kind-tab-${view.kind || "all"}`}>
       <SearchBox view={view} facets={facets.data} onChange={setView} />
       <FilterBar view={view} facets={facets.data} onChange={setView} />
 
-      {first?.rank_truncated && (
-        <p className="mb-2 text-[11px] text-text-3">
-          This order ranks the {first.rank_window?.toLocaleString()} riskiest resources with open findings; assets ranked below them, and assets with no open findings, are not in it.
+      {ranked && (
+        <p className="mb-2 text-[11px] text-text-3" role="note">
+          {first?.rank_truncated
+            ? "Limited to the estate-wide top 2,000 resources with open findings: the ranking stopped there, so an asset ranked below them is not shown even when it matches the other filters."
+            : "Ranked from the estate-wide top 2,000 resources with open findings; the other filters narrow within those, and assets with no open findings are not ranked."}
         </p>
-      )}
-      {(view.sort === "risk" || view.sort === "findings") && !first?.rank_truncated && (
-        <p className="mb-2 text-[11px] text-text-3">Only assets with open findings are ranked.</p>
       )}
 
       {list.isLoading && <Loading />}
@@ -141,6 +145,7 @@ export function Assets() {
           )}
         </div>
       )}
+      </div>
 
       <AssetDetailPanel assetId={selected} onClose={() => setSelected(null)} />
     </div>
@@ -174,7 +179,7 @@ function AssetRowView({ a, accountNames, onOpen, member = false }: {
             {a.environment}
           </span>
         </td>
-        <td className="vg-col-optional px-3 py-2 align-top"><ExposureBadge tier={a.exposure_tier} /></td>
+        <td className="vg-col-optional px-3 py-2 align-top"><ExposureBadge tier={a.exposure_tier} known={a.exposure_known} /></td>
         <td className="vg-col-optional px-3 py-2 text-right align-top text-[11px] text-text-3">{timeAgo(a.last_seen)}</td>
         <td className="px-2 py-2 align-top" onClick={(e) => e.stopPropagation()}>
           <DropdownMenu
@@ -340,7 +345,10 @@ function OwnerCell({ a }: { a: AssetRow }) {
 
 // ExposureBadge names the claim in words: confirmed is "Internet-exposed",
 // possible is "Possibly internet-exposed"; no claim is not "not exposed".
-function ExposureBadge({ tier }: { tier?: string }) {
+function ExposureBadge({ tier, known }: { tier?: string; known: boolean }) {
+  if (!known) {
+    return <span className="text-[11px] text-text-3" title="The exposure claims could not be read">unknown</span>;
+  }
   if (tier !== "confirmed" && tier !== "possible") {
     return <span className="text-[11px] text-text-3" title="No exposure claim on this row; the asset page says whether it is measured as not exposed">—</span>;
   }

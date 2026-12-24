@@ -24,7 +24,7 @@ const facets = {
 
 const base = {
   graph_base_score: 0, risk_known: true, finding_count: 0, max_score: 0, last_seen: "2026-06-14T00:00:00Z",
-  environment: "unknown", environment_source: "", owner_known: false, why_known: true,
+  environment: "unknown", environment_source: "", owner_known: false, why_known: true, exposure_known: true,
 };
 const ec2 = {
   ...base, id: "i-1", name: "web", type: "ec2_instance", kind: "resource", provider: "aws", region: "eu-west-1",
@@ -96,14 +96,15 @@ test("a row explains its risk, owner, account, environment and exposure", async 
 });
 
 test("an unread part says unknown, never zero or none", async () => {
-  const unread = { ...ec2, id: "i-2", name: "db", risk_known: false, owner_known: false, owner: undefined, why_known: false, why: undefined, exposure_tier: undefined };
+  const unread = { ...ec2, id: "i-2", name: "db", risk_known: false, owner_known: false, owner: undefined, why_known: false, why: undefined, exposure_tier: undefined, exposure_known: false };
   const pkg = { ...libssl, id: "pkg:x", name: "zlib", footprint: { known: false, unknown_reason: "where it is installed could not be read", images: 0, hosts: 0, repos: 0, workloads: 0, running_images: 0, running: "unknown", top: [] } };
   serve(() => ({ items: [unread, pkg], sort: "last_seen" }));
 
   renderApp("/investigate/assets?kind=all");
 
   const db = within((await screen.findByText("db")).closest("tr")!);
-  expect(db.getAllByText("unknown").length).toBeGreaterThanOrEqual(2);
+  expect(db.getAllByText("unknown").length).toBeGreaterThanOrEqual(3);
+  expect(db.getByTitle("The exposure claims could not be read")).toBeInTheDocument();
   expect(db.getByText("unknown (finding read failed)")).toBeInTheDocument();
   const zlib = within(screen.getByText("zlib").closest("tr")!);
   expect(zlib.getByText("unknown (where it is installed could not be read)")).toBeInTheDocument();
@@ -252,4 +253,70 @@ test("row actions are reachable from a keyboard-focusable menu", async () => {
   fireEvent.click(actions);
   expect(screen.getByRole("menuitemradio", { name: /Detail/ })).toBeInTheDocument();
   expect(screen.getByRole("menuitemradio", { name: /Ask AI/ })).toBeInTheDocument();
+});
+
+test("the kind tabs move with the arrow keys and label their panel", async () => {
+  const kinds: string[] = [];
+  serve((u) => { kinds.push(u.searchParams.get("kind") ?? ""); return { items: [ec2], sort: "last_seen" }; });
+
+  renderApp("/investigate/assets");
+
+  await screen.findByText("web");
+  const tabs = screen.getByRole("tablist", { name: "Asset kind" });
+  const resource = within(tabs).getByRole("tab", { name: /Cloud & infrastructure/ });
+  expect(resource).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", resource.id);
+  fireEvent.keyDown(resource, { key: "ArrowRight" });
+  await waitFor(() => expect(kinds).toContain("code"));
+  fireEvent.keyDown(resource, { key: "End" });
+  await waitFor(() => expect(within(tabs).getByRole("tab", { name: /All kinds/ })).toHaveAttribute("aria-selected", "true"));
+});
+
+test("a ranked view says it is cut from the estate-wide top 2,000", async () => {
+  serve(() => ({ items: [ec2], sort: "risk", rank_window: 2000, rank_truncated: true }));
+  renderApp("/investigate/assets?sort=risk&provider=aws");
+  expect(await screen.findByText(/Limited to the estate-wide top 2,000 resources with open findings/)).toBeInTheDocument();
+});
+
+test("a tag's empty value is a tag of its own, not any value", async () => {
+  const tags: string[][] = [];
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/facets", () => HttpResponse.json(facets)),
+    http.get("/api/assets/tag-values", () => HttpResponse.json({ key: "team", truncated: false, values: [{ value: "", count: 1 }, { value: "payments", count: 2 }] })),
+    http.get("/api/assets", ({ request }) => {
+      tags.push(new URL(request.url).searchParams.getAll("tag"));
+      return HttpResponse.json({ items: [ec2], sort: "last_seen" });
+    }),
+  );
+  renderApp("/investigate/assets");
+  await screen.findByText("web");
+  fireEvent.click(screen.getByRole("button", { name: "Add tag" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /team/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Tag: team=/ }));
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: /\(empty value\)/ }));
+  await waitFor(() => expect(tags.some((t) => t.includes("team="))).toBe(true));
+  expect(tags.some((t) => t.includes("team"))).toBe(false);
+});
+
+test("an export that hits its request bound says it is incomplete and why", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/facets", () => HttpResponse.json(facets)),
+    http.get("/api/assets", ({ request }) => {
+      const c = new URL(request.url).searchParams.get("cursor") ?? "0";
+      // An environment-filtered page can be empty and still continue.
+      return HttpResponse.json({ items: c === "0" ? [ec2] : [], next_cursor: String(Number(c) + 1), sort: "last_seen", scan_partial: true });
+    }),
+  );
+  const origClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = () => {};
+  try {
+    renderApp("/investigate/assets?environment=prod");
+    await screen.findByText("web");
+    fireEvent.click(screen.getByRole("button", { name: /Export CSV/ }));
+    expect(await screen.findByText(/The export is incomplete: it stopped after 100 requests: the environment filter/)).toBeInTheDocument();
+  } finally {
+    HTMLAnchorElement.prototype.click = origClick;
+  }
 });

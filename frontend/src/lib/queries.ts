@@ -783,23 +783,40 @@ export function useAssetList(view: AssetView) {
 // EXPORT_ROW_LIMIT bounds a CSV export: the pages are read one after another
 // with the view's filters, and an export that stops here says so.
 export const EXPORT_ROW_LIMIT = 5000;
+// EXPORT_REQUEST_LIMIT bounds the requests one export sends. A page filtered
+// by environment can come back short (the server classifies a bounded batch
+// of rows per request), so rows alone do not bound the requests.
+export const EXPORT_REQUEST_LIMIT = 100;
 
-// fetchAssetsForExport reads every page of a view, up to EXPORT_ROW_LIMIT rows.
-export async function fetchAssetsForExport(view: AssetView): Promise<{ rows: AssetRow[]; truncated: boolean }> {
+export type AssetExport = { rows: AssetRow[]; truncated: boolean; reason?: string; rankTruncated: boolean };
+
+// fetchAssetsForExport reads every page of a view, up to EXPORT_ROW_LIMIT rows
+// and EXPORT_REQUEST_LIMIT requests; truncated says which bound stopped it.
+export async function fetchAssetsForExport(view: AssetView): Promise<AssetExport> {
   const rows: AssetRow[] = [];
   let cursor = "";
-  for (;;) {
+  let rankTruncated = false;
+  for (let requests = 1; ; requests++) {
     const params = assetViewQuery(view);
     params.set("limit", "100");
     if (cursor) params.set("cursor", cursor);
     const page = await api.get<AssetPage>(`/api/assets?${params.toString()}`);
+    rankTruncated = rankTruncated || !!page.rank_truncated;
     for (const r of page.items) {
       rows.push(r);
       for (const m of r.members ?? []) rows.push(m);
     }
     cursor = page.next_cursor ?? "";
-    if (!cursor) return { rows, truncated: false };
-    if (rows.length >= EXPORT_ROW_LIMIT) return { rows: rows.slice(0, EXPORT_ROW_LIMIT), truncated: true };
+    if (!cursor) return { rows, truncated: false, rankTruncated };
+    if (rows.length >= EXPORT_ROW_LIMIT) {
+      return { rows: rows.slice(0, EXPORT_ROW_LIMIT), truncated: true, rankTruncated,
+        reason: `stopped at ${EXPORT_ROW_LIMIT.toLocaleString()} rows` };
+    }
+    if (requests >= EXPORT_REQUEST_LIMIT) {
+      return { rows, truncated: true, rankTruncated, reason: view.environment
+        ? `stopped after ${EXPORT_REQUEST_LIMIT} requests: the environment filter reads rows in batches and more remain unread`
+        : `stopped after ${EXPORT_REQUEST_LIMIT} requests` };
+    }
   }
 }
 

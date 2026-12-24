@@ -12,11 +12,12 @@ test("the plain page is resources, newest first, with a plain URL", () => {
 test("a view round-trips through the URL and reaches the API query", () => {
   const sp = {
     kind: "software", q: "10.1.0.0/16", provider: "aws", account_id: ["1", "2"], region: "eu-west-1", tag: ["team=payments", "env"],
-    owner: "payments", environment: "prod", exposure: "possible", kev: "true", must_fix: "true", risk_band: "page",
+    owner: "payments", environment: "prod", exposure: "possible", kev: "true", must_fix: "true", risk_band: "pipeline",
     min_risk: "70", seen_within: "7d", running: "yes", sort: "risk",
   };
   const v = parseAssetView(sp);
   expect(v.regions).toEqual(["eu-west-1"]);
+  expect(v.riskBand).toBe("pipeline");
   expect(parseAssetView(assetViewToSearch(v))).toEqual(v);
   const q = assetViewQuery(v);
   expect(q.getAll("account_id")).toEqual(["1", "2"]);
@@ -24,7 +25,8 @@ test("a view round-trips through the URL and reaches the API query", () => {
   expect(q.get("sort")).toBe("risk");
   expect(q.get("kind")).toBe("software");
   expect(q.get("min_risk")).toBe("70");
-  expect(activeFilterCount(v)).toBe(15);
+  expect(q.get("risk_band")).toBe("pipeline");
+  expect(activeFilterCount(v)).toBe(16);
   const cleared = clearedFilters(v);
   expect(activeFilterCount(cleared)).toBe(0);
   expect(cleared.kind).toBe("software");
@@ -37,4 +39,13 @@ test("every kind is a URL value, and garbage falls back to the defaults", () => 
   expect(assetViewQuery(parseAssetView({ kind: "all" })).has("kind")).toBe(false);
   const v = parseAssetView({ kind: "database", sort: "age", environment: "qa", running: "maybe", min_risk: "500", kev: "yes" });
   expect(v).toMatchObject({ kind: "resource", sort: "last_seen", environment: "", running: "", minRisk: 0, kev: false });
+});
+
+test("every band the server knows survives the URL", () => {
+  for (const band of ["page", "high", "pipeline", "monitor"]) {
+    const v = parseAssetView({ risk_band: band });
+    expect(v.riskBand).toBe(band);
+    expect(assetViewQuery(parseAssetView(assetViewToSearch(v))).get("risk_band")).toBe(band);
+  }
+  expect(parseAssetView({ risk_band: "critical" }).riskBand).toBe("");
 });

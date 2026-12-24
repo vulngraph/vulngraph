@@ -21,7 +21,8 @@ export type AssetView = {
   exposure: "" | "confirmed" | "possible" | "any";
   kev: boolean;
   mustFix: boolean;
-  riskBand: "" | "critical" | "high" | "medium" | "low" | "info";
+  /** The score band of the worst finding (enrich.Band), as the server names it. */
+  riskBand: "" | "page" | "high" | "pipeline" | "monitor";
   minRisk: number;
   seenWithin: string;
   running: "" | "yes" | "no" | "unknown";
@@ -35,7 +36,7 @@ const KINDS: AssetKind[] = ["resource", "code", "software", "identity"];
 const SORTS: AssetSort[] = ["last_seen", "name", "risk", "findings"];
 const ENVS = ["prod", "staging", "dev", "unknown"] as const;
 const EXPOSURES = ["confirmed", "possible", "any"] as const;
-const BANDS = ["critical", "high", "medium", "low", "info"] as const;
+const BANDS = ["page", "high", "pipeline", "monitor"] as const;
 const RUNNING = ["yes", "no", "unknown"] as const;
 
 function oneOf<T extends string>(v: string, allowed: readonly T[]): T | "" {

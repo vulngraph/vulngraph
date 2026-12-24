@@ -356,6 +356,10 @@ through a GitHub App you own.
    sweeps; the note counts what is still unread. See
    [a missing alerts permission](iam/identity-and-code-connectors.md#a-missing-alerts-permission) and
    [SBOM reads and the rate budget](iam/identity-and-code-connectors.md#sbom-reads-and-the-rate-budget).
+   A sync that runs out of its collection time budget is partial, not an error: it keeps the repositories it
+   read through every step, names the rest in the note, and leaves their stored rows as the last sync that read
+   them saw. Nothing is retired on such a sync. Each sync reads the repositories read least recently first, so
+   an installation too large for one budget is read in full over successive syncs.
 2. **Generate a private key** and download the `.pem` file.
 3. **Install the App** only on the repositories you want inventoried. The installation id is the number at the
    end of the installation's URL.

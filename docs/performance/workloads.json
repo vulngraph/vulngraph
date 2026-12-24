@@ -2517,7 +2517,8 @@
         "module:internal/collect/github/repository_read_cache.go",
         "module:internal/collect/github/repository_sources.go",
         "module:internal/collect/github/resolve.go",
-        "module:internal/collect/github/source_coverage.go"
+        "module:internal/collect/github/source_coverage.go",
+        "module:internal/collect/github/sweep_cut.go"
       ],
       "next_action": "Retain populated deterministic API/native fixtures; complete latency, quota, denied/partial and recovery scenarios across profiles before coverage credit. Async SBOM ready and pending report costs are distinct."
     },

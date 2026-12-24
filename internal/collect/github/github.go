@@ -200,11 +200,14 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	if err != nil {
 		return collect.Result{}, fmt.Errorf("Collect: %w", err)
 	}
+	repos = sweepOrder(cfg, repos)
 
 	// GHAS: code-scanning + secret-scanning alerts become findings that flow
 	// through the enrichment → reasoning pipeline. Org-level list endpoints
 	// with a per-repo fallback; skipped repos are counted and summarised.
 	ghasFindings, ghasClosed, ghasReasons, alertCov := c.collectGHASCovered(ctx, baseURL, instToken, repos)
+	ghasRead := ctx.Err() == nil
+	ghas := ghasOutput{findings: ghasFindings, closed: ghasClosed}
 
 	// Branch protection: check whether each repo's default branch is protected.
 	// Without Administration: read a silent null is indistinguishable from "no
@@ -246,17 +249,30 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	for _, r := range repos {
 		priorIDs = append(priorIDs, r.FullName)
 	}
+	if ctx.Err() != nil {
+		return earlyCutResult(repos, ghasRead, ghas, ghasReasons), nil
+	}
 	prior := map[string]map[string]string{}
 	if c.priorRepoMeta != nil {
 		prior, err = c.priorRepoMeta(ctx, priorIDs)
+		if err != nil && ctx.Err() != nil {
+			return earlyCutResult(repos, ghasRead, ghas, ghasReasons), nil
+		}
 		if err != nil {
 			return collect.Result{}, fmt.Errorf("Collect: prior GitHub visibility: %w", err)
 		}
 	}
 	appInventory := c.collectAppInventory(ctx, baseURL, jwtToken, instToken, installationID, repos, reposPartial, prior[priorIDs[0]])
 	orgs := c.collectOrgPosture(ctx, baseURL, instToken, credential.Permissions, repos, time.Now())
+	if ctx.Err() != nil {
+		return earlyCutResult(repos, ghasRead, ghas, ghasReasons), nil
+	}
 	cache := derivationCache{store: c.derivations, connectorID: cfg[collect.ConnectorIDConfigKey]}
 	sources := c.collectRepositorySources(ctx, baseURL, instToken, repos, prior, appInventory, cfg["tfstate_aws_account_id"], cache)
+	cutPhase := cutInSBOM
+	if ctx.Err() != nil {
+		cutPhase = cutInSources
+	}
 	if sources.Failed {
 		return collect.Result{}, fmt.Errorf("Collect: repository source scan panicked")
 	}
@@ -387,9 +403,14 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 			result.MarkComplete(installationID+"/github:pats", []string{"github_pat"}, orgScopeCount(orgs.Assets, "github_pat"))
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		return collect.Result{}, fmt.Errorf("Collect: cancelled: %w", err)
+	if ctx.Err() != nil {
+		// The collection deadline (or a cancellation) ended the sweep: keep what
+		// it read through every phase, and say what it did not.
+		read := readRepos(repos, sources.Read)
+		closures := append(slices.Clone(ghasClosed), workflowClosures(baseURL, read, prior, workflows, appInventory)...)
+		return cutResult(result, repos, sources.Read, closures, cutPhase), nil
 	}
+	result.ReadScopes = repoNames(repos)
 	return result, nil
 }
 
